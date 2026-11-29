@@ -2635,7 +2635,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             # 5.12.0 (A3, DEC-3, Day 28 eval STORY-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
             # lightness stepping evenly, strongest at the end the message is about (the far end of a time-to map); the brand's danger
             # colour, when the exception class is named, stands apart beyond the ramp
-            colors, onote = ordered_colors(t, res.k, ordered, anchor, plan)
+            colors, onote = ordered_colors(t, res.k, ordered, anchor, plan, kind=l.kind)
             pk = "sequential"
             l.notes.append(onote)
         if c.get("colors"):
@@ -3119,13 +3119,15 @@ def named_class_emphasis(plan, l) -> None:
     l.notes.append(f"the class the message names ({shown[ci]}) is drawn {NAMED_CLASS_WIDTH:g} times wider, on top; the others at {OTHER_CLASS_OPACITY:.0%}")
 
 
-AUTO_LINE_K = 0.35               # 5.12.0 (A2): a dense network's lines are this share of the gap between neighbouring lines on the sheet...
-AUTO_LINE_MM = (0.15, 1.5)       # ...within these widths (a template's line_min_mm raises the floor: a slide is read from across a room, A8)
+AUTO_LINE_K = 0.25               # 5.12.0 (A2): a dense network's lines are this share of the gap between neighbouring lines on the sheet (5.14.0: 0.35 drew a
+#                                  60 m grid at 1:12,000 as a third ink per direction; the Day 21 re-grade)...
+AUTO_LINE_MM = (0.15, 0.8)       # ...within these widths (a template's line_min_mm raises the floor: a slide is read from across a room, A8)
+AUTO_LINE_REACH_MM = 12.0        # 5.14.0: the gap is looked for this far on the sheet; a line with no neighbour that near counts it
 
 
 def auto_line_width(plan, l) -> tuple[float, str]:
     """5.12.0 (A2, Day 28 v1 and the zoom video): `symbol.width: auto` for a dense line network: the median distance from a line's middle
-    to the next line's, on the sheet, times AUTO_LINE_K, between the floor and 1.5 mm. One rule for the three Day 28 failures: blocks of
+    to the nearest line it does not touch (5.14.0; 5.12.0 measured to the next line's middle), on the sheet, times AUTO_LINE_K, between the floor and 1.5 mm. One rule for the three Day 28 failures: blocks of
     colour on the portrait, hairlines on the slide, black lines close in. -> (width mm, the note)."""
     import shapely
     lo_w = max(AUTO_LINE_MM[0], float(plan.tpl.get("line_min_mm") or 0.0))
@@ -3133,12 +3135,26 @@ def auto_line_width(plan, l) -> tuple[float, str]:
         fr = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
         g = np.asarray(l.gdf.geometry.values, dtype=object)
         g = g[~shapely.is_missing(g) & ~shapely.is_empty(g)]
+        g = shapely.get_parts(g)                  # 5.14.0: a layer dissolved by class (Day 21: 56 multi-lines) is measured by its parts
         if len(g) > 20000:
             g = g[np.random.default_rng(0).choice(len(g), 20000, replace=False)]
-        mids = shapely.get_coordinates(shapely.line_interpolate_point(g, 0.5, normalized=True))
-        from scipy.spatial import cKDTree
-        d, _ = cKDTree(mids).query(mids, k=2)
-        gap_mm = float(np.median(d[:, 1])) * fr.scale
+        # 5.14.0 (the Day 21 re-grade: downtown Phoenix's long blocks and their separate sidewalks came out 1.5 mm wide, a blob): the gap is
+        # from a line's middle to the nearest line it does not touch (a parallel street or sidewalk, not the ones it meets at its ends), so
+        # long features and side-by-side ways are measured as the eye sees them; a line with none within AUTO_LINE_REACH_MM counts that far
+        tree = shapely.STRtree(g)
+        idx = np.arange(len(g))
+        if len(g) > 5000:
+            idx = np.sort(np.random.default_rng(1).choice(len(g), 5000, replace=False))
+        mids = shapely.line_interpolate_point(g[idx], 0.5, normalized=True)
+        reach = AUTO_LINE_REACH_MM / fr.scale
+        a, b = tree.query(mids, predicate="dwithin", distance=reach)
+        src = idx[a]
+        keep = (b != src) & ~shapely.intersects(g[src], g[b])
+        near = np.full(len(idx), reach)
+        if keep.any():
+            dd = shapely.distance(mids[a[keep]], g[b[keep]])
+            np.minimum.at(near, a[keep], dd)
+        gap_mm = float(np.median(near)) * fr.scale
     except Exception as ex:  # noqa: BLE001 - the default width is used when the spacing cannot be measured
         w = float(plan.tpl.get("line_min_mm") or 0.35)
         return w, f"symbol.width auto: the spacing could not be measured ({type(ex).__name__}); {w:.2f} mm"
@@ -3169,7 +3185,11 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     return {"strong": "first" if strong == "first" else "last", "exception": ex_i}
 
 
-def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan) -> tuple[list[str], str]:
+ORDERED_LINE_MIN_CONTRAST = 1.6     # 5.14.0 (the re-grades: the 0-5 min streets vanished on five maps, HIER-2 and READ-4): a line or point
+#                                    class's lightest step keeps this contrast with the ground
+
+
+def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: str = "polygon") -> tuple[list[str], str]:
     """5.12.0 (A3): the colours of k ordered classes from one brand anchor (the emphasis colour unless palette.anchor names one), light to
     dark towards the strong end, checked under colour-vision simulation; the exception class (when named) in the brand's danger colour."""
     import map_look
@@ -3178,9 +3198,16 @@ def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan) -> tupl
     base = anchor or t["emphasis"]
     g = map_look.ground_kind(t)
     tried = []
+    import colorlib as cl_
+    ground = t.get("land") or t["background"]
     for ramp in ("std", "bold"):
         cols = map_look.sequential(base, max(n, 1), g, ramp)[:n]
-        import colorlib as cl_
+        if kind in ("line", "point"):
+            # a thin mark needs its lightest class darker than an area does: step the ramp in from its light end until it holds
+            for extra in range(1, 4):
+                if cl_.contrast(cols[0], ground) >= ORDERED_LINE_MIN_CONTRAST:
+                    break
+                cols = map_look.sequential(base, max(n, 1) + extra, g, ramp)[extra:extra + n]
         worst = min((cl_.cvd_min_delta_e(a, b) for a, b in zip(cols, cols[1:])), default=99.0)
         tried.append((worst, cols, ramp))
         if worst >= ORDERED_CVD_MIN:

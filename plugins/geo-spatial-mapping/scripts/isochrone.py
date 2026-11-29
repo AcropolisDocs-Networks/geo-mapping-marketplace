@@ -107,11 +107,21 @@ def band_label(lo: int, hi: int) -> str:
 EDGE_ORIGINS_MAX = 8          # 5.11.0 (B2): an area entered at its edge is asked from at most this many points round its outline
 
 
+def edge_budget_for(provider: str, own_server: bool = False) -> int | None:
+    """5.14.0: how many origins `--entry auto` may make of the areas' edges: the provider's cap a run (none for GTFS or your own server)."""
+    if provider == "gtfs" or own_server:
+        return None
+    return PUBLIC_VALHALLA_MAX_ORIGINS if provider == "valhalla" else ORS_MAX_ORIGINS
+
+
 def read_origins(path: str | Path | None = None, *, layer: str | None = None, id_field: str | None = None, points: list | None = None,
-                 names: list | None = None, entry: str = "centroid", edge_spacing_m: float = 40.0) -> list[dict]:
+                 names: list | None = None, entry: str = "auto", edge_spacing_m: float = 40.0, edge_budget: int | None = None,
+                 notes: list | None = None) -> list[dict]:
     """[{id, name, lon, lat}] from a point file (geo_io; polygons and lines use a point on the surface) or from --point lon,lat values.
     5.11.0 (B2): entry edge (auto, for an area) asks from points round the area's outline, every edge_spacing_m and at most EDGE_ORIGINS_MAX,
-    each carrying its area's id as `group`; the run joins their bands back into one area per band."""
+    each carrying its area's id as `group`; the run joins their bands back into one area per band.
+    5.14.0: `auto` is the default. When the edge points of every area would pass `edge_budget` (the provider's origin cap), auto enters the
+    areas at their middle instead and says so in `notes` (MAP-ISO-009); `edge` keeps the edge points and the cap then blocks."""
     out = []
     if points:
         for i, p in enumerate(points):
@@ -133,6 +143,19 @@ def read_origins(path: str | Path | None = None, *, layer: str | None = None, id
         if id_field and id_field not in g.columns:
             raise IsoError(f"'{id_field}' is not a column; columns: {', '.join(c for c in g.columns if c != g.geometry.name)}")
         gm = g.to_crs(g.estimate_utm_crs()) if entry in ("edge", "auto") else None
+        if entry == "auto" and edge_budget is not None and gm is not None:
+            n_pts = len(out)
+            for geom in gm.geometry:
+                if geom.geom_type in ("Polygon", "MultiPolygon"):
+                    n_pts += int(min(EDGE_ORIGINS_MAX, max(3, geom.boundary.length // max(edge_spacing_m, 1.0))))
+                else:
+                    n_pts += 1
+            if n_pts > int(edge_budget):
+                entry, gm = "centroid", None
+                if notes is not None:
+                    notes.append(finding("MAP-ISO-009", "INFO", f"the areas are entered at their middle: entered at their edge they would be {n_pts} origins, "
+                                         f"past the {int(edge_budget)} this provider takes a run; --entry edge with your own server, or fewer areas, "
+                                         "enters them at their edge", {"edge_origins": n_pts, "cap": int(edge_budget)}))
         for i, (idx, row) in enumerate(g.iterrows()):
             nm = str(row[id_field]) if id_field else str(idx)
             area = row.geometry.geom_type in ("Polygon", "MultiPolygon")
@@ -689,18 +712,23 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
     ap.add_argument("--step", type=int, default=10)
     ap.add_argument("--dissolve", action="store_true")
     ap.add_argument("--nested", action="store_true")
-    ap.add_argument("--entry", choices=("edge", "centroid", "auto"), default="centroid",
-                    help="5.11.0: where an area is entered: edge (points round its outline), centroid, or auto (edge for areas)")
+    ap.add_argument("--entry", choices=("edge", "centroid", "auto"), default="auto",
+                    help="where an area is entered: edge (points round its outline), centroid, or auto (5.14.0 default: edge for areas while the "
+                         "edge points fit the provider's origin cap, else centroid)")
     ap.add_argument("--edge-spacing-m", type=float, default=40.0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     provider = a.provider or ("gtfs" if a.mode == "transit" else "valhalla")
     try:
-        origins = read_origins(a.inp, layer=a.layer, id_field=a.id_field, points=a.point, names=a.name, entry=a.entry, edge_spacing_m=a.edge_spacing_m)
+        budget = edge_budget_for(provider, bool(a.valhalla_url))
+        pre: list = []
+        origins = read_origins(a.inp, layer=a.layer, id_field=a.id_field, points=a.point, names=a.name, entry=a.entry, edge_spacing_m=a.edge_spacing_m,
+                               edge_budget=budget, notes=pre)
         date = dt.date.fromisoformat(a.date) if a.date else None
         gdf, rep = run(origins, a.mode, a.minutes, provider, terms_acknowledged=a.terms_acknowledged, valhalla_url=a.valhalla_url, credential=a.credential,
                        gtfs_path=a.gtfs, date=date, depart=a.depart, window=a.window, step=a.step, dissolve=a.dissolve, nested=a.nested, http=http,
                        transport=transport, resolver=resolver, sleep=sleep)
+        rep["findings"] = pre + list(rep.get("findings") or [])
         out, rec = write(gdf, rep, Path(a.out))
         print(json.dumps({"out": str(out), "record": str(rec), "features": len(gdf), "attribution": rep["attribution"], "findings": rep["findings"]}, indent=2))
         return gc.EXIT_OK

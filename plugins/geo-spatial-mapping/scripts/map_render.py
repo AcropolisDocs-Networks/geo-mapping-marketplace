@@ -2001,6 +2001,10 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     # ---- legend (does not depend on the frame)
     visible_counts(plan, rep)                       # 3.4.0 (Day 21 notes 5): `legend: {counts: visible}` on a point layer
     blocks = [l.legend_block for l in plan.layers if l.legend_block]
+    for i in range(1, len(blocks)):                 # 5.14.0 (the Day 7 re-grade): a block with the title of the one above it continues it
+        tt = str(blocks[i].get("title") or "").strip()      # (Link line: the 1 and 2 Lines, then Future Link), one heading for the group
+        if tt and tt == str(blocks[i - 1].get("title") or "").strip() and blocks[i].get("kind") == blocks[i - 1].get("kind"):
+            blocks[i] = {**blocks[i], "title": None, "continues": True}
     kmin = point_key_min(plan)
     for b in blocks:                                # 3.4.0 (Day 21 #20): point keys at least kmin across (the map keeps its own sizes)
         if b.get("kind") == "points":
@@ -2069,8 +2073,14 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
                                  start_pt=float((tpl.get("fonts") or {}).get("legend") or 0) or None)
             if tall["fits"]:
                 legend_fit = tall
-                legend_fit["notes"] = list(tall["notes"]) + ["the locator was left off to give the legend the height of the map (inset_map: {on: auto})"]
-                els = dict(els, inset_map=dict(els.get("inset_map") or {}, on=False))
+                ins_h = float((tpl.get("inset_size") or {}).get("h") or 0.0)
+                if ins_h and map_rect.h - float(tall["size"]["height"]) - ins_h - 3 * lo.BESIDE_GAP_MM >= 0:
+                    # 5.14.0 (the Day 7 re-grade): a legend taller than the template's box still leaves the locator its corner below it
+                    legend_fit["notes"] = list(tall["notes"]) + [f"the legend runs {float(tall['size']['height']):.0f} mm down the right side; the locator "
+                                                                 "keeps its corner below it"]
+                else:
+                    legend_fit["notes"] = list(tall["notes"]) + ["the locator was left off to give the legend the height of the map (inset_map: {on: auto})"]
+                    els = dict(els, inset_map=dict(els.get("inset_map") or {}, on=False))
         if not legend_fit["fits"]:
             findings.append(f("MAP-SPEC-005", "BLOCK", legend_fit["notes"][0] + "; use a larger template or fewer layers in the legend"))
             # 1.2.0 (Day 4 issue 3): never silent: a build that goes on past the block says the legend was left off
@@ -4695,20 +4705,27 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
         tw = tm.width_mm(lab["text"], pt, 500) + track * max(len(lab["text"]) - 1, 0)
         th = pt * PT
         ok = []
-        for ly in [lab["y"]] + [lab["y"] + s_ * th * k for k in (1.6, 3.2, 4.8, 6.4) for s_ in (-1, 1)]:
-            r = Rect(lab["x"] - tw / 2, ly - th * 0.8, lab["x"] + tw / 2, ly + th * 0.3)
+        # 5.14.0: beside the first spot as well as above and below it, so a long name in a county of many outlines finds a clear place
+        spots = [(lab["x"], lab["y"])] + [(lab["x"], lab["y"] + s_ * th * k) for k in (1.6, 3.2, 4.8, 6.4) for s_ in (-1, 1)]
+        spots += [(lab["x"] + sx * tw * fx, lab["y"] + s_ * th * k) for fx in (0.25, 0.5) for sx in (-1, 1) for k in (0.0, 1.6, 3.2) for s_ in (-1, 1)]
+        for lx, ly in spots:
+            r = Rect(lx - tw / 2, ly - th * 0.8, lx + tw / 2, ly + th * 0.3)
             if r.x0 < 1.0 or r.x1 > w - 1.0 or r.y0 < 1.0 or r.y1 > h - 1.0:
                 continue
             if box_rect and r.hits(box_rect.grown(1.0)):
                 continue
-            ok.append((ly, r))
+            ok.append(((lx, ly), r))
         inside = _inside_outline(inset.get("focus"), [r for _, r in ok])      # M16: on a tall frame the box covers the middle of the state;
         # 5.11.0 (J15, Day 28 #9): a name on no boundary line beats one inside the state, which beats one on its border (KING COUNTY was struck through)
         clear = [not _on_edges(inset.get("_edges"), r) for _, r in ok]
         pick = (next((c for c, i, k in zip(ok, inside, clear, strict=True) if i and k), None)
-                or next((c for c, i in zip(ok, inside, strict=True) if i), ok[0] if ok else None))
+                or next((c for c, k in zip(ok, clear, strict=True) if k), None)          # 5.14.0: clear of the lines before inside (the Day 28
+                or next((c for c, i in zip(ok, inside, strict=True) if i), ok[0] if ok else None))    # re-grade portrait struck it through again)
         if pick:
-            out.append(sd.text(lab["x"], pick[0], lab["text"], pt, t["label"], weight=500, anchor="middle", halo=t["land"], halo_w=0.45, tracking=track,
+            if _on_edges(inset.get("_edges"), pick[1]):     # 5.14.0: no clear place (a long name in a small locator): the line breaks under it
+                kr = pick[1].grown(0.3)
+                out.append(sd.rect(kr.x0, kr.y0, kr.x1 - kr.x0, kr.y1 - kr.y0, t["land"], "none", 0, extra='data-role="inset-knockout"'))
+            out.append(sd.text(pick[0][0], pick[0][1], lab["text"], pt, t["label"], weight=500, anchor="middle", halo=t["land"], halo_w=0.45, tracking=track,
                                extra=' data-role="inset-state"'))
             lab_rect = pick[1]
     taken_i = ([box_rect.grown(0.6)] if box_rect else []) + ([lab_rect.grown(0.6)] if lab_rect else [])

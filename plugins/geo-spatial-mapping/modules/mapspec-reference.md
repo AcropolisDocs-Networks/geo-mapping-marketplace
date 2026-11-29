@@ -83,6 +83,9 @@ style: {look: auto}                # auto (default) picks focus (areas), clean (
 #   the frame (every layer fit: false is a PlanError). A ring round a pole in a projected crs.display is drawn whole (MAP-DATA-009 INFO)
 # 4.1.0 web: webmap.size_budget_mb (default 500, 1-2000): the page size that blocks (MAP-WEB-020); above 16 MB it is a file, not an artifact.
 #   A tiled layer that starts above the page's opening zoom is MAP-WEB-047; a period layer is tiled by what one period shows
+# 5.14.0 web: a line layer too dense for a tile at the opening zoom (a city's streets) gets a level of detail: every line from the zoom
+#   where they fit, and below it the lines of each class joined end to end and simplified for each zoom, so the network shows at city zoom
+#   (one feature per class and tile; no popup on the joined lines). lod: {lod: off} on the layer keeps the old tiling
 # change a MapSpec with map_restyle.py --set (or gmap_common.dump_mapspec): plain PyYAML writes on: back as true: (read as on again since 1.13.0)
 focus: {mask: auto, lift: true}    # auto: a choropleth or grid fades the land around it and sits on a soft shadow; area: <layer id> picks the outline
 #   2.3.0: area may name a point or line layer: the mask opens reach_mm (default 6) around them on the sheet; the lift stays for areas

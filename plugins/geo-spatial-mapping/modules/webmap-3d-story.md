@@ -38,7 +38,8 @@ What to ask for, in the person's words:
   Over 20,000 footprints (1.6.0): every footprint is on the page from page zoom 16, and below it a level-of-detail pyramid of blocks
   (footprints within `extrude.merge_gap_m` and one `height_band_m` merged, simplified, tiny blocks dropped at that zoom only), so the
   buildings stay on wider views; each zoom keeps 98 percent of the area or MAP-WEB-018 says so. `extrude: {lod: off}` keeps the 1.5.0 tiling;
-  `lod:` with the same keys does it for any large polygon layer.
+  `lod:` with the same keys does it for any large polygon layer. 5.14.0: a dense line layer (a street network) has one by default: the
+  lines of each class joined and simplified for each zoom below the one where every line fits a tile; `lod: {lod: off}` turns it off.
 - "See-through roof", "glass": `extrude: {opacity: 0.4}` (default 0.92). A block raised off the ground (`base_m`, `base_field`: a roof
   canopy, a deck) gets an underside drawn by the page (MapLibre's extrusions have none, so from below a canopy read as slivers); `extrude:
   {underside: false}` leaves it off. Extruded layers are cut no finer than page zoom 14, so a close, steep camera keeps every block (1.16.0).

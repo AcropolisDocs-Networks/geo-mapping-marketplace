@@ -773,8 +773,10 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
         nms = [n.strip() for n in names.split(";")] if names else None
         if file and not Path(file).expanduser().exists():
             return fail("usage", "MAP-SVC-001", f"no such file: {oh.untrusted(file, 160)}")
-        origins = iso.read_origins(Path(file).expanduser() if file else None, layer=layer or None, id_field=id_column or None, points=pts, names=nms)
         prov = provider or ("gtfs" if mode == "transit" else "valhalla")
+        pre: list = []                       # 5.14.0: an area is entered at its edge while the edge points fit the provider's cap
+        origins = iso.read_origins(Path(file).expanduser() if file else None, layer=layer or None, id_field=id_column or None, points=pts, names=nms,
+                                   edge_budget=iso.edge_budget_for(prov, bool(valhalla_url)), notes=pre)
         gdf, rep = iso.run(origins, mode, minutes, prov, terms_acknowledged=bool(terms_acknowledged), valhalla_url=valhalla_url or None, credential=credential or None,
                            gtfs_path=Path(gtfs_feed).expanduser() if gtfs_feed else None, date=_dt.date.fromisoformat(date) if date else None, depart=depart,
                            window=int(window), step=int(step), dissolve=bool(dissolve), nested=bool(nested), http=http, transport=transport, resolver=RESOLVER, store=store)
@@ -784,6 +786,7 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
         return fail("usage", "MAP-SVC-001", str(e))
     except oh.ServiceError as e:
         return fail("service", getattr(e, "rule", None) or "MAP-SVC-013", str(e))
+    rep["findings"] = pre + list(rep.get("findings") or [])
     stem = sq.slug(f"{mode}-{'-'.join(str(m) for m in rep['minutes'])}min-{origins[0]['id'] if len(origins) == 1 else f'{len(origins)}-origins'}")
     out, rec = iso.write(gdf, rep, outdir("isochrones") / f"{stem}.gpkg")
     return {"ok": True, "result": str(out), "record": str(rec), "layer": "isochrones", "features": len(gdf), "mode": mode, "provider": rep["provider"],

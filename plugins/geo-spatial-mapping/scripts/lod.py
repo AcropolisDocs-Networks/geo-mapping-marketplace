@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lod: a level-of-detail pyramid for a large polygon layer on a web page (1.6.0, R4-BLD).
+"""lod: a level-of-detail pyramid for a large polygon layer on a web page (1.6.0, R4-BLD), and for a dense line network (5.14.0, C8).
 
 At the top zoom a page carries every footprint. Below it, each zoom gets its own source layer `<id>_lod<z>`:
   - footprints closer than the merge gap (merge_gap_m, or half a pixel of that zoom when that is wider) whose heights fall in the same band
@@ -139,3 +139,64 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
 def zooms_for(top: int, page_min: int, asked_min) -> list[int]:
     lo = page_min if asked_min in (None, "auto") else max(0, int(asked_min) - 1)          # min_zoom is in page numbering
     return list(range(max(0, lo), top))
+
+
+# ---------------------------------------------------------------------------------------------------------------- lines (5.14.0, C8)
+LINE_KEYS = ("_c", "_k", "_i", "_e", "_hc", "_hl", "_t", "_per")      # the properties a line's style reads: a merged line keeps them
+LINE_TOL_PX = 0.5                     # each zoom's lines are simplified at half a pixel of that zoom
+LINE_MIN_PX = 0.25                    # a joined part shorter than this share of a pixel is dropped at that zoom (dense short parts still colour it)
+LINE_KEEP_MIN = 0.9                   # a zoom that keeps under this share of the network's length is said (MAP-WEB-018)
+
+
+def line_pyramid(gdf, zooms, *, tol_px: float = LINE_TOL_PX) -> tuple[dict, dict]:
+    """5.14.0 (C8, Day 28 #22): lines for each zoom below the one where every line fits a tile. Lines that share their style properties
+    (LINE_KEYS: the class colour and key, an index contour, a highlight, a period) are joined end to end (line merge, no overlay), simplified at
+    `tol_px` of a pixel of that zoom, and a part shorter than a quarter of a pixel is dropped at that zoom only (dense short parts still
+    colour the network there). The parts are grouped by the tile their
+    middle falls in, one feature per style and tile, so a tile holds a few features however dense the network.
+    -> ({z: GeoDataFrame in lon/lat with the style properties and `_n`, the lines it holds}, {z: {"features", "lines", "length_kept"}})."""
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import shapely
+    from tiles_out import _tile_index
+    g = gdf.to_crs("EPSG:3857").reset_index(drop=True)
+    g = g[g.geometry.notna() & ~g.geometry.is_empty & g.geometry.geom_type.isin(["LineString", "MultiLineString"])].reset_index(drop=True)
+    keys = [k for k in LINE_KEYS if k in g.columns]
+    if keys:
+        gid, uniq = pd.factorize(pd.MultiIndex.from_frame(g[keys].astype(object).where(g[keys].notna(), None).astype(str)))
+        firsts = {i: g.loc[int(np.argmax(gid == i)), keys].to_dict() for i in range(len(uniq))}
+    else:
+        gid, firsts = np.zeros(len(g), dtype=int), {0: {}}
+    geoms = g.geometry.values
+    total = float(shapely.length(geoms).sum()) or 1.0
+    by_group = {i: shapely.get_parts(geoms[np.where(gid == i)[0]]) for i in firsts}
+    merged = {i: shapely.get_parts(shapely.line_merge(shapely.multilinestrings(p))) for i, p in by_group.items() if len(p)}
+    out, report = {}, {}
+    for z in zooms:
+        px = px_3857(z)
+        rows, kept = [], 0.0
+        for i, parts in merged.items():
+            s = shapely.simplify(parts, px * float(tol_px), preserve_topology=False)
+            ln = shapely.length(s)
+            ok = (ln >= px * LINE_MIN_PX) & ~shapely.is_empty(s)
+            if not ok.any():
+                continue
+            s, ln = s[ok], ln[ok]
+            kept += float(ln.sum())
+            mid = shapely.get_coordinates(shapely.line_interpolate_point(s, 0.5, normalized=True))
+            tx, ty = _tile_index(mid[:, 0], mid[:, 1], z)
+            cell = tx.astype(np.int64) * (2 ** z) + ty
+            for c_ in np.unique(cell):
+                sel = cell == c_
+                rows.append({**firsts[i], "_n": int(sel.sum()), "geometry": shapely.multilinestrings(s[sel])})
+        if rows:
+            gz = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:3857").to_crs("EPSG:4326")
+            for k in keys:                                  # back to the column's own type where it was numeric
+                if pd.api.types.is_numeric_dtype(g[k]):
+                    gz[k] = pd.to_numeric(gz[k], errors="coerce")
+        else:
+            gz = gpd.GeoDataFrame({"_n": []}, geometry=[], crs="EPSG:4326")
+        out[z] = gz
+        report[z] = {"features": int(len(gz)), "lines": int(len(g)), "length_kept": round(min(1.0, kept / total), 4)}
+    return out, report

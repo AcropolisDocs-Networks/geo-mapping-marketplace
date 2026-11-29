@@ -1597,6 +1597,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     if engine == "maplibre":
         scratch = Path(tempfile.mkdtemp(prefix="gmap_web_"))
         zmin_ml, zmax_ml = int(wml.ml_zoom(min_zoom)), max(int(wml.ml_zoom(min_zoom)), int(math.ceil(wml.ml_zoom(max_zoom))))
+        fit_ml = max(int(wml.ml_zoom(min_zoom)), int(wml.ml_zoom(fit)))          # 5.14.0: the zoom the page opens at
         tiles_text: dict[str, set[str]] = {}
         try:
             for d in vector_defs:
@@ -1637,7 +1638,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     lcfg = (lod_.config(lspec["extrude"]) if isinstance(lspec.get("extrude"), dict) else
                             lod_.config(lspec["lod"]) if isinstance(lspec.get("lod"), dict) else None)    # 1.6.0 (R4-BLD): a level-of-detail pyramid
                     n_sub = 0
-                    if not pts and lcfg is None:
+                    if not pts and (lcfg is None or d["kind"] == "line"):
                         # 5.11.0 (C9, Day 28 #21): a part under one pixel at the page's top zoom cannot be seen there; it is left out before the
                         # tiles are cut and said with its count (the read-back then expects what was kept, not a BLOCK for what no zoom draws)
                         col, n_sub = _drop_subpixel(col, zmax_ml)
@@ -1650,17 +1651,23 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     if n_sub:
                         tl["dropped_subpixel"] = n_sub
                     for z_, r_ in ((tl.get("lod") or {}).get("report") or {}).items():
-                        if r_["area_kept"] < lod_.KEEP_AREA_MIN:     # MAP-WEB-018 extended: the share of the footprint area each zoom keeps
+                        if ("length_kept" in r_ and r_["length_kept"] < lod_.LINE_KEEP_MIN      # 5.14.0 (C8): a line network's level of detail,
+                                and z_ >= fit_ml - 1):                                                # said at the zooms the page is read at
+                            findings.append(finding("MAP-WEB-018", "INFO", f"layer '{d['id']}': at zoom {z_ + 1} its joined lines keep {r_['length_kept']:.0%} of "
+                                                    "the network's length; the parts shorter than a quarter of a pixel there show from the zoom where they are longer",
+                                                    {"layer": d["id"], "zoom": z_ + 1, "length_kept": r_["length_kept"]}))
+                        if r_.get("area_kept", 1.0) < lod_.KEEP_AREA_MIN:     # MAP-WEB-018 extended: the share of the footprint area each zoom keeps
                             findings.append(finding("MAP-WEB-018", "WARN", f"layer '{d['id']}': at zoom {z_ + 1} its blocks keep {r_['area_kept']:.1%} of the footprint "
                                                     f"area (under {lod_.KEEP_AREA_MIN:.0%}); raise extrude.merge_gap_m or min_zoom",
                                                     {"layer": d["id"], "zoom": z_ + 1, "area_kept": r_["area_kept"]}))
                     tl["b64"] = wml.b64_file(tl["path"])
-                    if int(tl.get("zmin", zmin_ml)) > zmin_ml:
-                        # 4.1.0 (Day 24, D24-16): never silent: a tiled layer that starts above the page's own zoom is blank until one zooms in
+                    if int(tl.get("zmin", zmin_ml)) > max(zmin_ml, fit_ml):
+                        # 4.1.0 (Day 24, D24-16): never silent: a tiled layer that starts above the zoom the page opens at is blank until one
+                        # zooms in (5.14.0: judged at the opening zoom, the fit; a line network's level of detail starts at or below it)
                         findings.append(finding("MAP-WEB-047", "WARN", f"layer '{d['id']}' shows from zoom {int(tl['zmin']) + 1}; the page opens at "
-                                                f"zoom {zmin_ml + 1}, where it draws nothing until the reader zooms in. Simplify it, clip it, or "
+                                                f"zoom {fit_ml + 1}, where it draws nothing until the reader zooms in. Simplify it, clip it, or "
                                                 "set webmap.min_zoom to the layer's zoom", {"layer": d["id"], "starts": int(tl["zmin"]) + 1,
-                                                                                              "page": zmin_ml + 1}))
+                                                                                              "page": fit_ml + 1}))
                     tiles[d["id"]] = tl
                     notes += tl["notes"]
                     notes.append(f"layer '{d['id']}': {n:,} features go into the page as PMTiles ({tl['bytes'] / 1048576:.1f} MB, zooms {tl['zmin'] + 1} to {tl['zmax'] + 1})")

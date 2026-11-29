@@ -181,6 +181,37 @@ def to_display(b_ll, crs) -> tuple:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+def _grown(b, k: float):
+    cx, cy, w, h = _cwh(b)
+    return (cx - w * k / 2, cy - h * k / 2, cx + w * k / 2, cy + h * k / 2)
+
+
+def _union(bs):
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+
+
+def prefetch_imagery(spec_path, windows_ll: list) -> dict | None:
+    """5.14.0 (E2 finished): the MapSpec's library picture read once for every render's window (each grown by the build's own tenth all round),
+    so each stop and the wide render cut theirs from it. -> {entry, pixels, cached} or None (no library picture, or past the union's size)."""
+    import imagery
+    s = gc.load_mapspec(Path(spec_path))
+    ly = next((ly for ly in s.get("layers") or [] if str(ly.get("role")) == "raster" and str((ly.get("source") or {}).get("type")) == "ref"
+               and imagery.stac_block(str((ly.get("source") or {}).get("id"))) is not None), None)
+    if ly is None or not windows_ll:
+        return None
+    wins = []
+    for w in windows_ll:
+        pad = 0.1 * max(w[2] - w[0], w[3] - w[1])
+        wins.append([w[0] - pad, w[1] - pad, w[2] + pad, w[3] + pad])
+    try:
+        r = imagery.prefetch_union(str(ly["source"]["id"]), wins, dict(ly["source"]))
+    except imagery.ImageryError:
+        return None
+    if r is None:
+        return None
+    return {"entry": str(ly["source"]["id"]), "pixels": (r["record"].get("grid") or {}).get("pixels"), "cached": bool(r["record"].get("cached"))}
+
+
 def to_lonlat(b, crs) -> list:
     from pyproj import Transformer
     tr = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
@@ -418,6 +449,8 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view
     recs = []
     stops = [i for i, v in enumerate(doc["views"]) if v["stop"]]
+    pre = prefetch_imagery(spec_path, [to_lonlat(_grown(views_disp[i], OVERSIZE), crs) for i in stops]
+                           + [to_lonlat(_grown(_union(views_disp), 1.1), crs)])
     for i in stops:
         b = views_disp[i]
         cx, cy, w, h = _cwh(b)
@@ -491,7 +524,7 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         shutil.copytree(frames_dir, out_dir / f".{stem}-frames", dirs_exist_ok=True)
     shutil.rmtree(frames_dir, ignore_errors=True)
     rep = {"files": files, "seconds": seconds, "frames": n, "fps": fps, "size": [W, H], "views": [v["id"] for v in doc["views"]],
-           "stops": len(stops), "renders": len(recs) + 2, "captions": caps, "chart": bool(chart), "findings": fs,
+           "stops": len(stops), "renders": len(recs) + 2, "imagery_union": pre, "captions": caps, "chart": bool(chart), "findings": fs,
            "blocked": any(f["severity"] == "BLOCK" for f in fs)}
     return rep
 

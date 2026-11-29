@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -165,7 +166,15 @@ class RangeFile(io.RawIOBase):
         return self.pos
 
     def _fetch(self, a: int, b: int) -> bytes:
-        r = self.http.get(self.url, headers={"Range": f"bytes={a}-{b - 1}", "Accept-Encoding": "identity"}, max_bytes=b - a + 1024)
+        import ogc_http as oh
+        for attempt in range(3):          # 5.14.0 (the Day 7 rebuild): a range cut off mid-read (RemoteProtocolError) is asked again, twice
+            try:
+                r = self.http.get(self.url, headers={"Range": f"bytes={a}-{b - 1}", "Accept-Encoding": "identity"}, max_bytes=b - a + 1024)
+                break
+            except oh.ServiceError as ex:
+                if attempt == 2 or getattr(ex, "rule", None) != "MAP-SVC-010":
+                    raise
+                time.sleep(1.0 + attempt)
         if r.status not in (200, 206):
             raise OSError(f"HTTP {r.status} for a range of {self.url.rsplit('/', 1)[-1]}")
         data = r.content if r.status == 206 else r.content[a:b]

@@ -331,6 +331,57 @@ def lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, 
             "lod": {"top": top, "zooms": zs, "report": {z: report[z] for z in zs}}}
 
 
+LINE_LOD_BUDGET_BYTES = 16 * 1024 * 1024            # 5.14.0 (C8): a line network's archive; over it the lines are simplified harder, then start higher
+
+
+def line_lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, attribution: str | None,
+                        budget: int = LINE_LOD_BUDGET_BYTES) -> dict | None:
+    """5.14.0 (C8, Day 28 #22): a line layer too dense for a tile at the page's own zoom (a city's streets at city zoom) gets a level of detail
+    instead of starting zooms higher (MAP-WEB-047): every line from the zoom where they fit a tile, and below it `<id>_lod<z>`, the lines of
+    each style joined end to end and simplified for that zoom (lod.line_pyramid). None when every line already fits at the page's zoom."""
+    import lod
+    import tiles_out as to
+    gdf = collection_gdf(col)
+    g3 = gdf.to_crs("EPSG:3857")
+    top, _worst = to.dense_minzoom(g3, "line", zmin, zmax)
+    if top <= zmin:
+        return None
+    name = to.safe_layer_name(lid)
+    zs = list(range(zmin, top))
+    notes = []
+    for tol in (lod.LINE_TOL_PX, 1.0, 2.0, None):
+        if tol is None:                                    # still too large at two pixels: the level of detail starts a zoom higher
+            if len(zs) <= 1:
+                break
+            notes.append(f"layer '{lid}': the level of detail starts at zoom {zs[1] + 1} (page numbering), not {zs[0] + 1}, to keep the tiles under "
+                         f"{budget / 1048576:.0f} MB")
+            zs, tol = zs[1:], 2.0
+        lines, report = lod.line_pyramid(gdf, zs, tol_px=tol)
+        layers = {name: gdf}
+        zooms = {name: (top, max(top, zmax))}
+        for z in zs:
+            if len(lines[z]):
+                layers[f"{name}_lod{z}"] = lines[z]
+                zooms[f"{name}_lod{z}"] = (z, z)
+        path = scratch / f"{name}.pmtiles"
+        rep = to.write_pmtiles(layers, path, minzoom=min(v[0] for v in zooms.values()), maxzoom=max(v[1] for v in zooms.values()), simplify=True,
+                               attribution=attribution, name=lid, description=f"layer {lid} of a web map page", layer_zooms=zooms, check=False,
+                               mvt_limits=LOD_MVT_LIMITS, fixed_zooms=True)
+        if rep["bytes"] <= budget:
+            break
+    if len(rep["paths"]) != 1:
+        raise StyleError(f"layer '{lid}': GDAL's tiling call is not reachable here, so the layer cannot go into one PMTiles archive")
+    info = {k: {"features": int(v["features"]), "minzoom": int(v["minzoom"]), "maxzoom": int(v["maxzoom"]), "kind": v["kind"], "cluster": False,
+                "points": int(v["features"]), "lod": k != name} for k, v in rep["layers"].items()}
+    zs = [z for z in zs if f"{name}_lod{z}" in layers]
+    if zs:
+        notes.append(f"layer '{lid}': every line from zoom {top + 1}; below it, the lines of each class joined and simplified at zooms {zs[0] + 1} to {top} "
+                     "(page numbering), " + ", ".join(f"{report[z]['length_kept']:.0%} of the length at {z + 1}" for z in zs))
+    return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": None, "source_layer": name,
+            "zmin": min(i["minzoom"] for i in info.values()), "zmax": max(i["maxzoom"] for i in info.values()), "notes": notes,
+            "lod": {"top": top, "zooms": zs, "report": {z: report[z] for z in zs}, "kind": "line"}}
+
+
 def lod_style(layers: list[dict], source_layer: str, lod_info: dict) -> list[dict]:
     """The page's style for a layer with a pyramid: every style layer that reads `source_layer` starts at the top zoom, and a copy of it reads
     each `<source_layer>_lod<z>` at that zoom only (fills, outlines and extrusions alike)."""
@@ -386,6 +437,10 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
     import tiles_out as to
     if kind == "polygon" and lod_cfg and lod_cfg.get("lod") != "off":
         return lod_tile_layer(lid, col, zmin=zmin, zmax=zmax, scratch=scratch, attribution=attribution, cfg=lod_cfg)
+    if kind == "line" and not periods and (lod_cfg is None or lod_cfg.get("lod") != "off"):
+        r = line_lod_tile_layer(lid, col, zmin=zmin, zmax=zmax, scratch=scratch, attribution=attribution)      # 5.14.0 (C8)
+        if r is not None:
+            return r
     gdf = collection_gdf(col)
     notes = []
     name = to.safe_layer_name(lid)

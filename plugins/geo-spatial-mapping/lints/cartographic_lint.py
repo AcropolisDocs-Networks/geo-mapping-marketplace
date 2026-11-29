@@ -214,6 +214,12 @@ def check_007(report: dict) -> list[dict]:
             names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
             out.append(finding("MAP-CART-007", "WARN" if s.get("dropped_collision") else "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
                                "on the map; shorten the text, turn on leaders (labels: leaders: true) or move what covers it", s))
+        elif s.get("dropped_texts"):
+            # 5.14.0 (the Day 7 re-grade: Judkins Park's station name went missing among 19 without a word): a few names lost from a long
+            # list are said too, as a note
+            names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
+            out.append(finding("MAP-CART-007", "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
+                               "on the map; turn on leaders (labels: leaders: true) or move what covers it", s))
     return out
 
 

@@ -320,8 +320,15 @@ def via_summary_file(dataset, year, names, level, within, *, http=None, fs: list
         raise QueryError("the keyless Summary File route serves acs/acs5 only; register a census key for other datasets", "MAP-ACS-001")
     tables = sorted({n.split("_")[0] for n in names})
     level = level.replace("_", " ")
-    st = re.fullmatch(r"state:(\d{2})", str(within or "")).group(1) if within else None
-    prefix = LEVELS[level] + (st or "")
+    # 5.14.0 (the Day 7 rebuild): `--in "state:53 county:033"` as the API takes it, not only a state (it raised AttributeError)
+    w = str(within or "")
+    m_st, m_co = re.search(r"state:(\d{2})", w), re.search(r"county:(\d{3})", w)
+    if within and not m_st:
+        raise QueryError(f"--in for the Summary File names a state (state:NN), with a county (county:NNN) where the level is inside one; not '{w}'",
+                         "MAP-ACS-001")
+    st = m_st.group(1) if m_st else None
+    co = m_co.group(1) if (m_co and level in ("county", "tract", "block group")) else ""
+    prefix = LEVELS[level] + (st or "") + (co if st else "")
     h = _http(http)
     frames = []
     for t in tables:

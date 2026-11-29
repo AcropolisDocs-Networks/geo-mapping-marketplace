@@ -1068,11 +1068,54 @@ def prepare_tiles(maps: list[dict], *, tier: str = "T1", http=None, env=None, sl
     return {"composites": len(groups), "tiles": total, "fetched": fetched, "findings": fs}
 
 
+def _has_library_picture(spec_path) -> bool:
+    import imagery
+    s = gc.load_mapspec(Path(spec_path))
+    return any(str(ly.get("role")) == "raster" and str((ly.get("source") or {}).get("type")) == "ref"
+               and imagery.stac_block(str((ly.get("source") or {}).get("id"))) is not None for ly in s.get("layers") or [])
+
+
+def prefetch_imagery(maps: list[dict], *, template=None, http=None) -> list[dict]:
+    """5.14.0 (E2 finished, Day 28 issue 19: a 10-page atlas read its picture page by page, 3.7 minutes a page): before the pages are built,
+    each page's imagery window is found by planning it up to the read (nothing fetched), and the pages that read the same picture with the same
+    settings get one read of their windows' union (imagery.prefetch_union). Each page's own read then cuts its window from it. -> findings."""
+    import imagery
+    if len(maps) < 2 or not _has_library_picture(maps[0]["spec"]):
+        return []
+    groups: dict = {}
+    for m in maps:
+        try:
+            got = imagery.layer_of_spec(m["spec"], template=template)
+        except imagery.ImageryError:
+            continue
+        key = (got["entry"], json.dumps(got.get("source") or {}, sort_keys=True, default=str))
+        groups.setdefault(key, []).append(list(got["bounds"]))
+    fs = []
+    for (eid, src_j), wins in groups.items():
+        if len(wins) < 2:
+            continue                                   # pages with their own dates (an atlas by time) each read their own picture
+        try:
+            r = imagery.prefetch_union(eid, wins, json.loads(src_j), http=http)
+        except imagery.ImageryError as ex:
+            fs.append(finding("MAP-ATL-011", "INFO", f"{eid}: the pages' pictures are read page by page ({str(ex).splitlines()[0][:200]})"))
+            continue
+        if r is None:
+            fs.append(finding("MAP-ATL-011", "INFO", f"{eid}: the {len(wins)} pages' windows together are past {imagery.UNION_MAX_PX:,} pixels a side at the "
+                              "finest cells a page needs, so each page reads its own picture"))
+        else:
+            px = (r["record"].get("grid") or {}).get("pixels") or []
+            fs.append(finding("MAP-ATL-011", "INFO", f"{eid}: one read of the {len(wins)} pages' windows together"
+                              + (f" ({px[0]:,} x {px[1]:,} pixels)" if len(px) == 2 else "") + "; each page is cut from it",
+                              {"entry": eid, "pages": len(wins), "cached": bool(r["record"].get("cached"))}))
+    return fs
+
+
 # ---------------------------------------------------------------------------------------------------------------- the whole run (the pipeline calls the pieces; this is the CLI path)
-def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list[str], *, brand=None, template=None) -> list[dict]:
+def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list[str], *, brand=None, template=None, http=None) -> list[dict]:
     import build_map as bm
     import map_plan as mp
     results = []
+    pre = prefetch_imagery(maps, template=template, http=http)          # 5.14.0: the pages' picture read once
     fmts = list(dict.fromkeys(["pdf"] + [f for f in formats if f in ("pdf", "png", "svg", "geopdf", "geotiff")]))     # 0.26.0: georeferenced pages too
     for m in maps:
         d = work / "maps" / m["slug"]
@@ -1091,6 +1134,8 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
             fs.append(g)
         ok = not res["blocked"]
         results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit")})
+    if pre and results:
+        results[0]["findings"] = pre + results[0]["findings"]
     return share_fit(results, work, fmts, brand=brand, template=template)
 
 
