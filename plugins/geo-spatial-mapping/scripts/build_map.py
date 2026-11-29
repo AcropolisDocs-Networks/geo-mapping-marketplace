@@ -286,7 +286,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if web:
         seen = {(f["id"], f["message"]) for f in findings}
         findings += [f for f in web.findings if (f["id"], f["message"]) not in seen]
-    dpi = float(plan.spec.get("export", {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 300)
+    dpi = mp.output_dpi(plan.spec, plan.tpl)
     try:
         opts = mx.options_from(plan.spec.get("export"), export_options)
     except mx.ExportError as ex:
@@ -543,11 +543,25 @@ def main(argv=None) -> int:
     ap.add_argument("--mode", choices=["print", "screen"], help=argparse.SUPPRESS)      # old name: print = light, screen = dark
     ap.add_argument("--draft", action="store_true", help="1.22.0: one small picture (<stem>_draft.png, 96 dpi) and the mute picture, in place of the full set: for looking and fixing")
     ap.add_argument("--no-mute", action="store_true", help="1.22.0: leave out <stem>_mute.png (the sheet without its words)")
+    ap.add_argument("--px", help="5.11.0 (J12): the PNG at a multiple of the template's default size, e.g. 2x (sets export.px_scale for this build)")
     mx.add_option_flags(ap)                                                               # M16: --transparent, --bleed, --crop-marks, --pdfa, --inkscape, --outline-text
     a = ap.parse_args(argv)
+    px_edit = None
+    if a.px:
+        try:
+            k = float(str(a.px).lower().rstrip("x"))
+        except ValueError:
+            print(f"build_map: --px takes a multiple such as 2x, not '{a.px}'", file=sys.stderr)
+            return gc.EXIT_USAGE
+        if not 1 <= k <= 4:
+            print("build_map: --px is between 1x and 4x", file=sys.stderr)
+            return gc.EXIT_USAGE
+
+        def px_edit(spec, k=k):
+            spec.setdefault("export", {})["px_scale"] = k
     try:
         res = build(a.spec, a.out, a.formats.split(",") if a.formats else None, brand=a.brand, template=a.template, strict=a.strict, mode=(mp.THEME_MODES[a.theme] if a.theme else a.mode),
-                    export_options=mx.option_flags(a), draft=a.draft, mute=not a.no_mute)
+                    export_options=mx.option_flags(a), draft=a.draft, mute=not a.no_mute, spec_edit=px_edit)
     except mp.PlanError as ex:
         print(f"build_map: {ex}", file=sys.stderr)
         return ex.code

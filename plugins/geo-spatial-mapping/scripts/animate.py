@@ -417,6 +417,21 @@ def xfade_graph(n: int, hold: float, fade: float, tail: str) -> str:
     return ";".join(parts) + f";[{cur}]{tail}"
 
 
+def write_holds(video: Path, labels: list[str], holds: list[float], fade: float = 0.0) -> Path:
+    """5.11.0 (F5, Day 28 eval): <video>.holds.json beside the MP4: when each view or period is on screen and when the picture is moving, so
+    the evaluator reads the middle of each hold (not a frame mid-dissolve) and knows which view a frame shows."""
+    rows, t = [], 0.0
+    for i, (lab, h) in enumerate(zip(labels, holds)):
+        moving = fade if (fade > 0 and i < len(holds) - 1) else 0.0
+        rows.append({"label": str(lab), "start": round(t, 3), "end": round(t + h - moving, 3)})
+        if moving:
+            rows.append({"label": f"{lab} to {labels[i + 1]}", "start": round(t + h - moving, 3), "end": round(t + h, 3), "transition": True})
+        t += h
+    p = Path(str(video) + ".holds.json")
+    p.write_text(json.dumps({"video": Path(video).name, "seconds": round(t, 3), "holds": rows}, indent=1), encoding="utf-8")
+    return p
+
+
 def write_mp4(frames, path: Path, hold: float, last_hold: float, meta: dict, bar: dict | None = None, fade: float = 0.0) -> dict:
     exe = ffmpeg_exe()
     if not exe:
@@ -748,6 +763,9 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
                               bar={"px": BAR_PX[size], "ink": tokens["neutral_ramp"][-1], "rect": bar_rect}, fade=fade)
                 rep["files"].append(m)
                 rep["findings"] += output_lint.check_mp4(str(p), (w, h), hold * (len(frames) - 1) + last_hold)
+                pm_ = [x.get("label") if isinstance(x, dict) else x for x in (meta.get("periods") or [])]
+                write_holds(p, [str(pm_[i] if i < len(pm_) and pm_[i] is not None else i + 1) for i in range(len(frames))],
+                            [hold] * (len(frames) - 1) + [last_hold], fade)
             except AnimateError as ex:
                 if FFMPEG_MISSING in str(ex):
                     rep["notes"].append(str(ex))

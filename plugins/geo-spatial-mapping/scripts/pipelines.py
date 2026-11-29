@@ -949,7 +949,8 @@ def plan_flythrough(inp: dict, opt: dict) -> dict:
         return {"network_requests": 0, "files_written": 0, "est_seconds": 0, "lines": [why]}
     try:
         w = fl.run(inp["page"], Path(opt.get("out") or Path(inp["page"]).parent), mode=_fly_mode(opt), layer=opt.get("path"), quality="draft",
-                   warmup_only=True, gl=str(opt.get("gl") or "auto"), duration=float(opt.get("duration") or 32))
+                   warmup_only=True, gl=str(opt.get("gl") or "auto"), duration=float(opt.get("duration") or 32),
+                   timeline=opt.get("timeline") or opt.get("keyframes"))
         spf = float(w["sec_per_frame"] or 3.0) * (1.0 if q == "draft" else 8.0)
     except Exception as ex:  # noqa: BLE001 - the card still says what would run
         return {"network_requests": 0, "files_written": 0, "est_seconds": 0, "lines": [f"the warm-up did not run ({str(ex)[:120]})"]}
@@ -962,7 +963,9 @@ def plan_flythrough(inp: dict, opt: dict) -> dict:
 
 
 def _fly_mode(opt: dict) -> str:
-    return "path" if opt.get("path") else ("chapters" if opt.get("chapters") else "orbit")
+    # 5.11.0 (C11, Day 28 #23): the story's timeline flies its own camera keyframes, as the map-story skill says
+    return ("path" if opt.get("path") else "chapters" if opt.get("chapters") else "slider" if opt.get("slider")
+            else "keyframes" if opt.get("keyframes") else "orbit")
 
 
 def stage_flythrough(c: Ctx) -> dict:
@@ -975,7 +978,8 @@ def stage_flythrough(c: Ctx) -> dict:
     r = fl.run(c.inputs["page"], out, mode=_fly_mode(c.options), layer=c.options.get("path"), duration=float(c.options.get("duration") or 32),
                fps=float(c.options.get("fps") or 25), size=str(c.options.get("size") or "1280x720"), marker=c.options.get("marker"),
                hud_on=str(c.options.get("hud") or "on") != "off", quality=q, resume=bool(c.options.get("resume", True)), gl=str(c.options.get("gl") or "auto"),
-               camera=c.options.get("camera"), lookahead_m=c.options.get("lookahead_m"), smooth_m=c.options.get("smooth_m"), rail_m=c.options.get("rail_m"))
+               camera=c.options.get("camera"), lookahead_m=c.options.get("lookahead_m"), smooth_m=c.options.get("smooth_m"), rail_m=c.options.get("rail_m"),
+               timeline=c.options.get("timeline") or c.options.get("keyframes"), poster=c.options.get("poster"), audio=c.options.get("audio"))
     for f_ in r.get("files") or []:
         c.add_file(Path(f_), "video")
     return {"ok": bool(r.get("ok")), "summary": f"{q} flythrough: {r.get('done', 0)} frames drawn, {r.get('skipped', 0)} kept, "
@@ -1890,7 +1894,9 @@ REGISTRY = {
         "inputs": {"page": "path to the 3D web page (.html)"},
         "options": {"path": "line layer to follow", "chapters": "bool", "orbit": "bool", "duration": "seconds (32)", "fps": "25", "size": "1280x720|1920x1080|1080x1350",
                     "marker": "layer", "hud": "on|off", "quality": "draft|final", "resume": "bool (true)", "gl": "auto|gpu|llvmpipe|swiftshader", "out": "folder",
-                    "camera": "street|neighbourhood|city (3.7.0)", "lookahead_m": "metres ahead in view (1500)", "smooth_m": "metres of smoothing (400)", "rail_m": "metres"},
+                    "camera": "street|neighbourhood|city (3.7.0)", "lookahead_m": "metres ahead in view (1500)", "smooth_m": "metres of smoothing (400)", "rail_m": "metres",
+                    "keyframes": "CAM.yaml: fly a timeline's camera keyframes (5.11.0)", "timeline": "a timeline file: story line, counters, poster (5.11.0)",
+                    "poster": "first|last|none (5.11.0)", "audio": "your own narration or sound file (5.11.0)", "slider": "bool: play the time slider"},
         "params": {"confirm_final": "bool: the draft was looked at; render the final"},
         "plan": plan_flythrough, "stages": [("flythrough", "Capture, composite the HUD and credits, encode", stage_flythrough)], "delivers": False,
     },

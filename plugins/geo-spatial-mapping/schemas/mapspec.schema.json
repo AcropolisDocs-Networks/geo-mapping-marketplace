@@ -24,37 +24,309 @@
     "template": {
       "description": "A template name (templates/<name>.yaml: landscape and portrait letter, tabloid and Arch D, A4 and A3 both ways, 16x9-slide, story, square-social, portrait-social (4:5, 1.2.0)), or a custom sheet {custom: {w_mm, h_mm}} from 100 to 1500 mm a side and at most 3:1, scaled from the nearest built-in template (M16).",
       "oneOf": [
-        {"type": "string"},
-        {"type": "object", "additionalProperties": false, "required": ["custom"],
-         "properties": {"custom": {"type": "object", "additionalProperties": false, "required": ["w_mm", "h_mm"],
-                                   "properties": {"w_mm": {"type": "number", "minimum": 100, "maximum": 1500},
-                                                  "h_mm": {"type": "number", "minimum": 100, "maximum": 1500}}}}}
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "custom"
+          ],
+          "properties": {
+            "custom": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "w_mm",
+                "h_mm"
+              ],
+              "properties": {
+                "w_mm": {
+                  "type": "number",
+                  "minimum": 100,
+                  "maximum": 1500
+                },
+                "h_mm": {
+                  "type": "number",
+                  "minimum": 100,
+                  "maximum": 1500
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "story": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["beats"],
+      "required": [
+        "beats"
+      ],
       "description": "2.0.0: one story, many formats (scripts/story.py, the map-story skill). A claim and its beats, written once; the web page's chapters, the video's timeline and captions, the panel sheet, the carousel and the slides are made from them. A beat is mostly a change in what stands out (its show: block); its line (say) is a caption of at most two lines and may be left out. Beat lines may state findings; the map's title stays subject-led",
       "properties": {
-        "claim": {"type": "string", "description": "the one thing the story shows (default: the message)"},
-        "outputs": {"type": "array", "uniqueItems": true, "items": {"enum": ["web", "video", "sheet", "slides", "carousel"]}, "description": "what story.py build makes (default web and sheet)"},
-        "web": {"type": "object", "additionalProperties": false, "description": "the story page's options when its chapters are the beats (as webmap.story's own)", "properties": {"cards": {"enum": ["compact", "full"]}, "navigation": {"enum": ["buttons", "scroll", "both"]}, "print_pictures": {"enum": ["on", "off", "first", true, false]}, "print_dpi": {"type": "integer", "minimum": 72, "maximum": 300}, "follow_time": {"type": "boolean"}}},
-        "counters": {"type": "array", "maxItems": 3, "description": "numbers that run with the video, read from the data at each beat: the count (or the sum of column) of the layer's features the beat highlights, or of all of them", "items": {"type": "object", "additionalProperties": false, "required": ["layer"], "properties": {"layer": {"type": "string"}, "text": {"type": "string", "description": "{v} where the number goes ('{v} sites')"}, "column": {"type": "string", "description": "add this column up in place of counting features"}, "format": {"type": "string", "description": "a Python format spec (default ,.0f)"}, "position": {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]}}}},
-        "beats": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object", "additionalProperties": false, "properties": {
-          "id": {"type": "string"},
-          "role": {"type": "string", "description": "establish | evidence | turn | so-what | close"},
-          "title": {"type": "string", "description": "a short heading (a chapter's, a slide's); default: the line cut at its first clause"},
-          "say": {"type": "string", "description": "the beat's line: a caption, 84 characters or fewer; may state a finding"},
-          "figure": {"type": ["string", "number"], "description": "the beat's key number, set large"},
-          "hold": {"type": "number", "minimum": 0.5, "maximum": 60, "description": "seconds the beat is held in a video (default: its line's reading time)"},
-          "show": {"type": "object", "additionalProperties": false, "properties": {
-            "view": {"oneOf": [{"const": "fit"}, {"type": "object", "additionalProperties": false, "properties": {"center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "zoom": {"type": "number", "minimum": 0, "maximum": 22}, "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "pitch": {"type": "number", "minimum": 0, "maximum": 85}, "bearing": {"type": "number", "minimum": -360, "maximum": 360}}}]},
-            "focus": {"type": "string", "description": "frame this layer (its highlighted features when the beat highlights it)"},
-            "layers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "the data layers shown (default: all)"},
-            "highlight": {"oneOf": [{"const": "auto"}, {"type": "object", "required": ["layer"], "additionalProperties": false, "properties": {"layer": {"type": "string"}, "auto": {"type": "boolean"}, "column": {"type": "string"}, "in": {"type": "array", "minItems": 1}, "min": {"type": "number"}, "max": {"type": "number"}, "top": {"type": "integer", "minimum": 1}, "rest": {"enum": ["dim", "fade", "neutral"]}, "rest_opacity": {"type": "number", "minimum": 0.05, "maximum": 0.95}}}]},
-            "time": {"type": ["string", "integer", "number"]},
-            "marks": {"type": "array", "items": {"type": "object", "required": ["type"]}, "description": "this beat's rings, arrows and brackets (elements.marks items), in place of the map's; drawn on the sheet, the carousel and the slides"}}}}}}
+        "claim": {
+          "type": "string",
+          "description": "the one thing the story shows (default: the message)"
+        },
+        "outputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "web",
+              "video",
+              "sheet",
+              "slides",
+              "carousel"
+            ]
+          },
+          "description": "what story.py build makes (default web and sheet)"
+        },
+        "web": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "the story page's options when its chapters are the beats (as webmap.story's own)",
+          "properties": {
+            "cards": {
+              "enum": [
+                "compact",
+                "full"
+              ]
+            },
+            "navigation": {
+              "enum": [
+                "buttons",
+                "scroll",
+                "both"
+              ]
+            },
+            "print_pictures": {
+              "enum": [
+                "on",
+                "off",
+                "first",
+                true,
+                false
+              ]
+            },
+            "print_dpi": {
+              "type": "integer",
+              "minimum": 72,
+              "maximum": 300
+            },
+            "follow_time": {
+              "type": "boolean"
+            }
+          }
+        },
+        "counters": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "numbers that run with the video, read from the data at each beat: the count (or the sum of column) of the layer's features the beat highlights, or of all of them",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "layer"
+            ],
+            "properties": {
+              "layer": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "description": "{v} where the number goes ('{v} sites')"
+              },
+              "column": {
+                "type": "string",
+                "description": "add this column up in place of counting features"
+              },
+              "format": {
+                "type": "string",
+                "description": "a Python format spec (default ,.0f)"
+              },
+              "position": {
+                "enum": [
+                  "top-left",
+                  "top-right",
+                  "bottom-left",
+                  "bottom-right"
+                ]
+              }
+            }
+          }
+        },
+        "beats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "description": "establish | evidence | turn | so-what | close"
+              },
+              "title": {
+                "type": "string",
+                "description": "a short heading (a chapter's, a slide's); default: the line cut at its first clause"
+              },
+              "say": {
+                "type": "string",
+                "description": "the beat's line: a caption, 84 characters or fewer; may state a finding"
+              },
+              "figure": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "the beat's key number, set large"
+              },
+              "hold": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 60,
+                "description": "seconds the beat is held in a video (default: its line's reading time)"
+              },
+              "show": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "view": {
+                    "oneOf": [
+                      {
+                        "const": "fit"
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "center": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          "zoom": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 22
+                          },
+                          "bbox": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "minItems": 4,
+                            "maxItems": 4
+                          },
+                          "pitch": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 85
+                          },
+                          "bearing": {
+                            "type": "number",
+                            "minimum": -360,
+                            "maximum": 360
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "focus": {
+                    "type": "string",
+                    "description": "frame this layer (its highlighted features when the beat highlights it)"
+                  },
+                  "layers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "uniqueItems": true,
+                    "description": "the data layers shown (default: all)"
+                  },
+                  "highlight": {
+                    "oneOf": [
+                      {
+                        "const": "auto"
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "layer"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "layer": {
+                            "type": "string"
+                          },
+                          "auto": {
+                            "type": "boolean"
+                          },
+                          "column": {
+                            "type": "string"
+                          },
+                          "in": {
+                            "type": "array",
+                            "minItems": 1
+                          },
+                          "min": {
+                            "type": "number"
+                          },
+                          "max": {
+                            "type": "number"
+                          },
+                          "top": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "rest": {
+                            "enum": [
+                              "dim",
+                              "fade",
+                              "neutral"
+                            ]
+                          },
+                          "rest_opacity": {
+                            "type": "number",
+                            "minimum": 0.05,
+                            "maximum": 0.95
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "time": {
+                    "type": [
+                      "string",
+                      "integer",
+                      "number"
+                    ]
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "description": "this beat's rings, arrows and brackets (elements.marks items), in place of the map's; drawn on the sheet, the carousel and the slides"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "focus": {
@@ -62,10 +334,31 @@
       "additionalProperties": false,
       "description": "0.18.0: the study area stands out. Under style.look auto a choropleth or grid that covers a region turns it on: the land outside the study area fades back (the page colour over it), the study area gets a soft shadow, and names outside it are drawn in a quieter neutral. Off under classic.",
       "properties": {
-        "mask": {"enum": ["auto", true, false, "none", "off", "on"], "description": "auto (default): on when a choropleth or grid layer is drawn; true: on (the named area, else the choropleth and grid layers, else, 2.3.0, the primary point and line layers); false: off. 4.2.0: none and off are read as false and on as true, like the other switches"},
-        "area": {"type": "string", "description": "the id of the polygon layer whose outline is the study area (default: the union of the choropleth and grid layers); 2.3.0: or a point or line layer, whose features (the highlighted ones, when it has a highlight) reach_mm round them are the study area"},
-        "reach_mm": {"type": "number", "exclusiveMinimum": 0, "maximum": 60, "description": "2.3.0: how far round a point or line subject the study area reaches, in sheet millimetres (default 6)"},
-        "lift": {"type": "boolean", "description": "a soft shadow under the study area (default: on for a region, off round a point or line subject)"}
+        "mask": {
+          "enum": [
+            "auto",
+            true,
+            false,
+            "none",
+            "off",
+            "on"
+          ],
+          "description": "auto (default): on when a choropleth or grid layer is drawn; true: on (the named area, else the choropleth and grid layers, else, 2.3.0, the primary point and line layers); false: off. 4.2.0: none and off are read as false and on as true, like the other switches"
+        },
+        "area": {
+          "type": "string",
+          "description": "the id of the polygon layer whose outline is the study area (default: the union of the choropleth and grid layers); 2.3.0: or a point or line layer, whose features (the highlighted ones, when it has a highlight) reach_mm round them are the study area"
+        },
+        "reach_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "description": "2.3.0: how far round a point or line subject the study area reaches, in sheet millimetres (default 6)"
+        },
+        "lift": {
+          "type": "boolean",
+          "description": "a soft shadow under the study area (default: on for a region, off round a point or line subject)"
+        }
       }
     },
     "style": {
@@ -73,13 +366,85 @@
       "additionalProperties": false,
       "description": "0.17.0: the map's look. auto (the default): class colours generated from the brand colour over the full range of tints and shades, context drawn lighter and thinner than the data, casings under data lines and points, point sizes by feature count; 0.22.0: auto resolves to a named look (focus: mask and lift on areas; clean: points and sites; network: roads fainter and a dot at each line end; terrain: heavier contours; surface: the context see-through over a surface); bold: everything a quarter larger with a wider ramp; dark: a dark ground with the ramp running up from it. classic: exactly the 0.16 look.",
       "properties": {
-        "look": {"enum": ["auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark"], "description": "auto (the default) picks focus, clean, network, terrain or surface from the map's main data (0.22.0); bold and dark only when asked for; classic is the 0.16 look"},
-        "subject_boost": {"enum": ["auto", "strong", "off", false], "description": "5.5.0 (Q-01): auto (default; off under the classic look): when the message names a line or point layer it is made the strongest mark (a line widened and cased, a raster that is not the subject stepped back, reference names a weight lighter); 5.6.0: the build measures the subject's share of the attention and, under 15%, draws it strong (wider again, the ground at 60% and the context at 75%); strong asks for that at once; off keeps the look's strengths"},
-        "hierarchy": {"enum": ["auto", "off", false], "description": "1.13.0: auto (the default; off under the classic look): the data layers the message names are drawn at full strength and the others quieter (each layer's emphasis); off: every layer at full strength"},
-        "pack": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$", "description": "1.4.0 (R2-PACK): the style pack (palette, type, ornaments, treatments) the whole map is built in; default (a normal map: the brand's palette and Inter) unless named. Fixed when the build starts: changing it builds the map again from its kept data"},
-        "treatments": {"type": "object", "additionalProperties": false, "description": "1.4.0 (R2-TREAT): treatments for this map whatever its pack; they override the pack's own key by key",
-          "properties": {"paper": {"type": ["object", "boolean"]}, "water_lining": {"type": ["object", "boolean"]}, "hill_glyphs": {"type": ["object", "boolean"]},
-                         "place_glyphs": {"type": ["object", "boolean"]}, "line_character": {"type": ["object", "boolean"]}, "grid": {"type": ["object", "boolean"]}}}
+        "look": {
+          "enum": [
+            "auto",
+            "classic",
+            "focus",
+            "clean",
+            "network",
+            "terrain",
+            "surface",
+            "bold",
+            "dark"
+          ],
+          "description": "auto (the default) picks focus, clean, network, terrain or surface from the map's main data (0.22.0); bold and dark only when asked for; classic is the 0.16 look"
+        },
+        "subject_boost": {
+          "enum": [
+            "auto",
+            "strong",
+            "off",
+            false
+          ],
+          "description": "5.5.0 (Q-01): auto (default; off under the classic look): when the message names a line or point layer it is made the strongest mark (a line widened and cased, a raster that is not the subject stepped back, reference names a weight lighter); 5.6.0: the build measures the subject's share of the attention and, under 15%, draws it strong (wider again, the ground at 60% and the context at 75%); strong asks for that at once; off keeps the look's strengths"
+        },
+        "hierarchy": {
+          "enum": [
+            "auto",
+            "off",
+            false
+          ],
+          "description": "1.13.0: auto (the default; off under the classic look): the data layers the message names are drawn at full strength and the others quieter (each layer's emphasis); off: every layer at full strength"
+        },
+        "pack": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,30}$",
+          "description": "1.4.0 (R2-PACK): the style pack (palette, type, ornaments, treatments) the whole map is built in; default (a normal map: the brand's palette and Inter) unless named. Fixed when the build starts: changing it builds the map again from its kept data"
+        },
+        "treatments": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "1.4.0 (R2-TREAT): treatments for this map whatever its pack; they override the pack's own key by key",
+          "properties": {
+            "paper": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "water_lining": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "hill_glyphs": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "place_glyphs": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "line_character": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            },
+            "grid": {
+              "type": [
+                "object",
+                "boolean"
+              ]
+            }
+          }
+        }
       }
     },
     "theme": {
@@ -109,22 +474,87 @@
     "asks": {
       "description": "4.2.0: what the person asked for that departs from a default (data/policy.yaml), each with their own words. A default-class setting changed with no entry here is reported as an unexplained deviation in every build. Write the person's words, never a reason of your own.",
       "oneOf": [
-        {"type": "array", "items": {"type": "object", "required": ["set", "words"], "additionalProperties": false, "properties": {
-          "set": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}], "description": "the MapSpec key the ask explains (theme, elements.title.placement, names.on) or a default's id from the policy"},
-          "words": {"type": "string", "minLength": 2, "description": "what the person said, as they said it"}}}},
-        {"type": "object", "additionalProperties": {"type": "string"}}
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "set",
+              "words"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  }
+                ],
+                "description": "the MapSpec key the ask explains (theme, elements.title.placement, names.on) or a default's id from the policy"
+              },
+              "words": {
+                "type": "string",
+                "minLength": 2,
+                "description": "what the person said, as they said it"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
       ]
     },
     "intent": {
-      "enum": ["site-map", "choropleth", "network", "terrain", "transit", "coverage", "comparison", "story", "explore", "art"],
+      "enum": [
+        "site-map",
+        "choropleth",
+        "network",
+        "terrain",
+        "transit",
+        "coverage",
+        "comparison",
+        "story",
+        "explore",
+        "art",
+        "access"
+      ],
       "description": "5.0.0: the kind of map (data/intents/): one word that sets the switches that belong together, names the data themes the map usually needs and says which checks do not apply. art is a map with its references taken away on purpose (no names, context, ground, legend, scale bar, north arrow or locator; the title and the logo stay). A default an intent sets is an explained deviation."
     },
     "outcome": {
-      "enum": ["explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke"],
+      "enum": [
+        "explain",
+        "compare",
+        "locate",
+        "inventory",
+        "monitor",
+        "explore",
+        "sequence",
+        "evoke"
+      ],
       "description": "4.2.0: what the map is for, in the eight words of the evaluation rubric: explain (one point), compare (a pattern across places), locate (find or place things), inventory (what is where, exactly), monitor (status at a glance), explore (a web map to dig into), sequence (a story over beats or time), evoke (the look is the point). The map evaluation reads it instead of guessing."
     },
     "secondary_outcome": {
-      "enum": ["explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke"],
+      "enum": [
+        "explain",
+        "compare",
+        "locate",
+        "inventory",
+        "monitor",
+        "explore",
+        "sequence",
+        "evoke"
+      ],
       "description": "4.2.0: a second purpose, weighted half as much as the first by the map evaluation"
     },
     "message": {
@@ -132,17 +562,74 @@
       "minLength": 8
     },
     "region": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "description": "3.0.0 (G-01): the place the map is about, resolved once to a geometry: the extent, the clip (ops: [{op: clip, layer: region}]), the H3 complete grid, the projection and the partitions every adapter fetches by",
       "properties": {
-        "admin": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}], "description": "ISO 3166-1 (KE) or ISO 3166-2 (US-WA, DE-BY) codes"},
-        "admin2": {"type": "object", "required": ["in", "names"], "properties": {"in": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}, "minItems": 1}}},
-        "place": {"type": "string", "description": "a named region (data/regions.yaml, or your own .geo-mapping/regions.yaml)"},
-        "file": {"type": "string"},
-        "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
-        "h3": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-        "buffer_km": {"type": "number", "exclusiveMinimum": 0},
-        "name": {"type": "string", "description": "the name the map uses for it (default: the gazetteer's or the admin areas')"}
+        "admin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "ISO 3166-1 (KE) or ISO 3166-2 (US-WA, DE-BY) codes"
+        },
+        "admin2": {
+          "type": "object",
+          "required": [
+            "in",
+            "names"
+          ],
+          "properties": {
+            "in": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "place": {
+          "type": "string",
+          "description": "a named region (data/regions.yaml, or your own .geo-mapping/regions.yaml)"
+        },
+        "file": {
+          "type": "string"
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "h3": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "buffer_km": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "name": {
+          "type": "string",
+          "description": "the name the map uses for it (default: the gazetteer's or the admin areas')"
+        }
       }
     },
     "extent": {
@@ -182,18 +669,67 @@
           "minimum": 0,
           "maximum": 50
         },
-        "crop": {"type": "boolean", "description": "1.14.0: true cuts the box to the map frame's shape (the longer side trimmed about its centre, no padding), so nothing outside the box is drawn; false (default) grows the box to the frame, which can show land past it (Antarctica under a world map on a 16:9 slide)"},
-        "fit": {"enum": ["auto", "overlay", "shrink"], "description": "1.3.0: how the map makes room for its elements. auto (default): move the map first, then slide elements whose position is auto, and shrink only when the elements together still cover more than fit_cover_pct of the focus area; overlay: move and slide, never shrink (MAP-SPEC-010 when over the limit); shrink: the 1.2.0 rule (1.5% of the data cells, strips, no move). style.look classic keeps shrink"},
-        "fit_cover_pct": {"type": "number", "minimum": 0, "maximum": 50, "description": "1.3.0: how much of the map's focus area (the focus.area layer, else the data) the map elements together may overlap before the map is shrunk (default 5)"},
-        "fit_pan_mm": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "1.3.0: a fixed move of the data on the sheet [right, down] in mm, set by an atlas or a sheet so every page or panel takes one fit"}
+        "crop": {
+          "type": "boolean",
+          "description": "1.14.0: true cuts the box to the map frame's shape (the longer side trimmed about its centre, no padding), so nothing outside the box is drawn; false (default) grows the box to the frame, which can show land past it (Antarctica under a world map on a 16:9 slide)"
+        },
+        "fit": {
+          "enum": [
+            "auto",
+            "overlay",
+            "shrink"
+          ],
+          "description": "1.3.0: how the map makes room for its elements. auto (default): move the map first, then slide elements whose position is auto, and shrink only when the elements together still cover more than fit_cover_pct of the focus area; overlay: move and slide, never shrink (MAP-SPEC-010 when over the limit); shrink: the 1.2.0 rule (1.5% of the data cells, strips, no move). style.look classic keeps shrink"
+        },
+        "fit_cover_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 50,
+          "description": "1.3.0: how much of the map's focus area (the focus.area layer, else the data) the map elements together may overlap before the map is shrunk (default 5)"
+        },
+        "fit_pan_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "1.3.0: a fixed move of the data on the sheet [right, down] in mm, set by an atlas or a sheet so every page or panel takes one fit"
+        }
       }
     },
-    "locale": {"enum": ["auto", "en-US", "en-GB", "iso"], "default": "auto", "description": "1.5.0: the date stamp's form: November 10, 2026 (en-US), 10 November 2026 (en-GB), 2026-11-10 (iso). auto: en-US in the US, Liberia and Myanmar, en-GB elsewhere (the country under the map's centre, data/countries.yaml); the brand may set its own default. Map text stays English"},
+    "locale": {
+      "enum": [
+        "auto",
+        "en-US",
+        "en-GB",
+        "iso"
+      ],
+      "default": "auto",
+      "description": "1.5.0: the date stamp's form: November 10, 2026 (en-US), 10 November 2026 (en-GB), 2026-11-10 (iso). auto: en-US in the US, Liberia and Myanmar, en-GB elsewhere (the country under the map's centre, data/countries.yaml); the brand may set its own default. Map text stays English"
+    },
     "crs": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "prefer": {"anyOf": [{"enum": ["utm", "state_plane", "state-plane", "national", "auto"]}, {"type": "string", "pattern": "^(EPSG|ESRI):[0-9]+$"}], "description": "0.15.0: with display auto on a local US map, state_plane picks the NAD83 State Plane zone that holds the whole extent (UTM, with a note, when the extent leaves one zone); utm is the default rule. 1.5.0: national (the default outside the US) takes the country's preset (data/national-crs.yaml) when the window is inside one country that has one, and ETRS89-LAEA (EPSG:3035) for a map across Europe; auto keeps the centred LAEA; an EPSG code is used as asked"},
+        "prefer": {
+          "anyOf": [
+            {
+              "enum": [
+                "utm",
+                "state_plane",
+                "state-plane",
+                "national",
+                "auto"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^(EPSG|ESRI):[0-9]+$"
+            }
+          ],
+          "description": "0.15.0: with display auto on a local US map, state_plane picks the NAD83 State Plane zone that holds the whole extent (UTM, with a note, when the extent leaves one zone); utm is the default rule. 1.5.0: national (the default outside the US) takes the country's preset (data/national-crs.yaml) when the window is inside one country that has one, and ETRS89-LAEA (EPSG:3035) for a map across Europe; auto keeps the centred LAEA; an EPSG code is used as asked"
+        },
         "display": {
           "type": "string"
         },
@@ -205,7 +741,12 @@
           "description": "Acknowledges that layers and the display CRS use different datums (for example WGS84 points on a NAD83 projection); at least 12 characters, copied into the methods note."
         },
         "clip_to": {
-          "enum": ["frame", "hemisphere", "none", "auto"],
+          "enum": [
+            "frame",
+            "hemisphere",
+            "none",
+            "auto"
+          ],
           "default": "auto",
           "description": "4.1.0 (Day 24, D24-08): lines in a projection with a far side (two-point equidistant, orthographic, azimuthal equidistant, near-sided perspective, gnomonic) are densified, split where a step jumps across the map and clipped to the frame (frame) or also cut at the horizon (hemisphere); none leaves them as they are. auto: frame for those projections, none otherwise."
         },
@@ -224,7 +765,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "print_width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "3.4.0: the width the map prints at when it is drawn larger and placed smaller (an inset): tile zoom and cap follow it"},
+        "print_width_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "3.4.0: the width the map prints at when it is drawn larger and placed smaller (an inset): tile zoom and cap follow it"
+        },
         "provider": {
           "enum": [
             "none",
@@ -264,7 +809,14 @@
           "pattern": "^(mbtiles|dir|pmtiles):.+",
           "description": "tiles you supply: mbtiles:FILE or dir:FOLDER of picture tiles (read by basemap_render, not by the build), or a vector tile file, pmtiles:FILE or a vector mbtiles:FILE (Protomaps, OpenMapTiles or Shortbread layers): the MapLibre web page draws it (M14) and a printed map reads it as its ground, in any projection (1.10.0)"
         },
-        "treatment": {"enum": ["none", "muted", "knockout"], "description": "0.20.0: how a tile basemap sits behind the data on a print map. muted (the default under style.look auto): desaturated and pulled toward the brand land colour; knockout: further still; none (the classic default): the tiles as fetched"},
+        "treatment": {
+          "enum": [
+            "none",
+            "muted",
+            "knockout"
+          ],
+          "description": "0.20.0: how a tile basemap sits behind the data on a print map. muted (the default under style.look auto): desaturated and pulled toward the brand land colour; knockout: further still; none (the classic default): the tiles as fetched"
+        },
         "opacity": {
           "type": "number",
           "minimum": 0,
@@ -273,7 +825,11 @@
         "attribution": {
           "type": "string"
         },
-        "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "0.16.0: the day a daily imagery basemap (nasa-gibs MODIS or VIIRS true colour) shows; two days ago when not given"},
+        "time": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "0.16.0: the day a daily imagery basemap (nasa-gibs MODIS or VIIRS true colour) shows; two days ago when not given"
+        },
         "terms_acknowledged": {
           "type": "boolean",
           "description": "older MapSpecs only (before 0.23.0): counts as the person's one acknowledgment for this map. New maps never set it: a customization beyond the defaults (OpenStreetMap's light-use servers) needs the acknowledgment the person makes once with map-services; a keyed provider needs only their key"
@@ -285,11 +841,29 @@
           "description": "the tile zoom for a print basemap, set outright (kept within the source's own zoom range). Leave unset to let basemap.detail choose."
         },
         "ground": {
-          "enum": ["auto", "us-tiger", "global-overture", "global-osm-simplified", "bundled-ne"],
+          "enum": [
+            "auto",
+            "us-tiger",
+            "global-overture",
+            "global-osm-simplified",
+            "bundled-ne"
+          ],
           "description": "1.5.0: the ground provider (data/ground-providers.yaml). auto (default): the finest provider whose coverage holds the whole window, whose scales include the map's and whose files are cached (MAP-GND-001); naming one restricts the choice to it, with Natural Earth when it cannot be drawn"
         },
         "bundled": {
-          "oneOf": [{"enum": ["auto", "none", "land", "full"]}, {"type": "boolean"}],
+          "oneOf": [
+            {
+              "enum": [
+                "auto",
+                "none",
+                "land",
+                "full"
+              ]
+            },
+            {
+              "type": "boolean"
+            }
+          ],
           "description": "1.21.0: what the bundled ground draws when no tiles do (provider none names no tile provider; it does not turn the bundled ground off). auto (default) and full: land, water and boundary lines under the relief or the context pack, as before; land: land and water without boundary lines; none: nothing bundled (no land, water, boundary lines or context pack), the map on the paper. true reads as full, false as none"
         },
         "ground_detail": {
@@ -304,7 +878,8 @@
           "description": "how a print basemap's zoom is chosen. legible: the highest zoom whose labels print at 6 pt or more (the default for a style with labels). sharp: the lowest zoom whose pixels reach the export dpi, capped at 200 (the default for a style without labels); labels then print at about 4 pt."
         },
         "prepared_as": {
-          "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,120}$",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,120}$",
           "description": "1.12.0: the name the prepared tile composite is kept under when it is not the map's own id; written by map-atlas (tiles=true) so pages that show one extent share one composite"
         },
         "scheme": {
@@ -329,35 +904,127 @@
             "type": "string"
           },
           "h3": {
-            "type": "object", "additionalProperties": false,
+            "type": "object",
+            "additionalProperties": false,
             "description": "2.6.0 (H-02, H-03, H-07): how an h3 source is rolled up and completed",
             "properties": {
-              "resolution": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 15}, {"const": "auto"}], "description": "auto: the finest grid whose cells are at least 0.8 mm wide on the page, never finer than the data (MAP-HEX-002 under 1.2 mm)"},
-              "by": {"type": "string", "description": "the column whose groups are counted (brandname, provider)"},
-              "group": {"type": "string", "description": "agg share: the one group whose share is drawn"},
-              "share_min": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "a group counts in a cell when it covers at least this share of the cell's children (default 0.5)"},
-              "agg": {"enum": ["count_groups", "share", "any", "all", "count", "sum", "mean", "max", "min"]},
-              "value_field": {"type": "string"},
-              "field": {"type": "string", "description": "the name of the rolled-up value (default: the layer's value_field, else value)"},
-              "complete": {"const": "region", "description": "every cell of the region at the resolution; cells with no data get the zero value"},
-              "mode": {"enum": ["centre", "intersect", "share"]},
-              "legend": {"type": "boolean", "description": "3.4.0 (Day 20 #18): false keeps an `empty: none` class out of the key (legend.note can say it)"}
+              "resolution": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 15
+                  },
+                  {
+                    "const": "auto"
+                  }
+                ],
+                "description": "auto: the finest grid whose cells are at least 0.8 mm wide on the page, never finer than the data (MAP-HEX-002 under 1.2 mm)"
+              },
+              "by": {
+                "type": "string",
+                "description": "the column whose groups are counted (brandname, provider)"
+              },
+              "group": {
+                "type": "string",
+                "description": "agg share: the one group whose share is drawn"
+              },
+              "share_min": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "description": "a group counts in a cell when it covers at least this share of the cell's children (default 0.5)"
+              },
+              "agg": {
+                "enum": [
+                  "count_groups",
+                  "share",
+                  "any",
+                  "all",
+                  "count",
+                  "sum",
+                  "mean",
+                  "max",
+                  "min"
+                ]
+              },
+              "value_field": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string",
+                "description": "the name of the rolled-up value (default: the layer's value_field, else value)"
+              },
+              "complete": {
+                "const": "region",
+                "description": "every cell of the region at the resolution; cells with no data get the zero value"
+              },
+              "mode": {
+                "enum": [
+                  "centre",
+                  "intersect",
+                  "share"
+                ]
+              },
+              "legend": {
+                "type": "boolean",
+                "description": "3.4.0 (Day 20 #18): false keeps an `empty: none` class out of the key (legend.note can say it)"
+              }
             }
           },
-          "empty": {"enum": ["outline", "none", "fill"], "description": "2.6.0 (H-08): how the zero (no data) class of a cells layer is drawn: an outline only (default for a complete H3 grid), not at all, or filled"},
-          "name": {"type": "string", "description": "the layer's name in the web page's Layers tab (1.1.0); else the legend label, a unique legend title, or the id in words"},
+          "empty": {
+            "enum": [
+              "outline",
+              "none",
+              "fill"
+            ],
+            "description": "2.6.0 (H-08): how the zero (no data) class of a cells layer is drawn: an outline only (default for a complete H3 grid), not at all, or filled"
+          },
+          "name": {
+            "type": "string",
+            "description": "the layer's name in the web page's Layers tab (1.1.0); else the legend label, a unique legend title, or the id in words"
+          },
           "source": {
             "type": "object",
-            "anyOf": [{"required": ["type"]}, {"required": ["cds"]}],
+            "anyOf": [
+              {
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "required": [
+                  "cds"
+                ]
+              }
+            ],
             "if": {
-              "properties": {"mode": {"const": "image"}},
-              "required": ["mode"]
+              "properties": {
+                "mode": {
+                  "const": "image"
+                }
+              },
+              "required": [
+                "mode"
+              ]
             },
             "then": {
-              "properties": {"protocol": {"enum": ["wms", "arcgis"]}}
+              "properties": {
+                "protocol": {
+                  "enum": [
+                    "wms",
+                    "arcgis"
+                  ]
+                }
+              }
             },
             "properties": {
-              "widen": {"type": "number", "minimum": 1, "maximum": 10, "description": "1.19.0: a library service layer is read for this many times the map window (a role: context layer on a web page: 2 by default, so a zoomed-out page still shows it)"},
+              "widen": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 10,
+                "description": "1.19.0: a library service layer is read for this many times the map window (a role: context layer on a web page: 2 by default, so a zoomed-out page still shows it)"
+              },
               "variant": {
                 "anyOf": [
                   {
@@ -379,9 +1046,29 @@
                 ],
                 "description": "a library entry's per-variant file (a state FIPS such as 04); 1.19.0: a list ([04, 35]) merges the variants into one layer, each row keeping its variant in _variant"
               },
-              "cds": {"type": "object", "required": ["job", "variable"], "additionalProperties": false,
-                      "properties": {"job": {"type": "string"}, "variable": {"type": "string"}, "time": {"type": ["string", "integer"]}},
-                      "description": "1.3.0: a fetched Copernicus CDS job's variable (and one time: its band), read as a raster layer; the job's record supplies the credit"},
+              "cds": {
+                "type": "object",
+                "required": [
+                  "job",
+                  "variable"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "job": {
+                    "type": "string"
+                  },
+                  "variable": {
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  }
+                },
+                "description": "1.3.0: a fetched Copernicus CDS job's variable (and one time: its band), read as a raster layer; the job's record supplies the credit"
+              },
               "type": {
                 "enum": [
                   "file",
@@ -395,22 +1082,96 @@
                 ],
                 "description": "3.4.0: osm fetches OpenStreetMap features by tag through Overpass (tags, bbox or the map's region; geometry picks points, lines or polygons), cached in data/osm/. 2.6.0: h3 reads a table of H3 cell ids (id_field) from path (a file or a glob), or from an adapter, and draws its cells (the layer's h3: block rolls them up); 3.1.0: adapter reads polygons from a data adapter that publishes by area (ofcom-connected-nations: councils with the share covered)"
               },
-              "id_field": {"type": "string", "description": "2.6.0, type h3: the column holding the cell ids (strings or 64-bit integers)"},
-              "path": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-              "layer": {"type": "string"},
-              "where": {"type": "string"},
-              "group_field": {"type": "string", "description": "2.6.0, type h3: the column the h3.by groups come from, when h3.by is not given"},
-              "adapter": {"type": "string", "description": "3.0.0 (G-11): a data adapter that fetches for the map's region, partition by partition (fcc-bdc-mobile; 3.1.0: bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations, opencellid, ookla-open-data). Its own options sit beside it: technology, use, level, environment, year, service, coverage, min_operators, metric, kind, quarter, radio"},
-              "technology": {"type": "string"},
-              "speed": {"type": "string"},
-              "environment": {"enum": ["outdoor", "stationary", "outdoor-stationary", "in-vehicle", "all"], "description": "3.4.0: FCC outdoor is environment codes 0 and 1; stationary 0 only; in-vehicle 1 only"},
-              "tags": {"type": "array", "items": {"type": "string"}, "description": "3.4.0, type osm: tag filters, one set per item (k=v, k=*, k!=v, k~regex; a comma joins filters that must all hold)"},
-              "query": {"type": "string", "description": "3.4.0, type osm: an Overpass QL query of your own instead of tags"},
-              "geometry": {"enum": ["points", "lines", "polygons"], "description": "3.4.0, type osm: which geometry of the answer the layer draws"},
-              "cache": {"type": "string", "description": "3.4.0, type osm: the folder the answer is cached in (default data/osm)"},
-              "extract": {"type": "string", "description": "5.4.0, type osm: read the tags from the day's Geofabrik extract instead of Overpass, for a region: auto (the region over the box) or a region id (us/arizona, kenya)"},
-              "as_of": {"type": "string"},
-              "providers": {"anyOf": [{"const": "all"}, {"type": "array", "items": {"type": "string"}}]},
+              "id_field": {
+                "type": "string",
+                "description": "2.6.0, type h3: the column holding the cell ids (strings or 64-bit integers)"
+              },
+              "path": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
+              "layer": {
+                "type": "string"
+              },
+              "where": {
+                "type": "string"
+              },
+              "group_field": {
+                "type": "string",
+                "description": "2.6.0, type h3: the column the h3.by groups come from, when h3.by is not given"
+              },
+              "adapter": {
+                "type": "string",
+                "description": "3.0.0 (G-11): a data adapter that fetches for the map's region, partition by partition (fcc-bdc-mobile; 3.1.0: bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations, opencellid, ookla-open-data). Its own options sit beside it: technology, use, level, environment, year, service, coverage, min_operators, metric, kind, quarter, radio"
+              },
+              "technology": {
+                "type": "string"
+              },
+              "speed": {
+                "type": "string"
+              },
+              "environment": {
+                "enum": [
+                  "outdoor",
+                  "stationary",
+                  "outdoor-stationary",
+                  "in-vehicle",
+                  "all"
+                ],
+                "description": "3.4.0: FCC outdoor is environment codes 0 and 1; stationary 0 only; in-vehicle 1 only"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "3.4.0, type osm: tag filters, one set per item (k=v, k=*, k!=v, k~regex; a comma joins filters that must all hold)"
+              },
+              "query": {
+                "type": "string",
+                "description": "3.4.0, type osm: an Overpass QL query of your own instead of tags"
+              },
+              "geometry": {
+                "enum": [
+                  "points",
+                  "lines",
+                  "polygons"
+                ],
+                "description": "3.4.0, type osm: which geometry of the answer the layer draws"
+              },
+              "cache": {
+                "type": "string",
+                "description": "3.4.0, type osm: the folder the answer is cached in (default data/osm)"
+              },
+              "extract": {
+                "type": "string",
+                "description": "5.4.0, type osm: read the tags from the day's Geofabrik extract instead of Overpass, for a region: auto (the region over the box) or a region id (us/arizona, kenya)"
+              },
+              "as_of": {
+                "type": "string"
+              },
+              "providers": {
+                "anyOf": [
+                  {
+                    "const": "all"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
               "mode": {
                 "enum": [
                   "image",
@@ -456,8 +1217,18 @@
                 "type": "string",
                 "description": "mode image: the CRS the picture is requested in (default EPSG:3857, which every server draws); it is warped into the map's own. 3.1.0, a LAS or LAZ file: its CRS when the header names none"
               },
-              "cell_m": {"type": "number", "exclusiveMinimum": 0, "description": "3.1.0, a LAS or LAZ file: the grid cell in metres (default 1)"},
-              "surface": {"enum": ["dtm", "dsm"], "description": "3.1.0, a LAS or LAZ file: dtm (ground and water points, the lowest a cell; the default) or dsm (every point but noise, the highest)"},
+              "cell_m": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "3.1.0, a LAS or LAZ file: the grid cell in metres (default 1)"
+              },
+              "surface": {
+                "enum": [
+                  "dtm",
+                  "dsm"
+                ],
+                "description": "3.1.0, a LAS or LAZ file: dtm (ground and water points, the lowest a cell; the default) or dsm (every point but noise, the highest)"
+              },
               "legend": {
                 "type": "boolean",
                 "description": "mode image: false leaves the service's legend out of the map legend"
@@ -469,20 +1240,80 @@
             },
             "allOf": [
               {
-                "if": {"properties": {"type": {"const": "geocode"}}, "required": ["type"]},
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "geocode"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
                 "then": {
                   "description": "a table of site, venue or business addresses geocoded into points (M13, map_sources.load_geocode); the points and the geocoding record are cached in the working folder, so a rebuild sends no request",
-                  "required": ["table", "address"],
+                  "required": [
+                    "table",
+                    "address"
+                  ],
                   "properties": {
-                    "table": {"type": "string", "description": "CSV, TSV or XLSX beside the MapSpec (or an absolute path)"},
-                    "address": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}], "description": "one full-address column, or street, city, state, ZIP columns in that order"},
-                    "provider": {"enum": ["census", "nominatim"], "default": "census"},
-                    "purpose": {"enum": ["sites", "venues", "businesses"], "description": "required by the privacy gate (MAP-SVC-035); private individuals' addresses are never geocoded"},
-                    "country": {"type": "string", "default": "us"},
-                    "terms_acknowledged": {"type": "boolean", "description": "older MapSpecs only (before 0.23.0): counts as the one acknowledgment for this map. Nominatim is a customization: the person makes the acknowledgment once with map-services (MAP-SVC-036)"},
-                    "id_column": {"type": "string", "description": "the column that names each row in the unmatched list"},
-                    "sheet": {"type": ["string", "integer"], "description": "XLSX sheet"},
-                    "refresh": {"type": "boolean", "description": "geocode again instead of reading the cached result"}
+                    "table": {
+                      "type": "string",
+                      "description": "CSV, TSV or XLSX beside the MapSpec (or an absolute path)"
+                    },
+                    "address": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "minItems": 1
+                        }
+                      ],
+                      "description": "one full-address column, or street, city, state, ZIP columns in that order"
+                    },
+                    "provider": {
+                      "enum": [
+                        "census",
+                        "nominatim"
+                      ],
+                      "default": "census"
+                    },
+                    "purpose": {
+                      "enum": [
+                        "sites",
+                        "venues",
+                        "businesses"
+                      ],
+                      "description": "required by the privacy gate (MAP-SVC-035); private individuals' addresses are never geocoded"
+                    },
+                    "country": {
+                      "type": "string",
+                      "default": "us"
+                    },
+                    "terms_acknowledged": {
+                      "type": "boolean",
+                      "description": "older MapSpecs only (before 0.23.0): counts as the one acknowledgment for this map. Nominatim is a customization: the person makes the acknowledgment once with map-services (MAP-SVC-036)"
+                    },
+                    "id_column": {
+                      "type": "string",
+                      "description": "the column that names each row in the unmatched list"
+                    },
+                    "sheet": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "description": "XLSX sheet"
+                    },
+                    "refresh": {
+                      "type": "boolean",
+                      "description": "geocode again instead of reading the cached result"
+                    }
                   }
                 }
               }
@@ -510,26 +1341,266 @@
           "bivariate": {
             "type": "object",
             "description": "role choropleth only (M15): shade two fields at once on a 3 x 3 (classes: 3) or 2 x 2 grid of colours computed from the brand's diverging ramp. x and y are a field name or {field, title, method, breaks, format, rounding}; patterns: auto (default) | true | false hatches the rows when colour alone fails the CVD check; swap_colors: true exchanges the hues. No value_field is needed.",
-            "required": ["x", "y"],
+            "required": [
+              "x",
+              "y"
+            ],
             "properties": {
-              "x": {"anyOf": [{"type": "string"}, {"type": "object", "required": ["field"]}]},
-              "y": {"anyOf": [{"type": "string"}, {"type": "object", "required": ["field"]}]},
-              "classes": {"enum": [2, 3]},
-              "patterns": {"anyOf": [{"type": "boolean"}, {"const": "auto"}]},
-              "swap_colors": {"type": "boolean"}
+              "x": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "field"
+                    ]
+                  }
+                ]
+              },
+              "y": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "field"
+                    ]
+                  }
+                ]
+              },
+              "classes": {
+                "enum": [
+                  2,
+                  3
+                ]
+              },
+              "patterns": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "const": "auto"
+                  }
+                ]
+              },
+              "swap_colors": {
+                "type": "boolean"
+              }
             }
           },
-          "extrude": {"type": "object", "additionalProperties": false, "description": "a polygon layer drawn as 3D blocks on a 3D web page (M15): heights in metres above the ground; a slab at a height with at_field or at_m and slab_m (sector wedges at antenna height)", "properties": {"dissolve": {"enum": ["auto", "off"], "description": "1.19.0: auto (default): a large extruded layer with at most 2,000 distinct heights and classes (a square-bin or hexbin grid) is dissolved into one block per value and stays GeoJSON at every zoom; off: tiled as before (popups per block kept)"}, "moments": {"type": "array", "minItems": 2, "items": {"type": "string"}, "description": "1.19.0: numeric fields, one per moment (c0 .. cN, year ends): the page keeps each block's values so a timeline grow: block raises the bars through them in a flythrough (no dissolve)"}, "per_unit_m": {"type": "number", "exclusiveMinimum": 0, "description": "1.19.0: a bar chart: height = value_field (or height_field) x this many metres; the legend says the scale and MAP-WEB-024 does not read tall bars as a units mistake"}, "value_field": {"type": "string", "description": "1.19.0: with per_unit_m, the field the bars stand for"}, "unit": {"type": "string", "description": "1.19.0: with per_unit_m, the legend's word for one unit (collaborator)"}, "height_field": {"type": "string"}, "height_m": {"type": "number"}, "base_field": {"type": "string"}, "base_m": {"type": "number"}, "floors_field": {"type": "string"}, "floor_m": {"type": "number", "minimum": 1, "maximum": 10}, "default_m": {"type": "number"}, "at_field": {"type": "string"}, "at_m": {"type": "number"}, "slab_m": {"type": "number", "minimum": 0.5, "maximum": 50}, "lod": {"enum": ["auto", "off"], "description": "1.6.0: auto (default): a tiled layer carries every footprint from the top zoom (at most page zoom 16) and a level-of-detail pyramid of blocks below it; off: the 1.5.0 tiling"}, "merge_gap_m": {"type": "number", "minimum": 0, "maximum": 50, "description": "1.6.0: footprints this close (or half a pixel of the zoom, when wider) are dissolved into one block (default 1)"}, "height_band_m": {"type": "number", "exclusiveMinimum": 0, "description": "1.6.0: only footprints whose heights fall in the same band of this many metres are merged (default 3)"}, "lod_height": {"enum": ["max", "mean"], "description": "1.6.0: a block's height: its highest footprint (default) or the area-weighted mean"}, "min_zoom": {"anyOf": [{"const": "auto"}, {"type": "integer", "minimum": 1, "maximum": 17}], "description": "1.6.0: the lowest page zoom with blocks (auto: the page's minimum)"}, "opacity": {"type": "number", "minimum": 0.05, "maximum": 1, "description": "1.16.0: the blocks' opacity (default 0.92); a see-through roof or glass"}, "underside": {"type": "boolean", "description": "1.16.0: draw the underside of a block raised off the ground (a roof canopy, a deck) so it reads from below (default true)"}}},
-          "lod": {"type": "object", "additionalProperties": false, "description": "1.6.0: a level-of-detail pyramid for any large polygon layer on a web page (as extrude's lod keys)", "properties": {"lod": {"enum": ["auto", "off"], "description": "1.6.0: auto (default): a tiled layer carries every footprint from the top zoom (at most page zoom 16) and a level-of-detail pyramid of blocks below it; off: the 1.5.0 tiling"}, "merge_gap_m": {"type": "number", "minimum": 0, "maximum": 50, "description": "1.6.0: footprints this close (or half a pixel of the zoom, when wider) are dissolved into one block (default 1)"}, "height_band_m": {"type": "number", "exclusiveMinimum": 0, "description": "1.6.0: only footprints whose heights fall in the same band of this many metres are merged (default 3)"}, "lod_height": {"enum": ["max", "mean"], "description": "1.6.0: a block's height: its highest footprint (default) or the area-weighted mean"}, "min_zoom": {"anyOf": [{"const": "auto"}, {"type": "integer", "minimum": 1, "maximum": 17}], "description": "1.6.0: the lowest page zoom with blocks (auto: the page's minimum)"}}},
-          "mast": {"type": "object", "additionalProperties": false, "description": "a point layer of sites drawn as masts on a 3D web page (M15): a thin column to the antenna height, in metres above the ground", "properties": {"height_field": {"type": "string"}, "height_m": {"type": "number"}, "default_m": {"type": "number"}}},
+          "extrude": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "a polygon layer drawn as 3D blocks on a 3D web page (M15): heights in metres above the ground; a slab at a height with at_field or at_m and slab_m (sector wedges at antenna height)",
+            "properties": {
+              "dissolve": {
+                "enum": [
+                  "auto",
+                  "off"
+                ],
+                "description": "1.19.0: auto (default): a large extruded layer with at most 2,000 distinct heights and classes (a square-bin or hexbin grid) is dissolved into one block per value and stays GeoJSON at every zoom; off: tiled as before (popups per block kept)"
+              },
+              "moments": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "string"
+                },
+                "description": "1.19.0: numeric fields, one per moment (c0 .. cN, year ends): the page keeps each block's values so a timeline grow: block raises the bars through them in a flythrough (no dissolve)"
+              },
+              "per_unit_m": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "1.19.0: a bar chart: height = value_field (or height_field) x this many metres; the legend says the scale and MAP-WEB-024 does not read tall bars as a units mistake"
+              },
+              "value_field": {
+                "type": "string",
+                "description": "1.19.0: with per_unit_m, the field the bars stand for"
+              },
+              "unit": {
+                "type": "string",
+                "description": "1.19.0: with per_unit_m, the legend's word for one unit (collaborator)"
+              },
+              "height_field": {
+                "type": "string"
+              },
+              "height_m": {
+                "type": "number"
+              },
+              "base_field": {
+                "type": "string"
+              },
+              "base_m": {
+                "type": "number"
+              },
+              "floors_field": {
+                "type": "string"
+              },
+              "floor_m": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "default_m": {
+                "type": "number"
+              },
+              "at_field": {
+                "type": "string"
+              },
+              "at_m": {
+                "type": "number"
+              },
+              "slab_m": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 50
+              },
+              "lod": {
+                "enum": [
+                  "auto",
+                  "off"
+                ],
+                "description": "1.6.0: auto (default): a tiled layer carries every footprint from the top zoom (at most page zoom 16) and a level-of-detail pyramid of blocks below it; off: the 1.5.0 tiling"
+              },
+              "merge_gap_m": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 50,
+                "description": "1.6.0: footprints this close (or half a pixel of the zoom, when wider) are dissolved into one block (default 1)"
+              },
+              "height_band_m": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "1.6.0: only footprints whose heights fall in the same band of this many metres are merged (default 3)"
+              },
+              "lod_height": {
+                "enum": [
+                  "max",
+                  "mean"
+                ],
+                "description": "1.6.0: a block's height: its highest footprint (default) or the area-weighted mean"
+              },
+              "min_zoom": {
+                "anyOf": [
+                  {
+                    "const": "auto"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 17
+                  }
+                ],
+                "description": "1.6.0: the lowest page zoom with blocks (auto: the page's minimum)"
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 1,
+                "description": "1.16.0: the blocks' opacity (default 0.92); a see-through roof or glass"
+              },
+              "underside": {
+                "type": "boolean",
+                "description": "1.16.0: draw the underside of a block raised off the ground (a roof canopy, a deck) so it reads from below (default true)"
+              }
+            }
+          },
+          "lod": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "1.6.0: a level-of-detail pyramid for any large polygon layer on a web page (as extrude's lod keys)",
+            "properties": {
+              "lod": {
+                "enum": [
+                  "auto",
+                  "off"
+                ],
+                "description": "1.6.0: auto (default): a tiled layer carries every footprint from the top zoom (at most page zoom 16) and a level-of-detail pyramid of blocks below it; off: the 1.5.0 tiling"
+              },
+              "merge_gap_m": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 50,
+                "description": "1.6.0: footprints this close (or half a pixel of the zoom, when wider) are dissolved into one block (default 1)"
+              },
+              "height_band_m": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "1.6.0: only footprints whose heights fall in the same band of this many metres are merged (default 3)"
+              },
+              "lod_height": {
+                "enum": [
+                  "max",
+                  "mean"
+                ],
+                "description": "1.6.0: a block's height: its highest footprint (default) or the area-weighted mean"
+              },
+              "min_zoom": {
+                "anyOf": [
+                  {
+                    "const": "auto"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 17
+                  }
+                ],
+                "description": "1.6.0: the lowest page zoom with blocks (auto: the page's minimum)"
+              }
+            }
+          },
+          "mast": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "a point layer of sites drawn as masts on a 3D web page (M15): a thin column to the antenna height, in metres above the ground",
+            "properties": {
+              "height_field": {
+                "type": "string"
+              },
+              "height_m": {
+                "type": "number"
+              },
+              "default_m": {
+                "type": "number"
+              }
+            }
+          },
           "time": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["at"],
+            "required": [
+              "at"
+            ],
             "properties": {
-              "at": {"type": ["string", "integer"], "description": "the period to show: 2026-06, 2026-Q2, 2026, or a named period"},
-              "cumulative": {"type": "boolean", "description": "true: everything up to and including that period; false (default): that period only"},
-              "unit": {"enum": ["auto", "instant", "minute", "hour", "day", "month", "quarter", "year"]}
+              "at": {
+                "type": [
+                  "string",
+                  "integer"
+                ],
+                "description": "the period to show: 2026-06, 2026-Q2, 2026, or a named period"
+              },
+              "cumulative": {
+                "type": "boolean",
+                "description": "true: everything up to and including that period; false (default): that period only"
+              },
+              "unit": {
+                "enum": [
+                  "auto",
+                  "instant",
+                  "minute",
+                  "hour",
+                  "day",
+                  "month",
+                  "quarter",
+                  "year"
+                ]
+              }
             },
             "description": "1.0.0: a single map of one period of the layer's time_field (the atlas makes one map per period)"
           },
@@ -555,9 +1626,26 @@
             "description": "geoprocessing steps run on the layer after its join and repair, in order (geo_ops): a buffer, a clip by another layer, an overlay, a spatial join, nearest feature, population covered, a hex or grid aggregation. `layer:` and `clip_layer:` name another layer of this spec, which is loaded first. raster_zonal sums (or averages) a raster under each polygon; line_of_sight draws clear and obstructed links between sites over a bare-earth DEM; viewshed draws the ground visible from each site (M12). water (5.10.0) keeps the water inside each polygon from a water index (NDWI or MNDWI).",
             "items": {
               "type": "object",
-              "anyOf": [{"required": ["op"]}, {"required": ["as_of"]}],
+              "anyOf": [
+                {
+                  "required": [
+                    "op"
+                  ]
+                },
+                {
+                  "required": [
+                    "as_of"
+                  ]
+                }
+              ],
               "properties": {
-                "as_of": {"type": ["string", "integer"], "description": "1.3.0: short form of {op: as_of, date: DATE}"},
+                "as_of": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "description": "1.3.0: short form of {op: as_of, date: DATE}"
+                },
                 "op": {
                   "enum": [
                     "buffer",
@@ -610,7 +1698,8 @@
                     "trace_downstream",
                     "sample_along",
                     "sea_route",
-                    "water"
+                    "water",
+                    "class_share"
                   ]
                 },
                 "layer": {
@@ -742,7 +1831,10 @@
             ],
             "properties": {
               "table": {
-                "type": ["string", "object"],
+                "type": [
+                  "string",
+                  "object"
+                ],
                 "description": "a table file, or (1.3.0) {library: ENTRY_ID, params: {level, state, ...}, derive: {name: expression}}: a library values entry (an ACS table, the FCC BDC summary) fetched by its tool and cached"
               },
               "sheet": {
@@ -831,16 +1923,73 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["column"],
-                "anyOf": [{"required": ["in"]}, {"required": ["min"]}, {"required": ["max"]}, {"required": ["top"]}],
+                "required": [
+                  "column"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "in"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "min"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "top"
+                    ]
+                  }
+                ],
                 "description": "0.22.0: emphasis by contrast: the features chosen are drawn at full colour and a fifth larger; the rest of the layer is desaturated and drawn at 30 percent. Choose them with in: [values], or (1.13.0) min / max (numbers at or above / at or below; both for a range) or top: N (the N largest). rest: fade keeps the rest's own colours; rest_opacity sets its strength.",
-                "properties": {"column": {"type": "string"}, "in": {"type": "array", "minItems": 1}, "min": {"type": "number"}, "max": {"type": "number"},
-                               "top": {"type": "integer", "minimum": 1}, "rest": {"enum": ["dim", "fade", "neutral"]}, "rest_opacity": {"type": "number", "minimum": 0.05, "maximum": 0.95}}
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "in": {
+                    "type": "array",
+                    "minItems": 1
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "top": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "rest": {
+                    "enum": [
+                      "dim",
+                      "fade",
+                      "neutral"
+                    ]
+                  },
+                  "rest_opacity": {
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95
+                  }
+                }
               }
             ]
           },
           "emphasis": {
-            "enum": ["auto", "primary", "supporting", "background"],
+            "enum": [
+              "auto",
+              "primary",
+              "supporting",
+              "background"
+            ],
             "description": "1.13.0: how strongly the layer is drawn. primary: full strength; supporting: one see-through group at 55 percent; background: 30 percent. auto (the default): a layer named in the message (its id, legend title or label shares a word with it) is primary and the other auto layers are supporting, unless no layer is named. The legend key follows. style.hierarchy: off draws every layer at full strength."
           },
           "filter": {
@@ -891,7 +2040,11 @@
             "description": "repair the layer's geometry after loading (make_valid, geometry collections reduced to their polygons, lines or points, empty geometry dropped): the same repair as geo-convert --repair, logged with the area change. A repair that moves more than 1 percent of the area blocks the build (MAP-DATA-002) because it is a data problem to look at, not something to fix quietly."
           },
           "engine": {
-            "enum": ["auto", "pandas", "duckdb"],
+            "enum": [
+              "auto",
+              "pandas",
+              "duckdb"
+            ],
             "description": "M16: what runs this layer's large-table work: its join table read, the count_in, sum_in, spatial_join and grid ops, and a hexbin or grid role's cells. auto (the default) uses DuckDB above the row thresholds in duck_engine.AUTO_ROWS when it is installed; pandas keeps the plugin's own path; duckdb asks for DuckDB and falls back to pandas, with the reason in provenance, when a step cannot run there. The results are the same either way."
           },
           "group": {
@@ -919,7 +2072,21 @@
               "groups": {
                 "type": "array",
                 "description": "5.5.0 (D26-42): legend headings over the classes: [{label: 'To the Gulf of California', classes: [...]}, {label: 'Nowhere', classes: [...]}]",
-                "items": {"type": "object", "required": ["label", "classes"], "properties": {"label": {"type": "string"}, "classes": {"type": "array"}}}
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "classes"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "classes": {
+                      "type": "array"
+                    }
+                  }
+                }
               },
               "keep_absent": {
                 "type": "boolean",
@@ -949,6 +2116,20 @@
                   }
                 ],
                 "description": "the value a diverging palette turns on. auto: 0 when the values run below and above zero, else the median. A number is used as given. Not for a categorical method."
+              },
+              "ordered": {
+                "type": "boolean",
+                "description": "5.12.0: categories that are an ordered scale (walk-time bands) take one ramp of a brand anchor, its lightness stepping evenly; read so when order is given and every category is a band of numbers"
+              },
+              "strong": {
+                "enum": [
+                  "last",
+                  "first"
+                ],
+                "description": "5.12.0: which end of ordered categories is strongest (default last: the far end of a time-to map)"
+              },
+              "exception": {
+                "description": "5.12.0: the ordered category drawn in the brand's danger colour, beyond the ramp (a category, or true for the last)"
               }
             }
           },
@@ -1044,12 +2225,37 @@
                 "description": "ramp sequential: the continuous ramp starts at the land colour so low values fade into the ground (default true)"
               },
               "colors": {
-                "enum": ["publisher", "brand"],
+                "enum": [
+                  "publisher",
+                  "brand"
+                ],
                 "description": "ramp categorical, a library raster whose entry carries its publisher's class colours (land cover): publisher (default) draws those, brand the brand's categorical colours (5.2.0; the schema refused it until 5.3.0)"
               },
               "rgb": {
                 "description": "5.3.0: draw three bands as a colour picture (red, green, blue), as they are, with no ramp and no legend: true for bands 1, 2, 3, or the three band numbers ([4, 1, 2]). Taken for granted for satellite and aerial imagery fetched by the build",
-                "oneOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 3, "maxItems": 3}]
+                "oneOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              },
+              "treatment": {
+                "enum": [
+                  "auto",
+                  "muted",
+                  "natural"
+                ],
+                "default": "auto",
+                "description": "5.12.0: auto mutes imagery that is the ground under data layers (about 60% less colour, lifted toward the page; the classic look keeps it); natural keeps the picture's own colours; muted always mutes"
               }
             }
           },
@@ -1058,11 +2264,32 @@
             "additionalProperties": false,
             "description": "role hillshade: relief drawn in two brand neutrals; one low sun with cast shadows on request (1.19.0)",
             "properties": {
-              "azimuth": {"type": "number", "minimum": 0, "maximum": 360, "description": "1.19.0: one sun, clockwise from north (with altitude); multidirectional turns off unless asked"},
-              "altitude": {"type": "number", "minimum": 1, "maximum": 90, "description": "1.19.0: the sun's height above the horizon in degrees (default 45); a low sun (10 to 25) for a dramatic relief"},
-              "multidirectional": {"type": "boolean", "description": "1.19.0: the default blend of 225, 270, 315 and 360 degrees (true when no azimuth or altitude is given)"},
-              "cast_shadows": {"type": "boolean", "description": "1.19.0: with one sun, shadows thrown by higher ground toward the sun (a march from every cell), softened at the edge"},
-              "max_px": {"type": "integer", "minimum": 256, "maximum": 4096, "description": "1.19.0: the relief picture's longer side (default 2048)"},
+              "azimuth": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 360,
+                "description": "1.19.0: one sun, clockwise from north (with altitude); multidirectional turns off unless asked"
+              },
+              "altitude": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 90,
+                "description": "1.19.0: the sun's height above the horizon in degrees (default 45); a low sun (10 to 25) for a dramatic relief"
+              },
+              "multidirectional": {
+                "type": "boolean",
+                "description": "1.19.0: the default blend of 225, 270, 315 and 360 degrees (true when no azimuth or altitude is given)"
+              },
+              "cast_shadows": {
+                "type": "boolean",
+                "description": "1.19.0: with one sun, shadows thrown by higher ground toward the sun (a march from every cell), softened at the edge"
+              },
+              "max_px": {
+                "type": "integer",
+                "minimum": 256,
+                "maximum": 4096,
+                "description": "1.19.0: the relief picture's longer side (default 2048)"
+              },
               "opacity": {
                 "type": "number",
                 "minimum": 0,
@@ -1113,8 +2340,25 @@
           }
         },
         "allOf": [
-          {"description": "2.1.0 (Day 19 issue 9): a layer the map draws needs a role; a draw: false helper may leave it out (it is read as polygons)",
-           "if": {"properties": {"draw": {"const": false}}, "required": ["draw"]}, "then": {}, "else": {"required": ["role"]}},
+          {
+            "description": "2.1.0 (Day 19 issue 9): a layer the map draws needs a role; a draw: false helper may leave it out (it is read as polygons)",
+            "if": {
+              "properties": {
+                "draw": {
+                  "const": false
+                }
+              },
+              "required": [
+                "draw"
+              ]
+            },
+            "then": {},
+            "else": {
+              "required": [
+                "role"
+              ]
+            }
+          },
           {
             "if": {
               "properties": {
@@ -1185,11 +2429,37 @@
       "additionalProperties": false,
       "description": "Place, water and admin names from the bundled Natural Earth 10m gazetteer, drawn after the data labels (lower priority) and tiered by the map's scale. On for every template; `elements.names: {on: false}` is the same toggle.",
       "properties": {
-        "ink": {"enum": ["uniform", "adaptive"], "description": "2.6.0 (V-06): uniform (default): one dark ink with a page-colour halo over every class, the halo wider over dark ones; adaptive: the ink follows the colour under each name (2.5 and before)"},
-        "message_places": {"type": "boolean", "description": "3.0.0 (G-08): places the message names are labelled at any scale tier (default true)"},
-        "near_subject": {"type": "boolean", "description": "5.5.0 (Q-02): when the message names a line or point layer, place names far from it are left out unless the message names them (default true)"},
-        "near_subject_mm": {"type": "number", "exclusiveMinimum": 0, "description": "5.5.0: how far from the subject names are kept, on the sheet (default 22% of the frame's diagonal; twice that is the cut-off)"},
-        "marine": {"oneOf": [{"type": "boolean"}, {"const": "auto"}], "description": "5.5.0 (Q-02): seas, gulfs, straits, islands and peninsulas (Natural Earth): auto (default) when the subject is at sea"},
+        "ink": {
+          "enum": [
+            "uniform",
+            "adaptive"
+          ],
+          "description": "2.6.0 (V-06): uniform (default): one dark ink with a page-colour halo over every class, the halo wider over dark ones; adaptive: the ink follows the colour under each name (2.5 and before)"
+        },
+        "message_places": {
+          "type": "boolean",
+          "description": "3.0.0 (G-08): places the message names are labelled at any scale tier (default true)"
+        },
+        "near_subject": {
+          "type": "boolean",
+          "description": "5.5.0 (Q-02): when the message names a line or point layer, place names far from it are left out unless the message names them (default true)"
+        },
+        "near_subject_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "5.5.0: how far from the subject names are kept, on the sheet (default 22% of the frame's diagonal; twice that is the cut-off)"
+        },
+        "marine": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "auto"
+            }
+          ],
+          "description": "5.5.0 (Q-02): seas, gulfs, straits, islands and peninsulas (Natural Earth): auto (default) when the subject is at sea"
+        },
         "on": {
           "type": "boolean",
           "default": true
@@ -1226,14 +2496,41 @@
         },
         "exclude": {
           "type": "array",
-          "description": "place names left off the map: a whole name, or a pattern with * and ? such as 'Fort *' (0.23.0), case ignored",
+          "description": "names never drawn (a client site that must not be named, a town the data layer already labels)",
           "items": {
             "type": "string"
-          },
-          "description": "names never drawn (a client site that must not be named, a town the data layer already labels)"
+          }
         },
-        "language": {"type": "string", "pattern": "^(auto|local|en|[a-z]{2,3}(-[A-Za-z0-9]{2,8})*)$", "description": "1.5.0: the names' language. auto: local names in Latin, Greek and Cyrillic scripts, English otherwise; local; en; or a BCP 47 code read from the source's name_<lang> column (Natural Earth name_el, name_ja, ...). A script with no font or shaper here falls back to English (MAP-LOC-003)"},
-        "second_line": {"enum": ["none", "local", "en"], "default": "none", "description": "1.5.0: a second, smaller line under each place name: the local name (when the first line is English) or the English one"}
+        "language": {
+          "type": "string",
+          "pattern": "^(auto|local|en|[a-z]{2,3}(-[A-Za-z0-9]{2,8})*)$",
+          "description": "1.5.0: the names' language. auto: local names in Latin, Greek and Cyrillic scripts, English otherwise; local; en; or a BCP 47 code read from the source's name_<lang> column (Natural Earth name_el, name_ja, ...). A script with no font or shaper here falls back to English (MAP-LOC-003)"
+        },
+        "second_line": {
+          "enum": [
+            "none",
+            "local",
+            "en"
+          ],
+          "default": "none",
+          "description": "1.5.0: a second, smaller line under each place name: the local name (when the first line is English) or the English one"
+        },
+        "neighbourhoods": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ]
+            }
+          ],
+          "default": "auto",
+          "description": "5.12.0: neighbourhood names (Overture divisions, ODbL) at city and local scale: auto draws them at 1:300,000 and larger (macrohoods; neighbourhoods too from 1:60,000), read once by ground_detail.py prepare --spec or hoods.py prepare"
+        }
       }
     },
     "context": {
@@ -1258,7 +2555,17 @@
           "description": "auto: full under point, line and proportional layers (site maps), water when a choropleth or polygon layer is present (roads off to keep the fills readable), none under a tile basemap composite; terrain: relief only (no vector context). full also draws relief on regional, metro and local sheets when a DEM is reachable or given (terrain); auto never does"
         },
         "roads": {
-          "oneOf": [{"type": "boolean"}, {"enum": ["tiger", "tiger-prisec"]}],
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "tiger",
+                "tiger-prisec"
+              ]
+            }
+          ],
           "description": "highways in a muted grey, only when the scale is larger than 1:5,000,000. true: the bundled Natural Earth roads (North America, highways); tiger: the Census TIGER primary roads, tiger-prisec: primary and secondary (US; fetched once into the library cache with ref_fetch.py, and the Natural Earth roads are drawn while they are not cached); 0.25.0"
         },
         "urban": {
@@ -1288,26 +2595,74 @@
         "on": {
           "type": "boolean"
         },
-        "entry": {"type": "string", "description": "5.5.0 (D26-09): the library entry a terrain.source file was fetched from; the relief is credited to it, not to the person"},
+        "entry": {
+          "type": "string",
+          "description": "5.5.0 (D26-09): the library entry a terrain.source file was fetched from; the relief is credited to it, not to the person"
+        },
         "source": {
           "type": "string",
           "description": "auto (by coverage: USGS 3DEP in the United States, the national bare-earth model in Canada (canada-mrdem), France (ign-rge-alti), Flanders (flanders-dhmv), Sweden (lantmateriet, with your free Geotorget login), Australia (ga-lidar-5m) and Japan (gsi-japan), ArcticDEM and REMA at the poles, the Copernicus DEM GLO-30 elsewhere, Terrarium last), any of those names, flanders-lidar (the DHMV II point cloud gridded at 1 m, named only), or the path of a DEM GeoTIFF or a LAS or LAZ point cloud (gridded to bare earth; nothing is fetched)"
         },
-        "crs": {"type": "string", "description": "3.1.0: the CRS of a LAS or LAZ file whose header names none (EPSG:31370 for Flanders tiles)"},
+        "crs": {
+          "type": "string",
+          "description": "3.1.0: the CRS of a LAS or LAZ file whose header names none (EPSG:31370 for Flanders tiles)"
+        },
         "terms_acknowledged": {
           "type": "boolean",
           "description": "older MapSpecs only (before 0.23.0); ignored: Terrarium is the default outside the US and its credit is printed for you"
         },
         "opacity": {
-          "anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"const": "auto"}],
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "const": "auto"
+            }
+          ],
           "description": "auto (2.5.0, the default): 0.35 under sparse data, 0.6 under a cells grid or an outline-only layer; or a number"
         },
-        "azimuth": {"type": "number", "minimum": 0, "maximum": 360, "description": "2.5.0 (T-07): one sun, from this direction (degrees clockwise from north)"},
-        "altitude": {"type": "number", "exclusiveMinimum": 0, "maximum": 90, "description": "2.5.0: the sun's height above the horizon in degrees"},
-        "cast_shadows": {"type": "boolean", "description": "2.5.0: shadows marched toward the sun (one sun only)"},
-        "multidirectional": {"type": "boolean", "description": "2.5.0: four suns (the default when neither azimuth nor altitude is given)"},
-        "max_px": {"type": "integer", "minimum": 256, "maximum": 4096, "description": "2.5.0: the relief picture's longer side"},
-        "bathymetry": {"oneOf": [{"type": "boolean"}, {"enum": ["gebco"]}], "description": "2.5.0 (T-10): the sea floor too, where the DEM has it (Terrarium); 3.1.0: gebco puts the GEBCO grid under the water and keeps the land's own DEM; by default water is masked with the map's own ocean and lakes and flat sea-level cells, and never shaded as land"},
+        "azimuth": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360,
+          "description": "2.5.0 (T-07): one sun, from this direction (degrees clockwise from north)"
+        },
+        "altitude": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 90,
+          "description": "2.5.0: the sun's height above the horizon in degrees"
+        },
+        "cast_shadows": {
+          "type": "boolean",
+          "description": "2.5.0: shadows marched toward the sun (one sun only)"
+        },
+        "multidirectional": {
+          "type": "boolean",
+          "description": "2.5.0: four suns (the default when neither azimuth nor altitude is given)"
+        },
+        "max_px": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 4096,
+          "description": "2.5.0: the relief picture's longer side"
+        },
+        "bathymetry": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "gebco"
+              ]
+            }
+          ],
+          "description": "2.5.0 (T-10): the sea floor too, where the DEM has it (Terrarium); 3.1.0: gebco puts the GEBCO grid under the water and keeps the land's own DEM; by default water is masked with the map's own ocean and lakes and flat sea-level cells, and never shaded as land"
+        },
         "exaggeration": {
           "anyOf": [
             {
@@ -1380,11 +2735,61 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "flythrough": {"type": "object", "additionalProperties": false, "description": "1.6.0: a video flown over the 3D web page, made through map-run's flythrough pipeline (draft first, the final after confirming)",
-          "properties": {"mode": {"enum": ["path", "chapters", "orbit"]}, "path": {"type": "string", "description": "the line layer to follow"},
-                         "duration": {"type": "number", "minimum": 2, "maximum": 600}, "fps": {"type": "number", "minimum": 5, "maximum": 60},
-                         "size": {"enum": ["1280x720", "1920x1080", "1080x1350"]}, "marker": {"type": "string"}, "hud": {"enum": ["on", "off"]},
-                         "smooth_m": {"type": "number", "minimum": 0}, "lookahead_m": {"type": "number", "minimum": 50}, "time_field": {"type": "string"}}},
+        "flythrough": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "1.6.0: a video flown over the 3D web page, made through map-run's flythrough pipeline (draft first, the final after confirming)",
+          "properties": {
+            "mode": {
+              "enum": [
+                "path",
+                "chapters",
+                "orbit"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "description": "the line layer to follow"
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 2,
+              "maximum": 600
+            },
+            "fps": {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 60
+            },
+            "size": {
+              "enum": [
+                "1280x720",
+                "1920x1080",
+                "1080x1350"
+              ]
+            },
+            "marker": {
+              "type": "string"
+            },
+            "hud": {
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "smooth_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "lookahead_m": {
+              "type": "number",
+              "minimum": 50
+            },
+            "time_field": {
+              "type": "string"
+            }
+          }
+        },
         "formats": {
           "type": "array",
           "items": {
@@ -1411,12 +2816,35 @@
           "maximum": 25,
           "description": "Print PDF: the page grows by this much on every side, the page colour runs into it, TrimBox and BleedBox are set (M16; 3 is usual)."
         },
-        "crop_marks": {"type": "boolean", "description": "Print PDF: crop marks on the paper outside the bleed (M16)."},
-        "transparent": {"enum": [false, true, "page", "all"], "description": "PNG: no page fill outside the map frame (true or page); all also drops the frame's own background (M16)."},
-        "pdfa": {"type": "boolean", "description": "PDF/A-2b (M16)."},
-        "inkscape": {"type": "boolean", "description": "SVG: the layer and furniture groups as Inkscape layers (M16)."},
-        "outline_text": {"type": "boolean", "description": "Also an SVG with every text drawn as Inter outlines, its words kept as each group's name and in the metadata (M16)."},
-        "social": {"type": "boolean", "description": "Also <stem>_social.png: 2160 px wide and under 5 MB for X and other social sites, full colour when it fits, else a 256-colour palette (1.2.0)."},
+        "crop_marks": {
+          "type": "boolean",
+          "description": "Print PDF: crop marks on the paper outside the bleed (M16)."
+        },
+        "transparent": {
+          "enum": [
+            false,
+            true,
+            "page",
+            "all"
+          ],
+          "description": "PNG: no page fill outside the map frame (true or page); all also drops the frame's own background (M16)."
+        },
+        "pdfa": {
+          "type": "boolean",
+          "description": "PDF/A-2b (M16)."
+        },
+        "inkscape": {
+          "type": "boolean",
+          "description": "SVG: the layer and furniture groups as Inkscape layers (M16)."
+        },
+        "outline_text": {
+          "type": "boolean",
+          "description": "Also an SVG with every text drawn as Inter outlines, its words kept as each group's name and in the metadata (M16)."
+        },
+        "social": {
+          "type": "boolean",
+          "description": "Also <stem>_social.png: 2160 px wide and under 5 MB for X and other social sites, full colour when it fits, else a 256-colour palette (1.2.0)."
+        },
         "data_package": {
           "type": "object"
         },
@@ -1431,6 +2859,12 @@
               "type": "string"
             }
           }
+        },
+        "px_scale": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "5.11.0 (J12): the PNG at this many times the template's default size, when export.dpi is not given (2 on portrait-social: 2,160 x 2,700 px). `build_map.py --px 2x` sets it for one build"
         }
       }
     },
@@ -1603,17 +3037,66 @@
           "additionalProperties": false,
           "description": "the time slider (M14): the layers with a time_field (or the field named here) are filtered to one period at a time; the legend classes stay fixed",
           "properties": {
-            "field": {"type": "string"},
-            "step": {"type": ["number", "string"], "description": "a number for a numeric field (default 1); for dates and times of day: auto (the default: month when the values span more than a month, day within a month, each distinct moment within a day, up to 400), instant, second, minute, hour, day, week, month, quarter or year"},
-            "mode": {"enum": ["period", "cumulative"]},
-            "play": {"type": "boolean"},
-            "interval_ms": {"type": "integer", "minimum": 200, "maximum": 10000},
-            "start": {"type": "integer", "minimum": 0},
-            "decimals": {"type": "integer", "minimum": 0, "maximum": 6, "description": "decimals of a numeric period in the playback label (1.1.0)"},
-            "format": {"type": "string", "description": "strftime format of a date period in the playback label (1.1.0)"},
-            "order": {"type": "array", "items": {"type": ["string", "number"]}, "minItems": 1, "description": "1.3.0: the order of named periods (\"Phase 1\", \"Phase 2\"); else the layer's time_order, else natural order. Values it leaves out are hidden while the slider is on (MAP-WEB-043)"},
-            "labels": {"type": "object", "additionalProperties": {"type": "string"}, "description": "1.3.0: {value: label} renames periods for display; a story chapter's time still names the value"},
-            "label_format": {"type": "string", "description": "1.3.0: the display of a numeric period, e.g. \"km {value:.1f}\"; only {value} with a format spec is allowed"}
+            "field": {
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "a number for a numeric field (default 1); for dates and times of day: auto (the default: month when the values span more than a month, day within a month, each distinct moment within a day, up to 400), instant, second, minute, hour, day, week, month, quarter or year"
+            },
+            "mode": {
+              "enum": [
+                "period",
+                "cumulative"
+              ]
+            },
+            "play": {
+              "type": "boolean"
+            },
+            "interval_ms": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 10000
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "decimals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6,
+              "description": "decimals of a numeric period in the playback label (1.1.0)"
+            },
+            "format": {
+              "type": "string",
+              "description": "strftime format of a date period in the playback label (1.1.0)"
+            },
+            "order": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "minItems": 1,
+              "description": "1.3.0: the order of named periods (\"Phase 1\", \"Phase 2\"); else the layer's time_order, else natural order. Values it leaves out are hidden while the slider is on (MAP-WEB-043)"
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "1.3.0: {value: label} renames periods for display; a story chapter's time still names the value"
+            },
+            "label_format": {
+              "type": "string",
+              "description": "1.3.0: the display of a numeric period, e.g. \"km {value:.1f}\"; only {value} with a format spec is allowed"
+            }
           }
         },
         "compare": {
@@ -1621,15 +3104,38 @@
           "additionalProperties": false,
           "description": "the swipe compare (M14): left layers show left of a draggable divider, right layers right of it; unlisted layers show on both sides",
           "properties": {
-            "left": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-            "right": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-            "left_label": {"type": "string"},
-            "right_label": {"type": "string"},
-            "position": {"type": "number", "minimum": 0.05, "maximum": 0.95}
+            "left": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "right": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "left_label": {
+              "type": "string"
+            },
+            "right_label": {
+              "type": "string"
+            },
+            "position": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 0.95
+            }
           }
         },
         "basemap_file": {
-          "enum": ["embed", "beside"],
+          "enum": [
+            "embed",
+            "beside"
+          ],
           "description": "a PMTiles basemap file (basemap.source: pmtiles:FILE) embedded in the page (default; files over 40 MB go beside it) or served beside it"
         },
         "search_field": {
@@ -1650,27 +3156,681 @@
         "confirm_publish": {
           "type": "boolean"
         },
-        "view": {"type": "object", "additionalProperties": false, "description": "the page's camera (M15): a pitch (0 to 85 degrees) or a bearing makes the page 3D (MapLibre)", "properties": {"pitch": {"type": "number", "minimum": 0, "maximum": 85}, "bearing": {"type": "number", "minimum": -360, "maximum": 360}}},
-        "3d": {"description": "3D on the MapLibre page (M15): terrain from the print relief's DEM, extruded layers, masts and line-of-sight links in the air; false keeps the page flat", "oneOf": [{"type": "boolean"}, {"type": "object", "additionalProperties": false, "properties": {"terrain": {"oneOf": [{"type": "boolean"}, {"type": "object", "additionalProperties": false, "properties": {"exaggeration": {"oneOf": [{"const": "auto"}, {"type": "number", "minimum": 0.1, "maximum": 10}]}, "max_mb": {"type": "number", "minimum": 0.5, "maximum": 12}}}]}, "exaggeration": {"oneOf": [{"const": "auto"}, {"type": "number", "minimum": 0.1, "maximum": 10}], "description": "auto: 1 on site and local maps, 1.5 on metro maps, 2 on coarser ones"}, "max_dem_mb": {"type": "number", "minimum": 0.5, "maximum": 12, "description": "the cap on the embedded terrain tiles (default 4 MB)"}, "toggle": {"type": "boolean", "description": "the 2D/3D button (default true)"}, "start": {"enum": ["3d", "2d"]}, "sky": {"oneOf": [{"enum": ["auto", "on", "off"]}, {"type": "boolean"}], "description": "1.6.0: a sky and haze from the page's colours above the horizon; auto (default) when the page's pitch is over 30 degrees"}}}]},
-        "frame": {"type": "object", "additionalProperties": false, "description": "the frame around the map (1.1.0, webmap-controls): one panel (title, story, legend, layers, details, about), one control rail, one playback dock, the brand chip and the credits corner; auto shows an element only when the page has content for it", "properties": {
-          "preset": {"enum": ["auto", "standard", "story", "minimal", "presentation", "embed"]},
-          "panel": {"type": "object", "additionalProperties": false, "properties": {"show": {"enum": ["on", "off", "auto", true, false]}, "side": {"enum": ["left", "right"]}, "width": {"type": "integer", "minimum": 320, "maximum": 440}, "start": {"enum": ["open", "collapsed"]}, "remember": {"type": "boolean"}, "tabs": {"type": "array", "items": {"enum": ["story", "legend", "layers", "details", "about"]}, "uniqueItems": true, "maxItems": 5}, "default_tab": {"enum": ["auto", "story", "legend", "layers", "details", "about"]}}},
-          "title_chip": {"enum": ["on", "off", "auto", true, false]},
-          "controls": {"type": "object", "additionalProperties": false, "description": "the control rail; reset view is always on", "properties": {"zoom": {"enum": ["on", "off", "auto", true, false]}, "compass": {"enum": ["on", "off", "auto", true, false]}, "dimension": {"enum": ["on", "off", "auto", true, false]}, "fullscreen": {"enum": ["on", "off", "auto", true, false]}}},
-          "playback": {"type": "object", "additionalProperties": false, "properties": {"show": {"enum": ["on", "off", "auto", true, false]}, "mode": {"enum": ["full", "slider", "hidden"]}, "position": {"enum": ["map", "panel"]}, "label": {"type": "string", "description": "the period as the dock shows it; tokens {start} {end} {value}, e.g. \"km {end}\""}, "speeds": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 16}}, "loop": {"type": "boolean"}, "autoplay": {"type": "boolean"}}},
-          "legend": {"type": "object", "additionalProperties": false, "properties": {"float": {"enum": ["on", "off", "auto", true, false]}, "toggles": {"type": "boolean"}}},
-          "brand": {"type": "object", "additionalProperties": false, "properties": {"show": {"enum": ["chip", "mark", "off"]}, "reason": {"type": "string"}, "co_brand": {"type": ["object", "null"], "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": "string"}, "url": {"type": "string"}, "logo_svg": {"type": "string"}}}}},
-          "attribution": {"description": "collapse: auto (each credit's own rule; a phone after the first interaction) or never; the corner cannot be switched off (MAP-WEB-031)", "type": ["object", "string", "boolean"], "properties": {"collapse": {"enum": ["auto", "never", "off"]}, "show": {}}},
-          "scale_bar": {"enum": ["on", "off", "auto", true, false]}, "locator": {"enum": ["on", "off", "auto", true, false]}, "search": {"enum": ["on", "off", "auto", true, false]}, "popups": {"enum": ["auto", "popup", "panel", "off"]},
-          "tools": {"type": "array", "uniqueItems": true, "items": {"enum": ["measure", "save_image", "print", "copy_link", "download"]}},
-          "shortcuts": {"enum": ["on", "off", "auto", true, false]}}},
-        "story": {"type": "object", "additionalProperties": false, "required": ["chapters"], "description": "a scrollytelling page (M15): one map and a column of chapters; each chapter flies the map to its view and shows its layers and period", "properties": {"chapters": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "properties": {"title": {"type": "string"}, "text": {"type": "string"}, "view": {"type": "object", "additionalProperties": false, "properties": {"center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "zoom": {"type": "number", "minimum": 0, "maximum": 22}, "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "pitch": {"type": "number", "minimum": 0, "maximum": 85}, "bearing": {"type": "number", "minimum": -360, "maximum": 360}}}, "layers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}, "time": {"type": ["string", "integer", "number"], "description": "a period of the time slider: a value in it (wins) or its label; an integer that is no value of the slider is read as an index (1.1.0)"}, "time_index": {"type": "integer", "minimum": 0, "description": "the period by its index on the slider (1.1.0)"}, "select": {"type": "object", "required": ["layer", "field", "in"], "properties": {"layer": {"type": "string"}, "field": {"type": "string"}, "in": {"type": "array", "minItems": 1}, "label": {"type": "string"}}}, "highlight": {"description": "2.0.0: what stands out in this chapter: the features picked on one layer at full strength, the rest of that layer faded; a chapter without one shows the map's own emphasis (MapLibre pages)", "allOf": [{"type": "object", "required": ["layer"], "additionalProperties": false, "properties": {"layer": {"type": "string"}, "auto": {"type": "boolean"}, "column": {"type": "string"}, "in": {"type": "array", "minItems": 1}, "min": {"type": "number"}, "max": {"type": "number"}, "top": {"type": "integer", "minimum": 1}, "rest": {"enum": ["dim", "fade", "neutral"]}, "rest_opacity": {"type": "number", "minimum": 0.05, "maximum": 0.95}}}]}, "figure": {"type": ["string", "number"], "description": "2.0.0: the chapter's key number"}, "marks": {"type": "array", "items": {"type": "object", "required": ["type"]}, "description": "2.3.0: the chapter's rings, arrows and brackets (elements.marks items), drawn over the page's map while the chapter is open, and so in a video flown over it"}}}},
-          "print_dpi": {"type": "integer", "minimum": 72, "maximum": 300, "description": "the resolution of a chapter's print picture when it goes into the page as a PNG (a chapter whose SVG is over 1.5 MB, usually because of relief): 96 by default, 150 for a print-quality page (each picture about 2.5 times the bytes); 0.25.0"},
-          "cards": {"enum": ["compact", "full"], "description": "compact (default): the active chapter expanded, the others one line; full: every chapter expanded (1.1.0)"},
-          "navigation": {"enum": ["buttons", "scroll", "both"], "description": "Previous/Next, the dots and the arrow keys (buttons, default), scrolling the Story tab, or both (1.1.0)"},
-          "follow_time": {"type": "boolean", "description": "playing the time slider activates the chapter whose period it reaches, and the camera flies to it (1.1.0)"},
-          "print_pictures": {"enum": ["on", "off", "first", true, false], "description": "a static picture per chapter for the print view (about 1.3 MB each on a 3D page): on, off or first (1.1.0)"}}},
-        "panel": {"type": "object", "additionalProperties": false, "required": ["fields"], "description": "a KPI side panel (M15): the fields of the clicked feature, or totals over a story chapter's selection; a joined table's columns count", "properties": {"title": {"type": "string"}, "hint": {"type": "string"}, "fields": {"type": "array", "minItems": 1, "items": {"oneOf": [{"type": "string"}, {"type": "object", "required": ["field"], "additionalProperties": false, "properties": {"field": {"type": "string"}, "label": {"type": "string"}, "unit": {"type": "string"}, "decimals": {"type": "integer", "minimum": 0, "maximum": 6}, "agg": {"enum": ["sum", "mean", "min", "max"]}}}]}}}}
+        "view": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "the page's camera (M15): a pitch (0 to 85 degrees) or a bearing makes the page 3D (MapLibre)",
+          "properties": {
+            "pitch": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 85
+            },
+            "bearing": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360
+            }
+          }
+        },
+        "3d": {
+          "description": "3D on the MapLibre page (M15): terrain from the print relief's DEM, extruded layers, masts and line-of-sight links in the air; false keeps the page flat",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "terrain": {
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "exaggeration": {
+                          "oneOf": [
+                            {
+                              "const": "auto"
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0.1,
+                              "maximum": 10
+                            }
+                          ]
+                        },
+                        "max_mb": {
+                          "type": "number",
+                          "minimum": 0.5,
+                          "maximum": 12
+                        }
+                      }
+                    }
+                  ]
+                },
+                "exaggeration": {
+                  "oneOf": [
+                    {
+                      "const": "auto"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    }
+                  ],
+                  "description": "auto: 1 on site and local maps, 1.5 on metro maps, 2 on coarser ones"
+                },
+                "max_dem_mb": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 12,
+                  "description": "the cap on the embedded terrain tiles (default 4 MB)"
+                },
+                "toggle": {
+                  "type": "boolean",
+                  "description": "the 2D/3D button (default true)"
+                },
+                "start": {
+                  "enum": [
+                    "3d",
+                    "2d"
+                  ]
+                },
+                "sky": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "auto",
+                        "on",
+                        "off"
+                      ]
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ],
+                  "description": "1.6.0: a sky and haze from the page's colours above the horizon; auto (default) when the page's pitch is over 30 degrees"
+                }
+              }
+            }
+          ]
+        },
+        "frame": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "the frame around the map (1.1.0, webmap-controls): one panel (title, story, legend, layers, details, about), one control rail, one playback dock, the brand chip and the credits corner; auto shows an element only when the page has content for it",
+          "properties": {
+            "preset": {
+              "enum": [
+                "auto",
+                "standard",
+                "story",
+                "minimal",
+                "presentation",
+                "embed"
+              ]
+            },
+            "panel": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "side": {
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 320,
+                  "maximum": 440
+                },
+                "start": {
+                  "enum": [
+                    "open",
+                    "collapsed"
+                  ]
+                },
+                "remember": {
+                  "type": "boolean"
+                },
+                "tabs": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "story",
+                      "legend",
+                      "layers",
+                      "details",
+                      "about"
+                    ]
+                  },
+                  "uniqueItems": true,
+                  "maxItems": 5
+                },
+                "default_tab": {
+                  "enum": [
+                    "auto",
+                    "story",
+                    "legend",
+                    "layers",
+                    "details",
+                    "about"
+                  ]
+                }
+              }
+            },
+            "title_chip": {
+              "enum": [
+                "on",
+                "off",
+                "auto",
+                true,
+                false
+              ]
+            },
+            "controls": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "the control rail; reset view is always on",
+              "properties": {
+                "zoom": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "compass": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "dimension": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "fullscreen": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                }
+              }
+            },
+            "playback": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "mode": {
+                  "enum": [
+                    "full",
+                    "slider",
+                    "hidden"
+                  ]
+                },
+                "position": {
+                  "enum": [
+                    "map",
+                    "panel"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "the period as the dock shows it; tokens {start} {end} {value}, e.g. \"km {end}\""
+                },
+                "speeds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 16
+                  }
+                },
+                "loop": {
+                  "type": "boolean"
+                },
+                "autoplay": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "legend": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "float": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "auto",
+                    true,
+                    false
+                  ]
+                },
+                "toggles": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "brand": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "enum": [
+                    "chip",
+                    "mark",
+                    "off"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "co_brand": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "name"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "logo_svg": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "attribution": {
+              "description": "collapse: auto (each credit's own rule; a phone after the first interaction) or never; the corner cannot be switched off (MAP-WEB-031)",
+              "type": [
+                "object",
+                "string",
+                "boolean"
+              ],
+              "properties": {
+                "collapse": {
+                  "enum": [
+                    "auto",
+                    "never",
+                    "off"
+                  ]
+                },
+                "show": {}
+              }
+            },
+            "scale_bar": {
+              "enum": [
+                "on",
+                "off",
+                "auto",
+                true,
+                false
+              ]
+            },
+            "locator": {
+              "enum": [
+                "on",
+                "off",
+                "auto",
+                true,
+                false
+              ]
+            },
+            "search": {
+              "enum": [
+                "on",
+                "off",
+                "auto",
+                true,
+                false
+              ]
+            },
+            "popups": {
+              "enum": [
+                "auto",
+                "popup",
+                "panel",
+                "off"
+              ]
+            },
+            "tools": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "measure",
+                  "save_image",
+                  "print",
+                  "copy_link",
+                  "download"
+                ]
+              }
+            },
+            "shortcuts": {
+              "enum": [
+                "on",
+                "off",
+                "auto",
+                true,
+                false
+              ]
+            }
+          }
+        },
+        "story": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "chapters"
+          ],
+          "description": "a scrollytelling page (M15): one map and a column of chapters; each chapter flies the map to its view and shows its layers and period",
+          "properties": {
+            "chapters": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "view": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "center": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "zoom": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 22
+                      },
+                      "bbox": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "pitch": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 85
+                      },
+                      "bearing": {
+                        "type": "number",
+                        "minimum": -360,
+                        "maximum": 360
+                      }
+                    }
+                  },
+                  "layers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "uniqueItems": true
+                  },
+                  "time": {
+                    "type": [
+                      "string",
+                      "integer",
+                      "number"
+                    ],
+                    "description": "a period of the time slider: a value in it (wins) or its label; an integer that is no value of the slider is read as an index (1.1.0)"
+                  },
+                  "time_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "the period by its index on the slider (1.1.0)"
+                  },
+                  "select": {
+                    "type": "object",
+                    "required": [
+                      "layer",
+                      "field",
+                      "in"
+                    ],
+                    "properties": {
+                      "layer": {
+                        "type": "string"
+                      },
+                      "field": {
+                        "type": "string"
+                      },
+                      "in": {
+                        "type": "array",
+                        "minItems": 1
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "highlight": {
+                    "description": "2.0.0: what stands out in this chapter: the features picked on one layer at full strength, the rest of that layer faded; a chapter without one shows the map's own emphasis (MapLibre pages)",
+                    "allOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "layer"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "layer": {
+                            "type": "string"
+                          },
+                          "auto": {
+                            "type": "boolean"
+                          },
+                          "column": {
+                            "type": "string"
+                          },
+                          "in": {
+                            "type": "array",
+                            "minItems": 1
+                          },
+                          "min": {
+                            "type": "number"
+                          },
+                          "max": {
+                            "type": "number"
+                          },
+                          "top": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "rest": {
+                            "enum": [
+                              "dim",
+                              "fade",
+                              "neutral"
+                            ]
+                          },
+                          "rest_opacity": {
+                            "type": "number",
+                            "minimum": 0.05,
+                            "maximum": 0.95
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "figure": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "description": "2.0.0: the chapter's key number"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "description": "2.3.0: the chapter's rings, arrows and brackets (elements.marks items), drawn over the page's map while the chapter is open, and so in a video flown over it"
+                  }
+                }
+              }
+            },
+            "print_dpi": {
+              "type": "integer",
+              "minimum": 72,
+              "maximum": 300,
+              "description": "the resolution of a chapter's print picture when it goes into the page as a PNG (a chapter whose SVG is over 1.5 MB, usually because of relief): 96 by default, 150 for a print-quality page (each picture about 2.5 times the bytes); 0.25.0"
+            },
+            "cards": {
+              "enum": [
+                "compact",
+                "full"
+              ],
+              "description": "compact (default): the active chapter expanded, the others one line; full: every chapter expanded (1.1.0)"
+            },
+            "navigation": {
+              "enum": [
+                "buttons",
+                "scroll",
+                "both"
+              ],
+              "description": "Previous/Next, the dots and the arrow keys (buttons, default), scrolling the Story tab, or both (1.1.0)"
+            },
+            "follow_time": {
+              "type": "boolean",
+              "description": "playing the time slider activates the chapter whose period it reaches, and the camera flies to it (1.1.0)"
+            },
+            "print_pictures": {
+              "enum": [
+                "on",
+                "off",
+                "first",
+                true,
+                false
+              ],
+              "description": "a static picture per chapter for the print view (about 1.3 MB each on a 3D page): on, off or first (1.1.0)"
+            }
+          }
+        },
+        "panel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fields"
+          ],
+          "description": "a KPI side panel (M15): the fields of the clicked feature, or totals over a story chapter's selection; a joined table's columns count",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "field"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "decimals": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "agg": {
+                        "enum": [
+                          "sum",
+                          "mean",
+                          "min",
+                          "max"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     }
   }

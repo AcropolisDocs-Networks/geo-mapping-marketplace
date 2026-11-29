@@ -1,6 +1,6 @@
 id: ref.boundary.us.protected.pad-us
 type: boundary
-rev: 2
+rev: 3
 status: active
 title: Protected Areas Database of the United States (PAD-US 4.1)
 summary: Fee, easement, designation and proclamation boundaries of public and protected lands (federal, state, local, tribal, private conservation) from
@@ -68,6 +68,18 @@ delivery:
   protocol: arcgis
   layer: Manager_Type_PADUS/FeatureServer/0
   max_record_count: 1000
+  presets:
+    parks:
+      note: public parks and green space you can walk into (open access, Fee or Easement, 0.25 acre or more after joining pieces of one name; designations, DNR state resource areas, schools, docks, launches, centres and code-only names left out)
+      where: "FeatClass IN ('Fee','Easement') AND Pub_Access = 'OA'"
+      name_field: Unit_Nm
+      drop_names: 'school|campus|aquarium|ferry dock|boat ramp|boat launch|community center|teen life|shops|hub urban village|annex|parking'
+      drop_code_names: '^(Loth|Lp)\d+$'
+      drop_values:
+        Des_Tp: [SRMA]
+      dissolve_by: Unit_Nm
+      unnamed: Unnamed open space
+      min_acres: 0.25
   geometry: polygon
   features: 655335
   columns:
@@ -119,3 +131,7 @@ maintenance:
     date: '2026-11-15'
     note: 'Active (1.17.0) through the USGS GAP ArcGIS service (Manager_Type_PADUS, PAD-US 4.1, 655,335 polygons): a Phoenix-area box fetched 1,149 polygons
       in 2 pages with the full attribute set. The ScienceBase geodatabase (1.6 GB) is named for a full-detail copy.'
+  - rev: 3
+    date: '2026-11-28'
+    note: 'A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter the Day 28 Seattle map wrote
+      as its own step (1,045 parks in the Seattle box, 777 in the city).'

@@ -209,6 +209,13 @@ def _back(gdf, src_crs):
     return gdf if gdf.crs is not None and gdf.crs.equals(src_crs) else gdf.to_crs(src_crs)
 
 
+def _reach_words(dists, unit) -> str:
+    """5.11.0 (B3): the buffer distances as the reader knows them ("400 and 800 m")."""
+    vals = [d[1] if isinstance(d, (tuple, list)) and len(d) > 1 else d[0] if isinstance(d, (tuple, list)) else d for d in dists]
+    txt = [f"{float(v):g}" for v in vals]
+    return (", ".join(txt[:-1]) + " and " + txt[-1] if len(txt) > 1 else txt[0]) + f" {unit or 'm'}"
+
+
 def _prov(op: str, params: dict, n_in: int, n_out: int, crs: str | None, **extra) -> dict:
     p = {k: v for k, v in params.items() if k != "op"}
     d = {"op": op, "params": p, "rows_in": int(n_in), "rows_out": int(n_out), "measure_crs": crs}
@@ -339,7 +346,9 @@ def op_buffer(gdf, p: dict, ctx: Ctx) -> OpResult:
         note = f"Each feature buffered by {_fmt(dv)} {du}" + (", merged into one shape" if dissolve else "") + ". "
     out = _back(out, src)
     note += f"The buffer was computed in {crs} ({why}), not in degrees."
-    return OpResult(out, [note], findings, _prov("buffer", p, len(gdf), len(out), crs, distance_m=dists[-1][0], units=unit))
+    return OpResult(out, [note], findings, _prov("buffer", p, len(gdf), len(out), crs, distance_m=dists[-1][0], units=unit,
+                                                     **({"method_note": f"Reach drawn as straight-line distance ({_reach_words(dists, unit)}), not along streets"}
+                                                        if rings else {})))
 
 
 def op_centroid(gdf, p: dict, ctx: Ctx) -> OpResult:
@@ -1944,6 +1953,7 @@ def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
                           f"to {_fmt(peak)}{f' ({scale} scale)' if scale != 'linear' else ''}" + (f", one surface per {by} ({len(surfaces)})" if by is not None else "")
                           + f", measured in {crs}." + ("".join(f" {s[0].upper() + s[1:]}." for s in steps))], find,
                     _prov("density_surface", p, len(gdf), len(out), crs, bandwidth_m=round(bw, 1), cell_m=round(cell, 1), peak=round(peak, 4),
+                          method_note=f"Density smoothed from {len(gdf):,} points with a {_fmt(bw)} m kernel on a {_fmt(cell)} m grid; a surface, not a count",
                           levels=[round(float(v), 6) for v in levels], scale=scale, **({"periods": [v.item() if hasattr(v, "item") else v for v, _z in surfaces]} if by is not None else {}), **extra))
 
 
@@ -2115,7 +2125,10 @@ def _multi_source(n: int, ea, eb, ew, sources, offsets=None):
         return dist
 
 
-def _walk_edges(left, sites, speed_ms: float, snap_m: float, tol: float):
+ENTRY_SPACING_M = 40.0      # 5.11.0 (B2, Day 28 #5): a park is entered anywhere along its edge, sampled this often
+
+
+def _walk_edges(left, sites, speed_ms: float, snap_m: float, tol: float, entry: str = "centroid", spacing_m: float = ENTRY_SPACING_M):
     """Every edge of the line layer (consecutive vertices) with its walk in minutes (the mean of its two ends' distance to the nearest site
     along the network, each site entering at its snap distance) -> (minutes per edge, edge feature index, edge geometries, snapped, sites)."""
     import numpy as np
@@ -2123,23 +2136,63 @@ def _walk_edges(left, sites, speed_ms: float, snap_m: float, tol: float):
     xs, ys, ea, eb, ew, eseg = _graph(left.geometry.values, tol)
     nodes = shapely.points(np.c_[xs, ys])
     tree = shapely.STRtree(nodes)
-    pts = shapely.get_coordinates(sites.geometry.centroid.values)
-    src, off = [], []
-    for x, y in pts:
-        j, d = tree.query_nearest(shapely.Point(x, y), return_distance=True)
-        if len(j) and d[0] <= snap_m:
-            src.append(int(j[0]))
-            off.append(float(d[0]))
+    epts, owner = _entry_points(sites, entry, spacing_m)
+    src, off, hit = [], [], set()
+    if len(epts):
+        # 5.11.0: one query for every entry point (a park's edge gives dozens)
+        (ii, jj), d = tree.query_nearest(shapely.points(epts), return_distance=True, all_matches=False)
+        for i_, j_, d_ in zip(ii, jj, d):
+            if d_ <= snap_m:
+                src.append(int(j_))
+                off.append(float(d_))
+                hit.add(int(owner[int(i_)]))
+    if entry in ("edge", "auto"):
+        # 5.11.0 (B2): a path inside a park is in the park: its vertices are reached at 0 minutes
+        areas = np.asarray([g if g is not None and g.geom_type in ("Polygon", "MultiPolygon") else None for g in sites.geometry.values], dtype=object)
+        ok_a = np.asarray([a is not None for a in areas])
+        if ok_a.any():
+            ai, ni = tree.query(areas[ok_a], predicate="contains")
+            for k_, n_ in zip(np.where(ok_a)[0][ai], ni):
+                src.append(int(n_))
+                off.append(0.0)
+                hit.add(int(k_))
     dist = _multi_source(len(xs), ea, eb, ew, src, off)
     mins = (dist[ea] + dist[eb]) / 2.0 / speed_ms / 60.0
     geoms = shapely.linestrings(np.stack([np.c_[xs[ea], ys[ea]], np.c_[xs[eb], ys[eb]]], axis=1)) if len(ea) else np.array([], dtype=object)
-    return mins, eseg, geoms, ew, len(src), len(pts)
+    return mins, eseg, geoms, ew, len(hit), len(sites)
 
 
-def _walk_minutes(left, sites, crs, speed_ms: float, snap_m: float, tol: float):
+def _entry_points(sites, entry: str = "auto", spacing_m: float = ENTRY_SPACING_M):
+    """5.11.0 (B2): where each site is entered from the network. centroid: its centre (a point is its own centre); edge: points every
+    `spacing_m` along an area's outline (a park is walked into from any street round it, not at its middle); auto: edge for areas, the
+    centre otherwise. -> (xy array, site index of each point)."""
+    import numpy as np
+    import shapely
+    geoms = np.asarray(sites.geometry.values, dtype=object)
+    xy, owner = [], []
+    for k, g in enumerate(geoms):
+        if g is None or g.is_empty:
+            continue
+        area_like = g.geom_type in ("Polygon", "MultiPolygon")
+        if entry == "centroid" or (entry == "auto" and not area_like) or not area_like:
+            c = g.centroid if entry == "centroid" or not area_like else g.centroid
+            xy.append((c.x, c.y))
+            owner.append(k)
+            continue
+        ring = g.boundary
+        n = max(4, int(ring.length // max(spacing_m, 1.0)) + 1)
+        pts = shapely.line_interpolate_point(ring, np.linspace(0.0, 1.0, n, endpoint=False), normalized=True) if ring.geom_type == "LineString" else \
+            [p for part in getattr(ring, "geoms", [ring]) for p in shapely.line_interpolate_point(part, np.linspace(0.0, 1.0, max(4, int(part.length // max(spacing_m, 1.0)) + 1), endpoint=False), normalized=True)]
+        for p in pts:
+            xy.append((p.x, p.y))
+            owner.append(k)
+    return (np.asarray(xy, dtype=float).reshape(-1, 2), np.asarray(owner, dtype=int))
+
+
+def _walk_minutes(left, sites, crs, speed_ms: float, snap_m: float, tol: float, entry: str = "centroid", spacing_m: float = ENTRY_SPACING_M):
     """Per line feature: the length-weighted walk in minutes over its edges; and how many sites snapped."""
     import numpy as np
-    mins, eseg, _g, ew, snapped, total = _walk_edges(left, sites, speed_ms, snap_m, tol)
+    mins, eseg, _g, ew, snapped, total = _walk_edges(left, sites, speed_ms, snap_m, tol, entry, spacing_m)
     out = np.full(len(left), np.inf)
     ok = np.isfinite(mins)
     if ok.any():
@@ -2165,6 +2218,10 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     tol = float(p.get("join_m", 0.05))
     bands = [float(b) for b in (p.get("bands") or [5, 10, 15])]
     field = str(p.get("field") or "walk_min")
+    entry = str(p.get("entry") or "auto").lower()          # 5.11.0 (B2): edge | centroid | auto (edge for areas)
+    if entry not in ("edge", "centroid", "auto"):
+        raise OpsError("network_nearest: entry is edge, centroid or auto")
+    spacing = to_metres(p.get("edge_spacing_m", ENTRY_SPACING_M), "m", "edge_spacing_m")[0]
     if set(_families(gdf)) - {"LineString", "LinearRing"}:
         raise OpsError("network_nearest runs on a line layer (streets, footways)")
     crs, why = measure_crs(gdf, "distance", [sites], ctx=ctx)
@@ -2174,13 +2231,13 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     if split:
         # 3.4.0: one row per segment between two vertices (Day 21's 121,786 pieces), so a long street changes colour where its walk does
         import geopandas as gpd
-        em, eseg, eg, _ew, snapped, total = _walk_edges(left, _in_measure(sites, crs), sp, snap_m, tol)
+        em, eseg, eg, _ew, snapped, total = _walk_edges(left, _in_measure(sites, crs), sp, snap_m, tol, entry, spacing)
         attrs = left.drop(columns=[left.geometry.name]).iloc[eseg].reset_index(drop=True)
         left = gpd.GeoDataFrame(attrs, geometry=list(eg), crs=crs)
         mins = em
         out = _back(left, gdf.crs).reset_index(drop=True)
     else:
-        mins, snapped, total = _walk_minutes(left, _in_measure(sites, crs), crs, sp, snap_m, tol)
+        mins, snapped, total = _walk_minutes(left, _in_measure(sites, crs), crs, sp, snap_m, tol, entry, spacing)
         out = gdf.reset_index(drop=True).copy()
 
     def band(m):
@@ -2209,7 +2266,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     unreached = int((~np.isfinite(mins)).sum())
     if unreached:
         notes.append(f"{unreached:,} line(s) are on parts of the network no site reaches; they have no {field}")
-    extra = {"share_by_band": share, "speed_kmh": speed, "sites": snapped}
+    extra = {"share_by_band": share, "speed_kmh": speed, "sites": snapped, "entry": entry}
     if p.get("compare"):
         cname = p["compare"]
         both = _in_measure(ctx.other(cname, "network_nearest"), crs)
@@ -2219,9 +2276,9 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
         import geopandas as gpd
         allsites = gpd.GeoDataFrame(allsites, geometry="geometry", crs=crs)
         if split:
-            m2, _es, _eg, _w, sn2, t2 = _walk_edges(left, allsites, sp, snap_m, tol)
+            m2, _es, _eg, _w, sn2, t2 = _walk_edges(left, allsites, sp, snap_m, tol, entry, spacing)
         else:
-            m2, sn2, t2 = _walk_minutes(left, allsites, crs, sp, snap_m, tol)
+            m2, sn2, t2 = _walk_minutes(left, allsites, crs, sp, snap_m, tol, entry, spacing)
         out[f"{field}_before"] = out[field]
         out[field] = np.where(np.isfinite(m2), np.round(m2, 2), np.nan)
         out[f"{field}_band_before"] = out[f"{field}_band"]
@@ -2232,7 +2289,9 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
         notes.append(f"What-if with '{cname}' as well ({sn2} of {t2} sites): `{field}` is the walk with both, `{field}_before` without, "
                      f"`changed` marks {int(out['changed'].sum()):,} line(s) whose band moves; share of length by band: "
                      + ", ".join(f"{k} {v:.1%}" for k, v in share2.items()))
-    method = (f"Walk times along the mapped network at {speed:g} km/h to the nearest site (snapped within {_fmt(snap_m)} m); modelled, not timed"
+    area_sites = any(g is not None and g.geom_type in ("Polygon", "MultiPolygon") for g in sites.geometry.values)
+    to_where = "the edge of the nearest site" if area_sites and entry in ("edge", "auto") else "the nearest site"
+    method = (f"Walk times along the mapped network at {speed:g} km/h to {to_where} (snapped within {_fmt(snap_m)} m); modelled, not timed"
               + ("; a hypothetical with the second set of sites" if p.get("compare") else ""))
     return OpResult(out, notes, findings, _prov("network_nearest", p, len(gdf), len(out), crs, other_layer=sname, other_rows=len(sites),
                                                 method_note=method, **extra))
@@ -2439,6 +2498,68 @@ def op_sea_route(gdf, p: dict, ctx: Ctx) -> OpResult:
     return OpResult(out, notes, [], _prov("sea_route", p, len(gdf), 1, None, certainty="reconstructed"))
 
 
+def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """5.12.0 (B4, Day 28 trace #47 to #158): class_share {by, within: bbox [w, s, e, n] | layer id, measure: length | area | count, name_field}:
+    the share of each class of `by` inside each area (or one box), measured in metres. One row per area with share_<class> columns and the
+    total; the same numbers in the provenance's `stats`, which gmap.py data derive keeps beside the file, so a caption or a beat reads its
+    number from data the job recorded ("Capitol Hill: 80% of streets under 5 minutes") and not from a script of its own."""
+    import geopandas as gpd
+    import numpy as np
+    import shapely
+    _require_crs(gdf, "class_share")
+    by = p.get("by")
+    if not by or by not in gdf.columns:
+        raise OpsError(f"class_share: `by` names the class column ({', '.join(c for c in gdf.columns if c != gdf.geometry.name)})")
+    measure = str(p.get("measure") or "auto").lower()
+    fam = set(_families(gdf))
+    if measure == "auto":
+        measure = "length" if fam <= {"LineString", "LinearRing"} else "area" if fam <= {"Polygon"} else "count"
+    if measure not in ("length", "area", "count"):
+        raise OpsError("class_share: measure is length, area or count")
+    within = p.get("within") if p.get("within") is not None else p.get("layer")
+    crs, why = measure_crs(gdf, "area" if measure == "area" else "distance", ctx=ctx)
+    g = _in_measure(gdf, crs)
+    if isinstance(within, (list, tuple)) and len(within) == 4:
+        zones = gpd.GeoDataFrame({"zone": ["box"]}, geometry=[shapely.box(*[float(v) for v in within])], crs="EPSG:4326").to_crs(crs)
+        names = ["box"]
+    elif within:
+        z = ctx.other(str(within), "class_share")
+        zones = _in_measure(z, crs).reset_index(drop=True)
+        nf = p.get("name_field") or next((c for c in ("name", "NAME", "Name", "view", "zone") if c in zones.columns), None)
+        names = [str(v) for v in zones[nf]] if nf else [str(i + 1) for i in range(len(zones))]
+    else:
+        zones = gpd.GeoDataFrame({"zone": ["all"]}, geometry=[shapely.box(*g.total_bounds)], crs=crs)
+        names = ["all"]
+    classes = [c for c in sorted(g[by].dropna().unique(), key=lambda v: str(v))]
+    order = p.get("order")
+    if order:
+        classes = [c for c in order if c in set(classes)] + [c for c in classes if c not in set(order)]
+    tree = shapely.STRtree(np.asarray(g.geometry.values, dtype=object))
+    rows, stats = [], {}
+    for zi, zg in enumerate(zones.geometry.values):
+        idx = tree.query(zg, predicate="intersects")
+        part = g.iloc[idx]
+        if measure == "count":
+            amt = np.ones(len(part))
+        else:
+            cut = shapely.intersection(np.asarray(part.geometry.values, dtype=object), zg)
+            amt = shapely.length(cut) if measure == "length" else shapely.area(cut)
+        vals = part[by].to_numpy()
+        total = float(np.nansum(amt))
+        sh = {str(c): (round(float(np.nansum(amt[vals == c])) / total, 4) if total else 0.0) for c in classes}
+        stats[names[zi]] = {"total": round(total, 1), "unit": {"length": "m", "area": "m2", "count": "features"}[measure], "share": sh}
+        rows.append({"zone": names[zi], "total": round(total, 1), **{f"share_{_slug_col(c)}": v for c, v in sh.items()}})
+    out = gpd.GeoDataFrame(rows, geometry=list(zones.geometry.values), crs=crs).to_crs(gdf.crs)
+    first = next(iter(stats.items()))
+    notes = [f"Share of each '{by}' class by {measure} in {len(stats)} area(s), measured in {crs} ({why}); "
+             f"{first[0]}: " + ", ".join(f"{k} {v:.0%}" for k, v in first[1]["share"].items())]
+    return OpResult(out, notes, [], _prov("class_share", p, len(gdf), len(out), crs, stats=stats, measure=measure, by=by))
+
+
+def _slug_col(v) -> str:
+    return re.sub(r"[^0-9a-zA-Z]+", "_", str(v)).strip("_").lower() or "none"
+
+
 OPS = {
     "depressions": op_depressions,
     "trace_downstream": op_trace_downstream,
@@ -2481,6 +2602,7 @@ OPS = {
     "hexbin": op_hexbin,
     "raster_zonal": op_raster_zonal,
     "water": op_water,
+    "class_share": op_class_share,
     "line_of_sight": op_line_of_sight,
     "viewshed": op_viewshed,
     "fill_holes": op_fill_holes,
@@ -2632,6 +2754,9 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
         "raster_zonal": (f"rasterstats.zonal_stats(gdf.to_crs(raster.crs), '{Path(str(p.get('raster', 'raster.tif'))).name}', stats=['{p.get('stat', 'sum')}'], "
                          f"all_touched={_bool(p.get('all_touched'))})",
                          f"SELECT a.id, (ST_SummaryStatsAgg(ST_Clip(r.rast, a.geom), 1, true)).{p.get('stat', 'sum')} FROM a JOIN raster r ON ST_Intersects(r.rast, a.geom) GROUP BY a.id"),
+        "class_share": (f"pieces = gpd.clip(gdf, zone); pieces.groupby('{p.get('by')}').geometry.length.sum() / pieces.length.sum()",
+                        f"SELECT z.name, a.{p.get('by')}, sum(ST_Length(ST_Intersection(a.geom, z.geom))) / sum(sum(ST_Length(ST_Intersection(a.geom, z.geom)))) OVER (PARTITION BY z.name) "
+                        f"FROM a JOIN zones z ON ST_Intersects(a.geom, z.geom) GROUP BY z.name, a.{p.get('by')}"),
         "water": (f"shapes = rasterio.features.shapes((index > {float(p.get('threshold', 0)):g}).astype('uint8'), mask=index > {float(p.get('threshold', 0)):g}, "
                   f"transform=t); gpd.overlay(gpd.GeoDataFrame(geometry=[shape(g) for g, v in shapes]), gdf.to_crs(raster_crs), how='intersection')",
                   f"SELECT a.id, ST_Intersection(a.geom, ST_Union(p.geom)) FROM a, ST_DumpAsPolygons(ST_Reclass(r.rast, '-1-{float(p.get('threshold', 0)):g}:0, "

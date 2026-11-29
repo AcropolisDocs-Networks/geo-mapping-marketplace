@@ -351,6 +351,8 @@ def resolve(style: dict | None, gdf=None, tokens: dict | None = None) -> dict:
     st["nodata_color"] = hex_rgb(st["nodata_color"], tokens) if st.get("nodata_color") else _tok(tokens, "no_data", "no_data")
     st.setdefault("nodata_label", NODATA_LABEL)
     default_w = {"polygon": 0.12 if area else 0.2, "line": 1.4 * PT_MM, "point": 0.12}[geom]
+    if str(st.get("width", "")).lower() == "auto":           # 5.12.0 (A2): the print map measures it; a data package takes the measured width
+        st["width"] = st.get("_width_mm") or default_w
     st["width"] = round(_num(st.get("width", default_w), "width"), 4)
     st["size"] = round(_num(st.get("size", 3 * PT_MM), "size"), 4)
     st["opacity"] = _num(st.get("opacity", 1.0), "opacity")

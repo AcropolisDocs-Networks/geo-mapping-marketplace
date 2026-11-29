@@ -1,6 +1,6 @@
 id: ref.context.us.imagery.naip
 type: context
-rev: 1
+rev: 2
 status: active
 title: 'NAIP aerial photography, 0.3 to 1 m, the conterminous United States (USDA)'
 summary: 'Aerial photographs of every state of the conterminous United States, flown in the growing season every two or three years at 0.3 to 1 m, in red, green,
@@ -46,6 +46,7 @@ delivery:
     max_scenes: 6
     max_px: 2400
     max_span_deg: 0.5
+    fallback: {entry: ref.context.world.imagery.sentinel-2-l2a, season: 06-01/09-30, pick: median}
   second_route: 'USGS NAIP Plus ImageServer (https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer): a picture exported for a window, as a
     service layer (source: {type: service, mode: image}), for print at a chosen size.'
   note: 'In a MapSpec: source: {type: ref, id: ref.context.us.imagery.naip} takes the newest flight; dates: 2021 takes that year''s. The files are on Planetary
@@ -58,6 +59,7 @@ style:
 source:
   publisher: USDA Farm Production and Conservation Business Center, National Agriculture Imagery Program, through Microsoft Planetary Computer
   product: NAIP
+  short: USDA NAIP
   url: https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip
   page: https://naip-usdaonline.hub.arcgis.com/
 url_verified_on: '2026-11-25'
@@ -83,3 +85,7 @@ maintenance:
     date: '2026-11-25'
     note: 'New (5.3.0, open data portals P3.3). Read from the build workspace on 2026-11-25: central Gilbert, Arizona, from the flight of 7 June 2025
       (az_m_3311142_NE_12_060_20250607, 0.6 m), 2,400 by 2,149 cells of 1.6 m, 49.3 MB in 43 requests through Planetary Computer.'
+  - rev: 2
+    date: '2026-11-28'
+    note: 'A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0, Day 28 issue 13). A short credit form,
+      source.short, for a footer the full line will not fit (J11).'

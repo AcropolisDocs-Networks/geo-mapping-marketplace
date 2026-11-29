@@ -1981,6 +1981,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         if l.role in RASTER_ROLES:
             continue                          # coloured from the brand when it is read for the window (map_raster.prepare)
         style_layer(plan, l)
+    for l in layers:
+        named_class_emphasis(plan, l)         # 5.12.0 (A6): the class the message names stands out
     import map_emphasis
     map_emphasis.assign(plan)                 # 1.13.0: the layers the message names at full strength, the others quieter
     map_emphasis.subject_boost(plan)          # 5.5.0 (Q-01): a line or point subject made the strongest mark
@@ -2628,6 +2630,14 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             colors = cf.palette(t, pk, res.k, bool(pal.get("reverse")), anchor=anchor)["colors"]
         except cf.ClassifyError as ex:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
+        ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
+        if ordered is not None:
+            # 5.12.0 (A3, DEC-3, Day 28 eval STORY-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
+            # lightness stepping evenly, strongest at the end the message is about (the far end of a time-to map); the brand's danger
+            # colour, when the exception class is named, stands apart beyond the ramp
+            colors, onote = ordered_colors(t, res.k, ordered, anchor, plan)
+            pk = "sequential"
+            l.notes.append(onote)
         if c.get("colors"):
             # 1.19.0 (Day 16 issue 2): numeric classes take colours too (manual breaks with the top class in brand red); an entry left null
             # keeps the ramp's own colour for that class, so one class can be called out without restating the rest
@@ -2749,15 +2759,26 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         ctx_line = l.role == "context" and plan.look != "classic"
         # 1.2.0 (Day 10 issue 8): a context line layer with no colour is a quiet mid neutral, never the emphasis colour
         l.stroke = sym.get("_color") or (_neutral(t, CONTEXT_LINE_NEUTRAL) if ctx_line else t["emphasis"])
-        l.stroke_w_mm = float(sym["width"]) * 0.3528 if "width" in sym else (CONTEXT_LINE_MM if ctx_line else lk["line_width_mm"] * float(plan.tpl.get("_line_scale", 1.0)))
+        if str(sym.get("width", "")).lower() == "auto":
+            l.stroke_w_mm, wnote = auto_line_width(plan, l)          # 5.12.0 (A2, A8): from the network's spacing on the sheet
+            l.notes.append(wnote)
+        else:
+            l.stroke_w_mm = float(sym["width"]) * 0.3528 if "width" in sym else (CONTEXT_LINE_MM if ctx_line else lk["line_width_mm"] * float(plan.tpl.get("_line_scale", 1.0)))
         sym["_width_mm"] = l.stroke_w_mm
+        # 5.11.0 (A1, Day 28 #12): a line layer's own strength. symbol.opacity draws the layer as one see-through group (a crossing of two
+        # lines of one class does not darken, and a large layer still draws as merged paths); symbol.stroke_opacity sets each stroke's own
+        if "opacity" in sym:
+            l.group_opacity = max(0.0, min(1.0, float(sym["opacity"])))
+        if "stroke_opacity" in sym:
+            l.stroke_opacity = max(0.0, min(1.0, float(sym["stroke_opacity"])))
         if lk["casing_extra_mm"] and l.role not in ("context", "contour") and sym.get("casing", True) is not False:
             l.casing = {"color": t[lk["casing_color"]], "extra_mm": lk["casing_extra_mm"], "opacity": lk["casing_opacity"]}
         if l.legend_block is None and l.role != "context":
             l.legend_block = lg.lines_block(ly | {"title": l.title, "symbol": sym}, t)
         elif l.legend_block and l.legend_block["kind"] in ("classes", "categories") and (ly.get("legend") or {}).get("swatch") == "line":
             # classed lines keyed as line samples (line of sight: clear and obstructed), not as boxes (M12)
-            l.legend_block = {**l.legend_block, "kind": "lines", "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": max(0.5, l.stroke_w_mm)}
+            # 5.11.0 (A7, eval READ-2): a class keyed as a line is at least 1.0 mm wide, so a pale class and a dark one can be told apart
+            l.legend_block = {**l.legend_block, "kind": "lines", "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": max(LINE_CLASS_KEY_MM, l.stroke_w_mm)}
                                                                            for it in l.legend_block["items"]]}
     else:
         # 1.19.0 (Day 17 issues A3, A5): a point reads symbol.fill as well as symbol.color (the dot-density recipe wrote fill and the dots fell
@@ -3057,11 +3078,141 @@ def capture_provenance(l: LayerPlan, p: dict) -> dict:
     return p
 
 
+LINE_CLASS_KEY_MM = 1.0       # 5.11.0 (A7): the narrowest line a class of a line layer is keyed with
+BAND_LABEL = re.compile(r"^\s*[<>≤≥]?\s*\d+(?:[.,]\d+)?\s*(?:[-–to]+\s*\d+(?:[.,]\d+)?|\+)?\s*[a-zA-Z%°²]*\s*\+?\s*$")
+ORDERED_CVD_MIN = 10.0        # 5.12.0 (A3): neighbouring ordered classes stay this far apart under deuteranopia and protanopia
+
+
+NAMED_CLASS_WIDTH = 1.5         # 5.12.0 (A6): the class the message names is drawn this much wider...
+OTHER_CLASS_OPACITY = 0.8       # ...and the other classes step back to this strength
+
+
+def _class_key(s) -> str:
+    s = str(s).lower().replace("–", "-").replace("—", "-").replace(" to ", "-")
+    s = re.sub(r"\b(min|mins|minutes|minute|km|mi|miles|m)\b", "", s)
+    return re.sub(r"\s+", "", s).strip(".,;:")
+
+
+def named_class_emphasis(plan, l) -> None:
+    """5.12.0 (A6, eval map_emphasis, HIER-1, STORY-2): when the message, a callout or a story beat names one class of a classed line layer
+    ("15+ minutes"), that class is drawn NAMED_CLASS_WIDTH times wider, on top and at full strength; the others step back a tier."""
+    if getattr(l, "kind", None) != "line" or l.cls is None or l.symbol.get("_widths") or not getattr(l, "colors", None):
+        return
+    if (l.spec.get("emphasis") or {}) == "none" or l.spec.get("named_class") is False:
+        return
+    spec = plan.spec or {}
+    texts = [str(spec.get("message") or "")]
+    texts += [str(it.get("text") or "") + " " + str(it.get("figure") or "") for it in ((spec.get("elements") or {}).get("callouts") or {}).get("items") or []]
+    texts += [str(b.get("say") or "") for b in ((spec.get("story") or {}).get("beats") or []) if isinstance(b, dict)]
+    blob = _class_key(" ".join(texts))
+    labels = list(getattr(l.cls, "categories", None) or []) or list(l.cls.labels)
+    hits = [i for i, lab in enumerate(labels) if len(_class_key(lab)) >= 2 and _class_key(lab) in blob]
+    shown = list(l.cls.labels)
+    hits += [i for i, lab in enumerate(shown) if i not in hits and len(_class_key(lab)) >= 2 and _class_key(lab) in blob]
+    if len(hits) != 1:
+        return
+    ci = hits[0]
+    w = float(l.stroke_w_mm or 0.35)
+    l.symbol["_named_class"] = ci
+    l.symbol["_emph_widths"] = [round(w * (NAMED_CLASS_WIDTH if i == ci else 1.0), 3) for i in range(l.cls.k)]
+    l.symbol["_emph_opacity"] = [1.0 if i == ci else OTHER_CLASS_OPACITY for i in range(l.cls.k)]
+    l.notes.append(f"the class the message names ({shown[ci]}) is drawn {NAMED_CLASS_WIDTH:g} times wider, on top; the others at {OTHER_CLASS_OPACITY:.0%}")
+
+
+AUTO_LINE_K = 0.35               # 5.12.0 (A2): a dense network's lines are this share of the gap between neighbouring lines on the sheet...
+AUTO_LINE_MM = (0.15, 1.5)       # ...within these widths (a template's line_min_mm raises the floor: a slide is read from across a room, A8)
+
+
+def auto_line_width(plan, l) -> tuple[float, str]:
+    """5.12.0 (A2, Day 28 v1 and the zoom video): `symbol.width: auto` for a dense line network: the median distance from a line's middle
+    to the next line's, on the sheet, times AUTO_LINE_K, between the floor and 1.5 mm. One rule for the three Day 28 failures: blocks of
+    colour on the portrait, hairlines on the slide, black lines close in. -> (width mm, the note)."""
+    import shapely
+    lo_w = max(AUTO_LINE_MM[0], float(plan.tpl.get("line_min_mm") or 0.0))
+    try:
+        fr = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+        g = np.asarray(l.gdf.geometry.values, dtype=object)
+        g = g[~shapely.is_missing(g) & ~shapely.is_empty(g)]
+        if len(g) > 20000:
+            g = g[np.random.default_rng(0).choice(len(g), 20000, replace=False)]
+        mids = shapely.get_coordinates(shapely.line_interpolate_point(g, 0.5, normalized=True))
+        from scipy.spatial import cKDTree
+        d, _ = cKDTree(mids).query(mids, k=2)
+        gap_mm = float(np.median(d[:, 1])) * fr.scale
+    except Exception as ex:  # noqa: BLE001 - the default width is used when the spacing cannot be measured
+        w = float(plan.tpl.get("line_min_mm") or 0.35)
+        return w, f"symbol.width auto: the spacing could not be measured ({type(ex).__name__}); {w:.2f} mm"
+    w = round(min(AUTO_LINE_MM[1], max(lo_w, gap_mm * AUTO_LINE_K)), 3)
+    return w, f"symbol.width auto: {w:.2f} mm ({AUTO_LINE_K:g} of the {gap_mm:.2f} mm between neighbouring lines on the sheet, {lo_w:g} to {AUTO_LINE_MM[1]:g} mm)"
+
+
+def ordered_classes(c: dict, res, plan) -> dict | None:
+    """5.12.0 (A3): whether categories are an ordered scale, and which end is strongest. `classification.ordered: true` says so; with `order`
+    given and every category a band of numbers ("0-5 min", "15+ min") it is read so (`ordered: false` keeps the categorical colours).
+    `strong: last | first` (default: last, the far end: the message of a time-to or distance-to map is about the long trip);
+    `exception: <category> | true` (the last) takes the brand's danger colour as its own accent. -> {strong, exception} or None."""
+    o = c.get("ordered")
+    if o is False:
+        return None
+    labels = [str(x) for x in (c.get("order") or [])]
+    looks = bool(labels) and len(labels) >= 3 and all(BAND_LABEL.match(x) for x in labels)
+    if not (o is True or (looks and c.get("order"))):
+        return None
+    strong = str(c.get("strong") or "last").lower()
+    ex = c.get("exception")
+    cats = [str(x) for x in getattr(res, "categories", None) or res.labels]
+    ex_i = None
+    if ex is True:
+        ex_i = len(cats) - 1
+    elif ex not in (None, False, ""):
+        ex_i = cats.index(str(ex)) if str(ex) in cats else None
+    return {"strong": "first" if strong == "first" else "last", "exception": ex_i}
+
+
+def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan) -> tuple[list[str], str]:
+    """5.12.0 (A3): the colours of k ordered classes from one brand anchor (the emphasis colour unless palette.anchor names one), light to
+    dark towards the strong end, checked under colour-vision simulation; the exception class (when named) in the brand's danger colour."""
+    import map_look
+    ex = how.get("exception")
+    n = k - (1 if ex is not None else 0)
+    base = anchor or t["emphasis"]
+    g = map_look.ground_kind(t)
+    tried = []
+    for ramp in ("std", "bold"):
+        cols = map_look.sequential(base, max(n, 1), g, ramp)[:n]
+        import colorlib as cl_
+        worst = min((cl_.cvd_min_delta_e(a, b) for a, b in zip(cols, cols[1:])), default=99.0)
+        tried.append((worst, cols, ramp))
+        if worst >= ORDERED_CVD_MIN:
+            break
+    worst, cols, ramp = max(tried, key=lambda x: x[0])
+    if how["strong"] == "first":
+        cols = cols[::-1]
+    if ex is not None:
+        cols = cols[:ex] + [t["status"]["danger"]] + cols[ex:]
+    note = (f"ordered classes on one ramp of {base} ({ramp}), strongest at the {how['strong']} class"
+            + ("; the exception class in the brand's danger colour" if ex is not None else "")
+            + (f"; neighbouring classes are only {worst:.0f} apart under colour-vision simulation (under {ORDERED_CVD_MIN:g}): name another palette.anchor"
+               if worst < ORDERED_CVD_MIN else ""))
+    if worst < ORDERED_CVD_MIN:
+        plan.findings.append({"id": "MAP-CART-015", "severity": "WARN", "message": note, "detail": {"min_cvd_delta_e": round(worst, 1)}})
+    return cols, note
+
+
+def output_dpi(spec: dict, tpl: dict) -> float:
+    """The dpi the PNG is drawn at: export.dpi, else the template's default (times export.px_scale, 5.11.0 J12), else 300."""
+    ex = spec.get("export") or {}
+    if ex.get("dpi"):
+        return float(ex["dpi"])
+    return float(tpl.get("raster_default_dpi") or 300) * float(ex.get("px_scale") or 1)
+
+
 def layer_provenance(l: LayerPlan) -> dict:
     p = dict(l.spec.get("provenance") or {})
     e = l.entry
     if l.ops_provenance:                                    # one record per `ops:` step: op, params, rows in and out, the CRS it measured in (M11)
-        p["ops"] = [dict(r) for r in l.ops_provenance]
+        # 5.11.0 (B3): the ops a file was made with (gmap.py data derive wrote them into the layer's provenance) come first
+        p["ops"] = [dict(r) for r in (p.get("ops") or []) if isinstance(r, dict)] + [dict(r) for r in l.ops_provenance]
     if l.aggregation:
         p["aggregation"] = dict(l.aggregation["provenance"])
     if l.capture:

@@ -40,7 +40,8 @@ OP_NAMES = ("buffer", "centroid", "representative_point", "clip", "intersect", "
             "raster_zonal", "line_of_sight", "viewshed", "geocode", "as_of", "fill_holes", "massing", "split_by", "thin_lines", "reconcile",
             "dot_density", "density_surface", "flow_lines", "network_nearest", "network_distance", "light_budget",
             "depressions", "trace_downstream", "sample_along", "sea_route",     # 5.5.0 (D26-13): water ops
-            "water")                                                            # 5.10.0 (Day 27 issue 7): water from a water index
+            "water",                                                            # 5.10.0 (Day 27 issue 7): water from a water index
+            "class_share")                                                      # 5.12.0 (B4): the share of each class in each area
 ZONAL_STATS = ("sum", "mean", "min", "max", "count", "majority", "median", "std")
 NEEDS_LAYER = ("clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest", "count_in", "sum_in",
                "population_covered", "coverage_share", "split_by", "reconcile")

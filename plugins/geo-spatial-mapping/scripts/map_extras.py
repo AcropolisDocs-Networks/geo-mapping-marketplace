@@ -57,7 +57,6 @@ def _leader(x0: float, y0: float, x1: float, y1: float, color: str, halo: str, w
 def callout_anchor(plan, item: dict, frame) -> tuple[float, float] | None:
     """The anchor of a callout in sheet mm: `at: [lon, lat]` (WGS 84), or `layer` with `where: {field: value}` (the feature's point on surface).
     None when it cannot be found; the caller reports it."""
-    import shapely
     if item.get("at") is not None:
         lon, lat = (float(v) for v in item["at"])
         from pyproj import Transformer
@@ -75,12 +74,114 @@ def callout_anchor(plan, item: dict, frame) -> tuple[float, float] | None:
             g = g[g[k].astype(str) == str(v)]
         if not len(g):
             return None
-        p = shapely.point_on_surface(g.geometry.values[0])
+        p = _representative(g.geometry.values)
         x, y = p.x, p.y
     else:
         return None
     mx, my = frame.to_mm(np.array([x]), np.array([y]))
-    return float(mx[0]), float(my[0])
+    ax, ay = float(mx[0]), float(my[0])
+    return _into_detail_window(plan, frame, ax, ay)
+
+
+def _representative(geoms):
+    """5.11.0 (J14): the point a leader ends at, inside what it points at: of several features, the largest area or the longest line nearest
+    their middle, on its surface (the first feature's point could lie at one end of the set)."""
+    import shapely
+    geoms = [g for g in geoms if g is not None and not g.is_empty]
+    if len(geoms) == 1:
+        return shapely.point_on_surface(geoms[0])
+    c = shapely.unary_union([shapely.centroid(g) for g in geoms]).centroid
+    size = np.array([g.area if g.area > 0 else g.length for g in geoms], dtype=float)
+    dist = np.array([g.distance(c) for g in geoms], dtype=float)
+    score = dist / (np.median(dist) + 1e-9) - size / (size.max() + 1e-9)
+    g = geoms[int(np.argmin(score))]
+    if g.geom_type in ("LineString", "MultiLineString"):
+        return shapely.line_interpolate_point(shapely.line_merge(g) if g.geom_type == "MultiLineString" else g, 0.5, normalized=True)
+    return shapely.point_on_surface(g)
+
+
+DETAIL_SNAP_MM = 6.0       # 5.11.0 (J14, Day 28): an anchor this close outside the detail inset's window is moved just inside it
+
+
+def _into_detail_window(plan, frame, ax: float, ay: float) -> tuple[float, float]:
+    """5.11.0 (J14): a callout about the part of the map the detail inset enlarges points into its window. On Day 28 the leader ended 2 mm
+    south of the SoDo window, so the reader could not tell the callout and the inset were about one place."""
+    dv = ((plan.spec.get("elements") or {}).get("detail") or {})
+    bb = dv.get("bbox") if dv.get("on") else None
+    if not bb or len(bb) != 4:
+        return ax, ay
+    try:
+        from pyproj import Transformer
+        tr = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True)
+        xs, ys = tr.transform([bb[0], bb[2]], [bb[3], bb[1]])
+        mx, my = frame.to_mm(np.array(xs), np.array(ys))
+    except Exception:  # noqa: BLE001 - the snap never stops a callout
+        return ax, ay
+    x0, x1 = sorted(float(v) for v in mx)
+    y0, y1 = sorted(float(v) for v in my)
+    if x0 <= ax <= x1 and y0 <= ay <= y1:
+        return ax, ay
+    nx, ny = min(max(ax, x0 + 1.0), x1 - 1.0), min(max(ay, y0 + 1.0), y1 - 1.0)
+    if math.hypot(nx - ax, ny - ay) <= DETAIL_SNAP_MM:
+        return nx, ny
+    return ax, ay
+
+
+def data_cover_mm(plan, frame, cell: float = 2.0):
+    """5.11.0 (J14): where the map's data is drawn, on a grid of `cell` mm over the frame (True = data under it), so a callout box can prefer
+    water or empty ground. Lines and points mark the cells their vertices fall in; polygons mark the cells whose centre they cover.
+    -> (grid, x0, y0, cell) or None."""
+    import shapely
+    r = frame.rect
+    nx, ny = max(1, int(math.ceil(r.w / cell))), max(1, int(math.ceil(r.h / cell)))
+    grid = np.zeros((ny, nx), dtype=bool)
+    cx = r.x0 + (np.arange(nx) + 0.5) * cell
+    cy = r.y0 + (np.arange(ny) + 0.5) * cell
+    gx, gy = np.meshgrid(cx, cy)
+    try:
+        inv = frame.to_display(gx.ravel(), gy.ravel())
+    except Exception:  # noqa: BLE001
+        inv = None
+    for l in plan.layers:
+        if getattr(l, "legend_only", False) or l.role in ("context", "raster", "hillshade", "labels") or l.gdf is None or not len(l.gdf):
+            continue
+        geoms = np.asarray(l.gdf.geometry.values, dtype=object)
+        if l.kind == "polygon" and inv is not None:
+            try:
+                tree = shapely.STRtree(geoms)
+                pts = shapely.points(inv[0], inv[1])
+                hit_pts, _ = tree.query(pts, predicate="within")
+                flat = grid.ravel()
+                flat[np.unique(hit_pts)] = True
+                grid = flat.reshape(grid.shape)
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        try:
+            xy = shapely.get_coordinates(geoms)
+        except Exception:  # noqa: BLE001
+            continue
+        if not len(xy):
+            continue
+        if len(xy) > 400_000:
+            xy = xy[:: int(len(xy) // 400_000) + 1]
+        mx, my = frame.to_mm(xy[:, 0], xy[:, 1])
+        ix = ((np.asarray(mx) - r.x0) / cell).astype(int)
+        iy = ((np.asarray(my) - r.y0) / cell).astype(int)
+        ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        grid[iy[ok], ix[ok]] = True
+    return grid, r.x0, r.y0, cell
+
+
+def _data_share(box: Rect, cover) -> float:
+    if cover is None:
+        return 0.0
+    grid, x0, y0, cell = cover
+    i0, i1 = max(0, int((box.y0 - y0) / cell)), min(grid.shape[0], int(math.ceil((box.y1 - y0) / cell)))
+    j0, j1 = max(0, int((box.x0 - x0) / cell)), min(grid.shape[1], int(math.ceil((box.x1 - x0) / cell)))
+    if i1 <= i0 or j1 <= j0:
+        return 0.0
+    return float(grid[i0:i1, j0:j1].mean())
 
 
 STRONG_OVERLAP = 0.08      # 2.1.0: a callout box may cover at most this share of itself with the map's strongest data before another place is tried
@@ -138,6 +239,7 @@ def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong
     wt = 600 if strong else 400
     area = frame.rect
     out, rects, recs, fs = [], [], [], []
+    cover, item_count = None, len(cfg.get("items") or [])
     for i, item in enumerate(cfg.get("items") or []):
         txt = str(item.get("text") or "").strip()
         if not txt:
@@ -163,18 +265,26 @@ def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong
             dirs.remove(want)
             dirs.insert(0, want)
         box = None
-        # 2.1.0: first a place off the map's strongest data (its top classes, its highlight), then, if there is none, the old rule
+        # 2.1.0: first a place off the map's strongest data (its top classes, its highlight), then, if there is none, the old rule.
+        # 5.11.0 (J14): of the free places in the first two rings that have one, the box takes the one over the least data (water or empty
+        # ground), the asked direction winning a tie
+        if cover is None and item_count:
+            cover = data_cover_mm(plan, frame)
         for avoid_strong in ((True, False) if strong_data is not None else (False,)):
-            for dist in CALLOUT_RINGS_MM:
-                for dx, dy in dirs:
+            cands, first_ring = [], None
+            for ri, dist in enumerate(CALLOUT_RINGS_MM):
+                if first_ring is not None and ri > first_ring + 1:
+                    break
+                for di, (dx, dy) in enumerate(dirs):
                     cx, cy = ax + dx * dist, ay + dy * dist
                     r = Rect(cx - bw / 2 + dx * bw / 2, cy - bh / 2 + dy * bh / 2, cx + bw / 2 + dx * bw / 2, cy + bh / 2 + dy * bh / 2)
                     if _free(r, area, taken + rects) and not (avoid_strong and _covers_strong(r, strong_data)):
-                        box = r
-                        break
-                if box:
-                    break
-            if box:
+                        if first_ring is None:
+                            first_ring = ri
+                        share = _data_share(r, cover)
+                        cands.append((round(share, 1) + (0.05 if di else 0.0) + 0.1 * (ri - first_ring), ri, di, r))
+            if cands:
+                box = min(cands, key=lambda c: (c[0], c[1], c[2]))[3]
                 break
         if box is None:
             fs.append(f("MAP-CART-026", "WARN", f"callout {i + 1} ('{txt[:40]}'): no free room near its place; shorten the text or move other elements"))

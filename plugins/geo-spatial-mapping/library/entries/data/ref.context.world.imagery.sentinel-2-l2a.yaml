@@ -1,6 +1,6 @@
 id: ref.context.world.imagery.sentinel-2-l2a
 type: context
-rev: 2
+rev: 3
 status: active
 title: 'Sentinel-2 imagery (Level-2A surface reflectance), 10 m, the whole world since 2017'
 summary: 'Satellite pictures of any place on land every five days since 2017 at 10 m, from the European Copernicus programme. The map''s window is read from the
@@ -68,6 +68,7 @@ style:
 source:
   publisher: European Space Agency and the European Commission (Copernicus), through Element 84 Earth Search and Microsoft Planetary Computer
   product: Sentinel-2 MSI Level-2A
+  short: Copernicus Sentinel-2
   url: https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a
   registry: https://registry.opendata.aws/sentinel-2-l2a-cogs/
 url_verified_on: '2026-11-25'
@@ -80,6 +81,7 @@ license:
   commercial_ok: true
   bulk_ok: true
   attribution_text: 'Imagery: contains modified Copernicus Sentinel data, processed by ESA.'
+  attribution_short: Contains modified Copernicus Sentinel data
 maintenance:
   owner: acropolisdocs
   reviewed_on: '2026-11-27'
@@ -96,3 +98,6 @@ maintenance:
   - rev: 2
     date: '2026-11-27'
     note: 'Water indexes (5.10.0): product ndwi and mndwi (B11, swir16, at 20 m read onto the 10 m grid), drawn on the brand''s diverging ramp about 0.'
+  - rev: 3
+    date: '2026-11-28'
+    note: 'Short credit forms (5.11.0, J11): source.short and license.attribution_short, printed only when the full credit line will not fit the footer.'

@@ -66,7 +66,8 @@ OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 SHELL_WRITE = re.compile(r"(?:^|[;&|\n]\s*)(?:cat|tee|printf|echo)\b[^\n|;]*>{1,2}\s*[^&\s]|>{1,2}\s*[\"']?[\w./~$-]+\.(?:ya?ml|json|geojson|py|md|txt|csv|gpkg|svg|html)\b|\bsed\s+-i\b|\b(?:cp|mv|tee)\b\s")
 EXIT_CLASS = {gc.EXIT_USAGE: "usage", gc.EXIT_LINT: "lint-block", gc.EXIT_REFUSED: "refused", gc.EXIT_SERVICE: "service", gc.EXIT_BRAND_OUTSIDE_BUILD: "brand"}
 DISPOSITION = {"plugin-moved": "host", "shell-tail": "shell", "inline-script": "operator", "session-script": "operator", "crash": "product", "dependency": "dependency", "lint-block": "input", "usage": "input", "refused": "input", "brand": "input",
-               "service": "environment", "network": "environment", "environment": "environment", "timeout": "environment", "failed": "unclassified"}
+               "service": "environment", "network": "environment", "environment": "environment", "timeout": "environment", "failed": "unclassified",
+               "format": "input"}
 
 
 SESSION_SIDE = ("shell-tail", "inline-script", "session-script")     # 1.21.0: classes whose failure the session's own command set; 4.1.0: + its scripts
@@ -480,6 +481,12 @@ def classify(call: dict, inv: dict, pname: str, window: str | None, written: dic
     plugin_py = {f"{s}.py" for s in inv["scripts"]}
     others = [m.group(1) or m.group(2) for m in OTHER_RUN.finditer(shell_calls.normalized(cmd))]
     others = [Path(o).name for o in others if o and Path(o).name not in plugin_py]
+    if how == "path" and shell_calls.INLINE_PY.search(cmd):
+        # 5.11.0 (E1, Day 28 trace #134): "mapspec_lint.py 5m16s" was a 0.2 s lint and an inline Python program in one command; the time
+        # is the whole command's, and the slow-call line now says so
+        others.append("inline Python")
+    if len(found) > 1 and how == "path":
+        others += [f"{s}.py" for s in found[1:] if s not in PREAMBLE_SCRIPTS]
     if others:
         ev["shared"] = list(dict.fromkeys(others))[:4]       # 2.1.0 (Day 19 trace): the call's time is the whole command's
     owner = inv["owners"].get(main)
@@ -569,6 +576,31 @@ def plugin_moved(text: str) -> bool:
     return False
 
 
+GEO_FILE = re.compile(r"""((?:[A-Za-z]:)?[\w./\\~-]+\.(?:gpkg|parquet|geoparquet|geojson|fgb|shp))\b""", re.I)
+MAGIC = {b"PAR1": "GeoParquet", b"SQLite format 3": "GeoPackage", b"fgb": "FlatGeobuf"}
+EXT_KIND = {".gpkg": "GeoPackage", ".parquet": "GeoParquet", ".geoparquet": "GeoParquet", ".fgb": "FlatGeobuf"}
+
+
+def misnamed_file(text: str) -> str | None:
+    """5.11.0 (F2): a file named in an error whose bytes are another format than its extension says -> 'NAME is GeoParquet, named .gpkg'."""
+    low = (text or "").lower()
+    if not any(k in low for k in ("datasourceerror", "libduckdb", "not recognized as", "unsupported file format", "not a sqlite", "file is not a database")):
+        return None
+    for m in GEO_FILE.finditer(text or ""):
+        p = Path(m.group(1))
+        try:
+            if not p.is_file():
+                continue
+            head = p.read_bytes()[:16] if p.stat().st_size >= 4 else b""
+        except OSError:
+            continue
+        kind = next((v for k, v in MAGIC.items() if head.startswith(k)), None)
+        want = EXT_KIND.get(p.suffix.lower())
+        if kind and want and kind != want:
+            return f"{p.name} is {kind}, named {p.suffix}"
+    return None
+
+
 def error_class(text: str) -> tuple[str, str | None, str | None]:
     """(class, crash site inside this plugin or None, exception name or None)."""
     t = text or ""
@@ -597,6 +629,11 @@ def error_class(text: str) -> tuple[str, str | None, str | None]:
         return JSON_KIND.get(k, "lint-block"), site, exc
     if HOOK_STOP in t:                                     # 1.17.2: the plugin's own pre-export hook stopped the build before it ran
         return "lint-block", None, None
+    misnamed = misnamed_file(t)
+    if misnamed:
+        # 5.11.0 (F2, Day 28 trace F-7): a GeoParquet file named .gpkg made pyogrio fail inside libduckdb; that was read as the plugin's folder
+        # moving (the ~g2 copy). The file's own bytes say what it is: the class is format, and the file is named
+        return "format", None, (exc or "DataSourceError") + f" ({misnamed})"
     if ("no such file or directory" in low or "can't open file" in low) and plugin_moved(t):
         return "plugin-moved", None, exc                   # 2.1.0 (Day 19 trace #117): not a missing package
     if exc in ("ModuleNotFoundError", "ImportError") or "cannot load library" in low or "no module named" in low:
@@ -653,7 +690,7 @@ def severities_in_code(root: Path = PLUGIN_ROOT) -> dict[str, str]:
     return out
 
 
-def findings_in(text: str) -> dict[str, str]:
+def findings_in(text: str, succeeded: bool = False) -> dict[str, str]:
     """MAP-* ids a result names, with the severity printed beside them when there is one."""
     out: dict[str, str] = {}
     rank = {"INFO": 0, "WARN": 1, "BLOCK": 2, "?": -1}
@@ -664,6 +701,10 @@ def findings_in(text: str) -> dict[str, str]:
         fid, sev = (b, a) if b else (c, d)
         if fid not in from_json and rank[sev] > rank.get(out.get(fid, "?"), -1):
             out[fid] = sev
+    if succeeded and HOOK_STOP not in (text or ""):
+        # 5.11.0 (F3, Day 28 trace): from a call that succeeded, an id named with no severity beside it (a listing of rules, a service's
+        # help text: MAP-CRED-008, MAP-SVC-003) is not a finding the call raised
+        return out
     for fid in FINDING.findall(text or ""):
         # 1.17.2: the pre-export check lists blocking findings only; 1.19.0: else the severity the plugin's code raises the id with
         out.setdefault(fid, "BLOCK" if HOOK_STOP in (text or "") else (severities_in_code().get(fid) or "?"))
@@ -912,7 +953,13 @@ OPS_SEEN = ((r"voronoi_diagram|voronoi_polygons|Voronoi\(", "voronoi"), (r"\.ove
             (r"sjoin|spatial join", "spatial join"), (r"ImageDraw|alpha_composite|ffmpeg", "frame drawing"),
             (r"CubicSpline|PchipInterpolator|np\.interp", "interpolation through time"), (r"buffer\(", "buffer"),
             (r"union_all|unary_union|linemerge|line_merge", "merge"), (r"\.clip\(|clip_by_rect|intersection\(", "clip"),
-            (r"tracert|traceroute|ripe\.net|atlas\.ripe", "traceroute"), (r"read_parquet|read_file", "data read"))
+            (r"tracert|traceroute|ripe\.net|atlas\.ripe", "traceroute"), (r"read_parquet|read_file", "data read"),
+            (r"groupby\([^)]*\)[^\n]{0,80}(?:length|area)|\.length\.sum\(|value_counts\(", "share by class"))
+# 5.11.0 (F4, Day 28 trace #47 to #158): each kind of outside work names the plugin step that does it, so the line reads as a fix
+REPLACED_BY = {"voronoi": "op voronoi", "overlay": "op clip or split_by", "network distance": "op network_nearest or network_distance",
+               "nearest-neighbour search": "op nearest", "spatial join": "op spatial_join", "buffer": "op buffer", "merge": "op dissolve",
+               "clip": "op clip", "share by class": "op class_share", "frame drawing": "map_export --animate", "reprojection": "geo-convert",
+               "densify": "op sample_along", "interpolation through time": "atlas by time", "data read": "gmap.py data add or data step"}
 
 
 def outside_work(calls: list[dict], events: list[dict], inv: dict) -> list[dict]:
@@ -957,7 +1004,8 @@ def outside_work(calls: list[dict], events: list[dict], inv: dict) -> list[dict]
         if what and libs:
             body = cmd + " " + " ".join(written_text.get(what, []))
             ops = sorted({lab for rx, lab in OPS_SEEN if re.search(rx, body)})
-            out.append({"n": e["n"], "what": what, "libraries": sorted(libs), **({"ops": ops} if ops else {})})
+            use = sorted({REPLACED_BY[o_] for o_ in ops if o_ in REPLACED_BY and o_ != "data read"}) or (["gmap.py data step (records it)"] if ops else [])
+            out.append({"n": e["n"], "what": what, "libraries": sorted(libs), **({"ops": ops} if ops else {}), **({"use": use} if use else {})})
     return out
 
 
@@ -1032,7 +1080,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
             reading = c["tool"] == "Skill" or bool(ev["scripts"] and ev["scripts"][0] in READING_SCRIPTS)
             if reading:
                 e["reading"] = True          # 4.2.0 (Day 25 trace): the plugin's own instructions, read; never a build's result
-            e["findings"] = {} if is_report(e) or reading else findings_in(c["result"] or "")
+            e["findings"] = {} if is_report(e) or reading else findings_in(c["result"] or "", succeeded=st == "ok")
             if st == "failed":
                 cls, site, exc = error_class(c["result"] or "")
                 code = EXIT.search(c["result"] or "")
@@ -1156,10 +1204,15 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
     evals = [e for e in events if e.get("evaluation")]
     outputs, miss = session_outputs(calls, events, records, why=True)
     try:                                                 # 4.2.0: which outputs were handed to the person; the others are tries that were set aside
-        sent = {FORMAT_EXT.sub("", q.name) for q, _n in delivered_files(calls, events)}
+        dfiles = delivered_files(calls, events)
+        sent = {FORMAT_EXT.sub("", q.name) for q, _n in dfiles}
         sent |= sent_stems(calls)                        # 5.5.0 (T-02): what SendUserFile or device_commit_files handed over is handed over
+        # 5.11.0 (F6, Day 28 trace "set aside: zoom-frames"): a copy handed over under another name (the frames' video renamed for the
+        # person) is the same output: matched by its bytes
+        sent_hash = {_quick_hash(q) for q, _n in dfiles} | {_quick_hash(q) for q in sent_paths(calls)}
+        sent_hash.discard(None)
         for x in outputs:
-            x["delivered"] = FORMAT_EXT.sub("", Path(x["path"]).name) in sent
+            x["delivered"] = FORMAT_EXT.sub("", Path(x["path"]).name) in sent or _quick_hash(Path(x["path"])) in sent_hash
     except Exception:  # noqa: BLE001
         pass
     recorded = recorded_quality(outputs, calls)
@@ -1366,6 +1419,34 @@ def plugin_mark(p: Path) -> bool:
     if suf == ".pdf":
         return b"geo-mapping" in head
     return False
+
+
+def _quick_hash(p: Path) -> str | None:
+    """5.11.0 (F6): a file's SHA-256 (first 64 MB), or None."""
+    try:
+        import hashlib
+        with open(p, "rb") as fh:
+            return hashlib.sha256(fh.read(64 * 1024 * 1024)).hexdigest()
+    except OSError:
+        return None
+
+
+def sent_paths(calls: list[dict]) -> list[Path]:
+    """5.11.0 (F6): every file the session handed over that is still on disk, mark or not."""
+    out = []
+    for c in calls:
+        tool, inp = c.get("tool") or "", c.get("input") or {}
+        raw: list[str] = []
+        if tool == "SendUserFile":
+            raw = [str(x) for x in inp.get("files") or []]
+        elif tool.endswith("device_commit_files"):
+            raw = [str(f.get("stagedPath") or "") for f in inp.get("files") or [] if isinstance(f, dict)]
+        base = Path(c.get("cwd")) if c.get("cwd") else Path.cwd()
+        for r in raw:
+            q = _resolve(r, base) if r else None
+            if q is not None and q.is_file():
+                out.append(q)
+    return out
 
 
 def sent_stems(calls: list[dict]) -> set:
@@ -1706,7 +1787,8 @@ def text_report(o: dict) -> str:
         L.append("")
         L.append("Work done outside the plugin (each is a candidate plugin feature)")
         for g in o["outside_plugin"][:10]:
-            L.append(f"  #{g['n']:<5} {g['what'][:40]:<40} {', '.join(g['libraries'])}" + (f"  ({', '.join(g['ops'][:6])})" if g.get("ops") else ""))
+            L.append(f"  #{g['n']:<5} {g['what'][:40]:<40} {', '.join(g['libraries'])}" + (f"  ({', '.join(g['ops'][:6])})" if g.get("ops") else "")
+                     + (f"  -> {'; '.join(g['use'][:3])}" if g.get("use") else ""))
     if o.get("road"):                                  # 4.2.0: the road rubric, how the maps were made (road.yaml)
         import road_rubric
         L += road_rubric.lines(o["road"])

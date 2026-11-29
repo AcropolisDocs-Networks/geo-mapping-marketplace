@@ -2,6 +2,12 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-11-28
+
+- `ref.boundary.us.protected.pad-us` rev 3: A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter the Day 28 Seattle map wrote as its own step (1,045 parks in the Seattle box, 777 in the city).
+- `ref.context.us.imagery.naip` rev 2: A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0, Day 28 issue 13). A short credit form, source.short, for a footer the full line will not fit (J11).
+- `ref.context.world.imagery.sentinel-2-l2a` rev 3: Short credit forms (5.11.0, J11): source.short and license.attribution_short, printed only when the full credit line will not fit the footer.
+
 ## 2026-11-27
 
 - `ref.context.world.imagery.landsat-c2-l2` rev 2: Scenes in tiers (5.9.0, from Day 27): Landsat 7 after 31 May 2003 is read last, a pass of the next path within 16 days fills the edges, and the plan lists the candidates by satellite, path and row. The guidance on Landsat 7 now names summer 2012 as the one stretch it is the only choice (Landsat 5 to November 2011, Landsat 8 from April 2013). Checked from the build workspace on 2026-11-27: Planetary Computer lists platform landsat-7 and landsat:wrs_path 038 and 039 over Lake Mead for June 2012.

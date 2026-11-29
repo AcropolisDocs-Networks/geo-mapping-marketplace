@@ -27,7 +27,7 @@ python3 "$GMAP_ROOT/scripts/gmap.py" build [--formats svg,pdf,png]
 python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was made, in numbers
 ```
 
-`gmap.py intents` lists the kinds of map (site-map, choropleth, network, terrain, transit, coverage, comparison, story, explore, art);
+`gmap.py intents` lists the kinds of map (site-map, choropleth, network, terrain, transit, coverage, access, comparison, story, explore, art);
 `gmap.py rules <step>` prints a step's rules again; `gmap.py status` says where a job stands. Exit 0 done; 2 a request it cannot carry out as given;
 3 a BLOCK finding; 4 stop and ask the person (a source needs their computer, a need has no source, a default would change without their word).
 

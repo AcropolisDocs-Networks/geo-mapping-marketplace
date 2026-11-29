@@ -1,0 +1,28 @@
+# An intent (5.0.0): a named kind of map. One word in the brief in place of a handful of switches, so the switches that belong together
+# move together. `sets` are the MapSpec keys the intent sets (a default changed by an intent is explained); `needs` and `enrich` are data
+# themes (library/themes.yaml); `outcome` is what the map is for unless the brief says otherwise; `checks_off` are findings that do not
+# apply to this kind of map; `roles` suggests a layer role by geometry. gmap brief --intent <name> reads this file.
+# 5.12.0 (B1, decision DEC-8): time-to and distance-to maps (the walk to a park, a fountain, a station; the drive to a hospital). Their own
+# road: a street network, the places people go, minute classes on one ordered ramp strongest at the far end, the class the message names
+# drawn wider, and the method in the small print. Unlike `coverage`, no mobile-coverage need.
+intent: access
+says: 'How far people are from a place: walk, drive or transit time, or distance, to the nearest park, station, clinic or fountain.'
+outcome: explain
+sets: {}
+needs:
+- roads
+- boundaries-land
+enrich:
+- routing
+- public-facilities
+- places-names
+- water
+roles:
+  line: lines
+  polygon: polygons
+  point: points
+checks_off: [MAP-CART-039]
+op: network_nearest            # the measure: along the streets to the edge of the nearest destination (entry: auto)
+bands: [5, 10, 15]             # minute classes; the last is open (15+)
+classification: {method: categorical, ordered: true, strong: last}
+note: 'Walk or drive times are modelled along the mapped network, not timed: the map says so in its small print. Areas (parks) are entered at their edge.'

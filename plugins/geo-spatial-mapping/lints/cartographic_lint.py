@@ -260,11 +260,14 @@ def check_008(plan) -> list[dict]:
     return out
 
 
-def _better_template(plan) -> str | None:
-    """2.6.0 (V-04): the sheet whose shape fits the subject, by its width over its height in the display projection."""
+def _better_template(plan, report=None) -> str | None:
+    """2.6.0 (V-04): the sheet whose shape fits the subject, by its width over its height in the display projection. 5.11.0 (J17): the
+    data's own shape when the build measured it (the extent is already widened to the frame, so it named no other sheet for Seattle)."""
     try:
-        x0, y0, x1, y1 = plan.extent
-        asp = (x1 - x0) / max(1e-9, (y1 - y0))
+        asp = (report or {}).get("data_aspect")
+        if not asp:
+            x0, y0, x1, y1 = plan.extent
+            asp = (x1 - x0) / max(1e-9, (y1 - y0))
         import map_plan as mp
         kind = "auto-social" if "social" in str(plan.tpl_name) or str(plan.tpl_name) == "story" else "auto-slide"
         want = next(name for lim, name in mp.SHAPE_AUTO[kind] if asp < lim)
@@ -276,12 +279,14 @@ def _better_template(plan) -> str | None:
 ASPECT_MISMATCH = 1.5         # 5.5.0 (Q-10): the subject's shape and the frame's differ by more than this
 
 
-def aspect_mismatch(plan) -> str | None:
+def aspect_mismatch(plan, report=None) -> str | None:
     """5.5.0 (Q-03, Q-10): when the data's shape and the template's map frame differ by more than ASPECT_MISMATCH (Gilbert, tall, in a wide
     slide with a dead third), the template that fits, or a main map with a detail inset; None when they agree."""
     try:
-        x0, y0, x1, y1 = plan.extent
-        asp = (x1 - x0) / max(1e-9, (y1 - y0))
+        asp = (report or {}).get("data_aspect")
+        if not asp:
+            x0, y0, x1, y1 = plan.extent
+            asp = (x1 - x0) / max(1e-9, (y1 - y0))
         m = (plan.tpl or {}).get("map") or {}
         fasp = float(m.get("w")) / float(m.get("h"))
     except Exception:  # noqa: BLE001
@@ -289,7 +294,7 @@ def aspect_mismatch(plan) -> str | None:
     k = max(asp / fasp, fasp / asp)
     if k <= ASPECT_MISMATCH:
         return None
-    better = _better_template(plan)
+    better = _better_template(plan, report)
     return (f"the data is {asp:.2f} times as wide as it is tall and the frame {fasp:.2f}: the shapes differ {k:.1f} times, so the frame is padded "
             "with surroundings; " + (better + ", " if better else "") + "or a main map with a detail inset (elements.detail) frames it tighter")
 
@@ -305,13 +310,13 @@ def check_009(plan, report) -> list[dict]:
         # 2.1.0 (Day 19 issue 10): the rest of the frame is mostly water: the frame is as tight as the land allows
         out.append(finding("MAP-CART-009", "INFO", f"the data fills {ext:.0%} of the map frame, but {land_fill:.0%} of the land in it: the rest is water", ext))
     elif ext is not None and ext < 0.6:
-        better = _better_template(plan)
+        better = _better_template(plan, report)
         out.append(finding("MAP-CART-009", "WARN", f"the data fills only {ext:.0%} of the map frame; zoom the extent or choose a template that fits the shape better"
                            + (f" ({better}, or template: auto-social / auto-slide to pick by shape)" if better else ""), ext))
     elif cover is not None and cover < 0.03:
         out.append(finding("MAP-CART-009", "INFO", "the data covers very little of the frame", cover))
     else:
-        mis = aspect_mismatch(plan)                 # 5.5.0 (Q-03, Q-10): a tall town in a wide slide, padded with context
+        mis = aspect_mismatch(plan, report)         # 5.5.0 (Q-03, Q-10): a tall town in a wide slide, padded with context
         if mis:
             out.append(finding("MAP-CART-009", "INFO", mis, None))
     clipped = (report or {}).get("clipped_features")
@@ -610,10 +615,39 @@ def check_046(plan, report: dict | None, svg: str | None) -> list[dict]:
     return out
 
 
+PICTURE_DE_MIN = 12.0       # 5.12.0 (A4): a data fill closer than this (delta E) to the picture under it blends into it
+
+
+def check_047(plan) -> list[dict]:
+    """5.12.0 (A4, Day 28 cold reads: the parks' green against the trees): an area layer's fill within PICTURE_DE_MIN of the median colour
+    of the imagery under the map is hard to tell from the picture. WARN, with the fixes."""
+    import colorlib as cl
+    out = []
+    pics = [l for l in getattr(plan, "layers", []) or [] if getattr(l, "role", None) == "raster" and (getattr(l, "raster", None) or {}).get("median_rgb")]
+    if not pics:
+        return out
+    med = cl.rgb_to_hex([v / 255 for v in pics[0].raster["median_rgb"]])
+    for l in plan.layers:
+        if getattr(l, "kind", None) != "polygon" or getattr(l, "role", None) in ("raster", "context") or not getattr(l, "fill", None):
+            continue
+        fills = list(getattr(l, "colors", None) or []) or [l.fill]
+        for c in fills:
+            try:
+                de = cl.delta_e(c, med)
+            except ValueError:
+                continue
+            if de < PICTURE_DE_MIN:
+                out.append(finding("MAP-CART-047", "WARN", f"layer '{l.id}': its fill {c} is only {de:.0f} (delta E) from the picture under it ({med}); "
+                                   "it blends into the imagery. Mute the picture (raster.treatment: muted), give the layer an edge, or use another "
+                                   "brand colour", {"layer": l.id, "delta_e": round(de, 1)}))
+                break
+    return out
+
+
 def lint_plan(plan, report: dict | None = None, svg: str | None = None) -> list[dict]:
     """`svg` is the rendered map, for the rules that read the output back (MAP-CART-019)."""
     out: list[dict] = []
-    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018):
+    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018, check_047):
         out += fn(plan)
     for fn in (check_009, check_011, check_012, check_024, check_025):
         out += fn(plan, report)

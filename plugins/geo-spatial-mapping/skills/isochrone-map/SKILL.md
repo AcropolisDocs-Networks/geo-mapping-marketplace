@@ -93,6 +93,10 @@ layers:
   isochrone is credited to the agency named in the feed.
 - Many origins: `--dissolve` draws one set of bands, "within N minutes of any station"; without it each origin has its own bands (good for one to
   five origins, crowded beyond).
+- A map of the walk to the nearest of many places along every street (not bands round a few origins) takes the `access` intent on the
+  road (`gmap.py brief --intent access`, 5.12.0): `network_nearest`, minute classes strongest at the far end, the method in the small print.
+- An area as the origin (a park, a campus): `--entry edge` asks from up to 8 points round its outline and joins their bands back into one
+  per area (5.11.0); the default, `centroid`, asks once from its middle. Each point is a request: the public server's origin cap counts them.
 - A metro or city map: run `ground_detail.py prepare --spec` first, so the water the bands stop at is drawn in detail (see `map-create`).
 
 Tell the person: the provider and its terms, how many origins were skipped (no road near them, MAP-ISO-007) and, for transit, the date, the

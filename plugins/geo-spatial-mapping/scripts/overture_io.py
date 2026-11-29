@@ -128,6 +128,9 @@ def _index_write(footer_dir: Path | None, typ: str, index: dict) -> None:
         pass
 
 
+INDEX_CAP = 4_000_000_000                                   # 5.11.0: the footers of one type, read once (a guard, not a budget)
+
+
 class Budget:
     def __init__(self, cap: int):
         self.cap, self.used, self.requests = int(cap), 0, 0
@@ -251,6 +254,9 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
     prefix = _check(release, theme, typ)
     h = _http(http)
     budget = Budget(cap_bytes)
+    # 5.11.0 (Day 28 issue 15): the files' footers are the index of the type, read once and kept; they are counted on their own budget,
+    # so a first read of a window is not refused for the index a second read would not need
+    index_budget = Budget(INDEX_CAP)
     files = files if files is not None else list_files(release, typ, theme=theme, http=h)
     W, S, E, N = (float(v) for v in bbox)
     tables, n_rg, n_files = [], 0, 0
@@ -277,7 +283,7 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
                 return pq.read_metadata(cached)
             except Exception:  # noqa: BLE001 - a damaged footer copy is read again
                 pass
-        pf_ = pq.ParquetFile(pa.PythonFile(RangeFile(hh, BASE_URL + f["key"], f["size"], budget, prefix), mode="r"))
+        pf_ = pq.ParquetFile(pa.PythonFile(RangeFile(hh, BASE_URL + f["key"], f["size"], index_budget, prefix), mode="r"))
         if cached is not None:
             cached.parent.mkdir(parents=True, exist_ok=True)
             pf_.metadata.write_metadata_file(str(cached))
@@ -324,8 +330,8 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             tables.append(t)
     if len(index) != known:
         _index_write(footer_dir, typ, index)
-    cost = {"files": n_files, "row_groups": n_rg, "bytes": budget.used, "requests": budget.requests,
-            "files_of_type": len(files), "files_skipped_by_index": skipped_by_index, "footers_read": len(need)}
+    cost = {"files": n_files, "row_groups": n_rg, "bytes": budget.used, "requests": budget.requests + index_budget.requests,
+            "index_bytes": index_budget.used, "files_of_type": len(files), "files_skipped_by_index": skipped_by_index, "footers_read": len(need)}
     if not tables:
         return gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326"), cost
     t = pa.concat_tables(tables, promote_options="default")
@@ -517,6 +523,23 @@ def from_library(entry: dict, params: dict, *, refresh: bool = False, http=None,
     return {"id": entry["id"], "rev": entry.get("rev"), "variant": qk, "release": release, **r}
 
 
+OUT_FORMATS = {".parquet": "parquet", ".geoparquet": "parquet", ".gpkg": "GPKG", ".geojson": "GeoJSON", ".fgb": "FlatGeobuf"}
+
+
+def write_out(g, out) -> str:
+    """5.11.0 (Day 28 issue 14): the file is written in the format its name says (a .gpkg had been GeoParquet under that name, and every
+    reader that trusted the name failed). Any other extension is refused before anything is written."""
+    p = Path(out)
+    fmt = OUT_FORMATS.get(p.suffix.lower())
+    if fmt is None:
+        raise Refused(f"--out {p.name}: write .parquet, .gpkg, .geojson or .fgb")
+    if fmt == "parquet":
+        g.to_parquet(p)
+    else:
+        g.to_file(p, driver=fmt, **({"layer": p.stem} if fmt == "GPKG" else {}))
+    return fmt
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=("files", "read"))
@@ -533,10 +556,12 @@ def main(argv=None) -> int:
             print(json.dumps(list_files(a.release, a.type, theme=a.theme), indent=2))
             return gc.EXIT_OK
         # 4.2.0: the footers and each file's box are kept beside the ground cache, so the second window of a type opens only the files it needs
+        if a.out and Path(a.out).suffix.lower() not in OUT_FORMATS:       # 5.11.0: refused before anything is read
+            raise Refused(f"--out {Path(a.out).name}: write .parquet, .gpkg, .geojson or .fgb")
         foot = None if a.no_cache else ground_dir(a.release) / "_footers" / a.theme
         g, cost = read_window(a.release, a.type, [float(v) for v in a.bbox.split(",")], theme=a.theme, cap_bytes=int(a.cap_mb * 1e6), footer_dir=foot)
         if a.out:
-            g.to_parquet(a.out)
+            write_out(g, a.out)
         print(json.dumps({"features": len(g), **cost}, indent=2))
         return gc.EXIT_OK
     except (Refused, CapExceeded) as ex:

@@ -359,6 +359,12 @@ def credit_items(plan, base_defs: list[dict], defs: list[dict], entries_by_id: d
             continue
         prov = l.provenance or {}
         blocks = _provenance_blocks(prov) or entry_blocks(l.entry) or _provenance_text(prov)
+        # 5.11.0 (C10, Day 28 #21): a layer's own provenance.attribution under a licence that needs credit goes into the corner as written,
+        # also when its library entry gave a credit of its own (the Day 28 imagery's "Imagery: USDA NAIP." was required and never shown)
+        if not _provenance_blocks(prov):
+            own = [b for b in _provenance_text(prov) if b.get("required_on_map")]
+            have = " · ".join(_norm(b.get("corner") or "") for b in blocks)
+            blocks = list(blocks) + [b for b in own if _norm(b["corner"]) not in have]
         add(blocks, layer=d["id"], source=l.title or l.id)
     out = list(items.values())
     for it in out:

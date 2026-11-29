@@ -77,6 +77,9 @@ python3 "$GMAP_ROOT/scripts/modules.py" read story-beats        # any module in 
    `--timeline` on `video/<id>_timeline.yaml`: a draft first, the final after the person has looked. The camera and the caption times in
    that file come from the beats; do not type them. `--audio FILE` lays the person's own narration under it; `<id>.srt` and `<id>.vtt`
    are written beside it.
+   5.13.0: a zoom tour over the print map (a city's street network, which a web page cannot show below zoom 14) takes a views file
+   instead: `map_export.py --animate --spec map.yaml --views views.yaml` (module `export-animation-profile`): stops, holds, captions by view
+   and a chart lit by view, with the furniture drawn once.
 
 ## What the build makes
 

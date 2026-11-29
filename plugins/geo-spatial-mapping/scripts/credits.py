@@ -88,6 +88,19 @@ def _clean_product(p) -> str | None:
     return s or None
 
 
+# 5.11.0 (J11, Day 28 #17): the short forms an entry carries (`source.short`, `license.attribution_short`), used only when the full line will
+# not fit the footer at its smallest text size. A short required wording is the entry author's statement that the terms allow it.
+_SHORT = {"on": False}
+
+
+def _short_name(src: dict, name):
+    return (src.get("short") if _SHORT["on"] and src.get("short") else name)
+
+
+def _short_req(lic: dict, req):
+    return (str(lic["attribution_short"]).strip().rstrip(".") if _SHORT["on"] and req and lic.get("attribution_short") else req)
+
+
 def _required(lic: str, text) -> str | None:
     if not text or str(lic or "").strip().lower() in NO_CREDIT_NEEDED:
         return None
@@ -103,7 +116,7 @@ def layer_item(l, kind: str) -> Item | None:
     if isinstance(pub_decl, str):
         pub_decl = {"name": pub_decl}
     source = pv.withheld(p.get("source")) if p.get("source") else None
-    name = (pub_decl or {}).get("name") or esrc.get("publisher") or source
+    name = (pub_decl or {}).get("name") or _short_name(esrc, esrc.get("publisher")) or source
     if not name:
         return None
     pub = match_publisher(str(name), entry.get("id")) or match_publisher(str(source or ""), entry.get("id"))
@@ -113,7 +126,11 @@ def layer_item(l, kind: str) -> Item | None:
     if prod and p.get("show_vintage") and p.get("vintage"):
         prod = f"{prod} {p['vintage']}"
     lic = p.get("license") or (entry.get("license") or {}).get("class")
-    req = _required(lic, p.get("attribution")) or _required((entry.get("license") or {}).get("class"), (entry.get("license") or {}).get("attribution_text"))
+    elic = entry.get("license") or {}
+    own = _required(lic, p.get("attribution"))
+    if own and elic.get("attribution_text") and _norm_credit(own) == _norm_credit(elic["attribution_text"]):
+        own = _short_req(elic, own)                 # the entry's own wording, carried into the layer by the fetch: its short form applies
+    req = own or _short_req(elic, _required(elic.get("class"), elic.get("attribution_text")))
     it = Item(org=pub["name"] if pub else str(name), products=[prod] if prod else [], required=req, pub=pub, kind=kind)
     if p.get("derived_from"):                       # made from another organization's data: filed under that organization (spec 3.2.6)
         base = by_key(str(p["derived_from"]))
@@ -130,7 +147,7 @@ def basemap_item(b: dict) -> Item | None:
     e = b.get("entry") or {}
     src = e.get("source") or {}
     lic = e.get("license") or {}
-    name = src.get("publisher") or lic.get("attribution_text") or (b.get("record") or {}).get("source_name")
+    name = _short_name(src, src.get("publisher")) or lic.get("attribution_text") or (b.get("record") or {}).get("source_name")
     if not name:
         return None
     pub = match_publisher(str(name), e.get("id")) or match_publisher(str(lic.get("attribution_text") or ""), e.get("id"))
@@ -138,7 +155,7 @@ def basemap_item(b: dict) -> Item | None:
     if prod is None and pub is None:
         prod = _clean_product(src.get("product"))
     return Item(org=pub["name"] if pub else str(name).rstrip("."), products=[prod] if prod else [], pub=pub,
-                required=_required(lic.get("class"), lic.get("attribution_text")), kind="relief" if b.get("kind") == "hillshade" else "basemap")
+                required=_short_req(lic, _required(lic.get("class"), lic.get("attribution_text"))), kind="relief" if b.get("kind") == "hillshade" else "basemap")
 
 
 def items(plan) -> list[Item]:
@@ -190,8 +207,23 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
     return f"{head} ({', '.join(inner)})"
 
 
-def consolidated(plan, label: str = "Sources") -> tuple[str, dict]:
-    """(the one footer line, a report): each organization once, its products together, required wording as written (spec 3.2, 3.3)."""
+def consolidated(plan, label: str = "Sources", short: bool = False) -> tuple[str, dict]:
+    """(the one footer line, a report): each organization once, its products together, required wording as written (spec 3.2, 3.3).
+    5.11.0 (J11): `short` uses the entries' short forms, for a footer the full line will not fit."""
+    _SHORT["on"] = bool(short)
+    try:
+        return _consolidated(plan, label)
+    finally:
+        _SHORT["on"] = False
+
+
+def has_short_forms(plan) -> bool:
+    import provenance as pv
+    ents = [l.entry or {} for l in pv.all_layers(plan)] + [b.get("entry") or {} for b in list(plan.basemap) + list(getattr(plan, "detail_basemap", None) or [])]
+    return any((e.get("source") or {}).get("short") or (e.get("license") or {}).get("attribution_short") for e in ents)
+
+
+def _consolidated(plan, label: str) -> tuple[str, dict]:
     import provenance as pv
     groups: dict[str, dict] = {}
     for it in items(plan):

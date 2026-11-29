@@ -405,6 +405,17 @@ def fetch_spec_layers(spec_path: str, refresh: bool = False) -> list[dict]:
     return out
 
 
+def prepare_hoods(win, den, refresh: bool = False) -> dict:
+    """5.12.0 (B5): a city or local map's neighbourhood names, read once with its ground (hoods.py); a read that fails is said, never fatal."""
+    import hoods
+    if den is not None and float(den) > hoods.MAX_DEN:
+        return {"skipped": f"1:{float(den):,.0f} is smaller than 1:{hoods.MAX_DEN:,}"}
+    try:
+        return hoods.prepare(win, refresh=refresh)
+    except Exception as ex:  # noqa: BLE001
+        return {"failed": f"{type(ex).__name__}: {str(ex)[:160]}"}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=("prepare", "status"))
@@ -442,6 +453,7 @@ def main(argv=None) -> int:
                 res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None)
                 res["cache"] = str(od / "cache")
                 res["library_layers"] = pre if pre is not None else fetch_spec_layers(a.spec, refresh=a.refresh)
+                res["neighbourhoods"] = prepare_hoods(win, den, refresh=a.refresh)
             print(json.dumps(res, indent=2, default=str))
             return gc.EXIT_OK
         if a.cmd == "status":

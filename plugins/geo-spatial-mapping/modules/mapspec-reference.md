@@ -38,7 +38,19 @@ style: {look: auto}                # auto (default) picks focus (areas), clean (
 #   address: [street, city, state, zip], purpose: venues} (the geocode-addresses rules apply); data on the H3 grid: source: {type: h3, ...} (h3-grids)
 # a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in}
 # elements.callouts: {on: true, items: [{text: "Large-load queue", figure: "692 MW", at: [lon, lat] | layer: id, where: {field: value}}]}: the figure set large
-# elements.title.halo: glow (default: a soft cloud of the page colour under the title block) | crisp | thin | none
+# elements.title.halo: glow (default: a soft cloud of the page colour under the title block) | crisp | thin | none; 5.11.0: crisp is the default
+#   over imagery; elements.title.subtitle_style: italic draws the subtitle slanted (a challenge line)
+# 5.11.0: a line layer's symbol.opacity (the layer as one see-through group: crossings of one class do not darken) and symbol.stroke_opacity
+#   (each stroke's own); a class of a line layer keyed as a line (legend.swatch: line) is at least 1.0 mm wide
+# 5.11.0: source: {type: ref, id: ref.boundary.us.protected.pad-us, preset: parks}: a filter the entry names (here: open-access parks and green
+#   space, 0.25 acre or more, joined by name); export.px_scale: 2 (or build_map.py --px 2x) draws the PNG at twice the template's size
+# 5.12.0: classification.ordered (read so for an order of number bands, "0-5 min" ... "15+ min"): one ramp of a brand anchor, strongest at
+#   `strong: last` (the far end, the default) or first; `exception: "15+ min"` draws that class in the brand's danger colour beyond the ramp.
+#   The class the message, a callout or a beat names is drawn 1.5 times wider and on top. symbol.width: auto measures a dense network's
+#   spacing on the sheet (0.15 to 1.5 mm; a slide's floor is 0.25). raster.treatment: auto mutes imagery under data (natural keeps it).
+#   names.neighbourhoods: auto draws Overture's neighbourhood names at 1:300,000 and larger (ground_detail.py prepare --spec reads them once)
+# 5.11.0: elements.detail.window_name: false leaves the inset's name off its window on the map (it is drawn by default); a callout whose place is
+#   just outside the detail inset's window points into it, and its box prefers water or empty ground
 # 2.0.0: elements.marks: {on: true, items: [{type: ring, layer: id, where: {field: value} | at: [lon, lat], radius_mm: 5, label: "Quincy"},
 #   {type: arrow, to: [lon, lat] | {layer, where}, from: [lon, lat] | offset_mm: [dx, dy], label: "692 MW queued"},
 #   {type: bracket, from: [lon, lat], to: [lon, lat], label: "42 km with no site", side: left | right}]}: marks that point without explaining, in the

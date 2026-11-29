@@ -658,7 +658,7 @@ def layer_style(plan, l) -> tuple[dict, dict]:
     s = {"fill": l.fill or t["land"], "fillOpacity": round(float(l.fill_opacity), 2) if l.kind == "polygon" else 0.85,
          "stroke": (l.fill or t["land"]) if no_stroke else (l.stroke or t["frame"]), "weight": 0 if no_stroke else px_w,
          "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * 1.333 * 0.9, 1)),
-         "opacity": round(float(getattr(l, "stroke_opacity", 1.0)), 2)}
+         "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * (float(getattr(l, "group_opacity", 1.0) or 1.0) if l.kind == "line" else 1.0), 2)}     # 5.11.0 (A1)
     if l.kind == "point" and (l.symbol or {}).get("rotate_field"):
         s["pointer"] = True                                   # 1.14.0 (Day 11 issue 2): a pointer where the heading is known, a dot elsewhere
     if getattr(l, "outline", False):                          # 1.2.0: an outline polygon layer has no fill on the page either
@@ -1536,6 +1536,38 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     return bbox, bundled_max, engine, engine_why, fit, h, hosts, max_zoom, mb, min_zoom, pad_pct, s3, vector_base, wgs
 
 
+def _drop_subpixel(col: dict, zmax: int) -> tuple[dict, int]:
+    """5.11.0 (C9): the features of a line or area collection whose whole extent is under one pixel (512-pixel tiles) at zoom `zmax`."""
+    import numpy as np
+    import shapely
+    feats = col.get("features") or []
+    if not feats:
+        return col, 0
+    try:
+        from shapely.geometry import shape
+        from pyproj import Transformer
+        tr = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+        px = 40075016.686 / (512 * 2 ** max(0, int(zmax)))
+        keep = []
+        for f_ in feats:
+            g = f_.get("geometry")
+            if not g:
+                keep.append(True)
+                continue
+            b = shape(g).bounds
+            x0, y0 = tr.transform(b[0], b[1])
+            x1, y1 = tr.transform(b[2], b[3])
+            keep.append(max(abs(x1 - x0), abs(y1 - y0)) >= px)
+        keep = np.asarray(keep, dtype=bool)
+    except Exception:  # noqa: BLE001 - nothing is dropped when it cannot be measured
+        return col, 0
+    n = int((~keep).sum())
+    if not n:
+        return col, 0
+    _ = shapely
+    return {**col, "features": [f_ for f_, k in zip(feats, keep) if k]}, n
+
+
 def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, ctl, defs, engine, findings, fit, flat_links, label_by_layer, max_zoom, min_zoom, mr, notes, pfields, plan, s3, search_field, t, tempfile, vector_base, vector_defs, w3, wml):
     """build_page, stage 6 (1.9.0): place, water and admin names; on MapLibre the large layers as embedded PMTiles, clusters, glyphs and the style. Split from build_page() unchanged."""
     # ---- names: place, water and admin names as text labels, tiered by zoom, and feature labels for the layers the spec labels
@@ -1604,8 +1636,19 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     import lod as lod_
                     lcfg = (lod_.config(lspec["extrude"]) if isinstance(lspec.get("extrude"), dict) else
                             lod_.config(lspec["lod"]) if isinstance(lspec.get("lod"), dict) else None)    # 1.6.0 (R4-BLD): a level-of-detail pyramid
+                    n_sub = 0
+                    if not pts and lcfg is None:
+                        # 5.11.0 (C9, Day 28 #21): a part under one pixel at the page's top zoom cannot be seen there; it is left out before the
+                        # tiles are cut and said with its count (the read-back then expects what was kept, not a BLOCK for what no zoom draws)
+                        col, n_sub = _drop_subpixel(col, zmax_ml)
+                        if n_sub:
+                            findings.append(finding("MAP-WEB-018", "INFO", f"layer '{d['id']}': {n_sub:,} part(s) smaller than one pixel at the page's top "
+                                                    f"zoom ({zmax_ml + 1}) were left out of its tiles", {"layer": d["id"], "dropped": n_sub}))
+                            n = len(col["features"])
                     tl = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=cluster_on, scratch=scratch, attribution=d.get("credit"),
                                         lod_cfg=lcfg, periods=periods)
+                    if n_sub:
+                        tl["dropped_subpixel"] = n_sub
                     for z_, r_ in ((tl.get("lod") or {}).get("report") or {}).items():
                         if r_["area_kept"] < lod_.KEEP_AREA_MIN:     # MAP-WEB-018 extended: the share of the footprint area each zoom keeps
                             findings.append(finding("MAP-WEB-018", "WARN", f"layer '{d['id']}': at zoom {z_ + 1} its blocks keep {r_['area_kept']:.1%} of the footprint "
@@ -1738,7 +1781,8 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
     entries_by_id = {e.get("id"): e for e in rl.all_entries("all")}
     credit_list, cfs = wf.credit_items(plan, base_defs, defs, entries_by_id, brecs)
     findings += cfs
-    findings += wf.check_required(credit_list, provenance.required_credit_lines(plan))
+    # 5.11.0 (C10): a layer drawn only in a print element (the detail inset) is not on the page, so its credit is not asked of the page's corner
+    findings += wf.check_required(credit_list, provenance.required_credit_lines(plan, page=True))
     bd = wf.brand(plan, fc, t)
     shown_ids = [d for d in defs if not d["context"]]
     has_details = bool(panel_cfg) or (fc["popups"] != "off" and any(d.get("popup") for d in defs))
@@ -1830,7 +1874,8 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
         page_cfg["ml"] = {"pmtiles": [{"key": tl["key"], "el": f"gmap-pmtiles-{tl['key']}"} for tl in tiles.values()]
                           + [{"key": b["key"], "el": f"gmap-pmtiles-{b['key']}"} for b in base_defs if b.get("key")],
                           "tiles": {lid: {"key": tl["key"], "sourceLayer": tl["source_layer"], "pointsZoom": tl["points_zoom"],
-                                          "layers": tl["layers"], "features": source_counts[lid]} for lid, tl in tiles.items()},
+                                          "layers": tl["layers"], "features": source_counts[lid] - int(tl.get("dropped_subpixel") or 0),
+                                          **({"dropped_subpixel": int(tl["dropped_subpixel"])} if tl.get("dropped_subpixel") else {})} for lid, tl in tiles.items()},
                           "clusters": {lid: {"pointsZoom": c["points_zoom"]} for lid, c in clusters.items()}}
 
         if p3 and p3["dem"]:

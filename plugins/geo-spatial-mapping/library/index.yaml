@@ -291,9 +291,9 @@ entries:
   file: entries/data/ref.boundary.us.protected.pad-us.yaml
   type: boundary
   status: active
-  rev: 2
+  rev: 3
   tags_digest: d9cc2c34accd
-  entry_digest: ffc99cc84576
+  entry_digest: 1c83f841b201
 - id: ref.boundary.us.protected.usfs-forests
   file: entries/data/ref.boundary.us.protected.usfs-forests.yaml
   type: boundary
@@ -564,9 +564,9 @@ entries:
   file: entries/data/ref.context.us.imagery.naip.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 29b3145d35ae
-  entry_digest: e4fd5ea35918
+  entry_digest: 8ae418045302
 - id: ref.context.us.landcover.nlcd
   file: entries/data/ref.context.us.landcover.nlcd.yaml
   type: context
@@ -676,9 +676,9 @@ entries:
   file: entries/data/ref.context.world.imagery.sentinel-2-l2a.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: ce9aa3c9d2c4
-  entry_digest: 8b256e43fc10
+  entry_digest: 15339c88a78f
 - id: ref.context.world.lakes.ne10
   file: entries/data/ref.context.world.lakes.ne10.yaml
   type: context

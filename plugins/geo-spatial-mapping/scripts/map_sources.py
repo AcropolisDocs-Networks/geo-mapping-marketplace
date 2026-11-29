@@ -392,6 +392,14 @@ def load_service_layer(layer: dict, base: Path, window_fn=None):
     if la.required(e) and la.current(la.key_for(e, src.get("variant") if isinstance(src.get("variant"), str) else None)) is None:
         raise mp.PlanError(f"MAP-LIC-018: layer '{lid}': {la.refusal(e)}", gc.EXIT_REFUSED)
     bbox, why = window_fn()
+    preset = None
+    if src.get("preset"):                                  # 5.11.0 (B6): a filter the entry names (PAD-US parks)
+        preset = ((e.get("delivery") or {}).get("presets") or {}).get(str(src["preset"]))
+        if preset is None:
+            have = ", ".join((e.get("delivery") or {}).get("presets") or {}) or "none"
+            raise mp.PlanError(f"layer '{lid}': library entry {e['id']} has no preset '{src['preset']}' (presets: {have})", gc.EXIT_USAGE)
+        if preset.get("where"):
+            src = {**src, "where": f"({preset['where']})" + (f" AND ({src['where']})" if src.get("where") else "")}
     try:
         rp, cached = fetch(e, src, bbox, refresh=bool(src.get("refresh")))
     except SourceError as ex:
@@ -403,11 +411,44 @@ def load_service_layer(layer: dict, base: Path, window_fn=None):
     step = (f"library entry {e['id']} rev {e.get('rev')}: layer {e['delivery']['layer']} of the {e['delivery']['profile']} service{where}, inside the box "
             f"{', '.join(f'{v:g}' for v in bbox)} (lon/lat; {why}); {how}")
     notes = list(notes) + [{"id": "IO", "sev": "INFO", "message": step, "step": step}]
+    if preset is not None and len(gdf):
+        gdf, pnote = apply_preset(gdf, preset, str(src["preset"]))
+        notes.append({"id": "IO", "sev": "INFO", "message": pnote, "step": pnote})
     if kind and len(gdf):
         got = mp.geom_kind(gdf)
         if got != kind:
             notes.append({"id": "IO", "sev": "WARN", "message": f"the entry says the layer holds {kind}s, the capture holds {got}s"})
     return gdf, e, False, notes, rec
+
+
+def apply_preset(gdf, preset: dict, name: str):
+    """5.11.0 (B6, Day 28 parks_step.py): what an entry's preset keeps once the service's filter (`where`) has run: names that match
+    `drop_names` (a regular expression) or are codes only (`drop_code_names`) left out, rows whose `drop_field` holds a `drop_values` value
+    left out, pieces of one name dissolved (`dissolve_by`), and areas under `min_acres` dropped. -> (gdf, the step said in one line)."""
+    import re as _re
+    n0 = len(gdf)
+    g = gdf
+    nm = preset.get("name_field")
+    if nm and nm in g.columns:
+        if preset.get("drop_names"):
+            g = g[~g[nm].fillna("").astype(str).str.contains(_re.compile(preset["drop_names"], _re.I))]
+        if preset.get("drop_code_names"):
+            g = g[~g[nm].fillna("").astype(str).str.match(preset["drop_code_names"])]
+    for fld, vals in (preset.get("drop_values") or {}).items():
+        if fld in g.columns:
+            g = g[~g[fld].isin(list(vals))]
+    g = g.copy()
+    g["geometry"] = g.geometry.make_valid()
+    if preset.get("dissolve_by") and preset["dissolve_by"] in g.columns and len(g):
+        by = preset["dissolve_by"]
+        g[by] = g[by].fillna(preset.get("unnamed") or "Unnamed").astype(str).str.strip()
+        keep = {c: "first" for c in g.columns if c not in (by, g.geometry.name)}
+        g = g.dissolve(by=by, as_index=False, aggfunc=keep).explode(index_parts=False).reset_index(drop=True)
+        g = g[g.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
+    if preset.get("min_acres") and len(g):
+        gm = g.to_crs(g.estimate_utm_crs())
+        g = g[(gm.geometry.area / 4046.856).to_numpy() >= float(preset["min_acres"])]
+    return g, (f"preset '{name}': {len(g):,} of {n0:,} features kept ({preset.get('note') or 'the entry says what it keeps'})")
 
 
 def entry_provenance(p: dict, e: dict) -> dict:

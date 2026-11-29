@@ -14,4 +14,5 @@ medium: {line_scale: 1.5, point_scale: 1.4, fonts: {label: 12, legend: 12, legen
 legend_max: {w: 92, h: 118}
 inset_size: {w: 60, h: 40}
 logo_height_mm: 10
-raster_default_dpi: 200
+line_min_mm: 0.25                  # 5.12.0 (A8): the thinnest auto line on a slide, read from across a room
+raster_default_dpi: 288          # 5.11.0 (J12, DEC-6): 3,840 x 2,160 px, the size a post or a 4K screen takes

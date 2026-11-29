@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""views_anim: a camera that zooms and pans over a print map, from a list of views (5.13.0; the Day 28 spec C1 to C7 and C15, decision DEC-1 b).
+
+    map_export.py --animate --spec map.yaml --views views.yaml --out OUT [--size slide|square|portrait] [--fps 25] [--draft]
+    views_anim.py map.yaml views.yaml --out OUT [...]
+
+A views file:
+
+    transition_s: 1.5                 # the move between two stops (a view's own transition_s overrides it)
+    views:
+    - id: seattle                     # a stop: the camera rests here for `hold` seconds
+      bbox: [W, S, E, N]              # lon/lat; or center: [lon, lat] with height_km (the frame's shape is kept)
+      hold: 3
+      caption: "91% of Seattle's street length is under a 10-minute walk from a park"
+    - {id: across, center: [-122.34, 47.63], height_km: 9, stop: false}    # a pass-through: no hold, no caption needed
+    chart:                            # C15, optional: drawn once in the overlay, one row lit as the camera arrives at its view
+      title: "15+ min share of streets"
+      rows: [{view: capitol-hill, label: Capitol Hill, value: 2}, ...]     # or stats: walk_share.stats.json with class: "15+ min"
+      format: "{v:.0f}%"
+    story:                            # optional captions keyed by view (C6) in place of each view's caption
+    - {at: sodo, until: leaves, line: "..."}
+
+How it is drawn (DEC-1 b): each stop is rendered once by the print builder, wider than the view (OVERSIZE) and with no furniture; one wide
+render covers every view. The frames between stops are scaled and cropped from those renders, the finer one cross-fading into the coarser as
+the scale passes, so street detail changes without a jump. The furniture (title, legend, locator, credits, logo, north arrow) is drawn once,
+from the first view's layout, and laid over every frame (C3, C7); the locator's own box moves with the camera, the scale bar is drawn for
+each frame, and the captions and the chart sit in the same overlay, so nothing ghosts in a move. Line widths are the MapSpec's own per view:
+`symbol.width: auto` measures each render's spacing (C5). Beside the MP4: <stem>.holds.json (each view's time on screen, for the grader),
+<stem>.vtt and the poster PNG.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gmap_common as gc  # noqa: E402
+
+SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
+OVERSIZE = 1.6               # a stop is rendered this much wider than its view, so the camera can pull back from it
+HOLD_S, TRANSITION_S, FPS = 3.0, 1.5, 25
+OVERLAY_MAX = 0.45           # the furniture never covers more of the map than this; more means the two renders did not line up
+FADE_FROM = 0.72             # the finer render starts to give way to the coarser when the view is this share of its window
+OFF = ("title", "legend", "inset_map", "north_arrow", "scale_bar", "logo", "callouts", "detail", "data_table", "figures", "marks", "section",
+       "strip", "frame_label")       # the footer (source note, date stamp) stays, so the bare render's map is the full one's to the pixel
+
+
+class ViewsError(Exception):
+    def __init__(self, msg: str, code: int = gc.EXIT_USAGE):
+        super().__init__(msg)
+        self.code = code
+
+
+def finding(fid: str, sev: str, msg: str, detail=None) -> dict:
+    return {"id": fid, "severity": sev, "message": msg, "detail": detail}
+
+
+# ---------------------------------------------------------------------------------------------------------------- the views
+def load_views(src) -> dict:
+    """The views document from a YAML file, a dict, or a polygon file (a `view`/`id` column, `seq`, `hold`, `caption`, as views_step.py
+    wrote on Day 28). -> {views: [{id, bbox, hold, stop, caption, transition_s}], transition_s, chart, story}."""
+    doc: dict
+    if isinstance(src, dict):
+        doc = copy.deepcopy(src)
+    else:
+        p = Path(src)
+        if p.suffix.lower() in (".yaml", ".yml", ".json"):
+            doc = gc.load_mapspec(p) if p.suffix.lower() != ".json" else json.loads(p.read_text(encoding="utf-8"))
+        else:
+            import geopandas as gpd
+            g = gpd.read_file(p).to_crs(4326)
+            if "seq" in g.columns:
+                g = g.sort_values("seq")
+            idc = next((c for c in ("id", "view", "name") if c in g.columns), None)
+            vs = []
+            for i, (_, r) in enumerate(g.iterrows()):
+                b = [round(float(v), 6) for v in r.geometry.bounds]
+                v = {"id": slug(str(r[idc])) if idc else f"view-{i + 1}", "bbox": b, "label": str(r[idc]) if idc else None}
+                for k in ("hold", "caption", "stop", "transition_s"):
+                    if k in g.columns and r[k] is not None and str(r[k]) not in ("", "nan", "None"):
+                        v[k] = r[k]
+                vs.append(v)
+            doc = {"views": vs}
+    views = doc.get("views") or []
+    if len(views) < 2:
+        raise ViewsError("a views file needs two views or more (views: [{id, bbox | center + height_km, hold, caption}])")
+    out, seen = [], set()
+    for i, v in enumerate(views):
+        if not isinstance(v, dict):
+            raise ViewsError(f"view {i + 1} is not a mapping")
+        vid = slug(str(v.get("id") or f"view-{i + 1}"))
+        if vid in seen:
+            raise ViewsError(f"two views are called '{vid}'; each view needs its own id")
+        seen.add(vid)
+        if v.get("bbox"):
+            b = [float(x) for x in v["bbox"]]
+            if len(b) != 4 or b[0] >= b[2] or b[1] >= b[3]:
+                raise ViewsError(f"view '{vid}': bbox is [W, S, E, N] in degrees")
+        elif v.get("center") and v.get("height_km"):
+            lon, lat = (float(x) for x in v["center"])
+            hk = float(v["height_km"])
+            dlat = hk / 111.32 / 2
+            dlon = dlat / max(0.05, math.cos(math.radians(lat)))
+            b = [lon - dlon, lat - dlat, lon + dlon, lat + dlat]          # widened to the frame's shape once the frame is known
+        else:
+            raise ViewsError(f"view '{vid}': give bbox: [W, S, E, N], or center: [lon, lat] with height_km")
+        stop = v.get("stop", True) is not False
+        out.append({"id": vid, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
+                    "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"),
+                    "transition_s": float(v.get("transition_s", doc.get("transition_s", TRANSITION_S)))})
+    return {"views": out, "transition_s": float(doc.get("transition_s", TRANSITION_S)), "chart": doc.get("chart"), "story": doc.get("story") or [],
+            "title": doc.get("title")}
+
+
+def slug(s: str) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "view"
+
+
+def schedule(views: list[dict], fps: float = FPS) -> tuple[list[dict], float]:
+    """The run: each stop held, a move between consecutive views. -> ([{kind: hold|move, a, b, t0, t1}], seconds). A pass-through view is a
+    waypoint inside a move (no hold)."""
+    segs, t = [], 0.0
+    for i, v in enumerate(views):
+        if v["stop"] and v["hold"] > 0:
+            segs.append({"kind": "hold", "a": i, "b": i, "t0": t, "t1": t + v["hold"]})
+            t += v["hold"]
+        if i + 1 < len(views):
+            d = max(0.2, float(views[i + 1].get("transition_s") or TRANSITION_S))
+            segs.append({"kind": "move", "a": i, "b": i + 1, "t0": t, "t1": t + d})
+            t += d
+    return segs, round(t, 3)
+
+
+def ease(u: float) -> float:
+    u = min(1.0, max(0.0, u))
+    return u * u * (3 - 2 * u)
+
+
+def camera(views_disp: list[tuple], segs: list[dict], t: float) -> tuple[tuple, dict]:
+    """The camera's window (display units) at time t: held, or moving from a to b with its height changing geometrically (a zoom that
+    feels even) and its centre on a straight line. -> (window, the segment)."""
+    seg = next((s for s in segs if s["t0"] <= t < s["t1"]), segs[-1])
+    a, b = views_disp[seg["a"]], views_disp[seg["b"]]
+    if seg["kind"] == "hold":
+        return a, seg
+    u = ease((t - seg["t0"]) / max(1e-9, seg["t1"] - seg["t0"]))
+    (ax, ay, aw, ah), (bx, by, _bw, bh) = _cwh(a), _cwh(b)
+    h = math.exp(math.log(ah) + (math.log(bh) - math.log(ah)) * u)
+    w = h * (aw / ah)
+    cx, cy = ax + (bx - ax) * u, ay + (by - ay) * u
+    return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), seg
+
+
+def _cwh(b):
+    return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1])
+
+
+def fit_aspect(b, aspect: float) -> tuple:
+    """A window grown to the frame's shape (width / height) about its centre."""
+    cx, cy, w, h = _cwh(b)
+    if w / h < aspect:
+        w = h * aspect
+    else:
+        h = w / aspect
+    return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+
+def to_display(b_ll, crs) -> tuple:
+    from pyproj import Transformer
+    tr = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    xs, ys = tr.transform([b_ll[0], b_ll[2], b_ll[0], b_ll[2]], [b_ll[1], b_ll[1], b_ll[3], b_ll[3]])
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def to_lonlat(b, crs) -> list:
+    from pyproj import Transformer
+    tr = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    xs, ys = tr.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+# ---------------------------------------------------------------------------------------------------------------- captions and the chart
+def caption_plan(doc: dict, segs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """C6: each caption keyed by view: on from the camera's arrival at its view to the moment it leaves (`until: leaves`, the default), or to
+    another view's arrival (`until: <id>`). A stop view with no caption is MAP-STORY-030 (WARN). -> (captions [{start, end, line, view}], findings)."""
+    views = doc["views"]
+    ids = [v["id"] for v in views]
+    arrive = {}
+    leave = {}
+    for s in segs:
+        if s["kind"] == "hold":
+            arrive.setdefault(ids[s["a"]], s["t0"])
+            leave[ids[s["a"]]] = s["t1"]
+        else:
+            arrive.setdefault(ids[s["b"]], s["t1"])
+            leave.setdefault(ids[s["a"]], s["t0"])
+    rows, fs = [], []
+    story = doc.get("story") or []
+    keyed = {slug(str(x.get("at"))): x for x in story if isinstance(x, dict) and x.get("at")}
+    for v in views:
+        st = keyed.get(v["id"])
+        line = (st or {}).get("line") or v.get("caption")
+        if not line:
+            if v["stop"]:
+                fs.append(finding("MAP-STORY-030", "WARN", f"view '{v['id']}' is a stop with no caption: a stop the camera rests on says what it shows "
+                                                         "(caption:, or a story line at: the view's id)", v["id"]))
+            continue
+        until = str((st or {}).get("until") or "leaves")
+        end = leave.get(v["id"], arrive.get(v["id"], 0.0)) if until == "leaves" else arrive.get(slug(until))
+        if end is None:
+            fs.append(finding("MAP-STORY-030", "WARN", f"the caption of view '{v['id']}' runs until '{until}', which is not a view; it ends as the camera leaves"))
+            end = leave.get(v["id"])
+        start = arrive.get(v["id"], 0.0)
+        if end is not None and end > start:
+            rows.append({"start": round(start, 3), "end": round(end, 3), "line": str(line), "view": v["id"]})
+    unknown = [str(x.get("at")) for x in story if isinstance(x, dict) and slug(str(x.get("at"))) not in ids]
+    for u in unknown:
+        fs.append(finding("MAP-STORY-030", "WARN", f"a story line is keyed to '{u}', which is not one of the views ({', '.join(ids)})"))
+    return rows, fs
+
+
+def chart_rows(doc: dict, base: Path | None = None) -> tuple[dict | None, list[dict]]:
+    """C15: the chart's rows, each keyed to a view (or a clock), read from `rows:` or from a class_share stats file. -> (chart, findings)."""
+    ch = doc.get("chart")
+    if not ch:
+        return None, []
+    fs = []
+    rows = []
+    if ch.get("stats"):
+        p = Path(ch["stats"])
+        if base is not None and not p.is_absolute():
+            p = base / p
+        st = json.loads(p.read_text(encoding="utf-8"))
+        cls = str(ch.get("class") or "")
+        for zone, rec in (st.get("stats") or {}).items():
+            share = rec.get("share") or {}
+            if cls not in share:
+                raise ViewsError(f"chart.class '{cls}' is not a class of {p.name} ({', '.join(share)})")
+            rows.append({"label": zone, "view": slug(zone), "value": round(100.0 * float(share[cls]), 1)})
+        order = [slug(x) for x in (ch.get("order") or [])]
+        if order:
+            rows.sort(key=lambda r: order.index(r["view"]) if r["view"] in order else len(order))
+    else:
+        for r in ch.get("rows") or []:
+            rows.append({"label": str(r.get("label") or r.get("view")), "view": slug(str(r.get("view") or r.get("label"))), "value": float(r["value"])})
+    if not rows:
+        raise ViewsError("chart: give rows: [{view, label, value}] or stats: FILE.stats.json with class:")
+    ids = {v["id"] for v in doc["views"]}
+    loose = [r["view"] for r in rows if r["view"] not in ids and not ch.get("clock")]
+    if loose:
+        fs.append(finding("MAP-STORY-031", "WARN", f"chart rows keyed to no view: {', '.join(loose)}; they stay unlit (name them as the views are named, or key them by clock:)"))
+    return {"title": ch.get("title") or "", "rows": rows, "format": ch.get("format") or "{v:g}", "clock": ch.get("clock"),
+            "position": ch.get("position") or "lower-left"}, fs
+
+
+def lit_row(chart: dict, doc: dict, segs: list[dict], t: float) -> dict:
+    """{row index: strength 0..1} for time t: the row of the view the camera is at, easing to the next row's over a move (C15)."""
+    if chart.get("clock"):
+        out = {}
+        marks = sorted((float(c["t"]), slug(str(c["row"]))) for c in chart["clock"])
+        cur = [m for m in marks if m[0] <= t]
+        if cur:
+            vid = cur[-1][1]
+            for i, r in enumerate(chart["rows"]):
+                if r["view"] == vid:
+                    out[i] = 1.0
+        return out
+    ids = [v["id"] for v in doc["views"]]
+    seg = next((s for s in segs if s["t0"] <= t < s["t1"]), segs[-1])
+    idx = {r["view"]: i for i, r in enumerate(chart["rows"])}
+    out: dict = {}
+    a, b = ids[seg["a"]], ids[seg["b"]]
+    if seg["kind"] == "hold" or a == b:
+        if a in idx:
+            out[idx[a]] = 1.0
+        return out
+    u = ease((t - seg["t0"]) / max(1e-9, seg["t1"] - seg["t0"]))
+    if a in idx:
+        out[idx[a]] = 1.0 - u
+    if b in idx:
+        out[idx[b]] = max(out.get(idx[b], 0.0), u)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------- renders
+def _edit(view_ll, *, furniture: bool, template: str):
+    def edit(spec: dict) -> None:
+        spec["template"] = template
+        spec["extent"] = {"mode": "bbox", "bbox": [round(v, 6) for v in view_ll], "fit": "overlay", "padding_pct": 0}
+        els = spec.setdefault("elements", {})
+        if furniture:
+            for k in ("scale_bar", "callouts", "detail", "marks", "figures"):
+                els[k] = {**(els.get(k) or {}), "on": False}
+        else:
+            for k in OFF:
+                els[k] = {**(els.get(k) or {}), "on": False}
+        spec.pop("story", None)
+        ex = spec.setdefault("export", {})
+        ex.pop("px_scale", None)
+    return edit
+
+
+def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None) -> dict:
+    """One build of the map at this window. -> {png, visible (display), rect_px, crs, report}."""
+    import build_map as bm
+    edit = _edit(view_ll, furniture=furniture, template=template)
+
+    def edit2(spec, _e=edit, _dpi=dpi):
+        _e(spec)
+        spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res = bm.build(str(spec_path), str(out_dir), ["png"], brand=brand, strict=False, keep=True, spec_edit=edit2)
+    png = next((f for f in res["files"] if f.endswith(".png") and "_mute" not in f), None)
+    if png is None:
+        raise ViewsError(f"the render for {view_ll} wrote no picture: " + "; ".join(f["message"][:120] for f in res["findings"] if f["severity"] == "BLOCK"),
+                         gc.EXIT_LINT)
+    fr = (res.get("report") or {}).get("frame") or {}
+    k = float(res.get("dpi") or dpi) / 25.4
+    r = fr.get("rect_mm") or [0, 0, 0, 0]
+    return {"png": png, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
+            "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
+            "dpi": float(res.get("dpi") or dpi)}
+
+
+# ---------------------------------------------------------------------------------------------------------------- one frame
+def crop(img, rec: dict, win: tuple, size: tuple):
+    """The part of a render's map area that shows `win`, scaled to `size` (subpixel exact: an affine transform, not a rounded crop)."""
+    from PIL import Image
+    x0, y0, x1, y1 = rec["visible"]
+    px0, py0, px1, py1 = rec["rect_px"]
+    sx, sy = (px1 - px0) / (x1 - x0), (py1 - py0) / (y1 - y0)
+    l, t = px0 + (win[0] - x0) * sx, py0 + (y1 - win[3]) * sy
+    r, b = px0 + (win[2] - x0) * sx, py0 + (y1 - win[1]) * sy
+    return img.transform(size, Image.Transform.EXTENT, (l, t, r, b), resample=Image.Resampling.BILINEAR)
+
+
+def contains(outer: tuple, inner: tuple, tol: float = 1e-6) -> bool:
+    return outer[0] <= inner[0] + tol and outer[1] <= inner[1] + tol and outer[2] >= inner[2] - tol and outer[3] >= inner[3] - tol
+
+
+def sources_for(recs: list[dict], win: tuple) -> list[tuple[int, float]]:
+    """The renders to draw `win` from, finest first, with their weights: the finest render holding the window, cross-fading into the next
+    coarser one as the window grows from FADE_FROM of the finer render's own window to all of it (C4)."""
+    hold = sorted([i for i, r in enumerate(recs) if contains(r["visible"], win)], key=lambda i: recs[i]["visible"][2] - recs[i]["visible"][0])
+    if not hold:
+        widest = max(range(len(recs)), key=lambda i: recs[i]["visible"][2] - recs[i]["visible"][0])
+        return [(widest, 1.0)]
+    fine = hold[0]
+    fw = recs[fine]["visible"][2] - recs[fine]["visible"][0]
+    share = (win[2] - win[0]) / fw
+    if share <= FADE_FROM or len(hold) == 1:
+        return [(fine, 1.0)]
+    u = ease((share - FADE_FROM) / (1.0 - FADE_FROM))
+    return [(fine, 1.0 - u), (hold[1], u)]
+
+
+# ---------------------------------------------------------------------------------------------------------------- the run
+def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS, brand: str | None = None, draft: bool = False,
+        stem: str | None = None, keep_frames: bool = False) -> dict:
+    """Render the stops, the wide picture and the overlay, then the frames and the MP4. -> the report."""
+    from PIL import Image
+    import animate as an
+    import map_plan as mp
+    spec_path = Path(spec_path).resolve()
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    doc = load_views(views_src)
+    if size not in SIZES:
+        raise ViewsError(f"--size is one of {', '.join(SIZES)}")
+    (W, H), template = SIZES[size]
+    if draft:
+        W, H, fps = W // 2, H // 2, min(fps, 12.5)
+    spec = gc.load_mapspec(spec_path)
+    stem = stem or f"{spec.get('id', 'map')}_views_{size}"
+    work = out_dir / f".{stem}-renders"
+    fs: list[dict] = []
+    segs, seconds = schedule(doc["views"], fps)
+    caps, cfs = caption_plan(doc, segs)
+    fs += cfs
+    chart, chfs = chart_rows(doc, Path(views_src).parent if not isinstance(views_src, dict) else spec_path.parent)
+    fs += chfs
+    if chart:                                         # a row keyed to a view reads the view's own name
+        names = {v["id"]: str(v.get("label") or v["id"]) for v in doc["views"]}
+        for r in chart["rows"]:
+            if r["label"] == r["view"] and r["view"] in names:
+                r["label"] = names[r["view"]]
+    # 1. the overlay: the first view with its furniture, and the same view bare; the overlay is what differs
+    v0 = doc["views"][0]
+    first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand)
+    tpl_w_px = Image.open(first["png"]).size[0]
+    dpi_out = 96.0 * W / tpl_w_px                                    # the dpi at which the sheet is exactly the video's width
+    first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand)
+    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand)
+    crs = first["crs"]
+    sheet_f = Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+    sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+    overlay = overlay_of(sheet_f, sheet_b)
+    import numpy as np
+    k0 = W / Image.open(first["png"]).size[0]
+    r0 = [int(v * k0) for v in first["rect_px"]]
+    cover = float((np.asarray(overlay.getchannel("A"))[r0[1]:r0[3], r0[0]:r0[2]] > 0).mean())
+    if cover > OVERLAY_MAX:                           # the bare map is not the full one's: the furniture would carry a still map
+        raise ViewsError(f"the furniture covers {cover:.0%} of the map: the bare render's map does not line up with the full one's", gc.EXIT_RUNTIME)
+    kx, ky = W / Image.open(first["png"]).size[0], H / Image.open(first["png"]).size[1]
+    mrect = [first["rect_px"][0] * kx, first["rect_px"][1] * ky, first["rect_px"][2] * kx, first["rect_px"][3] * ky]
+    mw, mh = int(round(mrect[2] - mrect[0])), int(round(mrect[3] - mrect[1]))
+    aspect = mw / max(1, mh)
+    views_disp = [fit_aspect(to_display(v["bbox"], crs), aspect) for v in doc["views"]]
+    # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view
+    recs = []
+    stops = [i for i, v in enumerate(doc["views"]) if v["stop"]]
+    for i in stops:
+        b = views_disp[i]
+        cx, cy, w, h = _cwh(b)
+        wide = (cx - w * OVERSIZE / 2, cy - h * OVERSIZE / 2, cx + w * OVERSIZE / 2, cy + h * OVERSIZE / 2)
+        dpi = dpi_out * OVERSIZE                        # the stop's view then has the video's own pixels across it
+        recs.append(render(spec_path, to_lonlat(wide, crs), work / f"stop-{doc['views'][i]['id']}", dpi, furniture=False, template=template, brand=brand))
+    union = (min(b[0] for b in views_disp), min(b[1] for b in views_disp), max(b[2] for b in views_disp), max(b[3] for b in views_disp))
+    union = fit_aspect((union[0] - (union[2] - union[0]) * 0.05, union[1] - (union[3] - union[1]) * 0.05,
+                        union[2] + (union[2] - union[0]) * 0.05, union[3] + (union[3] - union[1]) * 0.05), aspect)
+    recs.append(render(spec_path, to_lonlat(union, crs), work / "wide", dpi_out * 1.2, furniture=False, template=template, brand=brand))
+    for r in recs:
+        if r["crs"] != crs:
+            raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}; pin crs.display in the MapSpec", gc.EXIT_RUNTIME)
+        fs += [f for f in r["findings"] if f["severity"] == "BLOCK"]
+    imgs = [Image.open(r["png"]).convert("RGB") for r in recs]
+    tokens = mp.prepare(str(spec_path), direct_labels=False).tokens
+    font = _font(600)
+    font_r = _font(400)
+    inset = (first["report"] or {}).get("inset") or {}
+    units = ((first["report"] or {}).get("scale") or {}).get("units") or "km"
+    # 3. the frames
+    frames_dir = Path(tempfile.mkdtemp(prefix="gm-views-"))
+    n = max(1, int(round(seconds * fps)))
+    for f in range(n):
+        t = f / fps
+        win, seg = camera(views_disp, segs, t)
+        pic = None
+        for i, wgt in sources_for(recs, win):
+            part = crop(imgs[i], recs[i], win, (mw, mh))
+            pic = part if pic is None else Image.blend(pic, part, wgt)
+        frame = sheet_b.convert("RGB").copy()
+        frame.paste(pic, (int(round(mrect[0])), int(round(mrect[1]))))
+        frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
+        _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
+        _scale_bar(frame, win, mrect, mw, units, tokens, font_r, crs)
+        if chart:
+            _chart(frame, chart, lit_row(chart, doc, segs, t), mrect, tokens, font, font_r)
+        cap = next((c for c in caps if c["start"] <= t < c["end"]), None)
+        if cap:
+            fade = min(1.0, (t - cap["start"]) / 0.3, (cap["end"] - t) / 0.3)
+            _caption(frame, cap["line"], mrect, tokens, font, fade)
+        frame.convert("RGB").save(frames_dir / f"f{f:05d}.png")
+    # 4. the video, its holds record, its captions and its poster
+    exe = an.ffmpeg_exe()
+    files = []
+    mp4 = out_dir / f"{stem}_{W}x{H}.mp4"
+    if exe:
+        cmd = [exe, "-y", "-loglevel", "error", "-framerate", f"{fps:g}", "-i", str(frames_dir / "f%05d.png"), "-c:v", "libx264", "-preset", "veryfast",
+               "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata", f"title={spec.get('id')}",
+               "-metadata", "comment=geo-mapping views video", str(mp4)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        if r.returncode != 0 or not mp4.is_file():
+            raise ViewsError(f"ffmpeg failed: {r.stderr.strip()[:300]}", gc.EXIT_RUNTIME)
+        files.append(str(mp4))
+        holds = []
+        for s in segs:
+            v = doc["views"]
+            holds.append({"label": v[s["a"]]["id"], "start": round(s["t0"], 3), "end": round(s["t1"], 3)} if s["kind"] == "hold" else
+                         {"label": f"{v[s['a']]['id']} to {v[s['b']]['id']}", "start": round(s["t0"], 3), "end": round(s["t1"], 3), "transition": True})
+        Path(str(mp4) + ".holds.json").write_text(json.dumps({"video": mp4.name, "seconds": seconds, "holds": holds}, indent=1), encoding="utf-8")
+        files.append(str(mp4) + ".holds.json")
+    else:
+        fs.append(finding("MAP-OUT-013", "WARN", an.FFMPEG_MISSING))
+    vtt = out_dir / f"{stem}.vtt"
+    vtt.write_text("WEBVTT\n\n" + "\n".join(f"{_ts(c['start'])} --> {_ts(c['end'])}\n{c['line']}\n" for c in caps), encoding="utf-8")
+    files.append(str(vtt))
+    poster = out_dir / f"{stem}_poster.png"
+    shutil.copy(frames_dir / "f00000.png", poster)
+    files.append(str(poster))
+    if keep_frames:
+        shutil.copytree(frames_dir, out_dir / f".{stem}-frames", dirs_exist_ok=True)
+    shutil.rmtree(frames_dir, ignore_errors=True)
+    rep = {"files": files, "seconds": seconds, "frames": n, "fps": fps, "size": [W, H], "views": [v["id"] for v in doc["views"]],
+           "stops": len(stops), "renders": len(recs) + 2, "captions": caps, "chart": bool(chart), "findings": fs,
+           "blocked": any(f["severity"] == "BLOCK" for f in fs)}
+    return rep
+
+
+def _ts(s: float) -> str:
+    h, rem = divmod(float(s), 3600)
+    m, sec = divmod(rem, 60)
+    return f"{int(h):02d}:{int(m):02d}:{sec:06.3f}"
+
+
+def overlay_of(full, bare):
+    """The furniture: the pixels where the full sheet differs from the bare one, kept with their own colour (C3)."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    a = np.asarray(full.convert("RGB"), dtype=np.int16)
+    b = np.asarray(bare.convert("RGB"), dtype=np.int16)
+    diff = np.abs(a - b).max(axis=2)
+    mask = Image.fromarray(np.where(diff > 6, 255, 0).astype("uint8")).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(0.6))
+    out = full.convert("RGBA").copy()
+    out.putalpha(mask)
+    return out
+
+
+def _font(weight: int):
+    from PIL import ImageFont
+    import flythrough as fl
+    return lambda size: ImageFont.truetype(str(fl._inter_ttf(weight)), int(size))
+
+
+def _hex(c: str, a: int = 255) -> tuple:
+    c = c.lstrip("#")
+    return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), a)
+
+
+def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float, t: dict) -> None:
+    """C3: the locator keeps its one extent; the camera's window is a box that moves over it."""
+    if not inset.get("frame") or not inset.get("rect_mm"):
+        return
+    from PIL import ImageDraw
+    from pyproj import Transformer
+    import layout as lo
+    fr = inset["frame"]
+    f = lo.Frame(lo.Rect(*fr["rect_mm"]), fr["scale"], fr["cx"], fr["cy"], lo.Rect(*fr["inner_mm"]))
+    tr = Transformer.from_crs(inset.get("main_crs") or crs, inset["crs"], always_xy=True)
+    xs, ys = tr.transform([win[0], win[2], win[2], win[0]], [win[1], win[1], win[3], win[3]])
+    mx, my = f.to_mm(xs, ys)
+    r = inset["rect_mm"]
+    pts = []
+    for x, y in zip(mx, my):
+        x = min(max(float(x), 0.0), r[2] - r[0])
+        y = min(max(float(y), 0.0), r[3] - r[1])
+        pts.append((x, y))
+    poly = [((r[0] + x) * sx, (r[1] + y) * sy) for x, y in pts]
+    d = ImageDraw.Draw(frame)
+    xs_, ys_ = [p[0] for p in poly], [p[1] for p in poly]
+    box = [min(xs_), min(ys_), max(max(xs_), min(xs_) + 3), max(max(ys_), min(ys_) + 3)]
+    d.rectangle(box, outline=_hex(t["status"]["danger"]), width=max(2, int(frame.size[0] / 640)))
+
+
+def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str) -> None:
+    """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice)."""
+    from PIL import ImageDraw
+    from pyproj import CRS
+    unit_m = 1.0
+    try:
+        c = CRS.from_user_input(crs)
+        if c.is_geographic:
+            unit_m = 111320.0 * math.cos(math.radians((win[1] + win[3]) / 2))
+        else:
+            unit_m = float(c.axis_info[0].unit_conversion_factor or 1.0)
+    except Exception:  # noqa: BLE001
+        pass
+    m_per_px = (win[2] - win[0]) * unit_m / mw
+    per = 1609.344 if units == "mi" else 1000.0
+    target = mw * 0.18 * m_per_px / per
+    nice = min((x for x in (0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 500) if x >= target * 0.6), default=target)
+    px = nice * per / m_per_px
+    s = frame.size[0] / 1920
+    x0, y1 = mrect[0] + 26 * s, mrect[3] - 26 * s
+    d = ImageDraw.Draw(frame)
+    ink = _hex(t["label"])
+    halo = _hex(t["background"], 210)
+    hh = max(4, int(7 * s))
+    d.rectangle([x0 - 6 * s, y1 - hh - 30 * s, x0 + px + 50 * s, y1 + 6 * s], fill=halo)
+    d.rectangle([x0, y1 - hh, x0 + px / 2, y1], fill=ink)
+    d.rectangle([x0 + px / 2, y1 - hh, x0 + px, y1], outline=ink, width=max(1, int(1.5 * s)))
+    f = font(int(17 * s))
+    d.text((x0, y1 - hh - 4 * s), "0", font=f, fill=ink, anchor="ls")
+    lab = f"{nice:g} {units}"
+    d.text((x0 + px, y1 - hh - 4 * s), lab, font=f, fill=ink, anchor="ms")
+
+
+def _caption(frame, line: str, mrect: list, t: dict, font, fade: float) -> None:
+    from PIL import Image, ImageDraw
+    s = frame.size[0] / 1920
+    f = font(int(30 * s))
+    layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    maxw = (mrect[2] - mrect[0]) * 0.62
+    words, lines, cur = str(line).split(), [], ""
+    for w in words:
+        nxt = (cur + " " + w).strip()
+        if d.textlength(nxt, font=f) > maxw and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = nxt
+    lines.append(cur)
+    lh = 40 * s
+    bw = max(d.textlength(x, font=f) for x in lines) + 36 * s
+    bh = lh * len(lines) + 22 * s
+    cx = (mrect[0] + mrect[2]) / 2
+    y1 = mrect[3] - 70 * s
+    a = int(235 * max(0.0, min(1.0, fade)))
+    d.rounded_rectangle([cx - bw / 2, y1 - bh, cx + bw / 2, y1], radius=6 * s, fill=_hex(t["legend_bg"], a))
+    for i, x in enumerate(lines):
+        d.text((cx, y1 - bh + 11 * s + lh * i), x, font=f, fill=_hex(t["label"], int(255 * max(0.0, min(1.0, fade)))), anchor="ma")
+    frame.alpha_composite(layer)
+
+
+def _chart(frame, chart: dict, lit: dict, mrect: list, t: dict, font, font_r) -> None:
+    """C15: a bar chart in the overlay, one place for the whole run; the row of the camera's view lit, easing between stops."""
+    from PIL import ImageDraw
+    s = frame.size[0] / 1920
+    rows = chart["rows"]
+    fw = font_r(int(17 * s))
+    ft = font(int(19 * s))
+    d = ImageDraw.Draw(frame)
+    lab_w = max(d.textlength(r["label"], font=fw) for r in rows) + 10 * s
+    bar_w = 170 * s
+    val_w = 60 * s
+    rh = 26 * s
+    w = lab_w + bar_w + val_w + 24 * s
+    h = rh * len(rows) + 44 * s
+    x0 = mrect[0] + 24 * s
+    y0 = mrect[3] - 110 * s - h
+    d.rectangle([x0, y0, x0 + w, y0 + h], fill=_hex(t["legend_bg"], 232), outline=_hex(t["legend_frame"]))
+    d.text((x0 + 12 * s, y0 + 10 * s), chart["title"], font=ft, fill=_hex(t["label"]))
+    vmax = max(abs(r["value"]) for r in rows) or 1.0
+    nr = list(t.get("neutral_ramp") or [])
+    base = _hex(nr[len(nr) // 2] if nr else t["legend_frame"])
+    hi = _hex(t["status"]["danger"])
+    for i, r in enumerate(rows):
+        y = y0 + 38 * s + rh * i
+        k = float(lit.get(i, 0.0))
+        col = tuple(int(base[j] + (hi[j] - base[j]) * k) for j in range(3)) + (255,)
+        d.text((x0 + 12 * s, y + rh * 0.5), r["label"], font=fw, fill=_hex(t["label"]), anchor="lm")
+        bl = bar_w * abs(r["value"]) / vmax
+        bx = x0 + 12 * s + lab_w
+        d.rectangle([bx, y + rh * 0.2, bx + max(1.0, bl), y + rh * 0.8], fill=col)
+        d.text((bx + bar_w + 8 * s, y + rh * 0.5), chart["format"].format(v=r["value"]), font=(ft if k > 0.5 else fw), fill=_hex(t["label"]), anchor="lm")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("spec")
+    ap.add_argument("views")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--size", default="slide", choices=tuple(SIZES))
+    ap.add_argument("--fps", type=float, default=FPS)
+    ap.add_argument("--brand")
+    ap.add_argument("--draft", action="store_true", help="half size at 12.5 fps, to look at before the final")
+    ap.add_argument("--stem")
+    ap.add_argument("--keep-frames", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        rep = run(a.spec, a.views, a.out, size=a.size, fps=a.fps, brand=a.brand, draft=a.draft, stem=a.stem, keep_frames=a.keep_frames)
+    except ViewsError as ex:
+        print(f"views_anim: {ex}", file=sys.stderr)
+        return ex.code
+    print(json.dumps({k: v for k, v in rep.items() if k != "captions"}, indent=1, default=str))
+    return gc.EXIT_LINT if rep["blocked"] else gc.EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

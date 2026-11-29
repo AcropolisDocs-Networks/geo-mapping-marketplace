@@ -86,7 +86,9 @@ def norm_options(opt: dict) -> dict:
     planned = _flag(o.get("planned"), cum)
     return {"layer": o.get("layer"), "field": o.get("field"), "values": vals, "mode": mode, "max_maps": min(mx, HARD_MAX),
             "shared_classes": o.get("shared_classes") is not False, "index_page": o.get("index_page") is not False,
-            "title": o.get("title") or ("{title}" if by == "time" else "{title}, {value}"),
+            # 5.11.0 (C14, Day 28 #25): title_value false keeps the map's own title on every page; subtitle puts the value in the subtitle
+            "title": o.get("title") or ("{title}" if by == "time" or _title_value(o) != "title" else "{title}, {value}"),
+            "title_value": _title_value(o),
             "by": by, "cumulative": cum, "unit": str(o.get("unit") or "auto"), "planned": planned, "labels": dict(o.get("labels") or {}),
             "tiles": _flag(o.get("tiles"), False),             # 1.12.0: keep the MapSpec's tile basemap, prepared per page extent
             "animate": _list(o.get("animate")), "animate_sizes": _list(o.get("animate_sizes")) or ["square", "slide"],
@@ -118,6 +120,19 @@ def _list(v) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- discovery
+def _title_value(o: dict) -> str:
+    """5.11.0 (C14): where a page's value goes: title (the default), subtitle, or nowhere (title_value: false)."""
+    v = o.get("title_value", True)
+    if v is False or str(v).lower() in ("false", "off", "no", "none"):
+        return "none"
+    return "subtitle" if str(v).lower() == "subtitle" else "title"
+
+
+def _value_in_subtitle(title: dict, o: dict, value) -> None:
+    if o.get("title_value") == "subtitle":
+        title["subtitle"] = str(value)
+
+
 def discover(spec_path, opt: dict) -> dict:
     """Read the data the plan would draw and decide the values and, for shared classes, the edges. Changes nothing."""
     import map_plan as mp
@@ -464,8 +479,11 @@ def _gaps(values: list[str], unit: str) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------------------- per-map specs
 def _abs_paths(spec: dict, base: Path) -> None:
-    """The per-map specs live in the run folder, so every relative path in the base spec becomes absolute."""
-    for ly in spec.get("layers") or []:
+    """The per-map specs live in the run folder, so every relative path in the base spec becomes absolute. 5.11.0 (C13, Day 28 #27): the
+    detail inset's own layers too (they were looked for beside the sheet, and the story sheet dropped the inset)."""
+    dv = (spec.get("elements") or {}).get("detail")
+    detail_layers = [x for x in (dv.get("layers") or []) if isinstance(x, dict)] if isinstance(dv, dict) else []
+    for ly in list(spec.get("layers") or []) + detail_layers:
         src = ly.get("source") or {}
         if src.get("path") and not Path(src["path"]).is_absolute():
             src["path"] = str((base / src["path"]).resolve())
@@ -523,6 +541,7 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=v, field=o["field"])
+        _value_in_subtitle(title, o, v)
         s.setdefault("elements", {})["title"] = title
         if disc["tiles"] and not o.get("tiles"):
             s["basemap"] = {"provider": "bundled"}
@@ -563,6 +582,7 @@ def _unit_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=names.get(v, v), field=disc["units"]["level"])
+        _value_in_subtitle(title, o, names.get(v, v))
         s.setdefault("elements", {})["title"] = title
         if disc["tiles"] and not o.get("tiles"):
             s["basemap"] = {"provider": "bundled"}
@@ -670,6 +690,7 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=lab, field=disc["field"])
+        _value_in_subtitle(title, o, lab)
         title["frame_label"] = lab
         title["frame_label_reserve"] = longest
         s.setdefault("elements", {})["title"] = title

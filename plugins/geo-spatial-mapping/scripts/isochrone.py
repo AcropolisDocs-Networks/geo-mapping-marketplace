@@ -104,9 +104,14 @@ def band_label(lo: int, hi: int) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- origins
+EDGE_ORIGINS_MAX = 8          # 5.11.0 (B2): an area entered at its edge is asked from at most this many points round its outline
+
+
 def read_origins(path: str | Path | None = None, *, layer: str | None = None, id_field: str | None = None, points: list | None = None,
-                 names: list | None = None) -> list[dict]:
-    """[{id, name, lon, lat}] from a point file (geo_io; polygons and lines use a point on the surface) or from --point lon,lat values."""
+                 names: list | None = None, entry: str = "centroid", edge_spacing_m: float = 40.0) -> list[dict]:
+    """[{id, name, lon, lat}] from a point file (geo_io; polygons and lines use a point on the surface) or from --point lon,lat values.
+    5.11.0 (B2): entry edge (auto, for an area) asks from points round the area's outline, every edge_spacing_m and at most EDGE_ORIGINS_MAX,
+    each carrying its area's id as `group`; the run joins their bands back into one area per band."""
     out = []
     if points:
         for i, p in enumerate(points):
@@ -127,9 +132,20 @@ def read_origins(path: str | Path | None = None, *, layer: str | None = None, id
         g = g[~g.geometry.is_empty & g.geometry.notna()].to_crs(WGS84)
         if id_field and id_field not in g.columns:
             raise IsoError(f"'{id_field}' is not a column; columns: {', '.join(c for c in g.columns if c != g.geometry.name)}")
+        gm = g.to_crs(g.estimate_utm_crs()) if entry in ("edge", "auto") else None
         for i, (idx, row) in enumerate(g.iterrows()):
-            geom = row.geometry if row.geometry.geom_type == "Point" else row.geometry.representative_point()
             nm = str(row[id_field]) if id_field else str(idx)
+            area = row.geometry.geom_type in ("Polygon", "MultiPolygon")
+            if area and entry in ("edge", "auto"):
+                ring = gm.geometry.iloc[i].boundary
+                n = int(min(EDGE_ORIGINS_MAX, max(3, ring.length // max(edge_spacing_m, 1.0))))
+                import geopandas as gpd
+                import numpy as np
+                pts = gpd.GeoSeries([ring.interpolate(f, normalized=True) for f in np.linspace(0, 1, n, endpoint=False)], crs=gm.crs).to_crs(WGS84)
+                for k, p in enumerate(pts):
+                    out.append({"id": f"{nm}#{k + 1}", "name": nm, "group": nm, "lon": round(p.x, 7), "lat": round(p.y, 7)})
+                continue
+            geom = row.geometry if row.geometry.geom_type == "Point" else row.geometry.representative_point()
             out.append({"id": nm, "name": nm, "lon": round(geom.x, 7), "lat": round(geom.y, 7)})
     if not out:
         raise IsoError("no origins: give --in FILE (points) or --point lon,lat")
@@ -574,6 +590,17 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
         fs.append(finding("MAP-ISO-007", "WARN", s["why"], s["origin"]))
     if not results:
         raise IsoRefused([finding("MAP-ISO-003", "BLOCK", "no origin gave a travel-time area: " + "; ".join(s["why"] for s in skipped)[:400])])
+    if any(o.get("group") for o, _ in results):        # 5.11.0 (B2): an area's edge points joined back into one area per band
+        from shapely.ops import unary_union
+        merged, order = {}, []
+        for o, bands_ in results:
+            key = o.get("group") or o["id"]
+            if key not in merged:
+                merged[key] = ({"id": key, "name": o.get("name", key), "lon": o["lon"], "lat": o["lat"]}, {})
+                order.append(key)
+            for m_, gm_ in bands_.items():
+                merged[key][1].setdefault(m_, []).append(gm_)
+        results = [(merged[k][0], {m_: unary_union(v) for m_, v in merged[k][1].items()}) for k in order]
     gdf = to_frame(results, minutes, mode, provider if provider != "valhalla" or not own else "valhalla (own server)", dissolve=dissolve, nested=nested, extra=extra)
     missing = [(o["id"], m) for o, r in results for m in minutes if m not in r or r[m].is_empty]
     if missing:
@@ -585,7 +612,18 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
               "transit": summary or None, **({"date": extra.get("date"), "depart": depart, "window_min": window, "step_min": step} if provider == "gtfs" else {}),
               "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "audit": audit, "findings": fs}
     report["provenance"] = layer_provenance(provider, own, mode, report["retrieved_at"][:10], extra)
+    # 5.11.0 (B3, eval HON-4): how the bands were made, said once in the small print below the map
+    report["provenance"]["ops"] = [{"op": "isochrone", "method_note": method_note(provider, mode, minutes)}]
     return gdf, report
+
+
+def method_note(provider: str, mode: str, minutes) -> str:
+    what = MODE_WORDS.get(str(mode).lower(), "travel times").capitalize()
+    mins = ", ".join(str(m) for m in minutes)
+    if provider == "gtfs":
+        return (f"{what} modelled from the published timetable, with walking at {WALK_MPS * 3.6:.1f} km/h as straight lines x {DETOUR}; "
+                f"bands at {mins} min; modelled, not timed")
+    return f"{what} modelled along OpenStreetMap streets by the routing service; bands at {mins} min; modelled, not timed"
 
 
 MODE_WORDS = {"walk": "walk times", "pedestrian": "walk times", "bike": "bike times", "bicycle": "bike times", "drive": "drive times", "auto": "drive times",
@@ -651,11 +689,14 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
     ap.add_argument("--step", type=int, default=10)
     ap.add_argument("--dissolve", action="store_true")
     ap.add_argument("--nested", action="store_true")
+    ap.add_argument("--entry", choices=("edge", "centroid", "auto"), default="centroid",
+                    help="5.11.0: where an area is entered: edge (points round its outline), centroid, or auto (edge for areas)")
+    ap.add_argument("--edge-spacing-m", type=float, default=40.0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     provider = a.provider or ("gtfs" if a.mode == "transit" else "valhalla")
     try:
-        origins = read_origins(a.inp, layer=a.layer, id_field=a.id_field, points=a.point, names=a.name)
+        origins = read_origins(a.inp, layer=a.layer, id_field=a.id_field, points=a.point, names=a.name, entry=a.entry, edge_spacing_m=a.edge_spacing_m)
         date = dt.date.fromisoformat(a.date) if a.date else None
         gdf, rep = run(origins, a.mode, a.minutes, provider, terms_acknowledged=a.terms_acknowledged, valhalla_url=a.valhalla_url, credential=a.credential,
                        gtfs_path=a.gtfs, date=date, depart=a.depart, window=a.window, step=a.step, dissolve=a.dissolve, nested=a.nested, http=http,

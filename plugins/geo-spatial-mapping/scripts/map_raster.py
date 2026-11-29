@@ -114,6 +114,34 @@ def normalize(ly: dict) -> None:
         raise RasterLayerError(f"layer '{ly.get('id')}': a {ly.get('role')} layer needs a source (source: {{type: file, path: grid.tif}}, raster: {{path: ...}} or a library ref)")
 
 
+MUTE_DESAT = 0.6           # 5.12.0 (A4, DEC-2): imagery under data loses this share of its colour...
+MUTE_LIFT = 0.25           # ...and is lifted this far toward the page colour, so the data reads over it (the parks against the trees)
+
+
+def picture_treatment(plan, l, given: dict) -> str:
+    """5.12.0 (A4): raster.treatment auto (the default): imagery that is the ground under data layers is muted; imagery that is the subject
+    (no data layer drawn over it), the classic look and treatment: natural keep the picture's own colours."""
+    want = str((given or {}).get("treatment") or "auto").lower()
+    if want in ("natural", "muted"):
+        return want
+    if getattr(plan, "look", "auto") == "classic":
+        return "natural"
+    lays = [x for x in ((getattr(plan, "spec", None) or {}).get("layers") or []) if isinstance(x, dict)]
+    over = [x for x in lays if x.get("id") != l.id and str(x.get("role") or "") not in ("raster", "hillshade", "context", "labels", "contours")
+            and x.get("draw", True) is not False]
+    return "muted" if over else "natural"
+
+
+def mute_picture(px, background: str):
+    """The picture (3 x h x w, 0 to 255) desaturated by MUTE_DESAT and mixed MUTE_LIFT toward the page colour."""
+    import colorlib as cl
+    px = px.astype(float)
+    grey = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]
+    out = px * (1 - MUTE_DESAT) + grey[None] * MUTE_DESAT
+    bg = np.array([v * 255 for v in cl.hex_to_rgb(background)], dtype=float)[:, None, None]
+    return np.clip(out * (1 - MUTE_LIFT) + bg * MUTE_LIFT, 0, 255)
+
+
 def raster_cfg(ly: dict) -> dict:
     r = dict(ly.get("raster") or {})
     ramp = str(r.get("ramp") or "sequential").lower()
@@ -189,7 +217,8 @@ def needs_ground(spec: dict) -> bool:
 
 
 def export_dpi(plan) -> float:
-    return float((plan.spec.get("export") or {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 300)
+    import map_plan as _mp
+    return _mp.output_dpi(plan.spec, plan.tpl)
 
 
 # --------------------------------------------------------------------------------------------------------------- loading (before the extent)
@@ -789,7 +818,16 @@ def raster_layer(plan, l, win, shape) -> None:
             v = px[:, seen] if seen.any() else px.reshape(3, -1)
             lo_, hi_ = (np.percentile(v, 2), np.percentile(v, 98)) if v.size else (0.0, 1.0)
             px = np.clip((px.astype(float) - lo_) / max(float(hi_ - lo_), 1e-9), 0, 1) * 255
-        pic = np.concatenate([np.clip(px, 0, 255).astype("uint8"), np.where(seen, 255, 0).astype("uint8")[None]])
+        px = np.clip(px, 0, 255)
+        tr_ = picture_treatment(plan, l, given)
+        if tr_ == "muted":
+            px = mute_picture(px, t["background"])
+            plan.notes.append(f"layer '{l.id}': the picture is the ground under the data, so it is drawn muted ({MUTE_DESAT:.0%} less colour, lifted "
+                              f"{MUTE_LIFT:.0%} toward the page); raster.treatment: natural keeps its own colours")
+        l.raster["treatment"] = tr_
+        if seen.any():
+            l.raster["median_rgb"] = [int(np.median(px[i][seen])) for i in range(3)]
+        pic = np.concatenate([px.astype("uint8"), np.where(seen, 255, 0).astype("uint8")[None]])
         g = type("G", (), {"array": np.ma.masked_array(px[0].astype(float), mask=~seen), "bounds": g.bounds, "transform": g.transform})()
     a = np.ma.masked_invalid(np.ma.asarray(g.array, dtype=float))
     if cfg["nodata"] is not None:

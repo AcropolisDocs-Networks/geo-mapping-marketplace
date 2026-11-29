@@ -834,6 +834,8 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         raise FetchError(f"MAP-LIC-018: {la.refusal(entry, variant=variant)}", gc.EXIT_REFUSED, "MAP-LIC-018")
     if not (entry.get("url_verified_on")):
         raise FetchError(f"{entry['id']} has no verified URL", gc.EXIT_REFUSED)
+    if variant and _national_file(entry):
+        return _fetch_state_cut(entry, variant, refresh=refresh, opener=opener, http=http, store=store)
     url, hash_applies = source_url(entry, variant)
     out = cache_dir() / cache_name(entry["id"], variant)
     if out.is_file() and not refresh:
@@ -917,6 +919,41 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
                 "format": fmt_read, "content_type": ctype, "geometry": not table_only}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+STATE_COLUMNS = ("STATEFP", "STATEFP20", "STATEFP10", "STATE_FIPS", "STATE", "STUSPS", "ST")
+
+
+def _national_file(entry: dict) -> bool:
+    """One file for the whole country, with no per-state address (5.11.0, Day 28 trace F-3: --variant was refused for it)."""
+    d = entry.get("delivery") or {}
+    return not d.get("url_template") and not isinstance(d.get("files"), dict) and not d.get("variant_required") and not d.get("remote_members")
+
+
+def _fetch_state_cut(entry: dict, variant: str, **kw) -> dict:
+    """5.11.0: a state's rows of a national file: the whole file is fetched (and kept) once, then its rows whose state column holds the
+    variant (a FIPS code, 53, or a postal code, WA) are kept as the variant's own cache."""
+    if not VARIANT.match(str(variant)) and not re.fullmatch(r"[A-Za-z]{2}", str(variant)):
+        raise FetchError(f"variant '{variant}' is not a state code (a FIPS code such as 53, or a postal code such as WA)", gc.EXIT_USAGE)
+    out = cache_dir() / cache_name(entry["id"], variant)
+    if out.is_file() and not kw.get("refresh"):
+        return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": True, "cut_from": "the national file"}
+    whole = fetch(entry, None, **kw)
+    import geopandas as gpd
+    import geo_io
+    g = gpd.read_parquet(whole["path"])
+    col = next((c for c in STATE_COLUMNS if c in g.columns), None)
+    if col is None:
+        raise FetchError(f"{entry['id']} has no per-variant file, and as one national file it has no state column ({', '.join(STATE_COLUMNS[:4])} ...) to cut by; "
+                         "fetch it without --variant and clip it to the map's region", gc.EXIT_USAGE)
+    vals = g[col].astype(str).str.upper()
+    cut = g[vals == str(variant).upper()]
+    if not len(cut):
+        raise FetchError(f"{entry['id']}: no row has {col} = {variant}", gc.EXIT_USAGE)
+    geo_io.write(cut, out, "geoparquet")
+    return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": False, "features": int(len(cut)),
+            "notes": [f"{entry['id']} is one national file: the {len(cut)} rows with {col} = {variant} were kept as this variant (the whole file is "
+                      "cached too)"], "geometry": True, "url": whole.get("url")}
 
 
 def read_main(e: dict, a) -> int:

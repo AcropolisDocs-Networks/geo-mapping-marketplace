@@ -191,7 +191,9 @@ def where_lines(w: dict) -> list[str]:
 def parse_ask(text: str) -> dict:
     """'theme=dark | make it dark, like a circuit board' -> {set, value, words}."""
     if "|" not in text or "=" not in text.split("|", 1)[0]:
-        raise JobError(f"an ask is written KEY=VALUE | the person's words (got: {text[:60]})")
+        raise JobError("an ask is written KEY=VALUE | the person's words, the key and value before the bar, as "
+                       f"--ask \"theme=dark | make it dark\" (got: {text[:60]}); an ask that sets nothing the MapSpec has "
+                       "is written note=<a word> | the person's words")
     left, words = text.split("|", 1)
     key, value = left.split("=", 1)
     words = words.strip().strip('"').strip("'").strip()
@@ -270,6 +272,23 @@ def geography_of(brief: dict) -> str | None:
         return _library_term(*(list(r.admin1 or [])[:1] + list(r.countries or [])[:1]))
     except Exception:  # noqa: BLE001 - the sheet then lists every source of the theme
         return None
+
+
+def geography_again(brief: dict) -> tuple[str | None, str]:
+    """5.11.0 (Day 28 issue 1): the geography once more, and why there is none: a place the resolver does not know, or a package missing
+    here (the brief can run before map-doctor has installed the map packages, and the lookup's import error was swallowed)."""
+    missing = []
+    for mod in ("geopandas", "pyproj", "shapely"):
+        try:
+            __import__(mod)
+        except Exception:  # noqa: BLE001
+            missing.append(mod)
+    if missing:
+        return None, f"{', '.join(missing)} not installed here (map-doctor --fix installs it), so the place could not be looked up"
+    g = geography_of(brief)
+    if g:
+        return g, ""
+    return None, "the place's state or country was not recognised (name it, as 'Tempe, Arizona', or give region.admin)"
 
 
 def cmd_brief(a) -> int:
@@ -379,9 +398,17 @@ def cmd_sources(a) -> int:
     job = load(a.job)
     tdoc = themes.load()
     geo = job.get("geography")
+    why_none = ""
+    if not geo:                                           # 5.11.0 (Day 28 issue 1): the brief may have run before the map packages were here
+        geo, why_none = geography_again(job["brief"])
+        if geo:
+            job["geography"] = geo
+            log(job, "sources", f"geography worked out again: {geo}")
+            save(job)
     aud = job["brief"].get("audience")
     bbox = window_of(job) if a.count else None
-    L = [f"Sources for job {job['id']}" + (f" (library geography {geo})" if geo else " (no geography found for the place: every source of each theme is listed)")]
+    L = [f"Sources for job {job['id']}" + (f" (library geography {geo})" if geo else
+         f" (no geography found for the place{': ' + why_none if why_none else ''}: every source of each theme is listed)")]
     for n in job["needs"]:
         if n.get("free"):                                 # 5.1.0: a need the library has no theme for: the catalogs are its sheet
             n["candidates"], n["compare"] = [], False
@@ -466,9 +493,17 @@ def catalog_lines(job: dict, n: dict, sheet: dict) -> list[str]:
         place_text = str((b.get("region") or {}).get("place") or "") if isinstance(b.get("region"), dict) else str(b.get("place_name") or "")
         res = cs.search(words, "auto", window_of(job), 5, geography=job.get("geography"), region=place_text or None,
                         place=place_text.split(",")[0].strip() or None)
+    except ModuleNotFoundError as ex:                 # 5.11.0 (J20, Day 28 #7): the missing package named, and the one fix
+        return [f"  the catalogs were not searched: the package {ex.name or str(ex)} is not installed here. Run map-doctor "
+                f"(doctor.py --fix --quick) once, then sources --search again"]
     except Exception as ex:  # noqa: BLE001 - the library's sheet stands on its own
         return [f"  the catalogs were not searched ({type(ex).__name__}: {str(ex)[:120]})"]
     rows = [r for r in res.get("results") or [] if r.get("source") != "library"]
+    for k, v in list((res.get("per_source") or {}).items()):     # 5.11.0 (J20): one catalog that failed for a missing package says which
+        err = str(v.get("error") or "")
+        m = re.search(r"No module named '([^']+)'", err)
+        if m:
+            v["error"] = f"{m.group(1)} not installed: run map-doctor"
     asked = [k for k in res.get("sources") or [] if k != "library"]
     failed = [f"{k} ({v.get('error', '')[:60]})" for k, v in (res.get("per_source") or {}).items() if v.get("error")]
     found = []
@@ -593,7 +628,7 @@ def cmd_choose(a) -> int:
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
         out(L)
         return EXIT_PERSON
-    open_ = [x["theme"] for x in job["needs"] if x.get("status") != "chosen"]
+    open_ = [x["theme"] for x in job["needs"] if x.get("status") not in ("chosen", "declined")]     # 5.11.0 (Day 28 issue 3)
     out(L + ([f"  still to choose: {', '.join(open_)}"] if open_ else next_lines("data")))
     return gc.EXIT_OK
 
@@ -718,6 +753,8 @@ def _kind_of_entry(e: dict) -> str | None:
             return kind
     if dl.get("cog") or dl.get("raster") or dl.get("stac") or "geotiff" in str(dl.get("format") or "").lower() or ".population.ghsl" in str(e.get("id")) or ".population.hrsl" in str(e.get("id")):
         return "raster"                                   # 5.2.0: a library raster is drawn as a raster layer
+    if ".building." in str(e.get("id")) or "footprint" in str(e.get("title") or "").lower():
+        return "polygon"                                  # 5.11.0 (Day 28 issue 16): footprints are areas, whatever level they are tagged
     lv = " ".join(str(x) for x in ((e.get("tags") or {}).get("level") or []))
     if "site" in lv:
         return "point"
@@ -725,9 +762,33 @@ def _kind_of_entry(e: dict) -> str | None:
     return "raster" if ".terrain." in t else "polygon" if ".boundary" in t else "line" if (".road" in t or ".rail" in t) else None
 
 
+def _parquet_kind(path: Path) -> str | None:
+    """5.11.0 (Day 28 issue 16): a GeoParquet file's kind from its own `geo` metadata (geometry_types), whatever its name says."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(4) != b"PAR1":
+                return None
+        import pyarrow.parquet as pq
+        meta = pq.read_schema(str(path)).metadata or {}
+        geo = json.loads((meta.get(b"geo") or b"{}").decode("utf-8"))
+        col = (geo.get("columns") or {}).get(geo.get("primary_column") or "geometry") or {}
+        types = {str(t).lower().replace("multi", "").replace(" z", "") for t in col.get("geometry_types") or []}
+        if not types:
+            import geopandas as gpd
+            types = {str(t).lower().replace("multi", "") for t in gpd.read_parquet(str(path)).geometry.geom_type.dropna().unique()[:5]}
+        kinds = {("line" if "line" in t else t) for t in types}
+        g = next(iter(kinds)) if len(kinds) == 1 else ""
+        return "point" if "point" in g else "line" if "line" in g else "polygon" if "polygon" in g else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _kind_of_file(path: Path, layer: str | None = None) -> str | None:
     if path.suffix.lower() in (".tif", ".tiff", ".vrt"):
         return "raster"
+    pk = _parquet_kind(path)
+    if pk:
+        return pk
     try:
         import pyogrio
         info = pyogrio.read_info(str(path), layer=layer) if layer else pyogrio.read_info(str(path))
@@ -894,9 +955,18 @@ def cmd_data(a) -> int:
         lic = "; ".join(sorted({d["provenance"]["license"] for d in parents})) or "as its sources"
         src = "Derived (" + a.do + ") from " + (" and ".join(d["provenance"]["source"] for d in parents) or Path(a.src).name)
         p = Path(a.out)
+        # 5.11.0 (Day 28, eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
+        # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
+        ops_rec = [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])]
+        pr = rep.get("provenance") or {}
+        if pr:
+            ops_rec.append({k: pr[k] for k in ("op", "method_note") if pr.get(k)})
+        prov = {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat()}
+        if any(o.get("method_note") for o in ops_rec):
+            prov["ops"] = [o for o in ops_rec if o]
         item = {"name": name, "door": "op", "op": a.do, "params": params, "inputs": [str(Path(a.src).resolve())] + ([str(Path(a.other).resolve())] if a.other else []),
                 "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size if p.is_file() else 0, "kind": _kind_of_file(p),
-                "provenance": {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat()}, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
+                "provenance": prov, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
                 "at": now()}
     elif a.op == "step":
         sp = Path(a.script).expanduser()
@@ -998,6 +1068,11 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     spec["elements"] = {"title": title, "legend": {"on": True}}
     asks = []
     for x in job.get("asks") or []:
+        if not _schema_has(x["set"]):
+            # 5.11.0 (Day 28 issue 4): an ask the MapSpec has no field for (walk_bands, a note) is kept with the person's words only;
+            # written as a root key it made the schema refuse the whole MapSpec (MAP-SPEC-001)
+            asks.append({"set": x["set"], "words": x["words"]})
+            continue
         policy._set(spec, x["set"], x["value"])
         if x["set"].startswith("elements.") and x["set"].count(".") >= 2:
             el = spec["elements"].setdefault(x["set"].split(".")[1], {})
@@ -1027,6 +1102,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         if d is None and n.get("needs_computer"):
             continue
+        if d is not None and _is_input_of_later(job, d):
+            used.add(d["name"])                             # 5.11.0 (Day 28 issue 4): the fetched file fed a step or an op; its result is drawn
+            continue
         e = _entry(n["chosen"]) or {}
         kind = (d or {}).get("kind") or _kind_of_entry(e)
         lid = slug(n["theme"], 24).replace("-", "_")
@@ -1042,7 +1120,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     for d in job["data"]:
         if d["name"] in used or d.get("draw") is False:
             continue
-        if any(d["path"] in (x.get("inputs") or []) or any(isinstance(i, dict) and i.get("path") == d["path"] for i in x.get("inputs") or []) for x in job["data"] if x is not d):
+        if _is_input_of_later(job, d):
             continue                                        # an input of a later step: the result is drawn, not the input
         kind = d.get("kind")
         if d.get("sidecar") or kind is None:                # 5.5.0 (D26-02): a file with no geometry is never a layer
@@ -1051,9 +1129,70 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             role = d.get("role") or ROLE_OF.get(kind) or "polygons"
         else:
             role = roles.get(kind) or ROLE_OF.get(kind) or "polygons"
-        layers.append({"id": d["name"].replace("-", "_"), "source": _source_of(d, spec_dir), "role": role, "provenance": d["provenance"]})
+        ly = {"id": d["name"].replace("-", "_"), "source": _source_of(d, spec_dir), "role": role, "provenance": d["provenance"]}
+        access_style(ly, d, b)
+        layers.append(ly)
     spec["layers"] = layers
     return spec
+
+
+def access_style(ly: dict, d: dict, brief: dict) -> None:
+    """5.12.0 (B1): a layer made by network_nearest is drawn as an access map: its band field in minute classes on one ordered ramp (strongest
+    at the far end), the network's own width (symbol.width auto), and the class the message names drawn wider (map_plan)."""
+    if d.get("op") != "network_nearest" or ly.get("role") not in ("lines", None):
+        return
+    p = d.get("params") or {}
+    field = str(p.get("field") or "walk_min")
+    bands = [float(x) for x in (p.get("bands") or [5, 10, 15])]
+    fmt = lambda v: f"{v:g}"  # noqa: E731
+    order = [f"{fmt(lo)}-{fmt(hi)} min" for lo, hi in zip([0.0] + bands[:-1], bands)] + [f"{fmt(bands[-1])}+ min"]
+    ly["role"] = "lines"
+    ly["value_field"] = f"{field}_band"
+    ly["classification"] = {"method": "categorical", "order": order, "ordered": True, "strong": "last"}
+    ly["symbol"] = {"width": "auto"}
+    ly["legend"] = {"title": "Walk to the nearest (min)" if "walk" in field else "Time to the nearest (min)"}
+
+
+def _is_input_of_later(job: dict, d: dict) -> bool:
+    """Whether another data item of the job (a step or an op) read this one's file."""
+    if not d.get("path"):
+        return False
+    rp = str(Path(d["path"]).resolve())
+    for x in job["data"]:
+        if x is d:
+            continue
+        for i in x.get("inputs") or []:
+            ip = i.get("path") if isinstance(i, dict) else i
+            if ip and (ip == d["path"] or str(Path(ip).resolve()) == rp):
+                return True
+    return False
+
+
+_SCHEMA_CACHE: dict = {}
+
+
+def _schema_has(path: str) -> bool:
+    """5.11.0: whether the MapSpec schema has a field at this dotted path (an object that allows any key counts as having it)."""
+    if "schema" not in _SCHEMA_CACHE:
+        try:
+            _SCHEMA_CACHE["schema"] = json.loads((gc.plugin_root() / "schemas" / "mapspec.schema.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - no schema here: write the key, as before
+            _SCHEMA_CACHE["schema"] = None
+    node = _SCHEMA_CACHE["schema"]
+    if node is None:
+        return True
+    for part in path.split("."):
+        props = node.get("properties") if isinstance(node, dict) else None
+        if props and part in props:
+            node = props[part]
+            continue
+        if isinstance(node, dict) and (node.get("additionalProperties") not in (None, False) or node.get("patternProperties")):
+            return True
+        if isinstance(node, dict) and any(k in node for k in ("anyOf", "oneOf")):
+            return any(isinstance(o, dict) and ((o.get("properties") or {}).get(part) is not None or o.get("additionalProperties") not in (None, False))
+                       for o in node.get("anyOf") or node.get("oneOf") or [])
+        return False
+    return True
 
 
 def _source_of(d: dict, spec_dir: Path) -> dict:
@@ -1482,7 +1621,7 @@ def cmd_build(a) -> int:
         save(job)
         out(pl)
         return gc.EXIT_SERVICE
-    code, res, digest = _run_build(job, ["--formats", a.formats] + (["--strict"] if a.strict else []))
+    code, res, digest = _run_build(job, ["--formats", a.formats] + (["--strict"] if a.strict else []) + (["--px", a.px] if getattr(a, "px", None) else []))
     L = pl + [digest]
     if cold_is_stale(job):           # 5.5.0 (D26-07): said, not refused; the evaluation stays observe only
         L += ["", "WARN the cold read is stale: it read an earlier draft. gmap.py draft --cold makes a packet for the latest picture."]
@@ -1694,6 +1833,7 @@ def parser() -> argparse.ArgumentParser:
     bu = job_arg(sub.add_parser("build"))
     bu.add_argument("--formats", default="svg,pdf,png")
     bu.add_argument("--strict", action="store_true")
+    bu.add_argument("--px", help="5.11.0 (J12): the PNG at a multiple of the template's size, e.g. 2x")
     job_arg(sub.add_parser("review"))
     job_arg(sub.add_parser("status"))
     job_arg(sub.add_parser("usage"))

@@ -161,7 +161,8 @@ def lines_block(layer: dict, tokens: dict) -> dict:
     sym = layer.get("symbol") or {}
     label = (layer.get("legend") or {}).get("label") or _layer_title(layer)
     # 5.5.0 (Q-05): a faint symbol (a thin or dashed line) is keyed at least as strong as it reads on the map: never under 0.45 mm
-    w = float(sym["_width_mm"]) if sym.get("_width_mm") and tokens.get("_look", "classic") != "classic" else float(sym.get("width", 0.8)) * 0.35
+    auto_w = str(sym.get("width", "")).lower() == "auto"            # 5.12.0 (A2): an auto width is measured, never a number in the spec
+    w = float(sym["_width_mm"]) if sym.get("_width_mm") and (auto_w or tokens.get("_look", "classic") != "classic") else float(sym.get("width", 0.8)) * 0.35
     return {"layer": layer["id"], "title": _single_title(layer), "kind": "lines",
             "items": [{"label": label, "stroke": sym.get("_color") or tokens["emphasis"],
                        "width_mm": max(w, 0.45) if tokens.get("_look", "classic") != "classic" else w, "dash": _dash(sym.get("dash")),

@@ -368,12 +368,14 @@ def api_notice_lines(plan) -> list[str]:
 NO_CREDIT_NEEDED = {"public-domain", "cc0"}
 
 
-def required_credit_lines(plan) -> list[str]:
+def required_credit_lines(plan, page: bool = False) -> list[str]:
     """The credits a licence requires, as footer lines: kept when the person turns the source note off (MAP-LIC-010). A layer or basemap
     piece whose licence is public domain (or CC0) needs none; anything else that names an attribution keeps it: tile basemaps, a relief's
-    DEM, a raster or service picture, a CC BY or ODbL data layer."""
+    DEM, a raster or service picture, a CC BY or ODbL data layer. 5.11.0 (C10): `page` leaves out the layers drawn only in a print
+    element (the detail inset), which a web page does not show."""
     out: list[str] = []
-    for l in all_layers(plan):
+    layers = (list(plan.layers) + list(getattr(plan, "helpers", None) or [])) if page else all_layers(plan)
+    for l in layers:
         p = l.provenance or {}
         lic = str(p.get("license") or "").strip().lower()
         a = p.get("attribution")
@@ -556,6 +558,18 @@ def write_sidecar(path: Path, plan, recs: list[dict], meth: dict | None) -> Path
         doc["style"] = plan.style.record()
     sref = spec_ref(plan, path)
     if sref:
+        # 5.11.0 (F1, Day 28 eval MEDIUM-1): a copy of the MapSpec as built, by its hash, beside the files, so a file is graded against the
+        # spec that made it even after the MapSpec has changed (the portrait was graded against the later 16x9 MapSpec)
+        try:
+            if sref.get("sha256"):
+                # kept in the MapSpec's own folder (.geo-mapping/mapspecs), never in the output folder, which holds only the files made
+                keep = Path(plan.spec_path).resolve().parent / ".geo-mapping" / "mapspecs" / f"{sref['sha256'][:16]}.yaml"
+                if not keep.is_file():
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    keep.write_bytes(Path(plan.spec_path).read_bytes())
+                sref["copy"] = str(keep)
+        except OSError:
+            pass
         doc["spec"] = sref
     path.write_text(json.dumps(doc, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
     return path

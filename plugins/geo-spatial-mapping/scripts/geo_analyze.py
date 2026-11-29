@@ -148,6 +148,11 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         io_notes += [dict(n.as_dict(), source="other") for n in ro.notes]
         in_findings += [dict(x, message="other: " + x["message"]) for x in dl.lint_data(ro.gdf, assumed=ro.crs_assumed) if not (x["id"] == "MAP-DATA-001" and x["severity"] == "INFO")]
         layers[OTHER_ID] = ro.gdf
+        stem = Path(other).stem                                  # 5.11.0 (Day 28 issue 6): the other layer is also known by its file's name
+        if stem and stem != OTHER_ID and stem != Path(src).stem:
+            layers[stem] = ro.gdf
+        if other_layer and other_layer not in layers:
+            layers[other_layer] = ro.gdf
         other_rows = len(ro.gdf)
         p.setdefault("layer", OTHER_ID)
     fixed = geo_ops.fixed_ids([p])
@@ -185,7 +190,13 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
                 q.unlink()
                 removed.append(str(q))
     eq = geo_ops.equivalent(op, p, prov)
-    return {"op": op, "output": None if (blocked and strict) else {"path": str(outp), "features": wr.features, "crs": wr.crs, "field_map": wr.field_map},
+    stats_path = None
+    if (prov or {}).get("stats") and not (blocked and strict):
+        # 5.12.0 (B4): an op's numbers (class_share) kept beside its file, for a caption or a beat to read
+        stats_path = outp.with_name(outp.stem + ".stats.json")
+        stats_path.write_text(json.dumps({"op": op, "by": prov.get("by"), "measure": prov.get("measure"), "stats": prov["stats"]}, indent=1), encoding="utf-8")
+    return {"op": op, "output": None if (blocked and strict) else {"path": str(outp), "features": wr.features, "crs": wr.crs, "field_map": wr.field_map,
+                                                                    **({"stats": str(stats_path)} if stats_path else {})},
             "format": fmt, "features": len(gdf), "fields": [c for c in gdf.columns if c != gdf.geometry.name], "notes": notes, "io_notes": io_notes,
             "findings": findings, "provenance": prov, "equivalent": eq, "blocked": blocked, "removed": removed}
 

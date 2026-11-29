@@ -161,11 +161,36 @@ def dissolve(gdf, field: str, agg: dict, notes: list):
             raise ConvertError(f"unknown aggregate '{fn}'. Use one of: {', '.join(sorted(AGG))}")
     before = len(gdf)
     keep = [field] + list(agg) + [gdf.geometry.name]
+    fam = set(gdf.geometry.geom_type.dropna().unique())
+    if fam and fam <= {"LineString", "MultiLineString"}:
+        # 5.11.0 (E3, Day 28 trace #180): lines are joined by class without a topological union: each class's lines are collected and merged
+        # end to end (shapely line_merge), which draws the same and takes seconds where the union of 112,000 lines took five minutes
+        out = _dissolve_lines(gdf[keep], field, agg)
+        notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} lines into {len(out)} by '{field}' (joined end to end, no overlay)"))
+        return out
     out = gdf[keep].dissolve(by=field, aggfunc=agg or "first", as_index=False)
     dropped = [c for c in gdf.columns if c not in keep]
     notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} features into {len(out)} by '{field}'"
                               + (f"; fields not aggregated were dropped: {', '.join(dropped)}" if dropped else "")))
     return out
+
+
+def _dissolve_lines(gdf, field: str, agg: dict):
+    import geopandas as gpd
+    import numpy as np
+    import shapely
+    gname = gdf.geometry.name
+    rows, geoms = [], []
+    for key, part in gdf.groupby(field, sort=True, dropna=False):
+        arr = np.asarray(part.geometry.values, dtype=object)
+        arr = arr[~shapely.is_missing(arr)]
+        merged = shapely.line_merge(shapely.multilinestrings(shapely.get_parts(arr))) if len(arr) else None
+        rec = {field: key}
+        for col, fn in agg.items():
+            rec[col] = getattr(part[col], fn)()
+        rows.append(rec)
+        geoms.append(merged)
+    return gpd.GeoDataFrame(rows, geometry=geoms, crs=gdf.crs).rename_geometry(gname) if gname != "geometry" else gpd.GeoDataFrame(rows, geometry=geoms, crs=gdf.crs)
 
 
 def clip(gdf, bbox, notes: list):

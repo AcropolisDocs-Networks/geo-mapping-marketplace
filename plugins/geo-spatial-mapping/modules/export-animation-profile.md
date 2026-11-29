@@ -24,6 +24,20 @@ description: >
   atlas animation too, written by period: `{at: "2002", until: "2015", line: "..."}` (a line with no `until` stays its reading time), and
   a counter's keys `[["1984", 564], ...]` or read from a table: `{text: "{v} km² of water", source: areas.csv, label: year, value:
   area_km2, format: ",.0f"}`. Both stay inside the map frame and clear of the chart and the map's elements.
+- **"Zoom around the city", "a tour from the good areas to the bad", "fly in on X, then over to Y"** (5.13.0): a camera over the print map,
+  from a views file, with no atlas: `map_export.py --animate --spec map.yaml --views views.yaml --out out [--size slide|square|portrait]
+  [--draft]`. Each view is `{id, bbox: [W, S, E, N] | center: [lon, lat] + height_km, hold, caption}`; `stop: false` makes it a
+  pass-through (a waypoint the camera zooms out through, no hold and no caption). `transition_s` (1.5, or a view's own) is each move's
+  length. Each stop is rendered once, 1.6 times wider than its view, plus one wide picture of every view; the frames between are cut and
+  scaled from them, the finer render dissolving into the coarser as the scale passes, at 25 fps: a real zoom and pan, not a cut. The title,
+  legend, locator, credits, logo and north arrow are drawn once from the first view and stay put; the locator's red box moves with the
+  camera, and the scale bar is drawn for each frame. Captions belong to views: a view's `caption`, or `story: [{at: <view id>, until:
+  leaves | <view id>, line}]`; one ends when the camera leaves its view, and a stop with none is MAP-STORY-030. A `chart:` is drawn once in
+  the overlay, one row per view, the camera's view lit and easing to the next: `rows: [{view, label, value}]`, or read from a `class_share`
+  stats file (`stats: walk_share.stats.json, class: "15+ min", format: "{v:.0f}%"`, rows named as the views are; a row keyed to no view is
+  MAP-STORY-031), or lit by `clock: [{t: seconds, row: <view id>}]`. Line widths follow each render (`symbol.width: auto`). The cost: one
+  render per stop, plus three (the wide picture, the overlay and its bare twin), about a minute and a half each for a city street network.
+  Beside the MP4: `<video>.holds.json` (each view's time on screen, which the grader reads), a `.vtt` of the captions and a poster PNG.
 - **"A chart beside the time-lapse", "change since the first year", "bars up and down from 1984"** (5.8.0): `--timeline T.yaml` on
   `--animate` draws the timeline's `chart:` on every period's frame, inside the map frame and clear of the legend, locator, title and logo
   (the panel the events video uses). Its rows follow the periods (by label when `atlas.json` names `periods`, else in order). Read the rows

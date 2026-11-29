@@ -415,7 +415,7 @@ def plan(entry_id: str, bounds, src: dict | None = None, http=None) -> dict:
             tried.append(f"{route['name']}: {len(scenes)} scene(s), none with the bands for {p['product']} over the window")
             continue
         native = float(block.get("native_m") or chosen[0].get("gsd") or 10.0)
-        grid = grid_for(bounds, native, int(block.get("max_px") or MAX_PX))
+        grid = grid_for(bounds, native, int(_UNION_PX["px"] or block.get("max_px") or MAX_PX))
         multi = block.get("bands") or {}
         files = sorted({a for a, bs in multi.items() if any(r in bs for r in need)}) or list(need)
         if p["pick"] == "median" and (block.get("mask") or {}).get("asset_role", "mask") in (route.get("assets") or {}):
@@ -498,6 +498,114 @@ def _bad(mask_arr, spec: dict):
     return np.isin(m, list((spec or {}).get("bad") or []))
 
 
+def _fallback_for(block: dict, bounds, src: dict | None):
+    """5.11.0: (entry id, source) to read instead when the window is wider than this entry is read for and the entry names a fallback
+    (`delivery.stac.fallback: {entry, season, pick}`); None otherwise (the window fits, or there is no fallback: plan() refuses as before)."""
+    fb = (block or {}).get("fallback") or {}
+    if not fb.get("entry"):
+        return None
+    span = max(bounds[2] - bounds[0], bounds[3] - bounds[1])
+    if span <= float(block.get("max_span_deg") or MAX_SPAN_DEG):
+        return None
+    import datetime as _dt
+    src = dict(src or {})
+    year = None
+    d = str(src.get("dates") or "")
+    m = re.match(r"^(\d{4})", d)
+    if m:
+        year = int(m.group(1))
+    if year is None:
+        year = _dt.date.today().year - 1                    # the last whole growing season
+    season = str(fb.get("season") or "06-01/09-30")
+    a, b = season.split("/")
+    out = {"dates": f"{year}-{a}/{year}-{b}", "pick": fb.get("pick") or "median", "product": src.get("product") or "true-color"}
+    for k in ("cloud_max", "stretch", "gamma"):
+        if k in src:
+            out[k] = src[k]
+    return str(fb["entry"]), out
+
+
+def _from_kept(root: Path, pkey: str, bounds, block: dict, out: Path, rec_p: Path, e: dict) -> dict | None:
+    """5.12.0 (E2, Day 28 issue 19: the 10-page atlas read its picture page by page, 3.7 minutes a page): a kept picture with the same
+    parameters whose window holds this one, at cells no coarser than this window's own read would get, is cut to it (no request). -> fetch's
+    result, or None."""
+    if not block or not root.is_dir():
+        return None
+    native = float(block.get("native_m") or 0.0)
+    want_cell = grid_for(bounds, native or 1.0, int(block.get("max_px") or MAX_PX))[4]
+    best = None
+    for rp in root.glob("*.json"):
+        try:
+            r = json.loads(rp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        b = r.get("bounds_wgs84") or []
+        if r.get("params_key") != pkey or len(b) != 4 or r.get("cropped_from") or rp == rec_p:
+            continue
+        if "tiers" not in r and any(degraded(sc, block) for sc in r.get("scenes") or []):
+            continue                                      # a kept read that holds a degraded scene is read again, never cut from (5.9.0)
+        if not (b[0] <= bounds[0] and b[1] <= bounds[1] and b[2] >= bounds[2] and b[3] >= bounds[3]):
+            continue
+        cell = float((r.get("grid") or {}).get("cell_m") or 1e9)
+        if cell > want_cell * 1.05:
+            continue
+        tif = rp.with_suffix(".tif")
+        if tif.is_file() and (best is None or cell < best[0]):
+            best = (cell, tif, r)
+    if best is None:
+        return None
+    rasterio = rio._rasterio()
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
+    cell, tif, r = best
+    with rasterio.open(tif) as src_:
+        x0, y0, x1, y1 = transform_bounds("EPSG:4326", src_.crs, *bounds, densify_pts=21)
+        win = from_bounds(x0, y0, x1, y1, src_.transform).round_offsets().round_lengths()
+        data = src_.read(window=win, boundless=True, fill_value=0)
+        mask = src_.read_masks(1, window=win, boundless=True)
+        prof = src_.profile.copy()
+        prof.update(width=int(win.width), height=int(win.height), transform=src_.window_transform(win))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(out, "w", **prof) as dst:
+        dst.write(data)
+        try:
+            dst.write_mask(mask)
+        except Exception:  # noqa: BLE001 - a float picture keeps its nodata instead
+            pass
+    rec = {**r, "bounds_wgs84": list(bounds), "cropped_from": tif.name, "sha256": rf._sha(out), "path": str(out), "request_count": 0,
+           "request_bytes": 0, "cached": True, "grid": {**(r.get("grid") or {}), "pixels": [int(win.width), int(win.height)]},
+           "files": [{**f, "cached": True} for f in r.get("files", [])]}
+    rec_p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return {"path": str(out), "record": rec, "findings": [], "entry": e}
+
+
+_UNION_PX: dict = {"px": None}      # 5.12.0 (E2): the pixel cap of the union read in progress
+UNION_MAX_PX = 8000           # 5.12.0 (E2): the most pixels a side a union read takes, to serve every window at its own cells
+
+
+def prefetch_union(entry_id: str, windows: list, src: dict | None = None, *, pad: float = 0.15, cache_dir=None, http=None) -> dict | None:
+    """5.12.0 (E2): one read for the union of several windows (an atlas's pages, a video's views), at the finest cells any of them needs
+    when the union holds that within UNION_MAX_PX a side; each window is then cut from it by fetch (_from_kept). None when it does not fit
+    (each window is read on its own, as before)."""
+    e = rf.library_entry(entry_id)
+    block = stac_block(e) or {}
+    if not block or not windows:
+        return None
+    ws = [[float(v) for v in w] for w in windows]
+    pw = [[w[0] - (w[2] - w[0]) * pad, w[1] - (w[3] - w[1]) * pad, w[2] + (w[2] - w[0]) * pad, w[3] + (w[3] - w[1]) * pad] for w in ws]
+    union = (min(w[0] for w in pw), min(w[1] for w in pw), max(w[2] for w in pw), max(w[3] for w in pw))
+    native = float(block.get("native_m") or 1.0)
+    finest = min(grid_for(w, native, int(block.get("max_px") or MAX_PX))[4] for w in pw)
+    _crs, _t, width, height, cell = grid_for(union, finest, 10 ** 9)
+    if max(width, height) > UNION_MAX_PX:
+        return None
+    _UNION_PX["px"] = max(width, height)
+    try:
+        return fetch(entry_id, union, src, cache_dir=cache_dir, http=http)
+    finally:
+        _UNION_PX["px"] = None
+
+
 def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=None) -> dict:
     """The picture for the window as a GeoTIFF: three bands (uint8, with a mask) for a colour picture, one float band for NDVI. -> {path, record, findings, entry}."""
     import numpy as np
@@ -520,6 +628,20 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         if rec.get("sha256") == rf._sha(out) and not stale:
             return {"path": str(out), "record": {**rec, "cached": True, "request_count": 0, "request_bytes": 0,
                                                  "files": [{**f, "cached": True} for f in rec.get("files", [])]}, "findings": [], "entry": e}
+    pkey = hashlib.sha256(json.dumps(cache_params(p0, block) if block else p0, sort_keys=True).encode()).hexdigest()[:12]
+    cut = _from_kept(root, pkey, bounds, block, out, rec_p, e)
+    if cut is not None:                                   # 5.12.0 (E2): a kept picture of a wider window, at fine enough cells, is cut
+        return cut
+    fb = _fallback_for(block, bounds, src)
+    if fb is not None:                                    # 5.11.0 (Day 28 issue 13): too wide for this entry: its declared fallback is read
+        fb_id, fb_src = fb
+        r = fetch(fb_id, bounds, fb_src, cache_dir=cache_dir, http=http)
+        span = max(bounds[2] - bounds[0], bounds[3] - bounds[1])
+        note = {"id": "MAP-TER-009", "severity": "INFO", "detail": {"asked": entry_id, "read": fb_id, "span_deg": round(span, 3)},
+                "message": f"the window is {span:.2f} degrees wide, more than {entry_id} is read for ({block.get('max_span_deg') or MAX_SPAN_DEG:g}); "
+                           f"{fb_id} was read instead ({fb_src.get('dates')}). A detail inset or a closer frame takes {entry_id}"}
+        rec = {**r["record"], "fallback_from": entry_id}
+        return {**r, "record": rec, "findings": [note] + list(r.get("findings") or [])}
     if rf.offline():
         raise ImageryError("offline (GMAP_OFFLINE=1): this picture is not in the cache and nothing is fetched")
     h = _http(http)
@@ -636,7 +758,8 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
            "covered": round(covered, 4), "bounds_wgs84": list(bounds), "request_count": total_r, "request_bytes": total_b, "cached": False,
            "retrieved_at": rf.today(), "sha256": rf._sha(out), "path": str(out), "attribution": lic.get("attribution_text"), "license": lic.get("class"),
            "refused_routes": pl.get("refused_routes") or [], "files": [{"scene": s["id"], "cached": False} for s in used], **stats,
-           "tiers": True, "degraded_used": [s["id"] for s in used if s.get("degraded")], "filled_from_around": [s["id"] for s in used if s.get("fill")]}
+           "tiers": True, "degraded_used": [s["id"] for s in used if s.get("degraded")], "filled_from_around": [s["id"] for s in used if s.get("fill")],
+           "params_key": pkey}
     rec_p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
     findings = []
     if pl.get("refused_routes"):

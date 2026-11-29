@@ -185,8 +185,12 @@ def title_lines(title: str, room_mm: float, pt: float) -> tuple[list[str], float
     return [first, rest.rstrip() + "…"], size, True
 
 
-def window_outline(frame, win: tuple, t: dict) -> str:
-    """The detail's window on the map: a thin frame in the label ink over a halo of the ground."""
+LAST_NAME_RECT: dict = {"rect": None}       # where the last window name was put, for the labels drawn after it
+
+
+def window_outline(frame, win: tuple, t: dict, title: str | None = None, label_pt: float = 7.0, avoid: list | None = None) -> str:
+    """The detail's window on the map: a thin frame in the label ink over a halo of the ground. 5.11.0 (J13, Day 28 #20): it carries the
+    inset's name, just above its upper left corner (below it when the window touches the top of the map), so the two are read as one."""
     import numpy as np
     xs, ys = frame.to_mm(np.array([win[0], win[2]]), np.array([win[3], win[1]]))
     x0, x1 = sorted((float(xs[0]), float(xs[1])))
@@ -197,5 +201,30 @@ def window_outline(frame, win: tuple, t: dict) -> str:
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         x0, x1, y0, y1 = cx - 0.6, cx + 0.6, cy - 0.6, cy + 0.6
     box = f'x="{x0:.2f}" y="{y0:.2f}" width="{x1 - x0:.2f}" height="{y1 - y0:.2f}"'
+    name = ""
+    LAST_NAME_RECT["rect"] = None
+    if title and str(title).strip() and str(title).strip() != "Detail":
+        import layout as lo_
+        import svg_draw as sd
+        import textmeasure as tm
+        size = max(5.0, label_pt * 0.85)
+        txt = str(title).strip()
+        tw = tm.width_mm(txt, size, weight=600)
+        asc = size * 0.3528
+        # above the window, then below it, each from its left and its right edge: the first place inside the map and clear of `avoid`
+        # (the callout boxes; Day 28's check put the name under the SoDo callout)
+        spots = [(x0, y0 - 0.9), (x1 - tw, y0 - 0.9), (x0, y1 + asc + 0.9), (x1 - tw, y1 + asc + 0.9)]
+        pick = None
+        for tx, ty in spots:
+            rr = lo_.Rect(tx - 0.4, ty - asc - 0.4, tx + tw + 0.4, ty + 0.6)
+            if rr.x0 >= r.x0 and rr.x1 <= r.x1 and rr.y0 >= r.y0 and rr.y1 <= r.y1 and not any(rr.hits(q) for q in (avoid or [])):
+                pick = (tx, ty)
+                LAST_NAME_RECT["rect"] = rr
+                break
+        if pick is None:                                    # no clear place: the name is left off, and the inset carries it
+            return (f'<g class="gm-detail-window"><rect {box} fill="none" stroke="{t["label_halo"]}" stroke-width="1.0" stroke-opacity="0.85"/>'
+                    f'<rect {box} fill="none" stroke="{t["label"]}" stroke-width="0.35"/></g>')
+        name = sd.text(pick[0], pick[1], txt, size, t["label"], weight=600, halo=t["label_halo"], halo_w=max(0.3, size * 0.3528 * 0.22),
+                       extra=' data-role="detail-window-name"')
     return (f'<g class="gm-detail-window"><rect {box} fill="none" stroke="{t["label_halo"]}" stroke-width="1.0" stroke-opacity="0.85"/>'
-            f'<rect {box} fill="none" stroke="{t["label"]}" stroke-width="0.35"/></g>')
+            f'<rect {box} fill="none" stroke="{t["label"]}" stroke-width="0.35"/>{name}</g>')

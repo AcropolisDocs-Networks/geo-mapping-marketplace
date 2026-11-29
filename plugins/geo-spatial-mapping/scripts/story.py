@@ -504,7 +504,13 @@ def plan_story(spec_path) -> dict:
     spec, _plan, res, fs = _prepare(spec_path)
     outs = outputs(spec)
     n = len(res)
-    cost = {"web": {"builds": 1 + n, "what": f"one page with {n} chapters and a print picture of each"},
+    pp = str(((block(spec) or {}).get("web") or {}).get("print_pictures", ((spec.get("webmap") or {}).get("story") or {}).get("print_pictures", "on"))).lower()
+    pp = {"false": "off", "true": "on", "no": "off", "yes": "on"}.get(pp, pp)
+    # 5.11.0 (C12, Day 28 #24): print_pictures off (or first) is counted: the page then draws no picture of each chapter (or only the first)
+    web_builds, web_what = ((1, f"one page with {n} chapters, no print pictures (print_pictures: off)") if pp == "off" else
+                            (2 if n else 1, f"one page with {n} chapters and a print picture of the first") if pp == "first" else
+                            (1 + n, f"one page with {n} chapters and a print picture of each"))
+    cost = {"web": {"builds": web_builds, "what": web_what},
             "video": {"builds": 0, "what": "a timeline and caption files; the video is flown from the page by map-run's flythrough pipeline"},
             "sheet": {"builds": n, "what": f"{math.ceil(n / SHEET_PANELS) if n else 0} panel sheet(s) of up to {SHEET_PANELS} beats"},
             "carousel": {"builds": n, "what": f"{n} pictures, 1080 x 1350"},

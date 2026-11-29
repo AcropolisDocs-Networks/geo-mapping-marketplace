@@ -770,7 +770,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--svg")
     ap.add_argument("--animate", metavar="ATLAS_DIR", help="an atlas-by-time folder: write an animated GIF and an MP4 of its periods (animate.py)")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", help="the folder (or file) to write to; 5.11.0 (J22): with --svg it defaults to the SVG's own folder")
     ap.add_argument("--formats", help="pdf,png for --svg (the default); gif,mp4 for --animate (the default)")
     ap.add_argument("--dpi", type=float, default=300)
     ap.add_argument("--sizes", default="square,slide", help="--animate: square (1080 x 1080) and/or slide (1920 x 1080)")
@@ -803,6 +803,16 @@ def main(argv=None) -> int:
         import flythrough as fl
         i = argv.index("--timelapse")
         return fl.main([argv[i + 1], "--slider"] + argv[:i] + argv[i + 2:])
+    if "--animate" in argv and "--views" in argv:   # 5.13.0 (C1): a camera over a print map, from a views file (views_anim.py)
+        import views_anim as va
+        i = argv.index("--views")
+        rest = [x for j, x in enumerate(argv) if j not in (i, i + 1) and x != "--animate"]
+        spec = rest.pop(rest.index("--spec") + 1) if "--spec" in rest else None
+        rest = [x for x in rest if x != "--spec"]
+        if not spec:
+            print("map_export: --animate --views needs --spec MAP.yaml", file=sys.stderr)
+            return gc.EXIT_USAGE
+        return va.main([spec, argv[i + 1]] + rest)
     if "--events" in argv:                     # 1.14.0 (Day 13 issue 8): its own options (--layer, --time-field, --highlight, --counter, ...)
         import events_anim as ev
         i = argv.index("--events")
@@ -812,6 +822,11 @@ def main(argv=None) -> int:
         i = argv.index("--flythrough")
         return fl.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
     a = ap.parse_args(argv)
+    if not a.out:
+        if a.svg:
+            a.out = str(Path(a.svg).resolve().parent)
+        else:
+            ap.error("--out is needed (only --svg writes beside its input by default)")
     if a.h3_cells:                             # 2.6.0 (H-06): H3 out
         import h3_source as hs
         if not a.layer:

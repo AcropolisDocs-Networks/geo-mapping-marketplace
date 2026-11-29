@@ -225,7 +225,9 @@ def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[d
         n = seen.get(oid, 0)
         seen[oid] = n + 1
         o["id"] = oid if not n else f"{oid}-{n + 1}"
-        o["spec"] = (specs or {}).get(str(o["main"])) or _spec_beside(Path(o["main"]))
+        # 5.11.0 (F1): the file's own sidecar names the spec that built it, by hash; it wins over a spec the trace paired by its build call
+        beside = _spec_beside(Path(o["main"])) if sidecar_spec(Path(o["main"])) else None
+        o["spec"] = beside or (specs or {}).get(str(o["main"])) or _spec_beside(Path(o["main"]))
         o["files"] = [str(q) for q in o.get("members") or [o["main"]]]
     outputs.sort(key=lambda o: o["id"])
     return outputs, fs
@@ -249,6 +251,11 @@ def _spec_beside(p: Path) -> str | None:
     s = sidecar_spec(p)
     if s and s.get("path"):
         q = (Path(p).parent / s["path"])
+        # 5.11.0 (F1): the spec at that path only when it is still the one that built the file (its hash); else the copy kept at build time
+        if q.is_file() and (not s.get("sha256") or _sha(q) == s["sha256"]):
+            return str(q.resolve())
+    if s and s.get("copy"):
+        q = Path(p).parent / s["copy"]
         if q.is_file():
             return str(q.resolve())
     if s:                                   # 3.4.0 (F-6): the files were moved or copied since the build; find the spec by its hash
@@ -565,8 +572,33 @@ def video_duration(p: Path) -> float | None:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
 
 
+def video_holds(p: Path) -> list[dict]:
+    """5.11.0 (F5): the holds record an animation writes beside its MP4 (<video>.holds.json): [{label, start, end, transition?}]."""
+    for side in (Path(str(p) + ".holds.json"), p.with_suffix(".holds.json")):
+        try:
+            return list(json.loads(side.read_text(encoding="utf-8")).get("holds") or [])
+        except (OSError, ValueError, AttributeError):
+            continue
+    return []
+
+
 def video_times(p: Path) -> list[tuple[float, str]]:
     d = video_duration(p) or 0.0
+    holds = video_holds(p)
+    if holds:
+        # 5.11.0 (F5, Day 28 eval): the middle of each hold, named by its view, and one transition, so captions are judged against the view they
+        # belong to and not a frame mid-dissolve
+        steady = [h for h in holds if not h.get("transition")]
+        moving = [h for h in holds if h.get("transition")]
+        items = [(round((h["start"] + h["end"]) / 2, 2), f"hold: {h['label']}") for h in steady]
+        if moving:
+            m = moving[len(moving) // 2]
+            items.append((round((m["start"] + m["end"]) / 2, 2), f"transition: {m['label']}"))
+        items = sorted(items)
+        if len(items) > MAX_VIDEO_FRAMES:
+            step = len(items) / MAX_VIDEO_FRAMES
+            items = [items[int(i * step)] for i in range(MAX_VIDEO_FRAMES)]
+        return items
     beats = cue_times(p)
     ts = {0.0: "first frame"}
     for b in beats:

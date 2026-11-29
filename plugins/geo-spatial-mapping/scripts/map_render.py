@@ -62,7 +62,8 @@ MERGE_ROLES = ("choropleth", "hexbin", "grid")       # cells that tile the map: 
 
 def output_dpi(plan) -> float:
     """The dpi the PNG is drawn at (the build's rule): export.dpi, else the template's default, else 300."""
-    return float((plan.spec.get("export") or {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 300)
+    import map_plan as _mp
+    return _mp.output_dpi(plan.spec, plan.tpl)
 
 
 def _page_simplify(plan, l, frame) -> dict | None:
@@ -243,6 +244,116 @@ def _polygons_overlap(geoms, l, rep) -> bool:
 
 
 NAME_LINE_VERTICES_MAX = 250_000   # 1.0.0: above this many line vertices names are not tested against the lines (the test would cost more than it gives)
+
+
+def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: list, map_rect, floor: float, pt: float) -> dict:
+    """5.12.0 (B5): names.neighbourhoods auto (the default) at 1:300,000 and larger, from the file hoods.py kept for the window. -> stats."""
+    import hoods
+    import label_engine as le
+    want = (plan.spec.get("names") or {}).get("neighbourhoods", "auto")
+    if want is False or str(want).lower() in ("off", "false", "none") or cfg.get("places") == "none":
+        return {"on": False}
+    if str(want).lower() == "auto" and den > hoods.MAX_DEN:
+        return {"on": False, "why": f"1:{den:,.0f} is smaller than 1:{hoods.MAX_DEN:,}"}
+    try:
+        win = mp._wgs84_extent(plan)
+        kept = hoods.find(win)
+    except Exception:  # noqa: BLE001
+        kept = None
+    if kept is None:
+        plan.notes.append("names: no neighbourhood names are kept for this window; ground_detail.py prepare --spec (or hoods.py prepare "
+                          "--bbox=W,S,E,N) reads them once from Overture, then the build draws them")
+        return {"on": True, "kept": False}
+    import geopandas as gpd
+    g = gpd.read_parquet(kept)
+    levels = ("macrohood",) if den > hoods.FINE_DEN else ("macrohood", "neighborhood")
+    g = g[g["subtype"].isin(levels)]
+    if not len(g):
+        return {"on": True, "kept": True, "placed": 0}
+    g = g.to_crs(plan.crs)
+    mx, my = frame.to_mm(g.geometry.x.to_numpy(), g.geometry.y.to_numpy())
+    t = plan.tokens
+    col, _w = admin_label_color(t)
+    size = max(floor, pt - 1.0)
+    track = size * PT * 0.08
+    strong = _strong_class_lines(plan, frame)
+    inside = _subject_area_mm(plan, frame)              # only the neighbourhoods of the place the map is about, not its neighbours'
+    cands = [le.Candidate(mp.upper_name(str(n)), "area", float(x), float(y), (2.0 if s == "macrohood" else 1.0) + float(p or 0) / 1e7,
+                          avail_w=1e3, tracking=track, style={"tier": "hood"})
+             for n, s, x, y, p in zip(g["name"], g["subtype"], mx, my, g["population"] if "population" in g.columns else [0] * len(g))
+             if map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1 and (inside is None or inside(x, y))]
+    # a quiet layer of names: at most one per HOOD_CELL_MM square of the subject, with room round each (a city of names is a texture)
+    cap = max(4, int(_area_mm2(plan, frame, map_rect) / (HOOD_CELL_MM ** 2)))
+    room = [r.grown(HOOD_GAP_MM) for r in taken]
+    res = le.place(cands, map_rect, room, size, 500, floor, avoid=strong)
+    kept_ = []
+    for p in res.placed:                              # names keep a little room from each other too, the strongest first
+        if not any(p.rect.grown(HOOD_GAP_MM * 2).hits(q.rect) for q in kept_):
+            kept_.append(p)
+    res.placed = kept_[:cap]
+    ground = t["land"] if plan.basemap else t["background"]
+    for p in res.placed:
+        out.append(sd.text(p.x, p.y, p.text, size, col, weight=500, anchor=p.anchor, halo=ground, halo_w=max(0.3, size * PT * 0.2), tracking=track,
+                           extra=' data-name="neighbourhood" data-tier="hood"'))
+        taken.append(p.rect.grown(le.PAD_MM))
+    if res.placed:
+        try:
+            ent = mp.library_entry(hoods.ENTRY)
+            plan._name_entries = list(getattr(plan, "_name_entries", None) or []) + [ent]
+        except Exception:  # noqa: BLE001
+            pass
+    return {"on": True, "kept": True, "candidates": len(cands), "placed": len(res.placed), "levels": list(levels)}
+
+
+HOOD_CELL_MM = 22.0       # 5.12.0 (B5): at most one neighbourhood name per this square of the subject...
+HOOD_GAP_MM = 2.5         # ...and this much room between a name and anything else on the map
+
+
+def _subject_shape(plan):
+    """The area the map is about in its CRS: the region's shape, else the hull of the subject layers' data."""
+    import shapely
+    reg = getattr(plan, "region", None)
+    if reg is not None and getattr(reg, "geometry", None) is not None:
+        import geopandas as gpd
+        return gpd.GeoSeries([reg.geometry], crs="EPSG:4326").to_crs(plan.crs).iloc[0]
+    geoms = [g for l in plan.layers if l.role not in ("context", "raster", "hillshade", "labels") and getattr(l, "gdf", None) is not None
+             and len(l.gdf) for g in [shapely.convex_hull(shapely.union_all(l.gdf.geometry.values[:20000]))]]
+    return shapely.union_all(geoms) if geoms else None
+
+
+def _subject_area_mm(plan, frame):
+    import shapely
+    s = _subject_shape(plan)
+    if s is None or s.is_empty:
+        return None
+    sm = shapely.transform(s, lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1])))
+    shapely.prepare(sm)
+    return lambda x, y: bool(sm.contains(shapely.Point(x, y)))
+
+
+def _area_mm2(plan, frame, map_rect) -> float:
+    import shapely
+    s = _subject_shape(plan)
+    if s is None or s.is_empty:
+        return map_rect.w * map_rect.h
+    sm = shapely.transform(s, lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1])))
+    return float(sm.intersection(shapely.box(map_rect.x0, map_rect.y0, map_rect.x1, map_rect.y1)).area)
+
+
+def _strong_class_lines(plan, frame):
+    """5.12.0 (B5): a test `r -> bool` for the class the message names (map_plan.named_class_emphasis), so a neighbourhood name keeps off it."""
+    import shapely
+    geoms = []
+    for l in plan.layers:
+        ci = (getattr(l, "symbol", None) or {}).get("_named_class")
+        if ci is None or l.kind != "line" or l.cls is None or len(l.cls.assigned) != len(l.gdf):
+            continue
+        sel = l.gdf.geometry.to_numpy()[np.asarray(l.cls.assigned) == ci]
+        geoms.extend(shapely.transform(sel, lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1]))))
+    if not geoms:
+        return None
+    tree = shapely.STRtree(geoms)
+    return lambda r: len(tree.query(shapely.box(r.x0, r.y0, r.x1, r.y1), predicate="intersects")) > 0
 
 
 def data_line_hit(plan, frame: lo.Frame):
@@ -708,7 +819,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
         merge = int(keep.sum()) > LARGE_LAYER and l.stroke_opacity >= 1
         ds = sd.line_paths(geoms)
         n = 0
-        cas = getattr(l, "casing", None)
+        cas = picture_casing(plan, getattr(l, "casing", None))
         if cas:
             # 0.17.0: a band of the land colour under the lines, one path per class (merged: a single stroke, so crossings never darken it).
             # It starts with data-casing so the graduated-width read-back (MAP-CART-019) does not take its widths for class widths.
@@ -735,16 +846,21 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                 g.extend(f'<path d="{d}"/>' for d in got)
         if l.cls is not None and len(l.cls.assigned) == len(l.gdf):      # a classified line layer is drawn class by class, in the class colors
             assigned = np.asarray(l.cls.assigned)
-            for ci in list(range(l.cls.k)) + [-1]:
+            named = l.symbol.get("_named_class")                             # 5.12.0 (A6): the class the message names, drawn last, on top
+            order_ = [ci for ci in range(l.cls.k) if ci != named] + ([named] if named is not None else []) + [-1]
+            for ci in order_:
                 sel = np.where(keep & (assigned == ci))[0]
                 if not len(sel):
                     continue
                 col = t["no_data"] if ci == -1 else l.colors[ci]
                 cw = (l.symbol.get("_widths") or [])                         # graduated line widths, one per class (M15)
-                w_ = cw[max(ci, 0)] if cw else l.stroke_w_mm
+                ew = l.symbol.get("_emph_widths") or []
+                w_ = cw[max(ci, 0)] if cw else (ew[ci] if (ew and ci >= 0) else l.stroke_w_mm)
+                cop_ = (l.symbol.get("_emph_opacity") or [])
+                da_c = da + (f' stroke-opacity="{sd.num(cop_[ci])}"' if (cop_ and ci >= 0 and cop_[ci] < 1 and "stroke-opacity" not in da) else "")
                 cls_attr = f' data-gm-class-width="{sd.num(w_)}"' if cw else ""      # 0.24.0: what MAP-CART-019 reads back, whatever the group nesting
                 cdash = l.symbol.get("_class_dash") or []                      # 1.4.0 (R2-TREAT category_patterns): one dash per class
-                da_ = f' stroke-dasharray="{sd.esc(cdash[ci])}"' if (ci >= 0 and ci < len(cdash) and cdash[ci]) else da
+                da_ = f' stroke-dasharray="{sd.esc(cdash[ci])}"' if (ci >= 0 and ci < len(cdash) and cdash[ci]) else da_c
                 g.append(f'<g fill="none" stroke="{col}" stroke-width="{sd.num(w_)}" stroke-linecap="round" stroke-linejoin="round"{da_}{cls_attr}>')
                 emit_lines(sel)
                 g.append("</g>")
@@ -753,7 +869,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             emit_lines(np.where(keep)[0])
             g.append("</g>")
         if l.role not in ("context", "contour"):
-            g.append(short_lines_markup(plan, l, geoms, keep, t, rep))     # 1.14.0 (Day 13 issue 4): lines too short to see at this scale
+            g.append(short_lines_markup(plan, l, geoms, keep, t, rep, frame=frame))     # 1.14.0 (Day 13 issue 4): lines too short to see at this scale
         import map_look
         if map_look.params(getattr(plan, "look", "classic"))["line_nodes"] and l.role not in ("context", "contour"):
             auto = getattr(plan, "look_asked", "") == "auto"
@@ -1105,7 +1221,49 @@ SHORT_LINE_MM = 0.8               # a line feature shorter than this on the shee
 SHORT_LINE_SHARE = 0.5
 
 
-def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict) -> str:
+PICTURE_CASING_OPACITY = 0.55     # 5.12.0 (A5): a casing over imagery, at this strength
+
+
+def picture_casing(plan, cas: dict | None) -> dict | None:
+    """5.12.0 (A5, eval casings, HIER-2): over a picture the land-coloured casing vanished. Over imagery the casing is the page colour at
+    reduced strength on a light picture, or a dark halo on a dark one, picked from the picture's median brightness."""
+    if not cas:
+        return cas
+    pics = [x for x in getattr(plan, "layers", []) or [] if getattr(x, "role", None) == "raster" and (getattr(x, "raster", None) or {}).get("median_rgb")]
+    if not pics:
+        return cas
+    import colorlib as cl
+    r, g_, b = pics[0].raster["median_rgb"]
+    lum = cl.luminance(cl.rgb_to_hex([r / 255, g_ / 255, b / 255]))
+    t = plan.tokens
+    if lum >= 0.18:
+        return {**cas, "color": t["background"], "opacity": PICTURE_CASING_OPACITY, "over_picture": "light"}
+    dark = (t.get("neutral_ramp") or [t["label"]])[-1]
+    return {**cas, "color": dark, "opacity": PICTURE_CASING_OPACITY, "over_picture": "dark"}
+
+
+def _fills_frame(plan, l, frame) -> bool:
+    """5.11.0 (A9): a line layer that runs across 90% of the frame both ways (or a map set to fit: overlay) is a network that fills it."""
+    ext = (plan.spec or {}).get("extent")
+    if isinstance(ext, dict) and ext.get("fit") == "overlay":
+        return True
+    if frame is None:
+        return False
+    try:
+        vx0, vy0, vx1, vy1 = frame.visible
+        b = l.gdf.total_bounds
+    except Exception:  # noqa: BLE001
+        return False
+    w, h = vx1 - vx0, vy1 - vy0
+    fx, fy = (min(b[2], vx1) - max(b[0], vx0)) / max(w, 1e-9), (min(b[3], vy1) - max(b[1], vy0)) / max(h, 1e-9)
+    # a city network fills the frame one way and its own shape the other (Seattle, tall, on a wide slide: 0.97 high, 0.4 wide)
+    return (fx >= 0.9 and fy >= 0.9) or (max(fx, fy) >= 0.85 and min(fx, fy) >= 0.2 and len(l.gdf) >= NETWORK_MIN_LINES)
+
+
+NETWORK_MIN_LINES = 2000      # 5.11.0 (A9): a line layer this large that spans the frame one way is a network
+
+
+def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict, frame=None) -> str:
     """1.14.0 (Day 13 issue 4): `symbol.min_length_mm` marks each line feature shorter than that on the sheet with a dot of its own colour
     (the dot is that long across), drawn over the lines, so a 100 km segment on a world map is still seen. Without it, a layer most of whose
     features are under SHORT_LINE_MM gets MAP-CART-039 (WARN) with the two remedies: a minimum length, or the layer listed after the point
@@ -1118,6 +1276,11 @@ def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict) -> str:
     min_mm = (l.symbol or {}).get("min_length_mm")
     if not min_mm:
         short = float(np.mean(lens < SHORT_LINE_MM))
+        if short >= SHORT_LINE_SHARE and _fills_frame(plan, l, frame):
+            # 5.11.0 (A9, Day 28 #11, Day 21 #9): a street network that fills the frame is short segments by nature, read as a texture, not
+            # one by one: no warning, as fit: overlay keeps MAP-CART-009 quiet
+            rep.setdefault("short_lines_network", {})[l.id] = round(short, 3)
+            return ""
         if short >= SHORT_LINE_SHARE and len(idx) >= 3 and not any(f.get("id") == "MAP-CART-039" and f.get("layer") == l.id for f in plan.findings):
             rep.setdefault("short_lines", {})[l.id] = round(short, 3)
             plan.findings.append({"id": "MAP-CART-039", "severity": "WARN", "layer": l.id,
@@ -1995,6 +2158,27 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     return banner_h, banner_on, blocks, conf, dt_cfg, dt_rows, dt_size, findings, inmap, inset, inset_cfg, inset_on, inset_try, legend_fit, logo_beside_scale, logo_box, na_cfg0, na_size, na_style, north_wanted, sb_style, sb_wanted, tbox
 
 
+SIDE_BAND_K = 1.5        # 5.11.0 (J17): the subject is this many times taller (for its frame) than the frame is
+
+
+def _side_band(plan, map_rect, inmap: bool, els: dict) -> str | None:
+    """5.11.0 (J17, eval LAYOUT-2): Seattle, tall, on a 16:9 slide filled a quarter of the frame and left two empty bands. The legend and the
+    locator then go into one band (the right, unless the logo or the title holds it) before any other fit step, so the bands carry the
+    furniture and the data is not covered. None when the shapes agree or the map is not drawn in-map."""
+    if not inmap:
+        return None
+    try:
+        x0, y0, x1, y1 = (float(v) for v in plan.data_extent) if getattr(plan, "data_extent", None) else (float(v) for v in plan.extent)
+        asp = (x1 - x0) / max(1e-9, y1 - y0)
+        fasp = map_rect.w / max(1e-9, map_rect.h)
+    except Exception:  # noqa: BLE001
+        return None
+    if fasp / max(asp, 1e-9) <= SIDE_BAND_K:
+        return None
+    title_pos = str((els.get("title") or {}).get("position") or "upper-left")
+    return "left" if title_pos.endswith("right") else "right"
+
+
 def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, findings, fonts, frame, inmap, inset, inset_cfg, inset_on, inset_try, legend_fit, logo_beside_scale, logo_box, map_rect, na_size, north_wanted, pad_pct, plan, rep, sb_wanted, shapely, spec, t, tbox):
     """render, stage 3 (1.9.0): choose the frame and place the overlays: extent.fit auto (move the map first, shrink only past the cover limit), the slide of one element, the locator dropped where its corner holds data. Split from render() unchanged."""
     # 1.3.0 (R1-FIT): extent.fit auto (move the map first, shrink only past fit_cover_pct of the focus area), overlay (never shrink) or shrink (1.2.0)
@@ -2022,6 +2206,9 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             focus_name, focus_geoms = None, data_geoms
     focus_tree = (data_tree if focus_geoms is data_geoms else (shapely.STRtree(focus_geoms) if focus_geoms is not None and len(focus_geoms) else None))
     auto_locator = inset_on == "auto" and "position" not in inset_cfg
+    side_band = _side_band(plan, map_rect, inmap, els) if frame is None else None
+    if side_band:
+        rep["side_band"] = side_band
     fgrids: dict = {}
     data_lim = getattr(plan, "raster_limits", None) if frame is None else None     # 1.21.0 (Day 18): stay on the rasters' data
 
@@ -2050,9 +2237,13 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                         "prefer": (els.get("logo") or {}).get("position", "lower-left" if inmap else "lower-right"), "locked": True})
         if legend_fit and legend_fit["fits"]:
             corner, locked = pos(els.get("legend"), "upper-right" if inmap else "lower-left")
+            if side_band and not (els.get("legend") or {}).get("position"):
+                corner = f"upper-{side_band}"                # 5.11.0 (J17): a tall subject in a wide frame: the key goes in the empty band
             its.append({"name": "legend", "w": legend_fit["size"]["width"], "h": legend_fit["size"]["height"], "prefer": corner, "locked": locked})
         if inset and not inset_try.get("drop"):
             corner, locked = pos(inset_cfg, inset_try["corner"])
+            if side_band and not inset_cfg.get("position") and not inset_try.get("beside"):
+                corner = f"lower-{side_band}"                # 5.11.0 (J17): and the locator under it, in the same band
             its.append({"name": "inset", "w": inset["w"], "h": inset["h"], "prefer": corner, "locked": locked,
                         **({"beside": inset_try["beside"], "side": "stack", "gap_mm": 2.0} if inset_try.get("beside") else {})})
         if dt_size:
@@ -2076,7 +2267,8 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                 sh_ = max(logo_box["h"], sh_) if inf.get("bar2") else logo_box["h"]
             corner, locked = pos(els.get("scale_bar"), "lower-left" if inmap else "lower-right")
             its.append({"name": "scale", "w": sw_, "h": sh_, "prefer": corner, "locked": locked,
-                        **({"beside": "logo", "side": "right"} if logo_box and logo_beside_scale else {})})
+                        # 5.11.0 (J16, eval STYLE-5): at least 3 mm of clear space between the brand mark and the scale bar
+                        **({"beside": "logo", "side": "right", "gap_mm": max(3.0, lo.BESIDE_GAP_MM)} if logo_box and logo_beside_scale else {})})
         err = None
         try:
             pl = lo.place_overlays(fr, oc, its, banner_h)
@@ -2336,7 +2528,8 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             findings.append(f("MAP-SPEC-009", "INFO", note))
     findings += coverage_findings(plan, frame)
     rep["frame"] = {"rect_mm": [round(frame.rect.x0, 3), round(frame.rect.y0, 3), round(frame.rect.x1, 3), round(frame.rect.y1, 3)],
-                    "scale": frame.scale, "cx": frame.cx, "cy": frame.cy}          # 1.3.0: the frame itself, so a sheet can show its panels share it
+                    "scale": frame.scale, "cx": frame.cx, "cy": frame.cy,
+                    "visible": [float(v) for v in frame.visible], "crs": str(plan.crs)}     # 5.13.0 (C4): what a video's camera crops from          # 1.3.0: the frame itself, so a sheet can show its panels share it
     rep["overlay_cover"] = best["cover"]
     rep["data_cover"] = float(occ.mean()) if occ is not None else 0.0
     if len(data_geoms):
@@ -2345,6 +2538,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             x0, y0, x1, y1 = bx[:, 0].min(), bx[:, 1].min(), bx[:, 2].max(), bx[:, 3].max()
             vx0, vy0, vx1, vy1 = frame.visible
             rep["extent_fill"] = float(min(1.0, ((x1 - x0) * frame.scale) * ((y1 - y0) * frame.scale) / (frame.inner.w * frame.inner.h)))
+            rep["data_aspect"] = round(float((x1 - x0) / max(1e-9, y1 - y0)), 3)        # 5.11.0 (J17): the subject's own shape, for MAP-CART-009
             if rep["extent_fill"] < 0.6 and plan.basemap:
                 # 2.1.0 (Day 19 issue 10): a city on a harbour fills little of its frame because much of the frame is water. The share of the
                 # frame's land the data covers says whether the frame is too wide; MAP-CART-009 reads it
@@ -2468,7 +2662,10 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
         rep["figures"] = [[round(r.x0, 2), round(r.y0, 2), round(r.w, 2), round(r.h, 2)] for r in fg_rects]
     if dv_drawn is not None:
         if dv_drawn["figure"].get("_placed"):
-            body.append(dvi.window_outline(frame, dv_drawn["window"], t))
+            body.append(dvi.window_outline(frame, dv_drawn["window"], t, title=(dv_cfg.get("title") if dv_cfg.get("window_name", True) else None),
+                                           label_pt=float(fonts["label"]), avoid=list(obstacles)))
+            if dvi.LAST_NAME_RECT.get("rect") is not None:        # 5.12.0: the names that follow keep off the window's name
+                obstacles.append(dvi.LAST_NAME_RECT["rect"])
         else:                                                # 5.5.0 (D26-20): an inset left out takes its window box and its credits with it
             plan.detail_layers, plan.detail_basemap = [], []
             rep.pop("detail", None)
@@ -2613,16 +2810,21 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
         return v
 
     tiles_ = [b for b in plan.basemap if b.get("kind") == "tiles"]
+    # 5.11.0 (J11): the detail inset's own layers (their credits join the footer once the inset is drawn, after this fit) keep a line for themselves;
+    # Day 28's check rebuild shrank the footer to two lines and then blocked MAP-SPEC-005 on the third
+    dv0 = els.get("detail") or {}
+    detail_extra = (tm.line_height_mm(float(fonts["note"])) if dv0.get("on") and (any(isinstance(x, dict) for x in dv0.get("layers") or [])
+                                                                                    or dv0.get("basemap")) else 0.0)
     if tpl.get("footer_fit") and tpl.get("footer_fit_classic") is False and getattr(plan, "look", "classic") == "classic":
         tpl["footer_fit"] = False                 # 1.0.0: a template fitted since 1.0.0 keeps its fixed footer in the classic look
     if tpl.get("footer_fit") and not tiles_:    # M16: the footer takes what its notes need
-        grown = lo.fit_footer(tpl, draw_footer(plan, tpl, fonts, {}, [], [], logo_in_map=tpl.get("overlays", tpl.get("layout")) == "in-map")[1]["need_mm"])
+        grown = lo.fit_footer(tpl, draw_footer(plan, tpl, fonts, {}, [], [], logo_in_map=tpl.get("overlays", tpl.get("layout")) == "in-map")[1]["need_mm"] + detail_extra)
         if grown:
             rep["footer_fit_mm"] = grown
     elif tpl.get("footer_fit") and getattr(plan, "look", "classic") != "classic":
         # 0.19.0: with a tile basemap too, when the prepared tiles still cover the taller frame (the room a shorter footer frees goes to the map)
         trial = dict(tpl)
-        grown = lo.fit_footer(trial, draw_footer(plan, trial, fonts, {}, [], [], logo_in_map=tpl.get("overlays", tpl.get("layout")) == "in-map")[1]["need_mm"])
+        grown = lo.fit_footer(trial, draw_footer(plan, trial, fonts, {}, [], [], logo_in_map=tpl.get("overlays", tpl.get("layout")) == "in-map")[1]["need_mm"] + detail_extra)
         if grown:
             vis = lo.Frame.fit(lo.rect_of(trial["map"]), plan.extent, float((spec.get("extent") or {}).get("padding_pct", 5))).visible
             im_ = tiles_[0].get("image") or {}
@@ -2694,6 +2896,13 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
                            "rect_mm": [round(v["rect"].x0, 2), round(v["rect"].y0, 2), round(v["rect"].x1, 2), round(v["rect"].y1, 2)]} for k, v in placed.items()}
     if inset and "inset" in placed:
         rep["inset"] = {"max_zoom_out": inset["max_zoom_out"], "zoom_out": inset["zoom_out"], "state": inset.get("state"), "crs": inset["crs"], "north": inset.get("north")}
+        if "inset" in placed:                     # 5.13.0 (C3): where the locator is and how it maps, so a video can move its box over one picture
+            r_i = placed["inset"]["rect"]
+            fi = inset["frame"]
+            rep["inset"]["rect_mm"] = [round(r_i.x0, 3), round(r_i.y0, 3), round(r_i.x1, 3), round(r_i.y1, 3)]
+            rep["inset"]["frame"] = {"rect_mm": [fi.rect.x0, fi.rect.y0, fi.rect.x1, fi.rect.y1], "scale": fi.scale, "cx": fi.cx, "cy": fi.cy,
+                                     "inner_mm": [fi.inner.x0, fi.inner.y0, fi.inner.x1, fi.inner.y1]}
+            rep["inset"]["main_crs"] = str(inset["main_crs"])
     for k, v in placed.items():
         if v["moved_from"]:
             rep.setdefault("notes", []).append(f"{k} moved from {v['moved_from']} to {v['corner']}: {v['reason']}")
@@ -3570,6 +3779,10 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                               "draw that layer as outline polygons, or label the places with a labels: entry")
     stats["places"] = pstats
 
+    # ---- neighbourhoods (5.12.0, B5, DEC-5): Overture's division points at city and local scale, macrohoods first and neighbourhoods from
+    #      1:60,000, in loose capitals in the admin colour, after the places; they keep off the class the message names
+    stats["neighbourhoods"] = neighbourhood_names(plan, frame, den, cfg, taken, out, map_rect, floor, pt)
+
     # ---- road names (1.12.0): on a vector-tile ground at 1:150,000 and larger, the names of its larger roads, set along them in a muted
     #      colour after the places (so a road name gives way to a place name), at most 40 of them, the longest roads first
     rn = vgr.get("road_names")
@@ -4203,10 +4416,13 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
         return None
     fr = lo.Frame.fit(Rect(0, 0, w, h), win, 0.0)
     paths, focus, label = [], [], None
+    edges = []                                          # 5.11.0 (J15): the outlines on the inset, so its names keep off them
     for g in gdfs:
         near = g.cx[win[0]:win[2], win[1]:win[3]]
         geoms, keep = to_sheet(near, fr, True)
         for i in np.where(keep)[0]:
+            if geoms[i] is not None and not geoms[i].is_empty:
+                edges.append(geoms[i].boundary)
             d = sd.polygon_path(geoms[i])
             if not d:
                 continue
@@ -4234,7 +4450,13 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
         if sgeom[0] is not None:
             p = shapely.point_on_surface(sgeom[0].intersection(sbox(0, 0, w, h)))
             label = {"text": mp.upper_name(state["name"]), "x": float(p.x), "y": float(p.y)}
+    try:
+        import shapely
+        edge_geom = shapely.union_all(edges) if edges else None
+    except Exception:  # noqa: BLE001
+        edge_geom = None
     out = {"w": w, "h": h, "paths": paths, "focus": focus, "water": water, "label": label, "state": state["name"] if state else None,
+           "_edges": edge_geom,
            "context": ctx, "asked": asked,
            "frame": fr, "crs": crs, "main_crs": plan.crs, "main_visible": main_vis,
            "north": {"matched": north is not None, "same_projection": bool(north is not None and crs == plan.crs),
@@ -4278,7 +4500,14 @@ def metro_names(states, name_col: str, crs, cx: float, cy: float, win: tuple, fr
         pl = mp.load_ref_layer(mp.NAMES_REFS["places"])[0]
         pl = _locator_layer(pl, crs, cx, cy)
         near = pl.cx[win[0]:win[2], win[1]:win[3]]
+        inside = near[near.geometry.within(shapely.box(*mbox))]
         near = near[~near.geometry.within(shapely.box(*mbox))]
+        # 5.11.0 (J15, Day 28 #9): a map of the region's largest city names that city beside its box, never the smaller cities round it
+        # (the Seattle locator named Tacoma and Bremerton); a neighbour is named only when it is larger than anything the map shows
+        if "pop_max" in near.columns and len(inside):
+            top_in = inside.sort_values("pop_max", ascending=False).iloc[0]
+            near = near[near["pop_max"] > float(top_in["pop_max"])]
+            out["mapped_city"] = str(top_in["name"])
         if "pop_max" in near.columns and len(near):
             near = near.sort_values("pop_max", ascending=False).head(LOCATOR_CITIES)
             geoms, keep = to_sheet(near, fr, True)
@@ -4397,6 +4626,17 @@ def _inside_outline(paths, rects) -> list[bool]:
     return [bool(area.contains(shapely.box(r.x0, r.y0, r.x1, r.y1))) for r in rects]
 
 
+def _on_edges(edges, r: Rect) -> bool:
+    """5.11.0 (J15): does a name's box cross a boundary drawn on the inset?"""
+    if edges is None or getattr(edges, "is_empty", True):
+        return False
+    import shapely
+    try:
+        return bool(edges.intersects(shapely.box(r.x0, r.y0, r.x1, r.y1)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 INSET_HIGHLIGHTS = ("box", "fill", "corners")          # 0.15.0: elements.inset_map.highlight.style
 INSET_COLORS = ("emphasis", "danger", "warning", "label")
 
@@ -4463,13 +4703,16 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
                 continue
             ok.append((ly, r))
         inside = _inside_outline(inset.get("focus"), [r for _, r in ok])      # M16: on a tall frame the box covers the middle of the state;
-        pick = next((c for c, i in zip(ok, inside, strict=True) if i), ok[0] if ok else None)    # a place inside the state beats one on its border
+        # 5.11.0 (J15, Day 28 #9): a name on no boundary line beats one inside the state, which beats one on its border (KING COUNTY was struck through)
+        clear = [not _on_edges(inset.get("_edges"), r) for _, r in ok]
+        pick = (next((c for c, i, k in zip(ok, inside, clear, strict=True) if i and k), None)
+                or next((c for c, i in zip(ok, inside, strict=True) if i), ok[0] if ok else None))
         if pick:
             out.append(sd.text(lab["x"], pick[0], lab["text"], pt, t["label"], weight=500, anchor="middle", halo=t["land"], halo_w=0.45, tracking=track,
                                extra=' data-role="inset-state"'))
             lab_rect = pick[1]
     taken_i = ([box_rect.grown(0.6)] if box_rect else []) + ([lab_rect.grown(0.6)] if lab_rect else [])
-    if inset.get("cities") or inset.get("state_name"):
+    if inset.get("cities") or inset.get("state_name") or inset.get("mapped_city"):
         # 5.6.0 (Q-11): a metro locator names its state (in the corner, small capitals) and one or two cities, each a dot and its name
         cpt = max(5.0, label_pt - 1.5)
         ch = cpt * PT
@@ -4483,6 +4726,17 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
                 out.append(f'<circle cx="{sd.num(c["x"])}" cy="{sd.num(c["y"])}" r="0.35" fill="{t["label"]}" data-role="inset-city"/>')
                 out.append(sd.text(c["x"] + dx_, c["y"] + ch * 0.35, c["name"], cpt, t["label"], anchor=anchor, halo=t["land"], halo_w=0.35,
                                    extra=' data-role="inset-city-name"'))
+                taken_i.append(r.grown(0.4))
+                break
+        mc = inset.get("mapped_city")
+        if mc and box_rect is not None:                  # 5.11.0 (J15): the mapped city, named beside its box
+            cw = tm.width_mm(mc, cpt, 600)
+            for x0, yb in ((box_rect.x1 + 0.9, (box_rect.y0 + box_rect.y1) / 2 + ch * 0.35), (box_rect.x0 - 0.9 - cw, (box_rect.y0 + box_rect.y1) / 2 + ch * 0.35),
+                           ((box_rect.x0 + box_rect.x1 - cw) / 2, box_rect.y0 - 0.8), ((box_rect.x0 + box_rect.x1 - cw) / 2, box_rect.y1 + ch + 0.6)):
+                r = Rect(x0, yb - ch * 0.85, x0 + cw, yb + ch * 0.2)
+                if r.x0 < 0.8 or r.x1 > w - 0.8 or r.y0 < 0.8 or r.y1 > h - 0.8 or any(r.hits(q) for q in taken_i[1:]):
+                    continue
+                out.append(sd.text(x0, yb, mc, cpt, t["label"], weight=600, halo=t["land"], halo_w=0.4, extra=' data-role="inset-mapped-city"'))
                 taken_i.append(r.grown(0.4))
                 break
         sn = inset.get("state_name")
@@ -4576,12 +4830,20 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
         import ornaments
         w, h = ornaments.title_block_size(text, min(size, 13.0))
         size = min(size, 13.0)
-    halo = str(el.get("halo") or ("thin" if getattr(plan, "look", "auto") == "classic" else "glow"))     # 1.13.0: elements.title.halo
+    # 5.11.0 (J18, eval STYLE-4): over a picture (imagery, a raster) the default halo is the crisp one: the glow read as a haze over the photo
+    over_picture = any(getattr(l, "role", None) == "raster" and (getattr(l, "entry", None) or {}).get("id", "").find("imagery") >= 0
+                       for l in getattr(plan, "layers", []) or [])
+    halo = str(el.get("halo") or ("thin" if getattr(plan, "look", "auto") == "classic" else "crisp" if over_picture else "glow"))     # 1.13.0: elements.title.halo
     if halo not in TITLE_HALOS:
         findings.append(f("MAP-SPEC-005", "WARN", f"elements.title.halo '{halo}' is not one of {', '.join(TITLE_HALOS)}; glow is used"))
         halo = "glow"
     return {"text": text, "lines": lines, "size": size, "sub": sl, "tag": tl, "sub_pt": sp, "w": w, "h": h, "frame": fl, "frame_pt": fpt, "box": box, "pad": pad,
-            "halo": halo, "widened": widened}
+            "halo": halo, "widened": widened, "sub_italic": subtitle_italic(el)}
+
+
+def subtitle_italic(el: dict) -> bool:
+    """5.11.0 (J19, Day 28 #8): elements.title.subtitle_style: italic draws the subtitle slanted (the challenge line under a title)."""
+    return str(el.get("subtitle_style") or "").lower() == "italic"
 
 
 TITLE_HALOS = ("glow", "crisp", "thin", "none")
@@ -4627,7 +4889,8 @@ def draw_title_box(b: dict, x: float, y: float, t: dict, cells: list | None = No
     sy = ty - b["size"] * PT * 1.15 + b["sub_pt"] * PT * 1.3
     hw, gl = title_halo(style, b["sub_pt"], 0.5)
     for ln in b["sub"]:
-        out.append(sd.text(x + TITLE_PAD_MM, sy, ln, b["sub_pt"], t["label"], weight=400, halo=t["label_halo"], halo_w=hw, glow=gl))
+        out.append(sd.text(x + TITLE_PAD_MM, sy, ln, b["sub_pt"], t["label"], weight=400, halo=t["label_halo"], halo_w=hw, glow=gl,
+                           slant=TAGLINE_SLANT_DEG if b.get("sub_italic") else 0.0))
         sy += b["sub_pt"] * PT * 1.3
     for ln in b.get("tag") or []:
         out.append(sd.text(x + TITLE_PAD_MM, sy, ln, b["sub_pt"], t["label"], weight=400, halo=t["label_halo"], halo_w=hw, glow=gl, slant=TAGLINE_SLANT_DEG,
@@ -4671,7 +4934,7 @@ def draw_title(plan: mp.Plan, tpl: dict, fonts: dict, findings: list) -> tuple[s
         sp = float(fonts["subtitle"])
         sl, _ = wrap_lines(sub, r.w, sp, 400, 1)
         sy = y - size * PT * 1.15 + size * PT * 0.25 + sp * PT * 1.15
-        out.append(sd.text(r.x0, sy, sl[0], sp, t["label"], weight=400))
+        out.append(sd.text(r.x0, sy, sl[0], sp, t["label"], weight=400, slant=TAGLINE_SLANT_DEG if subtitle_italic(el) else 0.0))
         bottom = sy + sp * PT * 0.25
         y = sy + size * PT * 1.15 - size * PT * 0.25 - sp * PT * 1.15 + sp * PT * 1.3
     if el.get("tagline"):
@@ -4728,6 +4991,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     sn = els.get("source_note") or {}
     style = str(sn.get("style") or ("detailed" if classic or tpl.get("kind") == "print" else "consolidated"))
     lines_before = None
+    n_detailed = 0
     if sn.get("on", True) and style == "consolidated":
         import credits
         line, crep = credits.consolidated(plan, str(sn.get("label", "Sources")))     # each organization once (0.19.0)
@@ -4739,6 +5003,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
                                                      "provenance.publisher so it is grouped"))
     elif sn.get("on", True):
         lines += source_lines(plan)
+        n_detailed = len(lines)                   # 5.11.0 (J11): the detailed lines, replaced by one short consolidated line if they will not fit
     else:                                         # the credits a licence requires stay when the source note is turned off (MAP-LIC-010)
         if not str(sn.get("reason") or "").strip():               # 0.15.0: turning the source note off needs a stated reason
             findings.append(f("MAP-LIC-011", "BLOCK", "the source note is how a reader checks the map's data; it is turned off with no reason. "
@@ -4758,14 +5023,31 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     if tm_line and tm_on in ("auto", True):
         lines.append(tm_line)
     # fit the notes: wrap, shrink to the floor, then report
-    while True:
-        wrapped = []
-        for ln in lines:
-            wrapped += tm.wrap(ln, left_w, npt, 400)
-        need = len(wrapped) * tm.line_height_mm(npt)
-        if need <= r.h + 0.2 or npt <= min_pt:
-            break
-        npt = round(npt - 0.5, 2)
+    npt0 = npt
+
+    def _fit(lines_, npt_):
+        while True:
+            wrapped_ = []
+            for ln in lines_:
+                wrapped_ += tm.wrap(ln, left_w, npt_, 400)
+            need_ = len(wrapped_) * tm.line_height_mm(npt_)
+            if need_ <= r.h + 0.2 or npt_ <= min_pt:
+                return wrapped_, need_, npt_
+            npt_ = round(npt_ - 0.5, 2)
+    wrapped, need, npt = _fit(lines, npt)
+    if need > r.h + 0.2 and (lines_before is not None or n_detailed):
+        # 5.11.0 (J11, Day 28 #17): before blocking, the credits in their short forms (NAIP's publisher line is over 100 characters)
+        import credits
+        n_src = n_detailed or 1
+        if credits.has_short_forms(plan) or n_src > 1:
+            short_line, _ = credits.consolidated(plan, str(sn.get("label", "Sources")), short=True)
+            w2, n2, p2 = _fit([short_line] + lines[n_src:], npt0)
+            if n2 < need:
+                lines = [short_line] + lines[n_src:]
+                wrapped, need, npt = w2, n2, p2
+                findings.append(f("MAP-SPEC-005", "INFO", "the credits were printed as one line in their short forms (the library entries' "
+                                                          "source.short and license.attribution_short) so the footer fits"))
+                info["footer_short_credits"] = True
     if need > r.h + 0.2:
         findings.append(f("MAP-SPEC-005", "BLOCK", f"the footer notes need {need:.0f} mm but the template allows {r.h:.0f} mm at the minimum text size; shorten the notes or use a larger template"))
     out = ['<g class="gm-footer">']
