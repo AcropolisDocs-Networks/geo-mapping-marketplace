@@ -100,11 +100,11 @@ def _representative(geoms):
     return shapely.point_on_surface(g)
 
 
-DETAIL_SNAP_MM = 6.0       # 5.11.0 (J14, Day 28): an anchor this close outside the detail inset's window is moved just inside it
+DETAIL_SNAP_MM = 6.0       # 5.11.0 (J14): an anchor this close outside the detail inset's window is moved just inside it
 
 
 def _into_detail_window(plan, frame, ax: float, ay: float) -> tuple[float, float]:
-    """5.11.0 (J14): a callout about the part of the map the detail inset enlarges points into its window. On Day 28 the leader ended 2 mm
+    """5.11.0 (J14): a callout about the part of the map the detail inset enlarges points into its window. in testing the leader ended 2 mm
     south of the SoDo window, so the reader could not tell the callout and the inset were about one place."""
     dv = ((plan.spec.get("elements") or {}).get("detail") or {})
     bb = dv.get("bbox") if dv.get("on") else None
@@ -188,7 +188,7 @@ STRONG_OVERLAP = 0.08      # 2.1.0: a callout box may cover at most this share o
 
 
 def strong_data_mm(plan, frame):
-    """2.1.0 (Day 19 issue 5): what the map's message rests on, in sheet mm: the top two classes of each classed polygon layer (the top one
+    """2.1.0: what the map's message rests on, in sheet mm: the top two classes of each classed polygon layer (the top one
     when it has three classes or fewer) and a layer's highlighted features. A callout keeps off them when it can, as labels keep off the
     symbols. -> a shapely geometry, or None."""
     import shapely
@@ -254,7 +254,7 @@ def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong
             fs.append(f("MAP-CART-026", "WARN", f"callout {i + 1} ('{txt[:40]}') points outside the map frame; it is not drawn"))
             continue
         lines = tm.wrap(txt, CALLOUT_MAX_W_MM, pt, wt)[:CALLOUT_MAX_LINES]
-        fig = str(item.get("figure") or "").strip()            # 1.13.0 (Day 12 issue 6): a key number set large above the words ("692 MW")
+        fig = str(item.get("figure") or "").strip()            # 1.13.0: a key number set large above the words ("692 MW")
         fpt = pt + CALLOUT_FIGURE_PT
         tw = max([tm.width_mm(ln, pt, wt) for ln in lines] + ([tm.width_mm(fig, fpt, 700, tnum=True)] if fig else []))
         bw = tw + 2 * CALLOUT_PAD_MM
@@ -315,7 +315,7 @@ def table_rows(plan, cfg: dict) -> tuple[list[tuple[str, float]], list[dict]]:
     """The rows of elements.data_table: the `top` features of `layer` by `value_field` (descending unless order: asc), labelled by
     `label_field`. Rows with a missing value are skipped."""
     fs = []
-    # 1.2.0 (Day 9 issue 1): a draw: false helper can feed the table (a measure the map does not draw as its own layer)
+    # 1.2.0: a draw: false helper can feed the table (a measure the map does not draw as its own layer)
     l = next((x for x in list(plan.layers) + list(getattr(plan, "helpers", None) or []) if x.id == cfg.get("layer")), None)
     if l is None:
         return [], [f("MAP-CART-027", "BLOCK", f"data_table: no layer '{cfg.get('layer')}' in the map")]
@@ -341,7 +341,7 @@ def table_rows(plan, cfg: dict) -> tuple[list[tuple[str, float]], list[dict]]:
     if top > TABLE_MAX_ROWS:
         fs.append(f("MAP-CART-027", "WARN", f"data_table: at most {TABLE_MAX_ROWS} rows are drawn on a map"))
     rows = [(r.label, float(r.value)) for r in df.head(n).itertuples()]
-    # 0.19.0 (Day 7 issue 23): on a classified layer each bar takes its feature's class colour, so the chart reads with the map's legend
+    # 0.19.0: on a classified layer each bar takes its feature's class colour, so the chart reads with the map's legend
     if l.cls is not None and l.colors and len(getattr(l.cls, "assigned", [])) == len(l.gdf):
         import numpy as np
         asg = np.asarray(l.cls.assigned)
@@ -361,7 +361,7 @@ STATS = {"count": "Count", "sum": "Total", "mean": "Mean", "median": "Median", "
 def _fmt(v: float, cfg: dict) -> str:
     import classify as cf
     nf = cf.number_format(cfg.get("format"))
-    # 1.2.0 (Day 9 issue 11): format.decimals is honoured (96.1 shows as 96 with decimals 0); without it whole numbers show none and others one
+    # 1.2.0: format.decimals is honoured (96.1 shows as 96 with decimals 0); without it whole numbers show none and others one
     return nf.fmt(v, None if nf.decimals is not None else (0 if float(v).is_integer() else 1))
 
 
@@ -739,7 +739,7 @@ def _figure_svg(path: Path, prefix: str) -> tuple[str, list[float]]:
         if not (w and h):
             raise FigureError(f"{path.name} has no viewBox and no width and height")
         box = [0.0, 0.0, float(w.group(1)), float(h.group(1))]
-    inner, _n = mx.split_paint_order(inner)                    # the PDF path ignores paint-order (Day 17 issue B9)
+    inner, _n = mx.split_paint_order(inner)                    # the PDF path ignores paint-order
     ids = set(re.findall(r'\bid\s*=\s*"([^"]+)"', inner))
     for i in sorted(ids, key=len, reverse=True):
         inner = re.sub(r'(\bid\s*=\s*")' + re.escape(i) + '"', r"\g<1>" + prefix + i + '"', inner)
@@ -748,7 +748,7 @@ def _figure_svg(path: Path, prefix: str) -> tuple[str, list[float]]:
 
 
 def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> tuple[str, list[Rect], list[dict], list[str]]:
-    """elements.figures (1.19.0, Day 17 issues B8 and B10): {on, items: [{svg, position | rect_mm, w_mm, title}]}. Each item is an SVG drawn
+    """elements.figures (1.19.0): {on, items: [{svg, position | rect_mm, w_mm, title}]}. Each item is an SVG drawn
     into the map frame at its corner (lower-left by default: under the title, beside nothing) or at rect_mm ([x, y, w, h] from the frame's top
     left), at w_mm wide (its own aspect kept). A corner already holding an element (logo, scale bar, inset, legend) stacks the figure beside
     it, away from the edge. Labels keep clear of the figures, and the figure is drawn again on every build, so a section box or a chart made
@@ -773,7 +773,7 @@ def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> 
                 continue
         aspect = box[3] / box[2] if box[2] else 1.0
         if it.get("rect_mm"):
-            # rect_mm is [x, y, w, h] from the map frame's top-left corner; 3.4.0 (Day 20 #24): `from: page` measures it from the page's
+            # rect_mm is [x, y, w, h] from the map frame's top-left corner; 3.4.0: `from: page` measures it from the page's
             x, y, w, h = (float(v) for v in it["rect_mm"])
             ox, oy = (0.0, 0.0) if str(it.get("from") or "frame") == "page" else (map_rect.x0, map_rect.y0)
             r = Rect(ox + x, oy + y, ox + x + w, oy + y + h)
@@ -788,7 +788,7 @@ def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> 
             y0 = map_rect.y1 - FIGURE_MARGIN_MM - h if low else map_rect.y0 + FIGURE_MARGIN_MM
             w0, h0 = w, h
             for scale in ((1.0, 0.85, 0.7, 0.6) if it.get("_svg") is not None else (1.0,)):
-                # 5.5.0 (D26-20): a figure the plugin drew (a detail inset, a section) is made smaller before it is left out
+                # 5.5.0: a figure the plugin drew (a detail inset, a section) is made smaller before it is left out
                 w, h = w0 * scale, h0 * scale
                 x0 = map_rect.x0 + FIGURE_MARGIN_MM if left else map_rect.x1 - FIGURE_MARGIN_MM - w
                 y0 = map_rect.y1 - FIGURE_MARGIN_MM - h if low else map_rect.y0 + FIGURE_MARGIN_MM

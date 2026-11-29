@@ -169,8 +169,7 @@ def _tile_index(x, y, z: int):
 
 
 def dense_minzoom(gdf3857, kind: str, minzoom: int, maxzoom: int, group=None) -> tuple[int, int]:
-    """The lowest zoom from minzoom up at which no tile holds more than the per-tile feature limit, and that tile count. `group` (4.1.0, Day 24
-    D24-16): the period of each feature of a layer on the time slider; a tile is judged by what one period shows, since one period is drawn at a
+    """The lowest zoom from minzoom up at which no tile holds more than the per-tile feature limit, and that tile count. `group` (4.1.0): the period of each feature of a layer on the time slider; a tile is judged by what one period shows, since one period is drawn at a
     time (24 hourly copies of 732 cells started the layer at zoom 11, above the page's own zoom, so it drew nothing)."""
     import numpy as np
     import shapely

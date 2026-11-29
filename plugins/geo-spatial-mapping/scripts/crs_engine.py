@@ -512,7 +512,7 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
                        True, 8857, ["ESRI:54030 Robinson (compromise, not equal-area)"])
         return out("ESRI:54030", "World_Robinson", "The extent is global and locations, not areas, are shown; Robinson balances distortion for a world view.",
                    False, None, ["EPSG:8857 Equal Earth if the map ever shows values per area"])
-    # 1.5.0 (R3-CRS): an EPSG code asked for in crs.prefer is used as asked. 1.13.0 (Day 12 issue 2): before the US families, so a state map
+    # 1.5.0 (R3-CRS): an EPSG code asked for in crs.prefer is used as asked. 1.13.0: before the US families, so a state map
     # that names its own CRS gets it (1.12 checked it after them, and a Washington map took Conus Albers whatever it asked for)
     pref = (prefer or "").strip()
     if re.match(r"^(EPSG|ESRI):[0-9]+$", pref):
@@ -528,7 +528,7 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
     spans_us = not anti and -180 <= minx <= -129 and -100 <= maxx <= -64 and 17 <= miny and maxy <= 72 and not (in_conus or in_alaska or in_hawaii)
     big_ea = equal_wanted and not legacy and span_km(width, height, cy) > EA_SPAN_KM          # 3.0.0 (G-06): above street-to-metro scale, equal-area
     if in_conus and (width > LOCAL_SPAN_DEG or big_ea) and width <= STATE_SPAN_DEG and height <= STATE_SPAN_H_DEG:
-        # 1.13.0 (Day 12 issue 2): a state-sized US map gets an Albers equal-area centred on it, so the state stands upright (Conus Albers,
+        # 1.13.0: a state-sized US map gets an Albers equal-area centred on it, so the state stands upright (Conus Albers,
         # centred at 96 W, turned Washington about 10 degrees). State Plane when asked for and one zone holds it.
         if pref.replace("-", "_") == "state_plane" or purpose == "engineering":
             whole = state_plane_for_extent(minx, miny, maxx, maxy)

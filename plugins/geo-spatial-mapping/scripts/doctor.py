@@ -138,7 +138,7 @@ def check_server_launcher() -> dict:
 
 
 def check_release(offline: bool) -> dict:
-    """1.16.0 (Day 14 issue 12): whether a newer release is out (release_check.py; once a day, never with --offline)."""
+    """1.16.0: whether a newer release is out (release_check.py; once a day, never with --offline)."""
     import release_check as rc
     try:
         return rc.check(cache_only=offline)
@@ -405,7 +405,7 @@ def fix_profile(rows: list[dict], names: list[str], run=None, timeout_s: int = 9
     return _pip_one_call(todo, timeout_s, run or subprocess.run, "--profile " + ",".join(names))
 
 
-# 1.2.0 (Days 4, 5, 6, 8, 9, 10): what a map needs in a fresh cloud workspace, installed in one pip call (`--fix --quick`). The dev and test
+# 1.2.0: what a map needs in a fresh cloud workspace, installed in one pip call (`--fix --quick`). The dev and test
 # requirements are left out: `pip install -r requirements-dev.txt` pulls Playwright and the test stack and once ran for 20 minutes.
 # 2.4.0 (I-05): the list is the `map` profile in data/dependencies.yaml, so the doctor, the skills and the README read one list.
 QUICK = profile_names("map")

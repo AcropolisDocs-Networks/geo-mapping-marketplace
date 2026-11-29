@@ -963,7 +963,7 @@ def plan_flythrough(inp: dict, opt: dict) -> dict:
 
 
 def _fly_mode(opt: dict) -> str:
-    # 5.11.0 (C11, Day 28 #23): the story's timeline flies its own camera keyframes, as the map-story skill says
+    # 5.11.0 (C11): the story's timeline flies its own camera keyframes, as the map-story skill says
     return ("path" if opt.get("path") else "chapters" if opt.get("chapters") else "slider" if opt.get("slider")
             else "keyframes" if opt.get("keyframes") else "orbit")
 
@@ -2032,7 +2032,7 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
             pass
     manifest = {"manifest_version": 1, "pipeline": pipeline, "pipeline_version": PIPELINE_VERSION, "inputs": inp, "input_hashes": hashes, "options": opt,
                 "stages": [{"id": s[0], "what": s[1]} for s in reg["stages"]], "edition": edition_id(), "cost": cost}
-    # 3.7.0 (B9, Day 23 issue 9): the token is the hash of what the run will do (pipeline, inputs by content, options, edition), never of the
+    # 3.7.0 (B9): the token is the hash of what the run will do (pipeline, inputs by content, options, edition), never of the
     # cost card: a flythrough's estimate is measured from a warm-up and changed with every plan, so its confirmation could never match.
     mid = hashlib.sha256(canon({k: v for k, v in manifest.items() if k != "cost"}).encode()).hexdigest()
     _remember_cost(mid[:12], cost)

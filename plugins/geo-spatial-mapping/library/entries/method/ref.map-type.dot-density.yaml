@@ -59,4 +59,4 @@ maintenance:
       and the points layer draws them; MAP-OPS-011 says the dots are not locations. Gallery: dot-density.yaml.'
   - rev: 3
     date: '2026-11-18'
-    note: 'The recipe writes symbol.color (1.19.0, Day 17 issue A5): with fill the dots fell back to the default colour. Points now read either.'
+    note: 'The recipe writes symbol.color (1.19.0): with fill the dots fell back to the default colour. Points now read either.'

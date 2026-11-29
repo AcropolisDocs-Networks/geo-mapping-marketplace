@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""github_fetch: a file or a folder listing from a public GitHub repository, by whatever route answers (1.16.0, Day 14 issue 11).
+"""github_fetch: a file or a folder listing from a public GitHub repository, by whatever route answers (1.16.0).
 
     github_fetch.py get OWNER/REPO PATH [--ref master] --out FILE
     github_fetch.py ls  OWNER/REPO [DIR] [--ref master]
 
 Data the library points at on GitHub (the Ancient World Mapping Center's geodata, historical-basemaps) was out of reach from the cloud
-workspace on Day 14: the GitHub API answered 403, while a sparse git clone worked. Each call here tries, in order, and says which route it took:
+workspace in testing: the GitHub API answered 403, while a sparse git clone worked. Each call here tries, in order, and says which route it took:
 
   file     raw.githubusercontent.com -> media.githubusercontent.com (Git LFS content) -> cdn.jsdelivr.net/gh (GitHub's files through jsDelivr)
            -> a sparse, shallow git clone of the one folder (git must be installed)

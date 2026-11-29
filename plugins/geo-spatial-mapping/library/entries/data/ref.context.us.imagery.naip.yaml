@@ -87,5 +87,5 @@ maintenance:
       (az_m_3311142_NE_12_060_20250607, 0.6 m), 2,400 by 2,149 cells of 1.6 m, 49.3 MB in 43 requests through Planetary Computer.'
   - rev: 2
     date: '2026-11-28'
-    note: 'A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0, Day 28 issue 13). A short credit form,
+    note: 'A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0). A short credit form,
       source.short, for a footer the full line will not fit (J11).'

@@ -115,7 +115,7 @@ def plan_country(plan) -> str | None:
     """The country under the centre of a plan's window (cached on the plan); None when the plan has no window, or for a map of the world or
     an ocean (wider than WORLD_SPAN_DEG), which has no one country.
 
-    1.14.0 (Day 13 issue 2): the centre is the middle of the map's own frame, taken back to longitude and latitude. 1.13 took the middle of the
+    1.14.0: the centre is the middle of the map's own frame, taken back to longitude and latitude. 1.13 took the middle of the
     frame's longitude-latitude box, which for a world map centred on 150 degrees east is 0 degrees, so "the country under the centre" was
     Ghana and the dates came out in its style."""
     cache = getattr(plan, "__dict__", {})
@@ -163,7 +163,7 @@ def locale_finding(plan, sb_info: dict | None = None) -> list[dict]:
             "detail": {"country": iso, "locale": loc, "units": (sb_info or {}).get("units")}}]
     mixed = (sb_info or {}).get("units_mixed") or []
     if mixed:
-        named = [(country(c) or {}).get("name") or c for c in mixed]       # 1.13.0 (Day 12 issue 10): Canada, not CA (which reads as California)
+        named = [(country(c) or {}).get("name") or c for c in mixed]       # 1.13.0: Canada, not CA (which reads as California)
         out.append({"id": "MAP-LOC-002", "severity": "WARN",
                     "message": (f"the window also covers {', '.join(named)}, which use{'s' if len(mixed) == 1 else ''} other distance units; the scale bar "
                                 f"is in {sb_info['units']}, the units of the country under the centre (set elements.scale_bar.units to choose)"),

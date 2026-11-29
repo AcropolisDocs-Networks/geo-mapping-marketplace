@@ -363,7 +363,7 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
         lo_x, hi_x = float(x.min()), float(x.max())
         edges = [min(lo_x, mb[0])] + [b for b in mb if lo_x < b < hi_x] + [max(hi_x, mb[-1])]
         edges = _dedupe(edges)
-        # 2.4.0 (V-02, Day 20 issue 6): a break is where a class starts. One at the data's maximum starts a class of its own (the top values),
+        # 2.4.0 (V-02): a break is where a class starts. One at the data's maximum starts a class of its own (the top values),
         # one at the minimum is the first class's own start: neither is dropped. The note is only for breaks truly outside the data.
         if hi_x in mb and lo_x < hi_x and len(edges) >= 2:
             top_single = True
@@ -407,7 +407,7 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
     elif res.integer_data:
         d = 0
     elif method == "manual" and len(edges) > 2:
-        # 1.19.0 (Day 17 issue A8): manual breaks are shown at their own precision (5, 10, 20, 35 read 5–10, not 5.0–10.0, whatever the
+        # 1.19.0: manual breaks are shown at their own precision (5, 10, 20, 35 read 5–10, not 5.0–10.0, whatever the
         # data's own decimals); a numeric `rounding` step sets it instead when given
         d = _decimals_exact([float(rounding)]) if isinstance(rounding, (int, float)) and not isinstance(rounding, bool) else _decimals_exact(edges[1:-1])
     elif method == "pretty" or any("rounded to round" in n for n in res.notes):
@@ -478,15 +478,14 @@ def classic_labels(labels: list[str], integer_style: bool = False) -> list[str]:
 
 
 def dash(a: str, b: str) -> str:
-    """A range in the map-text style (1.13.0, Day 12 issue 4): an en dash with no spaces ('5–8'); spaced (' – ') when either end has a space
+    """A range in the map-text style (1.13.0): an en dash with no spaces ('5–8'); spaced (' – ') when either end has a space
     or a sign of its own, so '-5 – 0' and '1.2 M – 3 M' still read as two numbers."""
     tight = not any(c in x for x in (a, b) for c in (" ", "-", "−", "+"))
     return f"{a}–{b}" if tight else f"{a} – {b}"
 
 
 def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bool, style: str = "auto") -> list[str]:
-    """Labels that never overlap. Integer data: 'a–b' with b = next edge - 1. Continuous data: 'Under b', 'a–b', ..., 'a–b' (1.2.0, Day 3:
-    no more 'a to under b'; the classes are still half-open, which the methods note says once). 1.13.0 (Day 12 issue 4): every range is
+    """Labels that never overlap. Integer data: 'a–b' with b = next edge - 1. Continuous data: 'Under b', 'a–b', ..., 'a–b' (1.2.0, the classes are still half-open, which the methods note says once). 1.13.0: every range is
     written the one way the map-text rule asks, an en dash ('5–8'), where 1.12 mixed '5 to 8' with '11 – 17' in one legend. The classic look
     keeps the old words (map_plan.classic_range_labels)."""
     k = len(edges) - 1
@@ -549,7 +548,7 @@ def classify(values, method="quantile", classes=5, manual_breaks=None, fmt: Numb
 # ---------------------------------------------------------------------------------------------------------------- normalization
 RAW_COUNT_HINT = re.compile(r"(^|[_\s])(count|cnt|total|num|number|n|pop|population|sites|towers|sum|households|hh|jobs|employees)([_\s]|$)", re.I)
 RATE_HINT = re.compile(r"(per|pct|percent|ratio|rate|share|density|avg|average|mean|median|index|score|_pc$|per_)", re.I)
-# 5.5.0 (D26-27): a measure with a unit (depth in metres, a temperature, a slope) is not a count, whatever its values look like
+# 5.5.0: a measure with a unit (depth in metres, a temperature, a slope) is not a count, whatever its values look like
 MEASURE_FIELD = re.compile(r"(?:^|_)(m|km|cm|mm|ft|mi|nmi|c|f|k|degc|degf|deg|pct|kmh|mph|ms|m2|km2|ha|db|dbm|mbps|hz|mhz|ghz|years?|yrs?|hours?|hrs?|"
                            r"min|mins|minutes|s|sec|secs|seconds|days?)$", re.I)
 MEASURE_UNIT = re.compile(r"\((?:m|km|cm|mm|ft|mi|nmi|°\s*[cf]?|deg|%|m²|km²|ha|db|dbm|mbps|mhz|ghz|years?|hours?|min|minutes|s|days?)\)|"
@@ -558,7 +557,7 @@ MEASURE_UNIT = re.compile(r"\((?:m|km|cm|mm|ft|mi|nmi|°\s*[cf]?|deg|%|m²|km²|
 
 
 def is_measure(name: str, unit_text: str = "", stated: bool | None = None) -> bool:
-    """5.5.0 (D26-27): True when a value field is a measure with a unit (its name ends in one, `_m`, `_km`, `_c`, `_pct`; or its legend
+    """5.5.0: True when a value field is a measure with a unit (its name ends in one, `_m`, `_km`, `_c`, `_pct`; or its legend
     title names one, "Depth (m)", "metres"), or the layer says so (classification.measure: true)."""
     if stated is not None:
         return bool(stated)

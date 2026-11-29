@@ -210,12 +210,12 @@ def _bounds4326(gdf):
     return tuple(float(v) for v in g.total_bounds)
 
 
-WEB_CONTEXT_WIDEN = 2.0      # 1.19.0 (Day 16 issue 9): a context layer on a web page is read for twice the map window's width and height
+WEB_CONTEXT_WIDEN = 2.0      # 1.19.0: a context layer on a web page is read for twice the map window's width and height
 
 
 def window(spec: dict, tpl: dict | None, layer: dict, loaded: dict, base: Path) -> tuple:
     """(lon/lat box, what it came from) for a library service layer. `loaded` holds the frames of the layers loaded so far, by id.
-    1.19.0 (Day 16 issue 9): a reference layer (role context) on a web page is read for a wider box than the map window, because a page is
+    1.19.0: a reference layer (role context) on a web page is read for a wider box than the map window, because a page is
     zoomed out past its first view and roads cut at the window sat entirely under the data; `source.widen` (a factor, 1 for none) sets it
     for any layer."""
     box, why = _window(spec, tpl, layer, loaded, base)
@@ -422,7 +422,7 @@ def load_service_layer(layer: dict, base: Path, window_fn=None):
 
 
 def apply_preset(gdf, preset: dict, name: str):
-    """5.11.0 (B6, Day 28 parks_step.py): what an entry's preset keeps once the service's filter (`where`) has run: names that match
+    """5.11.0 (B6): what an entry's preset keeps once the service's filter (`where`) has run: names that match
     `drop_names` (a regular expression) or are codes only (`drop_code_names`) left out, rows whose `drop_field` holds a `drop_values` value
     left out, pieces of one name dissolved (`dissolve_by`), and areas under `min_acres` dropped. -> (gdf, the step said in one line)."""
     import re as _re

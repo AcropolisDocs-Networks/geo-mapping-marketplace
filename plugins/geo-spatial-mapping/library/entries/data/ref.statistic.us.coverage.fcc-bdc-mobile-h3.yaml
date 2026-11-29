@@ -90,5 +90,5 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-20'
-    note: 'Active (2.6.0, H-11): the Day 20 Washington and Idaho files read through the fcc-bdc-mobile adapter; columns confirmed against the 2026-06-30
+    note: 'Active (2.6.0, H-11): the Washington and Idaho files read through the fcc-bdc-mobile adapter; columns confirmed against the 2026-06-30
       filing (bdc_53_*_5GNR_35_3_mobile_broadband_h3_*.gpkg).'

@@ -405,7 +405,7 @@ def _place(stops: dict, sid: str) -> str:
 
 
 def _terminal_pairs(f: "Feed", rows: list, notes: list) -> None:
-    """1.14.0 (Day 11 issue 16): each route's terminals (`terminal_a`, `terminal_b`: the first and last stop of its longest trip, by station)
+    """1.14.0: each route's terminals (`terminal_a`, `terminal_b`: the first and last stop of its longest trip, by station)
     and `route_pair`, the two in name order ("Bainbridge Island – Seattle"), which is the same for the two directions of a directional
     terminal-pair route. Dissolve by route_pair (ops: [{op: dissolve, by: route_pair}]) to draw each pair once; join a two-column table of
     route_pair and the agency's own route name, and dissolve by that, for an agency's operating routes (Washington State Ferries: 38 GTFS

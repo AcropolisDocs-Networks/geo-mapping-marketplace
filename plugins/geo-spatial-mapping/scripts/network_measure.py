@@ -1,6 +1,6 @@
-"""network_measure: distance along a line network from one or more sources, vertex by vertex (4.1.0, Day 24, D24-25).
+"""network_measure: distance along a line network from one or more sources, vertex by vertex (4.1.0).
 
-The Day 24 canal map measured how far water travels from Granite Reef Dam through 288 km of Salt River Project canals. OpenStreetMap
+a test map canal map measured how far water travels from Granite Reef Dam through 288 km of Salt River Project canals. OpenStreetMap
 draws a canal as many ways that touch, nearly touch (a branch stopping a few metres short of the canal it leaves) or cross, so the
 network is built the way that map needed it:
 

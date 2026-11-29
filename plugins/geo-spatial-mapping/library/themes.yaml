@@ -22,7 +22,7 @@ themes:
     compare: true
     entries: [infrastructure.world.cell.opencellid, public-service.world.osm.overpass, infrastructure.us.tower.fcc-asr, infrastructure.us.hifld.cell-tower,
               infrastructure.us.tower.land-mobile, infrastructure.us.tower.microwave, infrastructure.us.license.fcc-uls, infrastructure.world.osm.geofabrik]
-    note: "They differ widely in how many they hold. HIFLD's layer lists cellular licence locations only (about 60 in the Phoenix metro, Day 25); OpenStreetMap masts there were 878 (Day 24); OpenCelliD holds measured cells, not structures, and is for internal maps (share-alike). None is an operator's site list."
+    note: "They differ widely in how many they hold. HIFLD's layer lists cellular licence locations only (about 60 in the Phoenix metro); OpenStreetMap masts there were 878; OpenCelliD holds measured cells, not structures, and is for internal maps (share-alike). None is an operator's site list."
   spectrum-licences:
     says: "Spectrum licence areas and licences"
     words: [spectrum, licence, license, cma, pea, bta, cbrs, pal, licence area, license area, market area]
@@ -45,7 +45,7 @@ themes:
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
               infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*"]
     note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only."
-    gap: "State DOT functional classes (arterial, collector) are not in the library: Day 25 used Arizona DOT's layer by hand."
+    gap: "State DOT functional classes (arterial, collector) are not in the library: a Phoenix map used Arizona DOT's layer by hand."
   rail-transit:
     says: "Rail lines and public transit"
     words: [rail, railway, railroad, transit, bus, subway, metro, light rail, train, gtfs, stops, stations, ferry]
@@ -66,7 +66,7 @@ themes:
     says: "Lidar point clouds and surface models"
     words: [lidar, point cloud, las, laz, dsm, surface model, canopy]
     entries: [terrain.be-vlg.lidar.dhmv-openlidar, terrain.au.dem.ga-lidar-5m, terrain.world.dem.opentopography]
-    gap: "USGS 3DEP lidar point clouds (the public EPT bucket) and a ground-plus-buildings surface: Day 25 built both by hand."
+    gap: "USGS 3DEP lidar point clouds (the public EPT bucket) and a ground-plus-buildings surface: a Phoenix map built both by hand."
   bathymetry:
     says: "Sea floor depth"
     words: [bathymetry, depth, sea floor, seafloor, ocean depth]

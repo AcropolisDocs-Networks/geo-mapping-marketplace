@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""interrupted: maps in a projection with cuts (Spilhaus, Goode homolosine; the polyhedral nets follow in 4.1.0) (3.7.0, spec C5; Day 22's ocean map).
+"""interrupted: maps in a projection with cuts (Spilhaus, Goode homolosine; the polyhedral nets follow in 4.1.0) (3.7.0, spec C5).
 
 A projection that cuts the world draws a line that crosses a cut as one long stroke across the sheet, and a land polygon cut in two as a
 garbled shape. So, in such a projection:
@@ -164,7 +164,7 @@ FAR_SIDE_PROJ = ("tpeqd", "ortho", "nsper", "aeqd", "gnom", "tpers")
 
 
 def has_far_side(crs) -> bool:
-    """4.1.0 (Day 24, D24-08): a projection whose far side folds back across the map (two-point equidistant, orthographic, azimuthal)."""
+    """4.1.0: a projection whose far side folds back across the map (two-point equidistant, orthographic, azimuthal)."""
     try:
         from pyproj import CRS
         s = CRS.from_user_input(crs).to_proj4() or ""

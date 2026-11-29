@@ -117,7 +117,7 @@ def record_for(l, plan) -> dict:
 def all_layers(plan) -> list:
     """The drawn layers, then the helpers (`draw: false`): a helper is a source of the map's numbers, so it has a record, a line in the source
     note and an entry on the methods page, in that order after the layers the reader sees."""
-    # 5.5.0 (D26-11): layers drawn only in the detail inset are sources of the picture too
+    # 5.5.0: layers drawn only in the detail inset are sources of the picture too
     return list(plan.layers) + list(getattr(plan, "helpers", None) or []) + list(getattr(plan, "detail_layers", None) or [])
 
 
@@ -214,7 +214,7 @@ def short_credit(text: str) -> str:
 
 
 def credited(l) -> bool:
-    """2.1.0 (Day 19 issue 5): `provenance: {credit: false}` marks the map maker's own annotation (borough names placed by hand): it keeps its
+    """2.1.0: `provenance: {credit: false}` marks the map maker's own annotation (borough names placed by hand): it keeps its
     record and its methods-page entry, and is left out of the source note. A licence that asks for an attribution still gets it."""
     p = l.provenance or {}
     if p.get("credit") is not False:
@@ -248,7 +248,7 @@ def source_lines(plan) -> list[str]:
             seen.add(item)
             srcs.append(item)
         a = p.get("attribution")
-        if a and a not in atts:                 # one that repeats a source already named is dropped below, by its key (2.1.0, Day 19: TIGER twice)
+        if a and a not in atts:                 # one that repeats a source already named is dropped below, by its key (2.1.0)
             atts.append(a)
     base = []
     relief = []
@@ -558,7 +558,7 @@ def write_sidecar(path: Path, plan, recs: list[dict], meth: dict | None) -> Path
         doc["style"] = plan.style.record()
     sref = spec_ref(plan, path)
     if sref:
-        # 5.11.0 (F1, Day 28 eval MEDIUM-1): a copy of the MapSpec as built, by its hash, beside the files, so a file is graded against the
+        # 5.11.0 (F1): a copy of the MapSpec as built, by its hash, beside the files, so a file is graded against the
         # spec that made it even after the MapSpec has changed (the portrait was graded against the later 16x9 MapSpec)
         try:
             if sref.get("sha256"):

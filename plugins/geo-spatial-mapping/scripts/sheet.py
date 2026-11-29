@@ -377,7 +377,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         tag_y = (sub_y if st.get("subtitle") else ti["y"] + fonts["title"] * 0.3528 * 0.95) + fonts["subtitle"] * 0.3528 * 1.35
         out.append(f'<g class="gm-title">{sd.text(ti["x"], ti["y"] + fonts["title"] * 0.3528 * 0.95, st["text"], fonts["title"], t["label"], weight=700)}'
                    + (sd.text(ti["x"], sub_y, st["subtitle"], fonts["subtitle"], t["label"]) if st.get("subtitle") else "")
-                   # 4.2.0 (Day 25, sheet #3): the tagline a single map has, slanted the same way
+                   # 4.2.0 (sheet #3): the tagline a single map has, slanted the same way
                    + (sd.text(ti["x"], tag_y, str(st["tagline"]), fonts["subtitle"], t["label"], weight=400, slant=mr.TAGLINE_SLANT_DEG, extra=' data-role="tagline"')
                       if st.get("tagline") else "") + "</g>")
     drop = tuple(g for g in atlas.SHEET_DROP if not (g == "gm-legend" and sh.get("legend") == "each" and not contact)
@@ -524,7 +524,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if len(first) != len(pspecs):
         return done()
     crs0 = first[0].crs
-    # 4.2.0 (Day 25, sheet #1): with shared.extent: each every panel has its own frame, so every panel keeps its own display CRS (Boston beside
+    # 4.2.0 (sheet #1): with shared.extent: each every panel has its own frame, so every panel keeps its own display CRS (Boston beside
     # Gilbert was drawn in Gilbert's UTM zone and came out rotated). One shared CRS is only needed where the panels share one frame.
     own_crs = (sheet.get("shared") or {}).get("extent") == "each"
     for ps, plan in zip(pspecs[1:], first[1:], strict=True):

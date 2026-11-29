@@ -1,8 +1,7 @@
 # Hooks (on since 1.17.0; the timing hook since 1.17.2; PowerShell and Windows since 1.17.3; Cowork's device shell since 1.20.1)
 
 The plugin is built for Claude Cowork; hooks run there as in Claude Code (not in plain chat). In a Cowork session the map scripts run through
-`Bash` (the session's workspace) or, on a linked computer, the device shell (`mcp__...__device_bash`); all three hooks match both. The
-Day 17 map trace (2026-11-17, a Cowork session) shows the timing hook measuring 35 of its 39 map calls and the pre-export check stopping
+`Bash` (the session's workspace) or, on a linked computer, the device shell (`mcp__...__device_bash`); all three hooks match both. A map trace (2026-11-17, a Cowork session) shows the timing hook measuring 35 of its 39 map calls and the pre-export check stopping
 14 builds, so they fire in Cowork. On a linked computer the pre-export check judges a MapSpec only where it can read the file; one
 it cannot reach passes, and the build's own spec lint reports the same findings.
 

@@ -28,7 +28,7 @@ layers:
 - **Roll-up.** A cell at resolution r holds 7^(s - r) children of the source resolution s. A group (a carrier) counts in a cell when it
   covers at least `share_min` of the children (default 0.5, printed in the legend note). `agg`: count_groups, share (one `group`), any, all,
   count, sum, mean, max, min (`value_field`). Groups passing are listed in a `groups` field.
-- **Complete grid.** `complete: region` makes every cell of the region: `centre` (the cell's centre inside, Day 20), `intersect`
+- **Complete grid.** `complete: region` makes every cell of the region: `centre` (the cell's centre inside), `intersect`
   (touching), `share` (touching, with `area_share`). Cells with no data get 0 and draw as outlines only (`empty: outline|none|fill`).
 - **Resolution.** `auto` picks the finest grid whose cells are at least 0.8 mm wide on the page, never finer than the data; under 1.2 mm
   MAP-HEX-002 names the next coarser resolution. Washington on a slide: resolution 7 (0.9 mm).

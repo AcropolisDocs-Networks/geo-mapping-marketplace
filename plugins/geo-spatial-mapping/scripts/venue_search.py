@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""venue_search: venues found by name into points (3.7.0, spec C8; the Day 22 World Cup stadiums were typed in by hand).
+"""venue_search: venues found by name into points (3.7.0, spec C8).
 
     venue_search.py --names "MetLife Stadium;SoFi Stadium" --kind stadium [--country US] [--bbox W,S,E,N] [--out venues.gpkg]
     venue_search.py --in venues.csv --name-column venue --kind stadium [--country US] [--out venues.gpkg]

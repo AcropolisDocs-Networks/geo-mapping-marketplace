@@ -69,7 +69,7 @@ entries:
   status: active
   rev: 3
   tags_digest: e98274643e06
-  entry_digest: c8174127b593
+  entry_digest: c068f8466dce
 - id: ref.basemap-provider.os-maps
   file: entries/data/ref.basemap-provider.os-maps.yaml
   type: basemap-provider
@@ -293,7 +293,7 @@ entries:
   status: active
   rev: 3
   tags_digest: d9cc2c34accd
-  entry_digest: 1c83f841b201
+  entry_digest: d1afbde7f148
 - id: ref.boundary.us.protected.usfs-forests
   file: entries/data/ref.boundary.us.protected.usfs-forests.yaml
   type: boundary
@@ -461,21 +461,21 @@ entries:
   status: active
   rev: 1
   tags_digest: 53d2150fbc45
-  entry_digest: 1fe00b5e9ca1
+  entry_digest: 637a1d9fbe2d
 - id: ref.boundary.world.historical.basemaps
   file: entries/data/ref.boundary.world.historical.basemaps.yaml
   type: boundary
   status: active
   rev: 1
   tags_digest: 06fb177e5b71
-  entry_digest: 91f352528780
+  entry_digest: fac357478a27
 - id: ref.boundary.world.historical.ohm
   file: entries/data/ref.boundary.world.historical.ohm.yaml
   type: boundary
   status: active
   rev: 1
   tags_digest: f9b041984a7a
-  entry_digest: 1d15b77fd89f
+  entry_digest: dcf501496159
 - id: ref.boundary.world.protected.wdpa
   file: entries/data/ref.boundary.world.protected.wdpa.yaml
   type: boundary
@@ -566,7 +566,7 @@ entries:
   status: active
   rev: 2
   tags_digest: 29b3145d35ae
-  entry_digest: 8ae418045302
+  entry_digest: 6ea335275439
 - id: ref.context.us.landcover.nlcd
   file: entries/data/ref.context.us.landcover.nlcd.yaml
   type: context
@@ -615,7 +615,7 @@ entries:
   status: active
   rev: 3
   tags_digest: 93a248390d74
-  entry_digest: ea23ef85d338
+  entry_digest: 28f99371c8bf
 - id: ref.context.world.coastline.ne110
   file: entries/data/ref.context.world.coastline.ne110.yaml
   type: context
@@ -671,7 +671,7 @@ entries:
   status: active
   rev: 3
   tags_digest: bae3e7d1833e
-  entry_digest: 6b5632a390b0
+  entry_digest: c715378cd9c2
 - id: ref.context.world.imagery.sentinel-2-l2a
   file: entries/data/ref.context.world.imagery.sentinel-2-l2a.yaml
   type: context
@@ -818,7 +818,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 7765652d315b
-  entry_digest: 7a021085e2a1
+  entry_digest: cfa41c39c016
 - id: ref.gazetteer.world.address.openaddresses
   file: entries/data/ref.gazetteer.world.address.openaddresses.yaml
   type: gazetteer
@@ -1000,7 +1000,7 @@ entries:
   status: active
   rev: 4
   tags_digest: 5c277a95f485
-  entry_digest: ce722b9c52e0
+  entry_digest: b311267f6d59
 - id: ref.infrastructure.world.osm.geofabrik
   file: entries/data/ref.infrastructure.world.osm.geofabrik.yaml
   type: infrastructure
@@ -1035,14 +1035,14 @@ entries:
   status: active
   rev: 3
   tags_digest: f523d79301c9
-  entry_digest: 5f83e4d77558
+  entry_digest: 5131103e6926
 - id: ref.map-type.carrier-choice-h3
   file: entries/method/ref.map-type.carrier-choice-h3.yaml
   type: map-type
   status: active
   rev: 1
   tags_digest: f93610ed5ad2
-  entry_digest: 15170838ea1d
+  entry_digest: 89beb0d38707
 - id: ref.map-type.choropleth
   file: entries/method/ref.map-type.choropleth.yaml
   type: map-type
@@ -1063,14 +1063,14 @@ entries:
   status: active
   rev: 3
   tags_digest: dc26dcb39e44
-  entry_digest: 4e93909297eb
+  entry_digest: 2e3cbfd6cef0
 - id: ref.map-type.dot-density
   file: entries/method/ref.map-type.dot-density.yaml
   type: map-type
   status: active
   rev: 3
   tags_digest: 699ad782a3bc
-  entry_digest: 96e0777ea581
+  entry_digest: 58d0563a72ed
 - id: ref.map-type.flow-line
   file: entries/method/ref.map-type.flow-line.yaml
   type: map-type
@@ -1126,7 +1126,7 @@ entries:
   status: active
   rev: 1
   tags_digest: d8669af0319a
-  entry_digest: 14e6522649e7
+  entry_digest: 4af73eecf7a4
 - id: ref.palette.categorical
   file: entries/style/ref.palette.categorical.yaml
   type: palette
@@ -1350,7 +1350,7 @@ entries:
   status: active
   rev: 1
   tags_digest: b4bdb7a60bc7
-  entry_digest: 81ca3f7c002f
+  entry_digest: ba236f239296
 - id: ref.public-service.us.broadband.fcc-bdc-api
   file: entries/data/ref.public-service.us.broadband.fcc-bdc-api.yaml
   type: public-service
@@ -1448,14 +1448,14 @@ entries:
   status: active
   rev: 1
   tags_digest: 93badb659e8d
-  entry_digest: 2b941a0d6dc2
+  entry_digest: 8d23dc1b77e0
 - id: ref.public-service.world.osm.overpass
   file: entries/data/ref.public-service.world.osm.overpass.yaml
   type: public-service
   status: active
   rev: 3
   tags_digest: aea340b94900
-  entry_digest: fc86f512501e
+  entry_digest: 4fc77ea71bcf
 - id: ref.public-service.world.platform.carto
   file: entries/data/ref.public-service.world.platform.carto.yaml
   type: public-service
@@ -1581,7 +1581,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 58004ac31709
-  entry_digest: cee145fc2098
+  entry_digest: 17779d69024f
 - id: ref.statistic.us.acs5.computers
   file: entries/data/ref.statistic.us.acs5.computers.yaml
   type: statistic
@@ -1637,7 +1637,7 @@ entries:
   status: active
   rev: 1
   tags_digest: b38639d7f780
-  entry_digest: 54b179690ef0
+  entry_digest: 71178d63cf21
 - id: ref.statistic.us.coverage.fcc-nbm
   file: entries/data/ref.statistic.us.coverage.fcc-nbm.yaml
   type: statistic
@@ -1763,7 +1763,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 648cae9164e2
-  entry_digest: ef316aa0818b
+  entry_digest: 7a7e61fdc25f
 - id: ref.template.square-social
   file: entries/style/ref.template.square-social.yaml
   type: template

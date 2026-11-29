@@ -39,7 +39,7 @@ REACH_MM = 6.0                                # 2.3.0: the default reach round a
 def config(spec: dict, look: str) -> dict:
     f = dict((spec or {}).get("focus") or {})
     mask = f.get("mask", "auto")
-    if isinstance(mask, str) and mask.lower() in ("none", "off", "on"):      # 4.2.0 (Day 25 #5): the words the other switches take
+    if isinstance(mask, str) and mask.lower() in ("none", "off", "on"):      # 4.2.0: the words the other switches take
         mask = mask.lower() == "on"
     if look == "classic" and mask == "auto":
         mask = False
@@ -62,7 +62,7 @@ def _subject_layers(plan, cfg: dict) -> list:
         return [l for l in plan.layers if l.id == cfg["area"] and l.kind in ("polygon", "point", "line")]
     if cfg["mask"] not in ("auto", True):
         return []
-    # 5.5.0 (D26-25): a layer keyed in the legend only (a video's moving values) is not drawn on the base, so it is not the study area; it
+    # 5.5.0: a layer keyed in the legend only (a video's moving values) is not drawn on the base, so it is not the study area; it
     # used to cut the base's mask round six small cells and wash the rest of the map
     ls = [l for l in plan.layers if l.role in FOCUS_ROLES and l.kind == "polygon" and not getattr(l, "legend_only", False)]
     if ls or cfg["mask"] is not True:
@@ -74,7 +74,7 @@ def _subject_layers(plan, cfg: dict) -> list:
 
 
 def is_bare_box(plan) -> bool:
-    """True when the map's region block is only a bbox (no place, admin, file or h3): a frame, not a study area (5.5.0, D26-28)."""
+    """True when the map's region block is only a bbox (no place, admin, file or h3): a frame, not a study area (5.5.0)."""
     blk = ((getattr(plan, "spec", None) or {}).get("region"))
     return isinstance(blk, dict) and "bbox" in blk and not any(k in blk for k in ("place", "admin", "admin2", "file", "h3"))
 
@@ -87,9 +87,9 @@ def study_area(plan, cfg: dict):
         return None
     reg = getattr(plan, "region", None)
     if reg is not None and is_bare_box(plan) and cfg["mask"] == "auto":
-        reg = None                                    # 5.5.0 (D26-28): a region given as a bare bbox is a frame, not a study area: no lift, no box
+        reg = None                                    # 5.5.0: a region given as a bare bbox is a frame, not a study area: no lift, no box
     if reg is not None and not cfg["area"] and cfg["mask"] in ("auto", True) and _subject_layers(plan, cfg):
-        # 3.4.0 (Day 20 #19, #21): a map of a region is about the region: the mask is cut from it, not from the union of the data layer, so
+        # 3.4.0 (#21): a map of a region is about the region: the mask is cut from it, not from the union of the data layer, so
         # the relief inside the region stays clear where the cells do not reach, and the region's own towns keep the inside ink
         try:
             import geopandas as gpd
@@ -166,8 +166,8 @@ def mask_markup(sheet_area, rect, color: str, opacity: float = MASK_OPACITY) -> 
             f'stroke="none" data-focus="mask"/>')
 
 
-LIFT_CHECK_PARTS = 20         # 5.5.0 (D26-35): a study area in more pieces than this has its shadow between the classes
-LIFT_CLASS_DE = 10.0          # 5.5.0 (D26-35): the shadow under the study area keeps this far from every class drawn inside it
+LIFT_CHECK_PARTS = 20         # 5.5.0: a study area in more pieces than this has its shadow between the classes
+LIFT_CLASS_DE = 10.0          # 5.5.0: the shadow under the study area keeps this far from every class drawn inside it
 
 
 def _mix(a: str, b: str, f: float) -> str:
@@ -178,7 +178,7 @@ def _mix(a: str, b: str, f: float) -> str:
 
 
 def lift_opacity_for(plan, land: str, shadow: str, area=None) -> tuple[float, str | None]:
-    """5.5.0 (D26-35): the shadow's strength, checked against every class colour drawn inside the study area: the land under the shadow must
+    """5.5.0: the shadow's strength, checked against every class colour drawn inside the study area: the land under the shadow must
     stay at least LIFT_CLASS_DE (CIEDE2000) from each class, or the lightest class vanishes into it (Gilbert's 25 to 50 cm). The shadow is
     made lighter until it does; when even a faint one does not, it is left out. -> (opacity, a note or None).
 

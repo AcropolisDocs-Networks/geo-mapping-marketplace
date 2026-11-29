@@ -107,7 +107,7 @@ def check_svg(text: str, filename: str | None = None) -> list[dict]:
     out = []
     try:
         from lxml import etree
-        # 1.19.0 (Day 17 issues A6, B4): a map with an embedded relief or night-lights picture holds one base64 text node over libxml2's 10 MB
+        # 1.19.0 (B4): a map with an embedded relief or night-lights picture holds one base64 text node over libxml2's 10 MB
         # default, which is a parser limit, not an XML error. huge_tree lifts only that limit; entities, the DTD and the network stay off, so
         # the parse is still safe on a file a person hands in.
         root = etree.fromstring(text.encode("utf-8"), _SAFE_XML(huge=True))
@@ -126,7 +126,7 @@ def check_svg(text: str, filename: str | None = None) -> list[dict]:
         out.append(finding("MAP-OUT-003", "BLOCK", "the SVG contains script or foreign content", None))
     if re.search(r"<text\b", text) and not re.search(r"@font-face", text, re.S):      # 1.4.0: Inter, or a style pack's faces (MAP-BRAND-003 checks which)
         out.append(finding("MAP-OUT-003", "BLOCK", "the SVG has live text but Inter is not embedded", None))
-    if re.search(r"<filter\b", text, re.I):                    # 1.4.0 (R2-PACK): Chromium rasterizes filters; Day 6's PDF reached 26 MB
+    if re.search(r"<filter\b", text, re.I):                    # 1.4.0 (R2-PACK): Chromium rasterizes filters; a test map's PDF reached 26 MB
         out.append(finding("MAP-OUT-019", "BLOCK", "the SVG carries an SVG <filter>; every treatment is vector or one raster image, never a filter", None))
     out += check_leaks(text, "SVG")
     if filename:

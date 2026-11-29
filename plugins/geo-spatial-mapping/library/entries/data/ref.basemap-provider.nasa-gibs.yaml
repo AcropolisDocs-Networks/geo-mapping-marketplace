@@ -61,8 +61,8 @@ maintenance:
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'
   - rev: 3
     date: '2026-11-18'
-    note: 'provider.getmap (1.19.0, Day 17 issue A1): a print basemap held down by the no-bulk tile cap is fetched as one WMS GetMap picture of
-      the window at the print size (one request for one map), the layer and day read from the resolved tile address. The Day 17 night-lights map
+    note: 'provider.getmap (1.19.0): a print basemap held down by the no-bulk tile cap is fetched as one WMS GetMap picture of
+      the window at the print size (one request for one map), the layer and day read from the resolved tile address. A night-lights map
       used this WMS (epsg3857, VIIRS_Black_Marble) as a raster service picture at full resolution.'
   check:
     kind: http_get

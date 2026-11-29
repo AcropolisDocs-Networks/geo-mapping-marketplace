@@ -18,7 +18,7 @@
 publishers:
   - name: U.S. Census Bureau
     match: ["Census Bureau", "US Census", "U.S. Census", "TIGER", "Cartographic Boundary", "American Community Survey", "P.L. 94-171", "Decennial Census"]
-    products:                     # 1.2.0 (Day 9 issue 3): the survey before the census, so "ACS ... by 2020 census tract" is the ACS
+    products:                     # 1.2.0: the survey before the census, so "ACS ... by 2020 census tract" is the ACS
       - {match: "American Community Survey", product: "American Community Survey"}
       - {match: "ACS", product: "American Community Survey"}
       - {match: "P.L. 94-171", product: "2020 Census"}
@@ -48,7 +48,7 @@ publishers:
   - name: Overture Maps
     match: ["Overture"]
     products: none
-  - name: DHS HIFLD                 # 1.14.0 (Day 13 issue 7): before FCC, so "DHS HIFLD (from FCC ULS)" is credited to HIFLD, not as FCC (ULS)
+  - name: DHS HIFLD                 # 1.14.0: before FCC, so "DHS HIFLD (from FCC ULS)" is credited to HIFLD, not as FCC (ULS)
     ids: ["ref.*.hifld.*"]
     match: ["DHS HIFLD (from", "DHS HIFLD, re-hosted", "HIFLD Cellular", "HIFLD Electric", "HIFLD Transmission", "Homeland Infrastructure Foundation"]
     products:

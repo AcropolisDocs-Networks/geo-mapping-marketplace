@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""views_anim: a camera that zooms and pans over a print map, from a list of views (5.13.0; the Day 28 spec C1 to C7 and C15, decision DEC-1 b).
+"""views_anim: a camera that zooms and pans over a print map, from a list of views (5.13.0, decision DEC-1 b).
 
     map_export.py --animate --spec map.yaml --views views.yaml --out OUT [--size slide|square|portrait] [--fps 25] [--draft]
     views_anim.py map.yaml views.yaml --out OUT [...]
@@ -65,8 +65,7 @@ def finding(fid: str, sev: str, msg: str, detail=None) -> dict:
 
 # ---------------------------------------------------------------------------------------------------------------- the views
 def load_views(src) -> dict:
-    """The views document from a YAML file, a dict, or a polygon file (a `view`/`id` column, `seq`, `hold`, `caption`, as views_step.py
-    wrote on Day 28). -> {views: [{id, bbox, hold, stop, caption, transition_s}], transition_s, chart, story}."""
+    """The views document from a YAML file, a dict, or a polygon file (a `view`/`id` column, `seq`, `hold`, `caption`). -> {views: [{id, bbox, hold, stop, caption, transition_s}], transition_s, chart, story}."""
     doc: dict
     if isinstance(src, dict):
         doc = copy.deepcopy(src)

@@ -12,9 +12,9 @@ Camera (pure functions of the frame number, unit-tested):
             smooth_m, 400 m), at the page's pitch and a zoom that keeps the next lookahead_m in view; constant speed, or by a time_field
   chapters  eased flights between the story chapters' views, with a hold at each
   orbit     a bearing sweep around the centre
-  slider    1.14.0 (Day 11 issue 14): a time-lapse of the page's time slider: the camera holds the page's own view and each period is shown for
+  slider    1.14.0: a time-lapse of the page's time slider: the camera holds the page's own view and each period is shown for
             an equal share of the run (the last held a little longer), its label in the HUD; a 2D or 3D MapLibre page
-  keyframes 1.16.0 (Day 15 issue 1): the timeline's camera keyframes (--timeline T.yaml, or --keyframes cam.json for keyframes alone): a free
+  keyframes 1.16.0: the timeline's camera keyframes (--timeline T.yaml, or --keyframes cam.json for keyframes alone): a free
             camera (eye lon/lat/height above the ground and the point it looks at, through MapLibre's calculateCameraOptionsFromTo) with its
             field of view, or the page's own center/zoom/pitch/bearing; pitch up to 115 degrees; the layers and extrusion opacity each keyframe
             sets (a see-through roof). The eye never goes under 6 m above the ground (issue 12).
@@ -369,7 +369,7 @@ def keyframe_cameras(n: int, fps: float, tl: dict) -> list[dict]:
 
 
 def with_layers(cams: list[dict], mode: str, ctx: dict) -> list[dict]:
-    """1.16.0 (Day 15 issue 4): the layer set each frame shows. The capture used to start on the first story chapter's set whatever the mode;
+    """1.16.0: the layer set each frame shows. The capture used to start on the first story chapter's set whatever the mode;
     now a chapter flight shows each chapter's layers, a keyframe its own (or the last one set), and the rest the page's data layers."""
     every = data_layers(ctx)
     if mode == "chapters":
@@ -388,7 +388,7 @@ CAMERA_PRESETS = {"street": (900.0, 300.0), "neighbourhood": (1500.0, 400.0), "n
 
 
 def camera_distances(camera: str | None, lookahead_m, smooth_m, rail_m) -> tuple[float, float, float | None]:
-    """3.7.0 (B11, Day 23 issue 11): (lookahead_m, smooth_m, rail_m) from a preset (street 900 m, neighbourhood 1,500 m, city 4,000 m) and
+    """3.7.0 (B11): (lookahead_m, smooth_m, rail_m) from a preset (street 900 m, neighbourhood 1,500 m, city 4,000 m) and
     any distance given; the defaults are the 1.x values (1,500 m ahead, 400 m smoothing)."""
     la, sm = CAMERA_PRESETS.get(str(camera or "neighbourhood").lower(), CAMERA_PRESETS["neighbourhood"]) if camera else (1500.0, 400.0)
     if camera and str(camera).lower() not in CAMERA_PRESETS:
@@ -409,7 +409,7 @@ def organizations(credits: str) -> str:
 
 
 def fit_credits(credits: str, wh, tokens: dict, title, date_text) -> tuple[str, str | None]:
-    """3.7.0 (B13, Day 23 issue 13): the credits shortened in steps until they fit the band, before anything blocks: the full line, then the
+    """3.7.0 (B13): the credits shortened in steps until they fit the band, before anything blocks: the full line, then the
     organizations without their products, then the organizations on two lines. -> (text for the band, a note of what was shortened or None)."""
     if not credits:
         return credits, None
@@ -501,7 +501,7 @@ def _inter_ttf(weight: int) -> Path:
 
 def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict, info: dict | None = None, date_text: str | None = None):
     """The overlay drawn on a frame: the title top left, the clock and distance lines under it, the credits along the bottom on a band, and
-    (1.19.0, Day 16 issue 14) the date at the band's right end in the credits' face, as the print map's footer carries it.
+    (1.19.0) the date at the band's right end in the credits' face, as the print map's footer carries it.
     -> (image, placed: {title, lines, credits, date: bool})."""
     from PIL import Image, ImageDraw, ImageFont
     W, H = img.size
@@ -616,7 +616,7 @@ class Capture:
         self.page.goto(Path(page_html).resolve().as_uri() + "?gm-capture=1", wait_until="load")
         self.page.wait_for_function("window.__gmMap && window.__gmMap.loaded()", timeout=timeout_s * 1000)
         self.timeout_s = timeout_s
-        # 1.19.0 (Day 16 issue 17): MapLibre reports a bad layer or filter as an error event, not an exception; the capture collects them
+        # 1.19.0: MapLibre reports a bad layer or filter as an error event, not an exception; the capture collects them
         self.page.evaluate("() => { window.__gmErrors = []; window.__gmMap.on('error', (e) => window.__gmErrors.push(String((e && e.error && e.error.message) || e))); }")
         if self.hooks.get("ready"):              # 1.19.0: the capture's own on_ready, run once the page has settled (its restyle is done)
             self.page.evaluate("() => new Promise((r) => { const m = window.__gmMap; if (m.isStyleLoaded() && !m.isMoving()) r(); else m.once('idle', () => r()); })")
@@ -696,7 +696,7 @@ class Capture:
 
 
 # ------------------------------------------------------------------------------------------------------------------- encoding
-WEB_MB = 15.0                     # 1.19.0 (Day 16 issue 12): an artifact or a post takes a file up to about this size
+WEB_MB = 15.0                     # 1.19.0: an artifact or a post takes a file up to about this size
 WEB_CRFS = (26, 28, 30, 32)
 
 
@@ -802,7 +802,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
     findings: list[dict] = []
     try:
         ctx = cap.context()
-        # 3.7.0 (B10, Day 23 issue 10): a draft's cameras are computed at the FINAL size and shifted once below; computing them at the draft's
+        # 3.7.0 (B10): a draft's cameras are computed at the FINAL size and shifted once below; computing them at the draft's
         # own pixels and then shifting again framed three times the final's area.
         cam_size = SIZES[size] if (quality == "draft" and size in SIZES) else wh
         la, sm, rm = camera_distances(camera, lookahead_m, smooth_m, rail_m)          # 3.7.0 (B11): how close the path camera rides
@@ -811,7 +811,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
         cams = with_layers(cams, mode, ctx)
         notes = []
         if quality == "draft" and size in SIZES and SIZES[size][0] != wh[0]:
-            # 1.19.0 (Day 16 issue 11): page zooms are in pixels, so the 640 px draft framed twice the area of the 1280 px final and looked
+            # 1.19.0: page zooms are in pixels, so the 640 px draft framed twice the area of the 1280 px final and looked
             # right where the final was too wide. The draft is drawn at the final's field of view, scaled down.
             dz = math.log2(wh[0] / float(SIZES[size][0]))
             cams = [({**c, "zoom": float(c["zoom"]) + dz} if isinstance(c.get("zoom"), (int, float)) else c) for c in cams]
@@ -819,7 +819,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
         date_text = date_line(tl, str(ctx["cfg"].get("locale") or "en-US"))
         if hooks and hooks.get("frame"):
             cams = [{**c, "t": round(i / fps, 4)} for i, c in enumerate(cams)]
-        if tl.get("grow"):                               # 1.19.0 (Day 16 issue 16): the layer's blocks rise through their moments
+        if tl.get("grow"):                               # 1.19.0: the layer's blocks rise through their moments
             gd = next((d for d in (ctx["cfg"].get("layers") or []) if d.get("id") == tl["grow"]["layer"]), None)
             if not gd or not gd.get("moments"):
                 raise FlyError(f"timeline grow: layer '{tl['grow']['layer']}' has no moments on this page; build it with extrude.moments", gc.EXIT_USAGE)
@@ -854,7 +854,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
         done, skipped, recomposited, times = 0, 0, 0, []
         frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) else {}
         upto = min(n, WARMUP) if warmup_only else n
-        # 3.7.0 (B12, Day 23 issue 12): a frame is stored twice: as the page drew it (raw_*.png, keyed by its camera) and with the HUD on it
+        # 3.7.0 (B12): a frame is stored twice: as the page drew it (raw_*.png, keyed by its camera) and with the HUD on it
         # (frame_*.png, keyed by the camera and everything the HUD draws: title, credits, date, logo, timeline, size). A resume after a credit
         # changed composites the raw frames again without drawing them again; nothing old is kept by mistake.
         band_credits, band_note = fit_credits(credits, wh, tokens, title if hud_on else None, date_text if hud_on else None)   # 3.7.0 (B13)

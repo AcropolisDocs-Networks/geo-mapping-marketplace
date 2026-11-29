@@ -13,7 +13,7 @@ call waits for a slot rather than failing (MAP-FCC-004 INFO when it waited); a 4
 
 The list returns file ids, names, categories, technologies, states and sizes, never rows. A download over 100 MB needs a confirmed run (map-run
 shows the cost card; MAP-FCC-005). A downloaded zip's CSV is checked against the layout the summary entry declares (MAP-FCC-006: a changed FCC
-layout is never read wrongly). `summary` is the Day 9 table in one command: the "Fixed Broadband Summary by Geography Type" rows for one geography,
+layout is never read wrongly). `summary` is a test map table in one command: the "Fixed Broadband Summary by Geography Type" rows for one geography,
 state, technology, speed tier and residential or business units, as a Parquet table with a geography id ready to join to the library's tracts and
 counties.
 """
@@ -165,7 +165,7 @@ def declared_columns() -> list[str]:
     return [c for c in ((e.get("delivery") or {}).get("columns") or []) if c and not c.endswith("_as_published")]
 
 
-# 2.4.0 (H-10, Day 20 issue 1): the BDC publishes these file kinds as zipped GeoPackages only; a CSV request for one is changed, not refused
+# 2.4.0 (H-10): the BDC publishes these file kinds as zipped GeoPackages only; a CSV request for one is changed, not refused
 GPKG_ONLY = ("hexagon coverage", "raw coverage")
 
 

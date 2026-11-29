@@ -335,11 +335,11 @@ GRID_RAY_CHUNK = 800
 
 def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0, *, cell_m: float | None = None, max_px: int = 2048,
                   target_h_m: float = 0.0, k_factor: float = K_DEFAULT) -> dict:
-    """4.2.0 (Day 25 #6): the ground visible from a point, cell by cell. The surface is read on an azimuthal equidistant grid of `cell_m` cells
+    """4.2.0: the ground visible from a point, cell by cell. The surface is read on an azimuthal equidistant grid of `cell_m` cells
     (default: the DEM's own, coarser only when the grid would pass `max_px` a side), and enough rays are marched that neighbouring rays are
     never more than a cell apart at the edge of the radius, so no strip is filled in between them. -> the same record as `viewshed`, plus
     `mask` (1 visible, 0 not, 255 outside the radius), `transform` and `grid_crs` for a raster, and the visible cells as polygons. A surface
-    with buildings in it (lidar.py surface) gives a view over roofs; one polygon per ray run did not scale to that (Day 25: 15,080 rays)."""
+    with buildings in it (lidar.py surface) gives a view over roofs; one polygon per ray run did not scale to that (080 rays)."""
     import geopandas as gpd
     import shapely
     from pyproj import Transformer

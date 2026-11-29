@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""external_qa: the plugin's checks and paper trail for a still or a video made outside its pipeline (1.16.0, Day 14 issue 13).
+"""external_qa: the plugin's checks and paper trail for a still or a video made outside its pipeline (1.16.0).
 
     map_export.py --external FILE --spec MAP.yaml [--credits-shown "TEXT"] [--out DIR] [--brand SLUG]
 
-Day 14's video was a custom HTML render captured in Playwright, so no brand lint, provenance or QA ran on it. This gives such a file what a
+a test map's video was a custom HTML render captured in Playwright, so no brand lint, provenance or QA ran on it. This gives such a file what a
 pipeline build gets, from the MapSpec that describes its data (the layers' sources, licences and dates):
 
 - the file read back: a PNG or JPEG (size, readable), or an MP4 (H.264, yuv420p, even dimensions: MAP-OUT-013)

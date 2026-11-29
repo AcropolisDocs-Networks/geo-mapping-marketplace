@@ -56,7 +56,7 @@ PARAM_FLAGS = [
     ("--per", "per", "float"), ("--seed", "seed", "int"), ("--bandwidth", "bandwidth", "num_or_text"), ("--classes", "classes", "int"),
     ("--weight", "weight", "text"), ("--to-x", "to_x", "text"), ("--to-y", "to_y", "text"), ("--to-id", "to_id", "text"), ("--bend", "bend", "float"), ("--top", "top", "int"),
     ("--min-value", "min_value", "float"),
-    # 5.5.0 (D26-13): depressions, trace_downstream, sample_along, sea_route
+    # 5.5.0: depressions, trace_downstream, sample_along, sea_route
     ("--dem", "dem", "text"), ("--raster", "raster", "text"), ("--spacing", "spacing", "num_or_text"), ("--min-depth-m", "min_depth_m", "float"),
     ("--min-area-m2", "min_area_m2", "float"), ("--to-field", "to_field", "text"), ("--order-field", "order_field", "text"), ("--cell-deg", "cell_deg", "float"),
     ("--margin-deg", "margin_deg", "float"),
@@ -148,7 +148,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         io_notes += [dict(n.as_dict(), source="other") for n in ro.notes]
         in_findings += [dict(x, message="other: " + x["message"]) for x in dl.lint_data(ro.gdf, assumed=ro.crs_assumed) if not (x["id"] == "MAP-DATA-001" and x["severity"] == "INFO")]
         layers[OTHER_ID] = ro.gdf
-        stem = Path(other).stem                                  # 5.11.0 (Day 28 issue 6): the other layer is also known by its file's name
+        stem = Path(other).stem                                  # 5.11.0: the other layer is also known by its file's name
         if stem and stem != OTHER_ID and stem != Path(src).stem:
             layers[stem] = ro.gdf
         if other_layer and other_layer not in layers:

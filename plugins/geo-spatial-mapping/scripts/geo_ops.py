@@ -758,7 +758,7 @@ def op_concave_hull(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 def op_voronoi(gdf, p: dict, ctx: Ctx) -> OpResult:
     """voronoi {clip_layer | bbox, id_field, extend_km, merge_m, max_km}: best-server cells by straight-line distance (geometry only, no
-    propagation model). 4.1.0 (Day 24, D24-26): merge_m first merges sites closer than that into one (masts of one site), and max_km cuts each
+    propagation model). 4.1.0: merge_m first merges sites closer than that into one (masts of one site), and max_km cuts each
     cell to that distance round its site (a lone site no longer owns the desert)."""
     import geopandas as gpd
     import shapely
@@ -1265,7 +1265,7 @@ WATER_INDEXES = ("ndwi", "mndwi")
 def op_water(gdf, p: dict, ctx: Ctx) -> OpResult:
     """water {raster: path | imagery id, dates, index: ndwi|mndwi, threshold: 0, min_area: 0.05 km2, field: water_km2}: the water inside each polygon.
 
-    5.10.0 (Day 27 issue 7). Each polygon (an area to measure: a lake's region, a basin) becomes the water inside it, read from a water index:
+    5.10.0. Each polygon (an area to measure: a lake's region, a basin) becomes the water inside it, read from a water index:
     a GeoTIFF of one band (NDWI or MNDWI from imagery.py, or any index where water is above `threshold`), or a library imagery entry read for
     the polygons' window with `dates` (product ndwi, or mndwi). Cells above the threshold are drawn as polygons on the raster's own grid,
     patches under `min_area` dropped (a field pond, a shadow), and what is left kept inside the polygon, with `field` its geodesic area,
@@ -1636,8 +1636,7 @@ def op_split_by(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 
 def op_thin_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """thin_lines {cell, max_per_cell, rank_field, keep_share}: a dense line network thinned for its scale (Day 14 issue 5: Roman roads round
-    Rome drew as a blob). Lines go in rank order (rank_field, highest first, else longest); a line is kept while at least keep_share of the
+    """thin_lines {cell, max_per_cell, rank_field, keep_share}: a dense line network thinned for its scale. Lines go in rank order (rank_field, highest first, else longest); a line is kept while at least keep_share of the
     grid cells it passes through still hold fewer than max_per_cell kept lines"""
     import numpy as np
     _require_crs(gdf, "thin_lines")
@@ -1679,7 +1678,7 @@ def op_thin_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 def op_reconcile(gdf, p: dict, ctx: Ctx) -> OpResult:
     """reconcile {layer, tolerance, threshold, field, overrides}: the share of each feature inside another layer whose edges disagree with
-    it (two sources of one boundary, Day 14 issue 3), the other layer widened by `tolerance` first; `<field>` the share and `<field>_in` the
+    it (two sources of one boundary), the other layer widened by `tolerance` first; `<field>` the share and `<field>_in` the
     share at or over threshold; overrides {id: true|false} set a feature by hand, and are listed in provenance"""
     import shapely
     _require_crs(gdf, "reconcile")
@@ -1777,7 +1776,7 @@ HOT_SPOT_SHARE = 0.02          # 2.1.0: one location holding more than this shar
 
 
 def density_levels(z, peak: float, floor: float, k: int, scale: str):
-    """The k+1 band edges of a density surface (2.1.0, Day 19 issue 4): from floor x peak to the peak, spaced linearly (1.17.0), on a square
+    """The k+1 band edges of a density surface (2.1.0): from floor x peak to the peak, spaced linearly (1.17.0), on a square
     root or a log scale (a few dense spots no longer push everything else into the lowest band), or at quantiles of the drawn cells."""
     lo = floor * peak
     if scale == "sqrt":
@@ -1800,8 +1799,7 @@ def density_levels(z, peak: float, floor: float, k: int, scale: str):
 
 
 def _location_weights(x, y, cap: int) -> tuple[np.ndarray, dict]:
-    """Each location (the same point to 1 m) counted at most `cap` times: weight min(1, cap / n) on its n points (2.1.0, Day 19: two addresses
-    with 615 and 577 reports made bullseyes). -> (weights, {kept share, locations capped})."""
+    """Each location (the same point to 1 m) counted at most `cap` times: weight min(1, cap / n) on its n points (2.1.0). -> (weights, {kept share, locations capped})."""
     key = np.round(x).astype(np.int64) * 1_000_003 + np.round(y).astype(np.int64)
     _u, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
     n = cnt[inv].astype(float)
@@ -1812,7 +1810,7 @@ def _location_weights(x, y, cap: int) -> tuple[np.ndarray, dict]:
 def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
     """density_surface {bandwidth, cell, classes, weight, floor, cap, scale, peak, within, outside, by}: many points become a kernel density
     surface cut into `classes` bands (1.17.0, map type density surface): polygons with `band` (1 lowest), `density_min` and `density_max`
-    (per km2) and `band_label`. 2.1.0 (Day 19): `cap` counts each location at most N times; `scale` spaces the bands (linear, sqrt, log,
+    (per km2) and `band_label`. 2.1.0: `cap` counts each location at most N times; `scale` spaces the bands (linear, sqrt, log,
     quantile); `peak` fixes the top of the scale (per km2) so separate maps share it; `within` keeps the bands inside another layer (the land)
     and `outside` cuts another layer out (the water); `by` makes one surface per value of a column (a month, a year) on one shared set of
     band edges, each row carrying that value. 2.3.0: `smooth: true` draws it as a smooth heat map: classes x SMOOTH_STEPS_PER_CLASS fine bands
@@ -1931,7 +1929,7 @@ def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
             rows.append({**({by: v} if by is not None else {}), "band": i + 1, "density_min": round(lo, 4), "density_max": round(hi, 4), "band_label": names[i]})
             geoms.append(g)
     out = gpd.GeoDataFrame(rows, geometry=geoms, crs=crs)
-    # the land: kept inside one layer, another cut out (2.1.0, Day 19 issue 3: two helper layers and two more ops did this by hand)
+    # the land: kept inside one layer, another cut out (2.1.0)
     for key_, how in (("within", "inside"), ("outside", "outside")):
         if p.get(key_):
             other = ctx.other(p[key_], "density_surface")
@@ -2125,7 +2123,7 @@ def _multi_source(n: int, ea, eb, ew, sources, offsets=None):
         return dist
 
 
-ENTRY_SPACING_M = 40.0      # 5.11.0 (B2, Day 28 #5): a park is entered anywhere along its edge, sampled this often
+ENTRY_SPACING_M = 40.0      # 5.11.0 (B2): a park is entered anywhere along its edge, sampled this often
 
 
 def _walk_edges(left, sites, speed_ms: float, snap_m: float, tol: float, entry: str = "centroid", spacing_m: float = ENTRY_SPACING_M):
@@ -2205,7 +2203,7 @@ def _walk_minutes(left, sites, crs, speed_ms: float, snap_m: float, tol: float, 
 
 def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     """network_nearest {sites, speed_kmh: 4.5, snap_m: 25, bands: [5, 10, 15], field: walk_min, compare}: the walk along this line layer to the
-    nearest of `sites` (multi-source Dijkstra on the lines' shared vertices, offline, any number of sites; Day 21's walk to 26 fountains),
+    nearest of `sites` (multi-source Dijkstra on the lines' shared vertices, offline, any number of sites),
     in minutes per line, with a band label; `compare` (a second sites layer) adds the minutes with both and `changed` where the band moves."""
     import numpy as np
     _require_crs(gdf, "network_nearest")
@@ -2229,7 +2227,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     sp = speed / 3.6
     split = str(p.get("split") or "").lower() in ("segments", "true", "yes", "1")
     if split:
-        # 3.4.0: one row per segment between two vertices (Day 21's 121,786 pieces), so a long street changes colour where its walk does
+        # 3.4.0: one row per segment between two vertices (786 pieces), so a long street changes colour where its walk does
         import geopandas as gpd
         em, eseg, eg, _ew, snapped, total = _walk_edges(left, _in_measure(sites, crs), sp, snap_m, tol, entry, spacing)
         attrs = left.drop(columns=[left.geometry.name]).iloc[eseg].reset_index(drop=True)
@@ -2299,7 +2297,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 def op_network_distance(gdf, p: dict, ctx: Ctx) -> OpResult:
     """network_distance {from: layer | [lon, lat], snap_m: 400, densify_m: 25, join_m: 3, gap_m: 0, speed_kmh, field: dist}: how far along this
-    line layer each line is from the nearest source (4.1.0, Day 24 D24-25: water from Granite Reef Dam through the canals). Each line gets
+    line layer each line is from the nearest source (4.1.0). Each line gets
     `{field}_start_m` and `{field}_end_m` (its nearest and farthest point along the network) and, with speed_kmh, `arrive_h` (hours to its
     start). Lines no source reaches have none. gap_m ties a line end to a line it stops short of (a branch drawn a few metres off)."""
     import geopandas as gpd
@@ -2384,7 +2382,7 @@ def light_budget(a, b, rtt_a_ms: float, rtt_b_ms: float, n: float = FIBRE_INDEX,
 
 def op_light_budget(gdf, p: dict, ctx: Ctx) -> OpResult:
     """light_budget {a: [lon, lat], b: [lon, lat], rtt_a_ms, rtt_b_ms, n: 1.468, overhead_ms: 0}: the ellipse of every place a packet could have
-    passed between two hops of a traceroute in the time between them (4.1.0, Day 24 D24-27). One polygon in the two-point equidistant CRS
+    passed between two hops of a traceroute in the time between them (4.1.0). One polygon in the two-point equidistant CRS
     centred on the two hops; draw the map in that CRS (crs.display) and the ellipse, even round a pole, is drawn whole."""
     import geopandas as gpd
     for k in ("a", "b", "rtt_a_ms", "rtt_b_ms"):
@@ -2422,7 +2420,7 @@ def _band_names(k: int) -> list[str]:
 
 
 
-# --------------------------------------------------------------------------- 5.5.0 (D26-13): water ops (water_ops.py)
+# --------------------------------------------------------------------------- 5.5.0: water ops (water_ops.py)
 
 def op_depressions(gdf, p: dict, ctx: Ctx) -> OpResult:
     """depressions {dem, min_depth_m, min_area_m2}: the closed hollows of a DEM inside the layer's areas (sink fill), with depth, area, volume"""
@@ -2499,7 +2497,7 @@ def op_sea_route(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 
 def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """5.12.0 (B4, Day 28 trace #47 to #158): class_share {by, within: bbox [w, s, e, n] | layer id, measure: length | area | count, name_field}:
+    """5.12.0 (B4): class_share {by, within: bbox [w, s, e, n] | layer id, measure: length | area | count, name_field}:
     the share of each class of `by` inside each area (or one box), measured in metres. One row per area with share_<class> columns and the
     total; the same numbers in the provenance's `stats`, which gmap.py data derive keeps beside the file, so a caption or a beat reads its
     number from data the job recorded ("Capitol Hill: 80% of streets under 5 minutes") and not from a script of its own."""
@@ -2617,7 +2615,7 @@ OPS = {
 
 NEEDS_LAYER = {"clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest",
                "count_in", "sum_in", "population_covered", "coverage_share", "split_by", "reconcile"}
-# 1.16.0 (Day 14 issue 9): the ops that union or overlay geometry; their input is repaired first when it is invalid, so a GEOS
+# 1.16.0: the ops that union or overlay geometry; their input is repaired first when it is invalid, so a GEOS
 # TopologyException (Natural Earth's 50 m land raised one) is never what a person sees
 TOPO_OPS = {"clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "dissolve", "split_by", "reconcile", "massing",
             "fill_holes", "count_in", "sum_in", "population_covered", "coverage_share", "overlap"}

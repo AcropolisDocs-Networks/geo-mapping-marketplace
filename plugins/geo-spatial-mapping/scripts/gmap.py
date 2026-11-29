@@ -275,7 +275,7 @@ def geography_of(brief: dict) -> str | None:
 
 
 def geography_again(brief: dict) -> tuple[str | None, str]:
-    """5.11.0 (Day 28 issue 1): the geography once more, and why there is none: a place the resolver does not know, or a package missing
+    """5.11.0: the geography once more, and why there is none: a place the resolver does not know, or a package missing
     here (the brief can run before map-doctor has installed the map packages, and the lookup's import error was swallowed)."""
     missing = []
     for mod in ("geopandas", "pyproj", "shapely"):
@@ -312,7 +312,7 @@ def cmd_brief(a) -> int:
     if a.region:
         import recipe
         brief["region"] = recipe.region_block(a.region)
-    # 5.5.0 (D26-14): --title is text the model wrote (checked by map-text); --title-supplied is the person's own words (left as given)
+    # 5.5.0: --title is text the model wrote (checked by map-text); --title-supplied is the person's own words (left as given)
     supplied = []
     for k in ("title", "subtitle", "tagline"):
         mine, theirs = getattr(a, k), getattr(a, f"{k}_supplied", None)
@@ -399,7 +399,7 @@ def cmd_sources(a) -> int:
     tdoc = themes.load()
     geo = job.get("geography")
     why_none = ""
-    if not geo:                                           # 5.11.0 (Day 28 issue 1): the brief may have run before the map packages were here
+    if not geo:                                           # 5.11.0: the brief may have run before the map packages were here
         geo, why_none = geography_again(job["brief"])
         if geo:
             job["geography"] = geo
@@ -493,7 +493,7 @@ def catalog_lines(job: dict, n: dict, sheet: dict) -> list[str]:
         place_text = str((b.get("region") or {}).get("place") or "") if isinstance(b.get("region"), dict) else str(b.get("place_name") or "")
         res = cs.search(words, "auto", window_of(job), 5, geography=job.get("geography"), region=place_text or None,
                         place=place_text.split(",")[0].strip() or None)
-    except ModuleNotFoundError as ex:                 # 5.11.0 (J20, Day 28 #7): the missing package named, and the one fix
+    except ModuleNotFoundError as ex:                 # 5.11.0 (J20): the missing package named, and the one fix
         return [f"  the catalogs were not searched: the package {ex.name or str(ex)} is not installed here. Run map-doctor "
                 f"(doctor.py --fix --quick) once, then sources --search again"]
     except Exception as ex:  # noqa: BLE001 - the library's sheet stands on its own
@@ -628,7 +628,7 @@ def cmd_choose(a) -> int:
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
         out(L)
         return EXIT_PERSON
-    open_ = [x["theme"] for x in job["needs"] if x.get("status") not in ("chosen", "declined")]     # 5.11.0 (Day 28 issue 3)
+    open_ = [x["theme"] for x in job["needs"] if x.get("status") not in ("chosen", "declined")]     # 5.11.0
     out(L + ([f"  still to choose: {', '.join(open_)}"] if open_ else next_lines("data")))
     return gc.EXIT_OK
 
@@ -663,7 +663,7 @@ def cmd_need(a) -> int:
         e = {"theme": name, "answer": None}
         job["enrich"].append(e)
     e.update(answer="declined", why=a.why.strip())
-    # 5.5.0 (D26-16): a need the brief or the intent added is declined too; compose used to stop on it ("no source is taken for")
+    # 5.5.0: a need the brief or the intent added is declined too; compose used to stop on it ("no source is taken for")
     for n in job["needs"]:
         if n["theme"] == name and n.get("status") != "chosen":
             n.update(status="declined", why=a.why.strip())
@@ -678,7 +678,7 @@ SERVES_BOTH = {"elevation": "bathymetry", "bathymetry": "elevation"}
 
 
 def _one_choice_serves(job: dict) -> list[str]:
-    """5.5.0 (D26-16): an entry on both sheets (GEBCO holds land and sea floor) chosen for one need serves the other, which is then not open."""
+    """5.5.0: an entry on both sheets (GEBCO holds land and sea floor) chosen for one need serves the other, which is then not open."""
     said = []
     try:
         import themes
@@ -754,7 +754,7 @@ def _kind_of_entry(e: dict) -> str | None:
     if dl.get("cog") or dl.get("raster") or dl.get("stac") or "geotiff" in str(dl.get("format") or "").lower() or ".population.ghsl" in str(e.get("id")) or ".population.hrsl" in str(e.get("id")):
         return "raster"                                   # 5.2.0: a library raster is drawn as a raster layer
     if ".building." in str(e.get("id")) or "footprint" in str(e.get("title") or "").lower():
-        return "polygon"                                  # 5.11.0 (Day 28 issue 16): footprints are areas, whatever level they are tagged
+        return "polygon"                                  # 5.11.0: footprints are areas, whatever level they are tagged
     lv = " ".join(str(x) for x in ((e.get("tags") or {}).get("level") or []))
     if "site" in lv:
         return "point"
@@ -763,7 +763,7 @@ def _kind_of_entry(e: dict) -> str | None:
 
 
 def _parquet_kind(path: Path) -> str | None:
-    """5.11.0 (Day 28 issue 16): a GeoParquet file's kind from its own `geo` metadata (geometry_types), whatever its name says."""
+    """5.11.0: a GeoParquet file's kind from its own `geo` metadata (geometry_types), whatever its name says."""
     try:
         with open(path, "rb") as fh:
             if fh.read(4) != b"PAR1":
@@ -794,7 +794,7 @@ def _kind_of_file(path: Path, layer: str | None = None) -> str | None:
         info = pyogrio.read_info(str(path), layer=layer) if layer else pyogrio.read_info(str(path))
         g = str(info.get("geometry_type") or "").lower()
         if not any(w in g for w in ("point", "line", "polygon")) and info.get("geometry_type") is not None:
-            # 5.10.0 (Day 27 issue 8): a file that mixes Polygon and MultiPolygon (or points and multipoints) reports the type Unknown;
+            # 5.10.0: a file that mixes Polygon and MultiPolygon (or points and multipoints) reports the type Unknown;
             # its kind is read from the features themselves
             kinds = {("line" if "line" in t else t) for t in _sample_types(path, layer)}
             g = next(iter(kinds)) if len(kinds) == 1 else ""             # points and polygons in one file are two layers, not one
@@ -882,7 +882,7 @@ def data_plan(job: dict) -> list[dict]:
                          + (", dates: START/END" if st.get("cloud_property") else "") + "}); before it, the scenes and what the read would cost: "
                          f'python3 "$GMAP_ROOT/scripts/imagery.py" plan {n["chosen"]} --bounds={box}' + (" --dates 2024-06-01/2024-09-30" if st.get("cloud_property") else "")})
         elif isinstance((e.get("delivery") or {}).get("cog"), dict) and not isinstance((e.get("delivery") or {}).get("window"), dict):
-            # 5.5.0 (D26-40, D26-12): a cloud-optimized raster is read by raster_fetch.py, not window_read.py (which said "no delivery.window block")
+            # 5.5.0: a cloud-optimized raster is read by raster_fetch.py, not window_read.py (which said "no delivery.window block")
             b = job["brief"].get("bbox")
             box = ",".join(f"{float(v):g}" for v in b) if b else "W,S,E,N"
             plan.append({"need": n["theme"], "how": "raster", "says": f"a raster read for the map's window by byte range: "
@@ -955,7 +955,7 @@ def cmd_data(a) -> int:
         lic = "; ".join(sorted({d["provenance"]["license"] for d in parents})) or "as its sources"
         src = "Derived (" + a.do + ") from " + (" and ".join(d["provenance"]["source"] for d in parents) or Path(a.src).name)
         p = Path(a.out)
-        # 5.11.0 (Day 28, eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
+        # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
         ops_rec = [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])]
         pr = rep.get("provenance") or {}
@@ -974,7 +974,7 @@ def cmd_data(a) -> int:
             raise JobError(f"{a.script} is not a file here")
         ins = [Path(x) for x in a.src_many or []]
         outs, out_roles = [], []
-        for x in a.out_many or []:                          # 5.5.0 (D26-02): --out FILE[:role]; a Windows drive letter is never a role
+        for x in a.out_many or []:                          # 5.5.0: --out FILE[:role]; a Windows drive letter is never a role
             head, sep, role = str(x).rpartition(":")
             if sep and role in STEP_ROLES and head:
                 outs.append(Path(head))
@@ -988,7 +988,7 @@ def cmd_data(a) -> int:
         body = sp.read_text(encoding="utf-8", errors="replace")
         libs = sorted({m for m in re.findall(r"^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)", body, re.M) if m in GEO_LIBS})
         before = {str(p): sha256(p) for p in ins}
-        # 5.5.0 (D26-39): the contract. The script gets its inputs and outputs as JSON lists in GMAP_STEP_IN, GMAP_STEP_OUT and
+        # 5.5.0: the contract. The script gets its inputs and outputs as JSON lists in GMAP_STEP_IN, GMAP_STEP_OUT and
         # GMAP_STEP_SIDECAR (absolute paths, in the order given), so it needs no hard-coded path; anything after -- is passed on as is.
         env = {**os.environ, "GMAP_STEP_IN": json.dumps([str(p.resolve()) for p in ins]), "GMAP_STEP_OUT": json.dumps([str(p.resolve()) for p in outs]),
                "GMAP_STEP_SIDECAR": json.dumps([str(p.resolve()) for p in sidecars]), "GMAP_JOB": job["id"]}
@@ -1069,7 +1069,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     asks = []
     for x in job.get("asks") or []:
         if not _schema_has(x["set"]):
-            # 5.11.0 (Day 28 issue 4): an ask the MapSpec has no field for (walk_bands, a note) is kept with the person's words only;
+            # 5.11.0: an ask the MapSpec has no field for (walk_bands, a note) is kept with the person's words only;
             # written as a root key it made the schema refuse the whole MapSpec (MAP-SPEC-001)
             asks.append({"set": x["set"], "words": x["words"]})
             continue
@@ -1095,7 +1095,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             policy._set(spec, "terrain.source", d["path"] if d else rs_name)
             if d:
                 used.add(d["name"])
-                if d.get("ref"):                         # 5.5.0 (D26-09): the file is the library entry's, and is credited to it
+                if d.get("ref"):                         # 5.5.0: the file is the library entry's, and is credited to it
                     policy._set(spec, "terrain.entry", d["ref"])
                 if d.get("provenance") and d.get("door") != "library fetch":
                     policy._set(spec, "terrain.provenance", d["provenance"])
@@ -1103,7 +1103,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         if d is None and n.get("needs_computer"):
             continue
         if d is not None and _is_input_of_later(job, d):
-            used.add(d["name"])                             # 5.11.0 (Day 28 issue 4): the fetched file fed a step or an op; its result is drawn
+            used.add(d["name"])                             # 5.11.0: the fetched file fed a step or an op; its result is drawn
             continue
         e = _entry(n["chosen"]) or {}
         kind = (d or {}).get("kind") or _kind_of_entry(e)
@@ -1123,7 +1123,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         if _is_input_of_later(job, d):
             continue                                        # an input of a later step: the result is drawn, not the input
         kind = d.get("kind")
-        if d.get("sidecar") or kind is None:                # 5.5.0 (D26-02): a file with no geometry is never a layer
+        if d.get("sidecar") or kind is None:                # 5.5.0: a file with no geometry is never a layer
             continue
         if d.get("door") == "registered step":              # its role is what it is (raster, not the intent's hillshade), unless the step said
             role = d.get("role") or ROLE_OF.get(kind) or "polygons"
@@ -1260,7 +1260,7 @@ def cmd_compose(a) -> int:
 
 
 def cmd_adopt(a) -> int:
-    """5.5.0 (D26-38): a MapSpec written by hand is registered with the job as it is (compose would write over it); its deviations from the
+    """5.5.0: a MapSpec written by hand is registered with the job as it is (compose would write over it); its deviations from the
     standing rules are computed and said, like compose's."""
     job = load(a.job)
     path = Path(a.spec).expanduser()
@@ -1392,7 +1392,7 @@ def _run_build(job: dict, extra: list[str]) -> tuple[int, dict | None, str]:
         except (OSError, ValueError):
             res = None
     if res is None and rc.returncode != gc.EXIT_OK:
-        # 5.5.0 (D26-17): a build that stopped before its result file always says why. On a lint stop the MapSpec's findings are printed,
+        # 5.5.0: a build that stopped before its result file always says why. On a lint stop the MapSpec's findings are printed,
         # BLOCK first (a draft used to exit 3 and print nothing), then the tail of what the build itself said.
         extra_lines = lint_lines(spec) if rc.returncode == gc.EXIT_LINT else []
         tail = (rc.stderr or "").strip()[-1500:]
@@ -1401,7 +1401,7 @@ def _run_build(job: dict, extra: list[str]) -> tuple[int, dict | None, str]:
 
 
 def lint_lines(spec: Path) -> list[str]:
-    """The MapSpec's own findings as lines, BLOCK first (5.5.0, D26-17)."""
+    """The MapSpec's own findings as lines, BLOCK first (5.5.0)."""
     try:
         sys.path.insert(0, str(HERE.parent / "lints"))
         import mapspec_lint
@@ -1484,7 +1484,7 @@ def cold_packet(job: dict, pictures: list[Path]) -> dict | None:
 
 
 def picture_sha(p: Path | None) -> str | None:
-    """The draft picture's hash: a cold read belongs to the picture it read (5.5.0, D26-07)."""
+    """The draft picture's hash: a cold read belongs to the picture it read (5.5.0)."""
     try:
         return hashlib.sha256(Path(p).read_bytes()).hexdigest()[:16] if p else None
     except OSError:
@@ -1496,7 +1496,7 @@ def last_cold_packet(job: dict) -> dict | None:
 
 
 def cold_is_stale(job: dict) -> bool:
-    """True when the cold read came back for a picture other than the latest draft's (5.5.0, D26-07)."""
+    """True when the cold read came back for a picture other than the latest draft's (5.5.0)."""
     cr = job.get("cold_read") or {}
     if not cr.get("made"):
         return False
@@ -1505,7 +1505,7 @@ def cold_is_stale(job: dict) -> bool:
 
 
 def spec_message(job: dict) -> str:
-    """The message the map now carries: the MapSpec's, else the brief's (5.5.0, D26-07: the cold read is compared with the current one)."""
+    """The message the map now carries: the MapSpec's, else the brief's (5.5.0)."""
     try:
         m = str((gc.load_mapspec(Path(job["spec"])) or {}).get("message") or "").strip() if job.get("spec") else ""
     except Exception:  # noqa: BLE001
@@ -1550,7 +1550,7 @@ def cmd_draft(a) -> int:
         rec["picture"] = str(pic)
         rec["picture_sha"] = sha = picture_sha(pic)
         L += ["", f"Look at: {pic}" + (f"  and  {mute}" if mute else "")]
-        # 5.5.0 (D26-07, E-01): the cold read is made on the draft about to be built. A new picture gets a new packet; a cold read of an
+        # 5.5.0 (E-01): the cold read is made on the draft about to be built. A new picture gets a new packet; a cold read of an
         # earlier picture is marked stale (it used to be made once, on draft 1, and never again).
         prev = last_cold_packet(job)
         changed = bool(prev and prev.get("picture_sha") != sha)
@@ -1623,7 +1623,7 @@ def cmd_build(a) -> int:
         return gc.EXIT_SERVICE
     code, res, digest = _run_build(job, ["--formats", a.formats] + (["--strict"] if a.strict else []) + (["--px", a.px] if getattr(a, "px", None) else []))
     L = pl + [digest]
-    if cold_is_stale(job):           # 5.5.0 (D26-07): said, not refused; the evaluation stays observe only
+    if cold_is_stale(job):           # 5.5.0: said, not refused; the evaluation stays observe only
         L += ["", "WARN the cold read is stale: it read an earlier draft. gmap.py draft --cold makes a packet for the latest picture."]
     rec = {"at": now(), "exit": code, "formats": a.formats}
     if res is not None:

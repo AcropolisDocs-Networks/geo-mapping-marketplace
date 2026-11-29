@@ -82,7 +82,7 @@ def cached_path(entry: dict, variant: str | None = None) -> Path | None:
 
 
 def fill_template(t: str, variant: str, entry_id: str = "") -> str:
-    """4.1.0 (Day 24, D24-01): put the variant into every named field of a url_template, whatever the field is called ({statefp}, {st},
+    """4.1.0: put the variant into every named field of a url_template, whatever the field is called ({statefp}, {st},
     {variant}, {mcc}). Before, only the three state names were filled, so OpenCelliD's `{mcc}` raised a bare KeyError: 'mcc'."""
     import string
     fields = [f for _, f, _, _ in string.Formatter().parse(t) if f]
@@ -388,7 +388,7 @@ def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = N
     except Exception:  # noqa: BLE001
         dem = False
     if dem or str(e.get("type") or "") in ("terrain", "dem"):
-        # 2.4.0 (T-02, Day 20 issue 12): a DEM is not a vector file to cache; the build fetches it for its own window (terrain_fetch.dem_for)
+        # 2.4.0 (T-02): a DEM is not a vector file to cache; the build fetches it for its own window (terrain_fetch.dem_for)
         raise FetchError(f"{entry_id} is an elevation model: DEM entries are fetched for a window by the build (role: hillshade, terrain: "
                          "{on: true}), not cached ahead; to fetch one for a box run terrain_fetch.py fetch --bbox W,S,E,N", gc.EXIT_USAGE, "MAP-TER-007")
     if d.get("tool") == "earthdata":                     # 3.2.0: NASA Earthdata needs a box, dates and the person's agreement to a download plan
@@ -925,7 +925,7 @@ STATE_COLUMNS = ("STATEFP", "STATEFP20", "STATEFP10", "STATE_FIPS", "STATE", "ST
 
 
 def _national_file(entry: dict) -> bool:
-    """One file for the whole country, with no per-state address (5.11.0, Day 28 trace F-3: --variant was refused for it)."""
+    """One file for the whole country, with no per-state address (5.11.0)."""
     d = entry.get("delivery") or {}
     return not d.get("url_template") and not isinstance(d.get("files"), dict) and not d.get("variant_required") and not d.get("remote_members")
 

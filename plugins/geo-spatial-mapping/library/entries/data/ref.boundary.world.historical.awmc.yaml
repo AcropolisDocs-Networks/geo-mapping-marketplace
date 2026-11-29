@@ -39,7 +39,7 @@ tags:
   quality:
   - authoritative
 use_when:
-- 'A map of the Roman world (Day 14: the Empire of AD 117 and its roads): github_fetch.py get AWMC/geodata "Cultural-Data/political_shading/roman_empire_ce_117_extent/roman_empire_ce_117_extent.geojson"
+- 'A map of the Roman world: github_fetch.py get AWMC/geodata "Cultural-Data/political_shading/roman_empire_ce_117_extent/roman_empire_ce_117_extent.geojson"
   --out data/rome_117.geojson; roads are Cultural-Data/roads/roads.geojson.'
 - 'Other layers in Cultural-Data: political_shading (roman_empire_bce_60, roman_empire_ce_200_extent, roman_empire_ce_200_provinces, roman_empire_provinces
   post_diocletian, senatorial_province, alexanders_empire, persian_extent, hasmonean, herod), aqueducts, canals, walls, urban_areas, regional_name_linework;
@@ -87,4 +87,4 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-15'
-    note: 'New (1.16.0, Day 14 issue 2): the licence read in the README; the Cultural-Data file list read through github_fetch (a sparse clone).'
+    note: 'New (1.16.0): the licence read in the README; the Cultural-Data file list read through github_fetch (a sparse clone).'

@@ -69,7 +69,7 @@ def check_001(plan, rendered=None) -> list[dict]:
                                    f"simulation (closest {worst[0]} and {worst[1]}, difference {worst[2]}); hatch patterns tell them apart", weak[:6]))
                 continue
             swap = ""
-            if l.palette_kind == "categorical":                   # 1.14.0 (Day 13 issue 6): name a brand colour that would part the closest pair
+            if l.palette_kind == "categorical":                   # 1.14.0: name a brand colour that would part the closest pair
                 import cartographic_lint as cl_
                 alt = cl_.brand_alternative(plan.tokens, [c for c in l.colors if c.upper() != str(worst[1]).upper()], MIN_CVD_DELTA_E["categorical"])
                 if alt:

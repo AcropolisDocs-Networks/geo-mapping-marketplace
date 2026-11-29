@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""timeline: one video timeline for the flythrough and the map videos (1.16.0, Days 13 to 15 of the #30DayMapChallenge).
+"""timeline: one video timeline for the flythrough and the map videos (1.16.0).
 
     map_export.py --flythrough PAGE.html --timeline T.yaml ...     camera keyframes, story line, counters, poster frame, end hold, logo
     map_export.py --events MAP.yaml --timeline T.yaml ...          the same over a print map, plus per-feature events on a polygon layer
     map_export.py --story MAP.yaml --timeline T.yaml ...           a print-map story video with no point events (events_anim, no --layer)
 
-Days 13, 14 and 15 each built their video outside the plugin (a pycairo overlay, an HTML render(t) captured in Playwright, a free-camera
+a test map each built their video outside the plugin (a pycairo overlay, an HTML render(t) captured in Playwright, a free-camera
 driver). This file is the timeline they needed, read by flythrough.py and events_anim.py alike. Every function here is a pure function of the
 time t in seconds, so a frame can be redrawn alone (--resume) and the tests need no browser.
 
@@ -40,15 +40,15 @@ A timeline (YAML or JSON; every key optional):
   grow: {layer: bars, start: 3, end: 19}   1.19.0: an extruded layer built with extrude.moments rises through its moments (flythrough);
                                      1.20.0: its classes recolour as the values grow (recolor: false keeps the final colours)
   clock: [["2023-02-05", 0], ["2023-02-08", 6], ["2023-02-11", 22], ["2023-03-15", 40]]
-                                     3.4.0 (Day 21 Antakya #7): real time to video time, piecewise linear (slow motion through a burst). Then
+                                     3.4.0: real time to video time, piecewise linear (slow motion through a burst). Then
                                      a story line may say `at: 2023-02-08` instead of start, a counter's keys may be [real time, value], a
                                      feature event's t may be a real time, and a reveal's times are read through it
   counters: [{format: date, pattern: "%-d %B %Y", position: top-right}]
                                      3.4.0 (#6): a date counter shows the clock's real time at t (no keys needed)
   values: {layer: cells, columns: [u00, ..., u23], interpolate: cubic, cyclic: true, sparkline: {label: ...}}
-                                     4.1.0 (Day 24): a polygon layer's colour through time, smoothly (motion.py)
+                                     4.1.0: a polygon layer's colour through time, smoothly (motion.py)
   flow: {layer: canals, from: [lon, lat], gap_m: 120, arrive_s: 20, speed_kmh: 3.24}
-                                     4.1.0 (Day 24): water, traffic or a signal moving along a line layer from its source (motion.py)
+                                     4.1.0: water, traffic or a signal moving along a line layer from its source (motion.py)
   top: auto | true | false | {layers: [sites]}
                                      4.1.0: the map's furniture drawn over the moving layers (auto: with values or flow); layers: data
                                      layers drawn over them too (masts over moving cells)
@@ -59,7 +59,7 @@ A timeline (YAML or JSON; every key optional):
                                      from an id raster, class colours, each new feature flashing in the label colour, keyed "Just added"
 
 The camera is never put under min_eye_m (6 m) above the ground: MapLibre clips the ground nearer than its near plane, so a 3 m street-level
-eye showed the page background (Day 15 issue 12). A finding names each keyframe raised.
+eye showed the page background. A finding names each keyframe raised.
 """
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ import re
 from pathlib import Path
 
 FADE_S = 0.45
-READ_S_PER_CHAR = 0.06       # 5.5.0 (D26-32): a story line with no end stays its reading time (60 ms a character, at least READ_MIN_S)
+READ_S_PER_CHAR = 0.06       # 5.5.0: a story line with no end stays its reading time (60 ms a character, at least READ_MIN_S)
 READ_MIN_S = 2.5
 POSTERS = ("first", "last", "none", "preview")
 MIN_EYE_M = 6.0
@@ -149,7 +149,7 @@ def load(src, *, duration: float | None = None) -> dict:
            "poster": str(d.get("poster") or "none"), "poster_set": d.get("poster") is not None, "poster_hold": max(0.0, float(d.get("poster_hold", 1.2))),
            "poster_dissolve": max(0.0, float(d.get("poster_dissolve", 0.6))), "logo": d.get("logo", True) is not False,
            "min_eye_m": float(d.get("min_eye_m", MIN_EYE_M)), "findings": [],
-           "date": d.get("date", "auto")}               # 1.19.0 (Day 16 issue 14): the date in the credits band: auto, off or a text
+           "date": d.get("date", "auto")}               # 1.19.0: the date in the credits band: auto, off or a text
     if out["poster"] not in POSTERS and poster_seconds(out["poster"]) is None:
         # 5.5.0 (MEDIUM-3): preview (the route drawn faint with the title, no end state) or a second of the video, besides first, last, none
         raise TimelineError(f"poster is first, last, preview, none or a time in seconds, not '{out['poster']}'")
@@ -161,7 +161,7 @@ def load(src, *, duration: float | None = None) -> dict:
     out["keyframes"] = _keyframes(d.get("keyframes") or [], out)
     out["features"] = _features(d.get("features"), out["clock"]) if d.get("features") else None
     out["grow"] = _grow(d["grow"]) if d.get("grow") else None
-    import motion                                     # 4.1.0 (Day 24): values through time, flow along lines, the furniture on top
+    import motion                                     # 4.1.0: values through time, flow along lines, the furniture on top
     try:
         out["values"] = motion.load_values(d["values"], dur) if d.get("values") else None
         out["flow"] = motion.load_flow(d["flow"], dur) if d.get("flow") else None
@@ -174,7 +174,7 @@ def load(src, *, duration: float | None = None) -> dict:
         top = top.get("on", True)
     out["top"] = bool(out["values"] or out["flow"]) if top in ("auto", None) else bool(top)
     out["findings"] += caption_repeats(out)
-    import heat_anim                                  # 2.1.0 (Day 19 video issue 15): bars and a line, the current row marked
+    import heat_anim                                  # 2.1.0: bars and a line, the current row marked
     try:
         out["chart"] = heat_anim.load_chart(d.get("chart"), base=_base_dir)        # 5.8.0: a chart's source table is read beside the timeline
     except heat_anim.HeatError as ex:
@@ -183,7 +183,7 @@ def load(src, *, duration: float | None = None) -> dict:
 
 
 def _grow(g) -> dict:
-    """1.19.0 (Day 16 issue 16): `grow: {layer, start, end, ease, per_unit_m}`: an extruded layer built with extrude.moments rises through
+    """1.19.0: `grow: {layer, start, end, ease, per_unit_m}`: an extruded layer built with extrude.moments rises through
     its moments (c0 .. cN) between start and end seconds, each block on its own values, blended between moments."""
     if not isinstance(g, dict) or not g.get("layer"):
         raise TimelineError("grow needs layer (an extruded layer built with extrude.moments), start and end (seconds)")
@@ -325,7 +325,7 @@ def _story(items, dur, clock=None) -> list[dict]:
     rows = []
     for i, s in enumerate(items):
         if isinstance(s, dict) and "start" not in s and "at" not in s and (s.get("at_km") is not None or s.get("at_fraction") is not None):
-            # 5.5.0 (D26-32): a beat tied to a distance along the flow; its time is set once the flow is measured (resolve_beats)
+            # 5.5.0: a beat tied to a distance along the flow; its time is set once the flow is measured (resolve_beats)
             rows.append({"start": 0.0, "end": None if s.get("end") is None else float(s["end"]), "line": str(s.get("line") or ""),
                          "at_km": None if s.get("at_km") is None else float(s["at_km"]),
                          "at_fraction": None if s.get("at_fraction") is None else float(s["at_fraction"]),
@@ -346,7 +346,7 @@ def _story(items, dur, clock=None) -> list[dict]:
 
 def _story_ends(rows: list[dict], dur) -> list[dict]:
     """Ends filled in: a line with no end stays its reading time (or for_s), never past the next line's start nor the video's end
-    (5.5.0, D26-32: a line used to stay until the next one, over pictures that no longer showed what it said)."""
+    (5.5.0, over pictures that no longer showed what it said)."""
     rows.sort(key=lambda r: r["start"])
     for i, r in enumerate(rows):
         if r.get("pending"):
@@ -361,7 +361,7 @@ def _story_ends(rows: list[dict], dur) -> list[dict]:
 
 
 def resolve_beats(tl: dict, flow) -> list[str]:
-    """5.5.0 (D26-32): story lines given at_km or at_fraction start when the flow's front reaches that distance; their ends are filled in
+    """5.5.0: story lines given at_km or at_fraction start when the flow's front reaches that distance; their ends are filled in
     again. `flow` has time_at_m(m) and max_m. -> notes."""
     rows = tl.get("story") or []
     pend = [r for r in rows if r.get("pending")]
@@ -403,7 +403,7 @@ def _counter(c, i, clock=None) -> dict:
     return {"text": text, "keys": keys, "format": str(c.get("format") or ",.0f"), "step": bool(c.get("step")), "position": pos,
             "start": _vt(c.get("start", keys[0][0]), clock), "end": _vt(c["end"], clock) if c.get("end") is not None else math.inf,
             "source": c.get("source"), "class": c.get("class"),
-            # 5.5.0 (D26-33): a flow counter with a total runs from `from` to `total` with the flow's front (format: day shows whole days)
+            # 5.5.0: a flow counter with a total runs from `from` to `total` with the flow's front (format: day shows whole days)
             "total": None if c.get("total") is None else float(c["total"]), "from": float(c.get("from", 0.0))}
 
 
@@ -511,7 +511,7 @@ def counter_value(c: dict, t: float) -> float:
 
 
 def clock_text(hours: float, fmt: str) -> str:
-    """4.1.0 (Day 24): format: clock shows hours of the day ("4:15 am", to the quarter hour); format: hm a duration ("23 h 30 min", to ten
+    """4.1.0: format: clock shows hours of the day ("4:15 am", to the quarter hour); format: hm a duration ("23 h 30 min", to ten
     minutes)."""
     if fmt == "clock":
         h = float(hours) % 24
@@ -533,7 +533,7 @@ def counters_at(tl: dict, t: float) -> list[tuple[str, str]]:
                 v = strftime_portable(to_real(c["clock"], t), c["pattern"])
             elif c["format"] in ("clock", "hm"):
                 v = clock_text(counter_value(c, t), c["format"])
-            elif c["format"] in ("day", "int"):                       # 5.5.0 (D26-33): a whole count (the day reached), never rounded up early
+            elif c["format"] in ("day", "int"):                       # 5.5.0: a whole count (the day reached), never rounded up early
                 v = f"{int(math.floor(counter_value(c, t) + 1e-9)):,}"
             else:
                 v = format(counter_value(c, t), c["format"])
@@ -658,7 +658,7 @@ def feature_state(feats: dict, targets: list[list[str]], ids: list[str], t: floa
 
 
 def end_collisions(boxes: dict, *, min_overlap_mm2: float = 1.0) -> list[dict]:
-    """Moved features that end on top of each other (Day 14 issue 6: two scraps at Timgad and Dougga overlapped). `boxes` is
+    """Moved features that end on top of each other. `boxes` is
     {id: (x0, y0, x1, y1)} in mm of the features that moved and stay visible. -> WARN findings, one per pair."""
     out = []
     items = sorted(boxes.items())
@@ -878,7 +878,7 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
         text, a = s
         size = max(11, int(22 * k))
         f = ImageFont.truetype(font_path, size)
-        # 1.19.0 (Day 16 issue 15): a centred story line keeps clear of the logo on the left and of a bottom-right counter on the right
+        # 1.19.0: a centred story line keeps clear of the logo on the left and of a bottom-right counter on the right
         right = max((d.textlength(ct, font=cf) + pad for ct, pos in counters_at(tl, t) if pos == "bottom-right"), default=0.0)
         # 5.7.0 (a map is everything inside its border): the story line sits inside the map frame, centred on it, never over the margins
         fx0, fx1 = (float(frame_px[0]), float(frame_px[2])) if frame_px else (0.0, float(W))
@@ -901,7 +901,7 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
             tl["_slot_key"], tl["_slot_y"] = key_, (min(ys_) if ys_ else None)
         if tl.get("_slot_y") is not None:
             y = min(y, tl["_slot_y"])
-        # 2.1.0 (Day 19 video issue 16): the line keeps clear of the map's overlays (the locator inset bottom right, the legend) as the
+        # 2.1.0: the line keeps clear of the map's overlays (the locator inset bottom right, the legend) as the
         # counters do: it is centred in the room left between them on its row, made smaller to fit, or moved up past them
         x, y, size, f, tw, lines = story_room(d, text, font_path, size, max(9, int(14 * k)), y, avoid, pad, W, H, fx0 + pad + logo_w, fx1 - pad - right, k,
                                               centre=(fx0 + fx1) / 2)
@@ -935,8 +935,8 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
             y0 = H - bottom_px - pad - bh - (int(44 * k) + pad if pos == "bottom-left" and placed["logo"] else 0)
         x0, y0, _x1, _y1 = _clear((x0, y0, x0 + bw, y0 + bh), avoid, pos.startswith("top"))
         if tl.get("counter_panel", True) is not False:
-            # 5.5.0 (D26-30): a panel in the page colour under the counter column, so a place name of the base map under it leaves no
-            # ghost glyphs between the words ("Day 7 'at sea")
+            # 5.5.0: a panel in the page colour under the counter column, so a place name of the base map under it leaves no
+            # ghost glyphs between the words
             d.rounded_rectangle([x0 - 8 * k, y0 - 4 * k, x0 + bw + 8 * k, y0 + bh + 2 * k], radius=int(5 * k), fill=_rgb(bgc, 228))
         y = y0
         for tx, fo, w_, h_ in zip(texts, fonts_, widths, heights):

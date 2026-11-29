@@ -86,7 +86,7 @@ def options_from(export_spec: dict | None, overrides: dict | None = None) -> dic
             "inkscape": bool(e.get("inkscape", False)), "outline_text": bool(e.get("outline_text", False)), "social": bool(e.get("social", False))}
 
 
-SOCIAL_WIDTH_PX = 2160              # 1.2.0 (Day 6 issue 7): the social PNG's width (X shows it sharp at 1080 on a 2x screen)
+SOCIAL_WIDTH_PX = 2160              # 1.2.0: the social PNG's width (X shows it sharp at 1080 on a 2x screen)
 SOCIAL_MAX_BYTES = 5_000_000        # X's image limit
 
 
@@ -401,7 +401,7 @@ PAINT_ORDER_STYLE = re.compile(r'<text\b(?P<a>[^>]*?)\sstyle\s*=\s*"(?P<st>[^"]*
 
 
 def split_paint_order(svg: str) -> tuple[str, int]:
-    """1.19.0 (Day 17 issue B9): a <text> haloed with paint-order="stroke" (text a person or a script added to the map) prints as a white blob
+    """1.19.0: a <text> haloed with paint-order="stroke" (text a person or a script added to the map) prints as a white blob
     through the PDF path: WeasyPrint ignores paint-order and strokes over the fill. Each such text becomes the map's own two-element halo,
     the stroked copy (halo colour for fill and stroke) under an unstroked copy in the text's fill. Returns (svg, texts rewritten)."""
     n = 0
@@ -640,7 +640,7 @@ def rasterize(pdf_bytes: bytes, dpi: float, svg: str | None = None, *, alpha: bo
 
 
 def nominal_pixels(png: bytes, w_mm: float | None, h_mm: float | None, dpi: float) -> bytes:
-    """3.4.0 (Day 21 #22): a sheet whose size in millimetres is rounded (the 16x9 slide's 338.67 mm) comes out one pixel over its nominal size
+    """3.4.0: a sheet whose size in millimetres is rounded (the 16x9 slide's 338.67 mm) comes out one pixel over its nominal size
     at some dpi (3841 x 2160 at 288 dpi). The one extra column or row (a sliver of the page edge, never the map) is cut so the PNG is
     3840 x 2160 as the slide is."""
     if not w_mm or not h_mm:
@@ -791,15 +791,15 @@ def main(argv=None) -> int:
     add_option_flags(ap)
     if argv is None:
         argv = sys.argv[1:]
-    if "--external" in argv:                   # 1.16.0 (Day 14 issue 13): QA, credits and provenance for a file made outside the pipeline
+    if "--external" in argv:                   # 1.16.0: QA, credits and provenance for a file made outside the pipeline
         import external_qa as xq
         i = argv.index("--external")
         return xq.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
-    if "--story" in argv:                      # 1.16.0 (Day 14 issue 1): the events video with a timeline and no point layer
+    if "--story" in argv:                      # 1.16.0: the events video with a timeline and no point layer
         import events_anim as ev
         i = argv.index("--story")
         return ev.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
-    if "--timelapse" in argv:                  # 1.14.0 (Day 11 issue 14): the flythrough capture holding the page's view, stepping its slider
+    if "--timelapse" in argv:                  # 1.14.0: the flythrough capture holding the page's view, stepping its slider
         import flythrough as fl
         i = argv.index("--timelapse")
         return fl.main([argv[i + 1], "--slider"] + argv[:i] + argv[i + 2:])
@@ -813,7 +813,7 @@ def main(argv=None) -> int:
             print("map_export: --animate --views needs --spec MAP.yaml", file=sys.stderr)
             return gc.EXIT_USAGE
         return va.main([spec, argv[i + 1]] + rest)
-    if "--events" in argv:                     # 1.14.0 (Day 13 issue 8): its own options (--layer, --time-field, --highlight, --counter, ...)
+    if "--events" in argv:                     # 1.14.0: its own options (--layer, --time-field, --highlight, --counter, ...)
         import events_anim as ev
         i = argv.index("--events")
         return ev.main([argv[i + 1]] + argv[:i] + argv[i + 2:])

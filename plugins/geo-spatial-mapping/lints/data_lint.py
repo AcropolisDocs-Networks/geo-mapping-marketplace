@@ -144,7 +144,7 @@ ID_LIKE = re.compile(r"(^|_)(id|fid|gid|objectid|geoid|fips|code|key)$", re.I)
 
 
 def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = None) -> list[dict]:
-    """3.7.0 (B7, Day 23 issue 7): `foreign` names columns that hold another layer's key (a stop_id on restaurants): repeats there are by
+    """3.7.0 (B7): `foreign` names columns that hold another layer's key (a stop_id on restaurants): repeats there are by
     design, so they are not checked."""
     import shapely
     out = []
@@ -229,7 +229,7 @@ def check_antimeridian_polar(gdf, display_crs=None) -> list[dict]:
     out = []
     if gdf.empty or gdf.crs is None:
         return out
-    # 4.1.0 (Day 24, D24-07): data already in the map's own projected CRS is judged there, not in lon/lat. The light-budget ellipse in a
+    # 4.1.0: data already in the map's own projected CRS is judged there, not in lon/lat. The light-budget ellipse in a
     # two-point equidistant map is a plain ellipse; turned into lon/lat it encloses the North Pole and looked like an antimeridian crossing
     if not gdf.crs.is_geographic and display_crs is not None and _same_crs(gdf.crs, display_crs):
         return out
@@ -319,7 +319,7 @@ TERRITORY_DENSITY_FACTOR = 20.0     # a territory this many times sparser (per k
 
 
 def check_territories(gdf, name_field: str | None = None, density_field: str | None = None) -> list[dict]:
-    """1.14.0 (Day 12 issue 14): MAP-DATA-012 (WARN), service territories that do not tile: territories that overlap (each pair over 1 percent
+    """1.14.0: MAP-DATA-012 (WARN), service territories that do not tile: territories that overlap (each pair over 1 percent
     of the smaller), holes inside the territories' outer edge that no territory covers (over 2 km2: Everett outside Snohomish PUD), and with a
     density field (customers, people), a territory far sparser than the others (a city utility drawn over 6,000 km2 of its county). Measured
     on the ellipsoid's equal-area projection of the layer's own centre. Turned on by the layer's `qa: territories`."""
@@ -429,7 +429,7 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
             out.append(finding("MAP-CRS-003", "WARN", "in Web Mercator, scale varies with latitude by a factor of 1/cos(latitude); the scale bar must be computed at the map's centre latitude and say so"))
     datums = {ce._crs(x).datum.name for x in (layer_crs or []) if x is not None and ce._crs(x).datum} | ({c.datum.name} if c.datum else set())
     if len(datums) > 1 and not datum_transforms_declared:
-        # 1.21.0 (Day 18 issue 8): the shift is weighed on the page, as the per-layer check does. NAD83 against WGS84 is about two metres,
+        # 1.21.0: the shift is weighed on the page, as the per-layer check does. NAD83 against WGS84 is about two metres,
         # under a quarter of a millimetre on a 1:23,000 sheet: INFO there, WARN only where it can be seen. NAD27 or an unknown pair counts as the ballpark 100 m.
         names = " ".join(sorted(datums)).lower()
         shift_m = BALLPARK_ERROR_M if "1927" in names or "nad27" in names or not all(("1983" in d.lower() or "nad83" in d.lower() or "wgs" in d.lower()
@@ -595,7 +595,7 @@ def _units(crs) -> str:
 WATERY = ("sea", "ocean", "water", "lake", "coast", "shore", "bay", "sound", "river")
 
 
-# 1.21.0 (Day 18 issue 7): a polygon that is the result of an analysis (what terrain hides, a viewshed, a buffer, a coverage or travel-time area,
+# 1.21.0: a polygon that is the result of an analysis (what terrain hides, a viewshed, a buffer, a coverage or travel-time area,
 # a shadow or a mask) is not a boundary the other layers belong inside: "100% of 'site' falls outside 'blocked'" is the analysis, not a CRS error
 ANALYSIS_WORDS = ("hidden", "blocked", "viewshed", "visible", "shadow", "shade", "buffer", "coverage", "isochrone", "walkshed", "drivetime",
                   "mask", "nodata", "footprint", "sector", "wedge", "lobe", "null", "exclusion", "keepout")
@@ -604,8 +604,8 @@ CONTAIN_MIN_FEATURES = 3          # 1.21.0: one or two features inside an outlin
 
 
 def not_an_outline(layer_id: str, role: str | None = None, title: str | None = None, spec: dict | None = None) -> bool:
-    """1.2.0 (Day 10 issue 7): a context polygon, or one that is water (sea, ocean, lakes), is not an outline other layers should sit inside.
-    1.21.0 (Day 18 issue 7): nor is an analysis result (by role or name), nor a layer that says `alignment_check: false`."""
+    """1.2.0: a context polygon, or one that is water (sea, ocean, lakes), is not an outline other layers should sit inside.
+    1.21.0: nor is an analysis result (by role or name), nor a layer that says `alignment_check: false`."""
     if role == "context" or role in ANALYSIS_ROLES:
         return True
     if isinstance(spec, dict) and spec.get("alignment_check") is False:
@@ -669,7 +669,7 @@ def lint_alignment(layers, crs, *, skip_outlines=(), bbox_extent: bool = False, 
         share_out = 1 - len(set(hit[0].tolist())) / len(pts)
         if share_out > CONTAIN_OUTSIDE_ANY or (shift and share_out > CONTAIN_OUTSIDE_SHIFTED):
             moved = f" Its features sit {shift} of where '{o[0]}' is." if shift else ""
-            # 1.2.0 (Day 4 issue 15): with an explicit bbox extent, data clipped to the box is expected to cross an outline: INFO
+            # 1.2.0: with an explicit bbox extent, data clipped to the box is expected to cross an outline: INFO
             out.append({**finding("MAP-CRS-007", "INFO" if bbox_extent and not shift else "WARN",
                                   f"{share_out:.0%} of layer '{lid}' falls outside '{o[0]}', the outline it overlaps.{moved} "
                                   f"If '{lid}' should lie inside '{o[0]}', the two are not registered: one carries the wrong CRS (zone, units, x/y order) or was shifted"

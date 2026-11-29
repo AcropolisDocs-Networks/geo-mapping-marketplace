@@ -98,5 +98,5 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-18'
-    note: 'New (1.19.0, Day 17 issue B6): the geonames service read on 2026-11-18 (14 layers; layer 5 Landforms, MultiPoint, 10 fields,
-      maxRecordCount 2000; copyright "Data Refreshed October, 2026"). The Grand Canyon map of Day 17 used it for its temples and points.'
+    note: 'New (1.19.0): the geonames service read on 2026-11-18 (14 layers; layer 5 Landforms, MultiPoint, 10 fields,
+      maxRecordCount 2000; copyright "Data Refreshed October, 2026"). A Grand Canyon map used it for its temples and points.'

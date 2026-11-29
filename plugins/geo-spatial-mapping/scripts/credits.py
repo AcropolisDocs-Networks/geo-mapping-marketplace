@@ -9,7 +9,7 @@
 
 How the line is built (spec 3.2):
   1. A credit item is taken from every drawn data layer, every basemap piece (ground, tiles), the relief, and every context layer (a context
-     layer is credited like a data layer: its source or its library publisher, not only its attribution; the Overture gap of Day 7).
+     layer is credited like a data layer: its source or its library publisher, not only its attribution).
   2. Each item is filed under an organization: a layer's provenance.publisher ({name, product} or a name), else its library entry's
      source.publisher, matched against library/publishers.yaml (entry id globs, then substrings of the publisher name or the source text). An
      item no publisher matches stands under its own name.
@@ -88,7 +88,7 @@ def _clean_product(p) -> str | None:
     return s or None
 
 
-# 5.11.0 (J11, Day 28 #17): the short forms an entry carries (`source.short`, `license.attribution_short`), used only when the full line will
+# 5.11.0 (J11): the short forms an entry carries (`source.short`, `license.attribution_short`), used only when the full line will
 # not fit the footer at its smallest text size. A short required wording is the entry author's statement that the terms allow it.
 _SHORT = {"on": False}
 
@@ -160,11 +160,11 @@ def basemap_item(b: dict) -> Item | None:
 
 def items(plan) -> list[Item]:
     import provenance as pv
-    # 1.2.0 (Day 9 issue 2): a draw: false helper is a source of the map's numbers, so it is credited too (the skill says so)
+    # 1.2.0: a draw: false helper is a source of the map's numbers, so it is credited too (the skill says so)
     layers = [l for l in pv.all_layers(plan) if pv.credited(l)]      # 2.1.0: provenance.credit: false is the map maker's own annotation
     out = [layer_item(l, "data") for l in layers if l.role != "context"]
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") != "hillshade"]
-    out += [basemap_item(b) for b in getattr(plan, "detail_basemap", None) or []]       # 5.5.0 (D26-11): the detail inset's own ground
+    out += [basemap_item(b) for b in getattr(plan, "detail_basemap", None) or []]       # 5.5.0: the detail inset's own ground
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") == "hillshade"]
     # 2.5.0 (T-03, T-05): a relief mosaicked from several DEMs credits every source the window used
     out += [basemap_item({"entry": e, "kind": "hillshade"}) for b in plan.basemap if b.get("kind") == "hillshade" for e in b.get("extra_entries") or []]
@@ -186,14 +186,14 @@ def _same_party(a: str, b: str) -> bool:
 
 
 def _display(org: str, pub: dict | None, products: list, required: list, vias: list) -> str:
-    # 3.4.0 (Day 21 #18): "derived by © OpenStreetMap contributors" under © OpenStreetMap contributors says the source twice: a via whose maker
+    # 3.4.0: "derived by © OpenStreetMap contributors" under © OpenStreetMap contributors says the source twice: a via whose maker
     # is the credited organization itself is dropped
     vias = [v for v in vias if not any(_same_party(v.split(" by ", 1)[-1], x) for x in [org, *required])]
     head = "; ".join(required) if required else org
     inner, seen = [], set()
     for x in products + vias:
         k = _norm_credit(x)
-        # 5.5.0 (D26-21): a product said once per organization, and not again when the head already names it ("GEBCO 2026 Grid (GEBCO 2026 Grid)")
+        # 5.5.0: a product said once per organization, and not again when the head already names it ("GEBCO 2026 Grid (GEBCO 2026 Grid)")
         said = re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", _norm_credit(head)) is not None
         if k and k not in seen and not (said and (required or k == _norm_credit(org))):
             seen.add(k)
@@ -227,14 +227,14 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
     import provenance as pv
     groups: dict[str, dict] = {}
     for it in items(plan):
-        # 3.7.0 (B16, Day 23 issue 16): two layers whose required wording is the same ("NYC Open Data") are one credit, and a layer whose wording
+        # 3.7.0 (B16): two layers whose required wording is the same ("NYC Open Data") are one credit, and a layer whose wording
         # replaces its own name keeps that name as a product: "NYC Open Data (Restaurant Inspections, Parks Properties)", where the second
         # layer used to drop out of the line
         replaced = bool(it.required) and not _same_party(it.org, it.required)
         key = (it.required if replaced else it.org).lower()
         lab = it.required if replaced else it.org
         if key not in groups:
-            # 4.1.0 (Day 24, D24-11): a credit whose wording names an organization already on the line joins it ("© OpenStreetMap
+            # 4.1.0: a credit whose wording names an organization already on the line joins it ("© OpenStreetMap
             # contributors (ODbL), Protomaps" for the ground and "© OpenStreetMap contributors" for three data layers were three credits)
             for k, g0 in groups.items():
                 if any(_same_party(x, lab) for x in g0["labels"]):
@@ -244,7 +244,7 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
         if lab not in g["labels"]:
             g["labels"].append(lab)
         # a layer whose wording replaces its own name keeps that name as a product, unless the name is another known publisher's (the
-        # Day 24 cells, credited to the Census, printed "(© OpenStreetMap contributors)" inside the Census credit)
+        # a test map cells, credited to the Census, printed "(© OpenStreetMap contributors)" inside the Census credit)
         own = ([it.org] if replaced and not it.products and it.pub is None else []) + list(it.products)
         own = [x for x in own if not _FILE_NAME.search(str(x))]          # a file name ("phoenix-metro-z13.pmtiles") is not a product
         g["products"] += [p for p in own if p not in g["products"]]

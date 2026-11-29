@@ -34,7 +34,7 @@ tags:
   quality:
   - authoritative
 use_when:
-- 'A Seattle-area map with the Link and Sounder lines and stations (Day 15: Lumen Field): download https://www.soundtransit.org/GTFS-rail/40_gtfs.zip (it redirects
+- 'A Seattle-area map with the Link and Sounder lines and stations: download https://www.soundtransit.org/GTFS-rail/40_gtfs.zip (it redirects
   to gtfs.sound.obaweb.org/prod/40_gtfs.zip) and read it with gtfs.py; routes carry operating_route (Link Light Rail, Sounder, T Line, MAP-GTFS-011).'
 - Overture's rail segments carry no route names, so the line identity comes from this feed.
 avoid_when:
@@ -51,7 +51,7 @@ source:
   url: https://www.soundtransit.org/help-contacts/business-information/open-transit-data-otd/otd-downloads
 url_verified_on: '2026-11-15'
 vintage:
-  current: current GTFS (service periods; Fall 2026 SC-Fall-2026.6 read on Day 15)
+  current: current GTFS (service periods)
   cadence: irregular
 license:
   class: restricted
@@ -73,4 +73,4 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-15'
-    note: 'New (1.16.0, Day 15 issue 9): the downloads page and the Transit Data Terms of Use read; the feed used on Day 15 (SC-Fall-2026.6).'
+    note: 'New (1.16.0): the downloads page and the Transit Data Terms of Use read; the feed read (SC-Fall-2026.6).'

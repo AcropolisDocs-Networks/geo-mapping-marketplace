@@ -226,14 +226,14 @@ def suggestions(plan, subj: list) -> list[dict]:
         if s and named_elsewhere(plan, l, (s.get("highlight") or {}).get("in")):
             continue                                     # 3.7.0 (B7): "69 St" in the message is a stop's label, not a value of this layer
         if s and names_the_place(plan, (s.get("highlight") or {}).get("in")):
-            continue                                     # 4.2.0 (Day 25): "the Phoenix metro" is where the map is, not the sites whose city is Phoenix
+            continue                                     # 4.2.0: "the Phoenix metro" is where the map is, not the sites whose city is Phoenix
         if s:
             out.append({"layer": l.id, **s})
     return out
 
 
 def names_the_place(plan, vals) -> bool:
-    """4.2.0 (Day 25 map A): True when every value the message named is a word of the map's own place name (region.name, a place extent, the
+    """4.2.0: True when every value the message named is a word of the map's own place name (region.name, a place extent, the
     title), so the message says where the map is and does not single out the features that carry that word in a column."""
     if not vals:
         return False
@@ -250,7 +250,7 @@ def names_the_place(plan, vals) -> bool:
 
 
 def named_elsewhere(plan, l, vals) -> bool:
-    """3.7.0 (B7, Day 23 issue 7): True when every value the message named is the label text of another labelled layer (the stops' names),
+    """3.7.0 (B7): True when every value the message named is the label text of another labelled layer (the stops' names),
     so the message speaks of that layer's features, not of this layer's values."""
     if not vals:
         return False
@@ -379,7 +379,7 @@ def modelled_stated_as_fact(plan) -> list[str]:
 
 
 def off_message_layers(plan) -> list[str]:
-    """3.4.0 (eval INFO-3, the Day 21 what-if's trees and bus stops): data layers drawn at full strength that nothing in the message, title
+    """3.4.0 (eval INFO-3): data layers drawn at full strength that nothing in the message, title
     or subtitle names, by their id or legend title words. Context, supporting and background layers, legend-only and label-only layers are
     never counted, and a map with one data layer has none."""
     import re as _re
@@ -405,7 +405,7 @@ def off_message_layers(plan) -> list[str]:
 
 
 def names_a_feature(l, text: str) -> bool:
-    """5.5.0 (D26-06): the message names one of the layer's features by value (a rivers layer filtered to the Colorado and the Gila, named
+    """5.5.0: the message names one of the layer's features by value (a rivers layer filtered to the Colorado and the Gila, named
     by the message): the same word test MAP-STORY-006 uses, so the two checks never contradict each other."""
     try:
         import map_emphasis as me

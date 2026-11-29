@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""route_strip: a line's stops drawn straight, with one stacked bar per stop (3.7.0, spec B4; the Day 23 7-train panel).
+"""route_strip: a line's stops drawn straight, with one stacked bar per stop (3.7.0, spec B4).
 
     elements:
       strip:

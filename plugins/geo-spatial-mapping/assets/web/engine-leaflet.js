@@ -205,7 +205,7 @@
           var o = styleFor(def, f); o.pane = pane; if (rend) o.renderer = rend;
           var rot = f.properties && f.properties._rot;
           if (def.style.pointer && rot != null && cfg.pointer) {
-            // 1.14.0 (Day 11 issue 2): the direction of travel, as on paper: the print pointer turned to the heading (north is up here)
+            // 1.14.0: the direction of travel, as on paper: the print pointer turned to the heading (north is up here)
             var d = Math.max(12, 2 * (o.radius || 4)), s = d / 20, w = Math.ceil(d * 2.1);
             var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-21 -21 42 42">' +
               '<path d="' + cfg.pointer + '" transform="rotate(' + rot + ') scale(' + (20 * s / d) + ')" fill="' + o.fillColor + '" fill-opacity="' +

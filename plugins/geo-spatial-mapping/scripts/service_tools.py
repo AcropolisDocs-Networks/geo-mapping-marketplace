@@ -1216,7 +1216,7 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
         if not bbox and not query:
             return fail("usage", "MAP-OSM-002", "bbox (W,S,E,N) is needed with tags")
         name = "osm_" + (re.sub(r"[^a-z0-9]+", "_", (tl[0] if tl else "query").lower()).strip("_")[:40] or "query") + ".gpkg"
-        # 4.1.0 (Day 24, D24-04): a relative out= lands in WORK_FOLDER/data/osm/ as the description says (it went to .geo-mapping/), and the
+        # 4.1.0: a relative out= lands in WORK_FOLDER/data/osm/ as the description says (it went to .geo-mapping/), and the
         # file is also kept under the name `source: {type: osm, tags, bbox}` looks for, so the map reads it without a second Overpass query
         dest = Path(out) if out else gc.data_dir("osm") / name
         if not dest.is_absolute():

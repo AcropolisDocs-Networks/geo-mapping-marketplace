@@ -19,7 +19,7 @@ python3 "$GMAP_ROOT/scripts/env_probe.py" --device-bridge <yes|no|unknown> --web
 python3 "$GMAP_ROOT/scripts/env_probe.py" --begin-build --spec map.yaml    # prints GMAP_BUILD_TOKEN=...
 export GMAP_BUILD_TOKEN=$(python3 "$GMAP_ROOT/scripts/env_probe.py" --begin-build --spec map.yaml --value)   # 1.13.0: the token alone, ready to export
 # 2.1.0: stdout holds the token alone; the first-run install and every message go to stderr. Do not add 2>&1 inside the $(...): it takes the
-# install lines too (Day 19). The plugin's folder can move when it updates; find it in each command (the root finder above), never pin it.
+# install lines too. The plugin's folder can move when it updates; find it in each command (the root finder above), never pin it.
 ```
 
 - **Single-edition guard.** The script lists sibling plugin directory NAMES that match `geo-spatial-mapping*` (4.0.1: older names are

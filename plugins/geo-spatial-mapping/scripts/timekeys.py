@@ -10,7 +10,7 @@ order (2026-03, 2026-Q1, 2026), so "up to this period" is `key <= period`.
                   pandas reads as a date is a date, grouped by month when the dates span more than one month, else by day; what is left
                   are named periods ("Phase 1", "Wave 2"), in natural order (or the order the spec gives)
     unit year | quarter | month | day   group dates (or months, quarters) into that unit
-    unit hour | minute | instant        1.14.0 (Day 11 issue 1): times of day (08:15:30) and timestamps within a day; auto picks instant (each
+    unit hour | minute | instant        1.14.0: times of day (08:15:30) and timestamps within a day; auto picks instant (each
                   distinct moment) when every value falls on one day and they are not all midnight
 """
 from __future__ import annotations
@@ -162,7 +162,7 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
             keys = [None if k is None else _coarsen(k, kind, unit) for k in keys]
             kind = unit
     elif clock and unit == "auto":
-        # 4.1.0 (Day 24, D24-17): "12 am", "9 pm", "21:00" are named periods of a day, in clock order; pandas read them as today's date at
+        # 4.1.0: "12 am", "9 pm", "21:00" are named periods of a day, in clock order; pandas read them as today's date at
         # that hour and the slider showed "20:00" (or every one as "00:00")
         kind = "period"
         keys = [None if _isnull(v) else str(v).strip() for v in vals]

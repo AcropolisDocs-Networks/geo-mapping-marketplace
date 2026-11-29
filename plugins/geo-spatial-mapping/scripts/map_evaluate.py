@@ -586,7 +586,7 @@ def video_times(p: Path) -> list[tuple[float, str]]:
     d = video_duration(p) or 0.0
     holds = video_holds(p)
     if holds:
-        # 5.11.0 (F5, Day 28 eval): the middle of each hold, named by its view, and one transition, so captions are judged against the view they
+        # 5.11.0 (F5): the middle of each hold, named by its view, and one transition, so captions are judged against the view they
         # belong to and not a frame mid-dissolve
         steady = [h for h in holds if not h.get("transition")]
         moving = [h for h in holds if h.get("transition")]
@@ -2269,7 +2269,7 @@ def main(argv=None) -> int:
                     print("map_evaluate: save needs --read ID and the file with the agent's JSON", file=sys.stderr)
                     return gc.EXIT_USAGE
                 print(f"MAP_EVAL_SAVED: {save_read(run, a.read, Path(a.file))}")
-                if a.read.endswith(":cold"):                 # 3.4.0 (Day 20 #27): the graded prompts are written as soon as the cold read is in
+                if a.read.endswith(":cold"):                 # 3.4.0: the graded prompts are written as soon as the cold read is in
                     for q in status(run)["pending"]:
                         if q["output"] == a.read.partition(":")[0]:
                             print(f"MAP_EVAL_PENDING: {q['read']} prompt={q['prompt']} answer={q['answer']}")

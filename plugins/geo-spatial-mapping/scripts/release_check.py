@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""release_check: is a newer release of this plugin out? (1.16.0, Day 14 issue 12)
+"""release_check: is a newer release of this plugin out? (1.16.0)
 
     release_check.py [--refresh] [--json]
 
-Day 14 was built on a cloud-synced copy at 1.13.0 while 1.14.1 was released, and nothing said so. This asks where the plugin's releases are
+a test map was built on a cloud-synced copy at 1.13.0 while 1.14.1 was released, and nothing said so. This asks where the plugin's releases are
 published (data/release-channel.yaml) for the newest version, at most once a day (the answer is kept in ~/.geo-mapping/release-check.json),
 and says so in the map-doctor report and in each build's notes. It never installs or changes anything, sends nothing but the request, and
 stays quiet when the network or the host is out of reach. GEO_MAPPING_RELEASE_CHECK=off (or `check: off` in the channel file) turns it off.

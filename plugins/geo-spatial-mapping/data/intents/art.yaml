@@ -3,7 +3,7 @@
 # themes (library/themes.yaml); `outcome` is what the map is for unless the brief says otherwise; `checks_off` are findings that do not
 # apply to this kind of map; `roles` suggests a layer role by geometry. gmap brief --intent <name> reads this file.
 intent: art
-says: 'The look is the point: a map with its references taken away on purpose (#30DayMapChallenge ''Is this a map?'').'
+says: 'The look is the point: a map with its references taken away on purpose.'
 outcome: evoke
 sets:
   names.on: false

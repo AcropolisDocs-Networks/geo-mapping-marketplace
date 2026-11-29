@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""osm: OpenStreetMap features by tag (Overpass) and OpenStreetMap history (ohsome), as map layers (3.4.0; Day 21 issues 1, 2, 14).
+"""osm: OpenStreetMap features by tag (Overpass) and OpenStreetMap history (ohsome), as map layers (3.4.0, 2, 14).
 
     osm.py plan    --tags "amenity=drinking_water" --bbox=-112.14,33.405,-112.01,33.495
     osm.py fetch   --tags "amenity=drinking_water" --tags "highway=*,foot!=no" --bbox=... --out data/osm/phx.gpkg
@@ -11,15 +11,14 @@
 
 Features (Overpass). A tag list (`k=v`, `k=*`, `k!=v`, `k~regex`; a comma joins filters that must all hold, each list item is one more
 set) or a query of your own; `out geom`, so every way and relation arrives with its geometry. One query at a time, as the public instance
-asks. A 429, 502, 503 or 504 ("at capacity", seen on most first tries on Day 21) is tried again after 2, 6 and 18 s, then the next mirror the
+asks. A 429, 502, 503 or 504 ("at capacity") is tried again after 2, 6 and 18 s, then the next mirror the
 library entry declares, and the fetch stops after the declared list. The answer becomes one GeoPackage layer per geometry type (points, lines,
 polygons) with the commonest tags as columns and every tag as JSON in `tags`. The OSM base time of the answer goes into the record beside the
 file and into the layer's provenance. Mirrors seen on 2026-11-21: overpass-api.de answered from the person's computer; overpass.kumi.systems
 and overpass.private.coffee were blocked by the account's network allowlist; maps.mail.ru answered 504; the cloud workspace reached none.
 
 History (ohsome, HeiGIT). `counts` per period (elements/count), `born` (contributions/geometry: each feature's creation and deletion time and
-its last shape), `snapshot` (the features as they stood at a time: elements/geometry, or, when ohsome refuses that with 403 as it did on
-Day 21 from both machines, elementsFullHistory over a one-hour window, last state per feature, the reason recorded), `users`
+its last shape), `snapshot` (the features as they stood at a time: elements/geometry, or, elementsFullHistory over a one-hour window, last state per feature, the reason recorded), `users`
 (users/count over a polygon, cumulative from the first time). Boxes over 0.1 square degrees are split into tiles and joined. No key.
 
 Both are ODbL: "© OpenStreetMap contributors" once on the map, and a derived database keeps the licence (MAP-LIC-004).

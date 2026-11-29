@@ -40,7 +40,7 @@ TYPES = {"base": ("land", "water", "land_cover", "bathymetry", "infrastructure")
          "buildings": ("building", "building_part"), "transportation": ("segment", "connector"),
          "places": ("place",), "addresses": ("address",)}          # 5.4.0 (open data portals P4.1): places, addresses, divisions, boundaries, connectors
 COLUMNS = ["id", "subtype", "class", "bbox", "geometry"]
-# 1.16.0 (Day 15 issues 7 and 15): the columns a type is read with beyond COLUMNS; `names` comes back as `name` (its primary name). Day 15 read
+# 1.16.0: the columns a type is read with beyond COLUMNS; `names` comes back as `name` (its primary name). a test map read
 # buildings, roads and piers through DuckDB on S3 (proxy-injected AWS keys broke it) with a "bbox inside the window" filter that dropped the long
 # segments crossing its edge; this reader is anonymous HTTPS and keeps every feature whose bbox meets the window.
 TYPE_COLUMNS = {"building": ["names", "height", "min_height", "num_floors", "min_floor", "roof_shape", "has_parts"],
@@ -89,7 +89,7 @@ def _http(http=None):
 
 
 _BUDGET_LOCK = threading.Lock()
-FOOTER_THREADS = 6            # 4.2.0 (Day 25 #11): a type's file footers are read side by side, once, then kept
+FOOTER_THREADS = 6            # 4.2.0: a type's file footers are read side by side, once, then kept
 FILE_BBOX_INDEX = "{typ}.bbox.json"
 
 
@@ -167,7 +167,7 @@ class RangeFile(io.RawIOBase):
 
     def _fetch(self, a: int, b: int) -> bytes:
         import ogc_http as oh
-        for attempt in range(3):          # 5.14.0 (the Day 7 rebuild): a range cut off mid-read (RemoteProtocolError) is asked again, twice
+        for attempt in range(3):          # 5.14.0: a range cut off mid-read (RemoteProtocolError) is asked again, twice
             try:
                 r = self.http.get(self.url, headers={"Range": f"bytes={a}-{b - 1}", "Accept-Encoding": "identity"}, max_bytes=b - a + 1024)
                 break
@@ -263,13 +263,13 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
     prefix = _check(release, theme, typ)
     h = _http(http)
     budget = Budget(cap_bytes)
-    # 5.11.0 (Day 28 issue 15): the files' footers are the index of the type, read once and kept; they are counted on their own budget,
+    # 5.11.0: the files' footers are the index of the type, read once and kept; they are counted on their own budget,
     # so a first read of a window is not refused for the index a second read would not need
     index_budget = Budget(INDEX_CAP)
     files = files if files is not None else list_files(release, typ, theme=theme, http=h)
     W, S, E, N = (float(v) for v in bbox)
     tables, n_rg, n_files = [], 0, 0
-    # 4.2.0 (Day 25 #11: a buildings read took nine minutes, most of it opening every file of the type one after another to read its footer).
+    # 4.2.0 (most of it opening every file of the type one after another to read its footer).
     # 1. A file whose box, kept from an earlier read (`<type>.bbox.json` beside the footers), misses the window is not opened at all.
     # 2. The footers still to read are fetched by FOOTER_THREADS threads, each with its own connection, and kept, so they are read once.
     index = _index_read(footer_dir, typ)
@@ -536,7 +536,7 @@ OUT_FORMATS = {".parquet": "parquet", ".geoparquet": "parquet", ".gpkg": "GPKG",
 
 
 def write_out(g, out) -> str:
-    """5.11.0 (Day 28 issue 14): the file is written in the format its name says (a .gpkg had been GeoParquet under that name, and every
+    """5.11.0: the file is written in the format its name says (a .gpkg had been GeoParquet under that name, and every
     reader that trusted the name failed). Any other extension is refused before anything is written."""
     p = Path(out)
     fmt = OUT_FORMATS.get(p.suffix.lower())

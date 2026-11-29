@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""water_ops: four ops that Day 26 (Water) had to write as registered steps (5.5.0, D26-13).
+"""water_ops: four ops that a test map (Water) had to write as registered steps (5.5.0).
 
     depressions       {dem, min_depth_m: 0.05, min_area_m2: 25}      the closed hollows of a DEM over the layer's area (sink fill): polygons
                                                                        with max_depth_m, mean_depth_m, area_m2, volume_m3

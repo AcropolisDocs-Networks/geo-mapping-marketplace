@@ -371,7 +371,7 @@ class LayerPlan:
 
     @property
     def colour(self) -> str | None:
-        """4.1.0 (Day 24, D24-24): the colour the map draws the layer in, whatever its kind (a line's stroke, an area's or a point's fill)."""
+        """4.1.0: the colour the map draws the layer in, whatever its kind (a line's stroke, an area's or a point's fill)."""
         return (self.stroke if self.kind == "line" else self.fill) or self.fill or self.stroke
 
 
@@ -402,7 +402,7 @@ class Plan:
     style: object = None                             # 1.4.0 (R2-PACK): the style pack, fixed for the whole build (map_style.Style)
     treatments: dict = field(default_factory=dict)  # 1.4.0 (R2-TREAT): the pack's treatments with the MapSpec's style.treatments over them
     vector_ground: dict | None = None                # 1.10.0: roads, rivers and built-up land read from the person's own vector tile file
-    window_override: tuple | None = None             # 1.21.0 (Day 18 issue 5): the build's second pass reads rasters and ground for the frame the fit chose
+    window_override: tuple | None = None             # 1.21.0: the build's second pass reads rasters and ground for the frame the fit chose
     raster_window: tuple | None = None               # 1.21.0: the display-CRS window the rasters were read for (map_raster.prepare)
     raster_limits: tuple | None = None               # 1.21.0: where frame-filling rasters' data ends: (x0, y0, x1, y1), None on an open side
     direct_labels: list = field(default_factory=list)  # 1.22.0: the label entries of directly labelled layers ({layer, field, direct: True}); drawn before the spec's own labels
@@ -433,9 +433,9 @@ def resolve_color(value, tokens: dict, what: str = "color") -> str:
             return tokens["status"][key.split(".", 1)[1]]
         for fam, ramp in (("categorical", tokens.get("categorical")), ("sequential", tokens.get("_brand_sequential_ramp") or tokens.get("sequential_ramp")),
                           ("neutral", tokens.get("neutral_ramp")),          # neutral: planned features on an atlas-by-time page (M15)
-                          ("diverging", tokens.get("diverging_ramp"))):     # 3.4.0 (Day 21 #16, Day 20 #26): the lint passed it, the build refused it
+                          ("diverging", tokens.get("diverging_ramp"))):     # 3.4.0: the lint passed it, the build refused it
             if key.startswith(fam + "."):
-                # 1.2.0 (Day 10 issue 1): an index past the ramp is a plain message, not an IndexError in the build
+                # 1.2.0: an index past the ramp is a plain message, not an IndexError in the build
                 n = len(ramp or [])
                 try:
                     i = int(key.split(".", 1)[1])
@@ -537,7 +537,7 @@ def _with_small_countries(gdf):
 
 
 def load_ref_layer(entry_id: str, variant=None):
-    """One library layer. 1.19.0 (Day 17 issue A7): `variant` may be a list ([04, 35]): each variant's cached file is read and the rows are
+    """One library layer. 1.19.0: `variant` may be a list ([04, 35]): each variant's cached file is read and the rows are
     merged into one layer (the first variant's CRS), each row keeping the variant it came from in `_variant`, so a two-state map needs no
     hand-merged file and no hand-written provenance."""
     if isinstance(variant, (list, tuple)):
@@ -578,7 +578,7 @@ def load_ref_layer(entry_id: str, variant=None):
 
 
 def uncached_ref_layers(spec: dict) -> list[dict]:
-    """2.1.0 (Day 19 issue 6): every library layer of a MapSpec that is fetched on demand and not cached yet, in one list, so a build that
+    """2.1.0: every library layer of a MapSpec that is fetched on demand and not cached yet, in one list, so a build that
     would stop names them all at once (it stopped at the first, exit 4, one fetch and one rebuild per layer). -> [{layer, entry, variant}]."""
     import ref_fetch
     out = []
@@ -680,7 +680,7 @@ def h3_cells_style(plan, l, ly: dict, res, t: dict) -> None:
     elif zero is not None and items and mode == "none":
         h3cfg = ly.get("h3") or {}
         if h3cfg.get("legend") is False or (ly.get("legend") or {}).get("empty") is False:
-            # 3.4.0 (Day 20 #18): the empty class drawn as nothing need not be keyed; legend.note can say it instead
+            # 3.4.0: the empty class drawn as nothing need not be keyed; legend.note can say it instead
             blk["items"] = items = items[1:]
         else:
             items[0].update(label=str((ly.get("legend") or {}).get("empty_label") or "None (not drawn)"), outline=True, fill=t["background"], stroke=t["frame"])
@@ -773,7 +773,7 @@ def load_source(layer: dict, base: Path, window=None):
         if sid:
             notes.append({"message": f"countries at {src['detail']} (Natural Earth, source.detail)", "step": f"read {sid} for detail {src['detail']}"})
         elif str(src["id"]) == BASEMAP_REFS["countries"] and src.get("fill_small", True) is not False:
-            # 3.7.0 (C6, Day 22 issue 6): the 110m countries leave out 65 small states and territories (Cabo Verde, Curacao); they are added
+            # 3.7.0 (C6): the 110m countries leave out 65 small states and territories (Cabo Verde, Curacao); they are added
             # from the 50m layer, and the render draws any that are too small to see as a point in their class colour
             gdf, added = _with_small_countries(gdf)
             if added:
@@ -781,7 +781,7 @@ def load_source(layer: dict, base: Path, window=None):
                                          f"{' ...' if len(added) > 6 else ''}); too small to see at this scale, they are drawn as points",
                               "step": f"added {len(added)} small countries from {BASEMAP_REFS['countries_50']}"})
         if src.get("where"):
-            # 2.1.0 (Day 19 issue 2): a `where` on a library entry that is a file (not a service) was dropped without a word, and the five
+            # 2.1.0: a `where` on a library entry that is a file (not a service) was dropped without a word, and the five
             # boroughs' clip ran against all 3,235 US counties. It is read as a file layer's `where` is (DuckDB, or GDAL for the rest)
             try:
                 gdf = geo_io._post_filter(gdf, str(src["where"]), None, None, notes_io := [])
@@ -818,7 +818,7 @@ def load_source(layer: dict, base: Path, window=None):
         return r.gdf, ent, r.crs_assumed, [n.as_dict() for n in r.notes], None
     if t in ("service", "user-run"):
         return load_capture(layer, base)
-    if t == "osm":                           # 3.4.0 (Day 21 #14): OpenStreetMap by tag through Overpass, cached in data/osm/
+    if t == "osm":                           # 3.4.0: OpenStreetMap by tag through Overpass, cached in data/osm/
         import osm
         reg = _BUILD.get("region")
         box = src.get("bbox") or (list(reg.bounds) if reg is not None else None)
@@ -1282,7 +1282,7 @@ ROLE_KIND = {"points": "point", "proportional": "point", "lines": "line", "polyg
 
 
 def legend_only(layer: dict) -> bool:
-    """1.14.0 (Day 13 issue 9): `legend: {only: true}`: the layer is keyed in the legend and not drawn (a symbol that appears only in an
+    """1.14.0: `legend: {only: true}`: the layer is keyed in the legend and not drawn (a symbol that appears only in an
     animation drawn over the map, or one explained here and drawn elsewhere). Its filter may keep no feature; its kind comes from its role then."""
     return bool((layer.get("legend") or {}).get("only"))
 
@@ -1300,7 +1300,7 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         want = {str(v) for v in vals}
         bools = [v for v in vals if isinstance(v, bool)]
         if bools:
-            # 5.5.0 (D26-22): YAML reads an unquoted false/true (and yes/no) as a boolean; against a text column it is the word that was meant
+            # 5.5.0: YAML reads an unquoted false/true (and yes/no) as a boolean; against a text column it is the word that was meant
             want |= {str(v).lower() for v in bools} | {("yes" if v else "no") for v in bools}
             out["notes"].append(f"filter {col}: {', '.join(str(v).lower() for v in bools)} read as YAML true/false; compared as the word too (quote it to be sure)")
         if str(gdf[col].dtype) == "bool":
@@ -1597,7 +1597,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             window: tuple | None = None, direct_labels: bool = True) -> Plan:
     """1.22.0: `direct_labels=False` keeps every layer in the legend (a web page and a slide draw their own keys from the blocks).
     `spec_edit(spec)` may adjust the loaded spec in memory (the web page turns the static scale bar off); the file is never changed.
-    1.21.0 (Day 18 issue 5): `window` (display CRS) widens the window rasters and the ground are read for: build_map passes the frame the fit
+    1.21.0: `window` (display CRS) widens the window rasters and the ground are read for: build_map passes the frame the fit
     chose when it left the first window."""
     spec_path = Path(spec_path)
     spec = gc.load_mapspec(spec_path)
@@ -1628,7 +1628,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         raise PlanError(f"{ex.rule}: {ex}", gc.EXIT_LINT)
     tokens = map_style.after_look(style, map_look.apply_tokens(base_tokens, look))      # 0.17.0: generated ramps and the categorical order (auto)
     if isinstance(tokens, dict) and "emphasis" in tokens and "accent" not in tokens:
-        tokens = {**tokens, "accent": tokens["emphasis"]}        # 4.1.0 (D24-14): @brand.accent is emphasis; the plan's own tokens say so too
+        tokens = {**tokens, "accent": tokens["emphasis"]}        # 4.1.0: @brand.accent is emphasis; the plan's own tokens say so too
     import style_lint
     findings += style_lint.lint_palette(style, pack["tokens"]["modes"])     # MAP-STYLE-005: the pack's colours for this brand
     tpl_value = template or spec.get("template") or "letter-landscape"
@@ -1756,25 +1756,25 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         fixed = geo_ops_fixed_ids(ly.get("ops"))
         qa = ly.get("qa") or {}
         if (qa == "territories" or (isinstance(qa, dict) and qa.get("territories"))) and kind == "polygon":
-            # 1.14.0 (Day 12 issue 14): service territories that overlap, leave gaps or sprawl (MAP-DATA-012)
+            # 1.14.0: service territories that overlap, leave gaps or sprawl (MAP-DATA-012)
             qd = qa if isinstance(qa, dict) else {}
             name_f = qd.get("name_field") or next((c for c in ("NAME", "name", "utility_name", "Utility") if c in gdf.columns), None)
             findings += [{**f, "layer": lid, "message": f"layer '{lid}': {f['message']}"}
                          for f in dl.check_territories(gdf, name_f, qd.get("density_field"))]
         _dsp = crs_spec.get("display")
-        _dsp = _dsp if _dsp not in (None, "", "auto") and not ce.is_web_mercator(_dsp) else None   # 4.1.0 (D24-07): a named projected CRS
+        _dsp = _dsp if _dsp not in (None, "", "auto") and not ce.is_web_mercator(_dsp) else None   # 4.1.0: a named projected CRS
         for f in dl.lint_data(gdf, assumed=assumed, display_crs=_dsp, id_field=ly.get("id_field"), foreign=foreign_keys(spec, ly)):
             if f["id"] in fixed:
                 continue                      # the op that fixes it ran; its own finding replaces the input's (geo_ops.FIXES)
             if not draw and f["id"] == "MAP-DATA-008":
                 continue                      # a helper is never drawn, so the renderer guard does not apply to it
             if f["id"] == "MAP-DATA-002" and ly.get("repair") is True:
-                continue                      # 1.2.0 (Day 4 issue 16): the layer's own repair: true ran; its note replaces the input's finding
+                continue                      # 1.2.0: the layer's own repair: true ran; its note replaces the input's finding
             msg = f["message"]
             if f["id"] in ("MAP-DATA-002",) and isinstance(f.get("detail"), list) and f["detail"]:
                 msg = msg.replace(" feature(s) have", f" feature(s) (rows {', '.join(map(str, f['detail'][:5]))}{', ...' if len(f['detail']) > 5 else ''}) have", 1)
             if not msg.startswith(f"layer '{lid}'"):
-                msg = f"layer '{lid}': {msg}"          # 1.2.0 (Day 4 issue 16): every data finding names its layer in the message, not only in its field
+                msg = f"layer '{lid}': {msg}"          # 1.2.0: every data finding names its layer in the message, not only in its field
             findings.append({**f, "layer": lid, "message": msg})
         plans[lid] = lp
         loaded[lid] = gdf
@@ -1792,12 +1792,12 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     ext = spec.get("extent") or {}
     mode_e = ext.get("mode", "region" if _BUILD.get("region") is not None else "fit_layers")      # 3.0.0 (G-01): a region frames its map
     findings += _BUILD.get("findings") or []
-    # 2.1.0 (Day 19 video issue 13): a legend-only layer with features (the events a video draws over the map) is part of what the map shows,
+    # 2.1.0: a legend-only layer with features (the events a video draws over the map) is part of what the map shows,
     # so the frame fits it too; the square video zoomed in on the other layers until a bbox was written
     placed = [l for l in layers if len(l.gdf)]              # a fetched or service raster has no footprint yet
     # a library service layer is fetched for the window, not fitted to (M13)
     data_layers = [l for l in placed if l.role in DATA_ROLES and l.role not in ("hillshade", "contour") and not (l.entry and l.capture)] or placed
-    # 4.1.0 (Day 24, D24-06): `fit: false` keeps a layer out of the frame. It was honoured only by the layout's fit, so a world cable layer
+    # 4.1.0: `fit: false` keeps a layer out of the frame. It was honoured only by the layout's fit, so a world cable layer
     # marked fit: false still framed the whole globe
     unfit = [l for l in data_layers if (l.spec or {}).get("fit") is False]
     if unfit:
@@ -1891,7 +1891,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     clip_to = str(crs_spec.get("clip_to") or "auto").lower()
     if clip_to == "auto":
         clip_to = "frame" if _cut.has_far_side(display) else "none"
-    far_lines: dict = {}                      # 4.1.0 (D24-08): line layers kept in lon/lat, cut and clipped once the frame is known
+    far_lines: dict = {}                      # 4.1.0: line layers kept in lon/lat, cut and clipped once the frame is known
     for l in layers:
         if l.gdf.crs is None:
             raise PlanError(f"layer '{l.id}' has no coordinate reference system", gc.EXIT_LINT)
@@ -1912,7 +1912,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
                                         "by inverse projection, but a data polygon is not: use points, or a projection without cuts"})
         l.gdf = l.gdf.to_crs(display)
         if l.kind == "line" and len(l.gdf):
-            # 4.1.0 (Day 24, D24-10): touching parts of one feature are joined into one line, so a round cap no longer shows a dot at every
+            # 4.1.0: touching parts of one feature are joined into one line, so a round cap no longer shows a dot at every
             # join (merged canals, cable systems)
             import shapely as _sh
             _g = np.asarray(l.gdf.geometry.values, dtype=object)
@@ -2211,7 +2211,7 @@ CONTEXT_LINE_FLOOR_MM = 0.12                 # 1.13.0: a context line is never t
 
 
 def fit_context_weight(plan: Plan, added: list) -> None:
-    """1.13.0 (Day 12 issue 11): the context pack's lines are kept inside the weight budget MAP-CART-029 checks (0.6 times the thinnest data
+    """1.13.0: the context pack's lines are kept inside the weight budget MAP-CART-029 checks (0.6 times the thinnest data
     line), so the plugin's own context never trips its own check: a rate map with 1 pt transmission lines got 0.3 mm rivers beside them."""
     data_lines = [l for l in plan.layers if l.kind == "line" and l.role not in ("context", "contour")]
     if not data_lines or plan.look == "classic":
@@ -2312,7 +2312,7 @@ def dash_array(d) -> str:
 
 
 def _is_outline(ly: dict) -> bool:
-    """1.2.0 (Days 5, 8, 9): a polygons layer with no fill (or fill: none) and no classes is an outline: drawn as its edge only, so it never
+    """1.2.0: a polygons layer with no fill (or fill: none) and no classes is an outline: drawn as its edge only, so it never
     buries the relief, the context or the data under it. 0.2.1 said so; until 1.2.0 the land colour was used as an opaque fill."""
     sym = ly.get("symbol") or {}
     f = sym.get("fill")
@@ -2379,7 +2379,7 @@ def assign_palette(plan: Plan) -> None:
         if outline and (ly.get("symbol") or {}).get("stroke"):
             continue
         pn = str((ly.get("palette") or {}).get("name") or "")
-        if pn == "brand_neutral" and not outline:      # 5.5.0 (D26-04): an unclassed line or point layer honours palette: brand_neutral
+        if pn == "brand_neutral" and not outline:      # 5.5.0: an unclassed line or point layer honours palette: brand_neutral
             nc = _neutral(t, 3)
             ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
             plan.notes.append(f"layer '{l.id}' takes a mid brand neutral ({nc}) from palette: brand_neutral")
@@ -2398,14 +2398,14 @@ def assign_palette(plan: Plan) -> None:
         plan.notes.append(f"layer '{l.id}' named no color, so it takes brand palette color categorical.{i} ({palette[i]})")
 
 
-CLASS_TWIN_DE = 10.0          # 5.5.0 (D26-04): two classes of one layer closer than this (CIEDE2000, normal vision) read as one
+CLASS_TWIN_DE = 10.0          # 5.5.0: two classes of one layer closer than this (CIEDE2000, normal vision) read as one
 
 
 CLASS_PAIR_DE = 20.0          # 5.5.0 (Q-08): the two largest classes of a categorical layer, which meet most on the map, keep this far apart
 
 
 def class_colour_twins(lid: str, labels: list, colors: list, counts: list | None = None) -> list[dict]:
-    """5.5.0 (D26-04): MAP-CART-044 (WARN) when two classes of one layer resolve to the same colour, or to colours closer than CLASS_TWIN_DE
+    """5.5.0: MAP-CART-044 (WARN) when two classes of one layer resolve to the same colour, or to colours closer than CLASS_TWIN_DE
     (the closed basins and the Colorado drainage were one blue: @brand.accent is @brand.categorical.0 in the acropolisdocs brand)."""
     import colorlib
     out = []
@@ -2506,7 +2506,7 @@ def centre_on_midpoint(plan: Plan, l: LayerPlan, res, vals, mid, fmt, c: dict):
 
 
 def medium_template(tpl: dict, look: str) -> dict:
-    """3.4.0 (eval MEDIUM-2, both Day 21 slides scored 2): a slide or social template's `medium:` block, under every look but classic:
+    """3.4.0 (eval MEDIUM-2): a slide or social template's `medium:` block, under every look but classic:
     `fonts` raised for reading across a room or on a phone, and `line_scale` and `point_scale` applied to the look's default widths and sizes
     (a width or size the MapSpec names is kept). Classic keeps the template as it was."""
     med = tpl.get("medium") if isinstance(tpl.get("medium"), dict) else None
@@ -2562,7 +2562,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         sym["_color"] = resolve_color(sym["color"], t, f"layer '{l.id}' symbol color")
     if "fill" in sym and str(sym["fill"]).lower() != "none":
         sym["_fill"] = resolve_color(sym["fill"], t, f"layer '{l.id}' fill")
-    if "stroke" in sym and str(sym["stroke"]).lower() == "none":    # 3.4.0 (Day 20 #26): stroke: none is no edge, as stroke_width: 0 is
+    if "stroke" in sym and str(sym["stroke"]).lower() == "none":    # 3.4.0: stroke: none is no edge, as stroke_width: 0 is
         sym.pop("stroke")
         sym["stroke_width"] = 0
         sym["_no_stroke"] = True
@@ -2632,14 +2632,14 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
         if ordered is not None:
-            # 5.12.0 (A3, DEC-3, Day 28 eval STORY-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
+            # 5.12.0 (A3, DEC-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
             # lightness stepping evenly, strongest at the end the message is about (the far end of a time-to map); the brand's danger
             # colour, when the exception class is named, stands apart beyond the ramp
             colors, onote = ordered_colors(t, res.k, ordered, anchor, plan, kind=l.kind)
             pk = "sequential"
             l.notes.append(onote)
         if c.get("colors"):
-            # 1.19.0 (Day 16 issue 2): numeric classes take colours too (manual breaks with the top class in brand red); an entry left null
+            # 1.19.0: numeric classes take colours too (manual breaks with the top class in brand red); an entry left null
             # keeps the ramp's own colour for that class, so one class can be called out without restating the rest
             cc = list(c["colors"])
             what = "categories" if res.kind == "categorical" else "classes"
@@ -2658,7 +2658,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             raise PlanError(f"MAP-SPEC-014: layer '{l.id}': classification.labels for numeric classes is a list, one per class in order "
                             f"({'; '.join(res.labels)}); a mapping names categories", gc.EXIT_USAGE)
         if res.kind != "categorical" and c.get("labels"):
-            # 1.2.0 (Day 9 issue 11): numeric classes take their own labels too ("40 – 83" where the method wrote another form), one per class
+            # 1.2.0: numeric classes take their own labels too ("40 – 83" where the method wrote another form), one per class
             if len(c["labels"]) != res.k:
                 raise PlanError(f"layer '{l.id}': classification.labels has {len(c['labels'])} entries but there are {res.k} classes "
                                 f"({'; '.join(res.labels)}) (MAP-SPEC-006)", gc.EXIT_USAGE)
@@ -2692,7 +2692,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if (ly.get("source") or {}).get("type") == "h3":
                 swatch = "hexagon"
             l.legend_block = lg.class_block(titled(ly, l), res, colors, t, swatch=swatch)
-        if c.get("groups") and l.legend_block is not None:   # 5.5.0 (D26-42): grouped headings over the classes
+        if c.get("groups") and l.legend_block is not None:   # 5.5.0: grouped headings over the classes
             l.notes += lg.apply_groups(l.legend_block, c["groups"])
         if (ly.get("source") or {}).get("type") == "h3":
             h3_cells_style(plan, l, ly, res, t)
@@ -2708,7 +2708,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                          OUTLINE_EDGE_MM if outline else 0.12 if l.role in (*AREA_ROLES, "context") else 0.2)
         l.fill_opacity = float(sym.get("opacity", 1.0))
         l.outline = outline
-        if "stroke_opacity" in sym:                       # 1.2.0 (Day 8 issue 4): the edge's own strength
+        if "stroke_opacity" in sym:                       # 1.2.0: the edge's own strength
             l.stroke_opacity = float(sym["stroke_opacity"])
         l.stroke_named = "_stroke" in sym and "stroke" in (ly.get("symbol") or {})
         if l.wedge_info and lk["wedge_stroke_mm"]:        # 0.17.0: sector wedges as one see-through group with a light edge, overlaps not darkened
@@ -2727,7 +2727,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if l.cls is None and l.fill and "_stroke" not in sym:
                 l.stroke = l.fill                                   # one colour: the edge is the fill's (the web page reads it too)
             elif "_stroke" in sym:
-                l.edge_in_fill = False                              # 1.2.0 (Day 5 issue 2): an edge the spec names is drawn as named
+                l.edge_in_fill = False                              # 1.2.0: an edge the spec names is drawn as named
             if "stroke_width" not in sym:
                 l.stroke_w_mm = map_look.POLYGON_EDGE_MM
             sym["opacity"] = map_look.POLYGON_FILL_OPACITY          # what the legend swatch reads
@@ -2741,7 +2741,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 l.legend_block["items"][0]["stroke"] = l.fill
             it0 = l.legend_block["items"][0]
             plain = "_fill" not in sym and not l.wedge_info and l.fill in (None, t["land"])
-            if outline or plain:                          # 1.2.0 (Day 9 issue 7): an outline's swatch is an outline
+            if outline or plain:                          # 1.2.0: an outline's swatch is an outline
                 # 4.0.0 (GSC M-1): so is the swatch of an area layer filled in the land's own colour: what shows on the map is its edge
                 it0.update(fill=l.stroke, stroke=l.stroke, outline=True, width_mm=l.stroke_w_mm)       # drawn unfilled (legend_draw reads outline)
             if plain and not outline:
@@ -2757,7 +2757,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 it0["stroke_opacity"] = l.stroke_opacity
     elif l.kind == "line":
         ctx_line = l.role == "context" and plan.look != "classic"
-        # 1.2.0 (Day 10 issue 8): a context line layer with no colour is a quiet mid neutral, never the emphasis colour
+        # 1.2.0: a context line layer with no colour is a quiet mid neutral, never the emphasis colour
         l.stroke = sym.get("_color") or (_neutral(t, CONTEXT_LINE_NEUTRAL) if ctx_line else t["emphasis"])
         if str(sym.get("width", "")).lower() == "auto":
             l.stroke_w_mm, wnote = auto_line_width(plan, l)          # 5.12.0 (A2, A8): from the network's spacing on the sheet
@@ -2765,7 +2765,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         else:
             l.stroke_w_mm = float(sym["width"]) * 0.3528 if "width" in sym else (CONTEXT_LINE_MM if ctx_line else lk["line_width_mm"] * float(plan.tpl.get("_line_scale", 1.0)))
         sym["_width_mm"] = l.stroke_w_mm
-        # 5.11.0 (A1, Day 28 #12): a line layer's own strength. symbol.opacity draws the layer as one see-through group (a crossing of two
+        # 5.11.0 (A1): a line layer's own strength. symbol.opacity draws the layer as one see-through group (a crossing of two
         # lines of one class does not darken, and a large layer still draws as merged paths); symbol.stroke_opacity sets each stroke's own
         if "opacity" in sym:
             l.group_opacity = max(0.0, min(1.0, float(sym["opacity"])))
@@ -2781,11 +2781,11 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             l.legend_block = {**l.legend_block, "kind": "lines", "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": max(LINE_CLASS_KEY_MM, l.stroke_w_mm)}
                                                                            for it in l.legend_block["items"]]}
     else:
-        # 1.19.0 (Day 17 issues A3, A5): a point reads symbol.fill as well as symbol.color (the dot-density recipe wrote fill and the dots fell
+        # 1.19.0 (A5): a point reads symbol.fill as well as symbol.color (the dot-density recipe wrote fill and the dots fell
         # to the default colour), and symbol.stroke and stroke_width (pt; 0 or stroke: none for no casing) as the lines and areas do
         l.fill = sym.get("_color") or sym.get("_fill") or t["emphasis"]
         if str(sym.get("fill", "")).lower() == "none" and str(sym.get("shape", "")).lower() != "none":
-            # 3.4.0 (Day 21 #23): a hollow point: a ring in the stroke colour (else the layer's colour), with a light casing
+            # 3.4.0: a hollow point: a ring in the stroke colour (else the layer's colour), with a light casing
             l.hollow = True
             l.fill = sym.get("_stroke") or sym.get("_color") or t["emphasis"]
             sym["_ring_mm"] = float(sym["stroke_width"]) * 0.3528 if float(sym.get("stroke_width") or 0) > 0 else 0.35
@@ -2806,7 +2806,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if not vf:
                 raise PlanError(f"layer '{l.id}': proportional symbols need value_field", gc.EXIT_USAGE)
         elif str(sym.get("shape", "")).lower() == "none":
-            # 1.2.0 (Day 9 issue 8): a label-only point layer: no symbol, no legend entry; its labels are placed as usual
+            # 1.2.0: a label-only point layer: no symbol, no legend entry; its labels are placed as usual
             l.legend_block = None
             sym["_size_mm"] = 0.0
         elif l.legend_block is None:
@@ -2915,7 +2915,7 @@ def smooth_surface(plan: Plan, l: LayerPlan, ly: dict) -> None:
 
 
 def single_entry_block(plan: Plan, l: LayerPlan, ly: dict) -> dict:
-    """1.14.0 (Day 11 issue 10): `legend: {single: true}` keys a classed layer with ONE entry, for a layer whose classes another block already
+    """1.14.0: `legend: {single: true}` keys a classed layer with ONE entry, for a layer whose classes another block already
     explains (the ferries' positions, coloured by route as the tracks above them are). The swatch is the layer's own symbol in a mid neutral
     (`legend.color` names another brand colour), labelled `legend.label`, else the layer's title. 1.13 repeated every class, so a one-moment
     layer of 17 boats grew a legend 132 mm tall."""
@@ -3120,14 +3120,14 @@ def named_class_emphasis(plan, l) -> None:
 
 
 AUTO_LINE_K = 0.25               # 5.12.0 (A2): a dense network's lines are this share of the gap between neighbouring lines on the sheet (5.14.0: 0.35 drew a
-#                                  60 m grid at 1:12,000 as a third ink per direction; the Day 21 re-grade)...
+#                                  60 m grid at 1:12,000 as a third ink per direction; a test map re-grade)...
 AUTO_LINE_MM = (0.15, 0.8)       # ...within these widths (a template's line_min_mm raises the floor: a slide is read from across a room, A8)
 AUTO_LINE_REACH_MM = 12.0        # 5.14.0: the gap is looked for this far on the sheet; a line with no neighbour that near counts it
 
 
 def auto_line_width(plan, l) -> tuple[float, str]:
-    """5.12.0 (A2, Day 28 v1 and the zoom video): `symbol.width: auto` for a dense line network: the median distance from a line's middle
-    to the nearest line it does not touch (5.14.0; 5.12.0 measured to the next line's middle), on the sheet, times AUTO_LINE_K, between the floor and 1.5 mm. One rule for the three Day 28 failures: blocks of
+    """5.12.0 (A2): `symbol.width: auto` for a dense line network: the median distance from a line's middle
+    to the nearest line it does not touch (5.14.0; 5.12.0 measured to the next line's middle), on the sheet, times AUTO_LINE_K, between the floor and 1.5 mm. One rule for the three a test map failures: blocks of
     colour on the portrait, hairlines on the slide, black lines close in. -> (width mm, the note)."""
     import shapely
     lo_w = max(AUTO_LINE_MM[0], float(plan.tpl.get("line_min_mm") or 0.0))
@@ -3135,10 +3135,10 @@ def auto_line_width(plan, l) -> tuple[float, str]:
         fr = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
         g = np.asarray(l.gdf.geometry.values, dtype=object)
         g = g[~shapely.is_missing(g) & ~shapely.is_empty(g)]
-        g = shapely.get_parts(g)                  # 5.14.0: a layer dissolved by class (Day 21: 56 multi-lines) is measured by its parts
+        g = shapely.get_parts(g)                  # 5.14.0: a layer dissolved by class is measured by its parts
         if len(g) > 20000:
             g = g[np.random.default_rng(0).choice(len(g), 20000, replace=False)]
-        # 5.14.0 (the Day 21 re-grade: downtown Phoenix's long blocks and their separate sidewalks came out 1.5 mm wide, a blob): the gap is
+        # 5.14.0 (a blob): the gap is
         # from a line's middle to the nearest line it does not touch (a parallel street or sidewalk, not the ones it meets at its ends), so
         # long features and side-by-side ways are measured as the eye sees them; a line with none within AUTO_LINE_REACH_MM counts that far
         tree = shapely.STRtree(g)
@@ -3487,7 +3487,7 @@ BUNDLED_MODES = ("auto", "none", "land", "full")
 
 
 def bundled_mode(spec: dict) -> str:
-    """1.21.0 (Day 18 issue 3): basemap.bundled, what the bundled ground draws when no tiles do: auto, none, land (land and water, no boundary
+    """1.21.0: basemap.bundled, what the bundled ground draws when no tiles do: auto, none, land (land and water, no boundary
     lines) or full. true reads as full and false as none."""
     v = (spec.get("basemap") or {}).get("bundled", "auto")
     if v is True:
@@ -3506,7 +3506,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
             return
         explained = True
     if bundled_mode(plan.spec) == "none" and not tiles_rec and prov in ("none", "bundled"):
-        # 4.2.0 (Day 25 #3, #4): basemap.bundled: none leaves the page bare whatever the provider word. Until 4.1.0 it was read only beside
+        # 4.2.0 (#4): basemap.bundled: none leaves the page bare whatever the provider word. Until 4.1.0 it was read only beside
         # provider: none, so `provider: bundled, bundled: none` still loaded the land, the state lines and the lakes: they were credited in
         # the source note and the ground-detail checks ran on a map that asked for no ground.
         plan.notes.append("ground: none (basemap.bundled: none): no bundled land, water, boundary lines or context pack; the map sits on the paper")
@@ -3522,7 +3522,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
         relief = map_raster.needs_ground(plan.spec)              # relief needs land under it (M12)
         if not kinds and not relief:
             return
-        # 1.21.0 (Day 18 issue 3): `provider: none` names no tile provider; the bundled ground under the relief or the context pack is its own
+        # 1.21.0: `provider: none` names no tile provider; the bundled ground under the relief or the context pack is its own
         # choice: basemap.bundled: none leaves the page bare (no land, water, boundary lines or context pack), land drops the boundary lines
         mode = bundled_mode(plan.spec)
         plan.notes.append("ground: the bundled land and water are drawn under the " + ("context pack" if kinds else "relief") + " (basemap provider is none"
@@ -3861,7 +3861,7 @@ def _wgs84_extent(plan: Plan):
 
 
 def crop_extent(plan: Plan) -> None:
-    """1.14.0 (Day 13 issue 3): `extent.crop: true`: the map shows the extent's box cut to the map frame's shape, so nothing outside the box
+    """1.14.0: `extent.crop: true`: the map shows the extent's box cut to the map frame's shape, so nothing outside the box
     is drawn. Without it the frame grows the box to its own shape (a world box ending at 58 degrees south on a 16:9 slide grew down to show
     Antarctica). The longer side of the box is trimmed about its centre, and the padding is set to 0 for this build (the file is unchanged)."""
     rect = lo.rect_of(plan.tpl["map"])
@@ -3883,8 +3883,7 @@ def crop_extent(plan: Plan) -> None:
 
 
 def plan_visible_pad(plan: Plan):
-    """The frame the map is fitted to, plus a tenth of its longer side all round: what rasters and the ground are read for. 1.21.0 (Day 18
-    issue 5): with a window override (the build's second pass, after the fit moved the frame) the union of the two."""
+    """The frame the map is fitted to, plus a tenth of its longer side all round: what rasters and the ground are read for. 1.21.0: with a window override (the build's second pass, after the fit moved the frame) the union of the two."""
     rect = lo.rect_of(plan.tpl["map"])
     fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
     x0, y0, x1, y1 = fr.visible

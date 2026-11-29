@@ -29,7 +29,7 @@ import textmeasure as tm  # noqa: E402
 
 
 def _dash(d):
-    """1.14.0 (Day 11 issue 8): the key's line dash in numbers, as the map draws it."""
+    """1.14.0: the key's line dash in numbers, as the map draws it."""
     if not d:
         return None
     import map_plan as mp
@@ -78,13 +78,13 @@ def class_block(layer: dict, cls, colors: list[str], tokens: dict, *, stroke: st
 
 
 def _note(layer: dict) -> str | None:
-    """legend.note under any layer's key (1.13.0, Day 12 issue 5: 1.12 drew it under class keys only)."""
+    """legend.note under any layer's key (1.13.0)."""
     n = (layer.get("legend") or {}).get("note")
     return str(n) if n not in (None, "") else None
 
 
 def _single_title(layer: dict) -> str | None:
-    """0.19.0 (Day 7 issue 25): a one-entry block keeps its heading when the layer gives both a legend title and an item label that differ
+    """0.19.0: a one-entry block keeps its heading when the layer gives both a legend title and an item label that differ
     (0.18 printed the label alone and dropped the title)."""
     lgd = layer.get("legend") or {}
     ti, la = lgd.get("title"), lgd.get("label")
@@ -293,7 +293,7 @@ def nested_layout(block: dict, label_pt: float = LABEL_PT) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- sizing
-TITLE_WRAP_MM = 48.0          # 1.2.0 (Days 3 and 4): a block title wraps at its content's width or this, whichever is wider
+TITLE_WRAP_MM = 48.0          # 1.2.0: a block title wraps at its content's width or this, whichever is wider
 
 
 def title_lines(block: dict, label_pt: float = LABEL_PT, title_pt: float = TITLE_PT, wrap: bool = False) -> list[str]:
@@ -319,11 +319,11 @@ def block_size(block: dict, label_pt: float = LABEL_PT, title_pt: float = TITLE_
     return max(w, cw), h + ch
 
 
-NOTE_WRAP_MM = 48.0           # 1.19.0 (Day 17 issue A9): a block note wraps at its content's width or this, whichever is wider
+NOTE_WRAP_MM = 48.0           # 1.19.0: a block note wraps at its content's width or this, whichever is wider
 
 
 def note_lines(block: dict, label_pt: float = LABEL_PT) -> list[str]:
-    """A block's note as drawn, one size under the labels. 1.19.0 (Day 17 issue A9): a long note wraps at the block's own width (or
+    """A block's note as drawn, one size under the labels. 1.19.0: a long note wraps at the block's own width (or
     NOTE_WRAP_MM) instead of widening the legend until MAP-SPEC-005 blocks the whole map."""
     n = block.get("note")
     if not n:
@@ -343,11 +343,11 @@ def note_size(block: dict, label_pt: float = LABEL_PT) -> tuple[float, float]:
     return max(tm.width_mm(x, npt, 400) for x in lines), tm.line_height_mm(npt) * len(lines)
 
 
-LABEL_WRAP_MM = 48.0          # 1.21.0 (Day 18 issue 10): an entry's label wraps at this width in fit_legend's second pass
+LABEL_WRAP_MM = 48.0          # 1.21.0: an entry's label wraps at this width in fit_legend's second pass
 
 
 def item_lines(label: str, label_pt: float = LABEL_PT, wrap: bool = False) -> list[str]:
-    """An entry's label as drawn. 1.21.0 (Day 18 issue 10): in the wrap pass a label wider than LABEL_WRAP_MM wraps onto more lines beside its
+    """An entry's label as drawn. 1.21.0: in the wrap pass a label wider than LABEL_WRAP_MM wraps onto more lines beside its
     swatch, so a long entry ("Horizontal pattern, 3.5 GHz (edge 0 dB, centre -40 dB)") costs a line, not a MAP-SPEC-005 block."""
     label = str(label)
     if not wrap or tm.width_mm(label, label_pt, 400, tnum=True) <= LABEL_WRAP_MM:
@@ -424,7 +424,7 @@ def _content_size(block: dict, label_pt: float = LABEL_PT, wrap: bool = False) -
         return max(w, nw), h + nh
     heads = group_heading_at(block)
     for i_, it in enumerate(block["items"]):
-        if i_ in heads:                                     # 5.5.0 (D26-42): a group's heading above its classes
+        if i_ in heads:                                     # 5.5.0: a group's heading above its classes
             w = max(w, tm.width_mm(heads[i_], label_pt, 600))
             h += tm.line_height_mm(label_pt) + ROW_GAP_MM
         lw = max(tm.width_mm(x, label_pt, 400, tnum=True) for x in item_lines(it["label"], label_pt, wrap or bool(it.get("wrap"))))
@@ -438,12 +438,12 @@ def _content_size(block: dict, label_pt: float = LABEL_PT, wrap: bool = False) -
 
 
 def group_heading_at(block: dict) -> dict:
-    """5.5.0 (D26-42): {item index: heading text} for a block whose classes are grouped (classification.groups)."""
+    """5.5.0: {item index: heading text} for a block whose classes are grouped (classification.groups)."""
     return {int(g["at"]): str(g["label"]) for g in block.get("groups") or [] if isinstance(g, dict) and "at" in g}
 
 
 def apply_groups(block: dict, groups: list) -> list[str]:
-    """5.5.0 (D26-42): order a class block's items into the groups asked for (each group's classes together, in the order given) and mark
+    """5.5.0: order a class block's items into the groups asked for (each group's classes together, in the order given) and mark
     where each heading goes; a class no group names stays after them. -> notes (classes a group names that the layer does not have)."""
     notes: list[str] = []
     if not groups or not isinstance(block, dict) or not block.get("items"):
@@ -505,7 +505,7 @@ def fit_legend(blocks: list[dict], max_w_mm: float, max_h_mm: float, *, columns:
     floor = MIN_LABEL_PT["print" if template_kind == "print" else "slide"]
     start = max(float(start_pt or LABEL_PT), floor)       # a template's own legend size, never below the minimum
     notes: list[str] = []
-    # 1.2.0 (Days 3 and 4): the first pass keeps every block title on one line, as before; when nothing fits, a second pass wraps long titles
+    # 1.2.0: the first pass keeps every block title on one line, as before; when nothing fits, a second pass wraps long titles
     # before the legend is given up on, so a 70-character title costs a line, not the map
     for wrap in (False, True):
         if wrap and not any((b.get("title") and tm.width_mm(b["title"], start + 1.0, 600) > TITLE_WRAP_MM)
@@ -526,7 +526,7 @@ def fit_legend(blocks: list[dict], max_w_mm: float, max_h_mm: float, *, columns:
                         notes.append(f"legend text reduced to {pt:g} pt to fit")
                     return {"fits": True, "size": m, "columns": cols, "label_pt": pt, "notes": notes, "wrap": wrap}
                 pt = round(pt - 0.5, 2)
-    # 1.16.0 (Day 15 issue 10): the size reported is the nearest miss (the column count that overflows least), not the four-column
+    # 1.16.0: the size reported is the nearest miss (the column count that overflows least), not the four-column
     # attempt, which said 280 x 62 mm for a one-column legend that was only too tall
     best = None
     for cols in range(max(1, columns), 5):

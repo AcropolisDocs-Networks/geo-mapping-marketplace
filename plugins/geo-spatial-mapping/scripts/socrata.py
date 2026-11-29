@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""socrata: a Socrata open-data dataset fetched by structured options (3.7.0, spec B8; the Day 23 DOHMH, MTA and building-footprint pulls).
+"""socrata: a Socrata open-data dataset fetched by structured options (3.7.0, spec B8, MTA and building-footprint pulls).
 
 A library entry (shipped or the person's own) with `delivery.protocol: socrata` names the portal and the dataset:
 

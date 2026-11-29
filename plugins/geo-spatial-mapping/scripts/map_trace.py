@@ -82,7 +82,7 @@ READING = {"input": "a gate or the input stopped the run (the spec, the data or 
            "host": "the plugin's folder moved during the session (an update put a new copy beside the old one, ~g2): a command or script that "
                    "named the old folder found nothing. Find the folder in each command (the skills' root finder takes the newest copy); "
                    "a script of the session's own reads it from ~/.geo-mapping/plugin-root.txt (3.4.0), never a pasted path. Not a plugin defect."}
-# 2.1.0 (Day 19 trace): reading the plugin's own instructions is not raising a finding; a call of these names no finding
+# 2.1.0: reading the plugin's own instructions is not raising a finding; a call of these names no finding
 READING_SCRIPTS = {"modules", "map_guide"}
 # 2.1.0: programs a shell command runs beside the plugin's script; its time is then the whole command's, not the script's
 OTHER_RUN = re.compile(r"""(?:^|[\s;&|(])(?:[^\s"';&|()]*python3?(?:\.\d+)?(?:\.exe)?|py)(?:\s+-[A-Za-z]+)*\s+["']?([^\s"';&|]+\.py)\b|(?:^|[\s;&|(])(ffmpeg|node|npx|Rscript|ogr2ogr|gdalwarp)\b""")
@@ -103,7 +103,7 @@ OUTPUT_SCRIPTS = {"gmap", "build_map", "map_export", "webmap", "pipelines", "ani
                   "atlas", "timeline", "map_restyle", "telecom_maps", "webmap_story", "massing", "section", "profile_chart"}
 OUTPUT_PATH = re.compile(r"""(?:[A-Za-z]:[\\/]|/)[^"'\n\r*?<>|]*?\.(?:png|svg|pdf|html|mp4|gif|webm|jpe?g)(?=["'\s,\]}]|$)""", re.I)
 SPEC_ARG = re.compile(r"""--spec[=\s]+["']?([^"'\s]+\.ya?ml)""")
-# 1.19.0 (map-trace of Day 17): a build is usually one shell line, `env_probe --begin-build && mapspec_lint && build_map`, and 1.18 named the
+# 1.19.0: a build is usually one shell line, `env_probe --begin-build && mapspec_lint && build_map`, and 1.18 named the
 # call after its first script, so env_probe.py and mapspec_lint.py showed 30 s to 80 s calls that were the build's. The call is named after
 # its last script that is not one of these set-up steps; the others still appear in its scripts.
 PREAMBLE_SCRIPTS = ("gmap_common", "redact", "env_probe", "mapspec_lint", "modules", "map_guide")
@@ -482,17 +482,17 @@ def classify(call: dict, inv: dict, pname: str, window: str | None, written: dic
     others = [m.group(1) or m.group(2) for m in OTHER_RUN.finditer(shell_calls.normalized(cmd))]
     others = [Path(o).name for o in others if o and Path(o).name not in plugin_py]
     if how == "path" and shell_calls.INLINE_PY.search(cmd):
-        # 5.11.0 (E1, Day 28 trace #134): "mapspec_lint.py 5m16s" was a 0.2 s lint and an inline Python program in one command; the time
+        # 5.11.0 (E1): "mapspec_lint.py 5m16s" was a 0.2 s lint and an inline Python program in one command; the time
         # is the whole command's, and the slow-call line now says so
         others.append("inline Python")
     if len(found) > 1 and how == "path":
         others += [f"{s}.py" for s in found[1:] if s not in PREAMBLE_SCRIPTS]
     if others:
-        ev["shared"] = list(dict.fromkeys(others))[:4]       # 2.1.0 (Day 19 trace): the call's time is the whole command's
+        ev["shared"] = list(dict.fromkeys(others))[:4]       # 2.1.0: the call's time is the whole command's
     owner = inv["owners"].get(main)
     lane = window if (window and window in inv["skills"] and owner in (None, window)) else (owner or f"({main})")
     if how in ("import", "import-file"):
-        # 4.1.0 (Day 24, T-01): the session's own script that imports the plugin's modules (render_cells.py importing events_anim) is the
+        # 4.1.0 (T-01): the session's own script that imports the plugin's modules (render_cells.py importing events_anim) is the
         # session's work: its failures and its time are its own, not a crash or a slow call of the module it imports
         ev["session_script"] = True
     ev.update(lane=lane, basis=how if lane != window else "window", scripts=found, op=_op_after(cmd, main) if how == "path" else None,
@@ -515,7 +515,7 @@ def json_result(t: str | None) -> dict | None:
 
 JSON_KIND = {"lint": "lint-block", "usage": "usage", "input": "usage", "refused": "refused", "service": "service", "network": "network",
              "timeout": "timeout", "credential": "service", "environment": "environment", "brand": "brand",
-             "runtime": "crash"}          # 4.1.0 (Day 24, T-02): MAP-SVC-013 is an exception inside the data server (KeyError: 'mcc'): the plugin's
+             "runtime": "crash"}          # 4.1.0 (T-02): MAP-SVC-013 is an exception inside the data server (KeyError: 'mcc'): the plugin's
 
 
 def status_of(call: dict, is_last_map_trace: bool) -> str:
@@ -564,7 +564,7 @@ def evidence(text: str) -> str:
 
 def plugin_moved(text: str) -> bool:
     """A path in `text` inside a folder named for this plugin (or a ~N copy of it) that is not there now, while this plugin runs from another
-    folder: the plugin moved under the session (2.1.0, Day 19 trace)."""
+    folder: the plugin moved under the session (2.1.0)."""
     name = plugin_name()
     for m in re.finditer(r"""['"]?((?:[A-Za-z]:)?[/\\][^\s'"]*?""" + re.escape(name) + r"""[^/\\\s'"]*[/\\][^\s'":]+)""", text or ""):
         p = Path(m.group(1).rstrip(".,;)"))
@@ -631,11 +631,11 @@ def error_class(text: str) -> tuple[str, str | None, str | None]:
         return "lint-block", None, None
     misnamed = misnamed_file(t)
     if misnamed:
-        # 5.11.0 (F2, Day 28 trace F-7): a GeoParquet file named .gpkg made pyogrio fail inside libduckdb; that was read as the plugin's folder
+        # 5.11.0 (F2): a GeoParquet file named .gpkg made pyogrio fail inside libduckdb; that was read as the plugin's folder
         # moving (the ~g2 copy). The file's own bytes say what it is: the class is format, and the file is named
         return "format", None, (exc or "DataSourceError") + f" ({misnamed})"
     if ("no such file or directory" in low or "can't open file" in low) and plugin_moved(t):
-        return "plugin-moved", None, exc                   # 2.1.0 (Day 19 trace #117): not a missing package
+        return "plugin-moved", None, exc                   # 2.1.0: not a missing package
     if exc in ("ModuleNotFoundError", "ImportError") or "cannot load library" in low or "no module named" in low:
         return "dependency", site, exc
     if "connecterror" in low or "connection refused" in low or "name or service not known" in low or "map-svc-010" in low:
@@ -670,7 +670,7 @@ SEV_IN_CODE = re.compile(r"""\b(?:finding|f|_f|fnd|add|mk)\(\s*["'](MAP-[A-Z0-9]
 
 
 def severities_in_code(root: Path = PLUGIN_ROOT) -> dict[str, str]:
-    """1.19.0 (map-trace of Day 17): the severity each MAP-* id is raised with in this plugin's own code, the highest when an id is raised at
+    """1.19.0: the severity each MAP-* id is raised with in this plugin's own code, the highest when an id is raised at
     more than one. A result that names an id without its severity (a skill's summary line, a PlanError) then shows it, not "?"."""
     global _SEV
     if _SEV is not None:
@@ -702,7 +702,7 @@ def findings_in(text: str, succeeded: bool = False) -> dict[str, str]:
         if fid not in from_json and rank[sev] > rank.get(out.get(fid, "?"), -1):
             out[fid] = sev
     if succeeded and HOOK_STOP not in (text or ""):
-        # 5.11.0 (F3, Day 28 trace): from a call that succeeded, an id named with no severity beside it (a listing of rules, a service's
+        # 5.11.0 (F3): from a call that succeeded, an id named with no severity beside it (a listing of rules, a service's
         # help text: MAP-CRED-008, MAP-SVC-003) is not a finding the call raised
         return out
     for fid in FINDING.findall(text or ""):
@@ -946,7 +946,7 @@ GLUE_LIBS = ("geopandas", "h3", "shapely", "rasterio", "pyogrio", "fiona", "duck
 HAND_FETCH = re.compile(r"(?:curl|wget|Invoke-WebRequest|requests\.get|httpx\.get|urlopen)[^\n]{0,200}?(ImageServer|exportImage|/WCS|GetCoverage|\.tif\b|/downloadFile/)", re.I)
 
 
-# 4.1.0 (Day 24, T-03): what the session's own code did, so each line of "work done outside the plugin" names a candidate feature
+# 4.1.0 (T-03): what the session's own code did, so each line of "work done outside the plugin" names a candidate feature
 OPS_SEEN = ((r"voronoi_diagram|voronoi_polygons|Voronoi\(", "voronoi"), (r"\.overlay\(|gpd\.overlay", "overlay"),
             (r"dijkstra|shortest_path|networkx", "network distance"), (r"\+proj=|to_crs\(", "reprojection"),
             (r"segmentize|interpolate\(", "densify"), (r"cKDTree|query_pairs|query_ball", "nearest-neighbour search"),
@@ -955,7 +955,7 @@ OPS_SEEN = ((r"voronoi_diagram|voronoi_polygons|Voronoi\(", "voronoi"), (r"\.ove
             (r"union_all|unary_union|linemerge|line_merge", "merge"), (r"\.clip\(|clip_by_rect|intersection\(", "clip"),
             (r"tracert|traceroute|ripe\.net|atlas\.ripe", "traceroute"), (r"read_parquet|read_file", "data read"),
             (r"groupby\([^)]*\)[^\n]{0,80}(?:length|area)|\.length\.sum\(|value_counts\(", "share by class"))
-# 5.11.0 (F4, Day 28 trace #47 to #158): each kind of outside work names the plugin step that does it, so the line reads as a fix
+# 5.11.0 (F4): each kind of outside work names the plugin step that does it, so the line reads as a fix
 REPLACED_BY = {"voronoi": "op voronoi", "overlay": "op clip or split_by", "network distance": "op network_nearest or network_distance",
                "nearest-neighbour search": "op nearest", "spatial join": "op spatial_join", "buffer": "op buffer", "merge": "op dissolve",
                "clip": "op clip", "share by class": "op class_share", "frame drawing": "map_export --animate", "reprojection": "geo-convert",
@@ -1075,11 +1075,11 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
         if ev["lane"] and EVALUATION_CALL.search(_command(c)):
             e.update(lane=None, evaluation=True)                          # 2.2.0: counted on its own line, never as map work
         if "installing them now" in (c["result"] or "") and "env_probe" in (ev["scripts"] or []):
-            e["note"] = "includes the first-run package install"        # 2.1.0 (Day 19 trace): not env_probe's own time
+            e["note"] = "includes the first-run package install"        # 2.1.0: not env_probe's own time
         if ev["lane"]:
             reading = c["tool"] == "Skill" or bool(ev["scripts"] and ev["scripts"][0] in READING_SCRIPTS)
             if reading:
-                e["reading"] = True          # 4.2.0 (Day 25 trace): the plugin's own instructions, read; never a build's result
+                e["reading"] = True          # 4.2.0: the plugin's own instructions, read; never a build's result
             e["findings"] = {} if is_report(e) or reading else findings_in(c["result"] or "", succeeded=st == "ok")
             if st == "failed":
                 cls, site, exc = error_class(c["result"] or "")
@@ -1089,7 +1089,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
                 if e.get("session_script") and cls in ("crash", "failed", "usage"):
                     cls = "session-script"                                   # 4.1.0 (T-01)
                 elif cls == "crash" and not site:
-                    # 1.21.0 (Day 18 trace F-1): a traceback with no frame in this plugin is the session's own script (python -c reading the
+                    # 1.21.0: a traceback with no frame in this plugin is the session's own script (python -c reading the
                     # plugin's output, a JSONDecodeError on an empty line): not a crash of the script the call is named after
                     cls = "inline-script"
                 e.update(error_class=cls, crash_site=site, exception=exc, exit_code=int(code.group(1)) if code else None, evidence=evidence(c["result"] or ""))
@@ -1111,7 +1111,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
     lo_t, hi_t = (min(times), max(times)) if times else (None, None)
     reminders = sum(1 for r in log if r.get("e") == "reminder" and (not win or lo_t is None or lo_t <= _ms_time(r["t"]) <= hi_t + dt.timedelta(minutes=5)))
     timed = [e for e in mapev if e["status"] not in ("self", "blocked") and not e.get("stopped_by")]     # calls that ran: a stopped one has no time
-    untimed: dict = {}                                   # 4.1.0 (Day 24, T-04): which calls the timing hook did not measure, by tool
+    untimed: dict = {}                                   # 4.1.0 (T-04): which calls the timing hook did not measure, by tool
     for e in timed:
         if not e.get("measured"):
             k_ = "data server" if e.get("lane") == "ogc-server" else (e.get("tool") or "?")
@@ -1191,7 +1191,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
                 row["severity"] = sev
     counted = [e for e in mapev if e["status"] in ("ok", "failed", "degraded")]
     failed = [e for e in mapev if e["status"] == "failed"]
-    # 1.21.0 (Day 18 trace): the error rate is the plugin's: a failure set by the session's own command (shell-tail, inline-script) is listed
+    # 1.21.0: the error rate is the plugin's: a failure set by the session's own command (shell-tail, inline-script) is listed
     # with its evidence but not counted against the plugin
     session_side = [e for e in failed if e.get("error_class") in SESSION_SIDE]
     try:
@@ -1207,7 +1207,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
         dfiles = delivered_files(calls, events)
         sent = {FORMAT_EXT.sub("", q.name) for q, _n in dfiles}
         sent |= sent_stems(calls)                        # 5.5.0 (T-02): what SendUserFile or device_commit_files handed over is handed over
-        # 5.11.0 (F6, Day 28 trace "set aside: zoom-frames"): a copy handed over under another name (the frames' video renamed for the
+        # 5.11.0 (F6): a copy handed over under another name (the frames' video renamed for the
         # person) is the same output: matched by its bytes
         sent_hash = {_quick_hash(q) for q, _n in dfiles} | {_quick_hash(q) for q in sent_paths(calls)}
         sent_hash.discard(None)
@@ -1304,7 +1304,7 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
             continue
         builds += 1
         run_at = next((m.start() for m in shell_calls.RUN.finditer(cmd)), None) if cmd else None
-        eff = shell_calls.effective_dir(cmd, c.get("cwd") or str(default_base), run_at) if cmd else None   # 3.4.0 (F-2): `cd day21 && ...`
+        eff = shell_calls.effective_dir(cmd, c.get("cwd") or str(default_base), run_at) if cmd else None   # 3.4.0 (F-2): `cd the notes && ...`
         base = Path(eff) if eff else (Path(c.get("cwd")) if c.get("cwd") else default_base)
         sm = SPEC_ARG.search(cmd)
         spec = None
@@ -1553,7 +1553,7 @@ def offer_evaluation(o: dict, stem: Path, everything: bool = False) -> list[str]
     done = {x["output"] for x in mq.get("outputs") or [] if x.get("recorded")}
     todo = [x for x in o["outputs"] if x["id"] not in done]
     # 4.2.0 (decision D12): the maps that were handed over are graded; a try that was built and set aside is graded only when asked
-    # (--evaluate-all). Day 25: six outputs were offered (12 reads); two were delivered.
+    # (--evaluate-all). a test map: six outputs were offered (12 reads); two were delivered.
     handed = {x["id"] for x in o["outputs"] if x.get("delivered")}
     aside = []
     if handed and not everything:
@@ -1688,7 +1688,7 @@ def fmt_d(s: float | None) -> str:
 
 
 def _release_status() -> dict:
-    """4.1.0 (Day 24, D24-05): the session ran 4.0.1 while 4.0.3 was out. The trace says so, from the doctor's once-a-day release check."""
+    """4.1.0: the session ran 4.0.1 while 4.0.3 was out. The trace says so, from the doctor's once-a-day release check."""
     try:
         import release_check as rc
         r = rc.check()
@@ -1873,7 +1873,7 @@ def main(argv=None) -> int:
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--idle-seconds", type=int, default=IDLE_SECONDS)
     ap.add_argument("--no-evaluate", action="store_true", help="2.2.0: do not list the session's outputs or offer the map evaluator")
-    ap.add_argument("--copy-to", metavar="DIR", help="4.1.0 (Day 24, T-04): also copy the report files into DIR (the map's work folder's "
+    ap.add_argument("--copy-to", metavar="DIR", help="also copy the report files into DIR (the map's work folder's "
                     ".geo-mapping/traces), so a later session can read them")
     ap.add_argument("--evaluate-all", action="store_true", help="4.2.0: grade the tries that were built and set aside too, not only the maps handed over")
     ap.add_argument("--evaluate-only", action="store_true", help="2.2.0: offer the map evaluator on the outputs of the newest trace of this session, without tracing again")

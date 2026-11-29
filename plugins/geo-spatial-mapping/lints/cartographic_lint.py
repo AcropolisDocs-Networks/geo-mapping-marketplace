@@ -56,7 +56,7 @@ def check_001(plan) -> list[dict]:
         unit = str(((l.spec.get("legend") or {}).get("title")) or "")
         stated = (l.spec.get("classification") or {}).get("measure")
         if cf.is_measure(l.value_field, unit, stated if isinstance(stated, bool) else None):
-            continue                                       # 5.5.0 (D26-27): depth in metres is a measure, not a raw count
+            continue                                       # 5.5.0: depth in metres is a measure, not a raw count
         res = cf.normalization_check(l.value_field, l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan), areas=_areas(l, plan.crs))
         if res["raw_count_suspected"] and not re.search(r"\b(per|%|percent|share|rate|ratio|density|average|median|mean)\b", unit, re.I):
             _gate(out, l, "MAP-CART-001", "BLOCK",
@@ -210,12 +210,12 @@ def check_007(report: dict) -> list[dict]:
             out.append(finding("MAP-CART-007", "WARN", f"labels for '{lid}': {s['dropped_collision'] + s['dropped_size']} of {tot} could not be placed "
                                "without collisions or below the minimum text size; label fewer features or use a larger template", s))
         elif s.get("dropped_texts") and tot < 8:
-            # 4.1.0 (Day 24, D24-13): a small layer's label that found no room was left out without a word (the Amsterdam hop)
+            # 4.1.0: a small layer's label that found no room was left out without a word (the Amsterdam hop)
             names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
             out.append(finding("MAP-CART-007", "WARN" if s.get("dropped_collision") else "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
                                "on the map; shorten the text, turn on leaders (labels: leaders: true) or move what covers it", s))
         elif s.get("dropped_texts"):
-            # 5.14.0 (the Day 7 re-grade: Judkins Park's station name went missing among 19 without a word): a few names lost from a long
+            # 5.14.0: a few names lost from a long
             # list are said too, as a note
             names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
             out.append(finding("MAP-CART-007", "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
@@ -307,13 +307,13 @@ def aspect_mismatch(plan, report=None) -> str | None:
 
 def check_009(plan, report) -> list[dict]:
     out = []
-    if (report or {}).get("picture_led"):           # 1.19.0 (Day 17 issue B3): the picture fills the frame; the points over it are annotation
+    if (report or {}).get("picture_led"):           # 1.19.0: the picture fills the frame; the points over it are annotation
         return out
     cover = (report or {}).get("data_cover")
     ext = (report or {}).get("extent_fill")
     land_fill = (report or {}).get("land_fill")
     if ext is not None and ext < 0.6 and land_fill is not None and land_fill >= 0.6:
-        # 2.1.0 (Day 19 issue 10): the rest of the frame is mostly water: the frame is as tight as the land allows
+        # 2.1.0: the rest of the frame is mostly water: the frame is as tight as the land allows
         out.append(finding("MAP-CART-009", "INFO", f"the data fills {ext:.0%} of the map frame, but {land_fill:.0%} of the land in it: the rest is water", ext))
     elif ext is not None and ext < 0.6:
         better = _better_template(plan, report)
@@ -328,11 +328,11 @@ def check_009(plan, report) -> list[dict]:
     clipped = (report or {}).get("clipped_features")
     if clipped:
         if full_bleed(plan, report):
-            # 3.4.0 (Day 21 #21): a street network meant to run off every edge (fit: overlay, or a line layer that fills the window) is
+            # 3.4.0: a street network meant to run off every edge (fit: overlay, or a line layer that fills the window) is
             # cut by the frame on purpose; said once as a note, not a warning
             out.append(finding("MAP-CART-009", "INFO", f"{clipped:,} feature(s) run past the frame: the map is full-bleed by design", clipped))
         elif _set_frame(plan):
-            # 5.10.0 (Day 27 issue 12): the MapSpec names its frame (extent: bbox, or a region's box), so what runs past it (a river out of the
+            # 5.10.0: the MapSpec names its frame (extent: bbox, or a region's box), so what runs past it (a river out of the
             # lake, a road out of town) is cut where the person drew the edge: said as a note, every frame of a series no longer warns
             out.append(finding("MAP-CART-009", "INFO", f"{clipped} feature(s) run past the frame the MapSpec sets (extent bbox); widen it to show them whole", clipped))
         else:
@@ -366,7 +366,7 @@ def full_bleed(plan, report) -> bool:
 
 
 def texture(l) -> bool:
-    """3.4.0 (Day 21 #21): a layer set as texture or as supporting/background on purpose (thousands of trees) is not held to the find-and-tell-
+    """3.4.0: a layer set as texture or as supporting/background on purpose (thousands of trees) is not held to the find-and-tell-
     apart size or the overplotting count."""
     sp = getattr(l, "spec", None) or {}
     return sp.get("texture") is True or str(sp.get("emphasis") or "") in ("supporting", "background")
@@ -409,7 +409,7 @@ def check_012(plan, report) -> list[dict]:
         prov = ((plan.spec or {}).get("basemap") or {}).get("provider", "none") if hasattr(plan, "spec") else None
         why = ""
         if prov == "none":
-            # 1.2.0 (Day 5 issue 4): with no basemap the bundled land, water and state lines still come with the relief or the context pack
+            # 1.2.0: with no basemap the bundled land, water and state lines still come with the relief or the context pack
             why = (" (basemap provider is none, but the bundled land, water and boundary lines are still drawn under the "
                    + ("relief" if any(b.get("kind") == "hillshade" for b in plan.basemap) else "context pack")
                    + "; context: {on: false} and no relief keep the page bare)")
@@ -495,7 +495,7 @@ def _drawn_color(l, tokens) -> str | None:
 
 
 def label_only(l) -> bool:
-    """3.4.0 (Day 21 #19): a layer drawn as names alone (`symbol: {shape: none}` or role labels) shows no symbol: no colour to clash and the
+    """3.4.0: a layer drawn as names alone (`symbol: {shape: none}` or role labels) shows no symbol: no colour to clash and the
     label colour is its own to take."""
     sym = (getattr(l, "spec", None) or {}).get("symbol") or {}
     return str(sym.get("shape") or "").lower() == "none" or getattr(l, "role", None) == "labels"
@@ -526,7 +526,7 @@ def check_015(plan) -> list[dict]:
 
 
 def brand_alternative(tokens: dict, against: list[str], floor: float = DISTINCT_DELTA_E) -> tuple[str, str] | None:
-    """1.14.0 (Day 13 issue 6): the brand colour (a categorical or status token) that stays most distinct from every colour in `against` under
+    """1.14.0: the brand colour (a categorical or status token) that stays most distinct from every colour in `against` under
     normal vision and the three colour-vision types, as (token, hex), when it clears `floor`; else None. The warnings name it, so the fix is
     one line of the MapSpec, not a search through the palette."""
     cands = [(f"@brand.categorical.{i}", c) for i, c in enumerate(tokens.get("categorical") or [])]
@@ -547,10 +547,10 @@ def check_016(plan) -> list[dict]:
     out = []
     seen: list[tuple[str, str]] = []
     every = [c for c in (_drawn_color(l, plan.tokens) for l in plan.layers if not label_only(l)) if c]
-    every += [c for l in plan.layers for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]     # 3.4.0 (Day 21 #24): class colours are taken too
+    every += [c for l in plan.layers for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]     # 3.4.0: class colours are taken too
     shape = {l.id: _shape_key(l) for l in plan.layers}
     point = {l.id: getattr(l, "kind", None) == "point" for l in plan.layers}
-    # 1.16.0 (Day 15 issue 5): the parts of one structure (stands, wall, roof) share a `group` and are meant to read as one; a layer left out
+    # 1.16.0: the parts of one structure (stands, wall, roof) share a `group` and are meant to read as one; a layer left out
     # of the legend is never told apart from another in it
     grp = {l.id: (l.spec or {}).get("group") for l in plan.layers}
     keyed = {l.id: ((l.spec or {}).get("legend") or {}).get("include", True) is not False if isinstance((l.spec or {}).get("legend"), (dict, type(None)))
@@ -563,7 +563,7 @@ def check_016(plan) -> list[dict]:
             if (grp.get(l.id) and grp.get(l.id) == grp.get(other_id)) or not keyed.get(l.id, True) or not keyed.get(other_id, True):
                 continue
             if point.get(l.id) and point.get(other_id) and shape[l.id] != shape[other_id]:
-                continue                                  # 3.4.0 (Day 21 #23): a triangle beside a circle, a ring beside a dot, is told apart by its shape
+                continue                                  # 3.4.0: a triangle beside a circle, a ring beside a dot, is told apart by its shape
             d = cl.cvd_min_delta_e(color, other)
             if d < DISTINCT_DELTA_E:
                 alt = brand_alternative(plan.tokens, [c for c in every if c.upper() != color.upper()])
@@ -625,7 +625,7 @@ PICTURE_DE_MIN = 12.0       # 5.12.0 (A4): a data fill closer than this (delta E
 
 
 def check_047(plan) -> list[dict]:
-    """5.12.0 (A4, Day 28 cold reads: the parks' green against the trees): an area layer's fill within PICTURE_DE_MIN of the median colour
+    """5.12.0 (A4): an area layer's fill within PICTURE_DE_MIN of the median colour
     of the imagery under the map is hard to tell from the picture. WARN, with the fixes."""
     import colorlib as cl
     out = []

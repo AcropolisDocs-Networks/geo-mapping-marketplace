@@ -4,14 +4,14 @@ rev: 1
 status: active
 title: What-if walk to the nearest site
 summary: Every street coloured by the walk to the nearest of a set of sites, and again with a second set added (a what-if), the streets whose band
-  changes drawn at full strength and the rest held back; from the network_nearest op with compare (3.4.0, Day 21).
+  changes drawn at full strength and the rest held back; from the network_nearest op with compare (3.4.0).
 tags:
   use_for:
   - coverage-footprint
   avoid_for:
   - engineering-grade
 use_when:
-- The message is how far people walk to something (water, a clinic, a stop) and how a change to the sites would move that (Day 21's fountains and restaurants).
+- The message is how far people walk to something (water, a clinic, a stop) and how a change to the sites would move that.
 - 'One line layer of the walkable network and two point layers: `{op: network_nearest, sites: fountains, compare: restaurants, bands: [5, 10, 15]}`.'
 avoid_when:
 - The walk needs real routing (one-way rules, crossings, slopes, opening hours); use the isochrone skill's routing service.
@@ -48,4 +48,4 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-21'
-    note: 'Active (3.4.0): the Day 21 what-if (fountains only 49% of street length 10+ min away, with restaurants 10%) as a map type.'
+    note: 'Active (3.4.0): the walk-to-water what-if (fountains only 49% of street length 10+ min away, with restaurants 10%) as a map type.'

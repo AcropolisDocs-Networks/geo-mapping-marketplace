@@ -149,7 +149,7 @@ _HU2 = None
 
 
 def hu2_over(bbox) -> list[str] | None:
-    """5.5.0 (D26-01): the two-digit codes of the hydrologic regions (HU-2) whose outline (USGS WBD, bundled, generalized) meets the window;
+    """5.5.0: the two-digit codes of the hydrologic regions (HU-2) whose outline (USGS WBD, bundled, generalized) meets the window;
     None when the outline is not at hand. A region's box reaches far past its shape: Arizona's window took the Missouri region (554 MB)."""
     global _HU2
     try:
@@ -206,7 +206,7 @@ def pick_vector(items: list[dict], bbox, cap_mb: float | None = None, max_files:
     if not kinds:
         return []
     hu = hu2_over(b)
-    if hu is not None:                                       # 5.5.0 (D26-01): a hydrologic unit is kept only where its region's outline meets the window
+    if hu is not None:                                       # 5.5.0: a hydrologic unit is kept only where its region's outline meets the window
         for k in [k for k in kinds if re.match(r"HU-?\d", k, re.I)]:
             kept = [i for i in kinds[k] if _hu_code(i) is None or _hu_code(i) in hu]
             if kept:

@@ -4,14 +4,14 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-28
 
-- `ref.boundary.us.protected.pad-us` rev 3: A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter the Day 28 Seattle map wrote as its own step (1,045 parks in the Seattle box, 777 in the city).
-- `ref.context.us.imagery.naip` rev 2: A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0, Day 28 issue 13). A short credit form, source.short, for a footer the full line will not fit (J11).
+- `ref.boundary.us.protected.pad-us` rev 3: A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter a Seattle walk-to-park map wrote as its own step (1,045 parks in the Seattle box, 777 in the city).
+- `ref.context.us.imagery.naip` rev 2: A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0). A short credit form, source.short, for a footer the full line will not fit (J11).
 - `ref.context.world.imagery.sentinel-2-l2a` rev 3: Short credit forms (5.11.0, J11): source.short and license.attribution_short, printed only when the full credit line will not fit the footer.
 
 ## 2026-11-27
 
-- `ref.context.world.imagery.landsat-c2-l2` rev 2: Scenes in tiers (5.9.0, from Day 27): Landsat 7 after 31 May 2003 is read last, a pass of the next path within 16 days fills the edges, and the plan lists the candidates by satellite, path and row. The guidance on Landsat 7 now names summer 2012 as the one stretch it is the only choice (Landsat 5 to November 2011, Landsat 8 from April 2013). Checked from the build workspace on 2026-11-27: Planetary Computer lists platform landsat-7 and landsat:wrs_path 038 and 039 over Lake Mead for June 2012.
-- `ref.context.world.imagery.landsat-c2-l2` rev 3: Water indexes (5.10.0, Day 27 issue 7): product ndwi (green and near infrared) and mndwi (green and short-wave infrared, asset swir16), drawn on the brand's diverging ramp about 0; the water op measures them per area. Checked from the build workspace on 2026-11-27: NDWI over Lake Mead for 3 to 11 July 2022 (Landsat 8 and 9, Planetary Computer) gave 273 km2 of water in the lake's region, against 266 km2 from Day 27's own step.
+- `ref.context.world.imagery.landsat-c2-l2` rev 2: Scenes in tiers (5.9.0): Landsat 7 after 31 May 2003 is read last, a pass of the next path within 16 days fills the edges, and the plan lists the candidates by satellite, path and row. The guidance on Landsat 7 now names summer 2012 as the one stretch it is the only choice (Landsat 5 to November 2011, Landsat 8 from April 2013). Checked from the build workspace on 2026-11-27: Planetary Computer lists platform landsat-7 and landsat:wrs_path 038 and 039 over Lake Mead for June 2012.
+- `ref.context.world.imagery.landsat-c2-l2` rev 3: Water indexes (5.10.0): product ndwi (green and near infrared) and mndwi (green and short-wave infrared, asset swir16), drawn on the brand's diverging ramp about 0; the water op measures them per area. Checked from the build workspace on 2026-11-27: NDWI over Lake Mead for 3 to 11 July 2022 (Landsat 8 and 9, Planetary Computer) gave 273 km2 of water in the lake's region, against 266 km2 from a hand-built step.
 - `ref.context.world.imagery.sentinel-2-l2a` rev 2: Water indexes (5.10.0): product ndwi and mndwi (B11, swir16, at 20 m read onto the 10 m grid), drawn on the brand's diverging ramp about 0.
 
 ## 2026-11-25
@@ -78,13 +78,13 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-24
 
-- `ref.infrastructure.world.cell.opencellid` rev 4: 4.1.0 (Day 24, D24-01): delivery.geometry_columns names the lon and lat columns, so a downloaded MCC file reads as points without the person naming them.
+- `ref.infrastructure.world.cell.opencellid` rev 4: 4.1.0: delivery.geometry_columns names the lon and lat columns, so a downloaded MCC file reads as points without the person naming them.
 
 ## 2026-11-23
 
 - `ref.boundary.world.country.ne10` rev 1: 3.7.0: Natural Earth admin-0 at 1:10m, fetched once into the library cache (4.7 MB zip, sha256 checked), read for source.detail 10m.
 - `ref.boundary.world.country.ne50` rev 1: Bundled payload built and verified (M1).
-- `ref.infrastructure.world.submarine-cable.telegeography` rev 3: Fetched (3.7.0, Day 22 issue 7): the public cable-geo.json (756 KB) and landing-point-geo.json (362 KB) answered HTTP 200 on 2026-11-23; delivery.mode fetch with delivery.files {cable, landing}. The licence pop-up still runs before the first fetch or map (licence_ack), so the rights question stays the person's.
+- `ref.infrastructure.world.submarine-cable.telegeography` rev 3: Fetched (3.7.0): the public cable-geo.json (756 KB) and landing-point-geo.json (362 KB) answered HTTP 200 on 2026-11-23; delivery.mode fetch with delivery.files {cable, landing}. The licence pop-up still runs before the first fetch or map (licence_ack), so the rights question stays the person's.
 
 ## 2026-11-22
 
@@ -105,7 +105,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-21
 
-- `ref.map-type.what-if-walk` rev 1: Active (3.4.0): the Day 21 what-if (fountains only 49% of street length 10+ min away, with restaurants 10%) as a map type.
+- `ref.map-type.what-if-walk` rev 1: Active (3.4.0): the walk-to-water what-if (fountains only 49% of street length 10+ min away, with restaurants 10%) as a map type.
 - `ref.public-service.ca-qc.transit.stm` rev 2: 3.2.0: the GTFS address (gtfs_stm.zip, redirected to the current file, 69 MB on 2026-11-21) is fetched by library_request and kept as the zip that map-create reads.
 - `ref.public-service.ch.transit.opentransportdata` rev 2: 3.3.0: OJP 2.0 stops (LocationInformationRequest by name or box) and trips (TripRequest with leg tracks) through library_request, the XML built and read by ojp.py and sent as a declared POST; the GTFS permalink fetched as a file (request=gtfs). OJP answered 403 without a token; checked with a token on the person's computer.
 - `ref.public-service.fi.transit.digitransit` rev 3: 3.2.0: the GraphQL routing endpoints /routing/v2/finland/gtfs/v1 and /routing/v2/hsl/gtfs/v1 answered 401 "missing subscription key" to a POST without a key on 2026-11-21 (so the path is right); stops by box through library_request.
@@ -115,8 +115,8 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.public-service.no.transit.entur` rev 3: 3.3.0: the national GTFS (rb_norway-aggregated-gtfs.zip, 556 MB on 2026-11-21) is fetched by library_request request=gtfs-norway, written to disk as it arrives (at most 900 MB).
 - `ref.public-service.world.earth-observation.nasa-earthdata` rev 1: Added (3.2.0): one Earthdata token for CMR and every DAAC (cred:earthdata, a family of hosts), the signed S3 hand-off followed without the token; CMR's 401 for a made-up token and LP DAAC's 302 to the sign-in page seen on 2026-11-21; LAADS's token page and the ESDIS data use guidance read.
 - `ref.public-service.world.hazard.nasa-firms` rev 4: 3.2.1: with your key on 2026-11-21, VIIRS NOAA-20 answered 2,048 detections over the lower 48 for two days while VIIRS S-NPP answered none; the sample uses NOAA-20.
-- `ref.public-service.world.osm.ohsome` rev 1: Active: used live for the Day 21 Antakya video from both machines (ohsome 1.10.4): contributions/geometry, elementsFullHistory/geometry, users/count and elements/count answered; elements/geometry and elements/centroid answered 403.
-- `ref.public-service.world.osm.overpass` rev 3: Fetched by the plugin (3.4.0, Day 21): the delivery is a service through osm_fetch, with the mirrors and what was seen of each on 2026-11-21 (only overpass-api.de answered from the person's computer; the public instance answered 502 at capacity on most first tries).
+- `ref.public-service.world.osm.ohsome` rev 1: Active: used live for an Antakya mapping-history video from both machines (ohsome 1.10.4): contributions/geometry, elementsFullHistory/geometry, users/count and elements/count answered; elements/geometry and elements/centroid answered 403.
+- `ref.public-service.world.osm.overpass` rev 3: Fetched by the plugin (3.4.0): the delivery is a service through osm_fetch, with the mirrors and what was seen of each on 2026-11-21 (only overpass-api.de answered from the person's computer; the public instance answered 502 at capacity on most first tries).
 - `ref.public-service.world.platform.carto` rev 3: 3.2.0: the connections list and the SQL API query (a SELECT on one of the person's connections) are sent by library_request with the bearer token; without one the API answered 401 Authentication failed on 2026-11-21.
 - `ref.public-service.world.platform.carto` rev 4: 3.2.1: the sample is one SQL SELECT on carto_dw, which answered with your token on 2026-11-21; the connections list answered 403 because that token is scoped to the exports, lds, maps and sql APIs.
 - `ref.public-service.world.street-imagery.mapillary` rev 6: 3.2.1: a 0.5 km box in downtown Phoenix answered 1,677 images with your key on 2026-11-21; a 2 km box answered HTTP 500; the sample is the small box and avoid_when says so.
@@ -136,7 +136,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.gazetteer.world.address.openaddresses` rev 1: Added (3.1.0, gap analysis): the keyless listing and the 403 on a download without a login seen on 2026-11-20.
 - `ref.gazetteer.world.place.geonames-cities1000` rev 1: Added (3.1.0, G-08): cities1000.zip downloaded from the person's computer (11,101,525 bytes, 172,046 places, SHA-256 recorded); Sandpoint (7,835) and Moscow, Idaho (25,060) are in it. CC BY 4.0 as for cities15000.
 - `ref.infrastructure.world.cell.opencellid` rev 2: Fetched by the opencellid adapter (3.1.0) with the person's token: per-MCC files, two downloads a token a day.
-- `ref.map-type.carrier-choice-h3` rev 1: Active (2.6.0, H-13): the Day 20 hexagon map as a recipe; the Washington roll-up matches day20-notes.md (24,923 / 8,071 / 4,197 / 461).
+- `ref.map-type.carrier-choice-h3` rev 1: Active (2.6.0, H-13): a carrier-count hexagon map as a recipe; the Washington roll-up matches the worked example (24,923 / 8,071 / 4,197 / 461).
 - `ref.public-service.ch.transit.opentransportdata` rev 1: Added (3.1.0, a source the 2026-11-07 dive did not reach): the GTFS permalink and OJP's answer without a token read on 2026-11-20; terms from the opendata.swiss record.
 - `ref.public-service.cz.weather.chmi` rev 1: Added (3.1.0, library P3): the endpoint answered 200 without a key from the person's computer on 2026-11-20; ČHMÚ publishes its open data under CC BY 4.0 (open data portal, 2026-11-20).
 - `ref.public-service.de.weather.dwd` rev 1: Added (3.1.0, library P3): the endpoint answered 200 without a key from the person's computer on 2026-11-20; DWD's open data are CC BY 4.0 with the source named (DWD's Nutzungsbedingungen).
@@ -157,7 +157,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.statistic.fr.coverage.arcep-mobile` rev 1: Added (3.1.0, G-12): the bucket listed and one file (974, Orange, 4G data) read on 2026-11-20; licence from the data.gouv.fr record.
 - `ref.statistic.uk.coverage.ofcom-connected-nations` rev 1: Added (3.1.0, G-12): the column scheme from Ofcom's 'About this data' notes; the ONS boundary service read 2026-11-20; Ofcom's site answered a browser check to a script, so the file is user-supplied.
 - `ref.statistic.us.climate.noaa-normals` rev 1: Added (3.1.0, gap analysis): the inventory and Seattle-Tacoma's monthly CSV read on 2026-11-20.
-- `ref.statistic.us.coverage.fcc-bdc-mobile-h3` rev 1: Active (2.6.0, H-11): the Day 20 Washington and Idaho files read through the fcc-bdc-mobile adapter; columns confirmed against the 2026-06-30 filing (bdc_53_*_5GNR_35_3_mobile_broadband_h3_*.gpkg).
+- `ref.statistic.us.coverage.fcc-bdc-mobile-h3` rev 1: Active (2.6.0, H-11): the Washington and Idaho files read through the fcc-bdc-mobile adapter; columns confirmed against the 2026-06-30 filing (bdc_53_*_5GNR_35_3_mobile_broadband_h3_*.gpkg).
 - `ref.statistic.world.population.hrsl` rev 1: Added (3.1.0, gap analysis): the VRT read on 2026-11-20; raster_fetch.py reads its window.
 - `ref.statistic.world.population.kontur` rev 1: Added (3.1.0, gap analysis): the HDX records (cc-by) and two country files read on 2026-11-20; the Liechtenstein file read whole (207 cells, 45,500 people).
 - `ref.statistic.world.speed.ookla` rev 3: Fetched by the ookla-open-data adapter (3.1.0); 2025 Q4 is the newest quarter listed on 2026-11-20. Still internal use only.
@@ -174,14 +174,14 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-19
 
-- `ref.map-type.density-surface` rev 3: Day 19 (2.1.0): cap (one location counted at most N times, MAP-OPS-014 when one holds over 2 percent), scale (linear, sqrt, log, quantile), peak, within and outside (keep to the land), by (one surface per period on shared band edges).
+- `ref.map-type.density-surface` rev 3: 2.1.0: cap (one location counted at most N times, MAP-OPS-014 when one holds over 2 percent), scale (linear, sqrt, log, quantile), peak, within and outside (keep to the land), by (one surface per period on shared band edges).
 
 ## 2026-11-18
 
 - `ref.basemap-provider.carto-positron` rev 7: Vector styles recorded: style.json URL pattern gl/{style}/style.json?key= for positron-gl-style, dark-matter-gl-style and voyager-gl-style (carto.com/basemaps read 2026-11-18; Voyager and Positron URLs shown on the page, Dark Matter by the same pattern). Data only: the tile registry and web map do not use vector styles yet.
-- `ref.basemap-provider.nasa-gibs` rev 3: provider.getmap (1.19.0, Day 17 issue A1): a print basemap held down by the no-bulk tile cap is fetched as one WMS GetMap picture of the window at the print size (one request for one map), the layer and day read from the resolved tile address. The Day 17 night-lights map used this WMS (epsg3857, VIIRS_Black_Marble) as a raster service picture at full resolution.
-- `ref.gazetteer.us.landform.gnis` rev 1: New (1.19.0, Day 17 issue B6): the geonames service read on 2026-11-18 (14 layers; layer 5 Landforms, MultiPoint, 10 fields, maxRecordCount 2000; copyright "Data Refreshed October, 2026"). The Grand Canyon map of Day 17 used it for its temples and points.
-- `ref.map-type.dot-density` rev 3: The recipe writes symbol.color (1.19.0, Day 17 issue A5): with fill the dots fell back to the default colour. Points now read either.
+- `ref.basemap-provider.nasa-gibs` rev 3: provider.getmap (1.19.0): a print basemap held down by the no-bulk tile cap is fetched as one WMS GetMap picture of the window at the print size (one request for one map), the layer and day read from the resolved tile address. A night-lights map used this WMS (epsg3857, VIIRS_Black_Marble) as a raster service picture at full resolution.
+- `ref.gazetteer.us.landform.gnis` rev 1: New (1.19.0): the geonames service read on 2026-11-18 (14 layers; layer 5 Landforms, MultiPoint, 10 fields, maxRecordCount 2000; copyright "Data Refreshed October, 2026"). A Grand Canyon map used it for its temples and points.
+- `ref.map-type.dot-density` rev 3: The recipe writes symbol.color (1.19.0): with fill the dots fell back to the default colour. Points now read either.
 - `ref.public-service.world.platform.carto` rev 1: Draft: the API reference read (bearer token, regional hosts, GET /v3/connections, 429 on rate limit). The rejection status for a wrong token, the terms of service and plan limits are not confirmed; the probe has not been run against a live token.
 - `ref.public-service.world.platform.carto` rev 2: Active (1.21.1): the terms located (carto.com/legal points to the Platform Terms & Conditions; the text itself could not be read), the licence kept at its most restrictive (no redistribution, no commercial use claimed); the rate-limit page read (per IP, 429).
 
@@ -196,9 +196,9 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.boundary.mx.state.inegi2023` rev 2: Active (1.17.0): www.inegi.org.mx answers from the build session and the owner's computer. The 3.2 GB archive's directory was read by byte ranges: mg_2023_integrado.zip (277 MB, stored) holds 00ent; 32 estados read (12.4 MB fetched, CRC-32 checked, EPSG:6372). The free-use terms read.
 - `ref.boundary.us.protected.pad-us` rev 2: Active (1.17.0) through the USGS GAP ArcGIS service (Manager_Type_PADUS, PAD-US 4.1, 655,335 polygons): a Phoenix-area box fetched 1,149 polygons in 2 pages with the full attribute set. The ScienceBase geodatabase (1.6 GB) is named for a full-detail copy.
 - `ref.boundary.world.country.ne110` rev 2: distinct_from names the two historical world entries (1.16.0): this is today's countries, they are past polities.
-- `ref.boundary.world.historical.awmc` rev 1: New (1.16.0, Day 14 issue 2): the licence read in the README; the Cultural-Data file list read through github_fetch (a sparse clone).
-- `ref.boundary.world.historical.basemaps` rev 1: New (1.16.0, Day 14 issue 2): licence and README read; the 56 files of geojson/ listed through github_fetch (a sparse clone), world_200 read over raw.
-- `ref.context.world.building.overture` rev 3: The read route is overture_io.py (anonymous HTTPS, bbox overlap); the inside-the-window filter this note used to show is replaced (1.16.0, Day 15 issues 7 and 15).
+- `ref.boundary.world.historical.awmc` rev 1: New (1.16.0): the licence read in the README; the Cultural-Data file list read through github_fetch (a sparse clone).
+- `ref.boundary.world.historical.basemaps` rev 1: New (1.16.0): licence and README read; the 56 files of geojson/ listed through github_fetch (a sparse clone), world_200 read over raw.
+- `ref.context.world.building.overture` rev 3: The read route is overture_io.py (anonymous HTTPS, bbox overlap); the inside-the-window filter this note used to show is replaced (1.16.0).
 - `ref.gazetteer.world.place.wof` rev 2: Active (1.17.0): data.geocode.earth answers for the US, Canada and Mexico databases (dated 2025-10-30); the Canada database read with the new wof-sqlite layout: 13 regions, 359 counties, localities by box. The licence corrected to what LICENSE.md says (a required link, the structure CC0, per-source terms), not CC BY 4.0 for the whole.
 - `ref.infrastructure.us.energy.substations` rev 2: Active (1.17.0) from OpenStreetMap: the HIFLD layer is not re-hosted on the GeoPlatform (its transmission lines and power plants are) and no federal copy is published. A Phoenix-area Overpass query from the owner's computer returned 328 substations, 323 with voltage and 210 with an operator (Salt River Project 118, Arizona Public Service 86).
 - `ref.infrastructure.us.tower.land-mobile` rev 2: Active (1.17.0): data.fcc.gov answers (l_LMcomm.zip, 78 MB); its LO and HD tables, 6.4 MB read by byte ranges and through fcc_uls.locations: 415 active land mobile commercial locations in Arizona. The HIFLD route is dropped.
@@ -213,7 +213,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.public-service.nl.weather.knmi` rev 2: Active (1.17.0): the Authorization header, the anonymous and registered key limits, and CC BY 4.0 on the station dataset read.
 - `ref.public-service.no.weather.met-frost` rev 2: Active (1.17.0): the licence and credit read on MET Norway's licensing page (NLOD 2.0 and CC BY 4.0) and the client-ID authentication read on the how-to page.
 - `ref.public-service.uk.weather.metoffice-datahub` rev 2: Active (1.17.0): the free site-specific plan (360 calls a day) read on the pricing page; the terms open only after sign-in and are accepted there.
-- `ref.public-service.us-wa.transit.sound-transit` rev 1: New (1.16.0, Day 15 issue 9): the downloads page and the Transit Data Terms of Use read; the feed used on Day 15 (SC-Fall-2026.6).
+- `ref.public-service.us-wa.transit.sound-transit` rev 1: New (1.16.0): the downloads page and the Transit Data Terms of Use read; the feed read (SC-Fall-2026.6).
 - `ref.public-service.world.transit.transitland` rev 2: Active (1.17.0): the terms (Transitland credit with a link, per-feed licences) and the plans (free Explorer 5,000 a month non-commercial; Pay As You Go commercial) read.
 - `ref.public-service.world.weather.visual-crossing` rev 2: Active (1.17.0): the editions page read: Free plan 1,000 records a day, commercial use allowed, the linked credit required on the free plan.
 - `ref.statistic.mx.coverage.ift` rev 2: Retired (1.17.0): the IFT site is an archive of the dissolved regulator; the coverage-maps page has no viewer or data, and no successor coverage dataset is published.
@@ -232,7 +232,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-13
 
-- `ref.infrastructure.world.submarine-cable.telegeography` rev 1: Draft (1.14.0, Day 13 issue 5): TeleGeography's map citation and geocoded data licence pages read; user-supplied only. Stays draft until the licence terms for publication are read from an actual licence.
+- `ref.infrastructure.world.submarine-cable.telegeography` rev 1: Draft (1.14.0): TeleGeography's map citation and geocoded data licence pages read; user-supplied only. Stays draft until the licence terms for publication are read from an actual licence.
 
 ## 2026-11-11
 
@@ -264,7 +264,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.statistic.world.climate.era5-land-monthly` rev 2: Active (1.3.1): licence read from the CDS catalogue (cc-by, revision 1, CC-BY 4.0) and recorded in delivery.cds.licences; the download host measured in the owner's live check of 1.3.0.
 - `ref.statistic.world.climate.era5-monthly-single-levels` rev 1: Draft (1.3.0, R1-CDS): the dataset id, grid and credit recorded; active after the live check (one small request from the PC) reads its licence page and the download host.
 - `ref.statistic.world.climate.era5-monthly-single-levels` rev 2: Active (1.3.1): licence read from the CDS catalogue (cc-by, revision 1, CC-BY 4.0) and recorded in delivery.cds.licences; the download host measured in the owner's live check of 1.3.0.
-- `ref.template.portrait-social` rev 1: 1.2.0: the 4:5 portrait social sheet (Days 3, 4 and 9 of the 30DayMapChallenge: tall subjects filled a third to a half of the square sheet).
+- `ref.template.portrait-social` rev 1: 1.2.0: the 4:5 portrait social sheet.
 - `ref.terrain.world.dem.copernicus-glo30` rev 1: Added (1.5.0, R3-DEM): the bucket readme, the tile list, the registry citation and the COP-DEM licence notice read 2026-11-10; one tile (N37 E023, 13 MB) answered HTTP 200.
 
 ## 2026-11-09

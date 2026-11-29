@@ -211,7 +211,7 @@ def outputs_dir(create: bool = False) -> Path:
 
 
 def data_dir(kind: str) -> Path:
-    """2.4.0 (I-21, Day 20 issue 3): where a fetch tool puts the data it downloads. Inside a tool call that named a work folder: that folder's
+    """2.4.0 (I-21): where a fetch tool puts the data it downloads. Inside a tool call that named a work folder: that folder's
     data/<kind>/ (two levels, beside the maps), not five levels down in .geo-mapping/cache/library/<kind>/. Otherwise the library cache."""
     o = _OUTPUTS.get()
     if o is not None:
@@ -223,7 +223,7 @@ _SPEC_DIR: "contextvars.ContextVar[Path | None]" = contextvars.ContextVar("gmap_
 
 
 def note_spec_folder(spec_path) -> None:
-    """1.14.0 (Day 11 issue 5): the folder of the MapSpec being built, so a cache made for that map (`ground_detail.py prepare --spec`, which
+    """1.14.0: the folder of the MapSpec being built, so a cache made for that map (`ground_detail.py prepare --spec`, which
     writes beside the MapSpec) is found wherever the build is started from."""
     try:
         _SPEC_DIR.set(Path(spec_path).resolve().parent / WORKDIR_NAME)
@@ -325,7 +325,7 @@ def load_mapspec_text(text: str):
 
 
 def bool_keys_back(obj):
-    """1.13.0 (Day 12 issue 7): a MapSpec written back by plain PyYAML (yaml.safe_load, then safe_dump) carries `true:` where it had `on:`,
+    """1.13.0: a MapSpec written back by plain PyYAML (yaml.safe_load, then safe_dump) carries `true:` where it had `on:`,
     because YAML 1.1 reads an unquoted on as true. No MapSpec key is ever a boolean, so a true key is read as `on` and a false one as `off`
     again, and the spec works as it was written."""
     if isinstance(obj, dict):
@@ -351,11 +351,11 @@ def normalize_roles(spec):
         if not isinstance(ly, dict):
             continue
         if isinstance(ly.get("palette"), str) and ly["palette"].strip():
-            # 5.5.0 (D26-03): `palette: brand_neutral` is the short form of {name: brand_neutral}; the lint used to crash on it
+            # 5.5.0: `palette: brand_neutral` is the short form of {name: brand_neutral}; the lint used to crash on it
             ly["palette"] = {"name": ly["palette"].strip()}
         lg = ly.get("legend")
         if isinstance(lg, dict) and lg.get("on") is False and "include" not in lg:
-            # 5.5.0 (D26-05): `legend: {on: false}` on a layer reads as the element toggle it looks like: the layer is left out of the key
+            # 5.5.0: `legend: {on: false}` on a layer reads as the element toggle it looks like: the layer is left out of the key
             lg["include"] = False
         cer = str(ly.get("certainty") or "").lower()
         if cer == "reconstructed" and ly.get("role") == "lines":
@@ -364,10 +364,10 @@ def normalize_roles(spec):
             if not sym.get("dash"):
                 ly["symbol"] = {**sym, "dash": "dashed"}
         if ly.get("draw") is False and not ly.get("role"):
-            ly["role"] = "polygons"             # 2.1.0 (Day 19 issue 9): a helper is not drawn; its role only names its kind of data
+            ly["role"] = "polygons"             # 2.1.0: a helper is not drawn; its role only names its kind of data
         src = ly.get("source") if isinstance(ly, dict) else None
         if isinstance(src, dict) and src.get("type") == "ref" and ly.get("where") and not src.get("where"):
-            # 1.13.0 (Day 12 issue 1): a library service layer's filter written beside the source, not in it; 1.12 dropped it and fetched
+            # 1.13.0: a library service layer's filter written beside the source, not in it; 1.12 dropped it and fetched
             # every feature in the window. It belongs in source.where; it is read from there.
             ly["source"] = {**src, "where": ly.pop("where")}
         if isinstance(ly, dict) and ly.get("role") == "buildings":
@@ -380,7 +380,7 @@ def normalize_roles(spec):
                 lg.setdefault("title", "Buildings")
             ly["_role_asked"] = "buildings"
             sym = ly.get("symbol") if isinstance(ly.get("symbol"), dict) else {}
-            if not sym.get("fill"):            # 1.2.0 (Day 10 issue 16): footprints are filled (a mid neutral), so the map and its swatch show them
+            if not sym.get("fill"):            # 1.2.0: footprints are filled (a mid neutral), so the map and its swatch show them
                 ly["symbol"] = dict(sym, fill=BUILDING_FILL)
     return spec
 
@@ -510,8 +510,8 @@ def ledger_file() -> Path:
 
 def session_ledger_dir() -> Path:
     """3.4.0 (F-2): the one ledger folder of the person, whatever folder a script ran in: GMAP_LEDGER_DIR, else <home>/.geo-mapping/traces/runs
-    (GEO_MAPPING_HOME stands in for the home folder in tests). A build run as `cd day21 && build_map.py ...` writes its line here as well as
-    under day21/.geo-mapping, so a trace from any folder finds it."""
+    (GEO_MAPPING_HOME stands in for the home folder in tests). A build run as `cd the notes && build_map.py ...` writes its line here as well as
+    under the notes/.geo-mapping, so a trace from any folder finds it."""
     base = os.environ.get("GMAP_LEDGER_DIR")
     if base:
         return Path(base)
@@ -715,7 +715,7 @@ def root_pointer_path() -> Path:
 
 
 def note_root() -> None:
-    """3.4.0 (Day 19 #17, Day 21 #13): every plugin script run as a program writes the folder it runs from to ~/.geo-mapping/plugin-root.txt,
+    """3.4.0: every plugin script run as a program writes the folder it runs from to ~/.geo-mapping/plugin-root.txt,
     so a script the session wrote reads the plugin's folder from there (newest copy, whatever an update renamed it to, such as ~g2) instead of
     a path pasted earlier that an update can move away."""
     main = sys.modules.get("__main__")

@@ -86,7 +86,7 @@ def norm_options(opt: dict) -> dict:
     planned = _flag(o.get("planned"), cum)
     return {"layer": o.get("layer"), "field": o.get("field"), "values": vals, "mode": mode, "max_maps": min(mx, HARD_MAX),
             "shared_classes": o.get("shared_classes") is not False, "index_page": o.get("index_page") is not False,
-            # 5.11.0 (C14, Day 28 #25): title_value false keeps the map's own title on every page; subtitle puts the value in the subtitle
+            # 5.11.0 (C14): title_value false keeps the map's own title on every page; subtitle puts the value in the subtitle
             "title": o.get("title") or ("{title}" if by == "time" or _title_value(o) != "title" else "{title}, {value}"),
             "title_value": _title_value(o),
             "by": by, "cumulative": cum, "unit": str(o.get("unit") or "auto"), "planned": planned, "labels": dict(o.get("labels") or {}),
@@ -479,7 +479,7 @@ def _gaps(values: list[str], unit: str) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------------------- per-map specs
 def _abs_paths(spec: dict, base: Path) -> None:
-    """The per-map specs live in the run folder, so every relative path in the base spec becomes absolute. 5.11.0 (C13, Day 28 #27): the
+    """The per-map specs live in the run folder, so every relative path in the base spec becomes absolute. 5.11.0 (C13): the
     detail inset's own layers too (they were looked for beside the sheet, and the story sheet dropped the inset)."""
     dv = (spec.get("elements") or {}).get("detail")
     detail_layers = [x for x in (dv.get("layers") or []) if isinstance(x, dict)] if isinstance(dv, dict) else []
@@ -494,7 +494,7 @@ def _abs_paths(spec: dict, base: Path) -> None:
         el = (spec.get("elements") or {}).get(k)
         if isinstance(el, dict) and el.get("path") and not Path(el["path"]).is_absolute():
             el["path"] = str((base / el["path"]).resolve())
-    # 4.2.0 (Day 25, sheet #2): a figure's SVG is a file beside the spec too; left relative it was looked for in the run folder and dropped
+    # 4.2.0 (sheet #2): a figure's SVG is a file beside the spec too; left relative it was looked for in the run folder and dropped
     figs = (spec.get("elements") or {}).get("figures")
     for it in (figs.get("items") or []) if isinstance(figs, dict) else []:
         if isinstance(it, dict) and isinstance(it.get("svg"), str) and it["svg"] and not Path(it["svg"]).is_absolute():
@@ -1076,7 +1076,7 @@ def _has_library_picture(spec_path) -> bool:
 
 
 def prefetch_imagery(maps: list[dict], *, template=None, http=None) -> list[dict]:
-    """5.14.0 (E2 finished, Day 28 issue 19: a 10-page atlas read its picture page by page, 3.7 minutes a page): before the pages are built,
+    """5.14.0 (E2 finished, 3.7 minutes a page): before the pages are built,
     each page's imagery window is found by planning it up to the read (nothing fetched), and the pages that read the same picture with the same
     settings get one read of their windows' union (imagery.prefetch_union). Each page's own read then cuts its window from it. -> findings."""
     import imagery

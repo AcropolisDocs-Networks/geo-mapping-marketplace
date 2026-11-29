@@ -51,11 +51,11 @@ HIDDEN_SHARE = 0.95
 
 def hidden_under_fill(plan, ctx_layer) -> bool:
     """Whether a context line layer lies (95 percent of its sampled lines) under an opaque area fill drawn after it: a choropleth, grid or hexbin
-    at full opacity covers it, so the reader never sees its weight (1.2.0, Day 9 issue 12)."""
+    at full opacity covers it, so the reader never sees its weight (1.2.0)."""
     try:
         import numpy as np
         import map_plan as mp
-        drawn = mp.draw_order(plan.layers)                # 1.13.0 (Day 12 issue 11): the order the layers are drawn in, not the order of the list
+        drawn = mp.draw_order(plan.layers)                # 1.13.0: the order the layers are drawn in, not the order of the list
         order = [l.id for l in drawn]                     # (the context pack is listed after the data but drawn under it, so no fill ever covered it)
         i0 = order.index(ctx_layer.id)
         covers = [l for l in drawn[i0 + 1:] if l.role in ("choropleth", "grid", "hexbin") and l.kind == "polygon"
@@ -83,7 +83,7 @@ def check_029(plan) -> list[dict]:
     if not lines or not ctx:
         return []
     thin = min(min(_line_widths(l)) for l in lines)
-    ctx = [l for l in ctx if not hidden_under_fill(plan, l)]           # 1.2.0 (Day 9 issue 12): a line no one can see has no weight
+    ctx = [l for l in ctx if not hidden_under_fill(plan, l)]           # 1.2.0: a line no one can see has no weight
     over = [(l.id, float(l.stroke_w_mm)) for l in ctx if float(l.stroke_w_mm or 0) > WEIGHT_RATIO * thin + 1e-9]
     if not over:
         return []
@@ -99,7 +99,7 @@ def check_030(plan) -> list[dict]:
         return []
     land = plan.tokens["land"]
     out = []
-    # 1.19.0 (Day 16 issue 10): over a relief the land is mostly shaded, so a context line needs more contrast with the plain land colour
+    # 1.19.0: over a relief the land is mostly shaded, so a context line needs more contrast with the plain land colour
     # to show at all (neutral 2 at 0.8 vanished over the Phoenix relief; neutral 3 was flagged)
     relief = any(b.get("kind") == "hillshade" for b in (getattr(plan, "basemap", None) or []))
     budget = CONTEXT_CONTRAST_RELIEF if relief else CONTEXT_CONTRAST_MAX
@@ -124,10 +124,10 @@ def check_031(plan) -> list[dict]:
     out = []
     for l in _data(plan):
         dots = any(isinstance(o, dict) and o.get("op") == "dot_density" for o in ((getattr(l, "spec", None) or {}).get("ops") or []))
-        labels_only = str((l.symbol or {}).get("shape", "")).lower() == "none"        # 1.21.0 (Day 18 issue 4): no symbol is drawn, only labels
+        labels_only = str((l.symbol or {}).get("shape", "")).lower() == "none"        # 1.21.0: no symbol is drawn, only labels
         sp = getattr(l, "spec", None) or {}
         if sp.get("texture") is True or str(sp.get("emphasis") or "") in ("supporting", "background"):
-            continue                                                                    # 3.4.0 (Day 21 #21): texture on purpose
+            continue                                                                    # 3.4.0: texture on purpose
         if l.kind == "point" and l.role != "proportional" and not dots and not labels_only and _point_d(l) < POINT_MIN_MM - 1e-9:     # 1.17.0: dots are small on purpose
             out.append(finding("MAP-CART-031", "WARN", f"layer '{l.id}': point symbols {_point_d(l):.2f} mm across, under the {POINT_MIN_MM:g} mm a reader "
                                "can find and tell apart; drop symbol.size (the look sizes points by count) or raise it", {"diameter_mm": round(_point_d(l), 3)}, l.id))

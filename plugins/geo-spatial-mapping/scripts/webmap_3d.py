@@ -41,7 +41,7 @@ DEM_MAX_ZOOM = 14                      # the finest terrain tile zoom (about 4 m
 TAPER_SHARE = 0.12                     # beyond the DEM's window the ground eases down over this share of the window's width
 DEFAULT_PITCH = 50.0
 MAX_PITCH = 85.0
-EXTRUDE_MAXZOOM = 14      # 1.16.0 (Day 15 issue 2): an extruded layer's GeoJSON source is cut no finer than this (MapLibre overzooms past it)
+EXTRUDE_MAXZOOM = 14      # 1.16.0: an extruded layer's GeoJSON source is cut no finer than this (MapLibre overzooms past it)
 UNDER_MIN_M = 0.5         # 1.16.0 (issue 11): an extrusion raised more than this off the ground gets an underside
 UNDER_MAX_TRIS = 120000   # the undersides' budget on a page (triangles)
 UNDER_SHADE = 0.72        # the underside is the block's own (brand) colour darkened to this share by the page's shader; no new colour enters the page
@@ -49,7 +49,7 @@ MAST_HEAD_M = 3.0                      # the antenna head: the top this many met
 MAST_PX = 4.5                          # a mast column is about this many pixels wide in the middle of its zoom band
 TUBE_PX = 3.0                          # a link is about this many pixels wide
 MAX_ZOOM_3D = 18                       # a 3D page with buildings or masts zooms to street level (the page's zoom numbers)
-SITE_FIT_ZOOM = 15                     # 1.16.0 (Day 15 issue 6): a 3D page whose data fits at this zoom or closer is a site...
+SITE_FIT_ZOOM = 15                     # 1.16.0: a 3D page whose data fits at this zoom or closer is a site...
 SITE_MAX_ZOOM_3D = 21                  # ...and zooms in this far on the bundled background, so a camera can stand in it
 BANDS = (15.0, 13.5, 12.0, 10.5)       # MapLibre zooms where each width band starts; one more band covers every zoom below the last
 M_EARTH = 40075016.686
@@ -240,7 +240,7 @@ def extrude_heights(lid: str, ex: dict, gdf) -> tuple[list, list, list, dict]:
         notes.append(f"layer '{lid}': drawn in 3D as {slab:g} m slabs at " + (f"the height in '{ex['at_field']}'" if ex.get("at_field") else f"{float(ex['at_m']):g} m"))
         return hs, bs, notes, stats
     if ex.get("per_unit_m") is not None:
-        # 1.19.0 (Day 16 issue 5): an exaggerated bar chart: height = value x per_unit_m (25 m per collaborator), from value_field or
+        # 1.19.0: an exaggerated bar chart: height = value x per_unit_m (25 m per collaborator), from value_field or
         # height_field; the page says so (the legend's height line and MAP-WEB-024 reads it as a chart, not a building height)
         k = float(ex["per_unit_m"])
         vf = ex.get("value_field") or ex.get("height_field")
@@ -420,7 +420,7 @@ def _apex(ring: list) -> tuple[float, float] | None:
 
 
 def undersides(fc: dict, *, dem_path: str | None = None, base_m: float | None = None, budget: int = UNDER_MAX_TRIS) -> tuple[list[dict], int, bool]:
-    """1.16.0 (Day 15 issue 11): the underside of each raised extrusion (base `_b` over UNDER_MIN_M), triangulated (constrained Delaunay where
+    """1.16.0: the underside of each raised extrusion (base `_b` over UNDER_MIN_M), triangulated (constrained Delaunay where
     shapely has it, else Delaunay kept inside the footprint), as {t: [lon, lat, lon, lat, ...] three points a triangle, b: base m, g: ground
     above the page's base at the mean of the ring's vertices (where MapLibre lifts the block)}. -> (parts, triangles, cut short)."""
     import shapely
@@ -860,7 +860,7 @@ def style_3d(st: dict, *, t: dict, s3: dict, defs: list[dict], dem: dict | None,
         st["sources"].pop(f"img-{relief_id}", None)
         first_data = next((i for i, l in enumerate(layers) if (l.get("metadata") or {}).get("gm:role") not in ("bundled", "basemap", "basemap-label")), len(layers))
         first_sym = next((i for i in range(first_data, len(layers)) if layers[i].get("type") == "symbol"), len(layers))   # 3.7.0 (B14): the first label after the data
-    for lid in list(extruded) + [f"mast-{k}" for k in masts]:       # 1.16.0 (Day 15 issue 2): tiles no finer than EXTRUDE_MAXZOOM
+    for lid in list(extruded) + [f"mast-{k}" for k in masts]:       # 1.16.0: tiles no finer than EXTRUDE_MAXZOOM
         s = st["sources"].get(lid if lid.startswith("mast-") else f"data-{lid}")
         if s and s.get("type") == "geojson":
             s["maxzoom"] = max(EXTRUDE_MAXZOOM, int(dem["zmax"]) if dem else 0)
@@ -967,12 +967,12 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
         dem["blob"] += flat
         dem["sha256"] = hashlib.sha256(dem["blob"]).hexdigest()
         dem["bytes"] = len(dem["blob"])
-    def _ext_opacity(lid):                         # 1.16.0 (Day 15 issue 3): extrude.opacity, else 0.92 as before
+    def _ext_opacity(lid):                         # 1.16.0: extrude.opacity, else 0.92 as before
         l_ = next((x for x in plan.layers if x.id == lid), None)
         v = ((l_.spec.get("extrude") or {}).get("opacity") if l_ is not None else None)
         return 0.92 if v is None else max(0.05, min(1.0, float(v)))
     extruded = {d["id"]: {"color": d["style"]["fill"], "opacity": _ext_opacity(d["id"])} for d in defs if d.get("d3") == "extrude"}
-    for lid in extruded:                           # 1.16.0 (Day 15 issue 8): a footprint whose hole is a bowl or a courtyard, extruded as a wall
+    for lid in extruded:                           # 1.16.0: a footprint whose hole is a bowl or a courtyard, extruded as a wall
         l_ = next((x for x in plan.layers if x.id == lid), None)
         if l_ is None or l_.gdf is None or not len(l_.gdf):
             continue
@@ -1010,7 +1010,7 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
                 tubes[d["id"]] = {"color": d["style"]["stroke"]}
                 out["profiles"].update(profs)
     left = UNDER_MAX_TRIS
-    for lid, e in extruded.items():                # 1.16.0 (Day 15 issue 11): undersides for raised blocks (extrude.underside: false turns off)
+    for lid, e in extruded.items():                # 1.16.0: undersides for raised blocks (extrude.underside: false turns off)
         l_ = next((x for x in plan.layers if x.id == lid), None)
         if l_ is None or (l_.spec.get("extrude") or {}).get("underside", True) is False or not isinstance(collections.get(lid), dict):
             continue

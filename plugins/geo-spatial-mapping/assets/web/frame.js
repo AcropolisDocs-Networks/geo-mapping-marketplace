@@ -169,7 +169,7 @@
       try { if (navigator.clipboard) navigator.clipboard.writeText(location.href).then(done, function () { x.banner("link", location.href); }); else x.banner("link", location.href); }
       catch (e) { x.banner("link", location.href); }
     }
-    // a page delivered as a file and as an artifact (Day 10 issue 14): inside the artifact viewer (a framed https page) a download or the print
+    // a page delivered as a file and as an artifact: inside the artifact viewer (a framed https page) a download or the print
     // dialog cannot start, so those tools step aside there and the About tab says the file version has them (spec 13.3)
     var framed = false;
     try { framed = window.self !== window.top; } catch (e) { framed = true; }

@@ -65,7 +65,7 @@ delivery:
     moe: true
     route: auto
   note: 'census_query.py fetches it by variable: the Census Data API with the person''s census key, or without one the ACS table-based Summary File (www2.census.gov).
-    Day 9''s no-broadband share: (B28002_001E - B28002_004E) / B28002_001E * 100.'
+    the no-broadband share: (B28002_001E - B28002_004E) / B28002_001E * 100.'
 source:
   publisher: US Census Bureau
   product: American Community Survey 5-Year Estimates 2020-2024, table B28002

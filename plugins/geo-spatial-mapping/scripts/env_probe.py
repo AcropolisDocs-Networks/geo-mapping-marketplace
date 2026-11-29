@@ -120,8 +120,8 @@ SYNC_TAIL = re.compile(r"(?:~[A-Za-z0-9]{1,8}| \(\d+\)|(?: -|[-_ ]) ?copy(?: \d+
 
 def edition_of(name: str) -> str:
     """The edition a folder or package name stands for, without its version: geo-spatial-mapping_v1.12.0 -> geo-spatial-mapping.
-    1.13.0 (Day 12 issue 8): two versions of one edition side by side are one edition, not two (1.12 refused to run).
-    1.19.0 (Day 17 issue A10): a synced or copied folder's marker is not an edition either: the cloud workspace's geo-spatial-mapping~g2
+    1.13.0: two versions of one edition side by side are one edition, not two (1.12 refused to run).
+    1.19.0: a synced or copied folder's marker is not an edition either: the cloud workspace's geo-spatial-mapping~g2
     (the plugin-files copy beside the synced one), "... (1)" and "... - Copy" are the same edition."""
     n = name[:-len(".plugin")] if name.endswith(".plugin") else name
     prev = None
@@ -141,7 +141,7 @@ PLUGIN_MARKER = Path("scripts") / "gmap_common.py"
 
 
 def _in_plugin_data(p: Path) -> bool:
-    """1.21.0 (Day 18 issue 1): a folder under ~/.claude/plugins/data is a plugin's DATA folder (the host names it after the plugin, e.g.
+    """1.21.0: a folder under ~/.claude/plugins/data is a plugin's DATA folder (the host names it after the plugin, e.g.
     geo-spatial-mapping-synced), never an installed plugin."""
     parts = [x.lower() for x in p.parts]
     for i in range(len(parts) - 2):
@@ -151,7 +151,7 @@ def _in_plugin_data(p: Path) -> bool:
 
 
 def is_plugin_copy(d: Path) -> bool:
-    """1.21.0 (Day 18 issue 1): a geo-spatial-mapping* folder counts as an installed copy only when it holds the plugin's code: scripts/gmap_common.py
+    """1.21.0: a geo-spatial-mapping* folder counts as an installed copy only when it holds the plugin's code: scripts/gmap_common.py
     in the folder itself or one level down (a cache's <name>/<version>/ layout). A data, output or working folder named after the plugin is not one."""
     if _in_plugin_data(d):
         return False
@@ -166,7 +166,7 @@ def is_plugin_copy(d: Path) -> bool:
 def manifest_name(d: Path) -> str | None:
     """1.22.0: the name a plugin folder gives itself in .claude-plugin/plugin.json (in the folder, or one level down in a cache's
     <name>/<version>/ layout). A folder's own name says where a host put the copy, not which plugin it is: a synced, copied or renamed folder
-    (~g2 on Day 17, -synced on Day 18) is the same edition when its manifest says so, whatever marker the next host adds."""
+    is the same edition when its manifest says so, whatever marker the next host adds."""
     try:
         places = [d] + sorted(c for c in d.iterdir() if c.is_dir())[:8]
     except OSError:
@@ -205,7 +205,7 @@ def host_stale_dirs(d: Path) -> set[str]:
 
 def installed_editions(own: str) -> list[str]:
     """Copies of this plugin (geo-spatial-mapping* folders) next to it: the name in each copy's own manifest (1.22.0), or the folder's name without
-    a version where a copy has no manifest. Only that one small file is read. 1.21.0 (Day 18 issue 1): the plugins' data folders and folders without the plugin's code are
+    a version where a copy has no manifest. Only that one small file is read. 1.21.0: the plugins' data folders and folders without the plugin's code are
     skipped (the synced data folder geo-spatial-mapping-synced stopped every map skill in a cloud session)."""
     names = {own}
     for d in scan_dirs():
@@ -238,7 +238,7 @@ def copy_search_dirs() -> list[Path]:
 
 
 def newer_copies(own: str, version: str | None) -> list[dict]:
-    """1.13.0 (Day 12 issue 9): copies of this edition, as a folder or a .plugin package, with a higher version than the one running, newest
+    """1.13.0: copies of this edition, as a folder or a .plugin package, with a higher version than the one running, newest
     first: [{path, version}]. Names only, never opened. A session whose synced copy is older than the released package learns it here."""
     mine = version_of(f"x-{version}") if version else None
     if not mine:
@@ -306,7 +306,7 @@ def is_host(pl: str) -> bool:
 
 def classify_tier(device_bridge: str, eg: dict, web_tools: str, pl: str | None = None) -> str:
     """The capability level. T2 (rendering on the person's computer) only when this process IS on that computer: a linked computer seen
-    from the cloud workspace or the Cowork VM is a place for data tools, not where this build renders (2.4.0, I-10; Day 20 issue 22)."""
+    from the cloud workspace or the Cowork VM is a place for data tools, not where this build renders (2.4.0, I-10)."""
     pl = pl or place()
     if device_bridge == "yes" and is_host(pl):
         return "T2"
@@ -348,7 +348,7 @@ def cloud_workspace() -> bool:
 
 
 def auto_install() -> list[dict]:
-    """1.19.0 (Day 16 issue 7, Day 17 issue A11): a fresh cloud workspace has no map packages, and every build began with a failed import and a
+    """1.19.0: a fresh cloud workspace has no map packages, and every build began with a failed import and a
     hand-run `doctor.py --fix --quick`. The build's first step now installs them itself (the same one pip call, wheels only, 10 minutes at
     most) when geopandas is missing; GMAP_NO_AUTO_INSTALL=1 turns this off. Messages go to stderr so `--value` still prints the token alone."""
     import importlib.util

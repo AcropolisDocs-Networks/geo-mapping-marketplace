@@ -78,8 +78,8 @@ class Result:
     dropped_collision: int = 0
     dropped_size: int = 0
     dropped_outside: int = 0
-    dropped_lines: list = field(default_factory=list)      # 1.2.0 (Day 9 issue 6): names left out only because every free position crossed a line
-    dropped_texts: list = field(default_factory=list)      # 4.1.0 (Day 24, D24-13): what was left out, so a small layer's drop is said by name
+    dropped_lines: list = field(default_factory=list)      # 1.2.0: names left out only because every free position crossed a line
+    dropped_texts: list = field(default_factory=list)      # 4.1.0: what was left out, so a small layer's drop is said by name
 
     @property
     def total(self) -> int:

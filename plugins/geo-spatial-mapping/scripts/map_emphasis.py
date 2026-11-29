@@ -246,7 +246,7 @@ NAMED_MAX_UNIQUE = 5000          # a text column with more distinct values than 
 NAMED_MAX_COLUMNS = 16
 
 
-# 2.4.0 (V-03, Day 20 issue 9): class values that are everyday words ("almost none" is not a name). They match the message only when it quotes
+# 2.4.0 (V-03): class values that are everyday words ("almost none" is not a name). They match the message only when it quotes
 # them or capitalises them mid-sentence ("the 'None' class", "where None is drawn").
 VALUE_STOP = {"none", "other", "others", "unknown", "yes", "no", "all", "n/a", "na", "null", "nil", "zero", "some", "many", "few", "high", "low",
               "medium", "mid", "partial", "full", "mixed", "missing", "not", "nothing", "everything", "any"}

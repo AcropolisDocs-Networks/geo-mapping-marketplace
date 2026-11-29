@@ -526,7 +526,7 @@ def _fallback_for(block: dict, bounds, src: dict | None):
 
 
 def _from_kept(root: Path, pkey: str, bounds, block: dict, out: Path, rec_p: Path, e: dict) -> dict | None:
-    """5.12.0 (E2, Day 28 issue 19: the 10-page atlas read its picture page by page, 3.7 minutes a page): a kept picture with the same
+    """5.12.0 (E2, 3.7 minutes a page): a kept picture with the same
     parameters whose window holds this one, at cells no coarser than this window's own read would get, is cut to it (no request). -> fetch's
     result, or None."""
     if not block or not root.is_dir():
@@ -633,7 +633,7 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
     if cut is not None:                                   # 5.12.0 (E2): a kept picture of a wider window, at fine enough cells, is cut
         return cut
     fb = _fallback_for(block, bounds, src)
-    if fb is not None:                                    # 5.11.0 (Day 28 issue 13): too wide for this entry: its declared fallback is read
+    if fb is not None:                                    # 5.11.0: too wide for this entry: its declared fallback is read
         fb_id, fb_src = fb
         r = fetch(fb_id, bounds, fb_src, cache_dir=cache_dir, http=http)
         span = max(bounds[2] - bounds[0], bounds[3] - bounds[1])

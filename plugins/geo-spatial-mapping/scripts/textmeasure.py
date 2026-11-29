@@ -178,7 +178,7 @@ UNITS = {"km²", "km2", "km", "m", "m²", "mi", "mi²", "sq", "ft", "%", "ha", "
 
 
 def words(text: str) -> list[str]:
-    """5.10.0 (Day 27 issue 9): the words a line may break between. Only ordinary spaces break: a non-breaking space (U+00A0, U+202F) keeps
+    """5.10.0: the words a line may break between. Only ordinary spaces break: a non-breaking space (U+00A0, U+202F) keeps
     its words together (Python's split() broke there too), and a number keeps the unit after it ('266 km²', '-298 km²', '54 %')."""
     global _BREAK
     import re

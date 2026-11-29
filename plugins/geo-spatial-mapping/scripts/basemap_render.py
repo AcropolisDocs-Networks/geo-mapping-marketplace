@@ -188,7 +188,7 @@ def spec_extent(spec_path):
     dpi = float(spec0.get("export", {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 150)
     width = float(rect.w)
     pw = (spec0.get("basemap") or {}).get("print_width_mm")
-    if pw:                     # 3.4.0 (Day 20 #25): a map drawn to be placed smaller (a street inset) asks for tiles at the width it prints at
+    if pw:                     # 3.4.0: a map drawn to be placed smaller (a street inset) asks for tiles at the width it prints at
         width = max(10.0, min(float(pw), width))
     return {"merc": tuple(win), "wgs84": (min(lo_), min(la_), max(lo_), max(la_)), "width_mm": width, "dpi": min(dpi, 200.0), "map_id": plan.spec["id"],
             "audience": plan.spec.get("audience") or "external", "spec": spec0, "display_crs": plan.crs if own else "EPSG:3857"}
@@ -317,7 +317,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
         g["label_pt"] = round(label_pt(mb[2] - mb[0], z2, w_mm, tile_size, label_px), 1)
     getmap = None
     if g["limited_by_cap"] and kind == "http" and isinstance(pr.get("getmap"), dict) and zoom is None:
-        # 1.19.0 (Day 17 issue A1): a provider that also serves its imagery as one picture per request (NASA GIBS's WMS) is asked for one
+        # 1.19.0: a provider that also serves its imagery as one picture per request (NASA GIBS's WMS) is asked for one
         # picture of the window at the print size, which is one request for one map (no bulk download), instead of a handful of tiles at
         # zoom 4 (36 dpi on a two-state map)
         getmap = getmap_plan(pr["getmap"], src_info.get("url") or "", ex["merc"], need_px)
@@ -328,7 +328,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
         fs.append(finding("MAP-WEB-011", "WARN", f"the tile cap ({cap}) limits the basemap to zoom {g['z']}; zoom {g['ideal_zoom']} would suit this map ({g['detail']}). The background will look softer than the data; "
                           "raise the cap only if the provider's terms allow it, or use your own tile file"))
     if g["limited_by_cap"] and (g.get("paper_dpi") or 999) < PMTILES_OFFER_DPI and provider not in ("pmtiles", "protomaps"):
-        # 3.7.0 (B15, Day 23 issue 15): said in the same answer: an OpenStreetMap extract has no cap, any zoom, and the OSM credit
+        # 3.7.0 (B15): said in the same answer: an OpenStreetMap extract has no cap, any zoom, and the OSM credit
         fs.append(finding("MAP-TILE-005", "INFO", f"the cap holds this background to about {g.get('paper_dpi')} dpi on paper. An OpenStreetMap basemap file has no "
                           "cap and reaches any zoom: basemap_extract (the window, max_zoom 14) makes one from the Protomaps daily build, then "
                           "basemap: {provider: pmtiles, source: pmtiles:FILE} draws it as the ground in your brand's colours (credit: © OpenStreetMap contributors, ODbL)",

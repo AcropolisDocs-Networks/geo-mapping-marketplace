@@ -1,6 +1,6 @@
-"""motion: values that change over time, water that flows, and the map's furniture drawn over both (4.1.0, Day 24, D24-19 to D24-22).
+"""motion: values that change over time, water that flows, and the map's furniture drawn over both (4.1.0).
 
-Day 24 made three videos, each with a renderer of its own over events_anim.build_base: the Phoenix cells breathing through a weekday, the
+a test map made three videos, each with a renderer of its own over events_anim.build_base: the Phoenix cells breathing through a weekday, the
 Salt River Project canals filling from Granite Reef Dam, and a packet's light budget across the Atlantic. This file is what they needed,
 read by events_anim (`map_export.py --story MAP.yaml --timeline T.yaml`):
 
@@ -242,7 +242,7 @@ class Values:
             for p in parts:
                 d.polygon(p, fill=tuple(int(x) for x in c) + (self.alpha,))
         if self.cfg.get("outline", True):
-            # 5.5.0 (D26-24): only the features that have a value at t are outlined; a track cut into 160 cells read as a white ladder
+            # 5.5.0: only the features that have a value at t are outlined; a track cut into 160 cells read as a white ladder
             for parts, v in zip(self.polys, vals):
                 if not np.isfinite(v):
                     continue
@@ -327,7 +327,7 @@ class Flow:
         self.parts = [(i, np.array([[v * SS for v in to_px(x, y)] for x, y in c]), d) for i, c, d in parts]
         fr = cfg.get("front") or {}
         mk = fr.get("marker", "auto")
-        # 5.5.0 (D26-33, Q-01): a single route (a ship, a vehicle) carries a solid marker at its front, the strongest mark on the frame; a
+        # 5.5.0 (Q-01): a single route (a ship, a vehicle) carries a solid marker at its front, the strongest mark on the frame; a
         # network keeps the soft glow at each head
         self.marker = cfg.get("front") is not None and ((mk == "point") or (mk in ("auto", None) and len({i for i, _, _ in parts}) == 1))
         self.marker_r = max(2, int(round(float(fr.get("size_mm") or 3.0) / 2 * ppm * SS)))
@@ -362,7 +362,7 @@ class Flow:
         return max(0.0, (t - self.cfg["start"])) * self.speed
 
     def progress(self, t: float) -> float:
-        """5.5.0 (D26-23): how far along the flow is at t, 0 to 1 (a chart's marker and a day counter read it, so they cannot drift)."""
+        """5.5.0: how far along the flow is at t, 0 to 1 (a chart's marker and a day counter read it, so they cannot drift)."""
         return float(min(1.0, self.front_m(t) / max(self.max_m, 1e-9)))
 
     def time_at_m(self, m: float) -> float:
@@ -393,7 +393,7 @@ class Flow:
         return out
 
     def profile(self, raster: str | None = None, column: str | None = None, layer=None, samples: int = 240) -> tuple:
-        """5.5.0 (D26-23): a value along the flow, by distance: from a raster sampled at `samples` points, or a column of the flow layer.
+        """5.5.0: a value along the flow, by distance: from a raster sampled at `samples` points, or a column of the flow layer.
         -> (distance m, value) arrays, in order of distance."""
         ds, vs = [], []
         if column is not None:

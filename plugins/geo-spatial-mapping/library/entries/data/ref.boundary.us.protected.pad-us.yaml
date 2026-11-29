@@ -133,5 +133,5 @@ maintenance:
       in 2 pages with the full attribute set. The ScienceBase geodatabase (1.6 GB) is named for a full-detail copy.'
   - rev: 3
     date: '2026-11-28'
-    note: 'A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter the Day 28 Seattle map wrote
+    note: 'A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter a Seattle walk-to-park map wrote
       as its own step (1,045 parks in the Seattle box, 777 in the city).'

@@ -194,7 +194,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     contour = l.role == "contour" and "elevation" in gdf.columns
     rot_f = (l.symbol or {}).get("rotate_field") if l.kind == "point" else None
     rots = None
-    if rot_f and rot_f in gdf.columns:                  # 1.14.0 (Day 11 issue 2): a heading per point, as the print map draws it
+    if rot_f and rot_f in gdf.columns:                  # 1.14.0: a heading per point, as the print map draws it
         import pandas as pd
         rots = pd.to_numeric(gdf[rot_f], errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
     if contour:
@@ -367,7 +367,7 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
                 plan.web_name_scripts = set(getattr(plan, "web_name_scripts", ())) | ({ud2_.script(ch) for ch in nm} & set(INTER_SCRIPT_FACES))
             pk = mr_.name_key(nm)
             if any(mr_.says_place(k, pk) and abs(lx - g.x) < SAME_NAME_DEG and abs(ly - g.y) < SAME_NAME_DEG for k, lx, ly in said):
-                stats["same_as_label"] = stats.get("same_as_label", 0) + 1       # 1.14.0 (Day 11 issue 12): a data label already says it
+                stats["same_as_label"] = stats.get("same_as_label", 0) + 1       # 1.14.0: a data label already says it
                 continue
             feats.append(feat(g.x, g.y, nm, tr, mz, sel["_prio"].iloc[i], "place"))
             stats["places"] += 1
@@ -444,7 +444,7 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
         cols[cid] = {"type": "FeatureCollection", "features": feats}
         recs.append(e)
     if ground:
-        # 1.14.0 (Day 11 issues 6 and 7): the print map's detailed land and water on the page too, at full strength past the zoom where the
+        # 1.14.0: the print map's detailed land and water on the page too, at full strength past the zoom where the
         # bundled outlines fade, and their sources in the credits; 1.13 drew only the 1:10m background, so a sound read as land and
         # (where it faded) land as water
         for name, geom, colour in (("ground-land", ground["land"], t["land"]), ("ground-water", ground["water"], t["water"])):
@@ -660,7 +660,7 @@ def layer_style(plan, l) -> tuple[dict, dict]:
          "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * 1.333 * 0.9, 1)),
          "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * (float(getattr(l, "group_opacity", 1.0) or 1.0) if l.kind == "line" else 1.0), 2)}     # 5.11.0 (A1)
     if l.kind == "point" and (l.symbol or {}).get("rotate_field"):
-        s["pointer"] = True                                   # 1.14.0 (Day 11 issue 2): a pointer where the heading is known, a dot elsewhere
+        s["pointer"] = True                                   # 1.14.0: a pointer where the heading is known, a dot elsewhere
     if getattr(l, "outline", False):                          # 1.2.0: an outline polygon layer has no fill on the page either
         s["fillOpacity"] = 0.0
     if l.kind == "point" and str((l.symbol or {}).get("shape", "")).lower() == "none":
@@ -694,7 +694,7 @@ def raster_overlay(im: dict, colors: int | None = None) -> dict:
 
 
 def relief_web_colors(spec: dict) -> int | None:
-    """1.19.0 (Day 16 issue 8): the relief's colours on a page: webmap.relief_colors (0 or false: the full RGBA picture), default 48."""
+    """1.19.0: the relief's colours on a page: webmap.relief_colors (0 or false: the full RGBA picture), default 48."""
     import map_raster
     v = (spec.get("webmap") or {}).get("relief_colors", map_raster.RELIEF_WEB_COLORS)
     return None if v in (0, False, None, "full") else int(v)
@@ -748,7 +748,7 @@ def time_periods(tcfg: dict, cols: dict[str, dict]) -> dict:
         key = lambda v: int(math.floor((float(v) - lo) / step))        # noqa: E731
         out["num"] = {"lo": lo, "step": step}
     elif tcfg.get("order") or any(_as_time(v) is None for v in present) or all(_clock_only(v) for v in present):
-        # 4.1.0 (Day 24, D24-17): "12 am", "2 pm" are names of periods, not today's date at that hour; and an order the spec writes names them
+        # 4.1.0: "12 am", "2 pm" are names of periods, not today's date at that hour; and an order the spec writes names them
         # 1.3.0 (R1-TIME): named periods ("Phase 1", "Wave 2"): the periods and their order come from timekeys.periods, the reader the print atlas
         # uses, so the same values give the same periods on paper and on the page. Order: webmap.time.order, else the layer's time_order, else
         # natural order (MAP-WEB-042). With an order given, values it does not list are hidden while the slider is on (MAP-WEB-043).
@@ -816,7 +816,7 @@ SUB_DAY = {"second": "s", "minute": "min", "hour": "h"}
 
 
 def _auto_time_step(ts: list) -> str:
-    """1.14.0 (Day 11 issue 1): the step a date field gets when webmap.time.step is not set. Values that span more than one month go by month
+    """1.14.0: the step a date field gets when webmap.time.step is not set. Values that span more than one month go by month
     (as before); within one month by day; within one day (times of day such as 08:15:30, or timestamps of one morning) each distinct moment is a
     period when there are at most 400 of them, else the finest of second, minute and hour that fits in 400. 1.13 read every date field by
     month, so 121 positions taken 30 seconds apart folded into one period ("Nov 2026")."""
@@ -1351,7 +1351,7 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             extra, d3 = {"_h": hs, "_b": bs}, "extrude"             # MAP-WEB-024 reads the heights back from the page (web_lint.check_3d)
             notes += xnotes
             mom = (l.spec["extrude"] or {}).get("moments")
-            if mom:                                           # 1.19.0 (Day 16 issue 16): values per moment, for a timeline grow: block
+            if mom:                                           # 1.19.0: values per moment, for a timeline grow: block
                 miss = [c for c in mom if c not in l.gdf.columns]
                 if miss:
                     raise mp.PlanError(f"layer '{l.id}': extrude.moments names {', '.join(miss)}, which are not fields of the layer", gc.EXIT_USAGE)
@@ -1503,7 +1503,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     asked_max = int(iv["max_zoom"]) if iv.get("max_zoom") else None
     if engine == "maplibre" and s3 and (s3["extruded"] or s3["masts"]) and not asked_max:
         bundled_max = max(bundled_max, w3.MAX_ZOOM_3D)              # buildings and masts are seen from street level (M15)
-        if fit >= w3.SITE_FIT_ZOOM:                                  # 1.16.0 (Day 15 issue 6): a site (a stadium, a campus) is walked round
+        if fit >= w3.SITE_FIT_ZOOM:                                  # 1.16.0: a site (a stadium, a campus) is walked round
             bundled_max = max(bundled_max, min(w3.SITE_MAX_ZOOM_3D, fit + 5))
     if engine == "maplibre" and not asked_max:                        # a dense point layer: the page zooms until its points stand apart
         import tiles_out as to
@@ -1606,7 +1606,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                 pts = d["kind"] == "point"
                 cluster_on = bool(ctl["cluster"]) and pts and n > wml.CLUSTER_MIN_POINTS and not d.get("time")
                 periods = None
-                if not pts and d.get("time") and not d["context"]:      # 4.1.0 (D24-16): lines and areas on the slider are tiled a period at a time
+                if not pts and d.get("time") and not d["context"]:      # 4.1.0: lines and areas on the slider are tiled a period at a time
                     periods = {"cumulative": str((cfg["time"] or {}).get("mode") or "period") == "cumulative"}
                 if bool(ctl["cluster"]) and pts and d.get("time") and not d["context"] and wml.needs_tiles(col):
                     # 1.11.0: a tiled point layer on the time slider is clustered too: one cluster set per period
@@ -1639,7 +1639,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                             lod_.config(lspec["lod"]) if isinstance(lspec.get("lod"), dict) else None)    # 1.6.0 (R4-BLD): a level-of-detail pyramid
                     n_sub = 0
                     if not pts and (lcfg is None or d["kind"] == "line"):
-                        # 5.11.0 (C9, Day 28 #21): a part under one pixel at the page's top zoom cannot be seen there; it is left out before the
+                        # 5.11.0 (C9): a part under one pixel at the page's top zoom cannot be seen there; it is left out before the
                         # tiles are cut and said with its count (the read-back then expects what was kept, not a BLOCK for what no zoom draws)
                         col, n_sub = _drop_subpixel(col, zmax_ml)
                         if n_sub:
@@ -1662,7 +1662,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                                                     {"layer": d["id"], "zoom": z_ + 1, "area_kept": r_["area_kept"]}))
                     tl["b64"] = wml.b64_file(tl["path"])
                     if int(tl.get("zmin", zmin_ml)) > max(zmin_ml, fit_ml):
-                        # 4.1.0 (Day 24, D24-16): never silent: a tiled layer that starts above the zoom the page opens at is blank until one
+                        # 4.1.0: never silent: a tiled layer that starts above the zoom the page opens at is blank until one
                         # zooms in (5.14.0: judged at the opening zoom, the fit; a line network's level of detail starts at or below it)
                         findings.append(finding("MAP-WEB-047", "WARN", f"layer '{d['id']}' shows from zoom {int(tl['zmin']) + 1}; the page opens at "
                                                 f"zoom {fit_ml + 1}, where it draws nothing until the reader zooms in. Simplify it, clip it, or "
@@ -1837,7 +1837,7 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
             if isinstance(tw["labels"], list):            # 4.1.0: a list names the periods in order
                 ren = {str(lab): str(v) for lab, v in zip(time_cfg["labels"], tw["labels"])}
             num = time_cfg.get("num")
-            # 4.1.0 (Day 24, D24-17): with step 2 a period is "20 to 22"; its label is found by its first value (20) too
+            # 4.1.0: with step 2 a period is "20 to 22"; its label is found by its first value (20) too
             starts = ([f"{float(num['lo']) + k * float(num['step']):g}" for k in range(len(time_cfg["labels"]))] if num
                       else [None] * len(time_cfg["labels"]))
             tdisp = [ren.get(str(lab), ren.get(st, d) if st is not None else d) for lab, d, st in zip(time_cfg["labels"], tdisp, starts)]

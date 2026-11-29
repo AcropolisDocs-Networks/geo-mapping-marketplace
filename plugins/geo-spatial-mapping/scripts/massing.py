@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""massing: the 3D context of a building from its footprint (1.16.0, Day 15 issues 8 and 13).
+"""massing: the 3D context of a building from its footprint (1.16.0).
 
 Open data often has a building's outline and nothing about its shape above the ground: Overture and OpenStreetMap hold Lumen Field's outline
 with its bowl as a hole, the roof canopies and a scoreboard, and no stands. The `massing` op turns a footprint into parts with a base and a

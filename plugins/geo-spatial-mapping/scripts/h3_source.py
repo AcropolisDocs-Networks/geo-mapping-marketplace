@@ -381,7 +381,7 @@ def load_layer(layer: dict, base: Path, *, region_geom=None, mm_per_km=None, rea
                      f"{int((full['children'] == 0).sum()):,} with no data drawn as {empty_val}"
                      + (f"; {dropped:,} cell(s) with data outside the region left out" if dropped else ""))
         table = full
-    elif region_geom is not None and len(table):            # 3.4.0 (Day 20 #17): cells outside the region are kept, never silently
+    elif region_geom is not None and len(table):            # 3.4.0: cells outside the region are kept, never silently
         out_share = outside_share(table.index, region_geom)
         if out_share >= 0.005:
             findings.append({"id": "MAP-HEX-003", "severity": "WARN", "layer": layer.get("id"),

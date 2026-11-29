@@ -426,7 +426,7 @@ def threedep_size(bounds, target_m_per_px: float, max_px: int = THREEDEP_MAX_PX)
     return W, H, w_m / W, capped
 
 
-THREEDEP_FALLBACK_STEPS = 3      # 1.2.0 (Days 5 and 8): a failed exportImage is asked again at 2x, 4x and 8x the cell size
+THREEDEP_FALLBACK_STEPS = 3      # 1.2.0: a failed exportImage is asked again at 2x, 4x and 8x the cell size
 
 
 def _retryable(ex: Exception) -> bool:
@@ -454,7 +454,7 @@ def fetch_3dep_with_fallback(bounds, target_m_per_px: float, out: Path, *, http=
             if k == steps or not _retryable(ex):
                 raise
             if k == 0:
-                # 1.19.0 (Day 17 issue B2): before giving up resolution, the same window in 2 x 2 overlapping quarters at the asked cell size
+                # 1.19.0: before giving up resolution, the same window in 2 x 2 overlapping quarters at the asked cell size
                 # (the Grand Canyon at 12 m failed whole and came back at 24 m, while four 12 m quarters all succeeded)
                 try:
                     rec = fetch_3dep_tiled(bounds, res, out, http=http, max_px=max_px, url=url)

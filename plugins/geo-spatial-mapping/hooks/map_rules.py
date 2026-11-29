@@ -2,7 +2,7 @@
 """Map rules digest (4.2.0): the standing rules, put in front of the session when a map is asked for, once a session.
 
 Called by the `UserPromptSubmit` hook (hooks/credentials_reminder.py, the one entry for that event). The rules a map must keep were
-written in the map-create skill and its modules, and a session read them in pieces: Day 25's first map was drawn dark with no ask, though
+written in the map-create skill and its modules, and a session read them in pieces: a test map's first map was drawn dark with no ask, though
 "dark only when the person asks" stood in the reference and in the schema. When the person's message asks for a map, this adds the ten
 lines of data/policy.yaml's `digest` to the model's context, so the rules arrive with the request and not after a search for them.
 
@@ -18,12 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # A request for a map, not the word map in passing ("map these columns", "a map function"): a making verb near the noun, a map of or for
-# something, a map kind by name, the challenge names, or one of this plugin's own commands.
+# something, a map kind by name, a map series or series, or one of this plugin's own commands.
 MAP_REQUEST = re.compile(
     r"(?:\b(?:make|build|create|draw|design|render|generate|produce|update|redo|rebuild|restyle|export|plot)\b[^.?!\n]{0,60}\bmaps?\b)"
     r"|(?:\bmaps?\s+(?:of|for|showing|that\s+shows?)\b)"
     r"|(?:\b(?:choropleth|isochrone|walkshed|viewshed|hexbin|heat\s?map|web\s?map|story\s?map|locator\s+map|site\s+map|coverage\s+map|transit\s+map)\b)"
-    r"|(?:\bmap\s?challenge\b|#30daymapchallenge|\b100[- ]item\s+map\b)"
+    r"|(?:\bmap\s?(?:challenge|series)\b|\bmap\s+a\s+day\b)"
     r"|(?:/geo-spatial-mapping:(?:make|web|map-create|webmap-create|map-story|map-atlas|map-restyle|isochrone-map|terrain-analysis))",
     re.I)
 

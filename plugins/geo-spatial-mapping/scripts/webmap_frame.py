@@ -359,8 +359,8 @@ def credit_items(plan, base_defs: list[dict], defs: list[dict], entries_by_id: d
             continue
         prov = l.provenance or {}
         blocks = _provenance_blocks(prov) or entry_blocks(l.entry) or _provenance_text(prov)
-        # 5.11.0 (C10, Day 28 #21): a layer's own provenance.attribution under a licence that needs credit goes into the corner as written,
-        # also when its library entry gave a credit of its own (the Day 28 imagery's "Imagery: USDA NAIP." was required and never shown)
+        # 5.11.0 (C10): a layer's own provenance.attribution under a licence that needs credit goes into the corner as written,
+        # also when its library entry gave a credit of its own
         if not _provenance_blocks(prov):
             own = [b for b in _provenance_text(prov) if b.get("required_on_map")]
             have = " · ".join(_norm(b.get("corner") or "") for b in blocks)
@@ -405,7 +405,7 @@ def check_required(items: list[dict], required_lines: list[str]) -> list[dict]:
         n = _norm(line)
         if n and (n in corner or n in fulls):
             continue
-        # 1.19.0 (Day 16 issue 4): a layer's attribution that joins two credits ("© OpenStreetMap contributors; ohsome API by HeiGIT") is met
+        # 1.19.0: a layer's attribution that joins two credits ("© OpenStreetMap contributors; ohsome API by HeiGIT") is met
         # when each credit is in the corner, as the corner lists them apart
         parts = [_norm(x) for x in re.split(r"\s*(?:;|·|\||\n)\s*", str(line)) if _norm(x)]
         if len(parts) > 1 and all(x in corner or x in fulls for x in parts):
@@ -528,7 +528,7 @@ def layer_names(defs: list[dict], blocks: list[dict], spec_layers: list[dict]) -
 
 
 def period_display(time_cfg: dict, label: str | None, decimals: int | None = None, fmt: str | None = None) -> list[str]:
-    """The dock's label for each period (spec 6.3; Day 10 issue 2). Tokens {start}, {end}, {value}; numbers keep `decimals` (default: as the
+    """The dock's label for each period (spec 6.3). Tokens {start}, {end}, {value}; numbers keep `decimals` (default: as the
     step needs), dates use `fmt` (strftime) or the slider's own label. Without a label: the slider's own, with ' to ' ranges for numbers."""
     labels = list(time_cfg.get("labels") or [])
     num = time_cfg.get("num")
@@ -892,7 +892,7 @@ def legend_block(b: dict, *, toggles: bool, legend_html: str) -> str:
     if not m:
         return legend_html
     if not m.group(2):
-        # 1.14.0 (Day 11 issue 11, Day 10 issue 27): a block that continues the one above has no heading, so its eye sits at the end of its
+        # 1.14.0: a block that continues the one above has no heading, so its eye sits at the end of its
         # first key row; 1.13 gave it a heading row of its own that held nothing but the eye
         rest = legend_html[m.end():]
         i = rest.find("</li>")

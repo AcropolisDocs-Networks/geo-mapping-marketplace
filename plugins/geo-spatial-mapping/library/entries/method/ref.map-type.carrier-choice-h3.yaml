@@ -45,8 +45,8 @@ maintenance:
   owner: acropolisdocs
   reviewed_on: '2026-11-20'
   verify_by: '2027-11-20'
-  check: recipe.py make carrier-choice-h3 writes a MapSpec that builds the Day 20 Washington counts (tests/test_release_260.py)
+  check: recipe.py make carrier-choice-h3 writes a MapSpec that builds the Washington counts (tests/test_release_260.py)
   changelog:
   - rev: 1
     date: '2026-11-20'
-    note: 'Active (2.6.0, H-13): the Day 20 hexagon map as a recipe; the Washington roll-up matches day20-notes.md (24,923 / 8,071 / 4,197 / 461).'
+    note: 'Active (2.6.0, H-13): a carrier-count hexagon map as a recipe; the Washington roll-up matches the worked example (24,923 / 8,071 / 4,197 / 461).'

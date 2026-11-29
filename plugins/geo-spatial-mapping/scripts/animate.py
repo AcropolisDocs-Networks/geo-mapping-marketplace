@@ -16,7 +16,7 @@ frame's bottom edge (the period's share of the run; 5.7.0: inside the map's bord
 found through imageio-ffmpeg (pip install imageio-ffmpeg) or on the PATH: H.264, `-preset veryfast`, yuv420p, even dimensions, 25 fps,
 +faststart. Without ffmpeg the GIF is still written and the report says how to get the MP4. Nothing reaches the network.
 
-5.8.0 (Day 27): `--timeline T.yaml` with a `chart:` draws the timeline's chart on every period's frame, inside the map frame and clear of the
+5.8.0: `--timeline T.yaml` with a `chart:` draws the timeline's chart on every period's frame, inside the map frame and clear of the
 legend, locator, title and logo (the plugin's own chart panel, heat_anim.paint_chart). Its rows follow the periods: by label when the atlas
 names its periods, else in order. A chart with `source: table.csv, label: year, bar: col, baseline: first, reveal: true` shows each period's
 change from the first, bar by bar. Only the chart is drawn on an atlas animation; a timeline's story lines and counters are noted as left out.
@@ -418,7 +418,7 @@ def xfade_graph(n: int, hold: float, fade: float, tail: str) -> str:
 
 
 def write_holds(video: Path, labels: list[str], holds: list[float], fade: float = 0.0) -> Path:
-    """5.11.0 (F5, Day 28 eval): <video>.holds.json beside the MP4: when each view or period is on screen and when the picture is moving, so
+    """5.11.0 (F5): <video>.holds.json beside the MP4: when each view or period is on screen and when the picture is moving, so
     the evaluator reads the middle of each hold (not a frame mid-dissolve) and knows which view a frame shows."""
     rows, t = [], 0.0
     for i, (lab, h) in enumerate(zip(labels, holds)):
@@ -555,7 +555,7 @@ def _table_keys(c: dict, base: Path | None, labels: list[str], at: dict) -> list
 
 
 def load_timeline(timeline, specs: list[Path], meta: dict, hold: float = 1.0, last_hold: float = 3.0) -> tuple[dict | None, list[int], dict | None, list[str]]:
-    """5.8.0 (Day 27): the timeline's chart for an atlas animation and, for each period, the row that is current. 5.10.0 (Day 27 issue 11): its
+    """5.8.0: the timeline's chart for an atlas animation and, for each period, the row that is current. 5.10.0: its
     story lines and counters too, written by period: a line `at: "2002"` (until: the period it leaves), a counter's keys `[["1984", 564], ...]`
     or read from a table (source: areas.csv, label: year, value: area_km2). Period k is the video's time k x hold, so a line with no end
     stays its reading time. -> (chart, current rows, overlays timeline, notes)."""

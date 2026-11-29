@@ -421,7 +421,7 @@ def _lims(lim) -> tuple:
 
 
 def onto_data(fr: "lo.Frame", lim, zoom: bool = True) -> "lo.Frame":
-    """1.21.0 (Day 18): the frame moved, and if it must be zoomed in a little (CLAMP_MAX_ZOOM at most), so its window stays on the data of the
+    """1.21.0: the frame moved, and if it must be zoomed in a little (CLAMP_MAX_ZOOM at most), so its window stays on the data of the
     rasters that fill the map (plan.raster_limits). Moving comes first; a window wider than the data is zoomed only as far as it must be."""
     if not lim:
         return fr
@@ -497,7 +497,7 @@ def visible_counts(plan, rep: dict) -> None:
 
 
 
-POINT_KEY_MIN_MM = 1.6         # 3.4.0 (Day 21 #20): the smallest point swatch in a key on paper
+POINT_KEY_MIN_MM = 1.6         # 3.4.0: the smallest point swatch in a key on paper
 POINT_KEY_MIN_SLIDE_MM = 2.2   # ... on a slide or social frame, read from further away
 
 
@@ -507,7 +507,7 @@ def point_key_min(plan) -> float:
 
 
 def window_lonlat(plan, rep: dict, visible) -> list[dict]:
-    """3.4.0 (Day 21 #17 and Antakya #9): the window the map draws, in lon/lat (W, S, E, N) and km², in the report as map_window.lonlat and
+    """3.4.0: the window the map draws, in lon/lat (W, S, E, N) and km², in the report as map_window.lonlat and
     .area_km2, so data, counts and captions can follow the frame; MAP-SPEC-013 (INFO) when a bbox extent was drawn more than 5% larger or
     smaller than asked (the corner-clearing fit moves and zooms the map)."""
     try:
@@ -542,7 +542,7 @@ def window_lonlat(plan, rep: dict, visible) -> list[dict]:
 
 
 def coverage_findings(plan, frame: "lo.Frame") -> list[dict]:
-    """1.21.0 (Day 18 issues 5 and 6, and the strip down the right edge):
+    """1.21.0 (and the strip down the right edge):
     MAP-CART-040 a relief or a raster that fills the map stops inside the frame (its data ends; the ground shows as a strip);
     MAP-CART-041 a filled layer stops on a straight line inside the frame, several of its parts on the same line (it was made for a smaller window)."""
     out = []
@@ -783,14 +783,14 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             op = f' fill-opacity="{sd.num(l.fill_opacity)}"' if l.fill_opacity < 1 and l.fill else ""
             if getattr(l, "edge_in_fill", False):             # 0.22.0: the edge in the fill colour, at full strength
                 l.stroke = l.fill
-            elif l.stroke_opacity < 1:                        # 1.2.0 (Day 8 issue 4): symbol.stroke_opacity is the edge's own strength
+            elif l.stroke_opacity < 1:                        # 1.2.0: symbol.stroke_opacity is the edge's own strength
                 op += f' stroke-opacity="{sd.num(l.stroke_opacity)}"'
             elif (l.fill_opacity < 1 and l.fill and str(l.stroke).upper() == str(l.fill).upper()
                   and not getattr(l, "stroke_named", False)):
-                # an outline taken from the fill's own color is see-through too; an edge the spec names keeps its strength (1.2.0, Day 5 issue 2)
+                # an outline taken from the fill's own color is see-through too; an edge the spec names keeps its strength (1.2.0)
                 op += f' stroke-opacity="{sd.num(l.fill_opacity)}"'
             dash = (l.symbol or {}).get("dash")
-            if dash:                                          # 1.2.0 (Day 9 issue 9): dashed polygon edges
+            if dash:                                          # 1.2.0: dashed polygon edges
                 op += f' stroke-dasharray="{sd.esc(mp.dash_array(dash))}"'
             g.append(f'<g fill="{sketch_fill(plan, l, l.fill, g) if l.fill else "none"}"{op} stroke="{l.stroke or "none"}" stroke-width="{sd.num(l.stroke_w_mm)}" stroke-linejoin="round" fill-rule="{rule}">')
             emit(np.where(keep)[0])
@@ -807,10 +807,10 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             _record_page_simplify(l, page, rep)
         geoms, keep, n_stub = _drop_line_stubs(geoms, keep, float(l.stroke_w_mm or 0.3))
         if n_stub:
-            # 4.1.0 (Day 24, D24-10): a part shorter than the line is wide draws as a dot (its round cap inside the casing): left out
+            # 4.1.0: a part shorter than the line is wide draws as a dot (its round cap inside the casing): left out
             rep.setdefault("line_stubs", {})[l.id] = n_stub
         dash = l.symbol.get("dash")
-        # 1.14.0 (Day 11 issue 8): a named dash (dashed, dotted, dash-dot) is turned into numbers, as on polygon edges; 1.13 wrote the
+        # 1.14.0: a named dash (dashed, dotted, dash-dot) is turned into numbers, as on polygon edges; 1.13 wrote the
         # name itself into stroke-dasharray, which renderers ignore, so "dashed" drew solid
         da = f' stroke-dasharray="{sd.esc(mp.dash_array(dash))}"' if dash else ""
         if l.stroke_opacity < 1:
@@ -869,14 +869,14 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             emit_lines(np.where(keep)[0])
             g.append("</g>")
         if l.role not in ("context", "contour"):
-            g.append(short_lines_markup(plan, l, geoms, keep, t, rep, frame=frame))     # 1.14.0 (Day 13 issue 4): lines too short to see at this scale
+            g.append(short_lines_markup(plan, l, geoms, keep, t, rep, frame=frame))     # 1.14.0: lines too short to see at this scale
         import map_look
         if map_look.params(getattr(plan, "look", "classic"))["line_nodes"] and l.role not in ("context", "contour"):
             auto = getattr(plan, "look_asked", "") == "auto"
             if auto and (getattr(l, "emphasis", "primary") or "primary") != "primary":
                 rep.setdefault("line_nodes", {})[l.id] = "not drawn: a supporting or background layer (style.look auto)"
             else:
-                # 1.14.0 (Day 13 issue 1): under style.look auto the nodes are drawn up to LINE_NODE_AUTO_MAX line ends, and only on a
+                # 1.14.0: under style.look auto the nodes are drawn up to LINE_NODE_AUTO_MAX line ends, and only on a
                 # primary layer; a cable map drew a ring at each of thousands of line ends
                 g.append(line_nodes_markup(l, geoms, keep, t, rep, auto=auto))       # 0.22.0 network look: a dot at each line end
         rep.setdefault("drawn", {})[l.id] = n
@@ -893,14 +893,14 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             ok = vis & np.isfinite(vals) & (vals > 0)
             vmax = float(np.nanmax(vals[ok])) if ok.any() else 1.0
             dmax = float(l.symbol.get("max_size", 14)) * 0.3528
-            shared = prop_shared_scale(plan, l)                     # 1.13.0 (Day 12 issue 12): symbol.scale_with puts layers on one size scale
+            shared = prop_shared_scale(plan, l)                     # 1.13.0: symbol.scale_with puts layers on one size scale
             if shared:
                 vmax, dmax = shared
             size = np.zeros(len(vals))
             size[ok] = np.maximum(dmax * np.sqrt(vals[ok] / vmax), MIN_SYMBOL_MM)     # diameter ~ sqrt(value): AREA is proportional (MAP-CART-010)
             size = np.maximum(size, np.where(ok, 0.8, 0))
             l.symbol["_scale"] = {"max_value": vmax, "max_diameter_mm": dmax}
-            l._drawn_sizes = size                                   # 1.2.0 (Day 4 issue 1): each label sits beside its own circle
+            l._drawn_sizes = size                                   # 1.2.0: each label sits beside its own circle
             order = np.argsort(-size)
             g.append(f'<g fill="{l.fill}" fill-opacity="0.78" stroke="{l.stroke}" stroke-width="{sd.num(float(l.symbol.get("_stroke_mm", 0.15)))}">')
             if int(ok.sum()) > LARGE_LAYER:
@@ -945,7 +945,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             # symbol looks as before at two commands a point (M16); squares, triangles, diamonds and crosses keep their outlines
             dots = n > LARGE_LAYER
             stroked = l.stroke not in (None, "", "none") and sw > 0
-            # 1.19.0 (Day 17 issue A4): a smaller layer is one path per class, and a path paints all its fills before all its strokes, so
+            # 1.19.0: a smaller layer is one path per class, and a path paints all its fills before all its strokes, so
             # where symbols overlap every casing covered every fill (Phoenix and Tucson turned solid). Overlapping symbols are drawn in two
             # passes as the large layers are: every casing first, then every fill; a layer whose symbols never touch is drawn as before.
             two_pass = stroked and not dots and _points_overlap(mx[vis], my[vis], d_mm + sw)
@@ -953,7 +953,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             rot = _point_rotations(plan, l, gdf) if l.symbol.get("rotate_field") else None
 
             def symbols(col, shp, sel):
-                if getattr(l, "hollow", False):            # 3.4.0 (Day 21 #13, #23): `symbol: {fill: none}` is a ring in the layer's colour
+                if getattr(l, "hollow", False):            # 3.4.0 (#23): `symbol: {fill: none}` is a ring in the layer's colour
                     ring = float(l.symbol.get("_ring_mm", 0.35))
                     rp = "".join(sd.symbol_paths(shp, mx[sel], my[sel], max(d_mm - ring, ring)))
                     if stroked:
@@ -1005,23 +1005,23 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
 
 
 STACK_CHUNKS = 8
-SMALL_FEATURE_MM = 0.8       # 3.7.0 (C6, Day 22 issue 6): a data polygon smaller than this across on the sheet is also drawn as a point
+SMALL_FEATURE_MM = 0.8       # 3.7.0 (C6): a data polygon smaller than this across on the sheet is also drawn as a point
 SMALL_POINT_MM = 1.6
 SMALL_ROLES = ("choropleth", "polygons")
-SMALL_POINTS_MAX_SHARE = 0.2     # 5.5.0 (D26-34): more tiny areas than this share of the drawn ones are the data's grain, not islands
+SMALL_POINTS_MAX_SHARE = 0.2     # 5.5.0: more tiny areas than this share of the drawn ones are the data's grain, not islands
 SMALL_POINTS_MIN_GRAIN = 50      # ... and more than this many
-SMALL_POINTS_MAX_FEATURES = 500     # 4.2.0 (Day 25 #8): a plain polygon layer larger than this is not a set of named places (3,126 line-of-sight patches were)
+SMALL_POINTS_MAX_FEATURES = 500     # 4.2.0: a plain polygon layer larger than this is not a set of named places (3,126 line-of-sight patches were)
 
 
 def small_points_on(l) -> bool:
     """Whether a layer's too-small polygons are also drawn as dots. `symbol.small_points` true or false decides when written. Unwritten: on for
     a choropleth (island states at world scale), and for a plain polygon layer only when it is a short list of features that no analysis op
-    made; never for the pieces of a viewshed, a buffer or a grid (4.2.0: Day 25's rooftops in sight came out as polka dots)."""
+    made; never for the pieces of a viewshed, a buffer or a grid (4.2.0)."""
     v = (l.symbol or {}).get("small_points")
     if isinstance(v, bool):
         return v
     if l.role == "choropleth":
-        return True                                  # island states at world scale; the share of tiny areas is checked when drawn (D26-34)
+        return True                                  # island states at world scale; the share of tiny areas is checked when drawn
     spec = l.spec if isinstance(getattr(l, "spec", None), dict) else {}
     return not spec.get("ops") and len(l.gdf) <= SMALL_POINTS_MAX_FEATURES
 
@@ -1040,7 +1040,7 @@ def small_feature_points(plan, l, geoms, keep, rep: dict) -> str:
     asked = (l.symbol or {}).get("small_points") is True
     grain = len(tiny) > SMALL_POINTS_MAX_SHARE * len(idx) and len(tiny) > SMALL_POINTS_MIN_GRAIN
     if len(tiny) and not asked and (grain or not small_points_on(l)) and len(idx) > SMALL_POINTS_MAX_FEATURES:
-        # 5.5.0 (D26-34, Q-09): when most areas are specks they are the data's grain, not a few islands: a dot each would inflate them
+        # 5.5.0 (Q-09): when most areas are specks they are the data's grain, not a few islands: a dot each would inflate them
         # (Gilbert's pools, 12% of the land, read as far more). Said, never enlarged quietly.
         rep.setdefault("notes", []).append(
             f"layer '{l.id}': {len(tiny):,} of its areas are under {SMALL_FEATURE_MM:g} mm across and are drawn at their true size (not enlarged); "
@@ -1075,7 +1075,7 @@ def carried_keys(els: dict) -> set[str]:
 
 
 def stack_groups(l, assigned, vis, rep: dict | None = None) -> list[tuple[int, "np.ndarray"]]:
-    """3.7.0 (B2, Day 23 issue 2): the order a classed point layer's classes are drawn in, bottom first, as (class index, point indices).
+    """3.7.0 (B2): the order a classed point layer's classes are drawn in, bottom first, as (class index, point indices).
 
     `symbol.stack`: a list of class labels bottom to top (classes it leaves out go under them, in key order); `shuffle` (a seeded random
     interleave of every class, in a few slices each, so a build is repeatable); `key` (the key's order, last on top: the order before 3.7.0);
@@ -1264,7 +1264,7 @@ NETWORK_MIN_LINES = 2000      # 5.11.0 (A9): a line layer this large that spans 
 
 
 def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict, frame=None) -> str:
-    """1.14.0 (Day 13 issue 4): `symbol.min_length_mm` marks each line feature shorter than that on the sheet with a dot of its own colour
+    """1.14.0: `symbol.min_length_mm` marks each line feature shorter than that on the sheet with a dot of its own colour
     (the dot is that long across), drawn over the lines, so a 100 km segment on a world map is still seen. Without it, a layer most of whose
     features are under SHORT_LINE_MM gets MAP-CART-039 (WARN) with the two remedies: a minimum length, or the layer listed after the point
     layers so nothing covers it."""
@@ -1277,7 +1277,7 @@ def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict, frame=None) -> 
     if not min_mm:
         short = float(np.mean(lens < SHORT_LINE_MM))
         if short >= SHORT_LINE_SHARE and _fills_frame(plan, l, frame):
-            # 5.11.0 (A9, Day 28 #11, Day 21 #9): a street network that fills the frame is short segments by nature, read as a texture, not
+            # 5.11.0 (A9): a street network that fills the frame is short segments by nature, read as a texture, not
             # one by one: no warning, as fit: overlay keeps MAP-CART-009 quiet
             rep.setdefault("short_lines_network", {})[l.id] = round(short, 3)
             return ""
@@ -1347,7 +1347,7 @@ def line_nodes_markup(l, geoms, keep, t: dict, rep: dict, auto: bool = False) ->
         if len(at) > LINE_NODE_MAX:
             rep.setdefault("line_nodes", {})[l.id] = f"not drawn: more than {LINE_NODE_MAX:,} line ends"
             return ""
-    # 4.1.0 (Day 24, D24-10): where exactly two ends meet, one line just continues (a canal split into ways, a cable's segments): no node.
+    # 4.1.0: where exactly two ends meet, one line just continues (a canal split into ways, a cable's segments): no node.
     # Nodes are the ends (one line) and the junctions (three or more)
     # ends closer than the line is wide count as one place (two ways that stop a hair apart)
     keys = list(ends)
@@ -1563,7 +1563,7 @@ def draw_basemap(plan: mp.Plan, frame: lo.Frame, ground_opacity: float = 1.0) ->
             fill, stroke, sw = t["land"], t["frame"], 0.14
         else:
             fill, stroke, sw = t["land"], t["frame"], 0.16
-        if lines_off and b["kind"] in ("state", "country"):     # 1.21.0 (Day 18 issue 3): basemap.bundled: land, no boundary lines
+        if lines_off and b["kind"] in ("state", "country"):     # 1.21.0: basemap.bundled: land, no boundary lines
             stroke, sw = "none", 0.0
         gop = f' fill-opacity="{sd.num(ground_opacity)}"' if ground_opacity < 1 and b["kind"] not in ("lake", "ocean") else ""   # 1.4.0: paper shows through
         out.append(f'<g class="gm-base gm-base-{b["kind"]}" fill="{fill}"{gop} stroke="{stroke}" stroke-width="{sw}" stroke-linejoin="round" fill-rule="evenodd">')
@@ -1669,7 +1669,7 @@ def graticule(plan: mp.Plan, frame: lo.Frame, spec_el: dict, fonts: dict, obstac
 
 
 # ---------------------------------------------------------------------------------------------------------------- elements
-KEY_MIN_CONTRAST = 1.35       # 1.16.0 (Day 15 issue 14): a key this close to the legend's ground is outlined in the label colour
+KEY_MIN_CONTRAST = 1.35       # 1.16.0: a key this close to the legend's ground is outlined in the label colour
 
 
 def key_edge(fill, stroke, ground: str, label: str) -> tuple[str, bool]:
@@ -1729,10 +1729,10 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                 c_max = max((int(i_.get("count") or 0) for i_ in b["items"]), default=0) or 1
             heads = lg.group_heading_at(b)
             for i_it, it in enumerate(b["items"]):
-                if i_it in heads:                             # 5.5.0 (D26-42): the group's heading, then its classes
+                if i_it in heads:                             # 5.5.0: the group's heading, then its classes
                     out.append(sd.text(cx, cy + lpt * PT * 0.85, heads[i_it], lpt, t["label"], weight=600))
                     cy += tm.line_height_mm(lpt) + lg.ROW_GAP_MM
-                ih = lg.item_height(it, lpt, wrap)            # 1.21.0 (Day 18 issue 10): a wrapped label's lines set the row
+                ih = lg.item_height(it, lpt, wrap)            # 1.21.0: a wrapped label's lines set the row
                 mid = cy + ih / 2
                 icon_w = max(lg.SWATCH_W_MM, it.get("size_mm", 0) + 1.5)
                 k0 = len(out)
@@ -1747,7 +1747,7 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                         else:
                             out.append(f'<path d="{d}" fill="{it["fill"]}" stroke="{it["stroke"]}" stroke-width="0.15" stroke-linejoin="round"{" " + opa if opa else ""}/>')
                     elif it.get("outline") or it.get("dash") or it.get("stroke_opacity") is not None:
-                        # 1.2.0 (Day 9 issues 7, 9): an outline layer's swatch is its edge, as drawn: no land box, its width, dash and strength
+                        # 1.2.0 (9): an outline layer's swatch is its edge, as drawn: no land box, its width, dash and strength
                         sw_w = min(max(float(it.get("width_mm") or 0.3), 0.15), 0.8)
                         extra = (f' stroke-dasharray="{sd.esc(it["dash"])}"' if it.get("dash") else "") + \
                                 (f' stroke-opacity="{sd.num(it["stroke_opacity"])}"' if it.get("stroke_opacity") is not None else "")
@@ -1760,7 +1760,7 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                     else:
                         if op < 1:                          # the swatch shows the fill as the map draws it: see-through, over the land color
                             out.append(sd.rect(cx, mid - lg.SWATCH_H_MM / 2, lg.SWATCH_W_MM, lg.SWATCH_H_MM, t["land"]))
-                            if it.get("relief"):            # 3.4.0 (Day 20 #22): over a hillshade the swatch shows the lit and the shaded side
+                            if it.get("relief"):            # 3.4.0: over a hillshade the swatch shows the lit and the shaded side
                                 y0_, y1_ = mid - lg.SWATCH_H_MM / 2, mid + lg.SWATCH_H_MM / 2
                                 out.append(f'<path d="M{sd.num(cx + lg.SWATCH_W_MM)} {sd.num(y0_)}L{sd.num(cx + lg.SWATCH_W_MM)} {sd.num(y1_)}L{sd.num(cx)} {sd.num(y1_)}Z" '
                                            f'fill="{t["label"]}" fill-opacity="0.28"/>')
@@ -1778,9 +1778,9 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                     dash = f' stroke-dasharray="{sd.esc(it["dash"])}"' if it.get("dash") else ""
                     out.append(f'<path d="M{sd.num(cx)} {sd.num(mid)}h{sd.num(lg.SWATCH_W_MM)}" stroke="{it["stroke"]}" stroke-width="{sd.num(it["width_mm"])}" fill="none" stroke-linecap="round"{dash}/>')
                 else:
-                    # 3.4.0 (Day 21 #20): a point's key is at least POINT_KEY_MIN_MM (a 0.7 mm tree dot could not be read in the key); the map keeps its size
+                    # 3.4.0: a point's key is at least POINT_KEY_MIN_MM (a 0.7 mm tree dot could not be read in the key); the map keeps its size
                     ksz = max(float(it["size_mm"]), float(it.get("key_min_mm") or POINT_KEY_MIN_MM))
-                    if it.get("hollow"):                     # 3.4.0 (Day 21 #23): a hollow point is keyed as the ring it is drawn as
+                    if it.get("hollow"):                     # 3.4.0: a hollow point is keyed as the ring it is drawn as
                         ring = float(it.get("ring_mm") or 0.35)
                         out.append(f'<path d="{sd.symbol_path(it["shape"], cx + icon_w / 2, mid, max(ksz - ring, ring))}" fill="none" stroke="{it["fill"]}" stroke-width="{sd.num(ring)}"/>')
                     else:
@@ -1965,7 +1965,7 @@ def logo_markup(plan: mp.Plan, ground_hex: str, x: float, y: float, h: float) ->
 
 
 def units_mismatch(spec: dict, bar_units, asked=None) -> str | None:
-    """5.10.0 (Day 27 cold read): the map's own text measures in one system and its scale bar in the other ('266 km²' over a bar in miles).
+    """5.10.0: the map's own text measures in one system and its scale bar in the other ('266 km²' over a bar in miles).
     The bar's units follow the place (a standing default); this says so, it does not change them."""
     if asked not in (None, "", "auto") or bar_units not in ("mi", "km"):
         return None
@@ -1999,19 +1999,19 @@ def wrap_lines(text: str, w: float, pt: float, weight: int = 400, max_lines: int
 def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     """render, stage 2 (1.9.0): the legend, the confidentiality banner, the locator and the sizes of every overlay, none of which depend on the frame. Split from render() unchanged."""
     # ---- legend (does not depend on the frame)
-    visible_counts(plan, rep)                       # 3.4.0 (Day 21 notes 5): `legend: {counts: visible}` on a point layer
+    visible_counts(plan, rep)                       # 3.4.0: `legend: {counts: visible}` on a point layer
     blocks = [l.legend_block for l in plan.layers if l.legend_block]
-    for i in range(1, len(blocks)):                 # 5.14.0 (the Day 7 re-grade): a block with the title of the one above it continues it
+    for i in range(1, len(blocks)):                 # 5.14.0: a block with the title of the one above it continues it
         tt = str(blocks[i].get("title") or "").strip()      # (Link line: the 1 and 2 Lines, then Future Link), one heading for the group
         if tt and tt == str(blocks[i - 1].get("title") or "").strip() and blocks[i].get("kind") == blocks[i - 1].get("kind"):
             blocks[i] = {**blocks[i], "title": None, "continues": True}
     kmin = point_key_min(plan)
-    for b in blocks:                                # 3.4.0 (Day 21 #20): point keys at least kmin across (the map keeps its own sizes)
+    for b in blocks:                                # 3.4.0: point keys at least kmin across (the map keeps its own sizes)
         if b.get("kind") == "points":
             for it in b.get("items") or []:
                 it["key_min_mm"] = kmin
     if any(b.get("kind") == "hillshade" for b in plan.basemap or []):
-        for b in blocks:                            # 3.4.0 (Day 20 #22): a see-through class over the relief is keyed lit and shaded
+        for b in blocks:                            # 3.4.0: a see-through class over the relief is keyed lit and shaded
             for it in b.get("items") or []:
                 if float(it.get("opacity", 1.0)) < 1:
                     it["relief"] = True
@@ -2032,7 +2032,7 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
                 if map_emphasis.OPACITY.get(getattr(l, "emphasis", "primary"), 1.0) < 1:
                     l.legend_block["key_opacity"] = map_emphasis.OPACITY[l.emphasis]
                 blocks.append(l.legend_block)
-    mk_ = els.get("marks") or {}                       # 5.5.0 (D26-36): marks.items[].legend keys a mark (one row per distinct label)
+    mk_ = els.get("marks") or {}                       # 5.5.0: marks.items[].legend keys a mark (one row per distinct label)
     mk_rows = []
     for it in (mk_.get("items") or []) if mk_.get("on", bool(mk_.get("items"))) else []:
         if isinstance(it, dict) and it.get("legend") and str(it["legend"]) not in [r_["label"] for r_ in mk_rows]:
@@ -2068,14 +2068,14 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
                                    header=legend_title, start_pt=float((tpl.get("fonts") or {}).get("legend") or 0) or None)
         inset_auto = (els.get("inset_map") or {}).get("on", "auto") == "auto"
         if not legend_fit["fits"] and inset_auto and map_rect.h * 0.85 > lmax["h"] + 1:
-            # 1.16.0 (Day 15 issue 10): an automatic locator gives way to a legend that needs the whole right side
+            # 1.16.0: an automatic locator gives way to a legend that needs the whole right side
             tall = lg.fit_legend(blocks, lmax["w"], map_rect.h * 0.85, columns=cols, template_kind=tpl["kind"], header=legend_title,
                                  start_pt=float((tpl.get("fonts") or {}).get("legend") or 0) or None)
             if tall["fits"]:
                 legend_fit = tall
                 ins_h = float((tpl.get("inset_size") or {}).get("h") or 0.0)
                 if ins_h and map_rect.h - float(tall["size"]["height"]) - ins_h - 3 * lo.BESIDE_GAP_MM >= 0:
-                    # 5.14.0 (the Day 7 re-grade): a legend taller than the template's box still leaves the locator its corner below it
+                    # 5.14.0: a legend taller than the template's box still leaves the locator its corner below it
                     legend_fit["notes"] = list(tall["notes"]) + [f"the legend runs {float(tall['size']['height']):.0f} mm down the right side; the locator "
                                                                  "keeps its corner below it"]
                 else:
@@ -2083,12 +2083,12 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
                     els = dict(els, inset_map=dict(els.get("inset_map") or {}, on=False))
         if not legend_fit["fits"]:
             findings.append(f("MAP-SPEC-005", "BLOCK", legend_fit["notes"][0] + "; use a larger template or fewer layers in the legend"))
-            # 1.2.0 (Day 4 issue 3): never silent: a build that goes on past the block says the legend was left off
+            # 1.2.0: never silent: a build that goes on past the block says the legend was left off
             rep.setdefault("notes", []).append("legend NOT DRAWN: " + legend_fit["notes"][0] + " (MAP-SPEC-005)")
         for n in legend_fit["notes"]:
             rep.setdefault("notes", []).append(n)
     elif blocks and not legend_on:
-        carried = carried_keys(els)                         # 3.7.0 (B5, Day 23 issue 5): a figure or the strip may carry a layer's key
+        carried = carried_keys(els)                         # 3.7.0 (B5): a figure or the strip may carry a layer's key
         rest = [b for b in blocks if b.get("layer") not in carried]
         if rest:
             findings.append(f("MAP-CART-005", "BLOCK" if any(b["kind"] in ("classes", "categories") for b in rest) else "INFO",
@@ -2122,7 +2122,7 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     sb_style = (els.get("scale_bar") or {}).get("style", "alternating")
     sb_style = sb_style if sb_style in SCALE_STYLES else "alternating"
     sb_wanted = bool(on("scale_bar"))
-    # the default layout: title, logo and the other elements sit inside the map frame. 4.2.0 (Day 25 #1): `overlays` says where the logo and
+    # the default layout: title, logo and the other elements sit inside the map frame. 4.2.0: `overlays` says where the logo and
     # the other elements go, `layout` only where the title goes, so a title above the map (title.placement: outside) moves nothing else
     inmap = tpl.get("overlays", tpl.get("layout")) == "in-map"
     tbox = title_box(plan, fonts, map_rect, findings) if tpl.get("layout") == "in-map" else None
@@ -2220,7 +2220,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
     if side_band:
         rep["side_band"] = side_band
     fgrids: dict = {}
-    data_lim = getattr(plan, "raster_limits", None) if frame is None else None     # 1.21.0 (Day 18): stay on the rasters' data
+    data_lim = getattr(plan, "raster_limits", None) if frame is None else None     # 1.21.0: stay on the rasters' data
 
     def evaluate(reserve: tuple, pan: tuple = (0.0, 0.0)) -> dict:
         """Fit the data with `reserve` mm kept free (moved `pan` mm on the sheet), then place the overlays; report how much data they would cover."""
@@ -2272,7 +2272,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             rep["scale_lead_mm"] = round(lead, 3)
             sb_svg_, sw_, sh_ = draw_scale_bar(inf, 0, 0, t, fonts["scale"], bool((els.get("scale_bar") or {}).get("ratio", False)), lead_mm=lead)
             if logo_box and logo_beside_scale:
-                # same height as the logo, so the two line up top and bottom; 5.5.0 (D26-18): two bars (miles and kilometres) keep their own
+                # same height as the logo, so the two line up top and bottom; 5.5.0: two bars (miles and kilometres) keep their own
                 # height, so the second is inside the frame and not over the source line
                 sh_ = max(logo_box["h"], sh_) if inf.get("bar2") else logo_box["h"]
             corner, locked = pos(els.get("scale_bar"), "lower-left" if inmap else "lower-right")
@@ -2381,7 +2381,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         cands = [{"left": (size, 0, 0, 0), "right": (0, 0, size, 0), "top": (0, size, 0, 0), "bottom": (0, 0, 0, size)}[side] for side, size in want.items() if size > 0]
         if want["bottom"] and want["top"]:
             cands.append((0, want["top"], 0, want["bottom"]))
-        # 1.13.0 (Day 12 issues 3 and 13): each strip is tried at a fifth of its size and up, smallest first, and the first that brings the cover
+        # 1.13.0: each strip is tried at a fifth of its size and up, smallest first, and the first that brings the cover
         # to the limit is that side's answer: the map loses only the room the limit needs (1.12 reserved whole strips, so a state that filled
         # a letter sheet went to 70 percent and the frame took in half of the next state)
         tried = [best]
@@ -2464,13 +2464,13 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             rep.setdefault("notes", []).append("locator: left off, because in every corner it would have covered part of the data (position: auto)")
     elif (inset is not None and inset_on == "auto" and "position" not in inset_cfg and "inset" in best["placed"] and best["occ"] is not None
             and not best["err"]):
-        # 1.14.0 (Day 13 issue 7): the automatic locator keeps its corner, lower right, as every element keeps its default corner unless the
+        # 1.14.0: the automatic locator keeps its corner, lower right, as every element keeps its default corner unless the
         # MapSpec moves it. It stays when it covers no more of the data than the elements may (fit_cover_pct, after the map has been moved);
-        # past that it is left off and the notes say so. 1.13 moved it to another free corner (0.24.0), which put it upper right on Day 13.
+        # past that it is left off and the notes say so. 1.13 moved it to another free corner (0.24.0), which put it upper right in testing.
         inset_cover = lo.covered_fraction(best["frame"], best["occ"], [best["placed"]["inset"]["rect"]])
         stacked = None
         if inset_cover > fit_limit and "legend" in best["placed"]:
-            # 5.10.0 (Day 27 issue 10): before the locator is left off, it is tried under the legend (above it in a lower corner), where the
+            # 5.10.0: before the locator is left off, it is tried under the legend (above it in a lower corner), where the
             # elements already are; it stays only where it covers no data and the map keeps its size
             inset_try.update(beside="legend")
             c = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
@@ -2522,9 +2522,9 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                                                       f"{fit_limit * 100:g}% limit; the map is never shrunk in this mode (use fit: auto to allow it)"))
     rep["frame_scale_mm_per_unit"] = frame.scale
     rep["map_window"] = {"crs": plan.crs, "extent": [round(float(v), 6) for v in frame.visible], "rect_mm": [map_rect.x0, map_rect.y0, map_rect.x1, map_rect.y1], "page_mm": [W, H]}
-    findings += window_lonlat(plan, rep, frame.visible)       # 3.4.0 (Day 21 #17, Antakya #9): the window drawn, in lon/lat
+    findings += window_lonlat(plan, rep, frame.visible)       # 3.4.0 (Antakya #9): the window drawn, in lon/lat
     if plan.basemap or any(l.kind == "raster" for l in plan.layers):
-        # 1.21.0 (Day 18 issue 5): what the rasters, the relief and the ground were read for; build_map reads again when the frame left it
+        # 1.21.0: what the rasters, the relief and the ground were read for; build_map reads again when the frame left it
         rep["raster_window"] = [round(float(v), 6) for v in (getattr(plan, "raster_window", None) or mp.plan_visible_pad(plan))]
     if data_lim:
         raw = lo.Frame.fit(map_rect, plan.extent, pad_pct).visible
@@ -2550,7 +2550,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             rep["extent_fill"] = float(min(1.0, ((x1 - x0) * frame.scale) * ((y1 - y0) * frame.scale) / (frame.inner.w * frame.inner.h)))
             rep["data_aspect"] = round(float((x1 - x0) / max(1e-9, y1 - y0)), 3)        # 5.11.0 (J17): the subject's own shape, for MAP-CART-009
             if rep["extent_fill"] < 0.6 and plan.basemap:
-                # 2.1.0 (Day 19 issue 10): a city on a harbour fills little of its frame because much of the frame is water. The share of the
+                # 2.1.0: a city on a harbour fills little of its frame because much of the frame is water. The share of the
                 # frame's land the data covers says whether the frame is too wide; MAP-CART-009 reads it
                 try:
                     import treatments as trm
@@ -2633,7 +2633,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
         try:
             dv = dvi.for_map(plan, dv_cfg, legend_w=(rep.get("legend_size_mm") or [None])[0])
             fg_cfg["items"] = list(fg_cfg.get("items") or []) + [dv["figure"]]
-            dv_drawn = dv                                    # 5.5.0 (D26-20): its window is outlined once the inset has a place
+            dv_drawn = dv                                    # 5.5.0: its window is outlined once the inset has a place
             plan.detail_layers = list(dv.get("credit_layers") or [])
             plan.detail_basemap = list(dv.get("credit_basemap") or [])
             findings += dv["findings"]
@@ -2643,7 +2643,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
             findings.append(f("MAP-SPEC-005", "WARN", f"the detail inset could not be drawn ({str(ex)[:200]}); the map was built without it"))
     sc_cfg = els.get("section") or {}
     if sc_cfg.get("on", bool(sc_cfg.get("line"))) and sc_cfg.get("line"):
-        import section as sec                                # 1.20.0 (Day 17 issue 8): a terrain cross-section, drawn as a figure
+        import section as sec                                # 1.20.0: a terrain cross-section, drawn as a figure
         try:
             sc = sec.for_map(plan, sc_cfg)
             fg_cfg["items"] = list(fg_cfg.get("items") or []) + [sc["figure"]]
@@ -2655,7 +2655,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
             findings.append(f("MAP-SPEC-005", "WARN", f"the section could not be drawn ({str(ex)[:200]}); the map was built without it"))
     st_cfg = els.get("strip") or {}
     if st_cfg.get("on", bool(st_cfg.get("layer"))) and st_cfg.get("layer"):
-        import route_strip as rs_                            # 3.7.0 (B4, Day 23 issue 4): a line's stops drawn straight, with stacked bars
+        import route_strip as rs_                            # 3.7.0 (B4): a line's stops drawn straight, with stacked bars
         try:
             sp = rs_.for_map(plan, st_cfg, map_rect, float(fonts["label"]))
             fg_cfg["items"] = list(fg_cfg.get("items") or []) + [sp["figure"]]
@@ -2676,7 +2676,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
                                            label_pt=float(fonts["label"]), avoid=list(obstacles)))
             if dvi.LAST_NAME_RECT.get("rect") is not None:        # 5.12.0: the names that follow keep off the window's name
                 obstacles.append(dvi.LAST_NAME_RECT["rect"])
-        else:                                                # 5.5.0 (D26-20): an inset left out takes its window box and its credits with it
+        else:                                                # 5.5.0: an inset left out takes its window box and its credits with it
             plan.detail_layers, plan.detail_basemap = [], []
             rep.pop("detail", None)
             rep.setdefault("notes", []).append("detail inset: it did not fit, so neither it nor its window box was drawn")
@@ -2709,7 +2709,7 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
     if lc.get("style") == "sketch":                           # 1.4.0 (R2-TREAT): the drawn lines only; the data outputs are never jittered
         body[i_map:] = [trm.sketch_map("".join(body[i_map:]), lc, spec["id"])]
         rep.setdefault("notes", []).append("line character: sketch (seeded jitter on the drawn lines; the data files keep the true geometry)")
-    frame_on = (els.get("frame") or {}).get("on", True) is not False      # 4.2.0 (Day 25 #2): elements.frame: {on: false} draws no line round the map
+    frame_on = (els.get("frame") or {}).get("on", True) is not False      # 4.2.0: elements.frame: {on: false} draws no line round the map
     body.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, map_rect.h, "none", t["frame"], 0.35, 'class="gm-neatline"') if on("neatline") and frame_on else "")
     if border and frame_on:
         b_svg, b_notes = ornaments.frame_border(fr_style, outer_rect, map_rect, frame, plan.crs, t, max(4.5, float(fonts["label"]) - 1.5),
@@ -2821,7 +2821,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
 
     tiles_ = [b for b in plan.basemap if b.get("kind") == "tiles"]
     # 5.11.0 (J11): the detail inset's own layers (their credits join the footer once the inset is drawn, after this fit) keep a line for themselves;
-    # Day 28's check rebuild shrank the footer to two lines and then blocked MAP-SPEC-005 on the third
+    # a test map's check rebuild shrank the footer to two lines and then blocked MAP-SPEC-005 on the third
     dv0 = els.get("detail") or {}
     detail_extra = (tm.line_height_mm(float(fonts["note"])) if dv0.get("on") and (any(isinstance(x, dict) for x in dv0.get("layers") or [])
                                                                                     or dv0.get("basemap")) else 0.0)
@@ -2856,7 +2856,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     map_rect = lo.rect_of(tpl["map"])
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", 5))
     import shapely
-    # 1.19.0 (Day 17 issue B3): a layer with `fit: false` is annotation (named landmarks over a relief, a section line): the fit, the cover
+    # 1.19.0: a layer with `fit: false` is annotation (named landmarks over a relief, a section line): the fit, the cover
     # checks and MAP-CART-009 leave it out. On a picture-led map (a raster other than the hillshade that fills the extent) every vector layer
     # is annotation unless it says `fit: true`: the picture is the subject and fills the frame, so the map is not moved toward the points over
     # it and the locator keeps its corner
@@ -2868,7 +2868,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
                   and (l.spec.get("fit") is True or (l.spec.get("fit") is not False and not picture_led))]
     data_geoms = np.concatenate(data_parts) if data_parts else np.array([], dtype=object)
     # 2.0.0: multi-part features go into the layout's tree part by part. A feature made of a thousand squares spread over the whole map
-    # (Day 16: every 500 m square with one count is one feature) has a box as wide as the map, so every cell of the occupancy and focus
+    # has a box as wide as the map, so every cell of the occupancy and focus
     # grids was tested against every part of every feature: one picture of that map took over 20 minutes in the fit alone
     data_geoms = lo.layout_parts(data_geoms)
     data_tree = shapely.STRtree(data_geoms) if len(data_geoms) else None          # built once for every layout the overlays try (M16)
@@ -3010,7 +3010,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             if named:
                 m2 = np.fromiter((str(v) in named for v in vals), dtype=bool, count=len(vals))
                 prio[m2] += 4 * span
-                # 3.4.0 (eval READ-3): bold singles out a few names; when the message names a third or more of a layer's labels (Day 21:
+                # 3.4.0 (eval READ-3): bold singles out a few names; when the message names a third or more of a layer's labels (a test map:
                 # three of six parks) bold reads as an arbitrary hierarchy, so they keep the layer's weight and are only placed first
                 if m2.mean() < NAMED_BOLD_MAX_SHARE:
                     w[m2] = 700
@@ -3021,7 +3021,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
         if field_ not in l.gdf.columns:
             raise mp.PlanError(f"labels: layer '{l.id}' has no field '{field_}'", gc.EXIT_USAGE)
         size = float(lb.get("size", pt))
-        if size < floor:                                  # 3.7.0 (B3, Day 23 issue 3; D11): drawn at the sheet's minimum, and said, never dropped
+        if size < floor:                                  # 3.7.0 (B3, D11): drawn at the sheet's minimum, and said, never dropped
             stats.setdefault("raised", {})[l.id] = {"asked_pt": size, "drawn_pt": floor, "sheet": tpl["kind"]}
             size = floor
         gdf = l.gdf
@@ -3070,7 +3070,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
         elif l.kind == "point":
             gp, _src = explode_points(gdf)
             mx, my, vis = sheet_points(gp, frame)
-            # 1.2.0 (Day 4 issues 1 and 19): the offset is the symbol as drawn: a proportional circle's own diameter, the look's count-based
+            # 1.2.0: the offset is the symbol as drawn: a proportional circle's own diameter, the look's count-based
             # size for plain points (it was the 3 pt default for both, so every label on a proportional layer met its own circle)
             if l.symbol.get("_size_mm") is not None and str(l.symbol.get("shape", "")).lower() != "none":
                 d = float(l.symbol["_size_mm"]) / 2
@@ -3081,7 +3081,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             sizes = getattr(l, "_drawn_sizes", None)
             sizes = sizes if (l.role == "proportional" and sizes is not None and len(sizes) == len(gp)) else None
             idx, vals = labelled(gp, np.where(vis)[0])
-            # 1.19.0 (Day 17 issue B5): a MultiPoint is one feature, so it gets one label, at its first part on the map (GNIS keeps its
+            # 1.19.0: a MultiPoint is one feature, so it gets one label, at its first part on the map (GNIS keeps its
             # landforms as MultiPoints, and Point Sublime printed twice)
             if _src is not None and len(idx):
                 _, first = np.unique(np.asarray(_src)[idx], return_index=True)
@@ -3105,7 +3105,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             svg_l, rects_l, st_l = mex.line_label_markup(plan, l, lb, frame, taken, size, geoms)
             out.append(svg_l)
             taken += rects_l
-            # 5.5.0 (D26-37): a river named by its own data label is not named again by the names block (the Gila, twice)
+            # 5.5.0: a river named by its own data label is not named again by the names block (the Gila, twice)
             said += [(name_key(tx), float("nan"), float("nan")) for tx in (st_l.get("texts") or [])]
             stats["layers"][l.id] = {"placed": st_l["placed"], "dropped_collision": st_l["collision"], "dropped_size": st_l["too_short"] + st_l["too_bent"],
                                      "dropped_outside": 0, "along_line": st_l}
@@ -3113,11 +3113,11 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                 asked = sorted({str(v) for v in l.direct_texts if v is not None})
                 stats.setdefault("direct", {})[l.id] = {"asked": asked, "missing": sorted(set(asked) - set(st_l.get("texts") or []))}
             continue
-        # 1.14.0 (Day 13 issue 7): a label may sit over the symbols of another, dense layer (thousands of cell sites left 2 of 6 fire
+        # 1.14.0: a label may sit over the symbols of another, dense layer (thousands of cell sites left 2 of 6 fire
         # labels on the map); it keeps off its own layer's symbols, sparse layers' symbols and every other label and element
         own = {id(r) for r in (getattr(plan, "_obstacles_by_layer", {}) or {}).get(l.id, [])}
         skip = dense_ids - own
-        if l.kind == "point":                              # 5.5.0 (D26-19): each candidate carries its own id, so the placed ones are known exactly
+        if l.kind == "point":                              # 5.5.0: each candidate carries its own id, so the placed ones are known exactly
             for k_, c_ in enumerate(cands):
                 c_.style = {**(c_.style or {}), "_cid": k_}
         res = le.place(cands, lo.rect_of(tpl["map"]), [r for r in taken if id(r) not in skip] if skip else taken, size, 400, floor)
@@ -3127,7 +3127,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             stats.setdefault("direct", {})[l.id] = {"asked": asked, "missing": sorted(set(asked) - {p.text for p in res.placed})}
         stack = lb.get("stack", "auto")
         if l.kind == "point" and res.dropped_collision and (lb.get("leaders") or (stack is not False and lb.get("leaders") is not False)):
-            # 5.5.0 (D26-19): a label placed beside its symbol is never drawn again with a leader; it was matched by its text near the
+            # 5.5.0: a label placed beside its symbol is never drawn again with a leader; it was matched by its text near the
             # symbol, and a long label anchored at its start sat more than 30 mm from it ("Speedwell leaks: both turn back", twice)
             got_ids = {(p.style or {}).get("_cid") for p in res.placed}
             left = [c for c in cands if (c.style or {}).get("_cid") not in got_ids]
@@ -3307,7 +3307,7 @@ def admin_names_layer(load):
 GEONAMES_TOWNS = ("ref.gazetteer.world.place.geonames-cities1000", "ref.gazetteer.world.place.geonames")
 
 
-# 5.5.0 (D26-10): words of a feature name that are not towns: "Mid-Atlantic Ridge" put a town called Ridge on the map, "Grand Banks" Banks
+# 5.5.0: words of a feature name that are not towns: "Mid-Atlantic Ridge" put a town called Ridge on the map, "Grand Banks" Banks
 GENERIC_GEO = {"ridge", "ridges", "bank", "banks", "basin", "basins", "bay", "gulf", "sea", "seas", "ocean", "river", "rivers", "lake", "lakes",
                "mountain", "mountains", "mount", "range", "valley", "valleys", "island", "islands", "isle", "point", "cape", "plain", "plains",
                "plateau", "desert", "strait", "sound", "channel", "canyon", "creek", "falls", "harbor", "harbour", "peninsula", "coast", "shelf",
@@ -3317,7 +3317,7 @@ GENERIC_GEO = {"ridge", "ridges", "bank", "banks", "basin", "basins", "bay", "gu
 
 
 def subject_words(spec: dict | None, message: str = "") -> set:
-    """5.5.0 (D26-10): words that name the map's subject, not a place to look up: a possessive in the title or the message ("The Mayflower's
+    """5.5.0: words that name the map's subject, not a place to look up: a possessive in the title or the message ("The Mayflower's
     Crossing", "Gilbert's rain"), and the words of layer ids and legend titles. They are never looked up as towns."""
     import re as _re
     sp = spec or {}
@@ -3344,13 +3344,13 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
     words = set()
     for ph in phrases:
         parts = [p for p in _re.split(r"[\s-]+", ph) if p]
-        if parts and parts[-1].lower() in GENERIC_GEO:      # 5.5.0 (D26-10): "Mid-Atlantic Ridge" is a feature name; neither it nor its parts are towns
+        if parts and parts[-1].lower() in GENERIC_GEO:      # 5.5.0: "Mid-Atlantic Ridge" is a feature name; neither it nor its parts are towns
             continue
         words.add(ph)
         if len(parts) > 1:
             words |= set(parts)
     words = {w for w in words if w.lower() not in GENERIC_GEO and w.lower() not in skip and not any(p.lower() in skip for p in w.split())}
-    if exclude:                                              # 5.5.0 (D26-10): names.exclude is honoured before the lookup, not after it
+    if exclude:                                              # 5.5.0: names.exclude is honoured before the lookup, not after it
         words = {w for w in words if not mp.name_excluded(w, exclude)}
     words -= set(have)
     if not words:
@@ -3499,7 +3499,7 @@ def map_raster_offline() -> bool:
 
 # 3.1.0: names the bundled Natural Earth layers carry wrong (a letter lost in the source), corrected where they are drawn; the files keep
 # their published hash
-NAME_FIXES = {"rivers": {"Sane": "Saône", "Pend Orielle": "Pend Oreille"}}   # 3.4.0 (Day 20 #20): Natural Earth misspells it
+NAME_FIXES = {"rivers": {"Sane": "Saône", "Pend Orielle": "Pend Oreille"}}   # 3.4.0: Natural Earth misspells it
 
 
 def message_places(gdf, message) -> set:
@@ -3519,7 +3519,7 @@ WATER_WORDS = {"river", "lake", "creek", "reservoir", "bay", "sound", "sea", "gu
 
 
 def names_said_twice(cands: list, said: list, exclude) -> tuple[list, int, int]:
-    """1.19.0 (Day 17 issue B7): water and state names from the bundled gazetteer, less the ones `names.exclude` removes and the ones a data
+    """1.19.0: water and state names from the bundled gazetteer, less the ones `names.exclude` removes and the ones a data
     label on the map already says ("Colorado" beside a data label "Colorado River"). Returns (kept, excluded, same_as_label). The places
     had this since 1.14.0; water and state names could print a name a second time."""
     keys = [k for k, _x, _y in said]
@@ -3598,7 +3598,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         if f_ is None:
             return fc(col, x, y), ground
         if cfg.get("ink", "uniform") == "uniform":
-            # 2.6.0 (V-06, Day 20 issue 12): one ink over every class, dark on a page-colour halo; over a class the dark ink would not
+            # 2.6.0 (V-06): one ink over every class, dark on a page-colour halo; over a class the dark ink would not
             # read on, the halo widens instead of the ink switching to white
             if cf.cl.contrast(t["label"], f_) < 4.5:
                 _halo_k[0] = UNIFORM_HALO_WIDEN
@@ -3651,7 +3651,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             places = towns if places is None or not len(places) else _gpd.GeoDataFrame(_pd.concat([places, towns.to_crs(places.crs)], ignore_index=True),
                                                                                       geometry=places.geometry.name, crs=places.crs)
             stats["message_towns"] = {"entry": src_eid, "names": sorted(towns["name"].astype(str))}
-            # 5.5.0 (D26-10): credited only when one of them is drawn (below); a town looked up and then dropped brought a two-line credit
+            # 5.5.0: credited only when one of them is drawn (below); a town looked up and then dropped brought a two-line credit
             msg_town_names = {str(x) for x in towns["name"].astype(str)}
             msg_town_entry = src_eid
     if places is not None and len(places):
@@ -3662,7 +3662,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         mx, my, vis = sheet_points(sel, frame)
         groups: dict[str, list[le.Candidate]] = {k: [] for k in TIER_SIZE}
         symbols_index = le.RectIndex(point_obstacles)               # M16: each place is tested against the symbols near it, not all of them
-        # 1.14.0 (Day 13 issue 7): a city or capital is not left unnamed for sitting among a dense layer's symbols (hundreds of cell sites
+        # 1.14.0: a city or capital is not left unnamed for sitting among a dense layer's symbols (hundreds of cell sites
         # around Seattle, Portland and Spokane hid all three); only a symbol of a sparse layer, which may be the place itself, still does
         sparse_index = le.RectIndex(getattr(plan, "_sparse_point_obstacles", point_obstacles))
         sparse_ids = {id(r) for r in getattr(plan, "_sparse_point_obstacles", point_obstacles)}
@@ -3690,13 +3690,13 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             tr = str(sel["_tier"].iloc[i])
             text = str(sel_names[i])
             if cfg["exclude"] and mp.name_excluded(text, cfg["exclude"]):
-                # 2.1.0 (Day 19 issue 1): `names.exclude` also matches the name as drawn. The gazetteer keys New York City as "New York", so
+                # 2.1.0: `names.exclude` also matches the name as drawn. The gazetteer keys New York City as "New York", so
                 # excluding the drawn "New York City" did nothing, and "new york" took the state's name too
                 pstats["excluded"] = pstats.get("excluded", 0) + 1
                 continue
             pk = name_key(text)
             if any(says_place(k, pk) and abs(lx - x) < SAME_NAME_MM and abs(ly - y) < SAME_NAME_MM for k, lx, ly in said):
-                pstats["same_as_label"] = pstats.get("same_as_label", 0) + 1      # 1.14.0 (Day 11 issue 12): Bremerton was named twice
+                pstats["same_as_label"] = pstats.get("same_as_label", 0) + 1      # 1.14.0: Bremerton was named twice
                 continue
             # 5.6.0 (Q-07): with a story subject (a line or point the map is about), a capital the words do not name is a reference name:
             # set in its own case, a weight lighter and in the muted reference ink, one tier below the story's labels; a capital the
@@ -3783,7 +3783,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         elif msg_town_names:
             plan.notes.append(f"names: {', '.join(sorted(msg_town_names))} looked up for the message but not drawn; GeoNames is not credited")
         dl_ = pstats.get("dropped_for_lines") or []
-        if dl_:                                           # 1.2.0 (Day 9 issue 6): say which names the map's own lines kept out, never silently
+        if dl_:                                           # 1.2.0: say which names the map's own lines kept out, never silently
             shown = ", ".join(dl_[:6]) + (f" and {len(dl_) - 6} more" if len(dl_) > 6 else "")
             plan.notes.append(f"names: {len(dl_)} place name(s) left out because every free position crossed one of the map's own lines ({shown}); "
                               "draw that layer as outline polygons, or label the places with a labels: entry")
@@ -4289,7 +4289,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
         except Exception:  # noqa: BLE001
             water_gdf = None
     if ctx == "us_states" and getattr(plan, "look", "classic") != "classic":
-        # 0.19.0 (Day 7 issue 26): Canada and Mexico are land (the 1:110m countries and the 1:50m admin-1 outside the US), and the 1:10m ocean, the main map's own
+        # 0.19.0: Canada and Mexico are land (the 1:110m countries and the 1:50m admin-1 outside the US), and the 1:10m ocean, the main map's own
         # ground at that scale, is laid over the states so sounds and straits (Puget Sound, the Salish Sea) read as water
         try:
             c0 = mp.load_ref_layer(mp.BASEMAP_REFS["countries"])[0]             # every neighbour is land (the 1:50m admin-1 has no Mexico)
@@ -4313,7 +4313,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
         return None
     mbox = (float(px.min()), float(py.min()), float(px.max()), float(py.max()))
     state = None
-    # 3.7.0 (B6, Day 23 issue 6): a metro-scale map (its window under METRO_SPAN_KM across) gets the metro locator, the counties around it at
+    # 3.7.0 (B6): a metro-scale map (its window under METRO_SPAN_KM across) gets the metro locator, the counties around it at
     # about five times its span, not its whole state: a 20 km city strip inside New York State read as a dot in a state outline
     span_km = _geodesic_span_km(wgs)
     # The metro needs a layer of units below the state: the US counties are bundled; elsewhere (no admin-2 layer yet) the locator keeps the
@@ -4386,7 +4386,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
             lim = inset_window(mbox, tuple(float(v) for v in gdfs[0].total_bounds), w / h, factor)
             sg = state["geometry"]
             seen = float(sg.intersection(_box(*lim)).area) / max(float(sg.area), 1e-9)
-            # 4.1.0 (Day 24, D24-09): ...unless it would show less than half of the state the map is in: a metro map with max_zoom_out 5
+            # 4.1.0: ...unless it would show less than half of the state the map is in: a metro map with max_zoom_out 5
             # (the default, written out) showed a nearly empty box: the default limit holds only when 90% of the state still shows. A limit
             # other than the default, or inset_map.state: false, keeps it regardless
             if seen >= 0.9 or cfg.get("state") is False or abs(factor - INSET_MAX_ZOOM_OUT) > 1e-9:
@@ -4512,7 +4512,7 @@ def metro_names(states, name_col: str, crs, cx: float, cy: float, win: tuple, fr
         near = pl.cx[win[0]:win[2], win[1]:win[3]]
         inside = near[near.geometry.within(shapely.box(*mbox))]
         near = near[~near.geometry.within(shapely.box(*mbox))]
-        # 5.11.0 (J15, Day 28 #9): a map of the region's largest city names that city beside its box, never the smaller cities round it
+        # 5.11.0 (J15): a map of the region's largest city names that city beside its box, never the smaller cities round it
         # (the Seattle locator named Tacoma and Bremerton); a neighbour is named only when it is larger than anything the map shows
         if "pop_max" in near.columns and len(inside):
             top_in = inside.sort_values("pop_max", ascending=False).iloc[0]
@@ -4716,10 +4716,10 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
                 continue
             ok.append(((lx, ly), r))
         inside = _inside_outline(inset.get("focus"), [r for _, r in ok])      # M16: on a tall frame the box covers the middle of the state;
-        # 5.11.0 (J15, Day 28 #9): a name on no boundary line beats one inside the state, which beats one on its border (KING COUNTY was struck through)
+        # 5.11.0 (J15): a name on no boundary line beats one inside the state, which beats one on its border (KING COUNTY was struck through)
         clear = [not _on_edges(inset.get("_edges"), r) for _, r in ok]
         pick = (next((c for c, i, k in zip(ok, inside, clear, strict=True) if i and k), None)
-                or next((c for c, k in zip(ok, clear, strict=True) if k), None)          # 5.14.0: clear of the lines before inside (the Day 28
+                or next((c for c, k in zip(ok, clear, strict=True) if k), None)          # 5.14.0: clear of the lines before inside (a test map
                 or next((c for c, i in zip(ok, inside, strict=True) if i), ok[0] if ok else None))    # re-grade portrait struck it through again)
         if pick:
             if _on_edges(inset.get("_edges"), pick[1]):     # 5.14.0: no clear place (a long name in a small locator): the line breaks under it
@@ -4789,7 +4789,7 @@ FRAME_LABEL_SCALE = 1.6       # an atlas-by-time page's period (elements.title.f
 LOGO_PAD_MM = 0.0
 
 
-TITLE_ONE_LINE_FRAC = 0.74    # 4.2.0 (Day 25 #10): a title that would wrap may take this share of the map's width to stay on one line
+TITLE_ONE_LINE_FRAC = 0.74    # 4.2.0: a title that would wrap may take this share of the map's width to stay on one line
 
 
 @_role("title")
@@ -4801,9 +4801,9 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
     text = text_lint.title_text(plan.spec)                # 0.21.0: supplied text as written, else the message's first sentence tidied (map text §10)
     sub = el.get("subtitle")
     frac = TITLE_MAX_FRAC
-    if map_rect.w / max(map_rect.h, 1e-6) >= WIDE_ASPECT:  # 3.4.0 (Day 21 #25): on a wide sheet half the width wrapped a 44-character title
+    if map_rect.w / max(map_rect.h, 1e-6) >= WIDE_ASPECT:  # 3.4.0: on a wide sheet half the width wrapped a 44-character title
         frac = TITLE_MAX_FRAC_WIDE
-    if el.get("max_width_pct") is not None:              # 0.19.0 (Day 7 issue 27): a wider box keeps a long title on one line
+    if el.get("max_width_pct") is not None:              # 0.19.0: a wider box keeps a long title on one line
         frac = max(0.2, min(0.9, float(el["max_width_pct"]) / 100.0))
     maxw = map_rect.w * frac - 2 * TITLE_PAD_MM
     size = round(float(fonts["title"]) * TITLE_SCALE_IN_MAP * float(el.get("scale") or 1.0), 1)      # 1.4.0: elements.title.scale
@@ -4811,7 +4811,7 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
     widened = False
     # under a style pack's own typeface the width is an estimate (its optical size is not instanced): the wider box is for the brand's face only
     if one_line and len(lines) > 1 and el.get("max_width_pct") is None and text_cap_w is None and tm.face_for("title") is None:
-        # 4.2.0 (Day 25 #10): on a square sheet half the width wrapped a 28-character title ("A Tempe Tower's View Over the Roofs"). A title that
+        # 4.2.0: on a square sheet half the width wrapped a 28-character title ("A Tempe Tower's View Over the Roofs"). A title that
         # fits on one line in a wider box takes it; the legend's corner is kept by the wrap beside the legend (the caller), when one is there
         wide = map_rect.w * TITLE_ONE_LINE_FRAC - 2 * TITLE_PAD_MM
         l1, c1 = wrap_lines(text, wide, size, 700, 1)
@@ -4859,7 +4859,7 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
 
 
 def subtitle_italic(el: dict) -> bool:
-    """5.11.0 (J19, Day 28 #8): elements.title.subtitle_style: italic draws the subtitle slanted (the challenge line under a title)."""
+    """5.11.0 (J19): elements.title.subtitle_style: italic draws the subtitle slanted (the challenge line under a title)."""
     return str(el.get("subtitle_style") or "").lower() == "italic"
 
 
@@ -5053,7 +5053,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
             npt_ = round(npt_ - 0.5, 2)
     wrapped, need, npt = _fit(lines, npt)
     if need > r.h + 0.2 and (lines_before is not None or n_detailed):
-        # 5.11.0 (J11, Day 28 #17): before blocking, the credits in their short forms (NAIP's publisher line is over 100 characters)
+        # 5.11.0 (J11): before blocking, the credits in their short forms (NAIP's publisher line is over 100 characters)
         import credits
         n_src = n_detailed or 1
         if credits.has_short_forms(plan) or n_src > 1:

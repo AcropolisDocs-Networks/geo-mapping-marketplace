@@ -163,7 +163,7 @@ def dissolve(gdf, field: str, agg: dict, notes: list):
     keep = [field] + list(agg) + [gdf.geometry.name]
     fam = set(gdf.geometry.geom_type.dropna().unique())
     if fam and fam <= {"LineString", "MultiLineString"}:
-        # 5.11.0 (E3, Day 28 trace #180): lines are joined by class without a topological union: each class's lines are collected and merged
+        # 5.11.0 (E3): lines are joined by class without a topological union: each class's lines are collected and merged
         # end to end (shapely line_merge), which draws the same and takes seconds where the union of 112,000 lines took five minutes
         out = _dissolve_lines(gdf[keep], field, agg)
         notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} lines into {len(out)} by '{field}' (joined end to end, no overlay)"))

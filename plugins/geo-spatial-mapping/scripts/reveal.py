@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reveal: a layer that appears feature by feature in a map video (3.4.0, Day 21 Antakya issue 3).
+"""reveal: a layer that appears feature by feature in a map video (3.4.0).
 
     timeline:
       clock: [["2023-02-05", 0], ["2023-02-08", 6], ["2023-02-11", 22], ["2023-03-15", 40]]
@@ -7,7 +7,7 @@
                colours: {before: "@brand.categorical.4", traced: "@brand.categorical.7", ai: "@brand.status.warning"},
                flash_s: 0.6, before: before}
 
-The Day 21 video had 65,000 buildings to bring in. The timeline's `features:` route redraws every moving piece each frame (and rebuilt its
+a test map video had 65,000 buildings to bring in. The timeline's `features:` route redraws every moving piece each frame (and rebuilt its
 set of resting pieces per piece), so a city could not appear through it; render.py drew the buildings itself. This is that drawing, in the
 plugin:
 

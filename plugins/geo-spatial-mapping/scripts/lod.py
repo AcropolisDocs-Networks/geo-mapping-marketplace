@@ -149,7 +149,7 @@ LINE_KEEP_MIN = 0.9                   # a zoom that keeps under this share of th
 
 
 def line_pyramid(gdf, zooms, *, tol_px: float = LINE_TOL_PX) -> tuple[dict, dict]:
-    """5.14.0 (C8, Day 28 #22): lines for each zoom below the one where every line fits a tile. Lines that share their style properties
+    """5.14.0 (C8): lines for each zoom below the one where every line fits a tile. Lines that share their style properties
     (LINE_KEYS: the class colour and key, an index contour, a highlight, a period) are joined end to end (line merge, no overlay), simplified at
     `tol_px` of a pixel of that zoom, and a part shorter than a quarter of a pixel is dropped at that zoom only (dense short parts still
     colour the network there). The parts are grouped by the tile their

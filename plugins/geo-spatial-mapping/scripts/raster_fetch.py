@@ -133,7 +133,7 @@ def known(entry_id: str) -> bool:
 # --------------------------------------------------------------------------------------------------------------- COG tiles (5.2.0)
 COG_MAX_TILES = 4
 COG_MAX_PX = 3000
-ANALYSIS_MAX_BYTES = 600_000_000      # 5.5.0 (D26-12): the most an analysis read (--max-px, --res) may hold, as float32 cells
+ANALYSIS_MAX_BYTES = 600_000_000      # 5.5.0: the most an analysis read (--max-px, --res) may hold, as float32 cells
 
 
 def cog_tile_name(pattern: str, lon: float, lat: float) -> str:
@@ -521,7 +521,7 @@ def window_download(url: str, size: int, bounds_wgs84, root: Path, http, *, max_
 
 # --------------------------------------------------------------------------------------------------------------- the one call
 def analysis_max_px(bounds_wgs84, *, max_px: int | None = None, res_m: float | None = None) -> tuple[int | None, dict]:
-    """5.5.0 (D26-12): the cells a side an analysis read may take: --max-px N, or --res METRES (cells from the window's longer side). Capped
+    """5.5.0: the cells a side an analysis read may take: --max-px N, or --res METRES (cells from the window's longer side). Capped
     by a byte budget (ANALYSIS_MAX_BYTES at 4 bytes a cell). -> (max_px or None for the entry's own cap, the cost said before the read)."""
     import math
     if not max_px and not res_m:

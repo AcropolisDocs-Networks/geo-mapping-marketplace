@@ -35,7 +35,7 @@ tags:
   quality:
   - community
 use_when:
-- 'A map that changes by century (Day 14: the Roman, Eastern Roman and Byzantine extents of 200, 300 ... 1400): github_fetch.py get aourednik/historical-basemaps
+- 'A map that changes by century (the Roman, Eastern Roman and Byzantine extents of 200, 300 ... 1400): github_fetch.py get aourednik/historical-basemaps
   geojson/world_400.geojson --out data/world_400.geojson. Years before Christ are world_bc<year>.geojson (world_bc323); geojson/index.json lists them.'
 avoid_when:
 - 'Edges that must meet another source: the polygons are coarse, so an AD 117 piece of a finer map can read as lost; reconcile with a tolerance (ops: [{op:
@@ -82,4 +82,4 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-15'
-    note: 'New (1.16.0, Day 14 issue 2): licence and README read; the 56 files of geojson/ listed through github_fetch (a sparse clone), world_200 read over raw.'
+    note: 'New (1.16.0): licence and README read; the 56 files of geojson/ listed through github_fetch (a sparse clone), world_200 read over raw.'

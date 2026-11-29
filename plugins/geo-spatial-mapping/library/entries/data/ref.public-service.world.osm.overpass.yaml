@@ -105,4 +105,4 @@ maintenance:
     note: 'Active: overpass-api.de answered from the user''s computer on 2026-11-07 (status endpoint, rate limit 2 slots; a node query returned JSON with the ODbL notice). The fair-use caps stay as recorded from the OSM wiki.'
   - rev: 3
     date: '2026-11-21'
-    note: 'Fetched by the plugin (3.4.0, Day 21): the delivery is a service through osm_fetch, with the mirrors and what was seen of each on 2026-11-21 (only overpass-api.de answered from the person''s computer; the public instance answered 502 at capacity on most first tries).'
+    note: 'Fetched by the plugin (3.4.0): the delivery is a service through osm_fetch, with the mirrors and what was seen of each on 2026-11-21 (only overpass-api.de answered from the person''s computer; the public instance answered 502 at capacity on most first tries).'

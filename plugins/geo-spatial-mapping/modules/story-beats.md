@@ -65,8 +65,7 @@ The beat's own line picks what is primary in it: with a highlight or a layer lis
 layers the line names stand at full strength and the others recede, as on any map.
 
 A number in a line must be one the data gives. `plan` prints each beat's `highlighted` count, and a counter shows what the layer holds: when
-a line says "a third" and the counter says 23 percent, the line is about other data than the map draws (Day 16: the claim counted every
-square, the layer left out squares with fewer than three editors). Change the line or the layer, not the counter.
+a line says "a third" and the counter says 23 percent, the line is about other data than the map draws (the claim counted every square, the layer left out squares with fewer than three editors). Change the line or the layer, not the counter.
 
 ## The outputs
 

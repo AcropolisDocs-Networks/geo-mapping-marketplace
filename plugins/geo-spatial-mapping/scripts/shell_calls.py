@@ -54,7 +54,7 @@ def runs(command: str, names: set[str] | frozenset[str] | dict) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------------------- 3.4.0 (F-2): the folder in effect
-# `cd day21 && python3 build_map.py --out out` runs in day21, but the transcript records the session's starting folder as the call's cwd, so
+# `cd the notes && python3 build_map.py --out out` runs in the notes, but the transcript records the session's starting folder as the call's cwd, so
 # `--out out` resolved against it pointed at a folder that never existed. These read the leading folder changes of a command line.
 _SEP = re.compile(r"\s*(?:&&|\|\||;|\n)\s*")
 _CD = re.compile(r"""^\s*(?:cd|chdir|pushd|Set-Location|Push-Location|sl)(?:\s+/d)?(?:\s+-(?:Literal)?Path)?\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*$""", re.I)

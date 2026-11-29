@@ -1,6 +1,6 @@
-"""heat_anim: heat in a video, on one fixed scale (2.1.0, Day 19 video issues 11, 14 and 15).
+"""heat_anim: heat in a video, on one fixed scale (2.1.0, 14 and 15).
 
-Day 19's video was drawn by hand: 47,000 events as solid dots that never faded blanketed the city, so the month-by-month heat, the chart of
+a test map's video was drawn by hand: 47,000 events as solid dots that never faded blanketed the city, so the month-by-month heat, the chart of
 complaint shares and the average-high line were drawn by a script of the session's own. This module gives the events video three things:
 
 - **settle** (`events_anim --trail settle`): each event flashes and fades, and what it leaves behind is a heat surface that grows on one scale,
@@ -194,7 +194,7 @@ def period_at(periods: list[dict], t: float, fade_s: float) -> tuple[int, int, f
 
 # ---------------------------------------------------------------------------------------------------------------- the chart panel
 CHART_KINDS = ("bars", "profile")
-MIN_TEXT_1080 = 20           # 5.5.0 (D26-31): the smallest chart text on a 1080-line frame, in pixels (scaled to the frame's height)
+MIN_TEXT_1080 = 20           # 5.5.0: the smallest chart text on a 1080-line frame, in pixels (scaled to the frame's height)
 
 
 BASELINES = ("first", "last")
@@ -202,7 +202,7 @@ LABEL_MODES = ("all", "ends")
 
 
 def _rows_from_csv(c: dict, base) -> list[dict]:
-    """5.8.0 (Day 27): bars read from a table, never typed: {source: areas.csv, label: year, bar: area_km2, line: col?}. A relative path is
+    """5.8.0: bars read from a table, never typed: {source: areas.csv, label: year, bar: area_km2, line: col?}. A relative path is
     read from the timeline's own folder."""
     import csv
     p = Path(str(c["source"]))
@@ -235,16 +235,16 @@ def load_chart(c, base=None) -> dict | None:
 
     bars (the default): {rows: [{label, bar, line?, start?}], bar_label, line_label, title, position, line_format, bar_format}. `start`
       (seconds) is when a row becomes the current one; a period video fills it in from its periods.
-      5.8.0 (Day 27): the rows may come from a table instead (`source: areas.csv, label: year, bar: area_km2`, read from the timeline's
+      5.8.0: the rows may come from a table instead (`source: areas.csv, label: year, bar: area_km2`, read from the timeline's
       folder); `baseline: first | last | <number>` draws each bar as its difference from that value, rising above a zero line for a gain and
       hanging below it in the brand's danger colour for a loss (`baseline_label` names the line; the first row's label by default);
       `reveal: true` draws only the rows up to the current one, on the whole run's scale; `labels: ends` keeps the first, the last and the
       current row's label (for a long run of years) instead of every label that fits.
-    profile (5.5.0, D26-23): a value along the timeline's flow, the marker at the flow's front on every frame (no row times):
+    profile (5.5.0): a value along the timeline's flow, the marker at the flow's front on every frame (no row times):
       {kind: profile, along: flow, raster: FILE | column: NAME, invert: true, y_label: "Depth (m)", x_label: "Day at sea",
        x_map: {from: 0, to: 64}, samples: 240}
 
-    Both take (5.5.0, D26-31) w and h (shares of the frame, or pixels on a 1080 frame when above 1), value_label (the words beside the
+    Both take (5.5.0) w and h (shares of the frame, or pixels on a 1080 frame when above 1), value_label (the words beside the
     current value), y_axis (2 or 3 ticks; on by default for a profile), invert (bars hang from the top; a profile's values grow downward),
     min_text_px (the smallest text on a 1080 frame, 20 by default) and position (auto keeps inside the map frame, clear of the credits band,
     legend, locator, logo and counters)."""
@@ -337,7 +337,7 @@ def panel_size(ch: dict, W: int, H: int) -> tuple[int, int]:
 
 def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None) -> tuple[int, int]:
     """Where a w x h panel goes: the asked corner, else the free place (corners, then the middle of each side) with the least overlap with
-    the overlays in `avoid` (pixel rectangles). 5.5.0 (D26-26): `frame` ([x0, y0, x1, y1] pixels, the map frame) keeps the panel inside the
+    the overlays in `avoid` (pixel rectangles). 5.5.0: `frame` ([x0, y0, x1, y1] pixels, the map frame) keeps the panel inside the
     map, so the credits band under it is never covered, whatever corner is asked."""
     W, H = size
     fx0, fy0, fx1, fy1 = (frame if frame else (0, 0, W, H))
@@ -380,7 +380,7 @@ def _ticks(lo: float, hi: float, n: int = 3) -> list[float]:
 
 
 def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> list[int]:
-    """5.5.0 (D26-31): which of the tick labels (x0, x1 each) are drawn: the current one always, then the others from left to right when they
+    """5.5.0: which of the tick labels (x0, x1 each) are drawn: the current one always, then the others from left to right when they
     keep `gap` pixels from every one already kept. -> indices."""
     keep = [cur] if 0 <= cur < len(boxes) else []
     for i, (a0, a1) in enumerate(boxes):
@@ -471,7 +471,7 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     wid = [d.textlength(lb, font=f_s) for lb in labs]
     boxes = [(c - w_ / 2, c + w_ / 2) for c, w_ in zip(centers, wid)]
     ly = (top if inv else base_y + int(2 * k))
-    for i in tick_labels_kept(boxes, cur, gap=4 * k):            # 5.5.0 (D26-31): the current label never overprints its neighbours
+    for i in tick_labels_kept(boxes, cur, gap=4 * k):            # 5.5.0: the current label never overprints its neighbours
         d.text((boxes[i][0], ly), labs[i], font=f_s, fill=(*ink, 255 if i == cur else 170))
     if len(pts) >= 2:
         d.line(pts, fill=(*danger, 255), width=max(2, int(2 * k)))
@@ -520,7 +520,7 @@ def diverging_geometry(rows: list[dict], base: float, top: float, bottom: float)
 
 
 def _paint_diverging(d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, emph, danger, bg, key_h):
-    """5.8.0 (Day 27): bars from a baseline: a gain rises from the zero line in the emphasis colour, a loss hangs below it in the danger colour;
+    """5.8.0: bars from a baseline: a gain rises from the zero line in the emphasis colour, a loss hangs below it in the danger colour;
     the current row at full strength, the others lighter, the rows after it left out when `reveal` is on; the zero line carries the baseline's
     name, and the current difference is printed top right."""
     rows = ch["rows"]
@@ -594,7 +594,7 @@ def x_text(ch: dict, u: float) -> str:
 
 
 def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, emph, danger, bg):
-    """5.5.0 (D26-23): the profile: the area under the line (or hanging from the top when inverted), the marker at the flow's front."""
+    """5.5.0: the profile: the area under the line (or hanging from the top when inverted), the marker at the flow's front."""
     xs, ys = ch["_profile"]
     u = float(ch["_progress"](t)) if ch.get("_progress") else 0.0
     ok = np.isfinite(ys)

@@ -414,7 +414,7 @@
         }
       };
     }
-    // ---- 1.16.0 (Day 15 issue 11): the underside of a raised extrusion (a roof canopy, a bridge deck). MapLibre's fill-extrusion has no
+    // ---- 1.16.0: the underside of a raised extrusion (a roof canopy, a bridge deck). MapLibre's fill-extrusion has no
     // bottom face, so from under a canopy it read as thin slivers. Each raised footprint's triangles are drawn at its base height by this
     // layer, both faces, in a shade darker than the block, lifted as MapLibre lifts the block (the ground under its vertices' mean).
     var U3 = ml.undersides || {}, underLayers = [];

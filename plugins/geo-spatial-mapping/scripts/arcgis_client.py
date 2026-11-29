@@ -289,7 +289,7 @@ def export_image(http, profile: dict, service_path: str, bbox: list, sr: int, ou
     one the server says it drew, read from `f=json`, never the one asked for.
 
     ArcGIS widens the box to the image's shape when the two differ. A square image of a tall box comes back covering a wider area, so placing it
-    on the requested box squeezes everything toward the middle: on the 2026-11 Day 2 map that was 9% sideways, about 24 km at a tile edge, and the
+    on the requested box squeezes everything toward the middle: on the 2026-11 a test map that was 9% sideways, about 24 km at a tile edge, and the
     forest stopped short of the coast. `adjusted` says the server changed the box; `extent` is always the right one to place the picture on.
     `size` overrides the computed size (a fixed-size request); the returned extent still says where the picture is."""
     x0, y0, x1, y1 = (float(v) for v in bbox)

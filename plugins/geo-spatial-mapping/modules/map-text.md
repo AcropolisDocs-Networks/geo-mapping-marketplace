@@ -52,7 +52,7 @@ Each fact appears in exactly one element. If two say the same thing, it stays in
 
 ## Tagline
 
-`<Series> · <Item> · <Theme>`, the same on every map of the series, 50 characters or fewer: `#30DayMapChallenge · Day 07 · 10 Minute Map`,
+`<Series> · <Item> · <Theme>`, the same on every map of the series, 50 characters or fewer: `#MapSeries · 07 · Ten-Minute Walk`,
 `Venue Readiness · Report 3`. Off unless the map belongs to a series or program.
 
 ## Patterns to start from

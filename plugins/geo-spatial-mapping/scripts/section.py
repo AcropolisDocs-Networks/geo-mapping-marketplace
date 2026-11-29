@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""section: a terrain cross-section drawn into a print map (1.20.0, #30DayMapChallenge Day 17 issue 8).
+"""section: a terrain cross-section drawn into a print map (1.20.0).
 
     elements:
       section:
@@ -67,7 +67,7 @@ def cut_points(a, b, spacing_m: float, before_m: float = 0.0, after_m: float = 0
 
 
 def poly_points(verts, spacing_m: float):
-    """5.5.0 (D26-15): points every `spacing_m` along a polyline of lon/lat vertices, each leg on its geodesic, and their distance from the
+    """5.5.0: points every `spacing_m` along a polyline of lon/lat vertices, each leg on its geodesic, and their distance from the
     first vertex. -> (points n x 2, distances, total length, the distance of each vertex)."""
     from pyproj import Geod
     g = Geod(ellps="WGS84")
@@ -98,7 +98,7 @@ def shadow_line(d: np.ndarray, z: np.ndarray, tan_alt: float, sun_ahead: bool) -
 
 
 def compute(dem_path, a, b, sun: dict | None, verts=None) -> dict:
-    """The cut's profile and, with a sun, its shadow line. -> {d, z, shadow (or None), length_m, sun_off_deg, notes}. 5.5.0 (D26-15): `verts`
+    """The cut's profile and, with a sun, its shadow line. -> {d, z, shadow (or None), length_m, sun_off_deg, notes}. 5.5.0: `verts`
     (three or more lon/lat points) profiles the whole polyline, leg by leg on the geodesic, at most 2,000 samples; a sun's shadow is for a
     straight cut only."""
     import raster_io as rio
@@ -160,7 +160,7 @@ def along_cut(a, b, lonlat) -> tuple[float, float]:
 
 
 def along_poly(verts, lonlat) -> tuple[float, float]:
-    """5.5.0 (D26-15): (distance along a polyline from its first point, distance off it), in metres, of a point: the nearest place on it, in an
+    """5.5.0: (distance along a polyline from its first point, distance off it), in metres, of a point: the nearest place on it, in an
     equidistant projection centred on the line."""
     import shapely
     from pyproj import Transformer
@@ -214,7 +214,7 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     plot_h = min(MAX_PLOT_H_MM, true_h * ve)
     if true_h * ve > MAX_PLOT_H_MM:
         notes.append(f"section: the box is held to {MAX_PLOT_H_MM:g} mm high; a shorter cut or a wider box (w_mm) shows it at true scale")
-    min_gap = (label_pt - 2) * PT * 1.6                  # 5.5.0 (D26-15): height labels never overprint ("2,000 -2,000 -4,000")
+    min_gap = (label_pt - 2) * PT * 1.6                  # 5.5.0: height labels never overprint ("2,000 -2,000 -4,000")
     while plot_h / max(1.0, (top - base) / step_z) < min_gap and step_z < (top - base):
         step_z *= 2
         base = math.floor(zmin / step_z) * step_z
@@ -311,7 +311,7 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
         out.append(f'<path d="M{sd.num(x)} {sd.num(y_base)}v1" stroke="{ink}" stroke-width="0.15"/>')
         out.append(sd.text(x, y_base + 1.2 + (label_pt - 2) * PT, f"{dd / 1000:g}" + (" km" if dd + step_d > D else ""), label_pt - 2, ink, anchor="middle", num_cls=True))
         dd += step_d
-    for va in (prof.get("vertex_at") or [])[1:-1]:      # 5.5.0 (D26-15): where the line bends, a tick on the ground's base
+    for va in (prof.get("vertex_at") or [])[1:-1]:      # 5.5.0: where the line bends, a tick on the ground's base
         out.append(f'<path d="M{sd.num(X(va))} {sd.num(y_base)}v-1.6" stroke="{ink}" stroke-width="0.25" stroke-dasharray="0.4 0.3"/>')
     ends = list(cfg.get("ends") or ["A", "A′"])
     out.append(sd.text(X(0), y_top - 1.0, str(ends[0]), label_pt, ink, weight=700, anchor="start"))
@@ -345,7 +345,7 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
 
 
 def cut_vertices(cfg: dict, plan) -> list[tuple]:
-    """5.5.0 (D26-15): the cut as lon/lat vertices: the whole line of a line layer (its parts joined in order), or the points given."""
+    """5.5.0: the cut as lon/lat vertices: the whole line of a line layer (its parts joined in order), or the points given."""
     line = cfg.get("line")
     if isinstance(line, dict) and line.get("layer"):
         lyr = next((l for l in plan.layers if l.id == line["layer"]), None)
@@ -407,7 +407,7 @@ def for_map(plan, cfg: dict) -> dict:
 
 
 def map_line(plan, frame, verts, ends, t: dict, label_pt: float, to_sheet) -> str:
-    """The cut on the map: a dashed line in the section's ray colour and its end letters, haloed like the map's labels. 5.5.0 (D26-15): along
+    """The cut on the map: a dashed line in the section's ray colour and its end letters, haloed like the map's labels. 5.5.0: along
     the same line the profile follows (every leg on its geodesic), not a straight cut between the ends."""
     import geopandas as gpd
     import shapely

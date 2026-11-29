@@ -31,7 +31,7 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-10'
-    note: '1.2.0: the 4:5 portrait social sheet (Days 3, 4 and 9 of the 30DayMapChallenge: tall subjects filled a third to a half of the square sheet).'
+    note: '1.2.0: the 4:5 portrait social sheet.'
 template:
   file: templates/portrait-social.yaml
   kind: social

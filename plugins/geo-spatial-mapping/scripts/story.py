@@ -347,7 +347,7 @@ def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None
             elif beat["title"]:
                 ti["subtitle"] = beat["title"] if not fig else f"{fig}: {beat['title']}"
             base_tag = str(ti.get("tagline") or "").strip()
-            # the count leads: a narrow sheet cuts a long tagline at its end, and "2 of 6" is what a carousel reader needs (Day 16 lost it)
+            # the count leads: a narrow sheet cuts a long tagline at its end, and "2 of 6" is what a carousel reader needs
             ti["tagline"] = f"{beat['n']} of {total} · {base_tag}" if base_tag else f"{beat['n']} of {total}"
             els["title"] = ti
             if fig and own_title and beat["say"]:          # a beat with a heading of its own: the number set large on the map, named by the heading
@@ -406,7 +406,7 @@ def web_story(spec: dict, plan) -> tuple[dict | None, list[dict]]:
 # ---------------------------------------------------------------------------------------------------------------- the video timeline and captions
 def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, end_hold: float = 3.0, counters: list[dict] | None = None) -> dict:
     """The video's timeline (timeline.py) from the beats: the camera arrives at each beat's view, holds it for the caption's reading time,
-    then flies to the next. Captions start as the camera arrives. No number here is typed by hand: Day 16's 14 keyframes and 11 caption
+    then flies to the next. Captions start as the camera arrives. No number here is typed by hand: a test map's 14 keyframes and 11 caption
     times were."""
     import flythrough as fly
     t = 0.0
@@ -506,7 +506,7 @@ def plan_story(spec_path) -> dict:
     n = len(res)
     pp = str(((block(spec) or {}).get("web") or {}).get("print_pictures", ((spec.get("webmap") or {}).get("story") or {}).get("print_pictures", "on"))).lower()
     pp = {"false": "off", "true": "on", "no": "off", "yes": "on"}.get(pp, pp)
-    # 5.11.0 (C12, Day 28 #24): print_pictures off (or first) is counted: the page then draws no picture of each chapter (or only the first)
+    # 5.11.0 (C12): print_pictures off (or first) is counted: the page then draws no picture of each chapter (or only the first)
     web_builds, web_what = ((1, f"one page with {n} chapters, no print pictures (print_pictures: off)") if pp == "off" else
                             (2 if n else 1, f"one page with {n} chapters and a print picture of the first") if pp == "first" else
                             (1 + n, f"one page with {n} chapters and a print picture of each"))
@@ -524,7 +524,7 @@ def plan_story(spec_path) -> dict:
 
 def _sheet_template(spec: dict, n: int = 4) -> str:
     """The sheet a story's panels go on: the map's own landscape print sheet for up to four beats; five or six need the next size up, and a
-    slide or a social sheet is too small for panels with captions (Day 16: six panels on a slide had no room for the key or the north arrow)."""
+    slide or a social sheet is too small for panels with captions."""
     t = str(spec.get("template") or "letter-landscape")
     if t in ("tabloid-landscape", "a3-landscape", "arch-d"):
         return t

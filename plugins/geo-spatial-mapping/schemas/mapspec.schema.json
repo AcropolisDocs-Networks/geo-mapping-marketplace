@@ -748,7 +748,7 @@
             "auto"
           ],
           "default": "auto",
-          "description": "4.1.0 (Day 24, D24-08): lines in a projection with a far side (two-point equidistant, orthographic, azimuthal equidistant, near-sided perspective, gnomonic) are densified, split where a step jumps across the map and clipped to the frame (frame) or also cut at the horizon (hemisphere); none leaves them as they are. auto: frame for those projections, none otherwise."
+          "description": "4.1.0: lines in a projection with a far side (two-point equidistant, orthographic, azimuthal equidistant, near-sided perspective, gnomonic) are densified, split where a step jumps across the map and clipped to the frame (frame) or also cut at the horizon (hemisphere); none leaves them as they are. auto: frame for those projections, none otherwise."
         },
         "alignment_check": {
           "type": "boolean",
@@ -968,7 +968,7 @@
               },
               "legend": {
                 "type": "boolean",
-                "description": "3.4.0 (Day 20 #18): false keeps an `empty: none` class out of the key (legend.note can say it)"
+                "description": "3.4.0: false keeps an `empty: none` class out of the key (legend.note can say it)"
               }
             }
           },
@@ -2067,11 +2067,11 @@
               },
               "measure": {
                 "type": "boolean",
-                "description": "5.5.0 (D26-27): the value field is a measure with a unit (depth in metres, a temperature), not a count; MAP-CART-001 is not raised. A field ending in a unit (_m, _km, _c, _pct) or a legend title naming one (Depth (m)) is read as one without it"
+                "description": "5.5.0: the value field is a measure with a unit (depth in metres, a temperature), not a count; MAP-CART-001 is not raised. A field ending in a unit (_m, _km, _c, _pct) or a legend title naming one (Depth (m)) is read as one without it"
               },
               "groups": {
                 "type": "array",
-                "description": "5.5.0 (D26-42): legend headings over the classes: [{label: 'To the Gulf of California', classes: [...]}, {label: 'Nowhere', classes: [...]}]",
+                "description": "5.5.0: legend headings over the classes: [{label: 'To the Gulf of California', classes: [...]}, {label: 'Nowhere', classes: [...]}]",
                 "items": {
                   "type": "object",
                   "required": [
@@ -2341,7 +2341,7 @@
         },
         "allOf": [
           {
-            "description": "2.1.0 (Day 19 issue 9): a layer the map draws needs a role; a draw: false helper may leave it out (it is read as polygons)",
+            "description": "2.1.0: a layer the map draws needs a role; a draw: false helper may leave it out (it is read as polygons)",
             "if": {
               "properties": {
                 "draw": {
@@ -2597,7 +2597,7 @@
         },
         "entry": {
           "type": "string",
-          "description": "5.5.0 (D26-09): the library entry a terrain.source file was fetched from; the relief is credited to it, not to the person"
+          "description": "5.5.0: the library entry a terrain.source file was fetched from; the relief is credited to it, not to the person"
         },
         "source": {
           "type": "string",
@@ -2728,7 +2728,7 @@
             ]
           }
         },
-        "description": "An element block. A block given without on (units, position only) keeps the element's own default (5.5.0, D26-17)."
+        "description": "An element block. A block given without on (units, position only) keeps the element's own default (5.5.0)."
       }
     },
     "export": {
@@ -2909,7 +2909,7 @@
           "minimum": 1,
           "maximum": 2000,
           "default": 500,
-          "description": "4.1.0 (Day 24, D24-15): the largest page the build makes, in MB (MAP-WEB-020 blocks past it; default 500, for pages that embed large GeoJSON or shapefile data). Past 16 MB a WARN says the page is too big to publish as an artifact."
+          "description": "4.1.0: the largest page the build makes, in MB (MAP-WEB-020 blocks past it; default 500, for pages that embed large GeoJSON or shapefile data). Past 16 MB a WARN says the page is too big to publish as an artifact."
         },
         "relief_colors": {
           "anyOf": [

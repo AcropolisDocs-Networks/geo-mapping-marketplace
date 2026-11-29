@@ -178,7 +178,7 @@ RELIEF_UNDER_GRID_OPACITY = 0.6           # 2.5.0 (T-07): relief under a cells g
 
 def relief_opacity_auto(plan) -> float:
     """`terrain.opacity: auto` (the default): 0.35 under sparse data; 0.6 under a cells grid (hexbin, grid, an h3 source) or an outline-only
-    polygon layer, where the relief is the ground the reader sees through the cells (Day 20 issue 8)."""
+    polygon layer, where the relief is the ground the reader sees through the cells."""
     for l in getattr(plan, "layers", []) or []:
         spec = getattr(l, "spec", None) or {}
         sym = spec.get("symbol") or {}
@@ -482,7 +482,7 @@ def tinted_relief(shade: np.ndarray, dem, tokens: dict) -> np.ndarray:
     return out
 
 
-RELIEF_WEB_COLORS = 48          # 1.19.0 (Day 16 issue 8): a relief picture on a page as a 48-colour palette PNG (6.2 MB to 0.8 MB, the same look)
+RELIEF_WEB_COLORS = 48          # 1.19.0: a relief picture on a page as a 48-colour palette PNG (6.2 MB to 0.8 MB, the same look)
 
 
 def png_palette_bytes(rgba: np.ndarray, colors: int) -> bytes:
@@ -536,7 +536,7 @@ def grid_transform(win, shape):
 
 # --------------------------------------------------------------------------------------------------------------- the plan step
 # --------------------------------------------------------------------------------------------------------------- coverage (1.21.0)
-# Day 18: the DEM the person fetched ended about 5 mm inside the frame's right edge, so the relief and the raster made from it stopped short and
+# a test map: the DEM the person fetched ended about 5 mm inside the frame's right edge, so the relief and the raster made from it stopped short and
 # a pale strip of bare land ran down the map under the legend and the locator (it read as overlays hanging off the map). The fit now keeps the
 # frame on the data of every raster that fills it (move first, then zoom in a little), the relief is not faded on a side the frame will not
 # reach, and MAP-CART-040 says when a raster still stops inside the frame.
@@ -668,7 +668,7 @@ def record_coverage(plan, win) -> None:
     for l in plan.layers:
         im = (l.raster or {}).get("image") if l.kind == "raster" else None
         if im and im.get("limits") is not None and own_box and (l.raster or {}).get("src") == "file":
-            # 5.10.0 (Day 27 issue 6): a picture from a file under a MapSpec that names its box does not move the frame: the box is the
+            # 5.10.0: a picture from a file under a MapSpec that names its box does not move the frame: the box is the
             # person's, and a series of files with edges a little apart kept moving the frame from year to year. Where the picture stops
             # short of the frame it shows, and MAP-CART-040 says so.
             plan.notes.append(f"raster '{l.id}': the frame stays on the extent's box (a picture from a file does not move it)")
@@ -883,7 +883,7 @@ def raster_layer(plan, l, win, shape) -> None:
         if labels is None and isinstance(cfg["labels"], list):
             raise RasterLayerError(f"layer '{l.id}': raster.labels has {len(cfg['labels'])} entries but raster.classes makes {len(breaks) + 1} classes"
                                    + (" (the first and last values given are the data's own ends, so they are class edges)" if any(ends) else ""))
-        if labels is None and any(ends):                  # 1.2.0 (Day 8 issue 5): edges given at the data's ends label the end classes as ranges
+        if labels is None and any(ends):                  # 1.2.0: edges given at the data's ends label the end classes as ranges
             given = sorted(float(x) for x in cfg["classes"])
             lo_e, hi_e = (given[0] if ends[0] else None), (given[-1] if ends[1] else None)
             labels = _edge_labels(breaks, lo_e, hi_e, _fmt)
@@ -1143,7 +1143,7 @@ CAST_SHADOW_DEPTH = 0.75                  # 1.19.0: a cast shadow takes this sha
 
 
 def sun_config(hs: dict | None) -> dict:
-    """1.19.0 (Day 17 issue B1): the sun of a `role: hillshade` layer. With neither azimuth nor altitude given: the multidirectional default
+    """1.19.0: the sun of a `role: hillshade` layer. With neither azimuth nor altitude given: the multidirectional default
     (225, 270, 315 and 360 degrees at 45). An azimuth or altitude gives one sun (multidirectional: false unless asked), with cast shadows when
     `cast_shadows: true`; `max_px` (up to 4,096) raises the relief picture's longer side."""
     hs = dict(hs or {})
@@ -1256,7 +1256,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
     limits = None if rec.get("source") in ("3dep", "terrarium", "copernicus", "mosaic") + DEM_FETCHED else drop_empty_sides(file_limits(dem_path, plan.crs, win),
                                                                                                     ~np.ma.getmaskarray(dem), g.transform)
     if not valid.all() and valid.any():               # 0.26.0 (TODO M16): a DEM that ends inside the map fades out instead of stopping in a straight edge
-        # 1.21.0 (Day 18): not toward an edge the fit will keep the frame inside of; there the fade only drew a pale band along the frame
+        # 1.21.0: not toward an edge the fit will keep the frame inside of; there the fade only drew a pale band along the frame
         # (style.look classic keeps 0.16's picture, fade included: its baselines are never redrawn)
         keep = None if getattr(plan, "look", "classic") == "classic" else clearable(limits, first_visible(plan))
         rgba, faded = feather_edge(rgba, open_sides_mask(valid, g.transform, keep))
@@ -1457,14 +1457,14 @@ def terrain_context(plan, win, shape, why: str, explicit: bool, tier: str) -> No
     try:
         entry = _dem_entry(r["record"])
         tent = (plan.spec.get("terrain") or {}).get("entry")
-        if entry is None and tent:                        # 5.5.0 (D26-09): a file the job fetched from the library is credited to that entry
+        if entry is None and tent:                        # 5.5.0: a file the job fetched from the library is credited to that entry
             entry = _dem_entry({"entry": str(tent) if str(tent).startswith("ref.") else f"ref.{tent}"})
         op = relief_opacity_auto(plan) if cfg.get("opacity_auto") else cfg["opacity"]
         cfg = {**cfg, "opacity": op}
         item = relief_item(plan, r["path"], r["record"], win, None, opacity=op, z=z, layer_id="terrain", entry=entry, title="Relief",
                            sun={**sun_config(cfg.get("sun")), "bathymetry": cfg.get("bathymetry", False)})
         tprov = (plan.spec.get("terrain") or {}).get("provenance")
-        if tprov:                                         # 1.2.0 (Day 10 issue 11): a DEM file under terrain: is credited from its provenance
+        if tprov:                                         # 1.2.0: a DEM file under terrain: is credited from its provenance
             apply_dem_provenance(item, tprov)
     except Exception as ex:  # noqa: BLE001
         import ogc_http as oh
@@ -1809,7 +1809,7 @@ def service_legend(plan, l, src, proto, url, layers, key, cached: bool) -> dict 
 
 
 def label_only_block(plan, l) -> dict:
-    """1.19.0 (Day 17 issue A2): a service picture with no legend of its own is keyed by its name alone (legend.label, else legend.title, else
+    """1.19.0: a service picture with no legend of its own is keyed by its name alone (legend.label, else legend.title, else
     the layer title: "Night lights, 2016"), not by "legend not available from the service" printed on the map. A legend.note still prints."""
     import legend as lg
     lgd = l.spec.get("legend") or {}
@@ -1828,7 +1828,7 @@ def _png_size(png: bytes) -> tuple[int, int]:
 
 
 def class_edges(classes, a) -> tuple[list[float], tuple[bool, bool]]:
-    """1.2.0 (Day 8 issue 5): raster.classes given with the data's own ends ([1, 5, 10, 20, 100] over values 1 to 100) are class edges, not
+    """1.2.0: raster.classes given with the data's own ends ([1, 5, 10, 20, 100] over values 1 to 100) are class edges, not
     breaks: a first value at or below the data's minimum and a last at or above its maximum are dropped from the breaks, so there is no
     empty "below 1" or "100 and above" class. Returns (the interior breaks, (first dropped, last dropped))."""
     b = sorted(float(x) for x in classes)

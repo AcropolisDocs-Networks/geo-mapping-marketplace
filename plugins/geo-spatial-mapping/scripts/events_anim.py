@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""events_anim: an event-timeline video over a branded map (1.14.0, Day 13 issue 8).
+"""events_anim: an event-timeline video over a branded map (1.14.0).
 
     map_export.py --events MAP.yaml --layer QUAKES --out DIR [--time-field FIELD] [--highlight FIELD=VALUE | --highlight FIELD>=NUMBER]
                   [--size slide|square|portrait] [--duration 30] [--fps 25] [--intro 2] [--counter "M7+ near a cable: {hl} of {n}"]
@@ -14,7 +14,7 @@ The map is built once by the plugin at the video's size, with everything the Map
            with two rings that spread and fade, and stays in that colour
   counter  a running count in the lower left, over a halo: "{n}" events so far, "{hl}" highlighted, "{date}" the time reached
 
-1.16.0 (Day 14 issues 1, 6 and 7): `--timeline T.yaml` (timeline.py) adds the story line, counters (a year, a scale), the poster frame and the end
+1.16.0 (6 and 7): `--timeline T.yaml` (timeline.py) adds the story line, counters (a year, a scale), the poster frame and the end
 hold, and `features:` per-feature events on a polygon layer of the map (show, hide, fade, lift, drift, settle, recolor): that layer is keyed in
 the legend only and drawn frame by frame from its state, each piece moved, turned and scaled about its own centre, a lifted piece over a soft
 shadow. Its labels (`label_field`) are drawn upright, at one size and with a halo wherever the piece goes. Pieces that end the video on top of
@@ -357,7 +357,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
                 raise EventsError(f"layer '{layer}' must be a point layer that the map draws")
             events_gdf, layer_colour = lp.gdf.copy(), lp.fill
         else:
-            # 4.1.0 (Day 24, D24-23): a line or point layer may be keyed in the legend only too (the flow's canals, the masts over moving cells)
+            # 4.1.0: a line or point layer may be keyed in the legend only too (the flow's canals, the masts over moving cells)
             if lp is None or lp.kind not in ("polygon", "line", "point"):
                 raise EventsError(f"the timeline's layer '{lid}' must be a layer that the map draws (polygons, lines or points)")
             extra[lid] = lp
@@ -365,7 +365,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     spec["template"] = cfg["template"]
     if legend_off:                                       # 5.6.0 (Q-07): the same map without its key, under the key set back
         spec.setdefault("elements", {})["legend"] = {**((spec.get("elements") or {}).get("legend") or {}), "on": False}
-    # 2.1.0 (Day 19 video issue 12): the dpi is a whole number of at least 72. 2.0 passed 108.0 x scale, a decimal the MapSpec refuses, and the
+    # 2.1.0: the dpi is a whole number of at least 72. 2.0 passed 108.0 x scale, a decimal the MapSpec refuses, and the
     # draft's 0.5 gave 54 dpi: the draft and every scale but 1.0 stopped. The base is drawn at that dpi and fitted to the frame's pixels.
     dpi = base_dpi(cfg["dpi"], scale)
     spec["export"] = {**(spec.get("export") or {}), "dpi": dpi}
@@ -634,7 +634,7 @@ def _preview_poster(base, mo, plan, fdir: Path, tl: dict, font_path: str, report
 
 
 def beat_contradictions(tl: dict, ch: dict) -> list[dict]:
-    """5.5.0 (D26-32): MAP-STORY-028 (WARN) when a story line states a measure ("nearly 5 km of water") that the chart's live value no longer
+    """5.5.0: MAP-STORY-028 (WARN) when a story line states a measure ("nearly 5 km of water") that the chart's live value no longer
     shows before the line ends (3.9 km on screen): the line should end sooner, or be tied to the distance (at_km)."""
     import re as _re
     out = []
@@ -693,7 +693,7 @@ def reduced_legend_base(base, bare, report: dict, ppm: float, scale: float):
 
 
 def frame_avoid(report: dict | None, ppm: float, size, tl: dict) -> list:
-    """5.5.0 (D26-26): what a chart panel keeps off: the map's legend, locator, title, logo and scale bar, and the corners the counters use."""
+    """5.5.0: what a chart panel keeps off: the map's legend, locator, title, logo and scale bar, and the corners the counters use."""
     W, H = size
     out = [[v * ppm for v in (o or {}).get("rect_mm")] for o in ((report or {}).get("overlays") or {}).values()
            if isinstance(o, dict) and (o or {}).get("rect_mm")]
@@ -709,7 +709,7 @@ def frame_avoid(report: dict | None, ppm: float, size, tl: dict) -> list:
 
 
 def _motion_setup(tl, plan, extra, win, ppm, size, duration, findings, fps, n, report=None) -> dict | None:
-    """4.1.0 (Day 24, D24-19 to D24-22): the timeline's values and flow layers, the furniture to draw over them and the overflow mask."""
+    """4.1.0: the timeline's values and flow layers, the furniture to draw over them and the overflow mask."""
     import motion
     vcfg, fcfg = tl.get("values"), tl.get("flow")
     if not (vcfg or fcfg or tl.get("top")):
@@ -734,14 +734,14 @@ def _motion_setup(tl, plan, extra, win, ppm, size, duration, findings, fps, n, r
             for c in tl.get("counters") or []:          # `source: flow` counters run the real hours since the start (format: hm)
                 if c.get("source") == "flow":
                     ts = [i_ / fps for i_ in range(0, n, max(1, round(fps / 5)))] + [(n - 1) / fps]
-                    if c.get("total") is not None:      # 5.5.0 (D26-33): from..total with the front (a day counter), the chart's x reads the same
+                    if c.get("total") is not None:      # 5.5.0: from..total with the front (a day counter), the chart's x reads the same
                         c["keys"] = [(t_, c["from"] + (c["total"] - c["from"]) * mo["flow"].progress(t_)) for t_ in ts]
                     else:
                         c["keys"] = [(t_, mo["flow"].real_hours(t_)) for t_ in ts]
                     c["start"] = min(c["start"], 0.0)
             mo["notes"] += tlm.resolve_beats(tl, mo["flow"])
             ch = tl.get("chart")
-            if ch and ch.get("kind") == "profile":      # 5.5.0 (D26-23): the profile along the flow, its marker at the front on every frame
+            if ch and ch.get("kind") == "profile":      # 5.5.0: the profile along the flow, its marker at the front on every frame
                 rp = ch.get("raster")
                 if rp and not Path(str(rp)).is_absolute():
                     rp = str(Path(getattr(plan, "spec_path", Path(".")).parent) / str(rp))

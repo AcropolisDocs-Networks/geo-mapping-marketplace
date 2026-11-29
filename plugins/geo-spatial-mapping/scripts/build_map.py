@@ -110,7 +110,7 @@ def text_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
     dt_cfg = els.get("data_table") or {}
     fs = text_lint.lint(text_lint.title_text(plan.spec), el.get("subtitle"), tagline=el.get("tagline"), legend_titles=[x for x in legends if x],
                         table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(mr.source_lines(plan)))
-    # 4.2.0 (Day 25 #6): text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
+    # 4.2.0: text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
     # subtitle) or a list of the supplied ones ([subtitle]) says which; a brief's asks set it (5.0.0).
     sup = el.get("supplied")
     supplied = {"title", "subtitle"} if sup is True else {str(x) for x in sup} if isinstance(sup, (list, tuple)) else set()
@@ -126,7 +126,7 @@ def map_text_summary(plan: mp.Plan, findings: list[dict]) -> dict:
 
 
 def outside_raster_window(report: dict, tol: float = 0.002) -> tuple | None:
-    """1.21.0 (Day 18 issue 5): the window to read again (the drawn frame plus a tenth all round) when the frame the fit chose reaches past the
+    """1.21.0: the window to read again (the drawn frame plus a tenth all round) when the frame the fit chose reaches past the
     window the rasters were read for by more than `tol` of its size; None when it stays inside, or the map has no raster."""
     rw = report.get("raster_window")
     vis = (report.get("map_window") or {}).get("extent")
@@ -214,7 +214,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         rendered = mr.render(plan)
         wider = outside_raster_window(rendered.report)
         if wider is not None:
-            # 1.21.0 (Day 18 issue 5): the fit moved or shrank the frame past the window the rasters, the relief and the ground were read
+            # 1.21.0: the fit moved or shrank the frame past the window the rasters, the relief and the ground were read
             # for (a third of the map had no relief). Read them again for the frame the fit chose, and draw once more.
             plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, window=wider, spec_edit=spec_edit)
             rendered = mr.render(plan)
@@ -296,7 +296,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
               "blocked": False, "files": [], "report": rendered.report, "stem": rendered.filename_stem, "notes": plan.notes, "dpi": dpi,
               "map_window_lonlat": (rendered.report.get("map_window") or {}).get("lonlat"),        # 3.4.0: the window drawn, W, S, E, N
               "map_window_area_km2": (rendered.report.get("map_window") or {}).get("area_km2")}
-    try:                                              # 1.16.0 (Day 14 issue 12): say when a newer plugin release is out (today's answer only)
+    try:                                              # 1.16.0: say when a newer plugin release is out (today's answer only)
         import release_check as rc
         rn = rc.check(cache_only=True)["note"]
         if rn and rn not in result["notes"]:

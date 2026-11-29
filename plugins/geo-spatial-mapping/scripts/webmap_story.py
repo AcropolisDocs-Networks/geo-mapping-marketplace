@@ -12,8 +12,7 @@
       panel: {title: Venue KPIs, fields: [peak_users, {field: throughput_gbps, label: Throughput, unit: Gbps, agg: sum}]}
 
 One map, a column of chapters beside it (a sheet under it on a phone). The chapter at the reading line flies the map to its view and shows its
-layers and its period (1.16.0: a chapter that names no layers shows the page's data layers, where it used to keep the previous chapter's set,
-Day 15 issue 4); the keyboard moves between chapters (arrow keys, Page Up and Down, Home, End), and with reduced motion the map jumps
+layers and its period (1.16.0, 1.16.0: a chapter that names no layers shows the page's data layers, where it used to keep the previous chapter's set); the keyboard moves between chapters (arrow keys, Page Up and Down, Home, End), and with reduced motion the map jumps
 instead of flying. The print view lists the chapters, each with a static picture made at build time through the print path (the same
 renderer as the print map, with the chapter's window, layers and period). MAP-WEB-026 checks the chapters: layers the page has, a view,
 a period the slider has, and a view that shows some of its layers' features.
@@ -86,7 +85,7 @@ def panel_config(panel: dict | None, defs: list[dict], columns: dict[str, list[s
 
 
 def chapter_time(t, time_cfg: dict | None, index=None):
-    """A chapter's period on the slider (1.1.0, Day 10 issue 3): `time_index` is an index; `time` is a value or a label, and the value wins:
+    """A chapter's period on the slider (1.1.0): `time_index` is an index; `time` is a value or a label, and the value wins:
     `time: 6` on a numeric slider is the period holding 6 (km 6), not the seventh period. An integer that is no value of the slider is read as
     an index, as before 1.1.0. -> the index, or -1 when it is not a period of the slider."""
     if not time_cfg:
@@ -144,7 +143,7 @@ def plan(story: dict | None, defs: list[dict], collections: dict, time_cfg: dict
     if len(chs) > CHAPTERS_MAX:
         fs.append(finding("MAP-WEB-026", "WARN", f"the story has {len(chs)} chapters; the page carries the first {CHAPTERS_MAX}"))
         chs = chs[:CHAPTERS_MAX]
-    alias = {d["alias"]: d["id"] for d in defs if d.get("alias") and d["alias"] != d["id"]}   # 1.1.0 (Day 10 issue 4): the spec's id of the relief
+    alias = {d["alias"]: d["id"] for d in defs if d.get("alias") and d["alias"] != d["id"]}   # 1.1.0: the spec's id of the relief
     ids = {d["id"] for d in defs} | set(alias)
     data_ids = [d["id"] for d in defs if not d.get("context")]
     out = []

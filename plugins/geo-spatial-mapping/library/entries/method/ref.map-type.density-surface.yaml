@@ -76,5 +76,5 @@ maintenance:
       with matplotlib''s filled contours; MAP-OPS-012 says it shows pattern, not values. Gallery: density-surface.yaml.'
   - rev: 3
     date: '2026-11-19'
-    note: 'Day 19 (2.1.0): cap (one location counted at most N times, MAP-OPS-014 when one holds over 2 percent), scale (linear, sqrt, log, quantile),
+    note: '2.1.0: cap (one location counted at most N times, MAP-OPS-014 when one holds over 2 percent), scale (linear, sqrt, log, quantile),
       peak, within and outside (keep to the land), by (one surface per period on shared band edges).'

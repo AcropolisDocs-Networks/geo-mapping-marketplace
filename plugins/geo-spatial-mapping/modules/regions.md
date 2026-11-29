@@ -58,7 +58,7 @@ Say which definition was used, in one phrase ("the ten northern counties"), when
 ## Where the shapes come from
 
 Countries and admin-1 areas worldwide from Natural Earth 1:10m (bundled, offline). US states and counties from the Census cartographic
-boundaries: the bundled ones, or the 1:500,000 counties when `ref.boundary.us.county.cb500k` is cached (the Day 20 counts need it).
+boundaries: the bundled ones, or the 1:500,000 counties when `ref.boundary.us.county.cb500k` is cached.
 Admin-2 outside the United States comes from geoBoundaries ADM2 (CC BY 4.0), fetched once with the person's yes (MAP-REG-002 says so).
 France's 13 regions answer to their ISO codes (FR-ARA, FR-BRE, FR-IDF ...) as named regions of departments (3.1.0).
 

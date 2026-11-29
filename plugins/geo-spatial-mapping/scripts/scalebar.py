@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 
 M_PER_MI = 1609.344
-M_PER_NMI = 1852.0                       # 5.5.0 (D26-18): nautical miles, for a sea chart
+M_PER_NMI = 1852.0                       # 5.5.0: nautical miles, for a sea chart
 PER_UNIT = {"mi": M_PER_MI, "nmi": M_PER_NMI, "km": 1000.0, "m": 1.0}
 NICE = (1, 2, 2.5, 5)
 HIDE_BELOW_SCALE = 50_000_000            # smaller scales than 1:50M: no scale bar (spec 10)
@@ -66,7 +66,7 @@ def to_meters_factor(crs) -> float:
 
 
 def true_at_latitude(value, bbox, crs) -> float | None:
-    """5.5.0 (D26-41): `elements.scale_bar.true_at: <latitude> | centre`: the latitude where the bar is true. None when not asked."""
+    """5.5.0: `elements.scale_bar.true_at: <latitude> | centre`: the latitude where the bar is true. None when not asked."""
     if value in (None, False, ""):
         return None
     if str(value).lower() in ("centre", "center", "auto", "true"):
@@ -142,7 +142,7 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
     elif variation > WARN_VARIATION:
         sev = "warn"
     msg = (f"scale varies by {variation:.0%} across the extent; the bar is true only near the center" if sev != "ok" else "scale is uniform to within 1%")
-    if sev == "block" and out_lat is not None:      # 5.5.0 (D26-41): the bar says where it is true, so it no longer misleads
+    if sev == "block" and out_lat is not None:      # 5.5.0: the bar says where it is true, so it no longer misleads
         sev = "warn"
         msg = f"scale varies by {variation:.0%} across the extent; the bar is drawn true at {abs(out_lat):g}°{'N' if out_lat >= 0 else 'S'} and says so"
     elif sev == "block":
@@ -234,7 +234,7 @@ def thin_ticks(ticks: list[dict], width_of, gap_mm: float = TICK_LABEL_GAP_MM) -
     # 3.4.0 (Antakya #11): "2 2.5 km" read as one number: the label before the end label keeps a wider gap (two digit widths), so the last
     # two never run together
     end_gap = max(2 * gap_mm, 2 * width_of("0"))
-    # 4.2.0 (Day 25 #9): "0.1 0.2 0.3" at about 1:24,000 on a square sheet stood a third of a digit apart and read as one string. Labels
+    # 4.2.0: "0.1 0.2 0.3" at about 1:24,000 on a square sheet stood a third of a digit apart and read as one string. Labels
     # with a decimal point keep a digit and a half between them; whole numbers keep the gap they had
     wide = 1.5 * width_of("0") if any("." in str(t_["label"]) for t_ in ticks) else 0.0
     gap_mm = max(gap_mm, wide)

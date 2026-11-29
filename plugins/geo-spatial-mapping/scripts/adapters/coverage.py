@@ -670,7 +670,7 @@ class OpenCellId(FileAdapter):
     daily_quota = OCID_DAILY_QUOTA
 
     def mccs(self, region, mcc=None, **opts) -> list[str]:
-        """4.1.0 (Day 24, D24-02): the MCC files for a region, or the ones asked for with mcc=310 (several: mcc=310;311 or 310+311)."""
+        """4.1.0: the MCC files for a region, or the ones asked for with mcc=310 (several: mcc=310;311 or 310+311)."""
         if mcc not in (None, ""):
             asked = [m for m in re.split(r"[;+| ]+", str(mcc)) if m]
             bad = [m for m in asked if not re.fullmatch(r"\d{3}", m)]

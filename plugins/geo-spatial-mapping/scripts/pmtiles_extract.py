@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """pmtiles_extract: an OpenStreetMap basemap file for one window, cut from the Protomaps daily build with HTTP range requests (3.7.0, spec
-B17; the Day 23 streets map).
+B17).
 
     pmtiles_extract.py plan    --bbox W,S,E,N [--max-zoom 14] [--build latest|YYYYMMDD] [--source URL]
     pmtiles_extract.py extract --bbox W,S,E,N --out FILE.pmtiles [--max-zoom 14] [--build ...] [--cap-mb 200]

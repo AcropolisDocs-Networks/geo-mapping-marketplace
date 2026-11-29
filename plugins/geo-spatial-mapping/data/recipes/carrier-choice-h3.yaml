@@ -1,4 +1,4 @@
-# Recipe (2.6.0, H-13): how many carriers report coverage across a region, on the H3 grid the coverage is published on. The Day 20 map as a
+# Recipe (2.6.0, H-13): how many carriers report coverage across a region, on the H3 grid the coverage is published on, as a
 # reusable MapSpec: recipe.py make carrier-choice-h3 --region "Idaho Panhandle" [--technology 5GNR] [--speed 35/3] --out map.yaml
 # Any H3 coverage source works: change source.adapter (fcc-bdc-mobile, or a national regulator's adapter, G-12) or give path and id_field.
 # {region_block}, {region_name}, {technology}, {speed}, {template}, {id} are filled in by recipe.py.

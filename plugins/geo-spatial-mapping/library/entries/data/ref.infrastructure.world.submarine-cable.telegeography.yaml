@@ -40,7 +40,7 @@ use_when:
   under its annual licence, or for an internal analysis while the rights for publication are confirmed.
 avoid_when:
 - 'Publishing a map drawn from the route data without a TeleGeography data licence: the public maps are CC BY-SA 4.0, but the underlying geocoded
-  data is a paid product (read 2026-11-13). Confirm the rights for the use before posting (Day 13 of the #30DayMapChallenge).'
+  data is a paid product (read 2026-11-13). Confirm the rights for the use before posting.'
 - 'Exact cable positions: the routes are schematic, drawn for a world map, not surveyed positions (use the operator''s own route data).'
 - 'An openly licensed source is required: OpenStreetMap submarine cables (ODbL) are open but far from complete (about 250,000 of some 2 million
   route km, checked 2026-11-13).'
@@ -50,7 +50,7 @@ delivery:
   files:
     cable: https://www.submarinecablemap.com/api/v3/cable/cable-geo.json
     landing: https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json
-  note: '3.7.0 (Day 22 issue 7): the two public JSON files behind the free map are fetched once into the library cache (variant cable, the
+  note: '3.7.0: the two public JSON files behind the free map are fetched once into the library cache (variant cable, the
     routes, is the default; variant landing, the landing points) and kept, after the licence pop-up. A licensed delivery (TeleGeography''s
     API, Amazon S3 or SFTP) is still given as file layers with provenance.library_entry.'
 source:
@@ -91,7 +91,7 @@ maintenance:
   changelog:
   - rev: 1
     date: '2026-11-13'
-    note: 'Draft (1.14.0, Day 13 issue 5): TeleGeography''s map citation and geocoded data licence pages read; user-supplied only. Stays draft until
+    note: 'Draft (1.14.0): TeleGeography''s map citation and geocoded data licence pages read; user-supplied only. Stays draft until
       the licence terms for publication are read from an actual licence.'
   - rev: 2
     date: '2026-11-14'
@@ -100,6 +100,6 @@ maintenance:
       and redistribution for them. No data is bundled or fetched; the file stays theirs (user-supplied, provenance.library_entry).'
   - rev: 3
     date: '2026-11-23'
-    note: 'Fetched (3.7.0, Day 22 issue 7): the public cable-geo.json (756 KB) and landing-point-geo.json (362 KB) answered HTTP 200 on 2026-11-23;
+    note: 'Fetched (3.7.0): the public cable-geo.json (756 KB) and landing-point-geo.json (362 KB) answered HTTP 200 on 2026-11-23;
       delivery.mode fetch with delivery.files {cable, landing}. The licence pop-up still runs before the first fetch or map (licence_ack), so
       the rights question stays the person''s.'

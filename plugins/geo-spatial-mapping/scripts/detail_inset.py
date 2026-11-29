@@ -7,10 +7,10 @@
       detail: {on: true, subject: true}                             # or what the map is about (the message's layers, their highlight)
               position: lower-left    w_mm: 70    title: "Lumen Field"    pad: 0.25
       detail: {on: true, bbox: [...], layers: [cells, {id: streets, source: ..., role: lines}], opacity: 0.7,
-               basemap: {provider: carto-positron}, width: legend}          # 3.4.0 (Day 20 #23): its own layers, strength, ground and width
+               basemap: {provider: carto-positron}, width: legend}          # 3.4.0: its own layers, strength, ground and width
 
 The locator in the lower right says where the map is; a detail inset says what is at one spot on it, at a scale where it can be read.
-Day 15's stadium was a twentieth of a frame that also had to show three stations: with a detail inset the frame can keep the stations and
+a test map's stadium was a twentieth of a frame that also had to show three stations: with a detail inset the frame can keep the stations and
 the stadium is still seen. It is the map's own layers, drawn again by the same renderer in a smaller frame (so its type and symbols are the
 map's, not a shrunken copy), placed as a figure: labels keep clear of it, and every rebuild draws it again. Its window is outlined on the
 map. It carries its own scale bar; the title, legend, north arrow, logo and locator are the map's alone.
@@ -78,7 +78,7 @@ def window(plan, cfg: dict) -> tuple:
 
 
 def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
-    """-> {figure (an elements.figures item the plugin drew), window (display coordinates, as drawn), notes}. 3.4.0 (Day 20 #23): `layers`
+    """-> {figure (an elements.figures item the plugin drew), window (display coordinates, as drawn), notes}. 3.4.0: `layers`
     (the ids of the map's layers to draw in it, and layers of its own written inline), `opacity` (the strength of its data layers),
     `basemap` (its own ground, a tile provider for a street inset) and `width: legend` (as wide as the legend, so the two line up)."""
     import atlas
@@ -142,14 +142,14 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
         lpt = float((plan.tpl.get("fonts") or {}).get("label") or 7.0)
         lines, size, cut = title_lines(title, w_mm - 4.0, lpt)
         y = 1.6 + size * 0.3528
-        for ln in lines:                                    # 5.5.0 (D26-11): wrapped or set smaller to fit; never clipped at the inset's edge
+        for ln in lines:                                    # 5.5.0: wrapped or set smaller to fit; never clipped at the inset's edge
             inner += sd.text(2.0, y, ln, size, t["label"], weight=600, halo=t["label_halo"], halo_w=max(0.3, size * 0.3528 * 0.22))
             y += size * 0.3528 * 1.2
         if cut:
             findings.append({"id": "MAP-SPEC-005", "severity": "WARN", "detail": title,
                              "message": f"the detail inset's title does not fit in {w_mm:g} mm even on two lines at {size:g} pt; it was shortened. Give a shorter title or a wider inset (w_mm)"})
     own_ids = {x.get("id") for x in cfg.get("layers") or [] if isinstance(x, dict)}
-    # 5.5.0 (D26-11): the detail's own layers and its own ground are credited like the map's (source line, provenance, terms); a NAIP picture
+    # 5.5.0: the detail's own layers and its own ground are credited like the map's (source line, provenance, terms); a NAIP picture
     # drawn only in the inset appeared nowhere
     credit_layers = [l for l in sub.layers + list(getattr(sub, "helpers", None) or []) if l.id in own_ids]
     credit_basemap = [b for b in sub.basemap if b.get("entry") or b.get("record")] if isinstance(cfg.get("basemap"), dict) else []
@@ -161,7 +161,7 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
 
 
 def title_lines(title: str, room_mm: float, pt: float) -> tuple[list[str], float, bool]:
-    """5.5.0 (D26-11): the inset title in its room: as set, then up to 15% smaller, then on two lines, then shortened (said). -> (lines, pt, shortened)."""
+    """5.5.0: the inset title in its room: as set, then up to 15% smaller, then on two lines, then shortened (said). -> (lines, pt, shortened)."""
     import textmeasure as tm
     for size in (pt, round(pt * 0.92, 2), round(pt * 0.85, 2)):
         if tm.width_mm(title, size, weight=600) <= room_mm:
@@ -189,7 +189,7 @@ LAST_NAME_RECT: dict = {"rect": None}       # where the last window name was put
 
 
 def window_outline(frame, win: tuple, t: dict, title: str | None = None, label_pt: float = 7.0, avoid: list | None = None) -> str:
-    """The detail's window on the map: a thin frame in the label ink over a halo of the ground. 5.11.0 (J13, Day 28 #20): it carries the
+    """The detail's window on the map: a thin frame in the label ink over a halo of the ground. 5.11.0 (J13): it carries the
     inset's name, just above its upper left corner (below it when the window touches the top of the map), so the two are read as one."""
     import numpy as np
     xs, ys = frame.to_mm(np.array([win[0], win[2]]), np.array([win[3], win[1]]))
@@ -212,7 +212,7 @@ def window_outline(frame, win: tuple, t: dict, title: str | None = None, label_p
         tw = tm.width_mm(txt, size, weight=600)
         asc = size * 0.3528
         # above the window, then below it, each from its left and its right edge: the first place inside the map and clear of `avoid`
-        # (the callout boxes; Day 28's check put the name under the SoDo callout)
+        # (the callout boxes)
         spots = [(x0, y0 - 0.9), (x1 - tw, y0 - 0.9), (x0, y1 + asc + 0.9), (x1 - tw, y1 + asc + 0.9)]
         pick = None
         for tx, ty in spots:

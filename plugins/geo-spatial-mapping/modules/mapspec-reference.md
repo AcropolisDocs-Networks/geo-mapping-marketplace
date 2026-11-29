@@ -287,7 +287,7 @@ layers:
 labels: [{layer: sites, field: site_id}]
 ```
 
-The vegetation picture under the power lines (the Day 2 map, one spec away):
+The vegetation picture under the power lines (one spec away):
 
 ```yaml
 layers:
@@ -316,7 +316,7 @@ built-up ground out), cells above `threshold` (0) as polygons, patches under `mi
 `water_km2_seen` (the share the picture covers: a cloud is not dry ground). `raster:` may be a one-band index GeoTIFF (imagery.py fetch
 --product ndwi). Dry ground since a baseline is a `difference` of two water layers.
 
-5.5.0 (Day 26): `palette: brand_neutral` is the short form of `palette: {name: brand_neutral}`, and an unclassed line or point layer honours
+5.5.0: `palette: brand_neutral` is the short form of `palette: {name: brand_neutral}`, and an unclassed line or point layer honours
 it. `@brand.accent` is the same colour as `@brand.categorical.0` in the acropolisdocs brand: two classes of one layer that resolve to one colour,
 or closer than 10 apart, raise MAP-CART-044 (and the two largest categories closer than 20 under colour-vision simulation). A layer's
 `legend: {on: false}` leaves it out of the key (as `include: false`). `classification: {measure: true}` says the value is a measure with a unit,

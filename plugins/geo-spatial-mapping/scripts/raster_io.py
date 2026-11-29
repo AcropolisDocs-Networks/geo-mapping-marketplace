@@ -587,7 +587,7 @@ CAST_MAX_STEPS = 4000           # a march never runs past this many cells toward
 
 
 def cast_shadows(dem, transform, azimuth: float, altitude: float, z_factor: float = 1.0, *, crs=None, lat=None, soften_px: float = 1.2) -> np.ndarray:
-    """1.19.0 (Day 17 issue B1): cast shadow, 0 (in the sun) to 1 (in a shadow thrown by higher ground toward the sun), by a march from every
+    """1.19.0: cast shadow, 0 (in the sun) to 1 (in a shadow thrown by higher ground toward the sun), by a march from every
     cell toward the sun: a cell is shaded when any cell along that line stands above the ray rising from it at `altitude`. The march runs one
     cell a step, only as far as the DEM's relief can throw a shadow (relief / tan(altitude)), and the edge is softened by `soften_px` (Gaussian)
     so the shadow line does not stair-step. Nodata is nan."""

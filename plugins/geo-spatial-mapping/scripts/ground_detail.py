@@ -202,7 +202,7 @@ def _land_split(window_ll, margin_deg: float = 0.02):
 
 def us_holds(window_ll) -> bool:
     """Whether the window's land lies wholly inside the United States (TIGER's coverage): the 10m land of the window, less the US states with
-    a 2 km margin, under 0.5 percent of it. 1.14.0 (Day 11 issue 3): the land decides, not a grid of sample points. 1.13 first asked
+    a 2 km margin, under 0.5 percent of it. 1.14.0: the land decides, not a grid of sample points. 1.13 first asked
     geo_locale.countries_in, whose corner point in the Strait of Juan de Fuca read as Canada, and refused TIGER for a Puget Sound map whose
     land outside the US was 0.4 percent."""
     land, outside = _land_split(window_ll)
@@ -384,7 +384,7 @@ def window_of_spec(spec: str):
 
 
 def fetch_spec_layers(spec_path: str, refresh: bool = False) -> list[dict]:
-    """2.1.0 (Day 19 issue 6): the library layers a MapSpec uses that are fetched on demand, fetched in the same step as the ground, so the
+    """2.1.0: the library layers a MapSpec uses that are fetched on demand, fetched in the same step as the ground, so the
     build does not stop once per uncached layer. -> one record per file: {layer, entry, variant, status, error?}."""
     import gmap_common as gc_
     import map_plan as mp
@@ -448,7 +448,7 @@ def main(argv=None) -> int:
             print("ground_detail: give --spec MAP.yaml or --bbox=W,S,E,N", file=sys.stderr)
             return gc.EXIT_USAGE
         if a.spec and a.cmd == "prepare" and not os.environ.get("GEO_MAPPING_HOME"):
-            # 1.14.0 (Day 11 issue 5): the ground for a MapSpec is kept beside it, so its build finds it from any folder
+            # 1.14.0: the ground for a MapSpec is kept beside it, so its build finds it from any folder
             with gc.outputs_in(Path(a.spec).resolve().parent) as od:
                 res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None)
                 res["cache"] = str(od / "cache")

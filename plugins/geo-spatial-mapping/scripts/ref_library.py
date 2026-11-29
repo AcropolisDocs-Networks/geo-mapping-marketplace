@@ -242,7 +242,7 @@ def main(argv=None) -> int:
     words_ = list(a.id or [])
     a.id = words_[0] if words_ else None
     if a.op == "search":
-        # 1.14.0 (Day 13 issue 5): keyword search of the library without reading every entry by hand (1,274 lines of `list` and grep)
+        # 1.14.0: keyword search of the library without reading every entry by hand (1,274 lines of `list` and grep)
         if not words_:
             print("search needs words, e.g. ref_library.py search submarine cable", file=sys.stderr)
             return gc.EXIT_USAGE

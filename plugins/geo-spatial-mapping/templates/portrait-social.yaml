@@ -1,7 +1,7 @@
 name: portrait-social
 label: Portrait social graphic, 4:5 (8 x 10 in, 1080 x 1350 px at 135 dpi)
 kind: social
-# 1.2.0 (Days 3, 4 and 9): a tall subject (a city, Arizona, California, a corridor) filled a third to a half of the square sheet. 4:5 is the tallest
+# 1.2.0: a tall subject (a city, Arizona, California, a corridor) filled a third to a half of the square sheet. 4:5 is the tallest
 # picture X, Instagram and LinkedIn show in the feed without cropping. The same elements, fonts and footer as square-social, in a taller frame.
 size_mm: [203.2, 254]
 margin_mm: 8

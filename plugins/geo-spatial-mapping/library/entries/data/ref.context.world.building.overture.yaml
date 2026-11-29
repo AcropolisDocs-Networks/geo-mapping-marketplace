@@ -57,7 +57,7 @@ delivery:
     are 700 to 800 MB each, so read a window, not the files: overture_io.py read --release 2026-10-21.0 --theme buildings --type building --bbox=W,S,E,N
     --out F.parquet (anonymous HTTPS range requests, no AWS keys; the row groups and features whose bbox MEETS the window, so a long feature that crosses
     its edge is kept). A query of your own must use the overlap test (bbox.xmin <= E AND bbox.xmax >= W AND bbox.ymin <= N AND bbox.ymax >= S): an
-    "inside the window" filter dropped 6 of 11 light-rail segments on Day 15. Roads are --theme transportation --type segment, piers --theme base --type
+    "inside the window" filter dropped 6 of 11 light-rail segments in a Seattle test. Roads are --theme transportation --type segment, piers --theme base --type
     infrastructure.'
   columns:
   - id
@@ -100,8 +100,7 @@ maintenance:
     note: Verified the S3 release listing on 2026-11-04 and recorded the bbox-filtered read pattern.
   - rev: 3
     date: '2026-11-15'
-    note: 'The read route is overture_io.py (anonymous HTTPS, bbox overlap); the inside-the-window filter this note used to show is replaced (1.16.0, Day 15
-      issues 7 and 15).'
+    note: 'The read route is overture_io.py (anonymous HTTPS, bbox overlap); the inside-the-window filter this note used to show is replaced (1.16.0).'
   - rev: 2
     date: '2026-11-09'
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'

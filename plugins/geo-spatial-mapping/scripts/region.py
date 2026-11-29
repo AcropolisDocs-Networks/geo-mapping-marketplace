@@ -166,7 +166,7 @@ def admin_shape(code: str, base: Path | None = None):
         raise RegionError(f"region admin code '{code}' is not ISO 3166 (KE, US-WA, DE-BY)")
     if code.startswith("US-") and len(code) == 5:
         cn, src_name = _finer_us_counties()
-        if "library cache" in src_name:            # the finer counties, dissolved, when cached (Day 20 Washington: 37,652 cells)
+        if "library cache" in src_name:            # the finer counties, dissolved, when cached (652 cells)
             hit = cn[cn["STUSPS"] == code[3:]]
             if len(hit):
                 st_name = _basemap(US_STATES)
@@ -197,12 +197,11 @@ def admin_shape(code: str, base: Path | None = None):
 FINER_COUNTIES = "ref.boundary.us.county.cb500k"
 
 
-_FALLBACK: list = []          # 3.4.0 (Day 20 #16): why the finer counties were not used, read once per resolve()
+_FALLBACK: list = []          # 3.4.0: why the finer counties were not used, read once per resolve()
 
 
 def _finer_us_counties():
-    """US counties at 1:500,000 (the library's cb500k entry), fetched into the library cache on first use (one file, about 3 MB; 3.4.0, Day
-    20 #16: 3.0.0 used them only when cached, so cell counts changed silently from 38,409 to 37,652), else the bundled ones with a reason in
+    """US counties at 1:500,000 (the library's cb500k entry), fetched into the library cache on first use (one file, about 3 MB, 3.4.0, so cell counts changed silently from 38, 409 to 37, 652), else the bundled ones with a reason in
     _FALLBACK that resolve() turns into MAP-REG-004."""
     try:
         import ref_fetch
@@ -434,7 +433,7 @@ US_PLACE_ENTRY = "ref.boundary.us.place.cb500k"
 
 
 def us_place_outline(name: str, state: str, *, fetch: bool = True):
-    """5.5.0 (D26-08): a US town's own outline (an incorporated place or CDP, Census 1:500,000) by name and state postal code, or None. Read
+    """5.5.0: a US town's own outline (an incorporated place or CDP, Census 1:500,000) by name and state postal code, or None. Read
     from the library cache (fetched once when it is not there and the network allows). A town is framed and masked by its outline, not by
     a 10 km circle round its GeoNames point."""
     try:
@@ -624,7 +623,7 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     if "place" in block and town is not None and str(town.get("where") or "").startswith("US-"):
         outline = us_place_outline(town["name"], str(town["where"])[3:])
     if "place" in block and town is not None and outline is not None:
-        # 5.5.0 (D26-08): a US town is its Census place outline (incorporated place or CDP): framed and masked by it, no circle
+        # 5.5.0: a US town is its Census place outline (incorporated place or CDP): framed and masked by it, no circle
         geoms.append(outline)
         sources.append("US Census Bureau, cartographic boundary places (1:500,000)")
         name = town["name"]
@@ -712,7 +711,7 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     reg = Region(geometry=geom, name=str(block.get("name") or name), definition=str(definition), sources=list(dict.fromkeys(sources)),
                  notes=notes, members=members)
     _partitions(reg)
-    for sev, why in dict.fromkeys(_FALLBACK):                 # 3.4.0 (Day 20 #16): never a silent coarse outline
+    for sev, why in dict.fromkeys(_FALLBACK):                 # 3.4.0: never a silent coarse outline
         reg.findings.append({"id": "MAP-REG-004", "severity": "WARN" if sev == "WARN" else "INFO", "message": f"region {reg.name}: {why}, so its US outline comes from the bundled "
                              "coarser counties and an H3 grid completed to it counts cells differently (Washington: 38,409 instead of 37,652); "
                              f"run ref_fetch.py fetch {FINER_COUNTIES} on a computer with network, then build again"})

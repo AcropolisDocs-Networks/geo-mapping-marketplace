@@ -38,12 +38,12 @@ tags:
   quality:
   - community
 use_when:
-- 'A historical map that needs the boundaries of one date (the 1861 western territories of Day 6): hist_fetch.py fetch --as-of 1861-10-24 --bbox=... --admin-level
+- 'A historical map that needs the boundaries of one date: hist_fetch.py fetch --as-of 1861-10-24 --bbox=... --admin-level
   4.'
 avoid_when:
 - 'Bulk or nationwide pulls: the Overpass instance is a shared service; the daily planet file (planet.openhistoricalmap.org) is the bulk route.'
 - 'Places OHM has not mapped for that date: coverage is uneven (MAP-HIST-001 says so; use modern boundaries with a note).'
-- 'Newberry Atlas of Historical County Boundaries: CC BY-NC-SA, non-commercial, so not usable for a business brand (and its download moved, Day 6).'
+- 'Newberry Atlas of Historical County Boundaries: CC BY-NC-SA, non-commercial, so not usable for a business brand (and its download moved).'
 - 'IPUMS NHGIS: registration and limits on redistribution; a person may supply their own NHGIS files as source: file.'
 join:
   key: ohm_id
