@@ -364,7 +364,9 @@ ink. The build measures the subject's share of the picture's attention (`report.
 stronger (wider, the ground at 60%, context and supporting layers at 75%) and says both numbers; `style.subject_boost: strong` asks for that at
 once. The title and subtitle never sit over the data: the map is set below them when that costs it under a fifth of its size, else MAP-CART-045
 says so (`extent.fit: overlay` or `fixed` keeps the frame). A metro locator (a town with the counties round it) names its state in a corner and the one or
-two largest cities outside the box (`inset_map: {names: false}` leaves them off).
+two largest cities outside the box (`inset_map: {names: false}` leaves them off). 5.16.0: `inset_map: {place: "Seattle, WA"}` frames
+the locator on that US place's Census outline (today's limits), outlined and named, for a neighbourhood or an old-town map.
+Under the sketch and ink packs an area layer's fill is hatched; `symbol: {hatch: false}` keeps it solid (a wharf's deck over the water) (5.16.0).
 
 5.7.0, what a map is: everything within its border. The title and subtitle, the logo, the legend, the locator, the north arrow, the
 scale bar, callouts, figures and the confidentiality banner are drawn inside the map frame; outside it there is only the credits' small print

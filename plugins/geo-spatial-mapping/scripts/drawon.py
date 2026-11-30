@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""drawon: a finished map drawn line by line, as if by a fast hand with a pen (5.16.0).
+
+    map_export.py --draw MAP.svg --out DIR [--timeline T.yaml] [--duration 40] [--size 1920x1080] [--fps 25] [--formats mp4,html,gif]
+    drawon.py MAP.svg --out DIR [...]                    (the same)
+
+The map is built first, in any pack (the `ink` pack is made for it): what is drawn is the map exactly as it was built, never a second
+drawing of the data. The SVG is put in one self-contained page with a small player, and the draw is a pure function of the time
+(`gmSeek(t)`), so the page plays it live and the capture (Playwright Chromium, one screenshot per frame) gives the same frames every run.
+
+How each part of the map is drawn (a phase is a selector over the sheet's groups and a way of drawing):
+  instant  there from the first frame (the paper)
+  fade     comes up over its share of the time (the pencil guides, the logo, the credits)
+  stroke   every stroked line is drawn along its length (stroke-dasharray), one after another, the pen moving to the nearest next line;
+           a line with a fill (a hatched building, a block) gets its fill when its outline closes
+  fill     a fill with no outline is laid down by a sweep along the hatching direction (the water, a wash)
+  wipe     text and boxes are written from left to right, one after another (names, title, legend, callouts)
+A phase's share of the time follows how much it holds (ink length for strokes, width for writing), with a floor; within a phase the hand
+speeds up (ease, `speed_up`), so it reads as fast and sure. The pen is a plain fineliner drawn in the page, its tip on the line being drawn;
+it is hidden in fades and in the closing hold. The timeline's `draw:` key changes any of it:
+
+    draw:
+      duration: 40          # seconds, the hold included (at most 45 by default: max_s)
+      hold: 4               # the finished map held at the end
+      pen: on
+      pen_scale: 0.6        # the pen's length as a share of a sixth of the sheet's width
+      rest_s: 0.8           # what no phase names fades in last over this long
+      poster_s: 1.0         # the finished map shown first for this long (a feed's thumbnail is the first frame), then drawn; 0: none
+      speed_up: 1.5         # 1 = an even pace; above 1 each phase starts slowly and races to its end
+      phases:               # in order; the defaults (DEFAULT_PHASES) when left out
+        - {name: paper, select: ".gm-page, .gm-frame-bg, .gm-paper", kind: instant}
+        - {name: shore, select: "#gm-layer-shore", kind: stroke, weight: 1.5}
+
+The hidden accreditation goes into the MP4 metadata, never into a frame; output_lint.check_mp4 reads the file back.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "lints"))
+import gmap_common as gc  # noqa: E402
+
+FPS = 25
+MAX_S = 45.0
+SIZES = {"1920x1080": (1920, 1080), "1280x720": (1280, 720), "3840x2160": (3840, 2160), "1080x1080": (1080, 1080), "1080x1350": (1080, 1350)}
+
+# The default order, as a person draws a map: page, pencil guides, frame, the shore and ground, context, the data layers in the order the
+# sheet stacks them, then the names, and the furniture last. `layers` is filled in from the sheet (every gm-layer-* group, in order).
+DEFAULT_PHASES = [
+    {"name": "paper", "select": ".gm-page, .gm-frame-bg, .gm-paper, [class*='gm-paper']", "kind": "instant"},
+    {"name": "pencil", "select": ".gm-grid, [class*='gm-grid']", "kind": "fade", "seconds": 1.2},
+    {"name": "frame", "select": ".gm-neatline, .gm-border", "kind": "stroke", "seconds": 1.2},
+    {"name": "ground", "select": ".gm-base", "kind": "stroke", "weight": 1.2},
+    {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.0},
+    {"name": "names", "select": ".gm-names, .gm-labels", "kind": "wipe", "weight": 0.9},
+    {"name": "callouts", "select": ".gm-callout", "kind": "wipe", "weight": 0.4},
+    {"name": "title", "select": ".gm-title", "kind": "wipe", "seconds": 2.2},
+    {"name": "legend", "select": ".gm-legend", "kind": "wipe", "seconds": 2.0},
+    {"name": "furniture", "select": ".gm-north, .gm-scalebar, .gm-inset", "kind": "stroke", "seconds": 2.0},
+    {"name": "logo", "select": ".gm-logo, .gm-footer, .gm-provider-logo", "kind": "fade", "seconds": 0.8},
+]
+KINDS = ("instant", "fade", "stroke", "fill", "wipe")
+
+
+class DrawError(ValueError):
+    pass
+
+
+def load_draw(timeline) -> dict:
+    """The `draw:` key of a timeline (a path, a YAML string or a dict), with the defaults filled in and checked."""
+    import yaml
+    d: dict = {}
+    if isinstance(timeline, dict):
+        d = timeline
+    elif timeline:
+        p = Path(str(timeline))
+        d = yaml.safe_load(p.read_text(encoding="utf-8") if p.is_file() else str(timeline)) or {}
+    d = dict(d.get("draw") or d) if isinstance(d, dict) else {}
+    out = {"duration": float(d.get("duration", 40)), "hold": float(d.get("hold", 4)), "pen": d.get("pen", True) not in (False, "off", "no"),
+           "speed_up": float(d.get("speed_up", 1.5)), "max_s": float(d.get("max_s", MAX_S)), "phases": d.get("phases") or DEFAULT_PHASES,
+           "pen_scale": float(d.get("pen_scale", 0.6)), "rest_s": float(d.get("rest_s", 0.8)),
+           "poster_s": float(d.get("poster_s", 0.0))}
+    if not (5 <= out["duration"] <= out["max_s"]):
+        raise DrawError(f"duration {out['duration']:g} s is outside 5 to {out['max_s']:g} s (max_s)")
+    if not (0 <= out["hold"] < out["duration"] - 3):
+        raise DrawError("hold is 0 or more and leaves at least 3 s to draw")
+    if not (0.5 <= out["speed_up"] <= 4):
+        raise DrawError("speed_up is 0.5 to 4")
+    if not (0.2 <= out["pen_scale"] <= 2) or not (0 <= out["rest_s"] <= 5):
+        raise DrawError("pen_scale is 0.2 to 2 and rest_s 0 to 5 seconds")
+    if not (0 <= out["poster_s"] <= 5) or out["duration"] - out["hold"] - out["poster_s"] < 3:
+        raise DrawError("poster_s is 0 to 5 seconds and, with the hold, leaves at least 3 s to draw")
+    for ph in out["phases"]:
+        if not isinstance(ph, dict) or not ph.get("select") or ph.get("kind") not in KINDS:
+            raise DrawError(f"a phase needs select and kind ({', '.join(KINDS)}): {ph}")
+    return out
+
+
+def prepare_svg(svg_text: str) -> tuple[str, list[str]]:
+    """The sheet ready to draw: open stroked paths with several parts are split into one path a part (so the pen goes part by part, nearest
+    first); the ids of the layer groups, in stacking order, for `@layers`."""
+    from lxml import etree
+    ns = "{http://www.w3.org/2000/svg}"
+    parser = etree.XMLParser(huge_tree=True, remove_blank_text=False)
+    root = etree.fromstring(svg_text.encode("utf-8"), parser)
+    layers = [g.get("id") for g in root.iter(f"{ns}g") if (g.get("id") or "").startswith("gm-layer-")]
+    split = 0
+    for p in list(root.iter(f"{ns}path")):
+        d = p.get("d") or ""
+        if d.count("M") < 2 or _filled(p):
+            continue
+        parts = [m for m in re.split(r"(?=M)", d) if m.strip()]
+        if len(parts) < 2 or len(parts) > 4000:
+            continue
+        par = p.getparent()
+        i = par.index(p)
+        for k, part in enumerate(parts):
+            q = etree.Element(p.tag, dict(p.attrib))
+            q.set("d", part)
+            if p.get("id"):
+                q.set("id", f"{p.get('id')}-{k}")
+            par.insert(i + k, q)
+        par.remove(p)
+        split += 1
+    return etree.tostring(root, encoding="unicode"), layers
+
+
+def _filled(el) -> bool:
+    f = el.get("fill")
+    a = el.getparent()
+    while f is None and a is not None:
+        f = a.get("fill")
+        a = a.getparent()
+    return f not in (None, "none", "transparent")
+
+
+PEN_SVG = """<g id="gm-pen" style="display:none" pointer-events="none"><g id="gm-pen-r">
+<path d="M1.2 -0.6 L46 -26 L49 -20.5 L4.2 5.2 Z" fill="rgb(29,28,34)" fill-opacity="0.16" transform="translate(3 4)"/>
+<path d="M0 0 L3.2 -4.6 L6.4 -2.8 Z" fill="rgb(43,42,49)"/>
+<path d="M3.2 -4.6 L9.6 -8.3 L12.1 -3.9 L6.4 -2.8 Z" fill="rgb(154,160,168)"/>
+<path d="M9.6 -8.3 L46 -29.3 L49.2 -23.8 L12.1 -3.9 Z" fill="rgb(51,50,59)"/>
+<path d="M10.5 -7.4 L45.6 -27.6 L46.5 -26 L11.4 -5.8 Z" fill="rgb(255,255,255)" fill-opacity="0.18"/>
+<path d="M30 -18.5 L41 -24.8 L43.3 -20.8 L32.3 -14.5 Z" fill="rgb(85,84,94)"/>
+</g></g>"""
+
+PLAYER_JS = r"""
+(function(){
+const CFG = __CFG__;
+const svg = document.querySelector('#gm-sheet svg');
+const pen = svg.querySelector('#gm-pen'), penR = svg.querySelector('#gm-pen-r');
+const vb = svg.viewBox.baseVal;
+const pg = svg.querySelector('.gm-page'); if (pg) document.documentElement.style.setProperty('--gm-page', getComputedStyle(pg).fill);
+penR.setAttribute('transform', 'scale(' + (vb.width / 340 * CFG.pen_scale) + ')');
+const rootInv = svg.querySelector('#gm-pen').getCTM().inverse();
+function sel(s){
+  if (s === '@layers') return CFG.layers.map(id => svg.getElementById(id)).filter(Boolean);
+  try { return Array.from(svg.querySelectorAll(s)); } catch(e) { return []; }
+}
+const claimed = new Set();
+function drawables(groups, kind){
+  const out = [];
+  const leaf = 'path,line,polyline,polygon,rect,circle,ellipse';
+  for (const g of groups){
+    if (claimed.has(g)) continue;
+    let items;
+    if (kind === 'stroke' || kind === 'fill'){
+      items = g.matches(leaf) ? [g] : Array.from(g.querySelectorAll(leaf));
+      items = items.filter(e => !e.closest('defs,pattern,clipPath,mask,symbol,#gm-pen'));
+    } else if (kind === 'wipe'){
+      const kids = Array.from(g.children).filter(e => !e.matches('defs,title,desc'));
+      items = kids.length > 1 && kids.length < 4000 ? kids : [g];
+    } else items = [g];
+    for (const e of items){ if (!claimed.has(e)){ claimed.add(e); out.push(e); } }
+  }
+  return out;
+}
+function bbox(e){ try { return e.getBBox(); } catch(_) { return {x:0,y:0,width:0,height:0}; } }
+function toRoot(e, x, y){
+  const m = rootInv.multiply(e.getCTM());
+  return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f, Math.hypot(m.a, m.b)];
+}
+// ---- build the units of every phase
+const phases = [];
+for (const ph of CFG.phases){
+  const groups = sel(ph.select);
+  const els = drawables(groups, ph.kind);
+  const units = [];
+  for (const e of els){
+    const cs = getComputedStyle(e);
+    if (cs.display === 'none') continue;
+    let kind = ph.kind;
+    let len = 0, b = null;
+    const stroked = cs.stroke && cs.stroke !== 'none' && parseFloat(cs.strokeWidth) > 0;
+    const filled = cs.fill && cs.fill !== 'none';
+    if (kind === 'stroke' && !stroked) kind = filled ? 'fill' : 'skip';
+    if (kind === 'skip') continue;
+    if (kind === 'stroke'){
+      try { len = e.getTotalLength(); } catch(_) { len = 0; }
+      if (!(len > 0)) { kind = filled ? 'fill' : 'fade'; }
+    }
+    b = bbox(e);
+    const [rx, ry, sc] = toRoot(e, b.x, b.y);
+    const w = Math.max(b.width * sc, 0.01), h = Math.max(b.height * sc, 0.01);
+    let size;
+    if (kind === 'stroke') size = len * sc;
+    else if (kind === 'wipe') size = w + 2;
+    else if (kind === 'fill') size = Math.sqrt(w * h) * 2;
+    else size = 1;
+    let sx = rx, sy = ry, ex = rx + w, ey = ry + h;
+    if (kind === 'stroke'){
+      const p0 = e.getPointAtLength(0), p1 = e.getPointAtLength(len);
+      [sx, sy] = toRoot(e, p0.x, p0.y); [ex, ey] = toRoot(e, p1.x, p1.y);
+    } else if (kind === 'wipe'){ sx = rx; sy = ry + h * 0.6; ex = rx + w; ey = sy; }
+    units.push({e, kind, len, size, b, filled, sx, sy, ex, ey, state: -1,
+                fo: e.style.fillOpacity, op: e.style.opacity});
+  }
+  // the pen goes to the nearest next line (greedy), stroke phases only
+  if (ph.kind === 'stroke' && units.length > 1 && units.length < 6000){
+    const left = units.slice(), ord = [];
+    let cur = left.reduce((a, u) => (u.sx + u.sy < a.sx + a.sy ? u : a), left[0]);
+    while (left.length){
+      left.splice(left.indexOf(cur), 1); ord.push(cur);
+      let best = null, bd = Infinity;
+      for (const u of left){ const d = (u.sx - cur.ex) ** 2 + (u.sy - cur.ey) ** 2; if (d < bd){ bd = d; best = u; } }
+      cur = best;
+    }
+    units.splice(0, units.length, ...ord);
+  } else if (ph.kind === 'wipe' && units.length > 1){
+    units.sort((a, b) => (Math.round(a.sy / 12) - Math.round(b.sy / 12)) || (a.sx - b.sx));
+  }
+  const total = units.reduce((s, u) => s + u.size, 0);
+  phases.push({...ph, units, total});
+}
+// ---- whatever no phase named (a number of the scale bar, a name in the locator) comes up with the last phase, never there from the start
+(function(){
+  const rest = [];
+  const inClaimed = e => { for (let a = e; a && a !== svg; a = a.parentElement) if (claimed.has(a)) return true; return false; };
+  for (const e of svg.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse,text,image,use')){
+    if (e.closest('defs,pattern,clipPath,mask,symbol,#gm-pen') || inClaimed(e)) continue;
+    rest.push({e, kind: 'fade', len: 0, size: 1, b: null, filled: false, sx: 0, sy: 0, ex: 0, ey: 0, state: -1, fo: e.style.fillOpacity, op: e.style.opacity});
+  }
+  if (rest.length) phases.push({name: 'the rest', kind: 'fade', seconds: CFG.rest_s, units: rest, total: rest.length});
+})();
+// ---- time: fixed seconds first, then the rest by weight x ink (a floor of 0.8 s), in order
+const lead = CFG.poster_s || 0;                 // the finished map first (the thumbnail a feed shows), then the drawing
+const drawS = CFG.duration - CFG.hold - lead;
+let fixed = 0, wsum = 0;
+for (const p of phases){
+  if (!p.units.length) { p.secs = 0; continue; }
+  if (p.kind === 'instant') { p.secs = 0; continue; }
+  if (p.seconds != null) { p.secs = +p.seconds; fixed += p.secs; continue; }
+  p.w = (p.weight != null ? +p.weight : 1) * Math.sqrt(p.total + 1); wsum += p.w;
+}
+const free = Math.max(drawS - fixed, 1);
+for (const p of phases) if (p.w != null) p.secs = Math.max(0.8, free * p.w / wsum);
+const sum = phases.reduce((s, p) => s + (p.secs || 0), 0), k = drawS / Math.max(sum, 1e-6);
+let t0 = 0;
+for (const p of phases){
+  p.t0 = t0; p.secs = (p.secs || 0) * k; t0 += p.secs;
+  let c = 0;
+  for (const u of p.units){ u.a = c / (p.total || 1); c += u.size; u.z = c / (p.total || 1); }
+}
+const ease = x => CFG.speed_up === 1 ? x : (CFG.speed_up > 1 ? Math.pow(x, CFG.speed_up) : 1 - Math.pow(1 - x, 1 / CFG.speed_up));
+// progress through a phase is eased so the hand starts sure and races to the end: the phase's units are laid along the eased curve
+function inv(y){ // x such that ease(x) = y, by bisection (monotone)
+  let lo = 0, hi = 1; for (let i = 0; i < 30; i++){ const m = (lo + hi) / 2; if (ease(m) < y) lo = m; else hi = m; } return (lo + hi) / 2;
+}
+for (const p of phases) for (const u of p.units){ u.ta = p.t0 + p.secs * (1 - inv(1 - u.a)); u.tz = p.t0 + p.secs * (1 - inv(1 - u.z)); }
+// ---- clip rects for wipes and fills (one per unit, made once)
+const NS = 'http://www.w3.org/2000/svg';
+let defs = svg.querySelector('defs'); if (!defs){ defs = document.createElementNS(NS, 'defs'); svg.insertBefore(defs, svg.firstChild); }
+let cid = 0;
+for (const p of phases) for (const u of p.units){
+  if (u.kind === 'wipe' || u.kind === 'fill'){
+    const cp = document.createElementNS(NS, 'clipPath'); cp.setAttribute('id', 'gm-dc' + (cid++));
+    cp.setAttribute('clipPathUnits', 'objectBoundingBox');
+    const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', -0.02); r.setAttribute('y', -0.3); r.setAttribute('height', 1.6); r.setAttribute('width', 0);
+    if (u.kind === 'fill') r.setAttribute('transform', 'skewX(-30)');
+    cp.appendChild(r); defs.appendChild(cp); u.clip = r; u.cid = cp.id;
+  }
+  if (u.kind === 'stroke'){ u.e.style.strokeDasharray = u.len + ' ' + (u.len + 1); }
+}
+function setUnit(u, t){
+  const s = t < u.ta ? 0 : (t >= u.tz ? 2 : 1);
+  if (s === 0){
+    if (u.state !== 0){ u.e.style.opacity = '0'; u.state = 0; }
+    return null;
+  }
+  const f = s === 2 ? 1 : (t - u.ta) / Math.max(u.tz - u.ta, 1e-6);
+  if (u.state === 0 || u.state === -1) u.e.style.opacity = u.op || '';
+  u.state = s;
+  if (u.kind === 'stroke'){
+    u.e.style.strokeDashoffset = String(u.len * (1 - f));
+    if (u.filled) u.e.style.fillOpacity = s === 2 ? (u.fo || '') : '0';
+    if (s === 1){ const p = u.e.getPointAtLength(u.len * f); return toRoot(u.e, p.x, p.y); }
+  } else if (u.kind === 'wipe' || u.kind === 'fill'){
+    if (s === 2){ u.e.removeAttribute('clip-path'); }
+    else { u.e.setAttribute('clip-path', 'url(#' + u.cid + ')'); u.clip.setAttribute('width', (f * (u.kind === 'fill' ? 1.7 : 1.04)).toFixed(4)); }
+    if (s === 1) return [u.sx + (u.ex - u.sx) * f, u.kind === 'fill' ? u.sy + (u.ey - u.sy) * f : u.sy];
+  } else if (u.kind === 'fade'){
+    u.e.style.opacity = s === 2 ? (u.op || '') : String(f);
+  }
+  return null;
+}
+let last = -1;
+window.gmSeek = function(t0){
+  const t = t0 < lead ? 1e9 : t0 - lead;
+  let tip = null;
+  for (const p of phases){
+    for (const u of p.units){
+      if (p.kind === 'instant'){ if (u.state !== 2){ u.e.style.opacity = u.op || ''; u.state = 2; } continue; }
+      const r = setUnit(u, t); if (r) tip = r;
+    }
+  }
+  if (CFG.pen && tip && t < drawS){ pen.style.display = ''; pen.setAttribute('transform', 'translate(' + tip[0].toFixed(2) + ' ' + tip[1].toFixed(2) + ')'); }
+  else pen.style.display = 'none';
+  last = t; return true;
+};
+window.gmInfo = function(){
+  return {duration: CFG.duration, hold: CFG.hold, phases: phases.map(p => ({name: p.name, kind: p.kind, units: p.units.length, t0: +p.t0.toFixed(2), secs: +p.secs.toFixed(2)}))};
+};
+gmSeek(0);
+if (!CFG.capture){
+  let start = null;
+  const btn = document.getElementById('gm-replay');
+  function tick(ts){ if (start === null) start = ts; const t = (ts - start) / 1000; gmSeek(Math.min(t, CFG.duration)); if (t < CFG.duration) requestAnimationFrame(tick); else btn.style.display = ''; }
+  btn.onclick = () => { btn.style.display = 'none'; start = null; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+})();
+"""
+
+
+def page_html(svg_text: str, cfg: dict, title: str, size: tuple[int, int], capture: bool = False) -> str:
+    """The self-contained draw page: the prepared sheet, the pen and the player."""
+    svg2, layers = prepare_svg(svg_text)
+    svg2 = re.sub(r"</svg>\s*$", PEN_SVG + "</svg>", svg2.strip())
+    svg2 = re.sub(r"<svg\b([^>]*?)\swidth=\"[^\"]*\"", r"<svg\1", svg2, count=1)
+    svg2 = re.sub(r"<svg\b([^>]*?)\sheight=\"[^\"]*\"", r"<svg\1", svg2, count=1)
+    js_cfg = {**cfg, "layers": layers, "capture": capture}
+    w, h = size
+    css = ("html,body{margin:0;height:100%;background:var(--gm-page,white)}#gm-sheet{width:100vw;height:100vh;display:flex;align-items:center;"
+           "justify-content:center}#gm-sheet svg{width:100%;height:100%}#gm-replay{position:fixed;right:16px;bottom:16px;font:14px system-ui;"
+           "padding:6px 12px;border:1px solid currentColor;background:white;border-radius:4px;cursor:pointer}")
+    if capture:
+        css += f"html,body{{width:{w}px;height:{h}px;overflow:hidden}}#gm-sheet{{width:{w}px;height:{h}px}}"
+    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>{_esc(title)}</title><style>{css}</style></head><body><div id=\"gm-sheet\">{svg2}</div>"
+            "<button id=\"gm-replay\" style=\"display:none\">Draw again</button>"
+            f"<script>{PLAYER_JS.replace('__CFG__', json.dumps(js_cfg))}</script></body></html>")
+
+
+def _esc(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def capture(html_path: Path, frames_dir: Path, size: tuple[int, int], duration: float, fps: int = FPS, progress=None) -> dict:
+    """One PNG a frame from the page in capture mode (Playwright Chromium). Frames already in frames_dir for the same page are kept."""
+    from playwright.sync_api import sync_playwright
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    import hashlib
+    key = hashlib.sha256(html_path.read_bytes()).hexdigest()[:16]
+    man_p = frames_dir / "manifest.json"
+    man = json.loads(man_p.read_text(encoding="utf-8")) if man_p.is_file() else {}
+    if man.get("key") != key:
+        for f in frames_dir.glob("f*.png"):
+            f.unlink()
+        man = {"key": key}
+    n = int(round(duration * fps))
+    w, h = size
+    t0 = time.time()
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+        pg.goto(html_path.resolve().as_uri())
+        pg.wait_for_function("typeof window.gmSeek === 'function'", timeout=120000)
+        info = pg.evaluate("gmInfo()")
+        done = 0
+        for i in range(n + 1):
+            fp = frames_dir / f"f{i:05d}.png"
+            if fp.is_file():
+                continue
+            pg.evaluate(f"gmSeek({i / fps:.4f})")
+            pg.screenshot(path=str(fp), type="png")
+            done += 1
+            if progress and i % 50 == 0:
+                progress(i, n)
+        b.close()
+    man["frames"] = n + 1
+    man_p.write_text(json.dumps(man), encoding="utf-8")
+    return {"frames": n + 1, "drawn": done, "seconds": round(time.time() - t0, 1), "info": info}
+
+
+def encode(frames_dir: Path, out: Path, fps: int, meta: dict) -> dict:
+    import animate
+    exe = animate.ffmpeg_exe()
+    if not exe:
+        raise DrawError(animate.FFMPEG_MISSING)
+    cmd = [exe, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(frames_dir / "f%05d.png"), "-c:v", "libx264", "-preset",
+           "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    for k, v in meta.items():
+        cmd += ["-metadata", f"{k}={v}"]
+    cmd.append(str(out))
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+    if r.returncode != 0 or not out.is_file():
+        raise DrawError(f"ffmpeg failed: {r.stderr.strip()[:300]}")
+    return {"path": str(out), "bytes": out.stat().st_size, "fps": fps}
+
+
+def accreditation(svg_text: str) -> dict:
+    """The MP4 metadata: the sheet's own hidden accreditation (its <metadata> or desc), never drawn in a frame."""
+    title = re.search(r"<title[^>]*>(.*?)</title>", svg_text, re.S)
+    author = re.search(r'data-author="([^"]+)"', svg_text) or re.search(r"<dc:creator>.*?<dc:title>(.*?)</dc:title>", svg_text, re.S)
+    acc = re.search(r'data-accreditation="([^"]+)"', svg_text)
+    out = {"title": (title.group(1).strip() if title else "Map")[:200]}
+    if author:
+        out["artist"] = out["copyright"] = author.group(1)[:200]
+    if acc:
+        out["comment"] = acc.group(1)[:500]
+    return out
+
+
+def draw(svg_path, out_dir, *, timeline=None, size: str = "1920x1080", fps: int = FPS, formats=("mp4", "html"), stem: str | None = None,
+         progress=None, duration: float | None = None) -> dict:
+    """The draw page, its frames and the MP4 (and a GIF when asked), read back by the output lint."""
+    svg_path, out_dir = Path(svg_path), Path(out_dir)
+    if size not in SIZES:
+        raise DrawError(f"size {size} is not one of {', '.join(SIZES)}")
+    svg_text = svg_path.read_text(encoding="utf-8")
+    cfg = load_draw(timeline)
+    if duration:
+        cfg["duration"] = float(duration)
+        cfg = load_draw({"draw": cfg})
+    stem = stem or svg_path.stem
+    out_dir.mkdir(parents=True, exist_ok=True)
+    meta = accreditation(svg_text)
+    rep = {"files": [], "findings": [], "notes": [], "draw": {k: cfg[k] for k in ("duration", "hold", "pen", "speed_up")}}
+    W, H = SIZES[size]
+    if "html" in formats:
+        hp = out_dir / f"{stem}_draw.html"
+        hp.write_text(page_html(svg_text, cfg, meta["title"], (W, H)), encoding="utf-8")
+        rep["files"].append({"path": str(hp), "bytes": hp.stat().st_size})
+    if "mp4" in formats or "gif" in formats:
+        with tempfile.TemporaryDirectory() as td:
+            cp = Path(td) / "capture.html"
+            cp.write_text(page_html(svg_text, cfg, meta["title"], (W, H), capture=True), encoding="utf-8")
+            fdir = out_dir / ".frames" / size
+            cap = capture(cp, fdir, (W, H), cfg["duration"], fps, progress)
+        rep["capture"] = {k: cap[k] for k in ("frames", "drawn", "seconds")}
+        rep["phases"] = cap["info"]["phases"]
+        empty = [p["name"] for p in rep["phases"] if not p["units"]]
+        if empty:
+            rep["notes"].append(f"phases with nothing on this sheet: {', '.join(empty)}")
+        if "mp4" in formats:
+            mp = out_dir / f"{stem}_draw_{W}x{H}.mp4"
+            m = encode(fdir, mp, fps, meta)
+            rep["files"].append(m)
+            try:
+                import output_lint
+                rep["findings"] += output_lint.check_mp4(str(mp), (W, H), cfg["duration"])
+            except Exception as ex:  # noqa: BLE001 - the read-back is a check; a failure to read is said, never hidden
+                rep["findings"].append({"id": "MAP-OUT-013", "severity": "WARN", "message": f"the MP4 was not read back: {ex}"})
+        if "gif" in formats:
+            from PIL import Image
+            fr = sorted(fdir.glob("f*.png"))[:: max(1, fps // 10)]
+            ims = [Image.open(f).convert("RGB").resize((W // 2, H // 2)) for f in fr]
+            gp = out_dir / f"{stem}_draw_{W // 2}x{H // 2}.gif"
+            ims[0].save(gp, save_all=True, append_images=ims[1:], duration=100, loop=0, comment=meta.get("comment", "").encode("utf-8"))
+            rep["files"].append({"path": str(gp), "bytes": gp.stat().st_size})
+    rep["ok"] = not any(f.get("severity") == "BLOCK" for f in rep["findings"])
+    return rep
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("svg")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--timeline")
+    ap.add_argument("--duration", type=float)
+    ap.add_argument("--size", default="1920x1080")
+    ap.add_argument("--fps", type=int, default=FPS)
+    ap.add_argument("--formats", default="mp4,html")
+    ap.add_argument("--stem")
+    a = ap.parse_args(argv)
+    try:
+        rep = draw(a.svg, a.out, timeline=a.timeline, size=a.size, fps=a.fps, formats=[x.strip() for x in a.formats.split(",") if x.strip()],
+                   stem=a.stem, duration=a.duration, progress=lambda i, n: print(f"frame {i}/{n}", file=sys.stderr, flush=True))
+    except DrawError as ex:
+        print(json.dumps({"ok": False, "findings": [{"id": "MAP-OUT-040", "severity": "BLOCK", "message": str(ex)}]}, indent=2))
+        return gc.EXIT_USAGE
+    print(json.dumps(rep, indent=2, default=str))
+    return 0 if rep["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

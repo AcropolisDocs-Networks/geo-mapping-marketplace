@@ -1,0 +1,36 @@
+id: ink
+version: 1
+title: Ink
+intent: Pen and paper; a fineliner drawing on a sketchbook page over faint pencil guides, pen-hatched fills, water lining along the shore and hand lettering. Made to be drawn on, line by line, in a draw-on video (map_export --draw).
+palette: brand-derived
+fonts: own
+derive:
+  chroma_cap: 0.11
+  context_desaturate: 0.55
+  ground: paper
+  tokens: {paper: '#F6F1E4', paper_land: '#F6F1E4', grid: '#A7B0BA', water_line: '#55657A'}
+ramps: pack
+type:
+  title: {family: Kalam, file: fonts/Kalam-Bold.ttf, sha256: 2f6576601db015d4f6c08678120277fc8510b98c06e932ce7a6a9cbff4cbdded, style: normal, generic: cursive, licence: LICENSES/OFL-Kalam.txt, licence_id: OFL-1.1,
+          upstream: 'https://github.com/google/fonts/tree/main/ofl/kalam'}
+  label: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
+          upstream: 'https://github.com/google/fonts/tree/main/ofl/architectsdaughter'}
+  body: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
+         upstream: 'https://github.com/google/fonts/tree/main/ofl/architectsdaughter'}
+elements:
+  frame: {style: single}
+  north_arrow: {style: arrow}
+  scale_bar: {style: line}
+  legend: {frame: plain}
+treatments:
+  paper: {image: assets/paper.jpg, dpi: 150}
+  grid: {spacing_mm: 5.0, opacity: 0.22, token: grid}
+  water_lining: {rings: 6, first_mm: 0.7, step_mm: 0.75, width_mm: [0.22, 0.08], lakes: true, token: water_line}
+  line_character: {style: ink, amplitude_mm: 0.12, wavelength_mm: 5.0, overdraw: false, hatch_fills: true, hatch_spacing_mm: 1.1, crosshatch: true}
+web: palette-only
+files:
+  'LICENSES/OFL-ArchitectsDaughter.txt': 0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485
+  'LICENSES/OFL-Kalam.txt': f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f
+  'assets/paper.jpg': 2bf44ac339cd50814bf1abee59eebcc5bdbed90d59f1704b536b6363405efc55
+  'fonts/ArchitectsDaughter-Regular.ttf': 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359
+  'fonts/Kalam-Bold.ttf': 2f6576601db015d4f6c08678120277fc8510b98c06e932ce7a6a9cbff4cbdded

@@ -580,12 +580,16 @@ def osm_history(op: str, filter: str, bbox: str = "", polygon: str = "", time: s
 
 @mcp.tool()
 @st.masked
-def hist_fetch(op: str = "plan", as_of: str = "", bbox: str = "", admin_level: str = "4", tags: str = "", out: str = "", work_folder: str = "") -> dict:
+def hist_fetch(op: str = "plan", as_of: str = "", bbox: str = "", admin_level: str = "4", tags: str = "", out: str = "", work_folder: str = "",
+               features: str = "", open_start: bool = False) -> dict:
     """Historical boundaries as of a date from OpenHistoricalMap (public domain unless a feature says otherwise). op plan shows the Overpass query and a
     rough size; op fetch sends one GET (no key) and writes a GeoPackage of the boundaries that exist on as_of (YYYY, YYYY-MM or YYYY-MM-DD) in bbox
-    (W,S,E,N) at admin_level (2 countries, 4 states and territories, 6 counties), with each feature's own licence kept. Returns the file, counts,
-    per-feature licences and the map note, never the geometry."""
-    return st.in_work_folder(work_folder, st.hist_fetch_tool, op, as_of, bbox, admin_level, tags, out)
+    (W,S,E,N) at admin_level (2 countries, 4 states and territories, 6 counties), with each feature's own licence kept. 5.16.0: features=
+    highway,building,natural,man_made (also railway, waterway, landuse, amenity, leisure, historic, place, bridge, shop, tourism) reads a town's
+    streets, buildings, shores and piers as they stood on as_of instead, as GeoPackage layers points, lines, polygons (box at most 0.05 square
+    degrees); open_start=true keeps a feature with no start date that ends after as_of (a bay mapped only by when it was filled). Returns
+    the file, counts, per-feature licences and the map note, never the geometry."""
+    return st.in_work_folder(work_folder, st.hist_fetch_tool, op, as_of, bbox, admin_level, tags, out, None, features, open_start)
 
 @mcp.tool()
 @st.masked

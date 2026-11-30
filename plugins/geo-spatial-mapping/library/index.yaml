@@ -665,6 +665,13 @@ entries:
   rev: 1
   tags_digest: d4f0a17f5c83
   entry_digest: 4cce59b3390c
+- id: ref.context.world.historical.ohm-features
+  file: entries/data/ref.context.world.historical.ohm-features.yaml
+  type: context
+  status: active
+  rev: 1
+  tags_digest: c20317dbbe79
+  entry_digest: 282e9d8893d0
 - id: ref.context.world.imagery.landsat-c2-l2
   file: entries/data/ref.context.world.imagery.landsat-c2-l2.yaml
   type: context

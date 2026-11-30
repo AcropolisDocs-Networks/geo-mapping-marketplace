@@ -94,6 +94,13 @@ themes:
     words: [tribal, reservation, public land, blm, national forest, park, parks, national park, protected, protected area, protected areas, reserve, military, federal land, wdpa]
     entries: [boundary.us.aiannh.cb500k, boundary.us.surface-management.blm, boundary.us.protected.pad-us, boundary.us.protected.usfs-forests, boundary.us.military.tiger,
               boundary.world.protected.wdpa]
+  historical-places:
+    says: "A town as it stood on a past date: its streets, buildings, shores, wharves and rail"
+    words: [historical buildings, historical streets, historical shoreline, old shoreline, old streets, old town, town plan, wharves, wharf, piers,
+            sanborn, fire insurance map, 1800s, 19th century, as it was, before the fire, historic district]
+    entries: [context.world.historical.ohm-features]
+    note: "OpenHistoricalMap's coverage is uneven: a town traced from fire-insurance maps can be complete for some years and empty for others. Read the features with hist_fetch (features=...) for the date and count what stood before choosing the date."
+    gap: "Georeferenced fire-insurance map sheets (Sanborn, Library of Congress) as a picture layer"
   boundaries-historical:
     says: "Borders as of a past date"
     words: [historical, history, ancient, old borders, as of]

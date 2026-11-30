@@ -4,6 +4,8 @@
     map_export.py --svg MAP.svg --out DIR --formats pdf,png [--dpi 300]
     map_export.py --animate ATLAS_DIR --out DIR [--sizes square,slide] [--formats gif,mp4] [--hold 1.0] [--last-hold 3.0]
 
+--draw MAP.svg (5.16.0) draws a built map on the screen line by line, as a fast hand with a pen would (drawon.py): paper, pencil guides, the
+shore, the streets, every building outline closed and hatched, then the names written and the furniture last, in under 45 seconds.
 --animate (M15) takes the folder of an atlas made with `by: time` and writes an animated GIF and an MP4 of its periods at 1080 x 1080 and
 1920 x 1080, each period redrawn at that size (animate.py). The MP4 needs ffmpeg (pip install imageio-ffmpeg); without it the GIF is still written.
 
@@ -781,6 +783,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fresh", action="store_true", help="5.9.0, --animate: draw every frame again, not the ones kept in OUT/.frames")
     ap.add_argument("--fade", type=float, default=0.0, help="5.10.0, --animate: seconds each period dissolves into the next (0: a cut)")
     ap.add_argument("--timeline", help="5.8.0, --animate: a timeline with a chart: block, drawn on every period's frame (story and counters stay with --story)")
+    ap.add_argument("--draw", metavar="MAP.svg", help="5.16.0: the built map drawn line by line, as by a fast pen: an MP4 and a page that plays it "
+                    "(drawon.py; --timeline T.yaml with a draw: block, --duration, --size, --formats mp4,html,gif)")
     ap.add_argument("--flythrough", metavar="PAGE.html", help="1.6.0: a video flown over a 3D web page (flythrough.py); run it through map-run")
     ap.add_argument("--timelapse", metavar="PAGE.html", help="1.14.0: a video of a MapLibre page's time slider played from its own view (flythrough --slider)")
     ap.add_argument("--events", metavar="MAP.yaml", help="1.14.0: an event-timeline video over the map: a point layer's events in time order (events_anim.py)")
@@ -817,6 +821,10 @@ def main(argv=None) -> int:
         import events_anim as ev
         i = argv.index("--events")
         return ev.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
+    if "--draw" in argv:                       # 5.16.0: the built map drawn line by line by a fast pen (drawon.py)
+        import drawon
+        i = argv.index("--draw")
+        return drawon.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
     if "--flythrough" in argv:                 # 1.6.0 (R4-FLY): its own options (--path, --chapters, --orbit, --size, --quality, --resume, ...)
         import flythrough as fl
         i = argv.index("--flythrough")

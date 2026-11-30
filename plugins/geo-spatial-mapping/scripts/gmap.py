@@ -902,6 +902,13 @@ def data_plan(job: dict) -> list[dict]:
                          + (f"its layers: {', '.join(w['layers'])}; " if lay else "")
                          + ("what the read would download, before it: " + f'python3 "$GMAP_ROOT/scripts/window_read.py" plan {n["chosen"]} --bbox={box}'
                             if w.get("reader") != "overture" else "an Overture read says its cost in the build notes (the entry caps it)")})
+        elif (e.get("delivery") or {}).get("tool") == "hist_fetch":      # 5.16.0: OpenHistoricalMap is read for one date, then added as a file
+            b = job["brief"].get("bbox")
+            box = ",".join(f"{float(v):g}" for v in b) if b else "W,S,E,N"
+            what = ("--features highway,building,natural,man_made,railway" if e.get("type") == "context" else "--admin-level 4")
+            plan.append({"need": n["theme"], "how": "historical", "says": f"read for one date with the data tool hist_fetch: "
+                         f'python3 "$GMAP_ROOT/scripts/hist_fetch.py" fetch --as-of YYYY-MM-DD --bbox={box} {what} --out data/{slug(n["theme"], 32)}.gpkg'
+                         f" (plan first: the same with `plan`), then: gmap.py data add {n['theme']} --file data/{slug(n['theme'], 32)}.gpkg"})
         else:
             plan.append({"need": n["theme"], "how": "ref", "says": f"drawn as a library layer (source: {{type: ref, id: {n['chosen']}}}); " + ("gmap.py draft fetches it once and keeps it" if mode == "fetch" else "read for the map's window when the map is drawn" if mode == "service" else "it ships with the plugin" if mode == "bundled" else "read when the map is drawn")})
     return plan

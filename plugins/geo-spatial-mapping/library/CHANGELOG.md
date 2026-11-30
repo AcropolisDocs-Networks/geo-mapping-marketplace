@@ -4,6 +4,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-11-29
 
+- `ref.context.world.historical.ohm-features` rev 1: New (5.16.0): the same OHM Overpass host and licence as the boundary entry, read for a town's features with hist_fetch features=...; checked live on Pioneer Square, Seattle (buildings 1878-1889, the 1876-1889 shore, the street names of the 1880s).
 - `ref.terrain.world.dem.copernicus-glo30` rev 2: The cap corrected (5.15.0): up to 16 tiles are read whole and a wider window, up to 400 tiles, as COG overviews; Terrarium only past 400. The entry had said 16, and a country-scale window was passed over for that reason.
 
 ## 2026-11-28

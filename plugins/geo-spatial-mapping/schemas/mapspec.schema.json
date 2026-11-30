@@ -2351,6 +2351,10 @@
                 "description": "label index lines with their elevation along the line (default true)"
               }
             }
+          },
+          "water": {
+            "type": "boolean",
+            "description": "5.16.0: a polygon layer that is water (a historical bay, a reservoir): a pack's water lining follows its edge instead of the bundled ground's coast"
           }
         },
         "allOf": [

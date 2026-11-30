@@ -2,7 +2,7 @@
 name: map-export
 description: >
   Export an existing map as PDF, PNG or SVG at a new size or DPI or for a slide, or its data as KMZ, PMTiles, GeoPackage or QGIS; a rollout
-  GIF or MP4. Trigger on: export as PDF, 300 dpi.
+  GIF or MP4, or a pen drawing it. Trigger on: export as PDF, 300 dpi, draw the map.
 ---
 
 # map-export
@@ -18,7 +18,12 @@ GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" 
 python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats pdf,png [--template 16x9-slide] [--strict]
 python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats geopdf,geotiff                        # placed on the ground: _geo.pdf, _geo.tif
 python3 "$GMAP_ROOT/scripts/map_export.py" --svg out/<stem>.svg --out out --formats pdf,png --dpi 300     # from an SVG already built
+python3 "$GMAP_ROOT/scripts/map_export.py" --draw out/<stem>.svg --out out [--timeline draw.yaml] [--duration 40]   # drawn by a pen: MP4 + page
 ```
+
+`--draw` (5.16.0) plays the built map as if a fast hand drew it: paper, pencil guides, shore, streets, each outline closed and then hatched,
+names written left to right, furniture last, within 45 seconds. Best in the `ink` pack. A timeline's `draw:` block sets the order and the
+seconds of each phase (drawon.py describes it); the capture needs Chromium (Playwright), so run it where one is installed.
 
 ## Modules
 

@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 271 entries (262 active); basemap-provider 18, boundary 53, boundary-derived 2, context 39, crosswalk 1, gazetteer 13, infrastructure 22, map-type 13, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 19.
+Library: 272 entries (263 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 22, map-type 13, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 19.
 
 ### Usable now
 
@@ -91,6 +91,7 @@ Library: 271 entries (262 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.world.geographic-lines.ne50` | Equator, tropics, polar circles and the date line (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.glaciers.ne50` | World glaciers and ice caps, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.ground.overture` | Overture Maps land and water (base theme), for detailed ground anywhere | Overture Maps Foundation, 2026-10-21.0 | downloaded on first use | share-alike |  |
+| `ref.context.world.historical.ohm-features` | OpenHistoricalMap streets, buildings, shores and piers as of a date | OpenHistoricalMap, live, edited daily | web service | public-domain | ohm_id (integer) |
 | `ref.context.world.imagery.landsat-c2-l2` | Landsat imagery (Collection 2 Level-2 surface reflectance), 30 m, the whole world since 1982 | US Geological Survey and NASA, through Microsoft Planetary Computer, 1982 to now | downloaded on first use | public-domain |  |
 | `ref.context.world.imagery.sentinel-2-l2a` | Sentinel-2 imagery (Level-2A surface reflectance), 10 m, the whole world since 2017 | European Space Agency and the European Commission (Copernicus), through Element 84 Earth Search and Microsoft Planetary Computer, 2017 to now, a new scene every five days | downloaded on first use | attribution |  |
 | `ref.context.world.lakes.ne10` | World lakes and reservoirs, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.26 MB) | public-domain |  |

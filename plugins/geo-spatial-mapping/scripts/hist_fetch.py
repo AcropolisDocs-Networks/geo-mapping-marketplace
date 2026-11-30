@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""hist_fetch: historical boundaries as of a date, from OpenHistoricalMap (1.3.0, R1-HIST).
+"""hist_fetch: historical boundaries, and the streets, buildings, shores and piers of a town, as of a date, from OpenHistoricalMap (1.3.0, R1-HIST).
 
     hist_fetch.py plan  --as-of 1861-10-24 --bbox=-125,30,-90,50 --admin-level 4 [--tag boundary=administrative]
     hist_fetch.py fetch --as-of 1861-10-24 --bbox=... --admin-level 4 --out data/territories_1861.gpkg
+    hist_fetch.py fetch --as-of 1889-06-01 --bbox=... --features highway,building,natural,man_made --out data/town_1889.gpkg      (5.16.0)
+
+5.16.0: `--features KEY[,KEY...]` reads every node, way and relation carrying one of those keys (highway, building, natural, man_made,
+railway, waterway, landuse, amenity, leisure, historic, place, bridge, shop, tourism) in a town-sized box, and writes the GeoPackage layers
+`points`, `lines` and `polygons` (the layout osm_fetch writes) with the key columns, name, start_date, end_date, license and source. Closed ways
+are areas when their key is one of areas (building, landuse, leisure, amenity, historic, place, or natural other than coastline, cliff,
+tree_row, ridge) or they say area=yes; multipolygon relations are assembled as for boundaries. The same as-of filter keeps what stood that
+day. The box is capped at 0.05 square degrees (a town or a city centre: OHM's shared Overpass is not for bulk pulls).
 
 OpenHistoricalMap data is dedicated to the public domain (CC0) "except where otherwise noted": a feature may carry its own licence in a
 `license=*` tag (CC BY, CC BY-SA), and share-alike then applies "when you reuse a significant part of the database covered by them". The
@@ -39,6 +47,7 @@ sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 
 ENTRY = "ref.boundary.world.historical.ohm"
+FEATURE_ENTRY = "ref.context.world.historical.ohm-features"
 INTERPRETER = "https://overpass-api.openhistoricalmap.org/api/interpreter"
 CREDIT = "Map data courtesy of the OpenHistoricalMap project, in the public domain unless otherwise noted."
 MAX_BYTES = 200_000_000
@@ -86,8 +95,9 @@ def end_of(s) -> str | None:
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
-def as_of_mask(starts, ends, as_of: str) -> tuple[list[bool], int]:
-    """(kept, excluded for a missing start): start <= as_of < end, a missing end is open."""
+def as_of_mask(starts, ends, as_of: str, open_start: bool = False) -> tuple[list[bool], int]:
+    """(kept, excluded for a missing start): start <= as_of < end, a missing end is open. 5.16.0: with `open_start`, a feature with no start
+    but an end after the date is kept (a bay or a tide flat mapped only by when it was filled: "until 1900"); still counted."""
     day = start_of(as_of)
     if day is None:
         raise HistError(f"as-of '{as_of}' is not a date (YYYY, YYYY-MM or YYYY-MM-DD)", "MAP-HIST-003", gc.EXIT_USAGE)
@@ -95,23 +105,28 @@ def as_of_mask(starts, ends, as_of: str) -> tuple[list[bool], int]:
     for s, e in zip(starts, ends, strict=True):
         s0, e0 = start_of(s), end_of(e)
         if s0 is None:
-            keep.append(False)
+            keep.append(bool(open_start and e0 is not None and day < e0))
             no_start += 1
             continue
         keep.append(s0 <= day and (e0 is None or day < e0))
     return keep, no_start
 
 
-def as_of_filter(gdf, as_of: str):
+def as_of_filter(gdf, as_of: str, open_start: bool = False):
     """A layer's features as of a date, from its start_date / end_date columns. -> (gdf, notes, findings)."""
     if "start_date" not in gdf.columns:
         raise HistError("the layer has no start_date column, so it cannot be filtered by date", "MAP-HIST-003", gc.EXIT_USAGE)
     ends = gdf["end_date"] if "end_date" in gdf.columns else [None] * len(gdf)
-    keep, no_start = as_of_mask(gdf["start_date"].tolist(), list(ends), as_of)
+    keep, no_start = as_of_mask(gdf["start_date"].tolist(), list(ends), as_of, open_start)
     out = gdf[keep].copy()
     fs = []
-    if no_start:
-        fs.append(finding("MAP-HIST-002", "INFO", f"{no_start} feature(s) have no start_date and are left out of the as-of {as_of} view"))
+    if no_start and open_start:
+        kept = sum(1 for k, s in zip(keep, gdf["start_date"].tolist(), strict=True) if k and start_of(s) is None)
+        fs.append(finding("MAP-HIST-002", "INFO", f"{no_start} feature(s) have no start_date; {kept} of them end after {as_of} and are kept "
+                          "(open start), the rest are left out"))
+    elif no_start:
+        fs.append(finding("MAP-HIST-002", "INFO", f"{no_start} feature(s) have no start_date and are left out of the as-of {as_of} view "
+                          "(--open-start keeps those that end after it)"))
     if not len(out):
         fs.append(finding("MAP-HIST-001", "WARN", f"no feature exists on {as_of} in this window: OpenHistoricalMap's coverage is uneven; use modern "
                           "boundaries with a note on the map"))
@@ -143,6 +158,163 @@ def query(bbox, admin_level: int | str, tags: list[str] | None = None) -> str:
     return f'[out:json][timeout:120];rel{flt}["admin_level"="{lvl}"]({s:g},{w:g},{n:g},{e:g});out geom;'
 
 
+FEATURE_KEYS = ("highway", "building", "natural", "man_made", "railway", "waterway", "landuse", "amenity", "leisure", "historic", "place", "bridge",
+                "shop", "tourism")
+AREA_KEYS = ("building", "landuse", "leisure", "amenity", "historic", "place", "shop", "tourism")
+NOT_AREA_NATURAL = ("coastline", "cliff", "tree_row", "ridge", "arete", "valley")
+FEATURE_MAX_DEG2 = 0.05
+
+
+def feature_keys(features) -> list[str]:
+    keys = [k.strip().lower() for k in (features.split(",") if isinstance(features, str) else features or []) if k and k.strip()]
+    bad = [k for k in keys if k not in FEATURE_KEYS]
+    if bad or not keys:
+        raise HistError(f"features {', '.join(bad) or '(none)'} not known; the keys are {', '.join(FEATURE_KEYS)}", "MAP-HIST-003", gc.EXIT_USAGE)
+    return list(dict.fromkeys(keys))
+
+
+def features_query(bbox, keys) -> str:
+    w, s, e, n = check_bbox(bbox)
+    if (e - w) * (n - s) > FEATURE_MAX_DEG2:
+        raise HistError(f"the box is {(e - w) * (n - s):.3f} square degrees; features are read for a town or city centre (at most {FEATURE_MAX_DEG2})",
+                        "MAP-HIST-003", gc.EXIT_USAGE)
+    body = "".join(f'nwr["{k}"]({s:g},{w:g},{n:g},{e:g});' for k in keys)
+    return f"[out:json][timeout:180];({body});out geom;"
+
+
+def _is_area(tags: dict) -> bool:
+    if tags.get("area") == "yes":
+        return True
+    if tags.get("area") == "no":
+        return False
+    if any(k in tags for k in AREA_KEYS):
+        return True
+    if "natural" in tags and tags["natural"] not in NOT_AREA_NATURAL:
+        return True
+    return tags.get("man_made") in ("wastewater_plant", "works")
+
+
+def features_to_layers(doc: dict, keys) -> dict:
+    """Overpass `out geom` elements as three GeoDataFrames: points (nodes), lines (open ways, closed ways that are not areas), polygons
+    (closed area ways, multipolygon relations)."""
+    import geopandas as gpd
+    import shapely
+    from shapely.geometry import LineString, Point, Polygon
+    cols = ["ohm_id", "osm_type", "name", *keys, "start_date", "end_date", "license", "source"]
+    rows = {"points": [], "lines": [], "polygons": []}
+
+    def row(el, tags, geom):
+        r = {"ohm_id": int(el.get("id") or 0), "osm_type": el.get("type"), "name": tags.get("name")}
+        r.update({k: tags.get(k) for k in keys})
+        r.update({"start_date": tags.get("start_date"), "end_date": tags.get("end_date"), "license": tags.get("license"),
+                  "source": tags.get("source"), "geometry": geom})
+        return r
+    for el in doc.get("elements") or []:
+        tags = el.get("tags") or {}
+        t = el.get("type")
+        if t == "node" and "lon" in el:
+            rows["points"].append(row(el, tags, Point(el["lon"], el["lat"])))
+        elif t == "way" and el.get("geometry"):
+            pts = [(p["lon"], p["lat"]) for p in el["geometry"] if p and "lon" in p]
+            if len(pts) < 2:
+                continue
+            if len(pts) >= 4 and pts[0] == pts[-1] and _is_area(tags):
+                rows["polygons"].append(row(el, tags, shapely.make_valid(Polygon(pts))))
+            else:
+                rows["lines"].append(row(el, tags, LineString(pts)))
+        elif t == "relation" and tags.get("type") == "multipolygon":
+            g, _ = relations_to_gdf({"elements": [el]})
+            if len(g):
+                rows["polygons"].append(row(el, tags, g.geometry.iloc[0]))
+    out = {}
+    for name, rs in rows.items():
+        out[name] = gpd.GeoDataFrame(rs, geometry="geometry", crs="EPSG:4326") if rs else gpd.GeoDataFrame({c: [] for c in cols}, geometry=[], crs="EPSG:4326")
+    return out
+
+
+def plan_features(as_of: str, bbox, features) -> dict:
+    keys = feature_keys(features)
+    if start_of(as_of) is None:
+        raise HistError(f"as-of '{as_of}' is not a date (YYYY, YYYY-MM or YYYY-MM-DD)", "MAP-HIST-003", gc.EXIT_USAGE)
+    q = features_query(bbox, keys)
+    w, s, e, n = check_bbox(bbox)
+    est = int(max(200_000, (e - w) * (n - s) * 400_000_000 * len(keys) / 4))
+    return {"host": "overpass-api.openhistoricalmap.org", "method": "GET, once (a 429 or 504 once more after 60 s)", "query": q, "as_of": as_of,
+            "features": keys, "estimate_bytes": min(est, MAX_BYTES), "estimate_note": "a rough guess from the box's area and the keys", "key": None,
+            "credit": CREDIT}
+
+
+def fetch_features(as_of: str, bbox, features, out: str | Path, *, http=None, sleep=time.sleep, open_start: bool = False) -> dict:
+    """5.16.0: a town's historical features as of a date (see the module note), as a GeoPackage of points, lines and polygons."""
+    import ogc_http as oh
+    p = plan_features(as_of, bbox, features)
+    keys = p["features"]
+    h = http or oh.SafeHTTP(limits={"timeout_s": 180, "max_bytes": MAX_BYTES, "retries": 0}, sleep=sleep)
+    system = _system()
+    r = None
+    for attempt in (0, 1):
+        try:
+            r = h.request("GET", INTERPRETER, system=system, params={"data": p["query"]}, expect="json", max_bytes=MAX_BYTES)
+            break
+        except oh.ServiceError as ex:
+            if ex.status in (429, 504) and attempt == 0:
+                sleep(RETRY_S)
+                continue
+            raise _refusal(ex) from None
+    return write_features(json.loads(r.content), as_of, bbox, keys, out, p["query"], h.audit.calls, open_start=open_start)
+
+
+def from_file(path, as_of: str, bbox, features, out, open_start: bool = False) -> dict:
+    """5.16.0: the same layers from an Overpass JSON answer the person saved (OHM's Overpass Turbo, Export > raw data), for when the service
+    refuses this client (MAP-HIST-004): the file is read, never fetched, and its record says so."""
+    keys = feature_keys(features)
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "elements" not in doc:
+        raise HistError(f"{path} is not an Overpass JSON answer (no elements)", "MAP-HIST-003", gc.EXIT_USAGE)
+    return write_features(doc, as_of, bbox, keys, out, f"from the file {Path(path).name} (saved by the person)", [],
+                          base=(doc.get("osm3s") or {}).get("timestamp_osm_base"), open_start=open_start)
+
+
+def write_features(doc: dict, as_of: str, bbox, keys, out, query: str, calls, base: str | None = None, open_start: bool = False) -> dict:
+    layers = features_to_layers(doc, keys)
+    if bbox:
+        import shapely
+        box = shapely.box(*check_bbox(bbox))
+        layers = {k: g[g.intersects(box)] if len(g) else g for k, g in layers.items()}
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        out.unlink()
+    fs, counts, by_key, lic = [], {}, {}, []
+    seen = 0
+    for name, g in layers.items():
+        seen += len(g)
+        if len(g):
+            g, _notes, ffs = as_of_filter(g, as_of, open_start)
+            fs += [f for f in ffs if f["id"] != "MAP-HIST-001"]
+        counts[name] = int(len(g))
+        for k in keys:
+            n = int(g[k].notna().sum()) if len(g) and k in g.columns else 0
+            if n:
+                by_key[k] = by_key.get(k, 0) + n
+        lic += per_feature_licences(g)
+        if len(g):
+            g.to_file(out, layer=name, driver="GPKG")
+    kept = sum(counts.values())
+    if not kept:
+        fs.append(finding("MAP-HIST-001", "WARN", f"no feature with {', '.join(keys)} stood on {as_of} in this window: OpenHistoricalMap's coverage "
+                          "is uneven"))
+    rec = {"fetch_version": 1, "entry": FEATURE_ENTRY, "as_of": as_of, "bbox": list(check_bbox(bbox)) if bbox else None, "features": keys, "query": query,
+           "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "osm_base": base, "elements": seen, "kept": kept,
+           "layers": counts, "by_key": by_key, "calls": calls, "per_feature_licences": lic, "findings": fs, "file": str(out) if kept else None,
+           "provenance": {"source": "OpenHistoricalMap", "license": "public-domain", "license_url": "https://openhistoricalmap.org/copyright",
+                          "attribution": CREDIT + "".join(f" {x['credit']}" for x in lic if x.get("credit")), "library_ref": FEATURE_ENTRY,
+                          "vintage": f"as of {as_of}", "per_feature_licences": lic}, "open_start": open_start}
+    out.with_suffix(".json").write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
+    return {"ok": True, "file": rec["file"], "record": str(out.with_suffix(".json")), "elements": seen, "kept": kept, "layers": counts,
+            "by_key": by_key, "per_feature_licences": lic, "findings": fs, "map_note": f"As of {_long_date(as_of)} (OpenHistoricalMap)"}
+
+
 def plan(as_of: str, bbox, admin_level, tags=None) -> dict:
     w, s, e, n = check_bbox(bbox)
     if start_of(as_of) is None:
@@ -153,6 +325,16 @@ def plan(as_of: str, bbox, admin_level, tags=None) -> dict:
     return {"host": "overpass-api.openhistoricalmap.org", "method": "GET, once (a 429 or 504 once more after 60 s)", "query": q,
             "as_of": as_of, "estimate_bytes": est, "estimate_note": "a rough guess from the box's area and the level; Overpass reports no size first",
             "key": None, "credit": CREDIT}
+
+
+def _refusal(ex) -> HistError:
+    """5.16.0: a 403 from OHM is its Cloudflare protection refusing this client (seen 2026-11-29 from Windows and Linux alike), not a key:
+    say so, and name the route that works (the person's browser, then --from FILE)."""
+    if getattr(ex, "status", None) == 403:
+        return HistError("OpenHistoricalMap's site protection (Cloudflare) refused this client (403); it needs no key. Run the same query in the "
+                         "person's browser at https://openhistoricalmap.github.io/overpass-turbo/ (the query is in `plan`), save the raw data "
+                         "(Overpass JSON), then: hist_fetch.py fetch --from FILE ... (the same as-of, box and features)", "MAP-HIST-004", gc.EXIT_SERVICE)
+    return HistError(f"OpenHistoricalMap's Overpass did not answer: {ex}", ex.rule or "MAP-SVC-013")
 
 
 def _system():
@@ -182,7 +364,7 @@ def fetch(as_of: str, bbox, admin_level, out: str | Path, tags=None, *, http=Non
             if ex.status in (429, 504) and attempt == 0:
                 sleep(RETRY_S)
                 continue
-            raise HistError(f"OpenHistoricalMap's Overpass did not answer: {ex}", ex.rule or "MAP-SVC-013") from None
+            raise _refusal(ex) from None
     doc = json.loads(r.content)
     gdf, built = relations_to_gdf(doc)
     fs = []
@@ -280,10 +462,25 @@ def main(argv=None) -> int:
     ap.add_argument("--bbox", required=True)
     ap.add_argument("--admin-level", default="4")
     ap.add_argument("--tag", action="append")
+    ap.add_argument("--features", help="5.16.0: KEY[,KEY...] for a town's streets, buildings, shores and piers (not boundaries)")
+    ap.add_argument("--from", dest="from_file", help="5.16.0, with --features: an Overpass JSON answer the person saved (read, never fetched)")
+    ap.add_argument("--open-start", action="store_true", help="5.16.0, with --features: keep a feature with no start date that ends after the date")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     try:
-        if a.op == "plan":
+        if a.features and a.from_file:
+            if not a.out:
+                print("hist_fetch: --from needs --out FILE.gpkg", file=sys.stderr)
+                return gc.EXIT_USAGE
+            res = from_file(a.from_file, a.as_of, a.bbox, a.features, a.out, a.open_start)
+        elif a.features and a.op == "plan":
+            res = plan_features(a.as_of, a.bbox, a.features)
+        elif a.features:
+            if not a.out:
+                print("hist_fetch: fetch needs --out FILE.gpkg", file=sys.stderr)
+                return gc.EXIT_USAGE
+            res = fetch_features(a.as_of, a.bbox, a.features, a.out, open_start=a.open_start)
+        elif a.op == "plan":
             res = plan(a.as_of, a.bbox, a.admin_level, a.tag)
         else:
             if not a.out:

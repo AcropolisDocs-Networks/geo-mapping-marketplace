@@ -10,6 +10,8 @@
     place_glyphs    a tower cluster for capitals and building clusters in three tiers in place of the dots of named places.
     line_character  sketch: perpendicular noise of about 0.3 mm at a wavelength of about 4 mm on every line and outline, seeded per path,
                     with an optional second stroke over open lines; fills become jittered hatches. The data outputs are never jittered.
+                    ink (5.16.0): the same, steadier (about 0.12 mm at 5 mm), as a fineliner draws it: hatches are ink lines with no tint
+                    under them (a faint wash only), and colours darker than the middle of the page are cross-hatched.
     grid            a light measuring grid over the map at spacing_mm (blueprint).
 """
 from __future__ import annotations
@@ -78,6 +80,13 @@ def paper_markup(style, cfg: dict, W: float, H: float) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- water-lining
+def water_layers(plan) -> list:
+    """5.16.0: the polygon layers the MapSpec marks `water: true` (a bay as it was in 1889, a reservoir of the data): the water lining
+    follows their edge instead of the bundled ground's coast, which is today's."""
+    return [l for l in (getattr(plan, "layers", None) or []) if (l.spec or {}).get("water") is True and l.kind == "polygon"
+            and l.gdf is not None and len(l.gdf)]
+
+
 def _land_and_water(plan, frame, lakes: bool):
     """The map's own ground in display units, cut to a box a little wider than the frame: (land, water)."""
     import shapely
@@ -85,6 +94,10 @@ def _land_and_water(plan, frame, lakes: bool):
     vx0, vy0, vx1, vy1 = frame.visible
     pad = max(vx1 - vx0, vy1 - vy0) * 0.05
     win = box(vx0 - pad, vy0 - pad, vx1 + pad, vy1 + pad)
+    own = water_layers(plan)
+    if own:                                   # 5.16.0: the map's own water (a historical shore, a lake of the data) is the coast
+        water = shapely.make_valid(shapely.union_all([shapely.union_all(shapely.intersection(l.gdf.geometry.values, win)) for l in own]))
+        return shapely.make_valid(win.difference(water)), water
     land_parts, lake_parts = [], []
     for b in plan.basemap:
         if b.get("kind") in ("land", "country", "state") and b.get("gdf") is not None and len(b["gdf"]):
@@ -374,6 +387,35 @@ def sketch_map(svg_map: str, cfg: dict, map_id: str) -> str:
         parts = re.split(r"(<defs>.*?</defs>)", out, flags=re.S)
         out = "".join(p if p.startswith("<defs>") else re.sub(r"<path\b[^>]*/>", dup, p) for p in parts)
     return out
+
+
+LINE_STYLES = ("sketch", "ink")
+
+
+def ink_hatch_pattern(pid: str, color: str, seed: int, spacing: float = 1.1, cross: bool | None = None) -> str:
+    """5.16.0: the ink hatch: fine pen lines at 45 degrees with a faint wash of the colour under them; a colour darker than the middle of
+    the page (relative luminance under 0.25) is cross-hatched, so the hatch's density reads as the colour's weight."""
+    rng = np.random.default_rng(seed)
+    sp = spacing
+    w = sp * 6
+    h = color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    cross = lum < 0.25 if cross is None else cross
+
+    def strokes(off):
+        out = []
+        for i in range(7):
+            y0 = i * sp + off
+            pts = [(x, y0 + rng.uniform(-0.06, 0.06)) for x in np.linspace(-sp, w + sp, 5)]
+            out.append("M" + "L".join(f"{sd.num(x)} {sd.num(y)}" for x, y in pts))
+        return "".join(out)
+    d1 = strokes(0.0)
+    cross_path = (f'<path d="{strokes(0.0)}" stroke="{color}" stroke-width="0.16" fill="none" stroke-linecap="round" '
+                  f'transform="rotate(90 {sd.num(w / 2)} {sd.num(w / 2)})"/>') if cross else ""
+    return (f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{sd.num(w)}" height="{sd.num(w)}" patternTransform="rotate(45)">'
+            f'<rect width="{sd.num(w)}" height="{sd.num(w)}" fill="{color}" fill-opacity="0.14"/>'
+            f'<path d="{d1}" stroke="{color}" stroke-width="0.2" fill="none" stroke-linecap="round"/>{cross_path}</pattern>')
 
 
 def hatch_pattern(pid: str, color: str, seed: int, spacing: float = 1.7) -> str:

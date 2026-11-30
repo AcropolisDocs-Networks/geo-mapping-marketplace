@@ -332,8 +332,10 @@
           "properties": {
             "style": {
               "enum": [
-                "sketch"
-              ]
+                "sketch",
+                "ink"
+              ],
+              "description": "sketch: a loose pencil line; ink (5.16.0): a steadier fineliner line, hatches with no tint under them and a cross-hatch on the darker colours"
             },
             "amplitude_mm": {
               "type": "number"
@@ -345,6 +347,13 @@
               "type": "boolean"
             },
             "hatch_fills": {
+              "type": "boolean"
+            },
+            "hatch_spacing_mm": {
+              "type": "number",
+              "minimum": 0.6
+            },
+            "crosshatch": {
               "type": "boolean"
             }
           },

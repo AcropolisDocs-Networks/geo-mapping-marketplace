@@ -664,15 +664,33 @@ def sketch_fill(plan, l, fill: str, g: list) -> str:
     """1.4.0 (R2-TREAT): under the sketch line character a data layer's fill becomes a jittered hatch in its own colour (its pattern defined
     once per colour, here); the legend's swatches take the same pattern. Anything else keeps the plain fill."""
     lc = (getattr(plan, "treatments", None) or {}).get("line_character") or {}
-    if lc.get("style") != "sketch" or lc.get("hatch_fills", True) is False or l.role == "context" or not str(fill).startswith("#"):
-        return fill
     import treatments as trm
+    if lc.get("style") not in trm.LINE_STYLES or lc.get("hatch_fills", True) is False or l.role == "context" or not str(fill).startswith("#"):
+        return fill
+    if ((getattr(l, "spec", None) or {}).get("symbol") or {}).get("hatch") is False:      # 5.16.0: a solid fill asked for (a wharf's deck over water)
+        return fill
     reg = plan.__dict__.setdefault("_hatch", {})
     pid = f"gm-sk-{str(fill).lstrip('#').upper()}"
     if fill not in reg:
         reg[fill] = pid
-        g.append(f"<defs>{trm.hatch_pattern(pid, fill, trm._seed(plan.spec['id'], fill))}</defs>")
+        if lc.get("style") == "ink":                         # 5.16.0: pen hatching, cross-hatched on the darker colours
+            pat = trm.ink_hatch_pattern(pid, fill, trm._seed(plan.spec["id"], fill), float(lc.get("hatch_spacing_mm") or 1.1),
+                                        None if lc.get("crosshatch", True) else False)
+        else:
+            pat = trm.hatch_pattern(pid, fill, trm._seed(plan.spec["id"], fill))
+        g.append(f"<defs>{pat}</defs>")
     return f"url(#{pid})"
+
+
+def ink_edge(plan, l, edge):
+    """5.16.0: under the ink line character a data polygon's edge that would be the page's colour (a choropleth's white seam) is drawn in ink,
+    as a pen outlines each shape before it hatches it; any other edge is kept."""
+    lc = (getattr(plan, "treatments", None) or {}).get("line_character") or {}
+    if lc.get("style") != "ink" or l.role == "context" or edge in (None, "none"):
+        return edge
+    t = plan.tokens
+    page = {str(t.get(k, "")).upper() for k in ("background", "label_halo", "land")} | {"WHITE"}
+    return t["label"] if str(edge).upper() in page else edge
 
 
 def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -> str:
@@ -775,7 +793,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                     fo *= float(getattr(l, "nodata_opacity", 1.0) or 1.0)       # 1.13.0: no data recedes: it is not what the map is about
                 op = f' fill-opacity="{sd.num(fo)}"' if fo < 1 else ""
                 edge = fill if getattr(l, "edge_in_fill", False) else l.stroke                   # 0.22.0: the edge in the class colour
-                edge = "none" if sw_mm == 0 else edge
+                edge = "none" if sw_mm == 0 else ink_edge(plan, l, edge)
                 g.append(f'<g fill="{sketch_fill(plan, l, fill, g)}"{op} stroke="{edge}" stroke-width="{sd.num(sw_mm)}" stroke-linejoin="round" fill-rule="{rule}">')
                 emit(sel)
                 g.append("</g>")
@@ -792,7 +810,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             dash = (l.symbol or {}).get("dash")
             if dash:                                          # 1.2.0: dashed polygon edges
                 op += f' stroke-dasharray="{sd.esc(mp.dash_array(dash))}"'
-            g.append(f'<g fill="{sketch_fill(plan, l, l.fill, g) if l.fill else "none"}"{op} stroke="{l.stroke or "none"}" stroke-width="{sd.num(l.stroke_w_mm)}" stroke-linejoin="round" fill-rule="{rule}">')
+            g.append(f'<g fill="{sketch_fill(plan, l, l.fill, g) if l.fill else "none"}"{op} stroke="{ink_edge(plan, l, l.stroke) or "none"}" stroke-width="{sd.num(l.stroke_w_mm)}" stroke-linejoin="round" fill-rule="{rule}">')
             emit(np.where(keep)[0])
             g.append("</g>")
         rep.setdefault("drawn", {})[l.id] = n
@@ -2630,7 +2648,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
     body.append('<g id="gm-map" clip-path="url(#gm-clip)">')
     body.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, map_rect.h, bg_fill, extra='class="gm-frame-bg"' + (' fill-opacity="0.55"' if paper_svg else "")))
     body.append(draw_basemap(plan, frame, ground_opacity=0.5 if paper_svg else 1.0))
-    if "water_lining" in trt and plan.basemap:
+    if "water_lining" in trt and (plan.basemap or trm.water_layers(plan)):
         wl_svg, wl_fs, wl_notes = trm.water_lining(plan, frame, trt["water_lining"], t)
         body.append(wl_svg)
         findings += wl_fs
@@ -2758,9 +2776,9 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
     rep["labels"] = lab_stats
     body.append("</g>")
     lc = trt.get("line_character") or {}
-    if lc.get("style") == "sketch":                           # 1.4.0 (R2-TREAT): the drawn lines only; the data outputs are never jittered
+    if lc.get("style") in trm.LINE_STYLES:                # 1.4.0 (R2-TREAT): the drawn lines only; the data outputs are never jittered
         body[i_map:] = [trm.sketch_map("".join(body[i_map:]), lc, spec["id"])]
-        rep.setdefault("notes", []).append("line character: sketch (seeded jitter on the drawn lines; the data files keep the true geometry)")
+        rep.setdefault("notes", []).append(f"line character: {lc.get('style')} (seeded jitter on the drawn lines; the data files keep the true geometry)")
     frame_on = (els.get("frame") or {}).get("on", True) is not False      # 4.2.0: elements.frame: {on: false} draws no line round the map
     body.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, map_rect.h, "none", t["frame"], 0.35, 'class="gm-neatline"') if on("neatline") and frame_on else "")
     if border and frame_on:
@@ -4375,6 +4393,25 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
     # The metro needs a layer of units below the state: the US counties are bundled; elsewhere (no admin-2 layer yet) the locator keeps the
     # admin-1 unit or the country, as before 3.7.0
     metro = span_km < METRO_SPAN_KM and "state_outline" not in cfg and asked == "auto" and ctx == "us_states"
+    if cfg.get("place") and ctx == "us_states":
+        # 5.16.0: `inset_map.place: "Seattle, WA"` locates a neighbourhood map in its city: the locator is framed on the Census outline of that
+        # place (today's city limits) with the ground around it, the place outlined and named, and the main map's box inside it
+        import region as _region
+        nm_, _, st_ = str(cfg["place"]).partition(",")
+        code_ = _region.us_state_code(st_.strip()) if st_.strip() else None
+        pg_ = _region.us_place_outline(nm_.strip(), code_ or "") if code_ else None
+        if pg_ is not None:
+            import geopandas as _gpd
+            pgl = _gpd.GeoSeries([pg_], crs="EPSG:4326").to_crs(crs).iloc[0]
+            pb = list(pgl.bounds)
+            ub = [min(pb[0], mbox[0]), min(pb[1], mbox[1]), max(pb[2], mbox[2]), max(pb[3], mbox[3])]
+            m_ = 0.08 * max(ub[2] - ub[0], ub[3] - ub[1])          # a margin, so the whole outline shows inside the locator's frame
+            ub = [ub[0] - m_, ub[1] - m_, ub[2] + m_, ub[3] + m_]
+            state = {"name": nm_.strip(), "geometry": pgl, "bounds": tuple(float(v) for v in ub), "iso": "US", "place": True}
+            metro = False
+            plan.notes.append(f"locator: the inset shows {nm_.strip()} (its Census place outline, today's limits) with the main map's box in it")
+        else:
+            plan.notes.append(f"locator: no Census place outline found for '{cfg['place']}' (name, state); the default locator is drawn")
     if metro:
         try:
             cz = mp.load_ref_layer("ref.boundary.us.county.cb")[0]
@@ -4402,7 +4439,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
                               f"area around it ({nm}{more} with the counties around), not the whole state")
         except Exception:  # noqa: BLE001 - without the counties the locator is the state, as before
             metro = False
-    if unit_like and cfg.get("state_outline", True) is not False and not metro:
+    if unit_like and cfg.get("state_outline", True) is not False and not metro and state is None:
         wpoly = Polygon(np.column_stack([px, py]))
         wpoly = wpoly if wpoly.is_valid else wpoly.buffer(0)
         st = _state_around(gdfs[0], wpoly, name_col)
@@ -4498,7 +4535,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
                 focus.append(d)
             else:
                 paths.append(d)
-    if state and state.get("country"):                 # the country as one outline over its units
+    if state and (state.get("country") or state.get("place")):     # the country (5.16.0: or the place) as one outline over its units
         cgeom, ck = to_sheet([state["geometry"]], fr, True)
         if ck[0] and cgeom[0] is not None:
             d = sd.polygon_path(cgeom[0])
@@ -4531,8 +4568,8 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
            "window": [round(v, 1) for v in win], "max_zoom_out": round(float(zoomed_out or factor), 2), "regional_zoom_out": zoomed_out,
            "zoom_out": round(((win[2] - win[0]) / max(mbox[2] - mbox[0], 1e-9)) if (mbox[2] - mbox[0]) >= (mbox[3] - mbox[1])
                              else ((win[3] - win[1]) / max(mbox[3] - mbox[1], 1e-9)), 2)}
-    if state and state.get("metro"):
-        pass                                               # said when the counties were read
+    if state and (state.get("metro") or state.get("place")):
+        pass                                               # said when the counties or the place were read
     elif state and ctx == "us_states":
         plan.notes.append(f"locator: the map lies inside {state['name']}, so the inset shows the whole state with its neighbours")
     elif state and state.get("country"):

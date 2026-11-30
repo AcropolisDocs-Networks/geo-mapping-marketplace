@@ -1162,10 +1162,18 @@ def basemap_tiles_tool(op: str, spec: str, provider: str = "", style: str = "", 
             "next": "build the map in the same folder; the build reads this composite and fetches nothing"}
 
 
-def hist_fetch_tool(op: str, as_of: str, bbox: str, admin_level: str = "4", tags: str = "", out: str = "", http=None) -> dict:
+def hist_fetch_tool(op: str, as_of: str, bbox: str, admin_level: str = "4", tags: str = "", out: str = "", http=None, features: str = "",
+                    open_start: bool = False) -> dict:
     import hist_fetch as hf
     tl = [t.strip() for t in tags.split(";") if t.strip()] or None
     try:
+        if features:                                   # 5.16.0: a town's streets, buildings, shores and piers as of a date
+            if op == "plan":
+                return {"ok": True, **hf.plan_features(as_of, bbox, features)}
+            dest = Path(out) if out else gc.outputs_dir() / "cache" / "ohm" / f"ohm_{as_of}_features.gpkg"
+            if not dest.is_absolute():
+                dest = gc.outputs_dir() / dest
+            return hf.fetch_features(as_of, bbox, features, dest, http=http, open_start=open_start)
         if op == "plan":
             return {"ok": True, **hf.plan(as_of, bbox, admin_level, tl)}
         dest = Path(out) if out else gc.outputs_dir() / "cache" / "ohm" / f"ohm_{as_of}_{admin_level}.gpkg"

@@ -1,0 +1,98 @@
+id: ref.context.world.historical.ohm-features
+type: context
+rev: 1
+status: active
+title: OpenHistoricalMap streets, buildings, shores and piers as of a date
+summary: A town's historical streets, building footprints, shorelines, wharves, rail and landmarks from OpenHistoricalMap, each with start_date and end_date, kept for the day a map shows.
+tags:
+  geography:
+  - world
+  level:
+  - line
+  - site
+  - water
+  domain:
+  - general
+  - transport
+  use_for:
+  - historical-features
+  - context-basemap
+  - site-map
+  avoid_for:
+  - engineering-grade
+  - site-precision
+  scale:
+  - local
+  - site
+  detail:
+  - simplified
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - irregular
+  tier:
+  - T1
+  - T2
+  license_class:
+  - public-domain
+  quality:
+  - community
+use_when:
+- 'A town or city centre as it stood on a date (an old town plan, a district before a fire or a regrade): hist_fetch.py fetch --as-of 1889-06-01
+  --bbox=... --features highway,building,natural,man_made --out data/town.gpkg (layers points, lines, polygons).'
+avoid_when:
+- 'Bulk or nationwide pulls: the Overpass instance is a shared service; the daily planet file (planet.openhistoricalmap.org) is the bulk route.'
+- 'Places OHM has not mapped for that date: coverage is uneven (MAP-HIST-001 says so; use modern boundaries with a note).'
+- 'Newberry Atlas of Historical County Boundaries: CC BY-NC-SA, non-commercial, so not usable for a business brand (and its download moved).'
+- 'IPUMS NHGIS: registration and limits on redistribution; a person may supply their own NHGIS files as source: file.'
+join:
+  key: ohm_id
+  type: integer
+  note: The OpenHistoricalMap element id with osm_type (node, way, relation); name, the feature keys, start_date and end_date ride along.
+crs: EPSG:4326
+delivery:
+  mode: service
+  protocol: overpass
+  tool: hist_fetch
+  api:
+    host: overpass-api.openhistoricalmap.org
+    requests:
+    - method: GET
+      path: /api/interpreter
+    limits:
+      sequential: true
+  note: One GET to the OHM Overpass instance (https://overpass-api.openhistoricalmap.org/api/, read from the OpenHistoricalMap/Overpass wiki page on 2026-11-10;
+    no rate limit stated). The REST API (https://www.openhistoricalmap.org/api/0.6/relation/{id}/full) and the vector tiles (vtiles.openhistoricalmap.org;
+    admin tiles public domain, osm_land ODbL) are the other routes.
+source:
+  publisher: OpenHistoricalMap
+  product: OpenHistoricalMap boundaries
+  url: https://openhistoricalmap.org/copyright
+url_verified_on: '2026-11-29'
+vintage:
+  current: live, edited daily
+  cadence: continuous
+license:
+  class: public-domain
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: false
+  attribution_text: Map data courtesy of the OpenHistoricalMap project, in the public domain unless otherwise noted.
+  note: '"Except where otherwise noted, OpenHistoricalMap data is dedicated to the public domain" (CC0; copyright page read 2026-11-10). Single features
+    may carry CC BY or CC BY-SA in a license=* tag; share-alike applies when a significant part of them is reused. hist_fetch keeps the tag and the terms
+    register lists it.'
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-11-29'
+  verify_by: '2027-05-29'
+  check:
+    kind: http_get
+    url: https://openhistoricalmap.org/copyright
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2026-11-29'
+    note: 'New (5.16.0): the same OHM Overpass host and licence as the boundary entry, read for a town''s features with hist_fetch features=...;
+      checked live on Pioneer Square, Seattle (buildings 1878-1889, the 1876-1889 shore, the street names of the 1880s).'
