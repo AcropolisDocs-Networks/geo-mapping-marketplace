@@ -1380,6 +1380,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
 
 
 COPY_STEM = re.compile(r"_(?:poster|qa|web)$", re.I)
+# 5.17.0 (the pen-and-paper trace): the plugin's own guide page and package are never map outputs (the 5.16.0 guide was offered for grading)
+NOT_A_MAP = re.compile(r"(?:_guide$|^geo-spatial-mapping_v\d|^geo-mapping)", re.I)
 # 5.5.0 (T-01, T-03): a video's base maps are drawn in a temporary work folder (events_anim.build_base, the flythrough and animation
 # scripts); they are steps of the video, never outputs handed over nor maps of their own on the road
 TEMP_BASE = re.compile(r"(?:^|[\\/])(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-video-)[^\\/]*[\\/]", re.I)
@@ -1411,8 +1413,8 @@ def plugin_mark(p: Path) -> bool:
     suf = p.suffix.lower()
     if suf == ".png":
         return b"BrandPack" in head or (b"Software" in head and b"geo-mapping" in head)
-    if suf in (".mp4", ".webm", ".gif"):
-        return b"geo-mapping" in head or b"BrandPack" in head or b"brand_pack" in head
+    if suf in (".mp4", ".webm", ".gif"):            # 5.17.0: the draw video's encoder line names geo-spatial-mapping
+        return b"geo-mapping" in head or b"geo-spatial-mapping" in head or b"BrandPack" in head or b"brand_pack" in head
     if suf in (".html", ".svg"):
         return b"data-map-edition" in head or (b'name="generator"' in head and b"geo-mapping" in head)
     if suf == ".pdf":
@@ -1518,6 +1520,8 @@ def delivered_files(calls: list[dict], events: list[dict]) -> list[tuple[Path, i
     seen, keep = set(), []
     for q, n in out:
         if COPY_STEM.search(q.stem):                         # the video's poster still, its _qa and _web copies: the same map
+            continue
+        if NOT_A_MAP.search(q.stem) or q.suffix.lower() == ".plugin":
             continue
         if str(q) not in seen:
             seen.add(str(q))

@@ -1021,10 +1021,13 @@ def cmd_data(a) -> int:
                   "inputs": [{"path": str(q.resolve()), "sha256": before[str(q)]} for q in ins], "candidate_op": True}
         for k, p in enumerate(outs):
             kind = _kind_of_file(p)
-            nm = name if len(outs) == 1 else f"{name}-{k + 1}"
+            stems_ = [slug(q.stem, 24) for q in outs]       # 5.17.0: named after the file, not the output's index
+            st_ = stems_[k] if stems_.count(stems_[k]) == 1 else f"{stems_[k]}-{k + 1}"
+            nm = name if len(outs) == 1 else f"{name}-{st_}"
             prov = {"source": (o_src[k] if k < len(o_src) and o_src[k] else src), "license": (o_lic[k] if k < len(o_lic) and o_lic[k] else lic),
                     "retrieved_at": dt.date.today().isoformat()}
-            item = {"name": nm, **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": kind, "provenance": prov, "at": now()}
+            item = {"name": nm, **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": kind, "provenance": prov, "at": now(),
+                    "layer_id": (st_ if len(outs) > 1 else slug(name, 24)).replace("-", "_")}
             if out_roles[k]:
                 item["role"] = out_roles[k]
             if kind is None:                                # not geodata (a stats JSON, a CSV with no geometry): kept beside the map, never a layer
@@ -1044,11 +1047,41 @@ def cmd_data(a) -> int:
         return gc.EXIT_OK
     else:
         raise JobError("data: plan | add | file | derive | step")
-    job["data"] = [d for d in job["data"] if d["name"] != item["name"]] + [item]
-    log(job, "data", f"{item['door']}: {item['name']}")
+    items = split_layers(item)
+    job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}] + items
+    for it in items:
+        log(job, "data", f"{it['door']}: {it['name']}")
     save(job)
-    out([f"in hand: {item['name']} ({item['door']}), {item.get('kind') or 'kind not read'}, {item.get('bytes', 0):,} bytes"] + next_lines("compose"))
+    out([f"in hand: {it['name']} ({it['door']}), {it.get('kind') or 'kind not read'}"
+         + (f", layer {it['layer']}, {it['features']:,} feature(s)" if it.get("features") is not None else f", {it.get('bytes', 0):,} bytes")
+         for it in items] + next_lines("compose"))
     return gc.EXIT_OK
+
+
+def split_layers(item: dict) -> list[dict]:
+    """5.17.0: a GeoPackage (or another multi-layer file) given with no --layer and holding several layers is one data item per layer,
+    each with its own kind and feature count (`<name>-<layer>`); a 3-layer file of points, lines and polygons was recorded as one
+    "point" item, with pyogrio's "more than one layer" warning. A single-layer file, or one given with --layer, stays one item."""
+    if item.get("layer") or not item.get("path"):
+        return [item]
+    try:
+        import pyogrio
+        found = [str(x[0]) for x in pyogrio.list_layers(item["path"])]
+    except Exception:  # noqa: BLE001 - not a multi-layer source: as before
+        return [item]
+    if len(found) < 2:
+        return [item]
+    out = []
+    for lyr in found:
+        it = dict(item, name=f"{item['name']}-{slug(lyr, 20)}", layer=lyr)
+        it["kind"] = _kind_of_file(Path(item["path"]), lyr) or item.get("kind")
+        try:
+            import pyogrio
+            it["features"] = int(pyogrio.read_info(item["path"], layer=lyr).get("features") or 0)
+        except Exception:  # noqa: BLE001
+            it["features"] = None
+        out.append(it)
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------- compose and set
@@ -1149,7 +1182,11 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             role = d.get("role") or ROLE_OF.get(kind) or "polygons"
         else:
             role = roles.get(kind) or ROLE_OF.get(kind) or "polygons"
-        ly = {"id": d["name"].replace("-", "_"), "source": _source_of(d, spec_dir), "role": role, "provenance": d["provenance"]}
+        lid_ = (d.get("layer_id") or d["name"]).replace("-", "_")          # 5.17.0: a step's layer is named after its file
+        taken_ = {x["id"] for x in layers}
+        if lid_ in taken_:
+            lid_ = d["name"].replace("-", "_")
+        ly = {"id": lid_, "source": _source_of(d, spec_dir), "role": role, "provenance": d["provenance"]}
         access_style(ly, d, b)
         layers.append(ly)
     spec["layers"] = layers

@@ -283,8 +283,11 @@ def sequence_svg(mapev: list[dict], lanes: list[str], colors: dict) -> str:
     for c in cols:
         x = colx[c]
         name = c if len(c) <= fit else c[:fit - 1] + "…"
-        out.append(f'<rect x="{x - box / 2:.1f}" y="12" width="{box}" height="30" rx="5" fill="var(--elevated)" stroke="{colors.get(c, "var(--line2)")}"/>')
-        out.append(f'<text x="{x:.1f}" y="32" font-size="12.5" font-weight="600" fill="var(--text)" text-anchor="middle"><title>{esc(c)}</title>{esc(name)}</text>')
+        # 5.17.0: the full name as the lane's tooltip on its group, not inside the <text> (the label read "(style_pack)(style_pack)" to any
+        # reader of the text, and overflowed its box)
+        out.append(f'<g><title>{esc(c)}</title><rect x="{x - box / 2:.1f}" y="12" width="{box}" height="30" rx="5" fill="var(--elevated)" '
+                   f'stroke="{colors.get(c, "var(--line2)")}"/>')
+        out.append(f'<text x="{x:.1f}" y="32" font-size="12.5" font-weight="600" fill="var(--text)" text-anchor="middle">{esc(name)}</text></g>')
         out.append(f'<line x1="{x:.1f}" y1="42" x2="{x:.1f}" y2="{h - 10}" stroke="var(--line2)" stroke-dasharray="3 4"/>')
     for i, e in enumerate(shown):
         y = top + i * step

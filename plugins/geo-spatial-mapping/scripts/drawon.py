@@ -26,6 +26,7 @@ it is hidden in fades and in the closing hold. The timeline's `draw:` key change
       pen_scale: 0.6        # the pen's length as a share of a sixth of the sheet's width
       rest_s: 0.8           # what no phase names fades in last over this long
       poster_s: 1.0         # the finished map shown first for this long (a feed's thumbnail is the first frame), then drawn; 0: none
+      poster_fade_s: 0.5    # 5.17.0: the finished map dissolves to the blank sheet over this long after poster_s (0: a cut)
       speed_up: 1.5         # 1 = an even pace; above 1 each phase starts slowly and races to its end
       phases:               # in order; the defaults (DEFAULT_PHASES) when left out
         - {name: paper, select: ".gm-page, .gm-frame-bg, .gm-paper", kind: instant}
@@ -55,18 +56,19 @@ MAX_S = 45.0
 SIZES = {"1920x1080": (1920, 1080), "1280x720": (1280, 720), "3840x2160": (3840, 2160), "1080x1080": (1080, 1080), "1080x1350": (1080, 1350)}
 
 # The default order, as a person draws a map: page, pencil guides, frame, the shore and ground, context, the data layers in the order the
-# sheet stacks them, then the names, and the furniture last. `layers` is filled in from the sheet (every gm-layer-* group, in order).
+# sheet stacks them, then the names; the north arrow, scale bar and locator come right after the frame (5.17.0: the viewer is oriented while
+# the map is drawn), the title and legend close it. `layers` is filled in from the sheet (every gm-layer-* group, in order).
 DEFAULT_PHASES = [
     {"name": "paper", "select": ".gm-page, .gm-frame-bg, .gm-paper, [class*='gm-paper']", "kind": "instant"},
     {"name": "pencil", "select": ".gm-grid, [class*='gm-grid']", "kind": "fade", "seconds": 1.2},
     {"name": "frame", "select": ".gm-neatline, .gm-border", "kind": "stroke", "seconds": 1.2},
+    {"name": "furniture", "select": ".gm-north, .gm-scalebar, .gm-inset", "kind": "stroke", "seconds": 1.6},   # 5.17.0: oriented first
     {"name": "ground", "select": ".gm-base", "kind": "stroke", "weight": 1.2},
     {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.0},
     {"name": "names", "select": ".gm-names, .gm-labels", "kind": "wipe", "weight": 0.9},
     {"name": "callouts", "select": ".gm-callout", "kind": "wipe", "weight": 0.4},
     {"name": "title", "select": ".gm-title", "kind": "wipe", "seconds": 2.2},
     {"name": "legend", "select": ".gm-legend", "kind": "wipe", "seconds": 2.0},
-    {"name": "furniture", "select": ".gm-north, .gm-scalebar, .gm-inset", "kind": "stroke", "seconds": 2.0},
     {"name": "logo", "select": ".gm-logo, .gm-footer, .gm-provider-logo", "kind": "fade", "seconds": 0.8},
 ]
 KINDS = ("instant", "fade", "stroke", "fill", "wipe")
@@ -89,7 +91,7 @@ def load_draw(timeline) -> dict:
     out = {"duration": float(d.get("duration", 40)), "hold": float(d.get("hold", 4)), "pen": d.get("pen", True) not in (False, "off", "no"),
            "speed_up": float(d.get("speed_up", 1.5)), "max_s": float(d.get("max_s", MAX_S)), "phases": d.get("phases") or DEFAULT_PHASES,
            "pen_scale": float(d.get("pen_scale", 0.6)), "rest_s": float(d.get("rest_s", 0.8)),
-           "poster_s": float(d.get("poster_s", 0.0))}
+           "poster_s": float(d.get("poster_s", 0.0)), "poster_fade_s": float(d.get("poster_fade_s", 0.5))}
     if not (5 <= out["duration"] <= out["max_s"]):
         raise DrawError(f"duration {out['duration']:g} s is outside 5 to {out['max_s']:g} s (max_s)")
     if not (0 <= out["hold"] < out["duration"] - 3):
@@ -98,8 +100,11 @@ def load_draw(timeline) -> dict:
         raise DrawError("speed_up is 0.5 to 4")
     if not (0.2 <= out["pen_scale"] <= 2) or not (0 <= out["rest_s"] <= 5):
         raise DrawError("pen_scale is 0.2 to 2 and rest_s 0 to 5 seconds")
-    if not (0 <= out["poster_s"] <= 5) or out["duration"] - out["hold"] - out["poster_s"] < 3:
-        raise DrawError("poster_s is 0 to 5 seconds and, with the hold, leaves at least 3 s to draw")
+    if not out["poster_s"]:
+        out["poster_fade_s"] = 0.0
+    if not (0 <= out["poster_s"] <= 5) or not (0 <= out["poster_fade_s"] <= 2) or \
+            out["duration"] - out["hold"] - out["poster_s"] - out["poster_fade_s"] < 3:
+        raise DrawError("poster_s is 0 to 5 seconds, poster_fade_s 0 to 2, and with the hold they leave at least 3 s to draw")
     for ph in out["phases"]:
         if not isinstance(ph, dict) or not ph.get("select") or ph.get("kind") not in KINDS:
             raise DrawError(f"a phase needs select and kind ({', '.join(KINDS)}): {ph}")
@@ -252,8 +257,14 @@ for (const ph of CFG.phases){
   if (rest.length) phases.push({name: 'the rest', kind: 'fade', seconds: CFG.rest_s, units: rest, total: rest.length});
 })();
 // ---- time: fixed seconds first, then the rest by weight x ink (a floor of 0.8 s), in order
-const lead = CFG.poster_s || 0;                 // the finished map first (the thumbnail a feed shows), then the drawing
+const fade = CFG.poster_fade_s || 0;            // 5.17.0: the finished map dissolves to the blank sheet, never a cut
+const lead = (CFG.poster_s || 0) + fade;        // the finished map first (the thumbnail a feed shows), then the drawing
 const drawS = CFG.duration - CFG.hold - lead;
+const veil = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+veil.setAttribute('x', vb.x); veil.setAttribute('y', vb.y); veil.setAttribute('width', vb.width); veil.setAttribute('height', vb.height);
+veil.setAttribute('pointer-events', 'none'); veil.style.opacity = '0';
+{ const pg0 = svg.querySelector('.gm-page'); veil.setAttribute('fill', pg0 ? getComputedStyle(pg0).fill : 'white'); }
+svg.insertBefore(veil, svg.querySelector('#gm-pen'));
 let fixed = 0, wsum = 0;
 for (const p of phases){
   if (!p.units.length) { p.secs = 0; continue; }
@@ -315,6 +326,7 @@ function setUnit(u, t){
 let last = -1;
 window.gmSeek = function(t0){
   const t = t0 < lead ? 1e9 : t0 - lead;
+  veil.style.opacity = (fade > 0 && t0 >= lead - fade && t0 < lead) ? String((t0 - (lead - fade)) / fade) : '0';
   let tip = null;
   for (const p of phases){
     for (const u of p.units){
@@ -322,6 +334,7 @@ window.gmSeek = function(t0){
       const r = setUnit(u, t); if (r) tip = r;
     }
   }
+  if (tip && (tip[0] < vb.x || tip[1] < vb.y || tip[0] > vb.x + vb.width || tip[1] > vb.y + vb.height)) tip = null;   // 5.17.0: on the sheet only
   if (CFG.pen && tip && t < drawS){ pen.style.display = ''; pen.setAttribute('transform', 'translate(' + tip[0].toFixed(2) + ' ' + tip[1].toFixed(2) + ')'); }
   else pen.style.display = 'none';
   last = t; return true;
@@ -425,8 +438,8 @@ def accreditation(svg_text: str) -> dict:
     out = {"title": (title.group(1).strip() if title else "Map")[:200]}
     if author:
         out["artist"] = out["copyright"] = author.group(1)[:200]
-    if acc:
-        out["comment"] = acc.group(1)[:500]
+    # 5.17.0: the software line, so the map trace knows the video as this plugin's output (it was not graded on the day it was made)
+    out["comment"] = ((acc.group(1)[:480] + "; ") if acc else "") + "Software: geo-spatial-mapping (drawon)"
     return out
 
 

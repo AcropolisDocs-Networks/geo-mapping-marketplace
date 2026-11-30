@@ -446,7 +446,9 @@ def render_png(pdf_bytes: bytes, dpi: float, alpha: bool = False) -> bytes:
             canvas.paste(img.crop((0, 0, min(tw, img.width), min(th, img.height))), (0, 0))
             img = canvas
         buf = io.BytesIO()
-        img.save(buf, "PNG")
+        # 5.17.0: zlib level 1. The bytes are decoded and encoded again by map_export.stamp_png, which sets the file's compression; at
+        # level 6 the 3840 x 2160 print PNG was encoded twice in full (5.6 s of a 14.9 s build, measured on a 16x9 slide)
+        img.save(buf, "PNG", compress_level=1)
         return buf.getvalue()
     finally:
         doc.close()

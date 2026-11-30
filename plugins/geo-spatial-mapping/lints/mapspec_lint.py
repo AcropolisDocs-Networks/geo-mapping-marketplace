@@ -108,6 +108,12 @@ def lint_spec(spec: dict) -> list[dict]:
                 hint = LAYER_KEY_HINTS.get(k)
                 out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': '{k}' is not a layer setting, so it is ignored"
                                    + (f"; did you mean {hint}?" if hint else ""), k))
+        sym_ = ly.get("symbol") if isinstance(ly.get("symbol"), dict) else {}
+        sw_ = sym_.get("stroke_width")
+        if isinstance(sw_, (int, float)) and 0 < float(sw_) < 0.3:     # 015 (5.17.0): the units of an area's edge
+            out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.stroke_width {sw_:g} is in points (about "
+                               f"{float(sw_) * 0.3528:.2f} mm, a hairline); a line's symbol.width is in mm. For an edge of {float(sw_):g} mm "
+                               f"write about {float(sw_) / 0.3528:.1f}", sw_))
         sw = (ly.get("symbol") or {}).get("scale_with") if isinstance(ly.get("symbol"), dict) else None
         if sw is not None:                    # 1.13.0: proportional layers on one size scale
             roles = {x.get("id"): x.get("role") for x in layers if isinstance(x, dict)}

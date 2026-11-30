@@ -243,6 +243,16 @@ def thin_ticks(ticks: list[dict], width_of, gap_mm: float = TICK_LABEL_GAP_MM) -
         return all(a["at_mm"] + width_of(a["label"]) / 2 + (end_gap if b is ticks[-1] else gap_mm) <= b["at_mm"] - width_of(b["label"]) / 2
                    for a, b in zip(sel, sel[1:]))
     n = len(ticks) - 1
+    # 5.17.0 (the pen-and-paper re-grade, ORIENT-2): labels at a step that divides the bar evenly come first, so the labels are evenly
+    # spaced; "0 0.05 0.1 0.15 0.25 mi" read as a jump. Only when no even step keeps an interior label does the old rule (every label,
+    # else every second..., the one before the end dropped when it would touch) decide
+    for step in range(1, n):
+        if n % step == 0:
+            sel = [ticks[i] for i in range(0, n + 1, step)]
+            if len(sel) > 2 and fits(sel):
+                return sel
+    if n > 1 and all(n % s_ for s_ in range(2, n)):                # a prime count of segments has no even interior step: the ends only
+        return [ticks[0], ticks[-1]]
     for step in range(1, n + 1):
         keep = [ticks[i] for i in range(0, n, step)]
         while len(keep) > 1 and not fits(keep[-1:] + [ticks[-1]]):

@@ -367,6 +367,10 @@ says so (`extent.fit: overlay` or `fixed` keeps the frame). A metro locator (a t
 two largest cities outside the box (`inset_map: {names: false}` leaves them off). 5.16.0: `inset_map: {place: "Seattle, WA"}` frames
 the locator on that US place's Census outline (today's limits), outlined and named, for a neighbourhood or an old-town map.
 Under the sketch and ink packs an area layer's fill is hatched; `symbol: {hatch: false}` keeps it solid (a wharf's deck over the water) (5.16.0).
+Units (5.17.0): a line layer's `symbol.width` is in mm; an area layer's edge `symbol.stroke_width` is in points (1 pt = 0.353 mm), so 1.4 is a
+0.5 mm pen line (MAP-SPEC-015 says when a value reads as mm written in points). Line labels too long for a short street are tried with the
+street word shortened (Street St., Avenue Ave. ...) before being dropped; `labels: [{layer, field, abbreviate: false}]` keeps names whole.
+Areas too small for the sheet and drawn as dots get a key row (`legend: {small_points: false}` on the layer leaves it out).
 
 5.7.0, what a map is: everything within its border. The title and subtitle, the logo, the legend, the locator, the north arrow, the
 scale bar, callouts, figures and the confidentiality banner are drawn inside the map frame; outside it there is only the credits' small print

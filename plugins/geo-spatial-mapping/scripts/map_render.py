@@ -682,6 +682,38 @@ def sketch_fill(plan, l, fill: str, g: list) -> str:
     return f"url(#{pid})"
 
 
+def area_label_on_hatch(plan, l) -> bool:
+    """5.17.0 (the pen-and-paper re-grade, STYLE-1): whether a label on this area layer sits on a hatch (sketch or ink line character, an
+    area layer whose fill is hatched): such a label is set in the label colour with the page's halo. The hatch's wash is too faint for the
+    fill-colour rule, which set green and gold outlined names that read as stickers on a pen drawing."""
+    import treatments as trm
+    lc = (getattr(plan, "treatments", None) or {}).get("line_character") or {}
+    if lc.get("style") not in trm.LINE_STYLES or lc.get("hatch_fills", True) is False:
+        return False
+    if getattr(l, "kind", None) != "polygon" or getattr(l, "role", None) == "context":
+        return False
+    return ((getattr(l, "spec", None) or {}).get("symbol") or {}).get("hatch") is not False
+
+
+def casing_dash(l, extra_mm: float) -> str:
+    """5.17.0 (the pen-and-paper re-grade, READ-2): a dashed line's casing follows its dashes, each dash longer by the casing's extra width
+    and each gap shorter by it (never under 0.1 mm), so the gaps stay open over a picture or a hatch; a solid casing under the dashes read
+    as a solid line. '' for a line with no dash."""
+    dash = (getattr(l, "symbol", None) or {}).get("dash")
+    if not dash:
+        return ""
+    try:
+        vals = [float(v) for v in str(mp.dash_array(dash)).replace(",", " ").split()]
+    except (TypeError, ValueError):
+        return ""
+    if len(vals) < 2 or len(vals) % 2:
+        return ""
+    out = []
+    for i, v in enumerate(vals):
+        out.append(v + extra_mm if i % 2 == 0 else max(0.1, v - extra_mm))
+    return f' stroke-dasharray="{" ".join(sd.num(v) for v in out)}" stroke-dashoffset="{sd.num(-extra_mm / 2)}"'
+
+
 def ink_edge(plan, l, edge):
     """5.16.0: under the ink line character a data polygon's edge that would be the page's colour (a choropleth's white seam) is drawn in ink,
     as a pen outlines each shape before it hatches it; any other edge is kept."""
@@ -852,7 +884,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                     continue
                 w_ = (cw_[max(ci, 0)] if (cw_ and ci is not None) else l.stroke_w_mm) + cas["extra_mm"]
                 g.append(f'<g data-casing="1" fill="none" stroke="{cas["color"]}" stroke-width="{sd.num(w_)}" stroke-linecap="butt" '
-                         f'stroke-linejoin="round"{cop}><path d="{got}"/></g>')
+                         f'stroke-linejoin="round"{cop}{casing_dash(l, cas["extra_mm"])}><path d="{got}"/></g>')
 
         def emit_lines(sel):
             nonlocal n
@@ -1034,6 +1066,55 @@ SMALL_ROLES = ("choropleth", "polygons")
 SMALL_POINTS_MAX_SHARE = 0.2     # 5.5.0: more tiny areas than this share of the drawn ones are the data's grain, not islands
 SMALL_POINTS_MIN_GRAIN = 50      # ... and more than this many
 SMALL_POINTS_MAX_FEATURES = 500     # 4.2.0: a plain polygon layer larger than this is not a set of named places (3,126 line-of-sight patches were)
+
+
+def small_point_count(l, frame) -> int:
+    """5.17.0: how many of a layer's areas the sheet draws as dots (the rule of small_points_markup, predicted from the frame the key is laid
+    out against); 0 when none are, or when they are the data's grain and drawn at their true size."""
+    import shapely
+    if l.role not in SMALL_ROLES or getattr(l, "kind", None) != "polygon" or l.gdf is None or not len(l.gdf) or not small_points_on(l):
+        return 0
+    x0, y0, x1, y1 = frame.visible
+    geoms = shapely.clip_by_rect(np.asarray(l.gdf.geometry.values, dtype=object), x0, y0, x1, y1)
+    keep = ~shapely.is_empty(geoms)
+    if not keep.any():
+        return 0
+    b = shapely.bounds(geoms[keep])
+    span = np.maximum(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]) * frame.scale
+    tiny = int((np.isfinite(span) & (span < SMALL_FEATURE_MM)).sum())
+    n = int(keep.sum())
+    asked = (l.symbol or {}).get("small_points") is True
+    grain = tiny > SMALL_POINTS_MAX_SHARE * n and tiny > SMALL_POINTS_MIN_GRAIN
+    if tiny and not asked and grain and n > SMALL_POINTS_MAX_FEATURES:
+        return 0
+    return tiny
+
+
+def small_point_blocks(plan, tpl: dict, t: dict) -> list[dict]:
+    """5.17.0 (the pen-and-paper re-grade, READ-2 = 2 in both reads): the key rows for areas drawn as dots. Small buildings drawn as solid
+    dots had no row and read as an unexplained symbol. One row per layer: a dot in the layer's first class colour (its fill when unclassed),
+    "<title> too small to show (dot)". `legend: {small_points: false}` on the layer, or a layer kept out of the key, leaves it out."""
+    out: list[dict] = []
+    try:
+        pad_ = float((plan.spec.get("extent") or {}).get("padding_pct", 5))
+        fr_ = lo.Frame.fit(lo.rect_of(tpl["map"]), plan.extent, pad_)
+    except Exception:  # noqa: BLE001 - no frame to measure against: no row, as before 5.17.0
+        return out
+    for l in plan.layers:
+        lg_ = (l.spec.get("legend") or {}) if isinstance(l.spec.get("legend"), dict) else {}
+        if lg_.get("include", True) is False or lg_.get("small_points", True) is False:
+            continue
+        try:
+            n_ = small_point_count(l, fr_)
+        except Exception:  # noqa: BLE001 - a layer that cannot be measured keeps its key as it was
+            n_ = 0
+        if not n_:
+            continue
+        col = (l.colors[0] if getattr(l, "colors", None) else None) or l.fill or t["emphasis"]
+        out.append({"layer": f"_small_{l.id}", "title": None, "kind": "points",
+                    "items": [{"label": f"{l.title} too small to show (dot)", "shape": "circle", "size_mm": SMALL_POINT_MM, "fill": col,
+                               "stroke": t["background"], "solid": True}]})
+    return out
 
 
 def small_points_on(l) -> bool:
@@ -1850,7 +1931,8 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                         out.append(f'<path d="{sd.symbol_path(it["shape"], cx + icon_w / 2, mid, max(ksz - ring, ring))}" fill="none" stroke="{it["fill"]}" stroke-width="{sd.num(ring)}"/>')
                     else:
                         edge, thick = key_edge(it["fill"], it["stroke"], t["legend_bg"] if frame else t["background"], t["label"])
-                        out.append(f'<path d="{sd.symbol_path(it["shape"], cx + icon_w / 2, mid, ksz)}" fill="{it["fill"]}" stroke="{edge}" stroke-width="{0.2 if thick else 0.12}"/>')
+                        solid_ = ' data-solid="1"' if it.get("solid") else ""        # 5.17.0: a dot keyed as the solid dot it is drawn as
+                        out.append(f'<path{solid_} d="{sd.symbol_path(it["shape"], cx + icon_w / 2, mid, ksz)}" fill="{it["fill"]}" stroke="{edge}" stroke-width="{0.2 if thick else 0.12}"/>')
                 kop = float(b.get("key_opacity", 1.0))
                 if kop < 1 and len(out) > k0:                # 1.13.0: a supporting or background layer's key at the layer's own strength
                     out.insert(k0, f'<g opacity="{sd.num(kop)}" data-emphasis="key">')
@@ -2070,6 +2152,7 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
         tt = str(blocks[i].get("title") or "").strip()      # (Link line: the 1 and 2 Lines, then Future Link), one heading for the group
         if tt and tt == str(blocks[i - 1].get("title") or "").strip() and blocks[i].get("kind") == blocks[i - 1].get("kind"):
             blocks[i] = {**blocks[i], "title": None, "continues": True}
+    blocks += small_point_blocks(plan, tpl, t)          # 5.17.0: areas too small to draw, keyed as the dots they are drawn as
     kmin = point_key_min(plan)
     for b in blocks:                                # 3.4.0: point keys at least kmin across (the map keeps its own sizes)
         if b.get("kind") == "points":
@@ -2804,7 +2887,7 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
         leg_svg = draw_legend(blocks, legend_fit, r.x0, r.y0, t, header=(els.get("legend") or {}).get("title") or None,
                               frame=lfr if lfr in ("ruled", "cartouche") else lfr is not False)
         for col, pid in (plan.__dict__.get("_hatch") or {}).items():       # 1.4.0: sketch hatches in the swatches too
-            leg_svg = re.sub(rf'(<(?:rect|path)\b[^>]*?)fill="{re.escape(col)}"', rf'\1fill="url(#{pid})"', leg_svg, flags=re.I)
+            leg_svg = re.sub(rf'(<(?:rect|path)\b(?![^>]*data-solid)[^>]*?)fill="{re.escape(col)}"', rf'\1fill="url(#{pid})"', leg_svg, flags=re.I)
         ov.append(leg_svg)
     if "data_table" in placed and dt_size:
         r = placed["data_table"]["rect"]
@@ -3224,9 +3307,10 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                 taken += rects_ld
                 stats["layers"][l.id]["with_leader"] = n_ld
                 stats["layers"][l.id]["dropped_collision"] -= n_ld
+        hatched_ = area_label_on_hatch(plan, l)
         for p in res.placed:
             fg, halo = t["label"], t["label_halo"]
-            if p.fill:                                    # text and halo swap when the fill is dark, so contrast holds on every class
+            if p.fill and not hatched_:                   # text and halo swap when the fill is dark, so contrast holds on every class
                 fg = cf.text_on(p.fill, t["label"], t["background"])
                 halo = t["background"] if fg == t["label"] else t["label"]
                 if getattr(plan, "look", "classic") != "classic":

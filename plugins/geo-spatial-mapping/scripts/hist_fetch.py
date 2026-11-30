@@ -163,6 +163,14 @@ FEATURE_KEYS = ("highway", "building", "natural", "man_made", "railway", "waterw
 AREA_KEYS = ("building", "landuse", "leisure", "amenity", "historic", "place", "shop", "tourism")
 NOT_AREA_NATURAL = ("coastline", "cliff", "tree_row", "ridge", "arete", "valley")
 FEATURE_MAX_DEG2 = 0.05
+TURBO = "https://openhistoricalmap.github.io/overpass-turbo/"
+
+
+def browser_url(query: str) -> str:
+    """5.17.0: OHM's Overpass Turbo with the query filled in and set to run (`?Q=...&R`): the person's browser is served where the plugin's
+    client is refused (MAP-HIST-004); Export, raw data, download saves the Overpass JSON that `--from FILE` reads."""
+    from urllib.parse import quote
+    return f"{TURBO}?Q={quote(query, safe='')}&R"
 
 
 def feature_keys(features) -> list[str]:
@@ -240,6 +248,8 @@ def plan_features(as_of: str, bbox, features) -> dict:
     w, s, e, n = check_bbox(bbox)
     est = int(max(200_000, (e - w) * (n - s) * 400_000_000 * len(keys) / 4))
     return {"host": "overpass-api.openhistoricalmap.org", "method": "GET, once (a 429 or 504 once more after 60 s)", "query": q, "as_of": as_of,
+            "browser_url": browser_url(q), "browser_steps": "open the link (the query runs), then Export > raw data (Overpass JSON) > download; "
+            "then hist_fetch.py fetch --from <the saved file> with the same as-of, box and features",
             "features": keys, "estimate_bytes": min(est, MAX_BYTES), "estimate_note": "a rough guess from the box's area and the keys", "key": None,
             "credit": CREDIT}
 
@@ -260,7 +270,7 @@ def fetch_features(as_of: str, bbox, features, out: str | Path, *, http=None, sl
             if ex.status in (429, 504) and attempt == 0:
                 sleep(RETRY_S)
                 continue
-            raise _refusal(ex) from None
+            raise _refusal(ex, p["query"]) from None
     return write_features(json.loads(r.content), as_of, bbox, keys, out, p["query"], h.audit.calls, open_start=open_start)
 
 
@@ -327,13 +337,14 @@ def plan(as_of: str, bbox, admin_level, tags=None) -> dict:
             "key": None, "credit": CREDIT}
 
 
-def _refusal(ex) -> HistError:
+def _refusal(ex, query: str | None = None) -> HistError:
     """5.16.0: a 403 from OHM is its Cloudflare protection refusing this client (seen 2026-11-29 from Windows and Linux alike), not a key:
     say so, and name the route that works (the person's browser, then --from FILE)."""
     if getattr(ex, "status", None) == 403:
+        where = browser_url(query) if query else TURBO + " (the query is in `plan`)"
         return HistError("OpenHistoricalMap's site protection (Cloudflare) refused this client (403); it needs no key. Run the same query in the "
-                         "person's browser at https://openhistoricalmap.github.io/overpass-turbo/ (the query is in `plan`), save the raw data "
-                         "(Overpass JSON), then: hist_fetch.py fetch --from FILE ... (the same as-of, box and features)", "MAP-HIST-004", gc.EXIT_SERVICE)
+                         f"person's browser: {where} ; Export > raw data (Overpass JSON) > download, then: hist_fetch.py fetch --from FILE ... "
+                         "(the same as-of, box and features)", "MAP-HIST-004", gc.EXIT_SERVICE)
     return HistError(f"OpenHistoricalMap's Overpass did not answer: {ex}", ex.rule or "MAP-SVC-013")
 
 

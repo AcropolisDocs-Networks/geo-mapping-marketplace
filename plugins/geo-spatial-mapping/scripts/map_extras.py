@@ -445,6 +445,20 @@ def _glyphs_along(line, text: str, size_pt: float, start: float) -> list[tuple[s
     return out
 
 
+STREET_WORDS = {"street": "St.", "avenue": "Ave.", "road": "Rd.", "boulevard": "Blvd.", "drive": "Dr.", "place": "Pl.", "lane": "Ln.",
+                "court": "Ct.", "terrace": "Ter.", "highway": "Hwy.", "parkway": "Pkwy."}
+
+
+def short_street(text: str) -> str:
+    """5.17.0: a street name with its last word shortened the way a town plan writes it ("Jackson Street" -> "Jackson St."); any other text
+    as it is. Only the label is shortened, never the data."""
+    words = str(text).split()
+    if len(words) < 2:
+        return str(text)
+    short = STREET_WORDS.get(words[-1].lower().rstrip("."))
+    return " ".join(words[:-1] + [short]) if short else str(text)
+
+
 def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: float, sheet_geoms) -> tuple[str, list[Rect], dict]:
     """Labels that follow their line (a road, a river, a fibre route): each letter set along the line, upright, at the line's middle (then
     at a third and two thirds), one label per feature, highest priority first. A label is skipped where the line is shorter than the text
@@ -478,6 +492,13 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
         parts = list(getattr(g, "geoms", [g]))
         line = max(parts, key=lambda p: p.length)
         tw = tm.width_mm(txt, size_pt, 500)
+        full_ = None
+        if line.length < tw * LINE_LABEL_SPACING and lb.get("abbreviate", True) is not False:
+            short = short_street(txt)                     # 5.17.0: "Jackson Street" did not fit its block; "Jackson St." does
+            if short != txt and line.length >= tm.width_mm(short, size_pt, 500) * LINE_LABEL_SPACING:
+                full_ = txt
+                txt, tw = short, tm.width_mm(short, size_pt, 500)
+                stats["shortened"] = stats.get("shortened", 0) + 1
         if line.length < tw * LINE_LABEL_SPACING:
             stats["too_short"] += 1
             continue
@@ -510,6 +531,8 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
         out.append("</g>")
         rects += grs
         seen.add(txt)
+        if full_:
+            seen.add(full_)
         stats["placed"] += 1
     stats["texts"] = sorted(seen)                         # 1.22.0: which names found room (a direct label that did not goes back to the key)
     return "".join(out), rects, stats
