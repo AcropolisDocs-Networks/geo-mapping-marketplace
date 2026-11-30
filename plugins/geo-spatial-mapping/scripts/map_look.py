@@ -195,6 +195,44 @@ def diverging(low_anchor: str, high_anchor: str, middle: str, n: int, ground: st
     return lo_arm + ([middle] if n % 2 else []) + hi_arm
 
 
+HYPSO_SEA_L = {"light": (0.93, 0.32), "dark": (0.86, 0.40)}     # 5.15.0 (R7): the sea arm, shelf (light) to the deepest class (dark)
+HYPSO_LAND_L = {"light": (0.84, 0.40), "dark": (0.78, 0.46)}    # the land arm, the lowest class to the highest
+HYPSO_SPLIT_DE = 12.0           # the shelf and the lowest land at least this far apart (delta E), so the coast reads at a glance
+
+
+def hypsometric_parts(tokens: dict) -> tuple[str, str]:
+    """The two anchors of a land-and-sea ramp, both ends of the brand's diverging ramp: the sea takes the end whose hue is nearer the brand's
+    water colour, the land the other (a brand whose low end is olive and high end indigo still gets an indigo sea)."""
+    lo, hi, _mid = diverging_parts(tokens)
+    water = tokens.get("water")
+    if water:
+        def hue_gap(c):
+            _l, _c, h1 = _oklch(c)
+            _l2, _c2, h2 = _oklch(water)
+            d = abs(h1 - h2) % (2 * math.pi)                # radians
+            return min(d, 2 * math.pi - d)
+        if hue_gap(hi) < hue_gap(lo):
+            return hi, lo
+    return lo, hi
+
+
+def hypsometric(sea_anchor: str, land_anchor: str, n_sea: int, n_land: int, ground: str = "light") -> list[str]:
+    """5.15.0 (R7): land-and-sea class colours: the sea's n_sea classes, deepest first, then the land's n_land, lowest first. Each arm is
+    stretched over its own classes (a deep trench and a summit each get the arm's darkest colour), and the light ends that meet at the coast
+    are kept HYPSO_SPLIT_DE apart: the lowest land steps darker until they are."""
+    s_hi, s_lo = HYPSO_SEA_L.get(ground, HYPSO_SEA_L["light"])
+    l_hi, l_lo = HYPSO_LAND_L.get(ground, HYPSO_LAND_L["light"])
+    sea = _arm(sea_anchor, max(1, n_sea), s_hi, s_lo)[::-1] if n_sea else []
+    land = []
+    if n_land:
+        for _k in range(8):
+            land = _arm(land_anchor, n_land, l_hi, l_lo)
+            if not sea or cl.delta_e(sea[-1], land[0]) >= HYPSO_SPLIT_DE or l_hi - 0.04 <= l_lo:
+                break
+            l_hi -= 0.04
+    return sea + land
+
+
 CATEGORICAL_FLOOR = 25.0        # colour-vision-safe delta E two hand-out colours must keep at symbol size (MAP-CART-015's 15 is for areas)
 
 
@@ -286,6 +324,11 @@ def derived_colors(tokens: dict) -> set[str]:
     for h in [hi] + anchors(base):
         for n in list(CLASS_COUNTS) + [RAMP_STEPS] + list(SMOOTH_COUNTS):
             out |= {c.upper() for c in diverging(lo, h, mid, n, g)}
+    sa, la = hypsometric_parts(base)                       # 5.15.0 (R7): every land-and-sea split up to nine classes an arm
+    for ns in range(0, 10):
+        for nl in range(0, 10):
+            if ns + nl:
+                out |= {c.upper() for c in hypsometric(sa, la, ns, nl, g)}
     return out
 
 

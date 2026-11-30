@@ -51,6 +51,12 @@ TIGER_ROAD_TYPES = {"S1100": "Major Highway", "S1200": "Secondary Highway"}     
 NAMES_REFS = {"places": "ref.gazetteer.world.place.ne10", "lakes": "ref.context.world.lakes.ne10", "rivers": "ref.context.world.rivers.ne10",
               "admin1": "ref.boundary.world.state.ne50", "states": "ref.boundary.us.state.cb20m",
               "admin1_world": "ref.boundary.world.state.ne10-locator"}  # toponymy (M10, P0-1); 3.0.0 (G-07): admin-1 names worldwide
+# 5.15.0 (R4): the library entries the map draws by itself, and what draws each: the ground (water and land at the map's resolution), the
+# context pack, the names. A need served by one of these adds no layer (Natural Earth's ocean composed as a points layer, the places too).
+MAP_OWN_REFS = {**{v: "names" for v in NAMES_REFS.values()}, **{v: "context" for v in CONTEXT_REFS.values()}, **{v: "ground" for v in BASEMAP_REFS.values()},
+                "ref.context.world.ocean.ne50": "ground"}
+CONTEXT_PRESET_OF = {"ref.context.world.urban.ne10": "urban", "ref.context.world.rivers.ne10": "water", "ref.context.world.lakes.ne10": "water",
+                     "ref.infrastructure.na.road.ne10": "roads"}
 DATA_ROLES = ("choropleth", "points", "lines", "polygons", "proportional", "heat", "hexbin", "grid", "raster")
 AREA_ROLES = ("choropleth", "hexbin", "grid")       # a classed fill over areas: equal-area display, water-only context, background-coloured outlines
 AGG_ROLES = ("hexbin", "heat", "grid")              # the layer's points are aggregated into cells before anything else looks at them (M11)
@@ -111,6 +117,7 @@ def names_config(spec: dict) -> dict:
             "admin": n.get("admin", True) is not False, "max": n.get("max"), "min_pop": int(n.get("min_pop") or 0),
             "exclude": {str(x).strip().lower() for x in (n.get("exclude") or [])},
             "language": str(n.get("language") or "auto"), "second_line": str(n.get("second_line") or "none"),
+            "script": "latin" if str(n.get("script") or "auto").lower() == "latin" else "auto",     # 5.15.0 (R9)
             # 2.6.0 (V-06): one ink for every name over data (dark on a page-colour halo, the halo wider over dark classes); adaptive is 2.5's
             "ink": str(n.get("ink") or "uniform") if str(n.get("ink") or "uniform") in ("uniform", "adaptive") else "uniform",
             # 3.0.0 (G-08): places the message names are labelled at any scale tier
@@ -175,6 +182,12 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
     return en if miss else local
 
 
+def is_latin(s) -> bool:
+    """5.15.0 (R9): True when every letter of `s` is in the Latin script (accents included); digits and punctuation do not count."""
+    import unicodedata as ud
+    return all(not ch.isalpha() or "LATIN" in ud.name(ch, "") for ch in str(s))
+
+
 def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
     """1.5.0 (R3-SCRIPT): (the name to draw, the second line or None, the scripts left out) for each place row, by `names.language`:
     auto: the local name where the place's country writes in Latin, Greek or Cyrillic (Athína is Αθήνα, Munich is München), English otherwise;
@@ -205,6 +218,8 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
             first, other = en_name, local
         else:
             first, other = local, en_name
+        if cfg.get("script") == "latin" and not is_latin(first) and is_latin(en_name):     # 5.15.0 (R9): one script on the map
+            first, other = en_name, (local if local != en_name else None)
         st.use_lang(want)
         k, miss = st.plan_for(first)
         if miss:
@@ -1926,7 +1941,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         findings += dl.lint_alignment([(l.id, l.gdf, l.kind, bool(l.assumed_crs)) for l in vec], display,
                                       skip_outlines={l.id for l in vec if dl.not_an_outline(l.id, l.role, l.title, l.spec)},
                                       skip_checked={l.id for l in vec if (l.spec or {}).get("alignment_check") is False},
-                                      bbox_extent=mode_e == "bbox")
+                                      bbox_extent=mode_e == "bbox", grounds=raster_grounds(layers, display))
     if mode_e == "fit_message" and subject:
         # 1.22.0: the frame follows what the map is about; the other layers are its surroundings, drawn where the frame reaches them
         extent = subject_extent(subject, _bounds_of(data_layers))
@@ -3234,6 +3249,26 @@ def output_dpi(spec: dict, tpl: dict) -> float:
     return float(tpl.get("raster_default_dpi") or 300) * float(ex.get("px_scale") or 1)
 
 
+def raster_grounds(layers, display) -> list[tuple]:
+    """5.15.0 (R6): the raster layers under the data for MAP-CRS-007, as (id, bbox in the display CRS), or (id, None) for one read for the
+    map's window (a library raster or an elevation layer: it lies under whatever the window holds)."""
+    out = []
+    for l in layers:
+        if getattr(l, "kind", None) != "raster" or getattr(l, "role", None) not in ("raster", "hillshade") or (l.spec or {}).get("draw", True) is False:
+            continue
+        g = getattr(l, "gdf", None)
+        if g is None or g.empty:
+            out.append((l.id, None))
+            continue
+        try:
+            gg = g.to_crs(display) if g.crs is not None and display is not None and not g.crs.equals(display) else g
+            b = gg.total_bounds
+            out.append((l.id, (float(b[0]), float(b[1]), float(b[2]), float(b[3]))))
+        except Exception:  # noqa: BLE001 - a footprint that cannot be moved: the raster is not a ground for the check
+            continue
+    return out
+
+
 def layer_provenance(l: LayerPlan) -> dict:
     p = dict(l.spec.get("provenance") or {})
     e = l.entry
@@ -3258,6 +3293,12 @@ def layer_provenance(l: LayerPlan) -> dict:
     else:
         src = l.spec.get("source") or {}
         name = Path(src.get("path", "")).name if src.get("path") else l.id
+        if not p.get("source"):                             # 5.15.0 (R2): a file a map job registered is credited to what it was made from
+            fp = (getattr(l, "raster", None) or {}).get("path") or getattr(l, "src_path", None)
+            item = gc.job_item_for(fp) if fp else None
+            for k, v in ((item or {}).get("provenance") or {}).items():
+                if v and k in ("source", "license", "attribution", "retrieved_at", "vintage"):
+                    p.setdefault(k, v)
         p["source_declared"] = bool(p.get("source"))
         p.setdefault("source", f"supplied data ({name})")
         p["declared"] = bool(l.spec.get("provenance"))

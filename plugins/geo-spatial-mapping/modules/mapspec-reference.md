@@ -150,7 +150,9 @@ water, the locator and the frame kept apart by the contrast rules in MAP-A11Y-00
 
 **Every map carries place names and context unless told otherwise.** The `names:` block draws city, water-body and admin-1 (state, province, region) names from the bundled
 Natural Earth 10m data, tiered by scale (a state or province map names the big cities, a metro map the towns), placed by the label engine so they never collide
-with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern. The `context:` block draws roads, urban areas, lakes and rivers from the same bundled data
+with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern.
+5.15.0: `names: {script: latin}` keeps one script on the map for a reader of English (Αθήνα is drawn Athens, München stays); MAP-LOC-005 says
+when a map mixes scripts. The `context:` block draws roads, urban areas, lakes and rivers from the same bundled data
 under the data layers: `auto` (the default) is `full` on a site map, water only under a choropleth, and nothing over a tile basemap; `none`, `roads`,
 `urban`, `water` and `full` set it outright. Both come from the plugin's own files, so a map stays offline. On a US map, `context: {roads: tiger}` (or `tiger-prisec`) draws the Census TIGER roads instead, once the file is in the library cache (`ref_fetch.py fetch ref.infrastructure.us.road.tiger-primary`); until then the Natural Earth roads stand in. Say in one phrase when names were thinned
 or context was left off, and why.
@@ -253,9 +255,13 @@ frame plus a margin, in the map's projection, at the export's pixel size, at mos
 box; the build reads the network only for a DEM, a service picture or a population raster, caches each, and a second build is offline.
 
 - `role: raster` with `source: {type: file, path: grid.tif}` (or `raster: {path: ...}`, or a library raster such as
-  `{type: ref, id: ref.statistic.world.population.ghsl}`, fetched for the window): coloured on the brand's ramp, never a hex. The `raster:` block:
-  `band`, `ramp: sequential | diverging | categorical`, `vmin`, `vmax` (default: the 2nd and 98th percentile, rounded), `midpoint` (diverging),
-  `classes: [breaks]` (a classed raster with a box legend; without it the legend is one continuous bar), `labels`, `opacity`, `resampling`, `nodata`
+  `{type: ref, id: ref.statistic.world.population.ghsl}`, fetched for the window; 5.15.0: any elevation entry of the terrain registry too, such as
+  `{type: ref, id: ref.terrain.world.bathymetry.gebco}` for land and sea floor in one grid, read for the frame's own window with no step):
+  coloured on the brand's ramp, never a hex. The `raster:` block:
+  `band`, `ramp: sequential | diverging | hypsometric | categorical`, `vmin`, `vmax` (default: the 2nd and 98th percentile, rounded), `midpoint`
+  (diverging; hypsometric: sea level, default 0), `classes: [breaks]` (a classed raster with a box legend; without it the legend is one continuous
+  bar; hypsometric with no classes cuts four a side, closed at the data's own extremes), `labels`, `opacity` (5.15.0: auto, the default, is 0.8 when
+  relief is drawn under it, 1 otherwise), `resampling`, `nodata`
   (a value drawn transparent, 0 for a population grid), `unit` (added to the legend title). A sequential ramp starts at the land colour so low values
   fade into the ground. The provenance records the file's SHA-256, the band, the window and the resampling.
 - `role: hillshade` with `dem: dem.tif` (nothing is fetched) or `source: {type: ref, id: ref.terrain.us.dem.3dep}` (fetched for the window):
@@ -264,8 +270,8 @@ box; the build reads the network only for a DEM, a service picture or a populati
 - `role: contour` with a DEM the same way and `contours: {interval: 50 | auto, index_every: 5}`: thin neutral lines, every fifth one heavier and
   labelled with its elevation along the line; the interval goes in the source note.
 - **Terrain as context**: `terrain: {on: true}` draws relief from the authoritative DEM for the place: USGS 3DEP inside the United States (public domain),
-  the Copernicus DEM GLO-30 everywhere else (keyless, from the AWS Open Data bucket; at most 16 one-degree tiles, GLO-90 where a 30 m tile is not
-  public, its one-sentence notice printed for you), or `terrain: {source: dem.tif}`; `contours: {on: true}` adds contour lines. Terrain is off by default; `context: {preset: full}` on a
+  the Copernicus DEM GLO-30 everywhere else (keyless, from the AWS Open Data bucket; up to 16 one-degree tiles whole and up to 400 as COG overviews,
+  GLO-90 where a 30 m tile is not public, its one-sentence notice printed for you), or `terrain: {source: dem.tif}`; `contours: {on: true}` adds contour lines. Terrain is off by default; `context: {preset: full}` on a
   regional, metro or local sheet also brings it when the DEM can be had, and `context: {preset: terrain}` brings relief alone. A fetch that fails never
   stops the map: it is built without relief, with a note (MAP-TER-004).
 - **A WMS or ArcGIS picture as a print layer**: `role: raster` with `source: {type: service, mode: image, protocol: wms | arcgis, url, layers}`.

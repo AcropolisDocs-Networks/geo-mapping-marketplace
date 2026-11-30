@@ -145,13 +145,40 @@ def mute_picture(px, background: str):
 def raster_cfg(ly: dict) -> dict:
     r = dict(ly.get("raster") or {})
     ramp = str(r.get("ramp") or "sequential").lower()
-    if ramp not in ("sequential", "diverging", "categorical"):
-        raise RasterLayerError(f"layer '{ly['id']}': raster.ramp is sequential, diverging or categorical (the brand's ramps), not '{ramp}'")
-    op = float(r.get("opacity", 1.0))
+    if ramp not in RAMPS:
+        raise RasterLayerError(f"layer '{ly['id']}': raster.ramp is sequential, diverging, hypsometric or categorical (the brand's ramps), not '{ramp}'")
+    op_raw = r.get("opacity", "auto")
+    op = 1.0 if op_raw in (None, "auto") else float(op_raw)
     return {"band": int(r.get("band", 1)), "ramp": ramp, "vmin": r.get("vmin"), "vmax": r.get("vmax"), "classes": r.get("classes"),
             "labels": r.get("labels"), "opacity": max(0.0, min(1.0, op)), "resampling": str(r.get("resampling") or ("nearest" if ramp == "categorical" else "bilinear")),
             "nodata": r.get("nodata"), "midpoint": r.get("midpoint"), "reverse": bool(r.get("reverse")), "unit": r.get("unit"),
-            "from_land": r.get("from_land", True) is not False}
+            "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
+            "classes_fixed": bool(r.get("classes_fixed"))}
+
+
+RAMPS = ("sequential", "diverging", "hypsometric", "categorical")
+
+
+def fixed_or_edges(cfg: dict, a) -> tuple[list[float], tuple[bool, bool]]:
+    """The class breaks: as given when raster.classes_fixed (5.15.0: a video's renders keep the print map's classes over any window), else
+    class_edges, which drops a first or last value at the data's own ends."""
+    if cfg.get("classes_fixed"):
+        return sorted(float(x) for x in cfg["classes"]), (False, False)
+    return class_edges(cfg["classes"], a)
+RELIEF_UNDER_OPACITY = 0.8      # 5.15.0 (R8): a data raster over relief, so the shading still reads through it
+
+
+def auto_opacity(plan, l, cfg: dict, picture: bool) -> float:
+    """5.15.0 (R8): raster.opacity auto: RELIEF_UNDER_OPACITY when the map draws relief under this layer (terrain on, or a hillshade layer)
+    and the layer is coloured data, not a picture; else 1. The relief sits under every layer, so an opaque classed raster hid it whole."""
+    if not cfg.get("opacity_auto") or picture:
+        return cfg["opacity"]
+    spec = plan.spec or {}
+    relief = terrain_wanted(spec)[0] or any(str(x.get("role")) == "hillshade" for x in spec.get("layers") or [])
+    if not relief:
+        return cfg["opacity"]
+    plan.notes.append(f"layer '{l.id}': drawn at {RELIEF_UNDER_OPACITY:.0%} so the relief under it reads through (raster.opacity: 1 keeps it opaque)")
+    return RELIEF_UNDER_OPACITY
 
 
 def terrain_config(spec: dict) -> dict:
@@ -234,8 +261,9 @@ def _empty_gdf(lid: str):
 
 
 def is_dem_entry(entry_id: str) -> bool:
+    """Whether a library entry is an elevation surface: 5.15.0 (R1) asks the terrain registry (terrain_fetch.source_for_entry), not a list."""
     import terrain_fetch as tf
-    return entry_id in (tf.THREEDEP_ENTRY, tf.TERRARIUM_ENTRY, tf.COP_ENTRY)
+    return tf.source_for_entry(entry_id) is not None
 
 
 def load_layer(ly: dict, base: Path):
@@ -759,8 +787,11 @@ def _source_path(plan, l, win, shape=(512, 512)) -> tuple[str, dict | None, list
         return r["path"], r["record"], r["findings"]
     if src == "dem":
         import terrain_fetch as tf
+        if _PROBE is not None and _PROBE.get("want") in (None, l.id):        # 5.15.0 (R1): an elevation layer's window, for raster_fetch --spec
+            _PROBE.update({"layer": l.id, "bounds": window_wgs84(plan, win), "entry": info["entry_id"], "source": dict(l.spec.get("source") or {})})
+            raise WindowProbe(l.id)
         cfg = terrain_config(plan.spec)
-        source = {tf.THREEDEP_ENTRY: "3dep", tf.COP_ENTRY: "copernicus"}.get(info["entry_id"], "terrarium")
+        source = tf.source_for_entry(info["entry_id"]) or "terrarium"          # 5.15.0 (R1): GEBCO is GEBCO, not Terrarium
         r = fetch_dem(plan, win, shape, source, cfg["terms_acknowledged"] or bool((l.spec.get("source") or {}).get("terms_acknowledged")), cfg.get("resolution_m"),
                       max_px=PRINT_MAX_PX // 2)
         if not r["ok"]:
@@ -829,6 +860,7 @@ def raster_layer(plan, l, win, shape) -> None:
             l.raster["median_rgb"] = [int(np.median(px[i][seen])) for i in range(3)]
         pic = np.concatenate([px.astype("uint8"), np.where(seen, 255, 0).astype("uint8")[None]])
         g = type("G", (), {"array": np.ma.masked_array(px[0].astype(float), mask=~seen), "bounds": g.bounds, "transform": g.transform})()
+    cfg["opacity"] = auto_opacity(plan, l, cfg, picture)
     a = np.ma.masked_invalid(np.ma.asarray(g.array, dtype=float))
     if cfg["nodata"] is not None:
         a = np.ma.masked_where(np.ma.filled(a, np.nan) == float(cfg["nodata"]), a)
@@ -851,6 +883,13 @@ def raster_layer(plan, l, win, shape) -> None:
                               f"{fetch_rec.get('collection')}); say the date on the map where it matters")
         what = {"true-color": "true colour (red, green, blue)", "false-color": "false colour (near infrared, red, green)"}.get(str((fetch_rec or {}).get("product")), "three bands as red, green and blue")
         how = f"as a picture in {what}, as its publisher's values give it; nothing is coloured by the map"
+    elif cfg["ramp"] == "hypsometric":                 # 5.15.0 (R7): land and sea, each arm stretched over its own classes
+        breaks, labels, colors, how = hypsometric_classes(l, cfg, a, t, plan)
+        png, entries = rio.to_png(a, colors, classes=breaks, class_labels=labels, alpha=alpha, fmt=_fmt)
+        items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"]} for e, col in zip(entries, colors)]
+        l.legend_block = {"layer": l.id, "title": legend_title, "kind": "classes", "items": items, "note": (l.spec.get("legend") or {}).get("note"),
+                          "breaks": [float(b) for b in breaks]}
+        l.colors, l.palette_kind = colors, "diverging"
     elif cfg["ramp"] == "categorical":
         vals = np.unique(a.compressed())
         import map_look
@@ -876,7 +915,7 @@ def raster_layer(plan, l, win, shape) -> None:
         how = (f"{len(vals)} classes in the publisher's own colours (the library entry's legend)" if publisher
                else f"{len(vals)} categories in the brand's categorical colours")
     elif cfg["classes"]:
-        breaks, ends = class_edges(cfg["classes"], a)
+        breaks, ends = fixed_or_edges(cfg, a)
         pk = "diverging" if cfg["ramp"] == "diverging" else "sequential"
         colors = cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
         labels = list(cfg["labels"]) if isinstance(cfg["labels"], list) and len(cfg["labels"]) == len(breaks) + 1 else None
@@ -895,7 +934,8 @@ def raster_layer(plan, l, win, shape) -> None:
             png = _scale_alpha(png, np.asarray(cal)[np.digitize(np.ma.filled(a, np.nan), breaks)] if cal else None)
         items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"] * (cal[i] if cal else 1.0)}
                  for i, (e, col) in enumerate(zip(entries, colors))]   # the token, not the LUT's rounding
-        l.legend_block = {"layer": l.id, "title": legend_title, "kind": "classes", "items": items, "note": (l.spec.get("legend") or {}).get("note")}
+        l.legend_block = {"layer": l.id, "title": legend_title, "kind": "classes", "items": items, "note": (l.spec.get("legend") or {}).get("note"),
+                          "breaks": [float(b) for b in breaks]}
         l.colors, l.palette_kind = colors, pk
         how = f"{len(breaks) + 1} classes at {', '.join(_fmt(b) for b in breaks)} on the brand's {pk} ramp"
     else:
@@ -1118,6 +1158,17 @@ def exaggeration(cfg_value, tier: str) -> float:
     return max(0.1, float(cfg_value))
 
 
+def job_provenance(r: dict) -> dict | None:
+    """5.15.0 (R2): for a DEM file the person named (record source user), the provenance its map job recorded when a step, an op or a fetch
+    wrote it (gmap_common.job_item_for), so it is credited to GEBCO and not to the person. None for a fetched DEM or an unknown file."""
+    rec = (r or {}).get("record") or {}
+    if rec.get("source") not in ("user", None) or not r.get("path"):
+        return None
+    item = gc.job_item_for(r["path"])
+    pv = dict((item or {}).get("provenance") or {})
+    return {k: v for k, v in pv.items() if k in ("source", "license", "attribution", "publisher", "product") and v} or None
+
+
 def apply_dem_provenance(item: dict, prov: dict) -> None:
     """A person's DEM credited as they say: `provenance: {source | product, publisher, license, attribution}` on a hillshade layer or on the
     terrain block (1.2.0 for the terrain block). The record, the methods note and the consolidated source line read it."""
@@ -1127,6 +1178,10 @@ def apply_dem_provenance(item: dict, prov: dict) -> None:
     product = (pub.get("product") if isinstance(pub, dict) else None) or prov.get("product") or prov.get("source")
     item["record"].update({k: v for k, v in {"source_name": prov.get("source") or product, "license": prov.get("license"),
                                               "attribution_text": prov.get("attribution")}.items() if v})
+    if prov.get("source") or product:                      # 5.15.0 (R2): the method line names the source too, not "supplied by the person"
+        nm = prov.get("source") or product
+        item["record"]["transformations"] = [str(t).replace("a DEM supplied by the person", f"a DEM from {nm}").replace("DEM supplied by the person", nm)
+                                             for t in item["record"].get("transformations") or []]
     ent = dict(item.get("entry") or {})
     if prov.get("attribution"):
         ent["license"] = dict(ent.get("license") or {}, attribution_text=prov["attribution"])
@@ -1429,8 +1484,9 @@ def hillshade_layer(plan, l, win, shape) -> None:
         plan.notes.append(f"layer '{l.id}': hillshade not drawn ({oh.untrusted(ex, 160)})")
         relief_missing(plan, f"the hillshade could not be made ({oh.untrusted(ex, 160)})", l.id)
         return
-    if l.spec.get("provenance"):
-        apply_dem_provenance(item, l.spec["provenance"])
+    lprov = l.spec.get("provenance") or (job_provenance(r) if l.entry is None else None)
+    if lprov:
+        apply_dem_provenance(item, lprov)
     insert_relief(plan, item)
     sc = sun_config(hs)
     sun_txt = "" if sc["multidirectional"] else f", sun at {sc['azimuth']:g}/{sc['altitude']:g} degrees" + (" with cast shadows" if sc["cast_shadows"] else "")
@@ -1463,9 +1519,9 @@ def terrain_context(plan, win, shape, why: str, explicit: bool, tier: str) -> No
         cfg = {**cfg, "opacity": op}
         item = relief_item(plan, r["path"], r["record"], win, None, opacity=op, z=z, layer_id="terrain", entry=entry, title="Relief",
                            sun={**sun_config(cfg.get("sun")), "bathymetry": cfg.get("bathymetry", False)})
-        tprov = (plan.spec.get("terrain") or {}).get("provenance")
+        tprov = (plan.spec.get("terrain") or {}).get("provenance") or (job_provenance(r) if entry is None else None)
         if tprov:                                         # 1.2.0: a DEM file under terrain: is credited from its provenance
-            apply_dem_provenance(item, tprov)
+            apply_dem_provenance(item, tprov)             # 5.15.0 (R2): or from the job record of the step that wrote it
     except Exception as ex:  # noqa: BLE001
         import ogc_http as oh
         plan.findings.append(finding("MAP-TER-004", "WARN" if explicit else "INFO", f"the relief could not be drawn ({oh.untrusted(ex, 200)}); the map was built without it"))
@@ -1625,7 +1681,8 @@ def service_layer(plan, l, win, shape) -> None:
     if isinstance(layers, (int, str)):
         layers = [layers]
     layers = [str(x) for x in (layers or [])]
-    op = float((l.spec.get("raster") or {}).get("opacity", src.get("opacity", 1.0)))
+    op_ = (l.spec.get("raster") or {}).get("opacity", src.get("opacity", 1.0))
+    op = 1.0 if op_ in (None, "auto") else float(op_)          # 5.15.0: auto is a data raster's rule; a service picture keeps 1
     key_d = {"url": oh.redact_url(url), "proto": proto, "layers": layers, "styles": src.get("styles"), "crs": req_crs, "display": plan.crs,
              "win": [round(v, 2) for v in win], "shape": list(shape), "fmt": src.get("format"), "version": src.get("version")}
     key = hashlib.sha1(json.dumps(key_d, sort_keys=True).encode()).hexdigest()[:16]
@@ -1825,6 +1882,71 @@ def _png_size(png: bytes) -> tuple[int, int]:
         return Image.open(io.BytesIO(png)).size
     except Exception:  # noqa: BLE001
         return (100, 100)
+
+
+HYPSO_SEA_CLASSES, HYPSO_LAND_CLASSES = 4, 4      # 5.15.0 (R7): the classes each arm gets when none are given
+
+
+def _nice_steps(lo: float, hi: float, n: int) -> list[float]:
+    """n - 1 interior breaks between lo and hi (both > 0), each rounded to two significant figures, strictly increasing."""
+    out: list[float] = []
+    for i in range(1, n):
+        v = nice_round(lo + (hi - lo) * i / n, "nearest")
+        if lo < v < hi and (not out or v > out[-1]):
+            out.append(v)
+    return out
+
+
+def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], list[str], list[str], str]:
+    """5.15.0 (R7): (breaks, labels, colours, how) for raster.ramp: hypsometric. The midpoint (default 0, sea level) splits the classes into
+    the sea's and the land's; each arm takes the brand's anchor (map_look.hypsometric) over its own classes. Given classes must have the
+    midpoint as an edge. With none, HYPSO_SEA_CLASSES and HYPSO_LAND_CLASSES are cut at nice values, the shelf's 200 m kept as the first
+    sea break, and the end classes are closed at the data's own extremes ("3,000 to 5,132 m deep", not "3,000 m deep or more")."""
+    import map_look
+    mid = float(cfg["midpoint"]) if cfg["midpoint"] is not None else 0.0
+    data = np.ma.compressed(a)
+    lo, hi = float(data.min()), float(data.max())
+    if cfg["classes"]:
+        breaks, ends = fixed_or_edges(cfg, a)
+        if not any(abs(b - mid) < 1e-9 for b in breaks) and lo < mid < hi:
+            raise RasterLayerError(f"layer '{l.id}': raster.ramp hypsometric splits the classes at {_fmt(mid)} (raster.midpoint); "
+                                   f"give {_fmt(mid)} as one of raster.classes")
+        lab = list(cfg["labels"]) if isinstance(cfg["labels"], list) and len(cfg["labels"]) == len(breaks) + 1 else None
+        if lab is None:
+            lab = [_depth_words(x, mid, str(cfg.get("unit") or "m")) for x in _edge_labels(breaks, lo, hi, _fmt)]
+    else:
+        sea, land = [], []
+        if lo < mid:
+            depth = mid - lo
+            shelf = 200.0 if depth > 400 else nice_round(depth / 2, "nearest")
+            sea = [mid - v for v in reversed([shelf] + [x for x in _nice_steps(shelf, depth, HYPSO_SEA_CLASSES - 1) if x > shelf])]
+        if hi > mid:
+            land = [mid + v for v in _nice_steps(0.0, hi - mid, HYPSO_LAND_CLASSES)]
+        breaks = sorted(set(sea + ([mid] if lo < mid < hi else []) + land))
+        lab = _edge_labels(breaks, lo, hi, _fmt)          # closed at the data's own ends
+        unit = str(cfg.get("unit") or "m")
+        lab = [_depth_words(x, mid, unit) for x in lab]
+    n_sea = sum(1 for b in breaks if b <= mid + 1e-9) if lo < mid else 0
+    n_land = len(breaks) + 1 - n_sea
+    sa, la = map_look.hypsometric_parts(t)
+    colors = map_look.hypsometric(sa, la, n_sea, n_land, map_look.ground_kind(t))
+    if cfg["reverse"]:
+        colors = colors[::-1]
+    how = (f"{len(breaks) + 1} land-and-sea classes split at {_fmt(mid)} ({n_sea} sea, {n_land} land), each arm stretched over its own "
+           f"classes from the brand's diverging ends")
+    return breaks, lab, colors, how
+
+
+def _depth_words(label: str, mid: float, unit: str) -> str:
+    """'-5,132 to -3,000' reads '3,000 to 5,132 m deep'; '0 to 500' reads '0 to 500 m' (a label the build wrote, not one the person gave)."""
+    import re as _re
+    m = _re.match(r"^(-?[\d,.]+) to (-?[\d,.]+)$", label)
+    if not m:
+        return label
+    a_, b_ = (float(x.replace(",", "")) for x in m.groups())
+    if b_ <= mid:
+        return f"{_fmt(abs(b_ - mid))} to {_fmt(abs(a_ - mid))} {unit} deep"
+    return f"{_fmt(a_)} to {_fmt(b_)} {unit}"
 
 
 def class_edges(classes, a) -> tuple[list[float], tuple[bool, bool]]:

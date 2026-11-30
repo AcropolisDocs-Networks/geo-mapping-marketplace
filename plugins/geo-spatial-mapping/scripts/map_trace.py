@@ -1211,8 +1211,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
         # person) is the same output: matched by its bytes
         sent_hash = {_quick_hash(q) for q, _n in dfiles} | {_quick_hash(q) for q in sent_paths(calls)}
         sent_hash.discard(None)
-        for x in outputs:
-            x["delivered"] = FORMAT_EXT.sub("", Path(x["path"]).name) in sent or _quick_hash(Path(x["path"])) in sent_hash
+        mark_delivered(outputs, sent, sent_hash, {str(q.resolve()) for q, _n in dfiles} | {str(q.resolve()) for q in sent_paths(calls)})
     except Exception:  # noqa: BLE001
         pass
     recorded = recorded_quality(outputs, calls)
@@ -1429,6 +1428,29 @@ def _quick_hash(p: Path) -> str | None:
             return hashlib.sha256(fh.read(64 * 1024 * 1024)).hexdigest()
     except OSError:
         return None
+
+
+def mark_delivered(outputs: list[dict], sent_stems_: set, sent_hash: set, sent_files: set) -> None:
+    """5.15.0 (R12): an output is handed over by its own path or its bytes; by its name alone only when no output of that name was handed
+    over by path or bytes (a test build in /tmp named like the final map was counted as handed over)."""
+    direct = {}
+    for x in outputs:
+        q = Path(x["path"])
+        try:
+            rp = str(q.resolve())
+        except OSError:
+            rp = str(q)
+        direct[id(x)] = rp in sent_files or _quick_hash(q) in sent_hash
+    by_stem: dict = {}
+    for x in outputs:
+        by_stem.setdefault(FORMAT_EXT.sub("", Path(x["path"]).name), []).append(x)
+    for stem, xs in by_stem.items():
+        if any(direct[id(x)] for x in xs):
+            for x in xs:
+                x["delivered"] = direct[id(x)]
+        else:
+            for x in xs:
+                x["delivered"] = stem in sent_stems_
 
 
 def sent_paths(calls: list[dict]) -> list[Path]:

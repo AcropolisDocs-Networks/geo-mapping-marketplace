@@ -191,6 +191,18 @@ def source_info(sid: str) -> dict:
     return next((s for s in sources() if s.get("id") == sid), {"id": sid, "coverage": "world"})
 
 
+def source_for_entry(entry_id: str | None) -> str | None:
+    """5.15.0 (R1): the elevation source a library entry is, from data/terrain-sources.yaml (every source with an `entry`), or None. The one
+    place that says which library entries are elevation surfaces: relief, a raster layer of a `ref` entry and raster_fetch all ask here, so a
+    source added to the registry is readable everywhere at once (GEBCO was relief only, and a raster layer of it was drawn from Terrarium)."""
+    if not entry_id:
+        return None
+    for s in sources():
+        if s.get("entry") == entry_id and str(s.get("status", "active")) not in ("superseded", "excluded") and s.get("id") in SOURCE_NAMES:
+            return str(s["id"])
+    return None
+
+
 def coverage_shape(sid: str):
     """The coverage polygon of a source in lon/lat, or None for the whole world."""
     if sid in _COVER:

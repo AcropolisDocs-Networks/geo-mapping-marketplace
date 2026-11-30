@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-11-29
+
+- `ref.terrain.world.dem.copernicus-glo30` rev 2: The cap corrected (5.15.0): up to 16 tiles are read whole and a wider window, up to 400 tiles, as COG overviews; Terrarium only past 400. The entry had said 16, and a country-scale window was passed over for that reason.
+
 ## 2026-11-28
 
 - `ref.boundary.us.protected.pad-us` rev 3: A parks preset (5.11.0, B6): source.preset parks keeps the parks and green space a person walks into, the filter a Seattle walk-to-park map wrote as its own step (1,045 parks in the Seattle box, 777 in the city).

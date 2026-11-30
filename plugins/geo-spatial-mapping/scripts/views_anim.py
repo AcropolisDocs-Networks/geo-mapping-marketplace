@@ -23,7 +23,8 @@ A views file:
 How it is drawn (DEC-1 b): each stop is rendered once by the print builder, wider than the view (OVERSIZE) and with no furniture; one wide
 render covers every view. The frames between stops are scaled and cropped from those renders, the finer one cross-fading into the coarser as
 the scale passes, so street detail changes without a jump. The furniture (title, legend, locator, credits, logo, north arrow) is drawn once,
-from the first view's layout, and laid over every frame (C3, C7); the locator's own box moves with the camera, the scale bar is drawn for
+from the first view's layout (5.15.0: its own SVG with the map taken out, so no name placed for that one render is left behind), and laid
+over every frame (C3, C7); every render is pinned to the print map's projection and a fixed frame; callouts are carried as pins; the locator's own box moves with the camera, the scale bar is drawn for
 each frame, and the captions and the chart sit in the same overlay, so nothing ghosts in a move. Line widths are the MapSpec's own per view:
 `symbol.width: auto` measures each render's spacing (C5). Beside the MP4: <stem>.holds.json (each view's time on screen, for the grader),
 <stem>.vtt and the poster PNG.
@@ -322,10 +323,35 @@ def lit_row(chart: dict, doc: dict, segs: list[dict], t: float) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- renders
-def _edit(view_ll, *, furniture: bool, template: str):
+def raster_keys(plan) -> dict:
+    """5.15.0 (R10): each raster layer's classes and labels (or its ramp's ends) as the print map drew them, so every render of the tour colours
+    the same values the same way and the legend in the overlay is true on every frame (a render classed its own window's values)."""
+    out = {}
+    for l in plan.layers:
+        lb = getattr(l, "legend_block", None) or {}
+        if getattr(l, "role", None) != "raster" or not lb:
+            continue
+        given = (l.spec or {}).get("raster") or {}
+        if lb.get("kind") == "classes" and lb.get("breaks"):
+            out[l.id] = {"classes": [float(b) for b in lb["breaks"]], "labels": [str(it["label"]) for it in lb.get("items") or []], "classes_fixed": True}
+        elif lb.get("kind") == "ramp":
+            vals = [float(it["value"]) for it in lb.get("items") or [] if it.get("value") is not None]
+            if len(vals) >= 2 and given.get("vmin") is None and given.get("vmax") is None:
+                out[l.id] = {"vmin": vals[0], "vmax": vals[-1]}
+    return {k: v for k, v in out.items() if v}
+
+
+def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, keys: dict | None = None):
     def edit(spec: dict) -> None:
+        for ly in spec.get("layers") or []:              # 5.15.0 (R10): the print map's classes, in every render
+            if isinstance(ly, dict) and ly.get("id") in (keys or {}):
+                ly["raster"] = {**(ly.get("raster") or {}), **keys[ly["id"]]}
         spec["template"] = template
-        spec["extent"] = {"mode": "bbox", "bbox": [round(v, 6) for v in view_ll], "fit": "overlay", "padding_pct": 0}
+        # 5.15.0 (R10): every render has the print map's own projection and a frame that never moves or shrinks, so the overlay, the stops and
+        # the wide picture line up whatever the first view is (a centre and height first view moved the full render's map, not the bare one's)
+        spec["extent"] = {"mode": "bbox", "bbox": [round(v, 6) for v in view_ll], "fit": "fixed", "padding_pct": 0}
+        if crs:
+            spec["crs"] = {**(spec.get("crs") or {}), "display": crs}
         els = spec.setdefault("elements", {})
         if furniture:
             for k in ("scale_bar", "callouts", "detail", "marks", "figures"):
@@ -339,24 +365,26 @@ def _edit(view_ll, *, furniture: bool, template: str):
     return edit
 
 
-def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None) -> dict:
-    """One build of the map at this window. -> {png, visible (display), rect_px, crs, report}."""
+def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None, crs: str | None = None,
+           svg: bool = False, keys: dict | None = None) -> dict:
+    """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report}."""
     import build_map as bm
-    edit = _edit(view_ll, furniture=furniture, template=template)
+    edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"))
 
     def edit2(spec, _e=edit, _dpi=dpi):
         _e(spec)
         spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = bm.build(str(spec_path), str(out_dir), ["png"], brand=brand, strict=False, keep=True, spec_edit=edit2)
+    res = bm.build(str(spec_path), str(out_dir), ["png", "svg"] if svg else ["png"], brand=brand, strict=False, keep=True, spec_edit=edit2)
     png = next((f for f in res["files"] if f.endswith(".png") and "_mute" not in f), None)
+    svg_path = next((f for f in res["files"] if f.endswith(".svg") and "_mute" not in f), None)
     if png is None:
         raise ViewsError(f"the render for {view_ll} wrote no picture: " + "; ".join(f["message"][:120] for f in res["findings"] if f["severity"] == "BLOCK"),
                          gc.EXIT_LINT)
     fr = (res.get("report") or {}).get("frame") or {}
     k = float(res.get("dpi") or dpi) / 25.4
     r = fr.get("rect_mm") or [0, 0, 0, 0]
-    return {"png": png, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
+    return {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
             "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
             "dpi": float(res.get("dpi") or dpi)}
 
@@ -423,23 +451,34 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         for r in chart["rows"]:
             if r["label"] == r["view"] and r["view"] in names:
                 r["label"] = names[r["view"]]
-    # 1. the overlay: the first view with its furniture, and the same view bare; the overlay is what differs
+    # 0. the print map as it is: its projection pins every render (5.15.0, R10), its tokens colour the overlay, its callouts follow the camera
+    plan0 = mp.prepare(str(spec_path), direct_labels=False)
+    pinned = str(plan0.crs)
+    tokens = plan0.tokens
+    pins = callout_pins(plan0)
+    _KEYS["keys"] = raster_keys(plan0)
+    # 1. the overlay: the first view with its furniture, its SVG drawn with the map taken out (the furniture alone), and the same view bare
     v0 = doc["views"][0]
-    first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand)
+    first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand, crs=pinned)
     tpl_w_px = Image.open(first["png"]).size[0]
     dpi_out = 96.0 * W / tpl_w_px                                    # the dpi at which the sheet is exactly the video's width
-    first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand)
-    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand)
+    first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True)
+    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned)
     crs = first["crs"]
-    sheet_f = Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+    if any(abs(a_ - b_) > 1.5 for a_, b_ in zip(first["rect_px"], bare["rect_px"])):
+        raise ViewsError("the bare render's map frame is not where the full render's is; the frame is fixed for a video, so this is a defect: "
+                         "report it with the MapSpec", gc.EXIT_RUNTIME)
     sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
-    overlay = overlay_of(sheet_f, sheet_b)
+    overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
+        Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
     import numpy as np
     k0 = W / Image.open(first["png"]).size[0]
     r0 = [int(v * k0) for v in first["rect_px"]]
     cover = float((np.asarray(overlay.getchannel("A"))[r0[1]:r0[3], r0[0]:r0[2]] > 0).mean())
-    if cover > OVERLAY_MAX:                           # the bare map is not the full one's: the furniture would carry a still map
-        raise ViewsError(f"the furniture covers {cover:.0%} of the map: the bare render's map does not line up with the full one's", gc.EXIT_RUNTIME)
+    if cover > OVERLAY_MAX:                           # the furniture would hide the moving map
+        raise ViewsError(f"the furniture covers {cover:.0%} of the map; turn some of it off for the video (elements.*.on: false)", gc.EXIT_RUNTIME)
+    fs += [f for f in first["findings"] if f["severity"] == "BLOCK"]
+    own_ids = {f.get("id") for f in first["findings"]}
     kx, ky = W / Image.open(first["png"]).size[0], H / Image.open(first["png"]).size[1]
     mrect = [first["rect_px"][0] * kx, first["rect_px"][1] * ky, first["rect_px"][2] * kx, first["rect_px"][3] * ky]
     mw, mh = int(round(mrect[2] - mrect[0])), int(round(mrect[3] - mrect[1]))
@@ -455,21 +494,26 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         cx, cy, w, h = _cwh(b)
         wide = (cx - w * OVERSIZE / 2, cy - h * OVERSIZE / 2, cx + w * OVERSIZE / 2, cy + h * OVERSIZE / 2)
         dpi = dpi_out * OVERSIZE                        # the stop's view then has the video's own pixels across it
-        recs.append(render(spec_path, to_lonlat(wide, crs), work / f"stop-{doc['views'][i]['id']}", dpi, furniture=False, template=template, brand=brand))
+        recs.append(render(spec_path, to_lonlat(wide, crs), work / f"stop-{doc['views'][i]['id']}", dpi, furniture=False, template=template, brand=brand,
+                           crs=pinned))
     union = (min(b[0] for b in views_disp), min(b[1] for b in views_disp), max(b[2] for b in views_disp), max(b[3] for b in views_disp))
     union = fit_aspect((union[0] - (union[2] - union[0]) * 0.05, union[1] - (union[3] - union[1]) * 0.05,
                         union[2] + (union[2] - union[0]) * 0.05, union[3] + (union[3] - union[1]) * 0.05), aspect)
-    recs.append(render(spec_path, to_lonlat(union, crs), work / "wide", dpi_out * 1.2, furniture=False, template=template, brand=brand))
+    recs.append(render(spec_path, to_lonlat(union, crs), work / "wide", dpi_out * 1.2, furniture=False, template=template, brand=brand, crs=pinned))
     for r in recs:
         if r["crs"] != crs:
-            raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}; pin crs.display in the MapSpec", gc.EXIT_RUNTIME)
-        fs += [f for f in r["findings"] if f["severity"] == "BLOCK"]
+            raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
+                             "report it with the MapSpec", gc.EXIT_RUNTIME)
+        fs += own_blocks(r["findings"], own_ids, fs)
     imgs = [Image.open(r["png"]).convert("RGB") for r in recs]
-    tokens = mp.prepare(str(spec_path), direct_labels=False).tokens
     font = _font(600)
     font_r = _font(400)
     inset = (first["report"] or {}).get("inset") or {}
     units = ((first["report"] or {}).get("scale") or {}).get("units") or "km"
+    # the furniture's boxes the caption keeps clear of (the locator, the legend), in video pixels
+    keep_clear = [[r["rect_mm"][0] * first["dpi"] / 25.4 * kx, r["rect_mm"][1] * first["dpi"] / 25.4 * ky,
+                   r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
+                  for r in ((first["report"] or {}).get("overlays") or {}).values() if r.get("rect_mm")]
     # 3. the frames
     frames_dir = Path(tempfile.mkdtemp(prefix="gm-views-"))
     n = max(1, int(round(seconds * fps)))
@@ -487,10 +531,12 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         _scale_bar(frame, win, mrect, mw, units, tokens, font_r, crs)
         if chart:
             _chart(frame, chart, lit_row(chart, doc, segs, t), mrect, tokens, font, font_r)
-        cap = next((c for c in caps if c["start"] <= t < c["end"]), None)
+        if pins:
+            _pins(frame, pins, win, seg, t, mrect, (mw, mh), tokens, font, font_r)
+        cap = next((c for c in caps if c["start"] - CAPTION_LEAD_S <= t < c["end"]), None)
         if cap:
-            fade = min(1.0, (t - cap["start"]) / 0.3, (cap["end"] - t) / 0.3)
-            _caption(frame, cap["line"], mrect, tokens, font, fade)
+            fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3)
+            _caption(frame, cap["line"], mrect, tokens, font, fade, avoid=keep_clear)
         frame.convert("RGB").save(frames_dir / f"f{f:05d}.png")
     # 4. the video, its holds record, its captions and its poster
     exe = an.ffmpeg_exe()
@@ -532,6 +578,110 @@ def _ts(s: float) -> str:
     h, rem = divmod(float(s), 3600)
     m, sec = divmod(rem, 60)
     return f"{int(h):02d}:{int(m):02d}:{sec:06.3f}"
+
+
+_KEYS: dict = {}             # the print map's raster classes for this run's renders (raster_keys)
+CAPTION_LEAD_S = 0.4         # 5.15.0: a caption starts to fade in this long before the camera arrives, so a stop never opens uncaptioned
+
+
+def own_blocks(found: list[dict], own_ids: set, have: list[dict]) -> list[dict]:
+    """5.15.0 (R10): a render with its furniture off by the animator reports only the BLOCKs the full render also reports (the legend check
+    on a bare stop, MAP-CART-005, is about furniture the overlay draws), each once."""
+    seen = {(f.get("id"), f.get("message")) for f in have}
+    return [f for f in found if f["severity"] == "BLOCK" and f.get("id") in own_ids and (f.get("id"), f.get("message")) not in seen]
+
+
+def furniture_overlay(first: dict, size: tuple):
+    """5.15.0 (R10): the furniture alone, from the full render's own SVG with its map, names and page taken out (svg_groups), drawn on a
+    see-through page at the video's size. Nothing placed for the full render's map (a label that avoided the legend) can be left in it."""
+    import io
+    from PIL import Image
+    import map_export as mx
+    import svg_groups
+    svg_text = Path(first["svg"]).read_text(encoding="utf-8")
+    only = svg_groups.variant(svg_text, {"data", "context"}, drop_page=True)
+    png = mx.rasterize(mx.to_pdf_bytes(only, "overlay"), float(first["dpi"]), only, alpha=True)
+    return Image.open(io.BytesIO(png)).convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+
+
+def callout_pins(plan) -> list[dict]:
+    """5.15.0 (R10): the print map's callouts as pins the camera carries: [{x, y (map CRS), figure, text}]; one that cannot be found is left out."""
+    import map_extras as mex
+    co = ((plan.spec.get("elements") or {}).get("callouts") or {})
+    if co.get("on") is False:
+        return []
+    out = []
+    for it in co.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            xy = mex.callout_xy(plan, it)
+        except Exception:  # noqa: BLE001 - a callout the plan cannot place is not carried
+            xy = None
+        if xy is not None:
+            out.append({"x": xy[0], "y": xy[1], "figure": str(it.get("figure") or ""), "text": str(it.get("text") or "")})
+    return out
+
+
+def pin_alpha(seg: dict, t: float) -> float:
+    """A pin is shown while the camera rests at a stop, fading in and out over 0.3 s."""
+    if seg.get("kind") != "hold":
+        return 0.0
+    return max(0.0, min(1.0, (t - seg["t0"]) / 0.3, (seg["t1"] - t) / 0.3))
+
+
+def pin_px(pin: dict, win: tuple, mrect: list, mwh: tuple) -> tuple[float, float] | None:
+    """The pin's position in video pixels for this window, or None outside it."""
+    if not (win[0] <= pin["x"] <= win[2] and win[1] <= pin["y"] <= win[3]):
+        return None
+    mw, mh = mwh
+    return (mrect[0] + (pin["x"] - win[0]) / (win[2] - win[0]) * mw, mrect[1] + (win[3] - pin["y"]) / (win[3] - win[1]) * mh)
+
+
+def _pins(frame, pins: list[dict], win: tuple, seg: dict, t: float, mrect: list, mwh: tuple, tk: dict, font, font_r) -> None:
+    """The callouts on this frame: a dot at the anchor and a chip with the figure and the words, beside it, while the camera holds."""
+    from PIL import Image, ImageDraw
+    a = pin_alpha(seg, t)
+    if a <= 0:
+        return
+    s = frame.size[0] / 1920
+    layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    fb, fr = font(int(26 * s)), font_r(int(20 * s))
+    for p in pins:
+        xy = pin_px(p, win, mrect, mwh)
+        if xy is None:
+            continue
+        x, y = xy
+        r = 6 * s
+        d.ellipse([x - r - 2 * s, y - r - 2 * s, x + r + 2 * s, y + r + 2 * s], fill=_hex(tk["background"], int(255 * a)))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=_hex(tk["label"], int(255 * a)))
+        maxw = (mrect[2] - mrect[0]) * 0.3
+        lines, cur = [], ""
+        for wd in p["text"].split():                     # the words in two lines at most, the chip a third of the map wide at most
+            nxt = (cur + " " + wd).strip()
+            if d.textlength(nxt, font=fr) > maxw and cur:
+                lines.append(cur)
+                cur = wd
+            else:
+                cur = nxt
+        if cur:
+            lines.append(cur)
+        if len(lines) > 2:
+            lines = lines[:2]
+            lines[1] = lines[1].rstrip(".,;:") + "..."
+        w = max([d.textlength(p["figure"], font=fb)] + [d.textlength(x_, font=fr) for x_ in lines]) + 20 * s
+        h = 38 * s + 26 * s * len(lines)
+        x0 = min(max(x - w / 2, mrect[0] + 4 * s), mrect[2] - w - 4 * s)     # above the dot, clear of a name beside it
+        y0 = y - h - 14 * s
+        if y0 < mrect[1] + 4 * s:
+            y0 = y + 14 * s
+        d.line([x, y - r if y0 < y else y + r, x, y0 + h if y0 < y else y0], fill=_hex(tk["label"], int(200 * a)), width=max(1, int(2 * s)))
+        d.rounded_rectangle([x0, y0, x0 + w, y0 + h], radius=5 * s, fill=_hex(tk["legend_bg"], int(230 * a)))
+        d.text((x0 + 10 * s, y0 + 6 * s), p["figure"], font=fb, fill=_hex(tk["label"], int(255 * a)))
+        for k, x_ in enumerate(lines):
+            d.text((x0 + 10 * s, y0 + 36 * s + 26 * s * k), x_, font=fr, fill=_hex(tk["label"], int(255 * a)))
+    frame.alpha_composite(layer)
 
 
 def overlay_of(full, bare):
@@ -616,7 +766,7 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
     d.text((x0 + px, y1 - hh - 4 * s), lab, font=f, fill=ink, anchor="ms")
 
 
-def _caption(frame, line: str, mrect: list, t: dict, font, fade: float) -> None:
+def _caption(frame, line: str, mrect: list, t: dict, font, fade: float, avoid=()) -> None:
     from PIL import Image, ImageDraw
     s = frame.size[0] / 1920
     f = font(int(30 * s))
@@ -637,6 +787,9 @@ def _caption(frame, line: str, mrect: list, t: dict, font, fade: float) -> None:
     bh = lh * len(lines) + 22 * s
     cx = (mrect[0] + mrect[2]) / 2
     y1 = mrect[3] - 70 * s
+    for r in sorted(avoid or (), key=lambda r: -r[1]):        # 5.15.0 (R10): above any element the box would touch (the locator)
+        if r[0] < cx + bw / 2 + 8 * s and cx - bw / 2 - 8 * s < r[2] and r[1] < y1 + 4 * s and y1 - bh - 4 * s < r[3]:
+            y1 = min(y1, r[1] - 12 * s)
     a = int(235 * max(0.0, min(1.0, fade)))
     d.rounded_rectangle([cx - bw / 2, y1 - bh, cx + bw / 2, y1], radius=6 * s, fill=_hex(t["legend_bg"], a))
     for i, x in enumerate(lines):

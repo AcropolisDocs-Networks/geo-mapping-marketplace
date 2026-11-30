@@ -42,7 +42,7 @@ python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was mad
   data catalogs hold for the place, the person's own portals first; `gmap.py take <need> c<N> --confirm-host <host>` brings a find in.
 - **Bring data through the door.** A library layer is fetched by the build or by the data tool the plan names. Shape data with an op
   (`data derive`); when no op does it, write the script and run it with `data step`, so its inputs, outputs and provenance are recorded.
-  5.5.0: its script reads `GMAP_STEP_IN`/`_OUT`/`_SIDECAR` (`--out FILE[:role]`, `--sidecar FILE`); water ops need no step.
+  Its script reads `GMAP_STEP_IN`/`_OUT`/`_SIDECAR`: JSON lists of absolute paths. Water ops and elevation layers need no step.
   Never fetch with curl or draw with a script of your own. Run `geo-inspect` on a file the person brought.
 - **Compose, then choose what is yours**: the map type from the data, the classes, each layer's palette colour, the labels, the padding.
   A map is all within its border; only credits and date sit outside.

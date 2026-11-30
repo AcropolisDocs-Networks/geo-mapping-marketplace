@@ -198,7 +198,7 @@ def subject_boost(plan) -> list[str]:
     for l in plan.layers:
         if l.role == "raster" and l not in subj:
             r = l.spec.setdefault("raster", {}) if isinstance(l.spec, dict) else {}
-            if "opacity" not in r:
+            if r.get("opacity", "auto") in (None, "auto"):          # 5.15.0: auto is the default, so it is not the person's value
                 r["opacity"] = RASTER_STEP_BACK
                 done.append(f"{l.id} stepped back to {RASTER_STEP_BACK:.0%}")
     plan._quiet_reference = True
@@ -222,7 +222,7 @@ def subject_boost(plan) -> list[str]:
         for l in plan.layers:
             if l.role == "raster" and l not in subj:
                 r = l.spec.setdefault("raster", {}) if isinstance(l.spec, dict) else {}
-                if float(r.get("opacity", 1.0)) > BOOST2_RASTER:
+                if r.get("opacity", "auto") in (None, "auto") or float(r["opacity"]) > BOOST2_RASTER:
                     r["opacity"] = BOOST2_RASTER
         done.append(f"the ground, the context and other layers stepped back to {BOOST2_RASTER:.0%} and {BOOST2_REST_K:.0%}")
     done.append("city and capital names set a weight lighter")

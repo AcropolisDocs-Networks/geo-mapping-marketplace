@@ -193,7 +193,8 @@ def maint_op(a) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("op", choices=["get", "list", "index", "lint", "select", "add", "verify", "report", "apply", "search"])
+    ap.add_argument("op", choices=["get", "show", "list", "index", "lint", "select", "add", "verify", "report", "apply", "search"],
+                    help="5.15.0: show is get; get takes several ids and prints a list")
     ap.add_argument("id", nargs="*")
     ap.add_argument("--scope", choices=["shipped", "user", "local", "all"], default="all")
     ap.add_argument("--type")
@@ -241,6 +242,16 @@ def main(argv=None) -> int:
             return gc.EXIT_USAGE
     words_ = list(a.id or [])
     a.id = words_[0] if words_ else None
+    if a.op == "show":                                   # 5.15.0 (R12): the word people reach for
+        a.op = "get"
+    if a.op == "get" and len(words_) > 1:                # 5.15.0 (R12): several entries in one call, a JSON list in the order asked
+        byid = {e.get("id"): e for e in all_entries(a.scope)}
+        missing = [w for w in words_ if w not in byid]
+        if missing:
+            print(f"no entry {', '.join(repr(w) for w in missing)}", file=sys.stderr)
+            return gc.EXIT_USAGE
+        print(json.dumps([public(byid[w]) for w in words_], indent=2, default=str))
+        return gc.EXIT_OK
     if a.op == "search":
         # 1.14.0: keyword search of the library without reading every entry by hand (1,274 lines of `list` and grep)
         if not words_:

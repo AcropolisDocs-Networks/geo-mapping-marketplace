@@ -1873,9 +1873,9 @@ entries:
   file: entries/data/ref.terrain.world.dem.copernicus-glo30.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 1bd49d2988ce
-  entry_digest: b8562ba92e1a
+  entry_digest: 709fd4f500bf
 - id: ref.terrain.world.dem.nasadem
   file: entries/data/ref.terrain.world.dem.nasadem.yaml
   type: terrain

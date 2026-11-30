@@ -60,6 +60,13 @@ def output_records(outputs: list[dict]) -> list[dict]:
     return rows
 
 
+def derived_from(name: str, job_id: str) -> bool:
+    """5.15.0 (R12): whether an output file's name carries the job's map id as a whole part (a camera tour, a slide export of the job's map:
+    'acropolisdocs_mc29-aegean-rim-to-trench-video_16x9-slide_...' is of job 'mc29-aegean-rim-to-trench')."""
+    import re
+    return bool(job_id) and re.search(r"(^|_)" + re.escape(job_id) + r"($|[_-])", name) is not None
+
+
 def job_of(stem: Path) -> dict | None:
     """5.0.0: the job that built this map (gmap.py), from the job records beside its output folder: what the road itself recorded."""
     import os
@@ -72,6 +79,8 @@ def job_of(stem: Path) -> dict | None:
             if not isinstance(j, dict):
                 continue
             builds = [b for b in j.get("builds") or [] if b.get("stem") == stem.name and not b.get("blocked")]
+            if not builds and j.get("id") and any(not b.get("blocked") for b in j.get("builds") or []) and derived_from(stem.name, str(j["id"])):
+                builds = [b for b in j["builds"] if not b.get("blocked")]      # 5.15.0 (R12): a video or export of the job's own map
             if not builds:
                 continue
             needs = j.get("needs") or []

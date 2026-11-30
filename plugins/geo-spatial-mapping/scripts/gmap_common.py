@@ -765,3 +765,46 @@ def fill_text(obj, values: dict):
                 raise ValueError(f"'{m.group(0)}' cannot format {v!r}") from None
         return _PLACEHOLDER.sub(rep, obj)
     return obj
+
+
+# ------------------------------------------------------------------------------------------------------------- 5.15.0 (R2): a file's own record
+def job_item_for(path, roots=None) -> dict | None:
+    """The record a map job (gmap.py) kept for the file it registered at `path` (a registered step's output, an op's result, a fetch), or None.
+    Matched by resolved path, then by SHA-256, across every job under the working folder (and the folder beside the file's own `.geo-mapping`).
+    The one place a file's provenance is looked up, so relief, a raster layer or any other use of a step's file credits its real source."""
+    import hashlib
+    p = Path(path)
+    if not p.is_file():
+        return None
+    rp = str(p.resolve())
+    cands = list(roots or [])
+    if not cands:
+        cands = [workdir() / "jobs"]
+        for up in (p.parent, p.parent.parent, p.parent.parent.parent):
+            cands.append(up / ".geo-mapping" / "jobs")
+    digest = None
+    seen = set()
+    for root in cands:
+        root = Path(root)
+        if not root.is_dir() or str(root.resolve()) in seen:
+            continue
+        seen.add(str(root.resolve()))
+        for jf in sorted(root.glob("*/job.json")):
+            try:
+                job = json.loads(jf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for d in job.get("data") or []:
+                if not isinstance(d, dict) or not d.get("path"):
+                    continue
+                try:
+                    same = str(Path(d["path"]).resolve()) == rp
+                except OSError:
+                    same = False
+                if not same and d.get("sha256"):
+                    if digest is None:
+                        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                    same = d["sha256"] == digest
+                if same:
+                    return {**d, "job": job.get("id")}
+    return None

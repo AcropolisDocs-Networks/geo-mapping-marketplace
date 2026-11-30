@@ -57,6 +57,16 @@ def _leader(x0: float, y0: float, x1: float, y1: float, color: str, halo: str, w
 def callout_anchor(plan, item: dict, frame) -> tuple[float, float] | None:
     """The anchor of a callout in sheet mm: `at: [lon, lat]` (WGS 84), or `layer` with `where: {field: value}` (the feature's point on surface).
     None when it cannot be found; the caller reports it."""
+    xy = callout_xy(plan, item)
+    if xy is None:
+        return None
+    mx, my = frame.to_mm(np.array([xy[0]]), np.array([xy[1]]))
+    ax, ay = float(mx[0]), float(my[0])
+    return _into_detail_window(plan, frame, ax, ay)
+
+
+def callout_xy(plan, item: dict) -> tuple[float, float] | None:
+    """5.15.0 (R10): a callout's anchor in the map's CRS (plan.crs), or None: the one lookup the print callout and the camera tour share."""
     if item.get("at") is not None:
         lon, lat = (float(v) for v in item["at"])
         from pyproj import Transformer
@@ -78,9 +88,7 @@ def callout_anchor(plan, item: dict, frame) -> tuple[float, float] | None:
         x, y = p.x, p.y
     else:
         return None
-    mx, my = frame.to_mm(np.array([x]), np.array([y]))
-    ax, ay = float(mx[0]), float(my[0])
-    return _into_detail_window(plan, frame, ax, ay)
+    return float(x), float(y)
 
 
 def _representative(geoms):

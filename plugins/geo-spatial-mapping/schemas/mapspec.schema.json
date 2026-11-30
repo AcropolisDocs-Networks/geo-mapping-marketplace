@@ -677,9 +677,10 @@
           "enum": [
             "auto",
             "overlay",
-            "shrink"
+            "shrink",
+            "fixed"
           ],
-          "description": "1.3.0: how the map makes room for its elements. auto (default): move the map first, then slide elements whose position is auto, and shrink only when the elements together still cover more than fit_cover_pct of the focus area; overlay: move and slide, never shrink (MAP-SPEC-010 when over the limit); shrink: the 1.2.0 rule (1.5% of the data cells, strips, no move). style.look classic keeps shrink"
+          "description": "1.3.0: how the map makes room for its elements. 5.15.0: fixed: the frame as the extent gives it, never moved or shrunk (a video's renders, which must line up). auto (default): move the map first, then slide elements whose position is auto, and shrink only when the elements together still cover more than fit_cover_pct of the focus area; overlay: move and slide, never shrink (MAP-SPEC-010 when over the limit); shrink: the 1.2.0 rule (1.5% of the data cells, strips, no move). style.look classic keeps shrink"
         },
         "fit_cover_pct": {
           "type": "number",
@@ -2148,7 +2149,7 @@
               },
               "ref": {
                 "type": "string",
-                "description": "a library raster (ref.statistic.world.population.ghsl or .worldpop: fetched for the map's window and cached)"
+                "description": "a library raster (ref.statistic.world.population.ghsl or .worldpop, an entry with a delivery.cog block, or 5.15.0 an elevation entry such as ref.terrain.world.bathymetry.gebco: fetched for the map's window and cached)"
               },
               "band": {
                 "type": "integer",
@@ -2158,9 +2159,10 @@
                 "enum": [
                   "sequential",
                   "diverging",
+                  "hypsometric",
                   "categorical"
                 ],
-                "description": "the brand's sequential ramp (the default), its diverging ramp (centred on midpoint), or its categorical colours (one per distinct value, at most the palette's length)"
+                "description": "the brand's sequential ramp (the default), its diverging ramp (centred on midpoint), hypsometric (5.15.0: land and sea split at midpoint, default 0, each arm stretched over its own classes from the brand's diverging ends; with no classes, four a side closed at the data's own extremes), or its categorical colours (one per distinct value, at most the palette's length)"
               },
               "vmin": {
                 "type": "number",
@@ -2172,7 +2174,7 @@
               },
               "midpoint": {
                 "type": "number",
-                "description": "ramp diverging: the value the ramp turns on (default 0 when the values run below and above it, else the median)"
+                "description": "ramp diverging: the value the ramp turns on (default 0 when the values run below and above it, else the median); ramp hypsometric: the sea level the classes split at (default 0)"
               },
               "classes": {
                 "type": "array",
@@ -2182,13 +2184,25 @@
                 "minItems": 1,
                 "description": "ascending break values: a classed raster with a box legend instead of a continuous bar"
               },
+              "classes_fixed": {
+                "type": "boolean",
+                "description": "5.15.0: the classes exactly as given, never trimmed to the values in the window (a camera tour's renders keep the print map's classes)"
+              },
               "labels": {
                 "description": "class labels (a list, one per class) or, for ramp categorical, a mapping value -> label"
               },
               "opacity": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  {
+                    "const": "auto"
+                  }
+                ],
+                "description": "5.15.0: auto (the default): 0.8 when relief is drawn under a coloured data raster, so the shading reads through; 1 otherwise"
               },
               "resampling": {
                 "enum": [
@@ -2500,6 +2514,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "script": {
+          "enum": [
+            "auto",
+            "latin"
+          ],
+          "description": "5.15.0: latin draws a local name only when it is in Latin script, else the English name (one script on the map for a reader of English); auto (the default) follows names.language. MAP-LOC-005 (INFO) says when a map mixes scripts"
         },
         "language": {
           "type": "string",

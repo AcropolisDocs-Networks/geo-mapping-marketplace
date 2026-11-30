@@ -61,7 +61,7 @@ OUTPUT_EXT = STILL_EXT | VIDEO_EXT | {".svg", ".pdf", ".html", ".htm"}
 SKIP_NAME = re.compile(r"(_mute|_draft|_preview|\.provenance|\.terms|_thumb)(\.|_|$)|^preview\.|^mute\.", re.I)
 SKIP_PARTS = {".geo-mapping", "runs", "qa-build", "frames", "__MACOSX", EVAL_DIRNAME, "node_modules"}
 SEQ_STEM = re.compile(r"^(.*?)[_-](\d{1,3})$")
-from attention import CONTEXT, FURNITURE  # noqa: E402  5.6.0: one list of the map's groups for the evaluator and the build's attention measure
+from attention import CONTEXT, FURNITURE  # noqa: E402,F401  5.6.0: one list of the map's groups (kept here for its readers; svg_groups uses it)
 DATA_TEXT = ("gm-labels",)
 AREA_ROLES = {"choropleth", "hexbin", "grid"}
 POINT_ROLES = {"points", "proportional"}
@@ -310,6 +310,9 @@ def svg_facts(svg_text: str) -> dict:
     out["style_pack"] = m.group(1) if m else None
     m = re.search(r"Scale about 1:([\d,]+)", svg_text)
     out["scale_denominator"] = int(m.group(1).replace(",", "")) if m else None
+    m = re.search(r'<geo:fit cover="([\d.]+)" limit="([\d.]+)" basis="([^"]*)"', svg_text)
+    if m:                                                      # 5.15.0 (R6): the fit's own measure of the elements over the focus
+        out["fit"] = {"cover_pct": float(m.group(1)), "limit_pct": float(m.group(2)), "basis": m.group(3)}
     out["has_legend"] = 'class="gm-legend' in svg_text
     out["branded"] = 'class="gm-logo' in svg_text or 'data-map-brand="' in svg_text
     out["focus_fill"] = 'data-focus="mask"' in svg_text          # the focus mask is drawn only under a classed area fill (map_focus.FOCUS_ROLES)
@@ -879,31 +882,9 @@ def picture_measures(im) -> dict:
 
 
 def _variant(svg_text: str, drop: set[str], drop_text: bool = False) -> str:
-    """The SVG with some kinds of group removed: data, context, furniture (see FURNITURE / CONTEXT), or all text."""
-    from lxml import etree
-    import map_preview as pv
-    root = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
-    ns = "{http://www.w3.org/2000/svg}"
-    kill = []
-    for g in root.iter(f"{ns}g", f"{ns}svg", f"{ns}image", f"{ns}rect"):
-        cls = (g.get("class") or "").split()
-        gid = g.get("id") or ""
-        kind = None
-        if any(c.startswith(FURNITURE) for c in cls):
-            kind = "furniture"
-        elif any(c.startswith(CONTEXT) for c in cls) or (gid.startswith("gm-layer-") and g.get("data-role") in ("context", "contour")):
-            kind = "context"
-        elif gid.startswith("gm-layer-") or any(c.startswith(DATA_TEXT) for c in cls):
-            kind = "data"
-        if kind in drop:
-            kill.append(g)
-    if drop_text:
-        kill += list(root.iter(f"{ns}text"))
-    for el in kill:
-        p = el.getparent()
-        if p is not None:
-            p.remove(el)
-    return etree.tostring(root, encoding="unicode")
+    """The SVG with some kinds of group removed: data, context, furniture (see FURNITURE / CONTEXT), or all text (5.15.0: svg_groups)."""
+    import svg_groups
+    return svg_groups.variant(svg_text, drop, drop_text=drop_text)
 
 
 def text_sizes(svg_text: str) -> dict:
@@ -986,8 +967,12 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
             out["M-02"]["attention_on_data"] = round(float(sal[dmask].sum() / (sal.sum() + 1e-12)), 3)
             out["M-02"]["attention_on_furniture"] = round(float(sal[fmask].sum() / (sal.sum() + 1e-12)), 3)
         focus = _dilate(dmask, max(1, round(0.02 * w)))
-        out["M-09"] = {"furniture_share_of_frame": round(float(fmask.mean()), 3),
-                       "focus_covered_by_furniture": round(float((fmask & focus).sum() / max(1, focus.sum())), 3)}
+        px_share = round(float((fmask & focus).sum() / max(1, focus.sum())), 3)
+        out["M-09"] = {"furniture_share_of_frame": round(float(fmask.mean()), 3), "furniture_over_data_pixels": px_share,
+                       "focus_covered_by_furniture": px_share, "focus_basis": "data pixels"}
+        if facts.get("fit"):                               # 5.15.0 (R6): one definition of the rule: the fit's, as the build measured it
+            out["M-09"].update(focus_covered_by_furniture=round(facts["fit"]["cover_pct"] / 100, 3),
+                               focus_basis=f"the build's fit ({facts['fit']['basis']})")
         fr = facts.get("map_frame_pct")
         if fr:
             x0, y0, x1, y1 = (round(fr[0] * w / 100), round(fr[1] * h / 100), round(fr[2] * w / 100), round(fr[3] * h / 100))

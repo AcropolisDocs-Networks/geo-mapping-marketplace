@@ -257,8 +257,11 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
         g["required"] = [r for r in g["required"] if not any(r != q and _norm_credit(r) in _norm_credit(q) for q in g["required"])]
     parts = [_display(g["org"], g["pub"], g["products"], g["required"], g["vias"]) for g in groups.values()]
     kept: list[str] = []
-    for p in parts:                                  # a credit that another (required) credit already contains word for word is printed once
-        if not any(p != q and p.lower() in q.lower() for q in parts) and p not in kept:
+    for i, p in enumerate(parts):                    # a credit that another (required) credit already contains word for word is printed once
+        # 5.15.0 (R3): and one that adds no word to another, in any order (provenance.restates), the earlier of two that say the same kept
+        said_again = any(p != q and (p.lower() in q.lower() or (pv.restates(p, [q]) and (not pv.restates(q, [p]) or j < i)))
+                         for j, q in enumerate(parts))
+        if not said_again and p not in kept:
             kept.append(p)
     body = "; ".join(kept)
     appended = []

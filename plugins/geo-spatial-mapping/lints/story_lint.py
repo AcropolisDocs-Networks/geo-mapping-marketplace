@@ -276,6 +276,19 @@ def _yaml(d: dict) -> str:
     return "{" + ", ".join(f"{k}: {v(x)}" for k, x in d.items()) + "}"
 
 
+def point_subject(subj) -> bool:
+    """5.15.0 (R6): True when what the message names is only label anchors: point layers drawn with `symbol: {shape: none}`, whose features
+    are names placed on something another layer draws (the trench named on the sea floor raster). They have no span of their own to judge;
+    a site drawn as a symbol is still judged."""
+    if not subj:
+        return False
+    for l, _m in subj:
+        sym = (getattr(l, "spec", None) or {}).get("symbol") or getattr(l, "symbol", None) or {}
+        if getattr(l, "kind", None) != "point" or str(sym.get("shape", "")).lower() != "none":
+            return False
+    return True
+
+
 def lint(plan, report: dict) -> tuple[list[dict], dict]:
     """(findings, measures) for one built map."""
     fs: list[dict] = []
@@ -288,6 +301,8 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
     # a subject with no size of its own (one site) cannot span a frame: once the frame is fitted to it (fit_message gives it a window with
     # its surroundings), the framing has done what it can
     framed_point = mode == "fit_message" and share is not None and share["span"] < POINT_SPAN
+    # 5.15.0 (R6): a subject made only of label anchors (symbol shape none) has no extent of its own to span
+    framed_point = framed_point or point_subject(subj)
     closer = bool(report.get("detail"))                   # 2.0.0: a detail inset draws part of the map closer, so a small subject is still seen
     measures["detail_inset"] = closer
     if share and singled and share["span"] < SUBJECT_SPAN_MIN and not framed_point and not closer:

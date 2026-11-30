@@ -745,6 +745,10 @@ def _license_text(e: dict) -> str:
 
 def _kind_of_entry(e: dict) -> str | None:
     dl = e.get("delivery") or {}
+    if dl.get("mode") == "bundled" and str(dl.get("path") or "").lower().endswith(".parquet"):
+        bk = _parquet_kind(gc.plugin_root() / str(dl["path"]))       # 5.15.0 (R4): the shipped file says its own geometry
+        if bk:
+            return bk
     k = str(dl.get("layer_kind") or dl.get("geometry") or "").lower()
     if not k and (".boundary." in str(e.get("id")) or str(e.get("type")) == "boundary"):
         k = "polygon"
@@ -996,6 +1000,7 @@ def cmd_data(a) -> int:
         tail = (rc.stdout or "")[-1200:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
         if rc.returncode != 0:
             print(tail)
+            print(STEP_CONTRACT)                            # 5.15.0 (R5): the contract under the script's own error
             raise JobError(f"the step's script ended with exit {rc.returncode}; nothing was registered", gc.EXIT_RUNTIME)
         missing = [str(p) for p in outs + sidecars if not p.is_file()]
         if missing:
@@ -1040,6 +1045,8 @@ def cmd_data(a) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- compose and set
+STEP_CONTRACT = ("the step contract: GMAP_STEP_IN, GMAP_STEP_OUT and GMAP_STEP_SIDECAR are each a JSON list of absolute paths, in the order given: "
+                 'ins = json.loads(os.environ["GMAP_STEP_IN"]); outs = json.loads(os.environ["GMAP_STEP_OUT"])')
 ROLE_OF = {"point": "points", "line": "lines", "polygon": "polygons", "raster": "raster"}
 STEP_ROLES = {"points", "lines", "polygons", "raster", "choropleth", "proportional", "context", "hillshade", "heat"}
 
@@ -1102,6 +1109,12 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         if d is None and n.get("needs_computer"):
             continue
+        own = drawn_by_map(n["chosen"]) if (d is None or d.get("ref") == n["chosen"]) else None
+        if own:                                             # 5.15.0 (R4): the ground, the context pack or the names draw this already
+            serve_by_map(spec, n, own)
+            if d:
+                used.add(d["name"])
+            continue
         if d is not None and _is_input_of_later(job, d):
             used.add(d["name"])                             # 5.11.0: the fetched file fed a step or an op; its result is drawn
             continue
@@ -1134,6 +1147,29 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         layers.append(ly)
     spec["layers"] = layers
     return spec
+
+
+def drawn_by_map(entry_id) -> str | None:
+    """5.15.0 (R4): 'ground', 'context' or 'names' when the map draws this library entry by itself (map_plan.MAP_OWN_REFS), else None."""
+    try:
+        import map_plan as mp
+    except Exception:  # noqa: BLE001
+        return None
+    eid = str(entry_id or "")
+    return mp.MAP_OWN_REFS.get(eid if eid.startswith("ref.") else f"ref.{eid}")
+
+
+def serve_by_map(spec: dict, need: dict, own: str) -> None:
+    """A need the map serves by itself: no layer; the names or the context pack turned on where that is what draws it, and said."""
+    import map_plan as mp
+    eid = str(need["chosen"]) if str(need["chosen"]).startswith("ref.") else f"ref.{need['chosen']}"
+    if own == "names":
+        spec.setdefault("names", {})["on"] = True
+    elif own == "context" and not (spec.get("context") or {}).get("preset"):
+        pre = mp.CONTEXT_PRESET_OF.get(eid)
+        if pre:
+            spec.setdefault("context", {})["preset"] = pre
+    spec.setdefault("_served_by_map", []).append(f"{need['theme']}: drawn by the map's own {own} ({eid}), not as a layer")
 
 
 def access_style(ly: dict, d: dict, brief: dict) -> None:
@@ -1238,6 +1274,7 @@ def cmd_compose(a) -> int:
                     spec["elements"][el] = v
         except Exception:  # noqa: BLE001 - an unreadable old MapSpec is written over
             pass
+    served = spec.pop("_served_by_map", [])
     if not spec["layers"]:
         raise JobError("the job has no data yet: gmap.py data plan says how each source comes in; gmap.py data file brings the person's own", EXIT_PERSON)
     write_spec(path, spec)
@@ -1248,7 +1285,8 @@ def cmd_compose(a) -> int:
     L = [f"MapSpec written: {path}  ({len(spec['layers'])} layer(s): " + ", ".join(f"{ly['id']} as {ly['role']}" for ly in spec["layers"]) + ")", f"  {dev['line']}",
          *([] if (spec.get("elements") or {}).get("title", {}).get("text") else
            ['  no title was given: the message would be drawn as the title, and cut if it is long. Write one (map-text): gmap.py set elements.title.text="..."']),
-         "  not written, so the builder decides: theme, look, positions, names, context, ground, locator, scale bar, north arrow"]
+         "  not written, so the builder decides: theme, look, positions, names, context, ground, locator, scale bar, north arrow",
+         *[f"  {x}" for x in served]]
     for ly in spec["layers"]:                             # 5.3.0: satellite imagery is a picture of one time; the person says which
         src = ly.get("source") or {}
         st = ((_entry(str(src.get("id"))) or {}).get("delivery") or {}).get("stac") if src.get("type") == "ref" else None

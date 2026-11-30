@@ -126,8 +126,45 @@ def stac_block(entry) -> dict | None:
     return b if isinstance(b, dict) and b.get("routes") else None
 
 
+def terrain_source(entry_id: str) -> str | None:
+    """5.15.0 (R1): the elevation source this entry is in the terrain registry (GEBCO, 3DEP, a national DEM), or None."""
+    try:
+        import terrain_fetch as tf
+        return tf.source_for_entry(entry_id)
+    except Exception:  # noqa: BLE001 - no registry here: not an elevation entry
+        return None
+
+
 def known(entry_id: str) -> bool:
-    return entry_id in ENTRIES or cog_block(entry_id) is not None or file_block(entry_id) is not None or stac_block(entry_id) is not None
+    return (entry_id in ENTRIES or cog_block(entry_id) is not None or file_block(entry_id) is not None or stac_block(entry_id) is not None
+            or terrain_source(entry_id) is not None)
+
+
+def window_res_m(bounds_wgs84, max_px: int) -> float:
+    """The cell size, in metres, that puts `max_px` cells across the window's longer side."""
+    import math
+    b = [float(v) for v in bounds_wgs84]
+    lat = math.radians((b[1] + b[3]) / 2)
+    w_m = abs(b[2] - b[0]) * 111320 * max(0.05, math.cos(lat))
+    h_m = abs(b[3] - b[1]) * 110574
+    return max(w_m, h_m) / max(1, int(max_px))
+
+
+def terrain_window(entry_id: str, source: str, bounds_wgs84, *, cache_dir=None, http=None, max_px: int | None = None) -> dict:
+    """5.15.0 (R1): an elevation entry read for the window through terrain_fetch.dem_for, the same reader relief uses (one route for GEBCO
+    whether it is the relief, a classed layer or a step's input). -> raster_for's {path, record, findings, entry}."""
+    import terrain_fetch as tf
+    e = library_entry(entry_id)
+    res = window_res_m(bounds_wgs84, max_px or COG_MAX_PX)
+    r = tf.dem_for(bounds_wgs84, res, source, cache_dir if cache_dir is not None else gc.workdir(create=True), http=http, purpose="analysis")
+    if not r.get("ok"):
+        raise RasterFetchError("; ".join(f["message"] for f in r.get("findings") or [] if f.get("severity") == "BLOCK") or f"'{entry_id}' could not be read")
+    rec = dict(tf.public_record(r["record"]))
+    lic = e.get("license") or {}
+    rec.update({"entry": entry_id, "source": source, "files": [], "attribution": rec.get("attribution") or lic.get("attribution_text"),
+                "license": lic.get("class") or rec.get("license"), "path": r["path"], "bounds_wgs84": [float(v) for v in bounds_wgs84],
+                "cached": bool(r["record"].get("cached")), "retrieved_at": r["record"].get("retrieved_at") or today()})
+    return {"path": r["path"], "record": rec, "findings": list(r.get("findings") or []), "entry": e}
 
 
 # --------------------------------------------------------------------------------------------------------------- COG tiles (5.2.0)
@@ -550,7 +587,11 @@ def raster_for(entry_id: str, bounds_wgs84, *, cache_dir=None, http=None, varian
     block = None if entry_id in ENTRIES else cog_block(entry_id)
     whole = None if (entry_id in ENTRIES or block is not None) else file_block(entry_id)
     if entry_id not in ENTRIES and block is None and whole is None:
-        raise RasterFetchError(f"'{entry_id}' is not a raster this fetcher knows ({', '.join(ENTRIES)}, or a library raster with a delivery.cog block); give a file path instead")
+        src = terrain_source(entry_id)
+        if src is not None:                               # 5.15.0 (R1): an elevation entry (GEBCO, a DEM) through the terrain reader
+            return terrain_window(entry_id, src, bounds_wgs84, cache_dir=cache_dir, http=http, max_px=max_px)
+        raise RasterFetchError(f"'{entry_id}' is not a raster this fetcher knows ({', '.join(ENTRIES)}, a library raster with a delivery.cog block, "
+                               "or an elevation entry of data/terrain-sources.yaml); give a file path instead")
     e = library_entry(entry_id)
     if e.get("status") in ("blocked", "retired", "draft"):
         raise RasterFetchError(f"library entry '{entry_id}' is {e.get('status')}")
@@ -772,14 +813,27 @@ def _mosaic(paths: list[Path], out: Path) -> None:
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Fetch a library raster (a population grid, or any entry kept as Cloud-Optimized GeoTIFFs) for a lon/lat window")
-    ap.add_argument("entry", help="a library raster id: " + ", ".join(ENTRIES) + ", or any entry with a delivery.cog block")
-    ap.add_argument("--bounds", required=True, help="lon0,lat0,lon1,lat1")
+    ap.add_argument("entry", help="a library raster id: " + ", ".join(ENTRIES) + ", any entry with a delivery.cog block, or an elevation entry (GEBCO, a DEM)")
+    ap.add_argument("--bounds", help="lon0,lat0,lon1,lat1")
+    ap.add_argument("--spec", help="5.15.0: a MapSpec; the window is the one its build reads (the frame's own, in the map's projection), not a lon/lat box")
+    ap.add_argument("--layer", help="5.15.0: with --spec, the raster layer whose window to read (default: the first library raster layer)")
     ap.add_argument("--variant", help="the product of an entry that has several (delivery.cog.variants), or WorldPop's unadj")
     ap.add_argument("--max-px", type=int, help="5.5.0: cells a side for an analysis step (the entry's cap is for a map), within the byte budget")
     ap.add_argument("--res", type=float, help="5.5.0: the cell size wanted, in metres (sets --max-px from the window)")
     ap.add_argument("--plan", action="store_true", help="5.5.0: say the read's cells and bytes, and read nothing")
     a = ap.parse_args(argv)
-    bounds = tuple(float(v) for v in a.bounds.split(","))
+    if a.spec:                                           # 5.15.0 (R1): the frame's window, so a step reads what the map shows (no tilted box)
+        import map_raster as mr
+        try:
+            bounds = tuple(float(v) for v in mr.probe_window(a.spec, a.layer)["bounds"])
+        except mr.RasterLayerError as ex:
+            print(str(ex), file=sys.stderr)
+            return gc.EXIT_USAGE
+    elif a.bounds:
+        bounds = tuple(float(v) for v in a.bounds.split(","))
+    else:
+        print("give --bounds lon0,lat0,lon1,lat1 or --spec map.yaml", file=sys.stderr)
+        return gc.EXIT_USAGE
     px, cost = analysis_max_px(bounds, max_px=a.max_px, res_m=a.res)
     if a.plan:
         print(json.dumps({"entry": a.entry, "bounds": bounds, "cost": cost or {"max_px": COG_MAX_PX, "note": "the entry's own cap (a map's read)"}}, indent=2))

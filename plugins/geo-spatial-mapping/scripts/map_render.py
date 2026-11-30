@@ -925,6 +925,11 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
         else:
             d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * 0.3528
             sw = float(l.symbol.get("_stroke_mm", 0.12))            # 0.17.0 auto: a wider light outline (the point's casing)
+            halo = picture_halo(plan, l, gdf, vis)                  # 5.15.0 (R11): a point on a picture of its own colour keeps a casing
+            if halo is not None:
+                l.stroke, sw = halo
+                rep.setdefault("notes", []).append(f"layer '{l.id}': its points sit on a raster of a close colour, so each has a "
+                                                   f"{sw:g} mm casing in {l.stroke} (contrast under {POINT_PICTURE_CONTRAST:g}:1)")
             # the classes were assigned per original row; a MultiPoint's parts all take their row's class
             assigned = (np.asarray(l.cls.assigned)[src] if len(l.cls.assigned) == len(l.gdf) else np.full(len(gdf), -1)) if l.cls is not None else None
             if l.spec.get("thin") is True:                       # asked for, never silent (M16): one point per class in each half-symbol cell
@@ -1222,6 +1227,48 @@ SHORT_LINE_SHARE = 0.5
 
 
 PICTURE_CASING_OPACITY = 0.55     # 5.12.0 (A5): a casing over imagery, at this strength
+POINT_PICTURE_CONTRAST = 3.0      # 5.15.0 (R11): a point's fill against the raster under it, at least this contrast, else a casing
+POINT_PICTURE_CASING_MM = 0.35
+
+
+def picture_halo(plan, l, gdf, vis) -> tuple[str, float] | None:
+    """5.15.0 (R11): (casing colour, width) for a point layer drawn over a raster whose colour under its points is too close to the points'
+    fill (two navy dots in the deep-water navy), else None. The raster's colour is read from its drawn picture at each point, over the page,
+    at the layer's opacity. A casing the person set (symbol.stroke) is kept."""
+    if (l.symbol or {}).get("stroke") or l.role not in ("points", "proportional"):
+        return None
+    pics = [x for x in plan.layers if x is not l and getattr(x, "role", None) == "raster" and ((getattr(x, "raster", None) or {}).get("image") or {}).get("rgba") is not None]
+    if not pics or not len(gdf):
+        return None
+    import colorlib as cl
+    from rasterio.transform import rowcol
+    t = plan.tokens
+    bg = np.array(cl.hex_to_rgb(t["background"])) * 255
+    fills = list(l.colors or []) or [l.fill]
+    xs = np.asarray(gdf.geometry.x)[vis] if len(gdf) else np.array([])
+    ys = np.asarray(gdf.geometry.y)[vis] if len(gdf) else np.array([])
+    worst = 99.0
+    for x_ in pics:
+        im = x_.raster["image"]
+        rgba = im["rgba"]
+        try:
+            rows, cols = rowcol(im["transform"], xs, ys)
+        except Exception:  # noqa: BLE001 - a picture with no transform here: not judged
+            continue
+        rows, cols = np.asarray(rows), np.asarray(cols)
+        ok = (rows >= 0) & (rows < rgba.shape[1]) & (cols >= 0) & (cols < rgba.shape[2])
+        if not ok.any():
+            continue
+        px = rgba[:, rows[ok], cols[ok]].astype(float)
+        a = px[3] / 255.0 * float(im.get("opacity", 1.0))
+        rgb = px[:3] * a + bg[:, None] * (1 - a)
+        for k in range(rgb.shape[1]):
+            under = cl.rgb_to_hex(rgb[:, k] / 255.0)
+            worst = min(worst, min(cl.contrast(f, under) for f in fills))
+    if worst >= POINT_PICTURE_CONTRAST:
+        return None
+    dark_fill = min(cl.luminance(f) for f in fills) < 0.18
+    return (t["background"] if dark_fill else (t.get("neutral_ramp") or [t["label"]])[-1]), POINT_PICTURE_CASING_MM
 
 
 def picture_casing(plan, cas: dict | None) -> dict | None:
@@ -2503,6 +2550,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                       "pan_mm": list(pan_), "scale_pct": round(scale_pct, 1), "cover_before": round(float(fit_before or 0.0) * 100, 2),
                       "cover_after": round(float(best.get("fcover", 0.0)) * 100, 2), "moved": moved_,
                       "room_mm": [round(float(v), 2) for v in best.get("room", (0.0, 0.0, 0.0, 0.0))]}
+        plan.fit_record = rep["fit"]                     # 5.15.0 (R6): written into the SVG, so every reader takes the fit's own share
         names = [k for k in placed if not (k == "inset" and auto_locator)]
         what = ", ".join(n.replace("_", " ").replace("scale", "scale bar").replace("north", "north arrow") for n in names)
         basis = "the study area" if focus_name else "the data"
@@ -2699,6 +2747,10 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
         findings.append(f("MAP-LOC-003", "WARN", f"place names in {', '.join(miss)} script{'s' if len(miss) > 1 else ''} have no font"
                           + ("" if st_.shaper() else " or shaper (uharfbuzz)") + " here, so those names are in English; run doctor --fonts "
                           + ",".join(keys) + " and build again", {"scripts": miss}))
+    if names_stats.get("mixed_scripts"):                      # 5.15.0 (R9): said, never changed unasked (local names stay the default)
+        findings.append(f("MAP-LOC-005", "INFO", "place names are drawn in two scripts (" + ", ".join(names_stats["mixed_scripts"][:4])
+                          + " beside Latin ones); for a reader of English, names: {script: latin} keeps one script (the English name where the "
+                          "local one is not in Latin script)", {"names": names_stats["mixed_scripts"]}))
     if any(l.role == "contour" for l in plan.layers):              # contour elevations last: they take the room nothing else wants (M12)
         c_svg, c_stats = draw_contour_labels(plan, frame, after_names or taken, fonts, tpl)
         body.append(c_svg)
@@ -3659,6 +3711,10 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         sel_names, sel_alt, sel_left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())
         if sel_left:
             stats["script_fallback"] = sorted(sel_left)
+        if cfg.get("script") != "latin":                    # 5.15.0 (R9): local names in another script beside Latin ones
+            other_ = sorted({x for x in sel_names if not mp.is_latin(x)})
+            if other_ and (any(mp.is_latin(x) for x in sel_names) or any(mp.is_latin(x) for x in (getattr(plan, "_data_label_texts", None) or []))):
+                stats["mixed_scripts"] = other_[:6]
         mx, my, vis = sheet_points(sel, frame)
         groups: dict[str, list[le.Candidate]] = {k: [] for k in TIER_SIZE}
         symbols_index = le.RectIndex(point_obstacles)               # M16: each place is tested against the symbols near it, not all of them
@@ -5137,6 +5193,16 @@ def alt_text(plan: mp.Plan, title: str, blocks: list[dict], info: dict) -> str:
     return " ".join(b for b in bits if b)
 
 
+def fit_meta(plan) -> str:
+    """5.15.0 (R6): the fit's own measure of the elements over the map's focus, as the sheet's metadata: one definition of the 5% rule, read by
+    the evaluator (M-09) and the job's review line, so a full-frame raster is not judged on a pixel mask of the whole frame."""
+    fr = getattr(plan, "fit_record", None)
+    if not fr:
+        return ""
+    return (f'<geo:fit cover="{float(fr.get("cover_after") or 0.0):g}" limit="{float(fr.get("cover_limit_pct") or 0.0):g}" '
+            f'basis="{sd.esc(str(fr.get("focus_basis") or "data"))}" mode="{sd.esc(str(fr.get("mode") or ""))}"/>')
+
+
 def assemble(plan: mp.Plan, W: float, H: float, body: str, frame: lo.Frame | None, map_rect: Rect | None, title: str, alt: str, has_basemap: bool) -> str:
     manifest = plan.manifest
     acc = bl.accreditation_props(manifest, plan.brand)
@@ -5149,7 +5215,8 @@ def assemble(plan: mp.Plan, W: float, H: float, body: str, frame: lo.Frame | Non
             f'<geo:accreditation>{sd.esc(acc["house"])}</geo:accreditation><geo:accreditation_url>{sd.esc(acc["house_url"])}</geo:accreditation_url>'
             f'<geo:generator>{sd.esc(acc["plugin"])} {sd.esc(acc["plugin_version"])}</geo:generator><geo:brand_pack>{sd.esc(acc["brand_pack"])}</geo:brand_pack>'
             f'<geo:crs>{sd.esc(plan.crs)}</geo:crs><geo:template>{sd.esc(plan.tpl_name)}</geo:template>'
-            f'</rdf:Description></rdf:RDF></metadata>')
+            + fit_meta(plan) +
+            '</rdf:Description></rdf:RDF></metadata>')
     st = getattr(plan, "style", None)
     if st is not None and st.fonts != "brand":       # 1.4.0 (R2-PACK): the pack's faces, subset to the glyphs this sheet draws
         import map_style

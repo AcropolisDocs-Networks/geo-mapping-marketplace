@@ -1,6 +1,6 @@
 id: ref.terrain.world.dem.copernicus-glo30
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: Copernicus DEM GLO-30 Public (with GLO-90), world elevation, keyless from AWS Open Data
 summary: 'The Copernicus 30 m digital surface model (buildings and trees included) for every land area, as 1-degree Cloud Optimized GeoTIFFs in the
@@ -25,7 +25,7 @@ use_when:
 - A map that cannot carry the Terrarium credit block; the Copernicus notice is one sentence.
 avoid_when:
 - 'A bare-earth profile, line of sight or viewshed: it is a surface model, so buildings and trees raise the ground; those analyses keep Terrarium or a DEM you supply.'
-- A window wider than 16 one-degree tiles; Terrarium is used there.
+- A window wider than 400 one-degree tiles; Terrarium is used there (up to 16 tiles are read whole, more as COG overviews).
 pairs_with: [ref.terrain.us.dem.3dep, ref.context.world.ground.overture]
 distinct_from:
 - {id: ref.terrain.world.dem.terrarium, why: 'resampled SRTM-class bare-ish terrain in web tiles, any zoom, a long credit block'}
@@ -36,7 +36,8 @@ delivery:
   url_template: https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{northing}_{easting}_DEM/Copernicus_DSM_COG_10_{northing}_{easting}_DEM.tif
   fallback_url_template: https://copernicus-dem-90m.s3.amazonaws.com/Copernicus_DSM_COG_30_{northing}_{easting}_DEM/Copernicus_DSM_COG_30_{northing}_{easting}_DEM.tif
   format: Cloud Optimized GeoTIFF, float32, 1 x 1 degree (3600 px a side to 50 degrees latitude)
-  cap: 16 tiles a map, each fetched whole through SafeHTTP and kept under .geo-mapping/terrain/copernicus-tiles/
+  cap: 'up to 16 tiles a map fetched whole through SafeHTTP (kept under .geo-mapping/terrain/copernicus-tiles/); a wider window, up to 400 tiles, is read
+    as COG overviews by range reads within a 40 MB budget (GLO-90 at 90 m or coarser)'
   note: 'Tile naming from the bucket''s readme.html (read 2026-11-10): [resolution in arc seconds]_[northing]_[easting], e.g. Copernicus_DSM_COG_10_N37_00_E023_00_DEM;
     tileList.txt lists the 26,450 GLO-30 Public and 26,475 GLO-90 tiles; the sea has no tiles (height 0). A tile is about 13 MB.'
 source:
@@ -71,6 +72,10 @@ maintenance:
     date: '2026-11-10'
     note: 'Added (1.5.0, R3-DEM): the bucket readme, the tile list, the registry citation and the COP-DEM licence notice read 2026-11-10; one tile
       (N37 E023, 13 MB) answered HTTP 200.'
+  - rev: 2
+    date: '2026-11-29'
+    note: 'The cap corrected (5.15.0): up to 16 tiles are read whole and a wider window, up to 400 tiles, as COG overviews; Terrarium only past 400.
+      The entry had said 16, and a country-scale window was passed over for that reason.'
 attribution:
   corner: 'Elevation: Copernicus DEM (© DLR, © Airbus, ESA)'
   required_on_map: true

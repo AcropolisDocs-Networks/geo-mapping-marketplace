@@ -77,12 +77,15 @@ def raster_window(plan, l, path) -> dict:
         st = qp.raster_style("ramp", lb.get("stops") or colors, [vals[0], vals[-1]], opacity=float(lb.get("opacity", 1.0)))
         st["labels"] = [map_raster._fmt(v) for v in st["values"]]
         st["labels"][0], st["labels"][-1] = str(lb["items"][0]["label"]), str(lb["items"][-1]["label"])     # "or more" as on the map's legend
-    elif lb.get("kind") == "classes" and cfg["classes"]:
-        breaks = sorted(float(x) for x in cfg["classes"])
-        st = qp.raster_style("classes", colors, breaks + [float("inf")], [it["label"] for it in lb["items"]], float(cfg["opacity"]))
+    op = float(im.get("opacity", 1.0 if cfg["opacity_auto"] else cfg["opacity"]))      # 5.15.0: the opacity the map drew it at
+    if lb.get("kind") == "ramp":
+        pass
+    elif lb.get("kind") == "classes" and (cfg["classes"] or lb.get("breaks")):
+        breaks = [float(x) for x in lb["breaks"]] if lb.get("breaks") else sorted(float(x) for x in cfg["classes"])
+        st = qp.raster_style("classes", colors, breaks + [float("inf")], [it["label"] for it in lb["items"]], op)
     else:
         vals = [float(v) for v in np.unique(a.compressed())]
-        st = qp.raster_style("categories", colors[:len(vals)], vals, [it["label"] for it in (lb.get("items") or [])][:len(vals)] or None, float(cfg["opacity"]))
+        st = qp.raster_style("categories", colors[:len(vals)], vals, [it["label"] for it in (lb.get("items") or [])][:len(vals)] or None, op)
     return {"path": str(path), "style": st, "shape": [int(a.shape[0]), int(a.shape[1])], "crs": plan.crs}
 
 

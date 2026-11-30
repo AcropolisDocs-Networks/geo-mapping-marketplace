@@ -229,6 +229,25 @@ def _credit_key(s: str) -> str:
     return re.sub(r"\s+", " ", s.strip().rstrip(".").lower())
 
 
+_WORDS = re.compile(r"[^\W_]{3,}", re.UNICODE)
+
+
+def _credit_words(s: str) -> set[str]:
+    """The words of a credit that carry its meaning: a leading label ("Bathymetry:", "Relief:", "Source:") and punctuation set aside."""
+    s = re.sub(r"^\s*[A-Za-z][A-Za-z ]{0,24}:\s*", "", str(s))
+    return {w.lower() for w in _WORDS.findall(s)}
+
+
+def restates(a: str, said) -> bool:
+    """5.15.0 (R3): True when credit `a` adds nothing to one already printed, in any order: every word of three letters or more of `a`, its
+    label ("Bathymetry:") set aside, is in that credit ("Bathymetry: GEBCO Compilation Group (2026) GEBCO 2026 Grid" beside "GEBCO Compilation
+    Group (IHO and IOC of UNESCO), GEBCO 2026 Grid"). The one test for a repeated credit; wording a licence requires is kept by the caller."""
+    wa = _credit_words(a)
+    if len(wa) < 2:
+        return False
+    return any(wa <= _credit_words(x) for x in said)
+
+
 def source_lines(plan) -> list[str]:
     seen, srcs, atts = set(), [], []
     ctx_atts = []
@@ -271,10 +290,19 @@ def source_lines(plan) -> list[str]:
     contours = sorted({float((l.provenance or {}).get("contours", {}).get("interval_m")) for l in all_layers(plan)
                        if l.role == "contour" and (l.provenance or {}).get("contours")})
     lines = []
+    kept: list[str] = []                                  # 5.15.0 (R3): a source that restates another is printed once, the fuller one kept
+    for x in srcs:
+        if restates(x, kept):
+            continue
+        kept = [k for k in kept if not restates(k, [x])] + [x]
+    srcs = [x for x in srcs if x in kept]
     if srcs:
         lines.append("Source: " + "; ".join(srcs) + ".")
     said = [_credit_key(x) for x in srcs + base + relief]
-    own = [a for a in atts if not any(_credit_key(a) == k or _credit_key(a) in k for k in said)]
+    free = {str(a): _free_credit(plan, a) for a in atts + relief}            # 5.15.0 (R3): no licence asks for this wording
+    own = [a for a in atts if not any(_credit_key(a) == k or _credit_key(a) in k for k in said)
+           and not (free.get(str(a)) and restates(a, srcs + base))]
+    relief = [r for r in relief if not (free.get(str(r)) and restates(r, srcs + base))]
     own = list(dict.fromkeys(own, None).keys()) if own else own
     if own:
         lines.append(" ".join(own))
@@ -290,6 +318,21 @@ def source_lines(plan) -> list[str]:
     lines += [n for n in api_notice_lines(plan) if n.lower().rstrip(".") not in shown]
     lines += [n for n in as_of_notes(plan) if n.lower().rstrip(".") not in shown]
     return lines
+
+
+def _free_credit(plan, text) -> bool:
+    """Whether a credit's wording is a courtesy, not required: every layer or basemap piece that carries this text is public domain or CC0."""
+    key = str(text).rstrip(".")
+    lics = []
+    for l in all_layers(plan):
+        p = l.provenance or {}
+        if str(p.get("attribution") or "").rstrip(".") == key:
+            lics.append(str(p.get("license") or "").strip().lower())
+    for b in plan.basemap:
+        lic_d = (b.get("entry") or {}).get("license") or {}
+        if str(lic_d.get("attribution_text") or "").rstrip(".") == key:
+            lics.append(str(lic_d.get("class") or (b.get("record") or {}).get("license") or "").strip().lower())
+    return bool(lics) and all(x.replace("_", "-") in NO_CREDIT_NEEDED or x == "public domain" for x in lics)
 
 
 def as_of_notes(plan) -> list[str]:

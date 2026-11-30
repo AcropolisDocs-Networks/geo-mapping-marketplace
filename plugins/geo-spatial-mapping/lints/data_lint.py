@@ -615,25 +615,37 @@ def not_an_outline(layer_id: str, role: str | None = None, title: str | None = N
     return any(w in words or (w + "s") in words for w in WATERY + ANALYSIS_WORDS)
 
 
-def lint_alignment(layers, crs, *, skip_outlines=(), bbox_extent: bool = False, skip_checked=()) -> list[dict]:
+def lint_alignment(layers, crs, *, skip_outlines=(), bbox_extent: bool = False, skip_checked=(), grounds=()) -> list[dict]:
     """MAP-CRS-007, after every layer is in the display CRS. `layers` is a list of (layer_id, gdf, kind, assumed) where kind is point, line or polygon.
 
     Two signs that layers are not registered (one of them carries a CRS label that is not the CRS its numbers were written in):
       * a layer that touches no other layer at all, when the map has two or more;
       * a layer that sits inside an outline layer's box (a state, a county, a market) but whose features mostly fall outside the outline.
-    Both are warnings: a layer can lie outside the others on purpose (data clipped to a box, an offshore site). The message says what to check."""
+    Both are warnings: a layer can lie outside the others on purpose (data clipped to a box, an offshore site). The message says what to check.
+    5.15.0 (R6): `grounds` are the raster layers under the data, as (layer_id, bbox in the display CRS), or (layer_id, None) for a raster read
+    for the map's own window: a point on a raster touches it (two landmarks 409 km apart on one grid are registered with that grid)."""
     out = []
     items = [(lid, g, k, a, _bbox(g)) for lid, g, k, a in layers if g is not None and not g.empty]
     items = [it for it in items if it[4] is not None]
-    if len(items) < 2:
+    gr = list(grounds or ())
+    if len(items) + len(gr) < 2 or not items:
         return out
+    if any(b is None for _gid, b in gr):                 # a raster read for the window lies under every layer the window holds
+        items_touch_all = True
+    else:
+        items_touch_all = False
     allb = [min(i[4][0] for i in items), min(i[4][1] for i in items), max(i[4][2] for i in items), max(i[4][3] for i in items)]
     tol = ALIGN_TOL_FRAC * math.hypot(allb[2] - allb[0], allb[3] - allb[1])
     unit = _units(crs)
     scale = 1000.0 if unit == "km" else 1.0
     flagged = set()
+    ground_boxes = [(gid, gb) for gid, gb in gr if gb is not None]
     for lid, g, k, a, b in items:
+        if items_touch_all or any(_meets(_grow(b, tol), gb) for _gid, gb in ground_boxes):
+            continue
         others = [o for o in items if o[0] != lid]
+        if not others:
+            continue
         if any(_meets(_grow(b, tol), o[4]) for o in others):
             continue
         near = min(others, key=lambda o: _gap(b, o[4]))
