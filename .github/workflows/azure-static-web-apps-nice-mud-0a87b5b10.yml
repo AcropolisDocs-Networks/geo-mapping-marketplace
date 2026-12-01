@@ -29,9 +29,11 @@ jobs:
           page=plugins/geo-spatial-mapping/docs/geo-spatial-mapping.html
           test -s "$page" || { echo "::error::$page is missing or empty"; exit 1; }
           mkdir -p _site
+          # 5.19.0: the website's own files first (showcase, sample pack, social preview, favicon, robots, sitemap, staticwebapp.config.json)
+          if [ -d site ]; then cp -R site/. _site/; fi
           cp "$page" _site/index.html
           cp "$page" _site/geo-spatial-mapping.html
-          ls -l _site
+          ls -lR _site | head -60
       - name: Build And Deploy
         id: builddeploy
         uses: Azure/static-web-apps-deploy@v1

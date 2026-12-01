@@ -1,6 +1,6 @@
 # geo-spatial-mapping: maps for Claude
 
-The marketplace for **geo-spatial-mapping** 5.18.0, built for Claude Cowork: cartographic maps from a request or your own geodata (print maps as SVG,
+The marketplace for **geo-spatial-mapping** 5.19.0, built for Claude Cowork: cartographic maps from a request or your own geodata (print maps as SVG,
 PDF and PNG, interactive web maps, data conversion and analysis, public data services, travel-time areas and terrain).
 
 ## Install (Claude Cowork)
@@ -9,7 +9,7 @@ PDF and PNG, interactive web maps, data conversion and analysis, public data ser
 2. Choose **Add**, then **Add marketplace**, and enter `AcropolisDocs-Networks/geo-mapping-marketplace`.
 3. Find **geo-spatial-mapping** under **Discover** and choose **Install**.
 
-Or from the file: download `geo-spatial-mapping_v5.18.0.plugin` from this repository's [latest release](https://github.com/AcropolisDocs-Networks/geo-mapping-marketplace/releases/latest),
+Or from the file: download `geo-spatial-mapping_v5.19.0.plugin` from this repository's [latest release](https://github.com/AcropolisDocs-Networks/geo-mapping-marketplace/releases/latest),
 then in **Customize → Plugins** choose the upload option and select it.
 
 Python 3.11 or newer must be on the computer. The first start installs the plugin's Python packages by itself into a private environment
@@ -27,4 +27,7 @@ In **Customize → Plugins**, choose **Check for updates** on this marketplace, 
 `plugins/geo-spatial-mapping/` here. A Team or Enterprise organization that syncs this repository from its own settings needs its own private copy, and
 updates there sync when a pull request with the version bump is merged (a direct push does not trigger it) or with **Re-sync**.
 
-Licence: Apache-2.0 (`plugins/geo-spatial-mapping/LICENSE` and `NOTICE`). Source, issues and security reports: https://acropolisdocs.com
+The guide is served at https://mapping.acropolisdocs.com, with real maps the plugin made and a sample pack to try it.
+
+Questions and problems: this repository's [issues](https://github.com/AcropolisDocs-Networks/geo-mapping-marketplace/issues). Security reports: privately, as `SECURITY.md` says.
+Licence: Apache-2.0 (`plugins/geo-spatial-mapping/LICENSE` and `NOTICE`). Made by AcropolisDocs, LLC: https://acropolisdocs.com

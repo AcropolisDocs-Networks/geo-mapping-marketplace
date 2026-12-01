@@ -1,0 +1,24 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": [
+      "/showcase/*",
+      "/samples/*",
+      "*.{png,ico,webp,zip,xml,txt,json}"
+    ]
+  },
+  "responseOverrides": {
+    "404": {
+      "rewrite": "/index.html"
+    }
+  },
+  "globalHeaders": {
+    "Link": "<https://mapping.acropolisdocs.com/>; rel=\"canonical\"",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin"
+  },
+  "mimeTypes": {
+    ".webp": "image/webp",
+    ".zip": "application/zip"
+  }
+}
