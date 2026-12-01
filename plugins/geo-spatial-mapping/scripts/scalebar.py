@@ -67,7 +67,7 @@ def to_meters_factor(crs) -> float:
 
 def true_at_latitude(value, bbox, crs) -> float | None:
     """5.5.0: `elements.scale_bar.true_at: <latitude> | centre`: the latitude where the bar is true. None when not asked."""
-    if value in (None, False, ""):
+    if value is None or value is False or value == "":       # 5.18.0: 0 is the equator, not "not asked" (0 == False)
         return None
     if str(value).lower() in ("centre", "center", "auto", "true"):
         xmin, ymin, xmax, ymax = (float(v) for v in bbox)

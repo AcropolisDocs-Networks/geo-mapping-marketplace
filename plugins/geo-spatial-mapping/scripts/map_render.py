@@ -3486,6 +3486,29 @@ def subject_words(spec: dict | None, message: str = "") -> set:
     return out
 
 
+MESSAGE_TOWN_MAX_DEG = 40.0
+
+
+def country_names() -> set:
+    """5.18.0: the bundled Natural Earth country names (and their long forms), never looked up as towns."""
+    if "countries" not in _COUNTRY_NAMES:
+        out: set = set()
+        try:
+            import pandas as _pd
+            import gmap_common as _gc
+            df = _pd.read_parquet(_gc.plugin_root() / "assets" / "basemaps" / "ne_50m_countries.parquet")
+            for col in ("NAME", "NAME_LONG", "ADMIN", "NAME_EN"):
+                if col in df.columns:
+                    out |= {str(x) for x in df[col].dropna()}
+        except Exception:  # noqa: BLE001 - no bundled countries here: nothing is skipped, as before
+            pass
+        _COUNTRY_NAMES["countries"] = out
+    return _COUNTRY_NAMES["countries"]
+
+
+_COUNTRY_NAMES: dict = {}
+
+
 def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: set | None = None, exclude=None):
     """3.1.0 (G-07, G-08): towns the message names that the bundled gazetteer lacks (Sandpoint, Moscow), from GeoNames (cities1000, else
     cities15000) inside the map window, as rows shaped like the gazetteer's (name, pop_max, scalerank, featurecla) so select_places takes
@@ -3507,6 +3530,14 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
     if exclude:                                              # 5.5.0: names.exclude is honoured before the lookup, not after it
         words = {w for w in words if not mp.name_excluded(w, exclude)}
     words -= set(have)
+    # 5.18.0: a country's name is not a town ("Italy" and "China" were labelled in Texas on a world map), and a window wider than a
+    # region (40 degrees of longitude) names no small town the message mentions ("Heritage" from "World Heritage Sites")
+    words -= country_names()
+    try:
+        if float(window[2]) - float(window[0]) > MESSAGE_TOWN_MAX_DEG:
+            return None, None
+    except (TypeError, ValueError, IndexError):
+        pass
     if not words:
         return None, None
     for eid in GEONAMES_TOWNS:

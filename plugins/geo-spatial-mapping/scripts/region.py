@@ -34,6 +34,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
 
 KEYS = ("admin", "admin2", "place", "file", "bbox", "h3")
+# 5.18.0: ISO 3166-2 codes renamed after Natural Earth's admin-1 table was made, and plain names of admin-1 areas it spells otherwise
+ADMIN1_RENAMED = {"MX-CMX": "MX-DIF"}
+ADMIN1_NAMES = {"mexico city": "MX-DIF", "ciudad de mexico": "MX-DIF", "cdmx": "MX-DIF"}
+# 5.18.0: the whole world as a region (a world map's brief, region: World)
+WORLD_WORDS = {"world", "the world", "globe", "the globe", "earth", "worldwide"}
+WORLD_BBOX = [-180.0, -60.0, 180.0, 85.0]
 ADMIN1 = "ne_10m_admin1_loc.parquet"
 COUNTRIES = "ne_110m_countries.parquet"
 US_STATES = "us_states_cb.parquet"
@@ -177,6 +183,7 @@ def admin_shape(code: str, base: Path | None = None):
         if len(hit):
             return hit.geometry.union_all(), "US Census cartographic boundary states (bundled)", str(hit["NAME"].iloc[0])
     a1 = _basemap(ADMIN1)
+    code = ADMIN1_RENAMED.get(code, code)          # 5.18.0: an ISO code Natural Earth still has under its old one (MX-CMX is MX-DIF)
     if "-" in code:
         hit = a1[a1["iso_3166_2"] == code]
         if not len(hit):
@@ -551,6 +558,8 @@ def admin_by_name(text: str) -> str | None:
     want = _norm(parts[0])
     if want in COUNTRY_WORDS and len(parts) == 1:
         return "US"
+    if want in ADMIN1_NAMES and len(parts) == 1:       # 5.18.0: Mexico City is the federal entity, not a town grown by 10 km
+        return ADMIN1_NAMES[want]
     only = None
     if len(parts) == 2:
         q = parts[1]
@@ -592,10 +601,13 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         block = {**{k: v for k, v in block.items() if k != "admin"}, "place": block["admin"].strip()}     # 4.0.3: a county FIPS code
     if not isinstance(block, dict) or not any(k in block for k in KEYS):
         raise RegionError(f"region needs one of {', '.join(KEYS)}")
+    world = "place" in block and _norm(str(block["place"])) in WORLD_WORDS
+    if world:                                                # 5.18.0: region: World is the world's land between 60 S and 85 N
+        block = {**{k: v for k, v in block.items() if k != "place"}, "bbox": list(WORLD_BBOX)}
     from shapely.ops import unary_union
     _FALLBACK.clear()
     geoms, sources, notes, members = [], [], [], []
-    name, definition = None, None
+    name, definition = ("World", "the world, 180 W to 180 E and 60 S to 85 N") if world else (None, None)
     county = None
     if "place" in block and find_place(str(block["place"]), base) is None:
         code = admin_by_name(str(block["place"]))           # 4.0.3: "Arizona", "Kenya", "Bavaria": the area, not a town of that name

@@ -480,9 +480,9 @@ entries:
   file: entries/data/ref.boundary.world.protected.wdpa.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 1ee2dbaeb1f7
-  entry_digest: 6530b8d844d5
+  entry_digest: 9cfc9715596e
 - id: ref.boundary.world.state.ne10
   file: entries/data/ref.boundary.world.state.ne10.yaml
   type: boundary
@@ -1691,9 +1691,9 @@ entries:
   file: entries/data/ref.statistic.world.population.ghsl.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: '906769109899'
-  entry_digest: 8e333864379d
+  entry_digest: 130cfe24ba39
 - id: ref.statistic.world.population.gpw-v4-count
   file: entries/data/ref.statistic.world.population.gpw-v4-count.yaml
   type: statistic

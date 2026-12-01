@@ -1,6 +1,6 @@
 id: ref.boundary.world.protected.wdpa
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: World Database on Protected Areas (WDPA, Protected Planet), by map window
 summary: 'National parks, reserves, marine protected areas and other protected and conserved areas of every country, as polygons with their designation, IUCN
@@ -66,6 +66,7 @@ license:
   external_ok: false
   attribution_text: 'UNEP-WCMC and IUCN (2026), Protected Planet: The World Database on Protected and Conserved Areas (WDPCA), November 2026, Cambridge, UK:
     UNEP-WCMC and IUCN. www.protectedplanet.net.'
+  attribution_short: 'UNEP-WCMC and IUCN (2026), Protected Planet WDPCA, November 2026.'
   acknowledgment:
     provider: UNEP-WCMC and IUCN (Protected Planet)
     product: the World Database on Protected Areas
@@ -95,3 +96,6 @@ maintenance:
     note: 'New (5.2.0, open data portals P2.9). Verified from the build workspace on 2026-11-25: the service answered with layers WDPA_point_latest and
       WDPA_poly_latest (maxRecordCount 2000, paging), a count over Kenya''s box answered 525 polygons, and a window in southern Kenya was fetched through
       the shipped profile and drawn.'
+  - rev: 2
+    date: '2026-12-01'
+    note: 'A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer.'

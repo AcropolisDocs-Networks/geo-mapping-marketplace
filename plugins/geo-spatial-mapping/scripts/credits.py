@@ -217,6 +217,19 @@ def consolidated(plan, label: str = "Sources", short: bool = False) -> tuple[str
         _SHORT["on"] = False
 
 
+def short_forms(plan) -> dict:
+    """5.18.0: {a full required citation, normalised: its entry's license.attribution_short}, for the short footer line."""
+    import provenance as pv
+    ents = [l.entry or {} for l in pv.all_layers(plan)] + [b.get("entry") or {} for b in list(plan.basemap) + list(getattr(plan, "detail_basemap", None) or [])]
+    out = {}
+    for e in ents:
+        lic = e.get("license") or {}
+        if lic.get("attribution_text") and lic.get("attribution_short"):
+            full = re.sub(r"\s+", " ", str(lic["attribution_text"]).strip().rstrip(".").lower())
+            out[full] = str(lic["attribution_short"]).strip()
+    return out
+
+
 def has_short_forms(plan) -> bool:
     import provenance as pv
     ents = [l.entry or {} for l in pv.all_layers(plan)] + [b.get("entry") or {} for b in list(plan.basemap) + list(getattr(plan, "detail_basemap", None) or [])]
@@ -266,7 +279,10 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
     body = "; ".join(kept)
     appended = []
     norm = lambda s: re.sub(r"\s+", " ", s.strip().rstrip(".").lower())
+    shorts = short_forms(plan) if _SHORT["on"] else {}
     for req in pv.required_credit_lines(plan):
+        # 5.18.0: in the short line a required citation is met by its entry's short form (the full GHSL citation was appended after it)
+        req = shorts.get(norm(req), req)
         if norm(req).rstrip(")") not in norm(body):            # 4.1.0: "Census (ACS, LODES)" is already said in "Census (ACS, LODES, CBF)"
             appended.append(req.rstrip("."))
             body = (body + "; " if body else "") + req.rstrip(".")

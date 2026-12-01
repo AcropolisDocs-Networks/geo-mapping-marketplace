@@ -303,6 +303,13 @@ def entry_blocks(entry: dict | None, *, attribution_text: str | None = None, att
              "collapse": "after_interaction" if req else "allowed", "derived": True}]
 
 
+def courtesy_free(record) -> bool:
+    """5.18.0: True when a background record's licence needs a credit on the map (anything but public domain or CC0), so its credit is
+    required in the corner rather than a courtesy in the About tab."""
+    lic = str(((record or {}).get("license") or {}).get("class") or "").strip().lower()
+    return bool(lic) and lic not in ("public-domain", "cc0")
+
+
 def credit_items(plan, base_defs: list[dict], defs: list[dict], entries_by_id: dict, bundled_records: list[dict]) -> tuple[list[dict], list[dict]]:
     """The credits corner's items (spec 8). One item per holder: the same corner text from two sources is one item serving both. Returns
     (items in draw order: active basemap first, then the layers; findings)."""
@@ -340,7 +347,10 @@ def credit_items(plan, base_defs: list[dict], defs: list[dict], entries_by_id: d
         e = entries_by_id.get(b.get("entry")) or {}
         add(entry_blocks(e, attribution_text=None, attribution_html=None), base=b["id"], source=e.get("title") or b.get("title") or b["id"])
     for r in bundled_records or []:                      # the bundled background (Natural Earth): a courtesy, About only (D7)
-        add([dict(x, required_on_map=False, collapse="allowed") for x in entry_blocks(r)], base="bundled", source=(r or {}).get("title") or "bundled background")
+        # 5.18.0: the print map's detailed ground carried on the page (OpenStreetMap land under the ODbL) rides with the bundled records;
+        # a record whose licence needs a credit keeps its own corner credit, so MAP-WEB-030 finds it (public-domain records stay a courtesy)
+        add(entry_blocks(r) if courtesy_free(r) else [dict(x, required_on_map=False, collapse="allowed") for x in entry_blocks(r)],
+            base="bundled", source=(r or {}).get("title") or "bundled background")
     by_id = {l.id: l for l in plan.layers}
     for d in defs:                                       # layers in draw order; each one's credit applies while it is shown
         if d.get("kind") == "image" and d.get("role") == "hillshade":

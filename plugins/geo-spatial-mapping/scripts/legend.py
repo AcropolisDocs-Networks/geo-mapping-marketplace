@@ -53,7 +53,8 @@ class LegendError(ValueError):
 
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
-    return str(lg.get("title") or layer.get("title") or layer["id"].replace("_", " ").replace("-", " ").capitalize())
+    # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
+    return str(lg.get("title") or layer.get("title") or layer.get("name") or layer["id"].replace("_", " ").replace("-", " ").capitalize())
 
 
 SWATCHES = ("rect", "hexagon", "square")

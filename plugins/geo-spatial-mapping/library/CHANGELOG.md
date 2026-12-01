@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-01
+
+- `ref.boundary.world.protected.wdpa` rev 2: A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer.
+- `ref.statistic.world.population.ghsl` rev 2: A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer (the 100 Item Map Build, item 2: a 16:9 video frame blocked on it).
+
 ## 2026-11-29
 
 - `ref.context.world.historical.ohm-features` rev 1: New (5.16.0): the same OHM Overpass host and licence as the boundary entry, read for a town's features with hist_fetch features=...; checked live on Pioneer Square, Seattle (buildings 1878-1889, the 1876-1889 shore, the street names of the 1880s).

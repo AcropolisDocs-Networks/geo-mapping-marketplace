@@ -493,7 +493,18 @@ def _write_mp4_fade(exe, frames, path: Path, hold: float, last_hold: float, meta
     return {"path": str(path), "frames_in": len(frames), "fps": FPS, "seconds": total, "bytes": path.stat().st_size, "fade_s": fade}
 
 
+def atlas_folder(atlas_dir) -> Path:
+    """5.18.0: `atlas.py build --out DIR` writes DIR/<id>-atlas/; given DIR, the one atlas inside it is the folder meant."""
+    atlas_dir = Path(atlas_dir)
+    if not (atlas_dir / "atlas.json").is_file() and atlas_dir.is_dir():
+        inner = sorted(atlas_dir.glob("*/atlas.json"))
+        if len(inner) == 1:
+            return inner[0].parent
+    return atlas_dir
+
+
 def specs_of(atlas_dir: Path) -> tuple[list[Path], dict]:
+    atlas_dir = atlas_folder(atlas_dir)
     meta_p = atlas_dir / "atlas.json"
     if not meta_p.is_file():
         raise AnimateError(f"{atlas_dir} has no atlas.json; give the folder the map-atlas-run pipeline wrote (by: time)")
@@ -703,7 +714,7 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
     draws every frame again."""
     import map_brand
     import output_lint
-    atlas_dir, out_dir = Path(atlas_dir), Path(out_dir)
+    atlas_dir, out_dir = atlas_folder(atlas_dir), Path(out_dir)
     sizes = check_sizes(list(sizes))
     formats = [f for f in formats if f in ("gif", "mp4")] or ["gif"]
     if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):

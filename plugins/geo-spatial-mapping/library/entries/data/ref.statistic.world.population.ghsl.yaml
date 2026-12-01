@@ -1,6 +1,6 @@
 id: ref.statistic.world.population.ghsl
 type: statistic
-rev: 1
+rev: 2
 status: active
 title: GHSL population grid 2020, 100 m (GHS-POP R2023A)
 summary: 'Residents per 100 m cell for the whole world, epoch 2020, from the Global Human Settlement Layer (census counts disaggregated onto built-up area); one GeoTIFF per 10-degree tile, Mollweide (ESRI:54009). The denominator for people under a footprint anywhere.'
@@ -55,6 +55,7 @@ license:
   commercial_ok: true
   bulk_ok: true
   attribution_text: 'Population: GHS-POP R2023A, European Commission, Joint Research Centre (JRC), 2023, CC BY 4.0. Schiavina, M., Freire, S., Carioli, A., MacManus, K. (2023), GHS-POP R2023A, doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE.'
+  attribution_short: 'Population: GHS-POP R2023A, EC JRC, CC BY 4.0.'
   note: 'The JRC data catalogue links the European Commission reuse notice (Decision 2011/833/EU), which the GHSL download page states as CC BY 4.0. The download page is rendered by script and its licence sentence could not be read from the build environment; the catalogue record and the tile download were. Credit the JRC and cite the DOI.'
 maintenance:
   owner: acropolisdocs
@@ -68,3 +69,6 @@ maintenance:
   - rev: 1
     date: '2026-11-04'
     note: 'Verified by HEAD from the build environment: the 100 m Mollweide tile R6_C9 (HTTP 200, 16,653,343 bytes), the 3-arc-second tile R6_C9 (200, 187,892,270 bytes), the whole-world 100 m zip (200, 5.1 GB) and the JRC catalogue record. No tile was downloaded or bundled (M12).'
+  - rev: 2
+    date: '2026-12-01'
+    note: 'A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer (the 100 Item Map Build, item 2: a 16:9 video frame blocked on it).'

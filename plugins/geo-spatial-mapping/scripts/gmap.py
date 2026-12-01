@@ -199,7 +199,15 @@ def parse_ask(text: str) -> dict:
     words = words.strip().strip('"').strip("'").strip()
     if len(words) < 2:
         raise JobError("an ask needs the person's own words after the bar")
-    return {"set": key.strip(), "value": _value(value.strip()), "words": words}
+    key, value = key.strip(), _value(value.strip())
+    # 5.18.0: "basemap=esri" and "engine=leaflet" name an object's main field; written as given, compose put a string where the MapSpec
+    # takes an object (MAP-SPEC-001, and basemap_tiles failed on it) or kept the engine only as words
+    if key in ASK_ALIASES and not isinstance(value, bool):
+        key = ASK_ALIASES[key]
+    return {"set": key, "value": value, "words": words}
+
+
+ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine"}
 
 
 def _value(v: str):

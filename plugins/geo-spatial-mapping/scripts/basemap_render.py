@@ -161,6 +161,15 @@ def choose_zoom(merc_bbox, need_px: float, cap: int, max_zoom: int, tile_size: i
 
 
 # ---------------------------------------------------------------------------------------------------------------- plan
+def basemap_block(spec: dict) -> dict:
+    """5.18.0: `basemap: esri` (a provider's name alone, as gmap compose wrote it before 5.18.0) read as {provider: esri}; it used to stop
+    basemap_tiles with "'str' object has no attribute 'get'"."""
+    bm = (spec or {}).get("basemap") or {}
+    if isinstance(bm, str):
+        return {"provider": bm.strip()}
+    return bm if isinstance(bm, dict) else {}
+
+
 def spec_extent(spec_path):
     """The map window in Web Mercator (the box the page shows, with the build's own padding), the map width in mm, the dpi, the map id, the audience, the spec.
     The map is planned the way the build will plan it when tiles exist: Web Mercator, bundled basemap."""
@@ -187,7 +196,7 @@ def spec_extent(spec_path):
     rect = lo.rect_of(plan.tpl["map"])
     dpi = float(spec0.get("export", {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 150)
     width = float(rect.w)
-    pw = (spec0.get("basemap") or {}).get("print_width_mm")
+    pw = basemap_block(spec0).get("print_width_mm")
     if pw:                     # 3.4.0: a map drawn to be placed smaller (a street inset) asks for tiles at the width it prints at
         width = max(10.0, min(float(pw), width))
     return {"merc": tuple(win), "wgs84": (min(lo_), min(la_), max(lo_), max(la_)), "width_mm": width, "dpi": min(dpi, 200.0), "map_id": plan.spec["id"],
@@ -233,7 +242,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
                                                       "package (python3 -m pip install rasterio). Without it, remove crs.display to draw the map in Web Mercator")]}
         warp_note = [finding("MAP-CRS-002", "INFO", f"tiles are published in Web Mercator; the composite is warped to {ex['display_crs']}, the map's own projection. "
                              "Place names inside the tiles turn and stretch with it: a style without labels reads best", {"display_crs": ex["display_crs"]})]
-    bm = spec.get("basemap") or {}
+    bm = basemap_block(spec)
     provider = provider or bm.get("provider")
     style = style or bm.get("style")
     source = source or bm.get("source")
