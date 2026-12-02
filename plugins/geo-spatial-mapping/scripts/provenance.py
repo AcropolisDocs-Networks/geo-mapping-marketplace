@@ -271,8 +271,9 @@ def source_lines(plan) -> list[str]:
             atts.append(a)
     base = []
     relief = []
-    for b in plan.basemap:
-        a = ((b["entry"] or {}).get("license") or {}).get("attribution_text")
+    # 5.19.1 (run day 2, item 4): the detail inset's own relief (IGN RGE ALTI) is credited on the elevation line too
+    for b in list(plan.basemap) + [x for x in getattr(plan, "detail_basemap", None) or [] if x.get("kind") == "hillshade"]:
+        a = ((b.get("entry") or {}).get("license") or {}).get("attribution_text")
         if b.get("kind") == "hillshade":                     # the elevation credit the DEM asks for, on its own line (M12)
             if a and a.rstrip(".") not in relief:
                 relief.append(a.rstrip("."))

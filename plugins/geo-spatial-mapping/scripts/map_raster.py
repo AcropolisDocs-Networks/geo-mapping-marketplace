@@ -1465,7 +1465,7 @@ def hillshade_layer(plan, l, win, shape) -> None:
         if info.get("src") == "file":
             r = tf.dem_for(None, dem_path=info["path"])
         else:
-            source = {tf.THREEDEP_ENTRY: "3dep", tf.COP_ENTRY: "copernicus"}.get(info.get("entry_id"), "terrarium")
+            source = tf.source_for_entry(info.get("entry_id")) or "terrarium"     # 5.19.1 (run day 2, item 4): RGE ALTI was read from Terrarium
             terms = cfg["terms_acknowledged"] or bool((l.spec.get("source") or {}).get("terms_acknowledged"))
             r = fetch_dem(plan, win, shape, source, terms, cfg.get("resolution_m"))
             if not r.get("ok"):
@@ -1573,7 +1573,7 @@ def contour_layer(plan, l, win, shape) -> None:
         if info.get("src") == "file":
             r = tf.dem_for(None, dem_path=info["path"])
         else:
-            source = {tf.THREEDEP_ENTRY: "3dep", tf.COP_ENTRY: "copernicus"}.get(info.get("entry_id"), "terrarium")
+            source = tf.source_for_entry(info.get("entry_id")) or "terrarium"     # 5.19.1 (run day 2, item 4): RGE ALTI was read from Terrarium
             r = fetch_dem(plan, win, shape, source, cfg_t["terms_acknowledged"], cfg_t.get("resolution_m"))
             if not r.get("ok"):
                 raise RasterLayerError("; ".join(f["message"] for f in r.get("findings") or []))

@@ -89,7 +89,10 @@ def without_blobs(text: str) -> str:
 def external_hosts(text: str) -> set[str]:
     """Hosts the page's own code or markup can call: everything except namespaces and plain <a href> links the person clicks."""
     t = without_blobs(without_data(strip_vendor(text)))
-    t = re.sub(r"<a\b[^>]*>", " ", t, flags=re.I)                                  # user-clicked links (attribution) are navigation, not calls
+    t = re.sub(r"<a\b[^>]*>", " ", t, flags=re.I)
+    # 5.19.1 (run day 2, item 4): a credit's text that says where a dataset was read ("Copernicus DEM accessed 2026-12-02 from
+    # https://registry.opendata.aws/copernicus-dem") is words in the About tab, not a call the page makes
+    t = re.sub(r"\baccessed (?:\d{4}-\d{2}-\d{2} )?from https?://\S+", " ", t)                                  # user-clicked links (attribution) are navigation, not calls
     t = re.sub(r'"link":\s*"https?://[^"]*"', " ", t)                                  # 0.16.0: a provider logo's link in the config: navigation, not a call
     t = re.sub(r'"href":\s*"https?://[^"]*"', " ", t)                                  # 1.1.0: a credit's links in the config (the corner draws them as <a>)
     t = re.sub(r'<script type="application/json" id="gmap-host-manifest">.*?</script>', " ", t, flags=re.S)

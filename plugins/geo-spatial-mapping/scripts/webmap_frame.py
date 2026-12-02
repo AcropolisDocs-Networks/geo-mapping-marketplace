@@ -291,7 +291,11 @@ def entry_blocks(entry: dict | None, *, attribution_text: str | None = None, att
     e = entry or {}
     blk = e.get("attribution") if isinstance(e.get("attribution"), dict) else None
     if blk:
-        return [blk] + [x for x in (blk.get("extra") or []) if isinstance(x, dict)]
+        # 5.19.1 (run day 2, item 4): the corner block is the short form of the licence's notice; that notice is its full text (the popover),
+        # so a page whose required line is the notice (Copernicus DEM under terrain: on) finds it, and did not BLOCK on MAP-WEB-030
+        full_text = (e.get("license") or {}).get("attribution_text")
+        first = dict(blk, full=str(full_text).strip()) if full_text and not blk.get("full") else blk
+        return [first] + [x for x in (blk.get("extra") or []) if isinstance(x, dict)]
     lic = e.get("license") or {}
     text = attribution_text or lic.get("attribution_text")
     if not text:
@@ -409,10 +413,13 @@ def _provenance_text(prov: dict) -> list[dict]:
 def check_required(items: list[dict], required_lines: list[str]) -> list[dict]:
     """MAP-WEB-030: every credit required_credit_lines lists is in the corner, verbatim or in its declared corner form."""
     fs = []
-    corner = " · ".join(_norm(i["corner"]) for i in items if i["required"])
-    fulls = " · ".join(_norm(i["full"]) for i in items if i["required"])
+    undate = lambda x: re.sub(r"\baccessed \d{4}-\d{2}-\d{2} from\b", "accessed from", str(x or ""))  # noqa: E731
+    corner = " · ".join(_norm(undate(i["corner"])) for i in items if i["required"])
+    fulls = " · ".join(_norm(undate(i["full"])) for i in items if i["required"])
     for line in required_lines:
-        n = _norm(line)
+        # 5.19.1 (run day 2, item 4): a record's notice carries the day it was read ("Copernicus DEM accessed 2026-12-02 from ..."); the
+        # entry's own full notice (the popover) says "accessed from": the date does not make it another credit
+        n = _norm(undate(line))
         if n and (n in corner or n in fulls):
             continue
         # 1.19.0: a layer's attribution that joins two credits ("© OpenStreetMap contributors; ohsome API by HeiGIT") is met

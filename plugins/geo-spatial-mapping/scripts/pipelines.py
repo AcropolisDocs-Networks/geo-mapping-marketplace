@@ -2236,6 +2236,14 @@ def main(argv=None) -> int:
                                 "sites": a.sites, "table": a.table, "tracker": a.tracker, "coordinates": a.coordinates, "outputs": a.outputs,
                                 "page": a.page, "dataset": a.dataset, "request": a.request, "file_id": a.file_id,
                                 "files": a.files.split(",") if a.files else None, "layers": a.layers.split(",") if a.layers else None}.items() if v}
+    reg = REGISTRY.get(a.pipeline or "") or {}
+    stray = [k for k in kv(a.input) if reg and k not in (reg.get("inputs") or {})]
+    if stray:                                        # 5.19.1 (run day 2, item 5): keyframes=, timeline= and size= given as --input were ignored
+        opts_ = reg.get("options") or {}
+        hint = "; ".join(f"{k} is an option: --option {k}=..." if k in opts_ else f"{k} is not an input of {a.pipeline}" for k in stray)
+        print(json.dumps({"ok": False, "summary": "an input the pipeline does not declare",
+                          "findings": [finding("MAP-RUN-003", "BLOCK", f"--input {', '.join(stray)}: {hint} (inputs: {', '.join(reg.get('inputs') or {}) or 'none'})")]}, indent=2))
+        return gc.EXIT_USAGE
     for k, v in kv(a.input).items():                 # 3.7.0 (B1): any declared input, so none is unreachable from the command line
         inputs[k] = [x.strip() for x in str(v).split(",") if x.strip()] if k in LIST_INPUTS else v
     opts = kv(a.option)

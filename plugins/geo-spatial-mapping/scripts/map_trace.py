@@ -1191,6 +1191,8 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
                 row["severity"] = sev
     counted = [e for e in mapev if e["status"] in ("ok", "failed", "degraded")]
     failed = [e for e in mapev if e["status"] == "failed"]
+    for e in failed:                                      # 5.19.1 (run day 2): a failure seen only by its exit status had no class, and fix_spec crashed
+        e.setdefault("error_class", "failed")
     # 1.21.0: the error rate is the plugin's: a failure set by the session's own command (shell-tail, inline-script) is listed
     # with its evidence but not counted against the plugin
     session_side = [e for e in failed if e.get("error_class") in SESSION_SIDE]

@@ -156,6 +156,11 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
         if c in gdf.columns:
             vals = gdf[c].dropna()
             d = int(vals.duplicated().sum())
+            # 5.19.1 (run day 2, items 4-6): a code column that repeats by nature (feature_code, country_code, State_FIPS, a project id shared
+            # by thousands of locations) is a category or another layer's key, not this layer's id: a column of 20 values or more that holds
+            # fewer than one distinct value in five is not checked
+            if d and not id_field and len(vals) >= 20 and vals.nunique() < 0.2 * len(vals):
+                continue
             if d:
                 out.append(finding("MAP-DATA-005", "WARN", f"'{c}' has {d} duplicated value(s) across {len(gdf)} features", c))
     import pandas as pd

@@ -60,6 +60,16 @@ CONTEXT_PRESET_OF = {"ref.context.world.urban.ne10": "urban", "ref.context.world
 DATA_ROLES = ("choropleth", "points", "lines", "polygons", "proportional", "heat", "hexbin", "grid", "raster")
 AREA_ROLES = ("choropleth", "hexbin", "grid")       # a classed fill over areas: equal-area display, water-only context, background-coloured outlines
 AGG_ROLES = ("hexbin", "heat", "grid")              # the layer's points are aggregated into cells before anything else looks at them (M11)
+def _catkey(x) -> str:
+    """5.19.1: a category written as a key: 0, '0' and 0.0 are one category (a float column read 0 as 0.0)."""
+    t = str(x).strip()
+    try:
+        f = float(t)
+        return str(int(f)) if f == int(f) else t
+    except (TypeError, ValueError, OverflowError):
+        return t
+
+
 RASTER_ROLES = ("raster", "hillshade", "contour")   # read from a raster for the map's window after the extent is known (map_raster, M12)
 CONTEXT_PRESETS = {"none": (), "roads": ("roads",), "urban": ("urban",), "water": ("lakes", "rivers"), "full": ("urban", "lakes", "rivers", "roads"),
                    "terrain": ()}                  # terrain: relief only (map_raster.terrain_wanted); full also brings relief on regional to local sheets
@@ -2609,12 +2619,12 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                               keep_absent=bool(c.get("keep_absent")))
             kind = "categorical"
             if isinstance(c.get("labels"), dict):    # 3.4.0 (Antakya #8): a mapping {value: name} was read as its keys, so the raw codes showed
-                lab = {str(k): str(v) for k, v in c["labels"].items()}
-                unknown = sorted(set(lab) - {str(x) for x in res.labels})
+                lab = {_catkey(k): str(v) for k, v in c["labels"].items()}     # 5.19.1 (run day 2, item 5): '0' names the category 0.0
+                unknown = sorted(set(lab) - {_catkey(x) for x in res.labels})
                 if unknown:
                     raise PlanError(f"MAP-SPEC-014: layer '{l.id}': classification.labels names {', '.join(unknown[:5])}, which are not categories "
                                     f"of '{vf}' ({', '.join(res.labels[:8])})", gc.EXIT_USAGE)
-                res.labels = [lab.get(str(x), str(x)) for x in res.labels]
+                res.labels = [lab.get(_catkey(x), str(x)) for x in res.labels]
             elif c.get("labels"):                    # display names for the categories, in the order of `order`
                 if len(c["labels"]) != res.k:
                     raise PlanError(f"layer '{l.id}': classification.labels has {len(c['labels'])} entries but there are {res.k} categories", gc.EXIT_USAGE)

@@ -332,6 +332,8 @@ def cmd_brief(a) -> int:
     brief["supplied"] = supplied
     if a.style_pack:
         brief["style_pack"] = a.style_pack
+    if a.need:
+        brief["needs_named"] = list(a.need)                 # 5.19.1: the first named need is the subject; compose draws it as a layer
     asks = [parse_ask(x) for x in a.ask or []]
     tdoc = themes.load()
     needs, unknown = [], []
@@ -1158,6 +1160,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         if d is None and n.get("needs_computer"):
             continue
         own = drawn_by_map(n["chosen"]) if (d is None or d.get("ref") == n["chosen"]) else None
+        if own and n.get("asked_as") and n.get("asked_as") == (job["brief"].get("needs_named") or [None])[0]:
+            own = None                                      # 5.19.1 (run day 2, item 6): the subject the person named is a layer (the rivers of a rivers map)
         if own:                                             # 5.15.0 (R4): the ground, the context pack or the names draw this already
             serve_by_map(spec, n, own)
             if d:

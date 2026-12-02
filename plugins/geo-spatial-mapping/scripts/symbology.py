@@ -30,8 +30,10 @@ def graduated_widths(k: int, given=None, look: str = "classic") -> list[float]:
         w = [float(x) for x in given]
         if len(w) != k:
             raise ValueError(f"symbol.widths_mm has {len(w)} widths but there are {k} classes")
-        if any(b <= a for a, b in zip(w, w[1:])):
-            raise ValueError("symbol.widths_mm must increase from the lowest class to the highest")
+        # 5.19.1 (run day 2, item 6): a rank (Natural Earth scalerank: 0 is the largest river) is drawn widest at its lowest class, so the
+        # widths may also fall steadily; they still have to change at every class
+        if not (all(b > a for a, b in zip(w, w[1:])) or all(b < a for a, b in zip(w, w[1:]))):
+            raise ValueError("symbol.widths_mm must rise (or fall) steadily from the lowest class to the highest")
         return w
     import map_look
     lo_, hi_, st_ = map_look.params(look)["grad"]
@@ -59,7 +61,7 @@ def after_classes(plan, l) -> None:
         sym["_widths"] = widths
         items = [{"label": lab, "stroke": col, "width_mm": w, "count": n} for lab, w, n in zip(l.cls.labels, widths, l.cls.counts, strict=True)]
         if l.cls.nodata:
-            items.append({"label": "No data", "stroke": t["no_data"], "width_mm": widths[0], "nodata": True, "count": l.cls.nodata})
+            items.append({"label": "No data", "stroke": t["no_data"], "width_mm": min(widths), "nodata": True, "count": l.cls.nodata})
         l.legend_block = {"layer": l.id, "title": l.title, "kind": "lines", "items": items, "graduated": True, "note": lgc.get("note")}
         l.notes.append(f"graduated line widths {', '.join(f'{w:g}' for w in widths)} mm for the {l.cls.k} classes of {l.value_field}, in one colour")
         plan.palette_reports.pop(l.id, None)

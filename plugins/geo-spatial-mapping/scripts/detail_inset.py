@@ -116,6 +116,13 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
             if missing:
                 raise DetailError(f"elements.detail.layers names {', '.join(missing)}, which the map does not have")
             sp["layers"] = [ly for ly in sp.get("layers") or [] if ly.get("id") in ids] + own
+            kept = {ly.get("id") for ly in sp["layers"]}
+            # 5.19.1 (run day 2, item 4): the map's labels of layers the inset leaves out made the inset's MapSpec invalid (MAP-SPEC-003),
+            # and the inset was dropped with a warning; they are left out with their layers
+            if isinstance(sp.get("labels"), list):
+                sp["labels"] = [x for x in sp["labels"] if not isinstance(x, dict) or x.get("layer") in kept]
+            if any(isinstance(x, dict) and x.get("role") == "hillshade" for x in own):
+                sp.pop("terrain", None)                     # 5.19.1: an inset with relief of its own does not draw the map's relief under it too
         if cfg.get("opacity") is not None:
             for ly in sp.get("layers") or []:
                 if ly.get("role") not in ("context", "labels"):
@@ -153,6 +160,9 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
     # drawn only in the inset appeared nowhere
     credit_layers = [l for l in sub.layers + list(getattr(sub, "helpers", None) or []) if l.id in own_ids]
     credit_basemap = [b for b in sub.basemap if b.get("entry") or b.get("record")] if isinstance(cfg.get("basemap"), dict) else []
+    # 5.19.1 (run day 2, item 4): the inset's own hillshade (IGN RGE ALTI under its Licence Ouverte) is a relief item, not a layer, and its
+    # credit was missing from the source line
+    credit_basemap += [b for b in sub.basemap if b.get("kind") == "hillshade" and b.get("layer_id") in own_ids and b not in credit_basemap]
     fig = {"_svg": inner, "_box": [0.0, 0.0, w_mm, h_mm], "title": title, "position": str(cfg.get("position") or "lower-left"), "w_mm": w_mm, "h_mm": h_mm}
     vis = frame.visible
     den = (r.report.get("scale") or {}).get("ratio")

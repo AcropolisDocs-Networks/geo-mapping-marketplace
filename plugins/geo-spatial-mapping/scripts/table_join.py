@@ -87,6 +87,11 @@ def read_table(path, sheet: str | None = None, engine: str | None = None, record
             df = pd.read_excel(p, sheet_name=sheet or 0, dtype=object, engine="openpyxl")
             if record is not None:
                 record.update({"engine": "pandas", "why": "a workbook is read by openpyxl", "kind": "table"})
+        elif ext == ".parquet":                    # 5.19.1 (run day 2, item 5): census_query and fcc_bdc write Parquet tables
+            df = pd.read_parquet(p)
+            df = df[[c for c in df.columns if str(c).lower() not in ("geometry", "geom")]].astype(object)
+            if record is not None:
+                record.update({"engine": "pandas", "why": "a Parquet table is read by pyarrow", "kind": "table"})
         elif ext in (".csv", ".txt", ".tsv"):
             sep = "\t" if ext == ".tsv" else None
             df = None
@@ -105,7 +110,7 @@ def read_table(path, sheet: str | None = None, engine: str | None = None, record
             if record is not None:
                 record.update(dec)
         else:
-            raise JoinError(f"'{p.name}': only .csv and .xlsx tables are read ({ext or 'no extension'} given)")
+            raise JoinError(f"'{p.name}': only .csv, .xlsx and .parquet tables are read ({ext or 'no extension'} given)")
     except JoinError:
         raise
     except ValueError as ex:

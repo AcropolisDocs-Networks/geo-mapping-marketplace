@@ -213,8 +213,12 @@ def coverage_shape(sid: str):
     if cov.startswith("country:"):                # 3.1.0: a national source's own country (Natural Earth 110 m, grown by buffer_deg)
         from shapely.ops import unary_union
         try:
+            # 5.19.1 (run day 2, item 4): Natural Earth 50 m, not 110 m. At 110 m France ended west of Chamonix, so RGE ALTI was refused for
+            # windows wholly in France (the Mer de Glace) and a mosaic used it for 12% of an all-France window
+            base = gc.plugin_root() / "assets" / "basemaps"
+            p50 = base / "ne_50m_countries.parquet"
             import geopandas as gpd
-            g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_110m_countries.parquet")
+            g = gpd.read_parquet(p50 if p50.is_file() else base / "ne_110m_countries.parquet")
             codes = [c.strip().upper() for c in cov.split(":", 1)[1].split(",")]
             sel = g[g["ISO_A2_EH"].isin(codes)]
             shape = unary_union(list(sel.geometry)).buffer(float(info.get("buffer_deg", 0.05))) if len(sel) else None
@@ -711,7 +715,9 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
         tr, crs = ds.transform, ds.crs
         bnd = ds.bounds
     valid = np.isfinite(base) & (base > NODATA + 1)
-    cov = coverage_shape(parts[0][0])
+    # 5.19.1 (run day 2, item 4): a national source answers nodata outside its country, so its own cells say where it holds data; its
+    # country polygon (generalized) only decides whether it is asked at all
+    cov = None if str(source_info(parts[0][0]).get("coverage") or "").startswith("country:") else coverage_shape(parts[0][0])
     if cov is not None:
         from rasterio.features import geometry_mask
         from rasterio.warp import transform_geom
