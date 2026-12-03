@@ -243,6 +243,8 @@ def enforce(spec: dict, policy: dict | None = None) -> list[dict]:
         if i.get("layer") is not None:                     # 5.20.0 (audit A5): a layer's data default goes back to auto
             ly = next((x for x in spec.get("layers") or [] if isinstance(x, dict) and x.get("id") == i["layer"]), None)
             sub = i["key"].split(".", 2)[2]
+            if sub == "classification.method" and str(i["value"]).lower() in ("categorical", "unique", "categories"):
+                continue                                   # 5.20.1 (run day 3, item 8): categories say what the field is; auto crashed on text bands
             if ly is not None:
                 if sub == "palette":
                     ly.pop("palette", None)

@@ -788,9 +788,13 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
         return fail("service", getattr(e, "rule", None) or "MAP-SVC-013", str(e))
     rep["findings"] = pre + list(rep.get("findings") or [])
     stem = sq.slug(f"{mode}-{'-'.join(str(m) for m in rep['minutes'])}min-{origins[0]['id'] if len(origins) == 1 else f'{len(origins)}-origins'}")
+    # 5.20.1 (run day 3, item 8): two runs of the same size (25 origins each) wrote one file and the second overwrote the first: the name now
+    # carries the origins' own short hash, so each set of origins keeps its file (a rerun of the same origins replaces its own)
+    import hashlib as _hl
+    stem += "-" + _hl.sha256(";".join(f"{o['id']}@{o['lon']:.5f},{o['lat']:.5f}" for o in origins).encode("utf-8")).hexdigest()[:6]
     out, rec = iso.write(gdf, rep, outdir("isochrones") / f"{stem}.gpkg")
     return {"ok": True, "result": str(out), "record": str(rec), "layer": "isochrones", "features": len(gdf), "mode": mode, "provider": rep["provider"],
-            "minutes": rep["minutes"], "bands": sorted(set(gdf["band"])) if len(gdf) else [], "origins": len(origins), "skipped": rep["skipped"],
+            "minutes": rep["minutes"], "bands": list(dict.fromkeys(gdf.sort_values("band_index")["band"])) if len(gdf) and "band_index" in gdf else (sorted(set(gdf["band"])) if len(gdf) else []), "origins": len(origins), "skipped": rep["skipped"],
             "attribution": rep["attribution"], "bbox": [round(v, 6) for v in gdf.total_bounds.tolist()] if len(gdf) else None, "findings": rep["findings"]}
 
 

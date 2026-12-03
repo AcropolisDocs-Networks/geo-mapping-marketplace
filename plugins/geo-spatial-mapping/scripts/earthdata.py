@@ -367,8 +367,11 @@ def hgt_member(zip_path: Path) -> str | None:
 def nightlights_tiles(bounds) -> list[tuple[int, int]]:
     """The Black Marble h/v tiles (10 x 10 degrees, h from 180 W, v from 90 N) a window touches."""
     W, S, E, N = bounds
-    hs = range(int(math.floor((W + 180) / 10)), int(math.floor((min(E, 179.9999) + 180) / 10)) + 1)
-    vs = range(int(math.floor((90 - N) / 10)), int(math.floor((90 - max(S, -89.9999)) / 10)) + 1)
+    # 5.20.1 (run day 3, item 9): a window whose edge lies on a tile line (30 N) touches only the tiles it covers: the far edge is exclusive
+    # (it took the next tile row too, two extra 95 MB downloads)
+    h0, v0 = int(math.floor((W + 180) / 10)), int(math.floor((90 - N) / 10))
+    hs = range(h0, max(h0, int(math.ceil((min(E, 180.0) + 180) / 10)) - 1) + 1)
+    vs = range(v0, max(v0, int(math.ceil((90 - max(S, -90.0)) / 10)) - 1) + 1)
     return [(h, v) for v in vs for h in hs]
 
 

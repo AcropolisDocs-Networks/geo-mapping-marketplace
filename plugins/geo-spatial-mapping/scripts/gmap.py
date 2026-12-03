@@ -883,6 +883,15 @@ def _need(job: dict, name: str) -> dict:
     raise JobError(f"no need '{name}' in this job (needs: {', '.join(n['theme'] for n in job['needs']) or 'none'})")
 
 
+def _serve_need(job: dict, need: str, by: str) -> str:
+    """5.20.1 (run day 3, item 7): a registered step, an op or the person's file that is a need's layer serves it, so compose does not stop on
+    it ('no source is taken'); a need that is not a theme of the library had no other way to close. A chosen need keeps its choice."""
+    n = _need(job, need)
+    if n.get("status") not in ("chosen", "declined"):
+        n.update(status="served", served_by=by)
+    return n["theme"]
+
+
 def cmd_choose(a) -> int:
     job = load(a.job)
     n = _need(job, a.need)
@@ -944,6 +953,16 @@ def _need_one(a, theme: str) -> int:
         save(job)
         out([f"need added: {a.theme} (not a theme of the library). gmap.py sources asks the open data catalogs for it."])
         return gc.EXIT_OK
+    if not name and a.op == "decline":                   # 5.20.1 (run day 3, item 7): a need in the person's words can be declined too
+        free = next((n for n in job["needs"] if n.get("free") and (n["theme"] == slug(a.theme, 32) or n.get("asked_as") == a.theme)), None)
+        if free is not None:
+            if not a.why:
+                raise JobError('declining needs one phrase: --why "the map is about the towers only"')
+            free.update(status="declined", why=a.why.strip())
+            log(job, "sources", f"declined: {free['theme']}", why=a.why.strip())
+            save(job)
+            out([f"declined: {free['theme']} ({a.why.strip()})"])
+            return gc.EXIT_OK
     if not name:
         raise JobError(f"no theme '{a.theme}' (python3 scripts/themes.py list)")
     e = next((x for x in job["enrich"] if x["theme"] == name), None)
@@ -1326,6 +1345,8 @@ def cmd_data(a) -> int:
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
         item = {"name": name, "door": "the person's file", "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer), "provenance": {"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()}, "at": now()}
+        if any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
+            item["need"] = _serve_need(job, name, name)    # 5.20.1 (run day 3, item 7): the person's file named after a need is its layer
     elif a.op == "derive":
         import geo_analyze
         params = {}
@@ -1369,7 +1390,7 @@ def cmd_data(a) -> int:
         if not parents:
             item["auto_provenance"] = True                  # 5.20.0: worked out again when its inputs are registered
         if getattr(a, "serves", None):
-            item["need"] = _need(job, a.serves)["theme"]
+            item["need"] = _serve_need(job, a.serves, name)
     elif a.op == "step":
         sp = Path(a.script).expanduser()
         if not sp.is_file():
@@ -1422,7 +1443,7 @@ def cmd_data(a) -> int:
             if not parents and not a.license and not (k < len(o_lic) and o_lic[k]):
                 item["auto_provenance"] = True              # 5.20.0 (run day 2, item 6): its inputs may be registered after it
             if getattr(a, "serves", None) and k == 0:
-                item["need"] = _need(job, a.serves)["theme"]    # 5.20.0 (run day 1, item 1): the step's result is the need's layer
+                item["need"] = _serve_need(job, a.serves, name)    # 5.20.0 (run day 1, item 1): the step's result is the need's layer
             if out_roles[k]:
                 item["role"] = out_roles[k]
             if kind is None:                                # not geodata (a stats JSON, a CSV with no geometry): kept beside the map, never a layer
@@ -2557,6 +2578,10 @@ def cmd_build(a) -> int:
     save(job)
     if res is not None and not res.get("blocked"):
         L += [""] + road_lines(road_of(job))
+    if res is None or res.get("blocked") or code not in (0, None):
+        # 5.20.1 (run day 3, item 7): a build that stopped is fixed and built again; the grade step comes after a finished map
+        out(L + ["", "Next", "Fix the MapSpec for the finding above (a BLOCK is a rule the map breaks), then: gmap.py build"])
+        return code
     out(L + next_lines("grade"))
     return code
 

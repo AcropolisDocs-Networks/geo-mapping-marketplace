@@ -177,6 +177,25 @@ def parse(doc: dict) -> tuple[list[str], list[dict], dict]:
     return vars_, rows, {"geometry_column": geo, "other_globe": other_globe, "no_coordinate": no_coord}
 
 
+def merge_items(rows: list[dict]) -> tuple[list[dict], int]:
+    """5.20.1 (run day 3, item 7): one row per item. A query that matches an item through two classes, or with two values of an OPTIONAL, returns
+    the item twice; the rows are merged by their item id (qid), keeping the first value of each column. -> (rows, rows merged)."""
+    if not rows or not any("qid" in r for r in rows):
+        return rows, 0
+    out: dict = {}
+    order: list = []
+    for r in rows:
+        k = r.get("qid") or id(r)
+        if k not in out:
+            out[k] = dict(r)
+            order.append(k)
+            continue
+        for c, v in r.items():
+            if out[k].get(c) in (None, "") and v not in (None, ""):
+                out[k][c] = v
+    return [out[k] for k in order], len(rows) - len(order)
+
+
 def fetch(q: str, out, *, limit: int | None = None, http=None) -> dict:
     c = caps()
     sent, notes = cap_query(q, limit, c)
@@ -200,6 +219,7 @@ def fetch(q: str, out, *, limit: int | None = None, http=None) -> dict:
     except ValueError:
         raise WikidataError("the service did not answer with JSON (a SPARQL syntax error comes back as text: check the query)", "MAP-SVC-013") from None
     vars_, rows, info = parse(doc)
+    rows, merged = merge_items(rows)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     import pandas as pd
@@ -229,6 +249,8 @@ def fetch(q: str, out, *, limit: int | None = None, http=None) -> dict:
            "sha256": hashlib.sha256(out.read_bytes()).hexdigest(), "calls": getattr(getattr(h, "audit", None), "calls", None)}
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
     notes_out = list(notes)
+    if merged:
+        notes_out.append(f"{merged} row(s) repeated an item already in the answer (one row per class or value matched) and were merged into it")
     if dropped:
         notes_out.append(f"{dropped} row(s) left out: " + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in rec["left_out"].items() if v))
     if geo is None:

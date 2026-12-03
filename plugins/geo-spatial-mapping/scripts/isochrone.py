@@ -13,7 +13,7 @@ Providers:
   valhalla  the FOSSGIS public Valhalla server on OpenStreetMap data (valhalla1.openstreetmap.de): walk, bike, drive; no key; a shared community
             server, so one request a second and at most 25 origins a run, kept by the plugin (MAP-ISO-001, 002); a default, so nothing to acknowledge. `--valhalla-url` points at the
             person's own public Valhalla instead (same API, no origin cap). Sent as GET (`/isochrone?json=...`) through SafeHTTP.
-  ors       openrouteservice.org with the person's own key (`cred:ors`, registered with map-credentials: host api.openrouteservice.org, header
+  ors       openrouteservice.org with the person's own key (`cred:ors`, registered with map-credentials: host api.heigit.org, header
             Authorization): walk, bike, drive, up to 60 minutes; the free plan allows 20 requests a minute, so one request every 3.1 seconds. The
             isochrone endpoint takes POST only, so it is the second fixed address this plugin POSTs to (POST_ALLOWED); the body is the query.
   gtfs      transit, computed here from a GTFS feed (no service): walk from the origin to the stops it can reach, ride the timetable (a connection
@@ -57,8 +57,9 @@ VALHALLA_MAX_CONTOURS = 4
 VALHALLA_MAX_MINUTES = 120
 PUBLIC_VALHALLA_MAX_ORIGINS = 25
 PUBLIC_VALHALLA_INTERVAL_S = 1.0
-ORS_URL = "https://api.openrouteservice.org/v2/isochrones/{profile}"
-ORS_HOST = "api.openrouteservice.org"
+ORS_URL = "https://api.heigit.org/openrouteservice/v2/isochrones/{profile}"     # 5.20.1 (run day 3, item 8): api.openrouteservice.org answers 410 since 2026-11-24
+ORS_HOST = "api.heigit.org"
+ORS_OLD_HOST = "api.openrouteservice.org"           # a key registered for the old host is sent to the new one (credentials.MOVED_HOSTS)
 ORS_PROFILE = {"walk": "foot-walking", "bike": "cycling-regular", "drive": "driving-car"}
 ORS_MAX_MINUTES = 60
 ORS_MAX_RANGES = 10
@@ -206,7 +207,7 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
         if len(origins) > ORS_MAX_ORIGINS:
             fs.append(finding("MAP-ISO-002", "BLOCK", f"{len(origins)} origins is more than {ORS_MAX_ORIGINS} a run (the free plan allows 500 requests a day)", len(origins)))
         if not credential:
-            fs.append(finding("MAP-ISO-008", "BLOCK", "openrouteservice needs your own key: register it with map-credentials (add ors --host api.openrouteservice.org "
+            fs.append(finding("MAP-ISO-008", "BLOCK", "openrouteservice needs your own key: register it with map-credentials (add ors --host api.heigit.org "
                               "--inject header:Authorization) and pass credential cred:ors. Never paste the key into the chat"))
     if provider == "gtfs":
         if not gtfs_path:
@@ -681,7 +682,7 @@ def providers_info() -> list[dict]:
     return [{"provider": "valhalla", "modes": ["walk", "bike", "drive"], "key": False, "max_minutes": VALHALLA_MAX_MINUTES,
              "limits": f"public FOSSGIS server: 1 request/s, {PUBLIC_VALHALLA_MAX_ORIGINS} origins a run, kept by the plugin; --valhalla-url for your own server",
              "terms": VALHALLA_TERMS, "attribution": ATTRIBUTION["valhalla"]},
-            {"provider": "ors", "modes": ["walk", "bike", "drive"], "key": "cred:ors (header Authorization, host api.openrouteservice.org)",
+            {"provider": "ors", "modes": ["walk", "bike", "drive"], "key": "cred:ors (header Authorization, host api.heigit.org)",
              "max_minutes": ORS_MAX_MINUTES, "limits": "free plan: 20 requests/min, 500/day; up to 10 bands a request", "attribution": ATTRIBUTION["ors"]},
             {"provider": "gtfs", "modes": ["transit"], "key": False, "max_minutes": MAX_TRANSIT_MINUTES,
              "limits": "computed locally from the GTFS feed; walking is straight-line x 1.3 at 4.5 km/h", "attribution": "the agency's GTFS feed"}]

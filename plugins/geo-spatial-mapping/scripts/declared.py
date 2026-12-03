@@ -174,9 +174,9 @@ def protocol_system(protocol: str, base_url: str, name: str | None = None, limit
 
 # ---------------------------------------------------------------------------------------------------------------- built-in services
 BUILTIN = {
-    "openrouteservice": System("openrouteservice", "api.openrouteservice.org",
-                               [Declared("POST", "/v2/isochrones/{profile}", body="json", idempotent=True, changes=False, note="isochrones"),
-                                Declared("POST", "/v2/isochrones/{profile}/geojson", body="json", idempotent=True, changes=False, note="isochrones")],
+    "openrouteservice": System("openrouteservice", "api.heigit.org",          # 5.20.1: HeiGIT moved the API under /openrouteservice
+                               [Declared("POST", "/openrouteservice/v2/isochrones/{profile}", body="json", idempotent=True, changes=False, note="isochrones"),
+                                Declared("POST", "/openrouteservice/v2/isochrones/{profile}/geojson", body="json", idempotent=True, changes=False, note="isochrones")],
                                kind="builtin"),
     "census-geocoder": System("census-geocoder", "geocoding.geo.census.gov",
                               [Declared("POST", "/geocoder/locations/addressbatch", body="multipart", idempotent=True, changes=False, note="batch geocoder")],

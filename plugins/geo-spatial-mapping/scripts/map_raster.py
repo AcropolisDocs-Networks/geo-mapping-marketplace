@@ -818,6 +818,12 @@ def raster_layer(plan, l, win, shape) -> None:
     edef = est.get("raster") or {}                                       # 5.2.0: the entry's own drawing defaults (nodata, unit, ends), under the layer's
     edef = {**{k: v for k, v in edef.items() if k != "variants"}, **((edef.get("variants") or {}).get(variant) or {})}
     cfg = raster_cfg({**l.spec, "raster": {**edef, **(l.spec.get("raster") or {})}})
+    if (getattr(plan, "mode", "print") == "screen" and cfg["ramp"] == "sequential" and "reverse" not in (l.spec.get("raster") or {})
+            and "reverse" not in edef):
+        # 5.20.1 (run day 3, item 9): on the dark theme a magnitude brightens, not darkens: night lights drawn on the light ramp read inverted
+        # (the brightest towns darkest). raster.reverse: false keeps the light theme's direction.
+        cfg["reverse"] = True
+        plan.notes.append(f"layer '{l.id}': dark theme: the sequential ramp runs dark to light, so the highest values are the brightest")
     own = entry_classes(getattr(l, "entry", None)) if not variant or variant in (est.get("classes_for") or [variant]) else {}
     given = l.spec.get("raster") or {}
     if own and not given.get("ramp") and not given.get("classes"):       # 5.2.0: a classed library raster is drawn as its classes unless told otherwise

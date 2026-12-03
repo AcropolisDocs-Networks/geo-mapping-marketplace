@@ -1483,7 +1483,7 @@ entries:
   status: active
   rev: 3
   tags_digest: c48c5f9f2f18
-  entry_digest: a8fc04977f5f
+  entry_digest: c239caba866b
 - id: ref.public-service.world.router.valhalla-fossgis
   file: entries/data/ref.public-service.world.router.valhalla-fossgis.yaml
   type: public-service

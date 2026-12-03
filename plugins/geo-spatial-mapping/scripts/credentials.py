@@ -97,6 +97,17 @@ def family_of(e: dict | None, block: dict | None = None) -> dict:
     return {"hosts": hosts, "suffixes": suf, "handoff": hand}
 
 
+# 5.20.1 (run day 3, item 8): providers that moved their API to a new host. A key registered for the old host is read for the new one, so
+# the person's key keeps working without a second registration (the old host answers 410 Gone). Only exact host names, never a pattern.
+MOVED_HOSTS = {"api.openrouteservice.org": "api.heigit.org"}
+
+
+def moved_host(host: str) -> str:
+    """The host a credential registered for `host` is sent to now (itself unless the provider moved)."""
+    h = (host or "").lower().rstrip(".")
+    return MOVED_HOSTS.get(h, h)
+
+
 def covers(primary: str, fam: dict | None, host: str) -> bool:
     """Whether `host` is the credential's own host or one of its family (an exact host, or a name under a declared suffix)."""
     host = (host or "").lower().rstrip(".")
@@ -1159,7 +1170,7 @@ class Resolved:
 
     def __init__(self, name: str, kind: str, host: str, inject: dict, value: str, *, cls: str = "secret", reject: dict | None = None, store: Store | None = None,
                  findings: list[dict] | None = None, ref: str | None = None, family: dict | None = None):
-        self.name, self.kind, self.host, self.inject, self.cls = name, kind, host.lower(), inject, cls
+        self.name, self.kind, self.host, self.inject, self.cls = name, kind, moved_host(host), inject, cls
         self.family = family or {"hosts": [], "suffixes": [], "handoff": []}     # 3.2.0: the other hosts this one credential is for
         self.reject = reject or {}
         self._u = ""
@@ -1322,7 +1333,7 @@ def resolve(ref: str, *, store: Store | None = None, host: str | None = None, bl
         e = store.get(name)
         if e is None:
             raise CredentialError([not_registered(name, store)])
-        kind, ehost, inject, cls = e.get("kind", "apikey"), (e.get("host") or "").lower(), parse_inject(e.get("inject")), e.get("class", "secret")
+        kind, ehost, inject, cls = e.get("kind", "apikey"), moved_host(e.get("host") or ""), parse_inject(e.get("inject")), e.get("class", "secret")
         path = store.path_of(e)
         reject = effective_reject(name, e.get("reject"), block, store)
         shape = e.get("shape") or (block or {}).get("shape")
@@ -1341,6 +1352,7 @@ def resolve(ref: str, *, store: Store | None = None, host: str | None = None, bl
         e = {"status": "unchecked"}
         if r["kind"] == "netrc":
             raise CredentialError([finding("MAP-CRED-001", "BLOCK", "netrc: references are for approved runs on your computer (credential-broker); register the login with map-credentials add instead")])
+    ehost = moved_host(ehost)                      # 5.20.1: a provider that moved its API (MOVED_HOSTS)
     if not ehost or not host_ok(ehost, kind):
         raise CredentialError([finding("MAP-CRED-013", "BLOCK", f"the credential '{name}' names no host it may be sent to; add it again with --host")])
     if host and not covers(ehost, fam, host):

@@ -525,6 +525,24 @@ def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bo
 
 
 # ---------------------------------------------------------------------------------------------------------------- categorical
+def natural_order(values) -> list[str]:
+    """5.20.1 (run day 3, item 8): the distinct category values in the order of the first number each holds ('0-5 min' < '5-10 min' <
+    '10-15 min'; '5' < '10' < '15'), values with no number after them in text order. For ordered classes (classification.ordered: true)."""
+    import re as _re
+    seen = []
+    for v in values:
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            continue
+        t = str(v)
+        if t and t not in seen:
+            seen.append(t)
+
+    def key(t):
+        m = _re.search(r"-?\d+(?:[.,]\d+)?", t)
+        return (0, float(m.group(0).replace(",", ".")), t) if m else (1, 0.0, t)
+    return sorted(seen, key=key)
+
+
 def classify_categorical(values, max_categories: int = MAX_CATEGORIES, order=None, other_label: str = "Other", keep_absent: bool = False) -> Classification:
     """Most frequent categories first (or the given order); the rest become one 'Other' class so colors stay distinguishable.
     keep_absent (0.24.0): every category of `order` keeps its place and colour even when no feature here has it (an atlas page)."""

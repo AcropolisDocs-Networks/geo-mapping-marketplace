@@ -50,7 +50,7 @@ delivery:
     name: ors
     kind: apikey
     class: secret
-    host: api.openrouteservice.org
+    host: api.heigit.org
     inject:
       header: Authorization
     reject:
@@ -62,8 +62,8 @@ delivery:
     limits: 'Standard plan, free to use for everyone: isochrones 500 a day and 20 a minute; directions 2,000 a day and 40 a minute (account.heigit.org/info/plans,
       read 2026-11-10)'
     note: The raw key goes in the Authorization header with no prefix
-    probe: https://api.openrouteservice.org/v2/directions/driving-car?start=-112.074,33.448&end=-112.07,33.45
-  request: https://api.openrouteservice.org/v2/isochrones/{profile}
+    probe: https://api.heigit.org/openrouteservice/v2/directions/driving-car?start=-112.074,33.448&end=-112.07,33.45
+  request: https://api.heigit.org/openrouteservice/v2/isochrones/{profile}
   note: POST only for isochrones (isochrone.py POST_ALLOWED); profiles foot-walking, cycling-regular, driving-car; at most 60 minutes and 10 bands a request
     (MAP-ISO-004). The hosted API allows at most 5 locations and 10 intervals a request, 120 km, and 1 h driving, 5 h cycling, 20 h on foot (hosted API
     restrictions, read 2026-11-10). Plans are at account.heigit.org.
@@ -71,7 +71,7 @@ source:
   publisher: Heidelberg Institute for Geoinformation Technology (HeiGIT)
   product: openrouteservice API v2
   url: https://openrouteservice.org/
-url_verified_on: '2026-11-10'
+url_verified_on: '2026-12-03'
 vintage:
   current: live
   cadence: live

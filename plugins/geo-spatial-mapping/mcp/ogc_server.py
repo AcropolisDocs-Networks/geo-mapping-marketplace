@@ -295,7 +295,7 @@ def isochrone(mode: str, minutes: str, provider: str = "", points: str = "", nam
 
     mode walk, bike or drive comes from a routing service: provider valhalla (the FOSSGIS public server, the default: no key, nothing to acknowledge, one request a second,
     at most 25 origins; valhalla_url= for the person's own server) or ors (openrouteservice with the person's own key, credential=cred:ors, registered with
-    credentials_add name=ors host=api.openrouteservice.org inject=header:Authorization). mode transit is computed here from a GTFS feed (gtfs_feed= path, date=
+    credentials_add name=ors host=api.heigit.org inject=header:Authorization). mode transit is computed here from a GTFS feed (gtfs_feed= path, date=
     YYYY-MM-DD, depart=HH:MM, window= minutes for the median over departures every step= minutes). minutes is a list such as 5,10,15. Origins: points=
     "lon,lat;lon,lat" with names="A;B", or file= a point layer with id_column=. dissolve=true merges the origins (within N minutes of any of them).
     Returns the file paths, band labels, counts, the attribution the map must carry and the findings, never the geometry.

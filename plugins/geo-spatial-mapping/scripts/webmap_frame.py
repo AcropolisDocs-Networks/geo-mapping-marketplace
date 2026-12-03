@@ -402,7 +402,9 @@ def _provenance_blocks(prov: dict) -> list[dict]:
 
 
 def _provenance_text(prov: dict) -> list[dict]:
-    a = prov.get("attribution")
+    # 5.20.1 (run day 3, items 7 and 9): a file or step layer with a source and a licence but no attribution line had no credit on the page at
+    # all (the ODbL venue layers of the Phoenix page): its source line is its credit, required when the licence needs one, a courtesy otherwise
+    a = prov.get("attribution") or prov.get("source")
     if not a:
         return []
     lic = str(prov.get("license") or "").strip().lower()

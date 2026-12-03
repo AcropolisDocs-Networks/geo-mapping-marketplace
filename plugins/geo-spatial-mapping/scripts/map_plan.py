@@ -2834,7 +2834,10 @@ def auto_classes(series, explicit: dict | None = None) -> dict:
     whole numbers with seven values or fewer, one class each (discrete); fewer than 8 areas, equal interval in 3; a skewed spread (the mean
     more than 1.5 times the median, or the top value more than 4 times the median), quantile; else natural breaks (Jenks). 5 classes from 15
     areas, 4 from 8. A written `classes:` is kept. Returns {method, classes, _why}."""
-    v = np.asarray(series.to_numpy(dtype="float64", na_value=np.nan) if hasattr(series, "to_numpy") else series, dtype="float64")
+    try:
+        v = np.asarray(series.to_numpy(dtype="float64", na_value=np.nan) if hasattr(series, "to_numpy") else series, dtype="float64")
+    except (TypeError, ValueError):                   # 5.20.1 (run day 3, item 8): a text field ('0-5 min') is categories, not a crash
+        return {"method": "categorical", "_why": "the field holds text, one class per value"}
     v = v[np.isfinite(v)]
     n = int(v.size)
     want = (explicit or {}).get("classes")
@@ -2899,7 +2902,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 pass
         fmt = cf.number_format(c.get("format") or ly.get("legend", {}).get("format"))
         if method == "categorical":
-            res = cf.classify(l.gdf[vf].tolist(), "categorical", order=c.get("order"), max_categories=int(c.get("max_categories", cf.MAX_CATEGORIES)),
+            order = c.get("order")
+            if order is None and c.get("ordered") is True:        # 5.20.1 (run day 3, item 8): ordered classes in the order of their numbers,
+                order = cf.natural_order(l.gdf[vf].tolist())       # not by feature count ('0-5', '5-10', '10-15 min'; 5, 10, 15)
+            res = cf.classify(l.gdf[vf].tolist(), "categorical", order=order, max_categories=int(c.get("max_categories", cf.MAX_CATEGORIES)),
                               keep_absent=bool(c.get("keep_absent")))
             kind = "categorical"
             if isinstance(c.get("labels"), dict):    # 3.4.0 (Antakya #8): a mapping {value: name} was read as its keys, so the raw codes showed

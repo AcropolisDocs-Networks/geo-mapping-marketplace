@@ -67,7 +67,7 @@ def finding(fid: str, sev: str, msg: str, detail=None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the views
-def load_views(src) -> dict:
+def load_views(src, default_bbox=None) -> dict:
     """The views document from a YAML file, a dict, or a polygon file (a `view`/`id` column, `seq`, `hold`, `caption`). -> {views: [{id, bbox, hold, stop, caption, transition_s}], transition_s, chart, story}."""
     doc: dict
     if isinstance(src, dict):
@@ -112,8 +112,11 @@ def load_views(src) -> dict:
             dlat = hk / 111.32 / 2
             dlon = dlat / max(0.05, math.cos(math.radians(lat)))
             b = [lon - dlon, lat - dlat, lon + dlon, lat + dlat]          # widened to the frame's shape once the frame is known
+        elif default_bbox and len(default_bbox) == 4:     # 5.20.1 (run day 3, item 7): a view with no window is the map's own frame
+            b = [float(x) for x in default_bbox]
         else:
-            raise ViewsError(f"view '{vid}': give bbox: [W, S, E, N], or center: [lon, lat] with height_km")
+            raise ViewsError(f"view '{vid}': give bbox: [W, S, E, N], or center: [lon, lat] with height_km (a view with neither is the map's own "
+                             f"frame when the MapSpec's extent is a bbox)")
         stop = v.get("stop", True) is not False
         out.append({"id": vid, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
                     "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"),
@@ -622,7 +625,8 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     spec_path = Path(spec_path).resolve()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    doc = load_views(views_src)
+    _ext = (gc.load_mapspec(spec_path).get("extent") or {})
+    doc = load_views(views_src, default_bbox=_ext.get("bbox") if str(_ext.get("mode") or "bbox") == "bbox" else None)
     if size not in SIZES:
         raise ViewsError(f"--size is one of {', '.join(SIZES)}")
     (W, H), template = SIZES[size]
@@ -643,7 +647,8 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             if r["label"] == r["view"] and r["view"] in names:
                 r["label"] = names[r["view"]]
     # 0. the print map as it is: its projection pins every render (5.15.0, R10), its tokens colour the overlay, its callouts follow the camera
-    plan0 = mp.prepare(str(spec_path), direct_labels=False)
+    import policy as _policy                       # 5.20.1 (run day 3, item 8): the standing rules, as build_map applies them to every render,
+    plan0 = mp.prepare(str(spec_path), direct_labels=False, spec_edit=lambda sp: _policy.on_build(sp))   # so the tour's classes are the map's
     pinned = str(plan0.crs)
     tokens = plan0.tokens
     pins = callout_pins(plan0)
