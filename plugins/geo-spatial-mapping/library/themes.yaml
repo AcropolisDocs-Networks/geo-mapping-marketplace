@@ -10,6 +10,8 @@
 #   compare   true: count each candidate in the map's window before choosing (the sources differ in how complete they are)
 #   note      what to know before choosing
 #   gap       a source the theme needs and the library does not hold yet
+#   local_first  5.20.0: true lists the worldwide sources only for a place that has none of its own (`sources --all` lists them anyway)
+#   osm_tags  5.20.0: the OpenStreetMap tags that serve the theme, given to osm_fetch when Overpass (or a Geofabrik extract) is the source taken
 #
 # Rule (library lint, MAP-LIB-016): every active data entry is in at least one theme. `themes.py check` lists the ones that are not, and the
 # themes with fewer than two sources.
@@ -35,7 +37,7 @@ themes:
     note: "Reported coverage, not measured: say so on the map."
   broadband:
     says: "Fixed broadband, adoption and funding"
-    words: [broadband, internet, adoption, bead, digital divide, speed test, speeds]
+    words: [broadband, internet, internet access, without internet, households without internet, adoption, bead, digital divide, speed test, speeds, fiber, fibre]
     entries: [statistic.us.broadband.fcc-bdc-summary, statistic.us.broadband.bead-ntia, statistic.us.acs5.broadband, statistic.us.acs5.computers,
               public-service.us.broadband.fcc-bdc-api, statistic.world.speed.ookla, public-service.us.telecom.fcc-ecfs]
   roads:
@@ -45,7 +47,7 @@ themes:
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
               infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*"]
     note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only."
-    gap: "State DOT functional classes (arterial, collector) are not in the library: a Phoenix map used Arizona DOT's layer by hand."
+    gap: "State DOT functional classes (arterial, collector) are not in the library yet: a Phoenix map used Arizona DOT's layer by hand. 5.20.0: infrastructure.us-az.road.adot-functional-system (ADOT_FunctionalSystem_2024) is a draft until its terms are read and source_add and source_test pass from the person's computer; once active, state DOT functional classes become a theme of their own."
   rail-transit:
     says: "Rail lines and public transit"
     words: [rail, railway, railroad, transit, bus, subway, metro, light rail, train, gtfs, stops, stations, ferry]
@@ -73,7 +75,10 @@ themes:
     entries: [terrain.world.bathymetry.gebco, terrain.world.dem.terrarium]
   boundaries-admin:
     says: "Countries, states, counties, towns"
-    words: [boundary, boundaries, border, borders, country, countries, state, states, county, counties, province, municipality, city limits, admin]
+    local_first: true
+    # 5.20.0 (run day 1, item 2): "municipalities" was not a theme of the library though INEGI municipios is an entry
+    words: [boundary, boundaries, border, borders, country, countries, state, states, county, counties, province, provinces, municipality, municipalities,
+            municipio, municipios, alcaldia, alcaldias, commune, communes, city limits, admin, admin areas, administrative areas]
     entries: ["boundary.us.state.*", "boundary.us.county.*", boundary.us.place.cb500k, boundary.us.cousub.tiger, "boundary.ca.*", "boundary.mx.*", "boundary.fr.*", boundary.uk.lad.ons,
               boundary.uk.admin.os-boundary-line, boundary.europe.nuts.gisco2024, "boundary.world.country.*", "boundary.world.state.*", boundary.world.admin.cod-ab, boundary.world.admin.gadm41,
               boundary.world.division.overture, boundary.world.disputed-lines.ne50, boundary.world.disputed-areas.ne50]
@@ -91,7 +96,8 @@ themes:
     note: "State legislative, school and voting districts come one file a state; the layer names its state (source.variant, the 2-digit FIPS code). Voting districts are the 2020 snapshot."
   boundaries-land:
     says: "Public, tribal, military and protected land"
-    words: [tribal, reservation, public land, blm, national forest, park, parks, national park, protected, protected area, protected areas, reserve, military, federal land, wdpa]
+    words: [tribal, reservation, public land, blm, national forest, park, parks, national park, protected, protected area, protected areas, protected land,
+            reserve, nature reserve, nature reserves, conservation area, conservation areas, military, federal land, wdpa, iucn]
     entries: [boundary.us.aiannh.cb500k, boundary.us.surface-management.blm, boundary.us.protected.pad-us, boundary.us.protected.usfs-forests, boundary.us.military.tiger,
               boundary.world.protected.wdpa]
   historical-places:
@@ -169,11 +175,21 @@ themes:
     says: "Submarine cables and landing points"
     words: [submarine cable, subsea cable, undersea cable, cables, landing point, landing station]
     entries: [infrastructure.world.submarine-cable.telegeography]
+  heritage-landmarks:
+    # 5.20.0 (run day 1, item 3): "world heritage sites" was not a theme of the library though Wikidata (and OpenStreetMap's heritage tags) hold them
+    says: "Landmarks, monuments and heritage sites"
+    words: [world heritage, world heritage site, world heritage sites, heritage site, heritage sites, unesco, landmark, landmarks, monument, monuments,
+            historic site, historic sites, cultural heritage, natural heritage]
+    entries: [public-service.world.wikidata, public-service.world.osm.overpass, gazetteer.world.place.geonames, gazetteer.world.place.overture]
+    note: "Wikidata lists the UNESCO World Heritage properties (P1435 = Q9259) with their coordinates and inscription year; OpenStreetMap tags some of them (heritage=1). Count what each holds before choosing."
   places-names:
     says: "Place names and landforms"
-    words: [place names, names, gazetteer, cities, towns, landforms, peaks, labels]
+    words: [place names, names, gazetteer, cities, towns, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier, glaciers]
     entries: [gazetteer.world.place.ne10, gazetteer.world.place.ne110, gazetteer.world.place.geonames-cities1000, gazetteer.world.place.geonames, gazetteer.world.place.overture, gazetteer.world.place.foursquare-os,
-              gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50]
+              gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50,
+              public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
+    osm_tags: ["natural=peak", "natural=volcano", "natural=glacier"]
+    note: "Peak and glacier names outside the United States (5.20.0, run day 2, item 4): GNIS is US only, so OpenStreetMap is the world source: osm_fetch tags natural=peak;natural=volcano;natural=glacier with a box (peaks as points with name and ele, glaciers as polygons with name), or extract=auto for a range wider than a city. ODbL: the credit on the map, the share-alike notice when a page carries the data. Wikidata (wikidata_fetch, P625) adds peaks by class (wd:Q8502 mountain) when OSM is thin."
   geocoding:
     says: "Addresses to points"
     words: [geocode, geocoding, address, addresses]

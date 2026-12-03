@@ -7,7 +7,10 @@
 
 Rules:
 - Only gbOpen. The API record's `boundaryLicense` is read for every country and level, and only CC BY 4.0 or a more open licence (CC0, public
-  domain, the ODC Public Domain Dedication) is used; anything else is refused with the licence named, before the boundaries are downloaded.
+  domain, the ODC Public Domain Dedication) or the ODbL is used; anything else is refused with the licence named, before the boundaries are downloaded.
+- 5.20.0 (run day 2, item 1; decided 2026-12-01): an ODbL country (gbOpen holds some) is taken and treated like OpenStreetMap: credited with the
+  ODbL line, its record's licence is `ODbL-1.0`, so the build's provenance carries it and a web page or data export that carries its features gets
+  the share-alike notice (MAP-LIC-016, LICENSE-SHARE-ALIKE.txt). A print map is a Produced Work: the credit only.
 - Every request goes through SafeHTTP. The GeoJSON link the API gives is a github.com file stored with Git LFS; where github.com refuses the
   request (the cloud workspace), the same file is read from media.githubusercontent.com, GitHub's host for LFS content.
 - The boundaries are cached as GeoParquet in the library cache with a record beside them: source, licence, year, the commit in the link, SHA-256.
@@ -29,6 +32,9 @@ import gmap_common as gc  # noqa: E402
 API = "https://www.geoboundaries.org/api/current/gbOpen/{iso3}/{adm}/"
 LEVELS = ("ADM0", "ADM1", "ADM2", "ADM3", "ADM4")
 OPEN = re.compile(r"(?i)\bCC0\b|public domain|creative commons attribution 4\.0|\bCC[ -]BY[ -]4\.0\b|open data commons public domain|\bPDDL\b")
+ODBL = re.compile(r"(?i)\bODbL\b|open database licen[cs]e")      # 5.20.0 (run day 2, item 1): share-alike, taken like OSM
+ODBL_NAME = "ODbL-1.0"
+ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 GH_RAW = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/raw/([0-9a-f]{6,40})/(.+)$")
 MAX_BYTES = 150_000_000
 
@@ -69,7 +75,39 @@ def info(iso3: str, level: str = "ADM1", *, http=None) -> dict:
 
 
 def licence_ok(rec: dict) -> bool:
-    return bool(OPEN.search(str(rec.get("boundaryLicense") or "")))
+    lic = str(rec.get("boundaryLicense") or "")
+    return bool(OPEN.search(lic) or ODBL.search(lic))
+
+
+def share_alike(rec: dict) -> bool:
+    """5.20.0 (run day 2, item 1): the record's licence is the ODbL (share-alike, like OSM)."""
+    return bool(ODBL.search(str(rec.get("boundaryLicense") or rec.get("licence") or "")))
+
+
+def credit(meta: dict) -> str:
+    """The credit line: the country's source and licence; an ODbL country names the ODbL as OSM's credit does."""
+    if share_alike(meta):
+        return f"Boundaries: geoBoundaries (geoboundaries.org), {meta.get('boundarySource')}, under the Open Database License (ODbL 1.0)."
+    return f"Boundaries: geoBoundaries (geoboundaries.org), {meta.get('boundarySource')}, {meta.get('boundaryLicense')}."
+
+
+def layer_terms(entry: dict, variant) -> dict | None:
+    """5.20.0 (run day 2, item 1): the licence and credit of one cached country and level, from the record beside it, for the build's provenance
+    (map_plan.layer_provenance): {license, attribution, license_url?}, or None without a record. The entry's class (attribution) stays the
+    default; an ODbL country's record says ODbL-1.0, so the terms register treats it as share-alike (MAP-LIC-016) as it does OSM."""
+    import ref_fetch as rf
+    v = variant[0] if isinstance(variant, (list, tuple)) and variant else variant
+    p = rf.cached_path(entry, None if v is None else str(v))
+    rp = p.with_suffix(".json") if p is not None else None
+    if rp is None or not rp.is_file():
+        return None
+    try:
+        rec = json.loads(rp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    sa = bool(rec.get("share_alike")) or share_alike(rec)
+    out = {"license": ODBL_NAME if sa else rec.get("licence"), "attribution": rec.get("attribution_text"), "license_url": ODBL_URL if sa else None}
+    return {k: x for k, x in out.items() if x}
 
 
 def media_url(url: str) -> str | None:
@@ -112,7 +150,7 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
     h = _http(http)
     meta = info(iso3, lv, http=h)
     if not licence_ok(meta):
-        raise GBError(f"geoBoundaries {iso3} {lv} is under '{meta.get('boundaryLicense')}', which is not CC BY 4.0 or more open; it is not used "
+        raise GBError(f"geoBoundaries {iso3} {lv} is under '{meta.get('boundaryLicense')}', which is not CC BY 4.0 or more open, nor the ODbL; it is not used "
                       "(gbOpen, licence read from the API record)", gc.EXIT_REFUSED)
     url = meta.get("simplifiedGeometryGeoJSON" if simplified else "gjDownloadURL") or meta.get("gjDownloadURL")
     data, got_from = _download(url, h)
@@ -130,10 +168,14 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
            "commit": commit, "licence": meta.get("boundaryLicense"), "licence_source": meta.get("licenseSource"), "boundary_source": meta.get("boundarySource"),
            "year": meta.get("boundaryYearRepresented"), "units_stated": meta.get("admUnitCount"), "features": len(g), "bytes": len(data),
            "sha256": hashlib.sha256(data).hexdigest(), "retrieved_at": dt.date.today().isoformat(),
-           "attribution_text": f"Boundaries: geoBoundaries (geoboundaries.org), {meta.get('boundarySource')}, {meta.get('boundaryLicense')}."}
+           "share_alike": share_alike(meta), "attribution_text": credit(meta)}
+    if rec["share_alike"]:                          # 5.20.0 (run day 2, item 1): what an ODbL country asks, said where the record is read
+        rec.update(license_name=ODBL_NAME, license_url=ODBL_URL, share_alike_note=(
+            "ODbL: a rendered map is a Produced Work (the credit is required); a web page or data export that carries these features passes the "
+            "database on under the ODbL, with the notice LICENSE-SHARE-ALIKE.txt (MAP-LIC-016), as OpenStreetMap data does"))
     rec_p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
     return {"id": entry_id, "variant": iso3.lower(), "level": lv, "path": str(out), "record": str(rec_p), "cached": False,
-            "licence": rec["licence"], "features": len(g)}
+            "licence": rec["licence"], "features": len(g), **({"share_alike": True, "note": rec["share_alike_note"]} if rec["share_alike"] else {})}
 
 
 def from_library(entry: dict, params: dict, *, refresh: bool = False, http=None, store=None) -> dict:

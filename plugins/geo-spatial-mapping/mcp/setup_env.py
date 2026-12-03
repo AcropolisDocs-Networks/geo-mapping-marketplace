@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -385,6 +386,10 @@ def setup(root: Path, base: Path, *, full: bool = False, repair: bool = False, p
     env = dict(os.environ if env is None else env)
     for k in ("PYTHONHOME", "PYTHONPATH"):
         env.pop(k, None)
+    if is_windows() and not env.get("PLAYWRIGHT_BROWSERS_PATH"):
+        # 5.20.0 (run day 2, platform item 4): Chromium beside the environment, not under %LOCALAPPDATA% (redirected for the packaged Claude
+        # app, so a terminal and Claude each downloaded their own); map_export, map_evaluate, flythrough and drawon look in the same place
+        env["PLAYWRIGHT_BROWSERS_PATH"] = str(base / "ms-playwright")
     log = log or Log(None)
     venv = base / "venv"
     venvpy = venv_python(base)
@@ -579,6 +584,17 @@ def status(base: Path | None = None, root: Path | None = None, *, serving: bool 
     running = base / "setup.running"
     if serving:
         out.update(state="ready", message="The data server is running from its private environment.")
+        # 5.20.0 (run day 1, items 1-3): the setup log's last lines are the last setup RUN, which may have stopped after the server last
+        # started (a repair while it ran ends VENV_LOCKED); said as that, so "ready" and a failure code in the tail do not contradict
+        codes = [m for ln in out["log_tail"] for m in re.findall(r"\b(" + "|".join(FIXES) + r")\b", ln)]
+        last = (codes[-1] if codes else None) or \
+            ((failed.read_text(encoding="utf-8", errors="replace").splitlines() or [""])[0].strip() if failed.is_file() else None)
+        if last and last in FIXES:
+            out["last_setup_run"] = {"cause": last, "says": (
+                "the last setup run stopped because this running server holds its environment (expected while it runs); nothing to fix. To update "
+                "it, close Claude and run: " + repair_command(root) if last == "VENV_LOCKED" else
+                f"the last setup run stopped with {last}; the server runs from the environment installed before it. {FIXES[last].split('{')[0].strip()}")}
+            out["message"] += " The log's last lines are an earlier setup run: see last_setup_run."
         if out["full_set"] != "current":
             out["note"] = ("The full map-building set for this computer's own Python is " + out["full_set"] + ". It is needed only to build "
                            "maps in that Python (not in Cowork); install it with Claude closed: " + repair_command(root).replace("/repair", "all"))

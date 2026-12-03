@@ -44,7 +44,6 @@ sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import layout as lo  # noqa: E402
-import policy  # noqa: E402
 
 PANEL_MAX = 6
 CONTACT_MAX = 24
@@ -53,7 +52,7 @@ CAPTION_LINES = 2                   # 2.0.0: a caption wider than its panel wrap
 BAND_GAP_MM = 4.0
 LEGEND_MAX_SHARE = 0.3             # a panel's own legend (legend: each) is at most this share of the panel's width; its title wraps
 PANEL_MIN_MM = 40.0                 # MAP-PNL-006: below this a panel cannot hold its labels at the template's minimum type size
-SHARED_DEFAULTS = {"extent": "union", "scale": "same", "legend": "each", "locator": "one", "north_arrow": "one", "scale_bar": "one", "sources": "one"}
+SHARED_DEFAULTS = dict(lo.SHEET_SHARED)      # 5.20.0 (run day 2, platform item 1): the sheet's rules live beside the corners, in layout.resolve
 ELEMENT_OF = {"legend": "legend", "locator": "inset_map", "north_arrow": "north_arrow", "scale_bar": "scale_bar"}
 GROUP_OF = {"legend": "gm-legend", "locator": "gm-inset", "north_arrow": "gm-north", "scale_bar": "gm-scalebar"}
 
@@ -437,7 +436,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     fo = ['<g class="gm-footer">']
     y = ft["y"] + npt * 0.3528 * 1.2
     # 5.0.0: the logo's side is the standing default's (data/policy.yaml, lower left), the same on a sheet as on one map; the text stands beside it
-    logo_left = bool(logo_svg) and "left" in str(policy.default_of("elements.logo.position") or "lower-left")
+    # 5.20.0 (run day 2, platform item 1): asked of the one layout resolver, as the print map and the web frame ask
+    logo_left = bool(logo_svg) and lo.resolve("sheet", shared=sh)["logo"]["corner"].endswith("left")
     tx = ft["x"] + (logo_w + 4.0 if logo_left else 0.0)
     for ln in lines:
         fo.append(sd.text(tx, y, ln, npt, t["label"]))
@@ -507,6 +507,26 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
             Path(ps["spec"]).write_text(__import__("yaml").safe_dump(ps["data"], sort_keys=False, allow_unicode=True), encoding="utf-8")
     if any(x["severity"] == "BLOCK" for x in fs):
         return done()
+    # 5.20.0 (run day 2, platform item 2): every panel takes the standing rules as one map does (policy.on_build): its intent written in, its
+    # deviations counted, and on the road (enforce) an unexplained one put back and said. The sheet's result carries them all, by panel.
+    import policy as _policy
+    devs = []
+    for ps in pspecs:
+        pol_ = _policy.on_build(ps["data"])
+        if pol_.get("intent") or pol_.get("reverted"):
+            Path(ps["spec"]).write_text(yaml.safe_dump(ps["data"], sort_keys=False, allow_unicode=True), encoding="utf-8")
+        for r_ in pol_.get("reverted") or []:
+            fs.append(finding("MAP-POL-001", "INFO", f"[panel {ps['index'] + 1}] {r_['line']}", {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}))
+        devs.append({"panel": ps["index"] + 1, **{k: v for k, v in (pol_.get("dev") or {}).items() if k in ("counts", "line", "items")},
+                     "reverted": pol_.get("reverted") or [], "intent_set": pol_.get("intent") or []})
+    counts: dict = {}
+    for d_ in devs:
+        for k, v in (d_.get("counts") or {}).items():
+            counts[k] = counts.get(k, 0) + int(v or 0)
+    rev = [r_ for d_ in devs for r_ in d_["reverted"]]
+    result["deviations"] = {"counts": counts, "reverted": rev, "panels": devs, "mode": _policy.mode(),
+                            "line": f"deviations from the defaults over {len(devs)} panels: {sum(v for k, v in counts.items() if k != 'free')}"
+                                    f" (unexplained {counts.get('unexplained', 0)})" + (f"; {len(rev)} put back to the default" if rev else "")}
     tname = template or sheet.get("template") or "tabloid-landscape"
     try:
         tpl = lo.apply_layout(lo.load_template(tname), {"elements": {"title": {"placement": "outside"}}}, classic=True)

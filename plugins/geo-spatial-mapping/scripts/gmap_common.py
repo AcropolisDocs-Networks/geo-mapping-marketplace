@@ -171,6 +171,31 @@ def user_sources_dir(create: bool = False) -> Path:
     return p
 
 
+def playwright_browsers_dir(nt: bool | None = None, env: dict | None = None) -> Path | None:
+    """5.20.0 (run day 2, platform item 4): where Playwright's Chromium is kept on Windows: %USERPROFILE%\\.geo-mapping\\runtime\\ms-playwright,
+    beside the environment (4.0.2). Playwright's own default, %LOCALAPPDATA%\\ms-playwright, is under AppData, which Windows redirects for the
+    packaged Claude app, so a terminal and Claude each downloaded their own copy. None elsewhere (Playwright's default is not redirected)."""
+    e = os.environ if env is None else env
+    if not (os.name == "nt" if nt is None else nt):
+        return None
+    if e.get("GEO_MAPPING_ENV_HOME"):
+        return Path(e["GEO_MAPPING_ENV_HOME"]) / "ms-playwright"
+    return Path(e.get("USERPROFILE") or Path.home()) / ".geo-mapping" / "runtime" / "ms-playwright"
+
+
+def use_plugin_browsers(nt: bool | None = None, env: dict | None = None) -> str | None:
+    """5.20.0: point PLAYWRIGHT_BROWSERS_PATH at the plugin's folder (Windows) before Playwright starts, unless the person set it.
+    -> the path in force, or None. Called by setup (install_extras), map_export, map_evaluate, flythrough and drawon."""
+    e = os.environ if env is None else env
+    if e.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return e["PLAYWRIGHT_BROWSERS_PATH"]
+    p = playwright_browsers_dir(nt, e)
+    if p is None:
+        return None
+    e["PLAYWRIGHT_BROWSERS_PATH"] = str(p)
+    return str(p)
+
+
 def user_brands_dir(create: bool = False) -> Path:
     """Where the person's own brand packs are written: `brands_dir:` in config.yaml, else <user folder>/brands (spec 3.7.0 Part D)."""
     p = _config_dir("brands_dir", user_folder() / BRANDS_DIRNAME)
@@ -589,7 +614,7 @@ def _ledger_write() -> None:
     if tail is not None and tail.last and row["exit"] not in (0, None):
         _LEDGER["last_line"] = tail.last[-240:]              # 5.5.0 (T-05): what the script said last, for the trace's one line of cause
     for k in ("outputs", "findings", "degraded", "exception", "spec", "out", "lazy", "entry", "host", "crash_site", "exception_msg", "last_line",
-              "first_finding"):
+              "first_finding", "subcommand", "stdout_bytes", "modules_read", "job"):        # 5.20.0 (audit C3)
         if _LEDGER.get(k):
             row[k] = _LEDGER[k]
     line = json.dumps(row, default=str) + "\n"

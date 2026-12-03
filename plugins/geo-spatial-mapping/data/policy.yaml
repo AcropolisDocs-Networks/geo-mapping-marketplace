@@ -52,13 +52,18 @@ defaults:
   - {id: fit, keys: [extent.fit], value: auto, says: "The map moves before it shrinks; elements may cover up to 5% of the focus.", serves: [LAYOUT-2, LAYOUT-3]}
   - {id: fit-cover, keys: [extent.fit_cover_pct], value: 5, says: "Elements may cover up to 5% of the map's focus area.", serves: [LAYOUT-3]}
 
+# 5.20.0 (audit A5): defaults of a data layer, chosen from its data by one rule, so the same data gets the same map. A layer that sets one
+# of these has deviated: explained by an ask (set: layers.<id>.<key>, or the key) or by the layer's own `why:` (a reason, counted as one);
+# otherwise a build on the road puts it back to auto and says so. `roles` are the layer roles the default applies to.
+layer_defaults:
+  - {id: classes-method, key: classification.method, value: auto, roles: [choropleth], says: "Classes are chosen from the data by one rule (natural breaks, quantiles for a skewed spread, one class per value for a few whole numbers).", serves: [HON-2, READ-2]}
+  - {id: classes-count, key: classification.classes, value: auto, roles: [choropleth], says: "Five classes from 15 areas, four from 8, three below.", serves: [READ-2, HON-2]}
+  - {id: palette, key: palette, value: auto, roles: [choropleth], says: "The palette follows the data: sequential for one direction, diverging around a midpoint, categorical for kinds.", serves: [STYLE-3, HON-2]}
+
 # Free: the keys whose value is the map maker's call. They are counted in the deviations line so the count is honest about what was chosen.
 free:
-  - classification.method
-  - classification.classes
   - classification.breaks
   - symbol
-  - palette
   - extent.padding_pct
   - extent.mode
   - crs.display
@@ -69,6 +74,46 @@ free:
   - names.max
   - terrain
 
+# 5.20.0 (the quality contract): the MapSpec keys a repair may change, by the part of the tool a criterion names (the grader's components).
+# A map below the floor is repaired through these and nothing else; a key an ask holds is never changed by a repair, and a criterion whose
+# every key is held (by an ask or by text the person supplied) is "exhausted": the map ships with a statement saying so. `layers.` keys are
+# set per layer (gmap.py set <key>=<value> --layer <id> --repair <criterion>).
+levers:
+  map_emphasis: [layers.emphasis, layers.highlight]
+  highlight: [layers.highlight]
+  map_look: [style, layers.emphasis]
+  map_types: [layers.role]
+  mapspec_drafting: [elements.title.text, elements.subtitle.text]
+  map_focus: [extent.mode, extent.padding_pct, focus]
+  context_pack: [context.preset, context.on]
+  toponymy: [names.on, names.max, names.exclude]
+  map_look_tiers: [style, context.preset]
+  tile_treatment: [basemap]
+  look_lint: [style]
+  label_faces: [labels]
+  templates: [template]
+  map_text: [elements.title.text, elements.subtitle.text]
+  legend_builder: [layers.legend, elements.legend.position]
+  label_placer: [labels, names.max]
+  ramp_generator: [layers.palette]
+  categorical_picker: [layers.palette]
+  classification: [layers.classification.method, layers.classification.classes]
+  projection_choice: [crs.display]
+  illustrative_note: [elements.notes]
+  relief_3d: [terrain]
+  locator_inset: [elements.inset_map.on]
+  scalebar_north: [elements.scale_bar.on, elements.north_arrow.on]
+  extent_fitting: [extent.mode, extent.padding_pct, template]
+  element_placement: [elements.legend.position, elements.title.position]
+  web_frame: [webmap]
+  style_packs: [style]
+  casings: [style]
+  brand_pack: [brand]
+  video_renderer: []
+  story_beats: [story]
+  atlas_classes: [layers.classification.method]
+  video_timeline: []
+
 # The digest a map request gets once a session (hooks/credentials_reminder.py), 12 lines at most.
 digest:
   - "Map rules that hold for every map (geo-spatial-mapping):"
@@ -76,7 +121,7 @@ digest:
   - "- Change a default only when the person asked for it, and record their words in the MapSpec: asks: [{set: theme, words: \"make it dark\"}]."
   - "- A default changed with no ask is drawn at its default by a job's build and said in one line; a direct build lists it as unexplained."
   - "- Data colours from the brand palette only; never a hex value; the logo is the small mark, never moved by another setting."
-  - "- Every map takes one road: gmap.py brief, sources, data, compose, draft, build, review (map-create has the commands). Each step prints the next step's rules."
+  - "- Every map takes one road: gmap.py brief, sources, data, compose, draft, build, grade, review (map-create has the commands). Each step prints the next step's rules."
   - "- Use the library first: gmap.py sources lists every source for what the thing is; compare before taking one."
   - "- Fetch through the plugin (a library entry, the data tools) and shape data with an op; a script of your own runs as a registered step (gmap.py data step), never beside the job."
   - "- Say where the session runs before promising data: the cloud workspace cannot reach OpenStreetMap, Earthdata or a keyed source; the linked computer can."

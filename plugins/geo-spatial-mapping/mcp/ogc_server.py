@@ -419,6 +419,9 @@ def ref_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool =
     region= (3.1.0, instead of variant): a place or admin codes; a US entry is fetched once per state of the region (its FIPS variant), a
     per-country entry (geoBoundaries) once per country, with the parts outside the source listed; NOAA climate normals once for the region
     (its stations as a point layer)."""
+    svc = st.service_region_route(entry_id, region)                # 5.20.0: a data service (WDPA) is read for a window: its request line
+    if svc:
+        return svc
     if region and not variant and "noaa-normals" in entry_id:      # 3.1.0: the stations of the region, one call
         return st.in_work_folder(work_folder, st.library_tool_fetch, entry_id, {"region": region}, refresh)
     if region and not variant:
@@ -580,6 +583,16 @@ def osm_history(op: str, filter: str, bbox: str = "", polygon: str = "", time: s
 
 @mcp.tool()
 @st.masked
+def wikidata_fetch(query: str, limit: int = 0, out: str = "", confirm: bool = False, work_folder: str = "") -> dict:
+    """Wikidata by SPARQL (5.20.0, no key, CC0), host query.wikidata.org as ref.public-service.world.wikidata declares. query: a SELECT;
+    a LIMIT is added (limit=, 1,000 by default) or lowered to 10,000; an update is refused. Without confirm: the query as it will be sent and
+    the host. With confirm=true: one GET with the entry's User-Agent, 60 s, a 429 tried again after Retry-After (three times at most);
+    the P625 coordinate column (Point(lon lat)) makes points, written as a GeoPackage in WORK_FOLDER/data/wikidata/ (a CSV without
+    coordinates) with a record. Returns the path, rows, columns and notes, never the rows themselves."""
+    return st.in_work_folder(work_folder, st.wikidata_fetch_tool, query, limit, out, confirm)
+
+@mcp.tool()
+@st.masked
 def hist_fetch(op: str = "plan", as_of: str = "", bbox: str = "", admin_level: str = "4", tags: str = "", out: str = "", work_folder: str = "",
                features: str = "", open_start: bool = False) -> dict:
     """Historical boundaries as of a date from OpenHistoricalMap (public domain unless a feature says otherwise). op plan shows the Overpass query and a
@@ -593,12 +606,13 @@ def hist_fetch(op: str = "plan", as_of: str = "", bbox: str = "", admin_level: s
 
 @mcp.tool()
 @st.masked
-def basemap_tiles(spec: str, work_folder: str, op: str = "plan", provider: str = "", style: str = "", zoom: int = 0, detail: str = "") -> dict:
+def basemap_tiles(spec: str, work_folder: str, op: str = "plan", provider: str = "", style: str = "", zoom: int = 0, detail: str = "", inset: str = "") -> dict:
     """A tile basemap for a PRINT map, prepared on this computer, where the person's keys are (a secret-class key never leaves it). spec is the
     MapSpec file inside work_folder. op plan: the zoom, the tile count against the cap and the provider's terms, nothing fetched. op render:
     fetches the tiles (GET, the provider's rate, cached) and writes the composite to work_folder/.geo-mapping/basemaps, where the map build in
-    that folder reads it. Show the person the plan before render. Returns counts, the credit and the composite's path, never a key or address."""
-    return st.in_work_folder(work_folder, st.basemap_tiles_tool, op, spec, provider, style, zoom, detail)
+    that folder reads it. Show the person the plan before render. Returns counts, the credit and the composite's path, never a key or address.
+    inset "detail" (5.20.0): the tiles of elements.detail.basemap, for the detail inset's own window and the width it prints at."""
+    return st.in_work_folder(work_folder, st.basemap_tiles_tool, op, spec, provider, style, zoom, detail, inset=inset)
 
 @mcp.tool()
 @st.masked
@@ -813,6 +827,13 @@ def source_export(entry_ids: str, out: str) -> dict:
     """Write a pack of your sources (comma-separated ids) to the file out, to share or keep with a project. A pack names credentials, never
     keys, and every source in it arrives as a draft for whoever imports it."""
     return st.source_export_tool(entry_ids, out)
+
+@mcp.tool()
+@st.masked
+def source_propose(entry_id: str, out: str = "") -> dict:
+    """Propose one of your tested sources for the plugin's shipped library: one file (no key) with the entry renamed ref., its last test as
+    evidence and the steps the maintainer still does. Nothing is sent; it stays your own source until a release ships it."""
+    return st.source_propose_tool(entry_id, out)
 
 @mcp.tool()
 @st.masked

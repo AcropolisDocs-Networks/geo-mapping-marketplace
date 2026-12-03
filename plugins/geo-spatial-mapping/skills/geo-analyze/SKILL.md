@@ -29,11 +29,7 @@ python3 "$GMAP_ROOT/scripts/geo_analyze.py" hexbin --in drive_test.csv --resolut
 These are this plugin's reference pages, not skills: read one with the line below when its row applies. The Skill tool cannot load them.
 
 ```bash
-GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
-  [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
-GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
+# GMAP_ROOT: the same lines as the first command block of this page (each command runs in a fresh shell, so start with them)
 python3 "$GMAP_ROOT/scripts/modules.py" read projections-guide        # any module in the table
 ```
 
@@ -78,6 +74,8 @@ MapSpec layer, so a map can carry its own analysis.
 | Fewer lines where a network crowds | `thin_lines --cell 2 --units km --max-per-cell 2 [--rank-field importance]` (disclosed on the map) |
 | Where a count concentrates, one dot per N | `dot_density --value population --per 1000 [--seed 1]` → points with `dot_value` (draw as `role: points`, small, `@brand.emphasis`; the dots are not locations: MAP-OPS-011) |
 | A smoothed surface from many points | `density_surface [--bandwidth 1.5 --units km] [--classes 5] [--weight w]` (spec options `cap`, `scale`, `within`, `outside`, `by`) → bands with `band` 1 to k (draw as a choropleth on `band` with labels Lowest to Highest; a pattern, not values: MAP-OPS-012) |
+| Where roads meet (vias on a circuit-board map) | `junctions [--min-degree 3] [--merge 15 --units m]` on a line layer → points with `degree` (line ends meeting) and `nodes_merged`; crossings are noded, so a bridge counts as a junction (5.20.0) |
+| Which way the streets run | `orientation [--bins 36] [--tolerance 5] [--param by=city] [--rose-title T]` → `bearing` (0-180) and `length_m` per line; `<out>.stats.json` (share on the compass grid, orientation order) and the rose figure `<out>.rose.svg` beside the file (5.20.0) |
 | The share of each class in each area (a caption's number) | `class_share --other hoods.gpkg --param by=walk_min_band --param within=hoods [--param measure=length]` → one row per area with `share_<class>` and `<out>.stats.json` beside the file, for a caption or a story beat to read (5.12.0) |
 | The walk to the nearest of many sites, along streets | `network_nearest --other fountains.gpkg --param sites=other --param speed_kmh=4.5 [--param 'bands=[5,10,15]'] [--param compare=...] [--param split=segments]` on a line layer (any number of sites, offline) → `walk_min`, `walk_min_band`; `compare` adds `walk_min_before` and `changed` (a what-if). An area site (a park) is entered anywhere along its edge, and paths inside it are at 0 (5.11.0: `entry: edge`, the default for areas; `centroid` for its middle). Modelled: the map says so in its small print |
 | Movement between places | `flow_lines --to-x d_lon --to-y d_lat --value trips [--bend 0.18] [--top 20]` on a table whose points are the origins (read with `x:` and `y:`), or `--to-id dest --other places.gpkg --id-field code` → curved lines with `flow` (draw as lines, `symbol: {graduated: true}` on `flow`: MAP-OPS-013) |
@@ -92,7 +90,7 @@ MapSpec layer, so a map can carry its own analysis.
    (UTM for a local extent, Conus Albers for the lower 48, an equal-area projection elsewhere); the result comes back in the layer's own CRS.
    Area and length fields are geodesic on the WGS84 ellipsoid, so they do not depend on that pick. The provenance names the CRS used; say it
    in one phrase when the person asks how a number was made.
-3. **The result is a layer file plus a report.** Hand the output to `map-create` (`source: {path: ...}`) and copy the printed notes into the
+3. **The result is a layer file plus a report.** Hand the output to `map-create` (`source: {type: file, path: ...}`) and copy the printed notes into the
    layer's `provenance.notes`, or put the same op in the MapSpec as `ops:` so the map carries it. The report JSON holds notes, findings, the
    provenance record and the equivalent expressions.
 4. **Population figures carry their vintage.** `population_covered` and `coverage_share` apportion a count by area (uniform density inside

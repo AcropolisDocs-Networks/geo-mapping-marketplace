@@ -8,6 +8,7 @@ derive:
   chroma_cap: 0.0
   context_desaturate: 1.0
   ground: white
+  tokens: {water: '#D4D4D4'}     # 5.20.0 (run day 2, item 6): water a light grey: lakes on the white land are seen, and keyed apart from it
 ramps: pack
 treatments:
   category_patterns: true

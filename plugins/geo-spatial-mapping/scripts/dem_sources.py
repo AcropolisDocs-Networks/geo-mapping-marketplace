@@ -12,6 +12,8 @@ from its publisher's own service and returned as a GeoTIFF with the same fetch r
     flanders-dhmv  Digitaal Vlaanderen's DHMV II DTM (1 m, bare earth), one WCS 1.0.0 GetCoverage in Belgian Lambert 72. Free reuse with credit.
     flanders-lidar The DHMV II point cloud itself (openlidar LAZ tiles, gridded by lidar.py): named only, for a site where the 1 m grid is not
                    enough or a surface model (terrain.surface: dsm) is wanted.
+    usgs-lidar     5.20.0: a USGS 3DEP point cloud (Entwine Point Tiles on the public usgs-lidar-public bucket), gridded to bare earth by
+                   lidar.py: named only, for a US site finer than the 3DEP 1 m/10 m grid. lidar.py usgs --surface ground+buildings adds roofs.
     lantmateriet   Lantmäteriet's Markhöjdmodell (1 m DTM, Sweden), STAC items of COGs read by range; CC BY 4.0, but the files need a free
                    Geotorget login (the person's own credential `lantmateriet`, HTTP Basic, sent only to dl1.lantmateriet.se). Without it
                    the chain goes on to Copernicus, with an INFO saying how to add the login.
@@ -82,6 +84,9 @@ INFO = {
     "flanders-lidar": {"entry": "ref.terrain.be-vlg.lidar.dhmv-openlidar", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
                        "attribution": "Elevation: LiDAR Digitaal Hoogtemodel Vlaanderen II (DHMV II) point cloud, Digitaal Vlaanderen, "
                                       "Modellicentie Gratis Hergebruik (free reuse with credit)."},
+    # 5.20.0 (run day 2, item 8): the 3DEP point clouds themselves (EPT, usgs-lidar-public), gridded by lidar.py; named only
+    "usgs-lidar": {"entry": "ref.terrain.us.lidar.3dep-ept", "native_m": 1, "surface": "bare earth (DTM)", "license": "public-domain",
+                   "attribution": "Elevation: USGS 3D Elevation Program (3DEP) lidar point cloud, public domain, read from the usgs-lidar-public EPT bucket."},
     "lantmateriet": {"entry": "ref.terrain.se.dem.lantmateriet-mhm", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
                      "attribution": "Elevation: Markhöjdmodell, © Lantmäteriet, CC BY 4.0."},
     "opentopography": {"entry": "ref.terrain.world.dem.opentopography", "native_m": 30, "surface": "per dataset (COP30: surface model; SRTMGL1, NASADEM: radar ground)",
@@ -267,6 +272,12 @@ def fetch_ga(bounds, res_m: float, out: Path, *, http) -> dict:
                                                             "sha256": hashlib.sha256(r.content).hexdigest()}])
 
 
+def ign_cell(res_m: float, native: float = 1.0, up: bool = False) -> float:
+    """5.20.0: a WMS-R cell that is a whole multiple of the source's native cell (2.4 m asked: 2 m; `up`: 3 m), never under the native one."""
+    n = max(1, (math.ceil if up else round)(float(res_m) / native - (1e-9 if up else 0)))
+    return float(n * native)
+
+
 def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
     """RGE ALTI in Lambert-93 from the WMS-R as raw float32 (image/x-bil;bits=32), in tiles of at most 2048 px, at most 4096 px a side."""
     from pyproj import Transformer
@@ -275,12 +286,22 @@ def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
     W, S, E, N = bounds
     xs, ys = zip(*[t.transform(W + (E - W) * i / 4, S + (N - S) * j / 4) for i in range(5) for j in range(5)])
     x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
-    cell = max(float(res_m), 1.0)
+    native = float(INFO["ign-rge-alti"]["native_m"])
+    cell = ign_cell(res_m, native)
     cols, rows = int(math.ceil((x1 - x0) / cell)), int(math.ceil((y1 - y0) / cell))
     k = max(1.0, cols / MAX_PX, rows / MAX_PX)
     if k > 1:
-        cell *= k
-        cols, rows = int(math.ceil((x1 - x0) / cell)), int(math.ceil((y1 - y0) / cell))
+        cell = ign_cell(cell * k, native, up=True)
+    # 5.20.0 (run day 2, item 4): the grid on whole cells of the native 1 m grid, in whole metres from its origin. At 2.4 m on a window with
+    # float edges, the WMS-R picked its 1 m cells 2 and 3 apart in a pattern whose phase moved from tile to tile, and the inset's relief showed
+    # diagonal stripes; a whole-metre cell on a whole-cell origin samples the same way everywhere
+    while True:
+        sx0, sy1 = math.floor(x0 / cell) * cell, math.ceil(y1 / cell) * cell
+        cols, rows = int(math.ceil((x1 - sx0) / cell)), int(math.ceil((sy1 - y0) / cell))
+        if max(cols, rows) <= MAX_PX:
+            break
+        cell += native
+    x0, y1 = sx0, sy1
     arr = np.full((rows, cols), np.nan)
     reqs = []
     for r0 in range(0, rows, IGN_TILE_PX):
@@ -336,6 +357,17 @@ def fetch_flanders_lidar(bounds, res_m: float, out: Path, *, http) -> dict:
     except lidar.LidarError as ex:
         raise DemSourceError(f"flanders-lidar: {ex}") from None
     rec.update({"entry": INFO["flanders-lidar"]["entry"], "license": "attribution"})
+    return rec
+
+
+def fetch_usgs_lidar(bounds, res_m: float, out: Path, *, http) -> dict:
+    """5.20.0 (run day 2, item 8): a USGS 3DEP point cloud for the window, bare earth (lidar.usgs; at most lidar.USGS_MAX_MB a read)."""
+    import lidar
+    try:
+        rec = lidar.usgs(bounds, out, cell=max(1.0, float(res_m)), surface="dtm", http=http)
+    except lidar.LidarError as ex:
+        raise DemSourceError(f"usgs-lidar: {ex}") from None
+    rec.update({"entry": INFO["usgs-lidar"]["entry"], "license": "public-domain"})
     return rec
 
 
@@ -465,6 +497,8 @@ def fetch(src: str, bounds, res_m: float, out: Path, *, http=None, opener=None) 
         return _wcs10_projected(src, FLANDERS_WCS, FLANDERS_COVERAGE, "EPSG:31370", bounds, res_m, out, http=http)
     if src == "flanders-lidar":
         return fetch_flanders_lidar(bounds, res_m, out, http=http)
+    if src == "usgs-lidar":
+        return fetch_usgs_lidar(bounds, res_m, out, http=http)
     if src == "lantmateriet":
         return fetch_lantmateriet(bounds, res_m, out, http=http)
     if src == "nasadem":

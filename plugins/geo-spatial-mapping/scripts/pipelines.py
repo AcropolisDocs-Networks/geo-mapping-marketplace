@@ -1450,7 +1450,9 @@ def stage_atlas_package(c: Ctx) -> dict:
     import terms_register as tr
     recs = [x for r in a["results"] if r.get("objects") for x in (r["objects"].get("records") or [])]
     svgs = "".join(r["objects"]["rendered"].svg for r in a["results"] if r.get("objects"))
-    tdoc, tfs, tfiles = tr.for_deliverable(dest, recs, deliverable="atlas", stem=f"{d['base_id']}-atlas", outputs={"svg": svgs}, title=d.get("base_title"))
+    aud = next((getattr(r["objects"].get("plan"), "spec", {}).get("audience") for r in a["results"] if r.get("objects") and r["objects"].get("plan") is not None), None)
+    tdoc, tfs, tfiles = tr.for_deliverable(dest, recs, deliverable="atlas", stem=f"{d['base_id']}-atlas", outputs={"svg": svgs}, title=d.get("base_title"),
+                                           audience=aud)
     for tf in tfiles:
         c.add_file(tf, "terms")
     c.results.setdefault("all_findings", []).extend(tfs)
@@ -1817,7 +1819,9 @@ REGISTRY = {
                                                 "by": "field (default), time (one page per period of the layer's time_field, M15), admin1 or admin2 (one page per area of the region), regions (one page per named region in values) or h3 (one page per cell at resolution)",
                                                 "region": "by admin1|admin2|h3: the region divided (default the MapSpec's region: block)", "resolution": "by h3: the cell resolution (default 4)", "unit": "auto|year|quarter|month|day",
                                                 "cumulative": "bool: each period draws everything up to it, its own features emphasised", "planned": "bool (default: cumulative)",
-                                                "tiles": "bool: keep the MapSpec's tile basemap (one composite per page extent, inside the tile caps; the one thing this run fetches)",
+                                                "later_label": "5.20.0: the legend name of the features still to come (default Later for a past series, else Planned)",
+                                                "tiles": "bool: keep the MapSpec's tile basemap (one composite per page extent, inside the tile caps; the one thing this run fetches); "
+                                                         "not said, the job's own prepared composite is kept when the pages share its extent (5.20.0)",
                                                 "animate": "gif,mp4 (by: time)", "animate_sizes": "square,slide", "hold": "seconds per frame (1.0)", "last_hold": "seconds (3.0)",
                                                 "years": "5.9.0, by: time over imagery: 1984-2025 (with season)", "season": "MM-DD/MM-DD, each year's dates",
                                                 "dates": "map of period: START/END", "skip": "list of periods left out", "dates_from": "the series file imagery.py series wrote",
@@ -1911,7 +1915,7 @@ REGISTRY = {
         "plan": plan_move, "stages": [("move", "Unpack and record", stage_move)], "delivers": False,
     },
     "map-evaluate": {
-        "title": "Map evaluation (observe only)", "purpose": "Grade finished maps from their pictures against the evaluation rubric, by fresh agents, for improving the plugin later; it never changes a map or a build.",
+        "title": "Map evaluation", "purpose": "Grade finished maps from their pictures against the evaluation rubric, by fresh agents, for improving the plugin; it never changes a map or a build (the floor before hand-over is the road's grade step).",
         "inputs": {"files": "list of finished outputs: png, svg, pdf, html, mp4 (optional)", "outputs": "a map-trace outputs list (optional)"},
         "options": {"passes": "graded reads per output (default 1; 3 with mode=calibration or anchors)", "mode": "day|calibration", "anchors": "an anchor set (anchors.yaml)",
                     "outcome": "explain|compare|locate|inventory|monitor|explore|sequence|evoke (what the map is for, when the person says)", "secondary": "a second outcome",

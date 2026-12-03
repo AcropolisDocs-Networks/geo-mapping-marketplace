@@ -245,6 +245,12 @@ def check_antimeridian_polar(gdf, display_crs=None) -> list[dict]:
     parts = shapely.get_parts(g.geometry.values[ok])
     pb = shapely.bounds(parts)
     wide_mask = (pb[:, 2] - pb[:, 0]) > 180
+    # 5.20.0 (run day 1, items 1-3): a pole cap written the standard way (from 180 W to 180 E, down to the pole, as Natural Earth's
+    # Antarctica) is not a crossing: the bundled 50 m countries failed geo-convert's check and no file was written
+    cap = wide_mask & (pb[:, 0] <= -179.999) & (pb[:, 2] >= 179.999) & ((pb[:, 1] <= -89.9) | (pb[:, 3] >= 89.9))
+    if cap.any():
+        out.append(finding("MAP-DATA-009", "INFO", f"{int(cap.sum())} polygon(s) cover a pole from 180 W to 180 E (as Antarctica is written); kept", int(cap.sum())))
+        wide_mask = wide_mask & ~cap
     if wide_mask.any() and display_crs is not None and _projected_display(display_crs):
         # a ring that winds once round a pole (its longitudes add up to a full turn) is a polar polygon, not a crossing: a projected map
         # draws it vertex by vertex

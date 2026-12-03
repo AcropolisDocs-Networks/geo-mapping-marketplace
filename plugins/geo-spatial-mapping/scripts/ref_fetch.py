@@ -331,7 +331,8 @@ def find_entry(entry_id: str) -> dict:
     return rl.pick(hits)                     # 3.7.0: local, then the person's own sources (user), then shipped
 
 
-TOOLS = ("census_query", "fcc_bdc", "hist_fetch", "cds_retrieve", "overture_io", "geoboundaries", "noaa_normals", "hdx_cod")
+TOOLS = ("census_query", "fcc_bdc", "hist_fetch", "cds_retrieve", "overture_io", "geoboundaries", "noaa_normals", "hdx_cod",
+         "adapter")                                     # 5.20.0 (run day 2, platform item 6): an adapter written as configuration (tool_adapters.py)
 LAYER_TOOLS = ("geoboundaries", "hdx_cod")            # 5.2.0: tools whose answer is one cached layer a variant (<country>-<level>)
 
 
@@ -368,6 +369,9 @@ def fetch_by_tool(entry: dict, params: dict, *, refresh: bool = False, http=None
         if t == "noaa_normals":                     # 3.1.0: the monthly normals of the stations in a region, as a point layer
             import noaa_normals as nn
             return nn.from_library(entry, p, refresh=refresh, http=http, store=store)
+        if t == "adapter":                          # 5.20.0: paging, an asynchronous job, an OAuth token, from the entry's delivery.adapter
+            import tool_adapters as adapters
+            return adapters.from_library(entry, p, refresh=refresh, http=http, store=store)
         if t == "overture_io":                      # 1.5.0: one z8 tile of detailed ground a variant (ground_detail.py prepare names them)
             import overture_io as ov
             return ov.from_library(entry, p, refresh=refresh, http=http, store=store)
@@ -378,10 +382,35 @@ def fetch_by_tool(entry: dict, params: dict, *, refresh: bool = False, http=None
                      "request that ref_fetch does not take", gc.EXIT_USAGE)
 
 
+WINDOW_PROTOCOLS = ("arcgis", "wfs", "ogcapi", "wms", "wmts")
+
+
+def service_route(entry: dict, bbox=None) -> str | None:
+    """5.20.0 (run day 2, item 1): the message for a data service read for a window (an ArcGIS, WFS or OGC API layer such as WDPA), which neither a
+    variant nor a region fetches into the cache: the entry's own request line (service_query.py ...), with the region's box filled in when one
+    is known, and the MapSpec layer that reads it for the map's window. None for any other entry."""
+    d = entry.get("delivery") or {}
+    if d.get("mode") != "service" or d.get("protocol") not in WINDOW_PROTOCOLS or d.get("tool"):
+        return None
+    req = " ".join(str(d.get("request") or "").split())
+    if not req and d.get("profile") and d.get("layer"):
+        req = f"service_query.py fetch --profile {d['profile']} --protocol {d['protocol']} --layer {d['layer']} --bbox=W,S,E,N"
+    if bbox is not None and req:
+        b = ",".join(f"{float(v):.4f}".rstrip("0").rstrip(".") for v in bbox)
+        req = re.sub(r"--bbox[= ]W,S,E,N", f"--bbox={b}", req)
+    return (f"{entry['id']} is a data service ({d.get('protocol')}) read for a window, not a file fetched by variant or region: run "
+            + (f"{req}" if req else "service_query.py fetch with the entry's profile and layer")
+            + f" (the data server's ogc_fetch_features does the same), or draw it as a MapSpec layer (source: {{type: ref, id: {entry['id']}}}), "
+            "which reads it for the map's window")
+
+
 def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = None, refresh: bool = False, http=None, store=None) -> dict:
     """One library fetch by id, whatever its mode (the host-side MCP tool and the CLI share this)."""
     e = find_entry(entry_id)
     d = e.get("delivery") or {}
+    svc = service_route(e)
+    if svc:                                              # 5.20.0 (run day 2, item 1): said "delivered as service" with nowhere to go
+        raise FetchError(svc, gc.EXIT_USAGE, "MAP-SVC-001")
     try:
         import map_raster
         dem = map_raster.is_dem_entry(e["id"])
@@ -395,6 +424,11 @@ def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = N
         raise FetchError(f"{entry_id} is fetched with the Earthdata tools and your one token (cred:earthdata): earthdata_search to find files, "
                          "earthdata_fetch to download them after the plan is agreed" + (", earthdata_nightlights for a box" if "black-marble" in entry_id else ""),
                          gc.EXIT_USAGE, "MAP-SVC-001")
+    if d.get("tool") == "adapter":                       # 5.20.0: whatever the entry's type, its adapter fetches it
+        return fetch_by_tool(e, {"variant": variant, "request": level}, refresh=refresh, http=http, store=store)
+    if d.get("tool") == "wikidata_fetch":                # 5.20.0 (run day 2, item 3): a SPARQL query of the person's, not a variant
+        raise FetchError(f"{entry_id} is read by a SPARQL query: the data server's wikidata_fetch (query=, plan first), or in the cloud "
+                         "wikidata.py fetch --query-file Q.rq --out data/wikidata/X.gpkg; then add the file as a layer", gc.EXIT_USAGE, "MAP-SVC-001")
     if d.get("tool") in TOOLS and e.get("type") != "public-service":
         return fetch_by_tool(e, {"level": level, "state": variant}, refresh=refresh, http=http, store=store)
     req_host = (urllib.parse.urlsplit(str(d.get("request") or next(iter((d.get("requests") or {}).values()), "")).replace("{", "").replace("}", "")).hostname or "")

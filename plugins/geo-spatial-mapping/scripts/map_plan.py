@@ -159,6 +159,21 @@ def upper_name(text: str) -> str:
     return u
 
 
+_ADMIN1_LOCAL: dict | None = None
+
+
+def admin1_local_names() -> dict:
+    """ISO 3166-2 code -> the admin-1 unit's name in its own country's language, where the bundled table gives another (5.20.0)."""
+    global _ADMIN1_LOCAL
+    if _ADMIN1_LOCAL is None:
+        p = gc.plugin_root() / "data" / "admin1-local-names.yaml"
+        try:
+            _ADMIN1_LOCAL = {str(k): str(v) for k, v in ((gc.load_yaml(p) or {}).get("names") or {}).items()}
+        except OSError:
+            _ADMIN1_LOCAL = {}
+    return _ADMIN1_LOCAL
+
+
 def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
     """1.12.0: the name of a first-level unit (a state, a region) by `names.language`, as the place names are chosen: `en` the English name
     (Attica); a language code that language's name; `auto` the unit's own name in the country's language where that is written in Greek or
@@ -182,7 +197,10 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
     local = val(f"name_{want}") if want else None
     script = st.LANG_SCRIPT.get(want or "", "Latn")
     if lang_cfg in ("auto", "local") and script == "Latn":
-        return val("name_local") or own or en                 # the unit's own spelling (Vilniaus, Bayern)
+        # 5.20.0 (run day 2, item 4): the unit's name in its own country's language where Natural Earth gives another (Italy's Valle
+        # d'Aosta was drawn AOSTE, the French form) or misspells it (data/admin1-local-names.yaml)
+        fixed = admin1_local_names().get(val("iso_3166_2") or "")
+        return fixed or val("name_local") or own or en         # the unit's own spelling (Vilniaus, Bayern)
     if not local:
         return en if lang_cfg not in ("auto", "local") or script != "Latn" else own
     if lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
@@ -371,6 +389,7 @@ class LayerPlan:
     class_shapes: list | None = None            # one symbol shape per category (status maps: shape plus color, never color alone)
     privacy: dict | None = None                 # the coordinate reduction applied to a confidential point layer (M6)
     join_report: dict | None = None             # what a table join matched (M6)
+    join_tables: list = field(default_factory=list)  # 5.20.0 (audit A9): where each joined table came from, credited beside the layer
     wedge_info: dict | None = None              # sector wedges drawn from sites (M6)
     stroke_opacity: float = 1.0                 # lines of the context pack can be faded (context.opacity)
     context_kind: str | None = None             # urban | lakes | rivers | roads for a layer the context pack added (M10)
@@ -665,6 +684,57 @@ def _load_ref_layer(entry_id: str, variant: str | None = None):
 
 
 _BUILD = {}          # 2.6.0: what a source loader may need of the build: the region (G-01) and the map frame in mm (H-07)
+
+
+def known_window(spec: dict, tpl: dict | None) -> tuple | None:
+    """5.20.0: the map's window in lon/lat when the MapSpec states it (its region, a bbox, a place or a preset), before any layer is read;
+    None when the frame is fitted to the layers."""
+    import map_sources as ms
+    ext = spec.get("extent") or {}
+    pad = float(ext.get("padding_pct", 5))
+    mode = ext.get("mode", "region" if _BUILD.get("region") is not None else "fit_layers")
+    try:
+        if mode == "region" and _BUILD.get("region") is not None:
+            return ms.frame_window(_BUILD["region"].frame_bounds, tpl, pad)
+        if mode == "bbox" and ext.get("bbox"):
+            return ms.frame_window(ext["bbox"], tpl, pad)
+        if mode == "place" and ext.get("place"):
+            return ms.frame_window(place_bbox(ext["place"]), tpl, pad)
+        if mode == "preset" and ext.get("preset") in PRESET_BBOX:
+            return ms.frame_window(PRESET_BBOX[ext["preset"]], tpl, pad)
+    except Exception:  # noqa: BLE001 - no window known: the layer is read whole, as before
+        return None
+    return None
+
+
+REF_POINT_WIDEN = 1.5        # the window the points are kept for, as a multiple of the map's (labels and symbols near the edge)
+
+
+def clip_ref_points(gdf, entry: dict, spec: dict, tpl: dict | None):
+    """5.20.0 (run day 2, item 4): a library point layer (bundled or fetched) is kept to the map's window before the lints. GeoNames
+    cities1000 (172,233 points) was read whole for a 30 km window: MAP-DATA-008 and MAP-CART-011 judged the world's towns, and a
+    `source.where` on lat/lon was the workaround. -> (gdf, note or None). A web page keeps twice the window (it zooms out)."""
+    mode = str((entry.get("delivery") or {}).get("mode") or "")
+    if mode not in ("bundled", "fetch") or gdf is None or not len(gdf):
+        return gdf, None
+    try:
+        if not gdf.geom_type.dropna().str.contains("Point").all():
+            return gdf, None
+        box = known_window(spec, tpl)
+        if box is None:
+            return gdf, None
+        k = 2.0 if spec.get("webmap") is not None else REF_POINT_WIDEN
+        x0, y0, x1, y1 = box
+        cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) * k / 2, (y1 - y0) * k / 2
+        pts = gdf.geometry if (gdf.crs is None or gdf.crs.to_epsg() == 4326) else gdf.geometry.to_crs("EPSG:4326")
+        rp = pts.representative_point()
+        keep = (rp.x >= cx - hw) & (rp.x <= cx + hw) & (rp.y >= cy - hh) & (rp.y <= cy + hh)
+    except Exception:  # noqa: BLE001 - the layer as read
+        return gdf, None
+    n = int((~keep).sum())
+    if not n:
+        return gdf, None
+    return gdf[keep.values].copy(), f"{len(gdf) - n:,} of {len(gdf):,} points of {entry.get('id')} kept: the rest lie outside the map's window"
 
 
 # 2.6.0 (V-04): template auto-social and auto-slide pick the sheet by the subject's width over its height: (upper limit, template)
@@ -972,6 +1042,21 @@ def geom_kind(gdf) -> str:
     pts = gt.isin(["Point", "MultiPoint"]).sum()
     best = max((polys, "polygon"), (lines, "line"), (pts, "point"))
     return best[1]
+
+
+def inside_points(gdf):
+    """Each area's inside point, on its largest part (France's circle in Europe, not in French Guiana); the attributes kept (5.20.0)."""
+    import shapely
+
+    def one(g):
+        if g is None or g.is_empty:
+            return g
+        if g.geom_type == "MultiPolygon":
+            g = max(g.geoms, key=lambda q: q.area)
+        return shapely.point_on_surface(g)
+    out = gdf.copy()
+    out[gdf.geometry.name] = gdf.geometry.apply(one)
+    return out
 
 
 def keep_kind(gdf, kind: str):
@@ -1312,6 +1397,41 @@ def legend_only(layer: dict) -> bool:
     return bool((layer.get("legend") or {}).get("only"))
 
 
+def numeric_filter(gdf, flt: dict, lid: str, layer: dict, out: dict):
+    """5.20.0: `filter: {column, min, max}` keeps the rows whose column reads as a number within the bounds (both inclusive; either may be
+    left out). A text column of numbers ("4,808", "4808 m") is read as its leading number; a row with none is left out and counted."""
+    import pandas as pd
+    col, lo_, hi_ = flt.get("column"), flt.get("min"), flt.get("max")
+    if col not in gdf.columns:
+        raise PlanError(f"layer '{lid}': filter needs column (one of {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}) and in:, min: or max:", gc.EXIT_USAGE)
+    try:
+        lo_ = float(lo_) if lo_ is not None else None
+        hi_ = float(hi_) if hi_ is not None else None
+    except (TypeError, ValueError):
+        raise PlanError(f"layer '{lid}': filter {col} min and max are numbers", gc.EXIT_USAGE) from None
+    v = gdf[col]
+    if not pd.api.types.is_numeric_dtype(v):
+        v = v.astype(str).str.replace(",", "", regex=False).str.extract(r"(-?\d+(?:\.\d+)?)", expand=False)
+    v = pd.to_numeric(v, errors="coerce")
+    keep = v.notna()
+    if lo_ is not None:
+        keep &= v >= lo_
+    if hi_ is not None:
+        keep &= v <= hi_
+    if not keep.any() and not legend_only(layer):
+        raise PlanError(f"layer '{lid}': filter {col} {_bounds_text(lo_, hi_)} keeps no feature", gc.EXIT_USAGE)
+    nn = int(v.isna().sum())
+    out["steps"].append(f"kept {int(keep.sum())} of {len(gdf)} feature(s) where {col} is {_bounds_text(lo_, hi_)}"
+                        + (f"; {nn} with no number in {col} left out" if nn else ""))
+    return gdf[keep.to_numpy()].copy()
+
+
+def _bounds_text(lo_, hi_) -> str:
+    if lo_ is not None and hi_ is not None:
+        return f"from {lo_:g} to {hi_:g}"
+    return f"at least {lo_:g}" if lo_ is not None else f"at most {hi_:g}"
+
+
 def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measure_crs: str | None = None, spec: dict | None = None):
     """Table join, then the layer's ops, then coordinate reduction, then sector wedges, in that order: an op works on the joined attributes,
     and wedges are drawn from the already-reduced positions. `ctx_layers` holds the other layers already loaded (by id) for the ops."""
@@ -1320,6 +1440,10 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
     flts = layer.get("filter")
     for flt in ([flts] if isinstance(flts, dict) else list(flts or [])):          # a list of filters all apply (an atlas adds its own)
         col, vals = flt.get("column"), flt.get("in")
+        if vals is None and (flt.get("min") is not None or flt.get("max") is not None):
+            # 5.20.0 (run day 2, item 4): a numeric filter, `filter: {column, min, max}` (summits over 4,000 m needed a registered step)
+            gdf = numeric_filter(gdf, flt, lid, layer, out)
+            continue
         if col not in gdf.columns or not isinstance(vals, list) or not vals:
             raise PlanError(f"layer '{lid}': filter needs column (one of {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}) and a list in:", gc.EXIT_USAGE)
         want = {str(v) for v in vals}
@@ -1708,6 +1832,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             plans[lid] = raster_layer_plan(ly, base)
             continue
         gdf, entry, assumed, io_notes, cap = load_source(ly, base, window=lambda ly=ly: map_sources.window(spec, tpl, ly, loaded, base))
+        if entry and not cap:
+            gdf, clip_note = clip_ref_points(gdf, entry, spec, tpl)
+            if clip_note:
+                pre_notes.append(f"layer '{lid}': {clip_note}")
         repair_note = None
         if ly.get("repair"):
             gdf, repair_note = repair_layer(ly, gdf)
@@ -1731,6 +1859,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         gdf, unpacked = unpack_collections(gdf)
         kind = geom_kind(gdf) if len(gdf) or not legend_only(ly) else ROLE_KIND.get(role, "point")
         gdf, dropped = keep_kind(gdf, kind)
+        if role == "proportional" and kind == "polygon" and len(gdf):
+            # 5.20.0 (run day 1, item 3): a proportional layer of areas (countries counted) drew no circle: the highlighted polygons filled
+            # solid while the key showed circles. The circles stand at each area's inside point (of its largest part), as the web page does
+            gdf, kind = inside_points(gdf), "point"
+            pre_notes.append(f"layer '{lid}': proportional circles drawn at the inside point of each area ({len(gdf)}); a polygons layer draws the areas themselves")
         time_note = None
         if isinstance(ly.get("time"), dict) and ly["time"].get("at") is not None:
             gdf, time_note = time_window(gdf, ly, lid)          # 1.0.0 (TODO M15): one period (or everything up to it) on a single map
@@ -1777,6 +1910,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         lp.privacy, lp.join_report, lp.wedge_info = post["privacy"], post["join"], post["wedges"]
         if post["table_sha256"]:
             lp.notes.append(f"joined table fingerprint (SHA-256): {post['table_sha256'][:16]}")
+        if ly.get("join"):                                  # 5.20.0 (audit A9): the joined table is a source of the map, credited as one
+            tprov, tfs = join_table_provenance(ly, lid)
+            lp.join_tables = [tprov] if tprov else []
+            findings += tfs
         findings += [{**f, "layer": lid} for f in post["findings"]]
         fixed = geo_ops_fixed_ids(ly.get("ops"))
         qa = ly.get("qa") or {}
@@ -2336,6 +2473,29 @@ def dash_array(d) -> str:
     return DASHES.get(str(d).strip().lower(), str(d))
 
 
+WATER_WORDS = re.compile(r"\b(lakes?|reservoirs?|lagoons?|ponds?|lacs?|water ?bod(?:y|ies)|waterbod(?:y|ies))\b", re.I)
+
+
+def water_polygons(l) -> bool:
+    """5.20.0: whether a polygon layer is water (lakes, reservoirs): `water: true`, its id, title or source says so, or Natural Earth's
+    featurecla names lakes."""
+    if getattr(l, "kind", None) != "polygon":
+        return False
+    sp = l.spec if isinstance(getattr(l, "spec", None), dict) else {}
+    if sp.get("water") is True:
+        return True
+    if sp.get("water") is False:
+        return False
+    src = sp.get("source") if isinstance(sp.get("source"), dict) else {}
+    words = " ".join(str(x) for x in (l.id, getattr(l, "title", ""), src.get("id"), src.get("path"), src.get("layer")) if x)
+    if WATER_WORDS.search(re.sub(r"[_.\-/]", " ", words)):
+        return True
+    g = getattr(l, "gdf", None)
+    if g is not None and "featurecla" in g.columns and len(g):
+        return bool(g["featurecla"].astype(str).str.lower().str.contains("lake|reservoir").mean() > 0.5)
+    return False
+
+
 def _is_outline(ly: dict) -> bool:
     """1.2.0: a polygons layer with no fill (or fill: none) and no classes is an outline: drawn as its edge only, so it never
     buries the relief, the context or the data under it. 0.2.1 said so; until 1.2.0 the land colour was used as an opaque fill."""
@@ -2403,7 +2563,9 @@ def assign_palette(plan: Plan) -> None:
             continue
         if outline and (ly.get("symbol") or {}).get("stroke"):
             continue
-        pn = str((ly.get("palette") or {}).get("name") or "")
+        if outline and water_polygons(l):
+            continue                                  # 5.20.0: lakes are filled in the water colour (style_layer), not an outline in the palette
+        pn = str(_palette(ly).get("name") or "")
         if pn == "brand_neutral" and not outline:      # 5.5.0: an unclassed line or point layer honours palette: brand_neutral
             nc = _neutral(t, 3)
             ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
@@ -2456,6 +2618,28 @@ def class_colour_twins(lid: str, labels: list, colors: list, counts: list | None
                             "message": f"layer '{lid}': its two largest classes '{labels[order[0]]}' and '{labels[order[1]]}' are {de:.1f} apart under colour-vision "
                                        f"simulation; they meet most on the map and need {CLASS_PAIR_DE:g}: give one of them a colour of another hue"})
     return out
+
+
+def twins_told_apart(plan, l) -> None:
+    """5.20.0 (run day 1, item 1): MAP-CART-044 is not raised for two classes the map already tells apart by their hatching or dash pattern
+    (the five hatched designation groups of Costa Rica's protected land were warned about although each had its own pattern)."""
+    sym = l.symbol or {}
+    marks = sym.get("_patterns") or sym.get("_class_dash")
+    if not marks or l.cls is None:
+        return
+    labels = [str(x) for x in getattr(l.cls, "labels", None) or []]
+
+    def mark(lab):
+        i = labels.index(lab) if lab in labels else None
+        return marks[i] if i is not None and i < len(marks) else None
+    keep = []
+    for f in plan.findings:
+        cl = (f.get("detail") or {}).get("classes") if f.get("id") == "MAP-CART-044" and f.get("layer") == l.id else None
+        if cl and len(cl) == 2 and mark(cl[0]) != mark(cl[1]):
+            l.notes.append(f"classes '{cl[0]}' and '{cl[1]}' are close in colour and told apart by their pattern")
+            continue
+        keep.append(f)
+    plan.findings[:] = keep
 
 
 def titled(ly: dict, l: LayerPlan) -> dict:
@@ -2544,6 +2728,31 @@ def medium_template(tpl: dict, look: str) -> dict:
     return out
 
 
+PT_MM = 0.3528
+
+
+def point_size_units(sym: dict) -> str | None:
+    """5.20.0 (run day 1, item 2): symbol.size is in points; `symbol.size_mm` (or a size written with its unit, "1.6 mm" or "4 pt") says
+    millimetres outright. Normalises sym["size"] to points in place (every reader multiplies it by 0.3528) and returns the note that says how
+    the size was read: `size: 1.6` drew a 0.56 mm dot where 1.6 mm was meant, and nothing said so."""
+    import re as _re
+    if sym.get("size_mm") is not None:
+        mm = float(sym.pop("size_mm"))
+        sym["size"] = round(mm / PT_MM, 4)
+        return f"symbol.size_mm {mm:g}: points drawn {mm:g} mm across"
+    v = sym.get("size")
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, str):
+        m = _re.fullmatch(r"\s*([0-9]*\.?[0-9]+)\s*(mm|pt)?\s*", v.lower())
+        if not m:
+            raise PlanError(f"symbol.size '{v}' is not a size: a number in points, or a number with mm or pt (\"1.6 mm\")", gc.EXIT_USAGE)
+        n, unit = float(m.group(1)), m.group(2) or "pt"
+        sym["size"] = round(n / PT_MM, 4) if unit == "mm" else n
+        return f"symbol.size {v.strip()}: points drawn {sym['size'] * PT_MM:.2g} mm across"
+    return f"symbol.size {float(v):g} is in points: points drawn {float(v) * PT_MM:.2g} mm across (symbol.size_mm sets millimetres)"
+
+
 def point_size(plan: Plan, l: LayerPlan, lk: dict) -> float | None:
     """A point layer's symbol diameter in mm under the auto look: symbol.size (points) when given, else by the layer's feature count, one size
     smaller when more than POINT_OVERLAP_SHARE of the symbols would touch a neighbour at the sheet scale (noted). None under classic: the renderer
@@ -2552,11 +2761,12 @@ def point_size(plan: Plan, l: LayerPlan, lk: dict) -> float | None:
     if plan.look == "classic":
         return None
     if "size" in sym:
-        return float(sym["size"]) * 0.3528
+        return float(sym["size"]) * PT_MM
     d = map_look.point_size_mm(plan.look, len(l.gdf))
     if d is None:
         return None
-    d = round(d * float(plan.tpl.get("_point_scale", 1.0)), 3)
+    ps = float(plan.tpl.get("_point_scale", 1.0))
+    d = round(d * ps, 3)
     try:
         x0, y0, x1, y1 = plan.extent
         m = plan.tpl.get("map") or {}
@@ -2568,21 +2778,90 @@ def point_size(plan: Plan, l: LayerPlan, lk: dict) -> float | None:
     if xy is not None and len(xy) > 1 and np.isfinite(xy).all():
         share = map_look.overlap_share(xy, d)
         if share > map_look.POINT_OVERLAP_SHARE:
-            smaller = map_look.smaller_point(plan.look, d)
-            if smaller < d:
-                l.notes.append(f"points drawn at {smaller:g} mm, one size down from {d:g} mm: {share:.0%} of them would touch a neighbour")
-                d = smaller
+            # 5.20.0 (run day 1, item 2): down the look's sizes (at the medium's scale: a slide's points are 1.4 times larger) until few
+            # enough touch, not one step only; 165 stations on a slide were 4.2 mm discs and 80% still touched (MAP-CART-032)
+            d0, share0, steps = d, share, 0
+            while share > map_look.POINT_OVERLAP_SHARE:
+                smaller = round(map_look.smaller_point(plan.look, d / ps) * ps, 3)
+                if smaller >= d - 1e-9:
+                    break
+                d, steps = smaller, steps + 1
                 share = map_look.overlap_share(xy, d)
+            if steps:
+                l.notes.append(f"points drawn at {d:g} mm, {'one size' if steps == 1 else f'{steps} sizes'} down from {d0:g} mm: {share0:.0%} of them would touch a neighbour")
                 if "opacity" not in sym and getattr(l, "group_opacity", 1.0) >= 1:
                     l.group_opacity = map_look.POINT_OVERLAP_OPACITY      # 0.22.0: the stepped-down points as one see-through group
         sym["_overlap"] = round(float(share), 4)          # what MAP-CART-029 reads
     return d
 
 
+def join_table_provenance(ly: dict, lid: str) -> tuple[dict | None, list[dict]]:
+    """5.20.0 (audit A9): where a layer's joined table came from. A library table (join.table: {library: ID}) is credited from its entry (the
+    ACS notice the Census API terms ask for included); a file table from join.provenance {source, license, retrieved_at}, and without one the
+    map says so (MAP-LIC-001 WARN): the numbers drawn were the table's, and only the boundary was credited."""
+    j = ly.get("join") or {}
+    t = j.get("table")
+    if isinstance(t, dict) and t.get("library"):
+        try:
+            import ref_fetch as rf
+            e = rf.find_entry(t["library"])
+        except Exception:  # noqa: BLE001
+            return None, []
+        src, lic = e.get("source") or {}, e.get("license") or {}
+        return ({"source": ", ".join(x for x in (src.get("publisher"), src.get("product")) if x) or e.get("title"), "license": lic.get("class"),
+                 "attribution": lic.get("attribution_text"), "library_entry": e["id"], "vintage": (e.get("vintage") or {}).get("current")}, [])
+    p = j.get("provenance") if isinstance(j.get("provenance"), dict) else None
+    if p and p.get("source") and p.get("license"):
+        return dict(p), []
+    return None, [{"id": "MAP-LIC-001", "severity": "WARN", "layer": lid, "detail": "join.provenance",
+                   "message": f"layer '{lid}': the joined table {t} has no provenance, so the numbers drawn are not credited; give join.provenance "
+                              "{source, license, retrieved_at} (a library table, join.table: {library: ID}, is credited from its entry)"}]
+
+
+def _palette(ly: dict) -> dict:
+    """A layer's palette as a block: {name, anchor}; a bare name ("brand_sequential") is its name, and auto or none is the data's own choice
+    (5.20.0, audit A5: palette is a layer default, auto unless a layer says otherwise)."""
+    p = ly.get("palette")
+    if isinstance(p, dict):
+        return p
+    if isinstance(p, str) and p.strip().lower() not in ("", "auto", "none"):
+        return {"name": p.strip()}
+    return {}
+
+
+def auto_classes(series, explicit: dict | None = None) -> dict:
+    """5.20.0 (audit A4, A5): the classes a choropleth gets when none are written, by one fixed rule, so the same data always gets the same map:
+    whole numbers with seven values or fewer, one class each (discrete); fewer than 8 areas, equal interval in 3; a skewed spread (the mean
+    more than 1.5 times the median, or the top value more than 4 times the median), quantile; else natural breaks (Jenks). 5 classes from 15
+    areas, 4 from 8. A written `classes:` is kept. Returns {method, classes, _why}."""
+    v = np.asarray(series.to_numpy(dtype="float64", na_value=np.nan) if hasattr(series, "to_numpy") else series, dtype="float64")
+    v = v[np.isfinite(v)]
+    n = int(v.size)
+    want = (explicit or {}).get("classes")
+    if n == 0:
+        return {"method": "quantile", "classes": int(want or 5), "_why": "no values"}
+    uniq = np.unique(v)
+    if np.all(v == np.round(v)) and 2 <= uniq.size <= 7:
+        return {"method": "discrete", "_why": f"{uniq.size} whole-number values, one class each"}
+    k = int(want or (5 if n >= 15 else 4 if n >= 8 else 3))
+    k = max(2, min(k, int(uniq.size)))
+    if n < 8:
+        return {"method": "equal_interval", "classes": k, "_why": f"{n} areas, too few for quantiles"}
+    med = float(np.median(v))
+    mean, top = float(v.mean()), float(v.max())
+    skew = med > 0 and (mean > 1.5 * med or top > 4 * med)
+    if skew:
+        return {"method": "quantile", "classes": k, "_why": f"a skewed spread (mean {mean:,.3g}, median {med:,.3g}, top {top:,.3g})"}
+    return {"method": "jenks", "classes": k, "_why": f"{n} areas without a strong skew: natural breaks"}
+
+
 def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
     sym = dict(ly.get("symbol") or {})
     l.symbol = sym
+    size_note = point_size_units(sym)
+    if size_note and l.kind == "point" and l.role != "proportional":
+        l.notes.append(size_note)
     if "color" in sym:
         sym["_color"] = resolve_color(sym["color"], t, f"layer '{l.id}' symbol color")
     if "fill" in sym and str(sym["fill"]).lower() != "none":
@@ -2601,8 +2880,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         import bivariate
         bivariate.style(plan, l)
         vf = None
+    if l.role == "choropleth" and vf and not ly.get("classification") and not ly.get("bivariate"):
+        ly["classification"] = {"method": "auto"}           # 5.20.0 (audit A4): a choropleth with a value and no classes was drawn grey and BLOCKed
     if l.role in (*AREA_ROLES, "points", "polygons", "lines") and vf and ly.get("classification"):
         c = ly["classification"]
+        if str(c.get("method") or "").lower() == "auto" and vf in l.gdf.columns:
+            c = ly["classification"] = {**c, **auto_classes(l.gdf[vf], explicit=c)}
+            plan.notes.append(f"layer '{l.id}': classification auto chose {c['method']}, {c.get('classes', 5)} classes ({c.pop('_why', '')})")
         method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))
         if "method" not in c and not c.get("breaks") and not c.get("edges") and not c.get("classes") and vf in l.gdf.columns:
             try:                                  # 2.4.0 (V-01): a field of a few whole numbers (carriers 0 to 3) classes one class per value
@@ -2646,7 +2930,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             kind = cf.choose_kind(method, mid_spec, vals if mid_spec is not None else None)
             if kind == "diverging":
                 res = centre_on_midpoint(plan, l, res, vals, cf.diverging_midpoint(vals, mid_spec), fmt, c)
-        pal = ly.get("palette") or {}
+        pal = _palette(ly)
         pk = {"brand_sequential": "sequential", "brand_diverging": "diverging", "brand_categorical": "categorical", "brand_neutral": "neutral"}.get(pal.get("name"), kind)
         if res.kind == "categorical":
             pk = "categorical"
@@ -2725,6 +3009,12 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
     lk = map_look.params(plan.look)
     if l.kind == "polygon":
         outline = l.role == "polygons" and not l.wedge_info and l.cls is None and _is_outline(ly) and plan.look != "classic"
+        if outline and water_polygons(l) and not (ly.get("symbol") or {}).get("stroke") and str((ly.get("symbol") or {}).get("fill", "")).lower() != "none":
+            # 5.20.0 (run day 2, item 6): a lakes layer with no fill was an outline: in the monochrome pack white lakes on white land, keyed
+            # like the Countries outline. Water is filled in the water colour, solid, keyed as a filled swatch
+            outline = False
+            sym["_fill"], sym["opacity"] = t["water"], 1.0
+            sym.setdefault("_stroke", t["water"])
         if l.role == "context" and str(sym.get("fill", "")).lower() == "none":
             outline = True
         l.fill = None if outline else (sym.get("_fill") or (t["land"] if l.role in ("polygons", "context") else None))
@@ -2860,6 +3150,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                                                                **({"shape": shp, "size_mm": 2.0} if shp else {}), "extra": True})
     import symbology
     symbology.after_classes(plan, l)          # class patterns, graduated line widths, line swatches for classed lines, nested circles (M15)
+    twins_told_apart(plan, l)
     smooth_surface(plan, l, ly)                # 2.3.0: a density surface drawn smooth (density_surface smooth: true)
     hl = ly.get("highlight")
     if hl == "auto":
@@ -2883,16 +3174,25 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         else:
             l.highlight = m
             l.highlight_rest = highlight_rest(hl)
-            if l.highlight_rest.get("neutral"):
+            if (l.kind == "polygon" and l.cls is not None and l.role in ("choropleth", "grid", "hexbin") and hl.get("rest") is None
+                    and hl.get("rest_opacity") is None):
+                # 5.20.0 (run day 2, item 5): on a classed map the rest dimmed greyed the other counties of the highlighted class, so one
+                # class drew in two colours against its key. Every area keeps its class colour; the highlighted ones are lifted with an
+                # outline (highlight.rest: dim or fade still asks for the old way)
+                l.highlight_rest = {"dim": False, "opacity": 1.0, "keep": True}
+                plan.notes.append(f"layer '{l.id}': {int(m.sum())} of {len(m)} feature(s) highlighted ({what}) with an outline; every area keeps its class colour")
+                hl = None
+            elif l.highlight_rest.get("neutral"):
                 pass
             elif l.cls is not None and getattr(l.cls, "kind", None) == "numeric" and hl.get("rest_opacity") is None:
                 # 2.3.0: the rest of a classed number keeps its class steps apart (at 30 percent over the land they ran into one grey)
                 import map_look
                 l.highlight_rest["opacity"] = max(l.highlight_rest["opacity"], map_look.HIGHLIGHT_REST_CLASSED_OPACITY)
-            plan.notes.append(f"layer '{l.id}': {int(m.sum())} of {len(m)} feature(s) highlighted ({what}); the rest "
-                              + ("in the brand's greys" if l.highlight_rest.get("neutral") else "desaturated" if l.highlight_rest["dim"] else "faded")
-                              + f" at {l.highlight_rest['opacity']:.0%}")
-            dim_legend_keys(l, m, plan.tokens)
+            if hl is not None:
+                plan.notes.append(f"layer '{l.id}': {int(m.sum())} of {len(m)} feature(s) highlighted ({what}); the rest "
+                                  + ("in the brand's greys" if l.highlight_rest.get("neutral") else "desaturated" if l.highlight_rest["dim"] else "faded")
+                                  + f" at {l.highlight_rest['opacity']:.0%}")
+                dim_legend_keys(l, m, plan.tokens)
     if l.role == "context":
         l.legend_block = None
     if (ly.get("legend") or {}).get("include") is False:
@@ -2920,7 +3220,7 @@ def smooth_surface(plan: Plan, l: LayerPlan, ly: dict) -> None:
     import pandas as pd
     fine = pd.to_numeric(l.gdf["band_fine"], errors="coerce").fillna(1).astype(int).to_numpy() - 1
     n = int(fine.max()) + 1
-    pal = ly.get("palette") or {}
+    pal = _palette(ly)
     t = plan.tokens
     anchor = resolve_color(pal["anchor"], t, f"layer '{l.id}' palette anchor") if pal.get("anchor") else None
     kind = l.palette_kind if l.palette_kind in ("sequential", "diverging") else "sequential"
@@ -3287,6 +3587,8 @@ def layer_provenance(l: LayerPlan) -> dict:
         p["ops"] = [dict(r) for r in (p.get("ops") or []) if isinstance(r, dict)] + [dict(r) for r in l.ops_provenance]
     if l.aggregation:
         p["aggregation"] = dict(l.aggregation["provenance"])
+    if getattr(l, "join_tables", None):
+        p["tables"] = [dict(t) for t in l.join_tables]
     if l.capture:
         if e:                                               # a library service layer (M13): the entry names the source, the capture says when it was fetched
             import map_sources
@@ -3296,6 +3598,14 @@ def layer_provenance(l: LayerPlan) -> dict:
         src = e.get("source") or {}
         p.setdefault("source", f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "))
         p.setdefault("vintage", (e.get("vintage") or {}).get("current"))
+        if (e.get("delivery") or {}).get("tool") == "geoboundaries":
+            # 5.20.0 (run day 2, item 1): the licence is per country; the fetched record names it (an ODbL country is share-alike, MAP-LIC-016)
+            try:
+                import geoboundaries
+                for k, v in (geoboundaries.layer_terms(e, (l.spec.get("source") or {}).get("variant")) or {}).items():
+                    p.setdefault(k, v)
+            except Exception:  # noqa: BLE001 - without a record the entry's terms stand
+                pass
         p.setdefault("license", (e.get("license") or {}).get("class"))
         p.setdefault("attribution", (e.get("license") or {}).get("attribution_text"))
         p["library_ref"] = e["id"]
@@ -3644,6 +3954,8 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
                 if len(gdf):
                     gdf["geometry"] = _sh.make_valid(gdf.geometry.intersection(land_geom).values)
                     gdf = gdf[~gdf.geometry.is_empty]
+                if kind == "state" and not len(gdf):
+                    continue                     # 5.20.0 (run day 1, item 2): no US state in sight (Mexico City is inside the US box), no Census credit
                 plan.basemap.append({"kind": kind, "gdf": gdf, "entry": e})
             if detail and detail.get("water") is not None:
                 plan.basemap.append({"kind": "lake", "gdf": detail["water"], "entry": detail["water_entry"]})
@@ -3673,6 +3985,8 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
         gdf, e = load_ref_layer(ref)
         gdf = window_reproject(gdf, window, plan.crs)
         gdf = gdf[gdf.geometry.intersects(vis)].copy() if len(gdf) else gdf
+        if kind == "state" and not len(gdf):
+            continue                             # 5.20.0 (run day 1, item 2): the US states credited only where one is drawn
         plan.basemap.append({"kind": kind, "gdf": gdf, "entry": e})
     plan.crs_info["ground_resolution"] = {"land": NE50, "water": NE50} if mid else {"land": NE110, "water": NE110}
 
@@ -3878,7 +4192,11 @@ def tiles_item(rec: dict, plan: Plan) -> dict:
     if rec.get("attribution"):
         lic["attribution_text"] = rec["attribution"]
     e["license"] = lic
-    return {"kind": "tiles", "gdf": None, "entry": e, "image": {k: rec[k] for k in ("path", "bbox_3857", "pixels", "zoom", "sha256", "retrieved_at", "source", "tiles", "fetched", "from_cache", "terms_acknowledged", "customization") if k in rec}}
+    # 5.20.0 (run day 1, item 1): whether the tiles letter their own place names (a composite written before 5.20.0 is read by its style's name)
+    import basemap_render as br_
+    labelled = rec.get("labelled") if isinstance(rec.get("labelled"), bool) else br_.default_detail(rec.get("style") or rec.get("provider")) == "legible"
+    return {"kind": "tiles", "gdf": None, "entry": e, "labelled": labelled,
+            "image": {k: rec[k] for k in ("path", "bbox_3857", "pixels", "zoom", "sha256", "retrieved_at", "source", "tiles", "fetched", "from_cache", "terms_acknowledged", "customization") if k in rec}}
 
 
 def _lonlat_window(wgs, pad_deg: float = 25.0):

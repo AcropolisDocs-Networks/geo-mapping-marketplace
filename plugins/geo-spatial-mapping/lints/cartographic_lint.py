@@ -266,14 +266,28 @@ def check_008(plan) -> list[dict]:
     return out
 
 
+def _data_aspect(plan, report=None) -> float:
+    """The data's width over its height: the build's measure, else the extent's. 5.20.0 (run day 2, item 4): a measure that is not a number
+    (no data drawn) falls back to the extent, and a shape that cannot be measured raises, so no finding says "nan times as wide"."""
+    import math
+    asp = (report or {}).get("data_aspect")
+    try:
+        asp = float(asp) if asp is not None else None
+    except (TypeError, ValueError):
+        asp = None
+    if not asp or not math.isfinite(asp):
+        x0, y0, x1, y1 = plan.extent
+        asp = (x1 - x0) / max(1e-9, (y1 - y0))
+    if not math.isfinite(asp) or asp <= 0:
+        raise ValueError("the data's shape cannot be measured")
+    return asp
+
+
 def _better_template(plan, report=None) -> str | None:
     """2.6.0 (V-04): the sheet whose shape fits the subject, by its width over its height in the display projection. 5.11.0 (J17): the
     data's own shape when the build measured it (the extent is already widened to the frame, so it named no other sheet for Seattle)."""
     try:
-        asp = (report or {}).get("data_aspect")
-        if not asp:
-            x0, y0, x1, y1 = plan.extent
-            asp = (x1 - x0) / max(1e-9, (y1 - y0))
+        asp = _data_aspect(plan, report)
         import map_plan as mp
         kind = "auto-social" if "social" in str(plan.tpl_name) or str(plan.tpl_name) == "story" else "auto-slide"
         want = next(name for lim, name in mp.SHAPE_AUTO[kind] if asp < lim)
@@ -289,10 +303,7 @@ def aspect_mismatch(plan, report=None) -> str | None:
     """5.5.0 (Q-03, Q-10): when the data's shape and the template's map frame differ by more than ASPECT_MISMATCH (Gilbert, tall, in a wide
     slide with a dead third), the template that fits, or a main map with a detail inset; None when they agree."""
     try:
-        asp = (report or {}).get("data_aspect")
-        if not asp:
-            x0, y0, x1, y1 = plan.extent
-            asp = (x1 - x0) / max(1e-9, (y1 - y0))
+        asp = _data_aspect(plan, report)
         m = (plan.tpl or {}).get("map") or {}
         fasp = float(m.get("w")) / float(m.get("h"))
     except Exception:  # noqa: BLE001
@@ -337,6 +348,13 @@ def check_009(plan, report) -> list[dict]:
             out.append(finding("MAP-CART-009", "INFO", f"{clipped} feature(s) run past the frame the MapSpec sets (extent bbox); widen it to show them whole", clipped))
         else:
             out.append(finding("MAP-CART-009", "WARN", f"{clipped} feature(s) are cut by the frame; widen the extent if that is not intended", clipped))
+    # 5.20.0 (audit A8): points of a data layer that are not on the map at all, said per layer with the count; an inventory map (every one
+    # of them is the point) BLOCKs, any other WARNs
+    outcome = str(((getattr(plan, "spec", None) or {}).get("outcome")) or "")
+    for lid, (n_out, n) in ((report or {}).get("subject_outside") or {}).items():
+        sev = "BLOCK" if outcome == "inventory" else "WARN"
+        out.append(finding("MAP-CART-009", sev, f"layer '{lid}': {n_out} of its {n} points fall outside the map frame and are not drawn; widen the extent "
+                           "(or extent: {mode: fit_layers}) so the map shows what it says it shows", {"layer": lid, "outside": n_out, "of": n}))
     return out
 
 
@@ -413,8 +431,33 @@ def check_012(plan, report) -> list[dict]:
             why = (" (basemap provider is none, but the bundled land, water and boundary lines are still drawn under the "
                    + ("relief" if any(b.get("kind") == "hillshade" for b in plan.basemap) else "context pack")
                    + "; context: {on: false} and no relief keep the page bare)")
-        return [finding("MAP-CART-012", "WARN", f"the bundled basemap is generalized for scales smaller than about 1:1,000,000; this map is about 1:{den:,.0f}{why}; {hint}", den)]
-    return []
+        return [finding("MAP-CART-012", "WARN", f"the bundled basemap is generalized for scales smaller than about 1:1,000,000; this map is about 1:{den:,.0f}{why}; {hint}", den)] + _layer_scale(plan, den)
+    return _layer_scale(plan, den)
+
+
+SCALE_TIERS = ("world", "national", "regional", "state", "metro", "local")
+
+
+def _tier_of_den(den: float) -> str:
+    return "world" if den > 60e6 else "national" if den > 12e6 else "regional" if den > 5e6 else "state" if den > 800e3 else "metro" if den > 60e3 else "local"
+
+
+def _layer_scale(plan, den) -> list[dict]:
+    """5.20.0 (audit A6): a library layer drawn at a scale finer than any its entry is made for (the bundled 1:20,000,000 counties on a
+    1:3,700,000 state map) is said, with the finer entry of its kind when the library has one."""
+    if not den:
+        return []
+    t = _tier_of_den(float(den))
+    out = []
+    for l in getattr(plan, "layers", None) or []:
+        e = l.entry or {}
+        sc = [str(x).lower() for x in ((e.get("tags") or {}).get("scale") or []) if str(x).lower() in SCALE_TIERS]
+        if not sc or l.role in ("context",):
+            continue
+        if max(SCALE_TIERS.index(x) for x in sc) < SCALE_TIERS.index(t):
+            out.append(finding("MAP-CART-012", "WARN", f"layer '{l.id}' ({e.get('id')}) is made for {', '.join(sc)} maps; this map is about 1:{float(den):,.0f} "
+                               f"({t}), so its lines are coarser than the map; take a finer source (gmap.py sources ranks them by scale)", {"layer": l.id, "tier": t}))
+    return out
 
 
 def check_024(plan, report=None) -> list[dict]:
@@ -575,6 +618,44 @@ def check_016(plan) -> list[dict]:
     return out
 
 
+RASTER_HUE_SHARE = 0.3        # 5.20.0: a point colour within DISTINCT_DELTA_E of this share of a raster's colours is lost on it
+
+
+def _raster_colors(l) -> list[str]:
+    """The colours a raster layer is drawn in, read from its key: the classes' fills, or the ramp's stops (5.20.0)."""
+    b = getattr(l, "legend_block", None) or {}
+    if b.get("kind") == "ramp":
+        return [c for c in b.get("stops") or [] if isinstance(c, str)]
+    return [it.get("fill") for it in b.get("items") or [] if isinstance(it.get("fill"), str) and it.get("fill", "").startswith("#")]
+
+
+def check_048(plan) -> list[dict]:
+    """5.20.0 (run day 1, item 2): a point or line layer of one colour drawn over a raster in the same hue (Metro stations in @brand.accent on
+    the GHSL sequential ramp) vanishes into it, and nothing said so. WARN when the colour is within DISTINCT_DELTA_E (worst colour-vision
+    type) of RASTER_HUE_SHARE or more of the raster's colours; the message names a brand colour that stays apart from them."""
+    out = []
+    rasters = [(l, _raster_colors(l)) for l in getattr(plan, "layers", None) or [] if getattr(l, "kind", None) == "raster" and getattr(l, "draw", True) is not False]
+    rasters = [(r, cs) for r, cs in rasters if cs]
+    if not rasters:
+        return out
+    for l in plan.layers:
+        if getattr(l, "kind", None) not in ("point", "line") or label_only(l) or getattr(l, "legend_only", False):
+            continue
+        color = _drawn_color(l, plan.tokens)
+        if not color:
+            continue
+        for r, cs in rasters:
+            near = [c for c in cs if cl.cvd_min_delta_e(color, c) < DISTINCT_DELTA_E]
+            if len(near) >= max(1, RASTER_HUE_SHARE * len(cs)):
+                alt = brand_alternative(plan.tokens, cs)
+                hint = (f"give '{l.id}' {alt[0]} ({alt[1]}), which stays apart from the raster's colours" if alt
+                        else "give it a colour of another hue, or a dark casing (symbol.stroke)")
+                out.append(finding("MAP-CART-048", "WARN", f"layer '{l.id}' ({color}) is drawn over raster '{r.id}' in colours too close to its own "
+                                   f"({len(near)} of {len(cs)} within delta E {DISTINCT_DELTA_E:g}): it is lost on the raster; " + hint, [l.id, r.id]))
+                break
+    return out
+
+
 BORDER_TOL_MM = 0.3           # 5.7.0: an element's box may touch the map's border by this much (a frame line's width)
 CREDITS_GROUP = "gm-footer"   # the one group allowed outside the border: the source credits, the date and their small print
 
@@ -653,7 +734,7 @@ def check_047(plan) -> list[dict]:
 def lint_plan(plan, report: dict | None = None, svg: str | None = None) -> list[dict]:
     """`svg` is the rendered map, for the rules that read the output back (MAP-CART-019)."""
     out: list[dict] = []
-    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018, check_047):
+    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018, check_047, check_048):
         out += fn(plan)
     for fn in (check_009, check_011, check_012, check_024, check_025):
         out += fn(plan, report)

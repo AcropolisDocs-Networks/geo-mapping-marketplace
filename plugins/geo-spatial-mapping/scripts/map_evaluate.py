@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""map_evaluate: grade finished maps, observe only (2.2.0; the map-evaluate module).
+"""map_evaluate: grade finished maps (2.2.0; the map-evaluate module). 5.20.0: rubric 1.0 gates through the road's grade step (gate_*).
 
 It looks at the rendered output only (a still, an SVG or PDF sheet, a web map's default view, a video's frames, a story's panels) and
 grades it against the rubric in evaluation/rubric.yaml, so the plugin's functions can be improved later. It never edits a map, never
@@ -668,6 +668,7 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
             except Exception as ex:  # noqa: BLE001
                 fs.append(finding("MAP-EVAL-009", "WARN", f"{main.name}: the frame at {t:.1f} s could not be read ({type(ex).__name__})"))
     elif k == "web":
+        gc.use_plugin_browsers()  # 5.20.0 (run day 2, platform item 4): Chromium from the plugin's folder on Windows
         try:
             from playwright.sync_api import sync_playwright
         except Exception:  # noqa: BLE001
@@ -1008,6 +1009,22 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
                 out.setdefault("M-11", {})["text_lines_legible_at_thumb"] = round(legible, 3)
     except Exception as ex:  # noqa: BLE001
         fs.append(finding("MAP-EVAL-009", "WARN", f"the text renders for M-06 failed ({type(ex).__name__}: {str(ex)[:120]})"))
+    try:                     # 5.20.0 (audit C2): the text that carries the map (data labels, title, legend), apart from context labels
+        if out.get("M-06"):
+            k_full = _rgb(Image.open(io.BytesIO(svg_png(_variant(svg_text, {"context"}), TEXT_DPI))))
+            k_none = _rgb(Image.open(io.BytesIO(svg_png(_variant(svg_text, {"context"}, drop_text=True), TEXT_DPI))))
+            kmask = _de(_lab(k_full), _lab(k_none)) > 10
+            kr = []
+            for x0, y0, x1, y1, px in components(_dilate_h(kmask, max(2, round(TEXT_DPI / 25.4 * 1.2)))):
+                if px < 30 or (y1 - y0) < 0.9 * TEXT_DPI / 25.4:
+                    continue
+                reg = lum[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]
+                kr.append((float(np.quantile(reg, 0.9)) + 0.05) / (float(np.quantile(reg, 0.1)) + 0.05))
+            if kr:
+                out["M-06"].update(key_text_items=len(kr), key_min_ratio=round(min(kr), 2),
+                                   key_share_below_3=round(sum(1 for x in kr if x < 3) / len(kr), 3))
+    except Exception:  # noqa: BLE001 - the key-text split is a refinement; M-06 stands without it
+        pass
     return out, fs
 
 
@@ -1191,7 +1208,8 @@ GRADED_SCHEMA = """{"scores": [
    "candidate": null},
   {"id": "READ-1", "score": 3, "confidence": "medium",
    "evidence": {"frame": 1, "box": [62, 4, 98, 30], "seen": "legend class labels about 5 pt, grey on pale fill"},
-   "candidate": {"component": "label_faces", "text": "the label faces at this scale set legend text below 6 pt on a social sheet"}},
+   "candidate": {"component": "label_faces", "text": "the label faces at this scale set legend text below 6 pt on a social sheet"},
+   "repair": {"component": "label_faces", "text": "set the legend labels at 7 pt or more"}},
   {"id": "HON-3", "score": "na", "na_reason": "why this criterion cannot apply to this map"}
 ]}"""
 
@@ -1224,8 +1242,8 @@ def graded_prompt(od: Path, pk: dict, rub: dict, cold: dict, n: int) -> str:
     outcome = card.get("outcome") or cold.get("outcome_guess") or "unknown"
     return f"""# Graded read of a map (map evaluator, pass 2, read {n})
 
-You grade one finished map against a rubric, from the picture. You did not make it. Your grades are kept as a record for improving the
-tool that made it; they never change this map. Be exact and strict: the bar is high.
+You grade one finished map against a rubric, from the picture. You did not make it. Your grades decide whether the map clears the
+quality floor before it is handed over, and are kept as a record for improving the tool that made it. Be exact and strict: the bar is high.
 
 ## The pictures
 {files}
@@ -1261,6 +1279,9 @@ Rules that always hold:
 - For any score of 3 or less, give an improvement candidate: name one component from this list and say, in one sentence, what that part of
   the tool did here. Write it about the tool ("the label placer let place names collide with the legend"), never as an instruction for this
   map ("move the legend"), and never address anyone as "you". Components: {comps}.
+- For any score of 3 or less you may also give a repair note (a second, separate channel): {{"component": one of the components, "text":
+  one sentence on what to change in this map}}. Here, and only here, an instruction is fine ("lighten the county outlines so the classes read").
+  Keep the candidate about the tool and the repair about this map.
 - Score "na" only when a criterion truly cannot apply, with a reason; it is flagged for review.
 
 ## The criteria to score
@@ -1369,6 +1390,20 @@ def check_candidate(c, comps: set) -> tuple[dict | None, list[str]]:
     return {"component": comp, "text": text[:400], "refused": bool(probs and "worded" in probs[0])}, probs
 
 
+def check_repair(c, comps: set) -> dict | None:
+    """5.20.0 (quality contract): a repair note is about this map and may say what to change in it. It is kept apart from the candidates
+    (which are about the tool) and is read only by the road's grade step, to repair a map below the floor before it ships."""
+    if not c:
+        return None
+    if isinstance(c, str):
+        c = {"text": c, "component": None}
+    text = str(c.get("text") or "").strip()
+    if not text:
+        return None
+    comp = c.get("component")
+    return {"component": comp if comp in comps else "unassigned", "text": text[:300]}
+
+
 def validate_graded(d, scored: list[str], crit: dict, comps: set, nframes: int, oid: str, n: int) -> tuple[dict, list[dict]]:
     """One graded read -> ({criterion: entry}, findings). Unknown ids, scores out of range and missing evidence are void, never guessed."""
     fs = []
@@ -1424,6 +1459,9 @@ def validate_graded(d, scored: list[str], crit: dict, comps: set, nframes: int, 
         out[cid] = {"score": sc, "confidence": conf if conf in ("high", "medium", "low") else "medium",
                     "evidence": {"frame": frame, "box": [round(float(v), 1) for v in box], "seen": seen[:400]}, "candidate": cand if cand and not cand["refused"] else None,
                     "refused_candidate": cand["text"] if cand and cand["refused"] else None}
+        rep = check_repair(r.get("repair"), comps)              # 5.20.0 (quality contract): the second channel, a repair note for this map
+        if rep and sc <= 3:
+            out[cid]["repair"] = rep
     for cid in scored:
         if cid not in out:
             out[cid] = {"void": "not answered"}
@@ -1456,7 +1494,8 @@ def combine(reads: list[dict], scored: list[str]) -> dict:
                 cands.append(v["candidate"])
         out[cid] = {"score": med if len(vals) > 1 else vals[0]["score"], "scores": scores, "spread": scores[-1] - scores[0],
                     "confidence": max(set(confs), key=confs.count), "evidence": pick["evidence"], "candidates": cands,
-                    "refused_candidates": [v["refused_candidate"] for v in vals if v.get("refused_candidate")]}
+                    "refused_candidates": [v["refused_candidate"] for v in vals if v.get("refused_candidate")],
+                    "repairs": list({v["repair"]["text"]: v["repair"] for v in vals if v.get("repair")}.values())}
     return out
 
 
@@ -1521,6 +1560,25 @@ def score_card(rub: dict, pk: dict, cold: dict, entries: dict) -> dict:
             "unstable": unstable, "weights_used": weights, "outcome_used": outcome}
 
 
+def _score_output(run: Path, oid: str, rub: dict, passes: int | None = None) -> tuple[dict, list[dict], dict, dict, list[dict]]:
+    """One output's reads -> (cold, reads, entries, card numbers, findings). `passes` scores only the first n graded reads."""
+    crit = criteria(rub)
+    comps = set(rub["components"])
+    od = run / oid
+    pk = json.loads((od / "packet.json").read_text(encoding="utf-8"))
+    cold = validate_cold(read_json_file(od / "reads" / "cold.json"))
+    reads, fs = [], []
+    for n in range(1, (passes or int(pk.get("passes") or 1)) + 1):
+        try:
+            r, f2 = validate_graded(read_json_file(od / "reads" / f"graded-{n}.json"), pk["applicability"]["scored"], crit, comps, len(pk["frames"]), oid, n)
+        except Exception as ex:  # noqa: BLE001
+            raise EvalError(f"{oid} graded read {n} cannot be used ({ex}); ask for it again", "MAP-EVAL-005") from ex
+        reads.append(r)
+        fs += f2
+    entries = combine(reads, pk["applicability"]["scored"])
+    return cold, reads, entries, score_card(rub, pk, cold, entries), fs
+
+
 def record(run: Path, trace: Path | None = None) -> dict:
     """Score every output of a run whose reads are all in; write the scorecards, the history lines, the backlog and the report page."""
     st = status(run)
@@ -1528,8 +1586,6 @@ def record(run: Path, trace: Path | None = None) -> dict:
         raise EvalError(f"{len(st['pending'])} read(s) still missing: " + ", ".join(p["read"] for p in st["pending"][:8]), "MAP-EVAL-005")
     ev = load_run(run)
     rub = load_rubric(run / "rubric.yaml")
-    crit = criteria(rub)
-    comps = set(rub["components"])
     cards, fs = [], []
     hist = evaluations_root(create=True) / "history.jsonl"
     for oid in ev["outputs"]:
@@ -1537,17 +1593,8 @@ def record(run: Path, trace: Path | None = None) -> dict:
         pk = json.loads((od / "packet.json").read_text(encoding="utf-8"))
         if pk.get("status") == "skipped":
             continue
-        cold = validate_cold(read_json_file(od / "reads" / "cold.json"))
-        reads = []
-        for n in range(1, int(pk.get("passes") or 1) + 1):
-            try:
-                r, f2 = validate_graded(read_json_file(od / "reads" / f"graded-{n}.json"), pk["applicability"]["scored"], crit, comps, len(pk["frames"]), oid, n)
-            except Exception as ex:  # noqa: BLE001
-                raise EvalError(f"{oid} graded read {n} cannot be used ({ex}); ask for it again", "MAP-EVAL-005") from ex
-            reads.append(r)
-            fs += f2
-        entries = combine(reads, pk["applicability"]["scored"])
-        sc = score_card(rub, pk, cold, entries)
+        cold, reads, entries, sc, f2 = _score_output(run, oid, rub)
+        fs += f2
         for cid in sc["unstable"]:
             fs.append(finding("MAP-EVAL-006", "INFO", f"{oid}: {cid} scores spread by {entries[cid]['spread']} across {len(reads)} reads (unstable)"))
         if sc["headline"]["caps"]:
@@ -1674,7 +1721,7 @@ def report_html(cards: list[dict], rub: dict, backlog: list[dict], run: Path) ->
              (cards[0]["passes"] if cards else "-", "Graded reads per output")]
     parts = [f'<section class="hero"><div class="wrap"><div><div>{tp.logo_svg(b["logo"], 54, b["name"])}</div><p class="eyebrow">Map evaluation (observed)</p>'
              '<h1>How good the finished maps are, and why</h1><p class="sub">Graded from the pictures alone, against a rubric that is meant to change. '
-             'These scores are a record for improving the plugin; they never change a map or a build.</p></div><div class="tiles">'
+             'Rubric 1.0 gates: below the floor (3.0 on either number) a map is repaired by the road\'s grade step before it ships. These scores are also the record for improving the plugin.</p></div><div class="tiles">'
              + "".join(f'<div class="tile"><b>{esc(v)}</b><span>{esc(k)}</span></div>' for v, k in tiles) + "</div></div></section>"]
     crit = criteria(rub)
     for c in cards:
@@ -1719,7 +1766,7 @@ def report_html(cards: list[dict], rub: dict, backlog: list[dict], run: Path) ->
              "Pass 0 fixed which criteria apply from the map's outcome, family and medium; pass 1 was a cold read by a fresh agent that saw only the pictures; pass 2 graded each criterion "
              "with evidence, from the pictures, the intent card, the measurements and the cold read. A score without evidence is void.",
              "Effectiveness (story, information, hierarchy, readability, honesty, orientation) and Craft (layout, style, medium) are kept apart, with the works verdict beside them, so a plain map that works is never hidden behind a low blended score.",
-             "Observe only: no creation step reads these scores, the rubric or this page (release-gate test). Scorecards stay in the working folder; no picture goes into the history."]
+             "Only the road's grade step reads a verdict (through the gate); no creation step reads the rubric or this page (release-gate test). Scorecards stay in the working folder; no picture goes into the history."]
     parts.append(tp.section("How this was measured", "Method", '<ul class="notes">' + "".join(f"<li>{n}</li>" for n in notes) + "</ul>"))
     return _page(f"Map evaluation {run.name}", parts, f"Map evaluation · {plugin_version() or ''} · {now()[:16].replace('T', ' ')} UTC", "map-evaluation-report")
 
@@ -1787,7 +1834,7 @@ def recorded_cards(outputs: list[dict], extra: list[str] | None = None) -> dict[
 
 def evaluate_mode() -> str:
     """3.4.0 (F-5), 4.2.0: `auto` (the default since 4.2.0), `ask` or `off`, from GMAP_EVALUATE or `evaluate:` in ~/.geo-mapping/config.yaml (GEO_MAPPING_HOME in tests).
-    `auto` lets the map-trace skill run the cold and graded reads without asking; they stay fresh agents and observe only."""
+    `auto` lets the map-trace skill run the cold and graded reads without asking; they stay fresh agents."""
     v = os.environ.get("GMAP_EVALUATE")
     if not v:
         home = os.environ.get("GEO_MAPPING_HOME")
@@ -2215,6 +2262,85 @@ def start_run(run_id: str, outputs: list[dict], opts: dict) -> tuple[Path, dict,
           "outputs": [p["id"] for p in packed], "skipped": [p for p in packed if p.get("status") == "skipped"], "trace": opts.get("trace")}
     (run / "evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
     return run, ev, fs
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.20.0: the gate
+# The quality contract (owner decisions, 2026-12-02): a map is graded before it is handed over. The road's grade step (gmap.py grade) calls
+# these and nothing else: it starts a gate run on the finished picture, saves the fresh agents' reads, and gets the verdict against the
+# rubric's contract. The agent that builds never grades: every read is made by a fresh agent from the prompts written here.
+def contract(rub: dict | None = None) -> dict:
+    c = dict((rub or load_rubric()).get("contract") or {})
+    c.setdefault("floor", {"effectiveness": 3.0, "craft": 3.0})
+    c.setdefault("target", {"effectiveness": 4.0, "craft": 4.0})
+    c.setdefault("stand_alone_margin", 0.5)
+    c.setdefault("passes_near_line", 3)
+    c.setdefault("max_repairs", 2)
+    c.setdefault("min_gain", 0.3)
+    return c
+
+
+def gate_start(job_id: str, files: list[str | Path], n: int) -> dict:
+    """A gate run on a finished map's files (the picture and its SVG). One graded read to begin; more when the first is near the line."""
+    outs, fs = discover(files)
+    outs = [o for o in outs if o["kind"] in ("still", "pdf", "svg", "sequence", "web", "video")][:1]
+    if not outs:
+        raise EvalError("no finished picture to grade among: " + ", ".join(Path(f).name for f in files), "MAP-EVAL-005")
+    rid = re.sub(r"[^a-z0-9-]+", "-", f"gate-{job_id}-{n}".lower())[:80]
+    run, ev, f2 = start_run(rid, outs, {"mode": "gate", "passes": 1})
+    return {"run": str(run), "output": outs[0]["id"], "pending": status(run)["pending"], "findings": fs + f2}
+
+
+def gate_status(run: str | Path) -> dict:
+    return status(Path(run))
+
+
+def gate_save(run: str | Path, read_id: str, src: str | Path) -> dict:
+    dest = save_read(Path(run), read_id, Path(src))
+    return {"saved": str(dest), "pending": status(Path(run))["pending"]}
+
+
+def _clear(x: float | None, line: float, margin: float) -> bool:
+    return x is not None and abs(x - line) > margin
+
+
+def gate_verdict(run: str | Path) -> dict:
+    """The map against the contract. -> {state: reads | more | graded, ...}. A first graded read more than the margin clear of the floor on
+    both numbers stands alone; otherwise more reads are asked for and their median decides, per criterion."""
+    run = Path(run)
+    st = status(run)
+    if not st["ready"]:
+        return {"state": "reads", "pending": st["pending"]}
+    ev = load_run(run)
+    rub = load_rubric(run / "rubric.yaml")
+    con = contract(rub)
+    crit = criteria(rub)
+    oid = next(o for o in ev["outputs"] if json.loads((run / o / "packet.json").read_text(encoding="utf-8")).get("status") != "skipped")
+    pkp = run / oid / "packet.json"
+    pk = json.loads(pkp.read_text(encoding="utf-8"))
+    cold, reads, entries, sc, fs = _score_output(run, oid, rub)
+    eff, craft = sc["headline"]["effectiveness"], sc["headline"]["craft"]
+    fl = con["floor"]
+    first = {"effectiveness": eff, "craft": craft, "works": sc["headline"]["works"]}
+    if len(reads) == 1 and not (_clear(eff, fl["effectiveness"], con["stand_alone_margin"]) and _clear(craft, fl["craft"], con["stand_alone_margin"])):
+        pk["passes"] = int(con["passes_near_line"])
+        pkp.write_text(json.dumps(pk, indent=1, default=str), encoding="utf-8")
+        ev["passes"] = pk["passes"]
+        (run / "evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
+        return {"state": "more", "first_read": first, "pending": status(run)["pending"],
+                "why": f"the first read is within {con['stand_alone_margin']} of the floor on a number; the median of {pk['passes']} reads decides"}
+    rec = record(run)                                        # the evaluator's own records (history, scorecard, report), kept under evaluations/
+    below = (eff is None or craft is None or eff < fl["effectiveness"] or craft < fl["craft"] or sc["headline"]["works"] == "no"
+             or bool(sc["headline"]["caps"]))
+    rows = [(cid, e) for cid, e in entries.items() if "score" in e]
+    lim = 3 if below else 4
+    low = sorted(([cid, e] for cid, e in rows if e["score"] < lim), key=lambda x: (x[1]["score"], x[0]))
+    return {"state": "graded", "rubric_version": rub["rubric_version"], "effectiveness": eff, "craft": craft, "works": sc["headline"]["works"],
+            "caps": sc["headline"]["caps"], "flags": sc["headline"]["flags"], "reads": len(reads), "first_read": first if len(reads) > 1 else None,
+            "floor": fl, "target": con["target"], "floor_met": not below,
+            "target_met": bool(eff is not None and craft is not None and eff >= con["target"]["effectiveness"] and craft >= con["target"]["craft"]),
+            "low": [{"criterion": cid, "name": crit[cid]["name"], "score": e["score"], "components": crit[cid].get("components") or [],
+                     "repairs": e.get("repairs") or []} for cid, e in low],
+            "max_repairs": con["max_repairs"], "min_gain": con["min_gain"], "report": rec.get("report"), "unstable": sc["unstable"]}
 
 
 # ---------------------------------------------------------------------------------------------------------------- CLI

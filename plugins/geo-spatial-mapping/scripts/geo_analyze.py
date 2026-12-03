@@ -14,7 +14,8 @@
 Op arguments are given as flags named like the op parameters: --distance 2 --units km, --rings 1,2,5, --dissolve, --layer is implied by
 --other, --predicate within, --how inner, --max-distance 5 --units mi, --k 3, --by market, --agg pop:sum, --field households_covered,
 --value households, --mode centroid, --resolution 8, --size 500 --units m, --shape hex, --ratio 0.3, --tolerance 50, --fields a,b,
---prefix x_, --id-field site_id, --inside, --bbox x0 y0 x1 y1, --extent bbox-or-layer, --min-count 2, --cap flat, --join mitre.
+--prefix x_, --id-field site_id, --inside, --bbox x0 y0 x1 y1, --extent bbox-or-layer, --min-count 2, --cap flat, --join mitre,
+--min-degree 3 --merge 15 (junctions, 5.20.0), --bins 36 --tolerance 5 --rose-title T (orientation: degrees; the rose is <out>.rose.svg).
 Anything else: --param name=value (repeatable).
 
 Every run reads with notes, runs the op, writes, reads the result back and runs the round-trip check (MAP-OUT-005), prints the notes
@@ -60,6 +61,8 @@ PARAM_FLAGS = [
     ("--dem", "dem", "text"), ("--raster", "raster", "text"), ("--spacing", "spacing", "num_or_text"), ("--min-depth-m", "min_depth_m", "float"),
     ("--min-area-m2", "min_area_m2", "float"), ("--to-field", "to_field", "text"), ("--order-field", "order_field", "text"), ("--cell-deg", "cell_deg", "float"),
     ("--margin-deg", "margin_deg", "float"),
+    # 5.20.0 (run day 2, item 8): junctions, orientation (--tolerance is degrees there)
+    ("--min-degree", "min_degree", "int"), ("--merge", "merge", "num_or_text"), ("--bins", "bins", "int"), ("--rose-title", "rose_title", "text"),
 ]
 
 
@@ -195,8 +198,20 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         # 5.12.0 (B4): an op's numbers (class_share) kept beside its file, for a caption or a beat to read
         stats_path = outp.with_name(outp.stem + ".stats.json")
         stats_path.write_text(json.dumps({"op": op, "by": prov.get("by"), "measure": prov.get("measure"), "stats": prov["stats"]}, indent=1), encoding="utf-8")
+    rose_path = None
+    if op == "orientation" and stats_path is not None:
+        # 5.20.0 (run day 2, item 8): the rose as a figure beside the file, in the brand (rose_chart.py), for a sheet panel or a caption
+        try:
+            import rose_chart
+            ch = rose_chart.draw(prov["stats"], title=p.get("rose_title") or None, tolerance=float(p.get("tolerance", 5.0)))
+            rose_path = outp.with_name(outp.stem + ".rose.svg")
+            rose_path.write_text(ch["svg"], encoding="utf-8")
+            findings += [f for f in ch["findings"] if f.get("severity") != "INFO"]
+        except Exception as ex:  # noqa: BLE001 - the numbers stand without the picture; the note says why it is missing
+            notes.append(f"the rose figure was not drawn: {str(ex)[:160]}")
     return {"op": op, "output": None if (blocked and strict) else {"path": str(outp), "features": wr.features, "crs": wr.crs, "field_map": wr.field_map,
-                                                                    **({"stats": str(stats_path)} if stats_path else {})},
+                                                                    **({"stats": str(stats_path)} if stats_path else {}),
+                                                                    **({"rose": str(rose_path)} if rose_path else {})},
             "format": fmt, "features": len(gdf), "fields": [c for c in gdf.columns if c != gdf.geometry.name], "notes": notes, "io_notes": io_notes,
             "findings": findings, "provenance": prov, "equivalent": eq, "blocked": blocked, "removed": removed}
 

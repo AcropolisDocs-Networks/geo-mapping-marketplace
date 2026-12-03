@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dispatch: one process for the two hooks that run before a tool call (1.22.0).
+"""dispatch: one process for the hooks that run before a tool call (1.22.0; 5.20.0: the hand-off check before a file is handed over).
 
 Until 1.21.2 `PreToolUse` carried two entries, the timing hook and the pre-export check, so every shell call in every session started two
 Python processes before it ran (and a third after it), in sessions that never made a map as well. This script is the single `PreToolUse`
@@ -27,6 +27,13 @@ def main() -> int:
         return 0
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
+    tool = str(event.get("tool_name") or "")
+    if tool == "SendUserFile" or tool.endswith("device_commit_files"):
+        try:                                             # 5.20.0 (audit A10): the hand-off check; it adds a note and never refuses
+            import handoff_check
+            return handoff_check.handle(event)
+        except Exception:                                # noqa: BLE001
+            return 0
     try:
         import map_timing
         map_timing.handle(event)

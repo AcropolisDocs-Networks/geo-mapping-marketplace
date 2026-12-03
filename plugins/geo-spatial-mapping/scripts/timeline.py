@@ -432,6 +432,9 @@ def _keyframes(items, out) -> list[dict]:
                 raise TimelineError(f"keyframe {i + 1} needs camera and target, or center and zoom (missing {', '.join(miss)})")
             row = {"t": float(k["t"]), "free": False, "center": [float(v) for v in k["center"]], "zoom": float(k["zoom"]),
                    "pitch": float(k.get("pitch", 0.0)), "bearing": float(k.get("bearing", 0.0))}
+            bb = k.get("bbox")                           # 5.20.0: the box a story beat's keyframe frames (the flythrough fits it at its size)
+            if isinstance(bb, (list, tuple)) and len(bb) == 4:
+                row["bbox"] = [float(v) for v in bb]
         fov = k.get("fov")
         if fov is not None and not (5.0 <= float(fov) <= 120.0):
             raise TimelineError(f"keyframe {i + 1}: fov is between 5 and 120 degrees")

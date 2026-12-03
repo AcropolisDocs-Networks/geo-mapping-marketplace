@@ -17,7 +17,13 @@ the id starts `user.` (MAP-SRC-001); `type` is a data type; `delivery.mode` is `
 service needs a `delivery.sample`; the maintainer fields (`maintenance.owner`, `reviewed_on`, `verify_by`, `url_verified_on`) are written by
 the tools. Only `source_test` sets `status: active`, after one answer; the last test is kept in `tests/<id>.yaml` beside the entries, and a
 change to the request, the reader or the credential block reads as a draft again (MAP-SRC-006). `overrides: ref.<id>` makes an active
-source stand in for that shipped entry. A good one can be promoted into the shipped library with the steps below (its id renamed `ref.`).
+source stand in for that shipped entry. A good one can be promoted into the shipped library with the steps below (its id renamed `ref.`):
+5.20.0: `source_propose ID` (`user_sources.py propose ID`) writes that proposal for the person, one file with no key for the maintainer: the
+entry renamed, set back to draft, its last test as evidence and the steps still to do. 5.20.0 also keeps style and method entries in the user
+scope (`palette`, `symbol-set`, `template`, `map-type`, under `entries/style/` and `entries/method/`): they send nothing, so `add` checks them
+and they are active at once; a palette names brand tokens, never a colour; `template: user.template.<...>` draws a map on one. A service whose
+answer needs more than one request (pages, an asynchronous job, an OAuth client-credentials token) is `delivery.tool: adapter` with a
+`delivery.adapter` block (`scripts/tool_adapters.py`).
 
 A Socrata dataset is `delivery.protocol: socrata` with `socrata: {domain, dataset, location, format}`; `scripts/socrata.py` builds the SoQL
 from plain options (select, where, group, within_box, within_polygon, order, limit).

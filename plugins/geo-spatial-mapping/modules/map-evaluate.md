@@ -2,14 +2,21 @@
 name: map-evaluate
 description: >
   PIPELINE - started only through /geo-spatial-mapping:map-run, or offered by /geo-spatial-mapping:map-trace. Grade finished maps from their
-  pictures against the evaluation rubric, by fresh agents, observe only: for improving the plugin later, never for changing a map.
+  pictures against the evaluation rubric, by fresh agents: the quality record for improving the plugin. The floor before hand-over is the
+  road's grade step (gmap.py grade), which uses the same rubric.
 ---
 
 # map-evaluate (pipeline, 2.2.0)
 
 Grades finished outputs (a still, an SVG or PDF sheet, a web map's default view, a video's frames, a story's panels) from the pictures
-alone, against the rubric in `evaluation/rubric.yaml`. It is **observe only**: its grades never change the map in hand, never feed a
-build, and no skill that makes a map reads them. The record is for finding which parts of the plugin to improve.
+alone, against the rubric in `evaluation/rubric.yaml`. The record is for finding which parts of the plugin to improve.
+
+**Since 5.20.0 the rubric gates (version 1.0, the quality contract).** A map made on the road is graded before it is handed over, by
+the road's own grade step (`gmap.py grade`): fresh agents read the finished picture; a map below the floor (Effectiveness 3.0, Craft 3.0,
+a "does not work" verdict, or a cap) is repaired through the levers no ask holds, at most twice, and then ships, with a plain statement
+when the floor is still not met. That is the **map loop**, closed and bounded, inside the session. This pipeline is the **plugin loop**:
+grades of finished work, pooled by component and intent, become spec candidates the owner approves; the grader never tunes the plugin by
+itself. A map the grade step already graded is not graded again here.
 
 ## Run it
 
@@ -71,7 +78,13 @@ JSON whose page gets the Map quality section (the map trace sets it).
   its north arrow. The code settles this before any agent sees the picture.
 - Every score has evidence (a box on the frame and what is seen there) or it is void. Improvement candidates are about the plugin's
   parts (`label_placer`, `legend_builder`, `extent_fitting` ...), never instructions for the map in hand.
-- The rubric is version 0.x and meant to change. Scores compare only within one rubric major version.
+- **Two channels.** Beside the candidate (about the tool), a grader may give a repair note for a criterion it scores 3 or less: one
+  sentence on what to change in this map. Only the grade step reads repair notes, to repair a map below the floor.
+- The rubric is version 1.0, frozen while it gates. Scores under 0.1 do not compare with 1.0; a change to an area, a criterion, a weight,
+  a cap or the contract is 2.0.
+- **The contract.** A first graded read more than 0.5 clear of the floor on both numbers stands alone; otherwise the median of three
+  reads decides, per criterion. Recorded per map: first-run and shipped numbers, the reads made, each repair (criterion, lever, gain) and
+  why the loop stopped. The target (4.0 on both) is judged on first runs only, or repair would hide the plugin's weakness.
 
 ## Other commands
 
@@ -83,5 +96,5 @@ python3 "$GMAP_ROOT/scripts/map_evaluate.py" review --days 10                   
 
 ## Never
 
-Use a grade to change, rebuild or re-style the map being graded; mention scores in a build summary; let the agent that built a map grade
-it; copy scorecards or reports beside a deliverable or into a shared place unless the person asks (they can hold client maps).
+Let the agent that built a map grade it; change a map from a grade outside the grade step's repair loop (only its levers, never a key an
+ask holds); polish a map that clears the floor; copy scorecards or reports beside a deliverable or into a shared place unless the person asks (they can hold client maps).

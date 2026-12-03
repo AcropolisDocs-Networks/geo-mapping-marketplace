@@ -3,6 +3,7 @@ name: mapspec-reference
 description: >
   KNOWLEDGE MODULE - read by map-create. The MapSpec, field by field: layers, roles, symbols,
   classification, elements, names, context, basemap, extent, theme and the worked examples, as the builder reads them.
+  Read the part for your map: modules.py read mapspec-reference --for <intent>.
 ---
 
 # mapspec-reference
@@ -17,76 +18,6 @@ template: letter-landscape         # letter-landscape | tabloid-landscape | arch
 theme: light                       # light (default) | dark; dark only when the person asks for it, never because the map is for a screen or social post
 style: {look: auto}                # auto (default) picks focus (areas), clean (points), network (lines), terrain (relief) or surface (raster) from the data;
                                    # bold (a quarter larger, for slides and social) and dark (a dark ground) only when asked; classic: the 0.16 look
-# a layer's highlight: {column: band, in: [n41]} draws those features full colour and a fifth larger, the rest of the layer greyed at 30%;
-#   1.13.0: {column: MW, min: 1000} | {max: 5} | {top: 8}, rest: fade (keep the colours), rest_opacity: 0.4
-#   4.0.0: rest: neutral draws the rest in the brand's greys, solid, so the highlighted features are the only colour on the layer
-# a layer's emphasis: primary | supporting (55%) | background (30%) | auto (default: the layers the message names are primary, the rest supporting)
-# 1.22.0: a layer's highlight: auto writes the highlight the message implies (values it names, "top 5", "cheapest" or "highest" of a classed number);
-#   extent: {mode: fit_message} frames what the message names (its highlighted features when it has them), the rest as surroundings (padding_pct default 14);
-#   elements.legend: {direct: auto} names lines and categories on the map and takes them out of the key (a layer's legend: {direct: true | false} decides for it);
-#   legend: {counts: bars | numbers} on a classed layer (or elements.legend.counts for all) draws the features per class beside each class;
-#   build_map.py --draft writes <stem>_draft.png and <stem>_mute.png only; the message-check module has the loop and the MAP-STORY findings
-# Symbols: a role: polygons layer with no fill (or symbol: {fill: none}) is an outline: no fill, its edge in the next palette color at 0.4 mm, so relief
-#   and context show through (1.2.0). Color it with symbol: {fill: "@brand.categorical.2", opacity: 0.4} (inside symbol, not at the layer's top level);
-#   symbol.stroke names the edge (drawn at full strength even in the fill's color), symbol.stroke_opacity its strength, symbol.dash: dashed | dotted |
-#   [1.2, 0.8] dashes it (a tribal or planning boundary), and the legend swatch shows the same. A point layer with symbol: {shape: none} draws only
-#   its labels (names at chosen spots; no legend entry)
-# style.hierarchy: off draws every layer at full strength; a proportional layer's symbol.scale_with: <layer id> shares that layer's size scale
-# Sources (moved from map-create in 3.0.0): a service entry (FEMA flood zones, HIFLD cellular towers, FCC CMAs, transmission lines) is fetched once for
-#   the map window and kept, so a rebuild sends nothing; source: {type: ref, id: ..., where: "SFHA_TF = 'T'"} filters any library entry, a service or a
-#   file (the where goes inside source); venue, site or business addresses become points with source: {type: geocode, table: venues.csv,
-#   address: [street, city, state, zip], purpose: venues} (the geocode-addresses rules apply); data on the H3 grid: source: {type: h3, ...} (h3-grids)
-# a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in}
-# elements.callouts: {on: true, items: [{text: "Large-load queue", figure: "692 MW", at: [lon, lat] | layer: id, where: {field: value}}]}: the figure set large
-# elements.title.halo: glow (default: a soft cloud of the page colour under the title block) | crisp | thin | none; 5.11.0: crisp is the default
-#   over imagery; elements.title.subtitle_style: italic draws the subtitle slanted (a challenge line)
-# 5.11.0: a line layer's symbol.opacity (the layer as one see-through group: crossings of one class do not darken) and symbol.stroke_opacity
-#   (each stroke's own); a class of a line layer keyed as a line (legend.swatch: line) is at least 1.0 mm wide
-# 5.11.0: source: {type: ref, id: ref.boundary.us.protected.pad-us, preset: parks}: a filter the entry names (here: open-access parks and green
-#   space, 0.25 acre or more, joined by name); export.px_scale: 2 (or build_map.py --px 2x) draws the PNG at twice the template's size
-# 5.12.0: classification.ordered (read so for an order of number bands, "0-5 min" ... "15+ min"): one ramp of a brand anchor, strongest at
-#   `strong: last` (the far end, the default) or first; `exception: "15+ min"` draws that class in the brand's danger colour beyond the ramp.
-#   The class the message, a callout or a beat names is drawn 1.5 times wider and on top. symbol.width: auto measures a dense network's
-#   spacing on the sheet (0.15 to 1.5 mm; a slide's floor is 0.25). raster.treatment: auto mutes imagery under data (natural keeps it).
-#   names.neighbourhoods: auto draws Overture's neighbourhood names at 1:300,000 and larger (ground_detail.py prepare --spec reads them once)
-# 5.11.0: elements.detail.window_name: false leaves the inset's name off its window on the map (it is drawn by default); a callout whose place is
-#   just outside the detail inset's window points into it, and its box prefers water or empty ground
-# 2.0.0: elements.marks: {on: true, items: [{type: ring, layer: id, where: {field: value} | at: [lon, lat], radius_mm: 5, label: "Quincy"},
-#   {type: arrow, to: [lon, lat] | {layer, where}, from: [lon, lat] | offset_mm: [dx, dy], label: "692 MW queued"},
-#   {type: bracket, from: [lon, lat], to: [lon, lat], label: "42 km with no site", side: left | right}]}: marks that point without explaining, in the
-#   label ink; labels keep clear of them; a place not found or outside the frame is MAP-CART-026 (WARN, not drawn). Three on one map is the most that reads
-# 2.0.0: elements.detail: {on: true, layer: id, where: {field: value} | bbox: [w, s, e, n] | subject: true, title, position: lower-left, w_mm: 70, pad: 0.25}:
-#   a detail inset: the same layers drawn closer in a corner, with its own scale bar and its window outlined on the map (for a subject that is
-#   small in a frame that has to stay wide). The locator (inset_map) says where the map is; the detail says what is at one spot on it
-# 2.0.0: story: {claim, beats: [{role, title, say, figure, show: {view, focus, highlight, layers, time, marks}, hold}], counters, outputs}: one story,
-#   many formats (the map-story skill and the story-beats module; scripts/story.py plan | build). A map without it is a single map, as before
-# 1.19.0: elements.figures: {on: true, items: [{svg: section.svg, position: lower-left | upper-left | ..., w_mm: 110} | {svg: ..., rect_mm: [x, y, w, h]}]}:
-#   an SVG drawn into the map frame on every build (a section box, a chart), stacked beside the corner's elements; labels keep clear of it.
-#   rect_mm is measured from the map frame's top-left corner, not the page's (3.4.0: `from: page` measures it from the page)
-# 3.4.0: elements.detail takes layers: [ids, or inline layers], opacity, basemap: {...} and width: legend (as wide as the legend)
-# 1.20.0: elements.section: {on: true, line: [[lon, lat], [lon, lat]] | {layer: cut}, sun: auto, labels: [{text, at: [lon, lat]}], ends: [A, "A′"],
-#   title, position, w_mm, dem}: a terrain cross-section box (true scale, or the least exaggeration that fits), the cut dashed on the map; with
-#   a one-sun hillshade (sun: auto) the air in shadow and the grazing rays, exact when the cut runs along the sun's bearing
-# 1.19.0: a layer's fit: false makes it annotation (landmark points, a section line): the fit and the cover checks leave it out. A raster other
-#   than the hillshade that fills the extent makes the map picture-led: its vector layers are annotation unless one says fit: true
-# 1.21.0: a relief or raster read from a FILE that ends just past the map's box keeps the frame on its data (moved, then zoomed in at most
-#   15%); one that ends deeper in is MAP-CART-040: fetch the DEM for the whole frame. A layer's alignment_check: false leaves it out of MAP-CRS-007
-# 1.19.0: role hillshade takes one sun: hillshade: {azimuth: 278, altitude: 18, cast_shadows: true, opacity: 0.6, max_px: 4096}
-# 1.19.0: classification.colors works on numeric classes too ([null, null, null, null, '@brand.status.danger']: null keeps the ramp's colour);
-#   manual breaks print at their own precision (5–10); a point layer reads symbol.stroke, stroke_width (0: no casing) and fill as well as color
-# 1.19.0: source.variant: [04, 35] merges two states' files of one library entry into one layer (each row keeps _variant)
-# 1.19.0 web: extrude: {per_unit_m: 25, value_field: n, unit: collaborator} draws a bar chart (the legend says the scale); extrude.moments:
-#   [c0, ..., c18] keeps values per moment for a flythrough timeline grow: {layer, start, end}; a large extruded grid is dissolved by value
-#   (extrude.dissolve: off tiles it); webmap.relief_colors (48) writes the page relief as a palette PNG; source.widen reads a layer wider
-# 4.1.0: crs.clip_to: auto | frame | hemisphere | none. A projection with a far side (two-point equidistant, orthographic, azimuthal) folds
-#   long lines back across the map; auto (default) cuts them where they jump and clips them to the frame. A layer's fit: false keeps it out of
-#   the frame (every layer fit: false is a PlanError). A ring round a pole in a projected crs.display is drawn whole (MAP-DATA-009 INFO)
-# 4.1.0 web: webmap.size_budget_mb (default 500, 1-2000): the page size that blocks (MAP-WEB-020); above 16 MB it is a file, not an artifact.
-#   A tiled layer that starts above the page's opening zoom is MAP-WEB-047; a period layer is tiled by what one period shows
-# 5.14.0 web: a line layer too dense for a tile at the opening zoom (a city's streets) gets a level of detail: every line from the zoom
-#   where they fit, and below it the lines of each class joined end to end and simplified for each zoom, so the network shows at city zoom
-#   (one feature per class and tile; no popup on the joined lines). lod: {lod: off} on the layer keeps the old tiling
-# change a MapSpec with map_restyle.py --set (or gmap_common.dump_mapspec): plain PyYAML writes on: back as true: (read as on again since 1.13.0)
 focus: {mask: auto, lift: true}    # auto: a choropleth or grid fades the land around it and sits on a soft shadow; area: <layer id> picks the outline
 #   2.3.0: area may name a point or line layer: the mask opens reach_mm (default 6) around them on the sheet; the lift stays for areas
 # elements.source_note.style: consolidated (one Sources: line, each organization once; default on slide and social) or detailed (print default)
@@ -114,13 +45,72 @@ elements:
   legend: {on: true}               # no position: the default corner applies
 ```
 
+## Field notes
+
+Each note says what a key does. The version that added it is in the plugin's changelog, not here.
+
+<!-- for: all -->
+### Every map
+
+- a layer's highlight: {column: band, in: [n41]} draws those features full colour and a fifth larger, the rest of the layer greyed at 30%; {column: MW, min: 1000} | {max: 5} | {top: 8}, rest: fade (keep the colours), rest_opacity: 0.4 4.0.0: rest: neutral draws the rest in the brand's greys, solid, so the highlighted features are the only colour on the layer
+- a layer's emphasis: primary | supporting (55%) | background (30%) | auto (default: the layers the message names are primary, the rest supporting)
+- a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in}
+- source: {type: ref, id: ref.boundary.us.protected.pad-us, preset: parks}: a filter the entry names (here: open-access parks and green space, 0.25 acre or more, joined by name); export.px_scale: 2 (or build_map.py --px 2x) draws the PNG at twice the template's size
+- elements.figures: {on: true, items: [{svg: section.svg, position: lower-left | upper-left | ..., w_mm: 110} | {svg: ..., rect_mm: [x, y, w, h]}]}: an SVG drawn into the map frame on every build (a section box, a chart), stacked beside the corner's elements; labels keep clear of it. rect_mm is measured from the map frame's top-left corner, not the page's ( `from: page` measures it from the page)
+- source.variant: [04, 35] merges two states' files of one library entry into one layer (each row keeps _variant)
+- crs.clip_to: auto | frame | hemisphere | none. A projection with a far side (two-point equidistant, orthographic, azimuthal) folds long lines back across the map; auto (default) cuts them where they jump and clips them to the frame. A layer's fit: false keeps it out of the frame (every layer fit: false is a PlanError). A ring round a pole in a projected crs.display is drawn whole (MAP-DATA-009 INFO)
+- change a MapSpec with map_restyle.py --set (or gmap_common.dump_mapspec): plain PyYAML writes on: back as true: (read as on again since 1.13.0)
+
+<!-- for: choropleth, comparison, coverage, access -->
+### Classed areas (choropleth, comparison, coverage, access)
+
+- a layer's highlight: auto writes the highlight the message implies (values it names, "top 5", "cheapest" or "highest" of a classed number); extent: {mode: fit_message} frames what the message names (its highlighted features when it has them), the rest as surroundings (padding_pct default 14); elements.legend: {direct: auto} names lines and categories on the map and takes them out of the key (a layer's legend: {direct: true | false} decides for it); legend: {counts: bars | numbers} on a classed layer (or elements.legend.counts for all) draws the features per class beside each class; build_map.py --draft writes <stem>_draft.png and <stem>_mute.png only; the message-check module has the loop and the MAP-STORY findings
+- a line layer's symbol.opacity (the layer as one see-through group: crossings of one class do not darken) and symbol.stroke_opacity (each stroke's own); a class of a line layer keyed as a line (legend.swatch: line) is at least 1.0 mm wide
+- classification.colors works on numeric classes too ([null, null, null, null, '@brand.status.danger']: null keeps the ramp's colour); manual breaks print at their own precision (5–10); a point layer reads symbol.stroke, stroke_width (0: no casing) and fill as well as color
+
+<!-- for: site-map, network, coverage, story, explore -->
+### Points, callouts, marks and detail insets
+
+- style.hierarchy: off draws every layer at full strength; a proportional layer's symbol.scale_with: <layer id> shares that layer's size scale
+- Sources (moved from map-create in 3.0.0): a service entry (FEMA flood zones, HIFLD cellular towers, FCC CMAs, transmission lines) is fetched once for the map window and kept, so a rebuild sends nothing; source: {type: ref, id: ..., where: "SFHA_TF = 'T'"} filters any library entry, a service or a file (the where goes inside source); venue, site or business addresses become points with source: {type: geocode, table: venues.csv, address: [street, city, state, zip], purpose: venues} (the geocode-addresses rules apply); data on the H3 grid: source: {type: h3, ...} (h3-grids)
+- elements.callouts: {on: true, items: [{text: "Large-load queue", figure: "692 MW", at: [lon, lat] | layer: id, where: {field: value}}]}: the figure set large
+- elements.detail.window_name: false leaves the inset's name off its window on the map (it is drawn by default); a callout whose place is just outside the detail inset's window points into it, and its box prefers water or empty ground
+- elements.marks: {on: true, items: [{type: ring, layer: id, where: {field: value} | at: [lon, lat], radius_mm: 5, label: "Quincy"}, {type: arrow, to: [lon, lat] | {layer, where}, from: [lon, lat] | offset_mm: [dx, dy], label: "692 MW queued"}, {type: bracket, from: [lon, lat], to: [lon, lat], label: "42 km with no site", side: left | right}]}: marks that point without explaining, in the label ink; labels keep clear of them; a place not found or outside the frame is MAP-CART-026 (WARN, not drawn). Three on one map is the most that reads
+- elements.detail: {on: true, layer: id, where: {field: value} | bbox: [w, s, e, n] | subject: true, title, position: lower-left, w_mm: 70, pad: 0.25}: a detail inset: the same layers drawn closer in a corner, with its own scale bar and its window outlined on the map (for a subject that is small in a frame that has to stay wide). The locator (inset_map) says where the map is; the detail says what is at one spot on it
+- elements.detail takes layers: [ids, or inline layers], opacity, basemap: {...} and width: legend (as wide as the legend)
+
+<!-- for: terrain, art -->
+### Relief, rasters and sections
+
+- Symbols: a role: polygons layer with no fill (or symbol: {fill: none}) is an outline: no fill, its edge in the next palette color at 0.4 mm, so relief and context show through (1.2.0). Color it with symbol: {fill: "@brand.categorical.2", opacity: 0.4} (inside symbol, not at the layer's top level); symbol.stroke names the edge (drawn at full strength even in the fill's color), symbol.stroke_opacity its strength, symbol.dash: dashed | dotted | [1.2, 0.8] dashes it (a tribal or planning boundary), and the legend swatch shows the same. A point layer with symbol: {shape: none} draws only its labels (names at chosen spots; no legend entry)
+- elements.title.halo: glow (default: a soft cloud of the page colour under the title block) | crisp | thin | none; crisp is the default over imagery; elements.title.subtitle_style: italic draws the subtitle slanted (a challenge line)
+- classification.ordered (read so for an order of number bands, "0-5 min" ... "15+ min"): one ramp of a brand anchor, strongest at `strong: last` (the far end, the default) or first; `exception: "15+ min"` draws that class in the brand's danger colour beyond the ramp. The class the message, a callout or a beat names is drawn 1.5 times wider and on top. symbol.width: auto measures a dense network's spacing on the sheet (0.15 to 1.5 mm; a slide's floor is 0.25). raster.treatment: auto mutes imagery under data (natural keeps it). names.neighbourhoods: auto draws Overture's neighbourhood names at 1:300,000 and larger (ground_detail.py prepare --spec reads them once)
+- elements.section: {on: true, line: [[lon, lat], [lon, lat]] | {layer: cut}, sun: auto, labels: [{text, at: [lon, lat]}], ends: [A, "A′"], title, position, w_mm, dem}: a terrain cross-section box (true scale, or the least exaggeration that fits), the cut dashed on the map; with a one-sun hillshade (sun: auto) the air in shadow and the grazing rays, exact when the cut runs along the sun's bearing
+- a layer's fit: false makes it annotation (landmark points, a section line): the fit and the cover checks leave it out. A raster other than the hillshade that fills the extent makes the map picture-led: its vector layers are annotation unless one says fit: true
+- a relief or raster read from a FILE that ends just past the map's box keeps the frame on its data (moved, then zoomed in at most 15%); one that ends deeper in is MAP-CART-040: fetch the DEM for the whole frame. A layer's alignment_check: false leaves it out of MAP-CRS-007
+- role hillshade takes one sun: hillshade: {azimuth: 278, altitude: 18, cast_shadows: true, opacity: 0.6, max_px: 4096}
+
+<!-- for: explore, story -->
+### Web maps
+
+- web: extrude: {per_unit_m: 25, value_field: n, unit: collaborator} draws a bar chart (the legend says the scale); extrude.moments: [c0, ..., c18] keeps values per moment for a flythrough timeline grow: {layer, start, end}; a large extruded grid is dissolved by value (extrude.dissolve: off tiles it); webmap.relief_colors (48) writes the page relief as a palette PNG; source.widen reads a layer wider
+- web: webmap.size_budget_mb (default 500, 1-2000): the page size that blocks (MAP-WEB-020); above 16 MB it is a file, not an artifact. A tiled layer that starts above the page's opening zoom is MAP-WEB-047; a period layer is tiled by what one period shows
+- web: a line layer too dense for a tile at the opening zoom (a city's streets) gets a level of detail: every line from the zoom where they fit, and below it the lines of each class joined end to end and simplified for each zoom, so the network shows at city zoom (one feature per class and tile; no popup on the joined lines). lod: {lod: off} on the layer keeps the old tiling
+
+<!-- for: story -->
+### Stories
+
+- story: {claim, beats: [{role, title, say, figure, show: {view, focus, highlight, layers, time, marks}, hold}], counters, outputs}: one story, many formats (the map-story skill and the story-beats module; scripts/story.py plan | build). A map without it is a single map, as before
+
+<!-- for: all -->
+
 By default the title sits inside the map at the upper left with no panel behind it (the logo has none either), the legend is at the upper right with the north arrow just left of it, the logo (as tall as the scale bar) is at the lower left with the scale bar to its right, and the locator inset is at the lower right, zoomed out at most 5x from the map (`inset_map: {max_zoom_out: N}` changes it; the box on the locator is the main map's whole frame, so a wide map gives a wide box); the source lines and date sit under the map. `title: {placement: outside}` restores the title band above the map.
 
 **Always use the default positions.** Do not write a `position` unless the person asks for an element somewhere else, and do not move an element
 because it sits on data: the builder keeps every element in its corner and shrinks the map a little to keep that corner clear. When the person asks for
 a different arrangement, write the corner they named; `position: auto` lets the builder move that one element to a freer corner.
 
-**A changed default needs the person's words (4.2.0).** The defaults are in `data/policy.yaml` (`policy.py show`): light theme, title in the
+**A changed default needs the person's words.** The defaults are in `data/policy.yaml` (`policy.py show`): light theme, title in the
 map, the corners above, logo, locator, names, context and ground on, the look and the hierarchy chosen by the builder. Every build lists what
 the MapSpec changed, in its digest and in `<stem>.result.json` (`deviations`): **asked** when `asks:` carries the person's words for it,
 **unexplained** when it does not. Write the ask when you write the change, in their words, never a reason of your own:
@@ -151,12 +141,13 @@ water, the locator and the frame kept apart by the contrast rules in MAP-A11Y-00
 **Every map carries place names and context unless told otherwise.** The `names:` block draws city, water-body and admin-1 (state, province, region) names from the bundled
 Natural Earth 10m data, tiered by scale (a state or province map names the big cities, a metro map the towns), placed by the label engine so they never collide
 with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern.
-5.15.0: `names: {script: latin}` keeps one script on the map for a reader of English (Αθήνα is drawn Athens, München stays); MAP-LOC-005 says
+`names: {script: latin}` keeps one script on the map for a reader of English (Αθήνα is drawn Athens, München stays); MAP-LOC-005 says
 when a map mixes scripts. The `context:` block draws roads, urban areas, lakes and rivers from the same bundled data
 under the data layers: `auto` (the default) is `full` on a site map, water only under a choropleth, and nothing over a tile basemap; `none`, `roads`,
 `urban`, `water` and `full` set it outright. Both come from the plugin's own files, so a map stays offline. On a US map, `context: {roads: tiger}` (or `tiger-prisec`) draws the Census TIGER roads instead, once the file is in the library cache (`ref_fetch.py fetch ref.infrastructure.us.road.tiger-primary`); until then the Natural Earth roads stand in. Say in one phrase when names were thinned
 or context was left off, and why.
 
+<!-- for: all -->
 **Four layer keys do data work the person would otherwise do by hand.** `repair: true` on a layer makes invalid geometry valid before anything
 else looks at it (the same repair as `geo-convert --repair`, logged with the area change; a repair that moves more than 1 percent of the area
 blocks with MAP-DATA-002, because that is a data problem to show the person, not to fix quietly). A `join:` reads the layer's `value_field` and
@@ -167,6 +158,7 @@ denominator column; the legend title gains "per km²" and the methods page recor
 diverging palette and centres it: on 0 when the values run below and above zero (a change, a net add), else on the median; a number is used as
 given. Use one of `normalize` and `denominator`, and never a `midpoint` with a categorical method (MAP-SPEC-006).
 
+<!-- for: all -->
 **A layer can be computed, not just drawn: `ops:`.** A list of geoprocessing steps runs on the layer after its join and repair, in order
 (the `geo-analyze` ops: `buffer`, `clip`, `intersect`, `union`, `difference`, `spatial_join`, `nearest`, `dissolve`, `explode`, `dedupe`, `repair`,
 `simplify`, `antimeridian_split`, `convex_hull`, `concave_hull`, `voronoi`, `area`, `length`, `count_in`, `sum_in`, `population_covered`,
@@ -185,7 +177,7 @@ layers:
     join: {table: acs.csv, left: GEOID, right: geoid, columns: [households]}
     draw: false                                  # a helper: available to the ops below by its id, never drawn
   - id: footprint
-    source: {path: sites.csv, x: lon, y: lat, crs: "EPSG:4326"}
+    source: {type: file, path: sites.csv, x: lon, y: lat, crs: "EPSG:4326"}
     role: polygons
     ops:
       - {op: buffer, distance: 2, units: km, dissolve: true}
@@ -193,13 +185,15 @@ layers:
     legend: {title: "2 km around the sites"}
 ```
 
+<!-- for: site-map, choropleth, coverage, explore -->
 **Dense points are counted into cells: `role: hexbin`, `heat` or `grid`.** The layer's points (or a point inside each other feature) are
 counted into H3 hexagons (`hexbin: {resolution: 0-15 | auto, value, agg: count|sum|mean|median|max|min, min_count}`) or square cells
 (`grid: {size: 1, units: km, value, agg, min_count}`) and the cells are drawn like a choropleth of `count` (or `<value>_<agg>`) on the sequential
 ramp in round-number classes, with a hexagon (or square) legend key, the cell size in the legend title ("Sites per hex (about 7.5 km across)",
 "Sites per 1 km cell") and the H3 resolution and edge length in a note. `auto` picks the resolution at which cells average about four features
 over the extent. `role: heat` is `hexbin` at automatic resolution with a count: hex cells a reader can count, and the methods page says so.
-**A smoothed heat map is the `density_surface` op** (2.1.0 wording: this role was said to never make one, and the op does): a point layer with
+<!-- for: site-map, choropleth, coverage -->
+**A smoothed heat map is the `density_surface` op**: a point layer with
 `role: choropleth`, `ops: [{op: density_surface, bandwidth: 300, units: m}]` and `value_field: band` (the map type
 `ref.map-type.density-surface` has the full block). Use the hexbin when a reader should count; the surface when the pattern matters more than
 any cell. The surface's options: `within:` / `outside:` a layer (keep it on land, off the water), `cap:` (one address counts at most N
@@ -213,12 +207,13 @@ does not apply; MAP-DATA-008 and MAP-CART-011 (too many points to draw) point he
 ```yaml
 layers:
   - id: drive_test
-    source: {path: drive_test.csv, x: lon, y: lat, crs: "EPSG:4326"}
+    source: {type: file, path: drive_test.csv, x: lon, y: lat, crs: "EPSG:4326"}
     role: hexbin
     hexbin: {resolution: auto, value: rsrp, agg: mean, min_count: 3}
     legend: {title: "Mean RSRP per hex (dBm)"}
 ```
 
+<!-- for: choropleth, comparison -->
 **Two rates at once: a bivariate choropleth.** When the person asks how two measures line up across areas ("site density against income",
 "coverage gap against population"), give the choropleth a `bivariate:` block instead of a `value_field`. Each field is cut into 3 classes
 (quantile unless the axis names another `method`; `classes: 2` makes a 2 x 2 grid) and every area takes one of nine colours computed from the
@@ -229,13 +224,14 @@ areas per cell is a WARN (MAP-CART-018); when the dark theme's grid is too close
 
 ```yaml
   - id: tracts
-    source: {path: tracts.gpkg}
+    source: {type: file, path: tracts.gpkg}
     role: choropleth
     bivariate:
       x: {field: sites_per_10k, title: "Sites per 10,000 people"}
       y: {field: income_k, title: "Median household income ($k)", method: quantile}
 ```
 
+<!-- for: choropleth, comparison, coverage, access, network, site-map -->
 **Other classed looks.** `classification: {method: log}` gives classes of equal ratio (values above zero only) and `head_tail` follows a heavy
 tail (a few very large values: the class count comes from the data, `classes` is the most). A classed lines layer is keyed with line samples; add
 `symbol: {graduated: true}` to draw its classes as wider lines in one colour (`widths_mm: [...]` sets them; MAP-CART-019 checks they can be told
@@ -250,6 +246,7 @@ on a polygon layer of service territories checks they tile the ground (`qa: {ter
 overlaps, gaps such as a city no territory covers, and a territory far sparser than the others (MAP-DATA-012). A layer with `time_field: on_air` (dates,
 years, months, quarters or named periods) can be made into one map per period with `map-atlas` (`by: time`); a single map of one period takes `time: {at: 2026-06}` on the layer (`cumulative: true` for everything up to it).
 
+<!-- for: terrain, art, site-map, coverage -->
 **Rasters, relief and service pictures go on the map as layers too.** All four are read for the map's own window once its extent is known (the
 frame plus a margin, in the map's projection, at the export's pixel size, at most 4,096 px a side) and drawn as embedded pictures placed by their
 box; the build reads the network only for a DEM, a service picture or a population raster, caches each, and a second build is offline.
@@ -316,13 +313,14 @@ GHSL tiles and WorldPop country files are fetched for the window and credited, C
 {a_field | a_m, b_field | b_m}, freq_ghz, k}` on a point layer drawn with `role: lines` (clear and obstructed in two brand colours, with a methods
 sentence naming k, the heights, the DEM's cell size and the bare-earth caveat), and `viewshed {h_m, radius_m}` on a point layer drawn with
 `role: polygons` (the visible ground). Both take `dem: dem.tif`, or use `terrain.source`, or fetch a DEM for the sites' window.
-5.10.0: `water {raster: ref.context.world.imagery.landsat-c2-l2, dates: 2022-07-03/2022-07-11, index: ndwi}` on a polygon layer (a lake's
+`water {raster: ref.context.world.imagery.landsat-c2-l2, dates: 2022-07-03/2022-07-11, index: ndwi}` on a polygon layer (a lake's
 region, a basin) keeps the water inside each polygon: the index read for the window (NDWI, or MNDWI with short-wave infrared, which keeps
 built-up ground out), cells above `threshold` (0) as polygons, patches under `min_area` (0.05 km2) left out, with `water_km2`, its cells and
 `water_km2_seen` (the share the picture covers: a cloud is not dry ground). `raster:` may be a one-band index GeoTIFF (imagery.py fetch
 --product ndwi). Dry ground since a baseline is a `difference` of two water layers.
 
-5.5.0: `palette: brand_neutral` is the short form of `palette: {name: brand_neutral}`, and an unclassed line or point layer honours
+<!-- for: all -->
+`palette: brand_neutral` is the short form of `palette: {name: brand_neutral}`, and an unclassed line or point layer honours
 it. `@brand.accent` is the same colour as `@brand.categorical.0` in the acropolisdocs brand: two classes of one layer that resolve to one colour,
 or closer than 10 apart, raise MAP-CART-044 (and the two largest categories closer than 20 under colour-vision simulation). A layer's
 `legend: {on: false}` leaves it out of the key (as `include: false`). `classification: {measure: true}` says the value is a measure with a unit,
@@ -344,6 +342,7 @@ the profile follows the line leg by leg and the cut on the map lies on it; `exag
 `terrain.source` file fetched from the library is credited to its entry (`terrain.entry`, which compose writes). A US town given as
 `region: {place: "Gilbert, Arizona"}` is its Census place outline, not a circle.
 
+<!-- for: all -->
 A `data step` script reads its files from the environment, never from paths typed into it: `GMAP_STEP_IN`, `GMAP_STEP_OUT` and
 `GMAP_STEP_SIDECAR` are JSON lists of absolute paths in the order given (`json.loads(os.environ["GMAP_STEP_OUT"])`). `--out FILE[:role]`
 names a drawn output (points, lines, polygons, raster, ...) and `--sidecar FILE` one that is not drawn (a stats JSON or CSV); each drawn file
@@ -356,7 +355,7 @@ picture changed asks for a new one and marks the old read stale (`build` says so
 it is now. `brief --title` is a title Claude wrote (the map-text check reads it); `--title-supplied` is the person's own words, kept as
 written.
 
-5.6.0: point labels that crowd (three or more left out within 10 mm of each other, two with `leaders: true` or `stack: true`) are set as a
+point labels that crowd (three or more left out within 10 mm of each other, two with `leaders: true` or `stack: true`) are set as a
 column off the cluster with a leader from each point to its name, and the leaders never cross (`labels: [{layer, field, stack: false}]` keeps
 them dropped); two names at one dot are one label, joined with a middle dot ("Provincetown · Cape Cod"; `merge: false` keeps them apart).
 With a line or point subject, a capital the message does not name is a reference name: its own case, a weight lighter, the muted reference
@@ -372,7 +371,7 @@ Units (5.17.0): a line layer's `symbol.width` is in mm; an area layer's edge `sy
 street word shortened (Street St., Avenue Ave. ...) before being dropped; `labels: [{layer, field, abbreviate: false}]` keeps names whole.
 Areas too small for the sheet and drawn as dots get a key row (`legend: {small_points: false}` on the layer leaves it out).
 
-5.7.0, what a map is: everything within its border. The title and subtitle, the logo, the legend, the locator, the north arrow, the
+what a map is: everything within its border. The title and subtitle, the logo, the legend, the locator, the north arrow, the
 scale bar, callouts, figures and the confidentiality banner are drawn inside the map frame; outside it there is only the credits' small print
 (the sources, the date of production, the projection, a disclaimer or trademark line, "Data as of", and a logo a data licence requires beside
 its credit). An element outside the border is MAP-CART-046 (BLOCK); `elements.title.placement: outside` is the one opt-out (said as INFO).

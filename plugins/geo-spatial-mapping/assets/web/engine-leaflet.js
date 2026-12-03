@@ -40,7 +40,14 @@
       ready();
     };
 
-    E.resetView = function () { map.fitBounds(bounds, { padding: [cfg.padding, cfg.padding], animate: false }); };
+    // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) the first view fits the data closely: the margin is at most 4%
+    // of the map's shorter side, and the fit is taken to a tenth of a zoom (half-zoom steps opened a phone view up to half as wide again)
+    E.resetView = function () {
+      var sz = map.getSize(), phone = sz.x < 640, snap = map.options.zoomSnap;
+      var pd = phone ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(sz.x, sz.y)))) : cfg.padding;
+      if (phone) map.options.zoomSnap = 0.1;
+      try { map.fitBounds(bounds, { padding: [pd, pd], animate: false }); } finally { map.options.zoomSnap = snap; }
+    };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
     E.setView = function (z, lat, lng) { map.setView([lat, lng], z, { animate: false }); };
     E.zoom = function () { return map.getZoom(); };
@@ -159,15 +166,89 @@
       if (def.kind === "polygon") return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
       if (def.kind === "line") {
         var heavy = def.contour && p._i === 1;                          // index contours heavier and darker
-        return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : s.weight) * hs, opacity: op,
+        // 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
+        return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : (p._w || s.weight)) * hs, opacity: op,
                  dashArray: s.dash || null, lineCap: "round" };
       }
       return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.pointWeight || 1, opacity: k };
     }
-    function casingFor(def) {                           // 0.22.0: the print's casing under a data line, a wider line in the land colour
-      var c = def.style.casing, k = factor[def.id] == null ? 1 : factor[def.id];
-      return { color: c.color, weight: c.weight, opacity: c.opacity * k, lineCap: "round", lineJoin: "round", interactive: false };
+    function casingFor(def, f) {                        // 0.22.0: the print's casing under a data line, a wider line in the land colour
+      var c = def.style.casing, k = factor[def.id] == null ? 1 : factor[def.id], p = (f && f.properties) || {};
+      var w = p._w ? c.weight + p._w - def.style.weight : c.weight;       // 5.20.0: as much wider than a graduated line as it is than the plain one
+      return { color: c.color, weight: w, opacity: c.opacity * k, lineCap: "round", lineJoin: "round", interactive: false };
     }
+    // 5.20.0 (run day 2, item 4): a point's shape as the print draws it (summits as triangles): squares, triangles, diamonds and crosses are
+    // small SVG markers of the dot's size, fill and outline; circles stay canvas dots
+    function shapePath(shape, r) {
+      var a = r.toFixed(2), h = (r * 0.5).toFixed(2), t = (r * 0.35).toFixed(2);
+      if (shape === "square") return "M-" + a + ",-" + a + "H" + a + "V" + a + "H-" + a + "Z";
+      if (shape === "triangle") { var b = (r * 1.15).toFixed(2), y = (r * 0.66).toFixed(2); return "M0,-" + b + "L" + b + "," + y + "H-" + b + "Z"; }
+      if (shape === "diamond") { var d = (r * 1.25).toFixed(2); return "M0,-" + d + "L" + d + ",0L0," + d + "L-" + d + ",0Z"; }
+      if (shape === "cross") return "M-" + t + ",-" + a + "H" + t + "V-" + t + "H" + a + "V" + t + "H" + t + "V" + a + "H-" + t + "V" + t + "H-" + a + "V-" + t + "H-" + t + "Z";
+      return null;
+    }
+    function shapeMarker(def, f, ll, o, pane) {
+      var path = shapePath(f.properties._s, o.radius || 4);
+      if (!path) return null;
+      var w = Math.ceil(2 * (o.radius || 4) * 1.4 + 2 * (o.weight || 1) + 2), c = w / 2;
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-' + c + ' -' + c + ' ' + w + ' ' + w + '">' +
+        '<path d="' + path + '" fill="' + o.fillColor + '" fill-opacity="' + (o.fillOpacity == null ? 0.85 : o.fillOpacity) + '" stroke="' + o.color +
+        '" stroke-width="' + (o.weight || 1) + '" stroke-linejoin="round"/></svg>';
+      return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-shape-icon", html: svg, iconSize: [w, w], iconAnchor: [c, c] }), keyboard: false });
+    }
+    // ---- 5.20.0 (run day 1, item 3; decided 2026-12-01): a point layer past 300 points is clustered on a Leaflet page as on MapLibre
+    // (Leaflet.markercluster 2.0.0): numbered circles in the colour of most of their points' class, so the classes still read before the
+    // points stand apart; a click zooms in, and search opens the clustered point
+    var clusterGroups = {};
+    function textOn(hex) {
+      var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(hex || "")), lum = 0.5;
+      if (m) {
+        lum = [m[1], m[2], m[3]].map(function (h) { var v = parseInt(h, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); })
+          .reduce(function (s, v, i) { return s + v * [0.2126, 0.7152, 0.0722][i]; }, 0);
+      }
+      return lum > 0.4 ? tk.label : tk.legend_bg;
+    }
+    function clusterIcon(def) {
+      return function (cl) {
+        var kids = cl.getAllChildMarkers(), n = kids.length, counts = {}, best = def.cluster.fill, bn = 0;
+        kids.forEach(function (mk) {
+          var col = (mk.feature && mk.feature.properties && mk.feature.properties._c) || def.cluster.fill;
+          counts[col] = (counts[col] || 0) + 1;
+          if (counts[col] > bn) { bn = counts[col]; best = col; }
+        });
+        var size = n < 100 ? 26 : n < 1000 ? 32 : n < 10000 ? 42 : 54;
+        var txt = n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
+        var box = document.createElement("div");
+        box.className = "gm-mc";
+        box.setAttribute("style", "width:" + size + "px;height:" + size + "px;background:" + best + ";border-color:" + def.cluster.stroke + ";color:" + textOn(best));
+        box.setAttribute("data-color", best);
+        box.textContent = txt;
+        return L.divIcon({ html: box, className: "gm-mc-icon", iconSize: [size, size] });
+      };
+    }
+    function clusterOf(def, g) {
+      var Group = L.MarkerClusterGroup;
+      if (!def.cluster || def.kind !== "point" || def.time || typeof Group !== "function") return null;
+      var mcg = new Group({ iconCreateFunction: clusterIcon(def), showCoverageOnHover: false, maxClusterRadius: 50, spiderfyOnMaxZoom: true,
+                            zoomToBoundsOnClick: true, chunkedLoading: true, animate: !reduce, removeOutsideVisibleBounds: true });
+      mcg.addLayer(g);
+      clusterGroups[def.id] = mcg;
+      return mcg;
+    }
+    function shown(id) { return clusterGroups[id] || layers[id]; }      // what is on the map for a layer: its cluster group, or the layer
+    E.reveal = function (def, f, done) {
+      var mcg = clusterGroups[def.id], g = layers[def.id], hit = null;
+      if (!mcg || !g || !map.hasLayer(mcg)) return false;
+      g.eachLayer(function (lyr) { if (!hit && lyr.feature === f) hit = lyr; });
+      if (!hit) return false;
+      mcg.zoomToShowLayer(hit, function () { done(); });
+      return true;
+    };
+    E.clusterColors = function (id) {                  // for tests and the read-back: the colours of the clusters on screen
+      var out = [];
+      [].forEach.call(document.querySelectorAll(".gm-mc"), function (el) { out.push(el.getAttribute("data-color")); });
+      return clusterGroups[id] ? out : null;
+    };
     // ---- live service layers (0.15.0): a WMS or a tile template as pictures (no CORS needed), a WFS read once as GeoJSON for the page's area
     function liveErrors(def, lyr) {
       var n = 0;
@@ -213,13 +294,14 @@
             return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-ptr", html: svg, iconSize: [w, w], iconAnchor: [w / 2, w / 2] }),
                                   keyboard: false });
           }
+          if (f.properties && f.properties._s) { var sm = shapeMarker(def, f, ll, o, pane); if (sm) return sm; }
           return L.circleMarker(ll, o);
         }
       };
       if (pane !== "overlayPane") opts.pane = pane;
       if (rend) opts.renderer = rend;
       if (def.kind === "line" && def.style.casing) {
-        var co = { style: function () { return casingFor(def); }, filter: opts.filter, interactive: false };
+        var co = { style: function (f) { return casingFor(def, f); }, filter: opts.filter, interactive: false };
         if (pane !== "overlayPane") co.pane = pane;
         if (rend) co.renderer = rend;
         casings[def.id] = L.geoJSON(data[def.id], co);
@@ -233,7 +315,8 @@
         L.popup({ maxWidth: 280 }).setLatLng(e.latlng).setContent(ctx.popupContent(def, e.layer.feature.properties || {})).openOn(map);
       });
       layers[def.id] = g;
-      if (def.visible) g.addTo(map);
+      var mcg = clusterOf(def, g);
+      if (def.visible) (mcg || g).addTo(map);
       if (liveWfs) {
         fetch(def.url, { credentials: "omit", mode: "cors" }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
           .then(function (j) { if (j && j.features) { g.addData(j); thinLabels(); } })
@@ -241,7 +324,7 @@
       }
     }
     E.setLayerVisible = function (id, on) {
-      var g = layers[id], c = casings[id];
+      var g = shown(id), c = casings[id];
       if (!g) return;
       if (c && on && !map.hasLayer(c)) { c.addTo(map); if (map.hasLayer(g)) { map.removeLayer(g); } }      // the casing goes under
       if (c && !on && map.hasLayer(c)) map.removeLayer(c);
@@ -249,7 +332,7 @@
       if (!on && map.hasLayer(g)) map.removeLayer(g);
       thinLabels();
     };
-    E.isLayerVisible = function (id) { return !!layers[id] && map.hasLayer(layers[id]); };
+    E.isLayerVisible = function (id) { return !!shown(id) && map.hasLayer(shown(id)); };
     // 2.3.0: a story chapter's highlight on a Leaflet page, as MapLibre draws it: on the chapter's layer the features whose chapter list (_hc)
     // holds this chapter are drawn at full strength and the rest faded; every other layer gets the map's own highlight (_hl) back.
     E.storyHighlight = function (i, lid, all) {
@@ -268,7 +351,7 @@
       if (picture(def)) { g.setOpacity(k); return; }                  // a picture's slider is its opacity
       factor[id] = k;
       g.setStyle(function (f) { return styleFor(def, f); });
-      if (casings[id]) casings[id].setStyle(function () { return casingFor(def); });
+      if (casings[id]) casings[id].setStyle(function (f) { return casingFor(def, f); });
     };
     E.setTime = function (i, mode) {
       timeIndex = i; timeMode = mode || "period";

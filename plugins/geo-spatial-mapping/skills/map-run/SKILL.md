@@ -2,7 +2,7 @@
 name: map-run
 description: "Run a map pipeline after confirming its cost: map or web map build, QA, data refresh, format batch, service harvest or refresh, coverage, market, program, network analysis, atlas, library refresh"
 ---
-Start the pipeline the person named. The pipelines are `map-build`, `webmap-build`, `map-qa`, `data-refresh`, `format-batch`, `service-harvest`, `service-refresh`, `coverage-map`, `market-map`, `program-map`, `network-analysis`, `map-atlas-run`, `reference-refresh`, `climate-fetch` (a Copernicus CDS job), `fcc-fetch` (an FCC BDC file over 100 MB), `flythrough` (a video flown over a 3D web page: a draft first, the final after you confirm), `map-evaluate` (grades finished maps from their pictures for improving the plugin, observe only: it never changes a map) and `move-data` (2.6.0: files fetched on the person's computer and staged here, unzipped into the work folder's data/ in one step with sizes and hashes recorded); with no name, list them and ask which.
+Start the pipeline the person named. The pipelines are `map-build`, `webmap-build`, `map-qa`, `data-refresh`, `format-batch`, `service-harvest`, `service-refresh`, `coverage-map`, `market-map`, `program-map`, `network-analysis`, `map-atlas-run`, `reference-refresh`, `climate-fetch` (a Copernicus CDS job), `fcc-fetch` (an FCC BDC file over 100 MB), `flythrough` (a video flown over a 3D web page: a draft first, the final after you confirm), `map-evaluate` (grades finished maps from their pictures for improving the plugin; it never changes a map, and the floor before hand-over is the road's grade step) and `move-data` (2.6.0: files fetched on the person's computer and staged here, unzipped into the work folder's data/ in one step with sizes and hashes recorded); with no name, list them and ask which.
 
 3.7.0: every input a pipeline declares is reachable from the command line: `--page`, `--dataset`, `--request`, `--file-id`, or
 `--input KEY=VALUE`. The confirm token covers the inputs and options only (a flythrough's estimate no longer changes it); when an estimate
@@ -20,7 +20,7 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/modules.py" read <pipeline>       # the pipeline's guide: inputs, options, stages, rules
+python3 "$GMAP_ROOT/scripts/modules.py" read <pipeline>       # the pipeline's guide: inputs, every option, stages, rules (any pipeline, flythrough too)
 python3 "$GMAP_ROOT/scripts/pipelines.py" list                # the pipelines, when the person named none
 ```
 

@@ -9,6 +9,7 @@ Reads a MapSpec with the YAML 1.2 loader (`gmap_common.load_mapspec`), so `on:` 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -46,7 +47,8 @@ ROLES_NEEDING_VALUE = {"choropleth"}
 # 1.13.0: layer keys the code reads that the schema does not list (the schema leaves layers open); anything else is MAP-SPEC-011
 LAYER_KEYS_OUTSIDE_SCHEMA = {"qa", "symbol", "value_field", "title", "provenance", "palette", "popup", "popup_fields", "queryable", "visible", "layout",
                              "home_addresses_reviewed", "texture",   # 3.4.0: texture: true (a layer drawn as texture on purpose)
-                             "certainty", "certainty_note"}          # 5.5.0 (Q-04): observed | modelled | reconstructed
+                             "certainty", "certainty_note",          # 5.5.0 (Q-04): observed | modelled | reconstructed
+                             "why"}                                  # 5.20.0 (audit A5): the reason a layer sets a data default
 LAYER_KEY_HINTS = {"note": "legend.note", "label": "legend.label",
                    "where": "filter: {column, in: [...]} (a file layer; source.where is for a library service layer)", "color": "symbol.color", "colour": "symbol.color", "size": "symbol.size", "width": "symbol.width",
                    "opacity": "symbol.opacity", "max_size": "symbol.max_size", "scale_with": "symbol.scale_with", "shape": "symbol.shape",
@@ -71,7 +73,11 @@ def lint_spec(spec: dict) -> list[dict]:
         schema = json.loads((gc.plugin_root() / "schemas" / "mapspec.schema.json").read_text(encoding="utf-8"))
         for e in sorted(jsonschema.Draft202012Validator(schema).iter_errors(spec), key=lambda e: list(e.path)):
             where = "/".join(str(p) for p in e.path) or "(root)"
-            out.append(finding("MAP-SPEC-001", "BLOCK", f"{where}: {e.message[:160]}", where))
+            msg = f"{where}: {e.message[:160]}"
+            if re.fullmatch(r"layers/\d+/source", where):           # 5.20.0 (audit A7): the refusal says what a valid source looks like
+                msg += ("; a layer source is one of {type: file, path: f.gpkg} (a CSV of points adds x: lon, y: lat), {type: ref, id: ref.ENTRY}, "
+                        "{type: service, ...}, {type: osm, tags: [...]}, {type: geocode, table: ...}, {type: h3, ...} or {cds: {job, variable}}")
+            out.append(finding("MAP-SPEC-001", "BLOCK", msg, where))
     except Exception as ex:  # noqa: BLE001
         hint = " (jsonschema 4.0 or later is needed: run map-doctor --fix)" if isinstance(ex, (ImportError, AttributeError)) else ""
         out.append(finding("MAP-SPEC-001", "BLOCK", f"the MapSpec could not be checked against its schema: {ex}{hint}"))
@@ -114,6 +120,11 @@ def lint_spec(spec: dict) -> list[dict]:
             out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.stroke_width {sw_:g} is in points (about "
                                f"{float(sw_) * 0.3528:.2f} mm, a hairline); a line's symbol.width is in mm. For an edge of {float(sw_):g} mm "
                                f"write about {float(sw_) / 0.3528:.1f}", sw_))
+        sz_ = sym_.get("size")
+        if isinstance(sz_, (int, float)) and not isinstance(sz_, bool) and 0 < float(sz_) < 3 and ly.get("role") in ("points", None):
+            # 015 (5.20.0, run day 1 item 2): `size: 1.6` meant 1.6 mm and drew a 0.56 mm dot
+            out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.size {sz_:g} is in points (about {float(sz_) * 0.3528:.2f} mm "
+                               f"across); for {float(sz_):g} mm write symbol.size_mm: {float(sz_):g} (or size: \"{float(sz_):g} mm\")", sz_))
         sw = (ly.get("symbol") or {}).get("scale_with") if isinstance(ly.get("symbol"), dict) else None
         if sw is not None:                    # 1.13.0: proportional layers on one size scale
             roles = {x.get("id"): x.get("role") for x in layers if isinstance(x, dict)}
@@ -164,7 +175,7 @@ def lint_spec(spec: dict) -> list[dict]:
                              "natural", "stddev", "sd", "quantiles", "fisher_jenks", "unique", "categories", "pretty", "geometric",
                              "equal_count", "equal_counts", "equal_frequency", "count", "nice", "rounded", "round", "even", "even_interval",
                              "geometric_interval", "geo", "log", "log10", "logarithmic", "log_scale", "head_tail", "headtail", "head-tail",
-                             "head_tail_breaks", "ht", "discrete"}
+                             "head_tail_breaks", "ht", "discrete", "auto"}      # 5.20.0 (audit A4): auto, chosen from the data by one rule
             if cm not in from_classify:
                 out.append(finding("MAP-SPEC-003", "BLOCK", f"layer '{ly.get('id')}': unknown classification method '{cm}'", cm))
         # 2.6.0: an H3 source and its roll-up (H-01 to H-03)
@@ -222,6 +233,12 @@ def lint_spec(spec: dict) -> list[dict]:
             w, h = lo.custom_size(tpl)
             for msg in lo.custom_problems(w, h):
                 out.append(finding("MAP-SPEC-005", "BLOCK", msg, tpl))
+        except lo.LayoutError as ex:
+            out.append(finding("MAP-SPEC-005", "BLOCK", str(ex), tpl))
+    elif isinstance(tpl, str) and tpl.startswith("user.template."):          # 5.20.0 (run day 2, platform item 5): a template of the person's own
+        import layout as lo
+        try:
+            lo.load_template(tpl)
         except lo.LayoutError as ex:
             out.append(finding("MAP-SPEC-005", "BLOCK", str(ex), tpl))
     elif tpl and tpl not in ("auto", "auto-social", "auto-slide") and tpl not in template_names():          # 1.5.0: auto is Letter or A-series by country; 2.6.0: auto-social, auto-slide by shape

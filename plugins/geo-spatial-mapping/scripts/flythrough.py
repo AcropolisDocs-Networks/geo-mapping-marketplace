@@ -365,7 +365,19 @@ def keyframe_cameras(n: int, fps: float, tl: dict) -> list[dict]:
         else:
             out.append({"center": c["center"], "zoom": round(c["zoom"] - 1, 4), "pitch": c["pitch"], "bearing": c["bearing"], "fov": c["fov"],
                         "layers": c["layers"], "opacity": c["opacity"]})
+        if c.get("chapter") is not None:                 # 5.20.0 (run day 2, item 5): the beat's highlight is lit (the capture calls storyHighlight)
+            out[-1]["chapter"] = c["chapter"]
     return out
+
+
+def fit_keyframes(tl: dict, size) -> dict:
+    """5.20.0 (run day 2, item 5): a keyframe that carries the box it frames (a story beat's) is fitted again at the video's own size, in the
+    page's zoom terms, so a 1920 x 1080 video frames the beat as the 1280 x 720 timeline did."""
+    ks = tl.get("keyframes") or []
+    if not any(k.get("bbox") for k in ks):
+        return tl
+    return {**tl, "keyframes": [({**k, "zoom": round(zoom_for_bbox(k["bbox"], size) + 1.0, 4)} if k.get("bbox") and not k.get("free") else k)
+                                for k in ks]}
 
 
 def with_layers(cams: list[dict], mode: str, ctx: dict) -> list[dict]:
@@ -406,6 +418,25 @@ def organizations(credits: str) -> str:
     while prev != t:
         prev, t = t, re.sub(r"\s*\([^()]*\)", "", t)
     return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def once_each(credits: str) -> str:
+    """5.20.0 (run day 2, item 5): each credit once. The page's credits corner lists a credit per layer, so a source behind two layers (the
+    county boundaries and the survey both from the U.S. Census Bureau) came into the band twice; a credit another one already says in full
+    is left out too."""
+    parts = [p.strip() for p in re.split(r"\s+·\s+", str(credits or "")) if p.strip()]
+    keep: list[str] = []
+    for p in parts:
+        low = p.lower()
+        if any(low in k.lower() for k in keep):
+            continue
+        inside = [i for i, k in enumerate(keep) if k.lower() in low]      # a shorter credit this one says in full: this one in its place
+        if inside:
+            keep[inside[0]] = p
+            keep = [k for i, k in enumerate(keep) if i == inside[0] or i not in inside]
+        else:
+            keep.append(p)
+    return " · ".join(keep)
 
 
 def fit_credits(credits: str, wh, tokens: dict, title, date_text) -> tuple[str, str | None]:
@@ -453,8 +484,8 @@ def cameras(mode: str, n: int, ctx: dict, *, size, layer: str | None = None, pit
     if mode == "keyframes":
         if not tl or not tl.get("keyframes"):
             raise FlyError("--keyframes needs a timeline with keyframes (keyframes: [{t, camera, target} or {t, center, zoom}])", gc.EXIT_USAGE)
-        return keyframe_cameras(n, fps, tl)
-    v3 = (cfg.get("ml") or {}).get("view3d") or {}
+        return keyframe_cameras(n, fps, fit_keyframes(tl, size))
+    v3 =(cfg.get("ml") or {}).get("view3d") or {}
     p = float(pitch if pitch is not None else v3.get("pitch") or 60.0)
     if mode == "path":
         line, times = line_of(ctx["data"], layer)
@@ -599,6 +630,7 @@ class Capture:
     """One Chromium page in capture mode; frame(cam) jumps, waits for idle, places the marker and returns the PNG bytes."""
 
     def __init__(self, page_html: Path, size, gl: str = "auto", timeout_s: float = 60.0, hooks: dict | None = None):
+        gc.use_plugin_browsers()  # 5.20.0 (run day 2, platform item 4): Chromium from the plugin's folder on Windows
         from playwright.sync_api import sync_playwright
         self.hooks = hooks or {}
         self._pw = sync_playwright().start()
@@ -849,7 +881,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
                              "message": f"the GPU was asked for, but Chromium drew with {renderer}: the frames are right, only slower; "
                                         "check the graphics driver, or use --gl swiftshader to say so"})
         tokens = ctx["cfg"].get("tokens") or {}
-        credits = str(ctx.get("credits") or "").strip()
+        credits = once_each(str(ctx.get("credits") or "").strip())
         title = title if title is not None else str(ctx.get("title") or ctx["cfg"].get("title") or "") or None
         done, skipped, recomposited, times = 0, 0, 0, []
         frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) else {}

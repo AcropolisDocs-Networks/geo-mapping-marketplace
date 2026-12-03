@@ -150,10 +150,34 @@ def load_template(name) -> dict:
     cs = custom_size(name)
     if cs is not None:
         return check_template(custom_template(*cs), template_label(name))
+    if isinstance(name, str) and name.startswith("user.template."):
+        return user_template(name)
     p = gc.plugin_root() / "templates" / f"{name}.yaml"
     if not p.is_file():
         raise LayoutError(f"template '{name}' does not exist; choose one of {', '.join(template_names())}, or custom:WIDTHxHEIGHT in mm")
     return check_template(gc.load_yaml(p), name)
+
+
+def user_template(name: str) -> dict:
+    """5.20.0 (run day 2, platform item 5): a template entry of the person's own (user scope, user.template.*): a built-in template by
+    another name (template.base) or a custom size (template.custom). Used only while it is active (its last check passed on its body)."""
+    import user_sources as us
+    try:
+        e = us.effective(us._load(name))
+    except us.SourceError as ex:
+        raise LayoutError(f"template '{name}': {ex}") from None
+    if e.get("status") != "active":
+        raise LayoutError(f"template '{name}' is your own entry and is not active ({e.get('_src_changed') or e.get('status')}); check it with map-sources test {name}")
+    tp = e.get("template") or {}
+    if tp.get("base"):
+        t = dict(load_template(str(tp["base"])))
+    elif isinstance(tp.get("custom"), dict):
+        t = custom_template(*custom_size({"custom": tp["custom"]}))
+    else:
+        raise LayoutError(f"template '{name}' names neither template.base nor template.custom")
+    t["name"] = name
+    t["user_entry"] = name
+    return check_template(t, name)
 
 
 def check_template(t: dict, name: str) -> dict:
@@ -218,6 +242,74 @@ def apply_layout(tpl: dict, spec: dict, classic: bool = False) -> dict:
 
 def rect_of(region: dict) -> Rect:
     return Rect(region["x"], region["y"], region["x"] + region["w"], region["y"] + region["h"])
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.20.0: one layout resolver
+# 5.20.0 (run day 2, platform item 1): 5.0.0 gave every surface one answer for a default (policy.default_of), but map_render, the sheet and the
+# web frame still wrote their corners in their own code. Every surface now asks here: the corner of an element is the one the MapSpec names,
+# else the standing default's (data/policy.yaml `elements.<el>.position`), else the surface's own fallback below (an element the policy does
+# not name, or a template whose overlays sit outside the map). The sheet's rule for its shared elements (one locator for the sheet, in its band)
+# is kept beside it, so the three surfaces read one table.
+LAYOUT_ELEMENTS = ("title", "legend", "logo", "inset_map", "north_arrow", "scale_bar", "data_table")
+FALLBACK_CORNER = {"title": "upper-left", "legend": "upper-right", "logo": "lower-left", "inset_map": "lower-right", "north_arrow": "upper-right",
+                   "scale_bar": "lower-left", "data_table": "upper-left"}
+OUTSIDE_CORNER = {"legend": "lower-left", "logo": "lower-right", "scale_bar": "lower-right"}     # overlays outside the map (the classic layout)
+SHEET_SHARED = {"extent": "union", "scale": "same", "legend": "each", "locator": "one", "north_arrow": "one", "scale_bar": "one", "sources": "one"}
+SHEET_PLACE = {"logo": "footer", "locator": "band", "legend": "band", "north_arrow": "band", "scale_bar": "band", "title": "band"}
+WEB_EDGE_PX = 8
+
+
+def default_corner(element: str, inmap: bool = True, policy_doc: dict | None = None) -> str:
+    """The standing default corner of one element: policy.yaml's `elements.<element>.position` on an in-map layout, the surface fallback else."""
+    if not inmap and element in OUTSIDE_CORNER:
+        return OUTSIDE_CORNER[element]
+    try:
+        import policy as _pol
+        v = _pol.default_of(f"elements.{element}.position", policy_doc)
+    except Exception:  # noqa: BLE001 - no policy file (a bare checkout): the fallback table, which matches policy.yaml
+        v = None
+    return str(v) if v in CORNERS else FALLBACK_CORNER.get(element, "upper-left")
+
+
+def corner(element: str, els: dict | None = None, inmap: bool = True, policy_doc: dict | None = None) -> tuple[str, bool]:
+    """(corner, locked) for one element. A corner the MapSpec names is kept (locked); `position: auto` starts at the default and may move to a
+    corner with less data under it (0.2.1: defaults always apply, moving is asked for); no position: the default, locked."""
+    cfg = (els or {}).get(element) or {}
+    p = cfg.get("position") if isinstance(cfg, dict) else None
+    d = default_corner(element, inmap, policy_doc)
+    if p == "auto":
+        return d, False
+    return (str(p) if p else d), True
+
+
+def resolve(surface: str = "map", els: dict | None = None, inmap: bool = True, shared: dict | None = None, policy_doc: dict | None = None) -> dict:
+    """The places of every element on one surface: 'map' (the print map), 'sheet' (a comparison sheet or contact sheet) or 'web' (the web
+    frame). -> {element: {corner, locked, from}} and, for a sheet, {element: {..., rule, where}} with the sheet's shared rule beside it."""
+    if surface not in ("map", "sheet", "web"):
+        raise LayoutError(f"unknown layout surface {surface!r}")
+    out = {}
+    for el in LAYOUT_ELEMENTS:
+        c, locked = corner(el, els, inmap, policy_doc)
+        named = isinstance((els or {}).get(el), dict) and (els or {}).get(el, {}).get("position") not in (None, "auto")
+        out[el] = {"corner": c, "locked": locked, "from": "spec" if named else "policy"}
+    if surface == "sheet":
+        sh = {**SHEET_SHARED, **(shared or {})}
+        for el, key in (("inset_map", "locator"), ("legend", "legend"), ("north_arrow", "north_arrow"), ("scale_bar", "scale_bar")):
+            out[el]["rule"] = sh[key]
+            out[el]["where"] = "band" if sh[key] in ("one", "shared") else ("panel" if sh[key] == "each" else "none")
+        out["logo"]["where"] = SHEET_PLACE["logo"]                  # the sheet's logo is in its footer, on the policy's side
+    if surface == "web":
+        out["logo"]["css"] = web_css(out["logo"]["corner"])
+    return out
+
+
+def web_css(corner_name: str, edge_px: int = WEB_EDGE_PX) -> str:
+    """The CSS offsets that put an absolutely placed element in a corner of the web map: lower-left -> 'left:8px;bottom:8px'."""
+    if corner_name not in CORNERS:
+        corner_name = "lower-left"
+    v = "bottom" if corner_name.startswith("lower") else "top"
+    h = "left" if corner_name.endswith("left") else "right"
+    return f"{h}:{edge_px}px;{v}:{edge_px}px"
 
 
 @dataclass

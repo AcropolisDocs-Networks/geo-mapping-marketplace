@@ -1,10 +1,10 @@
 id: ref.boundary.world.country.geoboundaries
 type: boundary
-rev: 3
+rev: 4
 status: active
 title: geoBoundaries (administrative boundaries worldwide)
 summary: Open administrative boundaries (ADM0 to ADM2 and deeper) for every country, each with its source and licence stated per country in the geoBoundaries
-  API; from 1.5.0 the ADM1 and ADM2 of one country are fetched by geoboundaries.py (gbOpen, CC BY 4.0 or more open only).
+  API; from 1.5.0 the ADM1 and ADM2 of one country are fetched by geoboundaries.py (gbOpen, CC BY 4.0 or more open, or the ODbL, credited and carried like OSM from 5.20.0).
 tags:
   geography:
   - world
@@ -41,6 +41,7 @@ tags:
   - T2
   license_class:
   - attribution
+  - share-alike
   quality:
   - community
 use_when:
@@ -49,8 +50,9 @@ use_when:
   ADM1 come from the same API.'
 avoid_when:
 - The map is of the United States; the Census files carry the keys clients use.
-- 'The product goes external without credit: each country''s licence (CC BY 4.0 or an open government licence) is named in the API response and must be
-  followed.'
+- 'The product goes external without credit: each country''s licence (CC BY 4.0, an open government licence or the ODbL) is named in the API response and
+  must be followed.'
+- 'A web page or data export must not pass the boundaries on under other terms: an ODbL country is share-alike, like OpenStreetMap (MAP-LIC-016).'
 distinct_from:
 - ref.boundary.world.state.ne50
 - ref.boundary.world.country.ne110
@@ -67,7 +69,7 @@ delivery:
   tool: geoboundaries
   format: GeoJSON per country and level, linked from the API; cached as GeoParquet with a record (source, licence, year, commit, SHA-256)
   note: 'ref_fetch.py fetch ref.boundary.world.country.geoboundaries --variant nga --level adm1 (alpha-3 code; adm1 or adm2). GET
-    https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/ and read boundaryLicense first: only CC BY 4.0 or more open is used. The download link
+    https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/ and read boundaryLicense first: CC BY 4.0 or more open, or the ODbL (5.20.0), is used, anything else refused. The download link
     is a github.com file kept in Git LFS; where github.com refuses (HTTP 403 in the cloud workspace) the same file is read from media.githubusercontent.com
     (verified 2026-11-10: NGA ADM1, 37 units, CC BY 4.0, GRID3 2022).'
   api: https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/
@@ -85,7 +87,10 @@ license:
   commercial_ok: true
   bulk_ok: true
   attribution_text: Boundaries from geoBoundaries (geoboundaries.org); per-country licence as stated by the API.
-  note: The gbOpen release holds only openly licensed boundaries (CC BY 4.0 or an open government licence per country, named in boundaryLicense).
+  note: 'The gbOpen release holds only openly licensed boundaries (CC BY 4.0, an open government licence or the ODbL per country, named in boundaryLicense).
+    From 5.20.0 an ODbL country is accepted and treated like OpenStreetMap: its credit names the ODbL (Open Database License, ODbL 1.0), the fetched
+    record and the build''s provenance say ODbL-1.0, and a web page or data export that carries its features carries the share-alike notice
+    (MAP-LIC-016, LICENSE-SHARE-ALIKE.txt); a print map is a Produced Work and needs the credit only.'
 maintenance:
   owner: acropolisdocs
   reviewed_on: '2026-11-10'
@@ -106,3 +111,7 @@ maintenance:
     date: '2026-11-10'
     note: 'Fetched by geoboundaries.py (1.5.0, R3-LIB): ADM1 and ADM2 per country, the licence read from each API record (CC BY 4.0 or more open only), the
       LFS file read from media.githubusercontent.com where github.com refuses; verified with NGA ADM1 (37 units, CC BY 4.0).'
+  - rev: 4
+    date: '2026-12-02'
+    note: 'ODbL accepted (decided 2026-12-01): an ODbL country is fetched, credited with the ODbL line and carried with the share-alike notice (MAP-LIC-016)
+      like OSM. Tested with a mocked API record; no ODbL country was fetched live from the build environment.'

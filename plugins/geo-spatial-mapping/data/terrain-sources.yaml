@@ -129,6 +129,17 @@
   licence: Modellicentie Gratis Hergebruik (free reuse with credit)
   credit: Digitaal Vlaanderen
   fetch: the openlidar WFS tile index, then the 500 m LAZ tiles (at most 16 a map), gridded by lidar.py (ground and water points, the lowest a cell); only when named
+- id: usgs-lidar
+  title: USGS 3DEP lidar point clouds (Entwine Point Tiles, usgs-lidar-public)
+  entry: ref.terrain.us.lidar.3dep-ept
+  status: named
+  partial: true
+  coverage: "country:US"
+  native_m: 1
+  surface: bare earth (DTM)
+  licence: public domain
+  credit: USGS 3DEP
+  fetch: '5.20.0: the boundaries index (hobuinc/usgs-lidar), the resource''s ept.json and hierarchy, then the octree nodes that meet the window (LAZ, at most 4,000 nodes and 600 MB a read), gridded by lidar.py; only when named. lidar.py usgs --surface ground+buildings adds building roofs from footprints'
 - id: lantmateriet
   title: Lantmäteriet Markhöjdmodell, 1 m (Sweden)
   entry: ref.terrain.se.dem.lantmateriet-mhm

@@ -84,8 +84,11 @@ def _wkid(srs: str | None) -> str:
     return m.group(1) if m else "4326"
 
 
-def query_params(plan: FetchPlan, *, count_only: bool = False, offset: int = 0, size: int | None = None, fmt: str = "geojson", oid_field: str | None = None) -> dict:
+def query_params(plan: FetchPlan, *, count_only: bool = False, offset: int = 0, size: int | None = None, fmt: str = "geojson", oid_field: str | None = None,
+                 after: tuple | None = None) -> dict:
     p = {"where": plan.cql_filter or "1=1", "outFields": ",".join(plan.properties) if plan.properties else "*", "returnGeometry": "true", "outSR": _wkid(plan.srs), "f": fmt}
+    if after is not None:                              # 5.20.0 (run day 2, item 1): the next page by object id (keyset), not by offset
+        p["where"] = f"({p['where']}) AND {after[0]} > {int(after[1])}"
     if plan.bbox:
         p.update({"geometry": ",".join(str(v) for v in plan.bbox), "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects"})
     if count_only:
@@ -205,6 +208,11 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
     converted: set = set()
     ids: set = set()
     start, n = 0, 0
+    # 5.20.0 (run day 2, item 1): WDPA answered 181 polygons a page against a plan of 2,000 (its transfer limit, not maxRecordCount), and
+    # offset paging then gave two ids on two pages though the order was by objectid. After a short page the rest is asked for by object id
+    # (where ... AND OBJECTID > the last one seen, offset 0), which cannot overlap; a repeat that still comes is left out of the result.
+    keyed = bool(oid) and (not plan.sort_by or (plan.sort_by.split(" ")[0] == oid and "DESC" not in plan.sort_by.upper()))
+    after = high = None
     while True:
         n += 1
         if n > oc.MAX_PAGES:
@@ -217,11 +225,13 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
         key = f"page-{n:04d}.geojson"
         ppath = pdir / key
         rec = (state.get("pages") or {}).get(key)
-        if rec and ppath.is_file() and hashlib.sha256(ppath.read_bytes()).hexdigest() == rec["sha256"] and rec.get("start") == start and rec.get("asked") == want:
+        if rec and ppath.is_file() and hashlib.sha256(ppath.read_bytes()).hexdigest() == rec["sha256"] and rec.get("start") == start and rec.get("asked") == want \
+                and rec.get("after") == after:
             content, purl = ppath.read_bytes(), rec["url"]
             res.resumed_pages += 1
         else:
-            r = oh.read_query(http, url, query_params(plan, offset=start, size=want, fmt=fmt, oid_field=oid), protocol="arcgis", expect="json")
+            r = oh.read_query(http, url, query_params(plan, offset=0 if after is not None else start, size=want, fmt=fmt, oid_field=oid,
+                                                      after=(oid, after) if after is not None else None), protocol="arcgis", expect="json")
             doc = _json(r)
             if fmt == "json":
                 page_dates = list(dict.fromkeys(dates + date_fields(doc)))
@@ -241,30 +251,49 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
         doc = json.loads(content)
         feats = doc.get("features", [])
         exceeded = bool(doc.get("exceededTransferLimit"))
+        got = len(feats)
+        kept, top = [], None
         for f in feats:
             fid = f.get("id")
+            if fid is None and oid:
+                fid = (f.get("properties") or {}).get(oid)
             if fid is not None:
+                if isinstance(fid, (int, float)) and not isinstance(fid, bool):
+                    top = fid if top is None else max(top, fid)
                 if fid in ids:
                     res.duplicates += 1
+                    continue                                   # 5.20.0: a repeat is counted (MAP-SVC-006) and left out of the result
                 ids.add(fid)
-        res.pages.append({"n": n, "path": str(ppath), "count": len(feats), "sha256": hashlib.sha256(content).hexdigest(), "url": purl, "start": start, "asked": want, "exceeded": exceeded})
+            kept.append(f)
+        if len(kept) < got:
+            doc["features"] = feats = kept
+            content = json.dumps(doc, separators=(",", ":")).encode()
+            ppath.write_bytes(content)
+        res.pages.append({"n": n, "path": str(ppath), "count": len(feats), "sha256": hashlib.sha256(content).hexdigest(), "url": purl, "start": start, "asked": want,
+                          "exceeded": exceeded, **({"after": after} if after is not None else {})})
         state.setdefault("pages", {})[key] = res.pages[-1]
         state_p.write_text(json.dumps(state), encoding="utf-8")
         res.received += len(feats)
         if page_fn:
             page_fn(res)
-        if not feats:
+        if not got:
             break
-        if exceeded and len(feats) < want:
-            res.server_limit = len(feats)
-            page = len(feats)
-            res.notes.append(f"the server returned {len(feats)} records and said more remain; paging continues")
-        start += len(feats)
+        if top is not None:
+            high = top if high is None else max(high, top)
+        if exceeded and got < want:
+            res.server_limit = got
+            page = got
+            res.notes.append(f"the server returned {got} records and said more remain; paging continues"
+                             + (f" by {oid} (each page after the last {oid} seen), so pages cannot overlap" if keyed and high is not None and after is None else ""))
+        more = exceeded or (hits is not None and res.received < hits)
+        if keyed and high is not None and (after is not None or (got < want and more)):
+            after = high                                       # 5.20.0: keyset from the first short page on
+        start += got
         if cap is not None and res.received >= cap:
             break
-        if not exceeded and len(feats) < want and hits is None:
+        if not exceeded and got < want and hits is None:
             break
-        if not exceeded and len(feats) < want and hits is not None and res.received >= hits:
+        if not exceeded and got < want and hits is not None and res.received >= hits:
             break
     res.truncated = bool(hits is not None and res.received < hits and not (plan.max_features and res.received >= plan.max_features)) or res.truncated
     if converted:

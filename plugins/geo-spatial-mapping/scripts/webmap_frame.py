@@ -681,6 +681,11 @@ def css(t: dict, width: int = 360) -> str:
     vals = {"bg": t["background"], "label": t["label"], "panel": t["legend_bg"], "line": t["legend_frame"], "frame": t["frame"], "accent": t["emphasis"],
             "ink": ink, "water": t["water"]}
     out = FRAME_CSS.replace("@@w@@", str(int(width)))
+    try:                                         # 5.20.0 (run day 2, platform item 1): the brand mark's corner from the one layout resolver
+        import layout as _lo
+        out = out.replace("#gm-brand{position:absolute;left:8px;bottom:8px}", "#gm-brand{position:absolute;" + _lo.resolve("web")["logo"]["css"] + "}")
+    except ImportError:
+        pass
     for k, v in vals.items():
         out = out.replace(f"@@{k}@@", v)
     assert "@@" not in out
@@ -703,6 +708,7 @@ FRAME_CSS = """
 .gm-ph .gm-logo{flex:none;margin-top:2px}
 .gm-ph-t{flex:1 1 auto;min-width:0}
 .gm-ph h1{margin:0;font-size:17px;line-height:1.3;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media (min-width:1024px){.gm-ph h1{display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}}
 .gm-ph p{margin:2px 0 0;font-size:13px;line-height:1.4}.gm-ph .gm-tagline{font-size:12px;font-style:italic}
 .gm-ph-btns{flex:none;display:flex;gap:2px;margin:-4px -4px 0 0}
 .gm-ib,.gm-rb,.gm-db{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--gm-r);background:transparent;

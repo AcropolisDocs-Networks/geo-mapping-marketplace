@@ -1,0 +1,38 @@
+# 5.20.0 (run day 2, item 4, m.labels-local): admin-1 names in their own country's language where the bundled Natural Earth 10m admin-1
+# (ne_10m_admin1_loc.parquet) gives another language or a misspelling and no name_local. Read by map_plan.admin_unit_name for
+# names.language auto and local, keyed by ISO 3166-2. Natural Earth's own names elsewhere. Hand table; checked against ISO 3166-2 (2026-12-02).
+schema: admin1-local-names/1
+names:
+  # Italy: Natural Earth names the bilingual Aosta Valley in French ("Aoste") and South Tyrol in German; Italian is the country's language
+  IT-AO: "Valle d'Aosta"
+  IT-BZ: Bolzano
+  IT-KR: Crotone
+  IT-OR: Oristano
+  IT-BT: Barletta-Andria-Trani
+  # France: misspelt in the source
+  FR-68: Haut-Rhin
+  FR-77: Seine-et-Marne
+  # Belgium (Wallonia): the French spelling
+  BE-WLG: Liège
+  # Spain: the official names (Law 2/1992, 17 of 1998 and the Galician form)
+  ES-L: Lleida
+  ES-GI: Girona
+  ES-OR: Ourense
+  ES-C: A Coruña
+  # Poland: Natural Earth gives the English adjectives; the voivodeships in Polish
+  PL-SL: Śląskie
+  PL-MA: Małopolskie
+  PL-PK: Podkarpackie
+  PL-DS: Dolnośląskie
+  PL-OP: Opolskie
+  PL-PD: Podlaskie
+  PL-WN: Warmińsko-Mazurskie
+  PL-LB: Lubuskie
+  PL-ZP: Zachodniopomorskie
+  PL-LU: Lubelskie
+  PL-PM: Pomorskie
+  PL-MZ: Mazowieckie
+  PL-LD: Łódzkie
+  PL-KP: Kujawsko-Pomorskie
+  PL-WP: Wielkopolskie
+  PL-SK: Świętokrzyskie

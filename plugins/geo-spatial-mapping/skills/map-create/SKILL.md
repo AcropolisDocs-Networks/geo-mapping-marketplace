@@ -8,7 +8,7 @@ description: >
 # map-create
 
 Turns a request into a finished map (SVG master, PDF, PNG). **Every map takes one road**, and each step prints the rules for the next, so
-the rules arrive with the work: brief, sources, data, compose, draft, build, review.
+the rules arrive with the work: brief, sources, data, compose, draft, build, grade, review.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -24,6 +24,7 @@ python3 "$GMAP_ROOT/scripts/gmap.py" compose               # writes map.yaml fro
 python3 "$GMAP_ROOT/scripts/gmap.py" set <key>=<value> [--layer <id>] [--asked "<their words>"]     # a standing default moves only on the person's word
 python3 "$GMAP_ROOT/scripts/gmap.py" draft                 # lint, two small pictures, the readings, and the cold-read request for a fresh agent
 python3 "$GMAP_ROOT/scripts/gmap.py" build [--formats svg,pdf,png]
+python3 "$GMAP_ROOT/scripts/gmap.py" grade                 # the quality floor before hand-over: fresh agents read it; below the floor it is repaired
 python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was made, in numbers
 ```
 
@@ -51,17 +52,13 @@ python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was mad
 - **Look before you say.** Open the draft and the mute picture and say what the map shows; act on a reading that contradicts the message
   (`message-check`). The cold read is made by a fresh agent that sees only the picture: never answer it yourself. A changed picture needs a new read.
 - `brief --title` is yours (checked), `--title-supplied` theirs; `gmap.py adopt map.yaml` takes a hand-written MapSpec.
+- **Grade before hand-over.** `gmap.py grade` prints reads for new agents; never answer one yourself. Below the floor change only the
+  levers it names (`set ... --repair <criterion>`), build, grade again; an exhausted map goes over with its statement, word for word.
 - **Fix, do not argue.** A BLOCK is a rule the map breaks: change the MapSpec and draft again. Overrides exist only for MAP-CART-001 and
   MAP-CART-010 and only with the person's own written reason.
 
-A MapSpec the person already has builds directly; the build still counts its deviations from the defaults, and reports them without
-putting them back. The whole result is always in `out/<stem>.result.json`.
-
-```bash
-export GMAP_BUILD_TOKEN=$(python3 "$GMAP_ROOT/scripts/env_probe.py" --begin-build --spec map.yaml --value)
-python3 "$GMAP_ROOT/lints/mapspec_lint.py" map.yaml
-python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats svg,pdf,png --digest [--draft] [--strict]
-```
+A MapSpec the person already has comes onto the road with `gmap.py adopt map.yaml`; the build itself (`scripts/build_map.py`) runs through
+`gmap.py build`, never beside the job. The result is in `out/<stem>.result.json`; `gmap.py check` lists every MapSpec problem with its fix.
 
 **A fresh cloud workspace has no map packages**: the build's first line installs them. Elsewhere run `doctor.py --fix --quick` once, first;
 never `pip install -r requirements-dev.txt`. On the person's own computer, ask before installing. In Cowork call `user_settings`
@@ -78,11 +75,7 @@ These are this plugin's reference pages, not skills. A step's rules name the pag
 cannot load them.
 
 ```bash
-GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
-  [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
-GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
+# GMAP_ROOT: the same lines as the first command block of this page (each command runs in a fresh shell, so start with them)
 python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the table
 ```
 
@@ -94,13 +87,13 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 | `classify-and-color`     | for classification methods, class labels, and a count that needs dividing first |
 | `color-accessibility`    | when choosing colours, or a colour or contrast finding needs a fix |
 | `ref-library`            | for the `ref_library.py select` facets and what a library entry carries |
-| `geodata-sources`        | for what the library holds and the gotchas of Census, TIGER, Natural Earth, FCC, HIFLD and OSM data |
+| `geodata-sources`        | for the gotchas of Census, TIGER, Natural Earth, FCC, HIFLD and OSM data |
 | `geo-io`                 | when a file will not read, or needs a layer, encoding or size option |
-| `crs-engine`             | when the data has no CRS or swapped coordinates, or the display projection is chosen by hand |
+| `crs-engine`             | no CRS, swapped coordinates, or a projection chosen by hand |
 | `projections-guide`      | for which projection suits the extent and the job, and datum caveats |
 | `telecom-geo`            | for a site list: columns, sectors, bands, status words, confidential sites |
 | `site-confidentiality`   | before client site points go on a map for an external audience |
-| `basemap-render`         | for a street or terrain tile background on a print map (prepared once; the build then reads it) |
+| `basemap-render`         | a street or terrain tile background on a print map |
 | `tile-licensing`         | before naming any tile provider |
 | `raster-data`            | for a GeoTIFF, hillshade or contour layer |
 | `map-layout`             | when a layout finding moves or drops an element |
@@ -108,14 +101,14 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 | `label-engine`           | when labels collide, drop out or fall below the minimum size |
 | `scalebar-northarrow`    | when the scale bar or north arrow is hidden or flagged |
 | `map-brand`              | when the person names a brand, or a brand finding appears |
-| `provenance-ledger`      | for the source line, the Data and Methods page, a provenance finding, or a file made from a library source (its credit and any logo its terms require) |
+| `provenance-ledger`      | for the source line, the Data and Methods page, or a provenance finding |
 | `map-pdf-publisher`      | when the PDF or PNG step fails, or needs a size or DPI option |
-| `mapspec-reference`      | **before writing or changing a MapSpec**: every field, the roles and symbols, and worked examples |
+| `mapspec-reference`      | a key compose did not write: `read mapspec-reference --for <intent>` |
 | `transit-maps`           | for a transit map from a GTFS feed |
-| `map-ground-global`      | for a metro or city map that needs detailed land and water, and for any map outside the United States |
-| `map-build-options`      | for a layer over 50,000 features, panels and the fit, a style pack, or a 3.7.0 line (stack, strip, Socrata, Spilhaus) |
+| `map-ground-global`      | detailed land and water for a city, and any map outside the US |
+| `map-build-options`      | for a layer over 50,000 features, panels and the fit, a style pack |
 | `map-env-probe`          | when `env_probe.py` stops the build (tier, packages, two editions installed) |
-| `regions`                | **for every map**: the `region:` block |
+| `regions`                | a place that is not a plain name or admin codes |
 | `h3-grids`               | for data on the H3 grid (FCC mobile hexagons) |
 
 ## Rules the builder enforces (so do not work around them)

@@ -87,11 +87,39 @@ def asks_of(spec: dict) -> dict:
     return out
 
 
+def repairs_of(spec: dict) -> dict:
+    """5.20.0: {key: criterion} from the MapSpec's repairs: (gmap.py set --repair)."""
+    return {str(r["set"]): str(r.get("criterion") or "") for r in spec.get("repairs") or [] if isinstance(r, dict) and r.get("set")}
+
+
 def _asked(d: dict, key: str, asks: dict) -> str | None:
     for k in (key, d["id"], *d["keys"], key.rsplit(".", 1)[0], key.split(".")[0]):
         if k in asks and asks[k].strip():
             return asks[k]
     return None
+
+
+def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
+    """5.20.0 (audit A5): a data layer's defaults (policy.yaml layer_defaults): its classification method, class count and palette are chosen
+    from the data unless the layer sets them. One that sets one is counted: asked (an ask names layers.<id>.<key> or the key), reason (the
+    layer's `why:`), else unexplained."""
+    out = []
+    for ly in spec.get("layers") or []:
+        if not isinstance(ly, dict):
+            continue
+        for d in pol.get("layer_defaults") or []:
+            if ly.get("role") not in (d.get("roles") or [ly.get("role")]):
+                continue
+            v = lookup(ly, d["key"])
+            if v is _MISSING or _same(v, d.get("value"), d.get("same") or []):
+                continue
+            key = f"layers.{ly.get('id')}.{d['key']}"
+            words = next((asks[k] for k in (key, d["key"], d["id"]) if k in asks and asks[k].strip()), None)
+            rep = repairs_of(spec).get(key)
+            box, why = ("asked", words) if words is not None else (("repair", f"repair of {rep}") if rep else
+                                                                    (("reason", str(ly["why"])) if str(ly.get("why") or "").strip() else ("unexplained", None)))
+            out.append({"id": d["id"], "key": key, "value": v, "default": d.get("value"), "box": box, "words": why, "says": d.get("says"), "layer": ly.get("id")})
+    return out
 
 
 def intent_sets(spec: dict) -> dict:
@@ -114,17 +142,22 @@ def deviations(spec: dict, policy: dict | None = None) -> dict:
             words = _asked(d, key, asks)
             if words is not None:
                 box = "asked"
+            elif key in repairs_of(spec):
+                box, words = "repair", f"repair of {repairs_of(spec)[key]}"
             elif key in isets and _same(v, isets[key], []):
                 box = "intent"
             else:
                 box = "unexplained"
             items.append({"id": d["id"], "key": key, "value": v, "default": d.get("value"), "box": box, "words": words, "says": d.get("says")})
             break
+    items += layer_deviations(spec, pol, asks)
     free = sorted({f for f in pol.get("free") or [] if _sets_free(spec, f)})
-    counts = {b: sum(1 for i in items if i["box"] == b) for b in ("asked", "intent", "unexplained")}
+    counts = {b: sum(1 for i in items if i["box"] == b) for b in ("asked", "intent", "reason", "repair", "unexplained")}
     counts["free"] = len(free)
     total = len(items)
-    line = (f"deviations from the defaults: {total} (asked {counts['asked']}, intent {counts['intent']}, unexplained {counts['unexplained']}); "
+    line = (f"deviations from the defaults: {total} (asked {counts['asked']}, intent {counts['intent']}, "
+            + (f"reason {counts['reason']}, " if counts["reason"] else "") + (f"repair {counts['repair']}, " if counts["repair"] else "")
+            + f"unexplained {counts['unexplained']}); "
             f"free choices: {counts['free']}")
     ul = [f"{i['key']}: {_show(i['value'])} was not asked for (the default is {_show(i['default'])}: {i['says']})" for i in items if i["box"] == "unexplained"]
     return {"policy_version": pol.get("policy_version"), "items": items, "free": free, "counts": counts, "line": line, "unexplained_lines": ul,
@@ -207,6 +240,17 @@ def enforce(spec: dict, policy: dict | None = None) -> list[dict]:
     for i in dev["items"]:
         if i["box"] != "unexplained":
             continue
+        if i.get("layer") is not None:                     # 5.20.0 (audit A5): a layer's data default goes back to auto
+            ly = next((x for x in spec.get("layers") or [] if isinstance(x, dict) and x.get("id") == i["layer"]), None)
+            sub = i["key"].split(".", 2)[2]
+            if ly is not None:
+                if sub == "palette":
+                    ly.pop("palette", None)
+                else:
+                    _set(ly, sub, "auto") if sub == "classification.method" else _unset(ly, sub)
+            out.append({"key": i["key"], "value": i["value"], "default": "auto", "says": i["says"],
+                        "line": f"{i['key']}: {_show(i['value'])} was not asked for and has no reason (why:); drawn as auto ({i['says']})"})
+            continue
         if i["key"] in isets:
             _set(spec, i["key"], isets[i["key"]])
             back = isets[i["key"]]
@@ -218,6 +262,22 @@ def enforce(spec: dict, policy: dict | None = None) -> list[dict]:
         out.append({"key": i["key"], "value": i["value"], "default": back, "says": i["says"],
                     "line": f"{i['key']}: {_show(i['value'])} was not asked for; drawn as {_show(back)} ({i['says']})"})
     return out
+
+
+def on_build(spec: dict, into: dict | None = None) -> dict:
+    """5.20.0 (run day 2, platform item 2): the standing rules on one loaded MapSpec, the same for every kind of build: a print map
+    (build_map), a web page (webmap.build_page), each panel of a sheet and each page of an atlas. A named intent's settings are written where
+    the MapSpec says nothing, the deviations table is taken, and in enforce mode every unexplained deviation is put back.
+    -> {intent, dev, applies, reverted} (into `into` when given, so a spec_edit closure can hand it back)."""
+    pol = into if into is not None else {}
+    try:
+        pol["intent"] = apply_intent(spec)
+        pol["dev"] = deviations(spec)
+        pol["applies"] = applicability(spec)
+        pol["reverted"] = enforce(spec) if mode() == "enforce" else []
+    except Exception as ex:  # noqa: BLE001 - the rules never stop a build they cannot read
+        pol["error"] = type(ex).__name__
+    return pol
 
 
 def applicability(spec: dict) -> dict:
@@ -241,6 +301,31 @@ def applicability(spec: dict) -> dict:
         out["checks_off"] |= set(row.get("checks_off") or [])
         out["readings_off"] |= set(row.get("readings_off") or [])
     return out
+
+
+def levers(components: list[str], policy: dict | None = None) -> list[str]:
+    """5.20.0 (the quality contract): the MapSpec keys a repair may change for these parts of the tool, in order, without repeats."""
+    lv = (policy or load()).get("levers") or {}
+    return list(dict.fromkeys(k for c in components for k in lv.get(c) or []))
+
+
+def serving(criterion: str, policy: dict | None = None) -> list[dict]:
+    """5.20.0: the defaults (map-wide and per layer) that are there for a criterion (their `serves:`), for the exhausted statement."""
+    pol = policy or load()
+    return [d for d in list(pol.get("defaults") or []) + list(pol.get("layer_defaults") or []) if criterion in (d.get("serves") or [])]
+
+
+def held(key: str, spec: dict, supplied: list[str] | None = None) -> str | None:
+    """Why a repair may not change this key: the person's ask (their words), or text they supplied. None when it is free to change."""
+    asks = asks_of(spec)
+    bare = key[len("layers."):] if key.startswith("layers.") else key
+    for k in (key, bare, bare.split(".")[0], key.rsplit(".", 1)[0]):
+        if k in asks and asks[k].strip():
+            return f'asked: "{asks[k]}"'
+    for t in supplied or []:
+        if key == f"elements.{t}.text":
+            return f"the {t} is the person's own text"
+    return None
 
 
 def intents() -> list[dict]:

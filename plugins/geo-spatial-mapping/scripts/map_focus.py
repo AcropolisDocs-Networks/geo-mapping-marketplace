@@ -27,11 +27,13 @@ import numpy as np
 
 FOCUS_ROLES = ("choropleth", "grid")           # a classed fill that covers a region (a hexbin covers where the samples are, not a region)
 MASK_OPACITY = 0.6
-LIFT_SIGMA_MM = 1.2
-LIFT_OFFSET_MM = (0.6, 0.8)
+# 5.20.0 (run day 1, item 2, both cold reads): the shadow read as a smudge past the outline: 2.4 mm of fade from a 1 mm offset, drawn under the
+# study area too. Now a tight drop (1.2 mm of fade from a 0.75 mm offset) cut to the outside of the outline, so the edge reads lifted
+LIFT_SIGMA_MM = 0.6
+LIFT_OFFSET_MM = (0.45, 0.6)
 LIFT_OPACITY = 0.18
 LIFT_REACH_MM = 2 * LIFT_SIGMA_MM            # how far the shadow fades out past the outline (about two sigma of the blur it stands for)
-LIFT_STEPS = 8
+LIFT_STEPS = 5
 SIMPLIFY_MM = 0.15
 REACH_MM = 6.0                                # 2.3.0: the default reach round a point or line subject
 
@@ -215,6 +217,10 @@ def lift_markup(sheet_area, rect, color: str, opacity: float = LIFT_OPACITY) -> 
     if base.is_empty:
         return ""
     clip = shapely.box(rect.x0, rect.y0, rect.x1, rect.y1)
+    try:                                          # 5.20.0: the shadow only outside the study area (inside it the data draws)
+        clip = clip.difference(shapely.make_valid(sheet_area))
+    except shapely.errors.GEOSException:
+        pass
     a = 1.0 - (1.0 - opacity) ** (1.0 / LIFT_STEPS)
     paths = []
     for i in range(LIFT_STEPS):

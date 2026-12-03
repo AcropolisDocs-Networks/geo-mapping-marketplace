@@ -317,10 +317,17 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
         ol = next((l for l in plan.layers if l.id == o), None)
         how = ("draw it as an outline (symbol: {fill: none})" if ol is not None and ol.kind == "polygon" else
                "draw it thinner (symbol: {width: ...})" if ol is not None and ol.kind == "line" else "draw it smaller (symbol: {size: ...})")
-        fs.append(finding("MAP-STORY-002", "WARN", f"what the map is about ({names}) carries {w['subject_share']:.0%} of the data's visual weight; layer "
-                          f"'{o}' carries {w['heaviest_other_share']:.0%} and draws the eye first. Give '{o}' emphasis: background (30 percent), {how}, "
-                          "or strengthen the subject",
-                          {**w, "suggest": f"emphasis: background on layer '{o}'"}))
+        # 5.20.0 (run day 2, item 6): a layer already at emphasis: background is not told to take it again; the other ways are named
+        already = ol is not None and (str(getattr(ol, "emphasis", "") or "") == "background" or str((getattr(ol, "spec", None) or {}).get("emphasis") or "") == "background")
+        if already:
+            fs.append(finding("MAP-STORY-002", "WARN", f"what the map is about ({names}) carries {w['subject_share']:.0%} of the data's visual weight; layer "
+                              f"'{o}' carries {w['heaviest_other_share']:.0%} and draws the eye first, although it is already at emphasis: background. "
+                              f"{how[:1].upper() + how[1:]}, or strengthen the subject", {**w, "suggest": how}))
+        else:
+            fs.append(finding("MAP-STORY-002", "WARN", f"what the map is about ({names}) carries {w['subject_share']:.0%} of the data's visual weight; layer "
+                              f"'{o}' carries {w['heaviest_other_share']:.0%} and draws the eye first. Give '{o}' emphasis: background (30 percent), {how}, "
+                              "or strengthen the subject",
+                              {**w, "suggest": f"emphasis: background on layer '{o}'"}))
     ls = legend_share(report)
     measures["legend"] = ls
     if ls and (ls["width"] > LEGEND_WIDTH_MAX or ls["area"] > LEGEND_AREA_MAX):

@@ -248,6 +248,32 @@ def restates(a: str, said) -> bool:
     return any(wa <= _credit_words(x) for x in said)
 
 
+_YEAR = re.compile(r"(?<!\d)(1[89]|20)\d{2}(?!\d)")
+
+
+def source_item(s, v) -> str:
+    """5.20.0 (run day 2, items 4 to 6): a source with its vintage, said once. "Derived (summits) from OpenStreetMap ... and OpenStreetMap ..."
+    names each parent once; a vintage the source already says is not added again ("Natural Earth 5.1.2 (5.1.2)", "(Natural Earth 5.1.2)
+    (Natural Earth 5.1.2)"), nor a year after a source that names its own period ("ACS 2019-2023 ... (2025)")."""
+    s = str(s or "").strip()
+    m = re.match(r"^(Derived \([^)]*\) from )(.+)$", s)
+    if m:
+        s = m.group(1) + " and ".join(dict.fromkeys(x.strip() for x in m.group(2).split(" and ")))
+    if not v:
+        return s
+    vs = str(v).strip()
+    norm = lambda x: re.sub(r"\s+", " ", x.lower())
+    if not vs or norm(vs) in norm(s) or (_YEAR.fullmatch(vs) and _YEAR.search(s)):
+        return s
+    return f"{s} ({vs})"
+
+
+def _named_in(a: str, b: str) -> bool:
+    """True when source `a` is said word for word inside source `b` ("NTIA" in "NTIA BEAD Challenge locations")."""
+    na, nb = (re.sub(r"\s+", " ", x.strip().rstrip(".").lower()) for x in (a, b))
+    return na != nb and bool(na) and re.search(r"(?<![\w])" + re.escape(na) + r"(?![\w])", nb) is not None
+
+
 def source_lines(plan) -> list[str]:
     seen, srcs, atts = set(), [], []
     ctx_atts = []
@@ -262,13 +288,20 @@ def source_lines(plan) -> list[str]:
         p = l.provenance
         s = withheld(p.get("source"))
         v = p.get("vintage")
-        item = f"{s} ({v})" if v else str(s)
+        item = source_item(s, v)
         if item and item not in seen:
             seen.add(item)
             srcs.append(item)
         a = p.get("attribution")
         if a and a not in atts:                 # one that repeats a source already named is dropped below, by its key (2.1.0)
             atts.append(a)
+        for t in p.get("tables") or []:         # 5.20.0 (audit A9): the table joined to the layer, whose numbers are what the map shows
+            ti = source_item(withheld(t.get("source")) or "", t.get("vintage"))
+            if ti and ti not in seen:
+                seen.add(ti)
+                srcs.append(ti)
+            if t.get("attribution") and t["attribution"] not in atts:
+                atts.append(t["attribution"])
     base = []
     relief = []
     # 5.19.1 (run day 2, item 4): the detail inset's own relief (IGN RGE ALTI) is credited on the elevation line too
@@ -297,6 +330,7 @@ def source_lines(plan) -> list[str]:
             continue
         kept = [k for k in kept if not restates(k, [x])] + [x]
     srcs = [x for x in srcs if x in kept]
+    srcs = [x for x in srcs if not any(_named_in(x, y) for y in srcs)]      # 5.20.0: "NTIA" beside "NTIA BEAD Challenge locations" (NTIA twice)
     if srcs:
         lines.append("Source: " + "; ".join(srcs) + ".")
     said = [_credit_key(x) for x in srcs + base + relief]
@@ -425,6 +459,10 @@ def required_credit_lines(plan, page: bool = False) -> list[str]:
         a = p.get("attribution")
         if a and lic not in NO_CREDIT_NEEDED and a.rstrip(".") + "." not in out:
             out.append(a.rstrip(".") + ".")
+        for t in p.get("tables") or []:                    # 5.20.0 (audit A9): a joined table's credit, when its licence needs one
+            ta, tl = t.get("attribution"), str(t.get("license") or "").strip().lower()
+            if ta and tl not in NO_CREDIT_NEEDED and ta.rstrip(".") + "." not in out:
+                out.append(ta.rstrip(".") + ".")
     for b in plan.basemap:
         lic_d = (b.get("entry") or {}).get("license") or {}
         a = lic_d.get("attribution_text")

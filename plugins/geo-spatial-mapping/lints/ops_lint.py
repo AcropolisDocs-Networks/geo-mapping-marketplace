@@ -41,7 +41,8 @@ OP_NAMES = ("buffer", "centroid", "representative_point", "clip", "intersect", "
             "dot_density", "density_surface", "flow_lines", "network_nearest", "network_distance", "light_budget",
             "depressions", "trace_downstream", "sample_along", "sea_route",     # 5.5.0: water ops
             "water",                                                            # 5.10.0: water from a water index
-            "class_share")                                                      # 5.12.0 (B4): the share of each class in each area
+            "class_share",                                                      # 5.12.0 (B4): the share of each class in each area
+            "junctions", "orientation")                                         # 5.20.0 (run a test map, item 8): the ops a test map did by hand
 ZONAL_STATS = ("sum", "mean", "min", "max", "count", "majority", "median", "std")
 NEEDS_LAYER = ("clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest", "count_in", "sum_in",
                "population_covered", "coverage_share", "split_by", "reconcile")

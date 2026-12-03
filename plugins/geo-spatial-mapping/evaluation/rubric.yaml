@@ -1,15 +1,26 @@
 # The map evaluator's rubric (2.2.0; the map-evaluate module and docs/geo-mapping-plugin-spec.md describe it).
 #
-# Observe only: nothing that makes a map reads this file (release-gate test test_evaluator_isolation). It is read by scripts/map_evaluate.py
-# alone, and is meant to change (owner decision D3). Version rules (spec 9.1):
-#   major  an area or criterion added or removed, a weight or a limit changed, or a score description changed in meaning
+# 5.20.0: frozen as version 1.0, and it gates (the quality contract, owner decisions of 2026-12-02). Read by scripts/map_evaluate.py alone;
+# the road's grade step (gmap.py grade) receives its verdict through map_evaluate's gate and never reads this file. Version rules (spec 9.1):
+#   major  an area or criterion added or removed, a weight, a limit or the contract changed, or a score description changed in meaning
 #   minor  wording made clearer with no change of meaning
-# Trends are compared only within one major version; re-score the anchor set when it changes (docs/evaluations/anchors/).
+# Trends are compared only within one major version: scores under 0.1 do not compare with 1.0. The anchor set is scored again under 1.0 as
+# the baseline (docs/evaluations/anchors/). A later change to an area, criterion, weight or cap is 2.0.
 #
 # A criterion marked `experimental: true` is scored and shown, but left out of the area medians and the headline numbers.
 
-rubric_version: "0.1"
-status: experimental
+rubric_version: "1.0"
+status: gating
+
+# The quality contract (owner decisions, 2026-12-02). A map below the floor is repaired before it ships, until it clears the floor or the
+# work is exhausted; then it ships with a statement that this is the best the asks allow. The target is judged on first-run scores only.
+contract:
+  floor: {effectiveness: 3.0, craft: 3.0}       # below either, a "does not work" verdict, or a cap: repaired before it ships
+  target: {effectiveness: 4.0, craft: 4.0}      # first runs above this on both: nothing to learn
+  stand_alone_margin: 0.5                       # a first graded read this far clear of the floor on both numbers stands alone
+  passes_near_line: 3                           # otherwise the median of this many graded reads decides, per criterion
+  max_repairs: 2                                # repair passes before the work is called exhausted
+  min_gain: 0.3                                 # a pass that lifts the lower number by less than this ends the repairs
 
 scale:
   5: "Publication grade. A top newspaper or magazine graphics desk, or a national mapping agency, would run it as it is. Nothing a professional editor would change."

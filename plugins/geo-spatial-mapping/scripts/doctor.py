@@ -61,6 +61,7 @@ def check_tools(deps: list[dict]) -> dict:
     have = {d["name"]: d["installed"] for d in deps}
     pdftoppm = shutil.which("pdftoppm")
     chromium = None
+    gc.use_plugin_browsers()                               # 5.20.0 (run day 2, platform item 4): the plugin's Chromium folder on Windows
     try:
         import playwright  # noqa: F401
         chromium = True

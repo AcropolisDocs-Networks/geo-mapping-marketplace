@@ -29,6 +29,9 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 THEMES_FILE = HERE.parent / "library" / "themes.yaml"
 HOST_MODES = {"service": "cloud or computer", "fetch": "cloud or computer", "bundled": "here (shipped with the plugin)", "user-supplied": "a file you bring"}
 CLOUD_BLOCKED = ("overpass", "ohsome", "nominatim", "geofabrik")       # hosts the cloud workspace's egress does not reach (execution-routes.yaml)
+# 5.20.0 (run day 2, item 5): the data tools that read with one of the person's keys, for an entry that names the tool and not the key (the FCC
+# BDC summary was "read for the window from the cloud workspace"; fcc_bdc needs the fcc-bdc key, which is on the person's computer)
+TOOL_KEYS = {"fcc_bdc": "fcc-bdc", "census_query": "census"}
 
 
 def load(path: Path | None = None) -> dict:
@@ -67,7 +70,8 @@ def find(words: str, doc: dict | None = None) -> list[tuple[str, int]]:
         best = 0
         for w in [name.replace("-", " "), *(th.get("words") or [])]:
             w_ = " " + str(w).lower().strip() + " "
-            if w_ in q or (w_.rstrip() + "s ") in q:
+            # 5.20.0 (run day 1, item 2): a plural in -ies ("municipalities" for "municipality") is the word too
+            if w_ in q or (w_.rstrip() + "s ") in q or (w_.rstrip().endswith("y") and (w_.rstrip()[:-1] + "ies ") in q):
                 best = max(best, len(w_.strip()))
         if best:
             out.append((name, best))
@@ -98,7 +102,7 @@ def _regions() -> dict:
 def candidate(e: dict, audience: str | None = None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
-    cred = dl.get("requires_credential") or e.get("requires_credential") or {}
+    cred = dl.get("requires_credential") or e.get("requires_credential") or ({"name": TOOL_KEYS[dl["tool"]]} if dl.get("tool") in TOOL_KEYS else {})
     mode = str(dl.get("mode") or "-")
     eid = str(e.get("id"))
     where = HOST_MODES.get(mode, "-")
@@ -124,16 +128,88 @@ def candidate(e: dict, audience: str | None = None) -> dict:
             "geography": (e.get("tags") or {}).get("geography") or [], "scale": (e.get("tags") or {}).get("scale") or []}
 
 
-def show(name: str, geography: str | None = None, audience: str | None = None, doc: dict | None = None, entries: list[dict] | None = None) -> dict:
+def show(name: str, geography: str | None = None, audience: str | None = None, doc: dict | None = None, entries: list[dict] | None = None,
+         all_places: bool = False) -> dict:
     doc = doc or load()
     th = (doc.get("themes") or {}).get(name)
     if th is None:
         raise KeyError(name)
     ents = entries if entries is not None else _entries()
     mem = [e for e in members(th, ents) if e.get("status") == "active"]
-    here = [candidate(e, audience) for e in mem if _covers(e, geography)]
+    cov = [e for e in mem if _covers(e, geography)]
+    folded = []
+    # 5.20.0 (run day 2, item 5): a theme marked local_first lists its worldwide sources only for a place none of its own sources covers. A
+    # West Virginia map's boundary need listed geoBoundaries, GADM and the disputed lines beside the Census counties.
+    if th.get("local_first") and geography and geography != "world" and not all_places:
+        g0 = geography.lower()
+        own = [e for e in cov if any(g == g0 or g0.startswith(g + "-") for g in (str(x).lower() for x in ((e.get("tags") or {}).get("geography") or [])))]
+        if own:
+            folded = [str(e["id"]) for e in cov if e not in own]
+            cov = own
+    here = [candidate(e, audience) for e in cov]
     return {"theme": name, "says": th.get("says"), "compare": bool(th.get("compare")), "note": th.get("note"), "gap": th.get("gap"),
-            "geography": geography, "candidates": here, "elsewhere": len(mem) - len(here)}
+            "geography": geography, "candidates": here, "elsewhere": len(mem) - len(here) - len(folded), "folded": folded,
+            **({"osm_tags": list(th["osm_tags"])} if th.get("osm_tags") else {})}
+
+
+def osm_tags(name: str, doc: dict | None = None) -> list[str]:
+    """5.20.0 (run day 2, item 4): the OpenStreetMap tags a theme names for osm_fetch (places-names: natural=peak, natural=glacier)."""
+    th = ((doc or load()).get("themes") or {}).get(name) or {}
+    return [str(t) for t in th.get("osm_tags") or []]
+
+
+TIERS = ("world", "national", "regional", "state", "metro", "local")
+
+
+def tier_of_span(km: float | None) -> str | None:
+    """5.20.0 (audit A6): the scale tier of a map from its window's longest side: world, national, regional, state, metro, local."""
+    if km is None:
+        return None
+    return ("world" if km > 8000 else "national" if km > 2500 else "regional" if km > 1000 else "state" if km > 150 else "metro" if km > 15 else "local")
+
+
+def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | None, keys_ready=None, computer_linked: bool = True) -> list[dict]:
+    """5.20.0 (audit A6): the candidates in the order to take them, best first, each with its `score` and `why`: the source made for this
+    place (us-az over us over world), the one drawn at this map's scale (a state map takes 1:500,000 counties, a national map 1:20,000,000;
+    a source whose finest scale is coarser than the map's is put back), one that can be fetched here and now (no key missing, no computer
+    needed when none is linked), one the audience may see, and one the library marks authoritative. Stable: ties keep the library's order."""
+    g = (geography or "").lower()
+    out = []
+    for i, c in enumerate(cands):
+        e = entries.get(c["id"]) or {}
+        tags = e.get("tags") or {}
+        geos = [str(x).lower() for x in tags.get("geography") or []]
+        sc, why = 0.0, []
+        if g and g in geos:
+            sc += 3; why.append(f"made for {g}")
+        elif g and any(g.startswith(x + "-") for x in geos):
+            sc += 2; why.append(f"covers {g.split('-')[0]}")
+        elif "world" in geos:
+            why.append("worldwide")
+        scales = [str(x).lower() for x in tags.get("scale") or []]
+        if tier and scales:
+            ti = TIERS.index(tier) if tier in TIERS else None
+            idx = [TIERS.index(x) for x in scales if x in TIERS]
+            if tier in scales:
+                sc += 3; why.append(f"drawn for a {tier} map")
+                if ti is not None and idx and max(idx) > ti:
+                    sc += 1
+            elif ti is not None and idx and max(idx) < ti:
+                sc -= 3; why.append(f"too coarse for a {tier} map")
+            elif ti is not None and idx and min(idx) > ti:
+                sc -= 1; why.append(f"finer than a {tier} map needs")
+        if not c.get("audience_ok", True):
+            sc -= 10; why.append("not for this audience")
+        if c.get("key") and keys_ready is not None and str(c["key"]).lower() not in keys_ready:
+            sc -= 1; why.append(f"needs the {c['key']} key")
+        if c.get("needs_computer") and not computer_linked:
+            sc -= 2; why.append("needs the person's computer")
+        if c.get("brings_file"):
+            sc -= 2; why.append("a file the person brings")
+        if "authoritative" in [str(x).lower() for x in tags.get("quality") or []]:
+            sc += 0.5
+        out.append((-sc, i, {**c, "score": round(sc, 1), "why": "; ".join(why)}))
+    return [c for _s, _i, c in sorted(out, key=lambda t: (t[0], t[1]))]
 
 
 def check(doc: dict | None = None, entries: list[dict] | None = None) -> dict:

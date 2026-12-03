@@ -515,6 +515,33 @@
         }
       ]
     },
+    "repairs": {
+      "description": "5.20.0 (the quality contract): keys changed to lift a map below the quality floor, each with the criterion it repairs. Written by gmap.py set --repair; a default changed here is counted as a repair, never as unexplained, and is never put back.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "set",
+          "criterion"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "set": {
+            "type": "string",
+            "description": "the MapSpec key changed (layers.<id>.<key> for a layer)"
+          },
+          "criterion": {
+            "type": "string",
+            "pattern": "^[A-Z]+-[0-9]+$",
+            "description": "the rubric criterion the change is for (READ-2)"
+          },
+          "note": {
+            "type": "string",
+            "description": "the grader's repair note it follows, when there was one"
+          }
+        }
+      }
+    },
     "intent": {
       "enum": [
         "site-map",
@@ -1700,7 +1727,9 @@
                     "sample_along",
                     "sea_route",
                     "water",
-                    "class_share"
+                    "class_share",
+                    "junctions",
+                    "orientation"
                   ]
                 },
                 "layer": {
@@ -1998,8 +2027,24 @@
               {
                 "type": "object",
                 "required": [
-                  "column",
-                  "in"
+                  "column"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "in"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "min"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max"
+                    ]
+                  }
                 ],
                 "properties": {
                   "column": {
@@ -2008,6 +2053,14 @@
                   "in": {
                     "type": "array",
                     "minItems": 1
+                  },
+                  "min": {
+                    "type": "number",
+                    "description": "5.20.0: keep the features whose column is at least this number (a numeric filter: summits over 4,000 m are min: 4000); with max, both bounds hold; rows with no number are left out"
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "5.20.0: keep the features whose column is at most this number (inclusive)"
                   }
                 }
               },
@@ -2017,8 +2070,24 @@
                 "items": {
                   "type": "object",
                   "required": [
-                    "column",
-                    "in"
+                    "column"
+                  ],
+                  "anyOf": [
+                    {
+                      "required": [
+                        "in"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "min"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "max"
+                      ]
+                    }
                   ],
                   "properties": {
                     "column": {
@@ -2027,6 +2096,14 @@
                     "in": {
                       "type": "array",
                       "minItems": 1
+                    },
+                    "min": {
+                      "type": "number",
+                      "description": "5.20.0: keep the features whose column is at least this number (a numeric filter: summits over 4,000 m are min: 4000); with max, both bounds hold; rows with no number are left out"
+                    },
+                    "max": {
+                      "type": "number",
+                      "description": "5.20.0: keep the features whose column is at most this number (inclusive)"
                     }
                   }
                 }
@@ -2626,7 +2703,7 @@
         },
         "source": {
           "type": "string",
-          "description": "auto (by coverage: USGS 3DEP in the United States, the national bare-earth model in Canada (canada-mrdem), France (ign-rge-alti), Flanders (flanders-dhmv), Sweden (lantmateriet, with your free Geotorget login), Australia (ga-lidar-5m) and Japan (gsi-japan), ArcticDEM and REMA at the poles, the Copernicus DEM GLO-30 elsewhere, Terrarium last), any of those names, flanders-lidar (the DHMV II point cloud gridded at 1 m, named only), or the path of a DEM GeoTIFF or a LAS or LAZ point cloud (gridded to bare earth; nothing is fetched)"
+          "description": "auto (by coverage: USGS 3DEP in the United States, the national bare-earth model in Canada (canada-mrdem), France (ign-rge-alti), Flanders (flanders-dhmv), Sweden (lantmateriet, with your free Geotorget login), Australia (ga-lidar-5m) and Japan (gsi-japan), ArcticDEM and REMA at the poles, the Copernicus DEM GLO-30 elsewhere, Terrarium last), any of those names, flanders-lidar (the DHMV II point cloud gridded at 1 m, named only), usgs-lidar (5.20.0: a USGS 3DEP point cloud from the public EPT bucket, gridded to bare earth, named only), or the path of a DEM GeoTIFF or a LAS or LAZ point cloud (gridded to bare earth; nothing is fetched)"
         },
         "crs": {
           "type": "string",

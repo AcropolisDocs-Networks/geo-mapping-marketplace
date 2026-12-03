@@ -1040,6 +1040,26 @@ def region_parts(region: str, kind: str) -> tuple[list[str], list[str], str]:
     return [str(cs[c]["iso3"]).lower() for c in reg.countries if c in cs], [], reg.name
 
 
+def service_region_route(entry_id: str, region: str = "") -> dict | None:
+    """5.20.0 (run day 2, item 1): ref_fetch region= on a world data service (WDPA) said MAP-REG-003 "no part this source covers" (it was split by
+    US state); a service is read for a window, so the answer is the entry's request line with the region's box. None for any other entry."""
+    import ref_fetch as rf
+    try:
+        e = rf.find_entry(entry_id)
+    except rf.FetchError:
+        return None
+    bbox = None
+    if region:
+        try:
+            bbox = list(region_of_text(region).geometry.bounds)
+        except Exception:  # noqa: BLE001 - the line is still given, with the box to fill in
+            bbox = None
+    msg = rf.service_route(e, bbox)
+    if not msg:
+        return None
+    return fail("usage", "MAP-SVC-001", msg, **({"bbox": [round(v, 4) for v in bbox]} if bbox else {}))
+
+
 def per_region(region: str, kind: str, call) -> dict:
     """Run a per-partition tool once per part of the region (3.1.0): -> {ok, region, parts: [{part, result}], outside}."""
     import region as region_mod
@@ -1118,7 +1138,7 @@ def ofcom_postcodes_tool(postcodes: str = "", http=None) -> dict:
             "attribution": "Mobile coverage: Ofcom, through its API, used under its API terms."}
 
 
-def basemap_tiles_tool(op: str, spec: str, provider: str = "", style: str = "", zoom: int = 0, detail: str = "", http=None, env=None, sleep=None) -> dict:
+def basemap_tiles_tool(op: str, spec: str, provider: str = "", style: str = "", zoom: int = 0, detail: str = "", http=None, env=None, sleep=None, inset: str = "") -> dict:
     """1.12.0: basemap_render on the person's own computer, where a registered key lives: `plan` says what would be fetched (zoom, tile count,
     the provider's terms), `render` fetches the tiles and writes the composite into the work folder's .geo-mapping/basemaps, where the map
     build finds it. The MapSpec is a file inside the work folder. The answer carries no key and no tile address."""
@@ -1144,11 +1164,17 @@ def basemap_tiles_tool(op: str, spec: str, provider: str = "", style: str = "", 
         tier = "T1"
     kw = {"tier": tier if tier in br.CAPS else "T1", "provider": provider or None, "style": style or None, "zoom": int(zoom) if zoom else None,
           "detail": detail or None, "env": env}
+    if inset:
+        if inset != "detail":
+            return fail("usage", "MAP-SVC-001", "inset is detail (the tiles of elements.detail.basemap) or left out")
+        kw["inset"] = "detail"                  # 5.20.0: the detail inset's own tile ground, for its window and width
     try:
         if op == "plan":
             return br.public_plan(br.plan_render(p, **kw))
         s = gc.load_mapspec(p)
         key = (s.get("basemap") or {}).get("prepared_as") or s.get("id") or "map"
+        if inset:
+            key = f"{s.get('id') or 'map'}-detail"
         out = root / "basemaps" / re.sub(r"[^A-Za-z0-9_.-]+", "-", str(key))
         r = br.render(p, http=http, outroot=out, **kw, **({"sleep": sleep} if sleep else {}))
     except Exception as ex:  # noqa: BLE001 - a MapSpec that cannot be planned is the answer, not a crash of the server
@@ -1262,6 +1288,22 @@ def osm_history_tool(op: str, filter_: str, bbox: str = "", polygon: str = "", t
             dest = gc.outputs_dir() / dest
         return osm.history(op, filter_, bbox=bbox or None, polygon=polygon or None, time_=time_, out=dest, http=http)
     except osm.OsmError as ex:
+        return _tool_fail(ex)
+
+
+def wikidata_fetch_tool(query: str, limit: int = 0, out: str = "", confirm: bool = False, http=None) -> dict:
+    """5.20.0 (run day 2, item 3): a SPARQL SELECT to the Wikidata Query Service (wikidata.py). Without confirm: the query as it will be sent
+    (LIMIT added or capped), the host and the User-Agent. With confirm=true: one GET, written to out (or WORK_FOLDER/data/wikidata/)."""
+    import hashlib
+    import wikidata as wd
+    try:
+        if not confirm:
+            return {**wd.plan(query, limit or None), "next": "show the person the query and call again with confirm=true"}
+        dest = Path(out) if out else gc.data_dir("wikidata") / f"wikidata_{hashlib.sha256(query.encode()).hexdigest()[:12]}.gpkg"
+        if not dest.is_absolute():
+            dest = gc.data_dir("wikidata") / dest
+        return wd.fetch(query, dest, limit=limit or None, http=http)
+    except wd.WikidataError as ex:
         return _tool_fail(ex)
 
 
@@ -1411,6 +1453,22 @@ def located(res: dict, folder: Path) -> dict:
         if assumed:
             out["vm_path_assumed"] = (f"no connected folders were shared by the app, so {folder.name} is taken as the connected folder; if you connected "
                                       "a folder above it, the file is under $HOME/mnt/<that folder's name>/ with the rest of its path")
+            # 5.20.0 (run day 1, items 1-3): the folders above the work folder, each as the mount it would be, so the next step can try them
+            # (`ls` the first that exists) instead of the one guess; GMAP_CONNECTED_FOLDER names the connected folder when the app sends none
+            p0 = places.get("path") or next((x for x in (places.get("files") or []) if x), None)
+            if p0:
+                cands = []
+                try:
+                    tail = Path(str(res.get("path") or "")).resolve().relative_to(folder.resolve()) if res.get("path") else Path(p0["relative_path"])
+                except (OSError, ValueError):
+                    tail = Path(p0["relative_path"])
+                base = folder.resolve()
+                for _ in range(4):
+                    cands.append(f"$HOME/mnt/{base.name}/{tail.as_posix()}")
+                    if base.parent == base or not base.parent.name:
+                        break
+                    tail, base = Path(base.name) / tail, base.parent
+                out["vm_path_candidates"] = cands
     return out
 
 
@@ -1422,7 +1480,8 @@ def vm_mount_of(folder: Path) -> tuple[Path, bool]:
     except OSError:
         return Path(folder), True
     best = None
-    for r in ROOTS.get("folders") or []:
+    told = [x for x in (os.environ.get("GMAP_CONNECTED_FOLDER") or "").split(os.pathsep) if x.strip()]    # 5.20.0: the person's own word
+    for r in list(ROOTS.get("folders") or []) + told:
         try:
             root = Path(r).resolve()
             f.relative_to(root)
@@ -1629,6 +1688,17 @@ def source_export_tool(entry_ids: str, out: str) -> dict:
         return fail("usage", "MAP-SRC-003", "give entry_ids (comma-separated) and out (a file path for the pack)")
     try:
         return us.export(ids, Path(out))
+    except us.SourceError as ex:
+        return _src({"ok": False, "findings": ex.findings})
+
+
+def source_propose_tool(entry_id: str, out: str = "") -> dict:
+    """5.20.0 (run day 2, platform item 7): one tested source proposed for the shipped library, as a file for the maintainer."""
+    import user_sources as us
+    if not str(entry_id or "").strip():
+        return fail("usage", "MAP-SRC-003", "give entry_id (one of your sources)")
+    try:
+        return _src(us.propose(entry_id.strip(), Path(out) if str(out or "").strip() else None))
     except us.SourceError as ex:
         return _src({"ok": False, "findings": ex.findings})
 

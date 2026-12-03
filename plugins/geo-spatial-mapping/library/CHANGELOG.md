@@ -2,6 +2,20 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-02
+
+- `ref.basemap-provider.carto-positron` rev 8: Keyless public tiles for web pages (decided 2026-12-01, 100 Item Map Build run day 1, item 3): provider.keyless_url_template is CARTO's public raster address (a.basemaps.cartocdn.com/{light_all|dark_all|rastertiles/voyager}/{z}/{x}/{y}.png, the form CARTO's basemap-styles page and Leaflet's providers list give), credited "© OpenStreetMap contributors, © CARTO"; a browser-class key is still used when registered, a secret key stays host-side for print. style_aliases take positron, voyager and dark-matter. The keyless address was not fetched from the cloud workspace (CARTO is not reachable there).
+- `ref.boundary.us.county.cb` rev 4: Scale tags narrowed to national and regional (1:20,000,000), so a state map ranks the 1:500,000 counties first and MAP-CART-012 warns when this one is drawn finer.
+- `ref.boundary.world.country.geoboundaries` rev 4: ODbL accepted (decided 2026-12-01): an ODbL country is fetched, credited with the ODbL line and carried with the share-alike notice (MAP-LIC-016) like OSM. Tested with a mocked API record; no ODbL country was fetched live from the build environment.
+- `ref.boundary.world.protected.wdpa` rev 3: Column labels (5.20.0, run day 1, items 1 and 3): delivery.column_labels names each column for a web page's popups (Designation (English), IUCN category), which printed the raw names before.
+- `ref.infrastructure.us-az.road.adot-functional-system` rev 1: Draft (5.20.0, the roads theme's gap). Written from the item name; nothing about the layer was verified live. Active only after its terms are read and source_add and source_test succeed from the person's computer.
+- `ref.public-service.world.wikidata` rev 2: A fetch route (5.20.0): delivery is a service read by wikidata_fetch (data server) and scripts/wikidata.py (cloud), with the host, User-Agent and caps declared here. Tested with mocked answers only; the endpoint was not reached from the build environment on this date.
+- `ref.statistic.us.acs5.broadband` rev 2: A measure block (field, unit, the value derived) so gmap.py compose joins the table to its paired boundary as a choropleth.
+- `ref.statistic.us.acs5.computers` rev 2: A measure block (field, unit, the value derived) so gmap.py compose joins the table to its paired boundary as a choropleth.
+- `ref.statistic.us.acs5.median-income` rev 2: A measure block (field, unit, the value derived) so gmap.py compose joins the table to its paired boundary as a choropleth.
+- `ref.statistic.us.broadband.fcc-bdc-summary` rev 4: A measure block (speed_100_20, keyed by geography_id) so gmap.py compose joins the summary to its paired boundary as a choropleth.
+- `ref.terrain.us.lidar.3dep-ept` rev 1: Draft (5.20.0): the bucket address is the one a Tempe tower map read by hand on 2026-11-25; lidar.py usgs (index, hierarchy, nodes, ground+buildings) is tested with mocked answers only, not live from the build environment.
+
 ## 2026-12-01
 
 - `ref.boundary.world.protected.wdpa` rev 2: A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer.

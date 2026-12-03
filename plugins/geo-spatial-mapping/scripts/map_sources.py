@@ -245,7 +245,12 @@ def _window(spec: dict, tpl: dict | None, layer: dict, loaded: dict, base: Path)
         if len(b) != 4 or not (b[0] < b[2] and b[1] < b[3]):
             raise _plan_error(f"layer '{layer['id']}': source.bbox is four numbers, west, south, east, north in degrees", gc.EXIT_USAGE)
         return _round_out(b), "source.bbox"
-    mode = ext.get("mode", "fit_layers")
+    # 5.20.0 (run day 2, item 5): a map with a region: is framed by it (as map_plan frames it), so a service layer is read for the region's
+    # window. "West Virginia" in the brief and the MapSpec, and the build still asked for a bbox for the BEAD layer.
+    reg = mp._BUILD.get("region")
+    mode = ext.get("mode", "region" if reg is not None else "fit_layers")
+    if mode == "region" and reg is not None:
+        return frame_window(reg.frame_bounds, tpl, pad), f"the map's region ({reg.name})"
     if mode == "bbox" and ext.get("bbox"):
         return frame_window(ext["bbox"], tpl, pad), "the map extent (bbox)"
     if mode == "place":

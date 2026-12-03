@@ -1,6 +1,6 @@
 id: ref.statistic.us.acs5.broadband
 type: statistic
-rev: 1
+rev: 2
 status: active
 title: ACS 5-year estimates, internet subscriptions (table B28002)
 summary: 'Households by presence and type of internet subscription (B28002): no subscription, broadband of any type, cellular, cable/fiber/DSL, satellite.'
@@ -53,6 +53,13 @@ join:
   type: string
   width: 5
   note: The API returns state and county as separate columns; build the county GEOID as state + county (2 + 3 characters), keeping leading zeros.
+measure:            # 5.20.0 (audit A1): what compose draws from this table by default
+  field: no_broadband_pct
+  derive: {no_broadband_pct: "(B28002_001E - B28002_004E) / B28002_001E * 100"}
+  label: Households without a broadband subscription
+  unit: '%'
+  kind: rate
+  key: GEOID
 delivery:
   mode: service
   tool: census_query
@@ -94,3 +101,6 @@ maintenance:
   - rev: 1
     date: '2026-11-10'
     note: 'New (1.3.0, R1-ACS): fetched by variable with census_query (API with a key, else the table-based Summary File); MOEs and CVs carried.'
+  - rev: 2
+    date: '2026-12-02'
+    note: A measure block (field, unit, the value derived) so gmap.py compose joins the table to its paired boundary as a choropleth.

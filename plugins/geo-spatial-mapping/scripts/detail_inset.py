@@ -85,6 +85,14 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
     import map_plan as mp
     import map_render as mr
     import sheet
+    edit, w_mm, h_mm = sub_spec(plan, cfg, legend_w)
+    sub = mp.prepare(str(plan.spec_path), mode=plan.mode, brand=plan.brand, template=plan.tpl_name, spec_edit=edit, direct_labels=False)
+    return _draw(plan, cfg, sub, w_mm, h_mm, mr, atlas, sheet)
+
+
+def sub_spec(plan, cfg: dict, legend_w: float | None = None):
+    """(the edit that makes the detail's own MapSpec from the map's, its width in mm, its height in mm). 5.20.0: split from for_map, so
+    basemap_render prepares the inset's tile ground for the same window and width the inset is drawn at."""
     from pyproj import Transformer
     box = window(plan, cfg)
     if str(cfg.get("width") or "") == "legend" and legend_w:
@@ -129,7 +137,51 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
                     ly["symbol"] = {**(ly.get("symbol") or {}), "opacity": float(cfg["opacity"])}
         if isinstance(cfg.get("basemap"), dict):
             sp["basemap"] = copy.deepcopy(cfg["basemap"])
-    sub = mp.prepare(str(plan.spec_path), mode=plan.mode, brand=plan.brand, template=plan.tpl_name, spec_edit=edit, direct_labels=False)
+    return edit, w_mm, h_mm
+
+
+def tile_window(spec_path, *, legend_w: float | None = None) -> dict:
+    """5.20.0: the window and width a tile basemap inside `elements.detail` is fetched for, as basemap_render.spec_extent gives a
+    map's: {merc, wgs84, width_mm, map_id, display_crs, spec (the detail's MapSpec, its basemap the detail's)}. The map is planned as the build
+    plans it, then the detail's own MapSpec, so the composite covers what the inset draws, at the width it prints at (its zoom is chosen for
+    that width, not the map's). Raises DetailError when the map has no detail with a tile basemap."""
+    import map_plan as mp
+    import gmap_common as gc
+    from pathlib import Path
+    from pyproj import Transformer
+    spec0 = gc.load_mapspec(Path(spec_path))
+    cfg = ((spec0.get("elements") or {}).get("detail") or {})
+    bm = cfg.get("basemap") if isinstance(cfg, dict) else None
+    if not isinstance(bm, dict) or str(bm.get("provider") or "none") in ("none", "bundled"):
+        raise DetailError("the MapSpec has no elements.detail with a tile basemap (elements.detail.basemap: {provider: ...})")
+    plan = mp.prepare(str(spec_path))
+    edit, w_mm, h_mm = sub_spec(plan, cfg, legend_w)
+    spec_d: dict = {}
+
+    def edit_bundled(sp: dict) -> None:
+        edit(sp)
+        spec_d.update(copy.deepcopy(sp))
+        sp["basemap"] = {"provider": "bundled"}             # planned on the bundled ground: the tiles are what is being prepared
+    sub = mp.prepare(str(spec_path), spec_edit=edit_bundled, direct_labels=False)
+    wins = [mp.plan_visible_pad(sub)]
+    try:                                                    # and the window at the inset's own shape, as it is drawn
+        wins.append(tuple(float(v) for v in lo.Frame.fit(lo.Rect(0.0, 0.0, w_mm, h_mm), sub.extent, 0.0).visible))
+    except Exception:  # noqa: BLE001 - the planned window alone
+        pass
+    win = (min(w[0] for w in wins), min(w[1] for w in wins), max(w[2] for w in wins), max(w[3] for w in wins))
+    if sub.crs != "EPSG:3857":
+        win = mp.box_to_crs(win, sub.crs, "EPSG:3857")
+        if win is None:
+            raise DetailError(f"the detail's window in {sub.crs} has no Web Mercator image")
+    t = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
+    lo_, la_ = t.transform([win[0], win[2]], [win[1], win[3]])
+    pw = bm.get("print_width_mm")
+    width = max(10.0, min(float(pw), w_mm)) if pw else w_mm
+    return {"merc": tuple(win), "wgs84": (min(lo_), min(la_), max(lo_), max(la_)), "width_mm": width, "map_id": spec_d.get("id") or sub.spec["id"],
+            "display_crs": sub.crs if sub.crs != "EPSG:3857" else "EPSG:3857", "spec": spec_d, "h_mm": h_mm}
+
+
+def _draw(plan, cfg: dict, sub, w_mm: float, h_mm: float, mr, atlas, sheet) -> dict:
     sub.tpl = sheet.bare_template(plan.tpl, w_mm, h_mm)
     local = lo.Rect(0.0, 0.0, w_mm, h_mm)
     frame = lo.Frame.fit(local, sub.extent, 0.0)
@@ -167,7 +219,17 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
     vis = frame.visible
     den = (r.report.get("scale") or {}).get("ratio")
     return {"figure": fig, "window": tuple(float(v) for v in vis), "findings": findings, "credit_layers": credit_layers, "credit_basemap": credit_basemap,
-            "notes": [f"detail inset '{title}': {w_mm:g} x {h_mm:g} mm" + (f" at {den}" if den else "") + ", its window outlined on the map"]}
+            "notes": [f"detail inset '{title}': {w_mm:g} x {h_mm:g} mm" + (f" at {den}" if den else "") + ", its window outlined on the map"] + tile_notes(cfg, sub)}
+
+
+def tile_notes(cfg: dict, sub) -> list[str]:
+    """5.20.0: a detail whose own basemap names a tile provider and drew the bundled ground says how its tiles are prepared."""
+    bm = cfg.get("basemap") if isinstance(cfg.get("basemap"), dict) else {}
+    prov = str(bm.get("provider") or "none")
+    if prov in ("none", "bundled", "pmtiles", "protomaps") or any(b.get("kind") == "tiles" for b in sub.basemap):
+        return []
+    return [f"detail inset: its '{prov}' tiles are not prepared for its window; basemap_render.py render --spec <map>.yaml --inset detail "
+            "fetches them for the inset's window at the width it prints at (basemap_tiles with inset: detail on the computer); the bundled ground is drawn"]
 
 
 def title_lines(title: str, room_mm: float, pt: float) -> tuple[list[str], float, bool]:

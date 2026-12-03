@@ -233,6 +233,8 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
                                        "the MapLibre page reads it); the bundled basemap is used", e["id"]))
         return out
     styles = pr.get("styles") or []
+    # 5.20.0 (run day 1, item 3): a style may be named as the provider names it to people (positron, voyager, dark-matter)
+    style = (pr.get("style_aliases") or {}).get(str(style).lower(), style) if style else style
     style = style or (styles[0] if styles else None)
     if styles and style not in styles:
         out.update(ok=False)
@@ -241,15 +243,22 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
     key = None
     auth = None
     block = credential_block(e)
+    # 5.20.0 (run day 1, item 3; decided 2026-12-01): a provider whose public tiles need no key (CARTO's basemaps) draws a web page from them,
+    # credited as its entry says; a browser-class key of the person's own is still used when registered, and a secret one stays host-side
+    keyless = pr.get("keyless_url_template") if purpose == "web" else None
     if block:
         import credentials as cr
         cname = block.get("name")
         store = creds if creds is not None else cr.Store()
-        registered = _safe(lambda: store.get(cname))
+        unreadable: list = []
+        registered = _safe(lambda: store.get(cname), unreadable)
         if registered:
             try:
                 res = cr.resolve(f"cred:{cname}", store=store, host=(hosts_of(tpl) or [None])[0], block=block, purpose="page" if purpose == "web" else "request")
             except cr.CredentialError as ex:
+                if keyless and ex.rule == "MAP-CRED-011":
+                    return _keyless(out, e, pr, style, f"your {cname} key is secret class, so it stays off the page; the page draws {e.get('title')}'s public "
+                                    f"tiles, which need no key (a browser-class key, map-credentials add {cname} --class browser, is used when you register one)")
                 out.update(ok=False)
                 out["findings"] += [{**f, "detail": f.get("detail") or e["id"]} for f in ex.findings]
                 if ex.rule == "MAP-CRED-011":
@@ -267,6 +276,13 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
         else:
             name = key_env(e["id"])
             key = (env.get(name) or "").strip() or None
+            if not key and keyless:
+                return _keyless(out, e, pr, style, f"{e.get('title')}: the page draws the provider's public tiles, which need no key"
+                                + (f" (your {cname} key could not be read here: {unreadable[0]})" if unreadable else ""))
+            if not key and unreadable:                       # 5.20.0: a key that is there but cannot be read is not "none is registered"
+                out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')}'s key {cname} could not be read here ({unreadable[0]}), so the bundled "
+                                               f"basemap is used. Check it with /{cr._prefix()}:map-credentials check {cname}", name))
+                return out
             if not key:
                 out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')} needs a key and none is registered, so the bundled basemap is used. Register your own: "
                                                f"/{cr._prefix()}:map-credentials add {cname}" + (" --class browser (a key the provider makes for web pages, restricted to your domain)" if purpose == "web" else "")
@@ -310,11 +326,28 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
     return out
 
 
-def _safe(fn):
+def _safe(fn, why: list | None = None):
     try:
         return fn()
-    except Exception:  # noqa: BLE001 - an unreadable credential folder is the same as none registered
+    except Exception as ex:  # noqa: BLE001 - an unreadable credential folder holds no usable key; 5.20.0: `why` keeps the reason
+        if why is not None:
+            why.append(f"{type(ex).__name__}: {str(ex)[:80]}")
         return None
+
+
+def _keyless(out: dict, e: dict, pr: dict, style: str | None, note: str) -> dict:
+    """5.20.0 (run day 1, item 3): the provider's public tiles for a web page, no key in the address (provider.keyless_url_template; a style
+    whose public path differs is in keyless_style_paths, Voyager's rastertiles/voyager), with the entry's credit."""
+    tpl = pr["keyless_url_template"]
+    url = tpl.replace("{style}", (pr.get("keyless_style_paths") or {}).get(style) or style or "")
+    lic = e.get("license") or {}
+    out.update(mode="tiles", url=url, hosts=hosts_of(tpl), style=style, key_used=False, keyless=True,
+               attribution=pr.get("attribution_html") or lic.get("attribution_text"), attribution_text=lic.get("attribution_text"),
+               max_zoom=min(int(pr.get("keyless_max_zoom") or pr.get("max_zoom", MAX_ZOOM_CAP)), MAX_ZOOM_CAP), min_zoom=max(0, int(pr.get("min_zoom", 0))),
+               tile_size=int(pr.get("tile_size", 256)), zoom_offset=int(pr.get("zoom_offset", 0)), title=e.get("title"), license=lic.get("class"),
+               redistribute_ok=lic.get("redistribute_ok"), wordmark=bool(pr.get("wordmark_required")))
+    out["findings"].append(finding("MAP-WEB-011", "INFO", note, e["id"]))
+    return out
 
 
 def public_view(r: dict) -> dict:

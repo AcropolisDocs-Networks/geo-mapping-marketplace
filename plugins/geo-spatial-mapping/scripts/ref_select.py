@@ -36,7 +36,7 @@ W_DEPRECATED = -4
 W_PREFERRED_DETAIL = 2
 
 # What a requested scale prefers.
-PREFERRED_DETAIL = {"world": "generalized", "national": "generalized", "regional": "generalized", "state": "generalized",
+PREFERRED_DETAIL = {"world": "generalized", "national": "generalized", "regional": "generalized", "state": "simplified",   # 5.20.0 (audit A6): a state map takes 1:500,000
                     "metro": "detailed", "local": "detailed", "site": "detailed"}
 # An avoid_for term close to (but not equal to) the request: a near miss, penalized and cautioned, not excluded.
 NEAR_MISS = {"site": ("site-precision", "engineering-grade", "parcel-level"), "local": ("site-precision", "parcel-level")}

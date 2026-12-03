@@ -1,6 +1,6 @@
 id: ref.boundary.world.protected.wdpa
 type: boundary
-rev: 2
+rev: 3
 status: active
 title: World Database on Protected Areas (WDPA, Protected Planet), by map window
 summary: 'National parks, reserves, marine protected areas and other protected and conserved areas of every country, as polygons with their designation, IUCN
@@ -45,6 +45,10 @@ delivery:
   geometry: polygon
   columns: [site_id, site_pid, site_type, name_eng, name, desig, desig_eng, desig_type, iucn_cat, realm, rep_area, gis_area, status, status_yr, gov_type, own_type,
     mang_auth, iso3]
+  column_labels: {site_id: Site ID, site_pid: Site part ID, site_type: Site type, name_eng: Name (English), name: Name, desig: Designation,
+    desig_eng: Designation (English), desig_type: Designation type, iucn_cat: IUCN category, realm: Realm, rep_area: Reported area (km²),
+    gis_area: GIS area (km²), status: Status, status_yr: Status year, gov_type: Governance type, own_type: Ownership type,
+    mang_auth: Management authority, iso3: Country (ISO3)}
   request: service_query.py fetch --profile unep-wcmc-wdpa --protocol arcgis --layer ProtectedSites/The_World_Database_of_Protected_Areas/FeatureServer/1 --bbox=W,S,E,N
     [--generalize-m 100]
   note: 'WDPA_poly_latest on UNEP-WCMC''s server, updated monthly. Sites known only as a point are in layer 0 of the same service. The world file is a 4 GB
@@ -99,3 +103,7 @@ maintenance:
   - rev: 2
     date: '2026-12-01'
     note: 'A short credit form (5.18.0): license.attribution_short, printed only when the full citation will not fit the footer.'
+  - rev: 3
+    date: '2026-12-02'
+    note: 'Column labels (5.20.0, run day 1, items 1 and 3): delivery.column_labels names each column for a web page''s popups (Designation (English), IUCN
+      category), which printed the raw names before.'

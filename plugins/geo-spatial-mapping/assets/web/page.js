@@ -57,19 +57,22 @@
       var h = document.createElement("strong"); h.textContent = String(p[def.popup.title]); box.appendChild(h);
     }
     var dl = document.createElement("dl");
+    // 5.20.0 (run day 1, items 1 and 3): each field under its label (popup.labels, the library's column labels, or the name read out), and
+    // no class row when the field it classes is already listed
+    var lab = def.popup.labels || {};
     (def.popup.fields || []).forEach(function (f) {
       if (f === def.popup.title || p[f] == null) return;
-      var dt = document.createElement("dt"); dt.textContent = f.replace(/_/g, " ");
+      var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
       var dd = document.createElement("dd"); dd.textContent = String(p[f]);
       dl.appendChild(dt); dl.appendChild(dd);
     });
-    if (p._k) {
-      var dt2 = document.createElement("dt"); dt2.textContent = "class";
+    if (p._k && def.popup.classRow !== false) {
+      var dt2 = document.createElement("dt"); dt2.textContent = "Class";
       var dd2 = document.createElement("dd"); dd2.textContent = p._k;
       dl.appendChild(dt2); dl.appendChild(dd2);
     }
     if (def.time && cfg.time && p._t != null && p._t >= 0 && cfg.time.labels[p._t] != null) {
-      var dt3 = document.createElement("dt"); dt3.textContent = "period";
+      var dt3 = document.createElement("dt"); dt3.textContent = "Period";
       var dd3 = document.createElement("dd"); dd3.textContent = cfg.time.labels[p._t];
       dl.appendChild(dt3); dl.appendChild(dd3);
     }
@@ -345,14 +348,43 @@
         });
         res.hidden = !list.length;
       };
+      // 5.20.0 (run day 1, item 3): the place found is marked, a ring in the emphasis colour that follows the map, until the next search or a
+      // click on the map (at a world page's deepest zoom the point was one dot of many); a clustered point is opened out of its cluster first
+      var foundEl = null, foundLL = null;
+      var placeFound = function () {
+        if (!foundEl || !foundLL || foundEl.hidden) return;
+        var q = E.project(foundLL[0], foundLL[1]);
+        foundEl.style.transform = "translate(" + Math.round(q.x - 15) + "px," + Math.round(q.y - 15) + "px)";
+      };
+      var showFound = function (lng, lat) {
+        var host = document.getElementById("gm-map");
+        if (!host || !E.project) return;
+        if (!foundEl) {
+          foundEl = document.createElement("div");
+          foundEl.id = "gm-found"; foundEl.className = "gm-found"; foundEl.setAttribute("aria-hidden", "true");
+          host.appendChild(foundEl);
+          if (E.onRender) E.onRender(placeFound);
+          if (E.onMove) E.onMove(placeFound);
+          if (E.onMapClick) E.onMapClick(function () { foundEl.hidden = true; });
+        }
+        foundLL = [lng, lat]; foundEl.hidden = false; placeFound();
+      };
       var go = function (it) {
         res.hidden = true;
         if (it.f) {
           var bb = bboxOf(it.f.geometry), pt = it.f.geometry.type === "Point";
-          if (pt) E.goTo({ lng: bb[0], lat: bb[1], zoom: 12 }); else E.goTo({ bbox: bb, maxZoom: 9 });
-          if (cfg.controls.popups && it.def.popup && !(F && F.claimFeature(it.def, it.f.properties || {}))) E.popup((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, popupContent(it.def, it.f.properties || {}));
+          var cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
+          var openIt = function () {
+            showFound(cx, cy);
+            if (cfg.controls.popups && it.def.popup && !(F && F.claimFeature(it.def, it.f.properties || {}))) E.popup(cx, cy, popupContent(it.def, it.f.properties || {}));
+          };
+          if (pt && E.reveal && E.reveal(it.def, it.f, openIt)) return;            // Leaflet: zoomed until its cluster opens, then marked
+          var pz = it.def.cluster && it.def.cluster.pointsZoom ? it.def.cluster.pointsZoom : 0;
+          if (pt) E.goTo({ lng: bb[0], lat: bb[1], zoom: Math.max(12, pz) }); else E.goTo({ bbox: bb, maxZoom: 9 });
+          openIt();
         } else {
           E.goTo({ lng: it.lng, lat: it.lat, zoom: it.zoom || 12 });
+          showFound(it.lng, it.lat);
         }
       };
       inp.addEventListener("input", function () {

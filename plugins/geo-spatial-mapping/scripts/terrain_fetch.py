@@ -170,7 +170,7 @@ CHAINS = {"relief": ("3dep",) + NATIONAL + POLAR_SOURCES + ("copernicus", "terra
 # registered (cred:earthdata); without it the chain passes it over with an INFO and goes on to Terrarium. A relief picture names it with
 # terrain.source: nasadem.  # profiles, line of sight: bare earth first, a surface model last
 SOURCE_NAMES = ("auto", "3dep", "terrarium", "copernicus", "canada-mrdem", "gsi-japan", "ga-lidar-5m", "ign-rge-alti", "flanders-dhmv", "flanders-lidar",
-                "lantmateriet", "arcticdem", "rema", "gebco", "nasadem", "opentopography")
+                "lantmateriet", "arcticdem", "rema", "gebco", "nasadem", "opentopography", "usgs-lidar")     # 5.20.0: the 3DEP point clouds, named only
 FULL_SHARE = 0.995
 SEAM_PX = 2
 

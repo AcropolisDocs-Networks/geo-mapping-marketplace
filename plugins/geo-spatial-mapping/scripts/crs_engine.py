@@ -55,6 +55,8 @@ def datum_for(cx: float, cy: float) -> tuple[str, str]:
     America, WGS 84 elsewhere. ETRS89, GDA2020 and SIRGAS 2000 agree with WGS 84 within a metre at map scale, so they are written on GRS80."""
     for (x0, y0, x1, y1), part, name in DATUMS:
         if x0 <= cx <= x1 and y0 <= cy <= y1:
+            if name == "NAD83" and not in_nad83_area(cx, cy):
+                continue        # 5.20.0 (run day 1, item 1): Costa Rica's LAEA was written +datum=NAD83; NAD83 is the US's and Canada's datum
             return part, name
     return "+datum=WGS84", "WGS 84"
 

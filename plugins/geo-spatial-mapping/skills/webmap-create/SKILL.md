@@ -33,11 +33,7 @@ project, where the build reads them. Without it the plan warns MAP-BRAND-017 and
 These are this plugin's reference pages, not skills: read one with the line below when its row applies. The Skill tool cannot load them.
 
 ```bash
-GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
-  [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
-GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
+# GMAP_ROOT: the same lines as the first command block of this page (each command runs in a fresh shell, so start with them)
 python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the table
 ```
 
@@ -65,11 +61,12 @@ Exit codes are the same as `map-create`: 0 built, 3 a BLOCK finding, 2 a request
 once, before anything else. It installs what a map needs in one pip step, wheels first, within 10 minutes (1.2.0); never `pip install -r
 requirements-dev.txt`, which brings the test stack. On the person's own computer, ask before installing.
 
-1. **The same road as every map (5.0.0)**, as in `map-create`: `gmap.py brief` (intent `explore`), `sources`, `data`, `compose` write the MapSpec.
+1. **The same road as every map (5.0.0)**, as in `map-create`: `gmap.py brief` (intent `explore`, `--kind web`), `sources`, `data`, `compose`; `gmap.py build`.
 2. **Decide the page's audience.** `audience:` says who opens the page (`internal`, `external`, `regulatory`, `any`). An unstated audience is treated as public.
    The audience decides which tile providers may be used and whether a confidential layer may go on the page at all.
 3. **Pick the background** (read `tile-provider-registry`). The default is `basemap: {provider: bundled}`: country, admin-1 (state or province) and lake outlines that ship with the plugin.
-   A tile provider (`carto-positron`, `maptiler`) is used only with the person's own **browser-class** key, restricted to their domain and registered with
+   `carto-positron` (styles positron, voyager, dark-matter) needs no key on a page: it draws CARTO's public tiles with the CARTO and OpenStreetMap credit.
+   Another tile provider (`maptiler`) is used only with the person's own **browser-class** key, restricted to their domain and registered with
    `/geo-spatial-mapping:map-credentials add <provider> --class browser --confirm-restricted`; otherwise the page falls back to the bundled background
    (MAP-WEB-015 says how to add one). A `secret`-class key is never written into a page (MAP-CRED-011). Never ask for a key in the chat and never write one into the spec.
 4. **Leave the frame at its defaults** (read `webmap-controls`, the `webmap.frame` reference). The page has one panel (title, then the Story,

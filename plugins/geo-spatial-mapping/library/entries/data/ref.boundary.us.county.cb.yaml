@@ -1,6 +1,6 @@
 id: ref.boundary.us.county.cb
 type: boundary
-rev: 3
+rev: 4
 status: active
 title: US counties, generalized (Census cartographic boundary)
 summary: Generalized county polygons for national, regional, and state thematic maps.
@@ -26,7 +26,6 @@ tags:
   scale:
   - national
   - regional
-  - state
   detail:
   - generalized
   audience:
@@ -106,3 +105,6 @@ maintenance:
   - rev: 3
     date: '2026-11-02'
     note: Adds join.pattern so the join check can tell a numeric code from a postal abbreviation.
+  - rev: 4
+    date: '2026-12-02'
+    note: Scale tags narrowed to national and regional (1:20,000,000), so a state map ranks the 1:500,000 counties first and MAP-CART-012 warns when this one is drawn finer.

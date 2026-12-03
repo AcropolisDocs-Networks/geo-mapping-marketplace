@@ -45,6 +45,8 @@ Two classes: `secret` (the default) never leaves the request made on the person'
 person has restricted to their domain, and is the only kind that may go into a page. `GEO_MAPPING_KEY_<PROVIDER>` (for example `GEO_MAPPING_KEY_CARTO_POSITRON`)
 in the person's environment is still read as a fallback for the command line only; the desktop app's processes do not see it. The plugin never asks for a
 key in the chat, never writes one into a spec or a log, and never prints one. A key in a page is readable by anyone who has the page.
+A provider whose entry gives `provider.keyless_url_template` (CARTO) needs no key on a web page: the page draws its public tiles with the entry's credit,
+a browser-class key is used when one is registered, and a secret key stays on the computer for printed maps (5.20.0).
 
 ## Tell the person
 

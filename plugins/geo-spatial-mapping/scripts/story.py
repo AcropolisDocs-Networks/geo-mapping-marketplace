@@ -418,7 +418,11 @@ def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, en
             cam = {"center": [float(v["center"][0]), float(v["center"][1])], "zoom": float(v["zoom"])}
         else:
             b = r["bbox"]
-            cam = {"center": [round((b[0] + b[2]) / 2, 6), round((b[1] + b[3]) / 2, 6)], "zoom": round(float(fly.zoom_for_bbox(b, size)), 2)}
+            # 5.20.0 (run day 2, item 5): a keyframe's zoom is in the page's terms (MapLibre's plus one); zoom_for_bbox gives MapLibre's, so
+            # the first beat framed twice the region (the state small in the middle). The box goes with it, so the flythrough fits it again
+            # at the video's own size
+            cam = {"center": [round((b[0] + b[2]) / 2, 6), round((b[1] + b[3]) / 2, 6)], "zoom": round(float(fly.zoom_for_bbox(b, size)) + 1.0, 2),
+                   "bbox": [float(x) for x in b]}
         cam["pitch"] = float(v.get("pitch") or 0.0)
         cam["bearing"] = float(v.get("bearing") or 0.0)
         if i:

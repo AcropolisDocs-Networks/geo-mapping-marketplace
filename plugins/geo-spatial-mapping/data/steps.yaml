@@ -1,8 +1,10 @@
 # The road every map takes (5.0.0), step by step: what each step is for, the rules that hold in it, and the reference pages to read when a
 # rule names one. `gmap.py rules STEP` prints a step; every gmap command ends with the next step's lines, so the rules arrive with the work.
+# 5.20.0 (audit B2, B5): a step's rules are printed in full the first time a job reaches it, then as one line (gmap.py rules STEP prints them
+# again). `read:` is a list, or a mapping keyed by intent: `all` for every map, then each intent's own pages, so a map reads what it needs.
 # The standing defaults themselves are in policy.yaml; these lines say how to work, not what the defaults are.
 steps_version: 1
-order: [brief, sources, data, compose, draft, build, review]
+order: [brief, sources, data, compose, draft, build, grade, review]
 
 steps:
   brief:
@@ -37,7 +39,13 @@ steps:
       - "Shape data with an op (geo_analyze.py ops lists them): clip, buffer, spatial_join, dissolve, hexbin, voronoi, viewshed, network_distance and the rest."
       - "When no op does it, write the script and run it as a registered step (data step): its inputs and outputs are recorded, the layer keeps its provenance, and the step is listed as a candidate op."
       - "Inspect a file the person brought (geo-inspect) before it is mapped."
-    read: [geo-io, crs-engine, raster-data, telecom-geo, site-confidentiality]
+    read:
+      all: []
+      site-map: [telecom-geo, site-confidentiality]
+      coverage: [telecom-geo, site-confidentiality]
+      network: [telecom-geo]
+      terrain: [raster-data]
+      when: "geo-io when a file will not read, crs-engine when it has no CRS, raster-data for a GeoTIFF"
   compose:
     says: "The MapSpec, written from the defaults, the intent, the brief, the asks and the data. Then the design choices that are yours."
     command: "gmap.py compose   then   gmap.py set <key>=<value> [--layer <id>] [--asked \"<their words>\"]"
@@ -47,7 +55,20 @@ steps:
       - "A rate or share per area is a choropleth; a count is divided first, or drawn as symbols or dots. Colours are brand tokens, never a hex value."
       - "The title is subject-led and in Title Case; the subtitle adds one thing. Read map-text before writing either."
       - "A default changed with no ask is put back by the build and said in one line. If the person does want it, add their words: gmap.py set <key>=<value> --asked \"...\"."
-    read: [mapspec-reference, cartography-principles, classify-and-color, color-accessibility, map-text, map-brand, projections-guide, map-build-options, transit-maps, h3-grids, map-ground-global, basemap-render]
+    read:
+      all: [map-text]
+      choropleth: [classify-and-color, color-accessibility]
+      comparison: [classify-and-color, color-accessibility]
+      coverage: [classify-and-color, telecom-geo]
+      site-map: [label-engine]
+      network: [telecom-geo]
+      transit: [transit-maps]
+      terrain: [projections-guide, basemap-render]
+      access: [classify-and-color]
+      explore: [map-build-options]
+      story: [message-check]
+      art: [map-brand, basemap-render]
+      when: "mapspec-reference --for <intent> when you write a key compose did not (modules.py read mapspec-reference --for choropleth); h3-grids for a hex grid, map-ground-global for a world or ocean map"
   draft:
     says: "Look before you say: a small picture, its readings, and what a stranger reads in it."
     command: "gmap.py draft   then, when the draft says so, the cold read by a fresh agent and   gmap.py cold --answer <file>"
@@ -66,10 +87,21 @@ steps:
       - "Say the deviations line: what was asked, what the intent set, and anything that was put back to its default."
       - "From the cloud workspace hand back the map files only."
     read: [provenance-ledger, map-pdf-publisher, map-qa]
+  grade:
+    says: "The quality floor before hand-over: fresh agents grade the finished map; below the floor it is repaired, then it ships."
+    command: "gmap.py grade   then each read by a NEW agent and   gmap.py grade --save <read> --answer <file>   (repairs: gmap.py set <key>=<value> --repair <criterion>)"
+    rules:
+      - "Every read is made by a fresh agent from the prompt the step prints, and nothing else. The agent that builds never grades and never tells a reader what the map is about."
+      - "Above the floor it ships as it is; below the target is not polished in the session. The target is judged on the first run only."
+      - "Below the floor: change only the levers the step names, each with --repair <criterion>; never a key an ask holds or text the person wrote. Build, then grade again."
+      - "When the step says the work is exhausted, hand the map over with its statement, word for word."
+      - "With no way to start a fresh agent here: gmap.py grade --none, and say at hand-over that the map was not graded."
+    read: []
   review:
-    says: "How the map was made, in numbers; then how it reads, graded by fresh agents after the fact."
+    says: "How the map was made, in numbers: the road, the drafts and blocked drafts, the quality the grade step found."
     command: "gmap.py review   then   /map-trace"
     rules:
       - "The road numbers come from the job's own record. Give them as they are."
-      - "The picture is graded by the map trace, after the map is finished, by agents that did not make it. A grade never changes the map in hand."
+      - "The quality numbers are the grade step's: first-run and shipped, with the repairs made. Give them as they are; a map that shipped below the floor carries its statement."
+      - "The map trace reads the whole session afterwards; it does not grade a map the grade step already graded."
     read: []

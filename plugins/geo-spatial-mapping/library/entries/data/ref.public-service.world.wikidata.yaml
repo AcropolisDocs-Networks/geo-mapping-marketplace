@@ -1,6 +1,6 @@
 id: ref.public-service.world.wikidata
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: Wikidata SPARQL query service
 summary: 'The Wikidata Query Service answers SPARQL over Wikidata: place ids, coordinates (P625), populations, administrative hierarchies and external ids,
@@ -50,11 +50,27 @@ avoid_when:
 pairs_with:
 - ref.gazetteer.world.place.geonames
 delivery:
-  mode: user-supplied
-  format: 'JSON or CSV from a SPARQL GET (format=json or Accept: text/csv), read as a table or as points from the P625 coordinate'
+  mode: service
+  protocol: sparql
+  tool: wikidata_fetch
+  format: 'SPARQL JSON results (format=json), written as a GeoPackage of points from the P625 coordinate (Point(lon lat) WKT), or a CSV when the answer
+    has no coordinate column; a record beside it (query, host, User-Agent, rows, SHA-256)'
+  api:
+    host: query.wikidata.org
+    requests:
+    - method: GET
+      path: /sparql
+    user_agent: geo-spatial-mapping/{version} (read-only map data client; Wikidata SPARQL via wikidata_fetch)
+    limits:
+      sequential: true
+      timeout_s: 60
+      default_limit: 1000
+      max_limit: 10000
+      retries: 3
   note: 'GET https://query.wikidata.org/sparql?query=<urlencoded SPARQL>&format=json (verified 2026-11-04 with a one-row query). Caps: 60 s per query, 5
-    parallel queries, and a User-Agent naming the tool; a LIMIT clause on every query. Convert the result with geo-convert (coordinate column as ''Point(lon
-    lat)'' WKT).'
+    parallel queries, and a User-Agent naming the tool; a LIMIT clause on every query. 5.20.0: fetched by the data server''s wikidata_fetch tool, or in
+    the cloud by scripts/wikidata.py fetch --query-file Q.rq --out data/wikidata/X.gpkg (plan first): the User-Agent above, a LIMIT added or capped
+    (1,000 by default, 10,000 at most), 60 s, one query at a time, a 429 tried again after Retry-After at most three times, points from P625.'
   columns:
   - item
   - itemLabel
@@ -88,3 +104,7 @@ maintenance:
   - rev: 1
     date: '2026-11-04'
     note: Verified the SPARQL endpoint with a one-row query (HTTP 200, 2026-11-04) and recorded the public caps.
+  - rev: 2
+    date: '2026-12-02'
+    note: 'A fetch route (5.20.0): delivery is a service read by wikidata_fetch (data server) and scripts/wikidata.py (cloud), with the host, User-Agent and
+      caps declared here. Tested with mocked answers only; the endpoint was not reached from the build environment on this date.'

@@ -121,10 +121,17 @@ def prepare_svg(svg_text: str) -> tuple[str, list[str]]:
     split = 0
     for p in list(root.iter(f"{ns}path")):
         d = p.get("d") or ""
-        if d.count("M") < 2 or _filled(p):
+        if d.count("M") < 2:
             continue
         parts = [m for m in re.split(r"(?=M)", d) if m.strip()]
         if len(parts) < 2 or len(parts) > 4000:
+            continue
+        # 5.20.0 (run day 2, item 6): a filled path of small round or square marks (a line's end nodes, lines too short to draw, point
+        # symbols) is split too, a mark a path, each marked as a dot: the pen sets each one down as it reaches it. It was one path whose
+        # outlines were traced mark by mark, so a line's end showed as a dot before the line was drawn. Other filled paths (areas with holes)
+        # stay whole.
+        dots = _filled(p) and all(_mark_size(m) is not None for m in parts)
+        if _filled(p) and not dots:
             continue
         par = p.getparent()
         i = par.index(p)
@@ -133,10 +140,28 @@ def prepare_svg(svg_text: str) -> tuple[str, list[str]]:
             q.set("d", part)
             if p.get("id"):
                 q.set("id", f"{p.get('id')}-{k}")
+            if dots:
+                q.set("data-gm-dot", "1")
             par.insert(i + k, q)
         par.remove(p)
         split += 1
     return etree.tostring(root, encoding="unicode"), layers
+
+
+DOT_MAX_MM = 6.0
+
+
+def _mark_size(part: str) -> float | None:
+    """The size of one closed mark of svg_draw.symbol_paths (a circle of two arcs, or a square of h/v steps), or None for anything else."""
+    m = re.fullmatch(r"\s*M\s*[-0-9.eE]+[ ,]+[-0-9.eE]+\s*a\s*([0-9.eE]+)[ ,].*[zZ]\s*", part, re.S)
+    if m:
+        s = 2 * float(m.group(1))
+    else:
+        m = re.fullmatch(r"\s*M\s*[-0-9.eE]+[ ,]+[-0-9.eE]+\s*h\s*([-0-9.eE]+)\s*v\s*([-0-9.eE]+)\s*h\s*[-0-9.eE]+\s*[zZ]\s*", part)
+        if not m:
+            return None
+        s = max(abs(float(m.group(1))), abs(float(m.group(2))))
+    return s if s <= DOT_MAX_MM else None
 
 
 def _filled(el) -> bool:
@@ -193,6 +218,52 @@ function toRoot(e, x, y){
   const m = rootInv.multiply(e.getCTM());
   return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f, Math.hypot(m.a, m.b)];
 }
+// 5.20.0 (run day 2, item 6): the box a line is seen in: the sheet, cut by every clip-path on the way up (the map frame's clip). A ground
+// drawn from the world's coastlines spent the first tenth of the video on lines outside the frame: a blank sheet, the pen off the map.
+const clipCache = new Map();
+function clipBox(e){
+  let box = [vb.x, vb.y, vb.x + vb.width, vb.y + vb.height];
+  for (let a = e; a && a !== svg; a = a.parentElement){
+    const m = /url\(\s*["']?#([^)"']+)/.exec((a.getAttribute && a.getAttribute('clip-path')) || '');
+    if (!m) continue;
+    const key = a;
+    let cb = clipCache.get(key);
+    if (cb === undefined){
+      cb = null;
+      const c = svg.getElementById(m[1]);
+      if (c && c.getAttribute('clipPathUnits') !== 'objectBoundingBox'){
+        for (const k of c.children){
+          let b; try { b = k.getBBox(); } catch(_) { continue; }
+          if (!(b.width > 0 && b.height > 0)) continue;
+          const p0 = toRoot(a, b.x, b.y), p1 = toRoot(a, b.x + b.width, b.y + b.height);
+          const r = [Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1])];
+          cb = cb ? [Math.min(cb[0], r[0]), Math.min(cb[1], r[1]), Math.max(cb[2], r[2]), Math.max(cb[3], r[3])] : r;
+        }
+      }
+      clipCache.set(key, cb);
+    }
+    if (cb) box = [Math.max(box[0], cb[0]), Math.max(box[1], cb[1]), Math.min(box[2], cb[2]), Math.min(box[3], cb[3])];
+  }
+  return box;
+}
+const inBox = (b, x, y, pad) => x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad;
+// the stretch of a line that is seen: [from, to] along its length (sampled), or null when none of it is
+function seenSpan(e, len, box, pad){
+  const b = bbox(e), p0 = toRoot(e, b.x, b.y), p1 = toRoot(e, b.x + b.width, b.y + b.height);
+  if (inBox(box, Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), pad) && inBox(box, Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1]), pad)) return [0, len];
+  if (Math.max(p0[0], p1[0]) < box[0] - pad || Math.min(p0[0], p1[0]) > box[2] + pad || Math.max(p0[1], p1[1]) < box[1] - pad || Math.min(p0[1], p1[1]) > box[3] + pad) return null;
+  const n = Math.max(8, Math.min(160, Math.ceil(len * p0[2] / 1.5)));
+  let i0 = -1, i1 = -1;
+  for (let i = 0; i <= n; i++){
+    const q = e.getPointAtLength(len * i / n), r = toRoot(e, q.x, q.y);
+    if (inBox(box, r[0], r[1], pad)){ if (i0 < 0) i0 = i; i1 = i; }
+  }
+  if (i0 < 0) return null;
+  const inside = (l) => { const q = e.getPointAtLength(l), r = toRoot(e, q.x, q.y); return inBox(box, r[0], r[1], pad); };
+  const edge = (out, inn) => { for (let k = 0; k < 14; k++){ const m = (out + inn) / 2; if (inside(m)) inn = m; else out = m; } return out; };
+  // the sampled ends refined to where the line crosses the box, so the pen starts where the line comes into view
+  return [i0 > 0 ? edge(len * (i0 - 1) / n, len * i0 / n) : 0, i1 < n ? edge(len * (i1 + 1) / n, len * i1 / n) : len];
+}
 // ---- build the units of every phase
 const phases = [];
 for (const ph of CFG.phases){
@@ -212,20 +283,41 @@ for (const ph of CFG.phases){
       try { len = e.getTotalLength(); } catch(_) { len = 0; }
       if (!(len > 0)) { kind = filled ? 'fill' : 'fade'; }
     }
+    // 5.20.0 (run day 2, item 6): a dot (a line's end node, a line too short to draw, a round point: data-gm-dot or a zero-length round cap)
+    // comes up as the pen reaches it, never traced and never before the line it ends
+    const dot = ph.kind === 'stroke' && (e.hasAttribute('data-gm-dot') || (kind === 'fade' && !filled));
+    if (dot) kind = 'fade';
     b = bbox(e);
     const [rx, ry, sc] = toRoot(e, b.x, b.y);
     const w = Math.max(b.width * sc, 0.01), h = Math.max(b.height * sc, 0.01);
+    let la = 0, lz = len, box = null;
+    if (kind === 'stroke'){                          // 5.20.0: only the stretch inside the map's clip is drawn; the rest is there at once
+      box = clipBox(e);
+      const sp = seenSpan(e, len, box, (parseFloat(cs.strokeWidth) || 0) * sc);
+      if (!sp) { kind = 'fade'; }
+      else { la = sp[0]; lz = sp[1]; }
+    }
+    let fa = 0, fz = 1, vis = [rx, ry, rx + w, ry + h];
+    if (kind === 'fill'){                            // 5.20.0: a wash is swept across the part of it the clip shows
+      box = clipBox(e);
+      vis = [Math.max(rx, box[0]), Math.max(ry, box[1]), Math.min(rx + w, box[2]), Math.min(ry + h, box[3])];
+      // a wash in the paper's own colour shows nothing: it takes no time (the bundled ground's land under an ink map)
+      if (!(vis[2] > vis[0] && vis[3] > vis[1]) || (pg && cs.fill === getComputedStyle(pg).fill)) kind = 'fade';
+      else { fa = (vis[0] - rx) / w; fz = (vis[2] - rx) / w; }
+    }
     let size;
-    if (kind === 'stroke') size = len * sc;
+    if (kind === 'stroke') size = (lz - la) * sc;
     else if (kind === 'wipe') size = w + 2;
-    else if (kind === 'fill') size = Math.sqrt(w * h) * 2;
-    else size = 1;
+    else if (kind === 'fill') size = Math.sqrt((vis[2] - vis[0]) * (vis[3] - vis[1])) * 2;
+    else size = (ph.kind === 'stroke' && !dot) ? 0 : 1;
     let sx = rx, sy = ry, ex = rx + w, ey = ry + h;
     if (kind === 'stroke'){
-      const p0 = e.getPointAtLength(0), p1 = e.getPointAtLength(len);
+      const p0 = e.getPointAtLength(la), p1 = e.getPointAtLength(lz);
       [sx, sy] = toRoot(e, p0.x, p0.y); [ex, ey] = toRoot(e, p1.x, p1.y);
     } else if (kind === 'wipe'){ sx = rx; sy = ry + h * 0.6; ex = rx + w; ey = sy; }
-    units.push({e, kind, len, size, b, filled, sx, sy, ex, ey, state: -1,
+    else if (kind === 'fill'){ sx = vis[0]; sy = vis[1]; ex = vis[2]; ey = vis[3]; }
+    else if (dot){ sx = ex = rx + w / 2; sy = ey = ry + h / 2; }
+    units.push({e, kind, len, la, lz, fa, fz, box, dot, w, h, size, b, filled, sx, sy, ex, ey, state: -1,
                 fo: e.style.fillOpacity, op: e.style.opacity});
   }
   // the pen goes to the nearest next line (greedy), stroke phases only
@@ -239,6 +331,23 @@ for (const ph of CFG.phases){
       cur = best;
     }
     units.splice(0, units.length, ...ord);
+    // 5.20.0 (run day 2, item 6): each dot right after the line that ends (or starts) at it; a dot on no line keeps its place
+    const lines = units.filter(u => u.kind === 'stroke' && !u.dot), after = new Map(), placed = new Set();
+    if (lines.length && lines.length < 6000) for (const d of units){
+      if (!d.dot) continue;
+      const tol = Math.max(d.w, d.h) * 1.5 + 0.3;
+      let best = null, bd = tol * tol;
+      for (const l of lines){
+        const m = Math.min((l.ex - d.sx) ** 2 + (l.ey - d.sy) ** 2, (l.sx - d.sx) ** 2 + (l.sy - d.sy) ** 2);
+        if (m <= bd){ bd = m; best = l; }
+      }
+      if (best){ if (!after.has(best)) after.set(best, []); after.get(best).push(d); placed.add(d); }
+    }
+    if (placed.size){
+      const ord2 = [];
+      for (const u of units){ if (placed.has(u)) continue; ord2.push(u); for (const d of (after.get(u) || [])) ord2.push(d); }
+      units.splice(0, units.length, ...ord2);
+    }
   } else if (ph.kind === 'wipe' && units.length > 1){
     units.sort((a, b) => (Math.round(a.sy / 12) - Math.round(b.sy / 12)) || (a.sx - b.sx));
   }
@@ -310,12 +419,17 @@ function setUnit(u, t){
   if (u.state === 0 || u.state === -1) u.e.style.opacity = u.op || '';
   u.state = s;
   if (u.kind === 'stroke'){
-    u.e.style.strokeDashoffset = String(u.len * (1 - f));
+    const at = s === 2 ? u.len : u.la + (u.lz - u.la) * f;     // 5.20.0: the unseen stretch before the clip is there at once
+    u.e.style.strokeDashoffset = String(u.len - at);
     if (u.filled) u.e.style.fillOpacity = s === 2 ? (u.fo || '') : '0';
-    if (s === 1){ const p = u.e.getPointAtLength(u.len * f); return toRoot(u.e, p.x, p.y); }
+    if (s === 1){
+      const p = u.e.getPointAtLength(at), r = toRoot(u.e, p.x, p.y);
+      return (u.box && !inBox(u.box, r[0], r[1], 1)) ? null : r;          // the pen stays on the map it draws
+    }
   } else if (u.kind === 'wipe' || u.kind === 'fill'){
     if (s === 2){ u.e.removeAttribute('clip-path'); }
-    else { u.e.setAttribute('clip-path', 'url(#' + u.cid + ')'); u.clip.setAttribute('width', (f * (u.kind === 'fill' ? 1.7 : 1.04)).toFixed(4)); }
+    else { u.e.setAttribute('clip-path', 'url(#' + u.cid + ')');
+           u.clip.setAttribute('width', (u.kind === 'fill' ? (u.fa + (u.fz - u.fa) * f) * 1.7 : f * 1.04).toFixed(4)); }
     if (s === 1) return [u.sx + (u.ex - u.sx) * f, u.kind === 'fill' ? u.sy + (u.ey - u.sy) * f : u.sy];
   } else if (u.kind === 'fade'){
     u.e.style.opacity = s === 2 ? (u.op || '') : String(f);
@@ -378,6 +492,7 @@ def _esc(s: str) -> str:
 
 def capture(html_path: Path, frames_dir: Path, size: tuple[int, int], duration: float, fps: int = FPS, progress=None) -> dict:
     """One PNG a frame from the page in capture mode (Playwright Chromium). Frames already in frames_dir for the same page are kept."""
+    gc.use_plugin_browsers()  # 5.20.0 (run day 2, platform item 4): Chromium from the plugin's folder on Windows
     from playwright.sync_api import sync_playwright
     frames_dir.mkdir(parents=True, exist_ok=True)
     import hashlib

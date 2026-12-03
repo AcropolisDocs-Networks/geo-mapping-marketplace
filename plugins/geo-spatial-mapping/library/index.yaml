@@ -11,9 +11,9 @@ entries:
   file: entries/data/ref.basemap-provider.carto-positron.yaml
   type: basemap-provider
   status: active
-  rev: 7
+  rev: 8
   tags_digest: d4c20a447479
-  entry_digest: 5626591c18ed
+  entry_digest: 283db2c2157b
 - id: ref.basemap-provider.esri-arcgis
   file: entries/data/ref.basemap-provider.esri-arcgis.yaml
   type: basemap-provider
@@ -242,9 +242,9 @@ entries:
   file: entries/data/ref.boundary.us.county.cb.yaml
   type: boundary
   status: active
-  rev: 3
-  tags_digest: a9b125b9b693
-  entry_digest: 2307d7553a77
+  rev: 4
+  tags_digest: e5249f0a1877
+  entry_digest: 428b70cbe5ae
 - id: ref.boundary.us.county.cb500k
   file: entries/data/ref.boundary.us.county.cb500k.yaml
   type: boundary
@@ -410,9 +410,9 @@ entries:
   file: entries/data/ref.boundary.world.country.geoboundaries.yaml
   type: boundary
   status: active
-  rev: 3
-  tags_digest: 9f422644e00a
-  entry_digest: bc8322927371
+  rev: 4
+  tags_digest: 80c08418ee5d
+  entry_digest: 86aca1c3b9d5
 - id: ref.boundary.world.country.ne10
   file: entries/data/ref.boundary.world.country.ne10.yaml
   type: boundary
@@ -480,9 +480,9 @@ entries:
   file: entries/data/ref.boundary.world.protected.wdpa.yaml
   type: boundary
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 1ee2dbaeb1f7
-  entry_digest: 9cfc9715596e
+  entry_digest: 92520a0273bd
 - id: ref.boundary.world.state.ne10
   file: entries/data/ref.boundary.world.state.ne10.yaml
   type: boundary
@@ -910,6 +910,13 @@ entries:
   rev: 1
   tags_digest: 63363daba4fe
   entry_digest: ce950b0dba63
+- id: ref.infrastructure.us-az.road.adot-functional-system
+  file: entries/data/ref.infrastructure.us-az.road.adot-functional-system.yaml
+  type: infrastructure
+  status: draft
+  rev: 1
+  tags_digest: 4edb87e5b50c
+  entry_digest: 5a4d55232acb
 - id: ref.infrastructure.us.energy.substations
   file: entries/data/ref.infrastructure.us.energy.substations.yaml
   type: infrastructure
@@ -1537,9 +1544,9 @@ entries:
   file: entries/data/ref.public-service.world.wikidata.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 48f58f8cb272
-  entry_digest: b7c95dacdb4f
+  entry_digest: bac8aab96d60
 - id: ref.statistic.au.coverage.accc-mobile
   file: entries/data/ref.statistic.au.coverage.accc-mobile.yaml
   type: statistic
@@ -1586,23 +1593,23 @@ entries:
   file: entries/data/ref.statistic.us.acs5.broadband.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 58004ac31709
-  entry_digest: 17779d69024f
+  entry_digest: 01c89ae39a8a
 - id: ref.statistic.us.acs5.computers
   file: entries/data/ref.statistic.us.acs5.computers.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 58004ac31709
-  entry_digest: b59f2cb6d4fc
+  entry_digest: 5774b518a366
 - id: ref.statistic.us.acs5.median-income
   file: entries/data/ref.statistic.us.acs5.median-income.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 05b1a546b17b
-  entry_digest: 663a964d5ace
+  entry_digest: a302934e5b8d
 - id: ref.statistic.us.acs5.population
   file: entries/data/ref.statistic.us.acs5.population.yaml
   type: statistic
@@ -1628,9 +1635,9 @@ entries:
   file: entries/data/ref.statistic.us.broadband.fcc-bdc-summary.yaml
   type: statistic
   status: active
-  rev: 3
+  rev: 4
   tags_digest: af118c654ce2
-  entry_digest: 36723ea9063d
+  entry_digest: a9efb337cfdd
 - id: ref.statistic.us.climate.noaa-normals
   file: entries/data/ref.statistic.us.climate.noaa-normals.yaml
   type: statistic
@@ -1869,6 +1876,13 @@ entries:
   rev: 1
   tags_digest: 17cd134092e1
   entry_digest: 803349e60c92
+- id: ref.terrain.us.lidar.3dep-ept
+  file: entries/data/ref.terrain.us.lidar.3dep-ept.yaml
+  type: terrain
+  status: draft
+  rev: 1
+  tags_digest: 3952a8b160f5
+  entry_digest: 101cf0e15fef
 - id: ref.terrain.world.bathymetry.gebco
   file: entries/data/ref.terrain.world.bathymetry.gebco.yaml
   type: terrain

@@ -538,6 +538,9 @@ def parse_conditions(text: str | list | None) -> list[dict]:
             prop, op, val = m.groups()
         if isinstance(val, str) and val[:1] in "<>=!~":            # STATE<>AZ would otherwise read as STATE < ">AZ"
             raise Refusal(f"'{untrusted(str(it), 60)}': use != for 'not equal', and one operator per condition", "MAP-SVC-038")
+        if isinstance(val, str) and len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
+            # 5.20.0 (run day 2, item 1): iso3 = 'CRI' as SQL writes it: the quotes are the value's, not part of it (it was sent as '''CRI''')
+            val = val[1:-1]
         if not (isinstance(prop, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.:-]{0,63}", prop)) or op not in FILTER_OPS:
             raise Refusal(f"condition on '{untrusted(prop, 40)}' with '{op}' is not one this plugin sends", "MAP-SVC-038")
         out.append({"property": prop, "op": op, "value": "" if val is None else str(val)[:200]})

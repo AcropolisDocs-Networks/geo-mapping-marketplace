@@ -142,7 +142,7 @@ def zooms_for(top: int, page_min: int, asked_min) -> list[int]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- lines (5.14.0, C8)
-LINE_KEYS = ("_c", "_k", "_i", "_e", "_hc", "_hl", "_t", "_per")      # the properties a line's style reads: a merged line keeps them
+LINE_KEYS = ("_c", "_k", "_i", "_e", "_hc", "_hl", "_t", "_per", "_w")      # the properties a line's style reads: a merged line keeps them (5.20.0: `_w`, a graduated width)
 LINE_TOL_PX = 0.5                     # each zoom's lines are simplified at half a pixel of that zoom
 LINE_MIN_PX = 0.25                    # a joined part shorter than this share of a pixel is dropped at that zoom (dense short parts still colour it)
 LINE_KEEP_MIN = 0.9                   # a zoom that keeps under this share of the network's length is said (MAP-WEB-018)

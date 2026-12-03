@@ -132,12 +132,58 @@ def counter_xy(report: dict, ppm: float, size, font_px: int) -> tuple[int, int]:
     return round(w * 0.03), round(h * 0.86)
 
 
+def date_formatter(kind: str, times: list[float], date_format: str | None = None, plan=None):
+    """5.20.0 (run day 1, item 3): the counter's {date}. A yearly series given as numbers (1978, 1979, ...) printed "1,978"; it is the year
+    now, and so is a series of dates that all fall on the first of January ("1978-01-01"); dates all on the first of a month print the month
+    and year; other dates the map's own date style. `date_format` (strftime, e.g. %Y or "%b %Y") says it for a date series; for a number
+    series %Y (or "year") prints the whole number as a year."""
+    import datetime as dt
+    ok = [t for t in times if t == t]
+    if kind == "number":
+        yearly = bool(ok) and all(float(t).is_integer() and 1000 <= t <= 2999 for t in ok)
+        if (date_format and ("%Y" in date_format or date_format.lower() == "year")) or (yearly and not date_format):
+            return lambda v: f"{int(round(v))}"
+        return lambda v: f"{v:,.6g}"
+    def day(v):
+        return dt.datetime.fromtimestamp(v, dt.timezone.utc)
+    if date_format:
+        return lambda v: day(v).strftime(date_format)
+    ds = [day(t) for t in ok]
+    if ds and all(d.month == 1 and d.day == 1 and d.hour == 0 and d.minute == 0 for d in ds):
+        return lambda v: f"{day(v).year}"
+    if ds and all(d.day == 1 and d.hour == 0 and d.minute == 0 for d in ds):
+        return lambda v: day(v).strftime("%B %Y")
+    import geo_locale as gl
+    return lambda v: gl.plan_date_text(plan, day(v).date())
+
+
+def names_layer(plan, px: tuple[int, int]):
+    """5.20.0 (run day 1, item 3): the base map's names and data labels alone on a see-through sheet the frame's size, drawn again over the
+    event dots where a dot falls on one (CIUDAD DE MÉXICO and CAIRO were hidden under the dots). None when the map has no names."""
+    import io
+    from PIL import Image
+    import map_export as mx
+    import views_anim as va
+    svg, dpi = getattr(plan, "_base_svg", None), getattr(plan, "_base_dpi", None)
+    if not svg or not dpi:
+        return None
+    _b, names_svg, names = va.split_names(svg)
+    if not names:
+        return None
+    im = Image.open(io.BytesIO(mx.rasterize(mx.to_pdf_bytes(names_svg, "names"), float(dpi), names_svg, alpha=True))).convert("RGBA")
+    if abs(im.width - px[0]) > 2:                        # drawn at the 72 dpi floor: scaled to the frame's pixels, as the base was
+        im = im.resize((px[0], round(im.height * px[0] / im.width)), Image.LANCZOS)
+    out = Image.new("RGBA", tuple(px), (0, 0, 0, 0))
+    out.paste(im.crop((0, 0, min(px[0], im.width), min(px[1], im.height))), (0, 0))
+    return out
+
+
 def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, colours: dict, counter: str | None, font, date_text,
-               at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None) -> "object":
+               at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None, names=None) -> "object":
     """One frame: the base map, every event that has appeared by frame k (popping, rippling or settled), and the counter. 2.1.0: with
     `flash_n` an event is drawn only for its first flash_n frames, fading out (the settle trail: what stays is the heat under it); `fields`
-    are more values for the counter's text ({period})."""
-    from PIL import Image, ImageDraw
+    are more values for the counter's text ({period}). 5.20.0: `names` (names_layer) are drawn again over the dots, where there are dots."""
+    from PIL import Image, ImageChops, ImageDraw
     w, h = base.size
     over = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(over)
@@ -172,6 +218,10 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
     over = over.resize((w, h), Image.LANCZOS)
     im = base.copy().convert("RGBA")
     im.alpha_composite(over)
+    if names is not None and n:
+        top = names.copy()
+        top.putalpha(ImageChops.multiply(names.getchannel("A"), over.getchannel("A").point(lambda v: 255 if v > 8 else 0)))
+        im.alpha_composite(top)
     if counter:
         text = counter.format(**{"n": f"{n:,}", "hl": f"{hl:,}", "date": date_text(reached) if reached is not None else "", "period": "",
                                  **(fields or {})})
@@ -403,7 +453,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
 def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
         duration: float = 30.0, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
         brand: str | None = None, frames: int | None = None, timeline=None, poster: str | None = None, trail: str = "stay",
-        periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8) -> dict:
+        periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None) -> dict:
     """Build the base map, place the events, draw the frames, encode the MP4. `frames` overrides duration x fps (tests). 1.16.0: a timeline
     (story line, counters, feature events, poster, end hold); with a timeline the point event layer is optional. 2.1.0 (heat_anim): `trail`
     settle (each event flashes and fades into a heat surface on the end's scale), `periods` (a heat surface per value of a column, all on the
@@ -491,14 +541,9 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     t = plan.tokens
     colours = {"event": _rgb(layer_colour or t["emphasis"]), "hl": _rgb((t.get("status") or {}).get("danger") or t["emphasis"]), "edge": _rgb(t["background"]),
                "ink": _rgb(t["label"]), "halo": _rgb(t.get("label_halo") or t["background"])}
-    import datetime as dt
-    import geo_locale as gl
-
-    def date_text(v):
-        if kind == "number":
-            return f"{v:,.6g}"
-        return gl.plan_date_text(plan, dt.datetime.fromtimestamp(v, dt.timezone.utc).date())
-    font = ImageFont.truetype(str(fl._inter_ttf(600)), max(12, round(base.size[1] * 0.032)))
+    date_text = date_formatter(kind, [e["t"] for e in events], date_format, plan)       # 5.20.0: a yearly series counts in years
+    names_top = names_layer(plan, base.size) if events else None                         # 5.20.0: the names stay over the dots
+    font =ImageFont.truetype(str(fl._inter_ttf(600)), max(12, round(base.size[1] * 0.032)))
     r_px = max(2.0, base.size[1] * 0.0042)
     at = counter_xy(report, ppm, base.size, font.size)
     stem = f"{spec_path.stem}_{'events' if layer else 'story'}{'_draft' if quality == 'draft' else ''}"
@@ -567,7 +612,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         else:
             shown = events
         im = draw_frame(b, shown, k, fps, r_px=r_px, colours=colours, counter=counter, font=font, date_text=date_text, at=at,
-                        flash_n=heat and heat.get("flash_n"), fields=fields)
+                        flash_n=heat and heat.get("flash_n"), fields=fields, names=names_top)
         if chart:
             im, chart_rect = ha.paint_chart(im, tk, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=heat["field"].ramp if heat else None,
                                             frame=frame_px)
@@ -865,11 +910,12 @@ def main(argv=None) -> int:
     ap.add_argument("--periods", metavar="COLUMN", help="2.1.0: one heat surface per value of COLUMN (a month, a year) on one shared scale, cross-faded")
     ap.add_argument("--bandwidth", type=float, metavar="METRES", help="2.1.0: the heat's kernel (default a fiftieth of the map's width)")
     ap.add_argument("--fade", type=float, default=0.8, help="2.1.0: the cross-fade between periods, in seconds")
+    ap.add_argument("--date-format", help="5.20.0: the counter's {date} as strftime (%%Y, \"%%b %%Y\"); a yearly series prints its year by itself")
     a = ap.parse_args(argv)
     try:
         rep = run(a.spec, a.out, layer=a.layer, time_field=a.time_field, highlight=a.highlight, size=a.size, duration=a.duration, fps=a.fps,
                   intro=a.intro, counter=a.counter or None, quality=a.quality, brand=a.brand, timeline=a.timeline, poster=a.poster,
-                  trail=a.trail, periods=a.periods, bandwidth=a.bandwidth, fade=a.fade)
+                  trail=a.trail, periods=a.periods, bandwidth=a.bandwidth, fade=a.fade, date_format=a.date_format)
     except EventsError as ex:
         print(f"events: {ex}", file=sys.stderr)
         return ex.code

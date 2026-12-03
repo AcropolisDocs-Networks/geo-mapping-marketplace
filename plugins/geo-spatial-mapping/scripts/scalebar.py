@@ -93,6 +93,11 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
     if fac[0]["geographic"]:                                   # degrees: ground m per degree of longitude at the center latitude
         width_m = (xmax - xmin) * 111_320.0 * math.cos(math.radians(cy))
         kc, variation = 1.0, (max(ks) - min(ks)) / max(min(ks), 1e-9)
+    unbounded = not math.isfinite(variation)
+    if unbounded and true_at is None:
+        # 5.20.0 (run day 1, item 3): a world map's corners lie off the globe (the factor there is inf or nan) and the default bar BLOCKed with
+        # "varies by inf%"; at world scale the bar is drawn true at the centre and says so, or left off with a note below 1:50M
+        true_at = "centre"
     lat_true = true_at_latitude(true_at, bbox, crs)
     if lat_true is not None and not fac[0]["geographic"]:
         from pyproj import Transformer
@@ -105,7 +110,7 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
     ground_m_per_mm = width_m / (frame_mm * kc) if frame_mm > 0 else 0.0     # true ground distance under 1 mm of paper at the center
     denom = ground_m_per_mm * 1000.0
     out: dict = {"scale_denominator": round(denom), "ratio": f"1:{round(denom, -int(max(0, math.floor(math.log10(max(denom, 1))) - 2))):,.0f}",
-                 "variation": round(variation, 4), "center_factor": round(kc, 5), "frame_mm": frame_mm}
+                 "variation": round(variation, 4) if not unbounded else None, "center_factor": round(kc, 5), "frame_mm": frame_mm}
     # ---- scale bar
     unit = units
     second = None
@@ -137,14 +142,18 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
         if not out["bar"].get("ticks"):                # 1.13.0: a frame too small for any round length (a fit candidate squeezed to nothing) has no bar
             out["bar"] = None
             out["bar_hidden"] = "the map frame is too small for a scale bar"
-    if variation > BLOCK_VARIATION:
+    if unbounded or variation > BLOCK_VARIATION:
         sev = "block"
     elif variation > WARN_VARIATION:
         sev = "warn"
-    msg = (f"scale varies by {variation:.0%} across the extent; the bar is true only near the center" if sev != "ok" else "scale is uniform to within 1%")
+    vary = "without bound (the frame reaches past the projection's edge)" if unbounded else f"by {variation:.0%}"
+    msg = (f"scale varies {vary} across the extent; the bar is true only near the center" if sev != "ok" else "scale is uniform to within 1%")
+    if sev != "ok" and out["bar"] is None:
+        # 5.20.0: no bar is drawn, so no bar misleads: said as a note, never a WARN or a BLOCK
+        sev, msg = "info", f"scale varies {vary} across the extent; no scale bar is drawn ({out['bar_hidden']})"
     if sev == "block" and out_lat is not None:      # 5.5.0: the bar says where it is true, so it no longer misleads
         sev = "warn"
-        msg = f"scale varies by {variation:.0%} across the extent; the bar is drawn true at {abs(out_lat):g}°{'N' if out_lat >= 0 else 'S'} and says so"
+        msg = f"scale varies {vary} across the extent; the bar is drawn true at {abs(out_lat):g}°{'N' if out_lat >= 0 else 'S'} and says so"
     elif sev == "block":
         msg += "; elements.scale_bar.true_at: <latitude> (or centre) draws a bar true at one latitude and labelled so"
     out["distortion"] = {"severity": sev, "message": msg}

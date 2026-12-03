@@ -170,13 +170,23 @@ def basemap_block(spec: dict) -> dict:
     return bm if isinstance(bm, dict) else {}
 
 
-def spec_extent(spec_path):
+def spec_extent(spec_path, inset: str | None = None):
     """The map window in Web Mercator (the box the page shows, with the build's own padding), the map width in mm, the dpi, the map id, the audience, the spec.
-    The map is planned the way the build will plan it when tiles exist: Web Mercator, bundled basemap."""
+    The map is planned the way the build will plan it when tiles exist: Web Mercator, bundled basemap. 5.20.0: `inset: detail`
+    is the window and width of the tile ground inside elements.detail (detail_inset.tile_window), its composite kept as '<id>-detail'."""
     import map_plan as mp
     import layout as lo
 
     spec0 = gc.load_mapspec(Path(spec_path))
+    if inset == "detail":
+        import detail_inset
+        try:
+            w = detail_inset.tile_window(spec_path)
+        except detail_inset.DetailError as ex:
+            raise ValueError(str(ex)) from None
+        dpi = float(spec0.get("export", {}).get("dpi") or 150)
+        return {"merc": w["merc"], "wgs84": w["wgs84"], "width_mm": w["width_mm"], "dpi": min(dpi, 200.0), "map_id": w["map_id"],
+                "audience": spec0.get("audience") or "external", "spec": w["spec"], "display_crs": w["display_crs"]}
     named = str((spec0.get("crs") or {}).get("display") or "auto")
     own = named not in ("auto", "EPSG:3857", "epsg:3857")          # 1.11.0: a map in a projection of its own; the composite is warped to it
 
@@ -222,12 +232,13 @@ def provider_rules(entry: dict, tier: str, source_kind: str) -> tuple[int, list[
 
 def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max_tiles: int | None = None, zoom: int | None = None, source: str | None = None,
                 env=None, entries=None, style: str | None = None, terms_acknowledged: bool | None = None, detail: str | None = None,
-                scheme: str | None = None) -> dict:
-    """Everything decided before a single tile is read: provider gates, extent, zoom, tile list. Returns {ok, findings, plan}."""
+                scheme: str | None = None, inset: str | None = None) -> dict:
+    """Everything decided before a single tile is read: provider gates, extent, zoom, tile list. Returns {ok, findings, plan}. `inset: detail`
+    (5.20.0) plans the tile ground of the map's detail inset instead: its window, its width, its basemap block."""
     import ref_library as rl
     spec_path = Path(spec_path)
     try:
-        ex = spec_extent(spec_path)
+        ex = spec_extent(spec_path, inset=inset)
     except ValueError as exc:
         return {"ok": False, "findings": [finding("MAP-CRS-002", "BLOCK", f"{exc}; a tile basemap cannot be drawn under this map")]}
     wgs, w_mm, dpi, mid, audience, spec = ex["wgs84"], ex["width_mm"], ex["dpi"], ex["map_id"], ex["audience"], ex["spec"]
@@ -389,6 +400,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
     return {"ok": True, "findings": fs, "plan": {"map_id": mid, "provider": provider, "kind": kind, "source": src_info, "entry": entry, "tier": tier, "cap": cap, "zoom": g["z"], "ideal_zoom": g["ideal_zoom"],
                                                   "tile_size": tile_size, "tiles": g["tiles"], "cols": len(g["cols"]), "rows": len(g["rows"]), "bbox_3857": list(g["bbox"]),
                                                   "bbox_wgs84": list(wgs), "dpi": dpi, "effective_px": g["effective_px"], "audience": audience, "display_crs": ex["display_crs"],
+                                                  "labelled": default_detail(name_for_style, labels) == "legible",     # 5.20.0: the tiles letter their own names
                                                   "detail": g["detail"], "label_pt": g.get("label_pt"), "paper_dpi": g.get("paper_dpi"), "min_zoom": min_zoom, "max_zoom": max_zoom,
                                                   "terms_acknowledged": bool(kind == "http" and r.get("terms_acknowledged")), "getmap": getmap,
                                                   "customization": (r.get("customization") or "") if kind == "http" else ""}}
@@ -577,10 +589,10 @@ def render_getmap(pl: dict, http=None) -> tuple:
 
 def render(spec_path, provider: str | None = None, *, tier: str = "T1", max_tiles: int | None = None, zoom: int | None = None, source: str | None = None,
            http=None, env=None, entries=None, style: str | None = None, sleep=time.sleep, outroot: Path | None = None, pause_s: float | None = None,
-           terms_acknowledged: bool | None = None, detail: str | None = None, scheme: str | None = None) -> dict:
+           terms_acknowledged: bool | None = None, detail: str | None = None, scheme: str | None = None, inset: str | None = None) -> dict:
     from PIL import Image
     p = plan_render(spec_path, provider, tier=tier, max_tiles=max_tiles, zoom=zoom, source=source, env=env, entries=entries, style=style, terms_acknowledged=terms_acknowledged,
-                    detail=detail, scheme=scheme)
+                    detail=detail, scheme=scheme, inset=inset)
     if not p["ok"]:
         return {"ok": False, "findings": p["findings"]}
     pl, fs = p["plan"], list(p["findings"])
@@ -642,7 +654,7 @@ def write_composite(pl: dict, fs: list, img, tier: str, outroot, got: dict) -> d
     entry = pl["entry"] or {}
     attribution = pl["source"].get("attribution") or (entry.get("license") or {}).get("attribution_text")
     rec = {"composite_version": 1, "map_id": pl["map_id"], "provider": pl["provider"], "entry": entry.get("id"), "entry_rev": entry.get("rev"), "source": pl["kind"], "style": pl["source"].get("style"),
-           "zoom": pl["zoom"], "detail": pl.get("detail"), "label_pt": pl.get("label_pt"), "paper_dpi": pl.get("paper_dpi"), "zoom_range": [pl.get("min_zoom"), pl.get("max_zoom")],
+           "labelled": pl.get("labelled"), "zoom": pl["zoom"], "detail": pl.get("detail"), "label_pt": pl.get("label_pt"), "paper_dpi": pl.get("paper_dpi"), "zoom_range": [pl.get("min_zoom"), pl.get("max_zoom")],
            "scheme": pl["source"].get("scheme") if pl["kind"] == "dir" else ("tms" if pl["kind"] == "mbtiles" else "xyz"), "tile_size": pl["tile_size"], "tiles": got["tiles"], "fetched": got["fetched"], "from_cache": got["from_cache"], "missing": got["missing"],
            "bbox_3857": got["bbox_3857"], **({"getmap": got["getmap"]} if got.get("getmap") else {}), "bbox_wgs84": pl["bbox_wgs84"], "display_crs": pl.get("display_crs") or "EPSG:3857", "pixels": [img.width, img.height], "attribution": attribution, "license": (entry.get("license") or {}).get("class"),
            "retrieved_at": dt.date.today().isoformat() if not __import__("os").environ.get("GMAP_FIXED_DATE") else __import__("os").environ["GMAP_FIXED_DATE"],
@@ -683,6 +695,7 @@ def main(argv=None) -> int:
     ap.add_argument("--source")
     ap.add_argument("--style")
     ap.add_argument("--detail", choices=["legible", "sharp"], help="legible: labels print at 6 pt or more; sharp: pixels reach the export dpi (same as basemap.detail)")
+    ap.add_argument("--inset", choices=["detail"], help="5.20.0: prepare the tile ground of elements.detail (its basemap, window and width) instead of the map's")
     ap.add_argument("--scheme", choices=["xyz", "tms"], help="row order of a tile folder (same as basemap.scheme); found by trying both when not set")
     ap.add_argument("--terms-acknowledged", action="store_true", default=None, help="an older MapSpec's basemap.terms_acknowledged; the person's one acknowledgment (map-services) is read by itself")
     a = ap.parse_args(argv)
@@ -695,17 +708,17 @@ def main(argv=None) -> int:
         tier = tier if tier in CAPS else "T1"
     try:
         if a.op == "show":
-            mid = gc.load_mapspec(Path(a.spec))["id"]
+            mid = gc.load_mapspec(Path(a.spec))["id"] + ("-detail" if a.inset == "detail" else "")
             r = load_prepared(mid)
             print(json.dumps(r, indent=2) if r else json.dumps({"prepared": False}))
             return 0 if r and "error" not in r else 3
         if a.op == "plan":
             p = plan_render(a.spec, a.provider, tier=tier, max_tiles=a.max_tiles, zoom=a.zoom, source=a.source, style=a.style, terms_acknowledged=a.terms_acknowledged,
-                            detail=a.detail, scheme=a.scheme)
+                            detail=a.detail, scheme=a.scheme, inset=a.inset)
             print(json.dumps(public_plan(p), indent=2, default=str))
             return 0 if p["ok"] else 3
         r = render(a.spec, a.provider, tier=tier, max_tiles=a.max_tiles, zoom=a.zoom, source=a.source, style=a.style, terms_acknowledged=a.terms_acknowledged,
-               detail=a.detail, scheme=a.scheme)
+               detail=a.detail, scheme=a.scheme, inset=a.inset)
         if r.get("record"):
             r["record"].pop("path", None)
         print(json.dumps(r, indent=2, default=str))

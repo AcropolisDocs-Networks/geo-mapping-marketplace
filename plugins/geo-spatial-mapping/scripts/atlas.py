@@ -90,7 +90,10 @@ def norm_options(opt: dict) -> dict:
             "title": o.get("title") or ("{title}" if by == "time" or _title_value(o) != "title" else "{title}, {value}"),
             "title_value": _title_value(o),
             "by": by, "cumulative": cum, "unit": str(o.get("unit") or "auto"), "planned": planned, "labels": dict(o.get("labels") or {}),
-            "tiles": _flag(o.get("tiles"), False),             # 1.12.0: keep the MapSpec's tile basemap, prepared per page extent
+            "later_label": o.get("later_label"),             # 5.20.0 (run day 1, item 1): the name of the features still to come
+            # 1.12.0: keep the MapSpec's tile basemap, prepared per page extent. 5.20.0 (run day 1, item 1): None (not said) keeps the job's own
+            # prepared composite when the pages share its extent; false draws the bundled basemap
+            "tiles": _flag(o.get("tiles"), None),
             "animate": _list(o.get("animate")), "animate_sizes": _list(o.get("animate_sizes")) or ["square", "slide"],
             "hold": float(o.get("hold") or 1.0), "last_hold": float(o.get("last_hold") or 3.0),
             "contact_sheet": _flag(o.get("contact_sheet"), False),
@@ -135,6 +138,56 @@ def _value_in_subtitle(title: dict, o: dict, value) -> None:
 
 def discover(spec_path, opt: dict) -> dict:
     """Read the data the plan would draw and decide the values and, for shared classes, the edges. Changes nothing."""
+    d = _discover(spec_path, opt)
+    _job_tiles(spec_path, d)
+    return d
+
+
+def _job_tiles(spec_path, d: dict) -> None:
+    """5.20.0 (run day 1, item 1): the job's draft was drawn over a prepared tile composite (an Esri composite made by basemap_tiles for the
+    map's own id), and every atlas page and every frame of the rollout animation dropped it for the bundled basemap, so the TERMS register
+    lost the provider too. When tiles= is not said, the pages share one extent (by field in filter mode, by time) and that composite is there
+    and matches the MapSpec's provider and style, every page reads it (`prepared_as` the job's key) and is framed on the composite's own
+    window, so nothing is fetched and the composite covers every page. tiles=false still draws the bundled basemap."""
+    o = d.get("options") or {}
+    if not d.get("tiles") or o.get("tiles") is not None or o.get("by") in SPATIAL_BY or (o.get("by") != "time" and o.get("mode") == "focus"):
+        return
+    import basemap_render as br
+    spec = gc.load_mapspec(Path(spec_path))
+    bm = br.basemap_block(spec)
+    key = str(bm.get("prepared_as") or spec.get("id") or "")
+    rec = br.load_prepared(key) if key else None
+    if not rec or "error" in rec or rec.get("provider") != bm.get("provider") or (bm.get("style") and rec.get("style") and bm["style"] != rec["style"]):
+        return
+    import layout as lo
+    import map_plan as mp
+    try:                                                 # the draft's own frame: what the composite was made round (with a tenth to spare)
+        plan = mp.prepare(str(spec_path))
+        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5))).visible
+        win = list(mp._wgs84_of_box(plan, vis))
+    except Exception:  # noqa: BLE001 - the composite's own window, less the tenth it was read with
+        b = [float(x) for x in rec["bbox_wgs84"]]
+        win = [b[0] + (b[2] - b[0]) / 12, b[1] + (b[3] - b[1]) / 12, b[2] - (b[2] - b[0]) / 12, b[3] - (b[3] - b[1]) / 12]
+    d["job_tiles"] = {"key": key, "bbox": win, "provider": rec.get("provider"), "attribution": rec.get("attribution")}
+    d["findings"] = [f for f in d["findings"] if f["id"] != "MAP-ATL-004"] + [
+        finding("MAP-ATL-004", "INFO", f"the job's prepared '{rec.get('provider')}' tile composite is kept on every page and frame (one extent, nothing "
+                "fetched); tiles=false draws the bundled basemap")]
+
+
+def _keep_job_tiles(s: dict, disc: dict) -> bool:
+    """5.20.0 (run day 1, item 1): a page reads the job's composite and shows its window (a hair inside it, so the window the build fits to the
+    page's shape stays inside the composite)."""
+    jt = disc.get("job_tiles")
+    if not jt:
+        return False
+    b = jt["bbox"]
+    ex, ey = (b[2] - b[0]) * 0.002, (b[3] - b[1]) * 0.002
+    s["basemap"] = {**(s["basemap"] if isinstance(s.get("basemap"), dict) else {"provider": jt["provider"]}), "prepared_as": jt["key"]}
+    s["extent"] = {"mode": "bbox", "bbox": [b[0] + ex, b[1] + ey, b[2] - ex, b[3] - ey], "padding_pct": 0}
+    return True
+
+
+def _discover(spec_path, opt: dict) -> dict:
     import map_plan as mp
     o = norm_options(opt)
     if o["by"] == "time":
@@ -543,7 +596,9 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         title["text"] = o["title"].format(title=disc["base_title"], value=v, field=o["field"])
         _value_in_subtitle(title, o, v)
         s.setdefault("elements", {})["title"] = title
-        if disc["tiles"] and not o.get("tiles"):
+        if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
+            pass
+        elif disc["tiles"] and not o.get("tiles"):
             s["basemap"] = {"provider": "bundled"}
         elif disc["tiles"]:
             # 1.12.0: the page keeps the tile basemap. Pages that show the same extent (a time atlas, a filter atlas) share one composite;
@@ -621,7 +676,23 @@ def _apply_shared(ly: dict, sh: dict | None) -> None:
 
 TIME_LABELS = {"planned": "Planned", "earlier": "Earlier", "period": "New this {word}"}
 TIME_SIZE = {"planned": 0.7, "earlier": 1.0, "period": 1.5}
-PLANNED_MIN_SIZE = 2.4          # 0.23.0 (TODO M16): planned sites stay visible on a 1080 px frame, and so does their key in the legend
+def later_label(o: dict, unit: str, values: list) -> str:
+    """5.20.0 (run day 1, item 1): the legend name of the features not yet on a page. A historical series (Costa Rica's protected areas,
+    decade by decade) called the later decades "Planned". later_label= names it; otherwise "Later" when the series' last period is already
+    past (dates, years, quarters, months), and "Planned" when it reaches today or later or its periods are named ones."""
+    if o.get("later_label"):
+        return str(o["later_label"])
+    import datetime as dt
+    import os
+    import timekeys as tk
+    if unit not in ("year", "quarter", "month", "day") or not values:
+        return TIME_LABELS["planned"]
+    fixed = os.environ.get("GMAP_FIXED_DATE")
+    today = dt.date.fromisoformat(fixed) if fixed else dt.date.today()
+    return "Later" if str(values[-1]) < tk._from_date(today, unit) else TIME_LABELS["planned"]
+
+
+PLANNED_MIN_SIZE = 2.4         # 0.23.0 (TODO M16): planned sites stay visible on a 1080 px frame, and so does their key in the legend
 
 
 def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> list[dict]:
@@ -634,6 +705,8 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
     import yaml
     o, tm_ = disc["options"], disc["time"]
     labels = {**TIME_LABELS, **{k: str(v) for k, v in (o.get("labels") or {}).items()}}
+    if "planned" not in (o.get("labels") or {}):
+        labels["planned"] = later_label(o, tm_["unit"], disc["values"])
     longest = max(tm_["labels"].values(), key=len)
     maps = []
     for n, v in enumerate(disc["values"]):
@@ -694,7 +767,9 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         title["frame_label"] = lab
         title["frame_label_reserve"] = longest
         s.setdefault("elements", {})["title"] = title
-        if disc["tiles"] and not o.get("tiles"):
+        if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
+            pass
+        elif disc["tiles"] and not o.get("tiles"):
             s["basemap"] = {"provider": "bundled"}
         elif disc["tiles"]:
             # 1.12.0: the page keeps the tile basemap. Pages that show the same extent (a time atlas, a filter atlas) share one composite;
@@ -786,7 +861,8 @@ def shared_note(disc: dict) -> str:
         w = disc["time"]["word"]
         how = (f"One page per {w} of {disc['field']}, in time order, all on the same frame. "
                + (f"Each page shows every feature up to its {w}; that {w}'s own features are larger and in the second colour"
-                  + (", and the features still planned are small grey dots." if o.get("planned") else ".")
+                  + ((", and the features still planned are small grey dots." if later_label(o, disc["time"]["unit"], disc["values"]) == "Planned"
+                      else ", and the later features are small grey dots.") if o.get("planned") else ".")     # 5.20.0: a past series has none planned
                   if o["cumulative"] else f"Each page shows the features of its {w} only."))
     sh = disc["shared"]
     if sh and sh.get("bivariate"):
@@ -1198,6 +1274,8 @@ def main(argv=None) -> int:
     ap.add_argument("--unit", default="auto", help="by time: auto, year, quarter, month or day")
     ap.add_argument("--cumulative", action="store_true", help="by time: each map shows everything up to its period, the period's own features larger")
     ap.add_argument("--no-planned", action="store_true", help="by time, cumulative: leave out the features still planned")
+    ap.add_argument("--later-label", help="5.20.0, by time, cumulative: the legend name of the features still to come (default Later for a past "
+                    "series, else Planned)")
     ap.add_argument("--animate", help="by time: gif,mp4 written after the atlas (map_export --animate)")
     ap.add_argument("--years", help="5.9.0, by time over imagery: 1984-2025 (with --season)")
     ap.add_argument("--season", help="5.9.0, by time over imagery: each year's dates as MM-DD/MM-DD")
@@ -1210,7 +1288,7 @@ def main(argv=None) -> int:
            "shared_classes": False if a.no_shared_classes else True, "index_page": False if a.no_index else True,
            "by": a.by, "unit": a.unit, "cumulative": a.cumulative, **({"planned": False} if a.no_planned else {}), **({"animate": a.animate} if a.animate else {}),
            **({"region": a.region} if a.region else {}), "resolution": a.resolution,
-           **{k: v for k, v in {"years": a.years, "season": a.season, "skip": a.skip, "dates_from": a.dates_from, "table": a.table,
+           **{k: v for k, v in {"later_label": a.later_label, "years": a.years, "season": a.season, "skip": a.skip, "dates_from": a.dates_from, "table": a.table,
                                 "table_key": a.table_key}.items() if v}}
     try:
         d = discover(a.spec, opt)

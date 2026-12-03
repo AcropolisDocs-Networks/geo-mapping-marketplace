@@ -1,0 +1,90 @@
+id: ref.infrastructure.us-az.road.adot-functional-system
+type: infrastructure
+rev: 1
+status: draft
+title: Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online)
+summary: 'Arizona DOT''s functional classification of public roads (interstate, other freeways and expressways, principal and minor arterials, major
+  and minor collectors, local), the FHWA HPMS classes, as the ArcGIS Online layer ADOT_FunctionalSystem_2024. Draft: its terms and the layer are to be
+  read and tested from the person''s computer first.'
+tags:
+  geography:
+  - us-az
+  level:
+  - line
+  domain:
+  - transport
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - engineering-grade
+  - site-precision
+  - legal-boundary
+  scale:
+  - state
+  - metro
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T1
+  - T2
+  license_class:
+  - open
+  quality:
+  - authoritative
+use_when:
+- An Arizona map that ranks roads by their role (arterials over collectors over local streets), as a Phoenix map did by hand with this layer.
+- 'The roads theme''s gap: TIGER names primary and secondary roads only, and OpenStreetMap''s highway tag is not the state''s classification.'
+avoid_when:
+- 'The layer''s terms have not been read: until then the entry is a draft and is not offered.'
+- The map is outside Arizona; each state DOT publishes its own functional system layer.
+distinct_from:
+- ref.infrastructure.us.road.tiger-prisec
+- ref.public-service.us-az.gis.azgeo
+crs: EPSG:3857
+delivery:
+  mode: service
+  protocol: arcgis
+  layer: ADOT_FunctionalSystem_2024/FeatureServer/0
+  geometry: line
+  columns:
+  - per the layer (the functional class code and its name; read with ogc_describe_layer)
+  request: service_query.py fetch --profile <the profile source_add saves> --protocol arcgis --layer ADOT_FunctionalSystem_2024/FeatureServer/0
+    --bbox=W,S,E,N
+  note: 'Written from the public ArcGIS Online item name (ADOT_FunctionalSystem_2024) on 2026-12-02 without a live read: the item id, the organisation''s
+    services host (services*.arcgis.com/<org>), the layer index, its field names, record count, maxRecordCount and licence were NOT verified from the
+    build environment (ArcGIS Online is not reachable there). To make it active: on the person''s computer, find the item on ArcGIS Online, read its
+    terms (licence and access constraints), then source_add url=<the FeatureServer address> and source_test; record the host, the fields, the count and
+    the licence here and set status active.'
+source:
+  publisher: Arizona Department of Transportation (ADOT)
+  product: ADOT Functional System 2024 (ArcGIS Online feature layer)
+  item: ADOT_FunctionalSystem_2024 on ArcGIS Online (search the name on arcgis.com; the address is not recorded until it is read live)
+vintage:
+  current: '2024 (the layer name; not verified)'
+  cadence: annual
+license:
+  class: open
+  redistribute_ok: null
+  commercial_ok: null
+  bulk_ok: null
+  attribution_text: 'Source: Arizona Department of Transportation, Functional System 2024.'
+  note: 'Not read yet. ADOT''s ArcGIS Online items carry their own terms in the item''s licence and access-constraints sections; the class is a
+    placeholder until they are read (the entry stays draft until then).'
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-02'
+  verify_by: '2027-03-02'
+  check:
+    kind: manual
+    note: source_add and source_test from the person's computer, with the item's terms read
+  changelog:
+  - rev: 1
+    date: '2026-12-02'
+    note: 'Draft (5.20.0, the roads theme''s gap). Written from the item name; nothing about the layer was verified live. Active only
+      after its terms are read and source_add and source_test succeed from the person''s computer.'

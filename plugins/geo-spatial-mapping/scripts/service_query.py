@@ -270,6 +270,59 @@ def merge(res: oc.FetchResult, outdir: Path, name: str, fmt: str = "gpkg", srs: 
     return out, g
 
 
+_WHERE_TERM = re.compile(r"^\s*\(?\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(=|<>|!=|\bIN\b)\s*(.+?)\s*\)?\s*$", re.I)
+_WHERE_LIT = re.compile(r"'((?:[^']|'')*)'|(-?\d+(?:\.\d+)?)")
+
+
+def where_terms(where: str | None) -> list[tuple[str, str, list]]:
+    """5.20.0 (run day 2, item 1): the plain terms of an SQL where clause (`iso3 = 'CRI' AND status <> 'Proposed'`, `iso3 IN ('CRI','PAN')`),
+    to check what an ArcGIS server returned; [] when the clause has OR, LIKE or anything else this does not read (then nothing is checked)."""
+    w = str(where or "").strip()
+    bare = re.sub(r"'(?:[^']|'')*'", "''", w)            # the literals' own text is not read as SQL
+    if not w or w == "1=1" or re.search(r"(?i)\bOR\b|\bLIKE\b|\bNOT\b|\bBETWEEN\b|\bIS\b", bare) or re.search(r"[<>]", bare.replace("<>", "")):
+        return []
+    out = []
+    for part in re.split(r"(?i)\s+AND\s+", w):
+        m = _WHERE_TERM.match(part)
+        if not m:
+            return []
+        prop, op, rhs = m.group(1), m.group(2).upper(), m.group(3).strip()
+        if op == "IN":
+            rhs = rhs.strip("()")
+        vals = [(a.replace("''", "'") if a or not b else float(b)) for a, b in _WHERE_LIT.findall(rhs)]
+        if not vals or (op != "IN" and len(vals) != 1):
+            return []
+        out.append((prop, "!=" if op in ("<>", "!=") else "=", vals))
+    return out
+
+
+def where_check(g, where: str | None):
+    """5.20.0 (run day 2, item 1): `--where "iso3 = 'CRI'"` with `--bbox` on an ArcGIS layer returned Nicaragua's and Panama's sites as well. The
+    plain terms of the where clause are checked on what came back; a feature the clause excludes is left out and counted (MAP-SVC-038, WARN).
+    -> (the features kept, how many were left out, the terms read)."""
+    terms = where_terms(where)
+    if g is None or g.empty or not terms:
+        return g, 0, terms
+    cols = {str(c).lower(): c for c in g.columns}
+    keep = None
+    for prop, op, vals in terms:
+        c = cols.get(prop.lower())
+        if c is None:
+            continue
+        s = g[c]
+        if all(isinstance(v, float) for v in vals):
+            import pandas as pd
+            hit = pd.to_numeric(s, errors="coerce").isin(vals)
+        else:
+            want = {str(v).casefold() for v in vals}
+            hit = s.astype(str).str.casefold().isin(want)
+        hit = ~hit if op == "!=" else hit
+        keep = hit if keep is None else (keep & hit)
+    if keep is None or bool(keep.all()):
+        return g, 0, terms
+    return g[keep.to_numpy()].reset_index(drop=True), int((~keep).sum()), terms
+
+
 def crs_check(g, declared_bbox, srs: str = "EPSG:4326") -> dict:
     """MAP-SVC-007: coordinates must be valid longitude and latitude and fall where the layer says it is; a swapped axis order is named.
     A capture asked for in a projected CRS is checked in degrees (its bounds reprojected), so the declared lon/lat extent still applies."""
@@ -352,7 +405,21 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
             fs.append(finding("MAP-SVC-006", "INFO", note))
     fs += res.findings
     result_path, g = merge(res, outdir, plan.layer.split(":")[-1], fmt, srs=plan.srs or "EPSG:4326")
-    declared = (mp["layer_caps"] or {}).get("bbox") if mp["layer_caps"] else None
+    if plan.protocol == "arcgis" and plan.cql_filter and g is not None:
+        g2, left, _terms = where_check(g, plan.cql_filter)     # 5.20.0 (run day 2, item 1): what the server sent past the where clause
+        if left:
+            fs.append(finding("MAP-SVC-038", "WARN", f"the server returned {left} feature(s) that the where clause ({oh.untrusted(plan.cql_filter, 120)}) excludes"
+                              + (", with the box" if plan.bbox else "") + "; they are left out of the result", left))
+            res.notes.append(f"{left} feature(s) the server returned outside the where clause were left out of the result (the pages keep what it sent)")
+            g = g2                                              # the result file is written again without them; the pages stay as received
+            Path(result_path).unlink(missing_ok=True)
+            if g.empty:
+                result_path, g = None, None
+            elif fmt == "gpkg":
+                g.to_file(result_path, driver="GPKG", layer=slug(plan.layer.split(":")[-1]))
+            else:
+                (g if _is_geographic(plan.srs or "EPSG:4326") else g.to_crs("EPSG:4326")).to_file(result_path, driver="GeoJSON")
+    declared =(mp["layer_caps"] or {}).get("bbox") if mp["layer_caps"] else None
     if declared is None and plan.protocol == "arcgis" and mp["schema"].get("extent") and mp["schema"].get("extent_wkid") in (4326, 4269):
         declared = mp["schema"]["extent"]
     cc = crs_check(g, declared, plan.srs or "EPSG:4326")

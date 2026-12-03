@@ -106,6 +106,12 @@
       add("gm-pointer", 48, 48, 2, function (g) {
         g.translate(24, 24); g.scale(1.1, 1.1); g.fillStyle = "#fff"; g.fill(new Path2D(cfg.pointer || "M0 -10A10 10 0 1 1 0 10A10 10 0 1 1 0 -10Z"));
       }, true);
+      // 5.20.0 (run day 2, item 4): the print's point shapes, drawn white at a dot's radius of 10 and coloured by the layer's paint (SDF)
+      var SHAPES = { square: "M-10 -10H10V10H-10Z", triangle: "M0 -11.5L11.5 6.6H-11.5Z", diamond: "M0 -12.5L12.5 0L0 12.5L-12.5 0Z",
+                     cross: "M-3.5 -10H3.5V-3.5H10V3.5H3.5V10H-3.5V3.5H-10V-3.5H-3.5Z" };
+      Object.keys(SHAPES).forEach(function (k) {
+        add("gm-shape-" + k, 48, 48, 2, function (g) { g.translate(24, 24); g.fillStyle = "#fff"; g.fill(new Path2D(SHAPES[k])); }, true);
+      });
       add("gm-box", 8, 8, 1, null);                                    // an invisible box: the room a data symbol takes, so names avoid it
       add("gm-dot", 10, 10, 2, function (g) { g.fillStyle = tk.label; g.beginPath(); g.arc(5, 5, 4, 0, 2 * Math.PI); g.fill(); });
       add("gm-dot-capital", 14, 14, 2, function (g) {
@@ -157,6 +163,9 @@
     var capture = /[?&]gm-capture=1(&|$)/.test(location.search);
     function newMap(container, s) {
       var b = cfg.bounds, mb = cfg.maxBounds;
+      // 5.20.0 (run day 1, item 3): limits that span the whole world from -180 to 180 made MapLibre's transform singular ("Cannot read
+      // properties of null (reading '0')" as the map was built), so a world page of 1,248 points never started; the east edge stays a hair inside
+      if (mb[1][1] - mb[0][1] >= 360) mb = [[mb[0][0], mb[0][1]], [mb[1][0], mb[0][1] + 359.9999]];
       var opts = {
         container: container, style: s, bounds: [[b[0], b[1]], [b[2], b[3]]], fitBoundsOptions: { padding: cfg.padding },
         minZoom: Math.max(0, cfg.minZoom - 1), maxZoom: cfg.maxZoom - 1, maxBounds: [[mb[0][1], mb[0][0]], [mb[1][1], mb[1][0]]],
@@ -559,8 +568,11 @@
     }
 
     E.resetView = function () {
-      var b = cfg.bounds;
-      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: cfg.padding, animate: false, bearing: 0 });
+      var b = cfg.bounds, cv = map.getContainer();
+      // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) at most 4% of the map's shorter side as the margin, so its
+      // first view fits the data closely
+      var cw = cv.clientWidth || 800, pd = cw < 640 ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(cw, cv.clientHeight || 600)))) : cfg.padding;
+      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pd, animate: false, bearing: 0 });
       if (V && mode3d) map.jumpTo({ pitch: V.pitch, bearing: V.bearing });
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };

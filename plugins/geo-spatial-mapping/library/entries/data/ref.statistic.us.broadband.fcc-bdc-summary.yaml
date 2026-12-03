@@ -1,6 +1,6 @@
 id: ref.statistic.us.broadband.fcc-bdc-summary
 type: statistic
-rev: 3
+rev: 4
 status: active
 title: 'FCC Broadband Data Collection: availability summary by geography'
 summary: Provider-reported fixed and mobile availability summarized by county, tract, block group or other Census geography (the 'Summary by Geography'
@@ -59,6 +59,12 @@ join:
   type: string
   note: Census GEOID as text for the row's geography_type (state 2, county 5, tract 11, block group 12 digits); keep leading zeros. One row per geography,
     technology and speed tier.
+measure:            # 5.20.0 (audit A1): what compose draws from this table by default
+  field: speed_100_20
+  label: Residential locations with 100/20 Mbps wired service
+  unit: share
+  kind: rate
+  key: geography_id
 delivery:
   mode: service
   tool: fcc_bdc
@@ -112,3 +118,6 @@ maintenance:
     date: '2026-11-10'
     note: 'Active (1.3.0, R1-FCC): delivered by the fcc_bdc tool through the public data API with the person''s key; the summary columns declared and checked
       on every read.'
+  - rev: 4
+    date: '2026-12-02'
+    note: A measure block (speed_100_20, keyed by geography_id) so gmap.py compose joins the summary to its paired boundary as a choropleth.

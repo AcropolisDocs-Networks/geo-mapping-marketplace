@@ -151,7 +151,7 @@ def _kind_of(rec: dict) -> str:
 
 # ------------------------------------------------------------------------------------------------------------- the register
 def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, embedded: set | None = None, components: list | None = None,
-          observed: dict | None = None, title: str | None = None) -> tuple[dict, list[dict]]:
+          observed: dict | None = None, title: str | None = None, audience: str | None = None) -> tuple[dict, list[dict]]:
     """(the register, findings).
 
     outputs     {"svg": text, "html": text, "video": credit text, "data": [file names]}: what was written; each present kind is checked
@@ -251,7 +251,11 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
             if _SA_RE.search(str(pf.get("license"))):
                 ob("share-alike", f"{pf.get('count', 'some')} feature(s) under {pf.get('license')}: share-alike applies when a significant part of them is reused",
                    "met" if "embedded data" not in uses else "person to confirm")
-        if _is_nc(lic):
+        if _is_nc(lic) and audience == "internal":
+            # 5.20.0 (run day 1, item 1): an internal map is not sold or published; whether its use is commercial is the person's to say
+            ob("non-commercial", "the licence allows non-commercial use only; this map is for an internal audience", "person to confirm",
+               note="met when the map is used inside the organisation for non-commercial work (research, review, planning); not met for a client or a sale")
+        elif _is_nc(lic):
             ob("non-commercial", "the licence allows non-commercial use only; a brand deliverable is commercial", "not met")
         if lic.get("redistribute_ok") is False:
             ob("no redistribution", "the data may not be passed on", "not met" if "embedded data" in uses else "met",
@@ -334,7 +338,7 @@ def vendored_components(page: str) -> list[dict]:
             continue
         for lib in v.get("libraries") or [v]:
             nm = str(lib.get("name") or vj.parent.name)
-            marker = {"maplibre-gl": "maplibregl", "pmtiles": "pmtiles", "leaflet": "L.map"}.get(nm, nm)
+            marker = {"maplibre-gl": "maplibregl", "pmtiles": "pmtiles", "leaflet": "L.map", "leaflet.markercluster": "gm-markercluster-js"}.get(nm, nm)   # 5.20.0
             if marker and marker in (page or ""):
                 out.append({"component": f"{nm} {lib.get('version', '')} (inlined script)".replace("  ", " "), "licence": lib.get("license"),
                             "file": f"vendor/{vj.parent.name}/{lib.get('license_file') or 'LICENSE'}",
@@ -401,10 +405,11 @@ def share_alike_notice(out_dir, doc: dict) -> Path | None:
 
 
 def for_deliverable(out_dir, records: list[dict], *, deliverable: str, stem: str, outputs: dict, embedded: set | None = None,
-                    observed: dict | None = None, title: str | None = None, notice: bool = True) -> tuple[dict, list[dict], list[Path]]:
+                    observed: dict | None = None, title: str | None = None, notice: bool = True, audience: str | None = None) -> tuple[dict, list[dict], list[Path]]:
     """Build, check and write the register (and the share-alike notice when needed): (doc, findings, files written)."""
     comps = font_components(outputs.get("svg") or "", outputs.get("html") or "") + (vendored_components(outputs["html"]) if outputs.get("html") else [])
-    doc, fs = build(records, deliverable=deliverable, stem=stem, outputs=outputs, embedded=embedded, components=comps, observed=observed, title=title)
+    doc, fs = build(records, deliverable=deliverable, stem=stem, outputs=outputs, embedded=embedded, components=comps, observed=observed, title=title,
+                    audience=audience)
     fs += validate(doc)
     files = write(out_dir, doc)
     sa = share_alike_notice(out_dir, doc) if notice else None

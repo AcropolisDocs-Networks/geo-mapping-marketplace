@@ -1,0 +1,122 @@
+{
+ "schema": "gmap-glyphs/1",
+ "format": "MapLibre glyph PBF (SDF, 24 px, buffer 3, radius 8)",
+ "tool": "tools/sdf_glyphs.py --packs",
+ "stack": "Architects Daughter",
+ "font": {
+  "family": "Architects Daughter",
+  "file": "fonts/ArchitectsDaughter-Regular.ttf",
+  "sha256": "6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359"
+ },
+ "ranges": {
+  "0-255": {
+   "glyphs": 190,
+   "bytes": 70136,
+   "sha256": "b0fa269c2f2b8fe114cd2f7fc45f839f55ad318b0893cc88abae9219061a061a",
+   "codepoints": [
+    [
+     32,
+     126
+    ],
+    [
+     160,
+     172
+    ],
+    [
+     174,
+     255
+    ]
+   ]
+  },
+  "256-511": {
+   "glyphs": 120,
+   "bytes": 54796,
+   "sha256": "b03a24f3fb8b4b2b23c1de62ef654911f3d84c1b16104a2438242af0811cb4ac",
+   "codepoints": [
+    [
+     256,
+     270
+    ],
+    [
+     274,
+     297
+    ],
+    [
+     299,
+     300
+    ],
+    [
+     302,
+     305
+    ],
+    [
+     308,
+     311
+    ],
+    [
+     313,
+     317
+    ],
+    [
+     319,
+     329
+    ],
+    [
+     332,
+     356
+    ],
+    [
+     358,
+     382
+    ],
+    [
+     402,
+     402
+    ],
+    [
+     508,
+     511
+    ]
+   ]
+  },
+  "8192-8447": {
+   "glyphs": 16,
+   "bytes": 3368,
+   "sha256": "328f2f8beb0ced74a357dc3ca12ceb03124a7c3f092603cf612b65edbd6cc4fb",
+   "codepoints": [
+    [
+     8211,
+     8212
+    ],
+    [
+     8216,
+     8218
+    ],
+    [
+     8220,
+     8222
+    ],
+    [
+     8224,
+     8226
+    ],
+    [
+     8230,
+     8230
+    ],
+    [
+     8249,
+     8250
+    ],
+    [
+     8260,
+     8260
+    ],
+    [
+     8364,
+     8364
+    ]
+   ]
+  }
+ }
+}

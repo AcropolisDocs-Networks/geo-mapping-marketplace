@@ -179,7 +179,7 @@ def points_zoom(lon, lat, zmin: int, zmax: int) -> int:
     return zmax
 
 
-def bake_clusters(lon, lat, zooms) -> dict:
+def bake_clusters(lon, lat, zooms, colors=None) -> dict:
     """{z: GeoDataFrame of clusters at MapLibre zoom z}, made as supercluster (MapLibre's clustering) makes them: from the highest zoom down,
     each item not yet taken (the biggest first) gathers the untaken items within CLUSTER_RADIUS_PX, the cluster sits at their weighted mean,
     and the next zoom down starts from these clusters. Each carries point_count, point_count_abbreviated and cluster = 1 (MapLibre's own
@@ -193,6 +193,19 @@ def bake_clusters(lon, lat, zooms) -> dict:
         cKDTree = None
     cx, cy = _merc(lon, lat)
     w = np.ones(len(cx), dtype="int64")
+    # 5.20.0 (run day 2, item 5): with `colors` (one class colour per point) each cluster counts its points of each colour and carries the
+    # colour most of them have as `_c`
+    pal, cnt = None, None
+    if colors is not None and len(colors) == len(cx):
+        pal = sorted({str(c) for c in colors if c})
+        if 0 < len(pal) <= CLUSTER_CLASSES_MAX:
+            ix = {c: i for i, c in enumerate(pal)}
+            cnt = np.zeros((len(cx), len(pal)), dtype="int64")
+            for i, c in enumerate(colors):
+                if c in ix:
+                    cnt[i, ix[c]] = 1
+        else:
+            pal = None
     out = {}
     for z in sorted(zooms, reverse=True):
         r = 2 * MERC_HALF / (512 * 2 ** z) * CLUSTER_RADIUS_PX
@@ -204,7 +217,7 @@ def bake_clusters(lon, lat, zooms) -> dict:
             st = shapely.STRtree(pts)
             near = lambda i, st=st, pts=pts, r=r: np.asarray(st.query(pts[i], predicate="dwithin", distance=r), dtype="int64")
         taken = np.zeros(len(cx), dtype=bool)
-        nx, ny, nw = [], [], []
+        nx, ny, nw, nc = [], [], [], []
         for i in np.argsort(-w, kind="stable"):
             if taken[i]:
                 continue
@@ -216,11 +229,17 @@ def bake_clusters(lon, lat, zooms) -> dict:
             nx.append(float((cx[nb] * ww).sum() / s))
             ny.append(float((cy[nb] * ww).sum() / s))
             nw.append(int(s))
+            if cnt is not None:
+                nc.append(cnt[nb].sum(axis=0))
         cx, cy, w = np.asarray(nx), np.asarray(ny), np.asarray(nw, dtype="int64")
+        if cnt is not None:
+            cnt = np.asarray(nc, dtype="int64").reshape(len(w), len(pal))
         lo = np.degrees(cx / 6378137.0)
         la = np.degrees(2 * np.arctan(np.exp(cy / 6378137.0)) - np.pi / 2)
-        out[z] = gpd.GeoDataFrame({"point_count": w, "point_count_abbreviated": [abbreviate(int(c)) for c in w],
-                                   "cluster": np.ones(len(w), dtype="int64")}, geometry=shapely.points(lo, la), crs="EPSG:4326")
+        cols = {"point_count": w, "point_count_abbreviated": [abbreviate(int(c)) for c in w], "cluster": np.ones(len(w), dtype="int64")}
+        if cnt is not None:
+            cols["_c"] = [pal[int(k)] for k in np.argmax(cnt, axis=1)]
+        out[z] = gpd.GeoDataFrame(cols, geometry=shapely.points(lo, la), crs="EPSG:4326")
     return out
 
 
@@ -408,7 +427,7 @@ def lod_style(layers: list[dict], source_layer: str, lod_info: dict) -> list[dic
 PERIOD_CLUSTER_MAX = 3_000_000          # points x periods: past this a layer on the time slider is not clustered (the baking would take minutes)
 
 
-def bake_period_clusters(lon, lat, t, n_periods: int, cumulative: bool, zooms) -> dict:
+def bake_period_clusters(lon, lat, t, n_periods: int, cumulative: bool, zooms, colors=None) -> dict:
     """1.11.0: {z: GeoDataFrame} of clusters for a layer on the time slider: one cluster set per period, made from the points that period
     shows (a cumulative slider: every point up to it), each cluster carrying `_per`, its period. The page shows the set of the period the
     slider is on, so a count is always the count of what is on the map then."""
@@ -421,7 +440,7 @@ def bake_period_clusters(lon, lat, t, n_periods: int, cumulative: bool, zooms) -
         m = ((t >= 0) & (t <= p)) if cumulative else (t == p)
         if not m.any():
             continue
-        for z, g in bake_clusters(lon[m], lat[m], zooms).items():
+        for z, g in bake_clusters(lon[m], lat[m], zooms, None if colors is None else [c for c, k in zip(colors, m) if k]).items():
             g = g.copy()
             g["_per"] = p
             out.setdefault(z, []).append(g)
@@ -459,8 +478,9 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
             pz = dz
         zooms[name] = (pz, min(zmax, pz + POINTS_EXTRA_ZOOMS))
         if cluster and pz > zmin:
-            baked = (bake_period_clusters(lon, lat, periods["t"], periods["n"], periods["cumulative"], range(zmin, pz)) if periods
-                     else bake_clusters(lon, lat, range(zmin, pz)))
+            ccols = gdf["_c"].tolist() if "_c" in gdf.columns else None          # 5.20.0: clusters in their points' class colour
+            baked = (bake_period_clusters(lon, lat, periods["t"], periods["n"], periods["cumulative"], range(zmin, pz), ccols) if periods
+                     else bake_clusters(lon, lat, range(zmin, pz), ccols))
             for z, cg in baked.items():
                 cn = f"{name}__c{z}"
                 layers[cn] = cg
@@ -547,7 +567,9 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
                          "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}})
     elif d["kind"] == "line":
-        paint = {"line-color": ["coalesce", ["get", "_c"], s["stroke"]], "line-width": _num(s["weight"]), "line-opacity": op}
+        # 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
+        lw = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s["weight"])
+        paint = {"line-color": ["coalesce", ["get", "_c"], s["stroke"]], "line-width": lw, "line-opacity": op}
         if s.get("dash"):
             paint["line-dasharray"] = [3, 2]
         if d.get("contour"):                         # index contours heavier and darker, as on paper (TODO M12)
@@ -556,8 +578,10 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             paint["line-width"] = ["case", ["==", ["get", "_i"], 1], _num(c["index_weight"]), _num(s["weight"])]
         if s.get("casing"):                           # 0.22.0: the print's casing, a wider land-coloured line under the data line
             c_ = s["casing"]
+            cw = (["+", ["coalesce", ["get", "_w"], _num(s["weight"])], _num(float(c_["weight"]) - float(s["weight"]))] if s.get("graduated")
+                  else _num(c_["weight"]))
             base.append({"id": f"{lid}--casing", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
-                         "metadata": _meta(lid, "data"), "paint": {"line-color": c_["color"], "line-width": _num(c_["weight"]), "line-opacity": _num(c_["opacity"])}})
+                         "metadata": _meta(lid, "data"), "paint": {"line-color": c_["color"], "line-width": cw, "line-opacity": _num(c_["opacity"])}})
         base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
                      "metadata": _meta(lid, "data"), "paint": paint})
         if d.get("contour") and d["contour"].get("labels"):
@@ -601,6 +625,20 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             base.append(ptr)
         else:
             base.append(circ)
+        if s.get("shapes"):
+            # 5.20.0 (run day 2, item 4): points with a shape of their own (`_s`: square, triangle, diamond, cross; summits as triangles) are the
+            # page's SDF shape icons at the dot's size, filled and outlined as the dot; the rest stay dots
+            hs_ = ["has", "_s"]
+            circ["filter"] = ["all", ["!", hs_], circ["filter"]] if circ.get("filter") else ["!", hs_]
+            shp = {"id": f"{lid}--shape", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "data"),
+                   "filter": ["all", hs_, pt_filter] if pt_filter else hs_,
+                   "layout": {**vis, "icon-image": ["concat", "gm-shape-", ["get", "_s"]], "icon-size": ["/", ["*", 2, radius], 10],
+                              "icon-allow-overlap": True, "icon-ignore-placement": True, "icon-anchor": "center"},
+                   "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", 0.85)),
+                             "icon-halo-color": s["stroke"], "icon-halo-width": _num(max(0.5, float(s.get("pointWeight", 1)) * 0.75))}}
+            if "minzoom" in circ:
+                shp["minzoom"] = circ["minzoom"]
+            base.append(shp)
         # the collision layer: an invisible box per point (so the place names avoid the data's symbols) and the feature label beside it
         lay = {**vis, "icon-image": "gm-box", "icon-size": ["/", ["*", 2, radius], 8], "icon-allow-overlap": True, "icon-ignore-placement": False,
                "icon-padding": 0}
@@ -619,6 +657,18 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         syms.append(sym)
         if cluster:
             ccol = cluster["fill"]
+            ctext = cluster["text"]
+            cls_ = cluster.get("classes") or []
+            if cls_:
+                # 5.20.0 (run day 2, item 5): a cluster of a classed layer takes the colour of most of its points (BEAD unserved and underserved
+                # read apart before the points stand alone): MapLibre's own clusters count each class (clusterProperties c0, c1, ...), baked
+                # clusters carry the colour as `_c`; the count is written in the colour that reads on it
+                if tiled or own_clusters:
+                    ccol = ["coalesce", ["get", "_c"], cluster["fill"]]
+                else:
+                    ccol = majority_color(cls_, cluster["fill"])
+                tx = [x for c_ in cls_ for x in (c_["color"], c_["text"])]
+                ctext = ["match", ccol, *tx, cluster["text"]] if isinstance(ccol, list) else cls_[0]["text"]
             steps = ["step", ["get", "point_count"], 12, 100, 16, 1000, 21, 10000, 27]
             cdefs = []
             if tiled:                                # one source layer per zoom, each shown at its own zoom only
@@ -647,10 +697,28 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                              "layout": {**vis, "text-field": ["get", "point_count_abbreviated"], "text-font": ["Inter SemiBold"], "text-size": 11,
                                         "text-allow-overlap": True, "text-ignore-placement": False, "icon-image": "gm-box",
                                         "icon-size": ["/", ["*", 2, steps], 8], "icon-allow-overlap": True, "icon-ignore-placement": False},
-                             "paint": {"text-color": cluster["text"], "icon-opacity": 0}})
+                             "paint": {"text-color": ctext, "icon-opacity": 0}})
     if s.get("highlight"):                    # 0.23.0: the print's highlight, as two passes over the same features (filters on _hl)
         base = highlight_passes(base, s["highlight"])
     return base, syms
+
+
+CLUSTER_CLASSES_MAX = 8                 # 5.20.0: a classed point layer's clusters are coloured by class up to this many class colours
+
+
+def cluster_properties(classes: list[dict]) -> dict:
+    """5.20.0: MapLibre clusterProperties counting each class colour of a GeoJSON point layer (c0, c1, ...)."""
+    return {f"c{i}": ["+", ["case", ["==", ["get", "_c"], c["color"]], 1, 0]] for i, c in enumerate(classes)}
+
+
+def majority_color(classes: list[dict], fallback: str) -> list:
+    """5.20.0: the colour of the class most of a cluster's points belong to (the first of equal counts)."""
+    if len(classes) == 1:
+        return classes[0]["color"]
+    expr: list = ["case"]
+    for i, c in enumerate(classes):
+        expr += [["all", *[[">=", ["get", f"c{i}"], ["get", f"c{j}"]] for j in range(len(classes)) if j != i]], c["color"]]
+    return expr + [fallback]
 
 
 def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> list[dict]:
@@ -867,6 +935,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
             elif clusters.get(d["id"]):
                 c = clusters[d["id"]]
                 src.update({"cluster": True, "clusterRadius": CLUSTER_RADIUS_PX, "clusterMaxZoom": max(0, int(c["points_zoom"]) - 1)})
+                if c.get("classes"):                  # 5.20.0: each class counted in every cluster, so a cluster takes its points' colour
+                    src["clusterProperties"] = cluster_properties(c["classes"])
             sources[sid] = src
             sl = None
         b, s = data_layers(d, sid, sl, t, visible=d["visible"], cluster=clusters.get(d["id"]), label_field=label_fields.get(d["id"]), label_zoom=label_zoom, tiled=tl)

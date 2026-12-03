@@ -29,6 +29,10 @@ treatments:
   line_character: {style: ink, amplitude_mm: 0.12, wavelength_mm: 5.0, overdraw: false, hatch_fills: true, hatch_spacing_mm: 1.1, crosshatch: true}
 web: palette-only
 files:
+  'glyphs/MANIFEST.json': 71326b8bbad2a472ebf91186663a3ccf1f675844b0e7836b7ff49e07d2f05cb7
+  'glyphs/8192-8447.pbf': 328f2f8beb0ced74a357dc3ca12ceb03124a7c3f092603cf612b65edbd6cc4fb
+  'glyphs/256-511.pbf': b03a24f3fb8b4b2b23c1de62ef654911f3d84c1b16104a2438242af0811cb4ac
+  'glyphs/0-255.pbf': b0fa269c2f2b8fe114cd2f7fc45f839f55ad318b0893cc88abae9219061a061a
   'LICENSES/OFL-ArchitectsDaughter.txt': 0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485
   'LICENSES/OFL-Kalam.txt': f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f
   'assets/paper.jpg': 2bf44ac339cd50814bf1abee59eebcc5bdbed90d59f1704b536b6363405efc55

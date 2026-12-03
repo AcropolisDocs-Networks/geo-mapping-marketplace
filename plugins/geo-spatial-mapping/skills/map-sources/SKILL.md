@@ -55,6 +55,7 @@ sources"): `id: user.<type>.<geography>.<subject>`, `type`, `title`, `use_when`,
 | Take one out of use | `source_remove ID` (the file is moved aside; `delete_file=true` only when asked). The key stays: `/geo-spatial-mapping:map-credentials remove` |
 | Share with a colleague, or keep with a project | `source_export ID,ID out=<file>`: no key in it; every source arrives as a draft |
 | Bring sources in | `source_import file=<pack>`, or `from_project=<folder>` for a project's own drafts |
+| Propose one for the plugin's own library | `source_propose ID` (a tested source): one file with no key for the maintainer, who verifies and ships it |
 | Replace a shipped entry with my own version | give `overrides: ref.<id>` in the source; maps then say "your source stands in for ..." every time |
 
 On a computer where the map scripts run with your own home folder, `python3 "$GMAP_ROOT/scripts/user_sources.py" list|add|test|...` does the

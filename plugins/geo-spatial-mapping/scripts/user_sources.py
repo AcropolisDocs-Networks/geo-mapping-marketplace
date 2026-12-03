@@ -13,6 +13,7 @@ with the person's key (or without one, for a keyless source): `test` sends its o
     user_sources.py remove ID [--delete-file]
     user_sources.py export ID[,ID...] --out FILE
     user_sources.py import (FILE | --from-project FOLDER)
+    user_sources.py propose ID [--out FILE]         5.20.0: propose a tested source for the shipped library (one file for the maintainer)
 
 Rules MAP-SRC-001 to 012 (spec 3.7.0 section 9). A user source is always the person's: listings say `scope: user`, and the plugin never
 presents one as a source it supports. The file names a credential (`requires_credential.name`), never a key; the key stays in the person's
@@ -39,8 +40,16 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 
 TYPES = ("public-service", "context", "statistic", "boundary", "infrastructure", "gazetteer", "terrain", "basemap-provider", "program")
+# 5.20.0 (run day 2, platform item 5): style and method entries in the user scope. They send nothing, so they need no host, no consent and no
+# test request: `add` checks them and, when the check passes, they are active at once (the check is their test, recorded like one). A change
+# to their body (the palette, the symbols, the template, what a map type chooses) sets them back to draft until they are added again.
+STYLE_TYPES = ("palette", "symbol-set", "template")
+METHOD_TYPES = ("map-type",)
+LOCAL_TYPES = STYLE_TYPES + METHOD_TYPES
+BODY_KEYS = {"palette": ("palette",), "symbol-set": ("symbols",), "template": ("template",), "map-type": ("chooses_when", "requires", "recommended")}
+PALETTE_KINDS = ("categorical", "sequential", "diverging")
 MODES = ("service", "fetch", "user-supplied")
-ID_RE = re.compile(r"^user\.(" + "|".join(re.escape(t) for t in TYPES) + r")(\.[a-z0-9][a-z0-9-]*){1,6}$")
+ID_RE = re.compile(r"^user\.(" + "|".join(re.escape(t) for t in TYPES + LOCAL_TYPES) + r")(\.[a-z0-9][a-z0-9-]*){1,6}$")
 LICENSE_CLASSES = ("public-domain", "open", "open-share-alike", "restricted", "licensed")
 KEY_PARAMS = {"key", "api_key", "apikey", "api-key", "token", "access_token", "accesstoken", "appid", "app_id", "app_key", "appkey", "auth",
               "authkey", "subscription-key", "subscription_key", "client_secret", "secret", "password", "x-api-key", "apitoken", "api_token"}
@@ -84,11 +93,16 @@ def root(create: bool = False) -> Path:
     return gc.user_sources_dir(create)
 
 
-def entries_dir(create: bool = False) -> Path:
-    p = root() / "entries" / "data"
+def entries_dir(create: bool = False, family: str = "data") -> Path:
+    p = root() / "entries" / family
     if create:
         p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def family_of(t: str | None) -> str:
+    """5.20.0: data, style or method, as the shipped library files its entries (entries/<family>/)."""
+    return "style" if t in STYLE_TYPES else "method" if t in METHOD_TYPES else "data"
 
 
 def tests_dir(create: bool = False) -> Path:
@@ -101,7 +115,7 @@ def tests_dir(create: bool = False) -> Path:
 def path_of(entry_id: str) -> Path:
     if not ID_RE.match(str(entry_id or "")):
         raise SourceError(f"'{str(entry_id)[:80]}' is not a user source id (user.<type>.<geography>.<subject>...)", "MAP-SRC-001")
-    return entries_dir() / f"{entry_id}.yaml"
+    return entries_dir(family=family_of(str(entry_id).split(".")[1])) / f"{entry_id}.yaml"
 
 
 def check_folder() -> list[dict]:
@@ -139,8 +153,10 @@ def tested_parts(e: dict) -> str:
     d = {k: v for k, v in (e.get("delivery") or {}).items() if k not in ("note", "notes", "sample")}
     pr = {k: v for k, v in (e.get("provider") or {}).items() if k not in ("note", "notes")}
     src = (e.get("source") or {}).get("url") if (e.get("delivery") or {}).get("mode") == "fetch" else None
-    blob = json.dumps({"delivery": d, "url_template": e.get("url_template"), "provider": pr, "source_url": src, "type": e.get("type")},
-                      sort_keys=True, default=str)
+    parts = {"delivery": d, "url_template": e.get("url_template"), "provider": pr, "source_url": src, "type": e.get("type")}
+    if e.get("type") in LOCAL_TYPES:                     # 5.20.0: a style or method entry's check vouches for its body
+        parts["body"] = {k: e.get(k) for k in BODY_KEYS[e["type"]]}
+    blob = json.dumps(parts, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -245,10 +261,12 @@ def findings_for(e: dict, *, for_test: bool = False) -> list[dict]:
     if not ID_RE.match(eid):
         fs.append(finding("MAP-SRC-001", "BLOCK", f"a user source id starts with user. and names its type: user.<type>.<geography>.<subject> ('{eid[:80]}')", eid))
     t = e.get("type")
-    if t not in TYPES:
-        fs.append(finding("MAP-SRC-003", "BLOCK", f"type is one of {', '.join(TYPES)} (style and method entries are not user sources in 3.7.0)", t))
+    if t not in TYPES + LOCAL_TYPES:
+        fs.append(finding("MAP-SRC-003", "BLOCK", f"type is one of {', '.join(TYPES + LOCAL_TYPES)}", t))
     elif ID_RE.match(eid) and eid.split(".")[1] != t:
         fs.append(finding("MAP-SRC-001", "BLOCK", f"the id names type {eid.split('.')[1]} but the entry is a {t}", eid))
+    if t in LOCAL_TYPES:
+        return fs + local_findings(e)
     d = e.get("delivery") or {}
     mode = d.get("mode")
     miss = []
@@ -285,6 +303,9 @@ def findings_for(e: dict, *, for_test: bool = False) -> list[dict]:
             so = d.get("socrata") or {}
             if not (so.get("domain") and re.fullmatch(r"[a-z0-9]{4}-[a-z0-9]{4}", str(so.get("dataset") or ""))):
                 miss.append("delivery.socrata.domain and dataset (the four-four id, such as 43nn-pn8j)")
+        elif d.get("tool") == "adapter":                  # 5.20.0 (run day 2, platform item 6): the adapter block, checked
+            import tool_adapters as adapters
+            fs += adapters.check(e)
         elif d.get("tool"):
             import ref_fetch as rf
             if d["tool"] not in rf.TOOLS:
@@ -340,6 +361,80 @@ def findings_for(e: dict, *, for_test: bool = False) -> list[dict]:
         if sn in _shipped_basemap_names() and not ov:
             fs.append(finding("MAP-SRC-008", "BLOCK", f"the basemap name '{sn}' is a shipped provider's; give provider.short_name another name, "
                               "or set overrides: to the shipped entry on purpose", sn))
+    return fs
+
+
+def local_findings(e: dict) -> list[dict]:
+    """5.20.0 (run day 2, platform item 5): the checks of a style or method entry (palette, symbol-set, template, map-type). It sends nothing,
+    so it carries no delivery, no address and no credential; its body is checked against what the plugin can draw. A palette names brand
+    tokens (@brand.<ramp or categorical>.N, the fixed rule: data colours from the brand palette only), never a hex value; a template is a
+    built-in template or a custom size; a map type says when it is chosen."""
+    import library_lint as ll
+    import yaml
+    eid, t = str(e.get("id") or ""), e.get("type")
+    fs, miss = [], []
+    if not str(e.get("title") or "").strip():
+        miss.append("title")
+    for k in ("use_when", "avoid_when"):
+        v = e.get(k)
+        if not v or (isinstance(v, list) and not any(str(x).strip() for x in v)):
+            miss.append(k)
+    if (e.get("license") or {}).get("class") not in LICENSE_CLASSES:
+        miss.append("license.class (" + " | ".join(LICENSE_CLASSES) + ")")
+    if not ((e.get("tags") or {}).get("use_for")):
+        miss.append("tags.use_for (the map types it serves)")
+    d = e.get("delivery") or {}
+    if d or e.get("url_template") or (e.get("source") or {}).get("url"):
+        fs.append(finding("MAP-SRC-012", "BLOCK", f"a {t} sends nothing: it has no delivery, url_template or source.url", eid))
+    if t == "palette":
+        p = e.get("palette") if isinstance(e.get("palette"), dict) else {}
+        if p.get("kind") not in PALETTE_KINDS:
+            miss.append("palette.kind (" + " | ".join(PALETTE_KINDS) + ")")
+        cols = p.get("colors") or []
+        bad = [c for c in cols if not re.fullmatch(r"@brand\.[a-z_]+(\.\d+)?", str(c))]
+        if bad:
+            fs.append(finding("MAP-SRC-003", "BLOCK", "a palette names brand tokens (@brand.categorical.3, @brand.sequential_ramp.2), never a colour "
+                              "value: data colours come from the brand palette only", bad[:5]))
+    elif t == "symbol-set":
+        import legend as _lg
+        sy = e.get("symbols")
+        if not (isinstance(sy, list) and sy):
+            miss.append("symbols (a list of shape names)")
+        else:
+            known = set(_lg.SHAPES)
+            unknown = [x for x in sy if str(x) not in known]
+            if unknown:
+                fs.append(finding("MAP-SRC-003", "BLOCK", f"symbols the plugin cannot draw: {', '.join(map(str, unknown[:5]))} (it draws {', '.join(sorted(known))})", unknown))
+    elif t == "template":
+        tp = e.get("template") if isinstance(e.get("template"), dict) else {}
+        import layout as _lo
+        if tp.get("base"):
+            if str(tp["base"]) not in _lo.template_names():
+                fs.append(finding("MAP-SRC-003", "BLOCK", f"template.base '{tp['base']}' is not a built-in template ({', '.join(_lo.template_names())})", tp["base"]))
+        elif isinstance(tp.get("custom"), dict):
+            try:
+                w, h = _lo.custom_size({"custom": tp["custom"]})
+                probs = _lo.custom_problems(w, h)
+            except _lo.LayoutError as ex:
+                probs = [str(ex)]
+            if probs:
+                fs.append(finding("MAP-SRC-003", "BLOCK", "template.custom: " + "; ".join(probs), tp["custom"]))
+        else:
+            miss.append("template.base (a built-in template) or template.custom {w_mm, h_mm}")
+    elif t == "map-type":
+        cw = e.get("chooses_when") if isinstance(e.get("chooses_when"), dict) else {}
+        if not (cw.get("message_type") or cw.get("data_shape")):
+            miss.append("chooses_when.message_type or chooses_when.data_shape")
+        if not isinstance(e.get("requires"), dict):
+            miss.append("requires (what the data must have)")
+    if miss:
+        fs.append(finding("MAP-SRC-003", "BLOCK", f"missing for a {t}: " + ", ".join(miss), miss))
+    blob = yaml.safe_dump({k: v for k, v in e.items() if not str(k).startswith("_")}, default_flow_style=False, allow_unicode=True)
+    if _SECRET_LIKE.search(blob) or ll._SECRET.search(blob):
+        fs.append(finding("MAP-SRC-004", "BLOCK", "the entry carries what looks like a key, token or password", None))
+    ov = e.get("overrides")
+    if ov is not None and not (isinstance(ov, str) and ov in _shipped_ids() and ov.startswith(f"ref.{t}.")):
+        fs.append(finding("MAP-SRC-008", "BLOCK", f"overrides: names a shipped {t} entry id ('{str(ov)[:80]}' is not one)", ov))
     return fs
 
 
@@ -528,7 +623,10 @@ def with_defaults(e: dict, now: dt.date | None = None) -> dict:
     m.setdefault("verify_by", _plus_months(now, VERIFY_MONTHS).isoformat())
     m.setdefault("changelog", [])
     e["maintenance"] = m
-    d = e.setdefault("delivery", {}) if e.get("type") != "basemap-provider" or e.get("delivery") else e.setdefault("delivery", {"mode": "fetch"})
+    if e.get("type") in LOCAL_TYPES:                     # 5.20.0: a style or method entry has no delivery
+        d = {}
+    else:
+        d = e.setdefault("delivery", {}) if e.get("type") != "basemap-provider" or e.get("delivery") else e.setdefault("delivery", {"mode": "fetch"})
     if d.get("mode") == "service" and not d.get("limits"):
         d["limits"] = {"sequential": True, "per_second": 1}
     for k in ("title", "summary"):
@@ -557,6 +655,9 @@ def _write(e: dict) -> Path:
     clean = {k: v for k, v in e.items() if not str(k).startswith("_")}
     head = ("# Your own data source (map-sources, geo-mapping 3.7.0). It names a credential, never a key. The plugin sets status: active only\n"
             "# after map-sources test has had an answer; a change to the request, the reader or the key's place sets it back to draft.\n")
+    if e.get("type") in LOCAL_TYPES:                      # 5.20.0
+        head = ("# Your own style or method entry (map-sources, geo-mapping 5.20.0). It sends nothing; a change to its body sets it back to\n"
+                "# draft until map-sources test (or add --replace) checks it again.\n")
     p.write_text(head + yaml.safe_dump(clean, sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
     return p
 
@@ -597,6 +698,8 @@ def add(entry: dict | None = None, from_url: str = "", type_: str = "", answers:
     fs += lint
     if blocks(lint):
         return {"ok": False, "id": e.get("id"), "findings": fs}
+    if e.get("type") in LOCAL_TYPES:
+        return _add_local(e, fs, replace)
     host = primary_host(e) or ""
     if (confirm_host or "").strip().lower() != host:
         return {"ok": False, "needs_consent": True, "id": e["id"], "host": host, "findings": fs,
@@ -635,6 +738,25 @@ def add(entry: dict | None = None, from_url: str = "", type_: str = "", answers:
     return out
 
 
+def _add_local(e: dict, fs: list[dict], replace: bool) -> dict:
+    """5.20.0 (run day 2, platform item 5): a style or method entry is written and, its check passed, active at once (nothing to send)."""
+    p = path_of(e["id"])
+    if p.is_file():
+        if not replace:
+            return {"ok": False, "id": e["id"], "findings": fs + [finding("MAP-SRC-003", "BLOCK", f"an entry '{e['id']}' is already there; add it with replace=true to change it")]}
+        old = _load(e["id"])
+        e["rev"] = int(old.get("rev") or 1) + 1
+        e["maintenance"]["changelog"] = list((old.get("maintenance") or {}).get("changelog") or [])
+    e["status"] = "active"
+    _changelog(e, f"added (map-sources add): a {e['type']}, checked and active (it sends nothing)")
+    path = _write(e)
+    _record(e["id"], {"ok": True, "on": today().isoformat(), "host": None, "parts_sha256": tested_parts(e), "rev": e.get("rev"), "answer": "checked (sends nothing)"})
+    use = {"template": f"template: {e['id']} in a MapSpec", "map-type": "ref_library select (the map type is chosen by its chooses_when)",
+           "palette": "ref_library select --type palette; its tokens name the brand's colours", "symbol-set": "ref_library select --type symbol-set"}[e["type"]]
+    return {"ok": True, "id": e["id"], "status": "active", "path": str(path), "host": None, "findings": fs, "use_it": use,
+            "note": "Your own style or method entry: it is read from every project, under scope user."}
+
+
 def _tile_url(e: dict, smp: dict) -> str:
     t = str(e.get("url_template"))
     tile = (smp or {}).get("tile") or [0, 0, 0]
@@ -667,6 +789,13 @@ def test(entry_id: str, confirm_host: str = "", params: dict | None = None, http
     fs = findings_for(e, for_test=True)
     if blocks(fs):
         return {"ok": False, "id": entry_id, "findings": fs}
+    if e.get("type") in LOCAL_TYPES:                     # 5.20.0: checked again, nothing sent
+        _record(entry_id, {"ok": True, "on": today().isoformat(), "host": None, "parts_sha256": tested_parts(e), "rev": e.get("rev"), "answer": "checked (sends nothing)"})
+        if e.get("status") != "active":
+            e["status"] = "active"
+            _changelog(e, f"checked {today().isoformat()} (map-sources test): active")
+            _write(e)
+        return {"ok": True, "id": entry_id, "status": "active", "host": None, "findings": fs}
     host = primary_host(e) or ""
     d = e.get("delivery") or {}
     mode = d.get("mode")
@@ -771,6 +900,18 @@ def _send(e: dict, params: dict | None, http, store) -> dict:
         except Exception:  # noqa: BLE001 - the file was read by ref_fetch; its size is not essential
             pass
         return {"answer": "file", "rows": rows, "columns": cols, "geometry": geo, "sha256": r.get("sha256"), "send": r.get("url")}
+    if d.get("tool") == "adapter":                       # 5.20.0: the adapter's own run, with the sample's values
+        import tool_adapters as adapters
+        smp = d.get("sample") or {}
+        p = dict(smp.get("params") or {})
+        p.update(params or {})
+        live = dict(e, status="active")
+        try:
+            r = adapters.run(live, p, smp.get("bbox"), refresh=True, http=http, store=store)
+        except adapters.AdapterError as ex:
+            raise SourceError(str(ex), ex.rule or "MAP-SVC-013", 5) from None
+        return {"answer": f"adapter ({r['pages']} page(s)" + (", a job" if r.get("job") else "") + ")", "rows": r.get("rows"), "columns": r.get("columns"),
+                "geometry": r.get("geometry"), "sha256": None, "send": None}
     if d.get("protocol") == "socrata":
         import socrata
         smp = d.get("sample") or {}
@@ -801,7 +942,8 @@ def listing(include_drafts: bool = True, store=None) -> dict:
         st = store or cr.Store()
     except Exception:  # noqa: BLE001
         st = None
-    for raw in ll.load_entries(entries_dir(), "user") if entries_dir().is_dir() else []:
+    raws = [r for fam in ("data", "style", "method") if entries_dir(family=fam).is_dir() for r in ll.load_entries(entries_dir(family=fam), "user")]
+    for raw in raws:                                      # 5.20.0: style and method entries are listed beside the data sources
         e = effective(raw)
         if e.get("status") == "draft" and not include_drafts:
             continue
@@ -882,6 +1024,74 @@ def export(entry_ids: list[str], out: Path) -> dict:
                    + yaml.safe_dump({"pack_version": 1, "exported_on": today().isoformat(), "manifest": man, "entries": ents}, sort_keys=False,
                                     allow_unicode=True, width=160), encoding="utf-8")
     return {"ok": True, "file": str(out), "sources": entry_ids}
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.20.0: propose for the library
+PROPOSAL_STEPS = [
+    "Read the publisher's licence and terms page; record what was read and when in the changelog line (library/README.md, promotion step 3).",
+    "Check the address with url_verified_on, and source.file_sha256 for a file; note the vintage and the cadence.",
+    "Fill maintenance.owner, reviewed_on and verify_by (within the type's cadence) and a maintenance.check a refresh can run without a person.",
+    "Decide the delivery: bundled only when the licence allows redistribution; fetch; or user-supplied for licensed data (step 4).",
+    "Copy proposed_entry to src/library/entries/<family>/<id>.yaml, run tools/ref_release.py check, then release the library (steps 6 and 7).",
+    "Once the release is out, the person removes their own source (or keeps it with overrides:), so it no longer stands in for the shipped one.",
+]
+
+
+def ref_id_of(entry_id: str) -> str:
+    """user.<type>.<geography>.<subject> -> ref.<type>.<geography>.<subject>, the id the shipped library would give it."""
+    return "ref." + str(entry_id).split(".", 1)[1]
+
+
+def propose(entry_id: str, out: Path | None = None) -> dict:
+    """5.20.0 (run day 2, platform item 7): a user source proposed for the shipped library, in one file the person can send to the maintainer
+    (it holds no key). Only an active source whose last check passed on what it is now is proposed (MAP-SRC-006): the proposal carries that
+    test as evidence. The entry is renamed ref.<...>, set back to draft with the maintainer's fields cleared, linted with the shipped library's
+    rules, and handed over with the promotion steps the maintainer still has to do (library/README.md). Nothing is sent and nothing shipped is
+    written."""
+    import yaml
+    try:
+        raw = _load(entry_id)
+    except SourceError as ex:
+        return {"ok": False, "findings": ex.findings}
+    e = effective(raw)
+    fs = [f for f in findings_for(raw) if f["severity"] == "BLOCK"]
+    if fs:
+        return {"ok": False, "id": entry_id, "findings": fs}
+    if e.get("status") != "active":
+        return {"ok": False, "id": entry_id, "findings": [finding("MAP-SRC-006", "BLOCK", f"only a tested source is proposed: '{entry_id}' is a draft "
+                                                                  f"({e.get('_src_changed') or 'not tested'}); test it first (map-sources test)", entry_id)]}
+    t = last_test(entry_id) or {}
+    rid = ref_id_of(entry_id)
+    prop = {k: copy.deepcopy(v) for k, v in raw.items() if not str(k).startswith("_") and k not in ("overrides",)}
+    prop["id"], prop["rev"], prop["status"] = rid, 1, "draft"
+    prop.pop("url_verified_on", None)                     # the maintainer verifies the address again (step 3)
+    prop["maintenance"] = {"owner": "acropolisdocs", "reviewed_on": None, "verify_by": None,
+                           "changelog": [{"rev": 1, "date": today().isoformat(), "note": f"Proposed from a user source ({entry_id}); not yet verified by the maintainer."}]}
+    notes = []
+    lic = (prop.get("license") or {}).get("class")
+    if lic in ("restricted", "licensed"):
+        notes.append(f"the licence class is {lic}: the shipped entry can only be user-supplied (each person brings their own copy)")
+    if (prop.get("delivery") or {}).get("requires_credential"):
+        notes.append("it needs a key: the shipped entry names the credential, and each person registers their own")
+    import library_lint as ll
+    shipped_lint = []
+    try:
+        shipped_lint = [f for f in ll.lint_entries([dict(prop, _path=f"{rid}.yaml", _scope="shipped")], gc.plugin_root() / "library", today=today())
+                        if f.get("severity") in ("BLOCK", "WARN")]
+    except Exception as ex:  # noqa: BLE001 - the maintainer's own check (ref_release.py) is the one that decides; this is a first look
+        shipped_lint = [{"id": "MAP-LIB-000", "severity": "INFO", "message": f"the library lint could not be run here ({type(ex).__name__})"}]
+    doc = {"proposal_version": 1, "proposed_on": today().isoformat(), "from": entry_id, "family": family_of(prop.get("type")), "proposed_entry": prop,
+           "evidence": {k: t.get(k) for k in ("on", "host", "answer", "rows", "columns", "geometry", "sha256") if t.get(k) is not None},
+           "notes": notes, "library_lint": shipped_lint, "maintainer_steps": PROPOSAL_STEPS}
+    out = Path(out).expanduser() if out else root() / "proposals" / f"{rid}.proposal.yaml"
+    if out.suffix.lower() not in (".yaml", ".yml"):
+        out = out.with_name(out.name + ".proposal.yaml")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("# A source proposed for the plugin's shipped library (map-sources propose). It holds no key. The maintainer verifies it\n"
+                   "# (maintainer_steps) before it ships; until then it stays your own source.\n"
+                   + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
+    return {"ok": True, "id": entry_id, "proposed_id": rid, "file": str(out), "notes": notes, "library_lint": shipped_lint,
+            "next": "send the file to the plugin's maintainer (an issue on the plugin's repository, with the file attached); keep using your own source meanwhile"}
 
 
 def _capped(e: dict) -> dict:
@@ -973,7 +1183,7 @@ def _kv(items) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("op", choices=["add", "test", "list", "get", "remove", "export", "import"])
+    ap.add_argument("op", choices=["add", "test", "list", "get", "remove", "export", "import", "propose"])
     ap.add_argument("id", nargs="?")
     ap.add_argument("--entry")
     ap.add_argument("--from-url", dest="from_url")
@@ -1000,6 +1210,11 @@ def main(argv=None) -> int:
         r = get(a.id)
     elif a.op == "remove":
         r = remove(a.id, a.delete_file)
+    elif a.op == "propose":                                # 5.20.0 (run day 2, platform item 7)
+        if not a.id:
+            print("propose needs ID", file=sys.stderr)
+            return gc.EXIT_USAGE
+        r = propose(a.id, Path(a.out) if a.out else None)
     elif a.op == "export":
         if not (a.id and a.out):
             print("export needs ID[,ID...] and --out FILE", file=sys.stderr)

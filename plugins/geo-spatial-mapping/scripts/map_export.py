@@ -665,6 +665,7 @@ def nominal_pixels(png: bytes, w_mm: float | None, h_mm: float | None, dpi: floa
 
 
 def _chromium_png(svg: str, dpi: float, alpha: bool = False) -> bytes:
+    gc.use_plugin_browsers()  # 5.20.0 (run day 2, platform item 4): Chromium from the plugin's folder on Windows
     from playwright.sync_api import sync_playwright
     W, H = svg_size_mm(svg)
     scale = dpi / 96.0

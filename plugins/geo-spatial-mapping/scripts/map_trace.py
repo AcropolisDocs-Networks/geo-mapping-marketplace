@@ -386,16 +386,61 @@ HEREDOC_PY = re.compile(r"""\bcat\s+>\s*["']?([^\s"'<>]+\.py)["']?\s*<<-?\s*["']
 PLUGIN_PATH_HINT = re.compile(r"""scripts|GMAP_ROOT|geo-mapping|geo-spatial-mapping|lints""")
 
 
+# 5.20.0 (run day 1, the trace): a shell function, alias or variable that runs the plugin (`gmap() { python3 "$GMAP_ROOT/scripts/gmap.py" "$@"; }`,
+# `alias gmap=...`, `G="python3 .../gmap.py"`) defined in one call or a file the session wrote; later calls run `gmap brief ...` and were
+# not attributed (28% of the calls were the plugin's, with every gmap call through a function missing)
+SHELL_FN = re.compile(r"""(?:^|[\s;&|(])(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{(.*?)\}""", re.S)
+SHELL_ALIAS = re.compile(r"""\balias\s+([A-Za-z_][\w-]*)=(?:"([^"]*)"|'([^']*)')""")
+SHELL_VAR = re.compile(r"""(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_]\w*)=(?:"([^"]*\.py[^"]*)"|'([^']*\.py[^']*)')""")
+
+
+def _note_shell_names(text: str, written: dict) -> None:
+    """The functions, aliases and variables a command or a sourced file defines that run one of the plugin's scripts or lints."""
+    for m in SHELL_FN.finditer(text):
+        if re.search(r"(?:scripts|lints)/[a-z0-9_]+\.py", m.group(2)):
+            written["fn:" + m.group(1)] = m.group(2)
+    for m in SHELL_ALIAS.finditer(text):
+        body = m.group(2) or m.group(3) or ""
+        if re.search(r"(?:scripts|lints)/[a-z0-9_]+\.py", body):
+            written["fn:" + m.group(1)] = body
+    for m in SHELL_VAR.finditer(text):
+        body = m.group(2) or m.group(3) or ""
+        if re.search(r"(?:scripts|lints)/[a-z0-9_]+\.py", body):
+            written["var:" + m.group(1)] = body
+
+
+def _fn_body(body: str) -> str:
+    return body.replace('"$@"', "").replace("$@", "").replace('"$*"', "").strip().rstrip(";").strip()
+
+
+def expand_shell_names(cmd: str, written: dict | None) -> str:
+    """The command with each call of a function or alias, and each use of a variable, that runs the plugin written out in full, for
+    matching only (the command itself is kept as it was)."""
+    if not written or not cmd:
+        return cmd
+    for k, body in written.items():
+        if k.startswith("fn:"):
+            name, full = k[3:], _fn_body(body)
+            cmd = re.sub(r"(^|[;&|(\n]\s*|\$\(\s*)" + re.escape(name) + r"(?=\s|$)", lambda m, b=full: m.group(1) + b + " ", cmd)
+        elif k.startswith("var:"):
+            name = k[4:]
+            cmd = re.sub(r"\$\{?" + re.escape(name) + r"\}?(?=[\s\"']|$)", lambda m, b=body: b, cmd)
+    return cmd
+
+
 def _note_written(call: dict, written: dict[str, str]) -> None:
-    """Python files the session wrote (Write, Edit, a heredoc), by absolute path and by name -> their text as written ('' for an Edit)."""
+    """Python files the session wrote (Write, Edit, a heredoc), by absolute path and by name -> their text as written ('' for an Edit).
+    5.20.0: also the shell functions, aliases and variables that run the plugin (`fn:` and `var:` keys)."""
     tool, inp = call["tool"], call["input"] or {}
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        _note_shell_names(str(inp.get("content") or inp.get("new_string") or ""), written)
         fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
         if fp.endswith(".py"):
             written[fp.replace("\\", "/")] = str(inp.get("content") or written.get(fp.replace("\\", "/"), ""))
             written.setdefault("name:" + Path(fp.replace("\\", "/")).name, fp.replace("\\", "/"))
         return
     cmd = _command(call)
+    _note_shell_names(cmd, written)
     for m in HEREDOC_PY.finditer(cmd):
         base = shell_calls.effective_dir(cmd, call.get("cwd"), m.start())
         fp = m.group(1) if m.group(1).startswith("/") or not base else f"{base}/{m.group(1)}"
@@ -468,6 +513,7 @@ def classify(call: dict, inv: dict, pname: str, window: str | None, written: dic
         return ev
     if SHELL_WRITE.search(cmd):
         ev["write"] = "inferred"
+    cmd = expand_shell_names(cmd, written)              # 5.20.0: `gmap brief ...` through a shell function is the plugin's call
     found, how = map_scripts(cmd, inv)
     if not found and written:
         found = _file_imports(cmd, call, written, inv)
@@ -1604,7 +1650,7 @@ def offer_evaluation(o: dict, stem: Path, everything: bool = False) -> list[str]
     if mode == "off":
         return [head, "MAP_TRACE_EVALUATE: off (evaluate: off in the person's config); the outputs list is kept"] + note
     auto = (["MAP_TRACE_EVALUATE_AUTO: yes (graded without asking since 4.2.0: one cold read and one graded read for each map handed over, by fresh "
-             "agents, observe only; evaluate: ask in the config asks first)"] if mode == "auto" else [])
+             "agents; evaluate: ask in the config asks first)"] if mode == "auto" else [])
     return [head] + _plan_lines({**o, "outputs": todo}, stem, lst) + auto + note
 
 

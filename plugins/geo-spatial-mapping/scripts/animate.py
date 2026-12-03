@@ -146,7 +146,47 @@ def _frame_spec(sp: Path, size: str, brand: str | None) -> dict:
     spec["export"] = {**(spec.get("export") or {}), "dpi": cfg["dpi"]}
     if brand:
         spec.pop("brand", None)
+    _inside_composite(spec, cfg["template"])
     return spec
+
+
+def _inside_composite(spec: dict, template: str) -> None:
+    """5.20.0 (run day 1, item 1): a page that reads a prepared tile composite (`basemap.prepared_as`, the job's own Esri composite) is framed
+    inside it at the frame's own shape. The page's window is the draft's; a square or slide frame fitted round it reached past the composite,
+    and the frame was drawn on the background there (or dropped to the bundled basemap). The frame shows the composite's centre at its shape."""
+    bm = spec.get("basemap") if isinstance(spec.get("basemap"), dict) else {}
+    if not bm.get("prepared_as"):
+        return
+    import basemap_render as br
+    import layout as lo
+    rec = br.load_prepared(str(bm["prepared_as"]))
+    if not rec or "error" in rec or not rec.get("bbox_3857"):
+        return
+    try:
+        r = lo.rect_of(lo.load_template(template)["map"])
+        asp = float(r.w) / float(r.h)
+    except Exception:  # noqa: BLE001 - the page's own extent stays
+        return
+    x0, y0, x1, y1 = [float(v) for v in rec["bbox_3857"]]
+    if (spec.get("crs") or {}).get("display") not in (None, "auto", "EPSG:3857"):
+        return                                           # a composite warped to a projection of its own: the page's extent stays
+    cb = rec.get("bbox_wgs84")
+    if cb:                                               # the window the composite was made for (its tile grid reaches past it)
+        mx0, my0 = br.lonlat_to_merc(float(cb[0]), float(cb[1]))
+        mx1, my1 = br.lonlat_to_merc(float(cb[2]), float(cb[3]))
+        x0, y0, x1, y1 = max(x0, mx0), max(y0, my0), min(x1, mx1), min(y1, my1)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    if w / h > asp:
+        w = h * asp
+    else:
+        h = w / asp
+    w, h = w * 0.98, h * 0.98                            # a hair inside, so the window the build fits to the frame stays on the composite
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    lo0, la0 = br.merc_to_lonlat(cx - w / 2, cy - h / 2)
+    lo1, la1 = br.merc_to_lonlat(cx + w / 2, cy + h / 2)
+    spec["extent"] = {"mode": "bbox", "bbox": [lo0, la0, lo1, la1], "padding_pct": 0}
 
 
 def _render_one(k: int, sp: Path, size: str, work: Path, brand: str | None) -> tuple[object, dict]:

@@ -43,6 +43,7 @@ import library_lint as ll  # noqa: E402
 
 SEV = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 STATIC_ONLY = {"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003"}     # 1.22.0: a page has no fixed frame and its legend is a tab
+STATIC_ONLY |= set(webmap.PRINT_ONLY)    # 5.20.0 (run day 2, items 4 to 6): crowded points on paper, the title block over the data (webmap.PRINT_ONLY)
 
 
 def guard_findings(svg: str, plan: mp.Plan) -> list[dict]:
@@ -177,7 +178,6 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     unknown = [f for f in static if f not in ("svg", "pdf", "png") + georef.GEO_FORMATS]
     if unknown:
         raise mp.PlanError(f"formats {', '.join(unknown)} are not map outputs (data packages come with the map-build pipeline); this build writes svg, pdf, png, geopdf, geotiff and html", gc.EXIT_USAGE)
-    web = webmap.build_page(spec_path, brand=brand, template=template) if web_fmts else None
     # 5.0.0: the standing rules act on the loaded MapSpec before it is planned (data/policy.yaml). A named intent's settings are written
     # where the MapSpec says nothing; the deviations table is taken; and on the road (policy mode enforce) every unexplained deviation is
     # put back to its default and said. The file is never changed.
@@ -189,12 +189,12 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             caller_edit(spec)
         try:
             import policy as _policy
-            pol["intent"] = _policy.apply_intent(spec)
-            pol["dev"] = _policy.deviations(spec)
-            pol["applies"] = _policy.applicability(spec)
-            pol["reverted"] = _policy.enforce(spec) if _policy.mode() == "enforce" else []
+            _policy.on_build(spec, pol)                   # 5.20.0 (run day 2, platform item 2): one call for a map, a page, a panel, an atlas page
         except Exception as ex:  # noqa: BLE001 - the rules never stop a build they cannot read
             pol["error"] = type(ex).__name__
+    # 5.20.0 (run day 2, platform item 2): a web page takes the standing rules as the print map does (it was planned with none, so a page built
+    # on the road enforced nothing and said "not checked")
+    web = webmap.build_page(spec_path, brand=brand, template=template, spec_edit=spec_edit) if web_fmts else None
     if static or web is None:
         # 5.8.0: inside a frame session (an atlas animation, a story's frames) the subject's attention is measured on the first frame only;
         # when that frame needed the stronger boost, every later frame is planned with it from the start (no second pass, no measure)
@@ -461,7 +461,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         embedded |= {r["layer_id"] for r in recs if str(r.get("layer_id", "")).startswith("basemap:") and r["layer_id"] != "basemap:tiles"}
     tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="map" if static or not web else "web map", stem=rendered.filename_stem,
                                            outputs={"svg": rendered.svg if static or not web else None, "html": web.html if web else None},
-                                           embedded=embedded, title=rendered.title)
+                                           embedded=embedded, title=rendered.title, audience=(plan.spec or {}).get("audience"))
     findings += tfs
     written += tfiles
     result["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}

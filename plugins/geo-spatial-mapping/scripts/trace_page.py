@@ -516,7 +516,7 @@ def html(o: dict, generated: dt.datetime | None = None) -> str:
                 for x in mq.get("outputs") or []]
         comps = "".join(f"<li><b>{esc(c['component'])}</b> ({c['count']}): {esc(c['example'])}</li>" for c in mq.get("top_components") or [])
         body = ("<p>The finished maps this session wrote, graded from the pictures alone against rubric " + esc(mq.get("rubric_version")) + ". Effectiveness and "
-                "Craft are kept apart; the works verdict sits beside them. These grades are a record for improving the plugin and never change a map.</p>"
+                "Craft are kept apart; the works verdict sits beside them. Rubric 1.0 gates: a map below the floor (3.0 on either) is repaired by the road\'s grade step before it ships; these grades are also the record for improving the plugin.</p>"
                 + table(["Output", "Effectiveness", "Craft", "Works", "Flags"], rows, {1, 2})
                 + (f"<p class='chartlabel'>Where the plugin fell short most often</p><ul class='notes'>{comps}</ul>" if comps else "")
                 + f"<p class='muted'>The full evaluation: <code>{esc(Path(str(mq.get('report') or '')).name)}</code> in the run folder <code>{esc(mq.get('run'))}</code>.</p>")

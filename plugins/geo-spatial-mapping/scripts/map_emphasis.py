@@ -287,6 +287,21 @@ def named_in(message, texts) -> set[str]:
     return out
 
 
+def compound_only(v: str, msg: str, longer: set[str]) -> bool:
+    """5.20.0 (run day 1, item 1): True when every place the message names the value is the first word of a longer value of the layer:
+    "national" in "national parks" is the designation National Park, not the desig_type National (MAP-STORY-006 suggested highlighting the
+    national designations of Costa Rica's protected land)."""
+    hits = list(re.finditer(r"(?<!\w)" + re.escape(v.strip()) + r"(?!\w)\s+([A-Za-z][\w-]*)", msg, re.I))
+    if not hits or len(hits) < len(re.findall(r"(?<!\w)" + re.escape(v.strip()) + r"(?!\w)", msg, re.I)):
+        return False
+    for m in hits:
+        nxt = m.group(1).lower()
+        forms = {nxt, nxt[:-1] if nxt.endswith("s") else nxt, nxt[:-3] + "y" if nxt.endswith("ies") else nxt}
+        if not any(any(x.startswith(f"{v.strip().lower()} {f}") for x in longer) for f in forms):
+            return False
+    return True
+
+
 def _named_values(message: str, l) -> tuple[str, list] | None:
     """(column, values) when the message names some, but not all, of the distinct values of one of the layer's text columns: whole words,
     case ignored, three characters or more (two when one is a digit: n41, I5). The column with the most named values wins."""
@@ -297,15 +312,18 @@ def _named_values(message: str, l) -> tuple[str, list] | None:
     best = None
     gdf = l.gdf
     cols = [c for c in gdf.columns if c != gdf.geometry.name and not str(c).startswith("_")][:NAMED_MAX_COLUMNS]
+    texts = {}
     for c in cols:
         s = gdf[c]
         if not (pd.api.types.is_object_dtype(s) or pd.api.types.is_string_dtype(s)):
             continue
         uniq = [str(v) for v in pd.unique(s.dropna())]
-        if not (1 < len(uniq) <= NAMED_MAX_UNIQUE):
-            continue
+        if 1 < len(uniq) <= NAMED_MAX_UNIQUE:
+            texts[str(c)] = uniq
+    longer = {v.lower() for u in texts.values() for v in u if " " in v.strip()}
+    for c, uniq in texts.items():
         named = named_in(msg, uniq)
-        hit = [v for v in uniq if v in named]
+        hit = [v for v in uniq if v in named and not compound_only(v, msg, longer)]
         if hit and len(hit) < len(uniq) and (best is None or len(hit) > len(best[1])):
             best = (str(c), hit)
     return best

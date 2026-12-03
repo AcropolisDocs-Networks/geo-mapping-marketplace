@@ -45,7 +45,8 @@ def variant(svg_text: str, drop: set[str], drop_text: bool = False, drop_page: b
     root = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
     ns = "{http://www.w3.org/2000/svg}"
     kill = []
-    for g in root.iter(f"{ns}g", f"{ns}svg", f"{ns}image", f"{ns}rect"):
+    # 5.20.0 (run day 2, item 4): a path too: the focus mask is one <path class="gm-focus-mask">, and it was left in the tour's furniture overlay
+    for g in root.iter(f"{ns}g", f"{ns}svg", f"{ns}image", f"{ns}rect", f"{ns}path"):
         if kind_of(g) in drop or (drop_page and any(c in PAGE for c in (g.get("class") or "").split())):
             kill.append(g)
     if drop_text:

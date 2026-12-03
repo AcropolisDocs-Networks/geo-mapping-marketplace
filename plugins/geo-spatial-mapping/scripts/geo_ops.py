@@ -2558,6 +2558,173 @@ def _slug_col(v) -> str:
     return re.sub(r"[^0-9a-zA-Z]+", "_", str(v)).strip("_").lower() or "none"
 
 
+JUNCTION_GRID_M = 0.25       # metres: lines whose ends miss a crossing by less than this still meet (snap rounding)
+
+
+def op_junctions(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """5.20.0 (run a test map, item 8): junctions {min_degree: 3, merge: 0 m, units, snap: 0.25}: the points where lines
+    meet, as a point layer with `degree` (how many line ends meet there). The lines are noded first (every crossing becomes a node), so a road
+    crossing a road is a junction of degree 4 and a bend is not one; nodes closer than `merge` are one junction (a dual carriageway's two
+    crossings), its degree the line ends that leave the group. Bridges and overpasses cross without meeting in the world but are noded here:
+    the note says so."""
+    import geopandas as gpd
+    import shapely
+    _require_crs(gdf, "junctions")
+    fam = set(_families(gdf))
+    if not fam or not fam <= {"LineString", "LinearRing"}:
+        raise OpsError("junctions: the layer must be lines (roads, streets, rail)")
+    min_deg = int(p.get("min_degree", 3))
+    merge_m = to_metres(p.get("merge", 0), p.get("units"), "merge distance")[0] if p.get("merge") not in (None, "", 0) else 0.0
+    snap_m = to_metres(p.get("snap", JUNCTION_GRID_M), "m", "snap")[0]
+    if not 0 < snap_m <= 5:
+        raise OpsError("junctions: snap is a small distance in metres (0.25 by default, at most 5)")
+    crs, why = measure_crs(gdf, "distance", ctx=ctx)
+    g = _in_measure(gdf, crs)
+    lines = [x for x in shapely.get_parts(np.asarray(g.geometry.dropna().values, dtype=object)) if x is not None and not x.is_empty]
+    if not lines:
+        return OpResult(gpd.GeoDataFrame({"degree": []}, geometry=[], crs=gdf.crs), ["junctions: the layer has no lines"], [],
+                        _prov("junctions", p, len(gdf), 0, crs))
+    # noded on a grid of `snap` metres (snap rounding, 0.25 m): a street that ends on another street's side meets it though digitising or the projection left it a hair off
+    noded = shapely.get_parts(shapely.union_all(np.asarray(lines, dtype=object), grid_size=snap_m))
+    noded = noded[shapely.get_type_id(noded) == 1]
+    # every noded piece is a pair of ends; a node's degree is how many ends fall on it (a loop counts twice, as it leaves and comes back)
+    ends = np.concatenate([shapely.get_coordinates(shapely.get_point(noded, 0)), shapely.get_coordinates(shapely.get_point(noded, -1))])
+    key = np.round(ends, 6)
+    uniq, inv, deg = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    inv = inv.ravel()
+    n_seg = len(noded)
+    group = np.arange(len(uniq))
+    if merge_m > 0 and len(uniq) > 1:                # union-find over nodes closer than the merge distance
+        pts = shapely.points(uniq)
+        tree = shapely.STRtree(pts)
+        a_, b_ = tree.query(pts, predicate="dwithin", distance=merge_m)
+        parent = np.arange(len(uniq))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for i, j in zip(a_.tolist(), b_.tolist()):
+            ri, rj = find(i), find(j)
+            if ri != rj:
+                parent[max(ri, rj)] = min(ri, rj)
+        group = np.array([find(i) for i in range(len(uniq))])
+    node_of_end = group[inv]
+    start_g, end_g = node_of_end[:n_seg], node_of_end[n_seg:]
+    inner = start_g == end_g                         # a piece inside one merged junction (the link between two carriageways) leaves no end
+    lengths = shapely.length(noded)
+    keep_piece = ~inner | (lengths > max(merge_m, 0.0) * 1.0 + 1e-9) if merge_m > 0 else np.ones(n_seg, dtype=bool)
+    counted = np.concatenate([np.where(keep_piece, start_g, -1), np.where(keep_piece, end_g, -1)])
+    counted = counted[counted >= 0]
+    gid, gdeg = np.unique(counted, return_counts=True)
+    xy = {int(k): uniq[group == k].mean(axis=0) for k in gid}
+    members = {int(k): int((group == k).sum()) for k in gid}
+    sel = [(int(k), int(d)) for k, d in zip(gid.tolist(), gdeg.tolist()) if d >= min_deg]
+    out = gpd.GeoDataFrame({"degree": [d for _, d in sel], "nodes_merged": [members[k] for k, _ in sel]},
+                           geometry=[shapely.Point(*xy[k]) for k, _ in sel], crs=crs).to_crs(gdf.crs)
+    n_merged = sum(1 for k, _ in sel if members[k] > 1)
+    hist = {int(d): int(c) for d, c in zip(*np.unique(out["degree"].to_numpy(), return_counts=True))} if len(out) else {}
+    notes = [f"{len(out):,} junction(s) where at least {min_deg} line ends meet, from {len(gdf):,} line feature(s) noded at every crossing, measured in {crs} ({why})"
+             + (f"; nodes within {merge_m:g} m are one junction ({n_merged:,} merged)" if merge_m > 0 else "")
+             + ". A bridge or an overpass is counted as a junction: the lines cross in the data."]
+    return OpResult(out, notes, [], _prov("junctions", p, len(gdf), len(out), crs, stats={"by_degree": hist, "junctions": int(len(out))},
+                                          measure="degree", by="degree"))
+
+
+ROSE_BINS = 36
+
+
+def orientation_stats(gdf, *, bins: int = ROSE_BINS, tolerance_deg: float = 5.0) -> dict:
+    """The length-weighted compass bearings of a line layer (geodesic, on the WGS84 ellipsoid): a rose of `bins` sectors over 360 degrees with
+    each segment counted both ways (a street has no direction), the share of length within `tolerance_deg` of the four compass axes (against
+    4 x 2 x tolerance / 360 for bearings at random), and the orientation order of Boeing (2019): 1 - ((H - H_grid) / (H_max - H_grid))^2,
+    where H is the entropy of the rose, 1 for a perfect grid and 0 for no order."""
+    import shapely
+    from pyproj import Geod
+    g = gdf.to_crs(WGS84) if gdf.crs is not None and not gdf.crs.equals(WGS84) else gdf
+    parts = shapely.get_parts(np.asarray(g.geometry.dropna().values, dtype=object))
+    az_all, w_all = [], []
+    geod = Geod(ellps="WGS84")
+    for ln in parts:
+        if ln is None or ln.is_empty or ln.geom_type not in ("LineString", "LinearRing"):
+            continue
+        c = np.asarray(ln.coords)[:, :2]
+        if len(c) < 2:
+            continue
+        az, _baz, dist = geod.inv(c[:-1, 0], c[:-1, 1], c[1:, 0], c[1:, 1])
+        k = np.asarray(dist) > 0
+        az_all.append(np.mod(np.asarray(az)[k], 360.0))
+        w_all.append(np.asarray(dist)[k])
+    if not az_all or not sum(len(a) for a in az_all):
+        raise OpsError("orientation: the layer has no line with length")
+    az = np.concatenate(az_all)
+    w = np.concatenate(w_all)
+    both = np.concatenate([az, np.mod(az + 180.0, 360.0)])
+    ww = np.concatenate([w, w]) / 2.0
+    width = 360.0 / int(bins)
+    idx = np.floor(np.mod(both + width / 2.0, 360.0) / width).astype(int) % int(bins)     # sector 0 is centred on north
+    hist = np.bincount(idx, weights=ww, minlength=int(bins))
+    share = hist / hist.sum()
+    off = np.mod(az, 90.0)
+    on_grid = float(w[(off <= tolerance_deg) | (off >= 90.0 - tolerance_deg)].sum() / w.sum())
+    nz = share[share > 0]
+    H = float(-(nz * np.log(nz)).sum())
+    h_max, h_grid = math.log(int(bins)), math.log(4)
+    order = float(1.0 - ((H - h_grid) / (h_max - h_grid)) ** 2) if h_max > h_grid else None
+    return {"bins": [round(float(s), 5) for s in share], "bin_deg": width, "grid_share": round(on_grid, 4), "tolerance_deg": float(tolerance_deg),
+            "random_share": round(min(1.0, 8.0 * float(tolerance_deg) / 360.0), 4), "entropy": round(H, 4), "order": round(order, 4) if order is not None else None,
+            "length_m": round(float(w.sum()), 1), "segments": int(len(az))}
+
+
+def op_orientation(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """5.20.0 (run a test map, item 8): orientation {bins: 36, tolerance: 5 (degrees), by}: each
+    line's compass bearing (`bearing`, 0-180, start to end, folded: a street has no direction) and `length_m`; the layer's rose (length-weighted,
+    `bins` sectors), the share of length within `tolerance` degrees of the compass grid and the orientation order in the provenance's stats,
+    which geo_analyze keeps beside the file with the rose drawn as a figure (<out>.rose.svg, rose_chart.py). With `by`, one rose per class."""
+    import shapely
+    from pyproj import Geod
+    _require_crs(gdf, "orientation")
+    fam = set(_families(gdf))
+    if not fam or not fam <= {"LineString", "LinearRing"}:
+        raise OpsError("orientation: the layer must be lines (streets, roads, rivers)")
+    bins = int(p.get("bins", ROSE_BINS))
+    if bins < 4 or bins > 360 or 360 % bins:
+        raise OpsError("orientation: bins divides 360 (36 for 10-degree sectors, 72 for 5, 16 for the compass points)")
+    tol = float(p.get("tolerance", 5.0))
+    if not 0 < tol < 45:
+        raise OpsError("orientation: tolerance is in degrees, more than 0 and less than 45")
+    g = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    geod = Geod(ellps="WGS84")
+    bearing, length = [], []
+    for geom in g.geometry.values:
+        if geom is None or geom.is_empty:
+            bearing.append(np.nan)
+            length.append(0.0)
+            continue
+        c = shapely.get_coordinates(geom)
+        az, _b, _d = geod.inv(c[0, 0], c[0, 1], c[-1, 0], c[-1, 1]) if len(c) > 1 else (np.nan, 0, 0)
+        bearing.append(round(float(np.mod(az, 180.0)), 2) if np.isfinite(az) else np.nan)
+        length.append(round(float(geod.geometry_length(geom)), 2))
+    out = gdf.copy()
+    out["bearing"] = bearing
+    out["length_m"] = length
+    by = p.get("by")
+    if by and by not in gdf.columns:
+        raise OpsError(f"orientation: `by` names a column ({', '.join(c for c in gdf.columns if c != gdf.geometry.name)})")
+    stats = {}
+    if by:
+        for k, part in gdf.groupby(by):
+            stats[str(k)] = orientation_stats(part, bins=bins, tolerance_deg=tol)
+    else:
+        stats["all"] = orientation_stats(gdf, bins=bins, tolerance_deg=tol)
+    first = next(iter(stats.items()))
+    notes = [f"Compass bearings of {first[1]['segments']:,} segments weighted by their geodesic length (WGS84), {bins} sectors of {360 // bins} degrees; "
+             + "; ".join(f"{k}: {s['grid_share']:.0%} of the length within {tol:g} degrees of the compass grid (at random about {s['random_share']:.0%}), "
+                         f"orientation order {s['order']:.2f}" for k, s in list(stats.items())[:4])]
+    return OpResult(out, notes, [], _prov("orientation", p, len(gdf), len(out), "geodesic (WGS84)", stats=stats, measure="length", by=by or None))
+
+
 OPS = {
     "depressions": op_depressions,
     "trace_downstream": op_trace_downstream,
@@ -2611,6 +2778,8 @@ OPS = {
     "network_nearest": op_network_nearest,
     "network_distance": op_network_distance,
     "light_budget": op_light_budget,
+    "junctions": op_junctions,              # 5.20.0 (run day 2, item 8)
+    "orientation": op_orientation,
 }
 
 NEEDS_LAYER = {"clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest",
@@ -2752,6 +2921,11 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
         "raster_zonal": (f"rasterstats.zonal_stats(gdf.to_crs(raster.crs), '{Path(str(p.get('raster', 'raster.tif'))).name}', stats=['{p.get('stat', 'sum')}'], "
                          f"all_touched={_bool(p.get('all_touched'))})",
                          f"SELECT a.id, (ST_SummaryStatsAgg(ST_Clip(r.rast, a.geom), 1, true)).{p.get('stat', 'sum')} FROM a JOIN raster r ON ST_Intersects(r.rast, a.geom) GROUP BY a.id"),
+        "junctions": (f"ends of shapely.node(lines) counted per node (np.unique), nodes within {p.get('merge', 0)} merged; degree >= {p.get('min_degree', 3)}",
+                      f"WITH n AS (SELECT (ST_Dump(ST_Node(ST_Collect(geom)))).geom FROM lines) SELECT pt, count(*) AS degree FROM (SELECT ST_StartPoint(geom) pt "
+                      f"FROM n UNION ALL SELECT ST_EndPoint(geom) FROM n) e GROUP BY pt HAVING count(*) >= {p.get('min_degree', 3)}"),
+        "orientation": (f"Geod(ellps='WGS84').inv(lon0, lat0, lon1, lat1) per segment, np.histogram(az and az+180, bins={p.get('bins', 36)}, weights=length)",
+                        "degrees(ST_Azimuth(ST_StartPoint(seg)::geography, ST_EndPoint(seg)::geography)) per ST_DumpSegments(geom), summed by sector with ST_Length(seg::geography)"),
         "class_share": (f"pieces = gpd.clip(gdf, zone); pieces.groupby('{p.get('by')}').geometry.length.sum() / pieces.length.sum()",
                         f"SELECT z.name, a.{p.get('by')}, sum(ST_Length(ST_Intersection(a.geom, z.geom))) / sum(sum(ST_Length(ST_Intersection(a.geom, z.geom)))) OVER (PARTITION BY z.name) "
                         f"FROM a JOIN zones z ON ST_Intersects(a.geom, z.geom) GROUP BY z.name, a.{p.get('by')}"),

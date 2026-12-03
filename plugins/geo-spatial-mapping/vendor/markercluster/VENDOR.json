@@ -1,0 +1,24 @@
+{
+  "name": "leaflet.markercluster",
+  "version": "2.0.0",
+  "license": "MIT",
+  "published": "2026-11-25",
+  "source": "npm:leaflet.markercluster@2.0.0 (dist/leaflet.markercluster-global.js, the build that reads the global L of Leaflet 1.9.4; dist/MarkerCluster.Default.css)",
+  "npm_integrity": "sha512-wHc5qUVEkJI0LcR8PnVBYJDkgu2LZgV/+7eaNgU4KNvfXastsVQigz2eSAfoLJAQ6fJt3rrMb5nwQfimHfJ/zg==",
+  "upstream_sha256": {
+    "leaflet.markercluster-global.js": "5dc281c102a340c368aeb80efabe7023a7777c7105ec31757552253c81198d5e",
+    "MarkerCluster.Default.css": "6186339d4f0da93ab8e57ab00c8a028cc3f8f4a394eeff8eb1568feab25be803",
+    "leaflet.markercluster-2.0.0.tgz": "952cec1ec86858b5b4c956a6a8c76c0aa86ba1a9ba8ca9eb2713dcae41e8312e"
+  },
+  "patches": [
+    "leaflet.markercluster.js: renamed from leaflet.markercluster-global.js; removed the sourceMappingURL comment",
+    "MarkerCluster.css: renamed from MarkerCluster.Default.css; its one font set to Inter, system-ui, sans-serif (it has no image url())"
+  ],
+  "license_file": "LICENSE",
+  "license_note": "the npm package says MIT in package.json and carries no licence file; LICENSE is MIT-LICENCE.txt of the Leaflet/Leaflet.markercluster repository at tag v2.0.0 (raw.githubusercontent.com, read 2026-12-02). The TODO item named BSD-2-Clause, which is Leaflet's own licence.",
+  "shipped_sha256": {
+    "leaflet.markercluster.js": "00923fa93af367b76b6902d421b7ed2fe1f80a2e7444cc59c27166c87349904b",
+    "MarkerCluster.css": "f34910eb450224b1f651fd119af8db3e948d13c1a3e48b4837d57d8fafa34013",
+    "LICENSE": "c828b9b0397ae77a9f0b81ff0af4c2fec51165e86c8dbd613ee62744378b38a4"
+  }
+}

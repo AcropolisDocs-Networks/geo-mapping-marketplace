@@ -52,7 +52,8 @@ GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" 
 
 5. **Grade the maps that were handed over (4.2.0).** `MAP_TRACE_OUTPUTS:` above 0 means the session wrote finished maps, and
    `MAP_TRACE_EVALUATE:` is what grading them from their pictures takes (one cold read and one graded read each, by fresh agents). It is
-   observe only and never changes a map. `MAP_TRACE_EVALUATE_AUTO: yes` (the default): say the cost line and run it without asking.
+   never changes a map. A map the road's grade step (gmap.py grade) already graded is not counted again: its numbers are read from
+   its record. `MAP_TRACE_EVALUATE_AUTO: yes` (the default): say the cost line and run it without asking.
    Without that line (`evaluate: ask` in the config) ask first; `MAP_TRACE_EVALUATE: off` or `skipped`: say nothing more. Read the
    pipeline's module, run the `MAP_TRACE_EVALUATE_RUN:` arguments through `pipelines.py`, then follow the module's steps 3 to 5, recording
    with `--trace` so this report's page gains its Map quality section; send the updated page and the evaluation report.
@@ -69,11 +70,7 @@ GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" 
    - `--no-evaluate` leaves all of this out; `--evaluate-only` does it again on the newest trace of this session without tracing again.
 
    ```bash
-   GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
-  [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
-[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
-GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
+   # GMAP_ROOT: the same lines as the first command block of this page (each command runs in a fresh shell, so start with them)
    python3 "$GMAP_ROOT/scripts/modules.py" read map-evaluate
    python3 "$GMAP_ROOT/scripts/pipelines.py" <the MAP_TRACE_EVALUATE_RUN: arguments>
    ```

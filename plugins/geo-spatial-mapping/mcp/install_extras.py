@@ -18,6 +18,17 @@ def packages(req: Path) -> list[str]:
     return out
 
 
+def browsers_env(env: dict | None = None, nt: bool | None = None) -> dict:
+    """5.20.0 (run day 2, platform item 4): on Windows Chromium goes to %USERPROFILE%\\.geo-mapping\\runtime\\ms-playwright (the scripts'
+    gmap_common.playwright_browsers_dir), not Playwright's %LOCALAPPDATA%\\ms-playwright, which Windows redirects for the Claude app."""
+    import os
+    e = dict(os.environ if env is None else env)
+    if (os.name == "nt" if nt is None else nt) and not e.get("PLAYWRIGHT_BROWSERS_PATH"):
+        home = Path(e["GEO_MAPPING_ENV_HOME"]) if e.get("GEO_MAPPING_ENV_HOME") else Path(e.get("USERPROFILE") or Path.home()) / ".geo-mapping" / "runtime"
+        e["PLAYWRIGHT_BROWSERS_PATH"] = str(home / "ms-playwright")
+    return e
+
+
 def main(argv: list[str]) -> int:
     req = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[1] / "requirements-optional.txt"
     ok, failed = [], []
@@ -28,7 +39,7 @@ def main(argv: list[str]) -> int:
     browser = "not installed (playwright is missing)"
     if "playwright" in ok:
         print("  Playwright's Chromium (about 150 MB, once) ...", flush=True)
-        r = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"])
+        r = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], env=browsers_env())
         browser = "installed" if r.returncode == 0 else "failed: run  python -m playwright install chromium  again"
     print()
     print(f"Optional extras: {len(ok)} installed" + (f"; not installed: {', '.join(failed)} (the maps that need them say so)" if failed else ""))

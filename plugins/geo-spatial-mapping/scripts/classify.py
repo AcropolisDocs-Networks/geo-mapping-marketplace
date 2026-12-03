@@ -127,9 +127,22 @@ class Classification:
     def k(self) -> int:
         return len(self.labels)
 
+    @property
+    def ranges(self) -> list[list[float]]:
+        """5.20.0 (audit): each class as [low, high]. A class holding only the highest value is [max, max]; edges carry that as a repeated
+        last edge, which read as a duplicate break to anyone reading the numbers."""
+        e = self.edges or []
+        if self.kind != "numeric" or len(e) < 2:
+            return []
+        return [[float(e[i]), float(e[i + 1])] for i in range(len(e) - 1)]
+
     def as_dict(self) -> dict:
-        return {"method": self.method, "kind": self.kind, "classes": self.k, "edges": self.edges, "categories": self.categories,
-                "labels": self.labels, "counts": self.counts, "nodata": self.nodata, "decimals": self.decimals, "notes": self.notes}
+        d = {"method": self.method, "kind": self.kind, "classes": self.k, "edges": self.edges, "categories": self.categories,
+             "labels": self.labels, "counts": self.counts, "nodata": self.nodata, "decimals": self.decimals, "notes": self.notes}
+        if self.kind == "numeric" and self.edges:
+            d["ranges"] = self.ranges
+            d["top_value_alone"] = len(self.edges) >= 3 and self.edges[-1] == self.edges[-2]
+        return d
 
 
 # ---------------------------------------------------------------------------------------------------------------- algorithms
@@ -721,12 +734,32 @@ def text_on(fill: str, dark: str, light: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- CLI
+TABLE_SUFFIXES = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet"}
+
+
+def _plain_table(path: str):
+    """5.20.0 (audit): breaks and check are about a column of numbers; a table with no coordinates is read as a table, not refused."""
+    import pandas as pd
+    suf = Path(path).suffix.lower()
+    if suf in (".xlsx", ".xls"):
+        return pd.read_excel(path)
+    if suf == ".parquet":
+        return pd.read_parquet(path)
+    return pd.read_csv(path, sep="\t" if suf == ".tsv" else None, engine="python")
+
+
 def _load(path: str, layer, field_name: str):
     import geo_io
-    r = geo_io.read(path, layer=layer)
-    if field_name not in r.gdf.columns:
-        raise SystemExit(f"no field '{field_name}'; fields: {', '.join(c for c in r.gdf.columns if c != r.gdf.geometry.name)}")
-    return r.gdf
+    try:
+        df = geo_io.read(path, layer=layer).gdf
+    except Exception as e:  # noqa: BLE001
+        if Path(path).suffix.lower() not in TABLE_SUFFIXES:
+            raise SystemExit(f"classify: {path} could not be read: {e}") from None
+        df = _plain_table(path)
+    if field_name not in df.columns:
+        geom = getattr(getattr(df, "geometry", None), "name", None)
+        raise SystemExit(f"no field '{field_name}'; fields: {', '.join(str(c) for c in df.columns if c != geom)}")
+    return df
 
 
 def main(argv=None) -> int:
@@ -769,6 +802,9 @@ def main(argv=None) -> int:
             res = classify(vals, a.method, a.classes, manual, NumberFormat(a.decimals, a.prefix, a.suffix or (f" {info['suffix']}" if info else "")),
                            rounding=(float(a.rounding) if a.rounding.replace(".", "", 1).isdigit() else a.rounding))
             rep = res.as_dict()
+            if rep.get("top_value_alone"):           # 5.20.0: the printed breaks are distinct; the last class is the highest value alone
+                rep["edges"] = rep["edges"][:-1]
+                rep["breaks_note"] = "the last class holds only the highest value; ranges lists every class as [low, high]"
             if info:
                 rep["normalization"] = info
                 res.notes.append(info["note"])

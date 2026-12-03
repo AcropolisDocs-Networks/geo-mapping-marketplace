@@ -26,7 +26,9 @@ the scale passes, so street detail changes without a jump. The furniture (title,
 from the first view's layout (5.15.0: its own SVG with the map taken out, so no name placed for that one render is left behind), and laid
 over every frame (C3, C7); every render is pinned to the print map's projection and a fixed frame; callouts are carried as pins; the locator's own box moves with the camera, the scale bar is drawn for
 each frame, and the captions and the chart sit in the same overlay, so nothing ghosts in a move. Line widths are the MapSpec's own per view:
-`symbol.width: auto` measures each render's spacing (C5). Beside the MP4: <stem>.holds.json (each view's time on screen, for the grader),
+`symbol.width: auto` measures each render's spacing (C5). 5.20.0: the names and data labels are taken out of every render and drawn once a
+frame at the print map's size, pinned to their places, never twice in a dissolve and never over the furniture; a hold is its stop's render
+alone; the frames go to ffmpeg as raw pictures and a held frame is the last one again. Beside the MP4: <stem>.holds.json (each view's time on screen, for the grader),
 <stem>.vtt and the poster PNG.
 """
 from __future__ import annotations
@@ -366,8 +368,9 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
 
 
 def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None, crs: str | None = None,
-           svg: bool = False, keys: dict | None = None) -> dict:
-    """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report}."""
+           svg: bool = False, keys: dict | None = None, names_apart: bool = False) -> dict:
+    """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report}. 5.20.0: `names_apart` builds
+    the SVG alone and draws it twice: the map without its names (the png) and the names alone (`names`, see split_names)."""
     import build_map as bm
     edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"))
 
@@ -375,9 +378,14 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         _e(spec)
         spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = bm.build(str(spec_path), str(out_dir), ["png", "svg"] if svg else ["png"], brand=brand, strict=False, keep=True, spec_edit=edit2)
+    res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
+                   keep=True, spec_edit=edit2)
     png = next((f for f in res["files"] if f.endswith(".png") and "_mute" not in f), None)
     svg_path = next((f for f in res["files"] if f.endswith(".svg") and "_mute" not in f), None)
+    names = None
+    if names_apart and svg_path:
+        names = draw_apart(Path(svg_path), float(res.get("dpi") or dpi))
+        png = names.pop("png")
     if png is None:
         raise ViewsError(f"the render for {view_ll} wrote no picture: " + "; ".join(f["message"][:120] for f in res["findings"] if f["severity"] == "BLOCK"),
                          gc.EXIT_LINT)
@@ -386,7 +394,190 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     r = fr.get("rect_mm") or [0, 0, 0, 0]
     return {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
             "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
-            "dpi": float(res.get("dpi") or dpi)}
+            "dpi": float(res.get("dpi") or dpi), "names": names}
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.20.0: the names apart
+NAME_GROUPS = ("gm-names", "gm-labels")      # the place names and the data labels: drawn once a frame, at the print map's size
+
+
+def _in_names(el) -> bool:
+    p = el.getparent()
+    while p is not None:
+        if any(c.startswith(NAME_GROUPS) for c in (p.get("class") or "").split()):
+            return True
+        p = p.getparent()
+    return False
+
+
+def split_names(svg_text: str) -> tuple[str, str, list[dict]]:
+    """5.20.0 (run day 1, item 2; run day 2, item 4): a render's SVG as (the map without its names, the names alone on a see-through page,
+    the names [{text, x, y (sheet mm), size (mm), anchor, weight, rotate, tracking, halo (mm)}]). Every <text> of the names and the data
+    labels is one name with its halo passes; what is not a <text> (a name outlined in its script's face, a place's dot) stays in the map."""
+    import re
+    from lxml import etree
+    import map_preview as pv
+    ns = "{http://www.w3.org/2000/svg}"
+    num = lambda v, d=0.0: float(v) if v not in (None, "") else d     # noqa: E731
+    root = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
+    texts = [el for el in root.iter(f"{ns}text") if _in_names(el)]
+    names: dict = {}
+    for el in texts:
+        s = "".join(el.itertext()).strip()
+        key = (el.get("x"), el.get("y"), s, el.get("transform"))
+        if not s:
+            continue
+        rot = re.search(r"rotate\(\s*(-?[0-9.]+)", el.get("transform") or "")
+        n = names.setdefault(key, {"text": s, "x": num(el.get("x")), "y": num(el.get("y")), "size": num(el.get("font-size"), 3.5),
+                                   "anchor": el.get("text-anchor") or "start", "weight": int(num(el.get("font-weight"), 400)),
+                                   "rotate": float(rot.group(1)) if rot else 0.0, "tracking": num(el.get("letter-spacing")), "halo": 0.0})
+        n["halo"] = max(n["halo"], num(el.get("stroke-width")) if el.get("stroke") else 0.0)
+    keep = set()
+    for el in texts:
+        keep.add(el)
+        keep.update(el.iterancestors())
+    base = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
+    for el in [e for e in base.iter(f"{ns}text") if _in_names(e)]:
+        el.getparent().remove(el)
+    # the names alone: everything that is neither a name, a group holding one, nor the defs and styles (fonts, clips) is taken out
+    for el in list(root.iter()):
+        if el is root or el in keep or not isinstance(el.tag, str):
+            continue
+        if el.tag in (f"{ns}defs", f"{ns}style") or any(a.tag == f"{ns}defs" for a in el.iterancestors()):
+            continue
+        p = el.getparent()
+        if p is not None and (p is root or p in keep):
+            p.remove(el)
+    return etree.tostring(base, encoding="unicode"), etree.tostring(root, encoding="unicode"), list(names.values())
+
+
+def draw_apart(svg_path: Path, dpi: float) -> dict:
+    """The render drawn twice from its SVG: the map without its names (a PNG beside the SVG) and each name as its own small picture, cut from
+    the names drawn alone at the render's dpi. -> {png, labels: [{text, image (RGBA), cx, cy (render px)}]}."""
+    import io
+    import numpy as np
+    from PIL import Image
+    import map_export as mx
+    base_svg, names_svg, names = split_names(svg_path.read_text(encoding="utf-8"))
+    png = svg_path.with_name(svg_path.stem + ".png")
+    png.write_bytes(mx.rasterize(mx.to_pdf_bytes(base_svg, "map"), dpi, base_svg))
+    out = {"png": str(png), "labels": []}
+    if not names:
+        return out
+    layer = Image.open(io.BytesIO(mx.rasterize(mx.to_pdf_bytes(names_svg, "names"), dpi, names_svg, alpha=True))).convert("RGBA")
+    from scipy import ndimage
+    alpha = np.asarray(layer.getchannel("A"))
+    k = dpi / 25.4
+    measure = {}
+    boxes = []                                           # each name's measured box, in its own (unrotated) frame about its anchor
+    for n in names:
+        wt = 600 if n["weight"] >= 550 else 400
+        if wt not in measure:
+            measure[wt] = _font(wt)
+        size_px = max(4, int(round(n["size"] * k)))
+        try:
+            w = measure[wt](size_px).getlength(n["text"]) + n["tracking"] * k * len(n["text"])
+        except Exception:  # noqa: BLE001 - a face that cannot measure: a generous guess
+            w = 0.62 * size_px * len(n["text"])
+        x, y, s = n["x"] * k, n["y"] * k, n["size"] * k
+        x0 = x - (w / 2 if n["anchor"] == "middle" else w if n["anchor"] == "end" else 0.0)
+        pad = (n["halo"] / 2 + 0.3) * k
+        boxes.append((x, y, math.radians(n["rotate"]), x0 - pad - x, -1.0 * s - pad, x0 + w + pad - x, 0.35 * s + pad))
+    # every blob of ink (a letter with its halo) goes to the name whose box holds its centre, so a name's picture never carries a piece of
+    # the name beside it, however close the two were set
+    lab, nb = ndimage.label(alpha > 6)
+    owner = np.zeros(nb + 1, dtype=np.int64) - 1
+    objs = ndimage.find_objects(lab)
+    for j, sl in enumerate(objs, start=1):
+        if sl is None:
+            continue
+        cy, cx = (sl[0].start + sl[0].stop) / 2, (sl[1].start + sl[1].stop) / 2
+        best, bd = -1, None
+        for i, (x, y, a, l0, t0, l1, t1) in enumerate(boxes):
+            u = (cx - x) * math.cos(a) + (cy - y) * math.sin(a)
+            v = -(cx - x) * math.sin(a) + (cy - y) * math.cos(a)
+            d = max(l0 - u, u - l1, 0.0) + max(t0 - v, v - t1, 0.0)
+            if bd is None or d < bd:
+                best, bd = i, d
+        if best >= 0 and bd <= 0.6 * k:
+            owner[j] = best
+    for i, n in enumerate(names):
+        js = np.where(owner == i)[0]
+        if not len(js):
+            continue
+        tx0, ty0 = min(objs[j - 1][1].start for j in js), min(objs[j - 1][0].start for j in js)
+        tx1, ty1 = max(objs[j - 1][1].stop for j in js), max(objs[j - 1][0].stop for j in js)
+        m = np.isin(lab[ty0:ty1, tx0:tx1], js)
+        im = layer.crop((tx0, ty0, tx1, ty1))
+        a_ = np.asarray(im.getchannel("A")) * m
+        im.putalpha(Image.fromarray(a_.astype("uint8")))
+        # the name is pinned by its anchor (the point the label engine set it from, beside its place's dot), its picture kept at its offset
+        out["labels"].append({"text": n["text"], "image": im, "ax": n["x"] * k, "ay": n["y"] * k, "ox": tx0 - n["x"] * k, "oy": ty0 - n["y"] * k})
+    return out
+
+
+def name_sprites(rec: dict, k: float) -> list[dict]:
+    """A render's names as the frames draw them: each name's picture scaled once by `k` (the render's pixels to the video's at the print
+    map's own size, so a name never grows or shrinks with the camera) and its centre in display units."""
+    from PIL import Image
+    x0, y0, x1, y1 = rec["visible"]
+    px0, py0, px1, py1 = rec["rect_px"]
+    sx, sy = (px1 - px0) / (x1 - x0), (py1 - py0) / (y1 - y0)
+    out = []
+    for lb in (rec.get("names") or {}).get("labels") or []:
+        im = lb["image"]
+        w, h = max(1, int(round(im.size[0] * k))), max(1, int(round(im.size[1] * k)))
+        im = im.resize((w, h), Image.Resampling.LANCZOS) if (w, h) != im.size else im
+        out.append({"text": lb["text"], "rgb": im.convert("RGB"), "a": im.getchannel("A"), "w": w, "h": h, "ox": lb["ox"] * k, "oy": lb["oy"] * k,
+                    "x": x0 + (lb["ax"] - px0) / sx, "y": y1 - (lb["ay"] - py0) / sy})
+    return out
+
+
+def blocked_table(mask):
+    """A summed-area table of the pixels names keep off (the furniture over the map): any(box) in O(1)."""
+    import numpy as np
+    m = np.asarray(mask, dtype=bool).astype(np.int32)
+    t = np.zeros((m.shape[0] + 1, m.shape[1] + 1), dtype=np.int64)
+    t[1:, 1:] = m.cumsum(0).cumsum(1)
+    return t
+
+
+def _box_hits(t, box) -> bool:
+    h, w = t.shape[0] - 1, t.shape[1] - 1
+    x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+    x1, y1 = min(w, int(math.ceil(box[2]))), min(h, int(math.ceil(box[3])))
+    if x1 <= x0 or y1 <= y0:
+        return False
+    return bool(t[y1, x1] - t[y0, x1] - t[y1, x0] + t[y0, x0] > 0)
+
+
+def place_names(pic, sources: list[tuple[list[dict], float]], win: tuple, table=None, gap: float = 4.0) -> list[dict]:
+    """5.20.0: the names on this frame's map picture, each drawn once. The finer render's names go first; a name the coarser render also
+    has is drawn whole (never two copies cross-fading at two sizes), one the other render does not have fades with its render's weight; a
+    name that would touch one already drawn, or the furniture over the map (`table`, blocked_table), is left out. -> the names drawn."""
+    mw, mh = pic.size
+    drawn, boxes = [], []
+    texts = [{lb["text"] for lb in labs} for labs, _w in sources]
+    for si, (labs, wgt) in enumerate(sources):
+        others = set().union(*[t for j, t in enumerate(texts) if j != si]) if len(sources) > 1 else set()
+        for lb in labs:
+            if not (win[0] <= lb["x"] <= win[2] and win[1] <= lb["y"] <= win[3]):
+                continue
+            a = 1.0 if len(sources) == 1 or lb["text"] in others else float(wgt)
+            if a < 0.03:
+                continue
+            fx = (lb["x"] - win[0]) / (win[2] - win[0]) * mw
+            fy = (win[3] - lb["y"]) / (win[3] - win[1]) * mh
+            box = (fx + lb["ox"], fy + lb["oy"], fx + lb["ox"] + lb["w"], fy + lb["oy"] + lb["h"])
+            if any(box[0] < b[2] + gap and b[0] < box[2] + gap and box[1] < b[3] + gap and b[1] < box[3] + gap for b in boxes):
+                continue
+            if table is not None and _box_hits(table, box):
+                continue
+            m = lb["a"] if a >= 0.999 else lb["a"].point(lambda v, _a=a: int(v * _a))
+            pic.paste(lb["rgb"], (int(round(box[0])), int(round(box[1]))), m)
+            boxes.append(box)
+            drawn.append({"text": lb["text"], "box": box, "alpha": a})
+    return drawn
 
 
 # ---------------------------------------------------------------------------------------------------------------- one frame
@@ -489,17 +680,30 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     stops = [i for i, v in enumerate(doc["views"]) if v["stop"]]
     pre = prefetch_imagery(spec_path, [to_lonlat(_grown(views_disp[i], OVERSIZE), crs) for i in stops]
                            + [to_lonlat(_grown(_union(views_disp), 1.1), crs)])
+    import time as _time
+    t_r = _time.time()
+    seen_w: dict = {}
+    stop_rec: dict = {}                                 # view -> its stop's render
     for i in stops:
         b = views_disp[i]
         cx, cy, w, h = _cwh(b)
         wide = (cx - w * OVERSIZE / 2, cy - h * OVERSIZE / 2, cx + w * OVERSIZE / 2, cy + h * OVERSIZE / 2)
+        key = tuple(round(v, 6) for v in wide)
+        if key in seen_w:                               # 5.20.0 (run day 2, item 4): a stop the tour comes back to is rendered once
+            stop_rec[i] = seen_w[key]
+            continue
+        seen_w[key] = stop_rec[i] = len(recs)
         dpi = dpi_out * OVERSIZE                        # the stop's view then has the video's own pixels across it
         recs.append(render(spec_path, to_lonlat(wide, crs), work / f"stop-{doc['views'][i]['id']}", dpi, furniture=False, template=template, brand=brand,
-                           crs=pinned))
+                           crs=pinned, names_apart=True))
     union = (min(b[0] for b in views_disp), min(b[1] for b in views_disp), max(b[2] for b in views_disp), max(b[3] for b in views_disp))
     union = fit_aspect((union[0] - (union[2] - union[0]) * 0.05, union[1] - (union[3] - union[1]) * 0.05,
                         union[2] + (union[2] - union[0]) * 0.05, union[3] + (union[3] - union[1]) * 0.05), aspect)
-    recs.append(render(spec_path, to_lonlat(union, crs), work / "wide", dpi_out * 1.2, furniture=False, template=template, brand=brand, crs=pinned))
+    # 5.20.0 (run day 1, item 2): the wide picture only when no stop's render already holds every view; it was finer than a whole-region stop
+    # and cross-faded into it through the final hold, so the names were drawn twice at two sizes
+    if not any(contains(r["visible"], union) for r in recs):
+        recs.append(render(spec_path, to_lonlat(union, crs), work / "wide", dpi_out * 1.2, furniture=False, template=template, brand=brand, crs=pinned,
+                           names_apart=True))
     for r in recs:
         if r["crs"] != crs:
             raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
@@ -514,41 +718,98 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     keep_clear = [[r["rect_mm"][0] * first["dpi"] / 25.4 * kx, r["rect_mm"][1] * first["dpi"] / 25.4 * ky,
                    r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
                   for r in ((first["report"] or {}).get("overlays") or {}).values() if r.get("rect_mm")]
-    # 3. the frames
-    frames_dir = Path(tempfile.mkdtemp(prefix="gm-views-"))
-    n = max(1, int(round(seconds * fps)))
-    for f in range(n):
-        t = f / fps
-        win, seg = camera(views_disp, segs, t)
-        pic = None
-        for i, wgt in sources_for(recs, win):
-            part = crop(imgs[i], recs[i], win, (mw, mh))
-            pic = part if pic is None else Image.blend(pic, part, wgt)
-        frame = sheet_b.convert("RGB").copy()
-        frame.paste(pic, (int(round(mrect[0])), int(round(mrect[1]))))
-        frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
-        _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
-        _scale_bar(frame, win, mrect, mw, units, tokens, font_r, crs)
-        if chart:
-            _chart(frame, chart, lit_row(chart, doc, segs, t), mrect, tokens, font, font_r)
-        if pins:
-            _pins(frame, pins, win, seg, t, mrect, (mw, mh), tokens, font, font_r)
-        cap = next((c for c in caps if c["start"] - CAPTION_LEAD_S <= t < c["end"]), None)
-        if cap:
-            fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3)
-            _caption(frame, cap["line"], mrect, tokens, font, fade, avoid=keep_clear)
-        frame.convert("RGB").save(frames_dir / f"f{f:05d}.png")
-    # 4. the video, its holds record, its captions and its poster
+    # 5.20.0 (run day 1, item 2; run day 2, item 4): the names are drawn apart from the map, once a frame, at the print map's own size: each
+    # render's names as small pictures (name_sprites), placed where their places are in this frame's window, kept off the furniture over the
+    # map (the title block, the north arrow, the legend, the scale bar) and never two copies of one name in a dissolve
+    mx0, my0 = int(round(mrect[0])), int(round(mrect[1]))
+    from PIL import ImageFilter
+    furn = overlay.getchannel("A").crop((mx0, my0, mx0 + mw, my0 + mh)).point(lambda v: 255 if v > 24 else 0).filter(ImageFilter.MaxFilter(5))
+    fa = np.asarray(furn) > 0
+    s_ = W / 1920
+    fa[max(0, mh - int(72 * s_)):, :min(mw, int(mw * 0.32 + 80 * s_))] = True       # the scale bar's corner (_scale_bar), drawn each frame
+    for r in keep_clear:
+        fa[max(0, int(r[1] - my0)):max(0, int(math.ceil(r[3] - my0))), max(0, int(r[0] - mx0)):max(0, int(math.ceil(r[2] - mx0)))] = True
+    table = blocked_table(fa)
+    sprites = [name_sprites(r, (dpi_out / r["dpi"]) * kx) for r in recs]
+    t_f = _time.time()
+    # 3. the frames, piped to ffmpeg as raw pictures (5.20.0, run day 2, item 4: a 40 s tour took 8 min 47 s writing and reading a PNG a frame);
+    # a frame whose window, renders and lit row are the last frame's (every frame of a hold) reuses its map and furniture
     exe = an.ffmpeg_exe()
     files = []
     mp4 = out_dir / f"{stem}_{W}x{H}.mp4"
+    enc = None
     if exe:
-        cmd = [exe, "-y", "-loglevel", "error", "-framerate", f"{fps:g}", "-i", str(frames_dir / "f%05d.png"), "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata", f"title={spec.get('id')}",
-               "-metadata", "comment=geo-mapping views video", str(mp4)]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        if r.returncode != 0 or not mp4.is_file():
-            raise ViewsError(f"ffmpeg failed: {r.stderr.strip()[:300]}", gc.EXIT_RUNTIME)
+        cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-framerate", f"{fps:g}", "-i", "-",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+               "-metadata", f"title={spec.get('id')}", "-metadata", "comment=geo-mapping views video", str(mp4)]
+        enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    frames_dir = Path(tempfile.mkdtemp(prefix="gm-views-"))
+    poster = out_dir / f"{stem}_poster.png"
+    n = max(1, int(round(seconds * fps)))
+    last_key, last_base, reused = None, None, 0
+    last_whole, last_bytes = None, b""
+    named: dict = {}
+    for f in range(n):
+        t = f / fps
+        win, seg = camera(views_disp, segs, t)
+        # 5.20.0 (run day 1, item 2): a hold is drawn from its own stop's render alone, never a dissolve
+        src = [(stop_rec[seg["a"]], 1.0)] if seg["kind"] == "hold" and seg["a"] in stop_rec else sources_for(recs, win)
+        lit =lit_row(chart, doc, segs, t) if chart else {}
+        key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), tuple(sorted((k_, round(v_, 3)) for k_, v_ in lit.items())))
+        cap = next((c for c in caps if c["start"] - CAPTION_LEAD_S <= t < c["end"]), None)
+        fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
+        whole = (key, cap["line"] if cap else None, round(fade, 3), round(pin_alpha(seg, t), 3) if pins else 0.0)
+        if whole == last_whole and f > 0:              # a held frame with its caption and pins as they were: the same picture again
+            if enc is not None:
+                try:
+                    enc.stdin.write(last_bytes)
+                except (BrokenPipeError, OSError):
+                    break
+            if keep_frames:
+                shutil.copy(frames_dir / f"f{f - 1:05d}.png", frames_dir / f"f{f:05d}.png")
+            reused += 1
+            continue
+        if key == last_key:
+            frame = last_base.copy()
+            reused += 1
+        else:
+            pic = None
+            for i, wgt in src:
+                part = crop(imgs[i], recs[i], win, (mw, mh))
+                pic = part if pic is None else Image.blend(pic, part, wgt)
+            for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table):
+                named[d_["text"]] = named.get(d_["text"], 0) + 1
+            frame = sheet_b.convert("RGB").copy()
+            frame.paste(pic, (mx0, my0))
+            frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
+            _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
+            _scale_bar(frame, win, mrect, mw, units, tokens, font_r, crs)
+            if chart:
+                _chart(frame, chart, lit, mrect, tokens, font, font_r)
+            last_key, last_base = key, frame.copy()
+        if pins:
+            _pins(frame, pins, win, seg, t, mrect, (mw, mh), tokens, font, font_r)
+        if cap:
+            _caption(frame, cap["line"], mrect, tokens, font, fade, avoid=keep_clear)
+        rgb = frame.convert("RGB")
+        last_whole, last_bytes = whole, rgb.tobytes()
+        if enc is not None:
+            try:
+                enc.stdin.write(last_bytes)
+            except (BrokenPipeError, OSError):
+                break
+        if f == 0:
+            rgb.save(poster)
+        if keep_frames:
+            rgb.save(frames_dir / f"f{f:05d}.png")
+        elif enc is None:
+            break                                       # no ffmpeg: the poster is all there is to write
+    timing = {"renders_s": round(t_f - t_r, 1), "frames_s": round(_time.time() - t_f, 1), "frames_reused": reused}
+    # 4. the video, its holds record, its captions and its poster
+    if enc is not None:
+        _out, err = enc.communicate()
+        if enc.returncode != 0 or not mp4.is_file():
+            raise ViewsError(f"ffmpeg failed: {(err or b'').decode('utf-8', 'replace').strip()[:300]}", gc.EXIT_RUNTIME)
         files.append(str(mp4))
         holds = []
         for s in segs:
@@ -562,15 +823,14 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     vtt = out_dir / f"{stem}.vtt"
     vtt.write_text("WEBVTT\n\n" + "\n".join(f"{_ts(c['start'])} --> {_ts(c['end'])}\n{c['line']}\n" for c in caps), encoding="utf-8")
     files.append(str(vtt))
-    poster = out_dir / f"{stem}_poster.png"
-    shutil.copy(frames_dir / "f00000.png", poster)
     files.append(str(poster))
     if keep_frames:
         shutil.copytree(frames_dir, out_dir / f".{stem}-frames", dirs_exist_ok=True)
     shutil.rmtree(frames_dir, ignore_errors=True)
     rep = {"files": files, "seconds": seconds, "frames": n, "fps": fps, "size": [W, H], "views": [v["id"] for v in doc["views"]],
            "stops": len(stops), "renders": len(recs) + 2, "imagery_union": pre, "captions": caps, "chart": bool(chart), "findings": fs,
-           "blocked": any(f["severity"] == "BLOCK" for f in fs)}
+           "blocked": any(f["severity"] == "BLOCK" for f in fs), "timing": timing,
+           "names": {"drawn": len(named), "sources": [len(s_) for s_ in sprites]}}
     return rep
 
 

@@ -40,6 +40,14 @@ ADMIN1_NAMES = {"mexico city": "MX-DIF", "ciudad de mexico": "MX-DIF", "cdmx": "
 # 5.18.0: the whole world as a region (a world map's brief, region: World)
 WORLD_WORDS = {"world", "the world", "globe", "the globe", "earth", "worldwide"}
 WORLD_BBOX = [-180.0, -60.0, 180.0, 85.0]
+# 5.20.0 (run day 2, items 4 and 6): the continents beside World. A continent is its Natural Earth countries (CONTINENT), cut to the frame
+# people mean by it (Russia west of the Urals is Europe and east of them Asia; Svalbard and the Aleutians are left out), with the overseas
+# parts of other countries inside that frame (French Guiana in South America). "South America" used to pass the brief and stop the build.
+CONTINENTS = {"africa": ("Africa", [-26.0, -36.0, 64.0, 38.0]), "europe": ("Europe", [-25.0, 34.0, 60.0, 72.0]),
+              "asia": ("Asia", [25.0, -12.0, 180.0, 82.0]), "north america": ("North America", [-170.0, 5.0, -10.0, 84.0]),
+              "south america": ("South America", [-92.0, -56.0, -30.0, 13.0]), "oceania": ("Oceania", [110.0, -50.0, 180.0, 0.0]),
+              "australia and oceania": ("Oceania", [110.0, -50.0, 180.0, 0.0]), "antarctica": ("Antarctica", [-180.0, -90.0, 180.0, -60.0])}
+CONTINENT_ALSO = {"Asia": ("RU",)}               # Natural Earth files Russia under Europe; its part east of the Urals is Asia
 ADMIN1 = "ne_10m_admin1_loc.parquet"
 COUNTRIES = "ne_110m_countries.parquet"
 US_STATES = "us_states_cb.parquet"
@@ -121,6 +129,31 @@ def _basemap(name: str):
         import geopandas as gpd
         _CACHE[name] = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / name)
     return _CACHE[name]
+
+
+def continent_of(text) -> str | None:
+    """5.20.0: the continent a place name names ("South America", "the Americas" is not one), as Natural Earth spells it, else None."""
+    t = _norm(str(text or ""))
+    t = t[4:] if t.startswith("the ") else t
+    return CONTINENTS[t][0] if t in CONTINENTS else None
+
+
+def continent_shape(name: str):
+    """5.20.0: a continent's land: its countries cut to its frame, and other countries' overseas parts inside that frame."""
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+    frame = box(*next(b for n, b in CONTINENTS.values() if n == name))
+    cs = _basemap(COUNTRIES)
+    mem = cs[(cs["CONTINENT"] == name) | cs["ISO_A2_EH"].isin(CONTINENT_ALSO.get(name, ()))]
+    parts = [g.intersection(frame) for g in mem.geometry if g is not None]
+    for g in cs[~cs.index.isin(mem.index)].geometry:
+        if g is None:
+            continue
+        polys = sorted(getattr(g, "geoms", [g]), key=lambda x: x.area, reverse=True)
+        if len(polys) > 1 and not frame.contains(polys[0].representative_point()):
+            parts += [p for p in polys[1:] if frame.contains(p.representative_point())]
+    geom = unary_union([p for p in parts if not p.is_empty])
+    return geom if geom.is_valid else geom.buffer(0)
 
 
 # ---------------------------------------------------------------------------------------------------------------- the gazetteer
@@ -422,11 +455,23 @@ def town_place(text: str, *, fetch: bool = True) -> dict | None:
             continue
         names = g["name"].astype(str).str.lower()
         ascii_ = g["asciiname"].astype(str).str.lower() if "asciiname" in g.columns else names
-        hit = g[(names == nm.lower()) | (ascii_ == nm.lower())]
-        if cc and "country_code" in hit.columns:
-            hit = hit[hit["country_code"].astype(str).str.upper() == cc]
-        if a1 and "admin1_code" in hit.columns:
-            hit = hit[hit["admin1_code"].astype(str).str.upper() == a1]
+        def narrow(h):
+            if cc and "country_code" in h.columns:
+                h = h[h["country_code"].astype(str).str.upper() == cc]
+            if a1 and "admin1_code" in h.columns:
+                h = h[h["admin1_code"].astype(str).str.upper() == a1]
+            return h
+        hit = narrow(g[(names == nm.lower()) | (ascii_ == nm.lower())])
+        if not len(hit):
+            # 5.20.0 (run day 2, item 4): "Chamonix" is GeoNames' "Chamonix-Mont-Blanc": a name that starts with the word and goes on after
+            # a hyphen, or one of the town's alternate names, when no town has the name itself; the largest such town in the country named
+            low = nm.lower()
+            pre = names.str.startswith(low + "-") | ascii_.str.startswith(low + "-") | names.str.startswith(low + " ")
+            alt = g["alternatenames"].astype(str).str.lower().map(lambda v: low in v.split(",")) if "alternatenames" in g.columns else pre & False
+            hit = narrow(g[pre | alt])
+            if len(hit) > 1 and (cc or a1) and "population" in hit.columns:
+                pop = hit["population"].astype(float).sort_values(ascending=False)
+                hit = hit.loc[[pop.index[0]]] if pop.iloc[0] >= 5 * max(pop.iloc[1], 1.0) else hit
         if len(hit) != 1:
             return None
         row = hit.iloc[0]
@@ -609,6 +654,13 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     geoms, sources, notes, members = [], [], [], []
     name, definition = ("World", "the world, 180 W to 180 E and 60 S to 85 N") if world else (None, None)
     county = None
+    cont = continent_of(block["place"]) if "place" in block and not world and find_place(str(block["place"]), base) is None else None
+    if cont:                                                 # 5.20.0: a continent is a region, as World is
+        block = {k: v for k, v in block.items() if k != "place"}
+        geoms.append(continent_shape(cont))
+        sources.append("Natural Earth 1:110m countries")
+        name, definition = cont, f"the countries of {cont} (Natural Earth), within its usual frame"
+        notes.append(f"region '{cont}': {definition}")
     if "place" in block and find_place(str(block["place"]), base) is None:
         code = admin_by_name(str(block["place"]))           # 4.0.3: "Arizona", "Kenya", "Bavaria": the area, not a town of that name
         if code is not None:
