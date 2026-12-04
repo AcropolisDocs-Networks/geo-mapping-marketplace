@@ -3133,7 +3133,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     mixed = units_mismatch(spec, info.get("units"), (els.get("scale_bar") or {}).get("units"))
     if mixed and on("scale_bar"):
         findings.append(f("MAP-LOC-002", "INFO", mixed))
-    if info["distortion"]["severity"] == "warn":
+    if info["distortion"]["severity"] == "warn" and on("scale_bar"):      # 5.21.0: with no bar there is nothing to be true or false
         findings.append(f("MAP-CRS-003", "WARN", info["distortion"]["message"]))
     elif info["distortion"]["severity"] == "block" and on("scale_bar"):
         findings.append(f("MAP-CRS-003", "BLOCK", info["distortion"]["message"] + "; turn the scale bar off or use another projection"))

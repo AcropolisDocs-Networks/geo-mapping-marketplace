@@ -2,6 +2,12 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-04
+
+- `ref.map-type.cartogram-contiguous` rev 1: Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Area error (the share of the map in the wrong area) reported, with the areas furthest off; 25 passes at most.
+- `ref.map-type.cartogram-dorling` rev 1: Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Mean move reported; a circle moved further than its own width is said (MAP-OPS-033).
+- `ref.map-type.cartogram-noncontiguous` rev 1: Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Draw the true outlines beneath as a second layer (fill none, a thin neutral line).
+
 ## 2026-12-02
 
 - `ref.basemap-provider.carto-positron` rev 8: Keyless public tiles for web pages (decided 2026-12-01, 100 Item Map Build run day 1, item 3): provider.keyless_url_template is CARTO's public raster address (a.basemaps.cartocdn.com/{light_all|dark_all|rastertiles/voyager}/{z}/{x}/{y}.png, the form CARTO's basemap-styles page and Leaflet's providers list give), credited "© OpenStreetMap contributors, © CARTO"; a browser-class key is still used when registered, a secret key stays host-side for print. style_aliases take positron, voyager and dark-matter. The keyless address was not fetched from the cloud workspace (CARTO is not reachable there).

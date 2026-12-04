@@ -1,0 +1,56 @@
+id: ref.map-type.cartogram-noncontiguous
+type: map-type
+rev: 1
+status: active
+title: Non-contiguous cartogram
+summary: 'Each area shrunk about its centre by the square root of its density over the highest, so its size shows an amount while its own shape is kept
+  (the cartogram op, method noncontiguous: Olson).'
+tags:
+  use_for:
+  - cartogram
+  avoid_for: []
+use_when:
+- Each area's own shape must stay recognisable and gaps between areas are acceptable.
+- The amount is a count and some areas are far denser than others.
+avoid_when:
+- Areas must stay joined.
+- The value is a rate or share.
+pairs_with:
+- ref.boundary.world.country.ne50
+chooses_when:
+  message_type:
+  - compare
+  - magnitude
+  data_shape:
+  - polygon-count
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: cartogram
+  role: choropleth
+  ops:
+  - op: cartogram
+    value: <count column>
+    method: noncontiguous
+  value_field: <a rate or category to colour the resized areas, optional>
+  legend_note: Area shows <value>; true outlines beneath
+guarded_by:
+- MAP-OPS-030
+- MAP-OPS-032
+- MAP-OPS-034
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-04'
+  verify_by: '2027-12-04'
+  check: tests/test_release_5210.py
+  changelog:
+  - rev: 1
+    date: '2026-12-04'
+    note: 'Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Draw the true outlines beneath as a second layer (fill none, a thin
+      neutral line).'

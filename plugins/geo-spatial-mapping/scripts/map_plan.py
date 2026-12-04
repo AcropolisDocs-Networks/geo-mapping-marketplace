@@ -1478,6 +1478,13 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         out["op_notes"] += [f"layer '{lid}': {n}" for n in notes]
         out["findings"] += fs
         out["ops"] = prov
+        carto = next((o for o in layer["ops"] if isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"), None)
+        if carto is not None and not (layer.get("legend") or {}).get("note"):
+            # 5.21.0 (map-types spec T1): the key says what an area's size shows, since it is no longer ground
+            what = str((layer.get("legend") or {}).get("title") or layer.get("name") or str(carto.get("value")).replace("_", " "))
+            what = what[:1].lower() + what[1:] if what[:2] != what[:2].upper() else what
+            kind = {"dorling": ("Square area" if str(carto.get("shape")) == "square" else "Circle area")}.get(str(carto.get("method") or "").lower(), "Area")
+            layer.setdefault("legend", {})["note"] = f"{kind} shows {what}"
         if len(gdf) == 0 and layer.get("draw", True) is not False:
             out["findings"].append({"id": "MAP-OPS-003", "severity": "BLOCK", "detail": {"rows_out": 0},
                                     "message": f"layer '{lid}': nothing is left after its ops ({', '.join(str(o.get('op')) for o in layer['ops'])}); a drawn layer cannot be empty. "
@@ -2018,6 +2025,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         except (lo.LayoutError, Exception) as ex:  # noqa: BLE001 - the brand default stays
             pre_notes.append(f"template auto: kept {tpl_value} ({type(ex).__name__})")
     tiles_rec, tiles_notes = prepared_tiles(spec, use_tiles, wgs, base)
+    carto_layers = [l.id for l in layers if any(str((o or {}).get("op")).lower() == "cartogram" for o in (l.spec.get("ops") or []) if isinstance(o, dict))]
+    if carto_layers and tiles_rec:                       # 5.21.0 (map-types spec T1): tiles show true ground; a cartogram's areas do not lie on it
+        tiles_rec = None
+        pre_notes.append(f"basemap: no tile ground under the cartogram ({', '.join(carto_layers)}): its areas no longer lie where the tiles' places are")
     choice = ce.choose_display(wgs, "thematic" if area_stat else "reference", area_stat=area_stat or None, tiles=bool(tiles_rec), prefer=crs_spec.get("prefer"),
                               legacy=map_look.look_of(spec) == "classic")
     tiles_own_crs = bool(tiles_rec) and crs_spec.get("display") not in (None, "auto", "EPSG:3857")     # 1.11.0: the composite is warped to it

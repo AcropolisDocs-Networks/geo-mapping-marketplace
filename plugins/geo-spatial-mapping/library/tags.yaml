@@ -1069,6 +1069,7 @@ facets:
       atlas: {definition: "Repeated maps across a series of places."}
       historical-boundaries: {definition: "Boundaries as of a past date (not today's)."}
       historical-features: {definition: "A town's streets, buildings, shores and piers as they stood on a past date (5.16.0)."}
+      cartogram: {definition: "Areas resized so each one's size shows an amount (5.21.0)."}
   avoid_for:
     values:
       <<: *use_for_values

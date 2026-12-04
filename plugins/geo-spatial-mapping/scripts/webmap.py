@@ -113,6 +113,30 @@ def web_edit(spec: dict) -> None:
     print_edit(spec)
     els = spec.setdefault("elements", {})
     els["scale_bar"] = {"on": False}
+    true_shape_layers(spec)
+
+
+def true_shape_layers(spec: dict) -> None:
+    """5.21.0 (map-types spec T1): a cartogram's page carries the true shapes too, as an outline layer under it that is off until the reader
+    turns it on in the Layers tab (the true-shape / cartogram switch), drawn over it. Skipped when the spec already draws those outlines itself."""
+    import copy
+    layers = spec.get("layers") or []
+    out = []
+    for ly in layers:
+        ops = [o for o in ly.get("ops") or [] if isinstance(o, dict)]
+        if any(str(o.get("op")).lower() == "cartogram" for o in ops) and not any(
+                x is not ly and x.get("source") == ly.get("source") and not any(str((o or {}).get("op")).lower() == "cartogram"
+                                                                              for o in x.get("ops") or [] if isinstance(o, dict)) for x in layers):
+            t = {k: copy.deepcopy(v) for k, v in ly.items() if k in ("source", "join", "provenance")}
+            t.update({"id": f"{ly.get('id')}-true-shape", "name": "True shape", "role": "polygons", "visible": False,
+                      "ops": [o for o in ops if str(o.get("op")).lower() != "cartogram"],
+                      "symbol": {"fill": "none", "stroke": "@brand.neutral.4"}, "legend": {"include": False}})
+            if not t["ops"]:
+                del t["ops"]
+            out += [ly, t]                                   # over it, so the outlines read across the resized areas
+            continue
+        out.append(ly)
+    spec["layers"] = out
 
 
 def print_edit(spec: dict) -> None:
@@ -612,6 +636,11 @@ def _lines(g):
     return MultiLineString(flat) if flat else None
 
 
+def _is_cartogram(spec: dict) -> bool:
+    """5.21.0: a layer of this spec runs the cartogram op."""
+    return any(isinstance(o, dict) and str(o.get("op")).lower() == "cartogram" for ly in (spec or {}).get("layers") or [] for o in (ly.get("ops") or []))
+
+
 def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
     """Countries, US states when the data is in the US, and lakes, from the bundled library entries: (defs, collections, records)."""
     from shapely.geometry import mapping
@@ -623,6 +652,10 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
     # round the map so the finer outlines stay small; the 1:110m world otherwise
     res, cref, lref, sref, nd = bundled_resolution(wgs)
     plan._web_bundled = {"resolution": res, "detail_zoom": BUNDLED_DETAIL_ZOOM[res]}
+    if _is_cartogram(plan.spec):
+        # 5.21.0 (map-types spec T1): a cartogram's areas do not lie on true ground; the page has no ground under them (as the print map)
+        plan.notes.append("background on the page: none under the cartogram (its areas no longer lie where true ground is)")
+        return [], {}, []
     todo = [("countries", cref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["frame"], "weight": 0.8, "opacity": 1}, nd)]
     if in_us:
         todo.append(("states", sref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["frame"], "weight": 0.6, "opacity": 1}, nd))
@@ -2082,7 +2115,7 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
     else:
         tsearch = fc["search"] in ("on", True) and bool(search_field or names_on)
     ctl["search"] = tsearch
-    ctl["scale"] = bool(fc["scale_bar"])
+    ctl["scale"] = bool(fc["scale_bar"]) and not _is_cartogram(spec_in)      # 5.21.0: a cartogram has no ground scale
     ctl["popups"] = fc["popups"] != "off"
     any_dl = any(d["downloadable"] for d in defs)
     ctl["data_download"] = bool(any_dl and "download" in fc["tools"])

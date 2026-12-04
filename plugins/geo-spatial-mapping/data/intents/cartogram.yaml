@@ -1,0 +1,21 @@
+# An intent (5.21.0, the map-types spec T1): areas resized by an amount (a cartogram). See choropleth.yaml for the fields.
+intent: cartogram
+says: 'Areas resized so each one''s size shows an amount (people, subscribers, sales): contiguous, non-contiguous or Dorling circles.'
+outcome: compare
+sets:
+  elements.scale_bar.on: false
+  names.on: false
+  context.on: false
+  basemap.bundled: none
+  elements.inset_map.on: true
+needs:
+- boundaries-admin
+enrich:
+- population
+- income-demographics
+roles:
+  polygon: choropleth
+  point: points
+  line: lines
+checks_off: []
+note: 'Give the boundaries a count (the value an area''s size shows) and run the cartogram op on them: {op: cartogram, value: <count>, method: contiguous | noncontiguous | dorling}. A rate goes on top as the choropleth''s colour. The locator keeps the true shape; no ground, place names or context are drawn under it (they would sit at true positions under moved areas).'

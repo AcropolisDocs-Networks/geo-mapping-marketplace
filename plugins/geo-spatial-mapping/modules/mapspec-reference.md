@@ -124,7 +124,7 @@ outcome: explain                   # what the map is for: explain | compare | lo
 ```
 
 `intent` (5.0.0) names the kind of map in one word, so the switches that belong together move together: `site-map`, `choropleth`,
-`network`, `terrain`, `transit`, `coverage`, `comparison`, `story`, `explore`, `art` (`gmap.py intents`). What an intent sets counts as
+`network`, `terrain`, `transit`, `coverage`, `comparison`, `story`, `explore`, `art`, `cartogram` (`gmap.py intents`). What an intent sets counts as
 explained (`art` turns the names, the context, the bundled ground, the legend, the scale bar, the north arrow and the locator off, and
 leaves out the checks that ask for them). A build run by a job (`gmap.py draft`, `gmap.py build`) draws a default changed with no ask and
 no intent at its default and says so (MAP-POL-001); a direct build only lists it.
@@ -162,7 +162,7 @@ given. Use one of `normalize` and `denominator`, and never a `midpoint` with a c
 **A layer can be computed, not just drawn: `ops:`.** A list of geoprocessing steps runs on the layer after its join and repair, in order
 (the `geo-analyze` ops: `buffer`, `clip`, `intersect`, `union`, `difference`, `spatial_join`, `nearest`, `dissolve`, `explode`, `dedupe`, `repair`,
 `simplify`, `antimeridian_split`, `convex_hull`, `concave_hull`, `voronoi`, `area`, `length`, `count_in`, `sum_in`, `population_covered`,
-`coverage_share`, `overlap`, `grid`, `hexbin`). An op that works against another layer names it with `layer:` (`clip_layer:` for a Voronoi);
+`coverage_share`, `overlap`, `grid`, `hexbin`, `cartogram`). An op that works against another layer names it with `layer:` (`clip_layer:` for a Voronoi);
 that layer is loaded first whatever the order in the spec, and a layer that is only there for the ops gets `draw: false` (loaded, joined, never
 drawn, never in the legend, the extent, the web page or the data package; its source still goes in the source note). Nothing is measured in
 degrees: a buffer or a grid is computed in a projected CRS chosen for the data, or in `crs: {measure: EPSG:26912}` when the person wants one
@@ -183,6 +183,30 @@ layers:
       - {op: buffer, distance: 2, units: km, dissolve: true}
       - {op: population_covered, layer: tracts, value: households, field: hh_covered}
     legend: {title: "2 km around the sites"}
+```
+
+<!-- for: cartogram, choropleth -->
+**A cartogram resizes each area by a count: `op: cartogram` with `intent: cartogram`.** `method: contiguous` (the default) keeps the areas
+touching and bends their shapes until each one's share of the map is its share of the value (a flow-based cartogram; `max_error`, default 0.05,
+is the area error it stops at, the share of the map drawn in the wrong area, and the methods page states the error reached and the areas
+furthest off); `noncontiguous` shrinks each area in place about its own
+centre, the densest at true size; `dorling` draws a circle (`shape: square` for squares) of the value's area near each area's place, pushed
+apart so none overlap. The value is a count (people, votes, sites), never a rate (MAP-OPS-034); an area with no value is drawn at a floor and
+named (MAP-OPS-032). The intent turns the scale bar, names, context and bundled ground off (a cartogram has no ground scale and no true shape
+under it) and the locator on; the legend says what the area shows ("Area shows people (2019 estimate)") unless `legend.note` is written, and
+the colour may show the same value or a second one. For a non-contiguous map, draw the true outlines under it as a second layer with no fill.
+`cartogram.py morph --spec map.yaml --layer countries --out video/` makes a short MP4 from the true shapes to the cartogram (contiguous and
+non-contiguous).
+
+```yaml
+intent: cartogram
+layers:
+  - id: countries
+    source: {type: ref, id: ref.boundary.world.country.ne50, where: "CONTINENT = 'Africa'"}
+    role: choropleth
+    ops: [{op: cartogram, value: POP_EST, method: contiguous, id_field: NAME}]
+    value_field: POP_EST
+    legend: {title: People (2019 estimate)}
 ```
 
 <!-- for: site-map, choropleth, coverage, explore -->

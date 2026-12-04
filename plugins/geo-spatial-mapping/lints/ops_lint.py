@@ -42,12 +42,13 @@ OP_NAMES = ("buffer", "centroid", "representative_point", "clip", "intersect", "
             "depressions", "trace_downstream", "sample_along", "sea_route",     # 5.5.0: water ops
             "water",                                                            # 5.10.0: water from a water index
             "class_share",                                                      # 5.12.0 (B4): the share of each class in each area
-            "junctions", "orientation")                                         # 5.20.0 (run a test map, item 8): the ops a test map did by hand
+            "junctions", "orientation",                                         # 5.20.0 (run a test map, item 8): the ops a test map did by hand
+            "cartogram")                                                        # 5.21.0 (map-types spec T1)
 ZONAL_STATS = ("sum", "mean", "min", "max", "count", "majority", "median", "std")
 NEEDS_LAYER = ("clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest", "count_in", "sum_in",
                "population_covered", "coverage_share", "split_by", "reconcile")
 MASSING_FORMS = ("solid", "courtyard", "stepped", "raked")
-NEEDS_VALUE = ("sum_in", "population_covered", "coverage_share")
+NEEDS_VALUE = ("sum_in", "population_covered", "coverage_share", "cartogram")
 
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
@@ -147,6 +148,13 @@ def lint_ops_spec(ops) -> list[dict]:
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] ({name}) needs `layer:` naming another layer of the spec", name))
         if name in NEEDS_VALUE and not o.get("value"):
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] ({name}) needs `value:` naming the field to apportion or sum", name))
+        if name == "cartogram":                         # 5.21.0 (map-types spec T1)
+            meth = str(o.get("method") or "contiguous").lower()
+            if meth not in ("contiguous", "noncontiguous", "dorling"):
+                out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (cartogram) method is contiguous, noncontiguous or dorling, not '{meth}'", name))
+            if o.get("value") and RATE_HINT.search(str(o["value"])) and not RAW_COUNT_HINT.search(str(o["value"])):
+                out.append(finding("MAP-OPS-034", "WARN", f"ops[{i}] (cartogram): '{o['value']}' reads like a rate or share; an area's size should show an "
+                                   "amount (people, subscribers, sales), and a rate is a choropleth's colour on top of it", o["value"]))
         if name == "buffer" and o.get("distance") is None and not o.get("rings"):
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (buffer) needs `distance` (or `rings`) with units", name))
         if name == "grid" and o.get("size") is None and str(o.get("shape", "square")) != "hex":

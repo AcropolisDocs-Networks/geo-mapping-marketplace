@@ -1,0 +1,59 @@
+id: ref.map-type.cartogram-dorling
+type: map-type
+rev: 1
+status: active
+title: Dorling cartogram
+summary: One circle (or square) per area with its area proportional to an amount, placed near the area and pushed apart so none overlap (the cartogram op,
+  method dorling).
+tags:
+  use_for:
+  - cartogram
+  - proportional-symbol
+  avoid_for: []
+use_when:
+- Areas differ hugely in size and the reader should compare amounts, not shapes (markets by subscribers, countries by output).
+- A second variable colours the circles.
+avoid_when:
+- Shape or adjacency matters.
+- There are more than a few thousand areas.
+pairs_with:
+- ref.boundary.world.country.ne50
+chooses_when:
+  message_type:
+  - compare
+  - magnitude
+  data_shape:
+  - polygon-count
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: cartogram
+  role: choropleth
+  ops:
+  - op: cartogram
+    value: <count column>
+    method: dorling
+    shape: circle
+  value_field: <a rate or category to colour the resized areas, optional>
+  legend_note: Circle area shows <value>
+guarded_by:
+- MAP-OPS-030
+- MAP-OPS-032
+- MAP-OPS-033
+- MAP-OPS-034
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-04'
+  verify_by: '2027-12-04'
+  check: tests/test_release_5210.py
+  changelog:
+  - rev: 1
+    date: '2026-12-04'
+    note: 'Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Mean move reported; a circle moved further than its own width is said
+      (MAP-OPS-033).'

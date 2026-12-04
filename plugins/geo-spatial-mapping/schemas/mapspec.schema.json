@@ -554,7 +554,8 @@
         "story",
         "explore",
         "art",
-        "access"
+        "access",
+        "cartogram"
       ],
       "description": "5.0.0: the kind of map (data/intents/): one word that sets the switches that belong together, names the data themes the map usually needs and says which checks do not apply. art is a map with its references taken away on purpose (no names, context, ground, legend, scale bar, north arrow or locator; the title and the logo stay). A default an intent sets is an explained deviation."
     },
@@ -1729,7 +1730,8 @@
                     "water",
                     "class_share",
                     "junctions",
-                    "orientation"
+                    "orientation",
+                    "cartogram"
                   ]
                 },
                 "layer": {

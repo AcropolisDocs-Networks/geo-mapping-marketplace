@@ -1057,6 +1057,27 @@ entries:
   rev: 1
   tags_digest: f93610ed5ad2
   entry_digest: 89beb0d38707
+- id: ref.map-type.cartogram-contiguous
+  file: entries/method/ref.map-type.cartogram-contiguous.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 5ebedbdff6a6
+  entry_digest: b4dcb4b2447d
+- id: ref.map-type.cartogram-dorling
+  file: entries/method/ref.map-type.cartogram-dorling.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 1fa20c9ef02f
+  entry_digest: a4c3f1de65e3
+- id: ref.map-type.cartogram-noncontiguous
+  file: entries/method/ref.map-type.cartogram-noncontiguous.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 5ebedbdff6a6
+  entry_digest: 734a37ef2424
 - id: ref.map-type.choropleth
   file: entries/method/ref.map-type.choropleth.yaml
   type: map-type

@@ -51,6 +51,7 @@ choropleth competes with it: prefer the bundled background or `provider: none`.
 | How many, where | Proportional symbols, **area**-scaled (MAP-CART-010) | Radius scaling exaggerates large values about fourfold at twice the value |
 | Where things are, many of them | Points with clustering, a hexbin or a density surface (MAP-CART-011) | 10,000 overlapping points hide density |
 | Which category, where | Categorical colours, at most 8 (MAP-CART-004), shape as well when status matters (MAP-A11Y-003) | A ninth hue is not told apart; group the rest as Other |
+| How many, where, as a picture of the whole ("the world by population") | Cartogram: each area resized by its count (`op: cartogram`, intent `cartogram`; `ref.map-type.cartogram-contiguous`, `-noncontiguous`, `-dorling`) | A choropleth of the count: the big empty areas still dominate |
 | Two variables together | Bivariate choropleth, 2x2 or 3x3 (MAP-CART-018) | More cells than features to fill them |
 | Movement between places | Flow lines, graduated widths that can be told apart (MAP-CART-019) | Colour alone for magnitude |
 | Change over time | An atlas by period with shared classes (MAP-CART-014), or the page's time slider | Re-classing each period: colours stop meaning the same thing |

@@ -1782,6 +1782,94 @@ def op_dot_density(gdf, p: dict, ctx: Ctx) -> OpResult:
                     _prov("dot_density", p, len(gdf), len(out), crs, dots=len(out), per=per))
 
 
+CARTOGRAM_FLOOR = 0.01        # 5.21.0: an area with no value (or zero) is drawn at this share of the mean density (MAP-OPS-032)
+
+
+def op_cartogram(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """cartogram {value, method: contiguous | noncontiguous | dorling, shape: circle | square, max_error: 0.05} (5.21.0, the map-types spec,
+    T1): areas resized so each one's size shows `value` (cartogram.py has the three methods). The result is polygons in the layer's CRS with
+    the input columns kept and `carto_area_error` (contiguous, non-contiguous: each area's |area / target - 1|) or `carto_move_km` (Dorling);
+    draw it as a choropleth so a second variable can colour it. MAP-OPS-030 says what the area shows and how close it came; 018 an error over
+    `max_error`; 019 areas with no value; 020 Dorling circles moved further than their own width."""
+    import geopandas as gpd
+    import cartogram as cg
+    _require_crs(gdf, "cartogram")
+    if _families(gdf) - {"Polygon"}:
+        raise OpsError("cartogram needs a polygon layer (areas with a value); Dorling circles start from the areas' centroids")
+    val = p.get("value")
+    if not val or val not in gdf.columns:
+        raise OpsError("cartogram needs value: the column whose size each area should show" + (f" ('{val}' is not a column)" if val else ""))
+    method = str(p.get("method") or "contiguous").lower()
+    if method not in cg.METHODS:
+        raise OpsError(f"cartogram method is one of {', '.join(cg.METHODS)}, not '{method}'")
+    shape = str(p.get("shape") or "circle").lower()
+    if shape not in ("circle", "square"):
+        raise OpsError("cartogram shape is circle or square (Dorling)")
+    max_error = float(p.get("max_error", 0.05))
+    crs, why = measure_crs(gdf, "area", ctx=ctx)
+    m = _in_measure(gdf, crs).reset_index(drop=True)
+    m = m[~m.geometry.isna() & ~m.geometry.is_empty].reset_index(drop=True)
+    v = pd_numeric(m[val]).to_numpy(dtype=float)
+    areas = m.geometry.area.to_numpy()
+    findings = []
+    missing = ~np.isfinite(v) | (v <= 0)
+    if missing.all():
+        raise OpsError(f"cartogram: no area has a value above 0 in '{val}'")
+    if missing.any():
+        mean_d = float(np.nansum(np.where(missing, 0, v)) / areas[~missing].sum())
+        v = np.where(missing, CARTOGRAM_FLOOR * mean_d * areas, v)
+        names = [str(x) for x in (m.loc[missing, p["id_field"]] if p.get("id_field") in m.columns else m.index[missing])][:8]
+        findings.append({"id": "MAP-OPS-032", "severity": "WARN", "message": f"cartogram: {int(missing.sum())} area(s) have no value above 0 in '{val}' and are "
+                         f"drawn at {CARTOGRAM_FLOOR:.0%} of the mean density ({', '.join(names)}); say so in the note, or give them a value", "detail": int(missing.sum())})
+    if method == "contiguous":
+        geoms, rep = cg.contiguous(m.geometry.values, v, max_error=max_error, cells=int(p["cells"]) if p.get("cells") else None)
+        _, rel = cg.area_error([g.area for g in geoms], v)
+        extra = {"carto_area_error": np.round(rel, 3)}
+        what = (f"a contiguous cartogram by the fast flow-based method (Gastner, Seguy and More): {rep['passes']} pass(es), area error "
+                f"{rep['error']:.1%} of the map (from {rep['errors_by_pass'][0]:.0%})")
+        idf = p.get("id_field")
+        worst = [int(i) for i in np.argsort(-rel)[:3] if rel[i] > 0.25]
+        if worst:                                                  # an area below the grid's size cannot be sized exactly: name it
+            tgt = v / v.sum() * sum(g.area for g in geoms)
+            what += "; furthest from their value: " + ", ".join(
+                f"{m.loc[i, idf] if idf in m.columns else i} ({geoms[i].area / tgt[i] - 1:+.0%})" for i in worst)
+        if rep.get("trimmed"):
+            what += f"; {rep['trimmed']} small overlap(s) where a tiny area folded were trimmed"
+        err = rep["error"]
+    elif method == "noncontiguous":
+        geoms, rep = cg.noncontiguous(m.geometry.values, v)
+        _, rel = cg.area_error([g.area for g in geoms], v)
+        extra = {"carto_area_error": np.round(rel, 3)}
+        what = (f"a non-contiguous cartogram (Olson): each area scaled about its centre by the square root of its density over the highest, "
+                f"from {rep['scale_min']:.0%} to {rep['scale_max']:.0%} of its true size; the true outlines can be drawn beneath")
+        err = 0.0
+    else:
+        geoms, rep = cg.dorling(m.geometry.values, v, shape=shape)
+        mv = np.hypot(*(np.array([[g.centroid.x, g.centroid.y] for g in geoms]) - np.array([[g.centroid.x, g.centroid.y] for g in m.geometry.values])).T)
+        extra = {"carto_move_km": np.round(mv / 1000.0, 1)}
+        what = (f"a Dorling cartogram: one {shape} per area, its area proportional to {val}, pushed apart from its neighbours; mean move "
+                f"{rep['mean_move_m'] / 1000:.0f} km")
+        err = 0.0
+        if rep["moved_far"]:
+            idf = p.get("id_field")
+            names = [str(m.loc[i, idf]) if idf in m.columns else str(i) for i in rep["moved_far_ids"]][:8]
+            findings.append({"id": "MAP-OPS-033", "severity": "WARN", "message": f"cartogram: {rep['moved_far']} {shape}(s) moved further than their "
+                             f"own width from their area ({', '.join(names)}); a reader may not find them where they expect: label them", "detail": rep["moved_far"]})
+    if method != "dorling" and err > max_error:
+        findings.append({"id": "MAP-OPS-031", "severity": "WARN", "message": f"cartogram: the area error is {err:.1%} of the map, above max_error {max_error:.0%} "
+                         f"after {rep.get('passes', 0)} pass(es); that share of the map is drawn in the wrong area", "detail": round(err, 4)})
+    out = gpd.GeoDataFrame(m.drop(columns=[m.geometry.name]), geometry=list(geoms), crs=crs)
+    for k, arr in extra.items():
+        out[k] = arr
+    out = _back(out, gdf.crs)
+    findings.insert(0, {"id": "MAP-OPS-030", "severity": "INFO", "message": f"cartogram: the size of each area shows {val}, not ground: {what}. The scale bar "
+                        "does not apply (intent cartogram turns it off), the legend says what the area shows, and the locator keeps the true shape"})
+    note = (f"Cartogram: {what}; each area's size shows {val} (measured in {crs}, {why}). Area no longer shows ground, so distance and area on "
+            "this map are not the ground's.")
+    return OpResult(out, [note], findings, _prov("cartogram", p, len(gdf), len(out), crs, method=method, area_error=round(float(err), 4),
+                                                 cartogram={k: v for k, v in rep.items() if k != "moved_far_ids"}, value=val))
+
+
 DENSITY_SCALES = ("linear", "sqrt", "log", "quantile")
 SMOOTH_STEPS_PER_CLASS = 6     # 2.3.0: `smooth: true` cuts this many fine bands per class...
 SMOOTH_STEPS_MAX = 48          # ...up to this many
@@ -2793,6 +2881,7 @@ OPS = {
     "light_budget": op_light_budget,
     "junctions": op_junctions,              # 5.20.0 (run day 2, item 8)
     "orientation": op_orientation,
+    "cartogram": op_cartogram,              # 5.21.0 (map-types spec T1)
 }
 
 NEEDS_LAYER = {"clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest",
@@ -2929,6 +3018,11 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
         "grid": (f"cells = gpd.GeoDataFrame(geometry=[box(...) for each {p.get('size')} cell]); gpd.sjoin(cells, points).groupby(level=0).size()"
                  if str(p.get("shape", "square")) != "hex" else "hexbin.aggregate(gdf, resolution=..., value_field=..., agg=...)",
                  f"ST_SquareGrid({prov.get('size_m', p.get('size'))}, ST_Extent(geom)) joined with ST_Intersects" if str(p.get("shape", "square")) != "hex" else "h3_lat_lng_to_cell(geom, res) GROUP BY cell (h3-pg)"),
+        "cartogram": ({"noncontiguous": f"gdf.to_crs('{crs}').scale(k, k, origin='centroid') with k = sqrt(density / max density) of {val!r}",
+                       "dorling": f"circles of area proportional to {val!r} at gdf.to_crs('{crs}').centroid, pushed apart (cartogram.dorling)"}.get(
+                          str(p.get("method", "contiguous")).lower(),
+                          f"cartogram.contiguous(gdf.to_crs('{crs}').geometry, gdf[{val!r}]) (the fast flow-based method)"),
+                      "no PostGIS function; the cartogram is computed in Python (cartogram.py) and loaded as a table"),
         "hexbin": (f"hexbin.aggregate(gdf, resolution={p.get('resolution', 'auto')!r}, value_field={p.get('value')!r}, agg='{p.get('agg', 'count')}')",
                    f"SELECT h3_lat_lng_to_cell(geom, {prov.get('resolution', p.get('resolution', 'res'))}) AS h3, count(*) FROM points GROUP BY 1 (h3-pg)"),
         "raster_zonal": (f"rasterstats.zonal_stats(gdf.to_crs(raster.crs), '{Path(str(p.get('raster', 'raster.tif'))).name}', stats=['{p.get('stat', 'sum')}'], "
