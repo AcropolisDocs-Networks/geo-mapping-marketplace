@@ -75,7 +75,7 @@ def inspect(path, layer=None, crs_assume=None, thumbnail=None, **read_kw) -> dic
             rep["bbox_wgs84"] = [float(v) for v in g.to_crs("EPSG:4326").total_bounds]
         elif g.crs is not None:
             rep["bbox_wgs84"] = rep["bbox_native"]
-    findings = dl.lint_data(g, assumed=r.crs_assumed)
+    findings = dl.lint_data(g, assumed=r.crs_assumed) + row_checks(g)
     rep["findings"] = findings
     rep["io_notes"] = [n.as_dict() for n in r.notes]
     if g.crs is not None and len(g):
@@ -90,6 +90,45 @@ def inspect(path, layer=None, crs_assume=None, thumbnail=None, **read_kw) -> dic
     if thumbnail:
         rep["thumbnail"] = make_thumbnail(g, thumbnail)
     return rep
+
+
+CODE_NAMES = ("zip", "zipcode", "postcode", "postal", "postal_zip", "fips", "geoid", "statefp", "countyfp", "tract", "blockgroup", "zip5")
+
+
+def row_checks(g) -> list[dict]:
+    """5.20.2 (run day 4, item 11): the rows a table brings that a map should not take on trust, each counted with examples. A raw address CSV
+    from Boulder County had 453 rows with no coordinates (reported only as 139,359 points of 139,812), 285 places with more than one row
+    (325 at one point) and ZIP codes read as decimals (80503.0); inspect said "usable, with warnings" about none of them.
+    MAP-DATA-013 rows with no geometry, MAP-DATA-014 several rows at one point, MAP-DATA-015 a code column read as a number."""
+    import numpy as np
+    fs: list[dict] = []
+    n = len(g)
+    if not n:
+        return fs
+    geoms = g.geometry
+    missing = geoms.isna() | geoms.is_empty
+    k = int(missing.sum())
+    if k:
+        ex = ", ".join(str(i) for i in list(g.index[missing.to_numpy()])[:5])
+        fs.append(dl.finding("MAP-DATA-013", "WARN", f"{k:,} of {n:,} row(s) have no location (no coordinates or an empty geometry; rows {ex}"
+                             + (" ..." if k > 5 else "") + "): they are left off the map; count them in the caption or fix the source"))
+    pts = geoms[~missing]
+    if len(pts) and (pts.geom_type == "Point").all():
+        xy = np.round(np.column_stack([pts.x.to_numpy(), pts.y.to_numpy()]), 7)
+        _, counts = np.unique(xy, axis=0, return_counts=True)
+        many = counts[counts > 1]
+        if len(many):
+            fs.append(dl.finding("MAP-DATA-014", "INFO", f"{len(many):,} place(s) hold more than one row ({int(many.sum()):,} rows in all; up to {int(many.max()):,} at one point):"
+                                 " units of one building, or a placeholder location; a dot map draws each place once"))
+    for c in g.columns:
+        if c == g.geometry.name:
+            continue
+        name = str(c).lower().replace(" ", "").replace("-", "_")
+        if name in CODE_NAMES or name.endswith(("_zip", "zip", "_fips", "_geoid")):
+            if str(g[c].dtype).startswith(("float", "int")):
+                fs.append(dl.finding("MAP-DATA-015", "WARN", f"'{c}' looks like a code (ZIP, FIPS, GEOID) but was read as a number ({g[c].dtype}): leading "
+                                     "zeros are lost and a float writes 80503.0; read it as text before joining on it"))
+    return fs
 
 
 def make_thumbnail(gdf, out) -> str | None:

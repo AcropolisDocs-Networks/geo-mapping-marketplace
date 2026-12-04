@@ -1797,6 +1797,14 @@ def user_settings_tool(work_folder: str, op: str = "status", replace: bool = Fal
         if (mine / cz.FILE).is_file() and not (proj / cz.FILE).is_file():
             shutil.copyfile(mine / cz.FILE, proj / cz.FILE)
             did.append("the terms acknowledgment")
+        elif not (proj / cz.FILE).is_file():
+            # 5.20.2 (run day 4, item 11): an acknowledgment made by adding a key has no file of its own, so bring carried nothing and a
+            # build in the project (the Cowork VM, which cannot read the credential folder) refused OpenStreetMap's tiles (MAP-WEB-011)
+            # though the person had acknowledged. It is written into the project as what it is: "key added", with the keys' names only.
+            st_ = cz.status()
+            if st_.get("acknowledged") and st_.get("how") == "key added":
+                cz.acknowledge("key added", where=proj / cz.FILE)
+                did.append("the terms acknowledgment (made by adding a key)")
         if (mine / la.FOLDER).is_dir():
             for f in sorted((mine / la.FOLDER).glob("*.yaml")):
                 t = proj / la.FOLDER / f.name

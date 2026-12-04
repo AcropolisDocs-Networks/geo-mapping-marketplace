@@ -2675,6 +2675,59 @@ def normalize_layer(plan: Plan, l: LayerPlan, vf: str, unit: str):
     return vals, new_vf
 
 
+def _per(per) -> float:
+    try:
+        f = float(per)
+    except (TypeError, ValueError):
+        raise PlanError(f"classification.per must be a number (100 for a percentage, 1000 for per thousand), not {per!r}", gc.EXIT_USAGE)
+    if not f > 0:
+        raise PlanError("classification.per must be greater than zero", gc.EXIT_USAGE)
+    return f
+
+
+def denominate_layer(plan: Plan, l: LayerPlan, vf: str, den: str, per=None):
+    """5.20.2 (run day 4, item 12): `classification.denominator: <column>` divides the value field by that column, feature by feature, and
+    `per: 100` (or 1000, 100000) scales the quotient, so a count becomes a rate or a share. A feature whose denominator is missing, zero or
+    negative has no rate (no data), never infinity. The quotient is a column of its own (`<field>_per_<denominator>`) that the classes, the
+    web page and the lints all read; the methods page records the division. Returns (values, the new value field)."""
+    import pandas as pd
+    if den not in l.gdf.columns:
+        raise PlanError(f"layer '{l.id}': classification.denominator names '{den}', which is not a column ({', '.join(map(str, list(l.gdf.columns)[:12]))})",
+                        gc.EXIT_USAGE)
+    num = pd.to_numeric(l.gdf[vf], errors="coerce").to_numpy(dtype="float64")
+    d = pd.to_numeric(l.gdf[den], errors="coerce").to_numpy(dtype="float64")
+    k = _per(per) if per is not None else 1.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vals = np.where(np.isfinite(d) & (d > 0), num / d * k, np.nan)
+    if not np.isfinite(vals).any():
+        raise PlanError(f"layer '{l.id}': '{vf}' divided by '{den}' leaves no numbers (every denominator is missing or zero)", gc.EXIT_USAGE)
+    new_vf = f"{vf}_per_{den}"
+    l.gdf = l.gdf.copy()
+    l.gdf[new_vf] = vals
+    l.value_field = new_vf
+    skipped = int((~(np.isfinite(d) & (d > 0))).sum())
+    what = "percent of" if k == 100 else (f"per {k:,.0f}" if k != 1 else "per")
+    note = (f"'{vf}' divided by '{den}'" + (f" times {k:g}" if k != 1 else "") + f" ({new_vf}): {what} {den}"
+            + (f"; {skipped} feature(s) with no {den} have no rate" if skipped else ""))
+    l.notes.append(note)
+    l.transformations.append(note)
+    plan.notes.append(f"layer '{l.id}': {note}")
+    return vals, new_vf
+
+
+def per_layer(plan: Plan, l: LayerPlan, vf: str, per):
+    """5.20.2: `per` with `normalize`: the density scaled (per 100 sq mi), so the classes read in whole numbers."""
+    import pandas as pd
+    k = _per(per)
+    vals = pd.to_numeric(l.gdf[vf], errors="coerce").to_numpy(dtype="float64") * k
+    l.gdf = l.gdf.copy()
+    l.gdf[vf] = vals
+    if l.title and " per " in l.title and f"per {k:g}" not in l.title:
+        l.title = l.title.replace(" per ", f" per {k:,.0f} ", 1)
+    l.notes.append(f"the density times {k:g}")
+    return vals, vf
+
+
 def centre_on_midpoint(plan: Plan, l: LayerPlan, res, vals, mid, fmt, c: dict):
     """A diverging palette turns on a midpoint (`classification.midpoint: auto` or a number): the class break nearest the midpoint is moved onto
     it, so no class holds values from both sides, and a note says which midpoint was used. Edges handed down by an atlas, manual breaks and a
@@ -2925,6 +2978,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 raise PlanError(f"layer '{l.id}': '{vf}' holds no numbers", gc.EXIT_USAGE)
             if c.get("normalize"):            # value / geodesic area, in place of a denominator column (M10)
                 vals, vf = normalize_layer(plan, l, vf, str(c["normalize"]))
+            elif c.get("denominator"):        # 5.20.2 (run day 4, item 12): the schema's denominator was read as a number and never divided by
+                vals, vf = denominate_layer(plan, l, vf, str(c["denominator"]), c.get("per"))
+            if c.get("per") and c.get("normalize"):   # 5.20.2 (run day 4, item 10): per 100 sq mi, not 0.0025 per sq mi
+                vals, vf = per_layer(plan, l, vf, c.get("per"))
             if c.get("edges"):                # an atlas hands every map the same edges (MAP-CART-014)
                 try:
                     res = cf.classify_fixed(vals, c["edges"], int(c.get("decimals", 0)), fmt, bool(c.get("integer_data")), method=f"{method.replace('_', ' ')}, edges shared across the atlas")

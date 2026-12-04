@@ -78,6 +78,18 @@ def lint_join_emptied(n_in: int, n_out: int, op: str) -> list[dict]:
     return []
 
 
+def lint_join_unmatched(n_in: int, unmatched: int, op: str, pred: str) -> list[dict]:
+    """5.20.2 (run day 4, item 12): MAP-OPS-017, the features a left join (or a count) could not place. 415 of 1,081 Natural Earth sea ports
+    lie just off the 1:50m coast, so 'within' matched no country for them and nothing was said; a share past 5 percent is a WARN with the way
+    out (nearest with a max_distance), a smaller one an INFO."""
+    if n_in <= 0 or unmatched <= 0:
+        return []
+    share = unmatched / n_in
+    hint = "" if pred == "nearest" else "; points on a generalized coast or border usually fall just outside: predicate nearest with a max_distance (25 km at 1:50m) places them"
+    return [finding("MAP-OPS-017", "WARN" if share > 0.05 else "INFO",
+                    f"{op}: {unmatched:,} of {n_in:,} feature(s) ({share:.0%}) matched nothing in the other layer" + hint, {"rows_in": n_in, "unmatched": unmatched})]
+
+
 def lint_value_is_rate(name: str, values) -> list[dict]:
     """MAP-OPS-004: classify's raw-count heuristic in reverse. A rate apportioned by area is a wrong number."""
     import numpy as np

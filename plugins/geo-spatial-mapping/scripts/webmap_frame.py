@@ -429,6 +429,16 @@ def check_required(items: list[dict], required_lines: list[str]) -> list[dict]:
         parts = [_norm(x) for x in re.split(r"\s*(?:;|·|\||\n)\s*", str(line)) if _norm(x)]
         if len(parts) > 1 and all(x in corner or x in fulls for x in parts):
             continue
+        # 5.20.2 (run day 4, item 12): a file layer named after a public-domain library entry (provenance.library_entry: Natural Earth's
+        # ports) had the entry's credit as a courtesy item while the print rules list it as required ("Made with Natural Earth"), so the page
+        # BLOCKed on a credit it held. The courtesy item is shown in the corner instead.
+        held = next((i for i in items if not i["required"] and n in (_norm(undate(i["corner"])), _norm(undate(i["full"])))), None)
+        if held is not None:
+            held["required"] = True
+            if held.get("collapse") == "allowed":
+                held["collapse"] = "after_interaction"
+            corner += " · " + _norm(undate(held["corner"]))
+            continue
         if n:
             fs.append(finding("MAP-WEB-030", "BLOCK", f"the required credit '{line.rstrip('.')}' is not in the map's credits corner; give its library entry or the layer's "
                               "provenance an attribution block (attribution.corner) so the corner can carry it", line))

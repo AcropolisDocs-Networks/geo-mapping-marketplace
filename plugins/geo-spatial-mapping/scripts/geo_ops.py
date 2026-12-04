@@ -449,8 +449,11 @@ def op_spatial_join(gdf, p: dict, ctx: Ctx) -> OpResult:
         else:
             res = gpd.sjoin(gdf, o2, how=how, predicate=pred)
         note = f"Spatial join ({how}): each feature joined to the feature(s) of '{name}' it {pred}; a feature with several matches appears once per match."
+    ocols = [c for c in o.columns if c != _geom_col(o) and c in res.columns and c not in gdf.columns]
+    unmatched = int(res[ocols].isna().all(axis=1).sum()) if (how == "left" and ocols) else 0      # 5.20.2: said, not silent
     res = res.drop(columns=[c for c in ("index_right", "index_left") if c in res.columns]).reset_index(drop=True)
     findings += ops_lint.lint_join_emptied(n, len(res), "spatial_join")
+    findings += ops_lint.lint_join_unmatched(n, unmatched, "spatial_join", pred)
     note += f" {n} feature(s) became {len(res)}."
     extra = {"engine": dec} if pred != "nearest" and dec else {}
     return OpResult(res, [note], findings, _prov("spatial_join", p, n, len(res), crs, other_layer=name, other_rows=len(other), **extra))
@@ -956,7 +959,17 @@ def op_count_in(gdf, p: dict, ctx: Ctx) -> OpResult:
     out = gdf.copy()
     out[fld] = np.bincount(l, minlength=len(gdf)).astype(int)[:len(gdf)]
     note = f"`{fld}`: the number of features of '{name}' inside each feature (a point on a shared boundary counts for both)" + (f"; {extra}" if extra else "") + "."
-    return OpResult(out, [note], [], _prov("count_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, engine=dec))
+    # 5.20.2 (run day 4, items 10 and 12): the other layer's features inside none (69 of 893 airports off the 1:50m coast) and those
+    # counted twice on a shared line (3,641 counts for 3,596 summits) were not said
+    placed = np.zeros(len(o), dtype=bool)
+    if len(_r):
+        placed[np.asarray(_r, dtype=int)] = True
+    outside = int((~placed).sum())
+    twice = int(len(_r) - placed.sum()) if len(_r) else 0
+    if twice > 0:
+        note += f" {twice:,} feature(s) of '{name}' were counted in more than one feature."
+    findings = ops_lint.lint_join_unmatched(len(o), outside, "count_in", "within")
+    return OpResult(out, [note], findings, _prov("count_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, engine=dec))
 
 
 def op_sum_in(gdf, p: dict, ctx: Ctx) -> OpResult:

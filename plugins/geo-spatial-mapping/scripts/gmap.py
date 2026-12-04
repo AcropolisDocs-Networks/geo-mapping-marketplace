@@ -845,6 +845,8 @@ def cmd_take(a) -> int:
             msg = "; ".join(f.get("message", "") for f in res.get("findings") or [])[:300] or str(res.get("error") or res.get("ask") or "no file was written")[:300]
             raise JobError(f"the layer was not read: {msg}", gc.EXIT_SERVICE)
         door, count = "service capture", res.get("features")
+    elif r.get("source") == "socrata" and "/" in str(r.get("id") or ""):
+        door, count, path = _take_socrata(r, dest, name)
     else:
         import catalog_search as cs
         ext = {"GeoJSON": ".geojson", "GeoPackage": ".gpkg", "KML": ".kml", "FlatGeobuf": ".fgb"}.get(dl["format"], ".zip")
@@ -874,6 +876,26 @@ def cmd_take(a) -> int:
          f"  source line: {item['provenance']['source']}", f"  terms: {terms}" + ("" if open_terms else f"  (taken on the person's word: \"{a.asked.strip()}\")"),
          "  Inspect it before it is mapped (geo-inspect), and say what it covers: a catalog find is tested once, not vouched for."] + next_lines("compose"))
     return gc.EXIT_OK
+
+
+def _take_socrata(r: dict, dest: Path, name: str):
+    """5.20.2 (run day 4, item 11): a Socrata find came in as one request with $limit=50000, so Boulder County's 139,812 addresses arrived as
+    50,000 with nothing said. It is read through the plugin's own Socrata client now, page by page up to its cap (500,000 rows), and a
+    capped read is said in the output line. Returns (door, count, path)."""
+    import socrata
+    dom, ds = str(r["id"]).split("/", 1)
+    try:
+        df, rec = socrata.fetch(dom, ds, {"limit": str(socrata.MAX_ROWS)}, fmt="geojson")
+    except socrata.SocrataError as ex:
+        raise JobError(f"the dataset was not read: {str(ex)[:300]}", gc.EXIT_SERVICE) from None
+    if not hasattr(df, "geometry") or not len(df):
+        raise JobError(f"{dom}/{ds} answered with no geometry (it may hold coordinates as plain columns: socrata.py query names them)", gc.EXIT_SERVICE)
+    path = dest / f"{name}.geojson"
+    df.to_file(path, driver="GeoJSON")
+    count = int(rec.get("rows") or len(df))
+    if rec.get("capped"):
+        out([f"  capped: the read stopped at {count:,} rows, the plugin's limit for one dataset; filter it (socrata.py run with where=) for the rest"])
+    return "catalog download", count, path
 
 
 def _need(job: dict, name: str) -> dict:
@@ -1331,12 +1353,23 @@ def cmd_data(a) -> int:
         if not p.is_file():
             raise JobError(f"{a.file} is not a file here")
         e = _entry(n["chosen"]) if n.get("chosen") else None
-        if e is None:
-            raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry")
-        item = {"name": add_name(a, n, p), "need": n["theme"], "door": "data tool" if a.tool or n.get("needs_computer") else "library fetch", "tool": a.tool, "ref": n["chosen"],
-                "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size, "kind": _kind_of_file(p, a.layer) or _kind_of_entry(e),
-                "provenance": {"source": f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title')}".strip(": "), "license": _license_text(e),
-                               "retrieved_at": dt.date.today().isoformat()}, "at": now()}
+        own_words = bool(a.source and a.license)
+        if e is None and not own_words:
+            raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry; "
+                           "a file from elsewhere comes in with --source and --license, as the person or its publisher gives them")
+        if (a.source or a.license) and not own_words:
+            raise JobError("--source and --license go together: give both, as the person or the file's publisher states them (never invent them)", EXIT_PERSON)
+        # 5.20.2 (run day 4, item 11): a file that is not the chosen entry's own (a county's addresses under the OpenAddresses need) was
+        # recorded as the entry ("OpenAddresses ... Public domain") and the page credited the wrong source and licence. Its own words win.
+        prov = ({"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()} if own_words else
+                {"source": f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title')}".strip(": "), "license": _license_text(e),
+                 "retrieved_at": dt.date.today().isoformat()})
+        item = {"name": add_name(a, n, p), "need": n["theme"], "door": ("the person's file" if own_words else
+                ("data tool" if a.tool or n.get("needs_computer") else "library fetch")), "tool": a.tool, "ref": None if own_words else n["chosen"],
+                "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
+                "kind": _kind_of_file(p, a.layer) or (_kind_of_entry(e) if e else None), "provenance": prov, "at": now()}
+        if own_words:
+            _serve_need(job, n["theme"], item["name"])
     elif a.op == "file":
         p = Path(a.path).expanduser()
         if not p.is_file():

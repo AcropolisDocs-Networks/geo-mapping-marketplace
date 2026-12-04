@@ -10,6 +10,10 @@
   aliases: [Idaho Panhandle north, Inland Northwest Idaho]
   members: [{in: US-ID, names: [Benewah, Bonner, Boundary, Kootenai, Shoshone]}]
   note: the five northernmost counties
+- name: Contiguous United States
+  aliases: [Lower 48, lower 48 states, the Lower 48, CONUS, Conterminous United States, contiguous US, contiguous U.S., continental United States]
+  members: [US-AL, US-AZ, US-AR, US-CA, US-CO, US-CT, US-DE, US-DC, US-FL, US-GA, US-ID, US-IL, US-IN, US-IA, US-KS, US-KY, US-LA, US-ME, US-MD, US-MA, US-MI, US-MN, US-MS, US-MO, US-MT, US-NE, US-NV, US-NH, US-NJ, US-NM, US-NY, US-NC, US-ND, US-OH, US-OK, US-OR, US-PA, US-RI, US-SC, US-SD, US-TN, US-TX, US-UT, US-VT, US-VA, US-WA, US-WV, US-WI, US-WY]
+  note: "the 48 adjoining states and the District of Columbia, without Alaska, Hawaii and the territories (5.20.2, run day 4, item 10: a national roads map needed a bbox)"
 - {name: Pacific Northwest, aliases: [PNW], members: [US-WA, US-OR, US-ID]}
 - {name: Cascadia, members: [US-WA, US-OR, US-ID, CA-BC], note: "the cross-border bioregion as three states and a province"}
 - {name: New England, members: [US-CT, US-ME, US-MA, US-NH, US-RI, US-VT]}

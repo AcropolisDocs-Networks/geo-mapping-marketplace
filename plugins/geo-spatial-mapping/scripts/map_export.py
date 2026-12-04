@@ -734,18 +734,25 @@ def export(svg: str, out_dir: Path, stem: str, formats: list[str], *, props: dic
             res["variants"]["bleed"] = {"file": str(p), **{k: list(v) if isinstance(v, tuple) else v for k, v in boxes.items()}}
         else:
             p.write_bytes(plain_pdf())
-        if opt["pdfa"]:
-            res["variants"]["pdfa"] = {"file": str(p), "part": 2, "conformance": "B"}
         res["files"].append(str(p))
+        if opt["pdfa"]:
+            # 5.20.2 (run day 4, item 10): the PDF/A took the plain PDF's name, so asking for one replaced the other; it is a file of its
+            # own now (<stem>_pdfa_v<date>.pdf, with the same bleed and boxes), listed after the PDF of the stem's own name
+            pa = out_dir / f"{_variant_stem(stem, 'pdfa')}.pdf"
+            pa.write_bytes(p.read_bytes())
+            res["variants"]["pdfa"] = {"file": str(pa), "part": 2, "conformance": "B"}
+            res["files"].append(str(pa))
     if "png" in formats:
         p = out_dir / f"{stem}.png"
+        p.write_bytes(stamp_png(rasterize(plain_pdf(), dpi, svg), dpi, props["png"], title, alt))
         if opt["transparent"]:
+            # 5.20.2 (run day 4, item 10): the transparent PNG replaced the plain one under the same name; it is <stem>_transparent_v<date>.png
+            tp = out_dir / f"{_variant_stem(stem, 'transparent')}.png"
             tsvg = transparent_svg(svg, opt["transparent"])
             tpdf = stamp_pdf(to_pdf_bytes(tsvg, title), props["pdf"], title, subject)
-            p.write_bytes(stamp_png(rasterize(tpdf, dpi, tsvg, alpha=True), dpi, props["png"], title, alt))
-            res["variants"]["transparent"] = {"file": str(p), "mode": opt["transparent"], "frame_mm": list(frame_rect_mm(svg) or ())}
-        else:
-            p.write_bytes(stamp_png(rasterize(plain_pdf(), dpi, svg), dpi, props["png"], title, alt))
+            tp.write_bytes(stamp_png(rasterize(tpdf, dpi, tsvg, alpha=True), dpi, props["png"], title, alt))
+            res["variants"]["transparent"] = {"file": str(tp), "mode": opt["transparent"], "frame_mm": list(frame_rect_mm(svg) or ())}
+            res["files"].append(str(tp))
         res["files"].append(str(p))
     if opt.get("social"):
         p = out_dir / f"{_variant_stem(stem, 'social')}.png"

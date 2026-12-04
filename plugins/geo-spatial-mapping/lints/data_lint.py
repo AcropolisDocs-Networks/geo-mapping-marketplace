@@ -784,7 +784,10 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
         if tol is None:
             minx, miny, maxx, maxy = (float(v) for v in tb.total_bounds) if len(tb) else (0, 0, 1, 1)
             diag = math.hypot(maxx - minx, maxy - miny) or 1.0
-            tol = diag / 1e4 if fmt in QUANTIZED else (1e-7 if (after.crs is not None and after.crs.is_geographic) else 1e-3)
+            geographic = after.crs is not None and after.crs.is_geographic
+            # 5.20.2 (run day 4, item 11): RFC 7946 GeoJSON is written to 7 decimals (GDAL's default), so a CSV with 8 moved by up to 9e-07
+            # and the convert was refused against 1e-07; 1e-06 of a degree is about 11 cm, below any map's line width
+            tol = diag / 1e4 if fmt in QUANTIZED else ((1e-6 if fmt == "geojson" else 1e-7) if geographic else 1e-3)
         worst_d = 0.0
         for g1, g2 in zip(tb.geometry, after.geometry, strict=True):
             if g1 is None or g2 is None:

@@ -695,6 +695,18 @@ def stage_fb_verify(c: Ctx) -> dict:
     return {"ok": not blocked(fs), "summary": f"{sum(1 for r in c.results['fb_rows'] if r.get('verified'))} verified", "findings": fs}
 
 
+
+def _ogr_lines(r: dict) -> list[str]:
+    """5.20.2 (run day 4, item 10): the report printed geo-convert's record as a Python dict ("{'commands': [...], 'caveats': [...]}"); each
+    command is a line of its own in code, each caveat a line after it."""
+    o = r.get("ogr2ogr")
+    if isinstance(o, dict):
+        cmds = ([o["command"]] if o.get("command") else []) + [str(c) for c in (o.get("commands") or [])]
+        lines = [f"- {r['source']}: `{c}`" for c in cmds] or [f"- {r['source']}"]
+        return lines + [f"  - {c}" for c in (o.get("caveats") or [])]
+    return [f"- {r['source']}: `{o}`"]
+
+
 def stage_fb_report(c: Ctx) -> dict:
     rows = c.results["fb_rows"]
     out = Path(c.outdir)
@@ -702,7 +714,7 @@ def stage_fb_report(c: Ctx) -> dict:
     md = ["# Format batch report", "", f"Target format: {c.options.get('to', 'gpkg')}.", "", "| Source | Layer | Result | Features | Status |", "|---|---|---|---|---|"]
     for r in rows:
         md.append(f"| {r['source']} | {r.get('layer') or ''} | {r.get('target') or ''} | {r.get('features', '')} | {r['status']}{' (verified)' if r.get('verified') else ''} |")
-    md += ["", "## Equivalent ogr2ogr commands", ""] + [f"- `{r['ogr2ogr']['command']}`" if isinstance(r.get("ogr2ogr"), dict) and r["ogr2ogr"].get("command") else f"- {r['source']}: {r.get('ogr2ogr')}" for r in rows if r.get("ogr2ogr")]
+    md += ["", "## Equivalent ogr2ogr commands", ""] + [ln for r in rows if r.get("ogr2ogr") for ln in _ogr_lines(r)]
     (out / "format_batch_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     c.add_file(out / "format_batch_report.json", "report")
     c.add_file(out / "format_batch_report.md", "report")

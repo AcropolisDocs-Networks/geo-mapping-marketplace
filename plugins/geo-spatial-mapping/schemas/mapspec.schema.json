@@ -2172,7 +2172,12 @@
               },
               "denominator": {
                 "type": "string",
-                "description": "a column the value_field is divided by (a rate); the join reads it as a number"
+                "description": "a column the value_field is divided by (a rate), feature by feature (5.20.2: applied; before, only read as a number); a missing or zero denominator is no data"
+              },
+              "per": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "5.20.2: scales the rate of denominator or the density of normalize: 100 for a percentage, 1000 for per thousand, 100 with normalize: area_mi2 for per 100 sq mi"
               },
               "normalize": {
                 "enum": [
