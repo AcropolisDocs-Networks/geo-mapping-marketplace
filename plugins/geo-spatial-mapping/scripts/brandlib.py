@@ -174,7 +174,8 @@ def resolve(manifest: dict, spec_brand: str | None = None, request_brand: str | 
                               "message": f"your default brand '{default}' (set in {where}) is not found here, so this map uses {manifest['default_content_brand']}. "
                                          f"Bring the pack into this project (brand_copy to_project, or user_settings) or add it again"}]}
     out = {"brand": manifest["default_content_brand"], "rule": "edition_default", "source": "manifest", "from": None}
-    if gc.ephemeral_home() and not (gc.workdir() / SYNC_MARK).is_file():
+    brought = [d for d in [gc.workdir(), *gc.ancestor_workdirs(gc.workdir().parent)] if (d / SYNC_MARK).is_file()]   # 5.21.1: or the project's, above the job
+    if gc.ephemeral_home() and not brought:
         out["findings"] = [{"id": "MAP-BRAND-017", "severity": "WARN", "detail": None,
                             "message": "no default brand is set in this project, and your own settings on your computer (brand, default, sources) were "
                                        f"not brought into it: this map uses {manifest['default_content_brand']}. Run the user_settings tool with this "

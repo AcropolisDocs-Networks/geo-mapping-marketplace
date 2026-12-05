@@ -102,7 +102,10 @@ def font_path(key: str) -> Path | None:
     if not f:
         return None
     p = font_dir() / Path(f["path"]).name
-    return p if p.is_file() else None
+    if p.is_file():
+        return p
+    # 5.21.1 (item 14): a face fetched for another map folder (the project's, the person's own) is used, as cached data is
+    return gc.find_cached("fonts", "noto", Path(f["path"]).name)
 
 
 def shaper() -> bool:

@@ -915,13 +915,13 @@ FRAME_CSS = """
 
 
 # ---------------------------------------------------------------------------------------------------------------- the tabs
-def legend_block(b: dict, *, toggles: bool, legend_html: str) -> str:
+def legend_block(b: dict, *, toggles: bool, legend_html: str, name: str | None = None) -> str:
     """A legend block in the Legend tab: the print legend's block with an eye toggle (synchronised with the Layers tab); a hidden layer's
     block stays, greyed and marked hidden, so it can be turned back on here."""
     if not toggles or not b.get("layer"):
         return legend_html
     lid = esc(b["layer"])
-    eye = (f'<button type="button" class="gm-ib gm-eye" data-eye="{lid}" aria-pressed="true" aria-label="Show or hide {esc(b.get("title") or b["layer"])}" '
+    eye = (f'<button type="button" class="gm-ib gm-eye" data-eye="{lid}" aria-pressed="true" aria-label="Show or hide {esc(name or b.get("title") or _words(b["layer"]))}" '
            f'title="Show or hide">{icon("eye")}</button>')
     m = re.match(r'(<section class="gm-lg" data-legend-for="[^"]*"[^>]*>)(<h3>.*?</h3>)?', legend_html, re.S)
     if not m:

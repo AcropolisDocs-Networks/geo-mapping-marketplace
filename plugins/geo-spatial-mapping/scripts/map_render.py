@@ -3050,6 +3050,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
             els_[name] = {**(els_.get(name) or {}), "on": False}
     spec, tpl, t = plan.spec, plan.tpl, plan.tokens
     plan.__dict__["_hatch"] = {}
+    sd.SCRIPT_FALLBACK.clear()                            # 5.21.1 (item 14): text in a script with no face here is said at the end
     sb.REGION_COUNTRIES.set(list(plan.region.countries) if getattr(plan, "region", None) is not None else None)   # 3.0.0 (G-10)
     if getattr(plan, "style", None) is not None:          # 1.4.0: the plan's pack faces (another plan may have been prepared since)
         tm.use_type({r: f_ for r, f_ in plan.style.type.items() if not f_.get("brand")} or None)
@@ -3180,6 +3181,15 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     if getattr(plan, "style", None) is not None:
         rep["style"] = plan.style.record()
     rep["alt_text"] = alt
+    if sd.SCRIPT_FALLBACK and not any(x.get("id") == "MAP-LOC-003" for x in findings):
+        # 5.21.1 (item 14): Japanese labels and a Japanese subtitle were drawn in the renderer's fallback face (Droid Sans Fallback) and the
+        # PDF then stopped on MAP-OUT-002 "a font other than Inter", with nothing saying why or what to run
+        import script_text as st_
+        miss = sorted(sd.SCRIPT_FALLBACK)
+        keys = sorted({st_.key_for(x) or x.lower() for x in miss if x != "unknown"})
+        findings.append(f("MAP-LOC-003", "WARN", f"text in {', '.join(miss)} script{'s' if len(miss) > 1 else ''} (labels, title or notes) has no "
+                          "font here, so another face draws it and the PDF will name a font other than Inter (MAP-OUT-002); run doctor --fonts "
+                          + (",".join(keys) or "<script>") + " and build again", {"scripts": miss}))
     return Rendered(svg=svg, report=rep, findings=findings, filename_stem=stem, title=title_text, alt_text=alt)
 
 

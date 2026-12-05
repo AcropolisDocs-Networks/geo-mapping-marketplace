@@ -264,6 +264,9 @@ def cache_roots() -> list[Path]:
     cands = [outputs_dir(), _SPEC_DIR.get(), workdir()]
     if not os.environ.get("GEO_MAPPING_HOME"):
         cands.append(Path.home() / WORKDIR_NAME)
+    if not os.environ.get("GEO_MAPPING_HOME"):
+        spec_dir = _SPEC_DIR.get()
+        cands += ancestor_workdirs(spec_dir.parent if spec_dir is not None else None)   # 5.21.1: the project's folders above the job
     for c in cands:
         if c is None:
             continue
@@ -273,6 +276,25 @@ def cache_roots() -> list[Path]:
             r = c
         if r not in out:
             out.append(r)
+    return out
+
+
+def ancestor_workdirs(start: Path | None = None, levels: int = 6) -> list[Path]:
+    """5.21.1 (items 13, 14): the .geo-mapping folders of the folders above `start` (default: the working directory), nearest first, that exist.
+    A project folder holds many map jobs (map-build-100/item013-.../data/job-web): what was fetched or brought once at the project's top
+    (user_settings bring, a script font, a cached file) is read from there by every job below it."""
+    out: list[Path] = []
+    try:
+        cur = (start or Path.cwd()).resolve()
+    except OSError:
+        return out
+    for _ in range(levels):
+        cur = cur.parent
+        cand = cur / WORKDIR_NAME
+        if cand.is_dir() and cand not in out:
+            out.append(cand)
+        if cur.parent == cur:
+            break
     return out
 
 

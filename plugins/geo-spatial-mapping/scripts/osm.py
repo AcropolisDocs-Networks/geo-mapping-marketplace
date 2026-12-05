@@ -310,7 +310,12 @@ def _is_area(tags: dict) -> bool:
         return True
     if tags.get("natural") == "coastline" or tags.get("barrier") or (tags.get("highway") and tags.get("area") != "yes"):
         return False
+    if tags.get("power") in POWER_AREAS:                  # 5.21.1 (item 13): 1,784 of Washington's 1,854 substations are closed ways and came
+        return True                                       # back as lines; power=substation, plant and the like are areas (OSM wiki: Key:power)
     return any(k in tags for k in AREA_KEYS)
+
+
+POWER_AREAS = ("substation", "plant", "generator", "switchgear", "converter", "compensator")
 
 
 def _col(k: str) -> str:

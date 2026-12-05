@@ -75,7 +75,11 @@ def svg_shown(svg: str) -> str:
     """The text a reader of the rendered SVG can see (the brand lint's reader: no metadata, title, desc, style or script)."""
     sys.path.insert(0, str(HERE.parent / "lints"))
     import brand_lint
-    return norm(brand_lint.visible_text(svg))
+    # 5.21.1 (item 14): a line in a script Inter lacks (a credit with 国土地理院 in it) is drawn as outlined paths, its words kept only in the
+    # group's aria-label; the reader sees those words, so the register reads them too
+    outlined = " ".join(htmllib.unescape(a or b) for a, b in
+                        re.findall(r"""<g\b[^>]*class="[^"]*\bgm-outlined\b[^"]*"[^>]*\baria-label=(?:"([^"]*)"|'([^']*)')""", svg or ""))
+    return norm(brand_lint.visible_text(svg) + " " + outlined)
 
 
 def svg_logo_alts(svg: str) -> list[str]:

@@ -311,7 +311,9 @@ def _value(v: str):
             return yaml.safe_load(v)
         except Exception:  # noqa: BLE001
             return v
-    return v.strip('"').strip("'")
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":       # 5.21.1 (item 13): only a value wrapped in one pair of quotes loses them;
+        return v[1:-1]                                     # "VOLT_CLASS <> 'NOT AVAILABLE'" kept its closing quote stripped, a broken where
+    return v
 
 
 def _library_term(*codes) -> str | None:

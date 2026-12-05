@@ -283,6 +283,15 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
                 out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')}'s key {cname} could not be read here ({unreadable[0]}), so the bundled "
                                                f"basemap is used. Check it with /{cr._prefix()}:map-credentials check {cname}", name))
                 return out
+            if not key and gc.ephemeral_home():
+                # 5.21.1 (item 13): in a Cowork VM the person's keys stay with the data server on their computer; this shell cannot read
+                # them, so "none is registered" was wrong (credentials_status listed mapbox as ready). A page needs a browser-class key.
+                out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')} needs a key, and this shell cannot read your keys (they stay with the data "
+                                               "server on your computer; credentials_status lists them), so the bundled basemap is used. A web page carries only a "
+                                               f"browser-class key: /{cr._prefix()}:map-credentials add {cname} --class browser (a key the provider makes for web pages, "
+                                               f"restricted to your domain), then build the page where the key is readable. On the command line only, {name} in your environment is also "
+                                               "read. Never paste a key into the chat", name))
+                return out
             if not key:
                 out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')} needs a key and none is registered, so the bundled basemap is used. Register your own: "
                                                f"/{cr._prefix()}:map-credentials add {cname}" + (" --class browser (a key the provider makes for web pages, restricted to your domain)" if purpose == "web" else "")

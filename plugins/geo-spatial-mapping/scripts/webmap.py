@@ -2210,7 +2210,9 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
 
     # ---- the panel's tabs
     wid = esc
-    legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b)) for b in blocks)
+    lyr_names = {d.get("id"): d.get("name") for d in defs if isinstance(d, dict)}   # 5.21.1 (item 13): the eye says the layer's name, not its id
+    legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b),
+                                           name=lyr_names.get(b.get("layer"))) for b in blocks)
     float_inner = "".join(legend_block_html(b) for b in blocks) if fc["panel"]["show"] == "off" else ("" if not blocks else " ")   # with a panel, frame.js copies its Legend tab
     panes = {}
     if "story" in tabs:

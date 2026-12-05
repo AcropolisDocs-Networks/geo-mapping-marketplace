@@ -414,6 +414,13 @@ def _span_deg(extent) -> float:
     return abs(b[2] - b[0])
 
 
+# 5.21.1 (item 14): national datums realised on the ITRF, within about a metre of WGS84 at map scale; Japan's JGD2011 against WGS84 was read
+# as the 100 m ballpark of an unknown pair ("about 2.6 mm on this map", a WARN on every Mount Fuji map)
+ITRF_ALIGNED = ("japanese geodetic datum 2000", "japanese geodetic datum 2011", "geocentric datum of australia 2020", "sirgas",
+                "new zealand geodetic datum 2000", "china 2000", "china geodetic coordinate system 2000", "korean geodetic datum 2002",
+                "european terrestrial reference system 1989", "hartebeesthoek94", "mexico itrf", "philippine reference system 1992")
+
+
 def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles: bool = False, user_chosen: bool = False,
              layer_crs: list | None = None, scale_bar: bool = False, rationale: str | None = None,
              datum_transforms_declared: bool = False, map_width_mm: float | None = None) -> list[dict]:
@@ -444,7 +451,8 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
         # under a quarter of a millimetre on a 1:23,000 sheet: INFO there, WARN only where it can be seen. NAD27 or an unknown pair counts as the ballpark 100 m.
         names = " ".join(sorted(datums)).lower()
         shift_m = BALLPARK_ERROR_M if "1927" in names or "nad27" in names or not all(("1983" in d.lower() or "nad83" in d.lower() or "wgs" in d.lower()
-                                                                                        or "world geodetic" in d.lower() or "itrf" in d.lower()) for d in datums) else 2.0
+                                                                                        or "world geodetic" in d.lower() or "itrf" in d.lower()
+                                                                                        or any(m in d.lower() for m in ITRF_ALIGNED)) for d in datums) else 2.0
         span_m = _span_m(extent) if extent is not None else None
         page_mm = shift_m * float(map_width_mm or MAP_WIDTH_MM) / span_m if span_m else None
         seen = page_mm is None or page_mm >= VISIBLE_SHIFT_MM

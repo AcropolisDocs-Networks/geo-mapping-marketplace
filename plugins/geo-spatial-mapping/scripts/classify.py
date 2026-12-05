@@ -539,7 +539,13 @@ def natural_order(values) -> list[str]:
 
     def key(t):
         m = _re.search(r"-?\d+(?:[.,]\d+)?", t)
-        return (0, float(m.group(0).replace(",", ".")), t) if m else (1, 0.0, t)
+        if not m:
+            return (1, 0.0, 0, t)
+        n = float(m.group(0).replace(",", "."))
+        # 5.21.1 (item 13): 'UNDER 100' comes before '100-161' (it ended in text order after it), '735 AND ABOVE' after '500'
+        low = _re.search(r"\b(under|below|less than|fewer than|up to)\b|<", t, _re.I)
+        side = -1 if low and low.start() < m.start() else 0
+        return (0, n, side, t)
     return sorted(seen, key=key)
 
 

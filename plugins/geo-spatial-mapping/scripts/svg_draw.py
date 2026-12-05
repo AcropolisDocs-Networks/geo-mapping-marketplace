@@ -241,6 +241,9 @@ def dot_path(xs, ys) -> str:
     return "".join(_S.add(_S.add(_S.add(_S.add("M", num_array(x)), " "), num_array(ys)), "h0").tolist())
 
 
+SCRIPT_FALLBACK: set = set()   # 5.21.1 (item 14): scripts of text drawn this render without the plugin's own face (render() reads and clears it)
+
+
 def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int = 400, anchor: str = "start", num_cls: bool = False,
          halo: str | None = None, halo_w: float = 0.0, rotate: float | None = None, slant: float = 0.0, extra: str = "", tracking: float = 0.0,
          glow: list | None = None) -> str:
@@ -253,6 +256,8 @@ def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int =
         import script_text as st
         if st.needs_font(s):
             k, _missing = st.plan_for(s)
+            if not k:                                  # 5.21.1 (item 14): a renderer's fallback face draws it; the render says so (MAP-LOC-003)
+                SCRIPT_FALLBACK.update(_missing or st.scripts_in(s) or ["unknown"])
             if k:
                 tr = (f"rotate({num(rotate)} {num(x)} {num(y)})" if rotate else
                       f"translate({num(x)} {num(y)}) skewX({num(-slant)}) translate({num(-x)} {num(-y)})" if slant else "")
