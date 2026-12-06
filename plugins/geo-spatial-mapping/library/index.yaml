@@ -1397,9 +1397,9 @@ entries:
   file: entries/data/ref.public-service.us.energy.eia-opendata.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 7d094528354b
-  entry_digest: c68467a926df
+  entry_digest: 5aa4e9c31c28
 - id: ref.public-service.us.geocoder.census
   file: entries/data/ref.public-service.us.geocoder.census.yaml
   type: public-service

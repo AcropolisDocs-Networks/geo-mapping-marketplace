@@ -175,7 +175,10 @@ def license_class_of(text: str | None) -> tuple[str, str]:
     t = (text or "").lower()
     if not t or t in ("none", "null"):
         return "restricted", "the catalog records no license; read the publisher's terms before publishing"
-    if "publicdomain" in t or "public domain" in t or "cc0" in t or "pddl" in t or "us-pd" in t or "usgov" in t:
+    # 5.21.2 (run day 6, item 17): NOAA's "As required by 17 U.S.C. 403 ..." is the notice for US government works (17 U.S.C. 105), read as
+    # "licensed" for its word "copyrighted"
+    us_gov = bool(re.search(r"17\s*u\.?\s*s\.?\s*c\.?\s*(§\s*)?(105|403)\b", t)) or "work of the u.s. government" in t or "works of the united states government" in t
+    if "publicdomain" in t or "public domain" in t or "cc0" in t or "pddl" in t or "us-pd" in t or "usgov" in t or us_gov:
         return "public-domain", f"catalog license: {oh.untrusted(text, 120)}"
     if "odbl" in t or "sa/" in t or "share-alike" in t or "sharealike" in t or "by-sa" in t:
         return "share-alike", f"catalog license: {oh.untrusted(text, 120)}"

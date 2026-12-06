@@ -428,7 +428,12 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     if simplify_tol:
         gdf = simplify(gdf, simplify_tol, notes)
     if len(gdf) == 0:
-        raise ConvertError("nothing is left to write after the filters; check --where and --bbox")
+        hint = ""
+        if bbox and gdf is not None and getattr(gdf, "crs", None) is not None and not gdf.crs.is_geographic and all(abs(float(v)) <= 180 for v in bbox):
+            # 5.21.2 (run day 6, item 16): a lon/lat box against OS data in EPSG:27700 left nothing, with no word why
+            hint = (f"; --bbox is in the source's CRS ({gdf.crs.to_string()}) and {' '.join(str(v) for v in bbox)} reads as degrees: give the box in "
+                    "that CRS's units")
+        raise ConvertError("nothing is left to write after the filters; check --where and --bbox" + hint)
 
     written, results, checks, tile_commands = [], [], [], []
     groups = [(None, gdf)]

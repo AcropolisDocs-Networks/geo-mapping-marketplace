@@ -1056,6 +1056,26 @@ def _kml_driver() -> str:
     return "LIBKML" if "LIBKML" in drivers else "KML"
 
 
+def gpkg_write(gdf, path: str | Path, layer: str | None = None, append: bool = False, **kw) -> Path:
+    """5.21.2 (run day 6, items 16 and 17): a GeoPackage written in the machine's own temp folder, then copied into place in one go.
+    SQLite cannot write on some synced or mounted folders (the Cowork VM's view of a connected Windows folder: 'no such table: gpkg_contents',
+    and a -journal left behind that the shell may not delete), so a fetch to the project's folder failed after the data had arrived. The copy
+    is a plain file write, which those folders take. An append starts from a copy of the existing file."""
+    import pyogrio
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="gmap_gpkg_"))
+    try:
+        t = scratch / (p.name if p.suffix.lower() == ".gpkg" else p.name + ".gpkg")
+        if p.is_file():                         # a GeoPackage keeps its other layers: a second layer written to it is added, as GDAL does
+            shutil.copyfile(p, t)
+        pyogrio.write_dataframe(gdf, t, driver="GPKG", layer=layer or p.stem, append=append and t.is_file(), **kw)
+        shutil.copyfile(t, p)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return p
+
+
 def write(gdf, path: str | Path, fmt: str | None = None, layer: str | None = None, *,
           overwrite: bool = True, append: bool = False, topo_quantization: int = 1e5, tiles: dict | None = None) -> WriteResult:
     """Write a GeoDataFrame in the given format (default: from the file extension). A tile set (pmtiles, mbtiles) takes `tiles`:
@@ -1113,7 +1133,7 @@ def write(gdf, path: str | Path, fmt: str | None = None, layer: str | None = Non
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
     elif fmt == "gpkg":
-        pyogrio.write_dataframe(gdf, p, driver="GPKG", layer=layer, append=append)
+        gpkg_write(gdf, p, layer=layer, append=append)
     elif fmt == "flatgeobuf":
         # FlatGeobuf sorts features along a Hilbert curve when it builds its spatial index. Small files keep the input
         # order; large ones are indexed for fast bounding-box reads and are therefore reordered.

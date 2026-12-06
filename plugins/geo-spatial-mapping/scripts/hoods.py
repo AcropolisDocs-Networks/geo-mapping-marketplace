@@ -41,10 +41,29 @@ def _key(window, release: str) -> str:
     return hashlib.sha256(json.dumps([release, [round(float(v), 4) for v in window]]).encode()).hexdigest()[:12]
 
 
+def _dirs() -> list[Path]:
+    """5.21.2 (run day 6, items 16 and 18): where kept names may be. `ground_detail.py prepare --spec` runs inside a tool call that names the
+    MapSpec's folder, so it keeps them in <job>/data/names; the build looked only in .geo-mapping/cache/library/names, so the names it had
+    just read were never drawn (MAP-B5 'no neighbourhood names are kept'). Both places, for every cache root."""
+    out, seen = [], set()
+    cands = [_dir()]
+    for root in gc.cache_roots():
+        cands += [root / "cache" / "library" / "names", root.parent / "data" / "names"]
+    for c in cands:
+        try:
+            k = c.resolve()
+        except OSError:
+            continue
+        if k not in seen and c.is_dir():
+            seen.add(k)
+            out.append(c)
+    return out
+
+
 def find(window) -> Path | None:
     """A kept file whose window covers this one, newest first."""
     best = None
-    for side in sorted(_dir().glob("hoods-*.json")) if _dir().is_dir() else []:
+    for side in sorted(p for d in _dirs() for p in d.glob("hoods-*.json")):
         try:
             rec = json.loads(side.read_text(encoding="utf-8"))
         except (OSError, ValueError):

@@ -467,7 +467,10 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     result["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
     if "svg" not in formats:
         for w in [w for w in written if w.suffix == ".svg"]:
-            w.unlink()
+            try:
+                w.unlink()
+            except OSError:            # 5.21.2 (run day 6, items 16, 18): a folder that keeps its files (the Cowork VM's view of a Windows folder,
+                pass                   # where deletion needs the person's yes) crashed the page build and the camera tour; the SVG stays, unlisted
         written = [w for w in written if w.suffix != ".svg"]
     result["files"] = [str(w) for w in written if not w.name.endswith(".provenance.json") and w not in tfiles]
     if mute and static and any(x in formats for x in ("png", "pdf")):

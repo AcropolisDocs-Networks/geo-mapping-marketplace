@@ -2969,7 +2969,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             order = c.get("order")
             if order is None and c.get("ordered") is True:        # 5.20.1 (run day 3, item 8): ordered classes in the order of their numbers,
                 order = cf.natural_order(l.gdf[vf].tolist())       # not by feature count ('0-5', '5-10', '10-15 min'; 5, 10, 15)
-            res = cf.classify(l.gdf[vf].tolist(), "categorical", order=order, max_categories=int(c.get("max_categories", cf.MAX_CATEGORIES)),
+            # 5.21.2 (run day 6, item 16): at most as many classes as the palette has colours. The classical pack has 6, so OS Open
+            # Greenspace's 8 functions stopped the build ("8 categories exceed the 6 distinguishable colors") although the 9th and later
+            # are grouped as Other by design; the cap is the palette's (or the colours given), less one for Other when it is needed.
+            _cap = int(c.get("max_categories", cf.MAX_CATEGORIES))
+            _ncol = len(c["colors"]) if isinstance(c.get("colors"), list) and c["colors"] else len((plan.tokens or {}).get("categorical") or []) or _cap
+            _cap = max(1, min(_cap, _ncol))
+            res = cf.classify(l.gdf[vf].tolist(), "categorical", order=order, max_categories=_cap,
                               keep_absent=bool(c.get("keep_absent")))
             kind = "categorical"
             if isinstance(c.get("labels"), dict):    # 3.4.0 (Antakya #8): a mapping {value: name} was read as its keys, so the raw codes showed

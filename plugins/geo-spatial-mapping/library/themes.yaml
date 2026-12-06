@@ -128,7 +128,8 @@ themes:
               "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
   land-ground:
     says: "Land, land cover and built-up areas"
-    words: [land, land cover, landcover, ground, urban area, built-up, vegetation, nlcd, worldcover, forest, cropland, land use]
+    words: [land, land cover, landcover, ground, urban area, built-up, vegetation, nlcd, worldcover, forest, cropland, land use, green space, green spaces,
+            greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
     entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10,
               context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.world.glaciers.ne50, context.world.playas.ne50]
   reference-lines:

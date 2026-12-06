@@ -285,10 +285,15 @@ def parse_ask(text: str) -> dict:
     # takes an object (MAP-SPEC-001, and basemap_tiles failed on it) or kept the engine only as words
     if key in ASK_ALIASES and not isinstance(value, bool):
         key = ASK_ALIASES[key]
+    # 5.21.2 (run day 6, item 16): "style=classical" names the style pack (or, for a look word, the look); written as given, compose put a
+    # string where the MapSpec takes an object (MAP-SPEC-001 BLOCK on the first draft)
+    if key == "style" and isinstance(value, str):
+        key = "style.look" if value.strip().lower() in STYLE_LOOKS else "style.pack"
     return {"set": key, "value": value, "words": words}
 
 
 ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine"}
+STYLE_LOOKS = ("auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark")
 
 
 def _value(v: str):
@@ -1899,6 +1904,8 @@ def _schema_has(path: str) -> bool:
     if node is None:
         return True
     for part in path.split("."):
+        if isinstance(node, dict) and node.get("type") == "array" and isinstance(node.get("items"), dict):
+            node = node["items"]                     # 5.21.2: layers.<key> is a field of each layer
         props = node.get("properties") if isinstance(node, dict) else None
         if props and part in props:
             node = props[part]
@@ -1910,6 +1917,17 @@ def _schema_has(path: str) -> bool:
                        for o in node.get("anyOf") or node.get("oneOf") or [])
         return False
     return True
+
+
+def _unknown_element(key: str) -> bool:
+    """5.21.2: `elements.<name>...` with a name the build does not know (elements.subtitle: MAP-SPEC-004 only at draft)."""
+    if not key.startswith("elements.") or key.count(".") < 1:
+        return False
+    try:
+        import mapspec_lint as ml
+    except Exception:  # noqa: BLE001 - no lint here: say nothing
+        return False
+    return key.split(".")[1] not in ml.ELEMENTS
 
 
 def _source_of(d: dict, spec_dir: Path) -> dict:
@@ -2081,6 +2099,11 @@ def cmd_set(a) -> int:
         key, raw = kv.split("=", 1)
         key, val = key.strip(), _value(raw.strip())
         d = None if a.layer else by_key.get(key)
+        # 5.21.2 (run day 6, item 16): `set legend_label=... --layer x` and `set elements.subtitle.text=...` were written and taken without a
+        # word, then ignored by the build (MAP-SPEC-011 / MAP-SPEC-004 only at draft); say it here, where the key was typed
+        if not _schema_has(f"layers.{key}" if a.layer else key) or (not a.layer and _unknown_element(key)):
+            L.append(f"  note: '{key}' is not a {'layer setting' if a.layer else 'MapSpec field'}, so the build ignores it (gmap.py check; "
+                     f"mapspec-reference names the fields{': the subtitle is elements.title.subtitle' if 'subtitle' in key else ''})")
         if getattr(a, "repair", None):                    # 5.20.0 (the quality contract): a repair of a map below the floor
             full = f"layers.{a.layer}.{key}" if a.layer else key
             lever = f"layers.{key}" if a.layer else key
@@ -2135,6 +2158,10 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
         pass
     bare = str(policy.lookup(doc, "basemap.bundled") or "") == "none" or str(policy.lookup(doc, "basemap.provider") or "") == "none"
     cmd = [sys.executable, str(HERE / "ground_detail.py"), "prepare", "--spec", str(spec)] + (["--layers-only"] if (bare or not ground) else [])
+    # 5.21.2 (run day 6, items 16, 18): a first draft reads the window's ground and library layers (2 to 3 minutes for a national file or new
+    # Overture tiles); in a shell with a time limit (the Cowork VM's 180 s) the call was cut off with nothing printed. Say it first.
+    print(f"Preparing the ground and library layers for the window (python3 {HERE / 'ground_detail.py'} prepare --spec {spec.name}; in a shell "
+          "with a time limit, run that on its own first: it keeps what it reads)", file=sys.stderr, flush=True)
     rc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(spec.parent))
     try:
         res = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}

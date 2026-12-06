@@ -36,6 +36,7 @@ add NAME" (MAP-CRED-013). A `service`-mode entry with a REST JSON request (the C
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -789,8 +790,21 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
                                 if inner[0].file_size > 12 * 1024 ** 3:
                                     raise FetchError(f"{inner[0].filename} is {inner[0].file_size / 1e9:.1f} GB unpacked; unzip it yourself and give the .gpkg", gc.EXIT_REFUSED)
                                 part = dest.with_suffix(".part")
-                                with z.open(inner[0]) as zs, open(part, "wb") as out_f:
-                                    shutil.copyfileobj(zs, out_f, 1 << 22)
+                                # 5.21.2 (run day 6, item 16): on a small disk the unpack failed part-way, the error was swallowed below and
+                                # the read fell through to the zip itself ("archive expands to 2087 MB; the limit is 2048 MB"), with a 1.8 GB
+                                # .part left behind. Check the room first, and say the real cause.
+                                free = shutil.disk_usage(dest.parent).free
+                                if free < inner[0].file_size + (64 << 20):
+                                    raise FetchError(f"{inner[0].filename} unpacks to {inner[0].file_size / 1e9:.1f} GB and {dest.parent} has "
+                                                     f"{free / 1e9:.1f} GB free: put the zip on a disk with room (the project's folder) and read it "
+                                                     "there, or unzip it yourself and give the .gpkg", gc.EXIT_REFUSED)
+                                try:
+                                    with z.open(inner[0]) as zs, open(part, "wb") as out_f:
+                                        shutil.copyfileobj(zs, out_f, 1 << 22)
+                                except OSError as err:
+                                    with contextlib.suppress(OSError):
+                                        part.unlink()
+                                    raise FetchError(f"{inner[0].filename} could not be unpacked beside the zip ({err})", gc.EXIT_REFUSED) from err
                                 part.replace(dest)
                                 notes.append(f"unpacked {inner[0].filename} ({inner[0].file_size / 1e6:,.0f} MB) beside the zip, once")
                             path, suffix = dest, ".gpkg"

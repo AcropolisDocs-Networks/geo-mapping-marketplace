@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-06
+
+- `ref.public-service.us.energy.eia-opendata` rev 2: The plants request (5.21.2, run day 6, item 17): operating generators of one state and month with nameplate MW and coordinates (state=AZ, period=2026-08), one row per generator (several per plant; sum by plantid). The item's "EIA power plants" could not be fetched: the entry had only the state retail-price request. Built from the API documentation; not yet sent with a key (maintainer step).
+
 ## 2026-12-04
 
 - `ref.map-type.cartogram-contiguous` rev 1: Active (5.21.0, the map-types spec T1): the cartogram op (cartogram.py). Area error (the share of the map in the wrong area) reported, with the areas furthest off; 25 passes at most.

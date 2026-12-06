@@ -333,6 +333,8 @@ def fetch(tags: list[str] | None, bbox, out, *, own_query: str | None = None, ht
     import ogc_http as oh
     p = plan(tags, bbox, own_query)
     h = http or oh.SafeHTTP(limits={"timeout_s": 200, "max_bytes": MAX_BYTES, "retries": 0}, sleep=sleep)
+    if Path(out).suffix.lower() != ".gpkg":     # 5.21.2 (run day 6, item 18): out=stog_route_stations wrote a GeoPackage with no extension
+        out = Path(out).with_name(Path(out).name + ".gpkg")
     doc, host, tried = _post_overpass(p["query"], h, sleep, mirrors)
     layers = elements_to_layers(doc)
     out = Path(out)

@@ -74,15 +74,15 @@ layers:
   source: {type: file, path: walk.gpkg, layer: isochrones}
   role: polygons
   value_field: band
-  classification: {method: categorical, order: [0-5 min, 5-10 min, 10-15 min],
-                   colors: ['@brand.sequential.5', '@brand.sequential.3', '@brand.sequential.1']}
-  symbol: {opacity: 0.55, stroke: '@brand.background', stroke_width: 0.3}
+  classification: {method: categorical, order: [0-5 min, 5-10 min, 10-15 min], ordered: true, strong: first}
+  symbol: {opacity: 0.8, stroke: '@brand.background', stroke_width: 0.6}
   legend: {title: Walking time, swatch: rect}
   provenance: {source: "walk times by Valhalla, FOSSGIS on OpenStreetMap", publisher: {name: "Valhalla, FOSSGIS", product: walk times},
                derived_from: osm, license: ODbL-1.0, attribution: "© OpenStreetMap contributors", retrieved_at: '2026-11-06'}
 ```
 
-- Darker is nearer: put the nearest band on the darkest ramp step. The bands do not overlap, so they can be opaque; keep some transparency when
+- Darker is nearer: `ordered: true, strong: first` puts the nearest band on the strongest step of one ramp (5.21.2: hand-picked
+  `sequential.5/.3/.1` at 55% opacity read as look-alike keys, MAP-STORY-004 and MAP-CART-044, on run day 6's Copenhagen map). The bands do not overlap, so they can be opaque; keep some transparency when
   streets or names must show through.
 - Credit: copy the record's `provenance` block into the layer as it is (0.19.0). `derived_from: osm` files the bands under OpenStreetMap on the
   consolidated source line, the service in the parentheses: "© OpenStreetMap contributors (walk times by Valhalla, FOSSGIS)"; a transit

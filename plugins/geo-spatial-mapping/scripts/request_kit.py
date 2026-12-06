@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import geo_io  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import ogc_client as oc  # noqa: E402
 import arcgis_client as ac  # noqa: E402
@@ -688,7 +689,7 @@ def ingest(folder, *, name: str, profile: dict | None = None, kit_request_path: 
     for p in v["page_paths"]:
         d = json.loads(Path(p).read_bytes())
         if d.get("features"):
-            frames.append(gpd.GeoDataFrame.from_features(d["features"], crs="EPSG:4326"))
+            frames.append(gpd.GeoDataFrame.from_features(gc.trim_ordinates(d["features"]), crs="EPSG:4326"))
     g = None
     if frames:
         g = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
@@ -707,7 +708,7 @@ def ingest(folder, *, name: str, profile: dict | None = None, kit_request_path: 
     if g is not None and len(g):
         result_path = outdir / ("result.gpkg" if fmt == "gpkg" else "result.geojson")
         if fmt == "gpkg":
-            g.to_file(result_path, driver="GPKG", layer=slug(name))
+            geo_io.gpkg_write(g, result_path, layer=slug(name))
         else:
             g.to_file(result_path, driver="GeoJSON")
     truncated = bool(res.get("truncated"))

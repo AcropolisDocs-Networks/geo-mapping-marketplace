@@ -86,7 +86,8 @@ def _wkid(srs: str | None) -> str:
 
 def query_params(plan: FetchPlan, *, count_only: bool = False, offset: int = 0, size: int | None = None, fmt: str = "geojson", oid_field: str | None = None,
                  after: tuple | None = None) -> dict:
-    p = {"where": plan.cql_filter or "1=1", "outFields": ",".join(plan.properties) if plan.properties else "*", "returnGeometry": "true", "outSR": _wkid(plan.srs), "f": fmt}
+    p = {"where": plan.cql_filter or "1=1", "outFields": ",".join(plan.properties) if plan.properties else "*", "returnGeometry": "true", "outSR": _wkid(plan.srs), "f": fmt,
+         "returnZ": "false", "returnM": "false"}     # 5.21.2: no measures or heights (a fourth ordinate broke the read)
     if after is not None:                              # 5.20.0 (run day 2, item 1): the next page by object id (keyset), not by offset
         p["where"] = f"({p['where']}) AND {after[0]} > {int(after[1])}"
     if plan.bbox:

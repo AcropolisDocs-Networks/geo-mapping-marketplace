@@ -1,6 +1,6 @@
 id: ref.public-service.us.energy.eia-opendata
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: US Energy Information Administration Open Data API (v2)
 summary: Energy statistics by state and plant from the EIA API v2 (electricity generation and prices, fuel, emissions), with a free key, to join to state
@@ -62,6 +62,14 @@ delivery:
     limits: Throttled per second and per hour (figures not stated); JSON responses at most 5,000 rows (API documentation, read 2026-11-07)
     note: The key must be in the address; EIA does not read it from a header
   request: https://api.eia.gov/v2/electricity/retail-sales/data/?frequency=annual&data[0]=price&facets[sectorid][]=RES
+  requests:
+    plants: https://api.eia.gov/v2/electricity/operating-generator-capacity/data/?frequency=monthly&data[0]=nameplate-capacity-mw&data[1]=latitude&data[2]=longitude&facets[stateid][]={state}&facets[status][]=OP&start={period}&end={period}&length=5000
+  read:
+    records: response.data
+    requests:
+      plants:
+        lon: longitude
+        lat: latitude
   note: 'Without a key the API answers 403 with API_KEY_MISSING (checked 2026-11-07), so 403 is a reject status. Routes: electricity, natural-gas, petroleum,
     coal, co2-emissions, seds (state energy data).'
 source:
@@ -89,6 +97,11 @@ maintenance:
     url: https://www.eia.gov/opendata/documentation.php
     expect: 200
   changelog:
+  - rev: 2
+    date: '2026-12-06'
+    note: 'The plants request (5.21.2, run day 6, item 17): operating generators of one state and month with nameplate MW and coordinates (state=AZ,
+      period=2026-08), one row per generator (several per plant; sum by plantid). The item''s "EIA power plants" could not be fetched: the entry had
+      only the state retail-price request. Built from the API documentation; not yet sent with a key (maintainer step).'
   - rev: 1
     date: '2026-11-07'
     note: 'Seed (reference library additions, P2): API documentation read; the API answered 403 API_KEY_MISSING without a key on 2026-11-07.'

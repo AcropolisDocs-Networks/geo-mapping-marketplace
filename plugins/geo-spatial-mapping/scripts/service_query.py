@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import geo_io  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import ogc_client as oc  # noqa: E402
 import arcgis_client as ac  # noqa: E402
@@ -254,14 +255,14 @@ def merge(res: oc.FetchResult, outdir: Path, name: str, fmt: str = "gpkg", srs: 
     for p in res.pages:
         d = json.loads(Path(p["path"]).read_bytes())
         if d.get("features"):
-            frames.append(gpd.GeoDataFrame.from_features(d["features"], crs=srs))
+            frames.append(gpd.GeoDataFrame.from_features(gc.trim_ordinates(d["features"]), crs=srs))
     if not frames:
         return None, None
     g = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     g = gpd.GeoDataFrame(g, geometry="geometry", crs=srs)
     out = Path(outdir) / f"result.{ 'gpkg' if fmt == 'gpkg' else 'geojson'}"
     if fmt == "gpkg":
-        g.to_file(out, driver="GPKG", layer=slug(name))
+        geo_io.gpkg_write(g, out, layer=slug(name))
     else:
         w = g if _is_geographic(srs) else g.to_crs("EPSG:4326")
         if w is not g:
@@ -416,7 +417,7 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
             if g.empty:
                 result_path, g = None, None
             elif fmt == "gpkg":
-                g.to_file(result_path, driver="GPKG", layer=slug(plan.layer.split(":")[-1]))
+                geo_io.gpkg_write(g, result_path, layer=slug(plan.layer.split(":")[-1]))
             else:
                 (g if _is_geographic(plan.srs or "EPSG:4326") else g.to_crs("EPSG:4326")).to_file(result_path, driver="GeoJSON")
     declared =(mp["layer_caps"] or {}).get("bbox") if mp["layer_caps"] else None

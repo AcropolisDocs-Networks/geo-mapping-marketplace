@@ -855,3 +855,24 @@ def job_item_for(path, roots=None) -> dict | None:
                 if same:
                     return {**d, "job": job.get("id")}
     return None
+
+
+def trim_ordinates(features: list) -> list:
+    """5.21.2 (run day 6, item 17): GeoJSON features with their coordinates cut to x, y (and z). An ArcGIS layer with M values (ADOT's
+    linear-referenced roads on AZGeo) answers [x, y, z, m] even as GeoJSON, and shapely refuses a fourth ordinate ('should be 2 or 3, got 4'),
+    so the whole fetch failed. The measure is a route position, never a map coordinate."""
+    def cut(c):
+        if isinstance(c, (list, tuple)) and c and isinstance(c[0], (int, float)):
+            return list(c[:3])
+        if isinstance(c, (list, tuple)):
+            return [cut(x) for x in c]
+        return c
+
+    def geom(gm):
+        if not isinstance(gm, dict):
+            return gm
+        if gm.get("type") == "GeometryCollection":
+            return {**gm, "geometries": [geom(x) for x in gm.get("geometries") or []]}
+        return {**gm, "coordinates": cut(gm.get("coordinates"))} if "coordinates" in gm else gm
+
+    return [{**f, "geometry": geom(f.get("geometry"))} if isinstance(f, dict) else f for f in features or []]

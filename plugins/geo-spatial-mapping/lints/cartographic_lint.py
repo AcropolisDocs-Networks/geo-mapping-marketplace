@@ -56,6 +56,8 @@ def check_001(plan) -> list[dict]:
         if any(isinstance(o, dict) and str(o.get("op")).lower() == "cartogram" and o.get("value") == l.value_field for o in l.spec.get("ops") or []) \
                 or (isinstance(l.spec.get("provenance"), dict) and l.spec["provenance"].get("cartogram") == l.value_field):
             continue          # 5.21.0 (map-types spec T1): a cartogram's area is sized by this count, so the areas are no longer "of unequal size" for it
+        if l.value_field in OP_COUNT_FIELDS:
+            continue          # 5.21.2 (run day 6, item 18): the overlap op's count of the features each one overlaps is the feature's own reading, not a count over areas
         unit = str(((l.spec.get("legend") or {}).get("title")) or "")
         stated = (l.spec.get("classification") or {}).get("measure")
         if cf.is_measure(l.value_field, unit, stated if isinstance(stated, bool) else None):
@@ -67,6 +69,7 @@ def check_001(plan) -> list[dict]:
     return out
 
 
+OP_COUNT_FIELDS = ("overlap_count",)
 RATE_WORDS = re.compile(r"\b(per|%|percent|share|rate|ratio|density|average|median|mean)\b", re.I)
 
 

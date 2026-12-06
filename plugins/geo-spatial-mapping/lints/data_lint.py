@@ -450,9 +450,16 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
         # 1.21.0: the shift is weighed on the page, as the per-layer check does. NAD83 against WGS84 is about two metres,
         # under a quarter of a millimetre on a 1:23,000 sheet: INFO there, WARN only where it can be seen. NAD27 or an unknown pair counts as the ballpark 100 m.
         names = " ".join(sorted(datums)).lower()
-        shift_m = BALLPARK_ERROR_M if "1927" in names or "nad27" in names or not all(("1983" in d.lower() or "nad83" in d.lower() or "wgs" in d.lower()
-                                                                                        or "world geodetic" in d.lower() or "itrf" in d.lower()
-                                                                                        or any(m in d.lower() for m in ITRF_ALIGNED)) for d in datums) else 2.0
+        # 5.21.2 (run day 6, item 16): OS data in EPSG:27700 (OSGB36) beside OSM read as "about 100 m"; PROJ shifts OSGB36 and the other
+        # national datums below with their published transformation (a few metres, OSTN15 to 0.1 m when the grid is present)
+        helmert = [d for d in datums if any(m in d.lower() for m in HELMERT_KNOWN)]
+        if helmert and all(any(m in d.lower() for m in HELMERT_KNOWN) or "wgs" in d.lower() or "world geodetic" in d.lower() or "itrf" in d.lower()
+                           or "1983" in d.lower() or any(m in d.lower() for m in ITRF_ALIGNED) for d in datums):
+            shift_m = HELMERT_ERROR_M
+        else:
+            shift_m = BALLPARK_ERROR_M if "1927" in names or "nad27" in names or not all(("1983" in d.lower() or "nad83" in d.lower() or "wgs" in d.lower()
+                                                                                            or "world geodetic" in d.lower() or "itrf" in d.lower()
+                                                                                            or any(m in d.lower() for m in ITRF_ALIGNED)) for d in datums) else 2.0
         span_m = _span_m(extent) if extent is not None else None
         page_mm = shift_m * float(map_width_mm or MAP_WIDTH_MM) / span_m if span_m else None
         seen = page_mm is None or page_mm >= VISIBLE_SHIFT_MM
@@ -466,6 +473,9 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
 
 # --------------------------------------------------------------------------- MAP-CRS-004 / 006 per layer, MAP-CRS-007 across layers
 
+HELMERT_KNOWN = ("ordnance survey of great britain 1936", "osgb 1936", "osgb36", "ireland 1965", "tm65", "amersfoort",
+                 "reseau national belge 1972", "nouvelle triangulation francaise", "deutsches hauptdreiecksnetz", "european datum 1950")
+HELMERT_ERROR_M = 5.0             # 5.21.2: the published Helmert shifts are good to a few metres
 BALLPARK_ERROR_M = 100.0          # a ballpark datum offset leaves the whole shift in place: NAD27 to NAD83 is 10 to 100 m in the US, more in Alaska
 VISIBLE_SHIFT_MM = 0.25           # a shift smaller than this on the page cannot be seen
 MAP_WIDTH_MM = 250.0              # letter landscape; the planner passes the template's own width

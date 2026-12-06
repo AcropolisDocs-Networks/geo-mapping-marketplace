@@ -105,6 +105,10 @@ def check_003(plan) -> list[dict]:
     status = {cl.norm_hex(v) for v in plan.tokens["status"].values()}
     out = []
     for l in plan.layers:
+        # 5.21.2 (run day 6, item 16): only a layer drawn in the status colours as status (RAG). A categorical layer whose palette happens to
+        # hold the status hues (the classical pack's categorical.0, .2 and .4 are its danger, success and warning) was a false BLOCK.
+        if getattr(l, "palette_kind", None) == "categorical" and not str((l.spec.get("classification") or {}).get("method") or "").startswith("status"):
+            continue
         blk = l.legend_block or {}
         items = [i for i in blk.get("items", []) if i.get("fill") and cl.norm_hex(i["fill"]) in status]
         if len(items) >= 2:
