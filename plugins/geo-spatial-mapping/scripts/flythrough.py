@@ -130,7 +130,11 @@ def zoom_for_span(span_m: float, lat: float, px: float) -> float:
 
 
 def zoom_for_bbox(bbox, size) -> float:
-    w, s, e, n = bbox
+    # 5.21.3 (run day 7, item 20): a story's whole-world beat is padded past the poles and the date line (inf or 95 N), and math.cos
+    # failed with "math domain error"; the box is held to the globe first
+    def _c(v, lim, dflt):
+        return max(-lim, min(lim, float(v))) if math.isfinite(float(v)) else dflt
+    w, s, e, n = _c(bbox[0], 180.0, -180.0), _c(bbox[1], 85.0, -85.0), _c(bbox[2], 180.0, 180.0), _c(bbox[3], 85.0, 85.0)
     lat = (s + n) / 2
     zx = zoom_for_span(max(1.0, _metres((w, lat), (e, lat))), lat, size[0] * 0.9)
     zy = zoom_for_span(max(1.0, _metres(((w + e) / 2, s), ((w + e) / 2, n))), lat, size[1] * 0.9)

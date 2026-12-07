@@ -218,10 +218,27 @@ def prefetch_imagery(spec_path, windows_ll: list) -> dict | None:
 
 
 def to_lonlat(b, crs) -> list:
+    """The lon/lat box of a display box. 5.21.3 (run day 7, item 20): a stop grown 1.6 times (and to 16:9) can reach past the projection's own
+    edge (an azimuthal map of half the world): its corners came back as inf and every stop render crashed in project_bbox. The box's edges are
+    sampled and only the points that land on the globe count; the box shrinks toward its centre until some do."""
+    import math
     from pyproj import Transformer
     tr = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
-    xs, ys = tr.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
-    return [min(xs), min(ys), max(xs), max(ys)]
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    for k in (1.0, 0.8, 0.6, 0.45, 0.3):
+        x0, x1 = cx - (cx - b[0]) * k, cx + (b[2] - cx) * k
+        y0, y1 = cy - (cy - b[1]) * k, cy + (b[3] - cy) * k
+        n = 24
+        px = [x0 + (x1 - x0) * i / n for i in range(n + 1)]
+        py = [y0 + (y1 - y0) * i / n for i in range(n + 1)]
+        xs_in = px + px + [x0] * (n + 1) + [x1] * (n + 1)
+        ys_in = [y0] * (n + 1) + [y1] * (n + 1) + py + py
+        xs, ys = tr.transform(xs_in, ys_in)
+        pts = [(x, y) for x, y in zip(xs, ys) if math.isfinite(x) and math.isfinite(y) and abs(x) <= 180 and abs(y) <= 90]
+        if len(pts) >= 4:
+            return [max(-180.0, min(p[0] for p in pts)), max(-85.0, min(p[1] for p in pts)),
+                    min(180.0, max(p[0] for p in pts)), min(85.0, max(p[1] for p in pts))]
+    raise ViewsError("a view lies outside the map's projection; give a smaller view", gc.EXIT_USAGE)
 
 
 # ---------------------------------------------------------------------------------------------------------------- captions and the chart
@@ -381,8 +398,15 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         _e(spec)
         spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
-                   keep=True, spec_edit=edit2)
+    import map_plan as _mp
+    try:
+        res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
+                       keep=True, spec_edit=edit2)
+    except _mp.PlanError as ex:
+        # 5.21.3 (run day 7, item 19): a stop's wider window past a raster's read cap (HRSL: 4,096 cells a side) ended the tour in a traceback;
+        # it is said as the view that cannot be drawn, with the plan's own reason
+        raise ViewsError(f"the view {out_dir.name.replace('stop-', '')} ({', '.join(f'{v:.3f}' for v in view_ll)}) cannot be drawn: {ex} "
+                         "(a stop is drawn 1.6 times wider than its view; give a smaller view)", getattr(ex, "code", gc.EXIT_USAGE)) from None
     png = next((f for f in res["files"] if f.endswith(".png") and "_mute" not in f), None)
     svg_path = next((f for f in res["files"] if f.endswith(".svg") and "_mute" not in f), None)
     names = None

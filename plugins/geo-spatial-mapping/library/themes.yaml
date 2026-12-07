@@ -116,7 +116,7 @@ themes:
     words: [population, people, residents, households, density, jobs, workers, commuting]
     compare: true
     entries: [statistic.us.acs5.population, statistic.us.acs5.table, statistic.us.lodes.lehd, statistic.world.population.ghsl, statistic.world.population.worldpop,
-              statistic.world.population.kontur, statistic.world.population.hrsl]
+              statistic.world.population.kontur, statistic.world.population.hrsl, statistic.world.population.gpw-v4-density]
   income-demographics:
     says: "Income and household characteristics"
     words: [income, demographics, poverty, age, households with, computers]

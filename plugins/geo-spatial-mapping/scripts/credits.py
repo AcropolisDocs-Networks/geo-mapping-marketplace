@@ -104,7 +104,8 @@ def _short_req(lic: dict, req):
 def _required(lic: str, text) -> str | None:
     if not text or str(lic or "").strip().lower() in NO_CREDIT_NEEDED:
         return None
-    return str(text).strip().rstrip(".")
+    # 5.21.3 (run day 7, item 20): GPW's wording begins "Source: CIESIN ...", printed as "Sources: Source: CIESIN ..."; the line has its label
+    return re.sub(r"^\s*sources?\s*:\s*", "", str(text).strip(), flags=re.I).rstrip(".")
 
 
 def layer_item(l, kind: str) -> Item | None:
@@ -185,6 +186,13 @@ def _same_party(a: str, b: str) -> bool:
     return bool(n(a)) and (n(a) == n(b) or n(a) in n(b) or n(b) in n(a))
 
 
+def _acronym_of(word: str, text: str) -> bool:
+    """5.21.3: whether `word` is the initials of consecutive words of `text` ("hrsl" in "high resolution settlement layer")."""
+    ws = re.findall(r"[a-z0-9]+", text)
+    n = len(word)
+    return any("".join(w[0] for w in ws[i:i + n]) == word for i in range(len(ws) - n + 1))
+
+
 def _display(org: str, pub: dict | None, products: list, required: list, vias: list) -> str:
     # 3.4.0: "derived by © OpenStreetMap contributors" under © OpenStreetMap contributors says the source twice: a via whose maker
     # is the credited organization itself is dropped
@@ -195,6 +203,14 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
         k = _norm_credit(x)
         # 5.5.0: a product said once per organization, and not again when the head already names it ("GEBCO 2026 Grid (GEBCO 2026 Grid)")
         said = re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", _norm_credit(head)) is not None
+        # 5.21.3 (run day 7, items 19, 20): a product whose every word the required wording already holds is said, whatever its brackets:
+        # "... High Resolution Settlement Layer, ... CC BY 4.0 (High Resolution Settlement Layer (HRSL))" and "... WorldCover 10 m 2021 v200
+        # (2021 (v200))" printed the product twice and pushed a slide's footer over its height (MAP-SPEC-005)
+        if not said and required:
+            words = set(re.findall(r"[a-z0-9]+", k)) - {"the", "of", "and"}
+            hw = set(re.findall(r"[a-z0-9]+", _norm_credit(head)))
+            acr = {w for w in words if w not in hw and len(w) >= 3 and _acronym_of(w, _norm_credit(head))}
+            said = bool(words) and (words - acr) <= hw
         if k and k not in seen and not (said and (required or k == _norm_credit(org))):
             seen.add(k)
             inner.append(x)

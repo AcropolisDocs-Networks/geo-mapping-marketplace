@@ -418,6 +418,9 @@ def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, en
             cam = {"center": [float(v["center"][0]), float(v["center"][1])], "zoom": float(v["zoom"])}
         else:
             b = r["bbox"]
+            # 5.21.3 (run day 7, item 20): a whole-world beat's padded frame is held to the globe before the camera is placed on it
+            b = [max(-180.0, min(180.0, b[0])), max(-85.0, min(85.0, b[1])), max(-180.0, min(180.0, b[2])), max(-85.0, min(85.0, b[3]))] \
+                if all(isinstance(x, (int, float)) for x in b) else b
             # 5.20.0 (run day 2, item 5): a keyframe's zoom is in the page's terms (MapLibre's plus one); zoom_for_bbox gives MapLibre's, so
             # the first beat framed twice the region (the state small in the middle). The box goes with it, so the flythrough fits it again
             # at the video's own size
@@ -594,6 +597,10 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
     work.mkdir(parents=True, exist_ok=True)
     fs: list[dict] = []
     deck: Path | None = None
+    # 5.21.3 (run day 7, item 20): the deck is grown in the machine's temp folder, one file per beat, and only the last is copied into place;
+    # in the Cowork VM's view of a Windows folder deleting a file needs the person's yes, so unlinking the previous beat's deck crashed the slides
+    import tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="gmap-story-deck-"))
     for r in resolved:
         sp = copy.deepcopy(spec)
         atlas._abs_paths(sp, spec_path.parent)
@@ -601,7 +608,7 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
         (sp.setdefault("elements", {})).pop("callouts", None)        # a slide's shapes are the map, its title, its line and its key
         bp = work / f"beat-{r['n']:02d}.yaml"
         bp.write_text(yaml.safe_dump(sp, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        nxt = out_dir / f".deck-{r['n']:02d}.pptx"
+        nxt = tmp / f".deck-{r['n']:02d}.pptx"
         try:
             res = pa.write_slide(str(bp), str(nxt), deck=str(deck) if deck else None, template="16x9-slide", brand=brand, overwrite=True)
         except pa.AdapterError as ex:
@@ -612,9 +619,11 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
             deck.unlink(missing_ok=True)
         deck = nxt
     if deck is None:
+        shutil.rmtree(tmp, ignore_errors=True)
         return None, fs
     final = out_dir / f"{spec.get('id') or 'map'}_story.pptx"
-    shutil.move(str(deck), str(final))
+    shutil.copyfile(str(deck), str(final))
+    shutil.rmtree(tmp, ignore_errors=True)
     return str(final), fs
 
 

@@ -2182,6 +2182,13 @@ def raster_layer_plan(ly: dict, base: Path) -> LayerPlan:
         gdf, entry, info = map_raster.load_layer(ly, base)
     except map_raster.RasterLayerError as ex:
         raise PlanError(str(ex), ex.code)
+    # 5.21.3 (run day 7, item 20): a raster file brought from a library source (GPW v4 unzipped by a step) names it in provenance.library_entry,
+    # as a vector file does since 1.1.3; the entry was dropped for rasters, so its required credit (CIESIN, CC BY 4.0) became "NASA"
+    le = (ly.get("provenance") or {}).get("library_entry") if isinstance(ly.get("provenance"), dict) else None
+    if entry is None and le:
+        entry = library_entry(str(le))
+        if entry.get("status") == "blocked":
+            raise PlanError(f"layer '{lid}': library entry '{le}' is blocked by its terms; its data cannot be drawn", gc.EXIT_REFUSED)
     role = ly["role"]
     lp = LayerPlan(id=lid, spec=ly, role=role, gdf=gdf, kind="raster", title=lg._layer_title(ly),
                    confidentiality=ly.get("confidentiality") or "public", entry=entry)

@@ -876,7 +876,8 @@ def raster_layer(plan, l, win, shape) -> None:
     etitle = ((est.get("titles") or {}).get(variant) if variant else None) or est.get("title")
     title = lg._layer_title(l.spec if (l.spec.get("title") or (l.spec.get("legend") or {}).get("title") or not etitle) else {**l.spec, "title": str(etitle)})
     unit = cfg["unit"]
-    legend_title = title + (f" ({unit})" if unit and unit not in title else "")
+    # 5.21.3 (run day 7, item 20): "People per km², 2020 (people per km²)": the unit is looked for in the title whatever its case
+    legend_title = title + (f" ({unit})" if unit and str(unit).lower() not in title.lower() else "")
     lspec = l.spec | {"title": legend_title, "legend": {**(l.spec.get("legend") or {}), "title": legend_title}}
     if pic is not None:
         png = png_bytes(pic)
@@ -904,9 +905,20 @@ def raster_layer(plan, l, win, shape) -> None:
             colors = [own[float(v)]["color"] for v in vals]
         else:
             if len(vals) > len(t["categorical"]):
-                raise RasterLayerError(f"layer '{l.id}': {len(vals)} distinct values is more than the brand's {len(t['categorical'])} categorical colours; "
-                                       "classify it (raster.classes) on the sequential ramp instead")
-            colors = map_look.categorical_pick(t, len(vals))
+                # 5.21.3 (run day 7, item 19): classes are names, not amounts, so a sequential ramp (the old advice) would rank them. ESA
+                # WorldCover around Lagos has 9 classes and the brand 8 colours: the publisher's own class colours are drawn when the entry
+                # carries them, and the message says how to keep the brand's (fewer classes: raster.labels names them, raster.groups is TODO)
+                if own and all(own.get(float(v), {}).get("color") for v in vals):
+                    publisher = True
+                    colors = [own[float(v)]["color"] for v in vals]
+                    plan.notes.append(f"layer '{l.id}': {len(vals)} classes are more than the brand's {len(t['categorical'])} categorical colours, so "
+                                      "the publisher's own class colours are drawn (the library entry's legend); a window with fewer classes takes the brand's")
+                else:
+                    raise RasterLayerError(f"layer '{l.id}': {len(vals)} classes are more than the brand's {len(t['categorical'])} categorical colours, and "
+                                           "the library entry has no class colours of its own; make the window smaller, or bring the raster with fewer classes "
+                                           "(a sequential ramp would rank names that have no order)")
+            else:
+                colors = map_look.categorical_pick(t, len(vals))
         breaks = [float(x + y) / 2 for x, y in zip(vals, vals[1:])]
         labels_map = {str(_num(k)): v["label"] for k, v in own.items()}
         labels_map.update({str(k): str(v) for k, v in (cfg["labels"] or {}).items()} if isinstance(cfg["labels"], dict) else {})

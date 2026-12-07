@@ -1,7 +1,7 @@
 id: ref.statistic.world.population.gpw-v4-density
 type: statistic
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'Gridded Population of the World v4.11: population density, 2000 to 2020 (SEDAC, frozen)'
 summary: 'People a square kilometre for 2000, 2005, 2010, 2015 and 2020, the GPWv4 count divided by land area: GeoTIFF grids from 30 arc-seconds to 1 degree.'
 tags:
@@ -36,7 +36,7 @@ delivery:
   files: 'gpw-v4-population-density-rev11_{year}_{grain}_tif.zip (grain: 30_sec 347 MB, 2pt5_min 22 MB, 15_min, 30_min, 1_deg)'
   note: 'Fetched with the Earthdata tools and the person''s one token: earthdata_search (short_name=CIESIN_SEDAC_GPWv4_POPDENS_R11, kind=granules) lists the files, earthdata_fetch (urls=<one file>)
     shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GPWv4_POPDENS_R11/. The GeoTIFF inside the zip is then a file layer (role: raster) with
-    this entry named in its provenance. Draft until one download has been made with a real token (see the changelog).'
+    this entry named in its provenance (provenance.library_entry), so its credit is printed. A step unzips it (the zip is not read as a raster).'
 source:
   publisher: 'NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University'
   product: CIESIN_SEDAC_GPWv4_POPDENS_R11
@@ -53,7 +53,7 @@ license:
   attribution_text: 'Source: CIESIN, Columbia University, Gridded Population of the World v4.11: population density, 2000 to 2020, NASA SEDAC (CC BY 4.0).'
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-25'
+  reviewed_on: '2026-12-07'
   verify_by: '2027-11-25'
   check:
     kind: http_get
@@ -66,3 +66,8 @@ maintenance:
       from the person''s computer the fetch plan for one file named data.earthdata.nasa.gov as the only host the token goes to. No file was downloaded: a
       download needs the person''s agreement to the plan, and an Earthdata forum thread reports access-denied answers for GPW files, so the entry is not
       offered until one download has succeeded. The copy on Harvard Dataverse asks for a guestbook form before each download, so it is not a route.'
+  - rev: 2
+    date: '2026-12-07'
+    note: 'Active (5.21.3, run day 7 of the 100 Item Map Build, item 20). From the person''s computer, earthdata_fetch with the registered Earthdata
+      token downloaded gpw-v4-population-density-rev11_2020_2pt5_min_tif.zip (22.3 MB) from data.earthdata.nasa.gov (hand-off to a CloudFront
+      address, no token sent there); the GeoTIFF inside it drew the world density map. The access-denied answers reported on the forum did not occur.'

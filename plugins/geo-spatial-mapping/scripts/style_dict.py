@@ -292,6 +292,18 @@ def resolve(style: dict | None, gdf=None, tokens: dict | None = None) -> dict:
             except cf.ClassifyError as ex:
                 raise StyleError(str(ex)) from None
     elif mode == "classed":
+        if isinstance(st.get("classes"), (list, tuple)) and not st.get("edges") and gdf is not None:
+            # 5.21.3 (run day 7, item 21): `classes: [2000, 2500, 3000]` (breaks, as a MapSpec writes them) ended in a TypeError from int();
+            # the breaks become edges with the data's own ends
+            import numpy as np
+            import pandas as pd
+            vals = pd.to_numeric(gdf[st["field"]], errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
+            br = sorted(_num(b, "a break", None) for b in st["classes"])
+            if not np.isfinite(vals).any():
+                raise StyleError(f"field '{st['field']}' holds no numbers to class")
+            lo, hi = float(np.nanmin(vals)), float(np.nanmax(vals))
+            st["edges"] = [min(lo, br[0] - 1e-9)] + [b for b in br] + [max(hi, br[-1] + 1e-9)]
+            st.pop("classes", None)
         if not st.get("edges"):
             if gdf is None:
                 raise StyleError("a classed style needs `edges` when there is no data to compute them from")

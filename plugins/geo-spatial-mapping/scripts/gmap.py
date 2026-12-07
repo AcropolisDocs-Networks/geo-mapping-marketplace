@@ -1679,7 +1679,12 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         lid = slug((d.get("layer_id") or d["name"]) if d else n["theme"], 24).replace("-", "_")
         if lid in {x["id"] for x in layers}:
             lid = slug(n["theme"], 24).replace("-", "_")
-        ly = {"id": lid, "source": _source_of(d, spec_dir) if d else {"type": "ref", "id": n["chosen"]}, "role": roles.get(kind) or ROLE_OF.get(kind) or "points"}
+        role_ = roles.get(kind) or ROLE_OF.get(kind) or "points"
+        if role_ == "hillshade" and kind == "raster" and not _is_elevation(n["chosen"]):
+            # 5.21.3 (run day 7, item 19): the terrain intent shades its rasters, but a raster that is not an elevation surface (ESA WorldCover's
+            # classes, a forest-loss grid) is drawn as itself, under the relief; it was composed as role: hillshade
+            role_ = "raster"
+        ly = {"id": lid, "source": _source_of(d, spec_dir) if d else {"type": "ref", "id": n["chosen"]}, "role": role_}
         if not d:
             v = variant_for(e, b)
             if v:
@@ -1903,20 +1908,55 @@ def _schema_has(path: str) -> bool:
     node = _SCHEMA_CACHE["schema"]
     if node is None:
         return True
-    for part in path.split("."):
+    parts = path.split(".")
+    if parts[0] == "layers" and len(parts) > 1 and parts[1] in _layer_keys_outside_schema():
+        return True                                  # 5.21.3: value_field, symbol, title, popup ... (the lint's own list)
+    root = node
+    for depth, part in enumerate(parts):
+        layer_root = False
         if isinstance(node, dict) and node.get("type") == "array" and isinstance(node.get("items"), dict):
             node = node["items"]                     # 5.21.2: layers.<key> is a field of each layer
+            layer_root = True
         props = node.get("properties") if isinstance(node, dict) else None
         if props and part in props:
             node = props[part]
             continue
-        if isinstance(node, dict) and (node.get("additionalProperties") not in (None, False) or node.get("patternProperties")):
+        # 5.21.3 (run day 7, item 19): an object that does not close itself (no additionalProperties: false) takes any key, as JSON Schema reads
+        # it: layer legend.title, classification.breaks and .reverse were called "not a layer setting" though the build reads them. The
+        # MapSpec's top level and a layer's own top level stay closed (the lint's lists decide those)
+        opened = node.get("additionalProperties") is not False if (node is not root and not layer_root) else node.get("additionalProperties") not in (None, False)
+        if isinstance(node, dict) and (opened or node.get("patternProperties")):
             return True
         if isinstance(node, dict) and any(k in node for k in ("anyOf", "oneOf")):
             return any(isinstance(o, dict) and ((o.get("properties") or {}).get(part) is not None or o.get("additionalProperties") not in (None, False))
                        for o in node.get("anyOf") or node.get("oneOf") or [])
         return False
     return True
+
+
+def _is_elevation(entry_id: str) -> bool:
+    """5.21.3: whether a library entry is an elevation surface (map_raster.is_dem_entry asks the terrain registry)."""
+    try:
+        import map_raster
+        return bool(map_raster.is_dem_entry(str(entry_id)))
+    except Exception:  # noqa: BLE001 - without the registry, judge by the entry id
+        return ".dem." in str(entry_id) or ".relief." in str(entry_id) or "bathymetry" in str(entry_id)
+
+
+def _layer_keys_outside_schema() -> set:
+    """5.21.3: the layer keys the code reads that the schema does not list (lints/mapspec_lint.py LAYER_KEYS_OUTSIDE_SCHEMA)."""
+    if "layer_keys" not in _SCHEMA_CACHE:
+        keys: set = set()
+        try:
+            src = (gc.plugin_root() / "lints" / "mapspec_lint.py").read_text(encoding="utf-8")
+            m = re.search(r"LAYER_KEYS_OUTSIDE_SCHEMA = (\{[^}]*\})", re.sub(r"#[^\n]*", "", src))
+            if m:
+                import ast
+                keys = set(ast.literal_eval(m.group(1)))
+        except Exception:  # noqa: BLE001 - without the lint here, value_field and symbol are still known
+            keys = {"symbol", "value_field", "title", "provenance", "popup", "popup_fields"}
+        _SCHEMA_CACHE["layer_keys"] = keys
+    return _SCHEMA_CACHE["layer_keys"]
 
 
 def _unknown_element(key: str) -> bool:
@@ -2157,7 +2197,11 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
     except Exception:  # noqa: BLE001
         pass
     bare = str(policy.lookup(doc, "basemap.bundled") or "") == "none" or str(policy.lookup(doc, "basemap.provider") or "") == "none"
-    cmd = [sys.executable, str(HERE / "ground_detail.py"), "prepare", "--spec", str(spec)] + (["--layers-only"] if (bare or not ground) else [])
+    # 5.21.3 (run day 7, item 21): a tile basemap (Thunderforest, CARTO, Esri ...) is the map's ground; reading Overture's land and water for a
+    # national window under it took longer than the VM's 180 s call on every draft, so the draft never ran. Only the library layers are read
+    bm_ = doc.get("basemap") if isinstance(doc.get("basemap"), dict) else {}
+    tiled = str(bm_.get("provider") or "").lower() not in ("", "bundled", "none", "pmtiles", "auto")
+    cmd = [sys.executable, str(HERE / "ground_detail.py"), "prepare", "--spec", str(spec)] + (["--layers-only"] if (bare or tiled or not ground) else [])
     # 5.21.2 (run day 6, items 16, 18): a first draft reads the window's ground and library layers (2 to 3 minutes for a national file or new
     # Overture tiles); in a shell with a time limit (the Cowork VM's 180 s) the call was cut off with nothing printed. Say it first.
     print(f"Preparing the ground and library layers for the window (python3 {HERE / 'ground_detail.py'} prepare --spec {spec.name}; in a shell "

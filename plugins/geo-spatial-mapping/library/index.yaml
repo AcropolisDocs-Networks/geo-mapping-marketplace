@@ -1732,10 +1732,10 @@ entries:
 - id: ref.statistic.world.population.gpw-v4-density
   file: entries/data/ref.statistic.world.population.gpw-v4-density.yaml
   type: statistic
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: 05030d0309af
-  entry_digest: 46d01be15b42
+  entry_digest: 6972d87dc798
 - id: ref.statistic.world.population.hrsl
   file: entries/data/ref.statistic.world.population.hrsl.yaml
   type: statistic

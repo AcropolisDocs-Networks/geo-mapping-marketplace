@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-07
+
+- `ref.statistic.world.population.gpw-v4-density` rev 2: Active (5.21.3, run day 7 of the 100 Item Map Build, item 20). From the person's computer, earthdata_fetch with the registered Earthdata token downloaded gpw-v4-population-density-rev11_2020_2pt5_min_tif.zip (22.3 MB) from data.earthdata.nasa.gov (hand-off to a CloudFront address, no token sent there); the GeoTIFF inside it drew the world density map. The access-denied answers reported on the forum did not occur.
+
 ## 2026-12-06
 
 - `ref.public-service.us.energy.eia-opendata` rev 2: The plants request (5.21.2, run day 6, item 17): operating generators of one state and month with nameplate MW and coordinates (state=AZ, period=2026-08), one row per generator (several per plant; sum by plantid). The item's "EIA power plants" could not be fetched: the entry had only the state retail-price request. Built from the API documentation; not yet sent with a key (maintainer step).

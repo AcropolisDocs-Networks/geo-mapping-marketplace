@@ -748,7 +748,13 @@ def cog_window(entry_id: str, block: dict, bounds_wgs84, root: Path, http, varia
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
     for p in parts:
         for q in (p, p.with_suffix(".json")):
-            q.unlink(missing_ok=True)
+            try:
+                q.unlink(missing_ok=True)
+            except OSError:
+                # 5.21.3 (run day 7, item 19): in the Cowork VM's view of a Windows folder a delete needs the person's yes; the window
+                # was written and recorded, so a part that cannot be removed is left in parts/ and the fetch goes on (it ended in
+                # "[Errno 1] Operation not permitted" and the first draft drew the bundled ground)
+                pass
     if factor > 1:
         findings.append({"id": "MAP-TER-005", "severity": "INFO", "detail": {"factor": factor, "max_px": max_px},
                          "message": f"the window is wider than {max_px} cells of {entry_id}, so one cell in every {factor} was read (from the file's overviews); "

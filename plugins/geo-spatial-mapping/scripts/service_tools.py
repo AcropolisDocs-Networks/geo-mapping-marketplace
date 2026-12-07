@@ -1258,6 +1258,10 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
         # file is also kept under the name `source: {type: osm, tags, bbox}` looks for, so the map reads it without a second Overpass query
         dest = Path(out) if out else gc.data_dir("osm") / name
         if not dest.is_absolute():
+            # 5.21.3 (run day 7, item 21): out=data/osm/ch_alpine_huts.gpkg (the folder the answer names) landed in data/osm/data/osm/
+            parts = dest.parts
+            if len(parts) > 2 and [x.lower() for x in parts[:2]] == ["data", "osm"]:
+                dest = Path(*parts[2:])
             dest = gc.data_dir("osm") / dest
         r = osm.fetch(tl, bbox or None, dest, own_query=query or None, http=http)
         try:
