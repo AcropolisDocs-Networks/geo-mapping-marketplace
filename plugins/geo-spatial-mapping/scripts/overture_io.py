@@ -453,6 +453,23 @@ def ground_dir(release: str) -> Path:
     return gc.outputs_dir() / "cache" / "ground" / GROUND_PROVIDER / str(release)
 
 
+def footers_dir(release: str) -> Path:
+    """5.21.5 (run day 5 TODO, item 14): the files' footers kept by an earlier read, wherever it ran (gmap_common.cache_roots: the project's
+    folder above the job among them), so a new job folder does not read 82 footers again (2 to 3 minutes, two silent 170 s timeouts); the
+    write folder's own when none is kept."""
+    own = ground_dir(release) / "_footers"
+    if own.is_dir() and any(own.iterdir()):
+        return own
+    for root in gc.cache_roots():
+        p = root / "cache" / "ground" / GROUND_PROVIDER / str(release) / "_footers"
+        try:
+            if p.is_dir() and any(p.iterdir()):
+                return p
+        except OSError:
+            continue
+    return own
+
+
 def tile_path(release: str, qk: str) -> Path:
     return ground_dir(release) / f"{qk}.parquet"
 
@@ -500,7 +517,7 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
         return {"quadkey": qk, "path": str(out), "cached": True}
     h = _http(http)
     bb = qk_bounds(qk)
-    foot = ground_dir(release) / "_footers"
+    foot = footers_dir(release)
     used = 0
     reads = {}
     for typ in ("land", "water"):
@@ -567,7 +584,7 @@ def main(argv=None) -> int:
         # 4.2.0: the footers and each file's box are kept beside the ground cache, so the second window of a type opens only the files it needs
         if a.out and Path(a.out).suffix.lower() not in OUT_FORMATS:       # 5.11.0: refused before anything is read
             raise Refused(f"--out {Path(a.out).name}: write .parquet, .gpkg, .geojson or .fgb")
-        foot = None if a.no_cache else ground_dir(a.release) / "_footers" / a.theme
+        foot = None if a.no_cache else footers_dir(a.release) / a.theme
         g, cost = read_window(a.release, a.type, [float(v) for v in a.bbox.split(",")], theme=a.theme, cap_bytes=int(a.cap_mb * 1e6), footer_dir=foot)
         if a.out:
             write_out(g, a.out)

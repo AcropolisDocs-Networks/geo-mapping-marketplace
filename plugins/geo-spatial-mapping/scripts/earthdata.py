@@ -546,6 +546,12 @@ def harmony_plan(*, short_name=None, version=None, concept_id=None, bbox=None, t
     cap = harmony_capabilities(cid, http)
     sub = cap["subsetting"]
     problems = []
+    if not cap.get("services"):
+        # 5.21.5 (run day 3 TODO, item 9): Black Marble VNP46A4 has no Harmony service; the plan said only that nothing could be cut
+        sn = str(cap.get("short_name") or short_name or "")
+        problems.append("Harmony has no service for this collection, so it cannot cut or convert it; fetch whole granules with earthdata_fetch"
+                        + ("; for Black Marble night lights, earthdata_nightlights fetches the tiles for a box and writes one GeoTIFF"
+                           if sn.upper().startswith(("VNP46", "VJ146", "VJ246")) else ""))
     if bbox and not sub.get("bbox"):
         problems.append("Harmony cannot cut this collection to a box")
     if temporal and not sub.get("temporal"):

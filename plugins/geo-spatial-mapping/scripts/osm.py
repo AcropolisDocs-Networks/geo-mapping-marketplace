@@ -308,8 +308,39 @@ def rows_to_layers(rows: dict, top_tags: int = 24) -> dict:
             row = {"osm_type": r["osm_type"], "osm_id": r["osm_id"], **{_col(k): r["tags"].get(k) for k in keep},
                    "tags": json.dumps(r["tags"], ensure_ascii=False, sort_keys=True), "geometry": r["geometry"]}
             data.append(row)
-        out[kind] = gpd.GeoDataFrame(data, geometry="geometry", crs="EPSG:4326")
+        gdf = gpd.GeoDataFrame(data, geometry="geometry", crs="EPSG:4326")
+        for k in keep:
+            if k in UNIT_TAGS:                            # 5.21.5 (run day 6 TODO, item 17): "150 MW", "1.2 GW", "yes" as numbers
+                unit = UNIT_TAGS[k]
+                gdf[f"{_col(k)}_{unit.lower()}"] = [unit_number(v, unit) for v in gdf[_col(k)]]
+        out[kind] = gdf
     return out
+
+
+# 5.21.5: tags whose values carry a unit, with the unit the numeric column is in (OSM wiki: Key:plant:output:electricity, Key:voltage)
+UNIT_TAGS = {"plant:output:electricity": "MW", "generator:output:electricity": "MW", "voltage": "kV", "capacity:electricity": "MW"}
+_UNIT_SCALE = {"MW": {"w": 1e-6, "kw": 1e-3, "mw": 1.0, "gw": 1e3, "mwp": 1.0, "kwp": 1e-3, "gwp": 1e3},
+               "kV": {"v": 1e-3, "kv": 1.0, "": 1e-3}}
+
+
+def unit_number(v, unit: str):
+    """'150 MW' -> 150.0 in MW; '1.2 GW' -> 1200.0; '380000' (voltage in volts, OSM's default unit) -> 380.0 kV; 'yes', '' -> None. A list
+    ('380000;220000') gives its largest."""
+    if v is None:
+        return None
+    best = None
+    for part in str(v).split(";"):
+        m = re.fullmatch(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*([A-Za-z]*)\s*", part)
+        if not m:
+            continue
+        num = float(m.group(1).replace(",", "."))
+        u = m.group(2).lower()
+        scale = _UNIT_SCALE.get(unit, {}).get(u if u or unit == "kV" else "mw")
+        if scale is None:
+            continue
+        val = round(num * scale, 6)
+        best = val if best is None else max(best, val)
+    return best
 
 
 AREA_KEYS = ("building", "landuse", "amenity", "leisure", "natural", "shop", "tourism", "man_made", "place", "boundary", "water", "aeroway", "military", "office", "parking")

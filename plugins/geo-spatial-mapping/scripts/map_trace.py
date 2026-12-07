@@ -1384,6 +1384,19 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
         outs = list(e.get("_ledger_outs") or [])
         if om:
             outs.insert(0, str(_resolve(next(g for g in om.groups() if g), base)))
+        if not outs and "gmap" in (e.get("scripts") or []):
+            # 5.21.5 (run day 4 TODO, all items): `gmap.py build` names no output folder; the job's own record lists the files each build
+            # made, so the road's builds are matched to their outputs (17 were "not known")
+            try:
+                jid = (base / ".geo-mapping" / "jobs" / "current.txt").read_text(encoding="utf-8").strip()
+                jdoc = json.loads((base / ".geo-mapping" / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
+                for b_ in jdoc.get("builds") or []:
+                    for f_ in b_.get("files") or []:
+                        fp = Path(f_)
+                        if fp.suffix.lower() in (".svg", ".png", ".pdf", ".html", ".mp4", ".gif") and "_draft" not in fp.name and "_mute" not in fp.name:
+                            add(fp if fp.is_absolute() else _resolve(str(fp), base), "job-record")
+            except (OSError, ValueError):
+                pass
         for od in dict.fromkeys(outs):
             folder = Path(od)
             folders.append({"out": str(folder), "spec": spec, "call": e["n"]})
@@ -1391,7 +1404,9 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
                 for f in _from_out_folder(folder, c.get("start"), c.get("end"), _spec_id(spec)):
                     add(f, "out-folder")
         if len(found) == before:
-            if not outs:
+            if not outs and "gmap" in (e.get("scripts") or []):
+                reasons.append("the job's record lists no file for this build")
+            elif not outs:
                 reasons.append("the command names no output folder")
             elif not any(Path(o).is_dir() for o in outs):
                 reasons.append("the output folder is gone")

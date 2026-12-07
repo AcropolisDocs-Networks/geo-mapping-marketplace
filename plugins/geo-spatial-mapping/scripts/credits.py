@@ -216,6 +216,8 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
             inner.append(x)
     if not inner:
         return head
+    if _SHORT.get("bare") and not required:      # 5.21.5 (run day 3 TODO, item 8): the barest line, each organization's name alone
+        return head
     if head.endswith(")"):           # 4.1.0: required wording stays word for word (MAP-LIC-017); "Census (ACS) (Boundary Files)" is not read twice
         return f"{head}, {', '.join(inner)}"
     if pub and pub.get("inline") and len(inner) == 1 and not required:
@@ -223,14 +225,17 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
     return f"{head} ({', '.join(inner)})"
 
 
-def consolidated(plan, label: str = "Sources", short: bool = False) -> tuple[str, dict]:
+def consolidated(plan, label: str = "Sources", short: bool = False, bare: bool = False) -> tuple[str, dict]:
     """(the one footer line, a report): each organization once, its products together, required wording as written (spec 3.2, 3.3).
-    5.11.0 (J11): `short` uses the entries' short forms, for a footer the full line will not fit."""
-    _SHORT["on"] = bool(short)
+    5.11.0 (J11): `short` uses the entries' short forms, for a footer the full line will not fit. 5.21.5: `bare` (with short) also leaves out
+    the products of an organization whose terms ask for no wording of their own, the last step before a footer is blocked."""
+    _SHORT["on"] = bool(short or bare)
+    _SHORT["bare"] = bool(bare)
     try:
         return _consolidated(plan, label)
     finally:
         _SHORT["on"] = False
+        _SHORT["bare"] = False
 
 
 def short_forms(plan) -> dict:

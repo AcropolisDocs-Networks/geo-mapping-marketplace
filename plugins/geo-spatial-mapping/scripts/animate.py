@@ -825,8 +825,14 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
                     raise
     if rep["files"] and seen.get("records"):            # 1.3.0 (R1-TERMS): the video's credits are the frames' own source notes
         import terms_register as tr
+        aud = None
+        for sp_ in specs[:1]:                           # 5.21.5 (TODO, left by 5.20.0): the frames' audience, so an internal video says so
+            try:
+                aud = (gc.load_yaml(sp_) or {}).get("audience")
+            except Exception:  # noqa: BLE001 - a spec that cannot be read again: no audience
+                aud = None
         tdoc, tfs, tfiles = tr.for_deliverable(out_dir, seen["records"], deliverable="video", stem=stem, outputs={"video": " ".join(seen["shown"])},
-                                               title=str(meta.get("title") or stem))
+                                               title=str(meta.get("title") or stem), audience=aud)
         rep["findings"] += tfs
         rep["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
     rep["blocked"] = any(f["severity"] == "BLOCK" for f in rep["findings"])

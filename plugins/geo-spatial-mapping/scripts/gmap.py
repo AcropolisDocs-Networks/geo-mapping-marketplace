@@ -491,6 +491,12 @@ def cmd_brief(a) -> int:
     if a.need:
         brief["needs_named"] = list(a.need)                 # 5.19.1: the first named need is the subject; compose draws it as a layer
     asks = [parse_ask(x) for x in a.ask or []]
+    for x in asks:
+        # 5.21.5 (run day 6 TODO, item 16): `--ask template=a4-portrait` left the brief "on letter-landscape"; the sheet, audience and
+        # outcome an ask sets are the brief's own
+        if x.get("set") in ("template", "audience", "outcome") and x.get("value") not in (None, ""):
+            brief[x["set"]] = str(x["value"])
+            setattr(a, x["set"], str(x["value"]))
     # 5.20.0 (run day 2, item 6): a style pack named in the brief is the person's ask, as `--ask style.pack=...` would be; it was "not asked
     # for; drawn as default" until asks: was written by hand
     if a.style_pack and not any(x["set"] == "style.pack" for x in asks):
@@ -852,6 +858,22 @@ def cmd_take(a) -> int:
             msg = "; ".join(f.get("message", "") for f in res.get("findings") or [])[:300] or str(res.get("error") or res.get("ask") or "no file was written")[:300]
             raise JobError(f"the layer was not read: {msg}", gc.EXIT_SERVICE)
         door, count = "service capture", res.get("features")
+        if r.get("license") and res.get("record"):
+            # 5.21.5 (run day 6 TODO, item 17): the catalog showed NOAA's terms and the capture then said "the service declares no license";
+            # the terms the catalog states are written into the capture record, with where they were read
+            try:
+                rp_ = Path(str(res["record"]))
+                cap_ = json.loads(rp_.read_text(encoding="utf-8"))
+                lic_ = cap_.setdefault("license", {}) if isinstance(cap_.get("license", {}), dict) else {}
+                if not any(lic_.get(k) for k in ("abstract", "fees", "access_constraints", "copyright")):
+                    lic_["access_constraints"] = str(r["license"])[:400]
+                    lic_["from_catalog"] = {"catalog": r.get("catalog"), "page": r.get("access_url"), "class": r.get("license_class")}
+                    if str(lic_.get("profile_default") or "").lower() in ("", "unknown"):
+                        lic_["profile_default"] = str(r.get("license_class") or "stated in the catalog")
+                    cap_["license"] = lic_
+                    rp_.write_text(json.dumps(cap_, indent=2, default=str), encoding="utf-8")
+            except (OSError, ValueError):
+                pass
     elif r.get("source") == "socrata" and "/" in str(r.get("id") or ""):
         door, count, path = _take_socrata(r, dest, name)
     else:
@@ -1107,6 +1129,12 @@ def _license_text(e: dict) -> str:
     return str(lic.get("class") or "see the source")
 
 
+def _is_service_tool(entry_id) -> bool:
+    """5.21.5: a library entry for a service that makes data (a router, a geocoder), never drawn itself."""
+    i = str(entry_id or "")
+    return "public-service." in i and any(w in i for w in (".router.", ".geocod", ".isochrone"))
+
+
 def _kind_of_entry(e: dict) -> str | None:
     dl = e.get("delivery") or {}
     if dl.get("mode") == "bundled" and str(dl.get("path") or "").lower().endswith(".parquet"):
@@ -1258,7 +1286,15 @@ def _why_no_geometry(path: Path) -> str:
         import pyogrio
         info = pyogrio.read_info(str(path))
     except Exception as ex:  # noqa: BLE001
-        return f"not read as geodata ({type(ex).__name__})"
+        # 5.21.5 (run day 5 TODO, item 13): a GeoPackage on a connected folder left SQLite's hot journal beside it and could not be read;
+        # the reason is said with the way round it
+        msg = str(ex).splitlines()[0][:160] if str(ex) else ""
+        journal = path.with_name(path.name + "-journal").exists() or path.with_name(path.name + "-wal").exists()
+        if path.suffix.lower() == ".gpkg" and (journal or re.search(r"locked|journal|disk I/O|readonly|unable to open", msg, re.I)):
+            return ("not read as geodata: SQLite could not open the GeoPackage on this folder (a connected folder does not take SQLite's "
+                    "locks" + (", and its journal file was left beside it" if journal else "") + "); write the step's output as GeoJSON, or "
+                    "write the GeoPackage in a local temporary folder and copy it in")
+        return f"not read as geodata ({type(ex).__name__}{': ' + msg if msg else ''})"
     if info.get("geometry_type") is None:
         return "a table with no geometry column"
     kinds = _sample_types(path)
@@ -1357,6 +1393,12 @@ def data_plan(job: dict) -> list[dict]:
                          "says": f"read by a SPARQL query (points from P625) with the data tool wikidata_fetch, or here: "
                          f'python3 "$GMAP_ROOT/scripts/wikidata.py" fetch --query-file Q.rq --out {f_} (plan first: the same with `plan`), '
                          f"then: gmap.py data add {n['theme']} --file {f_} --tool wikidata_fetch"})
+        elif _is_service_tool(n["chosen"]):
+            # 5.21.5 (run day 6 TODO, item 18): a router or a geocoder is a tool that makes data, not a layer: "the Valhalla router was drawn
+            # as a library layer"
+            plan.append({"need": n["theme"], "how": "tool", "says": f"{e.get('title') or n['chosen']} is a service that makes data (travel-time "
+                         "areas, routes, points from addresses), not a layer: run its tool (isochrone, geocode), then gmap.py data add "
+                         f"{n['theme']} --file <its output>"})
         else:
             plan.append({"need": n["theme"], "how": "ref", "says": f"drawn as a library layer (source: {{type: ref, id: {n['chosen']}}}); " + ("gmap.py draft fetches it once and keeps it" if mode == "fetch" else "read for the map's window when the map is drawn" if mode == "service" else "it ships with the plugin" if mode == "bundled" else "read when the map is drawn")})
     return plan
@@ -1658,6 +1700,13 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         spec["asks"] = asks
     if (idoc.get("sets") or {}).get("elements.legend.on") is False and "elements.legend.on" not in [x["set"] for x in asks]:
         spec["elements"].pop("legend", None)             # the intent turns it off; nothing is written and the intent's value applies
+    dec_el = next((n for n in job["needs"] if n["theme"] == "elevation" and n.get("status") == "declined"), None)
+    if dec_el is not None and (idoc.get("sets") or {}).get("terrain.on") and "terrain.on" not in [x["set"] for x in asks]:
+        # 5.21.5 (run day 3 TODO, item 9): declining the elevation need left the terrain intent's relief on; the person's decline is their
+        # ask for no relief, in their words
+        policy._set(spec, "terrain.on", False)
+        asks.append({"set": "terrain.on", "words": f"declined the elevation need: {dec_el.get('why') or 'no relief'}"})
+        spec["asks"] = asks
     layers = []
     roles = idoc.get("roles") or {}
     used = set()
@@ -1680,6 +1729,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         if d is None and _replaced_by_step(job, n):
             continue                                        # 5.20.0 (run day 1, item 1): a step's result is the need's layer, not the raw entry
+        if d is None and _is_service_tool(n["chosen"]):
+            log(job, "compose", f"{n['theme']}: {n['chosen']} is a service that makes data, not a layer; its output is drawn when added")
+            continue                                        # 5.21.5 (run day 3 TODO, item 8): a REST router entry was written as a points layer
         own = drawn_by_map(n["chosen"]) if (d is None or d.get("ref") == n["chosen"]) else None
         if own and n.get("asked_as") and n.get("asked_as") == (job["brief"].get("needs_named") or [None])[0]:
             own = None                                      # 5.19.1 (run day 2, item 6): the subject the person named is a layer (the rivers of a rivers map)
@@ -1877,6 +1929,11 @@ def serve_by_map(spec: dict, need: dict, own: str) -> None:
         pre = mp.CONTEXT_PRESET_OF.get(eid)
         if pre:
             spec.setdefault("context", {})["preset"] = pre
+            # 5.21.5 (run day 7 TODO, item 20): the preset is the source chosen for the need; unexplained, the build put it back and the
+            # chosen source (Natural Earth's urban areas) was not drawn
+            asks = spec.setdefault("asks", [])
+            if isinstance(asks, list) and not any(isinstance(x, dict) and x.get("set") == "context.preset" for x in asks):
+                asks.append({"set": "context.preset", "words": f"the source chosen for the {need['theme']} need ({eid}) is drawn by the context pack"})
     spec.setdefault("_served_by_map", []).append(f"{need['theme']}: drawn by the map's own {own} ({eid}), not as a layer")
 
 
@@ -2039,6 +2096,12 @@ def cmd_compose(a) -> int:
             for el, v in (old.get("elements") or {}).items():
                 if el not in spec["elements"]:
                     spec["elements"][el] = v
+            # 5.21.5 (run day 6 TODO, items 16, 18): what `gmap.py set` changed (the title, the subtitle, the extent) is the person's or
+            # the builder's choice and stays when compose runs again after `data add`
+            for k in job.get("set_keys") or []:
+                v = policy.lookup(old, k)
+                if v is not policy._MISSING:
+                    policy._set(spec, k, v)
         except Exception:  # noqa: BLE001 - an unreadable old MapSpec is written over
             pass
     served = spec.pop("_served_by_map", [])
@@ -2195,6 +2258,8 @@ def cmd_set(a) -> int:
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
         policy._set(target, key, val)
+        if not a.layer:                                   # 5.21.5 (run day 6 TODO, items 16, 18): kept when compose runs again
+            job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key] + [key]
         if not a.layer and key.startswith("elements.") and key.count(".") >= 2:
             spec["elements"].setdefault(key.split(".")[1], {}).setdefault("on", True)
     write_spec(path, spec)
@@ -2205,6 +2270,52 @@ def cmd_set(a) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- draft, cold read, build
+def _prefetch_admin2(job: dict) -> str | None:
+    """5.21.5 (TODO, left by 5.20.0): a metro-scale map outside the United States gets a metro locator of the country's admin-2 units
+    (geoBoundaries gbOpen ADM2), which the build fetched mid-build; it is fetched here, once a country, with the ground. -> a line, or None."""
+    try:
+        import map_render as mr
+        import geo_locale as gl
+        import geoboundaries as gb
+        import ref_fetch as rf
+        import map_plan as mp
+        bb = window_of(job)
+        if not bb:
+            return None
+        lon, lat = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+        if mr._geodesic_span_km(list(bb)) >= mr.METRO_SPAN_KM:
+            return None
+        iso = gl.country_at(lon, lat) if hasattr(gl, "country_at") else None
+        iso3 = (gl.country(iso) or {}).get("iso3") if iso else None
+        if not iso3 or iso == "US" or gb.cache_path(mr.ADMIN2_ENTRY, str(iso3), "ADM2").is_file():
+            return None
+        rf.fetch_by_tool(mp.library_entry(mr.ADMIN2_ENTRY), {"state": str(iso3), "level": "ADM2"})
+        return f"Fetched for the locator (kept): geoBoundaries ADM2 for {iso3} (the admin-2 units round a city map)"
+    except Exception as ex:  # noqa: BLE001 - the locator falls back to the admin-1 unit, as before
+        return f"The locator's admin-2 units were not fetched ({str(ex).splitlines()[0][:120] if str(ex) else type(ex).__name__}); it keeps the admin-1 unit"
+
+
+def _prefetch_towns(job: dict) -> str | None:
+    """5.21.5 (TODO, left by 5.20.0): a web page at most webmap.LOCAL_TOWNS_MAX_DEG wide names GeoNames' towns as it is zoomed, but only from a
+    file already on the computer; the road fetches GeoNames cities1000 once, with the ground, for a page job. -> a line, or None."""
+    try:
+        if build_kind(job) != "web":
+            return None
+        import webmap
+        import ref_fetch
+        import map_render as mr
+        bb = window_of(job)
+        if not bb or (bb[2] - bb[0]) > webmap.LOCAL_TOWNS_MAX_DEG:
+            return None
+        e = ref_fetch.find_entry(mr.GEONAMES_TOWNS[0])
+        if ref_fetch.cached_path(e) is not None:
+            return None
+        ref_fetch.fetch_entry(mr.GEONAMES_TOWNS[0])
+        return "Fetched for the page (kept): GeoNames cities1000, so the page names its towns as it is zoomed"
+    except Exception as ex:  # noqa: BLE001 - the page names the bundled places only, and says so
+        return f"GeoNames' towns were not fetched ({str(ex).splitlines()[0][:120] if str(ex) else type(ex).__name__}); the page names the bundled places only"
+
+
 def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
     """5.0.1: the fetches a map needs before its plan can be made, done by the road itself: every library layer the MapSpec uses that is
     fetched on demand, and the detailed ground for its window (once a MapSpec; nothing is fetched twice). 5.0.0 said the build would fetch
@@ -2254,6 +2365,12 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
         else:
             L.append(f"The detailed ground was not prepared ({tail[0][:200]}); the bundled ground is drawn")
     ok = not bad
+    adm2 = _prefetch_admin2(job)                          # 5.21.5 (TODO, left by 5.20.0): the metro locator's units, fetched with the ground
+    if adm2:
+        L.append(adm2)
+    towns = _prefetch_towns(job)                          # 5.21.5 (TODO, left by 5.20.0): a local page's town names
+    if towns:
+        L.append(towns)
     if ok:
         job["prepared"] = {"sha": sha, "at": now(), "layers": [x.get("entry") for x in got], "ground": res.get("provider")}
     else:

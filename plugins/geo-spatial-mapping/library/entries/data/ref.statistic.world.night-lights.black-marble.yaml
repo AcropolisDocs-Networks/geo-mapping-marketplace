@@ -55,7 +55,8 @@ delivery:
     limits: '"EDL Tokens will expire after a set duration (currently 60 days)" (LAADS DAAC, Download Files Using EDL Tokens, read 2026-11-21)'
     note: The same cred:earthdata as every NASA archive.
   note: 'CMR collection C3860065683-LAADS (VNP46A4 version 2, cloud hosted, from 2012, seen 2026-11-21); a granule over Phoenix (h06v05) is about
-    94 MB, with its https link on data.laadsdaac.earthdatacloud.nasa.gov.'
+    94 MB, with its https link on data.laadsdaac.earthdatacloud.nasa.gov. Harmony has no service for VNP46A4 (no cut, no conversion; 2026-12-03):
+    fetch the tiles with earthdata_nightlights, not earthdata_subset.'
 source:
   publisher: NASA Goddard Space Flight Center (Black Marble team), distributed by LAADS DAAC
   product: VIIRS/NPP Lunar BRDF-Adjusted Nighttime Lights Yearly L3 Global 15 arc second Linear Lat Lon Grid (VNP46A4), collection 2

@@ -409,7 +409,20 @@ def _provenance_text(prov: dict) -> list[dict]:
         return []
     lic = str(prov.get("license") or "").strip().lower()
     req = lic not in NO_CREDIT_NEEDED
-    return [{"corner": str(a).strip().rstrip("."), "required_on_map": req, "collapse": "after_interaction" if req else "allowed", "derived": True}]
+    full = str(a).strip().rstrip(".")
+    corner = full
+    # 5.21.5 (run days 5 to 7: items 13, 16, 17, 21): a registered step's whole source sentence went into the corner ("OpenStreetMap
+    # contributors, tourism=alpine_hut with capacity, Valais (Overpass 2026-12-07, read back from KML)"); a known publisher's credit is the
+    # corner and the sentence is the full credit behind it
+    if not prov.get("attribution") and (len(full) > 40 or "(" in full or "," in full):
+        try:
+            import credits as _cr
+            pub = _cr.match_publisher(full)
+        except Exception:  # noqa: BLE001 - without the publisher list the sentence stays
+            pub = None
+        if pub and pub.get("name"):
+            corner = str(pub["name"])
+    return [{"corner": corner, "full": full, "required_on_map": req, "collapse": "after_interaction" if req else "allowed", "derived": True}]
 
 
 def check_required(items: list[dict], required_lines: list[str]) -> list[dict]:
@@ -735,6 +748,7 @@ FRAME_CSS = """
 #gm-search-results{position:absolute;z-index:40;left:12px;right:12px;top:100%;margin:0;padding:0;list-style:none;background:@@panel@@;border:1px solid @@line@@;border-radius:var(--gm-r);max-height:240px;overflow:auto;box-shadow:0 2px 8px @@frame@@}
 #gm-search-results button{display:block;width:100%;text-align:left;border:0;background:transparent;color:@@label@@;font:inherit;font-size:13px;padding:7px 9px;min-height:32px;cursor:pointer}
 #gm-search-results button:hover,#gm-search-results button:focus-visible{background:@@bg@@}
+#gm-search-results .gm-nomatch{font-size:13px;padding:7px 9px;color:@@label@@;opacity:.75}
 .gm-tabs{flex:none;display:flex;height:40px;border-bottom:1px solid @@line@@;padding:0 8px}
 .gm-tab{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;border-bottom:2px solid transparent;background:transparent;
   color:@@label@@;font:inherit;font-size:12px;font-weight:600;letter-spacing:.02em;cursor:pointer;padding:0 4px}
@@ -990,7 +1004,12 @@ def layers_tab(defs: list[dict], blocks: list[dict], bases: list[dict], *, names
                     f'<details class="gm-lmenu"><summary class="gm-ib gm-menu-btn" aria-label="More for {esc(d["name"])}" title="More">{icon("more")}</summary>'
                     f'<div class="gm-menu" style="position:static;box-shadow:none;margin:0 0 6px 24px"><label>Opacity {slider}</label>'
                     f'<button type="button" data-zoom-layer="{lid}">Zoom to layer</button></div></details>')
-            lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{lid}"{" checked" if d["visible"] else ""}> {_swatch(blk.get(d["id"]))}'
+            sw_b = blk.get(d["id"])
+            if sw_b is None and d["kind"] == "image":
+                # 5.21.5 (run day 3 TODO, item 9): a picture keyed by another's legend (the swipe page's 2014 lights, legend include: false
+                # beside 2025's) takes that key's swatch, not a blank one
+                sw_b = next((blk[o["id"]] for o in defs if o is not d and o.get("kind") == "image" and o["id"] in blk and o.get("role") == d.get("role")), None)
+            lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{lid}"{" checked" if d["visible"] else ""}> {_swatch(sw_b)}'
                          f'<span class="gm-lname">{esc(d["name"])}</span></label>{menu}</div>{slider if inline else ""}</li>')
     if names_id:
         lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{names_id}" checked> <span class="gm-lname">Place names</span></label></div></li>')

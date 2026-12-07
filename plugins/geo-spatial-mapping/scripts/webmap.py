@@ -66,7 +66,8 @@ ENGINES = ("auto", "leaflet", "maplibre")
 # 5.20.0 (run day 2, items 4 to 6): the checks of a printed sheet that a page does not have: its scale bar (CRS-003), its fixed frame and the
 # legend's share of it (CART-009, CART-020, STORY-001, STORY-003), points crowded on paper (CART-011, OUT-012; a page zooms and clusters) and
 # the title block over the data (CART-045; a page's title is in its panel). Kept off an HTML build, from its picture and from the page alike.
-PRINT_ONLY = frozenset({"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003", "MAP-CART-011", "MAP-OUT-012", "MAP-CART-045"})
+PRINT_ONLY = frozenset({"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003", "MAP-CART-011", "MAP-OUT-012", "MAP-CART-045",
+                        "MAP-CART-029", "MAP-CART-039"})   # 5.21.5: line weight and length at print scale
 AUTO_MAPLIBRE_FEATURES = 20_000   # engine auto: above this many features on the page, MapLibre
 SEARCH_TILED_MAX = 50_000         # a tiled layer's search index is carried as plain JSON up to this many features
 SEARCH_PACKED_MAX = 500_000       # 1.0.0 (TODO M14): above it, packed (texts and positions, gzip) and unpacked by the browser, up to this many
@@ -208,13 +209,13 @@ def popup_fields(l, label_field: str | None) -> dict:
     cols = [c for c in l.gdf.columns if c != l.gdf.geometry.name]
     fields = [c for c in (pop.get("fields") or []) if c in cols]
     if not fields:
-        pref = [label_field, l.value_field] + [c for c in ("NAME", "name", "NAMELSAD", "STUSPS", "GEOID") if c in cols]
+        pref = [label_field, _name_col(cols), l.value_field] + [c for c in ("NAME", "name", "NAMELSAD", "STUSPS", "GEOID") if c in cols]
         fields = []
         for c in pref:
             if c and c in cols and c not in fields:
                 fields.append(c)
         fields = fields[:6]
-    title = pop.get("title") if pop.get("title") in cols else (label_field if label_field in cols else next((c for c in ("NAME", "name", "NAMELSAD") if c in cols), None))
+    title = pop.get("title") if pop.get("title") in cols else (label_field if label_field in cols else _name_col(cols))
     # 5.20.0 (run day 1, items 1 and 3): each field is shown under a label, not its raw name ("Desig Eng", "Iucn Cat", "Whs Id"): popup.labels
     # first, then the library entry's column_labels, then the name read out (desig_eng: Designation (English)); the class row is left out when
     # the field it classes is already listed (it said the same thing twice)
@@ -225,7 +226,21 @@ def popup_fields(l, label_field: str | None) -> dict:
     return {"fields": fields, "title": title, "labels": labels, "classRow": not (cf and cf in fields)}
 
 
-FIELD_WORDS = {"id": "ID", "iucn": "IUCN", "iso": "ISO", "iso2": "ISO2", "iso3": "ISO3", "whs": "WHS", "gis": "GIS", "fips": "FIPS", "geoid": "GEOID",
+# 5.21.5 (run day 6, item 16): a feature's name in the columns publishers use (OS Open Greenspace's distinctive_name_1 left Holyrood Park unnamed)
+NAME_COLS = ("NAME", "name", "Name", "NAMELSAD", "name_en", "NAME_EN", "name:en", "distinctive_name_1", "distinctive_name", "NAME_1", "name_1",
+             "nom", "nombre", "shapeName", "site_name", "SITE_NAME", "title", "label")
+
+
+COLUMN_LABELS = {"distinctive_name_1": "Name", "distinctive_name": "Name", "name_1": "Name", "shapename": "Name", "name_en": "Name (English)",
+                 "namelsad": "Name", "site_name": "Name", "nom": "Nom", "nombre": "Nombre"}
+
+
+def _name_col(cols) -> str | None:
+    return next((c for c in NAME_COLS if c in cols), None)
+
+
+FIELD_WORDS = {"stusps": "State", "statefp": "State FIPS", "countyfp": "County FIPS", "namelsad": "Name", "aland": "Land area (m²)",
+               "awater": "Water area (m²)", "m2": "(m²)", "mw": "MW", "kv": "kV", "ele": "elevation", "id": "ID", "iucn": "IUCN", "iso": "ISO", "iso2": "ISO2", "iso3": "ISO3", "whs": "WHS", "gis": "GIS", "fips": "FIPS", "geoid": "GEOID",
                "url": "URL", "osm": "OSM", "un": "UN", "unesco": "UNESCO", "fcc": "FCC", "bead": "BEAD", "acs": "ACS", "pop": "population",
                "desig": "designation", "cat": "category", "yr": "year", "num": "number", "cnt": "count", "pct": "percent", "eng": "(English)",
                "en": "(English)", "rep": "reported", "gov": "governance", "mang": "management", "auth": "authority", "elev": "elevation",
@@ -235,6 +250,8 @@ FIELD_WORDS = {"id": "ID", "iucn": "IUCN", "iso": "ISO", "iso2": "ISO2", "iso3":
 def field_label(col: str) -> str:
     """5.20.0: a column name read out for a popup: words split at _ and -, common abbreviations spelled out, the first letter capitalised."""
     c = str(col)
+    if c.lower() in COLUMN_LABELS:                     # 5.21.5: whole column names publishers use for a name or a code
+        return COLUMN_LABELS[c.lower()]
     upper = c.isupper()
     words = []
     for w in re.split(r"[_\-\s]+", c):

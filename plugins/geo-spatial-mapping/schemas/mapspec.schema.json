@@ -1048,6 +1048,10 @@
               }
             },
             "properties": {
+              "whole": {
+                "type": "boolean",
+                "description": "5.21.5: a library layer past 50,000 features is cut to the map window on reading; true keeps it whole"
+              },
               "widen": {
                 "type": "number",
                 "minimum": 1,
@@ -2144,6 +2148,10 @@
             "properties": {
               "method": {
                 "type": "string"
+              },
+              "reverse": {
+                "type": "boolean",
+                "description": "5.21.5: the ramp the other way round, the same as palette.reverse"
               },
               "measure": {
                 "type": "boolean",

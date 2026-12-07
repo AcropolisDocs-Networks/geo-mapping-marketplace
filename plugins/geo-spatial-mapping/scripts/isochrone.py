@@ -341,6 +341,34 @@ def ors_one(origin: dict, mode: str, minutes: list[int], cred, *, transport=None
     return out
 
 
+ORS_LOCATIONS_PER_REQUEST = 5      # 5.21.5 (run day 3 TODO, item 8): openrouteservice takes up to five locations in one isochrones request
+
+
+def ors_many(origins: list[dict], mode: str, minutes: list[int], cred, *, transport=None, resolver=socket.getaddrinfo, pin=True, audit=None) -> list[dict]:
+    """Up to five origins in one request: [bands per origin], in the order given (each feature's group_index names its location). An origin
+    the router cannot reach fails the request; the caller then asks for that batch one origin at a time."""
+    if len(origins) == 1:
+        return [ors_one(origins[0], mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)]
+    import ogc_http as oh
+    url = ORS_URL.format(profile=ORS_PROFILE[mode])
+    body = {"locations": [[o["lon"], o["lat"]] for o in origins], "range": [m * 60 for m in minutes], "range_type": "time", "smoothing": 25}
+    try:
+        raw = post_json(url, body, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)
+    except oh.ServiceError as ex:
+        if getattr(ex, "status", None) == 404 or "2010" in str(ex) or "routable point" in str(ex).lower():
+            raise IsoError("openrouteservice could not route from one of the batch's origins")
+        raise
+    out: list[dict] = [{} for _ in origins]
+    for f in json.loads(raw).get("features", []):
+        pr = f.get("properties") or {}
+        gi = int(pr.get("group_index", 0) or 0)
+        m = int(round(float(pr.get("value", 0)) / 60))
+        g = _polygonal(f.get("geometry")) if f.get("geometry") else None
+        if 0 <= gi < len(out) and g is not None and not g.is_empty:
+            out[gi][m] = g
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------- transit (GTFS)
 def _secs(t: str) -> int | None:
     try:
@@ -588,12 +616,22 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
         except cr.CredentialError as ex:
             raise IsoRefused(ex.findings if hasattr(ex, "findings") else [finding("MAP-ISO-008", "BLOCK", str(ex))])
         pace = Pacer(ORS_INTERVAL_S, sleep, clock)
-        for o in origins:
+        for i0 in range(0, len(origins), ORS_LOCATIONS_PER_REQUEST):
+            batch = origins[i0:i0 + ORS_LOCATIONS_PER_REQUEST]
             pace.wait()
             try:
-                results.append((o, ors_one(o, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)))
+                results += list(zip(batch, ors_many(batch, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)))
+                continue
             except IsoError as ex:
-                skipped.append({"origin": o["id"], "why": str(ex)})
+                if len(batch) == 1:
+                    skipped.append({"origin": batch[0]["id"], "why": str(ex)})
+                    continue
+            for o in batch:                              # one origin of the batch cannot be routed: the batch is asked one by one
+                pace.wait()
+                try:
+                    results.append((o, ors_one(o, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)))
+                except IsoError as ex:
+                    skipped.append({"origin": o["id"], "why": str(ex)})
         endpoint, attribution = ORS_URL.format(profile=ORS_PROFILE[mode]), ATTRIBUTION["ors"]
         del cred
     else:

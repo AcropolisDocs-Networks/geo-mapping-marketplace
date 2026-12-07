@@ -1470,6 +1470,16 @@ def short_lines_markup(plan, l, geoms, keep, t: dict, rep: dict, frame=None) -> 
             # one by one: no warning, as fit: overlay keeps MAP-CART-009 quiet
             rep.setdefault("short_lines_network", {})[l.id] = round(short, 3)
             return ""
+        if short >= SHORT_LINE_SHARE and len(idx) >= 3:
+            # 5.21.5 (run day 6 TODO, item 17): a continuous network cut into many segments (ADOT's interstates as 372 pieces) is read as the
+            # joined lines it draws: segments that touch are merged and the merged pieces measured
+            try:
+                merged = shapely.line_merge(shapely.union_all(np.asarray([geoms[i] for i in idx], dtype=object)))
+                parts = list(getattr(merged, "geoms", [merged]))
+                if parts:
+                    short = min(short, float(np.mean(shapely.length(np.asarray(parts, dtype=object)) < SHORT_LINE_MM)))
+            except Exception:
+                pass
         if short >= SHORT_LINE_SHARE and len(idx) >= 3 and not any(f.get("id") == "MAP-CART-039" and f.get("layer") == l.id for f in plan.findings):
             rep.setdefault("short_lines", {})[l.id] = round(short, 3)
             plan.findings.append({"id": "MAP-CART-039", "severity": "WARN", "layer": l.id,
@@ -3280,6 +3290,26 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             size = floor
         gdf = l.gdf
         cands = []
+        wh_ = lb.get("where")
+        if wh_:
+            # 5.21.5 (run days 3 and 6 TODO, items 7, 17): labels[].where was ignored (every 5 MW plant labelled); only the rows it keeps are
+            # named. A dict is field: value (or a list of values); a string is SQL as a source's `where` is read
+            try:
+                if isinstance(wh_, dict):
+                    keep_ = np.ones(len(gdf), dtype=bool)
+                    for k_, v_ in wh_.items():
+                        vals_ = {str(x) for x in (v_ if isinstance(v_, list) else [v_])}
+                        keep_ &= gdf[k_].astype(str).isin(vals_).to_numpy() if k_ in gdf.columns else False
+                else:
+                    import geo_io as _gio
+                    sub_ = _gio._post_filter(gdf.assign(_row_=np.arange(len(gdf))), str(wh_), None, None, [])
+                    keep_ = np.zeros(len(gdf), dtype=bool)
+                    keep_[np.asarray(sub_["_row_"], dtype=int)] = True
+            except Exception as ex:  # noqa: BLE001 - a filter that cannot be read is the person's to fix
+                raise mp.PlanError(f"labels: layer '{l.id}': where could not be read ({str(ex).splitlines()[0][:160]})", gc.EXIT_USAGE) from None
+            gdf = gdf[keep_]
+            if direct or hl_rows is not None:
+                hl_rows = hl_rows[keep_] if hl_rows is not None else None
 
         def labelled(frame_, idx):
             """The rows of `idx` whose label value is not missing (None or NaN), and those values."""
@@ -3510,6 +3540,10 @@ def select_places(gdf, cfg: dict, tier: dict):
     if cfg["places"] == "none" or not len(gdf):
         return gdf.iloc[0:0].copy()
     g = gdf.copy()
+    # 5.21.5 (run day 3 TODO, item 9): a gazetteer row whose name is all lower case in a cased script ("sharkia", a governorate in GeoNames'
+    # towns) is a data error, never drawn as a town
+    nm_ = g["name"].astype(str)
+    g = g[~(nm_.str.lower().eq(nm_) & nm_.str.upper().ne(nm_))]
     named = message_places(g, cfg.get("_message")) if cfg.get("message_places", True) else set()
     rank = tier["places"]
     if rank is not None and "scalerank" in g.columns:
@@ -3529,7 +3563,16 @@ def select_places(gdf, cfg: dict, tier: dict):
         keys = [c for c in ("name", "nameascii") if c in g.columns]
         g = g[[not any(mp.name_excluded(v, cfg["exclude"]) for v in row) for row in zip(*(g[c] for c in keys), strict=True)]]
     pop = pd.to_numeric(g["pop_max"], errors="coerce").fillna(0)
-    g["_prio"] = [NAME_TIER_PRIORITY[t] * 1e9 + p + (1e12 if n else 0) for t, p, n in zip(g["_tier"], pop, g["_named"], strict=True)]
+    # 5.21.5 (run days 4 to 6 TODO, items 10, 12, 13, 17): names of the region the brief names go first, before the neighbours'
+    # (Washington's map named Nanaimo, Penticton and Abbotsford but not Seattle, Spokane or Tacoma): one tier up inside the region's countries
+    reg = None
+    try:
+        reg = {str(c).upper() for c in (sb.REGION_COUNTRIES.get() or [])}
+    except Exception:  # noqa: BLE001
+        reg = None
+    inreg = (g["iso_a2"].astype(str).str.upper().isin(reg) if reg and "iso_a2" in g.columns and len(reg) < 8 else pd.Series(False, index=g.index))
+    g["_prio"] = [NAME_TIER_PRIORITY[t] * 1e9 + (1e9 if r else 0) + p + (1e12 if n else 0)
+                  for t, p, n, r in zip(g["_tier"], pop, g["_named"], inreg, strict=True)]
     g = g.sort_values("_prio", ascending=False)
     if cfg["max"] is not None:
         g = g.head(int(cfg["max"]))
@@ -5450,6 +5493,20 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
                 findings.append(f("MAP-SPEC-005", "INFO", "the credits were printed as one line in their short forms (the library entries' "
                                                           "source.short and license.attribution_short) so the footer fits"))
                 info["footer_short_credits"] = True
+    if need > r.h + 0.2 and (lines_before is not None or n_detailed):
+        # 5.21.5 (run day 3 TODO, item 8): a 16:9 map of one layer needed 9 mm for the ground's, OpenStreetMap's, Natural Earth's and
+        # GeoNames' credits where 5 mm is allowed; the barest line (each organization once, products left out where no wording is required)
+        # comes before the block
+        import credits
+        n_src = 1 if info.get("footer_short_credits") else (n_detailed or 1)
+        bare_line, _ = credits.consolidated(plan, str(sn.get("label", "Sources")), bare=True)
+        w3, n3, p3 = _fit([bare_line] + lines[n_src:], npt0)
+        if n3 < need:
+            lines = [bare_line] + lines[n_src:]
+            wrapped, need, npt = w3, n3, p3
+            findings.append(f("MAP-SPEC-005", "INFO", "the credits were printed as one line, each organization once without its products, so the "
+                                                      "footer fits; the full credits are in the provenance record"))
+            info["footer_short_credits"] = "bare"
     if need > r.h + 0.2:
         findings.append(f("MAP-SPEC-005", "BLOCK", f"the footer notes need {need:.0f} mm but the template allows {r.h:.0f} mm at the minimum text size; shorten the notes or use a larger template"))
     out = ['<g class="gm-footer">']

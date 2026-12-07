@@ -498,6 +498,19 @@ def detect_csv_columns(columns: list[str]) -> dict:
     lats = [c for c, n in norm.items() if n in LAT_NAMES]
     lons = [c for c, n in norm.items() if n in LON_NAMES]
     wkts = [c for c, n in norm.items() if n in WKT_NAMES]
+    if not lats and not lons and not wkts:
+        # 5.21.5 (run day 3 TODO, item 7): a geocoder's own columns ("osm_lat", "osm_lon", "geo_latitude") made the file a table; one
+        # prefix that carries both a latitude and a longitude is read as them
+        sfx_lat = ("lat", "latitude")
+        pairs = {}
+        for c, n in norm.items():
+            m_ = re.fullmatch(r"(.+?)_?(lat|latitude|lon|lng|long|longitude)", n)
+            if m_ and m_.group(1):
+                pairs.setdefault(m_.group(1).rstrip("_"), {})["lat" if m_.group(2) in sfx_lat else "lon"] = c
+        both = {k: v for k, v in pairs.items() if "lat" in v and "lon" in v}
+        if len(both) == 1:
+            v = next(iter(both.values()))
+            return {"mode": "latlon", "lat": v["lat"], "lon": v["lon"]}
 
     def pick(names, cands):
         for want in names:                      # earlier names are stronger evidence
@@ -1050,6 +1063,32 @@ def _single_geometry_family(gdf) -> str | None:
     return kinds.pop() if len(kinds) == 1 else None
 
 
+ELE_COLUMNS = ("ele", "elevation", "elev", "height_m", "alt", "altitude")
+
+
+def _kml_heights(gdf, notes):
+    """5.21.5 (run day 7 TODO, item 21): KML points carried Z=0 though each hut's height was known; a 2D point layer with a numeric height
+    column (ele, elevation, altitude) gets it as Z, so Google Earth places it at that height. Lines, polygons and 3D points are left as they are."""
+    try:
+        import pandas as pd
+        import shapely
+        geom = gdf.geometry
+        if not len(gdf) or geom.has_z.any() or not (geom.geom_type == "Point").all():
+            return gdf
+        col = next((c for c in gdf.columns if str(c).lower() in ELE_COLUMNS and c != gdf.geometry.name), None)
+        if col is None:
+            return gdf
+        z = pd.to_numeric(gdf[col].astype(str).str.replace(r"[^0-9.\-]", "", regex=True), errors="coerce")
+        if z.notna().sum() == 0:
+            return gdf
+        out = gdf.copy()
+        out[out.geometry.name] = shapely.force_3d(geom.values, z.fillna(0).to_numpy(dtype="float64"))
+        notes.append(Note("IO", "INFO", f"the KML points carry their height from '{col}' as Z ({int(z.notna().sum())} of {len(gdf)})"))
+        return out
+    except Exception:  # noqa: BLE001 - heights are a courtesy; the file is written as it was
+        return gdf
+
+
 def _kml_driver() -> str:
     import pyogrio
     drivers = pyogrio.list_drivers()
@@ -1123,6 +1162,7 @@ def write(gdf, path: str | Path, fmt: str | None = None, layer: str | None = Non
             pyogrio.write_dataframe(out, p, driver="ESRI Shapefile", encoding="UTF-8")
     elif fmt in ("kml", "kmz"):
         drv = _kml_driver()
+        gdf = _kml_heights(gdf, notes)
         if fmt == "kml":
             pyogrio.write_dataframe(gdf, p, driver=drv, layer=layer)
         else:

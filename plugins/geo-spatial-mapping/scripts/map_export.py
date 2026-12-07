@@ -902,11 +902,12 @@ def main(argv=None) -> int:
     if prov.is_file():                          # 1.3.0 (R1-TERMS): the export's own terms register, from the map's provenance
         import terms_register as tr
         try:
-            recs = json.loads(prov.read_text(encoding="utf-8")).get("records") or []
+            pdoc = json.loads(prov.read_text(encoding="utf-8"))
+            recs = pdoc.get("records") or []
         except ValueError:
-            recs = []
+            pdoc, recs = {}, []
         tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="export", stem=Path(a.svg).stem, outputs={"svg": svg},
-                                               title=t.group(1) if t else None)
+                                               title=t.group(1) if t else None, audience=pdoc.get("audience"))
         res["findings"] += tfs
         res["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
     print(json.dumps(res, indent=2, default=str))

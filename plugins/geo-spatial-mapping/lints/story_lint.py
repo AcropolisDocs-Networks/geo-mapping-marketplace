@@ -220,7 +220,7 @@ def suggestions(plan, subj: list) -> list[dict]:
         if (l.spec or {}).get("highlight") is not None:
             continue
         try:
-            s = map_emphasis.suggest_highlight(msg, l)
+            s = map_emphasis.suggest_highlight(msg, l, plan.spec.get("region"))
         except Exception:  # noqa: BLE001 - a column the reader cannot search: no suggestion
             s = None
         if s and named_elsewhere(plan, l, (s.get("highlight") or {}).get("in")):
@@ -361,7 +361,7 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
     for x in faint:
         fs.append(finding("MAP-STORY-008", "WARN", f"layer '{x['layer']}': the highlighted features are drawn in {', '.join(x['classes'][:3])}, whose colour is only "
                           f"{x['delta_e']} delta E from the land, so at full strength they barely show while the rest is darker. Ring them "
-                          f"(elements.marks: {{items: [{_yaml(x['suggest'])}]}}), or reverse the ramp so the values the map is about are the dark end",
+                          f"(elements.marks: {{items: [{_yaml(x['suggest'])}]}}), or reverse the ramp (palette: {{reverse: true}}) so the values the map is about are the dark end",
                           {**x, "suggest": f"elements.marks: {{items: [{_yaml(x['suggest'])}]}}"}))
     direct = ((report.get("labels") or {}).get("direct") or {})
     measures["direct_labels"] = {k: {"named": len(v.get("asked") or []) - len(v.get("missing") or []), "missing": v.get("missing") or []} for k, v in direct.items()}

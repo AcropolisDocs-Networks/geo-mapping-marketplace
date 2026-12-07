@@ -231,10 +231,21 @@ def fetch(q: str, out, *, limit: int | None = None, http=None) -> dict:
         g = gpd.GeoDataFrame(df.drop(columns=["_lon", "_lat"]), geometry=gpd.points_from_xy(df["_lon"], df["_lat"]), crs="EPSG:4326")
         if out.suffix.lower() not in (".gpkg", ".geojson", ".parquet"):
             out = out.with_suffix(".gpkg")
-        if out.suffix.lower() == ".parquet":
-            g.to_parquet(out)
-        else:
-            g.to_file(out, driver="GPKG" if out.suffix.lower() == ".gpkg" else "GeoJSON")
+        # 5.21.5 (run day 3 TODO, item 7): written in a local temporary folder and copied in whole, so a folder SQLite cannot lock (a
+        # connected folder) gets the file or a one-line error, never a half-written GeoPackage and a pyogrio traceback
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="gmap-wd-") as td:
+            tmp = Path(td) / out.name
+            if out.suffix.lower() == ".parquet":
+                g.to_parquet(tmp)
+            else:
+                g.to_file(tmp, driver="GPKG" if out.suffix.lower() == ".gpkg" else "GeoJSON")
+            try:
+                shutil.copyfile(tmp, out)
+            except OSError as ex:
+                raise WikidataError(f"could not write {out}: {ex.strerror or ex}; write to another folder (--out) or as .geojson",
+                                    "MAP-SVC-013") from None
         n, kind = len(g), "points"
     else:
         df = pd.DataFrame([{k: v for k, v in x.items() if not k.startswith("_")} for x in rows])

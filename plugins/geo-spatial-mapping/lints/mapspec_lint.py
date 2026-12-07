@@ -56,6 +56,14 @@ LAYER_KEY_HINTS = {"note": "legend.note", "label": "legend.label",
                    "labels": "a labels: entry at the top of the MapSpec (labels: [{layer, field}])", "emphasise": "emphasis", "highlights": "highlight"}
 
 
+def _user_palette_known(name: str) -> bool:
+    try:
+        import map_plan as _mp
+        return _mp._user_palette(name) is not None
+    except Exception:  # noqa: BLE001 - without the user's entries only the brand's palettes
+        return False
+
+
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
     return {"id": fid, "severity": sev, "message": message, "detail": detail}
 
@@ -120,6 +128,10 @@ def lint_spec(spec: dict) -> list[dict]:
             out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.stroke_width {sw_:g} is in points (about "
                                f"{float(sw_) * 0.3528:.2f} mm, a hairline); a line's symbol.width is in mm. For an edge of {float(sw_):g} mm "
                                f"write about {float(sw_) / 0.3528:.1f}", sw_))
+        if ly.get("role") in ("lines", "flow", "network") and sym_.get("stroke") and not sym_.get("color"):
+            # 011 (5.21.5, run day 3 TODO, item 7): a line is drawn in symbol.color; symbol.stroke is an area's or a point's edge colour
+            out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': symbol.stroke is an edge colour and a lines layer has none, so it is "
+                               f"ignored; write symbol.color: {sym_.get('stroke')} for the line's colour", "symbol.stroke"))
         sz_ = sym_.get("size")
         if isinstance(sz_, (int, float)) and not isinstance(sz_, bool) and 0 < float(sz_) < 3 and ly.get("role") in ("points", None):
             # 015 (5.20.0, run day 1 item 2): `size: 1.6` meant 1.6 mm and drew a 0.56 mm dot
@@ -139,7 +151,7 @@ def lint_spec(spec: dict) -> list[dict]:
                                "{anchor: '@brand.categorical.1'}", ly.get("id")))
             pal = None
         pal = (pal or {}).get("name")
-        if pal and pal not in PALETTES:
+        if pal and pal not in PALETTES and not _user_palette_known(pal):      # 5.21.5: or a palette of the person's own (user_sources)
             out.append(finding("MAP-SPEC-003", "BLOCK", f"layer '{ly.get('id')}': palette '{pal}' is not one of {', '.join(sorted(PALETTES))}", pal))
         if ly.get("role") in ROLES_NEEDING_VALUE and not ly.get("value_field") and not ly.get("bivariate"):
             out.append(finding("MAP-SPEC-003", "BLOCK", f"layer '{ly.get('id')}' is a choropleth and needs value_field (or bivariate: {{x: field, y: field}})", ly.get("id")))

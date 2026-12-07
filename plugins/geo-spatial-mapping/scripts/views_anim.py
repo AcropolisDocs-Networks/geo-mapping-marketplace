@@ -311,7 +311,7 @@ def chart_rows(doc: dict, base: Path | None = None) -> tuple[dict | None, list[d
     loose = [r["view"] for r in rows if r["view"] not in ids and not ch.get("clock")]
     if loose:
         fs.append(finding("MAP-STORY-031", "WARN", f"chart rows keyed to no view: {', '.join(loose)}; they stay unlit (name them as the views are named, or key them by clock:)"))
-    return {"title": ch.get("title") or "", "rows": rows, "format": ch.get("format") or "{v:g}", "clock": ch.get("clock"),
+    return {"title": ch.get("title") or "", "rows": rows, "format": ch.get("format"), "clock": ch.get("clock"),
             "position": ch.get("position") or "lower-left"}, fs
 
 
@@ -698,6 +698,11 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     if cover > OVERLAY_MAX:                           # the furniture would hide the moving map
         raise ViewsError(f"the furniture covers {cover:.0%} of the map; turn some of it off for the video (elements.*.on: false)", gc.EXIT_RUNTIME)
     fs += [f for f in first["findings"] if f["severity"] == "BLOCK"]
+    # 5.21.5 (run day 3 TODO, item 8): a sheet whose furniture does not fit (the footer's credits running out of the frame) is not filmed
+    sheet_blocks = [f for f in first["findings"] if f["severity"] == "BLOCK" and f.get("id") == "MAP-SPEC-005"]
+    if sheet_blocks:
+        raise ViewsError(f"the video's sheet does not fit: {sheet_blocks[0].get('message')}; fix it on the {template or 'slide'} map first "
+                         "(shorter notes, fewer credits, or a larger size), then make the tour", gc.EXIT_RUNTIME)
     own_ids = {f.get("id") for f in first["findings"]}
     kx, ky = W / Image.open(first["png"]).size[0], H / Image.open(first["png"]).size[1]
     mrect = [first["rect_px"][0] * kx, first["rect_px"][1] * ky, first["rect_px"][2] * kx, first["rect_px"][3] * ky]
@@ -743,6 +748,9 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     font_r = _font(400)
     inset = (first["report"] or {}).get("inset") or {}
     units = ((first["report"] or {}).get("scale") or {}).get("units") or "km"
+    asked_u = str(((spec.get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")
+    logo_px = _logo_px(first, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky)     # 5.21.5: the scale bar's box kept off the logo
+    units_by_frame = asked_u not in ("mi", "km")      # 5.21.5 (run day 7 TODO): miles over Hanoi; each frame's window takes its own place's units
     # the furniture's boxes the caption keeps clear of (the locator, the legend), in video pixels
     keep_clear = [[r["rect_mm"][0] * first["dpi"] / 25.4 * kx, r["rect_mm"][1] * first["dpi"] / 25.4 * ky,
                    r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
@@ -812,7 +820,8 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             frame.paste(pic, (mx0, my0))
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
             _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
-            _scale_bar(frame, win, mrect, mw, units, tokens, font_r, crs)
+            _scale_bar(frame, win, mrect, mw, _frame_units(crs, win, units) if units_by_frame else units, tokens, font_r, crs,
+                       after=logo_px)
             if chart:
                 _chart(frame, chart, lit, mrect, tokens, font, font_r)
             last_key, last_base = key, frame.copy()
@@ -1022,7 +1031,56 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     d.rectangle(box, outline=_hex(t["status"]["danger"]), width=max(2, int(frame.size[0] / 640)))
 
 
-def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str) -> None:
+def _frame_units(crs, win, fallback: str) -> str:
+    """The distance units of the place under a frame's window (scalebar.units_auto), the print map's units when that cannot be read."""
+    try:
+        import scalebar as sb
+        u = sb.units_auto(crs, tuple(win))[0]
+        return u if u in ("mi", "km") else fallback
+    except Exception:  # noqa: BLE001 - an unreadable window keeps the print map's units
+        return fallback
+
+
+def nice_length(target: float) -> float:
+    """5.21.5 (run day 4 and 7 TODO): a round bar length near `target` at any size: 1, 2, 2.5 or 5 times a power of ten (the list stopped at
+    500 and longer bars printed "969.159 mi")."""
+    if not target or target <= 0 or not math.isfinite(target):
+        return 1.0
+    e = math.floor(math.log10(target * 0.6))
+    for k in (e, e + 1):
+        for m in (1, 2, 2.5, 5):
+            v = m * 10 ** k
+            if v >= target * 0.6:
+                return float(f"{v:.6g}")
+    return float(f"{10 ** (e + 2):.6g}")
+
+
+def _thousands(v) -> str:
+    """5.21.5 (run day 4 TODO, items 10 to 12): a chart value with thousands separators ("12,345", not "12345"); decimals kept below 1,000."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if abs(f) >= 1000 or f.is_integer():
+        return f"{f:,.0f}"
+    return f"{f:,.3g}" if abs(f) < 1 else f"{f:,.1f}".rstrip("0").rstrip(".")
+
+
+def _logo_px(first: dict, sx: float, sy: float) -> list | None:
+    """The logo's box in video pixels, read from the full render's SVG (class gm-logo, in mm), or None."""
+    import re
+    try:
+        txt = Path(first["svg"]).read_text(encoding="utf-8") if first.get("svg") else ""
+    except OSError:
+        return None
+    m = re.search(r'<svg x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"[^>]*class="gm-logo"', txt)
+    if not m:
+        return None
+    x, y, w, h = (float(v) for v in m.groups())
+    return [x * sx, y * sy, (x + w) * sx, (y + h) * sy]
+
+
+def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str, after: list | None = None) -> None:
     """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice)."""
     from PIL import ImageDraw
     from pyproj import CRS
@@ -1038,10 +1096,12 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
     m_per_px = (win[2] - win[0]) * unit_m / mw
     per = 1609.344 if units == "mi" else 1000.0
     target = mw * 0.18 * m_per_px / per
-    nice = min((x for x in (0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 500) if x >= target * 0.6), default=target)
+    nice = nice_length(target)
     px = nice * per / m_per_px
     s = frame.size[0] / 1920
     x0, y1 = mrect[0] + 26 * s, mrect[3] - 26 * s
+    if after and after[0] < x0 + px + 50 * s and after[2] > x0 - 6 * s and after[1] < y1 + 6 * s and after[3] > y1 - 40 * s:
+        x0 = after[2] + 16 * s                 # 5.21.5 (run days 4 to 7 TODO): the bar's box hid the logo in the same corner; it starts after it
     d = ImageDraw.Draw(frame)
     ink = _hex(t["label"])
     halo = _hex(t["background"], 210)
@@ -1051,7 +1111,7 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
     d.rectangle([x0 + px / 2, y1 - hh, x0 + px, y1], outline=ink, width=max(1, int(1.5 * s)))
     f = font(int(17 * s))
     d.text((x0, y1 - hh - 4 * s), "0", font=f, fill=ink, anchor="ls")
-    lab = f"{nice:g} {units}"
+    lab = f"{nice:,.0f} {units}" if nice >= 1000 else f"{nice:g} {units}"
     d.text((x0 + px, y1 - hh - 4 * s), lab, font=f, fill=ink, anchor="ms")
 
 
@@ -1116,7 +1176,7 @@ def _chart(frame, chart: dict, lit: dict, mrect: list, t: dict, font, font_r) ->
         bl = bar_w * abs(r["value"]) / vmax
         bx = x0 + 12 * s + lab_w
         d.rectangle([bx, y + rh * 0.2, bx + max(1.0, bl), y + rh * 0.8], fill=col)
-        d.text((bx + bar_w + 8 * s, y + rh * 0.5), chart["format"].format(v=r["value"]), font=(ft if k > 0.5 else fw), fill=_hex(t["label"]), anchor="lm")
+        d.text((bx + bar_w + 8 * s, y + rh * 0.5), (chart["format"].format(v=r["value"]) if chart.get("format") else _thousands(r["value"])), font=(ft if k > 0.5 else fw), fill=_hex(t["label"]), anchor="lm")
 
 
 def main(argv=None) -> int:

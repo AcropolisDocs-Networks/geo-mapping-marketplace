@@ -1714,7 +1714,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 7db78f9e49a2
-  entry_digest: 5682da4debcd
+  entry_digest: cd92e432ce6d
 - id: ref.statistic.world.population.ghsl
   file: entries/data/ref.statistic.world.population.ghsl.yaml
   type: statistic

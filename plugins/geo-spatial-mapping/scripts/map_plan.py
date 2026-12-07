@@ -853,7 +853,8 @@ def load_source(layer: dict, base: Path, window=None):
             try:
                 gdf, wrec = window_read.read(ent0, wb, src)
             except window_read.WindowError as ex:
-                raise PlanError(f"{(ex.rule + ': ') if ex.rule and ex.rule not in str(ex) else ''}layer '{layer['id']}': {ex}", ex.code) from None
+                raise PlanError(f"{(ex.rule + ': ') if ex.rule and ex.rule not in str(ex) else ''}layer '{layer['id']}': {ex}{_other_sources(src['id'], str(ex))}",
+                                ex.code) from None
             e = ent0
             how = ("read from the window kept by an earlier build; no request was sent" if wrec.get("cached") else
                    f"read from {wrec.get('files', 0)} staged file(s) ({wrec.get('bytes', 0) / 1e6:,.1f} MB downloaded and kept, {wrec.get('seconds', 0):g} s)"
@@ -863,7 +864,14 @@ def load_source(layer: dict, base: Path, window=None):
             wnote = (f"library entry {e['id']} rev {e.get('rev')}: {wrec.get('what')}, inside the box {', '.join(f'{v:g}' for v in wb)} (lon/lat; {why}); {how}; "
                      f"{len(gdf):,} feature(s)")
         else:
-            gdf, e = load_ref_layer(sid or src["id"], src.get("variant"))
+            try:
+                gdf, e = load_ref_layer(sid or src["id"], src.get("variant"))
+            except PlanError as ex:
+                alt = _other_sources(src["id"], str(ex))
+                if alt:
+                    raise PlanError(f"{ex}{alt}", ex.code) from None
+                raise
+            gdf, wnote = _clip_big_ref(gdf, window, layer)
         notes = [{"id": "IO", "sev": "INFO", "message": wnote, "step": wnote}] if wnote else []
         if sid:
             notes.append({"message": f"countries at {src['detail']} (Natural Earth, source.detail)", "step": f"read {sid} for detail {src['detail']}"})
@@ -1087,7 +1095,7 @@ def message_subject(spec: dict, data_layers: list) -> list:
         mask = None
         hl = (l.spec or {}).get("highlight")
         if hl == "auto":                          # the part of `highlight: auto` that can be read before the classes exist: named values
-            sg = map_emphasis.suggest_highlight(spec.get("message"), l)
+            sg = map_emphasis.suggest_highlight(spec.get("message"), l, spec.get("region"))
             hl = sg["highlight"] if sg else None
         if isinstance(hl, dict):
             try:
@@ -2889,6 +2897,21 @@ def join_table_provenance(ly: dict, lid: str) -> tuple[dict | None, list[dict]]:
                               "{source, license, retrieved_at} (a library table, join.table: {library: ID}, is credited from its entry)"}]
 
 
+def _user_palette(name) -> dict | None:
+    """5.21.5: the body of a palette entry of the person's own (user_sources), by its id, or None."""
+    if not name or str(name).startswith("brand_"):
+        return None
+    try:
+        import user_sources as us
+        r = us.get(str(name))
+    except Exception:  # noqa: BLE001 - no such entry: the brand's own palettes
+        return None
+    e = (r or {}).get("entry") or {}
+    if not r.get("ok") or e.get("type") != "palette" or e.get("status") == "draft":
+        return None
+    return e.get("palette") if isinstance(e.get("palette"), dict) else None
+
+
 def _palette(ly: dict) -> dict:
     """A layer's palette as a block: {name, anchor}; a bare name ("brand_sequential") is its name, and auto or none is the data's own choice
     (5.20.0, audit A5: palette is a layer default, auto unless a layer says otherwise)."""
@@ -2927,6 +2950,79 @@ def auto_classes(series, explicit: dict | None = None) -> dict:
     if skew:
         return {"method": "quantile", "classes": k, "_why": f"a skewed spread (mean {mean:,.3g}, median {med:,.3g}, top {top:,.3g})"}
     return {"method": "jenks", "classes": k, "_why": f"{n} areas without a strong skew: natural breaks"}
+
+
+BIG_REF_ROWS = 50_000
+
+
+def _clip_big_ref(gdf, window, layer: dict):
+    """5.21.5 (run day 6 TODO, item 16): a national library layer (OS Open Greenspace, 166,448 areas; OS Open Rivers, 193,722 lines) was kept
+    whole for the build (MAP-DATA-008 twice, its categories counted over all of Great Britain, 2 min 20 s a page). Past BIG_REF_ROWS it is cut
+    to the map's window, widened by half, when the window is fixed by the region, the extent's box, place or preset (never by this layer).
+    -> (frame, note or None)."""
+    if window is None or gdf is None or len(gdf) <= BIG_REF_ROWS or (layer.get("source") or {}).get("whole"):
+        return gdf, None
+    try:
+        box, why = window()
+    except Exception:  # noqa: BLE001 - no window yet: the layer is read whole, as before
+        return gdf, None
+    if not any(w in str(why) for w in ("region", "bbox", "place", "preset", "source.bbox")):
+        return gdf, None
+    try:
+        x0, y0, x1, y1 = (float(v) for v in box)
+        dx, dy = (x1 - x0) * 0.25, (y1 - y0) * 0.25
+        import geopandas as gpd
+        from shapely.geometry import box as _box
+        b = gpd.GeoSeries([_box(x0 - dx, y0 - dy, x1 + dx, y1 + dy)], crs="EPSG:4326")
+        bb = b.to_crs(gdf.crs).total_bounds if gdf.crs is not None and not gdf.crs.equals(b.crs) else b.total_bounds
+        n0 = len(gdf)
+        out = gdf.cx[bb[0]:bb[2], bb[1]:bb[3]]
+    except Exception:  # noqa: BLE001 - a frame that cannot be cut is used whole
+        return gdf, None
+    return out, f"{len(out):,} of {n0:,} features inside the map's window ({why}, widened by half); the rest were left out on reading"
+
+
+def _other_sources(entry_id, message: str) -> str:
+    """5.21.5 (run day 5 TODO, item 13): a library service that does not answer (NHDPlus HR timed out on every query) stopped the map with no
+    way on; the message names the other sources of the same need (library/themes.yaml), in their order."""
+    if not re.search(r"did not answer|timed? ?out|MAP-SVC-010|429|50[234]", str(message), re.I):
+        return ""
+    try:
+        import themes
+        eid = str(entry_id).removeprefix("ref.")
+        others = []
+        for name, th in (themes.load().get("themes") or {}).items():
+            ents = [str(x) for x in th.get("entries") or []]
+            if eid in ents:
+                others += [f"ref.{x}" for x in ents if x != eid and "*" not in x and f"ref.{x}" not in others][:4]
+        return f". Other sources for the same need: {', '.join(others[:4])} (gmap.py choose, or source: {{type: ref, id: ...}})" if others else ""
+    except Exception:  # noqa: BLE001 - without the themes the message stands
+        return ""
+
+
+def _distinct_point_fill(plan: Plan, l: LayerPlan, t: dict) -> str:
+    """5.21.5 (run day 5 TODO, item 13): a point layer that names no colour took the emphasis colour, and so did the next (cell towers and
+    substations in two teals, MAP-CART-016). The first unclassed point layer keeps the emphasis colour; a later one takes the first brand
+    categorical colour that stands apart (delta E 20 or more) from the earlier ones."""
+    first = t["emphasis"]
+    if l.role not in ("points", None) or l.cls is not None:
+        return first
+    import colorlib
+    earlier = []
+    for o in plan.layers:
+        if o is l:
+            break
+        if o.kind == "point" and o.role in ("points", None) and o.cls is None and isinstance(getattr(o, "fill", None), str) and o.fill.startswith("#"):
+            earlier.append(o.fill)
+    if not earlier:
+        return first
+    for c in [first] + [x for x in (t.get("categorical") or []) if isinstance(x, str)]:
+        try:
+            if all(colorlib.delta_e(c, e) >= 20 for e in earlier):
+                return c
+        except Exception:  # noqa: BLE001 - a colour the library cannot read is passed over
+            continue
+    return first
 
 
 def style_layer(plan: Plan, l: LayerPlan) -> None:
@@ -3023,7 +3119,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             pk = "categorical"
         anchor = resolve_color(pal["anchor"], t, f"layer '{l.id}' palette anchor") if pal.get("anchor") else None
         try:
-            colors = cf.palette(t, pk, res.k, bool(pal.get("reverse")), anchor=anchor)["colors"]
+            # 5.21.5 (run day 7 TODO, item 19): classification.reverse is read as palette.reverse (the message check told the person
+            # to "reverse the ramp", and the key they reached for was not read on a choropleth)
+            colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor)["colors"]
         except cf.ClassifyError as ex:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
@@ -3034,6 +3132,20 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             colors, onote = ordered_colors(t, res.k, ordered, anchor, plan, kind=l.kind)
             pk = "sequential"
             l.notes.append(onote)
+        upal = _user_palette(pal.get("name"))
+        if upal and not c.get("colors") and ordered is None:
+            # 5.21.5 (TODO, left by 5.20.0): a palette of the person's own (user_sources, type palette) colours the classes: its brand tokens
+            # in order, stretched or cut to the class count, reversed with palette.reverse
+            toks = [str(x) for x in upal.get("colors") or []]
+            if toks:
+                if len(toks) >= res.k:
+                    pick = [toks[round(i * (len(toks) - 1) / max(1, res.k - 1))] for i in range(res.k)] if pk != "categorical" else toks[:res.k]
+                else:
+                    pick = [toks[min(len(toks) - 1, int(i * len(toks) / res.k))] for i in range(res.k)]
+                if pal.get("reverse") or c.get("reverse"):
+                    pick = pick[::-1]
+                colors = [resolve_color(x, t, f"layer '{l.id}' palette {pal.get('name')}") for x in pick]
+                l.notes.append(f"layer '{l.id}': coloured by your palette '{pal.get('name')}' ({len(toks)} brand tokens)")
         if c.get("colors"):
             # 1.19.0: numeric classes take colours too (manual breaks with the top class in brand red); an entry left null
             # keeps the ramp's own colour for that class, so one class can be called out without restating the rest
@@ -3185,7 +3297,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
     else:
         # 1.19.0 (A5): a point reads symbol.fill as well as symbol.color (the dot-density recipe wrote fill and the dots fell
         # to the default colour), and symbol.stroke and stroke_width (pt; 0 or stroke: none for no casing) as the lines and areas do
-        l.fill = sym.get("_color") or sym.get("_fill") or t["emphasis"]
+        l.fill = sym.get("_color") or sym.get("_fill") or _distinct_point_fill(plan, l, t)
         if str(sym.get("fill", "")).lower() == "none" and str(sym.get("shape", "")).lower() != "none":
             # 3.4.0: a hollow point: a ring in the stroke colour (else the layer's colour), with a light casing
             l.hollow = True
@@ -3244,7 +3356,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         # 1.22.0: the message says which part of the layer the map is about (named values, the top N, one end of the classes); the builder
         # writes the highlight it implies. With nothing singled out the layer is drawn as usual, and a note says so.
         import map_emphasis
-        sg = map_emphasis.suggest_highlight(plan.spec.get("message"), l)
+        sg = map_emphasis.suggest_highlight(plan.spec.get("message"), l, plan.spec.get("region"))
         hl = sg["highlight"] if sg else None
         gr = None if sg else map_emphasis.gradient(l)
         plan.notes.append(f"layer '{l.id}': highlight auto: " + (f"{sg['why']}, so highlight: {sg['highlight']}" if sg else

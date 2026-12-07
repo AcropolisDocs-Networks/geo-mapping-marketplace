@@ -235,7 +235,12 @@ _WORDS = re.compile(r"[^\W_]{3,}", re.UNICODE)
 def _credit_words(s: str) -> set[str]:
     """The words of a credit that carry its meaning: a leading label ("Bathymetry:", "Relief:", "Source:") and punctuation set aside."""
     s = re.sub(r"^\s*[A-Za-z][A-Za-z ]{0,24}:\s*", "", str(s))
-    return {w.lower() for w in _WORDS.findall(s)}
+    # 5.21.5 (run day 5 TODO, item 13): connecting words carry no credit ("..., via GeoPlatform" beside "... re-hosted by the GeoPlatform ..."
+    # printed DHS HIFLD twice)
+    return {w.lower() for w in _WORDS.findall(s)} - _JOINERS
+
+
+_JOINERS = {"via", "from", "by", "and", "the", "of", "with", "courtesy", "provided", "through", "on", "for"}
 
 
 def restates(a: str, said) -> bool:
@@ -638,6 +643,8 @@ def write_sidecar(path: Path, plan, recs: list[dict], meth: dict | None) -> Path
         doc["methods"] = {k: v for k, v in meth.items() if k != "reproducibility"}
     if getattr(plan, "style", None) is not None:                # 1.4.0 (R2-PACK): the pack, its version and pack.yaml hash
         doc["style"] = plan.style.record()
+    if (plan.spec or {}).get("audience"):                       # 5.21.5 (TODO, left by 5.20.0): an export of the map keeps its audience
+        doc["audience"] = str(plan.spec["audience"])
     sref = spec_ref(plan, path)
     if sref:
         # 5.11.0 (F1): a copy of the MapSpec as built, by its hash, beside the files, so a file is graded against the

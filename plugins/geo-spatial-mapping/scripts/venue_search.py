@@ -10,7 +10,7 @@ leisure=stadium and the like) is the second route, and a customization (the one 
 Wikidata id or OSM id and a match quality: `exact` (one item of the kind), `ambiguous` (several: the candidates are returned and nothing is
 picked) or `no_match`.
 
-Kinds: stadium, arena, station, airport, landmark. The privacy rule is the geocoder's: venues, sites and businesses, never private
+Kinds: stadium, arena, station, airport, music-venue, theatre (5.21.5), landmark. The privacy rule is the geocoder's: venues, sites and businesses, never private
 individuals; a table whose columns name a person is refused (MAP-SVC-035), as in geocode.py.
 """
 from __future__ import annotations
@@ -31,11 +31,18 @@ KINDS = {
     "arena": {"Q641226", "Q1154710", "Q2671062", "Q24037499", "Q1393003", "Q57660343", "Q483110"},
     "station": {"Q55488", "Q928830", "Q4663385", "Q17158079", "Q55678", "Q1793804", "Q12819564", "Q18543139", "Q55485", "Q2175765"},
     "airport": {"Q1248784", "Q644371", "Q94993988", "Q1195098", "Q62447", "Q695850"},
+    # 5.21.5 (run day 3 TODO, item 7): concert halls and music venues had no kind (only landmark fitted)
+    "music-venue": {"Q1060829", "Q8719053", "Q153562", "Q24354", "Q11315", "Q57660343", "Q641226", "Q1569161", "Q2416723"},
+    "theatre": {"Q24354", "Q153562", "Q11635", "Q1060829"},
     "landmark": set(),                                   # any item with coordinates
 }
 OSM_TAGS = {"stadium": [("leisure", "stadium")], "arena": [("leisure", "sports_centre"), ("leisure", "stadium"), ("amenity", "events_venue")],
             "station": [("railway", "station"), ("public_transport", "station"), ("railway", "halt")],
-            "airport": [("aeroway", "aerodrome")], "landmark": []}
+            "airport": [("aeroway", "aerodrome")], "landmark": [],
+            "music-venue": [("amenity", "music_venue"), ("amenity", "concert_hall"), ("amenity", "theatre"), ("amenity", "arts_centre"), ("amenity", "nightclub")],
+            "theatre": [("amenity", "theatre"), ("amenity", "arts_centre")]}
+WIKIDATA_BATCH = 50          # 5.21.5 (run day 3 TODO, item 7): wbgetentities takes up to 50 ids a request
+WIKIDATA_PACE_S = 0.5        # and the searches are paced (46 names were 92 calls with no pause: 429s and about 4 minutes)
 COUNTRY_QID = {"US": "Q30", "CA": "Q16", "MX": "Q96", "GB": "Q145", "FR": "Q142", "DE": "Q183", "ES": "Q29", "IT": "Q38", "BR": "Q155",
                "AR": "Q414", "JP": "Q17", "KR": "Q884", "CN": "Q148", "AU": "Q408", "IN": "Q668", "QA": "Q846", "SA": "Q851", "PT": "Q45",
                "NL": "Q55", "BE": "Q31", "ZA": "Q258", "GR": "Q41", "TR": "Q43", "IE": "Q27", "SE": "Q34", "NO": "Q20", "DK": "Q35"}
@@ -72,17 +79,32 @@ def _ids(claims: dict, prop: str) -> set[str]:
     return out
 
 
-def wikidata(name: str, kind: str, *, country: str | None = None, bbox=None, http=None, lang: str = "en") -> dict:
-    """{name, lon, lat, match_quality, source, wikidata, label, description, candidates} for one name."""
-    h = _http(http)
+def _search_ids(h, name: str, lang: str = "en") -> list[str]:
     r = h.get(WIKIDATA_API, {"action": "wbsearchentities", "search": name, "language": lang, "type": "item", "limit": "10", "format": "json"},
               expect="json")
-    hits = [x.get("id") for x in (json.loads(r.content).get("search") or []) if x.get("id")]
+    return [x.get("id") for x in (json.loads(r.content).get("search") or []) if x.get("id")][:10]
+
+
+def _entities(h, ids: list[str], lang: str = "en") -> dict:
+    out = {}
+    ids = list(dict.fromkeys(ids))
+    for i in range(0, len(ids), WIKIDATA_BATCH):
+        r2 = h.get(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(ids[i:i + WIKIDATA_BATCH]), "props": "claims|labels|descriptions",
+                                  "languages": lang, "format": "json"}, expect="json")
+        out.update(json.loads(r2.content).get("entities") or {})
+    return out
+
+
+def wikidata(name: str, kind: str, *, country: str | None = None, bbox=None, http=None, lang: str = "en", hits=None, ents=None) -> dict:
+    """{name, lon, lat, match_quality, source, wikidata, label, description, candidates} for one name. `hits` and `ents` (5.21.5) are the
+    search's ids and the entities already read for a batch of names."""
+    h = _http(http) if hits is None or ents is None else None
+    if hits is None:
+        hits = _search_ids(h, name, lang)
     if not hits:
         return {"name": name, "match_quality": "no_match", "source": "wikidata"}
-    r2 = h.get(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(hits[:10]), "props": "claims|labels|descriptions", "languages": lang,
-                              "format": "json"}, expect="json")
-    ents = json.loads(r2.content).get("entities") or {}
+    if ents is None:
+        ents = _entities(h, hits, lang)
     want = KINDS[kind]
     cq = COUNTRY_QID.get(str(country or "").upper()) if country else None
     found = []
@@ -140,11 +162,19 @@ def search(names: list[str], kind: str, *, country: str | None = None, bbox=None
     if len(names) > MAX_NAMES:
         raise VenueError(f"at most {MAX_NAMES} names in one run")
     rows = []
-    for n in names:
-        n = str(n).strip()
-        if not n:
-            continue
-        r = wikidata(n, kind, country=country, bbox=bbox, http=http)
+    h = _http(http)
+    import time as _time
+    names_ = [str(n).strip() for n in names if str(n).strip()]
+    hits_of, last = {}, 0.0
+    for n in names_:                                     # the searches, paced; then the entities of every name in batches of 50
+        wait = WIKIDATA_PACE_S - (_time.monotonic() - last) if http is None else 0
+        if wait > 0:
+            _time.sleep(wait)
+        last = _time.monotonic()
+        hits_of[n] = _search_ids(h, n)
+    ents_all = _entities(h, [q for v in hits_of.values() for q in v]) if any(hits_of.values()) else {}
+    for n in names_:
+        r = wikidata(n, kind, country=country, bbox=bbox, http=h, hits=hits_of[n], ents=ents_all)
         if r["match_quality"] == "no_match" and osm:
             r2 = nominatim(n, kind, country=country, http=http, pacer=pacer)
             r = r2 if r2["match_quality"] != "no_match" else r

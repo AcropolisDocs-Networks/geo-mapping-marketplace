@@ -393,6 +393,8 @@
         var hits = index.filter(function (x) { return x.low.indexOf(q) >= 0; });
         hits.sort(function (a, b) { return (a.low.indexOf(q) === 0 ? 0 : 1) - (b.low.indexOf(q) === 0 ? 0 : 1) || (a.place ? 1 : 0) - (b.place ? 1 : 0); });
         show(hits.slice(0, 8));
+        // 5.21.5 (run day 4 TODO): a search with no match says so rather than nothing
+        if (!hits.length) { var li0 = document.createElement("li"); li0.className = "gm-nomatch"; li0.textContent = "No match for \u201c" + inp.value.trim() + "\u201d"; res.appendChild(li0); res.hidden = false; }
       });
       inp.addEventListener("keydown", function (e) {
         if (e.key === "Enter") { var first = res.querySelector("button"); if (first) first.click(); }

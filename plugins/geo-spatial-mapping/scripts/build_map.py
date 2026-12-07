@@ -42,7 +42,7 @@ import ref_library as rl  # noqa: E402
 import library_lint as ll  # noqa: E402
 
 SEV = {"BLOCK": 0, "WARN": 1, "INFO": 2}
-STATIC_ONLY = {"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003"}     # 1.22.0: a page has no fixed frame and its legend is a tab
+STATIC_ONLY = {"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003", "MAP-CART-029", "MAP-CART-039"}     # 1.22.0: a page has no fixed frame and its legend is a tab
 STATIC_ONLY |= set(webmap.PRINT_ONLY)    # 5.20.0 (run day 2, items 4 to 6): crowded points on paper, the title block over the data (webmap.PRINT_ONLY)
 
 
@@ -266,6 +266,10 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
                                       f"emphasis: the subject held {share:.0%} of the attention; boosted again")
     else:
         plan, rendered = web.plan, web.rendered            # the page's own plan: static scale bar off, bundled basemap
+        # 5.21.5 (run day 4 TODO, item 10): a page alone is not named after the print template ("_letter-landscape_"); it is the web page
+        tpl_ = f"_{getattr(plan, 'tpl_name', '')}"
+        if getattr(plan, "tpl_name", None) and tpl_ in rendered.filename_stem:
+            rendered.filename_stem = rendered.filename_stem.replace(tpl_, "_web", 1)
     # write the resolved brand back so a later default change never restyles this map
     if not plan.spec.get("brand") and caller_edit is None:       # 5.0.0: the policy's own wrapper is not a caller's edit
         import map_brand
@@ -486,7 +490,10 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     finish()
     if result["blocked"] and strict:
         for w in written:
-            w.unlink(missing_ok=True)
+            try:
+                w.unlink(missing_ok=True)
+            except OSError:           # 5.21.5: a folder that keeps its files; the blocked result still lists none
+                pass
         result["files"] = []
         result.pop("provenance", None)
     return result
@@ -568,6 +575,13 @@ def main(argv=None) -> int:
     except mp.PlanError as ex:
         print(f"build_map: {ex}", file=sys.stderr)
         return ex.code
+    except PermissionError as ex:
+        # 5.21.5 (run day 4 TODO, item 10): a folder that will not let a file be replaced (a connected folder without delete permission)
+        # stopped on a raw traceback; one line says which file, and the earlier file is left as it was
+        print(f"build_map: cannot replace {getattr(ex, 'filename', None) or 'an output file'} in {a.out}: the folder does not allow it "
+              "(on a connected folder, deleting needs the person's permission). Build into a new folder (--out) or allow deletion there",
+              file=sys.stderr)
+        return gc.EXIT_RUNTIME
     rfile = write_result(res, a.out)
     if a.digest:
         print("\n".join(digest_lines(res, rfile)))

@@ -326,7 +326,7 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
     try:
         if w["reader"] == "overture":
             rel, theme, typ = str(w.get("release") or ""), str(w.get("theme") or ""), str(w.get("type") or "")
-            foot = ov.ground_dir(rel) / "_footers" / theme
+            foot = ov.footers_dir(rel) / theme   # 5.21.5: footers kept by an earlier job are read
             if plan_only:
                 raise WindowError("a plan is given for a geoparquet source; an Overture read says its cost when it is made", gc.EXIT_USAGE)
             g, cost = ov.read_window(rel, typ, bbox, theme=theme, http=http, cap_bytes=int(cap_mb * 1e6), footer_dir=foot)

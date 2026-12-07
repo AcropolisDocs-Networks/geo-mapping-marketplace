@@ -230,7 +230,14 @@
       var Group = L.MarkerClusterGroup;
       if (!def.cluster || def.kind !== "point" || def.time || typeof Group !== "function") return null;
       var mcg = new Group({ iconCreateFunction: clusterIcon(def), showCoverageOnHover: false, maxClusterRadius: 50, spiderfyOnMaxZoom: true,
-                            zoomToBoundsOnClick: true, chunkedLoading: true, animate: !reduce, removeOutsideVisibleBounds: true });
+                            zoomToBoundsOnClick: false, chunkedLoading: true, animate: !reduce, removeOutsideVisibleBounds: true });
+      // 5.21.5 (run day 5 TODO, item 13): while measuring, a click on a cluster is a measuring point, not a zoom
+      mcg.on("clusterclick", function (e) {
+        if (measuring) { clickFns.forEach(function (fn) { fn(e.latlng.lng, e.latlng.lat); }); return; }
+        var cl = e.layer;
+        if (map.getZoom() >= map.getMaxZoom() || cl.getBounds().getNorthEast().equals(cl.getBounds().getSouthWest())) cl.spiderfy();
+        else cl.zoomToBounds({ padding: [20, 20] });
+      });
       mcg.addLayer(g);
       clusterGroups[def.id] = mcg;
       return mcg;

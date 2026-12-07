@@ -464,6 +464,11 @@ def build_slide(slide, text: dict, png: Path, rect_scale: tuple[float, float, fl
     if title_ph is not None:
         title_ph.text_frame.text = text["title"]
         title_ph.name = "Map title"
+        # 5.21.5 (run day 7 TODO, item 20): the placeholder kept the template's face (slides 2 to 5) while slide 1's title box was Inter; the
+        # placeholder keeps its place and size, and its words take the brand's face
+        for para in title_ph.text_frame.paragraphs:
+            for r in para.runs:
+                r.font.name = FONT
         if text.get("subtitle") and subtitle_at:
             sx, sy, sw_ = subtitle_at
             _textbox(slide, sx, sy, sw_, float(fonts["subtitle"]) * 25.4 / 72 * 1.3, [str(text["subtitle"])], float(fonts["subtitle"]), lc, name="Map subtitle")

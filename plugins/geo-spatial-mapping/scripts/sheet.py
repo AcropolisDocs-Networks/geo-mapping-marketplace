@@ -656,7 +656,8 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
            "reproducibility": {"map_id": sheet["id"], "built": __import__("map_render").today().isoformat(), "library_version": provenance._library_version()}}
     prov = out / f"{stem}.provenance.json"
     prov.write_text(json.dumps(doc, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
-    tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="sheet", stem=stem, outputs={"svg": svg}, title=title)
+    tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="sheet", stem=stem, outputs={"svg": svg}, title=title,
+                                           audience=_panels_audience(pspecs))       # 5.21.5: an internal sheet says so
     fs += tfs
     if "svg" not in formats:
         sp.unlink()
@@ -667,3 +668,15 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     import shutil
     shutil.rmtree(work, ignore_errors=True)
     return done()
+
+
+def _panels_audience(pspecs) -> str | None:
+    """5.21.5 (TODO, left by 5.20.0): the panels' audience (each panel's MapSpec), so a sheet of internal maps says so in its terms."""
+    for ps in pspecs:
+        try:
+            a = (gc.load_yaml(ps["spec"]) or {}).get("audience")
+        except Exception:  # noqa: BLE001 - a panel spec that cannot be read again: no audience
+            a = None
+        if a:
+            return str(a)
+    return None

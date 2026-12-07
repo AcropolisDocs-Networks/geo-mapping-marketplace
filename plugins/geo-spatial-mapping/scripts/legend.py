@@ -54,7 +54,17 @@ class LegendError(ValueError):
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
-    return str(lg.get("title") or layer.get("title") or layer.get("name") or layer["id"].replace("_", " ").replace("-", " ").capitalize())
+    return str(lg.get("title") or layer.get("title") or layer.get("name") or _id_words(layer["id"]))
+
+
+def _id_words(lid: str) -> str:
+    """A layer id in words for a key title. 5.21.5 (run day 4 TODO, item 10): a theme's id "places_names" was keyed "Places names"; a
+    trailing "names" (the theme's word for what is named, not what is drawn) is dropped, so "Places"."""
+    w = str(lid).replace("_", " ").replace("-", " ").strip()
+    parts = w.split()
+    if len(parts) > 1 and parts[-1].lower() == "names":
+        parts = parts[:-1]
+    return " ".join(parts).capitalize()
 
 
 SWATCHES = ("rect", "hexagon", "square")

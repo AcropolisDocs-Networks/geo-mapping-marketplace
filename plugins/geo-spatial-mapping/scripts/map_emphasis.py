@@ -302,7 +302,31 @@ def compound_only(v: str, msg: str, longer: set[str]) -> bool:
     return True
 
 
-def _named_values(message: str, l) -> tuple[str, list] | None:
+# 5.21.5 (run days 3 to 5 TODO): a value named just before one of these nouns names something else ("the Columbia River", "transmission lines")
+# unless the layer itself is of that kind (a dams layer and "Grand Coulee Dam")
+OTHER_THING = {"river", "rivers", "creek", "lake", "lakes", "valley", "basin", "mountains", "mountain", "range", "county", "counties", "city",
+               "line", "lines", "network", "grid", "corridor", "corridors", "plant", "plants", "station", "stations", "dam", "dams", "bay",
+               "sound", "sea", "gorge", "plateau", "region", "metro", "state", "island", "islands", "peninsula", "road", "roads", "highway",
+               "street", "streets", "park", "parks", "district", "area", "areas", "airport", "port"}
+
+
+def _names_other_thing(v: str, msg: str, l) -> bool:
+    """True when every place the message names `v` it is followed by a noun of OTHER_THING the layer's own id and name do not carry."""
+    own = f"{getattr(l, 'id', '')} {getattr(l, 'name', '') or ''} {(getattr(l, 'spec', None) or {}).get('name') or ''}".lower().replace("_", " ")
+    allm = list(re.finditer(r"(?<!\w)" + re.escape(v.strip()) + r"(?!\w)(\s+([A-Za-z]+))?", msg, re.I))
+    if not allm:
+        return False
+    for m in allm:
+        nxt = (m.group(2) or "").lower()
+        if nxt not in OTHER_THING:
+            return False
+        stem = nxt[:-1] if nxt.endswith("s") else nxt
+        if re.search(r"\b" + re.escape(stem), own):
+            return False
+    return True
+
+
+def _named_values(message: str, l, region: str | None = None) -> tuple[str, list] | None:
     """(column, values) when the message names some, but not all, of the distinct values of one of the layer's text columns: whole words,
     case ignored, three characters or more (two when one is a digit: n41, I5). The column with the most named values wins."""
     import pandas as pd
@@ -323,7 +347,10 @@ def _named_values(message: str, l) -> tuple[str, list] | None:
     longer = {v.lower() for u in texts.values() for v in u if " " in v.strip()}
     for c, uniq in texts.items():
         named = named_in(msg, uniq)
-        hit = [v for v in uniq if v in named and not compound_only(v, msg, longer)]
+        reg = {w.strip().lower() for w in re.split(r"[,;]", str(region or "")) if w.strip()}
+        # 5.21.5: a number ("900" of a street number column) and the map's own region word ("Phoenix") are not values the message singles out
+        hit = [v for v in uniq if v in named and not compound_only(v, msg, longer) and not re.fullmatch(r"[\d.,\s-]+", v.strip())
+               and v.strip().lower() not in reg and not _names_other_thing(v, msg, l)]
         if hit and len(hit) < len(uniq) and (best is None or len(hit) > len(best[1])):
             best = (str(c), hit)
     return best
@@ -366,13 +393,13 @@ def gradient(l) -> dict | None:
     return {"r2": round(r2, 2), "toward": toward}
 
 
-def suggest_highlight(message: str, l) -> dict | None:
+def suggest_highlight(message: str, l, region: str | None = None) -> dict | None:
     """The `highlight:` block the message asks of this layer, with the reason in words: {"highlight": {...}, "why": "..."}; None when the
     message singles nothing out in it. Order: named values, then "top N", then one end of a classed number."""
     if l.kind not in ("polygon", "line", "point") or l.role in SKIP_ROLES:
         return None
     msg = str(message or "")
-    named = _named_values(msg, l)
+    named = _named_values(msg, l, region)
     if named:
         col, vals = named
         return {"highlight": {"column": col, "in": vals}, "why": f"the message names {', '.join(vals[:4])}{' and more' if len(vals) > 4 else ''}"}

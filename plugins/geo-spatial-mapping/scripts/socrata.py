@@ -335,6 +335,7 @@ def main(argv=None) -> int:
     ap.add_argument("--bbox")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--location")
+    ap.add_argument("--out", help="5.21.5: query writes its rows here (.csv, .geojson, .gpkg or .parquet); without it only the record is printed")
     a = ap.parse_args(argv)
     p = _kv(a.param)
     try:
@@ -350,7 +351,23 @@ def main(argv=None) -> int:
             print(json.dumps(run_entry(e, p, a.bbox.split(",") if a.bbox else None, refresh=a.refresh), indent=2, default=str))
             return gc.EXIT_OK
         dom, ds = a.args[0], a.args[1]
-        df, rec = fetch(dom, ds, {**p, **({"within_box": a.bbox} if a.bbox else {})}, location=a.location)
+        # 5.21.5 (run day 4 TODO, item 11): `query` read every row and wrote no file, and format=csv was ignored. `--param format=geojson`
+        # asks the portal for GeoJSON (format=csv and json read the same JSON rows); `--param limit=N` caps the rows; `--out FILE` writes them
+        fmt_ = str(p.pop("format", "json") or "json").lower()
+        df, rec = fetch(dom, ds, {**p, **({"within_box": a.bbox} if a.bbox else {})}, location=a.location, fmt="geojson" if fmt_ == "geojson" else "json")
+        if a.out:
+            out_ = Path(a.out)
+            out_.parent.mkdir(parents=True, exist_ok=True)
+            suf = out_.suffix.lower()
+            if suf == ".csv":
+                (df.drop(columns=[df.geometry.name]).assign(wkt=df.geometry.to_wkt()) if hasattr(df, "geometry") else df).to_csv(out_, index=False)
+            elif suf in (".geojson", ".json", ".gpkg", ".parquet") and hasattr(df, "geometry"):
+                df.to_parquet(out_) if suf == ".parquet" else df.to_file(out_, driver="GPKG" if suf == ".gpkg" else "GeoJSON")
+            elif suf == ".parquet":
+                df.to_parquet(out_)
+            else:
+                raise SocrataError(f"--out {out_.name}: the rows have no geometry here; write them as .csv or .parquet")
+            rec["path"] = str(out_)
         print(json.dumps(rec, indent=2, default=str))
         return gc.EXIT_OK
     except (SocrataError, IndexError) as ex:

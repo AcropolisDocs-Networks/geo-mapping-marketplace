@@ -279,7 +279,7 @@ def geocode(file: str, address: str, purpose: str, provider: str = "census", cou
 @mcp.tool()
 @st.masked
 def geocode_venues(names: str, kind: str, country: str = "", bbox: str = "", osm: bool = False, output_format: str = "gpkg", work_folder: str = "") -> dict:
-    """Venues found by name into points (3.7.0): stadiums, arenas, stations, airports or landmarks, separated by ; in names. Wikidata first
+    """Venues found by name into points (3.7.0): stadiums, arenas, stations, airports, music-venue, theatre (5.21.5) or landmarks, separated by ; in names. Wikidata first
     (no key, CC0): the item's kind, country (ISO code) and bbox (W,S,E,N) are checked, and a name with several fitting items comes back
     ambiguous with its candidates instead of a guess. osm=true also asks OpenStreetMap (Nominatim) for the names Wikidata did not match, a
     customization that needs the one acknowledgment. Venues only, never private individuals. Returns each name's match and the points file.

@@ -113,6 +113,13 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
             v = lookup(ly, d["key"])
             if v is _MISSING or _same(v, d.get("value"), d.get("same") or []):
                 continue
+            cl_ = ly.get("classification") if isinstance(ly.get("classification"), dict) else {}
+            # 5.21.5 (run days 6 and 7 TODO, items 16, 19, 21): one rule for classes. Breaks are the map maker's call (policy `free`), so a
+            # method and a count that follow given breaks are not deviations; categories say what the field is, not a choice of classes
+            if d["key"] in ("classification.method", "classification.classes") and (cl_.get("breaks") or cl_.get("edges")):
+                continue
+            if d["key"] in ("classification.method", "classification.classes") and str(cl_.get("method") or "").lower() in ("categorical", "unique", "categories"):
+                continue
             key = f"layers.{ly.get('id')}.{d['key']}"
             words = next((asks[k] for k in (key, d["key"], d["id"]) if k in asks and asks[k].strip()), None)
             rep = repairs_of(spec).get(key)
