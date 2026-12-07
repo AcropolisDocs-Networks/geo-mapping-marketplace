@@ -837,6 +837,20 @@ class OSKeychain:
             keyring.delete_password(KEYCHAIN_SERVICE, name)
 
 
+PLANS = ("paid", "free")
+
+
+def plan_of(name: str | None, store: "Store | None" = None) -> str | None:
+    """5.21.4: the plan the person recorded for a credential ('paid' or 'free'), or None. Never raises: no folder, no entry, None."""
+    if not name:
+        return None
+    try:
+        e = (store or Store()).get(name) or {}
+    except Exception:  # noqa: BLE001 - an unreadable registry is no plan
+        return None
+    return e.get("plan") if e.get("plan") in PLANS else None
+
+
 class Store:
     """The credential folder and its registry. `root` is the folder (default: from the person's home); `plat` the platform seam; `guard_dirs`
     folders the credential must not sit in, as (label, path) pairs, beside the plugin and the working folder."""
@@ -1469,7 +1483,8 @@ def _adopt(store: Store, names: list[str]) -> tuple[str | None, dict]:
 
 
 def add(store: Store, name: str, *, cls: str | None = None, restricted: bool = False, host: str | None = None, inject=None, kind: str | None = None,
-        review_after: str | None = None, note: str | None = None, expires: str | None = None, also_hosts=None, adopt: bool = True) -> dict:
+        review_after: str | None = None, note: str | None = None, expires: str | None = None, also_hosts=None, adopt: bool = True,
+        plan: str | None = None) -> dict:
     """Create the folder (private), an empty private file and the registry entry. Never asks for the key: the person opens the file and pastes it.
     3.2.0: a library credential for a family of hosts (Earthdata) records the family; `also_hosts` adds exact hosts to any credential; a family
     credential whose file is empty takes over the value of the per-host credentials it `replaces` (adopt=False leaves the file empty)."""
@@ -1589,6 +1604,13 @@ def add(store: Store, name: str, *, cls: str | None = None, restricted: bool = F
         e["restricted"] = today().isoformat() if restricted else e.get("restricted")
     else:
         e.pop("restricted", None)
+    if plan:
+        # 5.21.4 (the owner's decision of 2026-12-07: a paid key lifts the cap): the person says the key is on a paid plan (or free); a tile
+        # provider's print cap reads it (basemap_render.provider_rules). Recorded with the day it was said; never guessed
+        if plan not in PLANS:
+            return {"ok": False, "findings": [finding("MAP-CRED-001", "BLOCK", f"--plan is one of {', '.join(PLANS)}")]}
+        e["plan"] = plan
+        e["plan_recorded"] = today().isoformat()
     if note:
         e["note"] = str(note)[:200]
     elif b.get("note") and not e.get("note"):
@@ -1654,6 +1676,7 @@ def _row(store: Store, name: str, e: dict, now: dt.date) -> dict:
             "kept_in": "OS keychain" if e.get("store") == "keychain" else "file",
             "filled": bool(a and a["shaped"]), "old_file_pending": (e.get("previous_file") if prev and prev.is_file() else None),
             "next_file_pending": e.get("next_file"), "restricted": e.get("restricted") if e.get("class") == "browser" else None,
+            "plan": e.get("plan"),
             "findings": _review_warnings(name, e, now) + ([finding("MAP-CRED-009", "WARN", f"'{name}' was rejected and has not been rotated; get a new key and run map-credentials rotate {name}", name)]
                                                        if st_ == "rejected" else [])
                         + ([finding("MAP-CRED-012", "WARN", f"privacy of '{name}' cannot be verified from here", name)] if privacy == "not verifiable here" else [])
@@ -2341,6 +2364,7 @@ def main(argv=None) -> int:
     p.add_argument("--expires", help="the day the service says the token ends (YYYY-MM-DD); runs refuse it after that day")
     p.add_argument("--also-hosts", default="", help="3.2.0: exact hosts (comma-separated) this credential may also be sent to")
     p.add_argument("--no-adopt", action="store_true", help="3.2.0: a family credential (earthdata) does not take over the per-host credentials' token")
+    p.add_argument("--plan", choices=PLANS, help="5.21.4: the key's plan as you hold it with the provider (paid lifts a tile provider's print cap to the tier's)")
     p = sub.add_parser("check")
     p.add_argument("name")
     p.add_argument("--probe", action="store_true")
@@ -2381,7 +2405,7 @@ def main(argv=None) -> int:
                 res = services(store.entries(), include_keyless=a.keyless)
             elif a.op == "add":
                 res = add(store, a.name, cls=a.cls, restricted=a.confirm_restricted, host=a.host, inject=a.inject, kind=a.kind, review_after=a.review_after, expires=a.expires,
-                          also_hosts=a.also_hosts or None, adopt=not a.no_adopt)
+                          also_hosts=a.also_hosts or None, adopt=not a.no_adopt, plan=a.plan)
             elif a.op == "check":
                 res = check(store, a.name, probe=a.probe, probe_host=a.confirm_probe, fix=a.fix)
             elif a.op == "rotate":

@@ -162,8 +162,12 @@ def locale_finding(plan, sb_info: dict | None = None) -> list[dict]:
                                                                            if sb_info and sb_info.get("units_reason") else ""),
             "detail": {"country": iso, "locale": loc, "units": (sb_info or {}).get("units")}}]
     mixed = (sb_info or {}).get("units_mixed") or []
+    if (sb_info or {}).get("bar_hidden"):
+        mixed = []                                    # 5.21.4 (run day 7, item 20): no scale bar, no units to disagree about
     if mixed:
         named = [(country(c) or {}).get("name") or c for c in mixed]       # 1.13.0: Canada, not CA (which reads as California)
+        if len(named) > 4:                            # 5.21.4: a world map listed every country on Earth
+            named = named[:3] + [f"{len(named) - 3} more countries"]
         out.append({"id": "MAP-LOC-002", "severity": "WARN",
                     "message": (f"the window also covers {', '.join(named)}, which use{'s' if len(mixed) == 1 else ''} other distance units; the scale bar "
                                 f"is in {sb_info['units']}, the units of the country under the centre (set elements.scale_bar.units to choose)"),

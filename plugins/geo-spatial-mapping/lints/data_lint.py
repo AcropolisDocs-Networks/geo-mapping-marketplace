@@ -443,7 +443,9 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
     if scale_bar:
         if c.is_geographic:
             out.append(finding("MAP-CRS-003", "BLOCK", f"a scale bar cannot be valid in {c.name}: its units are degrees, whose length changes with latitude. Use a projected CRS"))
-        elif ce.is_web_mercator(c):
+        elif ce.is_web_mercator(c) and not has_tiles:
+            # 5.21.4 (run day 7, item 21): under a tile basemap Web Mercator is the tiles' own, not a choice, and the build measures the bar's
+            # variation over the window itself (map_render, MAP-CRS-003 with the percentage); this general line said it a second time
             out.append(finding("MAP-CRS-003", "WARN", "in Web Mercator, scale varies with latitude by a factor of 1/cos(latitude); the scale bar must be computed at the map's centre latitude and say so"))
     datums = {ce._crs(x).datum.name for x in (layer_crs or []) if x is not None and ce._crs(x).datum} | ({c.datum.name} if c.datum else set())
     if len(datums) > 1 and not datum_transforms_declared:

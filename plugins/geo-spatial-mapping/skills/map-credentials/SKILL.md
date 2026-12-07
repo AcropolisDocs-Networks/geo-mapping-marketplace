@@ -95,6 +95,9 @@ python3 "$GMAP_ROOT/scripts/modules.py" read credential-broker        # any modu
   need it is refused (MAP-CRED-011), with the alternatives: the bundled basemap, a PMTiles file, or a browser key.
 - `browser`: a tile key the provider designs to be public (MapTiler, CARTO), restricted by the person to their web site's domain in the
   provider's dashboard. Only then `add NAME --class browser --confirm-restricted`. It may go into a page (MAP-WEB-003 reminds them it is visible).
+- **A paid plan** (5.21.4): `add NAME --plan paid` records, on the person's word only, that the key is on a paid plan (`--plan free` undoes it).
+  A tile provider whose terms do not allow bulk use (Thunderforest) gets a quarter of the tier's print cap with a free or unmarked key (6 tiles
+  on T1) and the tier's full cap with a paid one (25 on T1, 100 on T2); its plan's monthly allowance still applies. `status` lists the plan.
 
 ## After a rejection (MAP-CRED-008)
 

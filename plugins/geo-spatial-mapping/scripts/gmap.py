@@ -1177,6 +1177,30 @@ def csv_points(path: Path) -> dict | None:
     return None
 
 
+def _raster_out_of_zip(p: Path) -> Path:
+    """5.21.4 (run day 7, item 20): a zip that holds one GeoTIFF and no vector data (GPW v4's downloads, an elevation tile) is unpacked beside
+    itself once and the GeoTIFF is the file; it was "kind not read" and compose stopped. Any other zip is left to geo_io as before."""
+    import zipfile
+    if p.suffix.lower() != ".zip":
+        return p
+    try:
+        with zipfile.ZipFile(p) as z:
+            names = [n for n in z.namelist() if not n.endswith("/")]
+            tifs = [n for n in names if n.lower().endswith((".tif", ".tiff"))]
+            vec = [n for n in names if n.lower().endswith((".shp", ".gpkg", ".geojson", ".json", ".kml", ".csv", ".parquet", ".fgb", ".gpx"))]
+            if len(tifs) != 1 or vec:
+                return p
+            dst = p.parent / Path(tifs[0]).name
+            info = z.getinfo(tifs[0])
+            if not (dst.is_file() and dst.stat().st_size == info.file_size):
+                import shutil
+                with z.open(tifs[0]) as src, open(dst, "wb") as out_:
+                    shutil.copyfileobj(src, out_)
+            return dst
+    except (zipfile.BadZipFile, OSError):
+        return p
+
+
 def _kind_of_file(path: Path, layer: str | None = None) -> str | None:
     if path.suffix.lower() in (".tif", ".tiff", ".vrt"):
         return "raster"
@@ -1383,6 +1407,7 @@ def cmd_data(a) -> int:
             raise JobError(f"{a.path} is not a file here")
         if not (a.source and a.license):
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
+        p = _raster_out_of_zip(p)                          # 5.21.4 (run day 7, item 20): GPW's GeoTIFF arrives zipped
         item = {"name": name, "door": "the person's file", "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer), "provenance": {"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()}, "at": now()}
         if any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):

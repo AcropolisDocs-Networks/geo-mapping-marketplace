@@ -121,15 +121,34 @@ def sentence_case_off(s: str) -> bool:
     return len(caps) >= 3 and len(caps) >= 0.6 * max(1, len([w for w in ws if w.lower() not in MINOR]))
 
 
+PLACE_PREPS = {"from", "to", "in", "at", "near", "across", "around", "along", "through", "between", "into", "beyond", "outside", "via",
+               "toward", "towards", "of", "on"}
+BREAKS = PLACE_PREPS | {"down", "up", "over", "under", "above", "below", "past", "off", "and", "or", "by", "with", "for", "every", "some", "any",
+                        "many", "few", "other", "several", "both", "our", "their", "your", "these", "those"}
+
+
 def sentence_case(s: str) -> str:
     """A suggested sentence-case subtitle: the first word as written; a later word that is only capitalized (Public, Hotspots) is lowered;
-    acronyms, mixed-case names (LinkNYC, Wi-Fi), words with digits and the NAMES are kept."""
+    acronyms, mixed-case names (LinkNYC, Wi-Fi), words with digits and the NAMES are kept. 5.21.4 (run day 6, items 16, 18): a capitalized
+    word right after a place preposition, and the capitalized words that run on from it, read as a place name and are kept ("from Edinburgh
+    Castle down to Holyrood", not "from edinburgh castle down to holyrood"); an all-caps line is read as Title Case first."""
+    if all_caps(s):
+        s = " ".join(w if any(c.isdigit() for c in w) else w[:1] + w[1:].lower() for w in s.split(" "))
     ws = s.split(" ")
     out = ws[:1]
+    in_name = False
+    after_prep = (re.sub(r"[^a-z]", "", ws[0].lower()) in PLACE_PREPS) if ws else False
     for w in ws[1:]:
         core = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", w)
+        low = core.lower()
         simple = core[:1].isupper() and core[1:].islower() and core.isalpha()
-        out.append(w.replace(core, core.lower()) if simple and core not in NAMES else w)
+        if simple and low not in BREAKS and low not in STOP and (after_prep or in_name):
+            out.append(w)                                 # a place name: kept as written
+            in_name, after_prep = True, False
+        else:
+            out.append(w.replace(core, low) if simple and core not in NAMES else w)
+            in_name = False
+            after_prep = low in PLACE_PREPS or (after_prep and low in ("the", "a", "an"))    # "in the Valais"
     return " ".join(out)
 
 

@@ -278,14 +278,26 @@ def elements_to_layers(doc: dict, top_tags: int = 24) -> dict:
     return rows_to_layers(rows, top_tags)
 
 
+# 5.21.4 (run day 7, item 21): contact tags name or reach a person (a hut's warden, a private phone): they are not kept, as a column or in `tags`.
+# The place's own website stays. A map plugin draws places, not people (the rule against private individuals' details on maps).
+PERSONAL_TAG = re.compile(r"^(?:(?:contact:)?(?:phone|mobile|fax|email|whatsapp|telegram|viber|sms)|contact_person|contact:person|operator:(?:phone|email)"
+                          r"|(?:addr:)?(?:flats|unit)|name:(?:owner|person)|owner:(?:phone|email))(?::.*)?$", re.I)
+
+
+def drop_personal(tags: dict) -> dict:
+    return {k: v for k, v in (tags or {}).items() if not PERSONAL_TAG.match(str(k))}
+
+
 def rows_to_layers(rows: dict, top_tags: int = 24) -> dict:
     """{"points" | "lines" | "polygons": [{osm_type, osm_id, tags, geometry}]} -> GeoDataFrames: the commonest tags as columns, every tag in `tags`
-    (JSON). Shared by the Overpass answer and a Geofabrik extract (geofabrik.py), so a layer reads the same from either."""
+    (JSON). Shared by the Overpass answer and a Geofabrik extract (geofabrik.py), so a layer reads the same from either. 5.21.4: personal contact
+    tags (phone, email, contact_person ...) are dropped first."""
     import geopandas as gpd
     out = {}
     for kind, rs in rows.items():
         if not rs:
             continue
+        rs = [{**r, "tags": drop_personal(r.get("tags"))} for r in rs]
         counts: dict[str, int] = {}
         for r in rs:
             for k in r["tags"]:

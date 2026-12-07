@@ -290,6 +290,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
         vmax = float(np.nanmax(vals[ok])) if ok.any() else 1.0
     feats = []
     cols = {c: gdf[c].tolist() for c in keep if c in gdf.columns}
+    shown = set(pop["fields"]) - {time_field, label_field} - set(extra_fields or [])      # 5.21.4: the popup's fields, rounded for reading
     hl = np.asarray(l.highlight, dtype=bool) if getattr(l, "highlight", None) is not None and len(l.highlight) == len(gdf) else None
     # 2.0.0: the story chapters this feature stands out in, as ",0,2," (a text the page's filters can search, in a GeoJSON layer and a tiled one)
     chl = {int(k): np.asarray(m, dtype=bool) for k, m in (getattr(l, "chapter_hl", None) or {}).items() if len(m) == len(gdf)}
@@ -335,7 +336,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
                 g = g.simplify(tol, preserve_topology=True)
                 if g.is_empty:
                     continue
-        props = {c: jsonable(cols[c][i]) for c in cols}
+        props = {c: (popup_number(cols[c][i]) if c in shown else jsonable(cols[c][i])) for c in cols}
         if l.cls is not None and assigned is not None and i < len(assigned):
             ci = int(assigned[i])
             props["_c"] = plan.tokens["no_data"] if ci < 0 else l.colors[ci]
@@ -878,6 +879,27 @@ def legend_block_html(block: dict, hidden: bool = False) -> str:
     return f'{head}<ul>{rows}</ul>{note}</section>'
 
 
+def nice_number(v: float) -> float:
+    """5.21.4 (run day 7, item 21): the round number nearest v among 1, 2, 2.5 and 5 times a power of ten (the legend's middle circle read
+    "35.2" beds, the geometric mean of 8 and 155)."""
+    import math
+    if not v or not math.isfinite(v) or v <= 0:
+        return v
+    e = 10 ** math.floor(math.log10(v))
+    return min((m * e for m in (1, 2, 2.5, 5, 10)), key=lambda c: abs(math.log(c / v)))
+
+
+def popup_number(v):
+    """5.21.4 (items 19, 21): a measured number in a popup at the precision a reader uses ("Area m2 155.37596" -> 155.4); whole numbers and
+    text are left as they are."""
+    import math
+    v = jsonable(v)
+    if isinstance(v, float) and math.isfinite(v) and not float(v).is_integer():
+        a = abs(v)
+        return round(v) if a >= 1000 else round(v, 1) if a >= 1 else float(f"{v:.3g}")
+    return v
+
+
 def proportional_block(l, vmax: float, px: dict, color: str, stroke: str) -> dict:
     import numpy as np
     vals = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
@@ -885,10 +907,12 @@ def proportional_block(l, vmax: float, px: dict, color: str, stroke: str) -> dic
     if not len(vals):
         return {}
     lo, hi = float(vals.min()), float(vals.max())
-    mid = (lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2
+    mid = nice_number((lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2)
+    if not lo < mid < hi:
+        mid = (lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2
 
     def fmt(v):
-        return f"{v:,.0f}" if v >= 100 else f"{v:,.3g}"
+        return f"{v:,.0f}" if v >= 100 or float(v).is_integer() else f"{v:,.3g}"
     items = [{"label": fmt(v), "shape": "circle", "size_mm": 2 * max(px["min_r"], px["max_r"] * (v / hi) ** 0.5) / 3.78, "fill": color, "stroke": stroke} for v in (lo, mid, hi)]
     title = (l.spec.get("legend") or {}).get("title") or l.title
     return {"layer": l.id, "title": title, "kind": "proportional", "items": items}

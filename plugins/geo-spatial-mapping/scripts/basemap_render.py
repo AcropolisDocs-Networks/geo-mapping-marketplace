@@ -213,7 +213,9 @@ def spec_extent(spec_path, inset: str | None = None):
             "audience": plan.spec.get("audience") or "external", "spec": spec0, "display_crs": plan.crs if own else "EPSG:3857"}
 
 
-def provider_rules(entry: dict, tier: str, source_kind: str) -> tuple[int, list[dict]]:
+def provider_rules(entry: dict, tier: str, source_kind: str, paid: bool = False) -> tuple[int, list[dict]]:
+    """The tile cap and the provider's terms findings. 5.21.4 (the owner's decision of 2026-12-07): a key the person marked paid
+    (map-credentials add NAME --plan paid) gets the tier's full cap; a free or unmarked key of a provider without bulk use keeps a quarter."""
     fs: list[dict] = []
     pr = entry.get("provider") or {}
     lic = entry.get("license") or {}
@@ -224,10 +226,27 @@ def provider_rules(entry: dict, tier: str, source_kind: str) -> tuple[int, list[
         if pr.get("cache_ok") is False:
             fs.append(finding("MAP-WEB-011", "WARN", f"{entry.get('title')}: its terms do not allow caching, so tiles are fetched each time and no cache is kept"))
         if not pr.get("bulk_ok", lic.get("bulk_ok", False)):
-            cap = max(1, cap // BULK_FACTOR)
-            fs.append(finding("MAP-WEB-011", "INFO", f"{entry.get('title')} does not allow bulk use, so the tile cap is {cap} (a few tiles for one map, not a download of an area)"))
+            if paid:
+                fs.append(finding("MAP-WEB-011", "INFO", f"{entry.get('title')}: your key is marked paid, so the tile cap is the tier's {min(cap, HARD_CAP)} "
+                                                         "(a free or unmarked key gets a quarter of it); its plan's monthly tile allowance still applies"))
+            else:
+                cap = max(1, cap // BULK_FACTOR)
+                fs.append(finding("MAP-WEB-011", "INFO", f"{entry.get('title')} does not allow bulk use, so the tile cap is {cap} (a few tiles for one map, not a download "
+                                                         "of an area); a paid key lifts it to the tier's: map-credentials add <name> --plan paid"))
         fs.append(finding("MAP-WEB-011", "WARN", f"check the current terms of {entry.get('title')} before this map is published; a static image of their tiles is a use their usage policy may limit", entry.get("id")))
     return min(cap, HARD_CAP), fs
+
+
+def _key_is_paid(entry: dict | None) -> bool:
+    """5.21.4: whether the person marked this provider's registered key paid (credentials.plan_of)."""
+    if not entry:
+        return False
+    try:
+        import credentials as cr
+        block = tr.credential_block(entry)
+        return bool(block) and cr.plan_of(block.get("name")) == "paid"
+    except Exception:  # noqa: BLE001 - no credential folder here: no paid key
+        return False
 
 
 def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max_tiles: int | None = None, zoom: int | None = None, source: str | None = None,
@@ -296,7 +315,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
     min_zoom = int(src_info.get("min_zoom") or pr.get("min_zoom") or 0)
     label_px = float(pr.get("label_px") or TILE_LABEL_PX)
     labels = pr.get("labels") if isinstance(pr.get("labels"), bool) else None
-    cap, rf = provider_rules(entry or {}, tier, kind)
+    cap, rf = provider_rules(entry or {}, tier, kind, paid=_key_is_paid(entry))
     fs += rf
     if blocked(fs):
         return {"ok": False, "findings": fs}

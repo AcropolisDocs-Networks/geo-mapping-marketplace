@@ -357,7 +357,7 @@ def credentials_services(include_keyless: bool = False) -> dict:
 @mcp.tool()
 @st.masked
 def credentials_add(name: str, credential_class: str = "", confirm_restricted: bool = False, host: str = "", inject: str = "", kind: str = "", expires: str = "",
-                    also_hosts: str = "", adopt: bool = True) -> dict:
+                    also_hosts: str = "", adopt: bool = True, plan: str = "") -> dict:
     """Register a credential and create its EMPTY private file in the person's credential folder (the folder too, made private). For a service the library
     knows (any name credentials_services lists, or one of its aliases) the host and how the key is sent come from the library; otherwise give host= and inject=
     (query:NAME, header:NAME, header:NAME:PREFIX for a scheme word before the key such as header:Authorization:OAuth, bearer, basic, or path when the key sits
@@ -368,8 +368,9 @@ def credentials_add(name: str, credential_class: str = "", confirm_restricted: b
     (comma-separated) a credential may also be sent to.
     credential_class=browser is for tile keys only and needs confirm_restricted=true once the person has restricted the key
     to their domain. Returns the file path for the person to open in their own editor and paste the key into, and the sign-up address. Never ask for the
-    key; a key typed into the chat is not used."""
-    return st.credentials_add(name, credential_class, confirm_restricted, host, inject, kind, expires, also_hosts=also_hosts, adopt=adopt)
+    key; a key typed into the chat is not used.
+    plan=paid|free (5.21.4) records the plan the person holds the key on, only on their word: a paid tile key gets the tier's full print cap."""
+    return st.credentials_add(name, credential_class, confirm_restricted, host, inject, kind, expires, also_hosts=also_hosts, adopt=adopt, plan=plan)
 
 @mcp.tool()
 @st.masked

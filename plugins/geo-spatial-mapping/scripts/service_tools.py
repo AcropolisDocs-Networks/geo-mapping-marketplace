@@ -842,10 +842,10 @@ def credentials_services(include_keyless: bool = False, store=None) -> dict:
 
 
 def credentials_add(name: str, credential_class: str = "", confirm_restricted: bool = False, host: str = "", inject: str = "", kind: str = "", expires: str = "",
-                    store=None, also_hosts: str = "", adopt: bool = True) -> dict:
+                    store=None, also_hosts: str = "", adopt: bool = True, plan: str = "") -> dict:
     import credentials as cr
     return _cred_result(cr.add(store or cred_store(), name, cls=credential_class or None, restricted=bool(confirm_restricted), host=host or None, inject=inject or None,
-                               kind=kind or None, expires=expires or None, also_hosts=also_hosts or None, adopt=bool(adopt)))
+                               kind=kind or None, expires=expires or None, also_hosts=also_hosts or None, adopt=bool(adopt), plan=plan or None))
 
 
 def credentials_check(name: str, probe: bool = False, confirm_probe: str = "", fix: bool = False, store=None, http=None) -> dict:

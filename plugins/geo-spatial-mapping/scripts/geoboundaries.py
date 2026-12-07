@@ -31,7 +31,12 @@ import gmap_common as gc  # noqa: E402
 
 API = "https://www.geoboundaries.org/api/current/gbOpen/{iso3}/{adm}/"
 LEVELS = ("ADM0", "ADM1", "ADM2", "ADM3", "ADM4")
-OPEN = re.compile(r"(?i)\bCC0\b|public domain|creative commons attribution 4\.0|\bCC[ -]BY[ -]4\.0\b|open data commons public domain|\bPDDL\b")
+# 5.21.4 (run day 6, item 16): the national open government licences that ask only for attribution, as CC BY 4.0 does: the UK's Open
+# Government Licence v3.0 (geoBoundaries GBR ADM2 was refused for a locator), Canada's OGL, France's Licence Ouverte 2.0 (Etalab), Germany's
+# Datenlizenz Deutschland Namensnennung 2.0
+OPEN = re.compile(r"(?i)\bCC0\b|public domain|creative commons attribution 4\.0|\bCC[ -]BY[ -]4\.0\b|open data commons public domain|\bPDDL\b"
+                  r"|open government licen[cs]e(?:\s*v?(?:ersion)?\s*3(?:\.0)?|\s*-\s*canada)|\bOGL[ -]?(?:UK[ -]?)?v?3(?:\.0)?\b"
+                  r"|licence ouverte(?:\s*/\s*open licen[cs]e)?\s*(?:v(?:ersion)?\s*)?2(?:\.0)?|etalab[ -]2\.0|dl-de/by-2-0|datenlizenz deutschland.{0,12}namensnennung")
 ODBL = re.compile(r"(?i)\bODbL\b|open database licen[cs]e")      # 5.20.0 (run day 2, item 1): share-alike, taken like OSM
 ODBL_NAME = "ODbL-1.0"
 ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
