@@ -1082,6 +1082,11 @@ def main(argv=None) -> int:
                 print(json.dumps(run_card(e, a.variant, a.level), indent=2))
                 return gc.EXIT_OK
             store = cr.Store(a.credentials_dir) if a.credentials_dir else None
+            # 5.21.7 (run day 8, item 22): read's options given to fetch were ignored without a word; fetch keeps the whole file in the cache
+            unused = [f"--{k}" for k in ("bbox", "out", "layer", "placetype") if getattr(a, k, None)]
+            if a.op == "fetch" and unused:
+                print(f"ref_fetch: {', '.join(unused)} {'is' if len(unused) == 1 else 'are'} for read; fetch puts the whole file in the cache. "
+                      f"Then cut it: ref_fetch.py read {a.id} {' '.join(u + '=...' for u in unused)}", file=sys.stderr)
             print(json.dumps(vs.clean(fetch_entry(a.id, a.variant, a.level, a.refresh, store=store)), indent=2, default=str))
             return gc.EXIT_OK
         except FetchError as ex:

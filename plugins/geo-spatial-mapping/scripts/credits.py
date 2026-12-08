@@ -171,6 +171,18 @@ def items(plan) -> list[Item]:
     out += [basemap_item({"entry": e, "kind": "hillshade"}) for b in plan.basemap if b.get("kind") == "hillshade" for e in b.get("extra_entries") or []]
     out += [layer_item(l, "context") for l in layers if l.role == "context"]
     out += [basemap_item({"entry": e, "kind": "names"}) for e in getattr(plan, "_name_entries", None) or []]     # 3.1.0: GeoNames towns a message named
+    # 5.21.7 (run day 8): names another render of the same map drew (a camera tour's stops) are credited on the one footer the tour shows
+    seen_ids = {str(e.get("id")) for e in getattr(plan, "_name_entries", None) or [] if isinstance(e, dict)}
+    also = (((plan.spec or {}).get("elements") or {}).get("source_note") or {}).get("also_entries") or []
+    if also:
+        import map_plan as mp
+        for eid in also:
+            if str(eid) in seen_ids:
+                continue
+            try:
+                out.append(basemap_item({"entry": mp.library_entry(str(eid)), "kind": "names"}))
+            except Exception:  # noqa: BLE001
+                pass
     return [i for i in out if i]
 
 

@@ -206,6 +206,12 @@ def spec_extent(spec_path, inset: str | None = None):
     # 5.21.6 (run day 8, item 23): a window padded past 180 degrees (Kamchatka on a slide) came back wrapped (-177 to 139) and the build
     # refused the prepared tiles as not covering the map; longitude is read straight off Web Mercator x, unwrapped
     lo_ = [math.degrees(float(x) / 6378137.0) for x in (win[0], win[2])]
+    if lo_[1] - lo_[0] >= 360.0:
+        # 5.21.7 (run day 8, item 23; the owner's decision of 2026-12-08, Esri for print): a world sheet wider than the world in Web Mercator (±252 degrees on
+        # letter landscape) was read back wrapped to ±108, so the build refused the prepared Esri tiles; the window is the whole world, once
+        half = 20037508.342789244
+        win = (max(float(win[0]), -half), float(win[1]), min(float(win[2]), half), float(win[3]))
+        lo_ = [-180.0, 180.0]
     rect = lo.rect_of(plan.tpl["map"])
     dpi = float(spec0.get("export", {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 150)
     width = float(rect.w)
@@ -216,7 +222,7 @@ def spec_extent(spec_path, inset: str | None = None):
             "audience": plan.spec.get("audience") or "external", "spec": spec0, "display_crs": plan.crs if own else "EPSG:3857"}
 
 
-def provider_rules(entry: dict, tier: str, source_kind: str, paid: bool = False) -> tuple[int, list[dict]]:
+def provider_rules(entry: dict, tier: str, source_kind: str, paid: bool = False, audience: str | None = None) -> tuple[int, list[dict]]:
     """The tile cap and the provider's terms findings. 5.21.4 (the owner's decision of 2026-12-07): a key the person marked paid
     (map-credentials add NAME --plan paid) gets the tier's full cap; a free or unmarked key of a provider without bulk use keeps a quarter."""
     fs: list[dict] = []
@@ -236,7 +242,8 @@ def provider_rules(entry: dict, tier: str, source_kind: str, paid: bool = False)
                 cap = max(1, cap // BULK_FACTOR)
                 fs.append(finding("MAP-WEB-011", "INFO", f"{entry.get('title')} does not allow bulk use, so the tile cap is {cap} (a few tiles for one map, not a download "
                                                          "of an area); a paid key lifts it to the tier's: map-credentials add <name> --plan paid"))
-        fs.append(finding("MAP-WEB-011", "WARN", f"check the current terms of {entry.get('title')} before this map is published; a static image of their tiles is a use their usage policy may limit", entry.get("id")))
+        # 5.21.7 (run day 8, item 23): an internal map is not published; the reminder is INFO there
+        fs.append(finding("MAP-WEB-011", "INFO" if audience == "internal" else "WARN", f"check the current terms of {entry.get('title')} before this map is published; a static image of their tiles is a use their usage policy may limit", entry.get("id")))
     return min(cap, HARD_CAP), fs
 
 
@@ -318,7 +325,7 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
     min_zoom = int(src_info.get("min_zoom") or pr.get("min_zoom") or 0)
     label_px = float(pr.get("label_px") or TILE_LABEL_PX)
     labels = pr.get("labels") if isinstance(pr.get("labels"), bool) else None
-    cap, rf = provider_rules(entry or {}, tier, kind, paid=_key_is_paid(entry))
+    cap, rf = provider_rules(entry or {}, tier, kind, paid=_key_is_paid(entry), audience=audience)
     fs += rf
     if blocked(fs):
         return {"ok": False, "findings": fs}

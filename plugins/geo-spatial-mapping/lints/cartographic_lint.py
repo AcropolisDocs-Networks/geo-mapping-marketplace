@@ -358,7 +358,8 @@ def check_009(plan, report) -> list[dict]:
     # of them is the point) BLOCKs, any other WARNs
     outcome = str(((getattr(plan, "spec", None) or {}).get("outcome")) or "")
     for lid, (n_out, n) in ((report or {}).get("subject_outside") or {}).items():
-        sev = "BLOCK" if outcome == "inventory" else "WARN"
+        # 5.21.7 (run day 8, item 22): an explore page set to a box on purpose (Reykjanes of all Iceland's towns) pans to the rest; a note there
+        sev = "BLOCK" if outcome == "inventory" else ("INFO" if outcome == "explore" and _set_frame(plan) else "WARN")
         out.append(finding("MAP-CART-009", sev, f"layer '{lid}': {n_out} of its {n} points fall outside the map frame and are not drawn; widen the extent "
                            "(or extent: {mode: fit_layers}) so the map shows what it says it shows", {"layer": lid, "outside": n_out, "of": n}))
     return out

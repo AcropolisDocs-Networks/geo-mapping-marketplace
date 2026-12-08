@@ -427,6 +427,10 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
         d = _decimals_exact(edges if method == "pretty" else edges[1:-1])
     else:                                    # fine enough that rounding moves a break by under a hundredth of a class width
         d = max(_decimals_needed(edges), min(4, max(0, math.ceil(-math.log10(span / (max(len(edges) - 1, 1) * 100))))))
+        # 5.21.7 (run day 8, item 23): magnitudes kept to one decimal were labelled "6.400-7.100"; a break is never shown finer than the
+        # data itself is written, unless the classes need it to stay apart
+        data_d = _decimals_exact([float(v) for v in np.unique(x)[:5000]])
+        d = max(_decimals_needed(edges), min(d, data_d))
     # Snap the interior edges to the shown precision so a label states exactly which values it holds.
     # Whole-number data: ceil keeps every value in the class it was already in.
     if method == "discrete" and not res.integer_data and fmt.decimals is None:

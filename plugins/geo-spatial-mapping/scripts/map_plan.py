@@ -2560,6 +2560,11 @@ def _colors_taken(plan: Plan) -> set:
     return used
 
 
+def _ml_ground(t: dict) -> str:
+    """5.21.7: map_look.ground_kind under another name, for a function that imports map_look itself further down."""
+    return map_look.ground_kind(t)
+
+
 def assign_palette(plan: Plan) -> None:
     """Every line or point layer that names no color gets the next brand palette color no other layer shows, so two layers never share a
     color by accident and the whole categorical palette is used before any color repeats. Layers that name a color keep it; classified,
@@ -3122,6 +3127,12 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             # 5.21.5 (run day 7 TODO, item 19): classification.reverse is read as palette.reverse (the message check told the person
             # to "reverse the ramp", and the key they reached for was not read on a choropleth)
             colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor)["colors"]
+            if l.kind == "point" and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
+                # 5.21.7 (run day 8, items 22-24): classed points on a light map drew their lowest class in the ramp's palest tint, the colour
+                # of the land and the sea under them (key contrast 2.26, "Under 5" unseen); points take the ramp one step short of its palest
+                rev = bool(pal.get("reverse") or c.get("reverse"))
+                more = cf.palette(t, pk, res.k + 1, rev, anchor=anchor)["colors"]
+                colors = more[:-1] if rev else more[1:]
         except cf.ClassifyError as ex:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
@@ -3292,7 +3303,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         elif l.legend_block and l.legend_block["kind"] in ("classes", "categories") and (ly.get("legend") or {}).get("swatch") == "line":
             # classed lines keyed as line samples (line of sight: clear and obstructed), not as boxes (M12)
             # 5.11.0 (A7, eval READ-2): a class keyed as a line is at least 1.0 mm wide, so a pale class and a dark one can be told apart
-            l.legend_block = {**l.legend_block, "kind": "lines", "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": max(LINE_CLASS_KEY_MM, l.stroke_w_mm)}
+            # 5.21.7 (run day 8, item 24): the key keeps the line's dash (a modelled route was keyed as a solid line)
+            dash_ = dash_array(sym["dash"]) if sym.get("dash") else None
+            l.legend_block = {**l.legend_block, "kind": "lines", "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": max(LINE_CLASS_KEY_MM, l.stroke_w_mm),
+                                                                            **({"dash": it.get("dash") or dash_} if (it.get("dash") or dash_) else {})}
                                                                            for it in l.legend_block["items"]]}
     else:
         # 1.19.0 (A5): a point reads symbol.fill as well as symbol.color (the dot-density recipe wrote fill and the dots fell
@@ -3854,7 +3868,8 @@ def prepared_tiles(spec: dict, use_tiles: bool, wgs, base: Path | None = None) -
     if (bm.get("style") and rec.get("style") and bm["style"] != rec["style"]):
         return None, [f"the prepared tiles use style '{rec['style']}', not '{bm['style']}' ({hint}); drawing the bundled basemap instead"]
     cb = rec["bbox_wgs84"]
-    if not (cb[0] <= wgs[0] and cb[1] <= wgs[1] and cb[2] >= wgs[2] and cb[3] >= wgs[3]):
+    eps = 1e-6                                           # 5.21.7: a world composite (-180 to 180) covers a world map's -180.0000001
+    if not (cb[0] <= wgs[0] + eps and cb[1] <= wgs[1] + eps and cb[2] >= wgs[2] - eps and cb[3] >= wgs[3] - eps):
         return None, [f"the prepared tiles do not cover this map's extent any more ({hint}); drawing the bundled basemap instead"]
     return rec, []
 

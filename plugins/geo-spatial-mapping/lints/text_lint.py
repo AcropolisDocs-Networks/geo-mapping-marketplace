@@ -213,6 +213,9 @@ def two_ideas(title: str) -> str | None:
         return "a colon"
     if "(" in title:
         return "a parenthesis"
+    # 5.21.7 (run day 8, item 23): "Magnitude 6 and Above", "Ages 65 and Over" are one range, not two clauses
+    if re.search(r"\b\d[\d,.]*\s+and\s+(above|over|up|older|more|higher|greater|below|under|less|younger|lower|after|before)\b", title, re.I):
+        return None
     parts = re.split(r"\s+and\s+", title, flags=re.I)
     if len(parts) == 2 and all(len(_words(p)) >= 3 for p in parts):
         return "'and' between two clauses"

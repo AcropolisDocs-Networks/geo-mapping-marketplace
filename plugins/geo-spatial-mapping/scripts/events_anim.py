@@ -178,6 +178,24 @@ def names_layer(plan, px: tuple[int, int]):
     return out
 
 
+def highlight_label(text: str) -> str:
+    """5.21.7 (run day 8): the legend row for --highlight: "mag 6 and above" for mag>=6, "status: closed" for status=closed."""
+    m = re.match(r"^\s*([^<>=]+?)\s*(>=|<=|=)\s*(.+?)\s*$", str(text or ""))
+    if not m:
+        return "Highlighted"
+    f, op, v = m.group(1).replace("_", " "), m.group(2), m.group(3)
+    return f"{f} {v} and above" if op == ">=" else f"{f} {v} and below" if op == "<=" else f"{f}: {v}"
+
+
+def in_frame(px, win: dict, px_per_mm: float) -> bool:
+    """5.21.7 (run day 8): True when a pixel lies inside the map frame (win["rect_mm"]); events outside it would sit on the credits."""
+    rect = win.get("rect_mm")
+    if not rect:
+        return True
+    x0, y0, x1, y1 = [v * px_per_mm for v in rect]
+    return x0 - 0.5 <= px[0] <= x1 + 0.5 and y0 - 0.5 <= px[1] <= y1 + 0.5
+
+
 def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, colours: dict, counter: str | None, font, date_text,
                at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None, names=None) -> "object":
     """One frame: the base map, every event that has appeared by frame k (popping, rippling or settled), and the counter. 2.1.0: with
@@ -202,7 +220,7 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
         if flash_n and age >= flash_n:
             continue
         fade = 1.0 - age / flash_n if flash_n else 1.0
-        col = colours["hl"] if e["hl"] else colours["event"]
+        col = colours["hl"] if e["hl"] else (e.get("colour") or colours["event"])
         if e["hl"] and age < rip_n:
             for j in range(RIPPLE_RINGS):
                 f = age / rip_n - j * 0.25
@@ -371,7 +389,7 @@ def base_dpi(dpi: float, scale: float) -> int:
 
 
 def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand: str | None, scale: float = 1.0, also: tuple = (),
-               reveal: dict | None = None, legend_off: bool = False):
+               reveal: dict | None = None, legend_off: bool = False, highlight: str | None = None):
     """The map without the event layer (keyed in the legend only), at the size's template and dpi. `also`: more layers keyed in the legend
     only (1.16.0: a timeline's feature layer, drawn by the overlay). -> (RGB image, report, plan, events frame or None, colour, dpi, {id: plan})."""
     gc.ledger_start_lazy("events_anim.build_base")      # 3.4.0 (F-3): a session's own script that imports this leaves a ledger line
@@ -406,6 +424,15 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
             if lp is None or lp.kind != "point":
                 raise EventsError(f"layer '{layer}' must be a point layer that the map draws")
             events_gdf, layer_colour = lp.gdf.copy(), lp.fill
+            # 5.21.7 (run day 8): a classed layer keeps its class colours on the video (one colour per event, the map's own)
+            asg = getattr(lp.cls, "assigned", None) if lp.cls is not None else None
+            if asg is not None and lp.colors and len(asg) == len(events_gdf):
+                events_gdf["_gm_colour"] = [lp.colors[int(a)] if 0 <= int(a) < len(lp.colors) else None for a in asg]
+            if highlight:                                 # 5.21.7: the highlight's colour is keyed in the legend, a row of its own
+                tk_ = plan.tokens
+                lg_ = lay.setdefault("legend", {})
+                lg_["extra"] = list(lg_.get("extra") or []) + [{"label": highlight_label(highlight),
+                                                               "fill": (tk_.get("status") or {}).get("danger") or tk_["emphasis"]}]
         else:
             # 4.1.0: a line or point layer may be keyed in the legend only too (the flow's canals, the masts over moving cells)
             if lp is None or lp.kind not in ("polygon", "line", "point"):
@@ -486,14 +513,16 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     work = Path(tempfile.mkdtemp(prefix="gm-events-"))
     vcfg, fcfg = tl.get("values"), tl.get("flow")
     also = tuple(dict.fromkeys(([feats["layer"]] if feats else []) + ([vcfg["layer"]] if vcfg else []) + ([fcfg["layer"]] if fcfg else [])))
-    base, report, plan, gdf, layer_colour, dpi, extra = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg)
+    base, report, plan, gdf, layer_colour, dpi, extra = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg,
+                                                                   highlight=highlight)
     n = int(frames or max(2, round(duration * fps)))
     intro_f = min(n - 2, round(intro * fps))
     win = report["map_window"]
     small_base, small_key = None, None
     if (tl.get("legend") or {}).get("reduce") and ((report.get("overlays") or {}).get("legend") or {}).get("rect_mm"):
         try:
-            bare, rep_b = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, legend_off=True)[:2]
+            bare, rep_b = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, legend_off=True,
+                                        highlight=highlight)[:2]
         except EventsError:
             bare, rep_b = None, None
         if bare is not None and (rep_b or {}).get("map_window", {}).get("rect_mm") == win.get("rect_mm"):
@@ -512,7 +541,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         from PIL import Image
         return Image.blend(base, small_base, m_)
     ppm = dpi / 25.4
-    events, kind = [], "number"
+    events, kind, clipped = [], "number", 0
     if layer:
         tf = time_field or (plan.spec and next((ly.get("time_field") for ly in plan.spec.get("layers") or [] if ly.get("id") == layer), None))
         if periods and periods not in gdf.columns:
@@ -530,11 +559,16 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         app = appear_frames(times, n, intro_f)
         xs, ys = gdf.geometry.x.to_numpy(), gdf.geometry.y.to_numpy()
         pv = gdf[periods].tolist() if periods else [None] * len(gdf)
+        ec = gdf["_gm_colour"].tolist() if "_gm_colour" in gdf.columns else [None] * len(gdf)
         for i in range(len(gdf)):
             if not (math.isfinite(xs[i]) and math.isfinite(ys[i])):
                 continue
-            events.append({"px": to_px(xs[i], ys[i], win, ppm), "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
-                           "period": pv[i]})
+            px_ = to_px(xs[i], ys[i], win, ppm)
+            if not in_frame(px_, win, ppm):                     # 5.21.7: an event outside the map frame is not drawn over the margins
+                clipped += 1
+                continue
+            events.append({"px": px_, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
+                           "period": pv[i], "colour": _rgb(ec[i]) if ec[i] else None})
     else:
         tf, counter = None, None
     events.sort(key=lambda e: (e["frame"], e["hl"]))                    # highlighted events are drawn over the others of their frame
@@ -637,6 +671,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     props = map_brand.props_for(plan.brand, manifest, "png")["tEXt"]
     comment = "; ".join(f"{k_}: {v}" for k_, v in props.items() if k_ in ("Author", "Accreditation", "BrandPack", "Software"))
     rep = {"ok": True, "frames": n, "fps": fps, "size": list(base.size), "events": len(events), "highlighted": sum(e["hl"] for e in events),
+           "outside_frame": clipped,
            "intro_s": intro_f / fps, "time_field": tf, "files": [], "findings": findings, "frames_dir": str(fdir),
            "pieces": len(pieces.ids) if pieces else 0, "trail": trail,
            "reveal": ({"layer": rv_cfg["layer"], "features": rv.n, "drawn": rv.drawn, "end": rv.counts((n - 1) / fps)} if rv is not None else None),

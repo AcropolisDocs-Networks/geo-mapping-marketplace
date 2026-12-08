@@ -363,8 +363,11 @@ def raster_keys(plan) -> dict:
     return {k: v for k, v in out.items() if v}
 
 
-def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, keys: dict | None = None):
+def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, keys: dict | None = None, also_credit: list | None = None):
     def edit(spec: dict) -> None:
+        if also_credit:                                  # 5.21.7 (run day 8): the stops' names credited on the overlay's footer
+            els_ = spec.setdefault("elements", {})
+            els_["source_note"] = {**(els_.get("source_note") or {}), "also_entries": list(also_credit)}
         for ly in spec.get("layers") or []:              # 5.15.0 (R10): the print map's classes, in every render
             if isinstance(ly, dict) and ly.get("id") in (keys or {}):
                 ly["raster"] = {**(ly.get("raster") or {}), **keys[ly["id"]]}
@@ -381,6 +384,10 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
         else:
             for k in OFF:
                 els[k] = {**(els.get(k) or {}), "on": False}
+            # 5.21.7 (run day 8, item 22): a stop is drawn 1.6 times wider than its view, and leader lines and stacked columns were placed for
+            # that wider sheet; their lines stayed in the picture while the names were drawn for the frame, a fan of lines running out of it.
+            # The tour's names are placed beside their symbols only
+            spec["labels"] = [{**lb, "leaders": False, "stack": False} if isinstance(lb, dict) else lb for lb in spec.get("labels") or []]
         spec.pop("story", None)
         ex = spec.setdefault("export", {})
         ex.pop("px_scale", None)
@@ -388,11 +395,12 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
 
 
 def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None, crs: str | None = None,
-           svg: bool = False, keys: dict | None = None, names_apart: bool = False) -> dict:
+           svg: bool = False, keys: dict | None = None, names_apart: bool = False, also_credit: list | None = None) -> dict:
     """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report}. 5.20.0: `names_apart` builds
     the SVG alone and draws it twice: the map without its names (the png) and the names alone (`names`, see split_names)."""
     import build_map as bm
-    edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"))
+    edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"),
+                 also_credit=also_credit)
 
     def edit2(spec, _e=edit, _dpi=dpi):
         _e(spec)
@@ -743,6 +751,19 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
                              "report it with the MapSpec", gc.EXIT_RUNTIME)
         fs += own_blocks(r["findings"], own_ids, fs)
+    # 5.21.7 (run day 8, items 22 and 24): the footer is the first view's, so names a stop drew from GeoNames went uncredited; when a stop
+    # drew names the first view did not, the overlay is drawn again with those names' sources on its footer
+    def _names_of(rec):
+        return list(((rec.get("report") or {}).get("footer") or {}).get("name_entries") or [])
+    have_n = set(_names_of(first))
+    more_n = [e for r in recs for e in _names_of(r) if e not in have_n]
+    more_n = list(dict.fromkeys(more_n))
+    if more_n:
+        first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True,
+                       also_credit=more_n)
+        overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
+            Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
+        fs.append(finding("MAP-LIC-014", "INFO", f"the tour's footer credits the names the stops drew ({', '.join(more_n)})"))
     imgs = [Image.open(r["png"]).convert("RGB") for r in recs]
     font = _font(600)
     font_r = _font(400)

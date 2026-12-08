@@ -141,6 +141,7 @@ def check_coordinates(gdf) -> list[dict]:
 
 
 ID_LIKE = re.compile(r"(^|_)(id|fid|gid|objectid|geoid|fips|code|key)$", re.I)
+FOREIGN_PREFIX = re.compile(r"^(admin\d*|nearest|parent|to|from|country|state|county|region|province|district|hub|hosp|station)_", re.I)
 
 
 def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = None) -> list[dict]:
@@ -160,6 +161,10 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
             # by thousands of locations) is a category or another layer's key, not this layer's id: a column of 20 values or more that holds
             # fewer than one distinct value in five is not checked
             if d and not id_field and len(vals) >= 20 and vals.nunique() < 0.2 * len(vals):
+                continue
+            # 5.21.7 (run day 8, item 22): GeoNames' admin1_code and admin2_code and a nearest op's nearest_id (several towns share a hospital)
+            # name another thing's key, not this layer's id, and are not checked
+            if d and not id_field and FOREIGN_PREFIX.match(str(c)):
                 continue
             if d:
                 out.append(finding("MAP-DATA-005", "WARN", f"'{c}' has {d} duplicated value(s) across {len(gdf)} features", c))

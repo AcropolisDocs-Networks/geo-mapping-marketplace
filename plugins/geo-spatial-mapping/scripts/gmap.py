@@ -452,8 +452,44 @@ def kept_on_replace(jid: str) -> dict:
     return {"data": keep, "replaced": {"at": now(), "created": old.get("created"), "data_kept": len(keep)}}
 
 
+def brief_update(a) -> int:
+    """5.21.7 (run day 8, items 22 and 24): `brief --update` changes the open job's words (message, title, subtitle, tagline) and keeps its
+    choices, data and MapSpec; --replace started the job again and compose then refused the job's own map.yaml."""
+    job = load(getattr(a, "job", None) or getattr(a, "id", None))
+    b = job["brief"]
+    changed = []
+    if a.message:
+        if len(a.message.split()) < 4:
+            raise JobError('--message is one full sentence: what should the reader take from this map?')
+        b["message"] = a.message.strip()
+        changed.append("message")
+    sup = set(b.get("supplied") or [])
+    for k in ("title", "subtitle", "tagline"):
+        mine, theirs = getattr(a, k, None), getattr(a, f"{k}_supplied", None)
+        if theirs:
+            b[k] = theirs
+            sup.add(k)
+            changed.append(k)
+        elif mine:
+            b[k] = mine
+            sup.discard(k)
+            changed.append(k)
+    if not changed:
+        raise JobError("brief --update changes the message, title, subtitle or tagline: give one of --message, --title, --subtitle, --tagline")
+    b["supplied"] = sorted(sup)
+    log(job, "brief", "the brief's " + ", ".join(changed) + " changed (--update)")
+    save(job)
+    L = [f"Job {job['id']}: the brief's {', '.join(changed)} changed; its choices, data and MapSpec are kept", f"  message: {b['message']}"]
+    if job.get("spec"):
+        L.append("  compose again to carry the words into the MapSpec (its design choices are kept): gmap.py compose")
+    out(L)
+    return gc.EXIT_OK
+
+
 def cmd_brief(a) -> int:
     import themes
+    if getattr(a, "update", False):
+        return brief_update(a)
     if not a.message or len(a.message.split()) < 4:
         raise JobError('a brief needs --message "<one full sentence: what should the reader take from this map?>"')
     idoc = policy.intent_doc(a.intent)
@@ -518,7 +554,8 @@ def cmd_brief(a) -> int:
             needs.append({"theme": name, "asked_as": n, "status": "open"})
     jid = job_id_for(a.id, brief)
     if (job_dir(jid) / "job.json").is_file() and not a.replace:
-        raise JobError(f"a job '{jid}' is already here: gmap.py status shows it; --replace starts it again, --id names another")
+        raise JobError(f"a job '{jid}' is already here: gmap.py status shows it; --update changes its words and keeps its choices, "
+                       "--replace starts it again, --id names another")
     kept = kept_on_replace(jid) if a.replace else {}
     w = where(a.computer)
     job = {"id": jid, "created": now(), "plugin_version": _version(), "step": "brief", "where": w, "brief": brief, "asks": asks, "needs": needs,
@@ -932,6 +969,34 @@ def _need(job: dict, name: str) -> dict:
         if n["theme"] == name or n.get("asked_as") == name:
             return n
     raise JobError(f"no need '{name}' in this job (needs: {', '.join(n['theme'] for n in job['needs']) or 'none'})")
+
+
+def derived_source(label: str, sources) -> str:
+    """5.21.7 (run day 8, items 22 and 24): "Derived (flow_lines) from Derived (hospitals) from OpenStreetMap" read as a chain of the session's
+    own steps; the credit is the first-hand sources, each once: "Derived (flow_lines) from OpenStreetMap"."""
+    firsts = []
+    for src in sources:
+        txt = str(src or "")
+        while True:
+            m = re.match(r"^Derived \([^)]*\) from (.+)$", txt)
+            if not m:
+                break
+            txt = m.group(1)
+        for part in re.split(r" and (?=[A-Z0-9©])", txt):
+            if part and part not in firsts:
+                firsts.append(part)
+    return f"Derived ({label}) from " + " and ".join(firsts) if firsts else f"Derived ({label})"
+
+
+def merged_licence(lics) -> str:
+    """5.21.7: the licences of several inputs, each once ("ODbL 1.0; ODbL 1.0; CC BY 4.0" was printed with a licence twice)."""
+    out = []
+    for x in lics:
+        for part in str(x or "").split(";"):
+            part = part.strip()
+            if part and part not in out:
+                out.append(part)
+    return "; ".join(sorted(out))
 
 
 def _serve_need(job: dict, need: str, by: str) -> str:
@@ -1483,9 +1548,9 @@ def cmd_data(a) -> int:
             left = f" (the blocked file is still there, the folder does not allow deleting: {', '.join(rep['kept_blocked'])})" if rep.get("kept_blocked") else ""
             raise JobError(f"the op {a.do} wrote a file a check blocks, so it was not registered: {why}{left}; fix the input or pass --no-strict", gc.EXIT_LINT)
         parents = [d for d in job["data"] if d.get("path") and Path(d["path"]).resolve() in (Path(a.src).resolve(), Path(a.other).resolve() if a.other else None)]
-        lic = "; ".join(sorted({d["provenance"]["license"] for d in parents})) or "as its sources"
+        lic = merged_licence(d["provenance"]["license"] for d in parents) or "as its sources"
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)
-        src = "Derived (" + a.do + ") from " + (" and ".join(dict.fromkeys(d["provenance"]["source"] for d in parents)) or Path(a.src).name)
+        src = derived_source(a.do, [d["provenance"]["source"] for d in parents]) if parents else f"Derived ({a.do}) from {Path(a.src).name}"
         p = Path(a.out)
         # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
@@ -1538,8 +1603,22 @@ def cmd_data(a) -> int:
         if missing:
             raise JobError(f"the step did not write {', '.join(missing)}; nothing was registered")
         parents = [d for d in job["data"] if d.get("path") and Path(d["path"]).resolve() in [p.resolve() for p in ins]]
-        lic = "; ".join(sorted({d["provenance"]["license"] for d in parents})) or (a.license or "as its sources")
-        src = a.source or ("Derived (" + name + ") from " + (" and ".join(dict.fromkeys(d["provenance"]["source"] for d in parents)) or ", ".join(p.name for p in ins) or "the session's own script"))
+        lic = merged_licence(d["provenance"]["license"] for d in parents) or (a.license or "as its sources")
+        src = a.source or (derived_source(name, [d["provenance"]["source"] for d in parents]) if parents else
+                           ("Derived (" + name + ") from " + (", ".join(p.name for p in ins) or "the session's own script")))
+        # 5.21.7 (run day 8, item 22): a step with no registered inputs that serves a need is made from that need's library entry (it fetched
+        # it itself); its credit is the entry's, not "the session's own script, as its sources"
+        if not parents and not a.source and not a.license and getattr(a, "serves", None):
+            try:
+                n_ = _need(job, a.serves)
+                e_ = _entry(str(n_.get("chosen") or "")) if n_.get("chosen") else None
+            except JobError:
+                e_ = None
+            if e_:
+                pub_ = (e_.get("source") or {}).get("publisher") or e_.get("title") or e_["id"]
+                src = f"Derived ({name}) from {pub_}"
+                lic_ = e_.get("license") or {}
+                lic = (lic_.get("id") or lic_.get("name") or lic) if isinstance(lic_, dict) else (str(lic_) or lic)
         items, said = [], []
         o_src, o_lic = list(a.out_source or []), list(a.out_license or [])
         common = {"door": "registered step", "step": name, "script": sp.name, "script_sha256": sha256(sp), "libraries": libs,
@@ -1625,10 +1704,10 @@ def refresh_derived(job: dict) -> list[str]:
         if not parents:
             continue
         pv = d.setdefault("provenance", {})
-        lic = "; ".join(sorted({x["provenance"]["license"] for x in parents}))
+        lic = merged_licence(x["provenance"]["license"] for x in parents)
         label = d.get("op") or d.get("step_name") or d["name"]
         pv["license"] = lic
-        pv["source"] = f"Derived ({label}) from " + " and ".join(dict.fromkeys(x["provenance"]["source"] for x in parents))
+        pv["source"] = derived_source(label, [x["provenance"]["source"] for x in parents])
         d.pop("auto_provenance", None)
         said.append(f"  {d['name']}: source and licence from its inputs now ({lic})")
     return said
@@ -1746,7 +1825,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             if d:
                 used.add(d["name"])
             continue
-        if d is not None and _is_input_of_later(job, d):
+        # 5.21.7 (run day 8, item 22): a step's or an op's result declared as the need's layer (--serves) is drawn even when a later step
+        # reads it too (the hospitals that the flow lines were drawn to were left off the map)
+        if d is not None and not (d.get("door") in ("registered step", "op") and d.get("need")) and _is_input_of_later(job, d):
             used.add(d["name"])                             # 5.11.0: the fetched file fed a step or an op; its result is drawn
             continue
         e = _entry(n["chosen"]) or {}
@@ -2855,6 +2936,11 @@ def _gate_files(job: dict) -> tuple[list[str], str | None]:
         return [], None
     fs = [str(f) for f in b["files"] if Path(f).suffix.lower() in (".png", ".svg") and Path(f).is_file()]
     png = next((f for f in fs if f.lower().endswith(".png")), None)
+    if not fs:
+        # 5.21.7 (run day 8, items 22-24): a page build was never graded ("no finished, unblocked build"); the page is graded from its
+        # default views at desktop and phone size, as map-evaluate takes them
+        fs = [str(f) for f in b["files"] if Path(f).suffix.lower() in (".html", ".htm") and Path(f).is_file()][:1]
+        return fs, picture_sha(Path(fs[0])) if fs else None
     return fs, picture_sha(Path(png)) if png else None
 
 
@@ -3319,6 +3405,7 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--keys", help="5.1.0: the person's keys that are ready, comma-separated, as the credentials_status tool lists them (earthdata,opencellid); "
                                   "the source sheet then says which keyed sources can be used now")
     b.add_argument("--replace", action="store_true")
+    b.add_argument("--update", action="store_true", help="5.21.7: change the open job's message, title, subtitle or tagline and keep its choices")
     s = job_arg(sub.add_parser("sources"))
     s.add_argument("--count", action="store_true")
     s.add_argument("--search", action="store_true", help="5.1.0: also ask the open data catalogs for each need (your own portals, the state's, the country's, the world's)")

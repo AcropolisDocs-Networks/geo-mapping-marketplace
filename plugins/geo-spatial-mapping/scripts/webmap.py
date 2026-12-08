@@ -74,6 +74,8 @@ SEARCH_PACKED_MAX = 500_000       # 1.0.0 (TODO M14): above it, packed (texts an
 TIME_STEPS = ("auto", "instant", "second", "minute", "hour", "day", "week", "month", "quarter", "year")   # 1.14.0: auto and the steps under a day
 
 
+PERIOD_POINTS_UNCLUSTERED = 1500   # 5.21.7: a slider period with this many points or fewer is drawn as points, not clusters
+
 def finding(fid: str, sev: str, message: str, detail=None, layer: str | None = None) -> dict:
     d = {"id": fid, "severity": sev, "message": message, "detail": detail}
     if layer:
@@ -1922,7 +1924,12 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     # 1.11.0: a tiled point layer on the time slider is clustered too: one cluster set per period
                     tt = [int(f["properties"].get("_t", -1)) for f in col["features"]]
                     n_per = max(tt) + 1 if tt else 0
-                    if n_per >= 1 and n * n_per <= wml.PERIOD_CLUSTER_MAX:
+                    per_max = max((tt.count(i) for i in range(n_per)), default=0)
+                    if n_per >= 1 and per_max <= PERIOD_POINTS_UNCLUSTERED:
+                        # 5.21.7 (run day 8, item 23): 646 earthquakes over twelve months (at most 102 in one) were drawn as numbered
+                        # circles on every month, so the slider never showed a magnitude; a period this light shows its points
+                        notes.append(f"layer '{d['id']}': not clustered on the time slider (at most {per_max:,} points in a period)")
+                    elif n_per >= 1 and n * n_per <= wml.PERIOD_CLUSTER_MAX:
                         periods = {"t": tt, "n": n_per, "cumulative": str((cfg["time"] or {}).get("mode") or "period") == "cumulative"}
                         cluster_on = True
                     elif n_per >= 1:

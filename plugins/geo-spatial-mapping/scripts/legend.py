@@ -139,6 +139,16 @@ def nice_key_values(lo: float, hi: float, n: int = 3) -> list[float]:
     if len(out) < 2 and hi > lo:                           # a narrow range still gets a second size to compare
         v = min(base, key=lambda c: abs(math.log(c / (top / 2))))
         out = sorted({top, v}) if v < top else out
+    if lo > 0 and any(v < lo * (1 - 1e-9) for v in out):
+        # 5.21.7 (run day 8, item 23): magnitudes 6 to 8.8 were keyed "2" and "5", sizes no symbol on the map has. A range far from zero is
+        # keyed with round values inside it: whole steps of the range's own order (6, 7, 8), at most n, the smallest and largest kept
+        step = 10 ** math.floor(math.log10(hi - lo))
+        first, last = math.ceil(lo / step - 1e-9) * step, math.floor(hi / step + 1e-9) * step
+        inside = [round(first + i * step, 10) for i in range(int(round((last - first) / step)) + 1)]
+        if len(inside) > n:
+            idx = sorted({round(i * (len(inside) - 1) / (n - 1)) for i in range(n)}) if n > 1 else [len(inside) - 1]
+            inside = [inside[i] for i in idx]
+        out = inside or [hi]
     return out
 
 

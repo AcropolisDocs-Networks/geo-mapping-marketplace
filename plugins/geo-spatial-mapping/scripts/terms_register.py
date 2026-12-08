@@ -247,7 +247,8 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
             if "embedded data" in uses:
                 ob("share-alike", f"{lic['name']}: the deliverable carries the data, so it is offered under the same licence", "met",
                    where="the notice file LICENSE-SHARE-ALIKE.txt")
-                findings.append(finding("MAP-LIC-016", "WARN", f"{rec.get('source_name')} is share-alike ({lic['name']}) and this {deliverable} carries its features: the data "
+                # 5.21.7 (run day 8, items 22-24): an internal page is not shared, so the notice is recorded, not raised as a warning
+                findings.append(finding("MAP-LIC-016", "INFO" if audience == "internal" else "WARN", f"{rec.get('source_name')} is share-alike ({lic['name']}) and this {deliverable} carries its features: the data "
                                         "in it is offered under that licence, and the notice file LICENSE-SHARE-ALIKE.txt goes with it", {"layer": rec.get("layer_id")}))
             else:
                 ob("share-alike", "a rendered picture is a Produced Work: the credit is required, the picture is not under the database licence", "met")

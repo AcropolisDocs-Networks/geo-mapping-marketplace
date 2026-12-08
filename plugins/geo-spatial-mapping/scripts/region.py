@@ -39,7 +39,7 @@ ADMIN1_RENAMED = {"MX-CMX": "MX-DIF"}
 ADMIN1_NAMES = {"mexico city": "MX-DIF", "ciudad de mexico": "MX-DIF", "cdmx": "MX-DIF"}
 # 5.18.0: the whole world as a region (a world map's brief, region: World)
 WORLD_WORDS = {"world", "the world", "globe", "the globe", "earth", "worldwide"}
-WORLD_BBOX = [-180.0, -60.0, 180.0, 85.0]
+WORLD_BBOX = [-180.0, -66.0, 180.0, 85.0]       # 5.21.7 (run day 8): to the Antarctic Circle, so the Drake Passage and the South Sandwich Islands are in
 # 5.20.0 (run day 2, items 4 and 6): the continents beside World. A continent is its Natural Earth countries (CONTINENT), cut to the frame
 # people mean by it (Russia west of the Urals is Europe and east of them Asia; Svalbard and the Aleutians are left out), with the overseas
 # parts of other countries inside that frame (French Guiana in South America). "South America" used to pass the brief and stop the build.
@@ -647,12 +647,12 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     if not isinstance(block, dict) or not any(k in block for k in KEYS):
         raise RegionError(f"region needs one of {', '.join(KEYS)}")
     world = "place" in block and _norm(str(block["place"])) in WORLD_WORDS
-    if world:                                                # 5.18.0: region: World is the world's land between 60 S and 85 N
+    if world:                                                # 5.18.0: region: World is the world between 66 S and 85 N (60 S before 5.21.7)
         block = {**{k: v for k, v in block.items() if k != "place"}, "bbox": list(WORLD_BBOX)}
     from shapely.ops import unary_union
     _FALLBACK.clear()
     geoms, sources, notes, members = [], [], [], []
-    name, definition = ("World", "the world, 180 W to 180 E and 60 S to 85 N") if world else (None, None)
+    name, definition = ("World", "the world, 180 W to 180 E and 66 S to 85 N") if world else (None, None)
     county = None
     cont = continent_of(block["place"]) if "place" in block and not world and find_place(str(block["place"]), base) is None else None
     if cont:                                                 # 5.20.0: a continent is a region, as World is

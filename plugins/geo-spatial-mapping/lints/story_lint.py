@@ -388,7 +388,9 @@ OFF_MESSAGE_ROLES = ("points", "lines", "polygons", "proportional", "choropleth"
 
 
 HEDGES = ("would", "could", "may", "might", "likely", "model", "modelled", "modeled", "estimate", "estimated", "simulated", "predicted", "expected",
-          "probable", "possible", "reconstructed")
+          "probable", "possible", "reconstructed",
+          # 5.21.7 (run day 8, item 24): a subtitle that names the method ("along straight legs between the towns") says it is not the thing itself
+          "approximate", "approximately", "straight legs", "straight line", "straight-line", "as the crow flies", "simplified", "schematic", "interpolated")
 
 
 def modelled_stated_as_fact(plan) -> list[str]:

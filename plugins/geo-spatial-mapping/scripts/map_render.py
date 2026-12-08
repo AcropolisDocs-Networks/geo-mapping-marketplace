@@ -5544,7 +5544,9 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
                           **({"provider_logos": [lg["file"] for _, lg in plogos]} if plogos else {}),
                           **({"source_note_style": style, "source_lines_before": lines_before,
                               "source_lines_after": sum(len(tm.wrap(ln, left_w, npt, 400)) for ln in lines[:1])} if lines_before is not None else {}),
-                          "need_mm": round(max(need, right_h), 2), **({"source_note_off": str(sn.get("reason"))[:200]} if not sn.get("on", True) else {}),
+                          "need_mm": round(max(need, right_h), 2),
+                          "name_entries": [str(e.get("id")) for e in getattr(plan, "_name_entries", None) or [] if isinstance(e, dict) and e.get("id")],
+                          **({"source_note_off": str(sn.get("reason"))[:200]} if not sn.get("on", True) else {}),
                           **({"data_as_of": aso} if aso else {})}
 
 
