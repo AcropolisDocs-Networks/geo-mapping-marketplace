@@ -4143,7 +4143,9 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
                 land_geom = _sh.make_valid(_sh.difference(land_geom, _sh.union_all(detail["water"].geometry.values)))
             plan.basemap.append({"kind": "land", "gdf": gpd.GeoDataFrame({"geometry": [land_geom]}, crs=plan.crs),
                                  "entry": (detail or {}).get("land_entry") or oe})
-            layers.append(("country", BASEMAP_REFS["countries"]))
+            # 5.21.6 (run day 8, item 22): the 110m countries drawn over a fine ground put their coarse coast across the land as straight
+            # lines (Iceland at 1:2,200,000); the country outlines come from the finest Natural Earth countries in hand: 10m, else 50m
+            layers.append(("country", fine_countries_ref()))
             if in_us:
                 layers.append(("state", BASEMAP_REFS["states5m" if detail else "states"]))
             for kind, ref in layers:
@@ -4188,6 +4190,18 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
             continue                             # 5.20.0 (run day 1, item 2): the US states credited only where one is drawn
         plan.basemap.append({"kind": kind, "gdf": gdf, "entry": e})
     plan.crs_info["ground_resolution"] = {"land": NE50, "water": NE50} if mid else {"land": NE110, "water": NE110}
+
+
+def fine_countries_ref() -> str:
+    """5.21.6 (run day 8, item 22): the country outlines for a map finer than 1:10,000,000: the 10m countries when cached, else the bundled 50m
+    ones; the 110m countries only when neither can be read."""
+    for key in ("countries_10", "countries_50"):
+        try:
+            load_ref_layer(BASEMAP_REFS[key])
+            return BASEMAP_REFS[key]
+        except PlanError:
+            continue
+    return BASEMAP_REFS["countries"]
 
 
 def detail_window(plan: Plan) -> tuple:

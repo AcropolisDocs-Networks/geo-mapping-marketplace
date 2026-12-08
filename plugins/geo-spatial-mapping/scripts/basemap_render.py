@@ -203,6 +203,9 @@ def spec_extent(spec_path, inset: str | None = None):
     from pyproj import Transformer
     t = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
     lo_, la_ = t.transform([win[0], win[2]], [win[1], win[3]])
+    # 5.21.6 (run day 8, item 23): a window padded past 180 degrees (Kamchatka on a slide) came back wrapped (-177 to 139) and the build
+    # refused the prepared tiles as not covering the map; longitude is read straight off Web Mercator x, unwrapped
+    lo_ = [math.degrees(float(x) / 6378137.0) for x in (win[0], win[2])]
     rect = lo.rect_of(plan.tpl["map"])
     dpi = float(spec0.get("export", {}).get("dpi") or plan.tpl.get("raster_default_dpi") or 150)
     width = float(rect.w)

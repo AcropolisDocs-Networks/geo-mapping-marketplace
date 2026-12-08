@@ -13,6 +13,18 @@ import os
 import sys
 from pathlib import Path
 
+def remove_quietly(path) -> bool:
+    """5.21.6 (run day 8, items 22-23): delete a file the plugin wrote, where the folder may not allow deleting (a connected folder whose
+    owner has not allowed deletes, a mount): True when it is gone, False when it is still there. The caller says what was left; the
+    PermissionError that used to escape hid the finding that asked for the removal (a strict op's BLOCK) or stopped a finished video."""
+    p = Path(path)
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        return not p.exists()
+    return True
+
+
 def utf8_console() -> None:
     """1.17.3: print UTF-8 whatever the console's code page. On a Windows console the default is cp1252, where a report line with an
     arrow or a dot (map_trace.py's) raised UnicodeEncodeError. A stream that is already UTF-8 is left alone; a failure changes nothing."""

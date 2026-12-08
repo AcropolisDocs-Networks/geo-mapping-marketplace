@@ -489,14 +489,16 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     written = list(dict.fromkeys(written))
     findings = sorted(in_findings + checks, key=lambda x: (dl.SEV_ORDER[x["severity"]], x["id"]))
     blocked = any(x["severity"] == "BLOCK" for x in findings)
-    removed = []
+    removed, kept_blocked = [], []          # 5.21.6: a blocked file the folder will not let us delete is kept and said
     if blocked and strict:
         for t in written:
             for suffix in ("", ".prj", ".cpg", ".shx", ".dbf"):
                 q = t if suffix == "" else t.with_suffix(suffix)
                 if q.exists():
-                    q.unlink()
-                    removed.append(str(q))
+                    if gc.remove_quietly(q):
+                        removed.append(str(q))
+                    else:
+                        kept_blocked.append(str(q))
     eq = equivalents({"where": where, "select": select_in_source, "bbox": list(bbox) if bbox else None, "simplify": simplify_tol, "t_srs": t_srs,
                       "crs_assume": crs_assume, "dissolve": dissolve_by, "agg": agg, "rename": rename_map, "clip": do_clip,
                       "split_by": split_by, "out_layer": out_layer}, [str(s) for s in sources], str(out), fmt, split_values)
@@ -508,7 +510,7 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     if style is not None:
         eq["caveats"].append("ogr2ogr writes KML without these class styles, icons or balloons; the styled file comes from this tool")
     rep = {"outputs": [] if (blocked and strict) else results, "format": fmt, "features": len(gdf), "findings": findings,
-           "notes": [n.as_dict() for n in notes], "ogr2ogr": eq, "blocked": blocked, "removed": removed}
+           "notes": [n.as_dict() for n in notes], "ogr2ogr": eq, "blocked": blocked, "removed": removed, **({"kept_blocked": kept_blocked} if kept_blocked else {})}
     if ops_report:
         rep["ops"] = ops_report
     if engines:

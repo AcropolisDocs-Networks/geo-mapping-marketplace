@@ -427,7 +427,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     except mp.PlanError as ex:
         raise EventsError(f"the map cannot be built: {str(ex).splitlines()[0]}") from None
     finally:
-        tmp.unlink(missing_ok=True)
+        gc.remove_quietly(tmp)                 # 5.21.6 (run day 8, item 23): a folder that does not allow deleting no longer stops the video
     obj = res.pop("_objects")
     blocks = [f for f in res["findings"] if f["severity"] == "BLOCK"]
     if blocks:

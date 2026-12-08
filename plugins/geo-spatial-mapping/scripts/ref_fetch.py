@@ -653,6 +653,9 @@ def read_declared(d: dict, src: Path, work: Path | None = None) -> tuple[object,
                 raise FetchError(f"the file has {len(df.columns)} columns; the entry declares {len(cols)}", gc.EXIT_LINT)
             df.columns = [str(c) for c in cols]
         fmt = "delimited text" + ("" if header else " without a header row")
+        df, typed = apply_dtypes(df, d.get("dtypes"))
+        if typed:
+            notes.append(f"typed as the entry declares: {', '.join(typed)}")
     gcols = d.get("geometry_columns")
     out, missing = geometry_from(df, gcols, d.get("geometry_crs"))
     if gcols is None:
@@ -661,6 +664,22 @@ def read_declared(d: dict, src: Path, work: Path | None = None) -> tuple[object,
     if missing:
         notes.append(f"{missing} of {len(out)} row(s) carry no usable coordinates; they are kept as rows without geometry")
     return out, False, fmt, notes
+
+
+def apply_dtypes(df, dtypes):
+    """5.21.6 (run day 8, item 22): text read with dtype=str keeps its numbers and dates as text, so GeoNames' population sorted as words
+    ("9000" over "40040") and a GeoJSON write read its modification_date back as a datetime (MAP-OUT-005, a BLOCK on a plain nearest op).
+    `delivery.dtypes: {column: int | float}` makes those columns numbers (blank cells empty); every other column stays text, so a
+    date written as text is read back as the same text. -> (df, [the columns typed])."""
+    import pandas as pd
+    typed = []
+    for col, kind in (dtypes or {}).items():
+        if col not in df.columns:
+            continue
+        v = pd.to_numeric(df[col].replace("", None), errors="coerce")
+        df[col] = v.round().astype("Int64") if str(kind).lower() in ("int", "integer") else v.astype("float64")
+        typed.append(col)
+    return df, typed
 
 
 def quadkey_prefixes(bbox, max_tiles: int = 64) -> list[str]:

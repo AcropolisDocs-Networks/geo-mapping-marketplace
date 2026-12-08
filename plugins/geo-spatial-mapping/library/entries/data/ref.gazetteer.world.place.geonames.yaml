@@ -1,6 +1,6 @@
 id: ref.gazetteer.world.place.geonames
 type: gazetteer
-rev: 3
+rev: 4
 status: active
 title: GeoNames populated places (cities15000)
 summary: Worldwide populated places with population 15,000 or more (about 33,000 rows) from the GeoNames dump, for labels and locator context outside the
@@ -51,6 +51,12 @@ delivery:
   geometry_columns:
     lon: longitude
     lat: latitude
+  dtypes:            # 5.21.6 (run day 8, item 22): numbers as numbers; the rest stays text
+    population: int
+    elevation: float
+    dem: float
+    latitude: float
+    longitude: float
   rolling: true
   features: 34204
   features_tolerance_pct: 5
@@ -115,3 +121,7 @@ maintenance:
     date: '2026-11-05'
     note: 'Fetch: ref_fetch reads header-less tab text inside a zip by the declared columns (M13 integration). cities15000.zip downloaded again (3,366,174
       bytes, 34,204 places, SHA-256 recorded); the file is rewritten daily, so the entry is rolling: a later copy is used with the difference reported.'
+  - rev: 4
+    date: '2026-12-08'
+    note: 'delivery.dtypes: population an integer, elevation, dem, latitude and longitude numbers (they were text: population sorted as words and a GeoJSON
+      round trip blocked; run day 8, item 22).'

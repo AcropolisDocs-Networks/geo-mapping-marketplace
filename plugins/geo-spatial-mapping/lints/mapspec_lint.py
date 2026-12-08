@@ -133,6 +133,11 @@ def lint_spec(spec: dict) -> list[dict]:
             out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': symbol.stroke is an edge colour and a lines layer has none, so it is "
                                f"ignored; write symbol.color: {sym_.get('stroke')} for the line's colour", "symbol.stroke"))
         sz_ = sym_.get("size")
+        if isinstance(sz_, str) and not __import__("re").fullmatch(r"\s*([0-9]*\.?[0-9]+)\s*(mm|pt)?\s*", sz_.lower()):
+            # 012 (5.21.6, run day 8, item 23): `size: proportional` passed the check and stopped the tile plan and the build; a proportional
+            # layer is role: proportional, its sizes from value_field
+            out.append(finding("MAP-SPEC-012", "BLOCK", f"layer '{ly.get('id')}': symbol.size '{sz_}' is not a size: a number in points, or a "
+                               f"number with mm or pt (\"1.6 mm\"); for sizes from a value use role: proportional with value_field", "symbol.size"))
         if isinstance(sz_, (int, float)) and not isinstance(sz_, bool) and 0 < float(sz_) < 3 and ly.get("role") in ("points", None):
             # 015 (5.20.0, run day 1 item 2): `size: 1.6` meant 1.6 mm and drew a 0.56 mm dot
             out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.size {sz_:g} is in points (about {float(sz_) * 0.3528:.2f} mm "
@@ -259,7 +264,7 @@ def lint_spec(spec: dict) -> list[dict]:
     return out
 
 
-BRAND_RAMP_REF = __import__("re").compile(r"^@brand\.(categorical|sequential|neutral|diverging)\.(.+)$")
+BRAND_RAMP_REF = __import__("re").compile(r"^@brand\.(categorical|sequential|neutral|diverging)(?:\.(.+))?$")   # 5.21.6: a bare family too
 RAMP_TOKENS = {"categorical": "categorical", "sequential": "sequential_ramp", "neutral": "neutral_ramp", "diverging": "diverging_ramp"}
 
 
@@ -300,7 +305,7 @@ def lint_brand_refs(spec: dict) -> list[dict]:
         return []
     out = []
     for where, v, m in refs:
-        fam, idx = m.group(1), m.group(2)
+        fam, idx = m.group(1), m.group(2) or ""   # 5.21.6 (run day 8, item 22): '@brand.neutral' passed the check and stopped the draft
         n = sizes.get(fam, 0)
         top = f"@brand.{fam}.0 to @brand.{fam}.{max(n - 1, 0)}"
         if not idx.isdigit():

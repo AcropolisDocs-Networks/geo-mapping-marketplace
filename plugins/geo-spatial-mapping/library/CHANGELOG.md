@@ -2,6 +2,12 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-08
+
+- `ref.gazetteer.world.place.geonames` rev 4: delivery.dtypes: population an integer, elevation, dem, latitude and longitude numbers (they were text: population sorted as words and a GeoJSON round trip blocked; run day 8, item 22).
+- `ref.gazetteer.world.place.geonames-cities1000` rev 2: delivery.dtypes: population an integer, elevation, dem, latitude and longitude numbers (they were text: population sorted as words and a GeoJSON round trip blocked; run day 8, item 22) and state and metro scales (towns of 1,000 or more).
+- `ref.public-service.world.earthquake.usgs` rev 2: A service entry with the events and events_world requests (library_request), so the catalog is fetched through the plugin (run day 8, item 23); the query answered for 2025 on 2026-12-08.
+
 ## 2026-12-07
 
 - `ref.statistic.world.population.gpw-v4-density` rev 2: Active (5.21.3, run day 7 of the 100 Item Map Build, item 20). From the person's computer, earthdata_fetch with the registered Earthdata token downloaded gpw-v4-population-density-rev11_2020_2pt5_min_tif.zip (22.3 MB) from data.earthdata.nasa.gov (hand-off to a CloudFront address, no token sent there); the GeoTIFF inside it drew the world density map. The access-denied answers reported on the forum did not occur.

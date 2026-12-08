@@ -844,16 +844,16 @@ entries:
   file: entries/data/ref.gazetteer.world.place.geonames.yaml
   type: gazetteer
   status: active
-  rev: 3
+  rev: 4
   tags_digest: 5f8ee361bec2
-  entry_digest: dc2cdcb6068e
+  entry_digest: 1458979a7fe7
 - id: ref.gazetteer.world.place.geonames-cities1000
   file: entries/data/ref.gazetteer.world.place.geonames-cities1000.yaml
   type: gazetteer
   status: active
-  rev: 1
-  tags_digest: 5f8ee361bec2
-  entry_digest: 07256ac74689
+  rev: 2
+  tags_digest: aa90f5914bbc
+  entry_digest: 1d8a4300e5a5
 - id: ref.gazetteer.world.place.ne10
   file: entries/data/ref.gazetteer.world.place.ne10.yaml
   type: gazetteer
@@ -1453,9 +1453,9 @@ entries:
   file: entries/data/ref.public-service.world.earthquake.usgs.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: fc950021a10c
-  entry_digest: a4a08e04ffc6
+  entry_digest: f5ffcab6a5e1
 - id: ref.public-service.world.geocoder.geoapify
   file: entries/data/ref.public-service.world.geocoder.geoapify.yaml
   type: public-service

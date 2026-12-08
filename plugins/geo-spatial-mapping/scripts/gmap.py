@@ -1476,6 +1476,12 @@ def cmd_data(a) -> int:
             if "needs --other" in msg:
                 msg += " (gmap.py data derive NAME --op OP --in FILE --other FILE, or --param layer=FILE)"
             raise JobError(f"the op {a.do} did not run: {msg}", getattr(ex, "code", gc.EXIT_USAGE)) from None
+        if rep.get("blocked") and not a.no_strict:
+            # 5.21.6 (run day 8, item 22): a strict op whose output a check blocks (a GeoNames date column read back as a datetime) said only
+            # "Operation not permitted" when the folder would not let the file be deleted; the BLOCK itself is the answer
+            why = "; ".join(f"{f['id']}: {f['message']}" for f in rep.get("findings") or [] if f.get("severity") == "BLOCK")[:400]
+            left = f" (the blocked file is still there, the folder does not allow deleting: {', '.join(rep['kept_blocked'])})" if rep.get("kept_blocked") else ""
+            raise JobError(f"the op {a.do} wrote a file a check blocks, so it was not registered: {why}{left}; fix the input or pass --no-strict", gc.EXIT_LINT)
         parents = [d for d in job["data"] if d.get("path") and Path(d["path"]).resolve() in (Path(a.src).resolve(), Path(a.other).resolve() if a.other else None)]
         lic = "; ".join(sorted({d["provenance"]["license"] for d in parents})) or "as its sources"
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)

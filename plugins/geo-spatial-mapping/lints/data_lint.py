@@ -741,6 +741,17 @@ def _dtype_kind(s) -> str:
     return {"i": "int", "u": "int", "f": "float", "b": "bool", "O": "text", "U": "text", "M": "datetime"}.get(k, k)
 
 
+def _same_dates(text_col, date_col) -> bool:
+    """True when every non-blank text value parses as the date (or date-time) read back for it."""
+    import pandas as pd
+    try:
+        a = pd.to_datetime(text_col.replace("", None), errors="raise", utc=True)
+        b = pd.to_datetime(date_col, errors="raise", utc=True)
+    except (ValueError, TypeError):
+        return False
+    return bool(((a == b) | (a.isna() & b.isna())).all())
+
+
 def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_tolerance: float | None = None,
                dropped_fields: list | None = None, crs_forced_wgs84: bool = False) -> list[dict]:
     """MAP-OUT-005: the data read back from a written file matches what was written.
@@ -777,7 +788,11 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
         if w not in names_a:
             continue
         kb, ka = _dtype_kind(before[c]), _dtype_kind(after[w])
-        if kb != ka and fmt not in LOOSE_TYPES and not (kb == "int" and ka == "float" and fmt == "geojson"):
+        if kb == "text" and ka == "datetime" and _same_dates(before[c], after[w]):
+            # 5.21.6 (run day 8, item 22): GDAL reads ISO date text back as a date (GeoNames' modification_date in a GeoJSON); the same
+            # dates are the same data, so a plain op on a library layer is not blocked for it
+            out.append(finding("MAP-OUT-005", "INFO", f"{fmt}: '{c}' is ISO date text, read back as dates with the same values"))
+        elif kb != ka and fmt not in LOOSE_TYPES and not (kb == "int" and ka == "float" and fmt == "geojson"):
             out.append(finding("MAP-OUT-005", "BLOCK", f"{fmt}: type of '{c}' changed from {kb} to {ka}"))
         elif kb in ("int", "float") and ka in ("int", "float", "text"):
             try:

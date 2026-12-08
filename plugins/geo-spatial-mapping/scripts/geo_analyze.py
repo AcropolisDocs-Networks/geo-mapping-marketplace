@@ -185,13 +185,15 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         checks += dl.check_kml(outp)
     findings = sorted(in_findings + op_findings + checks, key=lambda x: (dl.SEV_ORDER[x["severity"]], x["id"]))
     blocked = any(x["severity"] == "BLOCK" for x in findings)
-    removed = []
+    removed, kept_blocked = [], []          # 5.21.6: a blocked file the folder will not let us delete is kept and said
     if blocked and strict:
         for suffix in ("", ".prj", ".cpg", ".shx", ".dbf"):
             q = outp if suffix == "" else outp.with_suffix(suffix)
             if q.exists():
-                q.unlink()
-                removed.append(str(q))
+                if gc.remove_quietly(q):
+                    removed.append(str(q))
+                else:
+                    kept_blocked.append(str(q))
     eq = geo_ops.equivalent(op, p, prov)
     stats_path = None
     if (prov or {}).get("stats") and not (blocked and strict):
@@ -213,7 +215,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
                                                                     **({"stats": str(stats_path)} if stats_path else {}),
                                                                     **({"rose": str(rose_path)} if rose_path else {})},
             "format": fmt, "features": len(gdf), "fields": [c for c in gdf.columns if c != gdf.geometry.name], "notes": notes, "io_notes": io_notes,
-            "findings": findings, "provenance": prov, "equivalent": eq, "blocked": blocked, "removed": removed}
+            "findings": findings, "provenance": prov, "equivalent": eq, "blocked": blocked, "removed": removed, **({"kept_blocked": kept_blocked} if kept_blocked else {})}
 
 
 def print_summary(rep: dict) -> None:

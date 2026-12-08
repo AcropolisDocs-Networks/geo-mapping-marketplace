@@ -1,6 +1,6 @@
 id: ref.public-service.world.earthquake.usgs
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: USGS earthquake catalog and ShakeMap services
 summary: Earthquake events worldwide from the USGS FDSN event web service (GeoJSON with magnitude, depth and time) and the ShakeMap map service, for seismic-hazard
@@ -46,11 +46,20 @@ avoid_when:
 - 'Seismic design values are implied: the catalog lists events; the National Seismic Hazard Model (2023 NSHM) gives hazard, from USGS downloads.'
 - 'More than 20,000 events are requested at once: the FDSN service caps a query at 20,000; page by time.'
 delivery:
-  mode: user-supplied
-  format: GeoJSON from the FDSN event query (read directly by geo-convert)
-  note: 'GET https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=2016-01-01&minmagnitude=4&minlatitude=31&maxlatitude=37&minlongitude=-115&maxlongitude=-109
-    (the format=geojson&limit=1 form verified 2026-11-04, application/json; 20,000 events per query). ShakeMap: https://earthquake.usgs.gov/arcgis/rest/services/eq/sm_ShakeMap/MapServer
-    (verified).'
+  sample:
+    request: events
+    params: {start: '2026-01-01', end: '2026-01-08', minmag: '5'}
+  mode: service
+  protocol: rest-json
+  format: GeoJSON from the FDSN event query (a FeatureCollection, read as it is)
+  request: https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time-asc&starttime={start}&endtime={end}&minmagnitude={minmag}&minlatitude={south}&maxlatitude={north}&minlongitude={west}&maxlongitude={east}
+  requests:
+    events: https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time-asc&starttime={start}&endtime={end}&minmagnitude={minmag}&minlatitude={south}&maxlatitude={north}&minlongitude={west}&maxlongitude={east}
+    events_world: https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time-asc&starttime={start}&endtime={end}&minmagnitude={minmag}
+  note: 'No key. library_request entry_id=ref.public-service.world.earthquake.usgs request=events params=start=2025-01-01,end=2026-01-01,minmag=4.5
+    bbox=W,S,E,N (events_world for the whole globe). At most 20,000 events per query: page by time for more. time is epoch milliseconds (UTC);
+    the depth is the point''s third coordinate, in km. 5.21.6 (run day 8, item 23): the entry was user-supplied and had no request the plugin
+    could send, so the catalog could not be fetched through the plugin. ShakeMap: https://earthquake.usgs.gov/arcgis/rest/services/eq/sm_ShakeMap/MapServer.'
   columns:
   - id
   - mag
@@ -86,3 +95,6 @@ maintenance:
   - rev: 1
     date: '2026-11-04'
     note: Verified the FDSN event query (GeoJSON) and the sm_ShakeMap ArcGIS service on 2026-11-04. The GeoJSON is read as a file; no profile is needed.
+  - rev: 2
+    date: '2026-12-08'
+    note: A service entry with the events and events_world requests (library_request), so the catalog is fetched through the plugin (run day 8, item 23); the query answered for 2025 on 2026-12-08.
