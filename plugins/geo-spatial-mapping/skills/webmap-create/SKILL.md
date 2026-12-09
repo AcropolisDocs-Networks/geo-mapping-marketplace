@@ -65,8 +65,7 @@ requirements-dev.txt`, which brings the test stack. On the person's own computer
 2. **Decide the page's audience.** `audience:` says who opens the page (`internal`, `external`, `regulatory`, `any`). An unstated audience is treated as public.
    The audience decides which tile providers may be used and whether a confidential layer may go on the page at all.
 3. **Pick the background** (read `tile-provider-registry`). The default is `basemap: {provider: bundled}`: country, admin-1 (state or province) and lake outlines that ship with the plugin.
-   `carto-positron` (styles positron, voyager, dark-matter) needs no key on a page: it draws CARTO's public tiles with the CARTO and OpenStreetMap credit.
-   Another tile provider (`maptiler`) is used only with the person's own **browser-class** key, restricted to their domain and registered with
+   A tile provider (`carto-positron` with styles positron, voyager, dark-matter; `maptiler`) is used only with the person's own **browser-class** key, restricted to their domain and registered with
    `/geo-spatial-mapping:map-credentials add <provider> --class browser --confirm-restricted`; otherwise the page falls back to the bundled background
    (MAP-WEB-015 says how to add one). A `secret`-class key is never written into a page (MAP-CRED-011). Never ask for a key in the chat and never write one into the spec.
 4. **Leave the frame at its defaults** (read `webmap-controls`, the `webmap.frame` reference). The page has one panel (title, then the Story,

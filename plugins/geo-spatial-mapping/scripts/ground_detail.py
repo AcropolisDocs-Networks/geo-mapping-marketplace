@@ -440,7 +440,7 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
     prog = {} if refresh else read_progress(window_ll, rel)
     prog.update({"window": [round(float(v), 5) for v in window_ll], "release": rel, "tiles": tiles, "calls": int(prog.get("calls") or 0) + 1})
     out = {"fetched": [], "bytes": 0, "tiles": len(tiles), "findings": []}
-    used = 0
+    used = idx = 0
     stop = None
     try:
         for q in tiles:
@@ -454,10 +454,14 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
                 stop = "cap"
                 raise
             used += int(r.get("bytes") or 0)
+            idx += int(r.get("index_bytes") or 0)
             out["fetched"].append({"entry": OVERTURE_REF, "variant": q, "path": r["path"], "bytes": r.get("bytes")})
     except ov.TimeUp as ex:
         stop = "time"
         out["stopped"] = str(ex)
+        # 5.23.1 (live check of 5.23.0, the run day 7/8 Overture prepare): the rows and footers read before the time ran out are this call's too
+        used += int(getattr(ex, "bytes", 0) or 0)
+        idx += int(getattr(ex, "index_bytes", 0) or 0)
     except ov.CapExceeded:
         prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": "cap", "done": False})
         _write_progress(window_ll, rel, prog)
@@ -469,14 +473,15 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
     prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": stop, "done": done,
                  "tiles_done": len(tiles) - len(missing)})
     _write_progress(window_ll, rel, prog)
-    out.update({"bytes": used, "missing": missing, "done": done, "tiles_done": len(tiles) - len(missing), "progress": str(progress_path(window_ll, rel)),
+    out.update({"bytes": used, "index_bytes": idx, "missing": missing, "done": done, "tiles_done": len(tiles) - len(missing), "progress": str(progress_path(window_ll, rel)),
                 "cache": str(ov.ground_dir(rel))})
     if not done:
         out["next"] = ("run the same prepare again: it continues where this call stopped (the tiles and the rows read so far are kept, "
                        "for every job on this window)")
         out["findings"].append({"id": "MAP-GND-005", "severity": "INFO",
                                 "message": f"the Overture ground is {len(tiles) - len(missing)} of {len(tiles)} tile(s) read after {prog['calls']} call(s) "
-                                           f"({used / 1e6:,.1f} MB this call); {out['next']}"})
+                                           f"({used / 1e6:,.1f} MB this call" + (f", and {idx / 1e6:,.1f} MB of the files' index, read once" if idx else "")
+                                           + f"); {out['next']}"})
         if den is not None and OSM_FALLBACK_MIN_DEN <= float(den) < DETAIL_MAX_DENOMINATOR and osm_status()["missing"] and \
                 (deadline is None or _t.monotonic() < deadline + 30):
             # 5.22.0 (run day 7, item 21): the stand-in a build draws meanwhile (24 MB, once for every map)

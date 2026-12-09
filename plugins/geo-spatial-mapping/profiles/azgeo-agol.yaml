@@ -1,0 +1,32 @@
+# Shipped service profile (read-only; see service_registry.py). Verified 2026-12-08 against the live service (5.23.1, live check item 65).
+profile: azgeo-agol
+type: arcgis-rest
+base_url: https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services
+auth:
+  method: none
+network:
+  route: mcp
+  public: true
+limits:
+  max_features_per_request: 2000
+  server_max_features: 2000
+  max_concurrency: 1
+  timeout_s: 60
+  max_bytes: 50000000
+  max_total_features: 200000
+cors:
+  browser_ok: unknown
+  mixed_content_ok: false
+  checked_on: null
+license:
+  default: open
+  confidential: false
+  attribution: 'Source: Arizona Department of Transportation (AZGeo Data Hub).'
+host_visibility: shown
+host_confirmed_on: '2026-12-08'
+verified_on: '2026-12-08'
+notes: 'The AZGeo ArcGIS Online organisation (orgId clPWQMwZfdWn4MQZ) that hosts the Arizona Department of Transportation''s published layers
+  (owners mpdgisazgeo_azgeo and data_azgeo): ADOT_FunctionalSystem_2024/FeatureServer/0 (FunctionalSystem_2024, 57,347 road segments,
+  maxRecordCount 2000), ADOT_2025_Functional_System, the HPMS roadway data and the All Roads Network. Each item states its own terms (ADOT''s
+  are a warranty disclaimer and a release, with no restriction on use). Shipped with the plugin (5.23.1), read-only: a profile of the same
+  name saved in the working folder overrides it.'

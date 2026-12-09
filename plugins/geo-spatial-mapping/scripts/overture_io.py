@@ -66,9 +66,12 @@ class TimeUp(Exception):
     """5.22.0 (run day 7, item 21; run day 8, items 22, 24): the call's time is spent before the next file is read. What was read is kept
     (read_window's checkpoint folder), so the next call continues from there."""
 
-    def __init__(self, message: str, done: int = 0, total: int = 0):
+    def __init__(self, message: str, done: int = 0, total: int = 0, nbytes: int = 0, index_bytes: int = 0):
         super().__init__(message)
         self.done, self.total = done, total
+        # 5.23.1 (live check of 5.23.0, the run day 7/8 Overture prepare): the bytes this call read before its time ran out (rows kept, and the
+        # files' footers), so the call says what it read; a first call over a small English town said "0.0 MB this call" after reading 30 MB.
+        self.bytes, self.index_bytes = int(nbytes), int(index_bytes)
 
 
 class Refused(Exception):
@@ -237,6 +240,27 @@ def list_files(release: str, typ: str, *, theme: str = "base", http=None) -> lis
         return out
 
 
+def releases(*, http=None) -> list[str]:
+    """The releases the bucket holds now (release/<name>/ prefixes), newest last."""
+    r = _http(http).get(BASE_URL, params={"list-type": "2", "prefix": "release/", "delimiter": "/"}, max_bytes=2_000_000)
+    if r.status != 200:
+        return []
+    s = r.content.decode("utf-8", "replace")
+    return sorted(m for m in re.findall(r"<Prefix>release/([^<]+)/</Prefix>", s) if RELEASE_RE.match(m))
+
+
+def _no_files(release: str, theme: str, typ: str, h) -> Refused:
+    """5.23.1 (live check of 5.23.0): a release Overture has taken down lists no files, and the window was read as empty ground (a tile of
+    no land and no water, kept as done). Say so, with the releases the bucket holds now."""
+    try:
+        have = releases(http=h)
+    except Exception:  # noqa: BLE001 - the message is then said without the list
+        have = []
+    return Refused(f"the Overture bucket lists no {theme}/{typ} files for release {release}: Overture keeps only its latest releases, so this one "
+                   "has most likely been taken down" + (f"; the bucket holds {', '.join(have)}" if have else "")
+                   + ". The library entry ref.context.world.ground.overture (delivery.release) names the release read; nothing was kept")
+
+
 def _bbox_cols(md) -> dict | None:
     names = [md.schema.column(i).path for i in range(md.num_columns)]
     want = {k: f"bbox.{k}" for k in ("xmin", "xmax", "ymin", "ymax")}
@@ -280,7 +304,10 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
     # 5.11.0: the files' footers are the index of the type, read once and kept; they are counted on their own budget,
     # so a first read of a window is not refused for the index a second read would not need
     index_budget = Budget(INDEX_CAP)
-    files = files if files is not None else list_files(release, typ, theme=theme, http=h)
+    if files is None:
+        files = list_files(release, typ, theme=theme, http=h)
+        if not files:
+            raise _no_files(release, theme, typ, h)
     W, S, E, N = (float(v) for v in bbox)
     tables, n_rg, n_files = [], 0, 0
     # 4.2.0 (most of it opening every file of the type one after another to read its footer).
@@ -332,7 +359,7 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             if len(index) != known:
                 _index_write(footer_dir, typ, index)
             raise TimeUp(f"the call's time ran out while reading the {typ} files' footers ({len(metas)} of {len(need)} read and kept)",
-                         len(metas), len(need))
+                         len(metas), len(need), budget.used, index_budget.used)
     ck_done = 0
     for f in todo:
         url = BASE_URL + f["key"]
@@ -351,7 +378,7 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             if len(index) != known:
                 _index_write(footer_dir, typ, index)
             raise TimeUp(f"the call's time ran out after {ck_done + n_files} of {len(todo)} {typ} file(s); what was read is kept",
-                         ck_done + n_files, len(todo))
+                         ck_done + n_files, len(todo), budget.used, index_budget.used)
         md = metas.get(f["key"]) or footer(f, h)
         if name not in index:
             fb = file_bbox(md)
@@ -601,15 +628,21 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
     h = _http(http)
     bb = qk_bounds(qk)
     foot = footers_dir(release)
-    used = 0
+    used = idx = 0
     reads = {}
     for typ in ("land", "water"):
         fl = (files or {}).get(typ)
         if refresh:
             shutil.rmtree(partial_dir(release, qk, typ), ignore_errors=True)
-        g, cost = read_window(release, typ, bb, http=h, cap_bytes=max(1, cap_bytes - used), footer_dir=foot, files=fl, deadline=deadline,
-                              checkpoint=partial_dir(release, qk, typ))
+        try:
+            g, cost = read_window(release, typ, bb, http=h, cap_bytes=max(1, cap_bytes - used), footer_dir=foot, files=fl, deadline=deadline,
+                                  checkpoint=partial_dir(release, qk, typ))
+        except TimeUp as ex:                       # 5.23.1 (live check): the land read before the water's time ran out is counted too
+            ex.bytes += used
+            ex.index_bytes += idx
+            raise
         used += cost["bytes"]
+        idx += int(cost.get("index_bytes") or 0)
         reads[typ] = (g, cost)
     g = ground_features(reads["land"][0], reads["water"][0])
     if len(g):
@@ -624,7 +657,7 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
     tmp.replace(out)
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
     shutil.rmtree(ground_dir(release) / "_partial" / str(qk), ignore_errors=True)
-    return {"quadkey": qk, "path": str(out), "cached": False, "bytes": used, "features": len(g)}
+    return {"quadkey": qk, "path": str(out), "cached": False, "bytes": used, "index_bytes": idx, "features": len(g)}
 
 
 def from_library(entry: dict, params: dict, *, refresh: bool = False, http=None, store=None) -> dict:

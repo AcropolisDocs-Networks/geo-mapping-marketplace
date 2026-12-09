@@ -12,7 +12,7 @@ Read this before choosing a basemap, or when someone asks "can I use Google or B
 
 | Provider | Status | Key needed | Live use | Bulk or offline | Redistribute | Commercial | Print | Attribution to show | Verify at build |
 |---|---|---|---|---|---|---|---|---|---|
-| CARTO basemaps (Positron, Voyager, Dark Matter) (`ref.basemap-provider.carto-positron`) | active | yes | yes | no | no | yes | yes | © OpenStreetMap contributors, © CARTO | terms read 2026-11-18 |
+| CARTO basemaps (Positron, Voyager, Dark Matter) (`ref.basemap-provider.carto-positron`) | active | yes | yes | no | no | yes | yes | © OpenStreetMap contributors, © CARTO | terms read 2026-12-08 |
 | Esri ArcGIS basemaps (`ref.basemap-provider.esri-arcgis`) | active | yes | yes | no | no | yes | yes | Powered by Esri. Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, and the GIS User Community | terms read 2026-11-07 |
 | IGN Géoplateforme basemaps (Plan IGN, orthophotos), keyless (`ref.basemap-provider.geoportail-fr`) | active | no | yes | yes | yes | yes | yes | © IGN (Géoplateforme), Licence Ouverte 2.0 | terms read 2026-11-20 |
 | HERE raster basemaps (Raster Tile API v3) (`ref.basemap-provider.here`) | active | yes | yes | no | no | yes | not stated | © 2026 HERE | terms read 2026-11-20 |

@@ -1,6 +1,6 @@
 id: ref.context.world.building.google
 type: context
-rev: 2
+rev: 3
 status: active
 title: Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean)
 summary: Machine-detected building footprints with confidence and Plus Codes across the Global South, including Mexico, as CSV by S2 cell from Google Research;
@@ -58,8 +58,8 @@ delivery:
   url_template: https://storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/{token}_buildings.csv.gz
   format: CSV (gzip) per S2 level-4 cell with WKT polygons
   note: 'Read for a box: ref_fetch.py fetch ref.context.world.building.google --bbox=W,S,E,N (the data server''s ref_fetch takes bbox=). The S2 level-4
-    cells over the box are worked out here, each cell''s file is read by byte ranges into the shared cache (a cell can be several hundred MB; a bounded
-    part each call, and the next call continues), then the footprints whose centre is in the box are kept as GeoParquet (columns latitude, longitude,
+    cells over the box are worked out here, each cell''s file is read by byte ranges into the shared cache (a cell is up to about 2.5 GB in West Africa and
+    South Asia: central Lagos is cell 103, 2,029 MB, Accra cell 0fd, 1,464 MB (2026-12-08); a bounded part each call, and the next call continues), then the footprints whose centre is in the box are kept as GeoParquet (columns latitude, longitude,
     area_in_meters, confidence, full_plus_code, dataset). Google''s footprints inside Overture''s buildings are picked out with overture_io''s `dataset`
     column (Google Open Buildings) instead.'
   columns:
@@ -73,7 +73,7 @@ source:
   publisher: Google Research
   product: Open Buildings v3
   url: https://sites.research.google/gr/open-buildings/
-url_verified_on: '2026-11-04'
+url_verified_on: '2026-12-08'
 vintage:
   current: v3 (2023)
   cadence: irregular
@@ -102,3 +102,8 @@ maintenance:
     date: '2026-12-08'
     note: 'A fetch route (5.22.0, run day 6, item 19): the v3 files by S2 level-4 cell under storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/,
       the cells over a box computed by the plugin, read by byte ranges and cut to the box. Not checked live from the cloud session.'
+  - rev: 3
+    date: '2026-12-08'
+    note: 'Checked live (5.23.1): the S2 level-4 cells the plugin computes for central Lagos (103) and Accra (0fd) exist at the documented address
+      (HTTP 200, ranged reads answer 206), their first rows lie inside each cell and the columns are as listed; the cell sizes are now said
+      (1.5 to 2.5 GB for West African cells), since a whole cell is read before its box is cut.'

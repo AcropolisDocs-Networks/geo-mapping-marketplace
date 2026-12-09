@@ -1,11 +1,11 @@
 id: ref.infrastructure.us-az.road.adot-functional-system
 type: infrastructure
-rev: 1
-status: draft
+rev: 2
+status: active
 title: Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online)
 summary: 'Arizona DOT''s functional classification of public roads (interstate, other freeways and expressways, principal and minor arterials, major
-  and minor collectors, local), the FHWA HPMS classes, as the ArcGIS Online layer ADOT_FunctionalSystem_2024. Draft: its terms and the layer are to be
-  read and tested from the person''s computer first.'
+  and minor collectors, local), the FHWA HPMS classes reported for 2024, as the ArcGIS Online layer ADOT_FunctionalSystem_2024 (57,347 route
+  segments with the class code 1 to 7 and its name).'
 tags:
   geography:
   - us-az
@@ -41,50 +41,68 @@ use_when:
 - An Arizona map that ranks roads by their role (arterials over collectors over local streets), as a Phoenix map did by hand with this layer.
 - 'The roads theme''s gap: TIGER names primary and secondary roads only, and OpenStreetMap''s highway tag is not the state''s classification.'
 avoid_when:
-- 'The layer''s terms have not been read: until then the entry is a draft and is not offered.'
+- 'A legal or engineering use: ADOT gives the layer "as is", with no warranty of accuracy, and asks users to release the State from claims.'
 - The map is outside Arizona; each state DOT publishes its own functional system layer.
 distinct_from:
 - ref.infrastructure.us.road.tiger-prisec
 - ref.public-service.us-az.gis.azgeo
-crs: EPSG:3857
+crs: EPSG:4326
 delivery:
   mode: service
+  profile: azgeo-agol
   protocol: arcgis
   layer: ADOT_FunctionalSystem_2024/FeatureServer/0
+  max_record_count: 2000
   geometry: line
+  features: 57347
   columns:
-  - per the layer (the functional class code and its name; read with ogc_describe_layer)
-  request: service_query.py fetch --profile <the profile source_add saves> --protocol arcgis --layer ADOT_FunctionalSystem_2024/FeatureServer/0
-    --bbox=W,S,E,N
-  note: 'Written from the public ArcGIS Online item name (ADOT_FunctionalSystem_2024) on 2026-12-02 without a live read: the item id, the organisation''s
-    services host (services*.arcgis.com/<org>), the layer index, its field names, record count, maxRecordCount and licence were NOT verified from the
-    build environment (ArcGIS Online is not reachable there). To make it active: on the person''s computer, find the item on ArcGIS Online, read its
-    terms (licence and access constraints), then source_add url=<the FeatureServer address> and source_test; record the host, the fields, the count and
-    the licence here and set status active.'
+  - OBJECTID
+  - RouteId
+  - FromMeasure
+  - ToMeasure
+  - FunctionalSystem
+  - FunctionalSystem_Value
+  column_labels: {RouteId: ADOT route id, FromMeasure: From measure (mi), ToMeasure: To measure (mi), FunctionalSystem: Functional system code (1 to 7),
+    FunctionalSystem_Value: Functional system}
+  request: service_query.py fetch --profile azgeo-agol --protocol arcgis --layer ADOT_FunctionalSystem_2024/FeatureServer/0 --bbox=W,S,E,N
+  note: 'Read live 2026-12-08: item 5a0a654d9c9e496fae9ddb519b3b58b0 (owner mpdgisazgeo_azgeo, public, modified 2025-09-22), layer 0
+    FunctionalSystem_2024, polylines in WGS 84, maxRecordCount 2000 with pagination, 57,347 features. FunctionalSystem is the HPMS code (1 interstate
+    to 7 local) and FunctionalSystem_Value its name. The layer''s map scale range starts at 1:190,531, which limits drawing in a map viewer, not a
+    query. ADOT also publishes ADOT_2025_Functional_System (item a21716c9ffa94eb5b20e19f7a7fcb30c, modified 2026-09-16) in the same organisation.'
 source:
   publisher: Arizona Department of Transportation (ADOT)
   product: ADOT Functional System 2024 (ArcGIS Online feature layer)
-  item: ADOT_FunctionalSystem_2024 on ArcGIS Online (search the name on arcgis.com; the address is not recorded until it is read live)
+  item: https://www.arcgis.com/home/item.html?id=5a0a654d9c9e496fae9ddb519b3b58b0
+  url: https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services/ADOT_FunctionalSystem_2024/FeatureServer/0
+url_verified_on: '2026-12-08'
 vintage:
-  current: '2024 (the layer name; not verified)'
+  current: '2024 (the 2024 HPMS federal report; the item says so)'
   cadence: annual
 license:
   class: open
-  redistribute_ok: null
-  commercial_ok: null
-  bulk_ok: null
-  attribution_text: 'Source: Arizona Department of Transportation, Functional System 2024.'
-  note: 'Not read yet. ADOT''s ArcGIS Online items carry their own terms in the item''s licence and access-constraints sections; the class is a
-    placeholder until they are read (the entry stays draft until then).'
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+  attribution_text: 'Source: Arizona Department of Transportation (ADOT MPD Data Analytics), Functional System 2024.'
+  note: 'The item''s terms (licenseInfo, read 2026-12-08) are a disclaimer: the data is given "as is" with no warranty of accuracy or fitness,
+    errors are to be reported to MPDGIS@azdot.gov, and a user agrees to release and hold harmless the State of Arizona. They state no restriction
+    on use, copying or commercial use; the credit line is ADOT MPD Data Analytics (accessInformation). Recorded as open on that reading.'
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-12-02'
-  verify_by: '2027-03-02'
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-06-08'
   check:
-    kind: manual
-    note: source_add and source_test from the person's computer, with the item's terms read
+    kind: http_get
+    url: https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services/ADOT_FunctionalSystem_2024/FeatureServer/0?f=json
+    expect: 200
   changelog:
   - rev: 1
     date: '2026-12-02'
     note: 'Draft (5.20.0, the roads theme''s gap). Written from the item name; nothing about the layer was verified live. Active only
       after its terms are read and source_add and source_test succeed from the person''s computer.'
+  - rev: 2
+    date: '2026-12-08'
+    note: 'Active (5.23.1, live check item 65): the item found on ArcGIS Online (5a0a654d9c9e496fae9ddb519b3b58b0, AZGeo organisation
+      clPWQMwZfdWn4MQZ on services6.arcgis.com), its terms read (a disclaimer and release, no use restriction), the layer read (fields, 57,347
+      features, maxRecordCount 2000, WGS 84), source_add and source_test answered (5 rows, the seven columns with geometry), and a window fetched
+      through the new shipped profile azgeo-agol.'

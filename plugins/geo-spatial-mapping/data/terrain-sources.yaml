@@ -61,7 +61,7 @@
   surface: bare earth (DTM)
   licence: Licence Ouverte 2.0
   credit: IGN RGE ALTI
-  fetch: Geoplateforme WMS-R as 32-bit floats in Lambert-93, 2048 px tiles, at most 4096 px a side
+  fetch: Geoplateforme WMS-R as 32-bit floats in Lambert-93 (the native 1 m pyramid in metropolitan France), 2048 px tiles, at most 4096 px a side
 - id: ga-lidar-5m
   title: Geoscience Australia 5 m LiDAR DEM
   entry: ref.terrain.au.dem.ga-lidar-5m

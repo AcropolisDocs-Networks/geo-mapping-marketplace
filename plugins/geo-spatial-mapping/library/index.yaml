@@ -11,9 +11,9 @@ entries:
   file: entries/data/ref.basemap-provider.carto-positron.yaml
   type: basemap-provider
   status: active
-  rev: 8
+  rev: 9
   tags_digest: d4c20a447479
-  entry_digest: 283db2c2157b
+  entry_digest: 70d67887265e
 - id: ref.basemap-provider.esri-arcgis
   file: entries/data/ref.basemap-provider.esri-arcgis.yaml
   type: basemap-provider
@@ -515,9 +515,9 @@ entries:
   file: entries/data/ref.context.uk.basemap.os-open-zoomstack.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: ecd466ca5446
-  entry_digest: e85cd16866f4
+  entry_digest: 8b3edc2a8fe0
 - id: ref.context.uk.built-up.os-open-built-up-areas
   file: entries/data/ref.context.uk.built-up.os-open-built-up-areas.yaml
   type: context
@@ -599,9 +599,9 @@ entries:
   file: entries/data/ref.context.world.building.google.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: aaf0b1648490
-  entry_digest: 9ff3bbd70dc9
+  entry_digest: 2fb724cfa1a1
 - id: ref.context.world.building.microsoft
   file: entries/data/ref.context.world.building.microsoft.yaml
   type: context
@@ -913,10 +913,10 @@ entries:
 - id: ref.infrastructure.us-az.road.adot-functional-system
   file: entries/data/ref.infrastructure.us-az.road.adot-functional-system.yaml
   type: infrastructure
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: 4edb87e5b50c
-  entry_digest: 5a4d55232acb
+  entry_digest: d4652f9d4c25
 - id: ref.infrastructure.us.energy.substations
   file: entries/data/ref.infrastructure.us.energy.substations.yaml
   type: infrastructure
@@ -1964,9 +1964,9 @@ entries:
   file: entries/data/ref.terrain.fr.dem.rge-alti.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: db2af36d7bba
-  entry_digest: c87a9c234338
+  entry_digest: dddd7b90ca76
 - id: ref.terrain.jp.dem.gsi
   file: entries/data/ref.terrain.jp.dem.gsi.yaml
   type: terrain
@@ -2005,10 +2005,10 @@ entries:
 - id: ref.terrain.us.lidar.3dep-ept
   file: entries/data/ref.terrain.us.lidar.3dep-ept.yaml
   type: terrain
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: 3952a8b160f5
-  entry_digest: 101cf0e15fef
+  entry_digest: 278c2c5036eb
 - id: ref.terrain.world.bathymetry.gebco
   file: entries/data/ref.terrain.world.bathymetry.gebco.yaml
   type: terrain

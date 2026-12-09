@@ -1,9 +1,9 @@
 id: ref.basemap-provider.carto-positron
 type: basemap-provider
-rev: 8
+rev: 9
 status: active
 title: CARTO basemaps (Positron, Voyager, Dark Matter)
-summary: Quiet raster basemaps on OpenStreetMap data, suited to thematic overlay; web pages use CARTO's public tiles with no key, a printed map needs a free key.
+summary: Quiet raster basemaps on OpenStreetMap data, suited to thematic overlay; every use needs the person's own free key (a browser-class key on a web page).
 tags:
   use_for:
   - context-basemap
@@ -25,9 +25,9 @@ tags:
   - community
 use_when:
 - A neutral, light background under a thematic layer on a web map page.
-- A map that needs street context at metro scale; a web page draws CARTO's public tiles with no key, a printed map uses the person's own free key (map-credentials add carto-positron).
+- A map that needs street context at metro scale, with the person's own free key (map-credentials add carto-positron; --class browser for a web page).
 avoid_when:
-- A printed map with no key available; the plugin never asks for a key in chat. Use the bundled basemap.
+- No key available, on paper or on a page: since 2026 every CARTO tile address answers a watermark tile without a key. The plugin never asks for a key in chat; use the bundled basemap.
 - The map is a bulk or offline export; the allowance and terms are for live tile use.
 delivery:
   mode: fetch
@@ -60,7 +60,7 @@ license:
     read the current terms before heavy use.
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-18'
+  reviewed_on: '2026-12-08'
   verify_by: '2027-11-02'
   changelog:
   - rev: 1
@@ -86,17 +86,24 @@ maintenance:
     date: '2026-11-18'
     note: 'Vector styles recorded: style.json URL pattern gl/{style}/style.json?key= for positron-gl-style, dark-matter-gl-style and voyager-gl-style (carto.com/basemaps
       read 2026-11-18; Voyager and Positron URLs shown on the page, Dark Matter by the same pattern). Data only: the tile registry and web map do not use vector styles yet.'
-  - rev: 8
+  - rev: 9
     date: '2026-12-02'
     note: 'Keyless public tiles for web pages (decided 2026-12-01, 100 Item Map Build run day 1, item 3): provider.keyless_url_template is CARTO''s public raster
       address (a.basemaps.cartocdn.com/{light_all|dark_all|rastertiles/voyager}/{z}/{x}/{y}.png, the form CARTO''s basemap-styles page and Leaflet''s providers
       list give), credited "© OpenStreetMap contributors, © CARTO"; a browser-class key is still used when registered, a secret key stays host-side for print.
       style_aliases take positron, voyager and dark-matter. The keyless address was not fetched from the cloud workspace (CARTO is not reachable there).'
+  - rev: 9
+    date: '2026-12-08'
+    note: 'Live check (5.23.1, item 63): the keyless addresses of rev 8 answer the 2,049-byte "API KEY REQUIRED" tile (SHA-256 69be4aec..., the reject
+      hash above) for Positron (light_all), Voyager (rastertiles/voyager) and Dark Matter (dark_all), at zooms 0 and 9, on a, the bare host and the old
+      fastly host, with and without a Referer; three web pages built with them drew the watermark over Costa Rica in Chromium. CARTO''s plans JSON
+      (dashboard.basemaps.carto.com/v1/plans, terms version 2026-09-29) says api_key.required true, "add ?key= to every basemaps.cartocdn.com URL",
+      and keys registered before 23 September 2026 for commercial use worked as before until 30 November 2026. provider.keyless_url_template and
+      keyless_style_paths are removed: a web page needs the person''s browser-class key, and without one the page draws the bundled basemap
+      (MAP-WEB-015) instead of the watermark. The vector style.json and tiles answered without a key on 2026-12-08, but the terms ask for the key
+      on every address, so they are not used keyless either.'
 url_template: https://basemaps.cartocdn.com/rastertiles/{style}/{z}/{x}/{y}.png?key={key}
 provider:
-  keyless_url_template: https://a.basemaps.cartocdn.com/{style}/{z}/{x}/{y}.png
-  keyless_style_paths:
-    voyager: rastertiles/voyager
   style_aliases:
     positron: light_all
     voyager: voyager
@@ -122,7 +129,7 @@ provider:
     served under the same host with the key. No-labels variants (positron-nolabels, dark-matter-nolabels, voyager-nolabels) exist but their exact style path
     was not shown on the page and is not listed. CARTO advises using the hosted style URL with the key rather than a saved copy, because tile, font and
     sprite URLs change. A web page that draws a vector style needs MapLibre and a browser-class key; the web-map registry does not read this field yet.
-url_verified_on: '2026-11-18'
+url_verified_on: '2026-12-08'
 attribution:
   corner: © OpenStreetMap contributors, © CARTO
   links:

@@ -50,7 +50,15 @@ GSI_MAX_ZOOM = 14
 GSI_MAX_TILES = 64
 GA_WCS = "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer"
 IGN_WMS = "https://data.geopf.fr/wms-r/wms"
-IGN_LAYER = "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
+IGN_LAYER = "RGEALTI-MNT_PYR-ZIP_FXX_LAMB93_WMS"
+# 5.23.1 (live check of 5.20.0, item 68): the layer above is RGE ALTI's own Lambert-93 pyramid for metropolitan France (Corsica included),
+# whose finest level is the 1 m grid (MinScaleDenominator 3571.43 in the WMS-R capabilities read 2026-12-08). ELEVATION.ELEVATIONGRIDCOVERAGE
+# .HIGHRES, used until 5.23.0, is a pyramid in longitude and latitude (IGNF:WGS84G only): asked for 1 m cells in Lambert-93 it repeated each
+# of its cells (about 3 m east-west and 4.7 m north-south in Paris) 2 to 5 times, 68 to 79 percent of neighbouring cells were equal, and a
+# hillshade showed a dashed diagonal texture. The native layer repeats 5 to 10 percent (flat ground). HIGHRES stays the layer for the
+# overseas departments, which the Lambert-93 pyramid does not cover.
+IGN_LAYER_OVERSEAS = "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
+IGN_FXX_BOX = (-5.6, 41.2, 10.0, 51.3)          # metropolitan France and Corsica, lon/lat
 IGN_TILE_PX = 2048
 PGC = "https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/"
 POLAR = {"arcticdem": {"crs": "EPSG:3413", "origin": -4_000_000.0, "path": "arcticdem/mosaics/v4.1/32m/{t}/{t}_32m_v4.1_dem.tif"},
@@ -280,6 +288,15 @@ def ign_cell(res_m: float, native: float = 1.0, up: bool = False) -> float:
     return float(n * native)
 
 
+def ign_layer(bounds) -> str:
+    """5.23.1 (live check, item 68): the WMS-R layer for a window: the native Lambert-93 1 m pyramid inside metropolitan France, else the
+    longitude-latitude pyramid that also covers the overseas departments."""
+    W, S, E, N = bounds
+    x, y = (W + E) / 2, (S + N) / 2
+    a, b, c, d = IGN_FXX_BOX
+    return IGN_LAYER if a <= x <= c and b <= y <= d else IGN_LAYER_OVERSEAS
+
+
 def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
     """RGE ALTI in Lambert-93 from the WMS-R as raw float32 (image/x-bil;bits=32), in tiles of at most 2048 px, at most 4096 px a side."""
     from pyproj import Transformer
@@ -306,12 +323,13 @@ def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
     x0, y1 = sx0, sy1
     arr = np.full((rows, cols), np.nan)
     reqs = []
+    layer = ign_layer(bounds)
     for r0 in range(0, rows, IGN_TILE_PX):
         for c0 in range(0, cols, IGN_TILE_PX):
             hh, ww = min(IGN_TILE_PX, rows - r0), min(IGN_TILE_PX, cols - c0)
             bx0, by1 = x0 + c0 * cell, y1 - r0 * cell
             bbox = f"{bx0},{by1 - hh * cell},{bx0 + ww * cell},{by1}"
-            params = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": IGN_LAYER, "STYLES": "", "CRS": "EPSG:2154", "BBOX": bbox,
+            params = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": "", "CRS": "EPSG:2154", "BBOX": bbox,
                       "WIDTH": str(ww), "HEIGHT": str(hh), "FORMAT": "image/x-bil;bits=32"}
             r = http.get(IGN_WMS, params=params, expect="any", max_bytes=ww * hh * 4 + 1024)
             if len(r.content) != ww * hh * 4:

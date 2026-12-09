@@ -1,6 +1,6 @@
 id: ref.context.uk.basemap.os-open-zoomstack
 type: context
-rev: 2
+rev: 3
 status: active
 title: 'OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey)'
 summary: 'Ordnance Survey''s open base map of Great Britain as vector layers from national view to street level: land, water, woodland, buildings, roads, rail, names and contours.'
@@ -34,23 +34,23 @@ delivery:
   read_in_zip: true
   format: Zip of the national GeoPackage (EPSG:27700)
   geometry: polygon
-  size_mb: 4301.5
+  size_mb: 4317.3
   layers: [airports, boundaries, contours, district_buildings, etl, foreshore, greenspace, land, local_buildings, names, national_parks, rail,
     railway_stations, roads_local, roads_national, roads_regional, sea, sites, surfacewater, urban_areas, waterlines, woodland]
   layer: land
   note: 'Fetched once into the project''s folder by byte ranges from the OS Downloads API (no key; 4.3 GB, so a bounded part each call: run the same fetch
     again and it continues; the MD5 is checked at the end): ref_fetch.py fetch ref.context.uk.basemap.os-open-zoomstack. Then read one layer for the
     map''s window, in the zip as it is (no unpacking): ref_fetch.py read ref.context.uk.basemap.os-open-zoomstack --layer roads_regional --bbox=W,S,E,N.
-    Layer names as the 2026-06 GeoPackage lists them; read_info lists them if one is missing.'
+    Layer names as the 2026-06 GeoPackage lists them (the 2026-12 file holds a single deflated OS_Open_Zoomstack.gpkg of 12.6 GB); read_info lists them if one is missing.'
 source:
   publisher: Ordnance Survey
-  product: OS Open Zoomstack (2026-06)
+  product: OS Open Zoomstack (2026-12)
   url: https://api.os.uk/downloads/v1/products/OpenZoomstack/downloads?area=GB&format=GeoPackage&redirect
   page: https://osdatahub.os.uk/downloads/open/OpenZoomstack
   api: https://api.os.uk/downloads/v1/products/OpenZoomstack
-url_verified_on: '2026-11-25'
+url_verified_on: '2026-12-08'
 vintage:
-  current: '2026-06'
+  current: '2026-12'
   cadence: irregular
 license:
   class: attribution
@@ -74,3 +74,9 @@ maintenance:
     date: '2026-12-08'
     note: 'Active (5.22.0, run day 6, item 16): a fetch route (the OS Downloads API, ranged and resumable across calls, MD5 checked) and a windowed read of
       one layer from the GeoPackage inside the zip (GDAL''s zip reader, the layer''s spatial index), so it is offered for UK maps.'
+  - rev: 3
+    date: '2026-12-08'
+    note: 'Checked live (5.23.1): the Downloads API lists the GeoPackage zip at 4,317.3 MB (2026-12 edition, MD5 given) and redirects to a signed
+      address that answers byte ranges; the zip''s central directory, read by ranges, holds one deflated OS_Open_Zoomstack.gpkg (12.6 GB). The read in
+      the zip was checked on OS Open Names'' zip of the same make (a 2.2 GB deflated GeoPackage: central Cambridge in 11 s); the 4.3 GB file itself was
+      not downloaded from the cloud session.'

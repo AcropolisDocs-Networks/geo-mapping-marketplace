@@ -423,6 +423,24 @@ def geolocate_text(text: str, *, fmt: str = "auto", start=None, lookup: str = "r
     return geolocate(parse(text, fmt), start=start, lookup=Lookup(lookup, http=http))
 
 
+# 5.23.1 (live check of 5.23.0, RIPE Atlas and trace_geolocate): argparse took a western longitude after --near or --start for an option of
+# its own ("expected one argument"), so the documented `--near LON,LAT` failed for every place west of Greenwich. A value that starts with a
+# minus sign and reads as LON,LAT is now joined to its option before parsing.
+def glue_coord_args(argv, opts=("--start", "--near")) -> list[str]:
+    """The command line with `--start -112.07,33.45` written as `--start=-112.07,33.45`."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args) and re.match(r"^-\d+(?:\.\d+)?\s*,", args[i + 1]):
+            out.append(f"{args[i]}={args[i + 1]}")
+            i += 2
+            continue
+        out.append(args[i])
+        i += 1
+    return out
+
+
 def main(argv=None, http=None) -> int:
     import gmap_common as gc
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -433,7 +451,7 @@ def main(argv=None, http=None) -> int:
     g.add_argument("--start", help="LON,LAT where the trace was run (the person's own network is placed there, never looked up)")
     g.add_argument("--lookup", default="ripestat", help="ripestat (default), ipinfo, none, or a CSV of ip/prefix,lon,lat,city,asn")
     g.add_argument("--out", help="write the hops and path as GeoJSON here")
-    a = ap.parse_args(argv)
+    a = ap.parse_args(glue_coord_args(argv))
     try:
         text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
         start = [float(x) for x in a.start.split(",")] if a.start else None

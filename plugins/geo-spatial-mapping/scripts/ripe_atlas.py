@@ -218,7 +218,7 @@ def main(argv=None, http=None) -> int:
     t.add_argument("--max-probes", type=int, default=10)
     t.add_argument("--lookup", default="ripestat")
     t.add_argument("--out")
-    a = ap.parse_args(argv)
+    a = ap.parse_args(tg.glue_coord_args(argv))          # 5.23.1 (live check): `--near -112.07,33.45` (a western longitude) parses
     try:
         res = traces(a.near, a.asn, a.target, radius_km=a.radius_km, max_probes=a.max_probes, lookup=a.lookup, http=http)
     except AtlasError as ex:

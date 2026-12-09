@@ -1,7 +1,7 @@
 id: ref.terrain.us.lidar.3dep-ept
 type: terrain
-rev: 1
-status: draft
+rev: 2
+status: active
 title: USGS 3DEP lidar point clouds (Entwine Point Tiles, usgs-lidar-public)
 summary: 'The 3DEP lidar surveys themselves as Entwine Point Tiles on the public AWS bucket usgs-lidar-public, read for a window by lidar.py usgs and
   gridded into bare earth, a surface model, or the ground with the buildings standing on it (ground+buildings).'
@@ -51,12 +51,12 @@ delivery:
   note: 'Resource index: https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson (name, count, footprint). A resource is
     https://s3-us-west-2.amazonaws.com/usgs-lidar-public/<name>/ept.json, its hierarchy ept-hierarchy/<D-X-Y-Z>.json and its nodes ept-data/<D-X-Y-Z>.laz.
     A Tempe map (2026-11-25) read AZ_MaricopaPinal_1_2020 this way by hand (2,181 nodes to depth 8, 54.6 M points, 427 MB). 5.20.0: lidar.py usgs reads it;
-    tested with a mocked bucket only, so the entry stays draft until one read of the plugin''s own reader succeeds live.'
+    5.23.1: read live with the plugin''s own reader (a 280 x 280 m Tempe window at 2 m: 53 nodes to depth 11, 394,307 ground points, 354 to 358 m).'
 source:
   publisher: U.S. Geological Survey, 3D Elevation Program (hosted by AWS Open Data)
   product: USGS 3DEP LiDAR Point Clouds (usgs-lidar-public, Entwine Point Tiles)
   url: https://s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_MaricopaPinal_1_2020/ept.json
-url_verified_on: '2026-11-25'
+url_verified_on: '2026-12-08'
 vintage:
   current: per resource (the survey's year is in its name)
   cadence: irregular
@@ -66,9 +66,11 @@ license:
   commercial_ok: true
   bulk_ok: true
   attribution_text: 'Elevation: USGS 3D Elevation Program (3DEP) lidar point cloud, public domain, read from the usgs-lidar-public EPT bucket.'
+  note: 'US Government Public Domain, as the AWS Open Data registry entry usgs-lidar states (read 2026-12-08), with the USGS National Map terms
+    page as its source.'
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-12-02'
+  reviewed_on: '2026-12-08'
   verify_by: '2027-06-02'
   check:
     kind: http_get
@@ -79,3 +81,8 @@ maintenance:
     date: '2026-12-02'
     note: 'Draft (5.20.0): the bucket address is the one a Tempe tower map read by hand on 2026-11-25; lidar.py usgs (index, hierarchy, nodes,
       ground+buildings) is tested with mocked answers only, not live from the build environment.'
+  - rev: 2
+    date: '2026-12-08'
+    note: 'Active (5.23.1, live check item 65): lidar.py usgs --bbox=-111.94,33.42,-111.937,33.4225 --cell 2 read the resource index from GitHub
+      and AZ_MaricopaPinal_1_2020 from the bucket (ept.json 200; plan 53 nodes, 2.47 M points, 19.8 MB; 394,307 ground points used, a 167 x 167
+      bare-earth grid at 2 m, 354 to 358 m, 2 percent filled). The licence is US Government Public Domain on the AWS Open Data registry entry.'

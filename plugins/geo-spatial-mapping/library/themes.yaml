@@ -45,9 +45,10 @@ themes:
     words: [road, roads, street, streets, highway, highways, arterial, arterials, freeway, freeways, road network, street grid]
     compare: true
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
-              infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*"]
-    note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only."
-    gap: "State DOT functional classes (arterial, collector) are not in the library yet: a Phoenix map used Arizona DOT's layer by hand. 5.20.0: infrastructure.us-az.road.adot-functional-system (ADOT_FunctionalSystem_2024) is a draft until its terms are read and source_add and source_test pass from the person's computer; once active, state DOT functional classes become a theme of their own."
+              infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*",
+              infrastructure.us-az.road.adot-functional-system]
+    note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only. In Arizona, ADOT's functional system (5.23.1) gives the state's own classes, interstate to local."
+    gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active since 5.23.1)."
   rail-transit:
     says: "Rail lines and public transit"
     words: [rail, railway, railroad, transit, bus, subway, metro, light rail, train, gtfs, stops, stations, ferry]
@@ -67,8 +68,8 @@ themes:
   lidar:
     says: "Lidar point clouds and surface models"
     words: [lidar, point cloud, las, laz, dsm, surface model, canopy]
-    entries: [terrain.be-vlg.lidar.dhmv-openlidar, terrain.au.dem.ga-lidar-5m, terrain.world.dem.opentopography]
-    gap: "USGS 3DEP lidar point clouds (the public EPT bucket) and a ground-plus-buildings surface: a Phoenix map built both by hand."
+    entries: [terrain.us.lidar.3dep-ept, terrain.be-vlg.lidar.dhmv-openlidar, terrain.au.dem.ga-lidar-5m, terrain.world.dem.opentopography]
+    note: "In the United States, the 3DEP point clouds (public EPT bucket, active since 5.23.1) give bare earth, a surface model or the ground with buildings standing on it (lidar.py usgs)."
   bathymetry:
     says: "Sea floor depth"
     words: [bathymetry, depth, sea floor, seafloor, ocean depth]

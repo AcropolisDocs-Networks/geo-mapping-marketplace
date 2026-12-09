@@ -12,6 +12,8 @@
 - {host: services2.arcgis.com,            url: "https://services2.arcgis.com/",                  class: service}
 - {host: services3.arcgis.com,            url: "https://services3.arcgis.com/",                  class: service}
 - {host: services9.arcgis.com,            url: "https://services9.arcgis.com/",                  class: service}
+# 5.23.1 (live check, item 65): the AZGeo ArcGIS Online organisation behind the shipped profile azgeo-agol (ADOT functional system).
+- {host: services6.arcgis.com,            url: "https://services6.arcgis.com/",                  class: service}
 - {host: hazards.fema.gov,                url: "https://hazards.fema.gov/",                      class: service}
 - {host: mapservices.weather.noaa.gov,    url: "https://mapservices.weather.noaa.gov/",          class: service}
 - {host: api.weather.gov,                 url: "https://api.weather.gov/",                       class: service}
