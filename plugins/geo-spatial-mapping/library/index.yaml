@@ -466,9 +466,9 @@ entries:
   file: entries/data/ref.boundary.world.historical.basemaps.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 06fb177e5b71
-  entry_digest: fac357478a27
+  entry_digest: 1364f91be913
 - id: ref.boundary.world.historical.ohm
   file: entries/data/ref.boundary.world.historical.ohm.yaml
   type: boundary

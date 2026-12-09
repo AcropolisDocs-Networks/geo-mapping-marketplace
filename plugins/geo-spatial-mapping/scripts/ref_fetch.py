@@ -130,7 +130,8 @@ def source_url(entry: dict, variant: str | None) -> tuple[str, bool]:
             raise FetchError(f"variant '{variant}' is not a plain code such as a state FIPS (04) or an MCC (310)", gc.EXIT_USAGE)
         return fill_template(t, variant, entry["id"]), False
     if d.get("variant_required"):                              # 5.2.0: an entry published only as one file per state, county or country
-        what = {"statefp": "a state's 2-digit FIPS code (04)", "county": "a county's 5-digit FIPS code (04013)", "iso3": "a country's ISO alpha-3 code (ken)"}.get(
+        what = {"statefp": "a state's 2-digit FIPS code (04)", "county": "a county's 5-digit FIPS code (04013)", "iso3": "a country's ISO alpha-3 code (ken)",
+                "year": "the year of the snapshot (1500; bc323 before Christ)"}.get(
             str(d.get("variant_key") or ""), "the code its url_template names")
         raise FetchError(f"{entry['id']} is one file per {str(d.get('variant_key') or 'variant').replace('statefp', 'state').replace('iso3', 'country')}: "
                          f"give --variant with {what} (in a MapSpec: source.variant)", gc.EXIT_USAGE)

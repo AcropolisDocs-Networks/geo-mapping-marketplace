@@ -1435,6 +1435,18 @@ def stage_atlas_assemble(c: Ctx) -> dict:
     return {"ok": not blocked(fs), "summary": f"{got} page(s): {len(idx_pdfs)} index + {len(map_pdfs)} map(s)", "findings": fs}
 
 
+def _clear_folder(dest: Path) -> None:
+    """5.23.2 (run day 9, item 26): a folder that may not be deleted (the Cowork shell's connected folders refuse rm until the person allows
+    it) is moved aside as <name>.previous-N instead, so a rebuild on the road never stops on its own earlier output."""
+    try:
+        shutil.rmtree(dest)
+    except OSError:
+        n = 1
+        while dest.with_name(f"{dest.name}.previous-{n}").exists():
+            n += 1
+        dest.rename(dest.with_name(f"{dest.name}.previous-{n}"))
+
+
 def stage_atlas_package(c: Ctx) -> dict:
     import csv
     import atlas
@@ -1444,7 +1456,7 @@ def stage_atlas_package(c: Ctx) -> dict:
     if dest.exists():
         if not c.options.get("overwrite"):
             return {"ok": False, "summary": "the deliverable folder exists", "findings": [finding("MAP-RUN-004", "BLOCK", f"{dest} already exists; choose another folder or set overwrite")]}
-        shutil.rmtree(dest)
+        _clear_folder(dest)
     dest.mkdir(parents=True)
     pdf = Path(a["combined"])
     shutil.copy2(pdf, dest / pdf.name)
@@ -1485,7 +1497,8 @@ def stage_atlas_package(c: Ctx) -> dict:
     c.add_file(dest / "index.csv", "index")
     sh = d["shared"]
     meta = {"atlas_version": 1, "layer": d["layer"], "field": d["field"], "mode": d["options"]["mode"], "values": d["values"], "shared_classes": bool(sh),
-            "class_edges": sh["edges"] if sh else None, "maps": len(a["results"]), "note": atlas.shared_note(d)}
+            # 5.23.2 (run day 9, item 26): a categorical atlas shares an order, not edges ("KeyError: 'edges'" stopped its package stage)
+            "class_edges": (sh.get("edges") if sh else None), "maps": len(a["results"]), "note": atlas.shared_note(d)}
     atlas.package_time(d, a["results"], dest, meta, c.add_file)          # by: time keeps the period specs and the periods (M15)
     (dest / "atlas.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     c.add_file(dest / "atlas.json", "atlas")

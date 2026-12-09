@@ -1,6 +1,6 @@
 id: ref.boundary.world.historical.basemaps
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: historical-basemaps - world political boundaries by century (A. Ourednik)
 summary: World countries and empires as GeoJSON snapshots from 123,000 BC to 2010 (one a century from AD 100 to 1900, with extra years such as 1279, 1492, 1783, 1815, 1914, 1938, 1945), coarse edges.
@@ -50,6 +50,11 @@ delivery:
   mode: fetch
   tool: github_fetch
   format: GeoJSON per year (geojson/world_<year>.geojson, world_bc<year>.geojson)
+  # 5.23.2 (run day 9, item 26): one file per year; a MapSpec layer names its year as source.variant (1500, bc323). Without it the build
+  # fetched the repository's page and read it as KML.
+  url_template: https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_{year}.geojson
+  variant_required: true
+  variant_key: year
   note: 'github_fetch.py get aourednik/historical-basemaps geojson/world_<year>.geojson --out FILE (read over raw.githubusercontent.com on 2026-11-15; listing
     through a sparse clone where the API is refused).'
 source:
@@ -83,3 +88,6 @@ maintenance:
   - rev: 1
     date: '2026-11-15'
     note: 'New (1.16.0): licence and README read; the 56 files of geojson/ listed through github_fetch (a sparse clone), world_200 read over raw.'
+  - rev: 2
+    date: '2026-12-09'
+    note: 'One file a year (5.23.2, run day 9, item 26): delivery.url_template on raw.githubusercontent.com with variant_required (variant_key year), so a MapSpec layer names its year as source.variant (1500, bc323); without it the build fetched the repository page and read it as KML. world_1300 to world_1700 read on 2026-12-09.'

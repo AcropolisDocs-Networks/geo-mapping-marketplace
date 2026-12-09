@@ -110,7 +110,9 @@ themes:
     gap: "Georeferenced fire-insurance map sheets (Sanborn, Library of Congress) as a picture layer"
   boundaries-historical:
     says: "Borders as of a past date"
-    words: [historical, history, ancient, old borders, as of]
+    # 5.23.2 (run day 9, item 26): "historical boundaries 1500" took boundaries-admin ("boundaries" scored as long as "historical")
+    words: [historical, history, ancient, old borders, as of, historical boundaries, historic boundaries, historical borders, historic borders,
+            empire, empires, realm, realms, kingdoms, by century, centuries]
     entries: ["boundary.world.historical.*"]
   population:
     says: "People and where they live"
@@ -124,7 +126,9 @@ themes:
     entries: [statistic.us.acs5.median-income, statistic.us.acs5.table, statistic.us.acs5.computers, statistic.us.acs5.broadband]
   water:
     says: "Rivers, lakes, coasts and canals"
-    words: [water, river, rivers, lake, lakes, stream, streams, canal, canals, coast, coastline, ocean, hydrography, watershed, basin]
+    # 5.23.2 (run day 9, item 26): "seas" was no theme though Natural Earth's seas, gulfs and bays (marine-areas.ne50) is an entry here
+    words: [water, river, rivers, lake, lakes, stream, streams, canal, canals, coast, coastline, ocean, hydrography, watershed, basin,
+            sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas]
     entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.watershed.wbd, context.us.water-area.tiger, context.us.water-linear.tiger, "context.world.rivers.*", "context.world.lakes.*",
               "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
     # 5.22.0 (run days 4 and 5, items 13 and 15): a 'rivers' need took WBD's watersheds (polygons) first; river words lead with the river lines,
@@ -136,6 +140,8 @@ themes:
       entries: [context.us.watershed.wbd]
     - words: [lake, lakes, reservoir, reservoirs, pond, ponds]
       entries: [context.us.water-area.tiger, "context.world.lakes.*"]
+    - words: [sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas]
+      entries: [context.world.marine-areas.ne50, "context.world.ocean.*"]
   land-cover:
     # 5.21.5 (run day 7 TODO, item 19): "land cover" chose Overture's ground (the map's background) over ESA WorldCover's classes
     says: "Land cover classes (forest, cropland, built-up, water) as a raster"

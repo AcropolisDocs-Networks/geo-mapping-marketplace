@@ -233,8 +233,37 @@ def check_size(gdf, max_features: int = SIZE_FEATURES_WARN, max_vertices: int = 
     return out
 
 
-def check_antimeridian_polar(gdf, display_crs=None) -> list[dict]:
-    """MAP-DATA-009. A geometry part spanning more than 180 degrees of longitude was probably drawn the long way round."""
+def _has_long_step(part) -> bool:
+    """True when two neighbouring vertices of the part are more than 180 degrees of longitude apart (5.23.2)."""
+    import shapely
+    try:
+        rings = [part.exterior, *part.interiors] if part.geom_type == "Polygon" else [part]
+        for r in rings:
+            xy = shapely.get_coordinates(r)
+            if len(xy) > 1 and float(np.abs(np.diff(xy[:, 0])).max()) > 180:
+                return True
+    except Exception:  # noqa: BLE001 - a part that cannot be read is judged by its box, as before
+        return True
+    return False
+
+
+def _part_meets(parts, mask, window) -> "np.ndarray":
+    """Which of the masked parts touch the lon/lat window (5.23.2). A part drawn the long way round has a box that covers every longitude,
+    so its box says nothing: the part itself is tested against the window."""
+    import shapely
+    box = shapely.box(*window)
+    out = np.zeros(len(parts), dtype=bool)
+    for i in np.flatnonzero(mask):
+        try:
+            out[i] = bool(shapely.intersects(parts[i], box))
+        except Exception:  # noqa: BLE001 - a part that cannot be tested is kept as meeting the window
+            out[i] = True
+    return out
+
+
+def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
+    """MAP-DATA-009. A geometry part spanning more than 180 degrees of longitude was probably drawn the long way round.
+    window (5.23.2): the map's own box in lon/lat; a wide part that lies wholly outside it is never drawn, so it is said, not blocked."""
     import shapely
     out = []
     if gdf.empty or gdf.crs is None:
@@ -263,6 +292,24 @@ def check_antimeridian_polar(gdf, display_crs=None) -> list[dict]:
     if edge.any():
         out.append(finding("MAP-DATA-009", "INFO", f"{int(edge.sum())} part(s) run from 180 W to 180 E, already cut at the antimeridian; kept", int(edge.sum())))
         wide_mask = wide_mask & ~edge
+    if wide_mask.any():
+        # 5.23.2 (run day 9, item 26): Natural Earth's Eurasia runs from Portugal to the Bering Strait (more than 180 degrees) without one step
+        # across the map; only a part with a step of more than 180 degrees between two neighbouring vertices was drawn the long way round
+        cont = np.zeros(len(parts), dtype=bool)
+        for i in np.flatnonzero(wide_mask):
+            cont[i] = not _has_long_step(parts[i])
+        if cont.any():
+            out.append(finding("MAP-DATA-009", "INFO", f"{int(cont.sum())} part(s) span more than 180 degrees without a step across the map "
+                               "(a continent); kept", int(cont.sum())))
+            wide_mask = wide_mask & ~cont
+    if wide_mask.any() and window is not None:
+        # 5.23.2 (run day 9, item 26): Natural Earth's 50 m land and seas BLOCKed a Mediterranean map for a Pacific part that is nowhere near it
+        w0, s0, e0, n0 = [float(v) for v in window]
+        far = wide_mask & ~_part_meets(parts, wide_mask, (max(w0 - 5, -180), max(s0 - 5, -90), min(e0 + 5, 180), min(n0 + 5, 90)))
+        if far.any():
+            out.append(finding("MAP-DATA-009", "INFO", f"{int(far.sum())} part(s) spanning more than 180 degrees lie outside the map's window and are "
+                               "not drawn; kept", int(far.sum())))
+            wide_mask = wide_mask & ~far
     if wide_mask.any() and display_crs is not None and _projected_display(display_crs):
         # a ring that winds once round a pole (its longitudes add up to a full turn) is a polar polygon, not a crossing: a projected map
         # draws it vertex by vertex
@@ -403,7 +450,7 @@ def check_territories(gdf, name_field: str | None = None, density_field: str | N
 
 
 def lint_data(gdf, *, assumed: bool = False, display_crs=None, null_threshold: float = NULL_RATIO_WARN, id_field: str | None = None,
-              foreign: set | None = None) -> list[dict]:
+              foreign: set | None = None, window=None) -> list[dict]:
     """The MAP-DATA checks that need only the data. id_field (or the reader's gdf.attrs['id_field'], which gtfs.py sets) names the one key
     column the duplicate check reads; without it every id-like column is checked (a zone or agency id is shared by design, so name the key)."""
     out = []
@@ -414,7 +461,7 @@ def lint_data(gdf, *, assumed: bool = False, display_crs=None, null_threshold: f
     out += check_duplicates(gdf, id_field or (gdf.attrs.get("id_field") if gdf.attrs.get("id_field") in gdf.columns else None), foreign)
     out += check_encoding(gdf)
     out += check_size(gdf)
-    out += check_antimeridian_polar(gdf, display_crs)
+    out += check_antimeridian_polar(gdf, display_crs, window)
     out += check_zm(gdf)
     return sorted(out, key=lambda f: (SEV_ORDER[f["severity"]], f["id"]))
 

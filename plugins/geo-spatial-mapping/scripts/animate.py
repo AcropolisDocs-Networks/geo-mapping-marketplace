@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -505,6 +506,22 @@ def write_mp4(frames, path: Path, hold: float, last_hold: float, meta: dict, bar
     return {"path": str(path), "frames_in": len(frames), "fps": FPS, "seconds": hold * (len(frames) - 1) + last_hold, "bytes": path.stat().st_size}
 
 
+_GRAPH_ARG: dict[str, str] = {}
+
+
+def _graph_file_args(exe, gp: Path) -> list[str]:
+    """The option that reads a filter graph from a file: -/filter_complex FILE on ffmpeg 7 and later, -filter_complex_script FILE before."""
+    key = str(exe)
+    if key not in _GRAPH_ARG:
+        try:
+            out = subprocess.run([exe, "-hide_banner", "-version"], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        m = re.search(r"ffmpeg version n?(\d+)", out or "")
+        _GRAPH_ARG[key] = "-/filter_complex" if (m and int(m.group(1)) >= 7) else "-filter_complex_script"
+    return [_GRAPH_ARG[key], str(gp)]
+
+
 def _write_mp4_fade(exe, frames, path: Path, hold: float, last_hold: float, meta: dict, bar: dict | None, fade: float) -> dict:
     w, h = frames[0].size
     total = hold * (len(frames) - 1) + last_hold
@@ -522,7 +539,8 @@ def _write_mp4_fade(exe, frames, path: Path, hold: float, last_hold: float, meta
         graph = xfade_graph(len(frames), hold, fade, tail)
         gp = Path(td) / "graph.txt"
         gp.write_text(graph, encoding="utf-8")
-        cmd = [exe, "-y", "-loglevel", "error", *ins, "-filter_complex_script", str(gp), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        # 5.23.2 (run day 9, item 26): ffmpeg 7 removed -filter_complex_script ("Unrecognized option"); it reads the graph file with -/filter_complex
+        cmd = [exe, "-y", "-loglevel", "error", *ins, *_graph_file_args(exe, gp), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", f"{total:.3f}"]
         for k, v in meta.items():
             cmd += ["-metadata", f"{k}={v}"]

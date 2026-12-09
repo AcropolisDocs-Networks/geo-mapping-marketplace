@@ -287,7 +287,9 @@ def convert(root, *, style: str | None = None, role: str = "auto", layer_id: str
         grouped = [r for r in cond if len(r["filter"][2]) > 1]
         if grouped:
             notes.append("rules that cover several values each (" + ", ".join(f"'{r['title'] or r['name']}'" for r in grouped[:3]) + ") became one category per value, each with its own brand color")
-        layer["classification"] = {"method": "categorical", "order": order, "max_categories": max(len(order), 2)}
+        # 5.23.2 (run day 9, item 27): the cap counts Other too, so seven SLD rules capped at seven put the seventh ('operating mine', the
+        # map's subject) into Other; every rule keeps its class and Other takes only the values no rule names
+        layer["classification"] = {"method": "categorical", "order": order, "max_categories": max(len(order) + 1, 2)}
         near = nearest_brand_colors(cond, order, tokens) if tokens else None
         if near:                                         # 1.0.0 (TODO M4c): each category takes the brand colour nearest its SLD colour
             layer["classification"]["colors"] = near

@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-09
+
+- `ref.boundary.world.historical.basemaps` rev 2: One file a year (5.23.2, run day 9, item 26): delivery.url_template on raw.githubusercontent.com with variant_required (variant_key year), so a MapSpec layer names its year as source.variant (1500, bc323); without it the build fetched the repository page and read it as KML. world_1300 to world_1700 read on 2026-12-09.
+
 ## 2026-12-08
 
 - `ref.basemap-provider.carto-positron` rev 9: Live check (5.23.1, item 63): the keyless addresses of rev 8 answer the 2,049-byte "API KEY REQUIRED" tile (SHA-256 69be4aec..., the reject hash above) for Positron (light_all), Voyager (rastertiles/voyager) and Dark Matter (dark_all), at zooms 0 and 9, on a, the bare host and the old fastly host, with and without a Referer; three web pages built with them drew the watermark over Costa Rica in Chromium. CARTO's plans JSON (dashboard.basemaps.carto.com/v1/plans, terms version 2026-09-29) says api_key.required true, "add ?key= to every basemaps.cartocdn.com URL", and keys registered before 23 September 2026 for commercial use worked as before until 30 November 2026. provider.keyless_url_template and keyless_style_paths are removed: a web page needs the person's browser-class key, and without one the page draws the bundled basemap (MAP-WEB-015) instead of the watermark. The vector style.json and tiles answered without a key on 2026-12-08, but the terms ask for the key on every address, so they are not used keyless either.

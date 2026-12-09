@@ -65,9 +65,16 @@ def load(ref: str, captures_root: Path | None = None):
     res = rec.get("result") or {}
     g = None
     if res.get("path"):
+        # 5.23.2 (run day 9, item 27): a capture made by the data server on Windows records C:\\...\\result.gpkg; read from the Linux shell
+        # that path is one odd file name (stat refused it), so the file beside the record, by its own name, is the one meant
+        import pathlib
         rp = Path(res["path"])
-        if not rp.is_file():
-            rp = cp.parent / rp.name
+        try:
+            here = rp.is_file()
+        except OSError:
+            here = False
+        if not here:
+            rp = cp.parent / pathlib.PureWindowsPath(str(res["path"])).name
         if rp.is_file():
             if res.get("sha256") and hashlib.sha256(rp.read_bytes()).hexdigest() != res["sha256"]:
                 raise ValueError(f"the data file of capture {rec.get('id')} changed after the capture was recorded (checksum differs)")

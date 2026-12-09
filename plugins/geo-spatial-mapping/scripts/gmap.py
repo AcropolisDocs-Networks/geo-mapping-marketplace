@@ -756,7 +756,8 @@ def cmd_sources(a) -> int:
             keyed = ""
             if c["key"]:
                 ready = job.get("keys_ready")
-                keyed = f", key {c['key']}" + ("" if ready is None else " (ready)" if str(c["key"]).lower() in ready else " (not registered: map-credentials add " + str(c["key"]) + ")")
+                # 5.23.2 (run day 9, item 25): a key that is registered but rejected (fcc-bdc) was called "not registered"
+                keyed = f", key {c['key']}" + ("" if ready is None else " (ready)" if str(c["key"]).lower() in ready else " (not ready: map-credentials status says whether it is missing or rejected; add " + str(c["key"]) + " or rotate it)")
             dflt = "  DEFAULT" if i == 1 and c.get("score", 0) > 0 and c["audience_ok"] else ""
             L.append(f"  {i}. {c['id']}  [{c['license']}, {c['delivery']}{keyed}]  from: {c['fetch_from']}{cnt}{flag}{dflt}")
             L.append(f"     {c['title']}" + (f"  ({c['why']})" if c.get("why") else ""))
@@ -1219,7 +1220,8 @@ def variant_for(e: dict, brief: dict) -> str | None:
 LICENSE_NAMES = ((r"\bODbL\b|Open Data(?:base)? Licen[cs]e", "ODbL-1.0"), (r"CC[\s-]?BY[\s-]?SA[\s-]?(\d\.\d)", "CC-BY-SA-{0}"),
                  (r"CC[\s-]?BY[\s-]?NC[\s-]?(\d\.\d)", "CC-BY-NC-{0}"), (r"CC[\s-]?BY[\s-]?(\d\.\d)", "CC-BY-{0}"), (r"\bCC0\b", "CC0-1.0"),
                  (r"Licence Ouverte|Open Licence(?: 2\.0)? \(Etalab\)|Etalab", "Licence Ouverte 2.0"),
-                 (r"Open Government Licen[cs]e", "OGL-UK-3.0"), (r"public domain", "Public domain"))
+                 (r"Open Government Licen[cs]e", "OGL-UK-3.0"), (r"\bGPL[\s-]?(\d\.\d)|GNU General Public Licen[cs]e", "GPL-3.0"),   # 5.23.2: historical-basemaps
+                 (r"public domain", "Public domain"))
 
 
 def _license_text(e: dict) -> str:
@@ -1549,7 +1551,10 @@ def cmd_data(a) -> int:
         # recorded as the entry ("OpenAddresses ... Public domain") and the page credited the wrong source and licence. Its own words win.
         prov = ({"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()} if own_words else
                 {"source": f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title')}".strip(": "), "license": _license_text(e),
-                 "retrieved_at": dt.date.today().isoformat()})
+                 "retrieved_at": dt.date.today().isoformat(),
+                 # 5.23.2 (run day 9, item 26): the entry's own credit goes with the file, so the terms register finds the wording it asks
+                 # for ("attribution: person to confirm" on historical-basemaps although the entry states it)
+                 **({"attribution": str((e.get("license") or {}).get("attribution_text"))} if (e.get("license") or {}).get("attribution_text") else {})})
         item = {"name": add_name(a, n, p), "need": n["theme"], "door": ("the person's file" if own_words else
                 ("data tool" if a.tool or n.get("needs_computer") else "library fetch")), "tool": a.tool, "ref": None if own_words else n["chosen"],
                 "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
@@ -2378,6 +2383,20 @@ def cmd_adopt(a) -> int:
     return gc.EXIT_OK
 
 
+def _unset_path(d: dict, key: str) -> bool:
+    """5.23.2: take KEY (dotted) out of a MapSpec block; True when it was there."""
+    parts = key.split(".")
+    cur = d
+    for part in parts[:-1]:
+        if not isinstance(cur, dict) or part not in cur:
+            return False
+        cur = cur[part]
+    if isinstance(cur, dict) and parts[-1] in cur:
+        del cur[parts[-1]]
+        return True
+    return False
+
+
 def cmd_set(a) -> int:
     job = load(a.job)
     if not job.get("spec"):
@@ -2394,6 +2413,16 @@ def cmd_set(a) -> int:
         if target is None:
             raise JobError(f"no layer '{a.layer}' (layers: {', '.join(ly.get('id') for ly in spec.get('layers') or [])})")
     for kv in a.pairs:
+        if getattr(a, "unset", False):
+            # 5.23.2 (run day 9, item 27): a key written by mistake could not be taken out ({"__delete__": true} was written as a value)
+            key = kv.split("=", 1)[0].strip()
+            if _unset_path(target, key):
+                L.append(f"{(a.layer + '.') if a.layer else ''}{key}: taken out")
+                if not a.layer:
+                    job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key]
+            else:
+                L.append(f"  note: {(a.layer + '.') if a.layer else ''}{key} is not in the MapSpec")
+            continue
         if "=" not in kv:
             raise JobError(f"set takes KEY=VALUE (got {kv})")
         key, raw = kv.split("=", 1)
@@ -2598,7 +2627,8 @@ def build_kind(job: dict, asked: str | None = None) -> str:
 
 def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: list[str]) -> tuple[int, dict | None, str]:
     """An atlas on the road: atlas.py build with the rules enforced on every page (build_map.build -> policy.on_build in enforce mode)."""
-    rc = subprocess.run([sys.executable, str(HERE / "atlas.py"), "build", str(spec), "--out", str(out_dir), "--formats", formats, *atlas_args],
+    # 5.23.2 (run day 9, item 26): the road owns its out folder, so a rebuild replaces the atlas an earlier (stopped) build left (MAP-RUN-004)
+    rc = subprocess.run([sys.executable, str(HERE / "atlas.py"), "build", str(spec), "--out", str(out_dir), "--formats", formats, "--overwrite", *atlas_args],
                         capture_output=True, text=True, env=env, cwd=str(spec.parent))
     try:
         doc = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else None
@@ -2615,7 +2645,9 @@ def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: l
                           "line": f"deviations put back to the default over the atlas pages: {len(rev)}"}}
     n = {s_: sum(1 for f in fs if f.get("severity") == s_) for s_ in ("BLOCK", "WARN", "INFO")}
     lines = [f"{'BLOCKED' if res['blocked'] else 'built'}: atlas of {spec.name}", *[f"file: {x}" for x in files[:6]], res["deviations"]["line"],
-             f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO"]
+             f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO",
+             # 5.23.2 (run day 9, item 26): the digest said "1 BLOCK" and not which; the BLOCK is the next thing the person needs
+             *[f"  {f.get('id')} BLOCK: {str(f.get('message') or '')[:300]}" for f in fs if f.get("severity") == "BLOCK"]]
     return rc.returncode, res, "\n".join(lines)
 
 
@@ -3142,7 +3174,12 @@ def cmd_grade(a) -> int:
         if q.get("stop") and q["runs"]:
             L.append("this picture is new since the map was graded; it is graded again")
             q.pop("stop", None)
-        g = me.gate_start(job["id"], files, len(q["runs"]) + 1)
+        try:
+            g = me.gate_start(job["id"], files, len(q["runs"]) + 1)
+        except Exception as ex:  # noqa: BLE001 - the evaluator's own refusal (MAP-EVAL-009: no Chromium) is the answer; anything else is raised
+            if getattr(ex, "fid", None) != "MAP-EVAL-009":
+                raise
+            raise JobError(f"{ex.fid}: {ex}") from None
         run = {"run": g["run"], "picture_sha": sha, "build": len(job.get("builds") or []), "at": now(), "state": "reads"}
         q["runs"].append(run)
         save(job)
@@ -3602,6 +3639,7 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--layer")
     st.add_argument("--asked")
     st.add_argument("--repair", help="5.20.0: the criterion this change repairs (a map below the quality floor; gmap.py grade names them)")
+    st.add_argument("--unset", action="store_true", help="5.23.2: take the named keys out of the MapSpec (gmap.py set --unset KEY [--layer ID])")
     ck = job_arg(sub.add_parser("check"))
     ck.add_argument("--spec", help="a MapSpec file (default: the job's)")
     gr = job_arg(sub.add_parser("grade"))

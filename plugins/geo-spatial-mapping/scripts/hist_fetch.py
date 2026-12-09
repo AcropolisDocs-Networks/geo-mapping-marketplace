@@ -144,7 +144,7 @@ def check_bbox(bbox) -> tuple[float, float, float, float]:
     return w, s, e, n
 
 
-def query(bbox, admin_level: int | str, tags: list[str] | None = None) -> str:
+def query(bbox, admin_level: int | str, tags: list[str] | None = None, as_of: str | None = None) -> str:
     w, s, e, n = check_bbox(bbox)
     flt = ""
     for t in (tags or ["boundary=administrative"]):
@@ -155,7 +155,14 @@ def query(bbox, admin_level: int | str, tags: list[str] | None = None) -> str:
     lvl = str(admin_level)
     if not re.fullmatch(r"\d{1,2}", lvl):
         raise HistError(f"admin level '{admin_level}' is not a number", "MAP-HIST-003", gc.EXIT_USAGE)
-    return f'[out:json][timeout:120];rel{flt}["admin_level"="{lvl}"]({s:g},{w:g},{n:g},{e:g});out geom;'
+    # 5.23.2 (run day 9, item 26): every relation of the box from every era came back (over 200 MB for the Aegean at level 2); the server
+    # now keeps only those whose start and end dates allow the as-of date (compared as ISO text, years 1000 to 9999; the dates are checked
+    # again here after reading, so a looser server filter costs bytes, never a wrong boundary)
+    when = ""
+    y = str(as_of or "")[:10]
+    if re.fullmatch(r"[1-9]\d{3}(-\d{2}(-\d{2})?)?", y):
+        when = f'(if: (!is_tag("start_date") || t["start_date"] <= "{y}") && (!is_tag("end_date") || t["end_date"] >= "{y[:4]}"))'
+    return f'[out:json][timeout:120];rel{flt}["admin_level"="{lvl}"]({s:g},{w:g},{n:g},{e:g}){when};out geom;'
 
 
 FEATURE_KEYS = ("highway", "building", "natural", "man_made", "railway", "waterway", "landuse", "amenity", "leisure", "historic", "place", "bridge",
@@ -329,7 +336,7 @@ def plan(as_of: str, bbox, admin_level, tags=None) -> dict:
     w, s, e, n = check_bbox(bbox)
     if start_of(as_of) is None:
         raise HistError(f"as-of '{as_of}' is not a date (YYYY, YYYY-MM or YYYY-MM-DD)", "MAP-HIST-003", gc.EXIT_USAGE)
-    q = query(bbox, admin_level, tags)
+    q = query(bbox, admin_level, tags, as_of)
     area = (e - w) * (n - s)
     est = int(min(MAX_BYTES, max(200_000, area * 120_000 * (1 if int(admin_level) <= 4 else 4))))
     return {"host": "overpass-api.openhistoricalmap.org", "method": "GET, once (a 429 or 504 once more after 60 s)", "query": q,

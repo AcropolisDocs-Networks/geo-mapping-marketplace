@@ -1131,8 +1131,9 @@ def packet_for(o: dict, run: Path, rub: dict, opts: dict) -> tuple[dict, list[di
     od = run / o["id"]
     cold = od / "cold"
     shutil.rmtree(od, ignore_errors=True)
-    cold.mkdir(parents=True)
-    (od / "reads").mkdir()
+    # 5.23.2 (run day 9, item 26): a folder the shell may not delete survives the rmtree; a second run stopped on FileExistsError
+    cold.mkdir(parents=True, exist_ok=True)
+    (od / "reads").mkdir(exist_ok=True)
     frames, fs = frames_for(o, cold)
     if not frames:
         return {"id": o["id"], "status": "skipped", "reason": (fs[0]["message"] if fs else "no frames")}, fs
@@ -2287,6 +2288,12 @@ def gate_start(job_id: str, files: list[str | Path], n: int) -> dict:
         raise EvalError("no finished picture to grade among: " + ", ".join(Path(f).name for f in files), "MAP-EVAL-005")
     rid = re.sub(r"[^a-z0-9-]+", "-", f"gate-{job_id}-{n}".lower())[:80]
     run, ev, f2 = start_run(rid, outs, {"mode": "gate", "passes": 1})
+    # 5.23.2 (run day 9, item 26): a page the machine cannot open (no Chromium) left no packet, and the status read crashed on the missing
+    # packet.json; the reason is the answer
+    if ev.get("skipped"):
+        why = "; ".join(str(sk.get("reason") or "no frames") for sk in ev["skipped"])[:400]
+        raise EvalError(f"the map could not be graded here: {why}. Grade it where Chromium runs (the cloud workspace), or gmap.py grade --none "
+                        "and say at hand-over that it was not graded", "MAP-EVAL-009")
     return {"run": str(run), "output": outs[0]["id"], "pending": status(run)["pending"], "findings": fs + f2}
 
 

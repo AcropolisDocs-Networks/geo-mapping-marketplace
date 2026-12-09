@@ -2023,7 +2023,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
                          for f in dl.check_territories(gdf, name_f, qd.get("density_field"))]
         _dsp = crs_spec.get("display")
         _dsp = _dsp if _dsp not in (None, "", "auto") and not ce.is_web_mercator(_dsp) else None   # 4.1.0: a named projected CRS
-        for f in dl.lint_data(gdf, assumed=assumed, display_crs=_dsp, id_field=ly.get("id_field"), foreign=foreign_keys(spec, ly)):
+        _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
+        _win = _ext.get("bbox") if _ext.get("mode") == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
+        for f in dl.lint_data(gdf, assumed=assumed, display_crs=_dsp, id_field=ly.get("id_field"), foreign=foreign_keys(spec, ly), window=_win):
             if f["id"] in fixed:
                 continue                      # the op that fixes it ran; its own finding replaces the input's (geo_ops.FIXES)
             if not draw and f["id"] == "MAP-DATA-008":
@@ -3195,6 +3197,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             order = c.get("order")
             if order is None and c.get("ordered") is True:        # 5.20.1 (run day 3, item 8): ordered classes in the order of their numbers,
                 order = cf.natural_order(l.gdf[vf].tolist())       # not by feature count ('0-5', '5-10', '10-15 min'; 5, 10, 15)
+            order = _categorical_order(l, ly, vf, order, int(c.get("max_categories", cf.MAX_CATEGORIES)))
             # 5.21.2 (run day 6, item 16): at most as many classes as the palette has colours. The classical pack has 6, so OS Open
             # Greenspace's 8 functions stopped the build ("8 categories exceed the 6 distinguishable colors") although the 9th and later
             # are grouped as Other by design; the cap is the palette's (or the colours given), less one for Other when it is needed.
@@ -3254,6 +3257,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 colors = more[:-1] if rev else more[1:]
         except cf.ClassifyError as ex:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
+        if res.kind == "categorical" and not c.get("colors") and len(colors) >= 2 and (getattr(res, "categories", None) or [None])[-1] == "Other":
+            # 5.23.2 (run day 9, items 26 and 27): 'Other' took the next palette colour, a dark purple next to the first class's slate blue,
+            # on all six categorical maps of the day ("operating mine, historic mine and Other look the same"); Other is a neutral
+            neu = [x for x in (t.get("neutral_ramp") or []) if isinstance(x, str)]
+            if neu:
+                colors = list(colors[:-1]) + [neu[len(neu) // 2]]
+                l.notes.append("'Other' is drawn in the brand's neutral grey, apart from the named categories")
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
         if ordered is not None:
             # 5.12.0 (A3, DEC-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
@@ -3839,6 +3849,29 @@ def auto_line_width(plan, l) -> tuple[float, str]:
         return w, f"symbol.width auto: the spacing could not be measured ({type(ex).__name__}); {w:.2f} mm"
     w = round(min(AUTO_LINE_MM[1], max(lo_w, gap_mm * AUTO_LINE_K)), 3)
     return w, f"symbol.width auto: {w:.2f} mm ({AUTO_LINE_K:g} of the {gap_mm:.2f} mm between neighbouring lines on the sheet, {lo_w:g} to {AUTO_LINE_MM[1]:g} mm)"
+
+
+def _categorical_order(l, ly: dict, vf: str, order, cap: int = 8):
+    """5.23.2 (run day 9, item 26). The categories that keep a colour when there are more than the palette holds. A highlight's `in` list
+    names them (the realms the message is about, not the polities with the most rows); otherwise polygons rank by the area they cover, not
+    by how many rows they have (historical-basemaps' world file gave 'Polynesians' and 'Aceh' a colour on a Mediterranean map)."""
+    if order is not None:
+        return order
+    hl = ly.get("highlight") if isinstance(ly.get("highlight"), dict) else {}
+    if hl.get("in") and (hl.get("column") in (None, vf)):
+        present = set(map(str, l.gdf[vf].dropna().unique()))
+        named = [str(x) for x in hl["in"] if str(x) in present]
+        if named:
+            rest = l.gdf[~l.gdf[vf].astype(str).isin(named)][vf].dropna().astype(str)
+            return named + list(rest.value_counts().index)
+    if l.kind == "polygon" and l.gdf[vf].nunique() > cap:     # only when some must go into Other: the rest keep their order
+        try:
+            g = l.gdf if (l.gdf.crs is not None and not l.gdf.crs.is_geographic) else l.gdf.to_crs("EPSG:6933")
+            area = g.geometry.area.groupby(l.gdf[vf].astype(str)).sum().sort_values(ascending=False)
+            return [str(x) for x in area.index]
+        except Exception:  # noqa: BLE001 - an area that cannot be measured leaves the order to the row counts
+            return None
+    return None
 
 
 def ordered_classes(c: dict, res, plan) -> dict | None:
