@@ -126,6 +126,15 @@ themes:
     words: [water, river, rivers, lake, lakes, stream, streams, canal, canals, coast, coastline, ocean, hydrography, watershed, basin]
     entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.watershed.wbd, context.us.water-area.tiger, context.us.water-linear.tiger, "context.world.rivers.*", "context.world.lakes.*",
               "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
+    # 5.22.0 (run days 4 and 5, items 13 and 15): a 'rivers' need took WBD's watersheds (polygons) first; river words lead with the river lines,
+    # watershed words with the watersheds
+    prefer:
+    - words: [river, rivers, stream, streams, creek, creeks, canal, canals, flowline, flowlines, waterway, waterways]
+      entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.water-linear.tiger, "context.world.rivers.*", context.uk.rivers.os-open-rivers]
+    - words: [watershed, watersheds, basin, basins, catchment, catchments, drainage, hydrologic unit, hydrologic units]
+      entries: [context.us.watershed.wbd]
+    - words: [lake, lakes, reservoir, reservoirs, pond, ponds]
+      entries: [context.us.water-area.tiger, "context.world.lakes.*"]
   land-cover:
     # 5.21.5 (run day 7 TODO, item 19): "land cover" chose Overture's ground (the map's background) over ESA WorldCover's classes
     says: "Land cover classes (forest, cropland, built-up, water) as a raster"
@@ -137,7 +146,7 @@ themes:
     words: [land, ground, urban area, built-up, green space, green spaces,
             greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
     entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10,
-              context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.world.glaciers.ne50, context.world.playas.ne50]
+              context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.uk.basemap.os-open-zoomstack, context.world.glaciers.ne50, context.world.playas.ne50]
   reference-lines:
     says: "Time zones, tropics, the equator and the date line"
     words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, date line, graticule]
@@ -204,7 +213,22 @@ themes:
               gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50,
               public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
     osm_tags: ["natural=peak", "natural=volcano", "natural=glacier"]
+    # 5.22.0 (run day 4, items 10 and 11): the kind the need's words name leads the sheet: "towns" took GNIS landforms first and GNIS ranked
+    # fourth for US summits (themes.rank, prefer)
+    prefer:
+    - words: [town, towns, city, cities, village, villages, settlement, settlements, populated places, municipalities]
+      entries: [gazetteer.world.place.geonames-cities1000, gazetteer.world.place.geonames, "gazetteer.world.place.ne*", gazetteer.world.place.overture,
+                gazetteer.world.place.wof, gazetteer.uk.place.os-open-names]
+    - words: [peak, peaks, summit, summits, mountain, mountains, landform, landforms, volcano, volcanoes, glacier, glaciers, ridge, ridges]
+      entries: [gazetteer.us.landform.gnis, public-service.world.osm.overpass]
     note: "Peak and glacier names outside the United States (5.20.0, run day 2, item 4): GNIS is US only, so OpenStreetMap is the world source: osm_fetch tags natural=peak;natural=volcano;natural=glacier with a box (peaks as points with name and ele, glaciers as polygons with name), or extract=auto for a range wider than a city. ODbL: the credit on the map, the share-alike notice when a page carries the data. Wikidata (wikidata_fetch, P625) adds peaks by class (wd:Q8502 mountain) when OSM is thin."
+  address-points:
+    # 5.22.0 (run day 4, items 10 and 11): "address points" found the geocoding need, with the Census geocoder first; a file of address
+    # points is data, a geocoder is a tool that makes it
+    says: "Address points: each address as a point (OpenAddresses, national address files)"
+    words: [address points, address point, address file, address files, address data, addresses as points, openaddresses]
+    entries: [gazetteer.world.address.openaddresses, gazetteer.us.address-range.tiger, gazetteer.uk.postcode.os-code-point-open]
+    note: "OpenAddresses is a file per county, state or country (the person's computer fetches it, or the person brings it). TIGER holds address ranges along streets, not points."
   geocoding:
     says: "Addresses to points"
     words: [geocode, geocoding, address, addresses]

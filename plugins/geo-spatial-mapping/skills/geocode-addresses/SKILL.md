@@ -48,6 +48,7 @@ op `{op: geocode, address: [street, city, state, zip], provider: census, purpose
 |---|---|---|---|
 | `census` (default) | United States only; street addresses, not place names | No key, no stated rate limit, public domain. Benchmark `Public_AR_Current` | One batch upload of up to 10,000 rows per request (the one POST the plugin sends; same host check, caps and audit as every GET). A whole table of a few thousand rows takes a minute or two |
 | `nominatim` | World; addresses and place names (OpenStreetMap) | Usage policy: one request a second, a User-Agent naming the application, no bulk use, attribution **Data © OpenStreetMap contributors, ODbL 1.0** on every map. A customization beyond the default: it needs the person's one acknowledgment (`/geo-spatial-mapping:map-services`, made once) (MAP-SVC-036); at most 1,000 rows a run | One request per row, paced a second apart, with backoff on 429 |
+| `geoapify` | World; addresses (OpenStreetMap and open address data) | The person's own key (`/geo-spatial-mapping:map-credentials add geoapify --host api.geoapify.com --inject query:apiKey`), never pasted in the chat; credit **Powered by Geoapify \| © OpenStreetMap contributors**; at most 3,000 rows a run (the free plan's daily credits) | One GET a row, four a second; result_type and confidence give match_quality (5.22.0) |
 
 US tables go to the Census geocoder. Outside the US, or for venue names rather than street addresses, use Nominatim (once the person has made the acknowledgment; `/geo-spatial-mapping:map-services` asks it) with
 `--country` set; tell the person the ODbL attribution goes on the map. A larger non-US table is a job for the person's own geocoder (their own
@@ -95,4 +96,10 @@ A stadium, arena, station, airport or landmark known by its name, not its addres
 back `ambiguous` with its candidates: ask the person which, never pick. `osm=true` also asks OpenStreetMap (Nominatim) for the names Wikidata
 missed, a customization (the one acknowledgment). On the command line: `scripts/venue_search.py --names "MetLife Stadium;BC Place" --kind stadium`.
 The credit goes on the map: Wikidata (CC0), and OpenStreetMap when it answered.
+
+Chain stores and storefront categories (5.23.0): the server's `chain_venues` (`brands` separated by `;`, or one `category`, and a `bbox` of
+at most 4 square degrees) returns the points from OpenStreetMap within its privacy review (docs/privacy-review-venue-gazetteer.md): a chain is
+a brand with a Wikidata id or at least 3 locations in the box; a brand that is not a chain returns nothing; independents in a category keep
+no name; homes, health services, shelters, worship, politics and adult venues are never searched. Never join the points to anything that
+would put a person back on them. Credit "© OpenStreetMap contributors" (ODbL).
 

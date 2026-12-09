@@ -64,8 +64,13 @@ def mine_path(create: bool = False) -> Path:
 
 
 def mine() -> dict:
-    """The person's own portals (name -> row), each marked scope user. Never presented as a catalog the plugin supports."""
-    rows = (_yaml(mine_path()).get("catalogs") or {})
+    """The person's own portals (name -> row), each marked scope user. Never presented as a catalog the plugin supports.
+    5.22.0 (run day 6, item 17): read from every place the person's sources are kept (gmap_common.user_sources_dirs: in a Cowork VM the
+    connected folder, where the data server on the computer also saves a portal), the first place's row winning."""
+    rows: dict = {}
+    for d in gc.user_sources_dirs():
+        for k, v in ((_yaml(d / "catalogs.yaml").get("catalogs") or {}) if (d / "catalogs.yaml").is_file() else {}).items():
+            rows.setdefault(k, v)
     return {k: {**v, "scope": "user"} for k, v in rows.items() if isinstance(v, dict) and v.get("url")}
 
 

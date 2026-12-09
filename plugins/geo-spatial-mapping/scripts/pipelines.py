@@ -408,7 +408,16 @@ def stage_data_package(c: Ctx) -> dict:
         if contour:                          # 0.24.0 (TODO M16): contour lines go as data, each with its elevation and whether it is an index line
             keep = [x for x in ("elevation", "index") if x in g.columns]
             g = g[keep + [g.geometry.name]]
+        # 5.22.0 (run day 4, item 10): cut to the map's window and simplified for its scale, as the map draws it (MAP-DATA-016); a GeoJSON
+        # still too large is left out with MAP-DATA-017 (the GeoPackage carries the layer)
+        import package_fit as pf
+        g, fit_fs = pf.fit(plan, l.id, g, c.options)
+        fs += fit_fs
+        gj_ok, gj_fs = pf.geojson_ok(l.id, g)
+        fs += gj_fs
         for fmt, ext in (("gpkg", "gpkg"), ("geojson", "geojson")):
+            if fmt == "geojson" and not gj_ok:
+                continue
             geo_io.write(g, ddir / f"{l.id}.{ext}", fmt, layer=l.id if fmt == "gpkg" else None, overwrite=True)
             c.add_file(ddir / f"{l.id}.{ext}", "data")
         wrote += 1

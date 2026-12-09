@@ -1,0 +1,62 @@
+id: ref.map-type.vector-field
+type: map-type
+rev: 1
+status: active
+title: Vector field (direction arrows)
+summary: 'Arrows on a grid regular on the sheet, each pointing the way the flow goes, its length the speed (wind from ERA5 u10/v10 or Open-Meteo, currents):
+  the vector_field op and an arrow symbol.'
+tags:
+  use_for:
+  - vector-field
+  avoid_for: []
+use_when:
+- Direction and strength both matter at every place (wind against tower sites, a current along a cable route).
+avoid_when:
+- 'Moving particles are wanted: not built (D9); a video steps through time instead.'
+- 'Direction only at a few sites: the rotate_field pointer is enough.'
+chooses_when:
+  message_type:
+  - direction
+  data_shape:
+  - point-vector
+  - raster-vector
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: site-map
+  role: points
+  ops:
+  - op: vector_field
+    u: <east component column>
+    v: <north component column>
+    speed: <speed column>
+    direction: <direction column>
+    direction_is: from
+    spacing_mm: 6
+    calm: 0.5
+  symbol:
+    shape: arrow
+    rotate_field: bearing
+    length_field: speed
+    length:
+      min_mm: 1.5
+      max_mm: 7
+  legend_note: Arrows point the way the flow goes; length shows speed
+guarded_by:
+- MAP-OPS-038
+- MAP-OPS-039
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T5): the vector_field op (vector_field.py) and the arrow symbol; three densities by zoom on the page.'

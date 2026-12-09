@@ -11,7 +11,8 @@ transit (0.11.0).
 
 Providers:
   valhalla  the FOSSGIS public Valhalla server on OpenStreetMap data (valhalla1.openstreetmap.de): walk, bike, drive; no key; a shared community
-            server, so one request a second and at most 25 origins a run, kept by the plugin (MAP-ISO-001, 002); a default, so nothing to acknowledge. `--valhalla-url` points at the
+            server, so one request a second and at most 25 origins a run, kept by the plugin (MAP-ISO-001, 002); a default, so nothing to acknowledge.
+            5.22.0: more origins go in runs of 25, one after another, in one command that continues across calls and joins the bands (MAP-ISO-010). `--valhalla-url` points at the
             person's own public Valhalla instead (same API, no origin cap). Sent as GET (`/isochrone?json=...`) through SafeHTTP.
   ors       openrouteservice.org with the person's own key (`cred:ors`, registered with map-credentials: host api.heigit.org, header
             Authorization): walk, bike, drive, up to 60 minutes; the free plan allows 20 requests a minute, so one request every 3.1 seconds. The
@@ -679,6 +680,131 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
     return gdf, report
 
 
+# ---------------------------------------------------------------------------------------------------------------- batches (5.22.0)
+BATCH_PAUSE_S = 5.0           # a pause between two batches on the shared FOSSGIS server, besides its one request a second
+CALL_BUDGET_S = 140.0         # one call stops between batches in time for a shell with a 170-180 s limit; the next call continues
+
+
+def batch_cap(provider: str, own_server: bool = False) -> int | None:
+    """5.22.0 (run day 6, item 18; run day 3, item 8): the origins one run sends to a provider: 25 to the shared FOSSGIS Valhalla server (the
+    plugin's courtesy to it, unchanged), 200 to openrouteservice; none for the person's own server or a GTFS feed."""
+    if provider == "valhalla" and not own_server:
+        return PUBLIC_VALHALLA_MAX_ORIGINS
+    if provider == "ors":
+        return ORS_MAX_ORIGINS
+    return None
+
+
+def _origins_key(origins: list[dict], mode: str, minutes: list[int], provider: str) -> str:
+    import hashlib
+    txt = f"{provider}|{mode}|{','.join(str(m) for m in minutes)}|" + ";".join(f"{o['id']}@{o['lon']:.6f},{o['lat']:.6f}" for o in origins)
+    return hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
+
+
+def batches_of(origins: list[dict], size: int) -> list[list[dict]]:
+    """The origins in runs of at most `size`, an area's edge points (one `group`) kept in one run where the group fits."""
+    out: list[list[dict]] = []
+    cur: list[dict] = []
+    groups: dict = {}
+    for o in origins:
+        groups.setdefault(o.get("group") or o["id"], []).append(o)
+    for members in groups.values():
+        for i in range(0, len(members), size):
+            part = members[i:i + size]
+            if cur and len(cur) + len(part) > size:
+                out.append(cur)
+                cur = []
+            cur += part
+    if cur:
+        out.append(cur)
+    return out
+
+
+def run_batched(origins: list[dict], mode: str, minutes, provider: str, out: Path, *, valhalla_url: str | None = None, dissolve: bool = False,
+                nested: bool = False, time_budget_s: float | None = None, sleep=time.sleep, clock=time.monotonic, **run_kw):
+    """5.22.0 (run day 6, item 18; run day 3, item 8): more origins than a provider takes in a run (25 on the shared Valhalla server), in one
+    command: the origins are sent in runs of at most the cap, one after another at the server's pace, each run's bands kept beside OUT
+    (<out>.batches/) as it finishes; a call stops between runs when its time is spent (CALL_BUDGET_S, or time_budget_s) and the same command
+    continues; when every run is in, the bands are joined (an origin's, or with dissolve the area within N minutes of any origin) into OUT.
+    -> (GeoDataFrame or None while runs remain, report: {done, batches, batches_done, origins, findings, ...})."""
+    import geopandas as gpd
+    import pandas as pd
+    minutes_l = parse_minutes(minutes)
+    own = bool(valhalla_url)
+    cap = batch_cap(provider, own) or max(1, len(origins))
+    runs = batches_of(origins, cap)
+    out = Path(out)
+    work = out.with_name(out.stem + ".batches")
+    work.mkdir(parents=True, exist_ok=True)
+    key = _origins_key(origins, mode, minutes_l, provider)
+    state_p = work / "state.json"
+    try:
+        state = json.loads(state_p.read_text(encoding="utf-8"))
+        if state.get("key") != key:
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    state.update({"key": key, "provider": provider, "mode": mode, "minutes": minutes_l, "origins": len(origins), "batches": len(runs), "cap": cap})
+    state.setdefault("done", [])
+    budget = CALL_BUDGET_S if time_budget_s is None else float(time_budget_s)
+    t0 = clock()
+    reports = {}
+    ran = 0
+    for i, batch in enumerate(runs):
+        part = work / f"batch-{i + 1:03d}.parquet"
+        if i in state["done"] and part.is_file():
+            continue
+        if ran and budget > 0 and clock() - t0 > budget:
+            break
+        if ran and not own and provider == "valhalla":
+            sleep(BATCH_PAUSE_S)
+        g, rep = run(batch, mode, minutes_l, provider, valhalla_url=valhalla_url, nested=True, sleep=sleep, clock=clock, **run_kw)
+        g = g.copy()
+        g["batch"] = i + 1
+        g.to_parquet(part)
+        (work / f"batch-{i + 1:03d}.json").write_text(json.dumps(rep, indent=1, default=str), encoding="utf-8")
+        reports[i] = rep
+        state["done"] = sorted(set(state["done"]) | {i})
+        state_p.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        ran += 1
+    n_done = len([i for i in range(len(runs)) if i in state["done"] and (work / f"batch-{i + 1:03d}.parquet").is_file()])
+    base = {"batches": len(runs), "batches_done": n_done, "origins": len(origins), "cap": cap, "batch_folder": str(work)}
+    if n_done < len(runs):
+        msg = (f"{n_done} of {len(runs)} runs of at most {cap} origins are in ({len(origins)} origins); run the same command again: it continues "
+               "with the next run and joins the bands when all are in")
+        return None, {**base, "done": False, "next": msg, "findings": [finding("MAP-ISO-010", "INFO", msg, base)]}
+    frames, recs = [], []
+    for i in range(len(runs)):
+        frames.append(gpd.read_parquet(work / f"batch-{i + 1:03d}.parquet"))
+        try:
+            recs.append(reports.get(i) or json.loads((work / f"batch-{i + 1:03d}.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            recs.append({})
+    allb = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs=WGS84)
+    from shapely.ops import unary_union
+    results, index = [], {}
+    for (oid, m), grp in allb.groupby(["origin", "minutes"], sort=False):
+        if oid not in index:
+            src = next((o for o in origins if (o.get("group") or o["id"]) == oid), {"lon": None, "lat": None, "name": oid})
+            index[oid] = len(results)
+            results.append(({"id": oid, "name": src.get("name", oid), "lon": src.get("lon"), "lat": src.get("lat")}, {}))
+        results[index[oid]][1][int(m)] = unary_union(list(grp.geometry))
+    prov_label = provider if provider != "valhalla" or not own else "valhalla (own server)"
+    extra = {k: allb[k].iloc[0] for k in ("date", "depart") if k in allb.columns and len(allb)}
+    gdf = to_frame(results, minutes_l, mode, prov_label, dissolve=dissolve, nested=nested, extra=extra or None)
+    first = next((r for r in recs if r), {})
+    fs = [f for r in recs for f in (r.get("findings") or []) if f.get("id") != "MAP-ISO-001"]
+    if any(f.get("id") == "MAP-ISO-001" for r in recs for f in (r.get("findings") or [])):
+        fs.insert(0, next(f for r in recs for f in (r.get("findings") or []) if f.get("id") == "MAP-ISO-001"))
+    msg = (f"{len(origins)} origins were sent in {len(runs)} runs of at most {cap} (the provider's cap a run), one after another at its pace, "
+           f"and their bands joined" + (" into one area per band" if dissolve else " origin by origin"))
+    fs.append(finding("MAP-ISO-010", "INFO", msg, base))
+    report = {**first, "origins": [{"id": o["id"], "lon": o["lon"], "lat": o["lat"]} for o in origins],
+              "skipped": [s_ for r in recs for s_ in (r.get("skipped") or [])], "features": len(gdf), "dissolve": dissolve, "nested": nested,
+              "audit": [c for r in recs for c in (r.get("audit") or [])], "findings": fs, **base, "done": True}
+    return gdf, report
+
+
 def method_note(provider: str, mode: str, minutes) -> str:
     what = MODE_WORDS.get(str(mode).lower(), "travel times").capitalize()
     mins = ", ".join(str(m) for m in minutes)
@@ -755,6 +881,8 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
                     help="where an area is entered: edge (points round its outline), centroid, or auto (5.14.0 default: edge for areas while the "
                          "edge points fit the provider's origin cap, else centroid)")
     ap.add_argument("--edge-spacing-m", type=float, default=40.0)
+    ap.add_argument("--time-budget-s", type=float, help="5.22.0: with more origins than the provider takes a run, the seconds this call may spend "
+                                                        "(default 140; 0 for no limit); the same command continues")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     provider = a.provider or ("gtfs" if a.mode == "transit" else "valhalla")
@@ -764,6 +892,20 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
         origins = read_origins(a.inp, layer=a.layer, id_field=a.id_field, points=a.point, names=a.name, entry=a.entry, edge_spacing_m=a.edge_spacing_m,
                                edge_budget=budget, notes=pre)
         date = dt.date.fromisoformat(a.date) if a.date else None
+        cap = batch_cap(provider, bool(a.valhalla_url))
+        if cap and len(origins) > cap:                 # 5.22.0 (run day 6, item 18): one command, runs of at most the cap, joined
+            gdf, rep = run_batched(origins, a.mode, a.minutes, provider, Path(a.out), valhalla_url=a.valhalla_url, dissolve=a.dissolve,
+                                   nested=a.nested, time_budget_s=a.time_budget_s, sleep=sleep, terms_acknowledged=a.terms_acknowledged,
+                                   credential=a.credential, http=http, transport=transport, resolver=resolver)
+            rep["findings"] = pre + list(rep.get("findings") or [])
+            if gdf is None:
+                print(json.dumps({"done": False, "batches": rep["batches"], "batches_done": rep["batches_done"], "next": rep["next"],
+                                  "findings": rep["findings"]}, indent=2))
+                return gc.EXIT_OK
+            out, rec = write(gdf, rep, Path(a.out))
+            print(json.dumps({"out": str(out), "record": str(rec), "features": len(gdf), "batches": rep["batches"], "attribution": rep.get("attribution"),
+                              "findings": rep["findings"]}, indent=2))
+            return gc.EXIT_OK
         gdf, rep = run(origins, a.mode, a.minutes, provider, terms_acknowledged=a.terms_acknowledged, valhalla_url=a.valhalla_url, credential=a.credential,
                        gtfs_path=a.gtfs, date=date, depart=a.depart, window=a.window, step=a.step, dissolve=a.dissolve, nested=a.nested, http=http,
                        transport=transport, resolver=resolver, sleep=sleep)

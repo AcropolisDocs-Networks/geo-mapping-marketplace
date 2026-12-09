@@ -130,8 +130,15 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
 
 
 def intent_sets(spec: dict) -> dict:
-    """{key: value} a named intent sets (data/intents/<name>.yaml, 5.0.0); empty when the MapSpec names none or the file is not there."""
-    return dict(intent_doc((spec or {}).get("intent")).get("sets") or {})
+    """{key: value} a named intent sets (data/intents/<name>.yaml, 5.0.0); empty when the MapSpec names none or the file is not there.
+    5.23.0 (cold read of the golden typographic map): a map whose names fill their areas (labels fit: area) is not given the keys the
+    intent lists under `not_for_area_names` (the art intent's bare ground and no furniture): it keeps its template's."""
+    doc = intent_doc((spec or {}).get("intent"))
+    out = dict(doc.get("sets") or {})
+    if doc.get("not_for_area_names") and any(isinstance(lb, dict) and lb.get("fit") == "area" for lb in (spec or {}).get("labels") or []):
+        for k in doc["not_for_area_names"]:
+            out.pop(k, None)
+    return out
 
 
 def deviations(spec: dict, policy: dict | None = None) -> dict:

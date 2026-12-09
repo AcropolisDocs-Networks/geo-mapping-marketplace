@@ -122,10 +122,23 @@ def write_package(plan, layers: list[tuple], ddir, formats: list[str], *, option
         items.append((l, g, st))
     attribution = "; ".join(dict.fromkeys(a for a in (_attribution(l) for l, _, _ in items) if a))
 
+    # 5.22.0 (run day 4, item 10): the QGIS project left out the map's state lines; the map's boundaries go into the project (and its
+    # GeoPackage) under the data, never as data files of their own
+    refs = []
+    if "qgz" in formats and not options.get("no_reference_layers"):
+        import package_fit as pf
+        try:
+            for rid, rg, rst, rtitle in pf.reference_layers(plan, plan.tokens):
+                if rid not in ids:
+                    refs.append((rid, rg, sd.resolve(rst, rg, plan.tokens), rtitle))
+        except Exception as ex:  # noqa: BLE001 - the project is written without them, and says so
+            notes.append(f"the map's boundaries were not added to the QGIS project ({type(ex).__name__})")
+        if refs:
+            notes.append("the QGIS project also carries the map's " + ", ".join(t.lower() for _, _, _, t in refs) + " under the data")
     gpkg_path = ddir / f"{stem}.gpkg"
     if items and ("gpkg" in formats or "qgz" in formats):
         try:
-            rep = gs.write_styled([(l.id, g, st) for l, g, st in items], gpkg_path, tokens=plan.tokens)
+            rep = gs.write_styled([(rid, rg, rst) for rid, rg, rst, _ in refs] + [(l.id, g, st) for l, g, st in items], gpkg_path, tokens=plan.tokens)
             files.append((str(gpkg_path), "data"))
             fs += gs.check(gpkg_path, {name: v["renderer"] for name, v in rep["layers"].items()})
             if "gpkg" not in formats:
@@ -136,17 +149,23 @@ def write_package(plan, layers: list[tuple], ddir, formats: list[str], *, option
         q = ddir / f"{stem}.qgz"
         try:
             rl = [{"raster": rw["path"], "name": l.title, "style": rw["style"]} for l, rw in (rasters or [])]
-            rep = qp.write_qgz(q, rl + [(l.id, gpkg_path, st, l.title) for l, _, st in items], crs=plan.crs, extent=plan.extent, title=title,
+            rr = [(rid, gpkg_path, rst, rtitle) for rid, _, rst, rtitle in refs] if gpkg_path.is_file() else []
+            rep = qp.write_qgz(q, rl + rr + [(l.id, gpkg_path, st, l.title) for l, _, st in items], crs=plan.crs, extent=plan.extent, title=title,
                                abstract=message, keywords=[plan.brand_name], tokens=plan.tokens)
             files.append((str(q), "data"))
-            info = qp.check_qgz(q, expect_layers=len(items) + len(rl), expect_crs=rep["crs"])
+            info = qp.check_qgz(q, expect_layers=len(items) + len(rl) + len(rr), expect_crs=rep["crs"])
             fs += info["findings"]
         except (qp.QgisProjectError, sd.StyleError, OSError) as ex:
             fs.append(finding("MAP-OUT-010", "BLOCK", f"the QGIS project could not be written: {ex}"))
-    if "kmz" in formats and items:
+    kitems = items
+    if "kmz" in formats and items:                   # 5.22.0 (run day 4, item 10): a layer too large for Google Earth is left out, and said
+        import package_fit as pf
+        kitems, kfs = pf.kml_split(items)
+        fs += kfs
+    if "kmz" in formats and kitems:
         k = ddir / f"{stem}.kmz"
         try:
-            rep = ks.write_layers([(l.id, g, st) for l, g, st in items], k, title=title, tokens=plan.tokens, legend=True)
+            rep = ks.write_layers([(l.id, g, st) for l, g, st in kitems], k, title=title, tokens=plan.tokens, legend=True)
             files.append((str(k), "data"))
             notes += rep["notes"]
             fs += ks.check(k, {name: v["features"] for name, v in rep["layers"].items()}, legend=True)

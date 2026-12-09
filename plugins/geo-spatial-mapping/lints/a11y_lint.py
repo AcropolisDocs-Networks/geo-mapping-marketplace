@@ -170,6 +170,16 @@ def check_006(plan) -> list[dict]:
     return out
 
 
+def _ringed(l, land: str) -> bool:
+    """5.23.0 (cold read of the golden schematic): a point drawn with an edge at least 0.5 mm wide that stands out from the land."""
+    sym = getattr(l, "symbol", None) or {}
+    edge = getattr(l, "stroke", None)
+    try:
+        return float(sym.get("_stroke_mm") or 0) >= 0.5 and isinstance(edge, str) and edge.startswith("#") and cl.contrast(edge, land) >= DATA_ON_LAND_MIN
+    except (TypeError, ValueError):
+        return False
+
+
 def check_007(plan) -> list[dict]:
     """MAP-A11Y-007: a single-symbol line or point layer stands out from the land it is drawn on."""
     out = []
@@ -177,6 +187,8 @@ def check_007(plan) -> list[dict]:
     for l in plan.layers:
         if l.role not in ("lines", "points") or getattr(l, "cls", None) is not None:
             continue
+        if l.kind == "point" and _ringed(l, land):
+            continue                                       # 5.23.0: a white ring with a dark edge (a schematic's interchange) reads by its edge
         c = l.stroke if l.kind == "line" else l.fill
         if not c:
             continue

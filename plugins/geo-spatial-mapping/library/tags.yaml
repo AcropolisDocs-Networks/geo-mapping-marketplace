@@ -1070,6 +1070,21 @@ facets:
       historical-boundaries: {definition: "Boundaries as of a past date (not today's)."}
       historical-features: {definition: "A town's streets, buildings, shores and piers as they stood on a past date (5.16.0)."}
       cartogram: {definition: "Areas resized so each one's size shows an amount (5.21.0)."}
+      chart-symbols: {definition: "A small chart (pie, bar, spark) at each place (5.23.0)."}
+      coxcomb: {definition: "Petals at equal angles at each place, a period each (5.23.0)."}
+      interpolated-surface: {definition: "Bands of a value measured at points, carried between them (5.23.0)."}
+      isolines: {definition: "Lines of equal value through an interpolated surface (5.23.0)."}
+      time-bands: {definition: "Bands of the date each place was reached (5.23.0)."}
+      vector-field: {definition: "Arrows of direction and strength on a grid (5.23.0)."}
+      radial-flow: {definition: "Straight lines from one origin, sized by volume (5.23.0)."}
+      network-flow: {definition: "Volumes routed and summed on a line network (5.23.0)."}
+      flow-tree: {definition: "Branches from one origin that add up downstream (5.23.0)."}
+      dasymetric: {definition: "A zone's total placed on its inhabited part (5.23.0)."}
+      firefly: {definition: "Data that glows on a very dark ground, the context nearly grey (5.23.0)."}
+      topographic: {definition: "The ground as a survey sheet draws it: relief, contours, water, roads and names (5.23.0)."}
+      typographic: {definition: "Each area named once, the name as large as the area holds (5.23.0)."}
+      schematic: {definition: "A line network redrawn as an octilinear diagram, not to scale (5.23.0)."}
+      space-time-cube: {definition: "Events in hexagons by period, stacked as slabs on a 3D page (5.23.0)."}
   avoid_for:
     values:
       <<: *use_for_values

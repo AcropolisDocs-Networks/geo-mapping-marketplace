@@ -1,0 +1,59 @@
+id: ref.map-type.chart-symbols
+type: map-type
+rev: 1
+status: active
+title: Chart symbols (a pie, bar or spark at each place)
+summary: 'A small chart at each place shows the mix of a few parts (pie, donut, bars, a stacked column) or a short series (spark): role charts with a chart
+  block.'
+tags:
+  use_for:
+  - chart-symbols
+  avoid_for: []
+use_when:
+- The message is about the mix of two to six parts at each of a few dozen places (spectrum by band per market, technology mix per county).
+- 'The total matters as well as the mix: a pie or donut is sized by its total.'
+avoid_when:
+- 'More than about 300 places on one sheet: the charts collide and the smallest are dropped (MAP-CART-050).'
+- 'More than six parts: the rest are summed as Other (MAP-CART-049); group them first.'
+- 'One value per place: proportional symbols or a choropleth say it more simply.'
+chooses_when:
+  message_type:
+  - composition
+  - mix
+  data_shape:
+  - point-parts
+  - polygon-parts
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: choropleth
+  role: charts
+  chart:
+    kind: pie
+    fields:
+    - <two to six number columns, in one order>
+    size:
+      by: total
+      min_mm: 6
+      max_mm: 18
+  legend_note: Circle area shows the total
+guarded_by:
+- MAP-CART-049
+- MAP-CART-050
+- MAP-WEB-048
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T2): role charts (chart_symbols.py) in print, on both web engines (one SVG per feature, at most 500) and grown
+      in the event video.'

@@ -256,6 +256,13 @@ def check_antimeridian_polar(gdf, display_crs=None) -> list[dict]:
     if cap.any():
         out.append(finding("MAP-DATA-009", "INFO", f"{int(cap.sum())} polygon(s) cover a pole from 180 W to 180 E (as Antarctica is written); kept", int(cap.sum())))
         wide_mask = wide_mask & ~cap
+    # 5.22.0 (run day 5, item 15): a part that runs exactly from 180 W to 180 E is already cut at the antimeridian (Natural Earth's 110m
+    # Antarctic coastline, a line): it is not drawn the long way round. Robinson on 150 E refused the plugin's own coastline for it; the build
+    # cuts such parts at a map's own seam (seam.cut_at_seam)
+    edge = wide_mask & (pb[:, 0] <= -180 + 1e-6) & (pb[:, 2] >= 180 - 1e-6)
+    if edge.any():
+        out.append(finding("MAP-DATA-009", "INFO", f"{int(edge.sum())} part(s) run from 180 W to 180 E, already cut at the antimeridian; kept", int(edge.sum())))
+        wide_mask = wide_mask & ~edge
     if wide_mask.any() and display_crs is not None and _projected_display(display_crs):
         # a ring that winds once round a pole (its longitudes add up to a full turn) is a polar polygon, not a crossing: a projected map
         # draws it vertex by vertex

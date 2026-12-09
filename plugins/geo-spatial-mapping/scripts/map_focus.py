@@ -90,12 +90,16 @@ def study_area(plan, cfg: dict):
     reg = getattr(plan, "region", None)
     if reg is not None and is_bare_box(plan) and cfg["mask"] == "auto":
         reg = None                                    # 5.5.0: a region given as a bare bbox is a frame, not a study area: no lift, no box
+    if reg is not None and str(getattr(reg, "name", "") or "") == "World":
+        reg = None                                    # 5.22.0 (run day 4, item 12): the world is the whole frame, not a study area to lift
     if reg is not None and not cfg["area"] and cfg["mask"] in ("auto", True) and _subject_layers(plan, cfg):
         # 3.4.0 (#21): a map of a region is about the region: the mask is cut from it, not from the union of the data layer, so
         # the relief inside the region stays clear where the cells do not reach, and the region's own towns keep the inside ink
         try:
             import geopandas as gpd
-            g = gpd.GeoSeries([reg.geometry], crs="EPSG:4326").to_crs(plan.crs).iloc[0]
+            import shapely
+            # 5.22.0: densified to a degree first, so a box's edges follow the projection's curves (a skewed quadrilateral before)
+            g = gpd.GeoSeries([shapely.segmentize(reg.geometry, 1.0)], crs="EPSG:4326").to_crs(plan.crs).iloc[0]
             if g is not None and not g.is_empty:
                 return g
         except Exception:  # noqa: BLE001 - the data layers stand in

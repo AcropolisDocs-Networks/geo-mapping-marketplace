@@ -11,7 +11,7 @@
 
   function create(ctx) {
     var cfg = ctx.cfg, data = ctx.data, reduce = ctx.reduce, tk = cfg.tokens || {};
-    var map, bounds, layers = {}, casings = {}, defs = {}, factor = {}, measuring = false, clickFns = [], moveFns = [];
+    var map, bounds, layers = {}, casings = {}, glows = {}, defs = {}, factor = {}, measuring = false, clickFns = [], moveFns = [];
     var timeIndex = null, timeMode = "period";
     var cmp = cfg.compare, cmpX = null;
     var E = { name: "leaflet", snapshot: null };
@@ -62,11 +62,16 @@
     // ---- basemaps: the bundled background always sits underneath, so a failing tile host never leaves the page empty
     function buildBundled() {
       var bundled = L.layerGroup();
+      // 5.22.0 (run day 5, items 16, 18): the bundled background in a pane of its own under the tile pane (200), so a tile basemap is drawn
+      // over it; in the overlay pane (400) it covered the tiles and only their edges showed
+      map.createPane("gm-bundled").style.zIndex = 150;
+      map.getPane("gm-bundled").style.pointerEvents = "none";
+      var bundledRenderer = L.svg({ pane: "gm-bundled" });
       (cfg.bundled || []).forEach(function (b) {
         var st = {};
         for (var k in b.style) { if (Object.prototype.hasOwnProperty.call(b.style, k)) st[k] = b.style[k]; }
         st.className = "gm-bundled";
-        L.geoJSON(data[b.id], { interactive: false, style: function () { return st; } }).addTo(bundled);
+        L.geoJSON(data[b.id], { interactive: false, pane: "gm-bundled", renderer: bundledRenderer, style: function () { return st; } }).addTo(bundled);
       });
       bundled.addTo(map);
       // past the zoom where the generalized background holds its shape, it is faded so it is not read as a position reference
@@ -95,7 +100,8 @@
       if (b && b.mode === "tiles") {
         if (!tileLayers[id]) tileLayers[id] = makeTiles(b);
         tileLayers[id].addTo(map).bringToBack();
-        if (b.treatment && tileLayers[id].getContainer()) tileLayers[id].getContainer().style.filter = "grayscale(" + b.treatment.grayscale + ")";
+        if (b.treatment && tileLayers[id].getContainer()) tileLayers[id].getContainer().style.filter = "grayscale(" + b.treatment.grayscale + ")" +
+          (b.treatment.brightness ? " brightness(" + b.treatment.brightness + ")" : "");      // 5.23.0: basemap.treatment night
       }
       if (b && b.mode === "tiles") { map.setMaxZoom(Math.min(cfg.maxZoom, b.maxZoom)); }
       else { map.setMaxZoom(Math.min(cfg.maxZoom, cfg.bundledMaxZoom)); }
@@ -152,6 +158,15 @@
       if (t == null || t < 0) return false;
       return timeMode === "cumulative" ? t <= timeIndex : t === timeIndex;
     }
+    // 5.23.0 (map-types spec T5): a vector field's three densities: tier 0 and 1 at the first zoom, tier 2 one zoom in
+    var tierBase = null;
+    function tierOk(def, f) {
+      if (!def.style || !def.style.zoomTiers) return true;
+      var t = (f.properties || {})._zt;
+      if (t == null) return true;
+      if (tierBase == null) tierBase = map.getZoom();
+      return t <= map.getZoom() - tierBase + 1;
+    }
     var chHl = null;                                                    // 2.3.0: the open story chapter's highlight {layer, key}
     function hlState(def, p) {
       if (chHl && chHl.layer === def.id) return String(p._hc || "").indexOf(chHl.key) >= 0 ? 1 : 0;
@@ -171,6 +186,26 @@
                  dashArray: s.dash || null, lineCap: "round" };
       }
       return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.pointWeight || 1, opacity: k };
+    }
+    // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
+    // in the feature's own colour, so the glow never carries a value alone
+    function glowLayer(def, pane, rend) {
+      var g = def.style.glow, s = def.style, grp = L.layerGroup(), P = g.passes || 3;
+      for (var k = P; k >= 1; k--) {
+        (function (f, op) {
+          var o = { interactive: false, filter: def.time ? timeOk : null,
+                    style: function (ft) { var p = (ft && ft.properties) || {}, c = p._c || (def.kind === "line" ? s.stroke : s.fill);
+                      return { color: c, weight: (def.kind === "line" ? (p._w || s.weight) : 0) + 2 * g.line_px * f, opacity: op * (factor[def.id] == null ? 1 : factor[def.id]),
+                               fill: false, lineCap: "round", lineJoin: "round", interactive: false }; },
+                    pointToLayer: function (ft, ll) { var p = (ft && ft.properties) || {};
+                      return L.circleMarker(ll, { radius: (p._r || s.radius) + g.px * f, stroke: false, fillColor: p._c || s.fill,
+                                                  fillOpacity: op * (factor[def.id] == null ? 1 : factor[def.id]), interactive: false, pane: pane, renderer: rend }); } };
+          if (pane !== "overlayPane") o.pane = pane;
+          if (rend) o.renderer = rend;
+          grp.addLayer(L.geoJSON(data[def.id], o));
+        })(k / P, def.kind === "point" ? g.core * 0.5 * Math.pow((P - k + 1) / P, 1.5) : g.pass_opacity[P - k]);
+      }
+      return grp;
     }
     function casingFor(def, f) {                        // 0.22.0: the print's casing under a data line, a wider line in the land colour
       var c = def.style.casing, k = factor[def.id] == null ? 1 : factor[def.id], p = (f && f.properties) || {};
@@ -288,9 +323,17 @@
       var pane = paneFor(def), rend = renderers[pane];
       var opts = {
         style: function (f) { return styleFor(def, f); },
-        filter: def.time ? timeOk : null,
+        filter: (def.time || def.style.zoomTiers) ? function (f) { return (!def.time || timeOk(f)) && tierOk(def, f); } : null,
         pointToLayer: function (f, ll) {
           var o = styleFor(def, f); o.pane = pane; if (rend) o.renderer = rend;
+          var svgI = f.properties && f.properties._svg;
+          if (def.style.svgIcons && svgI) {
+            // 5.23.0 (map-types spec T2, T5): a chart, or an arrow turned to its heading, as the print draws it (one SVG per feature)
+            var wh = /width="([\d.]+)" height="([\d.]+)"/.exec(svgI), iw = wh ? +wh[1] : 24, ih = wh ? +wh[2] : 24, ir = f.properties._rot;
+            var html = ir != null ? '<div style="transform:rotate(' + ir + 'deg);width:' + iw + 'px;height:' + ih + 'px">' + svgI + "</div>" : svgI;
+            return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-svg", html: html, iconSize: [iw, ih], iconAnchor: [iw / 2, ih / 2] }),
+                                  keyboard: false });
+          }
           var rot = f.properties && f.properties._rot;
           if (def.style.pointer && rot != null && cfg.pointer) {
             // 1.14.0: the direction of travel, as on paper: the print pointer turned to the heading (north is up here)
@@ -314,6 +357,10 @@
         casings[def.id] = L.geoJSON(data[def.id], co);
         if (def.visible) casings[def.id].addTo(map);
       }
+      if (def.style.glow && def.kind !== "image") {           // 5.23.0 (T4): the glow goes under the layer, as the casing does
+        glows[def.id] = glowLayer(def, pane, rend);
+        if (def.visible) glows[def.id].addTo(map);
+      }
       var g = L.geoJSON(data[def.id], opts);
       g.on("click", function (e) {
         if (!measuring && e.layer && e.layer.feature && ctx.onFeature) ctx.onFeature(def, e.layer.feature.properties || {});
@@ -322,6 +369,7 @@
         L.popup({ maxWidth: 280 }).setLatLng(e.latlng).setContent(ctx.popupContent(def, e.layer.feature.properties || {})).openOn(map);
       });
       layers[def.id] = g;
+      if (def.style.zoomTiers) map.on("zoomend", function () { g.clearLayers(); g.addData(data[def.id]); });     // 5.23.0: the densities by zoom
       var mcg = clusterOf(def, g);
       if (def.visible) (mcg || g).addTo(map);
       if (liveWfs) {
@@ -331,8 +379,10 @@
       }
     }
     E.setLayerVisible = function (id, on) {
-      var g = shown(id), c = casings[id];
+      var g = shown(id), c = casings[id], gw = glows[id];
       if (!g) return;
+      if (gw && on && !map.hasLayer(gw)) { gw.addTo(map); if (map.hasLayer(g)) { map.removeLayer(g); } }    // 5.23.0: the glow goes under
+      if (gw && !on && map.hasLayer(gw)) map.removeLayer(gw);
       if (c && on && !map.hasLayer(c)) { c.addTo(map); if (map.hasLayer(g)) { map.removeLayer(g); } }      // the casing goes under
       if (c && !on && map.hasLayer(c)) map.removeLayer(c);
       if (on && !map.hasLayer(g)) g.addTo(map);
@@ -366,6 +416,7 @@
         if (!def.time || !layers[def.id]) return;
         var g = layers[def.id];
         if (casings[def.id]) { casings[def.id].clearLayers(); casings[def.id].addData(data[def.id]); }
+        if (glows[def.id]) glows[def.id].eachLayer(function (x) { x.clearLayers(); x.addData(data[def.id]); });
         g.clearLayers();
         g.addData(data[def.id]);
         bindLabels(def.id);
@@ -418,13 +469,22 @@
 
     // ---- place, water and admin names: text labels tiered by zoom (Natural Earth's min_zoom), thinned by a greedy screen-space pass
     var namesLayer = L.layerGroup(), names = [];
-    var TIER_RANK = { admin: 5, capital: 4, city: 3, water: 2, town: 1, village: 0 };
+    var TIER_RANK = { fit: 6, admin: 5, capital: 4, city: 3, water: 2, town: 1, village: 0 };
+    function fitSize(n, z) {                              // 5.23.0 (T10): a fitted name doubles at each zoom level in, as its area does
+      var px = n.fit.fs * Math.pow(2, z - n.fit.fz);
+      if (n.fitPx !== px) { n.text.style.fontSize = px.toFixed(1) + "px"; n.fitPx = px; if (boxes) boxes.delete(n.text); }
+      return px >= 7;                                     // too small to read at this zoom: hidden (area_names.PAGE_MIN_PX)
+    }
     function nameIcon(p) {
       var box = document.createElement("div");
       box.className = "gm-name gm-name-" + p.tier;
       box.setAttribute("data-min-zoom", String(p.min_zoom || 0));
       if (p.kind === "place") { var dot = document.createElement("span"); dot.className = "gm-name-dot"; box.appendChild(dot); }
       var txt = document.createElement("span"); txt.className = "gm-name-text"; txt.textContent = String(p.name); box.appendChild(txt);
+      if (p.tier === "fit") {                            // 5.23.0 (T10): a name that fills its area: centred, turned, its size set by fitSize
+        txt.style.left = "0"; txt.style.top = "0"; txt.style.whiteSpace = "nowrap"; txt.style.fontWeight = String(p.w || 600);
+        txt.style.transform = "translate(-50%,-50%) rotate(" + (p.rot || 0) + "deg)";
+      }
       return { icon: L.divIcon({ html: box, className: "gm-name-icon", iconSize: [0, 0], iconAnchor: [0, 0] }), box: box, text: txt };
     }
     function buildNames() {
@@ -436,7 +496,7 @@
         var m = L.marker([c[1], c[0]], { icon: ic.icon, interactive: false, keyboard: false });
         m.addTo(namesLayer);
         names.push({ marker: m, box: ic.box, text: ic.text, ll: L.latLng(c[1], c[0]), minZoom: p.min_zoom || 0, maxZoom: p.max_zoom || 99,
-                     prio: (TIER_RANK[p.tier] || 0) * 1e10 + (p.prio || 0) });
+                     prio: (TIER_RANK[p.tier] || 0) * 1e10 + (p.prio || 0), fit: p.tier === "fit" ? { fs: p.fs, fz: p.fz } : null });
       });
       names.sort(function (a, b) { return b.prio - a.prio; });
       namesLayer.addTo(map);
@@ -485,7 +545,8 @@
       });
       if (map.hasLayer(namesLayer)) {
         names.forEach(function (n) {
-          consider(n.marker.getElement() ? n.box : null, n.text, n.ll, z >= n.minZoom && z <= n.maxZoom);
+          var big = n.fit ? fitSize(n, z) : true;
+          consider(n.marker.getElement() ? n.box : null, n.text, n.ll, big && z >= n.minZoom && z <= n.maxZoom);
         });
       }
     }

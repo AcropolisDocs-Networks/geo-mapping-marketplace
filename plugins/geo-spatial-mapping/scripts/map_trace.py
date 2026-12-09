@@ -1251,6 +1251,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
     fix = fix_spec(failed, events) + degraded_spec(mapev, start=len(groups_of(failed)) + 1)
     evals = [e for e in events if e.get("evaluation")]
     outputs, miss = session_outputs(calls, events, records, why=True)
+    looked = _records().looked()
     try:                                                 # 4.2.0: which outputs were handed to the person; the others are tries that were set aside
         dfiles = delivered_files(calls, events)
         sent = {FORMAT_EXT.sub("", q.name) for q, _n in dfiles}
@@ -1264,7 +1265,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
         pass
     recorded = recorded_quality(outputs, calls)
     glue = outside_work(calls, events, inv)
-    return {**({"map_quality": recorded} if recorded else {}), "outside_plugin": glue, "outputs_missed": miss, "run_ledger": {"files": [Path(f).name for f in led_files], "rows": len(led_rows), "calls_matched": led_matched},
+    return {**({"map_quality": recorded} if recorded else {}), "outside_plugin": glue, "outputs_missed": miss, "records_looked": looked, "run_ledger": {"files": [Path(f).name for f in led_files], "rows": len(led_rows), "calls_matched": led_matched},
             "evaluation_calls": {"calls": len(evals), "seconds": round(sum(e["seconds"] or 0.0 for e in evals), 1)}, "outputs": outputs,"plugin": pname, "version": _version(), "release": _release_status(), "transcript": path.stem, "found_by": how, "files_read": files, "window": win,
             "first": first.isoformat() if first else None, "last": last.isoformat() if last else None,
             "calls": {"total": len(events), "map": len(mapev), "other": len(events) - len(mapev)},
@@ -1333,6 +1334,28 @@ def _spec_id(spec: str | None) -> str | None:
         return None
 
 
+# 5.22.0 (run day 8 trace): where the builds' records are read when they were made on another computer (map_trace.py --records)
+RECORDS = None
+
+
+def _records():
+    global RECORDS
+    if RECORDS is None:
+        import trace_records
+        RECORDS = trace_records.Records.open([])
+    return RECORDS
+
+
+def _job_doc(base: Path) -> dict | None:
+    """The current job of a build's work folder: here, else in the records (--records)."""
+    try:
+        jid = (base / ".geo-mapping" / "jobs" / "current.txt").read_text(encoding="utf-8").strip()
+        return json.loads((base / ".geo-mapping" / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return _records().job_doc(base) if _records().roots else None
+
+
 def session_outputs(calls: list[dict], events: list[dict], records: list[dict], why: bool = False):
     """The finished maps this session wrote through the plugin (2.2.0, widened in 2.4.0). Routes, in order, for every map-writing call that ran
     ok: (1) the outputs the plugin's run ledger recorded for it (X-02, X-03); (2) the paths its printed result names, absolute or relative to
@@ -1353,6 +1376,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
         run_at = next((m.start() for m in shell_calls.RUN.finditer(cmd)), None) if cmd else None
         eff = shell_calls.effective_dir(cmd, c.get("cwd") or str(default_base), run_at) if cmd else None   # 3.4.0 (F-2): `cd the notes && ...`
         base = Path(eff) if eff else (Path(c.get("cwd")) if c.get("cwd") else default_base)
+        if not base.is_dir() and str(base) not in _records().foreign:
+            _records().foreign.append(str(base))             # 5.22.0: the build ran in a folder that is not on this machine
         sm = SPEC_ARG.search(cmd)
         spec = None
         specs = list(e.get("_ledger_specs") or [])
@@ -1360,17 +1385,21 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
             sp = _resolve(sm.group(1), base)
             specs.insert(0, str(sp))
         if not specs and "gmap" in (e.get("scripts") or []):          # 5.0.0: the job's own MapSpec (its record names it)
-            try:
-                jid = (base / ".geo-mapping" / "jobs" / "current.txt").read_text(encoding="utf-8").strip()
-                specs.append(str(json.loads((base / ".geo-mapping" / "jobs" / jid / "job.json").read_text(encoding="utf-8")).get("spec") or ""))
-            except (OSError, ValueError):
-                pass
+            jd_ = _job_doc(base)
+            if jd_ and jd_.get("spec"):
+                specs.append(str(jd_["spec"]))
+        specs = [str(_records().locate(s_) or s_) if s_ and not Path(s_).is_file() and _records().roots else s_ for s_ in specs]
         spec = next((s for s in specs if s and Path(s).is_file()), None)
         before = len(found)
 
         def add(p: Path, how: str):
             if is_temp_base(p):                              # 5.5.0 (T-01): a video's base map is a step of the video
                 return
+            if not p.is_file():                              # 5.22.0: made on another computer: looked for in the records (--records)
+                q = _records().locate(p)
+                if q is None:
+                    return
+                p, how = q, how + "+records"
             if p.is_file() and str(p) not in found:
                 found[str(p)] = {"path": str(p), "spec": spec, "call": e["n"], "how": how}
         for o in e.get("_ledger_outputs") or []:
@@ -1388,8 +1417,7 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
             # 5.21.5 (run day 4 TODO, all items): `gmap.py build` names no output folder; the job's own record lists the files each build
             # made, so the road's builds are matched to their outputs (17 were "not known")
             try:
-                jid = (base / ".geo-mapping" / "jobs" / "current.txt").read_text(encoding="utf-8").strip()
-                jdoc = json.loads((base / ".geo-mapping" / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
+                jdoc = _job_doc(base) or {}
                 for b_ in jdoc.get("builds") or []:
                     for f_ in b_.get("files") or []:
                         fp = Path(f_)
@@ -1399,6 +1427,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
                 pass
         for od in dict.fromkeys(outs):
             folder = Path(od)
+            if not folder.is_dir() and _records().roots:
+                folder = _records().locate_dir(od) or folder          # 5.22.0: the --out folder as the records hold it
             folders.append({"out": str(folder), "spec": spec, "call": e["n"]})
             if folder.is_dir():
                 for f in _from_out_folder(folder, c.get("start"), c.get("end"), _spec_id(spec)):
@@ -1427,6 +1457,12 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
     miss = None
     if builds and not res:
         top = max(set(reasons), key=reasons.count) if reasons else "the files are not where the builds wrote them"
+        rc_ = _records()
+        if rc_.foreign and not rc_.found:
+            # 5.22.0 (run day 8 trace): the builds' files are named but not here; said plainly, with where it looked
+            top = (f"the builds ran in {rc_.foreign[0]}, which is not on this machine: they were made on another computer"
+                   + (f", and the records given ({', '.join(rc_.given)}) do not hold them" if rc_.given else
+                      ": pass --records <the work folder, or a .zip of it> to read them"))
         live = [f for f in folders if Path(f["out"]).is_dir()][:12]
         files = []
         for f in live:
@@ -1872,6 +1908,10 @@ def text_report(o: dict) -> str:
     elif o.get("outputs_missed"):                       # 2.4.0 (MT-03): never a silent 0 after finished builds
         m = o["outputs_missed"]
         L.append(f"Outputs   0 ({m['builds']} finished build(s), no output found: {m['reason']})")
+    import trace_records
+    wl = trace_records.where_line(o.get("records_looked")) if ((o.get("records_looked") or {}).get("records") or not o.get("outputs")) else None
+    if wl:
+        L.append(wl)                                     # 5.22.0 (run day 8 trace): where the builds' files and records were looked for
     if o.get("outside_plugin"):                        # 2.4.0 (X-06): each one is a feature the plugin lacked, or a recipe for the library
         L.append("")
         L.append("Work done outside the plugin (each is a candidate plugin feature)")
@@ -1965,12 +2005,22 @@ def main(argv=None) -> int:
     ap.add_argument("--copy-to", metavar="DIR", help="also copy the report files into DIR (the map's work folder's "
                     ".geo-mapping/traces), so a later session can read them")
     ap.add_argument("--evaluate-all", action="store_true", help="4.2.0: grade the tries that were built and set aside too, not only the maps handed over")
+    ap.add_argument("--records", action="append", metavar="FOLDER|ZIP", help="5.22.0: where the builds' files, provenance and job records are "
+                    "when they were made on another computer: the work folder (staged or copied) or a .zip/.tar of it; repeatable")
     ap.add_argument("--evaluate-only", action="store_true", help="2.2.0: offer the map evaluator on the outputs of the newest trace of this session, without tracing again")
     a = ap.parse_args(argv)
     if a.op == "find":
         for p in candidates()[:20]:
             print(f"{p.stem}  {dt.datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec='minutes')}  {p.stat().st_size // 1024} KB")
         return gc.EXIT_OK
+    global RECORDS
+    import trace_records
+    RECORDS = trace_records.Records.open(a.records or [])
+    try:
+        import road_rubric
+        road_rubric.EXTRA_JOBS[:] = RECORDS.jobs_dirs()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         path, how = locate(a.transcript, a.session)
         o = build(path, how, since=a.since, until=a.until, idle_seconds=a.idle_seconds)

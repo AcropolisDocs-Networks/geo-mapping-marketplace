@@ -176,8 +176,100 @@ def _config_dir(key: str, default: Path) -> Path:
 
 
 def user_sources_dir(create: bool = False) -> Path:
-    """Where the person's own data sources are kept: `sources_dir:` in config.yaml, else <user folder>/sources (spec 3.7.0 section 3)."""
+    """Where the person's own data sources are kept: `sources_dir:` in config.yaml, else <user folder>/sources (spec 3.7.0 section 3).
+    5.22.0 (run day 6, item 17): in a Cowork VM (a home that does not last) it is the connected folder's own .geo-mapping/sources, the place
+    the data server on the computer also writes a portal to, so `sources --search` and source_add read and write one place."""
+    if ephemeral_home() and not user_config().get("sources_dir"):
+        m = vm_mount_root()
+        if m is not None:
+            p = m / WORKDIR_NAME / "sources"
+            if create:
+                p.mkdir(parents=True, exist_ok=True)
+            return p
     p = _config_dir("sources_dir", user_folder() / "sources")
+    if create:
+        p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def user_sources_dirs() -> list[Path]:
+    """5.22.0 (run day 6, item 17): every folder the person's own sources are READ from, first match wins: user_sources_dir(), then in a Cowork
+    VM the .geo-mapping/sources of every connected folder ($HOME/mnt/*), and the project folders above the working one. Writing stays in
+    user_sources_dir(). Only the first while GEO_MAPPING_HOME is set and GEO_MAPPING_USER is not (tests see their own folder)."""
+    out = [user_sources_dir()]
+    if ephemeral_home():
+        try:
+            mnt = Path.home() / "mnt"
+            out += [d / WORKDIR_NAME / "sources" for d in sorted(mnt.iterdir()) if d.is_dir()]
+        except OSError:
+            pass
+    if not os.environ.get("GEO_MAPPING_HOME"):
+        out += [w / "sources" for w in ancestor_workdirs()]
+    seen, uniq = set(), []
+    for p in out:
+        try:
+            k = str(p.resolve())
+        except OSError:
+            k = str(p)
+        if k not in seen:
+            seen.add(k)
+            uniq.append(p)
+    return uniq
+
+
+VM_MOUNT_MARKER = "connected-folder.json"
+
+
+def vm_mount_root(start: Path | None = None) -> Path | None:
+    """5.22.0 (run day 8, items 20, 21): in a Cowork VM, the connected folder ($HOME/mnt/<name>) that holds `start` (default: the working
+    folder), or None outside one."""
+    try:
+        mnt = (Path.home() / "mnt").resolve()
+        cur = (start or Path.cwd()).resolve()
+        rel = cur.relative_to(mnt)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return mnt / rel.parts[0] if rel.parts else None
+
+
+def note_vm_mount(start: Path | None = None) -> Path | None:
+    """5.22.0 (run day 8, items 20, 21): a script run in the Cowork VM leaves <connected folder>/.geo-mapping/connected-folder.json, so the
+    data server on the computer, which is not told which folder the person connected, can tell that folder from the job folders below it
+    (service_tools.vm_mount_of reads it). -> the marker written, or None (not in a VM, or the folder is read-only)."""
+    if not ephemeral_home():
+        return None
+    m = vm_mount_root(start)
+    if m is None:
+        return None
+    p = m / WORKDIR_NAME / VM_MOUNT_MARKER
+    try:
+        if not p.is_file():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({"connected_folder": m.name, "vm_path": f"$HOME/mnt/{m.name}"}), encoding="utf-8")
+        return p
+    except OSError:
+        return None
+
+
+def shared_cache_root(create: bool = False) -> Path:
+    """5.22.0 (run day 8, items 22, 24): the .geo-mapping folder a cache that every job on a place can use is WRITTEN to, so three jobs on one
+    window read the data once: GEO_MAPPING_SHARED_CACHE when set; the person's own folder (~/.geo-mapping) on a computer; in a Cowork VM the
+    connected folder's .geo-mapping (the VM's home does not last); the call's own folder while GEO_MAPPING_HOME is set (tests), as before."""
+    env = os.environ.get("GEO_MAPPING_SHARED_CACHE")
+    if env:
+        p = Path(env)
+    elif os.environ.get("GEO_MAPPING_USER"):
+        p = Path(os.environ["GEO_MAPPING_USER"])
+    elif os.environ.get("GEO_MAPPING_HOME"):
+        p = outputs_dir()
+    elif ephemeral_home():
+        m = vm_mount_root(_SPEC_DIR.get().parent if _SPEC_DIR.get() is not None else None) or vm_mount_root()
+        p = (m / WORKDIR_NAME) if m is not None else outputs_dir()
+    else:
+        try:
+            p = Path.home() / WORKDIR_NAME
+        except RuntimeError:
+            p = outputs_dir()
     if create:
         p.mkdir(parents=True, exist_ok=True)
     return p
@@ -274,6 +366,10 @@ def cache_roots() -> list[Path]:
     `prepare` run from another folder was invisible to the build. The home folder is left out while GEO_MAPPING_HOME is set (tests, spikes)."""
     out: list[Path] = []
     cands = [outputs_dir(), _SPEC_DIR.get(), workdir()]
+    try:
+        cands.append(shared_cache_root())                # 5.22.0 (run day 8, items 22, 24): the cache every job on a place shares
+    except OSError:
+        pass
     if not os.environ.get("GEO_MAPPING_HOME"):
         cands.append(Path.home() / WORKDIR_NAME)
     if not os.environ.get("GEO_MAPPING_HOME"):

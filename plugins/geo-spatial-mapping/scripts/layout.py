@@ -145,11 +145,53 @@ def custom_template(w: float, h: float) -> dict:
             "logo_height_mm": r1(float(t.get("logo_height_mm", 10)) * k), "raster_default_dpi": int(max(72, dpi))}
 
 
+SCALED_MAX = 6.0                 # a camera tour's render sheet is at most this many times its template
+
+
+def scaled_name(base: str, k: float) -> str:
+    """5.22.0 (run days 4 to 7, tour frames): the name of `base` drawn on a sheet k times larger ("16x9-slide--x1p6"), see scaled_template."""
+    return f"{base}--x{_mm_text(round(float(k), 3))}"
+
+
+def _scaled_parts(name) -> tuple[str, float] | None:
+    import re
+    m = re.fullmatch(r"(?P<base>[A-Za-z0-9_.\-]+?)--x(?P<k>[0-9]+(?:p[0-9]+)?)", name) if isinstance(name, str) else None
+    if not m:
+        return None
+    return m.group("base"), float(m.group("k").replace("p", "."))
+
+
+def scaled_template(base: str, k: float) -> dict:
+    """5.22.0 (run days 4 to 7, tour frames): the template `base` on a sheet k times larger, every region, margin, the legend's, locator's and
+    logo's room scaled by k and the type, the line floors and the medium's widths kept. A camera tour draws a stop's wider window on it, so
+    the stop's view has the print map's own millimetres across it: its symbols, lines and names are the print map's size, not k times it
+    (a stop drawn 1.6 times wider on the slide's own sheet showed 694 cell sites at 1.6 times their size, a solid mass). The footer is not
+    fitted, so the map region is the template's own shape."""
+    if not (1.0 <= float(k) <= SCALED_MAX):
+        raise LayoutError(f"template '{scaled_name(base, k)}': a sheet is scaled 1 to {SCALED_MAX:g} times")
+    t = dict(load_template(base))
+    s = lambda v: round(float(v) * k, 3)                          # noqa: E731
+    out = {**t, "size_mm": [s(v) for v in t["size_mm"]], "margin_mm": s(t.get("margin_mm", 10)), "footer_fit": False,
+           "name": scaled_name(base, k), "scaled_from": base, "sheet_scale": round(float(k), 4)}
+    for key in ("title", "map", "map_full", "footer"):
+        if isinstance(t.get(key), dict):
+            out[key] = {a: s(v) if a in ("x", "y", "w", "h") else v for a, v in t[key].items()}
+    for key in ("legend_max", "inset_size"):
+        if isinstance(t.get(key), dict):
+            out[key] = {a: s(v) for a, v in t[key].items()}
+    out["logo_height_mm"] = s(t.get("logo_height_mm", 10))
+    return check_template(out, out["name"])
+
+
 def load_template(name) -> dict:
-    """A template by name (templates/<name>.yaml), or a custom sheet ({custom: {w_mm, h_mm}} or 'custom:WxH'), checked (MAP-SPEC-005)."""
+    """A template by name (templates/<name>.yaml), or a custom sheet ({custom: {w_mm, h_mm}} or 'custom:WxH'), checked (MAP-SPEC-005).
+    5.22.0: '<name>--x<k>' is <name> on a sheet k times larger (scaled_template; a camera tour's renders)."""
     cs = custom_size(name)
     if cs is not None:
         return check_template(custom_template(*cs), template_label(name))
+    sc = _scaled_parts(name)
+    if sc is not None:
+        return scaled_template(*sc)
     if isinstance(name, str) and name.startswith("user.template."):
         return user_template(name)
     p = gc.plugin_root() / "templates" / f"{name}.yaml"

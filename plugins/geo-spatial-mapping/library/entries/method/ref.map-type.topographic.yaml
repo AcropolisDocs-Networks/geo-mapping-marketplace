@@ -1,0 +1,70 @@
+id: ref.map-type.topographic
+type: map-type
+rev: 1
+status: active
+title: Topographic map
+summary: The ground as a survey sheet draws it, as one recipe - relief shading, contours with labelled index lines, water, roads and place names -
+  in the brand's colours or, with the topographic style pack, the sheet convention (brown relief, blue water, green woods, black culture).
+tags:
+  use_for:
+  - topographic
+  avoid_for: []
+use_when:
+- The reader needs the lie of the land with its water, roads and names (a site in hills, a route over a pass, a walk, a valley).
+- A general reference sheet of a small area, at a scale where contours read (about 1:10,000 to 1:250,000).
+avoid_when:
+- A thematic message about a value; put the theme over a quiet ground instead (terrain.on with a choropleth).
+- A whole country or continent; contours do not read there (use shaded or hypsometric relief).
+pairs_with:
+- ref.terrain.world.dem.copernicus-glo30
+- ref.context.world.rivers.ne10
+- ref.context.world.lakes.ne10
+- ref.infrastructure.world.road.ne10
+chooses_when:
+  message_type:
+  - terrain
+  - landscape
+  data_shape:
+  - extent-terrain
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: terrain
+  style:
+    pack: <topographic for the survey-sheet convention; leave out for the brand's colours>
+  terrain:
+    'on': true
+    contours:
+      'on': true
+      interval: auto
+  context:
+    preset: full
+  names:
+    'on': true
+  elements:
+    graticule:
+      'on': false
+    scale_bar:
+      'on': true
+  layers: 'woods as a polygons layer with symbol.fill: ''@brand.wood'' under the topographic pack (a land-cover or forest source); the
+    subject (a route, a site) as lines or points over the ground'
+  legend_note: Contours every <interval> m; heavier lines every <index> m
+guarded_by:
+- MAP-STYLE-005
+- MAP-CART-029
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typeslook.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T11): relief, contours, water, roads and names as one recipe, so selection can choose it. The topographic
+      style pack (D5) gives the survey-sheet colours (contour_ink and contour_index_ink tokens, a wood tint) and a bar border with coordinate ticks.'

@@ -35,8 +35,14 @@ description: >
   leaves | <view id>, line}]`; one ends when the camera leaves its view, and a stop with none is MAP-STORY-030. A `chart:` is drawn once in
   the overlay, one row per view, the camera's view lit and easing to the next: `rows: [{view, label, value}]`, or read from a `class_share`
   stats file (`stats: walk_share.stats.json, class: "15+ min", format: "{v:.0f}%"`, rows named as the views are; a row keyed to no view is
-  MAP-STORY-031), or lit by `clock: [{t: seconds, row: <view id>}]`. Line widths follow each render (`symbol.width: auto`). The cost: one
-  render per stop, plus three (the wide picture, the overlay and its bare twin), about a minute and a half each for a city street network.
+  MAP-STORY-031), or lit by `clock: [{t: seconds, row: <view id>}]`. Line widths follow each render (`symbol.width: auto`). 5.22.0: each
+  stop is drawn on the slide's sheet scaled to its wider window, so its view has the print map's millimetres (symbols, lines and names at the
+  print size on every hold, never 1.6 times it), framed on its window in the map's own projection (a view under `crs.display` is where it
+  is); a move of more than about 1.6 times its height gets renders between its stops, so no frame shows marks more than 1.3 times their
+  print size (`report.between`, `report.max_mark_scale`). Names, outlined names in other scripts too, are drawn once at the print size; a
+  caption sits where it covers the fewest names (bottom, top, a lower corner) and a name under it waits until it goes; the footer credits
+  the data and names every stop drew. The cost: one render per stop and per render between, plus three (the wide picture, the overlay and
+  its bare twin), about a minute and a half each for a city street network.
   Beside the MP4: `<video>.holds.json` (each view's time on screen, which the grader reads), a `.vtt` of the captions and a poster PNG.
 - **"A chart beside the time-lapse", "change since the first year", "bars up and down from 1984"** (5.8.0): `--timeline T.yaml` on
   `--animate` draws the timeline's `chart:` on every period's frame, inside the map frame and clear of the legend, locator, title and logo
@@ -66,7 +72,10 @@ description: >
   layer stays in the legend only), then each event pops in at its time, a highlighted one ripples in the brand's danger colour and stays, and
   the counter runs in the lower left. A custom overlay of your own lines up with the map through the build report's `map_window`: `extent` (the
   map's window in its own CRS) fills `rect_mm` (millimetres on the page); a point's page position is rect_x0 + (x - x0) / (x1 - x0) x width,
-  and rect_y0 + (y1 - y) / (y1 - y0) x height, times dpi / 25.4 for pixels.
+  and rect_y0 + (y1 - y) / (y1 - y0) x height, times dpi / 25.4 for pixels. 5.22.0: a run cut off (180 s a call in the shell) is run
+  again with the same command: the frames already drawn are kept in `<out>/<stem>_frames` (with `resume.json`, what they were drawn from)
+  and only the missing ones are drawn, then the MP4 is encoded; `--budget-s 150` (or `GMAP_CALL_BUDGET_S`) stops a run on its own before
+  the limit and says "run the same command again".
 - **"Heat that builds up", "the city warms as the reports come in", "month by month"** (2.1.0): on the events video, `--trail settle` flashes
   each event and fades it into a heat surface that grows on one scale (the end's peak, never re-scaled per frame); `--periods month` shows one
   surface per value of a column, all on the busiest period's scale, cross-faded (`--fade 0.8` s), the counter reading "{period}: {n} events".

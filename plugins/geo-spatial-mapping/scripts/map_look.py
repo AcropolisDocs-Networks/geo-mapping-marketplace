@@ -397,7 +397,11 @@ SURFACE_FULL_AT = 0.35          # a continuous sequential surface is fully opaqu
 CLASS_ALPHAS = (0.5, 0.75)      # the first classes of a hexbin or a classed sequential raster; every class after them is opaque
 RELIEF_TINT_ALPHA = 0.55        # the elevation tint's strength at the highest ground (before the relief image's own opacity)
 RELIEF_SHADE_GAIN = 1.25        # the shading a little stronger than 0.19's, now that the tint carries the broad shape
-TILE_TREATMENT = {"none": (0.0, 0.0), "muted": (0.7, 0.3), "knockout": (0.85, 0.5)}    # (desaturate, blend toward the land colour)
+TILE_TREATMENT = {"none": (0.0, 0.0), "muted": (0.7, 0.3), "knockout": (0.85, 0.5),    # (desaturate, blend toward the land colour)
+                  "night": (0.9, 0.35)}         # 5.23.0 (map-types spec T4): and darkened first (NIGHT_GAIN), toward a dark land
+NIGHT_GAIN = 0.38               # 5.23.0: a night ground keeps this share of the picture's brightness (a picture already dark keeps more)
+NIGHT_DARK_L = 0.3              # a picture whose mean lightness is under this is already dark (a provider's dark style): it is not darkened again
+NIGHT_GROUND_L = 0.218          # the OKLab lightness of the dark grey a night ground leans to under a light theme (very dark, never black)
 
 
 def surface_alpha(t):
@@ -421,6 +425,17 @@ def tile_treatment(spec: dict, look: str) -> str:
     return v if v in TILE_TREATMENT else "muted"
 
 
+def night_style(basemap: dict, entry: dict | None) -> str | None:
+    """5.23.0 (map-types spec T4): under basemap.treatment night with no style named, the provider's own dark style where its entry lists one
+    (a style whose name says dark, as CARTO's dark_all; the entry's terms are the provider's, so its own dark tiles are used as fetched);
+    None keeps the provider's default, which the night treatment darkens."""
+    if str((basemap or {}).get("treatment") or "").lower() != "night" or (basemap or {}).get("style"):
+        return None
+    styles = [str(x) for x in (((entry or {}).get("provider") or {}).get("styles") or [])]
+    dark = [x for x in styles if "dark" in x.lower()]
+    return dark[0] if dark else None
+
+
 def treat_tiles(png_bytes: bytes, land: str, how: str) -> bytes:
     """The tile composite desaturated and pulled toward the brand's land colour (the tiles step back behind the data, in the brand's ground)."""
     import io
@@ -433,6 +448,15 @@ def treat_tiles(png_bytes: bytes, land: str, how: str) -> bytes:
     rgb = im.convert("RGB")
     grey = rgb.convert("L").convert("RGB")
     out = Image.blend(rgb, grey, desat)
+    if how == "night":
+        # 5.23.0 (map-types spec T4): basemap.treatment night: the picture darkened and desaturated under a night map (a provider's own dark
+        # style, already dark, is only desaturated), pulled toward the dark land; on a light theme toward a very dark grey, never black
+        import colorlib as cl
+        mean_l = sum(grey.convert("L").getdata()) / max(1, grey.size[0] * grey.size[1]) / 255.0
+        if mean_l >= NIGHT_DARK_L:
+            out = out.point(lambda v: round(v * NIGHT_GAIN))
+        if cl.oklab(land)[0] > 0.5:
+            land = cl.from_oklab(NIGHT_GROUND_L, 0.0, 0.0)
     h = land.lstrip("#")
     out = Image.blend(out, Image.new("RGB", out.size, tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))), toward)
     if alpha is not None:

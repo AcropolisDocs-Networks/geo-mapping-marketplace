@@ -778,6 +778,33 @@ def _figure_svg(path: Path, prefix: str) -> tuple[str, list[float]]:
     return inner, box
 
 
+def _stack_in_corner(map_rect: Rect, corner: str, w: float, h: float, taken: list) -> Rect:
+    """A w x h box in a corner of the map frame, stepped away from the edge past anything already there (place_figures, split out in 5.22.0)."""
+    left, low = corner.endswith("left"), corner.startswith("lower")
+    x0 = map_rect.x0 + FIGURE_MARGIN_MM if left else map_rect.x1 - FIGURE_MARGIN_MM - w
+    y0 = map_rect.y1 - FIGURE_MARGIN_MM - h if low else map_rect.y0 + FIGURE_MARGIN_MM
+    r = Rect(x0, y0, x0 + w, y0 + h)
+    for _try in range(6):                                 # step away from the edge past anything already in the corner
+        hit = [t_ for t_ in taken if r.hits(t_)]
+        if not hit:
+            break
+        if low:
+            y0 = min(t_.y0 for t_ in hit) - FIGURE_GAP_MM - h
+        else:
+            y0 = max(t_.y1 for t_ in hit) + FIGURE_GAP_MM
+        r = Rect(x0, y0, x0 + w, y0 + h)
+    return r
+
+
+def _corner_rect(map_rect: Rect, corner: str, w: float, h: float, taken: list, scale_ok: bool) -> tuple:
+    """5.22.0: where a figure would go in this corner, at the first scale that fits. -> (Rect, scale) or (None, None)."""
+    for scale in ((1.0, 0.85, 0.7, 0.6) if scale_ok else (1.0,)):
+        r = _stack_in_corner(map_rect, corner, w * scale, h * scale, taken)
+        if not (r.y0 < map_rect.y0 or r.y1 > map_rect.y1):
+            return r, scale
+    return None, None
+
+
 def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> tuple[str, list[Rect], list[dict], list[str]]:
     """elements.figures (1.19.0): {on, items: [{svg, position | rect_mm, w_mm, title}]}. Each item is an SVG drawn
     into the map frame at its corner (lower-left by default: under the title, beside nothing) or at rect_mm ([x, y, w, h] from the frame's top
@@ -814,25 +841,34 @@ def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> 
             corner = str(it.get("position") or "lower-left")
             if corner not in CORNERS:
                 corner = "lower-left"
-            left, low = corner.endswith("left"), corner.startswith("lower")
-            x0 = map_rect.x0 + FIGURE_MARGIN_MM if left else map_rect.x1 - FIGURE_MARGIN_MM - w
-            y0 = map_rect.y1 - FIGURE_MARGIN_MM - h if low else map_rect.y0 + FIGURE_MARGIN_MM
+            avoid = it.get("_avoid") if it.get("_keep_off") else None
+            if avoid is not None and not getattr(avoid, "is_empty", True):
+                # 5.22.0 (run day 8, item 24): a section box that would cover its own cut, or the place at either end of it (the start's name,
+                # Santiago, was dropped under it), goes to the first corner where it covers neither; the corner asked is tried first
+                tried = []
+                for c_ in [corner] + [c for c in CORNERS if c != corner]:
+                    r_, sc_ = _corner_rect(map_rect, c_, w, h, taken + rects, scale_ok=it.get("_svg") is not None)
+                    if r_ is None:
+                        continue
+                    import shapely as _shp
+                    cover = float(_shp.box(r_.x0, r_.y0, r_.x1, r_.y1).intersection(avoid).area)
+                    tried.append((cover, c_, r_, sc_))
+                    if cover <= 0.0:
+                        break
+                if tried:
+                    cover, c_best, r_best, sc_best = min(tried, key=lambda q: q[0])
+                    if c_best != corner:
+                        notes.append(f"figure '{it.get('title') or 'figure'}' set in the {c_best} corner: in the {corner} corner it covered "
+                                     f"{it.get('_avoid_what') or 'the cut or the place at one of its ends'} (rect_mm places it yourself)")
+                    if cover > 0:
+                        notes.append(f"figure '{it.get('title') or 'figure'}' covers part of {it.get('_avoid_what') or 'the cut'} in every corner; a "
+                                     "smaller w_mm or rect_mm keeps it off")
+                    corner = c_best
             w0, h0 = w, h
             for scale in ((1.0, 0.85, 0.7, 0.6) if it.get("_svg") is not None else (1.0,)):
                 # 5.5.0: a figure the plugin drew (a detail inset, a section) is made smaller before it is left out
                 w, h = w0 * scale, h0 * scale
-                x0 = map_rect.x0 + FIGURE_MARGIN_MM if left else map_rect.x1 - FIGURE_MARGIN_MM - w
-                y0 = map_rect.y1 - FIGURE_MARGIN_MM - h if low else map_rect.y0 + FIGURE_MARGIN_MM
-                r = Rect(x0, y0, x0 + w, y0 + h)
-                for _try in range(6):                                 # step away from the edge past anything already in the corner
-                    hit = [t_ for t_ in taken + rects if r.hits(t_)]
-                    if not hit:
-                        break
-                    if low:
-                        y0 = min(t_.y0 for t_ in hit) - FIGURE_GAP_MM - h
-                    else:
-                        y0 = max(t_.y1 for t_ in hit) + FIGURE_GAP_MM
-                    r = Rect(x0, y0, x0 + w, y0 + h)
+                r = _stack_in_corner(map_rect, corner, w, h, taken + rects)
                 if not (r.y0 < map_rect.y0 or r.y1 > map_rect.y1):
                     if scale < 1.0:
                         notes.append(f"figure '{it.get('title') or 'figure'}' set at {scale:.0%} of its size to fit the {corner} corner")

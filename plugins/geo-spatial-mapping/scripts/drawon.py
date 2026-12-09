@@ -55,19 +55,24 @@ MAX_S = 45.0
 SIZES = {"1920x1080": (1920, 1080), "1280x720": (1280, 720), "3840x2160": (3840, 2160), "1080x1080": (1080, 1080), "1080x1350": (1080, 1350)}
 
 # The default order, as a person draws a map: page, pencil guides, frame, the shore and ground, context, the data layers in the order the
-# sheet stacks them, then the names; the north arrow, scale bar and locator come right after the frame (5.17.0: the viewer is oriented while
-# the map is drawn), the title and legend close it. `layers` is filled in from the sheet (every gm-layer-* group, in order).
+# sheet stacks them, then the names; the title and legend, then the north arrow, scale bar and locator, and the logo and credits close it.
+# `layers` is filled in from the sheet (every gm-layer-* group, in order). 5.22.0 (run day 5, item 14): the furniture is drawn last, by the
+# standing rule (5.17.0 drew the north arrow, scale bar and locator right after the frame, so they were on screen from the first seconds), and
+# the paper's instant phase never takes a piece of the furniture (a locator's own background).
+FURNITURE_SELECT = ".gm-north, .gm-scalebar, .gm-inset"
+_NOT_FURNITURE = ":not(.gm-north *):not(.gm-scalebar *):not(.gm-inset *):not(.gm-legend *):not(.gm-title *)"
 DEFAULT_PHASES = [
-    {"name": "paper", "select": ".gm-page, .gm-frame-bg, .gm-paper, [class*='gm-paper']", "kind": "instant"},
+    {"name": "paper", "select": ", ".join(s + _NOT_FURNITURE for s in (".gm-page", ".gm-frame-bg", ".gm-paper", "[class*='gm-paper']")),
+     "kind": "instant"},
     {"name": "pencil", "select": ".gm-grid, [class*='gm-grid']", "kind": "fade", "seconds": 1.2},
     {"name": "frame", "select": ".gm-neatline, .gm-border", "kind": "stroke", "seconds": 1.2},
-    {"name": "furniture", "select": ".gm-north, .gm-scalebar, .gm-inset", "kind": "stroke", "seconds": 1.6},   # 5.17.0: oriented first
     {"name": "ground", "select": ".gm-base", "kind": "stroke", "weight": 1.2},
     {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.0},
     {"name": "names", "select": ".gm-names, .gm-labels", "kind": "wipe", "weight": 0.9},
     {"name": "callouts", "select": ".gm-callout", "kind": "wipe", "weight": 0.4},
     {"name": "title", "select": ".gm-title", "kind": "wipe", "seconds": 2.2},
     {"name": "legend", "select": ".gm-legend", "kind": "wipe", "seconds": 2.0},
+    {"name": "furniture", "select": FURNITURE_SELECT, "kind": "stroke", "seconds": 1.6},
     {"name": "logo", "select": ".gm-logo, .gm-footer, .gm-provider-logo", "kind": "fade", "seconds": 0.8},
 ]
 KINDS = ("instant", "fade", "stroke", "fill", "wipe")

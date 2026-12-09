@@ -23,6 +23,11 @@ each other are MAP-OUT-027 (WARN). `--layer` is optional: with only a timeline i
 The overlay is placed with the build report's `map_window` (the map's extent in its own CRS and the rectangle in millimetres it fills), the hook
 any custom overlay can use (docs: export-animation-profile). Points are drawn at twice the size and reduced, so their edges are smooth. Frames are
 numbered PNGs; the MP4 is H.264 through ffmpeg, as the other exports. The accreditation goes into the MP4 metadata, never into a frame.
+
+5.22.0 (run a test map, item 23): a run that is cut off (a shell that gives each call 180 s) is run again with the same command and goes on where it
+stopped: the frames already drawn are kept in <out>/<stem>_frames (each written whole, then renamed), resume.json there records what they were
+drawn from (the map's picture, the events and the options), and a run whose record matches draws only the frames still missing, then encodes.
+`--budget-s 150` (or GMAP_CALL_BUDGET_S) stops a run on its own before that limit, with the frames so far kept and "run it again" said.
 """
 from __future__ import annotations
 
@@ -47,6 +52,8 @@ RIPPLE_S = 1.6               # seconds a highlighted event's rings take to sprea
 RIPPLE_RINGS = 2
 SS = 2                       # supersampling of the overlay
 DRAFT = {"fps": 12.5, "scale": 0.5}
+RESUME_FILE = "resume.json"  # 5.22.0: beside the frames, what they were drawn from (resume_key)
+ENCODE_S_PER_FRAME = 0.02    # a generous guess of the encode's time per frame, so a budgeted run leaves the encode to the next call
 
 
 class EventsError(RuntimeError):
@@ -197,7 +204,8 @@ def in_frame(px, win: dict, px_per_mm: float) -> bool:
 
 
 def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, colours: dict, counter: str | None, font, date_text,
-               at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None, names=None) -> "object":
+               at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None, names=None, ppm: float | None = None,
+               glow: dict | None = None) -> "object":
     """One frame: the base map, every event that has appeared by frame k (popping, rippling or settled), and the counter. 2.1.0: with
     `flash_n` an event is drawn only for its first flash_n frames, fading out (the settle trail: what stays is the heat under it); `fields`
     are more values for the counter's text ({period}). 5.20.0: `names` (names_layer) are drawn again over the dots, where there are dots."""
@@ -206,6 +214,7 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
     over = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(over)
     pop_n, rip_n = max(1, round(POP_S * fps)), max(1, round(RIPPLE_S * fps))
+    ppm_ss = ppm * SS if ppm else None                 # 5.23.0: pixels per mm of the supersampled overlay (a chart's size is in mm)
     n = hl = 0
     reached = None
     for e in events:
@@ -229,7 +238,14 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
                     alpha = int(220 * (1 - f) * fade)
                     d.ellipse([x - rr, y - rr, x + rr, y + rr], outline=(*col, alpha), width=max(1, round(SS * 1.6)))
         scale = _ease_pop(age / pop_n) if age < pop_n else 1.0
+        if e.get("chart") and ppm_ss:
+            import chart_symbols                   # 5.23.0 (map-types spec T2): the chart grows from nothing over its pop, as its total
+            chart_symbols.draw_pil(d, e["chart"], x, y, ppm_ss, min(1.0, max(0.0, scale)), alpha=int(235 * fade))
+            continue
         rr = r_px * SS * (1.4 if e["hl"] else 1.0) * scale
+        if rr > 0 and glow:                              # 5.23.0 (map-types spec T4): the map's glow, as soft rings under the dot
+            import glow as glow_mod
+            glow_mod.draw_video_glow(d, x, y, rr, col, glow, fade * scale, SS)
         if rr > 0:
             d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(*col, int(235 * fade)), outline=(*colours["edge"], int(255 * fade)),
                       width=max(1, round(SS * 0.6)))
@@ -480,11 +496,20 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
 def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
         duration: float = 30.0, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
         brand: str | None = None, frames: int | None = None, timeline=None, poster: str | None = None, trail: str = "stay",
-        periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None) -> dict:
+        periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None,
+        budget_s: float | None = None) -> dict:
     """Build the base map, place the events, draw the frames, encode the MP4. `frames` overrides duration x fps (tests). 1.16.0: a timeline
     (story line, counters, feature events, poster, end hold); with a timeline the point event layer is optional. 2.1.0 (heat_anim): `trail`
     settle (each event flashes and fades into a heat surface on the end's scale), `periods` (a heat surface per value of a column, all on the
     busiest period's scale, cross-faded over `fade` seconds), `bandwidth` (the heat's kernel in metres), and a timeline's `chart:` panel."""
+    import time as _time
+    t_start = _time.time()
+    import os as _os
+    if budget_s is None and str(_os.environ.get("GMAP_CALL_BUDGET_S") or "").strip():
+        try:
+            budget_s = float(_os.environ["GMAP_CALL_BUDGET_S"])
+        except ValueError:
+            budget_s = None
     import heat_anim as ha
     if trail not in ("stay", "settle"):
         raise EventsError(f"--trail is stay or settle, not '{trail}'")
@@ -560,6 +585,8 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         xs, ys = gdf.geometry.x.to_numpy(), gdf.geometry.y.to_numpy()
         pv = gdf[periods].tolist() if periods else [None] * len(gdf)
         ec = gdf["_gm_colour"].tolist() if "_gm_colour" in gdf.columns else [None] * len(gdf)
+        import chart_symbols                       # 5.23.0 (map-types spec T2): a charts layer's events grow as their charts
+        charts_ = chart_symbols.video_parts(plan, layer, len(gdf))
         for i in range(len(gdf)):
             if not (math.isfinite(xs[i]) and math.isfinite(ys[i])):
                 continue
@@ -568,7 +595,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
                 clipped += 1
                 continue
             events.append({"px": px_, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
-                           "period": pv[i], "colour": _rgb(ec[i]) if ec[i] else None})
+                           "period": pv[i], "colour": _rgb(ec[i]) if ec[i] else None, **({"chart": charts_[i]} if charts_ else {})})
     else:
         tf, counter = None, None
     events.sort(key=lambda e: (e["frame"], e["hl"]))                    # highlighted events are drawn over the others of their frame
@@ -579,6 +606,8 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     names_top = names_layer(plan, base.size) if events else None                         # 5.20.0: the names stay over the dots
     font =ImageFont.truetype(str(fl._inter_ttf(600)), max(12, round(base.size[1] * 0.032)))
     r_px = max(2.0, base.size[1] * 0.0042)
+    import glow as glow_mod
+    glow_v = glow_mod.video_glow(plan, r_px, ppm)                    # 5.23.0 (map-types spec T4): the map's glow round each event, or None
     at = counter_xy(report, ppm, base.size, font.size)
     stem = f"{spec_path.stem}_{'events' if layer else 'story'}{'_draft' if quality == 'draft' else ''}"
     fdir = out / f"{stem}_frames"
@@ -631,9 +660,24 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         tl["poster"] = "preview"                     # 5.5.0 (MEDIUM-3): a flow video opens on the route drawn faint, not on its end state
     if tl.get("poster") == "preview":
         _preview_poster(base, mo, plan, fdir, tl, font_tl, report, ppm)
-    outside_seen: dict = {}
+    # 5.22.0 (run day 8, item 23): 1,065 of 1,125 frames were lost at the shell's limit and the next run began again. The frames drawn from
+    # the same map, events and options are kept and only the missing ones are drawn
+    key = resume_key(base, small_base, events, {"n": n, "fps": fps, "intro_f": intro_f, "counter": counter, "highlight": highlight, "trail": trail,
+                                                "periods": periods, "bandwidth": bandwidth, "fade": fade, "date_format": date_format, "size": size,
+                                                "quality": quality, "poster": poster}, timeline)
+    rec = resume_record(fdir, key, n)
+    outside_seen: dict = dict(rec.get("outside_seen") or {})
+    kept = 0
+    stopped_at = None
     for k in range(n):
         tk = k / fps
+        fpath = fdir / f"frame_{k:05d}.png"
+        if rec.get("resumed") and _frame_ok(fpath):
+            kept += 1
+            continue
+        if budget_s is not None and _time.time() - t_start > float(budget_s):
+            stopped_at = k
+            break
         b0 = base_at(tk)
         b = pieces.draw(b0, tk) if pieces else b0
         if rv is not None:
@@ -646,7 +690,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         else:
             shown = events
         im = draw_frame(b, shown, k, fps, r_px=r_px, colours=colours, counter=counter, font=font, date_text=date_text, at=at,
-                        flash_n=heat and heat.get("flash_n"), fields=fields, names=names_top)
+                        flash_n=heat and heat.get("flash_n"), fields=fields, names=names_top, ppm=ppm, glow=glow_v)
         if chart:
             im, chart_rect = ha.paint_chart(im, tk, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=heat["field"].ramp if heat else None,
                                             frame=frame_px)
@@ -659,7 +703,30 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
                     outside_seen.setdefault(name_, round(tk, 2))
         if chart_rect and not inside_frame(chart_rect, frame_px):
             outside_seen.setdefault("the chart", round(tk, 2))
-        im.save(fdir / f"frame_{k:05d}.png")
+        if outside_seen != rec.get("outside_seen"):        # written before the frame, so a run cut off after it still says it
+            rec["outside_seen"] = dict(outside_seen)
+            _write_record(fdir, rec)
+        _save_whole(im, fpath)
+    if rec.get("chart_rect") is None and chart_rect is not None:
+        rec["chart_rect"] = list(chart_rect)
+    elif chart_rect is None and rec.get("chart_rect") is not None:
+        chart_rect = tuple(rec["chart_rect"])
+    if stopped_at is None:
+        rec["done"] = n
+        _write_record(fdir, rec)
+    if stopped_at is None and budget_s is not None and _time.time() - t_start + n * ENCODE_S_PER_FRAME > float(budget_s) and kept < n:
+        stopped_at = n                                  # every frame is drawn; the encode is left to the next call
+    if stopped_at is not None:
+        rec["done"] = sum(1 for k_ in range(n) if _frame_ok(fdir / f"frame_{k_:05d}.png"))
+        _write_record(fdir, rec)
+        left = n - rec["done"]
+        msg = (f"stopped after {_time.time() - t_start:.0f} s (budget {float(budget_s):g} s): {rec['done']:,} of {n:,} frames are drawn and kept in "
+               f"{fdir}; " + (f"{left:,} are left. " if left else "the video is not encoded yet. ")
+               + "Run the same command again: it goes on where this run stopped")
+        return {"ok": True, "partial": True, "frames": n, "fps": fps, "files": [], "frames_dir": str(fdir),
+                "resume": {"frames_done": rec["done"], "frames": n, "kept_from_before": kept, "again": True},
+                "findings": list(tl["findings"]) + [{"id": "MAP-OUT-013", "severity": "INFO", "detail": None, "message": msg}],
+                "notes": [msg]}
     if outside_seen:
         # 5.7.0 (a map is everything within its border): in a video too, everything but the credits and the date sits inside the map frame
         findings.append({"id": "MAP-CART-046", "severity": "WARN", "detail": {"outside": outside_seen, "frame_px": [round(v, 1) for v in frame_px]},
@@ -678,7 +745,9 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
            "heat": {k_: v for k_, v in (heat or {}).items() if k_ in ("scale_peak", "sigma_px", "masked", "bandwidth_m", "periods")} or None,
            "chart": chart_rect, "legend_reduced": ({"after_s": tl["legend"]["at"], "scale": tl["legend"]["scale"], "rect_px": small_key}
                                                     if small_base is not None else None), "motion": ({"notes": mo["notes"], "top": mo["top"] is not None, "overflow": mo.get("overflow")} if mo else None),
-           "notes": [f"{len(events):,} events over {n / fps:.1f} s; the map built once at {size} ({base.size[0]} x {base.size[1]} px)"]}
+           "notes": [f"{len(events):,} events over {n / fps:.1f} s; the map built once at {size} ({base.size[0]} x {base.size[1]} px)"]
+           + ([f"{kept:,} of {n:,} frames were kept from the run before (the same map, events and options)"] if kept else []),
+           "resume": {"frames_done": n, "frames": n, "kept_from_before": kept, "again": False}}
     mp4 = out / f"{stem}.mp4"
     seq_dir, n_out = tlm.assemble(fdir, n, fps, tl)
     rep["video_frames"], rep["poster"] = n_out, tl["poster"]
@@ -692,6 +761,70 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         rep["findings"].append({"id": "MAP-OUT-013", "severity": "WARN", "message": str(ex)})
     rep["ok"] = not any(f["severity"] == "BLOCK" for f in rep["findings"])
     return rep
+
+
+def resume_key(base, small_base, events: list[dict], opts: dict, timeline=None) -> str:
+    """5.22.0 (run day 8, item 23): what a run's frames are drawn from, as one hash: the map's picture (its data, style and size), the
+    events (where, when, highlighted, coloured), the options and the timeline's own text, and the plugin's version."""
+    import hashlib
+    h = hashlib.sha256()
+    h.update(base.tobytes())
+    if small_base is not None:
+        h.update(small_base.tobytes())
+    h.update(json.dumps([[round(float(e["px"][0]), 3), round(float(e["px"][1]), 3), int(e["frame"]), bool(e["hl"]), e.get("colour"), str(e.get("period"))]
+                         for e in events], default=str).encode("utf-8"))
+    h.update(json.dumps(opts, sort_keys=True, default=str).encode("utf-8"))
+    if isinstance(timeline, dict):
+        h.update(json.dumps(timeline, sort_keys=True, default=str).encode("utf-8"))
+    elif timeline:
+        p = Path(str(timeline))
+        h.update(p.read_bytes() if p.is_file() else str(timeline).encode("utf-8"))
+    try:
+        h.update((gc.plugin_root() / "VERSION").read_bytes())
+    except OSError:
+        pass
+    return h.hexdigest()[:32]
+
+
+def resume_record(fdir: Path, key: str, n: int) -> dict:
+    """The frames folder's record: kept when it was written for the same key (`resumed`), else the folder's old frames are cleared and a new
+    record is written before the first frame."""
+    p = fdir / RESUME_FILE
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    if rec.get("key") == key and int(rec.get("frames") or -1) == n:
+        rec["resumed"] = True
+        return rec
+    for old in list(fdir.glob("frame_*.png")) + list(fdir.glob(".frame_*.tmp.png")):
+        if re.fullmatch(r"\.?frame_\d+(\.tmp)?\.png", old.name):       # the preview poster (frame_poster.png) is this run's own
+            gc.remove_quietly(old)
+    rec = {"key": key, "frames": n, "outside_seen": {}, "resumed": False}
+    _write_record(fdir, rec)
+    return rec
+
+
+def _write_record(fdir: Path, rec: dict) -> None:
+    import os
+    tmp = fdir / (RESUME_FILE + ".tmp")
+    tmp.write_text(json.dumps({k: v for k, v in rec.items() if k != "resumed"}, indent=1, default=str), encoding="utf-8")
+    os.replace(tmp, fdir / RESUME_FILE)
+
+
+def _save_whole(im, path: Path) -> None:
+    """A frame written whole: to a temporary name first, then renamed, so a run cut off mid-write leaves no half frame to keep."""
+    import os
+    tmp = path.with_name("." + path.stem + ".tmp.png")
+    im.save(tmp, format="PNG")
+    os.replace(tmp, path)
+
+
+def _frame_ok(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 64
+    except OSError:
+        return False
 
 
 def _preview_poster(base, mo, plan, fdir: Path, tl: dict, font_path: str, report, ppm: float) -> None:
@@ -946,14 +1079,19 @@ def main(argv=None) -> int:
     ap.add_argument("--bandwidth", type=float, metavar="METRES", help="2.1.0: the heat's kernel (default a fiftieth of the map's width)")
     ap.add_argument("--fade", type=float, default=0.8, help="2.1.0: the cross-fade between periods, in seconds")
     ap.add_argument("--date-format", help="5.20.0: the counter's {date} as strftime (%%Y, \"%%b %%Y\"); a yearly series prints its year by itself")
+    ap.add_argument("--budget-s", type=float, help="5.22.0: stop on its own after this many seconds with the frames kept (run the same command "
+                                                   "again to go on); default GMAP_CALL_BUDGET_S, else none")
     a = ap.parse_args(argv)
     try:
         rep = run(a.spec, a.out, layer=a.layer, time_field=a.time_field, highlight=a.highlight, size=a.size, duration=a.duration, fps=a.fps,
                   intro=a.intro, counter=a.counter or None, quality=a.quality, brand=a.brand, timeline=a.timeline, poster=a.poster,
-                  trail=a.trail, periods=a.periods, bandwidth=a.bandwidth, fade=a.fade, date_format=a.date_format)
+                  trail=a.trail, periods=a.periods, bandwidth=a.bandwidth, fade=a.fade, date_format=a.date_format, budget_s=a.budget_s)
     except EventsError as ex:
         print(f"events: {ex}", file=sys.stderr)
         return ex.code
+    if rep.get("ok"):
+        import job_link                                    # 5.22.0: an events video of a job's MapSpec is a build of that job
+        rep["job"] = job_link.record(a.spec, rep.get("files") or [], "events_anim")
     print(json.dumps(rep, indent=2, default=str))
     return gc.EXIT_OK if rep.get("ok") else gc.EXIT_LINT
 

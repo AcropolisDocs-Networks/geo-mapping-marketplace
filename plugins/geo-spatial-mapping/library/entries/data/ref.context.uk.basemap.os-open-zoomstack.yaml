@@ -1,7 +1,7 @@
 id: ref.context.uk.basemap.os-open-zoomstack
 type: context
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey)'
 summary: 'Ordnance Survey''s open base map of Great Britain as vector layers from national view to street level: land, water, woodland, buildings, roads, rail, names and contours.'
 tags:
@@ -20,14 +20,28 @@ tags:
   quality: [authoritative]
 use_when:
 - 'The whole ground of a British map is wanted from one national source, buildings and woodland included.'
+- 'A UK map''s roads, rail, woodland, urban areas, water or names from Ordnance Survey, read for the map''s window from the national GeoPackage.'
 avoid_when:
-- 'Not usable yet: the GeoPackage is 4.3 GB and has not been read by the plugin (draft). Use the detailed ground (Overture) or the OS Maps API tiles with a key meanwhile.'
+- 'Northern Ireland: Great Britain only.'
+- 'One small map once: the first fetch is 4.3 GB (over several calls); the detailed ground (Overture) is lighter for land and water alone.'
 crs: EPSG:27700
 delivery:
-  mode: user-supplied
-  format: Zip of the national file (EPSG:27700)
+  mode: fetch
+  route: os-downloads
+  os_product: OpenZoomstack
+  os_format: GeoPackage
+  os_area: GB
+  read_in_zip: true
+  format: Zip of the national GeoPackage (EPSG:27700)
   geometry: polygon
   size_mb: 4301.5
+  layers: [airports, boundaries, contours, district_buildings, etl, foreshore, greenspace, land, local_buildings, names, national_parks, rail,
+    railway_stations, roads_local, roads_national, roads_regional, sea, sites, surfacewater, urban_areas, waterlines, woodland]
+  layer: land
+  note: 'Fetched once into the project''s folder by byte ranges from the OS Downloads API (no key; 4.3 GB, so a bounded part each call: run the same fetch
+    again and it continues; the MD5 is checked at the end): ref_fetch.py fetch ref.context.uk.basemap.os-open-zoomstack. Then read one layer for the
+    map''s window, in the zip as it is (no unpacking): ref_fetch.py read ref.context.uk.basemap.os-open-zoomstack --layer roads_regional --bbox=W,S,E,N.
+    Layer names as the 2026-06 GeoPackage lists them; read_info lists them if one is missing.'
 source:
   publisher: Ordnance Survey
   product: OS Open Zoomstack (2026-06)
@@ -56,3 +70,7 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.6). Draft: the Downloads API lists the GeoPackage (4,301.5 MB) and the vector tiles (2,852.7 MB) on 2026-11-25; neither was downloaded or read, so it is not offered.'
+  - rev: 2
+    date: '2026-12-08'
+    note: 'Active (5.22.0, run day 6, item 16): a fetch route (the OS Downloads API, ranged and resumable across calls, MD5 checked) and a windowed read of
+      one layer from the GeoPackage inside the zip (GDAL''s zip reader, the layer''s spatial index), so it is offered for UK maps.'

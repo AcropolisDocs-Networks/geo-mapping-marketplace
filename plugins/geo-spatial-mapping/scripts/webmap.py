@@ -40,6 +40,7 @@ import map_plan as mp  # noqa: E402
 import provenance  # noqa: E402
 import tile_registry as tr  # noqa: E402
 import text_lint  # noqa: E402
+import webmap_leaflet2 as wl2  # noqa: E402
 
 LEAFLET_VERSION = "1.9.4"
 MARKERCLUSTER_VERSION = "2.0.0"   # 5.20.0 (decided 2026-12-01): Leaflet.markercluster on Leaflet 1.9.4 pages (vendor/markercluster)
@@ -117,6 +118,10 @@ def web_edit(spec: dict) -> None:
     els = spec.setdefault("elements", {})
     els["scale_bar"] = {"on": False}
     true_shape_layers(spec)
+    import schematic                     # 5.23.0 (map-types spec T8, T9): the schematic's true lines, off; the cube's slabs and lit slice
+    import space_time
+    schematic.web_edit(spec)
+    space_time.web_edit(spec)
 
 
 def true_shape_layers(spec: dict) -> None:
@@ -440,6 +445,8 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     import shapely
     from shapely.geometry import box as sbox
     cfg = mp.names_config(plan.spec)
+    import geo_locale as _gl
+    cfg["_home"] = _gl.plan_country(plan)        # 5.22.0: the page's own country, for names.language auto (one script beside Latin)
     stats = {"on": cfg["on"], "places": 0, "water": 0, "admin": 0}
     if not cfg["on"]:
         return {"type": "FeatureCollection", "features": []}, stats
@@ -459,7 +466,11 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
         except mp.PlanError:
             return None
         g = to_wgs84(gdf)
-        return g[g.geometry.intersects(wbox)]
+        g = g[g.geometry.intersects(wbox)]
+        import map_render as _mr                  # 5.22.0 (run day 8, item 24): Natural Earth's wrong names are corrected on pages too
+        if "name" in g.columns and _mr.NAME_FIXES.get(key):
+            g = g.assign(name=g["name"].replace(_mr.NAME_FIXES[key]))
+        return g
 
     def feat(x, y, name, tier, min_zoom, prio, kind, max_zoom_=None):
         p = {"name": name, "tier": tier, "min_zoom": round(float(min_zoom), 1), "prio": round(float(prio), 1), "kind": kind}
@@ -657,8 +668,9 @@ def _lines(g):
 
 
 def _is_cartogram(spec: dict) -> bool:
-    """5.21.0: a layer of this spec runs the cartogram op."""
-    return any(isinstance(o, dict) and str(o.get("op")).lower() == "cartogram" for ly in (spec or {}).get("layers") or [] for o in (ly.get("ops") or []))
+    """5.21.0: a layer of this spec runs the cartogram op. 5.23.0 (map-types spec T8): or the schematize op: neither lies on true ground,
+    so neither has a ground background or a scale on the page."""
+    return any(isinstance(o, dict) and str(o.get("op")).lower() in ("cartogram", "schematize") for ly in (spec or {}).get("layers") or [] for o in (ly.get("ops") or []))
 
 
 def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
@@ -688,6 +700,9 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
         plan.notes.append(f"background on the page: Natural Earth 1:{res[:-1]}m countries and lakes, cut to a window round the map")
     defs, cols, recs = [], {}, []
     ground = detailed_ground(plan)
+    if ground and getattr(plan, "_page_over_tiles", False):
+        plan.notes.append(f"ground on the page: {ground['provider']} land and water left out under the tile basemap (the tiles are the ground)")
+        ground = None
     if ground and ground["water"] is not None:
         todo = [x for x in todo if x[0] != "lakes"]            # the detailed water replaces the 1:10m lakes (one resolution for both)
     for name, ref, style, nd in todo:
@@ -825,7 +840,7 @@ def swatch_html(block: dict, item: dict) -> str:
     kind = block["kind"]
     if kind == "swatches":                           # a MapServer legend swatch, as the server drew it (M12)
         return f'<img class="gm-sw-img" alt="" src="{item["href"]}">'
-    if kind in ("classes", "categories", "polygons"):
+    if kind in ("classes", "categories", "polygons") and not (item.get("shape") and block.get("point_keys")):
         sw = block.get("swatch")
         if sw == "hexagon":                      # a hexbin key in the cell's own shape (M11); the border becomes a same-colour outline by the clip
             return f'<span class="gm-sw gm-hex" style="background:{item["fill"]}"></span>'
@@ -845,9 +860,15 @@ def swatch_html(block: dict, item: dict) -> str:
     if shape == "pointer":                       # 1.14.0: the direction-of-travel key, as on paper (a dot with a nose, pointing up)
         return (f'<svg class="gm-pt-svg" width="{d}" height="{round(d * 1.45)}" viewBox="-10 -19.5 20 29" aria-hidden="true">'
                 f'<path d="{POINTER_D}" fill="{item["fill"]}" stroke="{item.get("stroke", item["fill"])}" stroke-width="1.5" stroke-linejoin="round"/></svg>')
+    if shape == "arrow":                         # 5.23.0 (map-types spec T5): a vector field's reference arrow, pointing right
+        import vector_field
+        w_ = max(16, round(float(item.get("size_mm", 6)) * 3.78))
+        return (f'<svg class="gm-pt-svg" width="{w_}" height="10" viewBox="0 0 {w_} 10" aria-hidden="true"><path d="'
+                f'{vector_field.arrow_path(w_ / 2, 5, w_ - 2, 90.0, width=2.0)}" fill="{item["fill"]}"/></svg>')
     rad = "50%" if shape == "circle" else "0"
     rot = "transform:rotate(45deg);" if shape == "diamond" else ""
-    return f'<span class="gm-pt" style="width:{d}px;height:{d}px;border-radius:{rad};{rot}background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
+    op = f"opacity:{float(item['opacity']):g};" if float(item.get("opacity", 1.0)) < 1 else ""      # 5.22.0: a highlight's dimmed rest
+    return f'<span class="gm-pt" style="width:{d}px;height:{d}px;border-radius:{rad};{rot}{op}background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
 
 
 def bivariate_key_html(block: dict) -> str:
@@ -973,11 +994,38 @@ def layer_style(plan, l) -> tuple[dict, dict]:
     elif getattr(l, "chapter_hl", None):                       # 2.0.0: a story chapter's highlight: the two passes, the same size until a chapter picks its features
         import map_look
         s["highlight"] = {"rest": map_look.HIGHLIGHT_REST_OPACITY, "size": 1.0}
+    import glow
+    g_ = glow.web_style(plan, l)                                # 5.23.0 (map-types spec T4): the print's glow, as blurred layers or stacked paths
+    if g_:
+        s["glow"] = g_
     return s, px
 
 
 def source_note_lines(plan) -> list[str]:
     return provenance.source_lines(plan)
+
+
+def missing_credit_lines(defs: list[dict], lines: list[str]) -> list[str]:
+    """5.22.0 (run day 5, item 14): a drawn layer whose credit the source note does not give (the contours' GSI wording, 国土地理院, under a
+    note that named the relief only by its file) gets a "Source:" line of its own, so the page credits what MAP-WEB-021 reads for."""
+    import html as _h
+    try:
+        import web_lint as _wl
+    except ImportError:  # pragma: no cover - the lints sit beside the scripts in every edition
+        return []
+    text = _h.unescape(" ".join(lines))
+    out = []
+    for d in defs or []:
+        c = str((d or {}).get("credit") or "").strip()
+        if not c or d.get("context") or d.get("kind") == "image":
+            continue
+        if c.split(",")[0].strip() in text or _wl._credit_in(c, text):
+            continue
+        line = "Source: " + re.sub(r"^\s*sources?\s*:\s*", "", c, flags=re.I).rstrip(".") + "."
+        if line not in out:
+            out.append(line)
+            text += " " + line
+    return out
 
 
 def raster_overlay(im: dict, colors: int | None = None) -> dict:
@@ -1547,7 +1595,8 @@ def _page_basemaps(audience, cfg, env, findings, plan, rl, spec_in, spec_path):
     asked = spec_in.get("basemap") or {}                                # the spec as written: plan.spec has the static fallback's bundled basemap
     for name in requested_providers(spec_in, cfg):
         mine = name == asked.get("provider")
-        r = tr.resolve(name, entries, style=asked.get("style") if mine else None, audience=audience, env=env,
+        # 5.23.0 (map-types spec T4): basemap.treatment night takes the provider's own dark style where its entry lists one
+        r = tr.resolve(name, entries, style=(asked.get("style") or map_look.night_style(asked, tr.entry_for(name, entries))) if mine else None, audience=audience, env=env,
                        terms_acknowledged=bool(asked.get("terms_acknowledged")), source=asked.get("source") if mine else None,
                        base_dir=Path(spec_path).parent, time=asked.get("time") if mine else None)
         findings += r["findings"]
@@ -1571,6 +1620,8 @@ def _page_basemaps(audience, cfg, env, findings, plan, rl, spec_in, spec_path):
             if how != "none":                              # 0.22.0: the print's tile treatment (grey, then a share of the land colour under it)
                 desat, toward = map_look.TILE_TREATMENT[how]
                 base_defs[-1]["treatment"] = {"grayscale": desat, "opacity": round(1 - toward, 2)}
+                if how == "night" and "dark" not in str(r.get("style") or "").lower():
+                    base_defs[-1]["treatment"]["brightness"] = map_look.NIGHT_GAIN      # 5.23.0 (T4): darkened, as the print's night ground
         elif r["mode"] in ("vector", "vector-file"):
             mz = int(r.get("max_zoom") or 15)
             base_defs.append({"id": name, "mode": r["mode"], "title": r["title"], "url": r.get("url"), "attribution": r["attribution"],
@@ -1670,6 +1721,10 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
         elif l.kind == "line" and w3.los_op(l) is not None and "a" in l.gdf.columns:
             flat_links.append(l.id)                 # 1.0.0 (TODO M15): a flat MapLibre page gives its links their profile charts too
         keep_more = list(pfields) + (["a", "b", "status", "verdict", "h_a_m", "h_b_m", "length_m"] if d3 == "links" or l.id in flat_links else [])
+        import map_types                                     # 5.23.0 (map-types spec T2, T5): a chart or an arrow per feature, as one SVG
+        extra, more_f, mt_f = map_types.web_extra(plan, l, style, extra)
+        keep_more += more_f
+        findings += mt_f
         col, pop = layer_collection(plan, l, label_by_layer.get(l.id), px, time_layers.get(l.id), extra=extra, extra_fields=keep_more)
         collections[l.id] = col
         lic = ((l.entry or {}).get("license") or {})
@@ -1682,8 +1737,12 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
              "credit": ((l.entry or {}).get("license") or {}).get("attribution_text") or (l.spec.get("provenance") or {}).get("source")}
         if l.id in time_layers:
             d["time"] = True
+            if str(l.spec.get("time_mode") or "") == "before":
+                d["timeMode"] = "before"            # 5.23.0: a cube's faint copy shows the periods under the lit one (space_time.web_edit)
         if d3:
             d["d3"] = d3
+        if d3 == "extrude" and any(isinstance(o, dict) and str(o.get("op")).lower() == "space_time_bins" for o in l.spec.get("ops") or []):
+            d["time_axis"] = True               # 5.23.0 (map-types spec T9): a space-time cube's heights are time, not metres of building
         if d3 == "extrude" and (l.spec.get("extrude") or {}).get("moments"):
             d["moments"] = len(l.spec["extrude"]["moments"])
             if l.cls is not None and getattr(l.cls, "kind", "") != "categorical" and l.colors and len(l.cls.edges) > 2:
@@ -1706,6 +1765,9 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
                 blocks.append(b)
         elif l.legend_block:
             blocks.append(l.legend_block)
+    # 5.22.0: the layers are drawn points last (map_plan.draw_order), but the key keeps the MapSpec's order, as on paper
+    _pos = {l.id: i for i, l in enumerate(plan.layers)}
+    blocks = sorted(blocks, key=lambda b: _pos.get(b.get("layer"), len(_pos)))
     live = wlv.resolve(live_specs, tokens=t, base_dir=Path(spec_path).parent, controls=ctl) if live_specs else None
     if live:                                         # pictures under the data (after the relief and rasters), vector layers on top
         findings += live["findings"]
@@ -1867,10 +1929,41 @@ def _drop_subpixel(col: dict, zmax: int) -> tuple[dict, int]:
     return {**col, "features": [f_ for f_, k in zip(feats, keep) if k]}, n
 
 
+def add_water_labels(plan, names_col: dict, label_by_layer: dict, fit) -> int:
+    """5.22.0 (run day 5, item 14): the labels the MapSpec asks for on a water polygon layer (the Fuji Five Lakes) were drawn on the print map
+    and not on the page, which labels point layers only. Each lake's name goes into the page's names as a water name (oblique, in the water
+    ink), at its inside point, from the zoom the page opens at. -> the number added."""
+    import shapely
+    n = 0
+    for l in plan.layers:
+        fld = label_by_layer.get(l.id)
+        if not fld or l.kind != "polygon" or fld not in l.gdf.columns or not mp.water_polygons(l):
+            continue
+        g = to_wgs84(l.gdf)
+        for nm, geom in zip(g[fld], g.geometry, strict=True):
+            if geom is None or geom.is_empty or nm is None or str(nm).strip() in ("", "nan", "None"):
+                continue
+            p = shapely.point_on_surface(geom)
+            names_col.setdefault("features", []).append(
+                {"type": "Feature", "properties": {"name": str(nm), "tier": "water", "min_zoom": round(float(fit), 1), "prio": 2e6, "kind": "lake"},
+                 "geometry": {"type": "Point", "coordinates": [round(float(p.x), COORD_DECIMALS), round(float(p.y), COORD_DECIMALS)]}})
+            n += 1
+    return n
+
+
 def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, ctl, defs, engine, findings, fit, flat_links, label_by_layer, max_zoom, min_zoom, mr, notes, pfields, plan, s3, search_field, t, tempfile, vector_base, vector_defs, w3, wml):
     """build_page, stage 6 (1.9.0): place, water and admin names; on MapLibre the large layers as embedded PMTiles, clusters, glyphs and the style. Split from build_page() unchanged."""
     # ---- names: place, water and admin names as text labels, tiered by zoom, and feature labels for the layers the spec labels
     names_col, names_stats = names_collection(plan, bbox, fit, max_zoom)
+    lake_n = add_water_labels(plan, names_col, label_by_layer, fit)   # 5.22.0 (run day 5, item 14): a lakes layer's labels on the page
+    if lake_n:
+        names_stats["on"] = True
+        names_stats["water"] = int(names_stats.get("water", 0)) + lake_n
+    import area_names                                               # 5.23.0 (map-types spec T10): names that fill their area, on the page too
+    fit_names = area_names.page_names(plan, fit)
+    if fit_names:
+        names_col.setdefault("features", []).extend(fit_names)
+        names_stats["on"] = True
     notes += [n for n in plan.notes if n not in notes]              # what the layers said while they were packed (a windowed layer)
     names_on = bool(names_stats.get("on")) and bool(names_col["features"])
     if names_stats.get("script_fallback"):                   # 1.5.0: the page's glyphs are Inter's; such names are in English here
@@ -1915,7 +2008,8 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                 ops_ = (next((x.spec for x in plan.layers if x.id == d["id"]), {}) or {}).get("ops") or []
                 dots_ = any(isinstance(o_, dict) and o_.get("op") == "dot_density" for o_ in ops_) or any(
                     "dot_value" in (f.get("properties") or {}) for f in col["features"][:20])
-                cl_ok = bool(ctl["cluster"]) and not (pts and dots_)
+                # 5.23.0 (map-types spec T2, T5): charts and arrows are the picture, never clustered (the arrows thin by zoom themselves)
+                cl_ok = bool(ctl["cluster"]) and not (pts and dots_) and not (d.get("style") or {}).get("svgIcons")
                 cluster_on = cl_ok and pts and n > wml.CLUSTER_MIN_POINTS and not d.get("time")
                 periods = None
                 if not pts and d.get("time") and not d["context"]:      # 4.1.0: lines and areas on the slider are tiled a period at a time
@@ -1966,6 +2060,17 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                             n = len(col["features"])
                     tl = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=cluster_on, scratch=scratch, attribution=d.get("credit"),
                                         lod_cfg=lcfg, periods=periods)
+                    if (d["kind"] == "polygon" and lcfg is None and not periods and int(tl.get("zmin", zmin_ml)) > max(zmin_ml, fit_ml)
+                            and (lspec.get("lod") is None)):
+                        # 5.22.0 (run day 6, item 19): a large area layer (26,475 buildings) that fits a tile only from zoom 16 showed nothing at
+                        # the zoom the page opens at (14); it gets the level of detail an extruded layer has (blocks below its first zoom), so it
+                        # shows from the opening zoom. `lod: {lod: off}` keeps the zoom it starts at
+                        tl_lod = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=False, scratch=scratch,
+                                                attribution=d.get("credit"), lod_cfg=lod_.config({}), periods=None)
+                        if int(tl_lod.get("zmin", 99)) < int(tl["zmin"]):
+                            notes.append(f"layer '{d['id']}': fits a tile only from zoom {int(tl['zmin']) + 1}, so it is drawn as blocks below that "
+                                         "(level of detail), from the zoom the page opens at")
+                            tl, lcfg = tl_lod, lod_.config({})
                     if n_sub:
                         tl["dropped_subpixel"] = n_sub
                     for z_, r_ in ((tl.get("lod") or {}).get("report") or {}).items():
@@ -2103,7 +2208,8 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         # Leaflet.markercluster 2.0.0 (control `cluster`), in the brand's colours and, on a classed layer, the colour of most of its points
         for d in vector_defs:
             col = collections[d["id"]]
-            if not (bool(ctl["cluster"]) and d["kind"] == "point" and len(col["features"]) > wml.CLUSTER_MIN_POINTS and not d.get("time") and not d["context"]):
+            if not (bool(ctl["cluster"]) and d["kind"] == "point" and len(col["features"]) > wml.CLUSTER_MIN_POINTS and not d.get("time") and not d["context"]) \
+                    or (d.get("style") or {}).get("svgIcons"):          # 5.23.0: charts and arrows are never clustered
                 continue
             has_classes = any("_c" in f["properties"] for f in col["features"][:50])
             cl_fill = t["emphasis"] if has_classes else d["style"]["fill"]
@@ -2222,7 +2328,7 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
                    "label_halo": t.get("label_halo") or t["background"]},             # 2.3.0: the halo of the story's marks, as in print
         # the PNG text chunks of the print PNG, base64 so the page text holds none of their words (the brand lint reads the page for them)
         "export": {"fileName": f"{plan.spec['id']}.png", "text64": base64.b64encode(json.dumps(map_brand.props_for(plan.brand, plan.manifest, "png")["tEXt"]).encode("ascii")).decode("ascii")},
-        "frame": {"preset": fc["preset"], "panel": {k: fc["panel"][k] for k in ("show", "side", "width", "start", "remember", "default_tab")},
+        "frame": {"preset": fc["preset"], "panel": {k: fc["panel"][k] for k in ("show", "side", "width", "start", "remember", "default_tab", "phone_start")},
                   "playback": {k: pbk.get(k) for k in ("mode", "position", "speeds", "loop", "autoplay")} | {"on": pbk["on"]},
                   "legend": {"float": bool(fc["legend"]["float"]), "toggles": bool(fc["legend"].get("toggles", True))},
                   "brand": {"show": bd["show"], "name": bd["name"]}, "attribution": fc["attribution"], "popups": fc["popups"], "shortcuts": fc["shortcuts"],
@@ -2259,8 +2365,19 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     # ---- the panel's tabs
     wid = esc
     lyr_names = {d.get("id"): d.get("name") for d in defs if isinstance(d, dict)}   # 5.21.1 (item 13): the eye says the layer's name, not its id
+    import space_time as _stl
+    blocks = _stl.legend_order(blocks)                    # 5.23.0: a cube's lit slice keyed before its faint earlier periods
     legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b),
                                            name=lyr_names.get(b.get("layer"))) for b in blocks)
+    if bool(fc["legend"].get("toggles", True)):
+        # 5.22.0 (run day 5, items 13, 14): the relief and contours have no key, so the Legend tab had no eye for them and a page without the
+        # Layers tab could not switch them off; each gets a row with its eye under the keys
+        keyed = {b.get("layer") for b in blocks}
+        for d in defs:
+            if isinstance(d, dict) and not d.get("context") and d.get("role") in ("hillshade", "contour") and d.get("id") not in keyed:
+                legend_inner += wf.legend_block({"layer": d["id"]}, toggles=True, name=d.get("name"),
+                                                legend_html=(f'<section class="gm-lg" data-legend-for="{esc(d["id"])}"><h3>{esc(d.get("name") or d["id"])}</h3>'
+                                                             "</section>"))
     float_inner = "".join(legend_block_html(b) for b in blocks) if fc["panel"]["show"] == "off" else ("" if not blocks else " ")   # with a panel, frame.js copies its Legend tab
     panes = {}
     if "story" in tabs:
@@ -2340,6 +2457,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
                   self_fetch=any(b.get("beside") for b in base_defs))
     robots = '<meta name="robots" content="noindex,nofollow">' if (conf or audience in ("internal",)) else ""
     page_js = asset_web("page.js")
+    leaflet_v, page_script_html = wl2.wanted(spec), None       # 5.23.0 (TODO: Leaflet 2.0)
     if engine == "maplibre":
         lib_js, lib_css, pm_js = wml.vendor_text("maplibre-gl.js"), wml.vendor_text("maplibre-gl.css"), wml.vendor_text("pmtiles.js")
         libs = [{"name": "maplibre-gl", "version": wml.MAPLIBRE_VERSION, "inlined": True, "license": "BSD-3-Clause",
@@ -2360,12 +2478,14 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
                  + "".join(f'<script type="application/octet-stream" id="gmap-pmtiles-{tl["key"]}">{tl["b64"]}</script>\n' for tl in tiles.values())
                  + "".join(f'<script type="application/octet-stream" id="gmap-pmtiles-{b["key"]}">{b["b64"]}</script>\n' for b in base_defs if b.get("key")))
     else:
-        lib_js, lib_css = vendor("leaflet.js"), vendor("leaflet.css")
-        libs = [{"name": "leaflet", "version": LEAFLET_VERSION, "inlined": True, "license": "BSD-2-Clause",
+        # 5.23.0 (TODO, waiting list: Leaflet 2.0): webmap.leaflet "2" (or GMAP_LEAFLET=2) builds the page on Leaflet 2.0 (webmap_leaflet2)
+        lf_ver, lf_dir = (wl2.LEAFLET2_VERSION, wl2.LEAFLET2_DIR) if leaflet_v == "2" else (LEAFLET_VERSION, "leaflet")
+        lib_js, lib_css = vendor("leaflet.js", lf_dir), vendor("leaflet.css", lf_dir)
+        libs = [{"name": "leaflet", "version": lf_ver, "inlined": True, "license": "BSD-2-Clause",
                  "sha256": {"leaflet.js": sha256_text(lib_js), "leaflet.css": sha256_text(lib_css)}}]
-        lic_txt = vendor("LICENSE").replace("*/", "* /")
-        head_vendor = f'<!-- gmap:vendor:begin leaflet {LEAFLET_VERSION} (BSD-2-Clause)\n{lic_txt}\n-->\n<style id="gm-leaflet-css">{lib_css}</style>\n<!-- gmap:vendor:end -->\n'
-        body_vendor = f'<!-- gmap:vendor:begin leaflet {LEAFLET_VERSION} -->\n<script id="gm-leaflet-js">{lib_js}</script>\n<!-- gmap:vendor:end -->\n'
+        lic_txt = vendor("LICENSE", lf_dir).replace("*/", "* /")
+        head_vendor = f'<!-- gmap:vendor:begin leaflet {lf_ver} (BSD-2-Clause)\n{lic_txt}\n-->\n<style id="gm-leaflet-css">{lib_css}</style>\n<!-- gmap:vendor:end -->\n'
+        body_vendor = f'<!-- gmap:vendor:begin leaflet {lf_ver} -->\n<script id="gm-leaflet-js">{lib_js}</script>\n<!-- gmap:vendor:end -->\n'
         if clusters:                                 # 5.20.0: Leaflet.markercluster, only on a page that clusters a layer
             mc_js, mc_css = vendor("leaflet.markercluster.js", MARKERCLUSTER_DIR), vendor("MarkerCluster.css", MARKERCLUSTER_DIR)
             libs.append({"name": "leaflet.markercluster", "version": MARKERCLUSTER_VERSION, "inlined": True, "license": MARKERCLUSTER_LICENSE,
@@ -2377,12 +2497,19 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
                             '<!-- gmap:vendor:end -->\n')
         engine_js = asset_web("engine-leaflet.js")
         blobs = ""
+        if leaflet_v == "2":                         # 5.23.0: one module script carries Leaflet 2.0, markercluster's ES build and the page code
+            mc_esm = vendor(wl2.MARKERCLUSTER_ESM, MARKERCLUSTER_DIR) if clusters else None
+            body_vendor = ""                        # the libraries sit inside gm-page-js, each between its vendor markers
+            if clusters:
+                libs[-1]["sha256"]["leaflet.markercluster.js"] = sha256_text(mc_esm)
+            page_script_html = wl2.page_script(lib_js, engine_js, asset_web("frame.js"), page_js, cluster_esm=mc_esm)
     manifest = {"schema": "gmap-host-manifest/1", "hosts": hosts, "libraries": libs, "analytics": False}
     map_div = '<div id="gm-map" role="application" aria-label="Interactive map: {t}. {m}"></div>'.format(t=esc(title), m=esc(spec["message"]))
     story_print = ws.print_html(story_cfg, story_pics, title=title, message=spec["message"]) + "\n" if story_cfg else ""
     root_cls = f' class="gm-frame gm-preset-{fc["preset"]} gm-side-{fc["panel"]["side"]}{" gm-story-page" if story_cfg else ""}{" gm-nopanel" if fc["panel"]["show"] == "off" else ""}"'
     frame_css = wf.css(t, fc["panel"]["width"])
     frame_js = asset_web("frame.js")
+    classic_page_script = f'<script id="gm-page-js">{engine_js}\n{frame_js}\n{page_js}</script>'
     doc = (
         f'<!doctype html>\n<html lang="en" {root_attrs} data-map-id="{esc(plan.spec["id"])}" data-engine="{engine}">\n<head>\n<!-- adocs:no-furniture reason="a map page with its own frame, brand mark and credits" -->\n<meta charset="utf-8">\n'
         f'<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>{esc(title)}</title>\n'
@@ -2403,7 +2530,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
         f'<script type="application/json" id="gmap-data">{script_json(collections)}</script>\n'
         f'{blobs}'
         f'{body_vendor}'
-        f'<script id="gm-page-js">{engine_js}\n{frame_js}\n{page_js}</script>\n</body>\n</html>\n'
+        f'{page_script_html or classic_page_script}\n</body>\n</html>\n'
     )
     data_bytes = len(script_json(collections).encode("utf-8")) + sum(len(tl["b64"]) for tl in tiles.values())
     report = {"map_window": rendered.report.get("map_window"),          # 0.26.0 (TODO M8): the print frame's window, as the GeoPDF and GeoTIFF carry it
@@ -2427,6 +2554,10 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
     import web_lint
     findings += web_lint.lint_page(doc, report, plan, [b for b in base_defs if b["mode"] in ("tiles", "vector")])
     recs = tile_records(base_defs, entries)
+    if engine == "leaflet":                          # 5.23.0 (TODO: Leaflet 2.0): which Leaflet the page runs on, and why a beta when it is one
+        report["leaflet"] = wl2.LEAFLET2_VERSION if leaflet_v == "2" else LEAFLET_VERSION
+        if wl2.note(leaflet_v):
+            report["notes"] = list(report.get("notes") or []) + [wl2.note(leaflet_v)]
     return doc, findings, recs, report
 
 
@@ -2437,6 +2568,8 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     import map_render as mr
     import webmap_maplibre as wml
     spec_in = gc.load_mapspec(Path(spec_path))
+    import space_time as _stc                      # 5.23.0 (map-types spec T9): a cube's 3D, slider and engine, read from the spec as planned
+    _stc.web_edit(spec_in)
     cfg = config_of(spec_in)
     mode = "screen" if cfg["theme"] == "dark" else "print"
     import webmap_live as wlv
@@ -2447,7 +2580,10 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
             spec_edit(sp)
         web_edit(sp)
         live_specs.extend(wlv.split(sp))
-    plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False, direct_labels=False)
+    import page_frame                              # 5.22.0 (run day 7, item 19): rasters read for the page's view, see-through on its basemap
+    with page_frame.reading():
+        plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False, direct_labels=False)
+    plan.notes += _stc.page_camera(plan, spec_in)     # 5.23.0 (cold read of the golden cube): opens on the densest slice, from its side
     spec = plan.spec
     t = plan.tokens
     findings: list[dict] = list(plan.findings) + pack_web_findings(plan)
@@ -2472,6 +2608,9 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     pfields += [str(((c or {}).get("select") or {}).get("field")) for c in ((cfg["story"] or {}).get("chapters") or []) if isinstance(c, dict) and (c.get("select") or {}).get("field")]
 
     base_defs, entries, findings = _page_basemaps(audience, cfg, env, findings, plan, rl, spec_in, spec_path)
+    # 5.22.0 (run day 5, item 16): over a tile or vector basemap the page carries no detailed ground (Overture, OSM land): the tiles are the
+    # ground, and the Natural Earth background stays under them only as the offline fallback
+    plan._page_over_tiles = bool(base_defs and base_defs[0]["mode"] in ("tiles", "vector", "vector-file"))
 
     if base_defs and base_defs[0]["mode"] in ("tiles", "vector", "vector-file") and str((spec_in.get("context") or {}).get("preset") or "auto") == "auto":
         # 1.10.0: as on paper, a tile or vector basemap carries its own roads, water and built-up land; the bundled context pack over it
@@ -2554,6 +2693,9 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     subtitle = title_el.get("subtitle") or ""
     rendered = mr.render(plan)          # the static map: the fallback image, and the same checks the print build makes
     findings += [f for f in rendered.findings if f["id"].startswith(("MAP-DATA", "MAP-CART", "MAP-LIC", "MAP-CRS")) and f["id"] not in PRINT_ONLY]
+    import dem_coverage                  # 5.22.0 (run day 8, item 24): the relief's DEM against the page's own view, not the print frame
+    import page_frame
+    findings += dem_coverage.page_findings(plan, page_frame.view_lonlat(bbox), {x.get("layer") for x in findings if x.get("id") == "MAP-CART-040"})
     story_pics = []
     print_pics = str((cfg["story"] or {}).get("print_pictures", "on")).lower() if story_cfg else "on"
     if print_pics in ("true", "false"):
@@ -2570,6 +2712,8 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
         story_pics = [None] * len(story_cfg["chapters"])
         notes.append("story: chapter print pictures are off (webmap.story.print_pictures: off); the print view carries each chapter's words")
     notes_lines = source_note_lines(plan) if (els.get("source_note") or {}).get("on", True) else []
+    if notes_lines:
+        notes_lines += missing_credit_lines(defs, notes_lines)    # 5.22.0 (run day 5, item 14): every layer's credit in the source note
     tm_line = plan.pack["pack"].get("trademark_line")
     if tm_line and (els.get("trademark_line") or {}).get("on", "auto") in ("auto", True):
         notes_lines.append(tm_line)
@@ -2625,6 +2769,8 @@ def preview(spec_path, env=None) -> dict:
     import ref_library as rl
     import webmap_maplibre as wml
     spec = gc.load_mapspec(Path(spec_path))
+    import space_time as _stc                      # 5.23.0: as build_page plans it
+    _stc.web_edit(spec)
     cfg = config_of(spec)
     base = Path(spec_path).parent
     feats, big, unknown = 0, [], []

@@ -168,7 +168,28 @@ def tier_of_span(km: float | None) -> str | None:
     return ("world" if km > 8000 else "national" if km > 2500 else "regional" if km > 1000 else "state" if km > 150 else "metro" if km > 15 else "local")
 
 
-def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | None, keys_ready=None, computer_linked: bool = True) -> list[dict]:
+def prefer_for(name: str, *words, doc: dict | None = None) -> list[str]:
+    """5.22.0 (run day 4, items 10 and 11; run days 4 and 5, items 13 and 15): the entry patterns of the theme's `prefer` group that the
+    need's words name ("towns" the populated places, "summits" GNIS and OpenStreetMap, "rivers" the river lines), the first words that name
+    one deciding; [] when none does."""
+    th = ((doc or load()).get("themes") or {}).get(name) or {}
+    for w in words:
+        q = " " + re.sub(r"[^a-z0-9]+", " ", str(w or "").lower()).strip() + " "
+        if not q.strip():
+            continue
+        for grp in th.get("prefer") or []:
+            if any((" " + str(x).lower().strip() + " ") in q for x in grp.get("words") or []):
+                return [str(x) for x in grp.get("entries") or []]
+    return []
+
+
+def _preferred(eid: str, prefer: list[str]) -> bool:
+    i = eid[4:] if eid.startswith("ref.") else eid
+    return any(fnmatch.fnmatchcase(i, p) for p in prefer)
+
+
+def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | None, keys_ready=None, computer_linked: bool = True,
+         prefer: list[str] | None = None, countries: list[str] | None = None) -> list[dict]:
     """5.20.0 (audit A6): the candidates in the order to take them, best first, each with its `score` and `why`: the source made for this
     place (us-az over us over world), the one drawn at this map's scale (a state map takes 1:500,000 counties, a national map 1:20,000,000;
     a source whose finest scale is coarser than the map's is put back), one that can be fetched here and now (no key missing, no computer
@@ -208,6 +229,13 @@ def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | No
             sc -= 2; why.append("a file the person brings")
         if "authoritative" in [str(x).lower() for x in tags.get("quality") or []]:
             sc += 0.5
+        if prefer and _preferred(str(c["id"]), prefer):
+            sc += 4; why.append("the kind the need names")
+        if countries and len(countries) > 1 and geos and "world" not in geos:
+            # 5.22.0 (run day 4, items 10 and 11): TIGER's primary roads (US only) were the default for a US, Canada and Mexico window
+            have = [cc for cc in countries if _covers(e, cc.lower())]
+            if len(have) < len(countries):
+                sc -= 4; why.append(f"covers {', '.join(have) or 'none'} of the window's {', '.join(countries)}")
         out.append((-sc, i, {**c, "score": round(sc, 1), "why": "; ".join(why)}))
     return [c for _s, _i, c in sorted(out, key=lambda t: (t[0], t[1]))]
 

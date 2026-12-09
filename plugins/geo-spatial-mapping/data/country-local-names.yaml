@@ -1,0 +1,55 @@
+# 5.22.0 (run day 5, item 14, m.labels-local): a country's own name in its own script, for names.script: local (or names.language: local)
+# on the locator and wherever the bundled names name the country. Only countries whose language is written in another script than Latin;
+# the others keep data/countries.yaml's name. Keyed by ISO 3166-1 alpha-2. Hand table, the short forms the countries use on their own maps.
+schema: country-local-names/1
+names:
+  JP: 日本
+  CN: 中国
+  TW: 臺灣
+  HK: 香港
+  KR: 대한민국
+  KP: 조선
+  RU: Россия
+  UA: Україна
+  BY: Беларусь
+  BG: България
+  RS: Србија
+  MK: Северна Македонија
+  KZ: Қазақстан
+  KG: Кыргызстан
+  TJ: Тоҷикистон
+  MN: Монгол Улс
+  GR: Ελλάδα
+  CY: Κύπρος
+  IL: ישראל
+  SA: السعودية
+  AE: الإمارات
+  EG: مصر
+  IQ: العراق
+  JO: الأردن
+  SY: سوريا
+  LB: لبنان
+  KW: الكويت
+  QA: قطر
+  BH: البحرين
+  OM: عُمان
+  YE: اليمن
+  LY: ليبيا
+  DZ: الجزائر
+  MA: المغرب
+  TN: تونس
+  SD: السودان
+  IR: ایران
+  AF: افغانستان
+  PK: پاکستان
+  IN: भारत
+  NP: नेपाल
+  BD: বাংলাদেশ
+  LK: ශ්‍රී ලංකාව
+  TH: ประเทศไทย
+  LA: ລາວ
+  KH: កម្ពុជា
+  MM: မြန်မာ
+  GE: საქართველო
+  AM: Հայաստան
+  ET: ኢትዮጵያ

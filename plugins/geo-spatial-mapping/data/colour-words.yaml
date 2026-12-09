@@ -1,0 +1,32 @@
+# 5.23.0 (cold read of the golden schematic): the colour a colour word in a line's name stands for (the Red line, Linea Verde is not read:
+# English words only), used by schematic.line_colours. A line takes the brand colour nearest this one in hue (and not far lighter or darker);
+# only when the brand has none near it is this colour itself drawn. Roughly the common transit-map tints, not any operator's own.
+words:
+  red: '#D2232A'
+  crimson: '#B5172E'
+  maroon: '#7A1F2B'
+  pink: '#E8609A'
+  magenta: '#C2187E'
+  orange: '#EF7D00'
+  amber: '#E3A21A'
+  gold: '#C99A1C'
+  yellow: '#F2C400'
+  lime: '#7DBE3C'
+  olive: '#7C7D1F'
+  green: '#2E8B3E'
+  teal: '#13918F'
+  turquoise: '#22A9B5'
+  aqua: '#38B8D0'
+  cyan: '#18A9C9'
+  blue: '#1F5BA8'
+  navy: '#1D2B64'
+  indigo: '#3F3D99'
+  purple: '#7B3FA0'
+  violet: '#7F3F98'
+  brown: '#8B5A2B'
+  grey: '#8A8C8E'
+  gray: '#8A8C8E'
+  silver: '#9DA2A6'
+  black: '#231F20'
+  white: '#F4F4F4'
+neutral: [grey, gray, black, white, silver]

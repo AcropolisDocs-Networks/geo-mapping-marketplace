@@ -1,6 +1,6 @@
 id: ref.gazetteer.world.place.wof
 type: gazetteer
-rev: 2
+rev: 3
 status: active
 title: Who's On First gazetteer
 summary: An open gazetteer of places with stable ids, hierarchies and concordances to other id systems (GeoNames, Wikidata, Quattroshapes), published as
@@ -51,17 +51,22 @@ join:
   type: integer
   note: Who's On First id; wof:concordances carries gn:id (GeoNames) and wd:id (Wikidata).
 delivery:
-  mode: user-supplied
+  mode: fetch
+  route: wof-country
   layout: wof-sqlite
   format: bzip2-compressed SQLite database per country (spr and geojson tables)
+  url_template: https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-{cc}-latest.db.bz2
   files:
     us: https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-us-latest.db.bz2
     ca: https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-ca-latest.db.bz2
     mx: https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-mx-latest.db.bz2
+    gb: https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-gb-latest.db.bz2
   size_mb: US 886, MX 241, CA 184 (compressed, 2025-10-30)
-  note: 'Download the country''s database from data.geocode.earth/wof/dist/sqlite/ (the address files above; whosonfirst-data-admin-<cc>-latest.db.bz2),
-    decompress it (bunzip2, or 7-Zip on Windows) and read one placetype: ref_fetch.py read ref.gazetteer.world.place.wof FILE.db --placetype region [--bbox=W,S,E,N].
-    Each record keeps its wof_id, name, placetype, parent_id and country.'
+  note: 'Any country by its ISO 3166 alpha-2 code: ref_fetch.py fetch ref.gazetteer.world.place.wof --variant gb (or --bbox=W,S,E,N for the box''s
+    countries; the data server''s ref_fetch takes variant= or bbox=). The database is read by byte ranges from data.geocode.earth (the documented
+    distribution, whosonfirst-data-admin-<cc>-latest.db.bz2), a bounded part each call and the next call continues, then decompressed once and kept.
+    Read one placetype: ref_fetch.py read ref.gazetteer.world.place.wof --variant gb --placetype locality [--bbox=W,S,E,N]. Each record keeps its
+    wof_id, name, placetype, parent_id and country.'
 source:
   publisher: Who's On First (Geocode Earth)
   product: Who's On First administrative gazetteer
@@ -96,3 +101,8 @@ maintenance:
     note: 'Active (1.17.0): data.geocode.earth answers for the US, Canada and Mexico databases (dated 2025-10-30); the Canada database read with the new
       wof-sqlite layout: 13 regions, 359 counties, localities by box. The licence corrected to what LICENSE.md says (a required link, the structure CC0,
       per-source terms), not CC BY 4.0 for the whole.'
+  - rev: 3
+    date: '2026-12-08'
+    note: 'A fetch route for every country (5.22.0, run day 3, item 7): the distribution''s documented per-country address
+      (whosonfirst-data-admin-<cc>-latest.db.bz2) by byte ranges over several calls, decompressed once; London and Phoenix were refused before. Not
+      checked live from the cloud session (the host is not reachable there); the US, Canada and Mexico addresses were verified 2026-11-15.'

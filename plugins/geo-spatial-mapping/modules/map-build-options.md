@@ -75,6 +75,17 @@ cross-section is `elements.section` (1.20.0), drawn from the map's own DEM and s
   bundled 1:50m layer (`fill_small: false` leaves them out); `source.detail: 50m | 10m` reads the finer outlines (10m is fetched once).
   A country too small to see is drawn as a dot in its class colour and listed (MAP-CART-042).
 - **Venues by name:** `geocode_venues` (stadium, arena, station, airport, landmark) from Wikidata; an ambiguous name returns candidates.
+- **Chains and storefronts (5.23.0):** `chain_venues` (brands separated by `;`, or one `category`: supermarket, restaurant, cafe, fuel and
+  the other storefronts it lists) in a box of at most 4 square degrees, from OpenStreetMap, within its privacy review: a brand that is not
+  a chain returns nothing, independents keep no name, homes, health services, shelters, worship and politics are never searched.
+- **The world on a solid (5.23.0):** `crs: {type: polyhedral, solid: truncated-icosahedron | icosahedron | cube | octahedron | dymaxion |
+  rhombicuboctahedron | geodesic-N, orientation: auto | native | [lon, lat, roll] | {auto: {keep_together: LAYER, keep_off: [LAYER],
+  north_within_deg: 35}}, net: auto | [faces], fold: true}` and `elements.inset: {kind: solid}`: gnomonic on each face, the net joined across
+  the seams with the most land, title and legend in the space between the faces, the solid folded up as the inset, and with `fold` a GIF of
+  the net folding. svg, pdf and png only; no scale bar (MAP-POLY-004 says the scale at a face's centre).
+- **Traceroutes (5.23.0):** `trace_geolocate` (the text of tracert, traceroute or mtr; `start=LON,LAT`) places the hops from router names
+  and RIPEstat and flags any hop farther than its reply time allows (MAP-NET-002); `atlas_traces {near, asn, target}` reads RIPE Atlas
+  probes on a network near a place and their latest traceroutes to the target. Both write a GeoJSON of hops and path.
 
 ## Area maps, places and service catalogues (4.0.0)
 

@@ -493,7 +493,7 @@
       }
     } catch (e) { /* the chip is drawn without its logo */ }
     F.start = function () {
-      setSheet("peek");
+      setSheet(mqPhone.matches && (fr.panel || {}).phone_start === "half" ? "half" : "peek");     // 5.23.0: a cube opens with its key in view
       placeDock();
       var want = (x.hashState || {}).tab;
       if (tabs.length) openTab(want && $("gm-tab-" + want) ? want : (fr.panel || {}).default_tab || tabs[0].getAttribute("data-tab"), false, true);

@@ -1,0 +1,60 @@
+id: ref.map-type.interpolated-surface
+type: map-type
+rev: 1
+status: active
+title: Interpolated surface (values measured at points, carried between them)
+summary: Bands of a value measured at points (drive-test RSRP, station temperature) interpolated between them by IDW, linear or RBF; nothing past twice
+  the samples' spacing, the samples drawn, a leave-one-out error stated.
+tags:
+  use_for:
+  - interpolated-surface
+  avoid_for: []
+use_when:
+- A value was measured at scattered points and the reader needs its pattern between them.
+- There are at least ten samples spread over the area.
+avoid_when:
+- 'Fewer than ten samples (MAP-OPS-036): draw the points themselves.'
+- 'A count of events (crimes, calls): a density surface counts points; this carries a value.'
+- 'A signal surface called coverage: it is interpolated measurements (MAP-TEL-020).'
+chooses_when:
+  message_type:
+  - surface
+  - pattern
+  data_shape:
+  - point-measurement
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: choropleth
+  role: choropleth
+  ops:
+  - op: interpolate
+    value: <the measured value column>
+    method: idw
+    power: 2
+    max_dist: auto
+    classes: 5
+    as: bands
+    within: <the land layer id, optional>
+  value_field: band
+  legend_note: Interpolated from <N> points (IDW)
+guarded_by:
+- MAP-OPS-035
+- MAP-OPS-036
+- MAP-OPS-037
+- MAP-TEL-020
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T3): the interpolate op (interpolate.py), as bands or as a smooth surface (as: raster); no kriging (D3).'

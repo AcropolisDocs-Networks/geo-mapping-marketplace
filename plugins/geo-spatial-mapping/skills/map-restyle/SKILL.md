@@ -116,10 +116,12 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 
 ## Another style pack (1.4.0)
 
-"Use the antique style" is `--pack antique` (or `default`, `blueprint`, `classical`, `editorial`, `monochrome`, `sketch`, `ink`, or one of the person's own). `ink` (5.16.0): pen and paper, a fineliner
+"Use the antique style" is `--pack antique` (or `default`, `blueprint`, `classical`, `editorial`, `firefly`, `monochrome`, `sketch`, `ink`, `topographic`, or one of the person's own). `ink` (5.16.0): pen and paper, a fineliner
 drawing on a sketchbook page over faint pencil guides, pen-hatched fills (cross-hatched on dark colours), water lining and hand lettering; the
 one to draw on with `map_export.py --draw`. `classical` (1.16.0):
 Cinzel inscriptional capitals, EB Garamond, marble ground, Pompeian red and Tyrian purple, a dentil frame, for the ancient world.
+`firefly` (5.23.0): the data glows on a very dark grey ground, the context nearly grey (a night map; `--pack firefly`); `topographic` (5.23.0):
+the survey-sheet colours (brown contours, blue water, green woods, black culture) in a bar border with coordinate ticks.
 That is not a small change: the whole map is built again from its kept data (nothing is fetched again), with a new plan, colours, labels,
 legend and layout, under new file names; the build says so (MAP-STYLE-002) and the earlier files stay. A restyle that keeps the pack stays a
 restyle. `style_pack.py list` names the packs, `show ID` describes one.

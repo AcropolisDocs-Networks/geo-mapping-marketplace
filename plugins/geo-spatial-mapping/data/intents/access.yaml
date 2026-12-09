@@ -9,11 +9,15 @@ intent: access
 says: 'How far people are from a place: walk, drive or transit time, or distance, to the nearest park, station, clinic or fountain.'
 outcome: explain
 sets: {}
-needs:
-- roads
-- boundaries-land
+needs: []
+# 5.22.0 (run day 6, item 18): a bike-shed brief (the ride to a bike-share station) was given a roads need and a protected-land need (WDPA,
+# restricted); a router makes its own areas. Each is a need only when the brief's words call for it (gmap.py brief), else it is offered.
+needs_if:
+  roads: [walk, walking, walks, on foot, pedestrian, street, streets, road, roads, drive, driving, car, cars]
+  boundaries-land: [park, parks, green space, green spaces, garden, gardens, nature reserve, reserve, reserves, protected, forest, forests, woods, beach, beaches, playground, playgrounds]
 enrich:
 - routing
+- roads
 - public-facilities
 - places-names
 - water

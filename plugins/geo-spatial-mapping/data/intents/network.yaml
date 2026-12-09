@@ -6,9 +6,13 @@ intent: network
 says: 'Lines that carry something: roads, fibre, canals, transit corridors, with the places they join.'
 outcome: explain
 sets: {}
-needs:
-- roads
+needs: []
+# 5.22.0 (run days 4 and 5, items 13 and 15): the roads need came unasked on a power grid and a subsea cable map; it is a need when the
+# brief's words name roads, else it is offered beside the others
+needs_if:
+  roads: [road, roads, street, streets, highway, highways, motorway, motorways, freeway, freeways, interstate, traffic, arterial, arterials]
 enrich:
+- roads
 - places-names
 - water
 - boundaries-admin

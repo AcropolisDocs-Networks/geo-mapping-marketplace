@@ -1,0 +1,58 @@
+id: ref.map-type.dasymetric
+type: map-type
+rev: 1
+status: active
+title: Dasymetric (people placed where they live)
+summary: Each zone's total moved onto its inhabited part (WorldCover built-up, building footprints, or a layer of your own) and its density drawn only there;
+  totals kept to 0.1 percent, the mask named and credited.
+tags:
+  use_for:
+  - dasymetric
+  avoid_for: []
+use_when:
+- Zones are large and partly empty (farmland, desert, water) and the reader needs to see where the people are.
+- People inside a coverage footprint should be counted where they live (population_covered --mode dasymetric).
+avoid_when:
+- 'The zones are small and fully built: a choropleth of density says the same.'
+- No mask covers the area (MAP-OPS-045).
+pairs_with:
+- ref.context.world.landcover.esa-worldcover
+chooses_when:
+  message_type:
+  - where-people-live
+  - density
+  data_shape:
+  - polygon-count-with-mask
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: choropleth
+  role: choropleth
+  ops:
+  - op: dasymetric
+    value: <the count column>
+    mask: <built-up, or the building layer id>
+  value_field: density_km2
+  classification:
+    method: auto
+  legend_note: People placed where they live (<mask>)
+guarded_by:
+- MAP-OPS-044
+- MAP-OPS-045
+- MAP-OPS-046
+- MAP-OPS-004
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T7): the dasymetric op (dasymetric.py) and population_covered --mode dasymetric.'

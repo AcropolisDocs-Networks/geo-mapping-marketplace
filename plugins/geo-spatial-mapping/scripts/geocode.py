@@ -3,7 +3,8 @@
 
     geocode.py --in venues.csv --address street,city,state,zip --provider census --purpose venues --out venues.gpkg
     geocode.py --in stores.csv --address address --provider nominatim --purpose businesses --country us --out stores.gpkg
-    geocode.py reverse --lon -112.2646 --lat 33.5291 [--provider census|nominatim]
+    geocode.py reverse --lon -112.2646 --lat 33.5291 [--provider census|nominatim|geoapify]
+    geocode.py --in sites.csv --address address --provider geoapify --purpose sites --country dk --out sites.gpkg     (5.22.0: your geoapify key)
 
 Privacy rule (spec 14, standing): this plugin never geocodes private individuals' addresses. Every run declares `purpose: sites | venues | businesses`;
 a table whose columns name a private person (first and last name, resident, date of birth) is refused whatever the purpose, and a name column beside
@@ -15,6 +16,10 @@ Providers:
               the query (addresses), the target is this one fixed public host, and the same public-address check, caps and audit as every GET apply.
   nominatim   OpenStreetMap's Nominatim (nominatim.openstreetmap.org): one request a second, a User-Agent naming the application, at most 1,000 rows a run,
               a customization beyond the default, so it needs the person's one acknowledgment (map-services; MAP-SVC-036); the ODbL attribution comes back in the report and belongs on the map.
+  geoapify    5.22.0 (run day 3, item 7): Geoapify (api.geoapify.com) with the person's own key (`map-credentials add geoapify`, host api.geoapify.com,
+              inject query:apiKey; credential cred:geoapify): worldwide, one GET a row paced at four a second (the free plan allows five), at most
+              3,000 rows a run (the free plan's daily credits); each result's result_type and rank.confidence give match_quality. The key is added at
+              send time and never written; "Powered by Geoapify | © OpenStreetMap contributors" comes back in the report and belongs on the map.
 
 Output: the input columns plus lon, lat, match_quality (exact | non_exact | approximate | tie | no_match), matched_address and geocoder, as points
 (EPSG:4326; an unmatched row has no geometry) and a provenance record: provider, endpoint, rows, matched, match rate, unmatched row ids, attribution.
@@ -41,12 +46,18 @@ import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import service_lint as sl  # noqa: E402
 
-PROVIDERS = ("census", "nominatim")
+PROVIDERS = ("census", "nominatim", "geoapify")
 PURPOSES = sl.PURPOSES
 CENSUS = {"batch": "https://geocoding.geo.census.gov/geocoder/locations/addressbatch",
           "oneline": "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress",
           "reverse": "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"}
 NOMINATIM = {"search": "https://nominatim.openstreetmap.org/search", "reverse": "https://nominatim.openstreetmap.org/reverse"}
+GEOAPIFY = {"search": "https://api.geoapify.com/v1/geocode/search", "reverse": "https://api.geoapify.com/v1/geocode/reverse"}
+GEOAPIFY_HOST = "api.geoapify.com"
+GEOAPIFY_INTERVAL_S = 0.25            # the free plan allows five requests a second; four keeps under it
+GEOAPIFY_MAX_ROWS = 3000              # the free plan's daily credits (one a search)
+GEOAPIFY_ATTRIBUTION = "Powered by Geoapify | © OpenStreetMap contributors"
+GEOAPIFY_AREA_TYPES = {"city", "postcode", "suburb", "district", "county", "state", "country", "locality"}
 BENCHMARK = "Public_AR_Current"
 VINTAGE = "Current_Current"
 CENSUS_BATCH_MAX = 10_000
@@ -193,6 +204,9 @@ def gate(df, cols: list[str], purpose, provider: str, terms_acknowledged: bool, 
     fs += sl.lint_geocode_terms(provider, terms_acknowledged, len(df))
     if provider == "census" and (country or "").strip().lower() not in CENSUS_COUNTRIES:
         fs.append(finding("MAP-SVC-001", "BLOCK", f"the Census geocoder covers US addresses only; for country '{country}' use provider nominatim (a customization: your one acknowledgment)", country))
+    if provider == "geoapify" and len(df) > GEOAPIFY_MAX_ROWS:
+        fs.append(finding("MAP-SVC-004", "BLOCK", f"{len(df)} rows is more than Geoapify's free plan answers in a day ({GEOAPIFY_MAX_ROWS} credits); split the table "
+                          "over days or use a paid plan", len(df)))
     if provider == "census" and len(df) > CENSUS_BATCH_MAX * 10:
         fs.append(finding("MAP-SVC-004", "BLOCK", f"{len(df)} rows is more than this plugin geocodes in one run ({CENSUS_BATCH_MAX * 10}); split the table", len(df)))
     return fs
@@ -321,9 +335,73 @@ def nominatim_reverse(http, lon: float, lat: float, pacer: Pacer | None = None) 
             "osm_type": hit.get("osm_type"), "osm_id": hit.get("osm_id"), "attribution": oh.untrusted(hit.get("licence"), 120) or OSM_ATTRIBUTION}
 
 
+# ---------------------------------------------------------------------------------------------------------------- Geoapify
+def geoapify_quality(hit: dict) -> str:
+    """5.22.0: match_quality from Geoapify's result_type and rank.confidence (0 to 1): a building or amenity matched with confidence 0.95 or
+    more is exact, a street address with 0.7 or more non_exact, a city, postcode or other area `area`, anything else approximate."""
+    rt = str(hit.get("result_type") or "").lower()
+    rank = hit.get("rank") or {}
+    try:
+        conf = float(rank.get("confidence") if rank.get("confidence") is not None else 0.0)
+    except (TypeError, ValueError):
+        conf = 0.0
+    if rt in GEOAPIFY_AREA_TYPES:
+        return "area"
+    if rt in ("building", "amenity") and conf >= 0.95:
+        return "exact"
+    if rt in ("building", "amenity", "street") and conf >= 0.7:
+        return "non_exact"
+    return "approximate"
+
+
+def geoapify_credential(credential: str | None = None, store=None):
+    import credentials as cr
+    try:
+        return cr.resolve(credential or "cred:geoapify", store=store, host=GEOAPIFY_HOST)
+    except cr.CredentialError as ex:
+        fs = getattr(ex, "findings", None) or [finding("MAP-CRED-002", "BLOCK", str(ex))]
+        fs = [dict(f, message=f["message"] + " (Geoapify: map-credentials add geoapify --host api.geoapify.com --inject query:apiKey; never paste "
+                   "the key into the chat)") for f in fs]
+        raise GeocodeRefused(fs) from None
+
+
+def geoapify_search(http, q: str, country: str | None, pacer: Pacer, cred) -> dict | None:
+    params = {"text": q, "format": "json", "limit": "1"}
+    cc = (country or "").strip().lower()
+    if cc and cc not in ("world", "any"):
+        params["filter"] = "countrycode:" + {"usa": "us", "united states": "us", "uk": "gb"}.get(cc, cc[:2])
+    pacer.wait()
+    r = http.get(GEOAPIFY["search"], params, expect="json", auth=cred)
+    hits = (json.loads(r.content) or {}).get("results") or []
+    return hits[0] if hits else None
+
+
+def geoapify_rows(http, rows: list[tuple[str, dict]], roles: dict, country: str | None, pacer: Pacer, cred) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for rid, row in rows:
+        q = one_line(row, roles)
+        hit = geoapify_search(http, q, country, pacer, cred) if q else None
+        if not hit or hit.get("lon") is None or hit.get("lat") is None:
+            out[rid] = {"status": "no_match", "quality": "no_match", "matched_address": None, "lon": None, "lat": None}
+            continue
+        rank = hit.get("rank") or {}
+        out[rid] = {"status": "match", "quality": geoapify_quality(hit), "matched_address": oh.untrusted(hit.get("formatted"), 200),
+                    "lon": float(hit["lon"]), "lat": float(hit["lat"]), "result_type": hit.get("result_type"), "confidence": rank.get("confidence")}
+    return out
+
+
+def geoapify_reverse(http, lon: float, lat: float, cred, pacer: Pacer | None = None) -> dict:
+    (pacer or Pacer(GEOAPIFY_INTERVAL_S, sleep=lambda s: None)).wait()
+    r = http.get(GEOAPIFY["reverse"], {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "format": "json"}, expect="json", auth=cred)
+    hit = ((json.loads(r.content) or {}).get("results") or [{}])[0]
+    return {"provider": "geoapify", "address": oh.untrusted(hit.get("formatted"), 200), "result_type": hit.get("result_type"),
+            "attribution": GEOAPIFY_ATTRIBUTION}
+
+
 # ---------------------------------------------------------------------------------------------------------------- the table
 def geocode_table(df, address, provider: str = "census", purpose: str | None = None, country: str = "us", terms_acknowledged: bool = False, *, http=None, transport=None,
-                  resolver=socket.getaddrinfo, sleep=time.sleep, clock=time.monotonic, pin: bool | None = None, id_col: str | None = None):
+                  resolver=socket.getaddrinfo, sleep=time.sleep, clock=time.monotonic, pin: bool | None = None, id_col: str | None = None,
+                  credential: str | None = None, store=None):
     """-> (GeoDataFrame of points in EPSG:4326 with lon, lat, match_quality, matched_address, geocoder; report dict). Raises GeocodeRefused on a BLOCK."""
     import geopandas as gpd
     import shapely
@@ -344,6 +422,15 @@ def geocode_table(df, address, provider: str = "census", purpose: str | None = N
     if provider == "census":
         hits = census_batch(rows, roles, transport=transport, resolver=resolver, pin=pin, audit=audit)
         endpoint, attribution, terms = CENSUS["batch"], CENSUS_ATTRIBUTION, "US Census Bureau geocoder: no key, no stated rate limit, public domain"
+    elif provider == "geoapify":                       # 5.22.0 (run day 3, item 7)
+        cred = geoapify_credential(credential, store)
+        try:
+            hits = geoapify_rows(h, rows, roles, country, Pacer(GEOAPIFY_INTERVAL_S, sleep=sleep, clock=clock), cred)
+        finally:
+            cred.close()
+        endpoint, attribution = GEOAPIFY["search"], GEOAPIFY_ATTRIBUTION
+        terms = "Geoapify with your own key: free plan 3,000 credits a day, five requests a second, attribution required"
+        audit = list(h.audit.calls)
     else:
         pacer = Pacer(sleep=sleep, clock=clock)
         hits = nominatim_rows(h, rows, roles, country, pacer)
@@ -370,7 +457,8 @@ def geocode_table(df, address, provider: str = "census", purpose: str | None = N
     return gdf, report
 
 
-def reverse(lon: float, lat: float, provider: str = "census", terms_acknowledged: bool = False, *, http=None, transport=None, resolver=socket.getaddrinfo, sleep=time.sleep) -> dict:
+def reverse(lon: float, lat: float, provider: str = "census", terms_acknowledged: bool = False, *, http=None, transport=None, resolver=socket.getaddrinfo, sleep=time.sleep,
+            credential: str | None = None, store=None) -> dict:
     """What is at a point: Census geographies (place, county, state, tract) or a Nominatim address (a customization: the one acknowledgment)."""
     provider = (provider or "census").strip().lower()
     fs = sl.lint_geocode_terms(provider, terms_acknowledged)
@@ -381,6 +469,12 @@ def reverse(lon: float, lat: float, provider: str = "census", terms_acknowledged
     if not (-180 <= float(lon) <= 180 and -90 <= float(lat) <= 90):
         raise GeocodeError("lon is -180..180 and lat is -90..90, longitude first")
     h = http or make_http(transport=transport, resolver=resolver, sleep=sleep)
+    if provider == "geoapify":
+        cred = geoapify_credential(credential, store)
+        try:
+            return geoapify_reverse(h, float(lon), float(lat), cred)
+        finally:
+            cred.close()
     return census_reverse(h, float(lon), float(lat)) if provider == "census" else nominatim_reverse(h, float(lon), float(lat), Pacer(sleep=sleep))
 
 
@@ -411,10 +505,12 @@ def write_points(gdf, out: Path) -> Path:
 
 
 def run_file(in_path: Path, address, out_path: Path | None, provider: str, purpose: str | None, country: str, terms_acknowledged: bool, *, http=None, transport=None,
-             resolver=socket.getaddrinfo, sleep=time.sleep, id_col: str | None = None, layer: str | None = None) -> dict:
+             resolver=socket.getaddrinfo, sleep=time.sleep, id_col: str | None = None, layer: str | None = None, credential: str | None = None,
+             store=None) -> dict:
     """Read a table, geocode it, write the points and the provenance record beside them. -> a summary (paths and counts, never the rows)."""
     df = read_table(in_path, layer)
-    gdf, report = geocode_table(df, address, provider, purpose, country, terms_acknowledged, http=http, transport=transport, resolver=resolver, sleep=sleep, id_col=id_col)
+    gdf, report = geocode_table(df, address, provider, purpose, country, terms_acknowledged, http=http, transport=transport, resolver=resolver, sleep=sleep, id_col=id_col,
+                                credential=credential, store=store)
     out = out_path or in_path.with_name(in_path.stem + "-geocoded.gpkg")
     write_points(gdf, out)
     rec = out.with_suffix(".geocode.json")
@@ -442,20 +538,21 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
     ap.add_argument("--lon", type=float)
     ap.add_argument("--lat", type=float)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--credential", help="5.22.0: provider geoapify: the registered credential (default cred:geoapify)")
     a = ap.parse_args(argv)
     try:
         if a.op == "reverse":
             if a.lon is None or a.lat is None:
                 print("reverse needs --lon and --lat", file=sys.stderr)
                 return gc.EXIT_USAGE
-            res = reverse(a.lon, a.lat, a.provider, a.terms_acknowledged, http=http, transport=transport, resolver=resolver, sleep=sleep)
+            res = reverse(a.lon, a.lat, a.provider, a.terms_acknowledged, http=http, transport=transport, resolver=resolver, sleep=sleep, credential=a.credential)
             print(json.dumps(res, indent=2) if a.json else (res.get("address") or json.dumps(res)))
             return gc.EXIT_OK
         if not a.inp or not a.address:
             print("geocode needs --in FILE and --address COLS", file=sys.stderr)
             return gc.EXIT_USAGE
         res = run_file(Path(a.inp), a.address, Path(a.out) if a.out else None, a.provider, a.purpose, a.country, a.terms_acknowledged, http=http, transport=transport, resolver=resolver,
-                       sleep=sleep, id_col=a.id_col, layer=a.layer)
+                       sleep=sleep, id_col=a.id_col, layer=a.layer, credential=a.credential)
     except GeocodeRefused as e:
         for f in e.findings:
             print(f"{f['severity']:5} {f['id']} {f['message']}", file=sys.stderr)

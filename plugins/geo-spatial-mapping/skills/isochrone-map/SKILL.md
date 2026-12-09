@@ -56,7 +56,8 @@ their computer, since the key is read there and never comes into the chat.
 | walk, bike, drive | `ors` | Their own openrouteservice key, registered once: `credentials_add name=ors host=api.openrouteservice.org inject=header:Authorization`, then they paste the key into the file it names. Never ask for the key in chat | free plan: 20 a minute, 500 a day; bands up to 60 min; up to 200 origins a run |
 | transit | `gtfs` | The agency's GTFS feed (see `map-create`, transit maps), a service date inside the feed's dates, a departure time | computed here; bands up to 120 min |
 
-More than 25 origins on the public server is refused (MAP-ISO-002): offer `ors` with their key, their own Valhalla, or a shorter list.
+More than 25 origins on the public server go in runs of 25, one after another at its pace, in one command; a call stops in time and the same
+command continues, then the bands are joined and the count said (MAP-ISO-010; 5.22.0). `ors` with their key takes 200 a run.
 
 ## Transit, and what to say about it
 

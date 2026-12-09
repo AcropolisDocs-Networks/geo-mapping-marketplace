@@ -515,6 +515,16 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
         rep["ops"] = ops_report
     if engines:
         rep["engine"] = engines
+    if not (blocked and strict):
+        # 5.22.0 (run day 4, items 10 and 11): what each written file was made from, so a job's step that reads it is credited to the first-hand
+        # sources and the files before it are not drawn beside its result (lineage.py)
+        try:
+            import lineage
+            ins = [str(s) for s in sources] + ([str(clip_layer).partition(":")[0]] if clip_layer else [])
+            for t in written:
+                lineage.note(t, ins, "geo_convert")
+        except Exception:  # noqa: BLE001 - a help, never a reason to stop
+            pass
     return rep
 
 

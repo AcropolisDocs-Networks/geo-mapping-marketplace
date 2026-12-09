@@ -1,0 +1,28 @@
+# An intent (5.23.0, the map-types spec T8): a line network as a schematic (a metro map, a fibre ring, a transport topology). See
+# choropleth.yaml for the fields.
+intent: schematic
+says: 'A line network redrawn as a diagram: stations and junctions, every line at 0, 45 or 90 degrees, not to scale (a metro map, a fibre ring).'
+outcome: explain
+sets:
+  basemap.bundled: none
+  context.on: false
+  names.on: false
+  elements.scale_bar.on: false
+  elements.north_arrow.on: false
+  elements.graticule.on: false
+  elements.inset_map.on: false
+needs: []
+enrich:
+- rail-transit
+roles:
+  line: lines
+  point: points
+  polygon: polygons
+checks_off:
+- MAP-GND-001
+- MAP-GND-002
+- MAP-CART-012
+note: 'Give the lines a field naming each line and run the schematize op on them, naming the stops: {op: schematize, layer: <stops>, line_field: <line>,
+  spacing: equal | proportional}. The stops are then drawn at their stations on the schematic, "Not to scale" goes in the small print, and an
+  inset shows the true lines; the ground, context, scale bar, north arrow, graticule and locator are off (none of them is true on a schematic).
+  Colour the lines by their line (classification categorical) with symbol.parallel: true so lines sharing an edge run side by side.'

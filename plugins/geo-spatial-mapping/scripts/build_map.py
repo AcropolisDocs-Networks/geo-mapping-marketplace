@@ -171,10 +171,15 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             raise mp.PlanError(f"{ex.fid}: {ex}", gc.EXIT_LINT) from None
         fmts = formats if formats is not None else ((sh_.get("export") or {}).get("formats") or ["svg", "pdf"])
         return sheet_mod.build(spec_path, out_dir, fmts, brand=brand, template=template, strict=strict, export_options=export_options)
+    import polyhedral_map as phm
+    if phm.is_polyhedral(spec_path):          # 5.23.0 (TODO: polyhedral projections): a net takes its own road (its own projection and sheet)
+        return phm.build(spec_path, out_dir, formats, brand=brand, template=template, mode=mode)
     formats = formats if formats is not None else (gc.load_mapspec(Path(spec_path)).get("export", {}).get("formats") or ["svg"])
     formats = ["html" if f == "webmap" else f for f in formats]
     web_fmts = [f for f in formats if f == "html"]
     static = [f for f in formats if f != "html"]
+    import space_time as _stc                             # 5.23.0 (map-types spec T9, decision D6): a space-time cube is not printed
+    _stc.refuse_print(spec_path, static)
     unknown = [f for f in static if f not in ("svg", "pdf", "png") + georef.GEO_FORMATS]
     if unknown:
         raise mp.PlanError(f"formats {', '.join(unknown)} are not map outputs (data packages come with the map-build pipeline); this build writes svg, pdf, png, geopdf, geotiff and html", gc.EXIT_USAGE)

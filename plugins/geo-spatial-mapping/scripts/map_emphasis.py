@@ -185,7 +185,9 @@ def subject_boost(plan) -> list[str]:
     done: list[str] = []
     for l in subj:
         sym = l.spec.get("symbol") if isinstance(l.spec.get("symbol"), dict) else {}
-        if l.kind == "line" and "width" not in sym:
+        # 5.23.0 (cold reads of the golden flow maps): graduated widths carry the values, so they are never widened, and their key keeps its
+        # widths (they were all raised to the boosted width, and five width classes read as one in the key)
+        if l.kind == "line" and "width" not in sym and not sym.get("graduated") and not (getattr(l, "symbol", None) or {}).get("_widths"):
             w0 = float(l.stroke_w_mm or 0.5)
             w = round(min(BOOST_MAX_MM, max(w0 * BOOST_WIDTH_K, BOOST_MIN_MM)), 2)
             if w > w0:

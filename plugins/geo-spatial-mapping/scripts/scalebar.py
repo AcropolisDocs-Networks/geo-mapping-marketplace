@@ -233,12 +233,22 @@ def bar_model(ground_m_per_mm: float, frame_mm: float, unit: str, segments: int 
 TICK_LABEL_GAP_MM = 1.0
 
 
-def thin_ticks(ticks: list[dict], width_of, gap_mm: float = TICK_LABEL_GAP_MM) -> list[dict]:
+LABEL_HALO_MM = 0.45         # 5.22.0: the halo drawn round each tick label (map_render.draw_scale_bar)
+WIDTH_MARGIN = 1.08          # 5.22.0: measured widths are a font's metrics; the drawn face can run wider
+
+
+def thin_ticks(ticks: list[dict], width_of, gap_mm: float = TICK_LABEL_GAP_MM, halo_mm: float = 0.0) -> list[dict]:
     """The tick labels that can be drawn without touching (TODO from the sample-map showcase: 150, 200, 250 mi crowded at the right end). The
     first (0) and the last (the total with its unit, the widest) always stay; between them every label, else every second, third... is kept,
-    and an interior label that would still touch the last one is dropped. `width_of(label)` is the label's width in mm (labels are centred)."""
+    and an interior label that would still touch the last one is dropped. `width_of(label)` is the label's width in mm (labels are centred).
+    5.22.0 (run days 4 and 5, items 13 and 14): "100 mi" sat on its "50": each label is measured with its halo on both sides and a margin
+    for the drawn face, so labels kept apart are apart on the sheet."""
     if len(ticks) <= 2:
         return list(ticks)
+    raw_width = width_of
+
+    def width_of(label):                                # noqa: F811 - the measured width, with the halo and the margin
+        return raw_width(label) * (WIDTH_MARGIN if halo_mm else 1.0) + 2 * halo_mm
 
     # 3.4.0 (Antakya #11): "2 2.5 km" read as one number: the label before the end label keeps a wider gap (two digit widths), so the last
     # two never run together

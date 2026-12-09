@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 277 entries (267 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 23, map-type 16, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 292 entries (283 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 23, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -71,6 +71,7 @@ Library: 277 entries (267 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.world.state.ne10-locator` | World first-level divisions for locators and country lookup, 10m simplified (Natural Earth) | Natural Earth 5.1.1 | bundled (2.79 MB) | public-domain | iso_3166_2 (string) |
 | `ref.boundary.world.state.ne50` | World first-level divisions, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.72 MB) | public-domain | adm1_code (string, 8 chars) |
 | `ref.boundary.world.time-zones.ne10` | World time zones (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | none (string) |
+| `ref.context.uk.basemap.os-open-zoomstack` | OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-06 | downloaded on first use | attribution |  |
 | `ref.context.uk.built-up.os-open-built-up-areas` | OS Open Built Up Areas: towns and cities of Great Britain as areas | Ordnance Survey, 2026-04 | downloaded on first use | attribution | gsscode (string) |
 | `ref.context.uk.greenspace.os-open-greenspace` | OS Open Greenspace: parks, playing fields and other green spaces of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.context.uk.rivers.os-open-rivers` | OS Open Rivers: watercourses of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
@@ -82,7 +83,7 @@ Library: 277 entries (267 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.us.water-area.tiger` | US area water by county (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.context.us.water-linear.tiger` | US linear water by county (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.context.us.watershed.wbd` | Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map) | US Geological Survey and USDA Natural Resources Conservation Service, each file names its publication date (region 15: 2025-01-08) | downloaded on first use | public-domain |  |
-| `ref.context.world.building.google` | Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean) | Google Research, v3 (2023) | you supply the file | attribution |  |
+| `ref.context.world.building.google` | Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean) | Google Research, v3 (2023) | downloaded on first use | attribution |  |
 | `ref.context.world.building.microsoft` | Microsoft Global ML Building Footprints | Microsoft, 2026-02-03 | you supply the file | share-alike |  |
 | `ref.context.world.building.overture` | Overture Maps buildings (footprints) | Overture Maps Foundation, 2026-10-21.0 | you supply the file | share-alike |  |
 | `ref.context.world.coastline.ne110` | World coastline, 110m (Natural Earth) | Natural Earth 4.1.0 | bundled (0.09 MB) | public-domain |  |
@@ -109,7 +110,7 @@ Library: 277 entries (267 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.world.rivers.ne50` | World rivers, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.38 MB) | public-domain |  |
 | `ref.context.world.urban.ne10` | World urban areas, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (2.54 MB) | public-domain |  |
 | `ref.crosswalk.us.county-cbsa.omb2023` | US county to metro/micro area crosswalk (OMB July 2023 delineations) | US Census Bureau, Population Division, from OMB Bulletin 23-01, OMB July 2023 | bundled (0.2 MB) | public-domain | county_geoid (string, 5 chars) |
-| `ref.gazetteer.uk.place.os-open-names` | OS Open Names: place names, road names and postcodes of Great Britain | Ordnance Survey, 2026-10 | you supply the file | attribution |  |
+| `ref.gazetteer.uk.place.os-open-names` | OS Open Names: place names, road names and postcodes of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.gazetteer.uk.postcode.os-code-point-open` | Code-Point Open: postcode unit points of Great Britain | Ordnance Survey, 2026-11 | downloaded on first use | attribution | postcode (string) |
 | `ref.gazetteer.us.address-range.tiger` | US address ranges along streets, by county (TIGER/Line address features) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.gazetteer.us.landform.gnis` | USGS GNIS named landforms (summits, buttes, canyons, ridges, valleys) | U.S. Geological Survey, refreshed October 2026 (the service's copyright text) | web service | public-domain | gaz_id (integer) |
@@ -121,7 +122,7 @@ Library: 277 entries (267 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.gazetteer.world.place.ne110` | World populated places, 110m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.03 MB) | public-domain |  |
 | `ref.gazetteer.world.place.ne50` | World cities and towns, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.gazetteer.world.place.overture` | Overture Maps places (points of interest) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | attribution | id (string) |
-| `ref.gazetteer.world.place.wof` | Who's On First gazetteer | Who's On First (Geocode Earth), not verified | you supply the file | attribution | wof:id (integer) |
+| `ref.gazetteer.world.place.wof` | Who's On First gazetteer | Who's On First (Geocode Earth), not verified | downloaded on first use | attribution | wof:id (integer) |
 | `ref.infrastructure.ca.license.ised-spectrum` | ISED spectrum licence and site data (Canada) | Innovation, Science and Economic Development Canada, monthly extracts (2026-11-03 files) | you supply the file | attribution |  |
 | `ref.infrastructure.na.road.ne10` | North America roads, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.02 MB) | public-domain |  |
 | `ref.infrastructure.uk.road.os-open-roads` | OS Open Roads: the road network of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | you supply the file | attribution |  |
@@ -249,7 +250,6 @@ These are in the library so that a request can be answered honestly, but a map c
 
 | Entry | What it is | Status | Why |
 |---|---|---|---|
-| `ref.context.uk.basemap.os-open-zoomstack` | OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey) | draft | New (5.2.0, open data portals P2.6). Draft: the Downloads API lists the GeoPackage (4,301.5 MB) and the vector tiles (2,852.7 MB) on 2026-11-25; neither was downloaded or read, so it is not offered. |
 | `ref.context.world.hazard.ndh-hotspots` | Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTIHZ_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTIHZ_HFD/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.context.world.urban.grump-extents` | GRUMP v1 urban extents grid, 1995 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GRUMPv1_EXT, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GRUMPv1_EXT/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.infrastructure.us-az.road.adot-functional-system` | Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online) | draft | Written from the public ArcGIS Online item name (ADOT_FunctionalSystem_2024) on 2026-12-02 without a live read: the item id, the organisation's services host (services*.arcgis.com/<org>), the layer index, its field names, record count, maxRecordCount and licence were NOT verified from the build environment (ArcGIS Online is not reachable there). To make it active: on the person's computer, find the item on ArcGIS Online, read its terms (licence and access constraints), then source_add url=<the FeatureServer address> and source_test; record the host, the fields, the count and the licence here and set status active. |

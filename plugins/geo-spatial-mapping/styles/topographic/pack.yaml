@@ -1,0 +1,40 @@
+id: topographic
+version: 1
+title: Topographic
+intent: 'The survey sheet convention (5.23.0, map-types spec T11 and D5): brown relief and contour lines, blue water, a green tint for woods, black for roads, buildings, names and everything people made, on a near-white sheet in a bar border with coordinate ticks. For relief, contours, water, roads and names drawn as one topographic map (ref.map-type.topographic).'
+palette: own
+fonts: brand
+modes:
+  print:
+    background: '#FBFAF6'
+    land: '#F8F6EE'
+    water: '#BFDCEF'
+    frame: '#1E1E1E'
+    legend_frame: '#6E6E6E'
+    label: '#1E1E1E'
+    label_halo: '#FBFAF6'
+    legend_bg: '#FBFAF6'
+    neutral_ramp: ['#F1E8DA', '#DFC9A8', '#C9A57A', '#A8743F', '#7E5228']
+    sequential_ramp: ['#F4E6D3', '#E8CBA6', '#D9AB79', '#C68A52', '#AD6A35', '#8A4C22', '#643314']
+    emphasis: '#B3261E'
+    status: {success: '#2F6B2F', warning: '#8C6200', danger: '#B3261E'}
+    categorical: ['#B3261E', '#1D5FA6', '#2F6B2F', '#1E1E1E', '#6A3D9A', '#8A5A2E']
+    no_data: '#BDBAB2'
+    diverging_ramp: ['#7E5228', '#A8743F', '#D7BC96', '#F1EDE4', '#9CC3E0', '#4F8EC4', '#1D5FA6']
+    water_line: '#2F78BD'
+    contour_ink: '#A8743F'
+    contour_index_ink: '#7E5228'
+    wood: '#D5E8C4'
+    culture: '#1E1E1E'
+    ornament: '#1E1E1E'
+    ornament_light: '#FBFAF6'
+    grid: '#1E1E1E'
+  screen: {inherit: print}
+ramps: pack
+elements:
+  frame: {style: bar-border}
+  title: {box: plain}
+  north_arrow: {style: arrow}
+  scale_bar: {style: alternating}
+  legend: {frame: ruled}
+web: palette-only

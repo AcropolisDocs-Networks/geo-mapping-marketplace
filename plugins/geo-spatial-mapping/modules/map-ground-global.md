@@ -33,8 +33,10 @@ ground beside the MapSpec (`<its folder>/.geo-mapping/cache`), and a build reads
 so the folder a command runs from does not matter (1.14.0). TIGER is chosen when the window's land outside the US is under 0.5 percent (a sliver
 across the border is drawn from the 10 m coast); a web page carries the same detailed land and water as the print map, with its credits. The build never goes online:
 until the files are cached it draws the next provider and says so (MAP-GND-002). Overture is read by HTTPS range requests for the window's
-row groups only, capped at 300 MB a window (MAP-GND-003 when over; `prepare --cap-mb 600` reads more, 1.14.0), from a pinned release (MAP-GND-004 when the release is past its review
-date). The ODbL credit goes in the source note; a web page or data export that carries the ground gets the share-alike notice.
+row groups only, capped at 300 MB a call (MAP-GND-003 when over; `prepare --cap-mb 600` reads more, 1.14.0), from a pinned release (MAP-GND-004 when the release is past its review
+date). 5.22.0: a prepare call reads for at most 140 s (`--time-budget-s`), keeps every file's rows as they arrive and records its progress;
+the next call (or the next draft) continues (MAP-GND-005). The tiles are kept in your own folder (in a Cowork VM, the connected folder), keyed
+by release and tile, so every job on the place reads them once; meanwhile a 1:500,000 to 1:1,500,000 map draws the OSM simplified land. The ODbL credit goes in the source note; a web page or data export that carries the ground gets the share-alike notice.
 `basemap: {ground_detail: false}` keeps the bundled ground; `basemap: {ground: global-overture}` names a provider.
 
 **The locator** (`elements.inset_map.extent: auto`, the default) fits the place: a map inside one US state gets the state locator; a city or
@@ -54,7 +56,9 @@ Nothing assumes the United States; the country under the map's centre decides (`
 - **Projection**: a map inside one country with a national grid takes it (`data/national-crs.yaml`: British National Grid, Lambert-93, the Greek
   Grid, JGD2011 UTM in Japan, ...); a map across Europe takes ETRS89-LAEA (EPSG:3035). `crs: {prefer: auto}` keeps the generic rule, `prefer:
   EPSG:2100` names one.
-- **Names**: `names: {language: auto}` gives local names in Latin, Greek and Cyrillic scripts (Αθήνα, München) and English names otherwise;
+- **Names**: `names: {language: auto}` gives local names in Latin script (München), Greek and Cyrillic ones on a map of their own country
+  (Αθήνα on a map of Greece, Athens on a world map), and English names otherwise; `names: {script: local}` draws the bundled names, admin
+  units and the locator's country in the place's own script (静岡県, 日本);
   `local`, `en` or a language code (`ja`, `ar`) as asked, and `second_line: local | en` adds the other form under each name. Names in Arabic,
   Hebrew, Devanagari, Chinese, Japanese, Korean and other scripts Inter lacks are drawn in their Noto face, shaped and outlined, once
   `doctor.py --fonts arab,hebr,deva,jpan` has fetched the pinned fonts; until then they are in English, with MAP-LOC-003 naming the command.

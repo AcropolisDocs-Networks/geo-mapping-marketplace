@@ -351,6 +351,10 @@ def with_periods(cams: list[dict], mode: str, ctx: dict, layer: str | None) -> l
     if T.get("mode") == "cumulative":
         for c in cams:
             c["time"] = last
+    elif T.get("mode") == "slice" and mode == "orbit":
+        # 5.23.0 (map-types spec T9): a space-time cube's video: the orbit lights each slice in turn as it goes round, earliest first
+        for i, c in enumerate(cams):
+            c["time"] = min(last, int(i * (last + 1) / max(len(cams), 1)))
     return cams
 
 

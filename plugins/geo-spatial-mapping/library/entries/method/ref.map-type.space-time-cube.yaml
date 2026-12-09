@@ -1,0 +1,60 @@
+id: ref.map-type.space-time-cube
+type: map-type
+rev: 1
+status: active
+title: Space-time cube (hexagons by period, stacked)
+summary: 'Events counted in hexagons for each period and stacked as slabs on a 3D web page, height for time (the space_time_bins op), one set of
+  classes for every slice, a time axis in the key and a slider that lights one slice; the video is an orbit. Web page and video only: print
+  is small multiples by time.'
+tags:
+  use_for:
+  - space-time-cube
+  avoid_for: []
+use_when:
+- The message is about when and where together (alarms per cell per hour over a week, calls by hour, trips by day), and a pattern runs through time in one place.
+- The reader will turn the cube and use the slider on a page, or watch it turn in a video.
+avoid_when:
+- The map is printed (decision D6): use small multiples by time (space_time.py by-time, then atlas.py --by time).
+- Fewer than three periods, or so few events that a slab holds one or two (MAP-STC-005).
+pairs_with:
+- ref.map-type.small-multiples
+chooses_when:
+  message_type:
+  - change
+  - pattern
+  data_shape:
+  - point-events-time
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: space-time-cube
+  role: choropleth
+  ops:
+  - op: space_time_bins
+    time_field: <when each event happened>
+    unit: auto
+    resolution: auto
+    agg: count
+  outputs: [html, flythrough-orbit]
+guarded_by:
+- MAP-STC-001
+- MAP-STC-002
+- MAP-STC-003
+- MAP-STC-004
+- MAP-STC-005
+- MAP-STC-006
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesnet.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T9): the space_time_bins op (space_time.py), intent space-time-cube, the 3D page with the lit slice and the faint cube, the orbit video stepping the slices, print refused (MAP-STC-004) with the by-time sibling.'

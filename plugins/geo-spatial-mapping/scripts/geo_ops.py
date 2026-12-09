@@ -1036,12 +1036,20 @@ def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
     if _families(other) - {"Polygon"} or _families(gdf) - {"Polygon"}:
         raise OpsError("population_covered needs polygons on both sides (buffer the sites first for a footprint)")
     mode = str(p.get("mode", "area_weighted")).lower()
-    if mode not in ("area_weighted", "centroid"):
-        raise OpsError("mode must be area_weighted or centroid")
+    if mode not in ("area_weighted", "centroid", "dasymetric"):
+        raise OpsError("mode must be area_weighted, centroid or dasymetric (with mask:)")
     fld = p.get("field") or f"{val}_covered"
     findings = ops_lint.lint_value_is_rate(val, other[val].values)
     crs, why = measure_crs(gdf, "area", [other], ctx=ctx)
-    series = _areal_interpolate(gdf, other, val, mode, crs)
+    mask_what = None
+    if mode == "dasymetric":
+        # 5.23.0 (map-types spec T7): people inside a footprint counted where they live, not spread evenly over each zone
+        import dasymetric as dm
+        if not p.get("mask") and not p.get("mask_raster"):
+            raise OpsError("population_covered --mode dasymetric needs mask: built-up (WorldCover), a polygon layer's id, or mask_raster")
+        series, mask_what = dm.covered(gdf, other, val, p, ctx, sys.modules[__name__], crs)
+    else:
+        series = _areal_interpolate(gdf, other, val, mode, crs)
     out = gdf.copy()
     out[fld] = series.values
     import pandas as pd
@@ -1050,11 +1058,14 @@ def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
     if mode == "area_weighted":
         note = (f"`{fld}`: `{val}` of '{name}' apportioned to each feature by the share of each zone's area that falls inside it (area-weighted interpolation, "
                 f"computed in {crs}, {why}). This assumes {val} is spread evenly within each zone; where zones are much larger than the features the figure is an estimate.")
+    elif mode == "dasymetric":
+        note = (f"`{fld}`: `{val}` of '{name}' moved first onto where people live in each zone (dasymetric, mask: {mask_what}), then apportioned to "
+                f"each feature by the share of those inhabited parts inside it (computed in {crs}, {why}).")
     else:
         note = f"`{fld}`: `{val}` of each zone of '{name}' counted wholly in the feature that holds the zone's centre (centroid method, computed in {crs})."
     note += f" The features together hold {_fmt(covered)} of the {_fmt(total)} in the zone layer."
     return OpResult(out, [note], findings, _prov("population_covered", p, len(gdf), len(out), crs, other_layer=name, other_rows=len(other), field=fld, value=val,
-                                                 mode=mode, source_total=total, covered_total=covered))
+                                                 mode=mode, source_total=total, covered_total=covered, **({"mask": mask_what} if mask_what else {})))
 
 
 def op_coverage_share(gdf, p: dict, ctx: Ctx) -> OpResult:
@@ -1868,6 +1879,40 @@ def op_cartogram(gdf, p: dict, ctx: Ctx) -> OpResult:
             "this map are not the ground's.")
     return OpResult(out, [note], findings, _prov("cartogram", p, len(gdf), len(out), crs, method=method, area_error=round(float(err), 4),
                                                  cartogram={k: v for k, v in rep.items() if k != "moved_far_ids"}, value=val))
+
+
+# 5.23.0 (map-types spec T3, T5, T6b, T6c, T7): the new map types' ops live in their own modules; these wrappers hand them this module's
+# helpers (measure_crs, OpResult, _prov, ...)
+def op_interpolate(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """interpolate {value, method: idw | linear | rbf, power, max_dist, within, classes, as: bands | lines | raster, unit}: a surface from values
+    measured at points (interpolate.py)."""
+    import interpolate as ip
+    return ip.run(gdf, p, ctx, sys.modules[__name__])
+
+
+def op_vector_field(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """vector_field {u, v | speed, direction, direction_is, spacing_mm, calm | u_raster, v_raster}: direction arrows on a grid (vector_field.py)."""
+    import vector_field as vfm
+    return vfm.run(gdf, p, ctx, sys.modules[__name__])
+
+
+def op_flow_assign(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """flow_assign {network, to_x, to_y | to_id, value}: origin-destination volumes routed on a line layer and summed per segment (flows.py)."""
+    import flows
+    return flows.run_assign(gdf, p, ctx, sys.modules[__name__])
+
+
+def op_flow_tree(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """flow_tree {to_x, to_y | to_id, value}: a distributive flow tree from one origin (flows.py)."""
+    import flows
+    return flows.run_tree(gdf, p, ctx, sys.modules[__name__])
+
+
+def op_dasymetric(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """dasymetric {value, mask: built-up | buildings | <layer>, weights, mask_raster}: each zone's total moved onto its inhabited part
+    (dasymetric.py)."""
+    import dasymetric as dm
+    return dm.run(gdf, p, ctx, sys.modules[__name__])
 
 
 DENSITY_SCALES = ("linear", "sqrt", "log", "quantile")
@@ -2882,6 +2927,11 @@ OPS = {
     "junctions": op_junctions,              # 5.20.0 (run day 2, item 8)
     "orientation": op_orientation,
     "cartogram": op_cartogram,              # 5.21.0 (map-types spec T1)
+    "interpolate": op_interpolate,          # 5.23.0 (map-types spec T3)
+    "vector_field": op_vector_field,        # 5.23.0 (map-types spec T5)
+    "flow_assign": op_flow_assign,          # 5.23.0 (map-types spec T6b)
+    "flow_tree": op_flow_tree,              # 5.23.0 (map-types spec T6c)
+    "dasymetric": op_dasymetric,            # 5.23.0 (map-types spec T7)
 }
 
 NEEDS_LAYER = {"clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest",
@@ -3023,6 +3073,20 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
                           str(p.get("method", "contiguous")).lower(),
                           f"cartogram.contiguous(gdf.to_crs('{crs}').geometry, gdf[{val!r}]) (the fast flow-based method)"),
                       "no PostGIS function; the cartogram is computed in Python (cartogram.py) and loaded as a table"),
+        "interpolate": ({"linear": f"scipy.interpolate.griddata(xy, gdf[{val!r}], grid, method='linear')",
+                         "rbf": f"scipy.interpolate.RBFInterpolator(xy, gdf[{val!r}], kernel='thin_plate_spline')(grid)"}.get(
+                            str(p.get("method", "idw")).lower(), f"inverse-distance weights 1/d**{p.get('power', 2)} over the 12 nearest samples of {val!r}")
+                        + "; cells beyond max_dist masked; matplotlib contourf bands to polygons",
+                        "(no PostGIS equivalent: ST_InterpolateRaster(samples, 'invdist:power=2', raster) in PostGIS 3.2 for idw, then ST_DumpAsPolygons)"),
+        "vector_field": ("u, v = idw(stations, grid) (or rasterio sample of the u and v rasters); bearing = degrees(arctan2(u, v)) % 360; "
+                         "speed = hypot(u, v)", "ST_Value(u_rast, pt), ST_Value(v_rast, pt) per grid point of ST_SquareGrid"),
+        "flow_assign": (f"scipy.sparse.csgraph.dijkstra(graph of {p.get('network', 'network')}, indices=origin node, return_predecessors=True); "
+                        "volumes added along each path", "pgr_dijkstra(edges_sql, origin, destination) per pair, then sum(volume) GROUP BY edge (pgRouting)"),
+        "flow_tree": ("destinations sorted by bearing in +proj=aeqd at the origin; neighbouring clusters merged by the smallest bearing gap; "
+                      "branch width = sum downstream", "(no PostGIS equivalent)"),
+        "dasymetric": (f"pieces = gpd.overlay(zones, mask); pieces['{val}'] = zone total x piece area x weight / sum per zone",
+                       f"SELECT z.id, ST_Intersection(z.geom, m.geom), z.{val} * ST_Area(ST_Intersection(z.geom, m.geom)) / sum(...) OVER (PARTITION BY z.id) "
+                       "FROM zones z JOIN mask m ON ST_Intersects(z.geom, m.geom)"),
         "hexbin": (f"hexbin.aggregate(gdf, resolution={p.get('resolution', 'auto')!r}, value_field={p.get('value')!r}, agg='{p.get('agg', 'count')}')",
                    f"SELECT h3_lat_lng_to_cell(geom, {prov.get('resolution', p.get('resolution', 'res'))}) AS h3, count(*) FROM points GROUP BY 1 (h3-pg)"),
         "raster_zonal": (f"rasterstats.zonal_stats(gdf.to_crs(raster.crs), '{Path(str(p.get('raster', 'raster.tif'))).name}', stats=['{p.get('stat', 'sum')}'], "
@@ -3082,3 +3146,49 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
     }
     g, s = table.get(op, ("(no one-line equivalent)", "(no one-line equivalent)"))
     return {"geopandas": g, "postgis": s}
+
+
+# 5.23.0 (map-types spec T8, T9): two ops with modules of their own. schematize redraws a line network (and its stops) at 0, 45 and 90
+# degrees (schematic.py); space_time_bins counts events in hexagons by period, the slabs of a space-time cube (space_time.py).
+def op_schematize(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """schematize {mode: octilinear, spacing: equal | proportional, line_field, layer, output: lines | stations, snap_m, merge_m}"""
+    import schematic
+    return schematic.op(gdf, p, ctx)
+
+
+def op_space_time_bins(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """space_time_bins {time_field, unit, resolution, value, agg, grid: h3 | square, size, slab_m}"""
+    import space_time
+    return space_time.op(gdf, p, ctx)
+
+
+OPS["schematize"] = op_schematize
+OPS["space_time_bins"] = op_space_time_bins
+EQUIVALENTS_5230 = {
+    "schematize": ("schematic.reduce_network(lines, names, stops) then schematic.layout(net, spacing): eight directions per node in the ground's turn "
+                   "order, positions by scipy.optimize.lsq_linear, crossings checked with shapely",
+                   "(no PostGIS equivalent: the network is noded with ST_Node, but the octilinear layout is computed in Python)"),
+    "space_time_bins": ("h3.latlng_to_cell(lat, lon, res) and the time floored to the unit, then gdf.groupby(['h3', 'period']).agg(count) with "
+                        "every period from the first to the last a slice",
+                        "SELECT h3_lat_lng_to_cell(geom, res), date_trunc(unit, t), count(*) FROM events GROUP BY 1, 2 (h3-pg)"),
+}
+_equivalent_5220 = equivalent
+
+
+def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:  # noqa: F811 - 5.23.0: the two new ops' equivalents, then the table above
+    if op in EQUIVALENTS_5230:
+        g, s = EQUIVALENTS_5230[op]
+        return {"geopandas": g, "postgis": s}
+    return _equivalent_5220(op, p, prov)
+
+
+# 5.23.0 (cold reads of the golden flow maps: the depot and the stores were unmarked): the points a flow layer starts from and ends at.
+def op_flow_ends(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """flow_ends {which: origin | destinations, to_x, to_y | to_id, value, label, name_field}: a flow layer's origin or destinations as points (flows.py)."""
+    import flows
+    return flows.run_ends(gdf, p, ctx, sys.modules[__name__])
+
+
+OPS["flow_ends"] = op_flow_ends
+EQUIVALENTS_5230["flow_ends"] = ("gpd.points_from_xy(df[to_x], df[to_y]) grouped by place, the value summed (or the rows' own points for the origin)",
+                                 "SELECT ST_MakePoint(to_x, to_y), sum(value) FROM pairs GROUP BY 1")

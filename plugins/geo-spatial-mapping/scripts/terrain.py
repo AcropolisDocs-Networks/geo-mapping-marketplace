@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """terrain: elevation profiles, line of sight, viewsheds, hillshade and contours from a DEM (gap analysis P1-4; M12).
 
-    terrain.py fetch     --bounds lon0,lat0,lon1,lat1 --res 30 [--source auto|3dep|copernicus|terrarium|canada-mrdem|gsi-japan|ga-lidar-5m|ign-rge-alti|arcticdem|rema|gebco] --out dem.tif [--cache DIR]
+    terrain.py fetch     --bounds lon0,lat0,lon1,lat1 --res 30 [--source auto|3dep|copernicus|terrarium|canada-mrdem|gsi-japan|ga-lidar-5m|ign-rge-alti|arcticdem|rema|gebco|nasadem|...] --out dem.tif [--cache DIR]
+    terrain.py fetch     --hgt TILE.zip|TILE.hgt|DIR [...] --out dem.tif [--bounds lon0,lat0,lon1,lat1] [--res 30]   (5.22.0: NASADEM or SRTM tiles you have, mosaicked)
+
+5.22.0 (run day 8, item 24): --source takes every elevation source the plugin knows (terrain_fetch.SOURCE_NAMES), NASADEM among them: the
+tiles CMR lists for the window, else the LP DAAC archive's documented tile address, downloaded with your Earthdata token, or OpenTopography's
+API (demtype NASADEM) with your OpenTopography key when that is the one registered (`--route auto|cmr|direct|opentopography`). Keys go
+through the plugin's credentials module (map-credentials add earthdata); never put a key or a token on this command line. `--hgt` mosaics
+NASADEM_HGT_*.zip or *.hgt tiles a person brought (nothing is fetched) and names any tile of the window that is missing.
     terrain.py profile   --dem dem.tif --a lon,lat --b lon,lat [--samples 200] [--out profile.json] [--csv profile.csv]
     terrain.py los       --dem dem.tif --a lon,lat --b lon,lat --ha 30 --hb 30 [--k 1.333] [--freq 11] [--out los.json]
     terrain.py viewshed  --dem dem.tif --point lon,lat --h 30 --radius 10000 [--step 1] [--target-h 1.5] --out visible.geojson
@@ -430,6 +437,33 @@ def _dem_window(dem, bounds):
     return rio.read_window(dem, b, info["crs"]), info
 
 
+def _fetch_nasadem(a) -> int:
+    """5.22.0 (run day 8, item 24): `fetch --hgt` (tiles a person brought, mosaicked) and `fetch --source nasadem --route ...`."""
+    import nasadem
+    import terrain_fetch as tf
+    if not a.out:
+        raise TerrainError("fetch needs --out dem.tif")
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if a.hgt:
+            rec = nasadem.mosaic(a.hgt, out, bounds=_parse_bounds(a.bounds) if a.bounds else None, res_m=a.res)
+        else:
+            if not a.bounds:
+                raise TerrainError("fetch --source nasadem needs --bounds lon0,lat0,lon1,lat1")
+            rec = nasadem.fetch(_parse_bounds(a.bounds), a.res, out, route=a.route)
+    except nasadem.NasademError as ex:
+        print(json.dumps({"ok": False, "findings": [{"id": "MAP-TER-003", "severity": "BLOCK", "message": f"nasadem: {ex}"}]}, indent=2))
+        return gc.EXIT_REFUSED
+    findings = []
+    if rec.get("missing_tiles"):
+        findings.append({"id": "MAP-TER-003", "severity": "WARN", "message": f"{len(rec['missing_tiles'])} tile(s) of the window are missing: "
+                         f"{', '.join(rec['missing_tiles'])}; the DEM has no elevation there (a map's relief would end in a straight edge)"})
+    out.with_suffix(".json").write_text(json.dumps(tf.public_record(rec), indent=2, default=str), encoding="utf-8")
+    print(json.dumps({"ok": True, "findings": findings, "out": str(out), "record": tf.public_record(rec)}, indent=2, default=str))
+    return gc.EXIT_OK
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["profile-chart"]:                   # the brand profile chart for one link (profile_chart.py, M15)
@@ -455,8 +489,10 @@ def main(argv=None) -> int:
     ap.add_argument("--raster", help="4.2.0, viewshed: also write the visible cells as a GeoTIFF (1 visible, 0 not)")
     ap.add_argument("--bounds")
     ap.add_argument("--res", type=float, default=30.0)
-    ap.add_argument("--source", default="auto", choices=["auto", "3dep", "terrarium", "copernicus", "canada-mrdem", "gsi-japan", "ga-lidar-5m",
-                                                           "ign-rge-alti", "arcticdem", "rema", "gebco"])
+    import terrain_fetch as _tf
+    ap.add_argument("--source", default="auto", choices=list(_tf.SOURCE_NAMES))       # 5.22.0: every source the plugin knows, NASADEM among them
+    ap.add_argument("--hgt", nargs="+", help="5.22.0, fetch: NASADEM or SRTM tiles you have (NASADEM_HGT_n36w113.zip, n36w113.hgt, or a folder), mosaicked; nothing is fetched")
+    ap.add_argument("--route", default="auto", choices=["auto", "cmr", "direct", "opentopography"], help="5.22.0, fetch --source nasadem: how the tiles are found")
     ap.add_argument("--terms-acknowledged", action="store_true", help=argparse.SUPPRESS)    # older callers; the Terrarium credit is printed for you
     ap.add_argument("--cache")
     ap.add_argument("--azimuth", type=float, default=315.0)
@@ -476,6 +512,8 @@ def main(argv=None) -> int:
     try:
         if a.op == "fetch":
             import terrain_fetch as tf
+            if a.hgt or (a.source == "nasadem" and a.route != "auto"):
+                return _fetch_nasadem(a)
             if not a.bounds or not a.out:
                 raise TerrainError("fetch needs --bounds lon0,lat0,lon1,lat1 and --out dem.tif")
             r = tf.dem_for(_parse_bounds(a.bounds), a.res, a.source, a.cache, terms_acknowledged=a.terms_acknowledged)

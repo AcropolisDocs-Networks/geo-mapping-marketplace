@@ -1,0 +1,58 @@
+id: ref.map-type.network-flow
+type: map-type
+rev: 1
+status: active
+title: Network flow (volumes on a network)
+summary: 'Origin-destination volumes routed by the shortest path on a line layer (roads, fibre routes) and summed on each segment, drawn with graduated
+  widths: modelled paths, not measured traffic.'
+tags:
+  use_for:
+  - network-flow
+  avoid_for: []
+use_when:
+- The reader needs to see which roads or routes carry the load of many trips or demands.
+avoid_when:
+- 'Measured counts per segment exist: draw them as lines with graduated widths.'
+- The network is not connected (MAP-OPS-041).
+chooses_when:
+  message_type:
+  - flow
+  - load
+  data_shape:
+  - origin-destination-network
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: flow
+  role: lines
+  ops:
+  - op: flow_assign
+    network: <the line layer id>
+    to_x: <destination longitude column>
+    to_y: <destination latitude column>
+    value: <volume column>
+  value_field: flow
+  classification:
+    method: auto
+  symbol:
+    graduated: true
+    nodes: false
+  legend_note: Modelled paths, not measured traffic
+guarded_by:
+- MAP-OPS-040
+- MAP-OPS-041
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T6b): the flow_assign op (flows.py) on the network_distance graph, lines noded where they cross.'

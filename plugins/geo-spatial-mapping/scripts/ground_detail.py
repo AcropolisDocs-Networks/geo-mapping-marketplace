@@ -64,6 +64,8 @@ def too_large(window_ll, n_states: int = 0, n_counties: int = 0) -> str | None:
     if mb > MAX_DETAIL_MB:
         return f"the window's detailed ground would be about {mb:,.0f} MB to fetch (at most {MAX_DETAIL_MB} MB)"
     return None
+OSM_FALLBACK_MIN_DEN = 500_000                            # 5.22.0: the OSM simplified land stands in for partly read Overture ground from this scale
+CALL_BUDGET_S = 140.0                                     # 5.22.0: a prepare call stops in time for a shell with a 170-180 s limit, and continues next call
 MIN_WATER_MM2 = 0.8                                       # a pond smaller than this on the page is left out
 
 
@@ -264,8 +266,14 @@ def choose(window_ll, den: float | None, *, cached_only: bool = True, asked: str
         pid = p["id"]
         if asked and asked != "auto" and pid != asked and pid != "bundled-ne":
             continue
+        fallback = False
         if not _in_scale(p, den):
-            continue
+            # 5.22.0 (run day 7, item 21): while the Overture ground of a 1:500,000 to 1:1,500,000 window is only partly read, the OSM
+            # simplified land polygons stand in for it rather than Natural Earth's 1:10,000,000 coast
+            if not (pid == "global-osm-simplified" and den is not None and OSM_FALLBACK_MIN_DEN <= den < DETAIL_MAX_DENOMINATOR
+                    and any(k["provider"] == "global-overture" and k.get("missing") for k in skipped)):
+                continue
+            fallback = True
         if p.get("coverage") == "us":
             us = us_holds(window_ll) if us is None else us
             if not us:
@@ -283,9 +291,11 @@ def choose(window_ll, den: float | None, *, cached_only: bool = True, asked: str
         why = {"us-tiger": f"the window lies wholly inside the United States and the map is {scale}: TIGER/Line, public domain",
                "global-overture": f"the map is {scale}, finer than 1:1,500,000" + (", and the window is not wholly inside the United States" if us is False else "")
                                   + ": the Overture base theme (OSM-derived, ODbL)",
-               "global-osm-simplified": f"the map is {scale}, between 1:10,000,000 and 1:1,500,000: the OSM simplified land polygons (ODbL)",
+               "global-osm-simplified": (f"the map is {scale}; the Overture ground of this window is not wholly read yet (ground_detail.py prepare "
+                                         "continues it), so the OSM simplified land polygons (ODbL) stand in" if fallback else
+                                         f"the map is {scale}, between 1:10,000,000 and 1:1,500,000: the OSM simplified land polygons (ODbL)"),
                "bundled-ne": "Natural Earth, bundled" + (": nothing finer is cached for this window" if skipped else f" (right at {scale})")}[pid]
-        return {"provider": pid, "why": why, "skipped": skipped, "status": st}
+        return {"provider": pid, "why": why, "skipped": skipped, "status": st, **({"fallback": True} if fallback else {})}
     return {"provider": "bundled-ne", "why": "Natural Earth, bundled", "skipped": skipped, "status": {}}
 
 
@@ -341,9 +351,12 @@ def load_osm(window_ll) -> dict:
     return out
 
 
-def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=None, provider: str | None = None, cap_bytes: int | None = None) -> dict:
+def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=None, provider: str | None = None, cap_bytes: int | None = None,
+                   time_budget_s: float | None = None) -> dict:
     """Fetch, once, what the window's provider needs: the finest provider that covers the whole window at this scale (not only what is cached).
-    Overture tiles are read one at a time through ref_fetch (host-side through the MCP tool, as every fetch), within the window's byte cap."""
+    Overture tiles are read one at a time through ref_fetch (host-side through the MCP tool, as every fetch), within the window's byte cap.
+    5.22.0: the Overture read is resumable (_prepare_overture): `done` says whether the window is whole, and a call that stops (its time or
+    its cap) keeps what it read for the next."""
     import ref_fetch as rf
     sel = choose(window_ll, den, cached_only=False, asked=provider)
     pid = sel["provider"]
@@ -352,21 +365,7 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
         r = prepare(window_ll, refresh, http=http)
         out.update(r)
     elif pid == "global-overture":
-        import overture_io as ov
-        e = _entry(OVERTURE_REF)
-        cap = int(cap_bytes or float((e.get("delivery") or {}).get("cap_mb", 300)) * 1e6)
-        used = 0
-        for q in overture_status(window_ll)["tiles"]:
-            if ov.tile_path(overture_release(), q).exists() and not refresh:
-                continue
-            if used >= cap:
-                raise ov.CapExceeded(f"the window needs more than {cap / 1e6:,.0f} MB of Overture data; nothing more was read (MAP-GND-003). "
-                                     f"Run prepare again with --cap-mb {int(cap / 1e6 * 2)} to read more, or make the map's window smaller")
-            r = ov.fetch_tile(q, overture_release(), http=http, refresh=refresh, cap_bytes=cap - used)
-            used += int(r.get("bytes") or 0)
-            out["fetched"].append({"entry": OVERTURE_REF, "variant": q, "path": r["path"], "bytes": r.get("bytes")})
-        out["bytes"] = used
-        out["missing"] = overture_status(window_ll)["missing"]
+        out.update(_prepare_overture(window_ll, den, refresh=refresh, http=http, cap_bytes=cap_bytes, time_budget_s=time_budget_s))
     elif pid == "global-osm-simplified":
         if refresh or osm_status()["missing"]:
             r = rf.fetch_entry(OSM_REF, refresh=refresh, http=http)
@@ -374,6 +373,121 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
         out["missing"] = osm_status()["missing"]
     else:
         out["missing"] = []
+    return out
+
+
+def progress_path(window_ll, release: str) -> Path:
+    """5.22.0 (run day 8, items 22, 24): where a window's prepare records how far it got, beside the shared tiles (keyed by area and release)."""
+    import hashlib
+    import overture_io as ov
+    key = hashlib.sha256((",".join(f"{float(v):.4f}" for v in window_ll) + "|" + str(release)).encode()).hexdigest()[:16]
+    return ov.ground_dir(release) / "_progress" / f"{key}.json"
+
+
+def read_progress(window_ll, release: str | None = None) -> dict:
+    try:
+        return json.loads(progress_path(window_ll, release or overture_release()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_progress(window_ll, release: str, rec: dict) -> None:
+    p = progress_path(window_ll, release)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def call_budget(asked: float | None = None) -> float | None:
+    """The seconds one prepare call may spend: --time-budget-s, else GEO_MAPPING_CALL_BUDGET_S, else CALL_BUDGET_S; 0 means no limit."""
+    v = asked if asked is not None else os.environ.get("GEO_MAPPING_CALL_BUDGET_S")
+    try:
+        v = float(v) if v is not None else CALL_BUDGET_S
+    except ValueError:
+        v = CALL_BUDGET_S
+    return None if v <= 0 else v
+
+
+def cap_for_call(cap_bytes: int | None = None) -> int:
+    """5.22.0 (run day 8, items 22, 24): the bytes one call may read: --cap-mb, else GEO_MAPPING_GROUND_CAP_MB (so a draft that runs prepare for
+    you can be given more), else the library entry's cap_mb. It is the call's cap, said whole in every message: never the part a tile had left."""
+    if cap_bytes:
+        return int(cap_bytes)
+    env = os.environ.get("GEO_MAPPING_GROUND_CAP_MB")
+    try:
+        if env and 1 <= float(env) <= 5000:
+            return int(float(env) * 1e6)
+    except ValueError:
+        pass
+    return int(float((_entry(OVERTURE_REF).get("delivery") or {}).get("cap_mb", 300)) * 1e6)
+
+
+def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_bytes: int | None = None, time_budget_s: float | None = None) -> dict:
+    """5.22.0 (run day 7, item 21; run day 8, items 22, 24): one bounded chunk of a window's Overture ground. Tiles are read in order; each
+    file's rows are kept as they arrive (overture_io.partial_dir), so a call stopped by its time (TimeUp) or its cap (CapExceeded) loses
+    nothing, and the next call, from any job folder, continues: the tiles and the progress record are in the shared cache.
+    -> {fetched, bytes, missing, done, tiles, tiles_done, progress, findings, next?}; CapExceeded (MAP-GND-003) when the cap stopped it."""
+    import time as _t
+
+    import overture_io as ov
+    rel = overture_release()
+    cap = cap_for_call(cap_bytes)
+    budget = call_budget(time_budget_s)
+    deadline = (_t.monotonic() + budget) if budget else None
+    tiles = overture_status(window_ll)["tiles"]
+    prog = {} if refresh else read_progress(window_ll, rel)
+    prog.update({"window": [round(float(v), 5) for v in window_ll], "release": rel, "tiles": tiles, "calls": int(prog.get("calls") or 0) + 1})
+    out = {"fetched": [], "bytes": 0, "tiles": len(tiles), "findings": []}
+    used = 0
+    stop = None
+    try:
+        for q in tiles:
+            if ov.find_tile(rel, q) is not None and not refresh:
+                continue
+            if deadline is not None and _t.monotonic() > deadline:
+                raise ov.TimeUp("the call's time ran out between tiles")
+            try:
+                r = ov.fetch_tile(q, rel, http=http, refresh=refresh, cap_bytes=max(1, cap - used), deadline=deadline)
+            except ov.CapExceeded:
+                stop = "cap"
+                raise
+            used += int(r.get("bytes") or 0)
+            out["fetched"].append({"entry": OVERTURE_REF, "variant": q, "path": r["path"], "bytes": r.get("bytes")})
+    except ov.TimeUp as ex:
+        stop = "time"
+        out["stopped"] = str(ex)
+    except ov.CapExceeded:
+        prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": "cap", "done": False})
+        _write_progress(window_ll, rel, prog)
+        raise ov.CapExceeded(f"this call read its cap of {cap / 1e6:,.4g} MB of Overture data (--cap-mb) before the window's ground was whole; "
+                             "what was read is kept and the next prepare continues from it (MAP-GND-003). Run prepare again, or with a larger "
+                             "--cap-mb, or make the map's window smaller") from None
+    missing = overture_status(window_ll)["missing"]
+    done = not missing
+    prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": stop, "done": done,
+                 "tiles_done": len(tiles) - len(missing)})
+    _write_progress(window_ll, rel, prog)
+    out.update({"bytes": used, "missing": missing, "done": done, "tiles_done": len(tiles) - len(missing), "progress": str(progress_path(window_ll, rel)),
+                "cache": str(ov.ground_dir(rel))})
+    if not done:
+        out["next"] = ("run the same prepare again: it continues where this call stopped (the tiles and the rows read so far are kept, "
+                       "for every job on this window)")
+        out["findings"].append({"id": "MAP-GND-005", "severity": "INFO",
+                                "message": f"the Overture ground is {len(tiles) - len(missing)} of {len(tiles)} tile(s) read after {prog['calls']} call(s) "
+                                           f"({used / 1e6:,.1f} MB this call); {out['next']}"})
+        if den is not None and OSM_FALLBACK_MIN_DEN <= float(den) < DETAIL_MAX_DENOMINATOR and osm_status()["missing"] and \
+                (deadline is None or _t.monotonic() < deadline + 30):
+            # 5.22.0 (run day 7, item 21): the stand-in a build draws meanwhile (24 MB, once for every map)
+            try:
+                import ref_fetch as rf
+                rf.fetch_entry(OSM_REF, http=http)
+                out["fallback"] = {"provider": "global-osm-simplified", "entry": OSM_REF}
+            except Exception as ex:  # noqa: BLE001 - the bundled ground is then drawn, as before
+                out["fallback"] = {"provider": "bundled-ne", "why": str(ex).splitlines()[0][:160] if str(ex) else type(ex).__name__}
+        elif den is not None and OSM_FALLBACK_MIN_DEN <= float(den) < DETAIL_MAX_DENOMINATOR:
+            out["fallback"] = {"provider": "global-osm-simplified", "entry": OSM_REF}
     return out
 
 
@@ -426,8 +540,12 @@ def main(argv=None) -> int:
     ap.add_argument("--provider", help="a provider id from data/ground-providers.yaml (default: the finest that covers the window)")
     ap.add_argument("--layers-only", action="store_true", help="5.0.1: with prepare --spec, fetch the library layers the MapSpec uses and leave the ground alone")
     ap.add_argument("--cap-mb", type=float, help="1.14.0: the most Overture data to read for the window, in MB (default: the library entry's, 300); "
-                                                 "a large sound or coast may need more (Puget Sound read about 400)")
+                                                 "a large sound or coast may need more (Puget Sound read about 400). 5.22.0: a cap for this call; "
+                                                 "what it read is kept and the next call continues")
+    ap.add_argument("--time-budget-s", type=float, help="5.22.0: the seconds this call may read for (default 140, or GEO_MAPPING_CALL_BUDGET_S; "
+                                                        "0 for no limit); it stops between files, keeps what it read, and the next call continues")
     a = ap.parse_args(argv)
+    gc.note_vm_mount()                                     # 5.22.0 (run day 8, items 20, 21): the data server can then tell the connected folder
     if a.cap_mb is not None and not 1 <= a.cap_mb <= 5000:
         print("ground_detail: --cap-mb is between 1 and 5000", file=sys.stderr)
         return gc.EXIT_USAGE
@@ -450,8 +568,9 @@ def main(argv=None) -> int:
         if a.spec and a.cmd == "prepare" and not os.environ.get("GEO_MAPPING_HOME"):
             # 1.14.0: the ground for a MapSpec is kept beside it, so its build finds it from any folder
             with gc.outputs_in(Path(a.spec).resolve().parent) as od:
-                res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None)
-                res["cache"] = str(od / "cache")
+                res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None,
+                                     time_budget_s=a.time_budget_s)
+                res.setdefault("cache", str(od / "cache"))
                 res["library_layers"] = pre if pre is not None else fetch_spec_layers(a.spec, refresh=a.refresh)
                 res["neighbourhoods"] = prepare_hoods(win, den, refresh=a.refresh)
             print(json.dumps(res, indent=2, default=str))
@@ -461,8 +580,13 @@ def main(argv=None) -> int:
             best = choose(win, den, cached_only=False, asked=a.provider)
             res = {"window": [round(v, 5) for v in win], "scale_denominator": round(den) if den else None, "provider": sel["provider"], "why": sel["why"],
                    "finest": best["provider"], "skipped": sel["skipped"], "status": best.get("status")}
+            if best["provider"] == "global-overture":           # 5.22.0: how far an earlier prepare got
+                pr = read_progress(win)
+                if pr:
+                    res["progress"] = {k: pr.get(k) for k in ("tiles_done", "calls", "bytes_read", "last_stop", "done")}
         else:
-            res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None)
+            res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None,
+                                 time_budget_s=a.time_budget_s)
         print(json.dumps(res, indent=2, default=str))
         return gc.EXIT_OK
     except DetailError as ex:
@@ -472,7 +596,9 @@ def main(argv=None) -> int:
         if type(ex).__name__ == "CapExceeded":
             if "--cap-mb" not in str(ex):
                 ex = type(ex)(f"{ex}; run prepare again with a larger --cap-mb to read more")
-            print(json.dumps({"findings": [{"id": "MAP-GND-003", "severity": "BLOCK", "message": str(ex) + "; nothing more was read"}]}, indent=2))
+            kept = "what was read is kept" in str(ex)             # 5.22.0: a resumable read keeps its rows; say so, not "nothing more"
+            print(json.dumps({"findings": [{"id": "MAP-GND-003", "severity": "BLOCK", "message": str(ex) + ("" if kept else "; nothing more was read")}],
+                              "done": False}, indent=2))
             print(f"ground_detail: {ex}", file=sys.stderr)
             return gc.EXIT_REFUSED
         if type(ex).__name__ in ("Refused", "PlanError"):      # 5.0.1: a plan that cannot be made is said in one line, never a traceback

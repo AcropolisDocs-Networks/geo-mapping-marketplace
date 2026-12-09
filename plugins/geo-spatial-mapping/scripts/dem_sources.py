@@ -19,7 +19,9 @@ from its publisher's own service and returned as a GeoTIFF with the same fetch r
                    the chain goes on to Copernicus, with an INFO saying how to add the login.
     nasadem        3.2.0: NASADEM (reprocessed SRTM, 1 arc second, 60 N to 56 S) from LP DAAC's cloud archive: CMR lists the 1-degree tiles in
                    the window (keyless), each zipped HGT is downloaded with the person's ONE Earthdata token (`earthdata`, earthdata.py; the
-                   archive hands the file to a signed S3 address, which gets no token). Public domain (CC0), the dataset cited.
+                   archive hands the file to a signed S3 address, which gets no token). Public domain (CC0), the dataset cited. 5.22.0:
+                   nasadem.py: the archive's documented tile address when CMR cannot be searched, OpenTopography (demtype NASADEM) with only
+                   an OpenTopography key, and `terrain.py fetch --hgt` for the zips a person brought.
 
 Each fetch writes `<cache>/terrain/<source>/<key>.tif` and returns a record (entry, crs, res_m, bytes, sha256, requests, attribution, licence).
 Every request goes through ogc_http.SafeHTTP or GDAL's range reads of a fixed public address built here; nothing takes a URL from a spec.
@@ -424,30 +426,14 @@ def fetch_lantmateriet(bounds, res_m: float, out: Path, *, http, store=None) -> 
 
 
 def fetch_nasadem(bounds, res_m: float, out: Path, *, http, store=None) -> dict:
-    """3.2.0: NASADEM tiles found through CMR and downloaded with the person's Earthdata token, read from their zips into the window's grid."""
-    import earthdata as ed
+    """3.2.0: NASADEM tiles found through CMR and downloaded with the person's Earthdata token, mosaicked into the window's grid. 5.22.0 (run
+    day 8, item 24): nasadem.py, with the archive's documented address when CMR cannot be searched and OpenTopography (demtype NASADEM) when
+    only an OpenTopography key is registered."""
+    import nasadem
     try:
-        tiles = ed.dem_tiles("nasadem", bounds, http=http)
-        if not tiles:
-            raise DemSourceError("nasadem: CMR lists no NASADEM tile in this window (open sea, or outside 60 N to 56 S)")
-        got = ed.fetch(urls=[t["url"] for t in tiles], short_name=ed.NASADEM["short_name"], http=http, store=store, max_files=ed.DEM_MAX_TILES,
-                       max_mb=400)
-    except ed.EarthdataError as ex:
+        return nasadem.fetch(bounds, res_m, out, http=http, store=store)
+    except nasadem.NasademError as ex:
         raise DemSourceError(f"nasadem: {ex}") from None
-    tr, shape, got_m = grid_4326(bounds, max(res_m, 30.0))
-    arr = np.full(shape, np.nan)
-    n = 0
-    reqs = []
-    for path in got["files"]:
-        member = ed.hgt_member(Path(path))
-        if not member:
-            continue
-        n += _warp_into(f"/vsizip/{Path(path).as_posix()}/{member}", arr, tr, "EPSG:4326", got_m)
-        reqs.append({"url": next((u for u in (t["url"] for t in tiles) if Path(u).name == Path(path).name), path), "bytes": Path(path).stat().st_size})
-    if not n:
-        raise DemSourceError("nasadem: the tiles were downloaded but none could be read")
-    return _finish("nasadem", arr, tr, "EPSG:4326", out, got_m, reqs, {"credential": "earthdata", "hosts": sorted({__import__("urllib.parse").parse.urlsplit(t["url"]).hostname for t in tiles}),
-                   "handoff": got.get("handoff"), "tiles": [Path(p).name for p in got["files"]]})
 
 
 OT_DEMTYPES = ("COP30", "SRTMGL1", "NASADEM", "AW3D30", "COP90", "SRTMGL3", "SRTM15Plus")

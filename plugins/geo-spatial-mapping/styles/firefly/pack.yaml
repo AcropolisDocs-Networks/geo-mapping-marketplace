@@ -1,0 +1,14 @@
+id: firefly
+version: 1
+title: Firefly
+intent: 'Night maps where the data glows: a very dark grey ground (never black), the context nearly grey, the brand''s data colours lifted to read as light, and a glow round points, lines and areas (gradients, never a filter). For networks, site grids, earthquakes and flight paths seen at night (5.23.0, map-types spec T4).'
+palette: brand-derived
+fonts: brand
+derive:
+  ground: dark
+  lightness_floor: 0.74
+  context_desaturate: 0.9
+ramps: brand-derived
+treatments:
+  glow: {points_mm: 2.4, lines_mm: 1.1, passes: 3, core: 0.55}
+web: full

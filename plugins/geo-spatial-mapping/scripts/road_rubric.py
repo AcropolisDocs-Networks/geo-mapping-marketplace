@@ -13,6 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROAD_FILE = HERE.parent / "evaluation" / "road.yaml"
+EXTRA_JOBS: list = []        # 5.22.0: job folders (.geo-mapping/jobs) in the records map_trace --records was given
 FORMAT_SUFFIX = re.compile(r"\.(svg|pdf|png|html|mp4|gif|jpg|jpeg|webp)$", re.I)
 
 
@@ -46,6 +47,11 @@ def output_records(outputs: list[dict]) -> list[dict]:
         res = _json(st.with_name(st.name + ".result.json"))
         prov = _json(st.with_name(st.name + ".provenance.json"))
         if res is None and prov is None:
+            # 5.22.0 (run day 4 TODO, all items): a video has no result file; one recorded against its job (job_link, gmap.py record) is a
+            # map on the road all the same
+            j = job_of(st)
+            if j is not None:
+                rows.append({"id": o.get("id") or st.name, "stem": st.name, "job": j, "deviations": j.get("video_deviations"), "layers": [], "outcome": None})
             continue
         layers = []
         for r in (prov or {}).get("records") or []:
@@ -73,12 +79,14 @@ def job_of(stem: Path) -> dict | None:
     roots = [base / ".geo-mapping" / "jobs" for base in (stem.parent.parent, stem.parent)]
     if os.environ.get("GEO_MAPPING_HOME"):               # the working folder was put somewhere else: its jobs are there
         roots.append(Path(os.environ["GEO_MAPPING_HOME"]) / "jobs")
+    roots += [Path(x) for x in EXTRA_JOBS]                # 5.22.0: the jobs of records made on another computer (map_trace --records)
     for jobs in roots:
         for jf in sorted(jobs.glob("*/job.json")) if jobs.is_dir() else []:
             j = _json(jf)
             if not isinstance(j, dict):
                 continue
-            builds = [b for b in j.get("builds") or [] if b.get("stem") == stem.name and not b.get("blocked")]
+            builds = [b for b in j.get("builds") or [] if not b.get("blocked") and (b.get("stem") == stem.name or any(
+                _stem(str(f)).name == stem.name for f in b.get("files") or []))]       # 5.22.0: a recorded video names its files, not a stem
             if not builds and j.get("id") and any(not b.get("blocked") for b in j.get("builds") or []) and derived_from(stem.name, str(j["id"])):
                 builds = [b for b in j["builds"] if not b.get("blocked")]      # 5.15.0 (R12): a video or export of the job's own map
             if not builds:
@@ -90,7 +98,8 @@ def job_of(stem: Path) -> dict | None:
                     "sources_seen": sum(len(n.get("candidates") or []) for n in needs), "sources_taken": sorted({n["chosen"] for n in needs if n.get("chosen")}),
                     "offered": len(enrich), "answered": sum(1 for e in enrich if e.get("answer")),
                     "registered_steps": [d.get("name") for d in data if d.get("door") == "registered step"],
-                    "cold_read": (j.get("cold_read") or {}).get("made"), "put_back": list(builds[-1].get("reverted") or []), "drafts": len(j.get("drafts") or [])}
+                    "cold_read": (j.get("cold_read") or {}).get("made"), "put_back": list(builds[-1].get("reverted") or []), "drafts": len(j.get("drafts") or []),
+                    "video_deviations": builds[-1].get("deviations") if builds[-1].get("kind") == "video" else None}
     return None
 
 
@@ -122,7 +131,7 @@ def measure(o: dict) -> dict:
             "maps_on_the_road": len(jobs), "maps_off_the_road": len(recs) - len(jobs),
             "sources_seen": sum(j["sources_seen"] for j in jobs) if jobs else None, "sources_taken": sum(len(j["sources_taken"]) for j in jobs) if jobs else None,
             "cold_reads": sum(1 for j in jobs if j.get("cold_read")) if jobs else None, "put_back": sum(len(j["put_back"]) for j in jobs) if jobs else None,
-            "registered_steps": [s for j in jobs for s in j["registered_steps"]], "per_map": recs}
+            "registered_steps": [s for j in jobs for s in j["registered_steps"]], "per_map": recs, "looked": o.get("records_looked")}
 
 
 def _pct(x) -> str:
@@ -137,7 +146,10 @@ def lines(r: dict) -> list[str]:
         L.append(f"  layers through the plugin's door {r['layers_with_record']} of {r['layers']}  ({r['layers_from_files']} from a file with no fetch or op record)")
         L.append(f"  library entries drawn            {len(r['library_entries_used'])}" + (f"  ({', '.join(x.replace('ref.', '') for x in r['library_entries_used'][:5])})" if r["library_entries_used"] else ""))
     else:
-        L.append("  layers                           not known (no finished map's provenance was found)")
+        lk = r.get("looked") or {}
+        where = (f"; looked in {', '.join(lk['records'])}" if lk.get("records") else
+                 f"; the builds ran on another computer ({lk['foreign'][0]}): map_trace.py --records <the work folder or a .zip of it>" if lk.get("foreign") else "")
+        L.append("  layers                           not known (no finished map's provenance was found" + where + ")")
     d = r.get("deviations")
     L.append("  deviations from the defaults     " + (f"asked {d['asked']}, intent {d['intent']}, unexplained {d['unexplained']}; free choices {d['free']}" if d
                                                      else "not known (maps built before 4.2.0 carry no deviations table)"))

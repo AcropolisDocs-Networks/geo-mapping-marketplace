@@ -20,5 +20,14 @@
     "leaflet.markercluster.js": "00923fa93af367b76b6902d421b7ed2fe1f80a2e7444cc59c27166c87349904b",
     "MarkerCluster.css": "f34910eb450224b1f651fd119af8db3e948d13c1a3e48b4837d57d8fafa34013",
     "LICENSE": "c828b9b0397ae77a9f0b81ff0af4c2fec51165e86c8dbd613ee62744378b38a4"
+  },
+  "esm_build": {
+    "file": "leaflet.markercluster.esm.js",
+    "source": "npm:leaflet.markercluster@2.0.0 dist/leaflet.markercluster.js (the ES module build that imports leaflet; used on Leaflet 2.0 pages)",
+    "upstream_sha256": "fac882b24759ba476dcd74ff3ef91d7f4b680d4a8bfa46e1993f3586b7aafe12",
+    "patches": [
+      "removed the sourceMappingURL comment"
+    ],
+    "shipped_sha256": "b9d9ac651affa72c3812fa0d24f3d3bde324ee93b193123e62fa413109c07d72"
   }
 }

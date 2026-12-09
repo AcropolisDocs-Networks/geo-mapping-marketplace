@@ -405,10 +405,41 @@ def service_route(entry: dict, bbox=None) -> str | None:
             "which reads it for the map's window")
 
 
+def fetch_route(e: dict, *, variant: str | None = None, bbox=None, refresh: bool = False, http=None, time_budget_s: float | None = None) -> dict:
+    """5.22.0: an entry with `delivery.route` (fetch_routes.py: OS Downloads, Who's On First per country, Google Open Buildings by S2 cell),
+    one bounded call; `done` says whether the file is whole, `next` how to continue."""
+    import fetch_routes as fr
+    if e.get("status") != "active":
+        raise FetchError(f"{e['id']} is {e.get('status')}; only active entries are fetched", gc.EXIT_REFUSED)
+    try:
+        return fr.download(e, variant=variant, bbox=bbox, http=http, refresh=refresh,
+                           time_budget_s=fr.CALL_BUDGET_S if time_budget_s is None else time_budget_s)
+    except fr.RouteError as ex:
+        raise FetchError(str(ex), ex.code, ex.rule) from None
+
+
+def route_file(e: dict, bbox=None, variant: str | None = None) -> Path | None:
+    """5.22.0: the file an entry's route keeps (for `read` without a FILE), or None when it has not been fetched yet."""
+    import fetch_routes as fr
+    d = e.get("delivery") or {}
+    r = d.get("route")
+    if r == "os-downloads":
+        return fr.os_kept(str(d.get("os_product") or ""))
+    if r == "wof-country":
+        ccs = [str(variant).lower()] if variant else (fr.countries_of(bbox) if bbox else [])
+        for cc in ccs:
+            p = fr.find_download("wof", f"whosonfirst-data-admin-{cc}-latest.db")
+            if p is not None:
+                return p
+    return None
+
+
 def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = None, refresh: bool = False, http=None, store=None) -> dict:
     """One library fetch by id, whatever its mode (the host-side MCP tool and the CLI share this)."""
     e = find_entry(entry_id)
     d = e.get("delivery") or {}
+    if d.get("route"):                                   # 5.22.0 (run day 6, items 16, 19; run day 3, item 7): a large open file's own route
+        return fetch_route(e, variant=variant, refresh=refresh, http=http)
     svc = service_route(e)
     if svc:                                              # 5.20.0 (run day 2, item 1): said "delivered as service" with nowhere to go
         raise FetchError(svc, gc.EXIT_USAGE, "MAP-SVC-001")
@@ -803,6 +834,24 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
                     import zipfile
                     with zipfile.ZipFile(path) as z:
                         inner = [i for i in z.infolist() if i.filename.lower().endswith(".gpkg") and ".." not in i.filename and not i.filename.startswith("/")]
+                        if len(inner) == 1 and d.get("read_in_zip"):
+                            # 5.22.0 (run day 6, item 16): a national GeoPackage too large to unpack (OS Open Zoomstack, 4.3 GB zipped) is read
+                            # in place through GDAL's zip reader, the box only, by the layer's spatial index
+                            vsi = f"/vsizip/{path.as_posix()}/{inner[0].filename}"
+                            info = pyogrio.read_info(vsi, layer=lay)
+                            crs = info.get("crs")
+                            own_box = None
+                            if crs:
+                                t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+                                own_box = t.transform_bounds(*[float(v) for v in bbox], densify_pts=21)
+                            g = pyogrio.read_dataframe(vsi, layer=lay, bbox=tuple(own_box) if own_box else None)
+                            notes.append(f"read layer {lay or '(the first)'} of {inner[0].filename} inside the zip, for the box only ({len(g)} feature(s))")
+                            import shapely as _sh
+                            box_ = _sh.box(*[float(v) for v in bbox])
+                            gg = g if g.crs is None or g.crs.equals("EPSG:4326") else g.to_crs("EPSG:4326")
+                            keep = gg.geometry.notna() & gg.geometry.intersects(box_)
+                            notes.append(f"kept {int(keep.sum())} of {len(g)} feature(s) inside the box")
+                            return g[keep.to_numpy()].copy(), notes
                         if len(inner) == 1:
                             dest = path.with_name(path.stem + "__" + Path(inner[0].filename).name)
                             if not dest.is_file() or dest.stat().st_size != inner[0].file_size:
@@ -896,6 +945,8 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         raise FetchError(f"{entry['id']} is {entry.get('status')}; only active entries are fetched", gc.EXIT_REFUSED)
     if (entry.get("delivery") or {}).get("mode") != "fetch":
         raise FetchError(f"{entry['id']} is delivered as {(entry.get('delivery') or {}).get('mode')}, not by fetch", gc.EXIT_USAGE)
+    if (entry.get("delivery") or {}).get("route"):       # 5.22.0: a large open file's own route (fetch_routes.py)
+        return fetch_route(entry, variant=variant, refresh=refresh, http=http)
     import licence_ack as la                               # 3.7.0 (C7): a third party's licence is asked before its data is fetched
     if la.required(entry) and la.current(la.key_for(entry, variant)) is None:
         raise FetchError(f"MAP-LIC-018: {la.refusal(entry, variant=variant)}", gc.EXIT_REFUSED, "MAP-LIC-018")
@@ -1026,6 +1077,14 @@ def _fetch_state_cut(entry: dict, variant: str, **kw) -> dict:
 def read_main(e: dict, a) -> int:
     """`ref_fetch.py read ID FILE`: the person's own copy of a user-supplied (or any) entry, read by its declared layout into a layer file."""
     import geo_io
+    if not a.file and (e.get("delivery") or {}).get("route"):          # 5.22.0: the file its route fetched
+        bb = [float(v) for v in a.bbox.split(",")] if a.bbox else None
+        found = route_file(e, bb, getattr(a, "variant", None))
+        if found is None:
+            print(f"{e['id']} has not been fetched yet: ref_fetch.py fetch {e['id']}" + (" --variant CC" if (e.get('delivery') or {}).get('route') == 'wof-country' else "")
+                  + " (it continues across calls), then read it", file=sys.stderr)
+            return gc.EXIT_USAGE
+        a.file = str(found)
     if not a.file:
         print("read needs the file you supplied: ref_fetch.py read ENTRY_ID FILE", file=sys.stderr)
         return gc.EXIT_USAGE
@@ -1044,6 +1103,11 @@ def read_main(e: dict, a) -> int:
     else:
         g.to_parquet(out, index=False)
     lic = (e.get("license") or {})
+    try:                                                 # 5.22.0: the read file is the entry's own data (lineage.py)
+        import lineage
+        lineage.note(out, [f"ref:{e['id']}", str(src)], "ref_fetch read")
+    except Exception:  # noqa: BLE001
+        pass
     print(json.dumps({"id": e["id"], "file": src.name, "out": str(out), "rows": int(len(g)), "notes": notes, "license": lic.get("class"),
                       "attribution": lic.get("attribution_text"), "draw_it": f"source: {{type: file, path: {out.name}}} with provenance from {e['id']}"}, indent=2))
     return gc.EXIT_OK
@@ -1062,6 +1126,8 @@ def main(argv=None) -> int:
     ap.add_argument("--bbox", help="read: keep what intersects W,S,E,N (write --bbox=-112.4,33.2,-111.6,33.8)")
     ap.add_argument("--layer", help="read (5.2.0): the layer of a GeoPackage to read, when the entry holds several (its delivery.layers lists them)")
     ap.add_argument("--placetype", help="read, a Who's On First database (1.17.0): the placetype to read (region, county, locality, ...)")
+    ap.add_argument("--time-budget-s", type=float, help="fetch, an entry with a route (5.22.0): the seconds this call may download for (default 140); "
+                                                        "the next call continues")
     a = ap.parse_args(argv)
     import credentials as cr
     try:
@@ -1083,6 +1149,10 @@ def main(argv=None) -> int:
                 return gc.EXIT_OK
             store = cr.Store(a.credentials_dir) if a.credentials_dir else None
             # 5.21.7 (run day 8, item 22): read's options given to fetch were ignored without a word; fetch keeps the whole file in the cache
+            if (e.get("delivery") or {}).get("route"):        # 5.22.0: a route takes the box (Open Buildings, WOF) and a time budget
+                bb = [float(v) for v in a.bbox.split(",")] if a.bbox else None
+                print(json.dumps(fetch_route(e, variant=a.variant, bbox=bb, refresh=a.refresh, time_budget_s=a.time_budget_s), indent=2, default=str))
+                return gc.EXIT_OK
             unused = [f"--{k}" for k in ("bbox", "out", "layer", "placetype") if getattr(a, k, None)]
             if a.op == "fetch" and unused:
                 print(f"ref_fetch: {', '.join(unused)} {'is' if len(unused) == 1 else 'are'} for read; fetch puts the whole file in the cache. "

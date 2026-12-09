@@ -1,0 +1,62 @@
+"""ground_clean (5.22.0, run day 3, item 8): Overture land made safe to draw over the bundled background.
+
+The detailed ground replaces the Natural Earth land inside the map's window with Overture's land (OSM coastline polygons cut to z8 tiles).
+Two faults showed on the Barcelona page: a stray land piece (a white wedge over Collserola) and, around it, inland ground drawn in the water
+colour where the tiles' land did not reach. Both come from pieces of the tile cut, not from the coast. This module:
+
+  mend_land(land, ne_land, window)   keeps Overture's coast, but fills the inland core of the Natural Earth land (more than CORE_KM inside
+                                     its coast) with land, so a gap in the tiles never reads as water; and drops detached land parts with a
+                                     handful of straight edges (MAX_STRAY_VERTICES) that lie off the Natural Earth land, the cut's artefacts.
+                                     Real islands have many vertices and are kept.
+
+The result and a report {filled_km2, dropped} are returned; map_plan.choose_ground notes what was mended.
+"""
+from __future__ import annotations
+
+CORE_KM = 2.0                 # Natural Earth 10m's coast is within about this of the true one at the scales detailed ground is drawn
+MAX_STRAY_VERTICES = 6        # a detached part with this many corners or fewer is a cut artefact, not an island
+KM_PER_DEG = 111.32
+
+
+def _parts(g):
+    if g is None or g.is_empty:
+        return []
+    if g.geom_type == "Polygon":
+        return [g]
+    return [p for q in getattr(g, "geoms", []) for p in _parts(q)]
+
+
+def mend_land(land, ne_land, window) -> tuple:
+    """(the mended land in lon/lat, a report). `land` is Overture's land for the window, `ne_land` the Natural Earth land (lon/lat), `window`
+    (x0, y0, x1, y1) in lon/lat."""
+    import math
+
+    import shapely
+    from shapely.geometry import MultiPolygon, box
+    rep = {"filled_km2": 0.0, "dropped": 0}
+    if land is None or ne_land is None or ne_land.is_empty:
+        return land, rep
+    wbox = box(*window)
+    lat = (window[1] + window[3]) / 2
+    k = max(math.cos(math.radians(lat)), 0.2)
+    deg = CORE_KM / KM_PER_DEG
+    ne_here = shapely.make_valid(shapely.intersection(ne_land, wbox.buffer(deg * 3 / k)))
+    if ne_here.is_empty:
+        return land, rep
+    near = ne_here.buffer(deg / k)
+    keep, dropped = [], 0
+    for p in _parts(land):
+        n = len(p.exterior.coords) - 1
+        if n <= MAX_STRAY_VERTICES and not p.intersects(near):
+            dropped += 1
+            continue
+        keep.append(p)
+    land2 = MultiPolygon(keep) if keep else shapely.Polygon()
+    core = shapely.intersection(ne_here.buffer(-deg / k), wbox)
+    if not core.is_empty:
+        gap = shapely.difference(core, land2)
+        if not gap.is_empty:
+            rep["filled_km2"] = round(float(gap.area) * KM_PER_DEG * KM_PER_DEG * k, 1)
+            land2 = shapely.union(land2, core)
+    rep["dropped"] = dropped
+    return shapely.make_valid(land2), rep

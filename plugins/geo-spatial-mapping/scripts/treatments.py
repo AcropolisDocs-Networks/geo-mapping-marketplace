@@ -26,6 +26,7 @@ import numpy as np
 import svg_draw as sd
 
 PAPER_DPI = 150
+SMALL_MARK_MM = 4.0          # 5.23.0: a closed mark smaller than this is jittered less (jitter_d), so an arrowhead stays an arrowhead
 COAST_CAP = 2_000_000
 GLYPH_MM = {"capital": 3.2, "city": 2.6, "town": 2.0, "village": 1.6}
 DEFAULTS = {
@@ -33,7 +34,13 @@ DEFAULTS = {
     "hill_glyphs": {"spacing_mm": 6.0},
     "line_character": {"style": "sketch", "amplitude_mm": 0.3, "wavelength_mm": 4.0, "overdraw": True, "hatch_fills": True},
     "grid": {"spacing_mm": 10.0, "opacity": 0.35},
+    "glow": {"points_mm": 2.4, "lines_mm": 1.1, "passes": 3, "core": 0.55},       # 5.23.0 (map-types spec T4): glow.py draws it
 }
+# 5.23.0 (map-types spec, section 4): a cartogram or a schematic has no true ground under it, so the paper packs' hill glyphs and water lining
+# (drawn from the true coast and an elevation model) are left off; the ops that make such a map, and the intents that name it
+NO_TRUE_GROUND_OPS = ("cartogram", "schematize")
+NO_TRUE_GROUND_INTENTS = ("cartogram", "schematic")
+GROUND_TREATMENTS = ("hill_glyphs", "water_lining")
 
 
 def merged(style, spec: dict) -> dict:
@@ -51,7 +58,36 @@ def merged(style, spec: dict) -> dict:
         if out[k] is True:
             out[k] = {}
         out[k] = {**DEFAULTS.get(k, {}), **(out[k] or {})}
+    kind = no_true_ground(spec)
+    if kind:
+        for k in GROUND_TREATMENTS:
+            if k in out and not (isinstance(own.get(k), dict) or own.get(k) is True):   # asked for by the MapSpec itself: kept
+                out.pop(k)
     return out
+
+
+def no_true_ground(spec: dict) -> str | None:
+    """5.23.0: 'cartogram' or 'schematic' when the map is one (an op of a layer, or the intent), else None."""
+    intent = str(spec.get("intent") or "").lower()
+    if intent in NO_TRUE_GROUND_INTENTS:
+        return intent
+    for ly in spec.get("layers") or []:
+        for op in (ly or {}).get("ops") or []:
+            name = str((op or {}).get("op") or "").lower() if isinstance(op, dict) else ""
+            if name in NO_TRUE_GROUND_OPS:
+                return "schematic" if name == "schematize" else name
+    return None
+
+
+def ground_note(style, spec: dict) -> str | None:
+    """The note a build carries when the pack's hill glyphs or water lining were left off a cartogram or schematic map."""
+    kind = no_true_ground(spec)
+    own = ((spec.get("style") or {}).get("treatments") or {}) if isinstance(spec.get("style"), dict) else {}
+    have = [k for k in GROUND_TREATMENTS if k in ((style.treatments if style is not None else {}) or {}) and not (isinstance(own.get(k), dict) or own.get(k) is True)]
+    if not kind or not have:
+        return None
+    return (f"{' and '.join(k.replace('_', ' ') for k in have)} of the {style.id} pack left off: a {kind} map has no true ground under it "
+            "(style.treatments can still ask for them)")
 
 
 def _seed(*parts) -> int:
@@ -339,7 +375,15 @@ def jitter_d(d: str, amp: float, wl: float, seed: int) -> str:
     def flush(closed: bool):
         nonlocal k
         if len(cur) >= 2:
-            q = _jitter_sub(np.asarray(cur, dtype="float64"), closed, amp, wl, seed + k)
+            P = np.asarray(cur, dtype="float64")
+            a_ = amp
+            if closed:
+                # 5.23.0 (map-types spec 4): a small closed mark (an arrowhead, a small Dorling circle) is jittered in proportion to its size,
+                # so under sketch and ink it stays a closed, recognisable shape; larger outlines keep the full line character
+                ext = float(max(P[:, 0].max() - P[:, 0].min(), P[:, 1].max() - P[:, 1].min()))
+                if ext < SMALL_MARK_MM:
+                    a_ = amp * max(0.15, ext / SMALL_MARK_MM) * 0.5
+            q = _jitter_sub(P, closed, a_, wl, seed + k)
             out.append("M" + "L".join(f"{sd.num(x)} {sd.num(y)}" for x, y in q) + ("Z" if closed else ""))
         elif cur:
             out.append(f"M{sd.num(cur[0][0])} {sd.num(cur[0][1])}")

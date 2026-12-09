@@ -14,6 +14,16 @@ sets:
   elements.north_arrow.on: false
   elements.inset_map.on: false
   focus.mask: none
+# 5.23.0 (cold read of the golden typographic map: "the lots float on blank white with no streets, place names, scale bar or north arrow"):
+# a typographic map (labels fit: area) reads where its names are and how large a value is, so these switches are not set for it: it keeps
+# the ground, the names and the furniture its template gives. The MapSpec's own value still wins.
+not_for_area_names:
+- names.on
+- context.preset
+- basemap.bundled
+- elements.scale_bar.on
+- elements.north_arrow.on
+- elements.inset_map.on
 needs: []
 enrich: []
 roles:

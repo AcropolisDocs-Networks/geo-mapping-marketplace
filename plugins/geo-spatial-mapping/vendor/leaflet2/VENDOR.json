@@ -1,0 +1,23 @@
+{
+  "name": "leaflet",
+  "version": "2.0.0-beta.6",
+  "license": "BSD-2-Clause",
+  "published": "2026-12-03",
+  "status": "beta: the newest Leaflet 2.0 on npm on 2026-12-08 (no final 2.0.0 yet); used only when a page asks for it (webmap.leaflet: \"2\" or GMAP_LEAFLET=2); Leaflet 1.9.4 stays the default",
+  "source": "npm:leaflet@2.0.0-beta.6 (dist/leaflet.js, the ES module build; dist/leaflet.css; LICENSE)",
+  "npm_integrity": "sha512-i1Dw+K4bgPFSTjSadnKdsSfosO4T+tw3MxNzHHR4eJb6+ihWp35iyYCeGG+axFRDZGwmAg8l5DPrNmxhbt+D3w==",
+  "upstream_sha256": {
+    "leaflet.js": "46a17f13ba85ec361501304de25ea38e95112a05154069054bd4808cc8f50c3f",
+    "leaflet.css": "59d6ea2c23cdcfcc1d238a63d2c81fae8eb5e66ad5a248acc769b26c73828550",
+    "leaflet-2.0.0-beta.6.tgz": "98d00680cb56b08c8f0f051aa7e8e121e14c75af96c52a23173f8df5ac4c2df1"
+  },
+  "patches": [
+    "leaflet.js: removed the sourceMappingURL comment",
+    "leaflet.css: its three font stacks set to Inter, system-ui, sans-serif (its one url() is an inline data: SVG and stays)"
+  ],
+  "shipped_sha256": {
+    "leaflet.js": "d6d97641c4e7c250f3d2ed2d2e762a792a9995413247606bd3a59b20c6d58c7b",
+    "leaflet.css": "5d4f9b0ec15c50f95ee46b2fa9c314e78630d5cbe6c724e57e643bc6d04576c0",
+    "LICENSE": "6cca66c5533df4495348243ab440b889831e1fd4bfc002a2845dd74da12c0b29"
+  }
+}

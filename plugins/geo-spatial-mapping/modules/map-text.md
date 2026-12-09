@@ -91,7 +91,8 @@ Each fact appears in exactly one element. If two say the same thing, it stays in
 6. Revise until no MAP-TEXT WARN fires, then write `elements.title.text` and `subtitle` into the MapSpec.
 
 When the MapSpec has no `elements.title.text` at all, the build draws the message's first sentence tidied (filler, dates and hashtags
-stripped, cut at a dash, colon or parenthesis, Title Case, 60 characters at most). Write the title yourself rather than rely on that.
+stripped, cut at a dash, colon or parenthesis, Title Case, 60 characters at most by dropping whole phrases, never ending on a word that leads
+into more; when no phrase can go cleanly it is kept whole and wrapped). Write the title yourself rather than rely on that.
 
 **Text the person supplies is drawn as written.** The lints still run and are reported; never rewrite supplied text unless asked.
 
@@ -113,6 +114,7 @@ None of them blocks a build or a deliverable, MAP-TEXT-009 included.
 | MAP-TEXT-010 | INFO | Title not Title Case, subtitle not sentence case, ALL CAPS, a trailing period |
 | MAP-TEXT-011 | WARN | A series name, hashtag or production date in the title or subtitle |
 | MAP-TEXT-012 | INFO | A unit or date written two ways across the map's text (*min* and *minute*) |
+| MAP-TEXT-013 | WARN | The title ends on a preposition, article, determiner or a word that leads into more (*... Rise Toward*, *... Live in a Few*): it reads as cut off |
 
 MAP-CART-013 (the title states nothing of the message) still runs; MAP-TEXT-001 replaces MAP-CART-022.
 

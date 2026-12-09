@@ -133,6 +133,14 @@ def layer_item(l, kind: str) -> Item | None:
         own = _short_req(elic, own)                 # the entry's own wording, carried into the layer by the fetch: its short form applies
     req = own or _short_req(elic, _required(elic.get("class"), elic.get("attribution_text")))
     it = Item(org=pub["name"] if pub else str(name), products=[prod] if prod else [], required=req, pub=pub, kind=kind)
+    # 5.22.0 (run day 3, items 7, 8): a source that names OpenStreetMap only after its own words ("Walk times: Valhalla (FOSSGIS) on
+    # OpenStreetMap", "Wikidata venues geocoded by Nominatim (© OpenStreetMap contributors) and Geoapify") was folded into the ground's OSM
+    # credit and its own makers were lost from the footer. Those words now ride along as the layer's own part of the credit, as a declared
+    # provenance.derived_from does: "© OpenStreetMap contributors (walk times by Valhalla (FOSSGIS))".
+    if pub and not pub_decl and not p.get("derived_from") and not esrc.get("publisher") and source:
+        own_words = _own_words(str(source), pub)
+        if own_words:
+            it.via, it.products = own_words, []
     if p.get("derived_from"):                       # made from another organization's data: filed under that organization (spec 3.2.6)
         base = by_key(str(p["derived_from"]))
         if base:
@@ -142,6 +150,40 @@ def layer_item(l, kind: str) -> Item | None:
             if it.required and base["name"].lower().strip("© ") in it.required.lower():
                 pass
     return it
+
+
+_JOINS = r"(?:on|from|via|with|using|by|and|over|of|after)"
+
+
+def _own_words(source: str, pub: dict) -> str | None:
+    """5.22.0: the words a layer's source says of itself before it names `pub` ("Walk times: Valhalla (FOSSGIS)" in "... on
+    OpenStreetMap"), with the publisher's mention taken out and what follows kept ("... Nominatim and Geoapify"); None when the source
+    starts with the publisher, or the words before it are only joining words."""
+    low = source.lower()
+    hits = [(low.find(m.lower()), m) for m in pub.get("match") or [] if m and low.find(m.lower()) >= 0]
+    if not hits:
+        return None
+    i, term = min(hits)
+    head = re.sub(r"[\s(,;:©\-]*(?:\b" + _JOINS + r"\b[\s(,;:©\-]*)*$", "", source[:i], flags=re.I).strip()
+    if len(re.findall(r"[A-Za-z]{2,}", head)) < 2:      # "© OpenStreetMap", "OSM data": the publisher's own credit, not another maker's
+        return None
+    if not re.search(r"\s[A-Z][A-Za-z]", head):           # "Points of interest from OpenStreetMap" names no maker of its own
+        return None
+    # the mention itself: "(© OpenStreetMap contributors)" or "on OpenStreetMap" (a bracketed credit is taken out whole)
+    j = i + len(term)
+    tail = source[j:]
+    opened = source[:i].rstrip(" ©").endswith("(")
+    if opened and ")" in tail:
+        tail = tail[tail.index(")") + 1:]
+    else:
+        tail = re.sub(r"^\s*contributors\b", "", tail, flags=re.I)
+    tail = re.sub(r"^[\s),;.]*", " ", tail).rstrip(" .;,")
+    words = (head + tail).strip()
+    words = re.sub(r"\s{2,}", " ", words).strip(" ,;")
+    m = re.match(r"^([^:]{2,40}):\s*(.+)$", words)        # "Walk times: Valhalla (FOSSGIS)" -> "walk times by Valhalla (FOSSGIS)"
+    if m:
+        words = f"{m.group(1).strip().lower()} by {m.group(2).strip()}"
+    return words or None
 
 
 def basemap_item(b: dict) -> Item | None:
@@ -183,6 +225,22 @@ def items(plan) -> list[Item]:
                 out.append(basemap_item({"entry": mp.library_entry(str(eid)), "kind": "names"}))
             except Exception:  # noqa: BLE001
                 pass
+    # 5.22.0 (run day 4, items 10 to 12): the data layers another render of the same map drew and credited (a camera tour's stops), when the
+    # render whose footer the tour shows did not: the footer kept only the ground's credit and left out the data's own source
+    have = {str(getattr(l, "id", "")) for l in layers}
+    for rec in (((plan.spec or {}).get("elements") or {}).get("source_note") or {}).get("also_layers") or []:
+        if not isinstance(rec, dict) or str(rec.get("id")) in have or not isinstance(rec.get("provenance"), dict):
+            continue
+        entry = {}
+        if rec.get("entry"):
+            try:
+                import map_plan as mp
+                entry = mp.library_entry(str(rec["entry"])) or {}
+            except Exception:  # noqa: BLE001 - the layer's own record is enough to name it
+                entry = {}
+        import types
+        ln = types.SimpleNamespace(id=str(rec.get("id")), role=str(rec.get("role") or "data"), provenance=dict(rec["provenance"]), entry=entry)
+        out.append(layer_item(ln, "context" if ln.role == "context" else "data"))
     return [i for i in out if i]
 
 

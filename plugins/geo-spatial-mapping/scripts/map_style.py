@@ -255,12 +255,116 @@ def mode_tokens(style: Style, brand_tokens_modes: dict, mode: str) -> dict:
         if isinstance(m, dict) and m.get("inherit"):
             m = modes[m["inherit"]]
         return copy.deepcopy(m)
-    return derive_tokens(brand_tokens_modes[mode], style.data.get("derive") or {}, mode)
+    d = style.data.get("derive") or {}
+    if d.get("ground") == "dark":
+        # 5.23.0 (map-types spec T4, the firefly pack): a dark ground in every mode, so a printed sheet is as dark as the page; the brand's
+        # own dark (screen) tokens are the start, a light-only brand's print tokens are darkened (dark_from_light)
+        src = brand_tokens_modes.get(DARK_MODE) or dark_from_light(brand_tokens_modes[mode])
+        if not is_dark(src):
+            src = dark_from_light(src)
+        return derive_tokens(src, d, DARK_MODE)
+    return derive_tokens(brand_tokens_modes[mode], d, mode)
+
+
+DARK_MODE = "screen"            # the brand pack's dark theme (map_plan.THEME_MODES: dark is screen)
+DARK_GROUND_MIN_L = 0.16        # 5.23.0: the OKLab lightness a dark ground never goes under: a very dark grey, never black
+DARK_WATER_DE = 10.0            # 5.23.0: water at least this far (CIELAB delta E) from a dark land and page (MAP-A11Y-006)
+
+
+def dark_ground(style) -> bool:
+    """5.23.0: a pack whose ground is dark whatever the theme (derive.ground: dark, the firefly pack)."""
+    return style is not None and style.palette == "brand-derived" and (style.data.get("derive") or {}).get("ground") == "dark"
+
+
+def dark_ground_asked(spec: dict) -> bool:
+    """5.23.0: whether the MapSpec's pack has a dark ground (map_plan then builds in the dark theme unless a theme is given)."""
+    try:
+        return dark_ground(load(pack_of(spec)))
+    except StyleError:
+        return False                                      # an unknown pack is said where it is resolved (MAP-STYLE-003)
+
+
+def is_dark(t: dict) -> bool:
+    """A token set drawn on a dark ground (its land darker than the middle of the lightness scale), as map_look reads it."""
+    import colorlib as cl
+    g = t.get("land") or t.get("background")
+    return isinstance(g, str) and g.startswith("#") and cl.oklab(g)[0] <= 0.5
+
+
+def dark_from_light(t: dict) -> dict:
+    """5.23.0: a dark token set from a light one when a brand has no dark theme: the ground, land, water, frame and neutrals turned to dark
+    greys (the lightness flipped about the middle and held over DARK_GROUND_MIN_L), labels light on a dark halo; data colours are left to
+    the lightness floor. Deterministic, so the lint recomputes the same colours."""
+    import colorlib as cl
+    out = copy.deepcopy(t)
+
+    def flip(h: str) -> str:
+        L, a, b = cl.oklab(h)
+        return cl.from_oklab(max(DARK_GROUND_MIN_L, min(0.42, 1.0 - L + DARK_GROUND_MIN_L * 0.5)), a * 0.5, b * 0.5)
+    for k in ("background", "land", "water", "frame", "legend_frame", "legend_bg", "no_data"):
+        if isinstance(out.get(k), str):
+            out[k] = flip(out[k])
+    if isinstance(out.get("neutral_ramp"), list):
+        out["neutral_ramp"] = [flip(x) for x in out["neutral_ramp"]]
+    out["label"], out["label_halo"] = t.get("label_halo") or t["background"], out["background"]
+    return out
+
+
+def dark_water(water: str, land: str, ground: str) -> str:
+    """5.23.0: the water of a dark-ground pack: the brand's own dark water when it is DARK_WATER_DE (CIELAB delta E, the MAP-A11Y-006 rule)
+    from both the land and the page; else its hue at a little chroma, at the lightness nearest its own that is (desaturated, a dark blue water
+    is the land's grey and the locator's land does not show)."""
+    import colorlib as cl
+
+    def ok(c):
+        return min(cl.delta_e(c, land), cl.delta_e(c, ground)) >= DARK_WATER_DE
+    if ok(water):
+        return cl.norm_hex(water)
+    L0, a, b = cl.oklab(water)
+    c = (a * a + b * b) ** 0.5
+    ua, ub = (a / c, b / c) if c > 1e-6 else (-0.3, -0.95)          # a grey water turns a little blue, as water reads
+    for ch in (max(c, 0.045), 0.07, 0.1):
+        for dL in sorted((x / 100 for x in range(-20, 21)), key=abs):
+            L = L0 + dL
+            if L < DARK_GROUND_MIN_L - 0.04 or L > 0.5:
+                continue
+            cand = cl.from_oklab(L, ua * ch, ub * ch)
+            if ok(cand):
+                return cand
+    return cl.norm_hex(water)
+
+
+def lift_color(h: str, floor: float | None) -> str:
+    """5.23.0: the colour with its OKLab lightness raised to `floor` (hue kept; chroma eased until the colour is inside sRGB, so the hue does
+    not shift as plain clipping would); unchanged when it is already as light or there is no floor."""
+    import colorlib as cl
+    if floor is None or not isinstance(h, str) or not h.startswith("#"):
+        return h
+    L, a, b = cl.oklab(h)
+    if L >= floor:
+        return cl.norm_hex(h)
+    k = 1.0
+    for _ in range(24):
+        r_, g_, b_ = _oklab_to_linear(floor, a * k, b * k)
+        if min(r_, g_, b_) >= -1e-4 and max(r_, g_, b_) <= 1.0001:
+            break
+        k *= 0.88
+    return cl.from_oklab(floor, a * k, b * k)
+
+
+def _oklab_to_linear(L: float, a: float, b: float) -> tuple[float, float, float]:
+    l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+    return (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
 
 
 def derive_tokens(t: dict, d: dict, mode: str = "print") -> dict:
     """palette: brand-derived. The brand's tokens with a chroma cap on the data colours, the ground and context desaturated, and the ground
-    white or the pack's paper tint (print only: a dark ground keeps the brand's). Deterministic, so the lint recomputes the same colours."""
+    white or the pack's paper tint (print only: a dark ground keeps the brand's). 5.23.0: ground dark (mode_tokens passes the brand's dark
+    tokens) lifts the data colours to `lightness_floor`. Deterministic, so the lint recomputes the same colours."""
     import colorlib as cl
     out = copy.deepcopy(t)
     cap = d.get("chroma_cap")
@@ -297,6 +401,30 @@ def derive_tokens(t: dict, d: dict, mode: str = "print") -> dict:
         out["background"] = g
         out["label_halo"] = g
         out["land"] = g if ground == "white" else tok.get("paper_land", g)
+    if ground == "dark":
+        # 5.23.0 (map-types spec T4): data colours lifted to read as light on the dark ground; the ground itself is held over a very dark
+        # grey (never black), and the labels' halo is the ground
+        floor = d.get("lightness_floor")
+        for key in ("categorical",):
+            if isinstance(out.get(key), list):
+                out[key] = [lift_color(x, floor) for x in out[key]]
+        out["emphasis"] = lift_color(out["emphasis"], floor)
+        if isinstance(out.get("status"), dict):
+            out["status"] = {k: lift_color(v, floor) for k, v in out["status"].items()}
+        import colorlib as cl
+        for key in ("background", "land"):
+            L, a, b = cl.oklab(out[key])
+            if L < DARK_GROUND_MIN_L:
+                out[key] = cl.from_oklab(DARK_GROUND_MIN_L, a, b)
+        out["label_halo"] = out["background"]
+        if isinstance(out.get("water"), str):
+            out["water"] = dark_water(t.get("water") or out["water"], out["land"], out["background"])
+        if isinstance(out.get("categorical"), list) and floor is not None:
+            kept = []                                   # lifting can bring two categories together: as for the chroma cap, one is dropped
+            for c in out["categorical"]:
+                if not kept or min(cl.cvd_min_delta_e(c, k) for k in kept) >= 10.0 or len(kept) + (len(out["categorical"]) - len(kept)) <= 3:
+                    kept.append(c)
+            out["categorical"] = kept
     for k, v in (d.get("tokens") or {}).items():
         out[k] = v
     return out

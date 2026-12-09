@@ -112,6 +112,17 @@
       Object.keys(SHAPES).forEach(function (k) {
         add("gm-shape-" + k, 48, 48, 2, function (g) { g.translate(24, 24); g.fillStyle = "#fff"; g.fill(new Path2D(SHAPES[k])); }, true);
       });
+      // 5.23.0 (map-types spec T2, T5): a chart or an arrow per feature, its own SVG (`_svg`) loaded as the image `_icon` names
+      cfg.layers.forEach(function (d) {
+        if (!d.style || !d.style.svgIcons) return;
+        ((data[d.id] || {}).features || []).forEach(function (f) {
+          var p = f.properties || {}, id = p._icon;
+          if (!id || !p._svg || m.hasImage(id)) return;
+          var im = new Image();
+          im.onload = function () { if (!m.hasImage(id)) m.addImage(id, im, { pixelRatio: 1 }); };
+          im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(p._svg);
+        });
+      });
       add("gm-box", 8, 8, 1, null);                                    // an invisible box: the room a data symbol takes, so names avoid it
       add("gm-dot", 10, 10, 2, function (g) { g.fillStyle = tk.label; g.beginPath(); g.arc(5, 5, 4, 0, 2 * Math.PI); g.fill(); });
       add("gm-dot-capital", 14, 14, 2, function (g) {
@@ -185,11 +196,17 @@
       }
       var m = new maplibregl.Map(opts);
       if (capture && !window.__gmMap) window.__gmMap = m;
-      if (V && mode3d) m.jumpTo({ pitch: V.pitch, bearing: V.bearing });
+      if (V && mode3d) m.jumpTo(open3d(m));
       rotation(m, !!(V && mode3d));
       m.once("render", function () { if (!window.__gmFirstRender) window.__gmFirstRender = Math.round(performance.now()); });   // timing for tests
       images(m);
       m.on("styleimagemissing", function () { images(m); });
+      m.once("idle", function () {                       // 5.23.0: a vector field's densities: tier k from the first zoom + k - 1
+        style.layers.forEach(function (l) {
+          var md = l.metadata || {};
+          if (md["gm:tier"] != null && m.getLayer(l.id)) m.setLayerZoomRange(l.id, Math.max(0, m.getZoom() + md["gm:tier"] - 1), 24);
+        });
+      });
       m.on("error", function (e) {
         var sid = e && e.sourceId;
         if (sid && /^base-/.test(sid)) ctx.banner("tiles-" + sid, "Basemap tiles are not loading. The bundled background is shown; data layers are not affected.");
@@ -203,6 +220,14 @@
       return m;
     }
 
+    // 5.23.0 (cold read of the golden space-time cube): the opening 3D camera; a page that stands tall (a cube) also says where to centre and how
+    // far to step back, so the whole of it is in view once tilted
+    function open3d(m) {
+      var c = { pitch: V.pitch, bearing: V.bearing };
+      if (V.center) c.center = V.center;
+      if (V.zoomOut) c.zoom = Math.max(0, m.getZoom() - V.zoomOut);
+      return c;
+    }
     function rotation(m, on) {
       // rotation and pitch only in 3D: a flat page stays north up
       m.dragRotate[on ? "enable" : "disable"]();
@@ -573,7 +598,7 @@
       // first view fits the data closely
       var cw = cv.clientWidth || 800, pd = cw < 640 ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(cw, cv.clientHeight || 600)))) : cfg.padding;
       map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pd, animate: false, bearing: 0 });
-      if (V && mode3d) map.jumpTo({ pitch: V.pitch, bearing: V.bearing });
+      if (V && mode3d) map.jumpTo(open3d(map));
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };
     E.setView = function (z, lat, lng, pitch, bearing) {
@@ -731,6 +756,7 @@
         var md = l.metadata || {}, f;
         if (md["gm:period"] && md["gm:z"] != null) f = ["all", ["==", ["get", "_z"], md["gm:z"]], ["==", ["get", "_per"], i]];   // 1.12.0: a GeoJSON layer's sets
         else if (md["gm:period"]) f = ["==", ["get", "_per"], i];
+        else if (d.timeMode === "before") f = l.filter ? ["all", l.filter, ["<", ["get", "_t"], i]] : ["all", [">=", ["get", "_t"], 0], ["<", ["get", "_t"], i]];   // 5.23.0: a cube's earlier periods
         else f = l.filter ? ["all", l.filter, tf] : tf;
         maps.forEach(function (m) { if (m.getLayer(l.id)) m.setFilter(l.id, f); });
       });

@@ -1,0 +1,28 @@
+# An intent (5.0.0): a named kind of map. One word in the brief in place of a handful of switches, so the switches that belong together
+# move together. `sets` are the MapSpec keys the intent sets (a default changed by an intent is explained); `needs` and `enrich` are data
+# themes (library/themes.yaml); `outcome` is what the map is for unless the brief says otherwise; `checks_off` are findings that do not
+# apply to this kind of map; `roles` suggests a layer role by geometry. gmap brief --intent <name> reads this file.
+# 5.22.0 (run day 7, item 19; run day 3, item 9): a map whose subject is a picture of the ground: land cover classes, a satellite or aerial
+# picture, night lights. No intent fitted one (terrain adds relief; explore is for pages), and a "land cover" need defaulted to Overture's
+# ground. `needs_if` takes a theme only when the brief's words name it (gmap.py brief), `needs_default` when none does.
+intent: imagery
+says: 'A picture of the ground as the subject: land cover classes, a satellite or aerial picture, night lights; drawn as itself, not shaded as relief.'
+outcome: explain
+sets: {}
+needs: []
+needs_if:
+  land-cover: [land cover, landcover, land use, worldcover, nlcd, forest, forests, cropland, croplands, tree cover, forest loss, vegetation, built-up, wetland, wetlands]
+  satellite-imagery: [satellite, imagery, aerial, orthophoto, sentinel, landsat, naip, ndvi, true colour, true color, false colour, false color, then and now, before and after, picture from space]
+  night-lights-imagery: [night lights, nightlights, lights at night, black marble, viirs, at night]
+needs_default: [satellite-imagery]
+enrich:
+- boundaries-admin
+- places-names
+- water
+roles:
+  raster: raster
+  polygon: polygons
+  line: lines
+  point: points
+checks_off: []
+note: 'A picture is of one time and one sensor: the map names its date or season and its source (Sentinel-2, Landsat, ESA WorldCover 2021); classes keep the producer''s own colours and names.'

@@ -78,7 +78,7 @@ def cost(n_periods: int, sizes: list[str], formats: list[str]) -> dict:
 def check_sizes(sizes: list[str]) -> list[str]:
     bad = [s for s in sizes if s not in SIZES]
     if bad:
-        raise AnimateError(f"unknown animation size(s) {', '.join(bad)}; use square (1080 x 1080) and/or slide (1920 x 1080)")
+        raise AnimateError(f"unknown animation size(s) {', '.join(bad)}; use square (1080 x 1080), portrait (1080 x 1350), slide (1920 x 1080) or auto")
     return sizes
 
 
@@ -755,14 +755,17 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
     import map_brand
     import output_lint
     atlas_dir, out_dir = atlas_folder(atlas_dir), Path(out_dir)
-    sizes = check_sizes(list(sizes))
     formats = [f for f in formats if f in ("gif", "mp4")] or ["gif"]
     if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):
         raise AnimateError("hold is 0.2 to 10 seconds and last_hold at least hold and at most 20")
     specs, meta = specs_of(atlas_dir)
+    import raster_series as rs_                         # 5.22.0 (run day 3, item 9): --sizes auto, and a frame that leaves the map a strip said
+    spec0 = gc.load_mapspec(specs[0])
+    sizes, size_notes = rs_.resolve_sizes(list(sizes), spec0)
+    sizes = check_sizes(sizes)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = stem or str(meta.get("base_id") or atlas_dir.name.replace("-atlas", ""))
-    rep = {"periods": len(specs), "sizes": sizes, "files": [], "findings": [], "notes": []}
+    rep = {"periods": len(specs), "sizes": sizes, "files": [], "findings": rs_.fit_findings(spec0, sizes), "notes": list(size_notes)}
     chart, chart_cur, tl_over, cnotes = load_timeline(timeline, specs, meta, hold, last_hold)
     rep["notes"] += cnotes
     if chart:

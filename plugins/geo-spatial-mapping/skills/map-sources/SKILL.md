@@ -22,7 +22,10 @@ the plugin's own library, so the plugin's fetchers run it unchanged. It names it
 - **It is always the person's source**, never one the plugin supports or vouches for. Say so whenever it is listed or used ("your source").
 - **Never ask for a key.** When a source needs one, `source_add` makes the empty credential file and names it; the person pastes the key in
   their own editor. A key in an address is taken out and never kept (MAP-SRC-004). A key typed into the chat: the `/geo-spatial-mapping:map-credentials` rules.
-- **Public https addresses only.** An internal or VPN server is a service profile (`geo-service-query`), not a source.
+- **Public https addresses, unless the source says it is internal.** An OGC or Esri service on an internal or VPN server is a service
+  profile (`geo-service-query`). Another address on the company network is a source with `network: {public: false, route: device-run,
+  requires_vpn: true}` (5.23.0): it is never sent from the cloud or the data server; `source_test` returns an approved run for the
+  person's computer (give `device_dir=`), and `run_result=` the file that run brought back finishes the test. Its host is withheld.
 - **Terms.** A keyed source: the person's key is their acceptance of that provider's terms. A keyless source is a customization: if the
   person has not made the one acknowledgment, show the statement (`services_status`) and record it only after they say yes
   (`services_acknowledge`). A source with `license.class: licensed` asks its licence in the pop-up (`licence_acknowledge`) before first use.

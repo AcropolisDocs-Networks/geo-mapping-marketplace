@@ -1,6 +1,6 @@
 id: ref.context.world.building.google
 type: context
-rev: 1
+rev: 2
 status: active
 title: Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean)
 summary: Machine-detected building footprints with confidence and Plus Codes across the Global South, including Mexico, as CSV by S2 cell from Google Research;
@@ -52,11 +52,16 @@ distinct_from:
   why: Microsoft covers North America; Google does not
 crs: EPSG:4326
 delivery:
-  mode: user-supplied
-  format: CSV (gzip) per S2 level-6 cell with WKT polygons, chosen from the coverage map on the project page
-  note: Open https://sites.research.google/gr/open-buildings/ (verified 2026-11-04), pick the S2 cells covering the bbox from the download section, download
-    the .csv.gz files, gunzip and read with geo-convert (columns latitude, longitude, area_in_meters, confidence, geometry as WKT, full_plus_code). Supply
-    the merged GeoPackage.
+  mode: fetch
+  route: open-buildings-s2
+  s2_level: 4
+  url_template: https://storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/{token}_buildings.csv.gz
+  format: CSV (gzip) per S2 level-4 cell with WKT polygons
+  note: 'Read for a box: ref_fetch.py fetch ref.context.world.building.google --bbox=W,S,E,N (the data server''s ref_fetch takes bbox=). The S2 level-4
+    cells over the box are worked out here, each cell''s file is read by byte ranges into the shared cache (a cell can be several hundred MB; a bounded
+    part each call, and the next call continues), then the footprints whose centre is in the box are kept as GeoParquet (columns latitude, longitude,
+    area_in_meters, confidence, full_plus_code, dataset). Google''s footprints inside Overture''s buildings are picked out with overture_io''s `dataset`
+    column (Google Open Buildings) instead.'
   columns:
   - latitude
   - longitude
@@ -93,3 +98,7 @@ maintenance:
     date: '2026-11-04'
     note: Verified the project page (HTTP 200, 2026-11-04; CC BY 4.0; coverage excludes North America except Mexico and the Caribbean). Files are chosen
       from the page's download section.
+  - rev: 2
+    date: '2026-12-08'
+    note: 'A fetch route (5.22.0, run day 6, item 19): the v3 files by S2 level-4 cell under storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/,
+      the cells over a box computed by the plugin, read by byte ranges and cut to the box. Not checked live from the cloud session.'

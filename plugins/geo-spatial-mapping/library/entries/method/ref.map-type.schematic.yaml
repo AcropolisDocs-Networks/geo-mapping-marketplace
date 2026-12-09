@@ -1,0 +1,61 @@
+id: ref.map-type.schematic
+type: map-type
+rev: 1
+status: active
+title: Schematic (octilinear network diagram)
+summary: 'A line network redrawn as a diagram: stations and junctions only, every edge at 0, 45 or 90 degrees, the turn order of the lines round
+  each node kept and no crossing added (the schematize op; a metro map, a fibre ring, a transport topology). Not to scale; the inset shows the
+  true geography.'
+tags:
+  use_for:
+  - schematic
+  avoid_for: []
+use_when:
+- The message is about how the lines connect (which lines meet where, how many stops apart), not where the track runs.
+- The network is dense in the middle and sparse at the edges, so a true map crowds the centre.
+avoid_when:
+- The message is about distance, travel time on the ground or what lies near the line (draw the true network).
+- The network has more than about 1,500 stations and junctions, or a node where more than eight lines branch.
+pairs_with: []
+chooses_when:
+  message_type:
+  - configuration
+  - connection
+  data_shape:
+  - line-network
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: schematic
+  role: lines
+  classification:
+    method: categorical
+    field: <the line's name>
+  symbol:
+    parallel: true
+  ops:
+  - op: schematize
+    mode: octilinear
+    spacing: equal
+    line_field: <the line's name>
+    layer: <the stops layer, optional>
+guarded_by:
+- MAP-SCH-001
+- MAP-SCH-002
+- MAP-SCH-003
+- MAP-SCH-004
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesnet.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T8): the schematize op (schematic.py), intent schematic, the stations op added to the stops layer, "Not to scale" and the true-geography inset; the best layout ships with MAP-SCH-002 or 003 when it does not settle.'

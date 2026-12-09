@@ -13,6 +13,14 @@
         ends: [A, "A′"]
         title: "Section A–A′ along the sun's path"
         position: lower-left                            # as elements.figures; w_mm (default 120)
+        vertex_names: [Santiago, Los Andes, Uspallata, Mendoza]   # 5.22.0: one name per point of `line`, set under its tick on the distance axis
+        high_point: true                                # 5.22.0: the highest elevation on the cut, named in metres (high_name: a summit's name)
+        rect_mm: [x, y, w, h]                           # the box's place, measured from the MAP FRAME's top-left corner (not the page's;
+                                                        # from: page measures it from the page), as elements.figures
+
+5.22.0 (run a test map, item 24): the box keeps off the cut. With no rect_mm, a corner where the box would cover the cut on the map, or the place
+at either end of it (where the start's name sits, Santiago), is passed over for one where it covers neither; the notes say which corner it
+took. rect_mm is the person's own place and is kept as given.
 
 The cut is sampled along the WGS84 geodesic at the DEM's own spacing (bilinear). With a sun, the shadow line is the highest sun ray reaching each
 point, worked in the plane of the cut from a run-in past its sunward end (so ridges beyond A still throw their shadow in): exact when the cut
@@ -43,8 +51,24 @@ NICE_VE = (2, 3, 5, 10, 20)
 PT = 0.3528
 
 
+LAST_SHEET: dict = {}                    # 5.22.0: the cut as drawn on the sheet (mm), for the box's placement
+END_CLEAR_MM = 9.0                        # the box keeps this far from either end of the cut, where the end's place name sits
+LINE_CLEAR_MM = 2.0
+
+
 class SectionError(Exception):
     pass
+
+
+def keep_off(line=None):
+    """5.22.0 (run day 8, item 24): the sheet shape a section box must not cover: the cut grown LINE_CLEAR_MM, and a disc of END_CLEAR_MM
+    round each end (the start's place name sits there). None when no cut was drawn."""
+    ln = line if line is not None else LAST_SHEET.get("line")
+    if ln is None or ln.is_empty:
+        return None
+    import shapely
+    c = list(ln.coords)
+    return shapely.union_all([ln.buffer(LINE_CLEAR_MM), shapely.Point(c[0]).buffer(END_CLEAR_MM), shapely.Point(c[-1]).buffer(END_CLEAR_MM)])
 
 
 def bearing(a, b) -> float:
@@ -196,6 +220,9 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     D = prof["length_m"]
     notes: list[str] = []
     pad, title_h, sub_h, axis_h = 3.0, label_pt * 1.25 * PT + 1.6, (label_pt - 1) * 1.25 * PT + 1.2, 6.0
+    vnames = vertex_names(cfg, prof)
+    if vnames:
+        axis_h += (label_pt - 1) * PT * 1.25 + 1.0          # 5.22.0 (run day 8, item 24): a row of the route's place names under the ticks
     plot_w = w_mm - 2 * pad - 9.0                      # 9 mm at the left for the height ticks
     k = plot_w / D                                     # mm per metre, both ways at true scale
     zmin, zmax = float(np.nanmin(z)), float(np.nanmax(z))
@@ -313,6 +340,11 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
         dd += step_d
     for va in (prof.get("vertex_at") or [])[1:-1]:      # 5.5.0: where the line bends, a tick on the ground's base
         out.append(f'<path d="M{sd.num(X(va))} {sd.num(y_base)}v-1.6" stroke="{ink}" stroke-width="0.25" stroke-dasharray="0.4 0.3"/>')
+    if vnames:                                          # 5.22.0 (run day 8, item 24): the bends and ends named under the distance axis
+        row_y = y_base + 1.2 + (label_pt - 2) * PT + 1.0 + (label_pt - 1) * PT
+        svg_v, vnotes = vertex_row(vnames, X, x0, X(D), row_y, label_pt - 1, ink, bg)
+        out.append(svg_v)
+        notes += vnotes
     ends = list(cfg.get("ends") or ["A", "A′"])
     out.append(sd.text(X(0), y_top - 1.0, str(ends[0]), label_pt, ink, weight=700, anchor="start"))
     out.append(sd.text(X(D), y_top - 1.0, str(ends[-1]), label_pt, ink, weight=700, anchor="end"))
@@ -339,9 +371,79 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
         half = tm.width_mm(txt, label_pt - 1, 400) / 2 + 0.5
         lx = min(max(X(d[q]), x0 + half), X(D) - half)          # kept inside the plot, clear of the height ticks
         out.append(sd.text(lx, Y(z[q]) - 1.4, txt, label_pt - 1, ink, anchor="middle", halo=bg, halo_w=0.6))
+    if cfg.get("high_point", True) and ok.any():       # 5.22.0 (run day 8, item 24): the top of the cut named too, not only its low point
+        q = int(np.nanargmax(np.where(ok, z, -np.inf)))
+        name = cfg.get("high_name")
+        txt = (f"{name} " if name else "") + f"{z[q]:,.0f} m"
+        half = tm.width_mm(txt, label_pt - 1, 400) / 2 + 0.5
+        end_w = max(tm.width_mm(str(e_), label_pt, 700) for e_ in ends) + 1.0      # clear of the end letters over the plot's corners
+        lx = min(max(X(d[q]), x0 + half + end_w), X(D) - half - end_w)
+        ly = max(Y(z[q]) - 1.0, y_top - 1.0 + (label_pt - 1) * PT * 0.2)
+        named_near = [lab for lab in (cfg.get("labels") or []) if isinstance(lab, dict) and lab.get("at") is not None]
+        clash = False
+        for lab in named_near:                          # a name set at the summit already says where the top is
+            try:
+                at_, off_ = along_poly(verts, lab["at"]) if verts and len(verts) > 2 else along_cut(a, b, lab["at"])
+            except (KeyError, TypeError, IndexError):
+                continue
+            if off_ <= 1000.0 and abs(X(at_) - lx) < half + tm.width_mm(str(lab.get("text", "")), label_pt - 1, 400) / 2:
+                clash = True
+        if clash:
+            notes.append("section: the top height is not printed; a name set along the cut stands where it would go")
+        else:
+            out.append(sd.text(lx, ly, txt, label_pt - 1, ink, anchor="middle", halo=bg, halo_w=0.6, extra=' data-section="high"'))
+            prof["high_m"] = float(z[q])
     notes.append(f"section: {D / 1000:.1f} km from {ends[0]} to {ends[-1]}, {zmin:,.0f} to {float(np.nanmax(z)):,.0f} m, "
                  + ("true scale" if ve == 1 else f"vertical × {ve:g}") + f", {k * 1000:.2f} mm per km")
     return "".join(out), [0.0, 0.0, round(w_mm, 3), round(H, 3)], notes
+
+
+def vertex_names(cfg: dict, prof: dict) -> list[tuple[float, str]]:
+    """5.22.0 (run day 8, item 24): [(distance along the cut, name)] for elements.section.vertex_names, one name per point of the line (an empty
+    name leaves that point unnamed). A list of another length is matched to the nearest points: {text, at: [lon, lat]} items are set where they
+    fall on the cut (within 1 km of it)."""
+    names = cfg.get("vertex_names")
+    if not names:
+        return []
+    at = list(prof.get("vertex_at") or [0.0, float(prof["length_m"])])
+    out: list[tuple[float, str]] = []
+    if all(isinstance(n, dict) for n in names):
+        verts = prof.get("verts")
+        for n in names:
+            try:
+                d_, off = along_poly(verts, n["at"]) if verts and len(verts) > 2 else along_cut(prof["a"], prof["b"], n["at"])
+            except (KeyError, TypeError, IndexError):
+                continue
+            if off <= 1000.0 and -1.0 <= d_ <= float(prof["length_m"]) + 1.0:
+                out.append((max(0.0, min(float(prof["length_m"]), d_)), str(n.get("text") or "")))
+    elif len(names) == len(at):
+        out = [(float(d_), str(n)) for d_, n in zip(at, names) if n not in (None, "")]
+    else:
+        prof.setdefault("notes", []).append(f"section: vertex_names has {len(names)} names for a line of {len(at)} points; give one per point "
+                                            "(an empty string leaves one unnamed) or {text, at: [lon, lat]} items")
+        return []
+    return sorted([o for o in out if o[1]], key=lambda o: o[0])
+
+
+def vertex_row(names: list[tuple[float, str]], X, x_min: float, x_max: float, y: float, size_pt: float, ink: str, bg: str) -> tuple[str, list[str]]:
+    """5.22.0: the route's names in one row under the distance axis, each centred under its point (the first set from the plot's left edge,
+    the last to its right edge), a name that would touch the one before it left out and said."""
+    out, notes, right = [], [], -1e9
+    for k, (d_, txt) in enumerate(names):
+        w = tm.width_mm(txt, size_pt, 500)
+        x = X(d_)
+        x0_ = min(max(x - w / 2, x_min - 2.0), x_max - w)
+        if k == 0 and d_ <= 1e-6:
+            x0_ = x - 0.5 if x - 0.5 + w <= x_max else x_max - w
+        if k == len(names) - 1 and abs(X(d_) - x_max) < 1e-6:
+            x0_ = x_max - w
+        if x0_ < right + 1.2:
+            notes.append(f"section: the point name '{txt}' is not printed under its tick; it would touch the name before it")
+            continue
+        out.append(f'<path d="M{sd.num(x)} {sd.num(y - size_pt * PT - 1.4)}v0.9" stroke="{ink}" stroke-width="0.2"/>')
+        out.append(sd.text(x0_, y, txt, size_pt, ink, weight=500, anchor="start", halo=bg, halo_w=0.5, extra=' data-section="vertex"'))
+        right = x0_ + w
+    return "".join(out), notes
 
 
 def cut_vertices(cfg: dict, plan) -> list[tuple]:
@@ -402,7 +504,11 @@ def for_map(plan, cfg: dict) -> dict:
     item = {"_svg": inner, "_box": box, "title": str(cfg.get("title") or "Section"), "position": cfg.get("position", "lower-left"),
             "w_mm": box[2], "h_mm": box[3]}
     if cfg.get("rect_mm"):
-        item["rect_mm"] = cfg["rect_mm"]
+        item["rect_mm"] = cfg["rect_mm"]               # from the map frame's top-left corner (from: page measures it from the page)
+        if cfg.get("from"):
+            item["from"] = cfg["from"]
+    else:
+        item["_keep_off"] = True                         # 5.22.0 (run day 8, item 24): placed where it covers neither the cut nor its ends
     return {"figure": item, "line": verts, "ends": ends, "notes": prof["notes"] + notes, "profile": prof}
 
 
@@ -422,6 +528,7 @@ def map_line(plan, frame, verts, ends, t: dict, label_pt: float, to_sheet) -> st
         return ""
     ln = geoms[0]
     ln = max(ln.geoms, key=lambda q: q.length) if ln.geom_type == "MultiLineString" else ln
+    LAST_SHEET["line"] = ln                               # 5.22.0 (run day 8, item 24): the box keeps off the cut and its ends
     c = list(ln.coords)
     out = [f'<g class="gm-section-line"><path d="M{" L".join(f"{sd.num(x)} {sd.num(y)}" for x, y in c)}" fill="none" stroke="{col}" '
            f'stroke-width="0.4" stroke-dasharray="1.6 0.9" stroke-linecap="round"/>']

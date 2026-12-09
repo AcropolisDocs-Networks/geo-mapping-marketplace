@@ -1,0 +1,64 @@
+id: ref.map-type.firefly
+type: map-type
+rev: 1
+status: active
+title: Firefly (glowing data on a dark map)
+summary: Points, lines or areas that glow on a very dark grey ground, the context nearly grey (the firefly style pack, or the glow treatment on any
+  dark map); the glow is a gradient in each symbol's own colour, never a filter.
+tags:
+  use_for:
+  - firefly
+  avoid_for: []
+use_when:
+- The map should evoke a network, a site grid, earthquakes or flight paths seen at night, and draw the eye to where the data is dense.
+- Many points or lines whose pattern matters more than any one feature.
+avoid_when:
+- The map will be printed on an office printer or photocopied; a dark ground eats toner and greys out.
+- The reader must read exact values off the symbols; the glow is mood, size or class colour carries the value.
+- Paper, antique or sketch looks; their packs drop the glow (MAP-STYLE-006).
+pairs_with:
+- ref.public-service.world.earthquake.usgs
+- ref.boundary.world.country.ne50
+chooses_when:
+  message_type:
+  - evoke
+  - glow
+  data_shape:
+  - point-dense
+  - line-network
+  - point-count
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  style:
+    pack: firefly
+  role: points
+  symbol:
+    size: '<2 to 4 pt; the glow adds about 2.4 mm round each>'
+  basemap:
+    treatment: night
+  legend_note: The glow marks where the data is; size or colour shows the values
+  note: 'Any dark map can glow without the pack: theme: dark (or style.look: dark) and style.treatments: {glow: true}. A tile or picture ground
+    under it takes basemap.treatment: night (the provider''s own dark style where it has one, CARTO dark_all; else darkened and desaturated).'
+guarded_by:
+- MAP-STYLE-005
+- MAP-STYLE-006
+- MAP-OUT-019
+- MAP-A11Y-006
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typeslook.py
+  changelog:
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T4): the firefly pack (ground dark, data colours lifted to a lightness floor, context desaturated 0.9) and
+      the glow treatment (glow.py): radial gradients under points, fading passes under lines, inset passes in areas; MapLibre circle-blur and
+      line-blur, Leaflet stacked paths, the event video. No SVG filter.'

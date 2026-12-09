@@ -120,11 +120,21 @@ def layer_patterns(l, frame, t: dict, to_sheet) -> str:
     """The hatch over each patterned class of an area layer, drawn inside the layer's group right after its fills, one group per class marked
     with its class and pattern so the accessibility lint can read back what was drawn (a11y_lint.svg_patterns)."""
     pats = (l.symbol or {}).get("_patterns")
-    if not pats or l.kind != "polygon" or l.cls is None:
+    nd = (l.symbol or {}).get("_nodata_pattern")         # 5.23.0 (fixkeys 5): the unclassed areas hatched (a dasymetric zone with no mask)
+    if not (pats or nd) or l.kind != "polygon" or l.cls is None:
         return ""
     geoms, keep = to_sheet(l.gdf, frame, True)
     assigned = np.asarray(l.cls.assigned)
     out = []
+    if nd:
+        d, url = _pattern_ref(l.id, nd, t["no_data"], t)
+        sel = np.where(keep & (assigned == -1))[0]
+        if url and len(sel):
+            paths = "".join(f'<path d="{p}"/>' for p in (sd.polygon_path(geoms[i]) for i in sel) if p)
+            out.append(f"<defs>{d}</defs>")
+            out.append(f'<g class="gm-pattern" data-layer="{sd.esc(l.id)}" data-class="-1" data-pattern="{nd}" fill="{url}" '
+                       f'stroke="{t["label"]}" stroke-width="0.25" fill-rule="evenodd">{paths}</g>')
+    pats = pats or []
     for ci, name in enumerate(pats):
         if not name or name == "none" or ci >= len(l.colors):
             continue

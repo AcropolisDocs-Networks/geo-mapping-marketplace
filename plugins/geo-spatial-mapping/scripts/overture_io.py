@@ -43,12 +43,14 @@ COLUMNS = ["id", "subtype", "class", "bbox", "geometry"]
 # 1.16.0: the columns a type is read with beyond COLUMNS; `names` comes back as `name` (its primary name). a test map read
 # buildings, roads and piers through DuckDB on S3 (proxy-injected AWS keys broke it) with a "bbox inside the window" filter that dropped the long
 # segments crossing its edge; this reader is anonymous HTTPS and keeps every feature whose bbox meets the window.
-TYPE_COLUMNS = {"building": ["names", "height", "min_height", "num_floors", "min_floor", "roof_shape", "has_parts"],
-                "building_part": ["names", "height", "min_height", "num_floors", "min_floor", "building_id"],
-                "segment": ["names", "subtype", "class"], "infrastructure": ["names", "height"], "water": ["names"], "land": ["names"],
+# 5.22.0 (run day 6, item 19): `sources` (the dataset each feature came from: OpenStreetMap, Microsoft ML Buildings, Google Open Buildings,
+# Esri Community Maps ...) is read for the types a person picks features of by origin; it comes back as `dataset` and `sources`
+TYPE_COLUMNS = {"building": ["names", "height", "min_height", "num_floors", "min_floor", "roof_shape", "has_parts", "sources"],
+                "building_part": ["names", "height", "min_height", "num_floors", "min_floor", "building_id", "sources"],
+                "segment": ["names", "subtype", "class", "sources"], "infrastructure": ["names", "height", "sources"], "water": ["names"], "land": ["names"],
                 # 5.4.0: a place comes back with name, category (its taxonomy's primary), brand, address, locality, region, country, postcode and website;
                 # e-mail addresses, telephone numbers and social accounts are not read
-                "place": ["names", "basic_category", "taxonomy", "confidence", "operating_status", "brand", "addresses", "websites"],
+                "place": ["names", "basic_category", "taxonomy", "confidence", "operating_status", "brand", "addresses", "websites", "sources"],
                 "address": ["country", "postcode", "postal_city", "street", "number", "unit"],
                 "division": ["names", "country", "region", "admin_level", "population", "wikidata", "parent_division_id"],
                 "division_boundary": ["country", "region", "admin_level", "is_land", "is_territorial", "is_disputed"],
@@ -58,6 +60,15 @@ TYPE_COLUMNS = {"building": ["names", "height", "min_height", "num_floors", "min
 
 class CapExceeded(Exception):
     """The window needs more bytes than the cap allows (MAP-GND-003)."""
+
+
+class TimeUp(Exception):
+    """5.22.0 (run day 7, item 21; run day 8, items 22, 24): the call's time is spent before the next file is read. What was read is kept
+    (read_window's checkpoint folder), so the next call continues from there."""
+
+    def __init__(self, message: str, done: int = 0, total: int = 0):
+        super().__init__(message)
+        self.done, self.total = done, total
 
 
 class Refused(Exception):
@@ -253,9 +264,12 @@ def row_groups_in(md, bbox) -> list[int]:
 
 
 def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None, cap_bytes: int = DEFAULT_CAP, footer_dir: Path | None = None,
-                columns=None, files: list[dict] | None = None):
+                columns=None, files: list[dict] | None = None, deadline: float | None = None, checkpoint: Path | None = None):
     """The features of one type whose bbox meets the window, as a GeoDataFrame (EPSG:4326), and what the read cost.
-    -> (gdf, {files, row_groups, bytes, requests})."""
+    -> (gdf, {files, row_groups, bytes, requests}).
+    5.22.0 (run day 7, item 21; run day 8, items 22, 24): `checkpoint` is a folder where each file's rows for this window are kept as they
+    arrive (<file>.parquet), so a read cut off by the call's time limit or the cap continues at the next file; `deadline` (time.monotonic())
+    stops the read with TimeUp before a file is started after it."""
     import geopandas as gpd
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -305,22 +319,48 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
         local = threading.local()
 
         def one(f):
+            if deadline is not None and time.monotonic() > deadline:      # 5.22.0: a footer not started in time is read by the next call
+                return f["key"], None
             if not hasattr(local, "h"):
                 local.h = _http(None)
             return f["key"], footer(f, local.h)
         with cf.ThreadPoolExecutor(max_workers=FOOTER_THREADS) as ex:
             for key, md_ in ex.map(one, need):
-                metas[key] = md_
+                if md_ is not None:
+                    metas[key] = md_
+        if len(metas) < len(need):
+            if len(index) != known:
+                _index_write(footer_dir, typ, index)
+            raise TimeUp(f"the call's time ran out while reading the {typ} files' footers ({len(metas)} of {len(need)} read and kept)",
+                         len(metas), len(need))
+    ck_done = 0
     for f in todo:
         url = BASE_URL + f["key"]
-        md = metas.get(f["key"]) or footer(f, h)
         name = Path(f["key"]).name
+        ck = (checkpoint / f"{name}.parquet") if checkpoint is not None else None
+        if ck is not None and ck.is_file():                      # 5.22.0: this file's rows were read by an earlier call
+            try:
+                t = pq.read_table(ck)
+                ck_done += 1
+                if t.num_rows:
+                    tables.append(t)
+                continue
+            except Exception:  # noqa: BLE001 - a damaged copy is read again
+                pass
+        if deadline is not None and time.monotonic() > deadline:
+            if len(index) != known:
+                _index_write(footer_dir, typ, index)
+            raise TimeUp(f"the call's time ran out after {ck_done + n_files} of {len(todo)} {typ} file(s); what was read is kept",
+                         ck_done + n_files, len(todo))
+        md = metas.get(f["key"]) or footer(f, h)
         if name not in index:
             fb = file_bbox(md)
             if fb:
                 index[name] = fb
         rgs = row_groups_in(md, (W, S, E, N))
         if not rgs:
+            if ck is not None:
+                _keep(ck, None)
             continue
         src = RangeFile(h, url, f["size"], budget, prefix)
         pf = pq.ParquetFile(pa.PythonFile(src, mode="r"), metadata=md)
@@ -335,6 +375,8 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             m = pc.and_(pc.and_(pc.less_equal(pc.struct_field(bb, "xmin"), E), pc.greater_equal(pc.struct_field(bb, "xmax"), W)),
                         pc.and_(pc.less_equal(pc.struct_field(bb, "ymin"), N), pc.greater_equal(pc.struct_field(bb, "ymax"), S)))
             t = t.filter(m)
+        if ck is not None:
+            _keep(ck, t)
         if t.num_rows:
             tables.append(t)
     if len(index) != known:
@@ -347,6 +389,29 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
     geom = shapely.from_wkb(t.column("geometry").to_numpy(zero_copy_only=False))
     data = flat_columns(t)
     return gpd.GeoDataFrame(data, geometry=list(geom), crs="EPSG:4326"), cost
+
+
+def _keep(path: Path, table) -> None:
+    """5.22.0: one file's rows for a window, kept whole or not at all (an empty table when the file had none)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    pq.write_table(table if table is not None else pa.table({"_none": pa.array([], type=pa.int8())}), tmp)
+    tmp.replace(path)
+
+
+def first_dataset(sources) -> tuple[str | None, str | None]:
+    """5.22.0 (run day 6, item 19): (the dataset of a feature's whole geometry, every dataset named once) from Overture's `sources` list.
+    The geometry's source is the one whose `property` is empty (or names the geometry); else the first."""
+    if not sources:
+        return None, None
+    rows = [s for s in sources if isinstance(s, dict)]
+    if not rows:
+        return None, None
+    geo = next((s for s in rows if str(s.get("property") or "") in ("", "/geometry")), rows[0])
+    names = list(dict.fromkeys(str(s.get("dataset")) for s in rows if s.get("dataset")))
+    return (str(geo.get("dataset")) if geo.get("dataset") else None), (";".join(names) or None)
 
 
 def flat_columns(t) -> dict:
@@ -389,6 +454,10 @@ def flat_columns(t) -> dict:
                     data[out] = [(a or {}).get(key) if isinstance(a, dict) else None for a in first]
         elif c == "websites":
             data["website"] = [(x[0] if x else None) for x in t.column(c).to_pylist()]
+        elif c == "sources":                                 # 5.22.0 (run day 6, item 19): Google's footprints inside Overture can be picked out
+            pairs = [first_dataset(x) for x in t.column(c).to_pylist()]
+            data["dataset"] = [a for a, _ in pairs]
+            data["sources"] = [b for _, b in pairs]
         elif pa.types.is_nested(typ):
             continue
         else:
@@ -448,9 +517,17 @@ def tiles_for(bbox, z: int = TILE_ZOOM) -> list[str]:
 
 
 def ground_dir(release: str) -> Path:
+    """5.22.0 (run day 8, items 22, 24): the ground tiles are written to the cache every job shares (gmap_common.shared_cache_root: the
+    person's own folder, or the connected folder in a Cowork VM), keyed by release and z8 quadkey, so three jobs on one place read the
+    60-90 MB once. Tiles an earlier release kept in a job's own folder are still found (find_tile reads cache_roots)."""
     if not RELEASE_RE.match(str(release)):
         raise Refused(f"'{release}' is not an Overture release name (YYYY-MM-DD.N)")
-    return gc.outputs_dir() / "cache" / "ground" / GROUND_PROVIDER / str(release)
+    return gc.shared_cache_root() / "cache" / "ground" / GROUND_PROVIDER / str(release)
+
+
+def partial_dir(release: str, qk: str, typ: str) -> Path:
+    """5.22.0: where one tile's rows are kept file by file while it is read over several calls."""
+    return ground_dir(release) / "_partial" / str(qk) / typ
 
 
 def footers_dir(release: str) -> Path:
@@ -506,9 +583,15 @@ def ground_features(land, water):
     return g[~g.geometry.is_empty]
 
 
-def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_bytes: int = DEFAULT_CAP, files: dict | None = None) -> dict:
-    """Read one z8 tile's land and water into the ground cache (all or nothing). -> {quadkey, path, cached, bytes, features}."""
+def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_bytes: int = DEFAULT_CAP, files: dict | None = None,
+               deadline: float | None = None) -> dict:
+    """Read one z8 tile's land and water into the ground cache. -> {quadkey, path, cached, bytes, features}.
+    5.22.0 (run day 7, item 21; run day 8, items 22, 24): the rows of each file are kept as they arrive (partial_dir), so a tile cut off by
+    the call's time (TimeUp, `deadline`) or by the cap (CapExceeded) continues where it stopped on the next call; the tile itself is still
+    written whole or not at all, and its partial rows are removed once it is."""
     import datetime as dt
+    import shutil
+
     import shapely
     if not QK_RE.match(str(qk)) or len(qk) != TILE_ZOOM:
         raise Refused(f"'{qk}' is not a zoom-{TILE_ZOOM} quadkey (eight digits 0 to 3)")
@@ -522,7 +605,10 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
     reads = {}
     for typ in ("land", "water"):
         fl = (files or {}).get(typ)
-        g, cost = read_window(release, typ, bb, http=h, cap_bytes=max(1, cap_bytes - used), footer_dir=foot, files=fl)
+        if refresh:
+            shutil.rmtree(partial_dir(release, qk, typ), ignore_errors=True)
+        g, cost = read_window(release, typ, bb, http=h, cap_bytes=max(1, cap_bytes - used), footer_dir=foot, files=fl, deadline=deadline,
+                              checkpoint=partial_dir(release, qk, typ))
         used += cost["bytes"]
         reads[typ] = (g, cost)
     g = ground_features(reads["land"][0], reads["water"][0])
@@ -537,6 +623,7 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
            "read": {k: v[1] for k, v in reads.items()}, "read_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     tmp.replace(out)
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    shutil.rmtree(ground_dir(release) / "_partial" / str(qk), ignore_errors=True)
     return {"quadkey": qk, "path": str(out), "cached": False, "bytes": used, "features": len(g)}
 
 

@@ -3,6 +3,8 @@
 
     map_export.py --svg MAP.svg --out DIR --formats pdf,png [--dpi 300]
     map_export.py --animate ATLAS_DIR --out DIR [--sizes square,slide] [--formats gif,mp4] [--hold 1.0] [--last-hold 3.0]
+    map_export.py --animate --spec MAP.yaml --frames 2019.tif 2020.tif ... --out DIR [--labels ...] [--layer ID] [--sizes auto]
+                  (5.22.0: a time-lapse from a series of raster files, no atlas folder written by hand; raster_series.py)
 
 --draw MAP.svg (5.16.0) draws a built map on the screen line by line, as a fast hand with a pen would (drawon.py): paper, pencil guides, the
 shore, the streets, every building outline closed and hatched, then the names written and the furniture last, in under 45 seconds.
@@ -783,7 +785,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="the folder (or file) to write to; 5.11.0 (J22): with --svg it defaults to the SVG's own folder")
     ap.add_argument("--formats", help="pdf,png for --svg (the default); gif,mp4 for --animate (the default)")
     ap.add_argument("--dpi", type=float, default=300)
-    ap.add_argument("--sizes", default="square,slide", help="--animate: square (1080 x 1080) and/or slide (1920 x 1080)")
+    ap.add_argument("--sizes", default="square,slide", help="--animate: square (1080 x 1080), portrait (1080 x 1350) and/or slide (1920 x 1080); 5.22.0: auto, the one that fits the map's box")
     ap.add_argument("--hold", type=float, default=1.0, help="--animate: seconds each period stays on screen")
     ap.add_argument("--last-hold", type=float, default=3.0, help="--animate: seconds the last period stays")
     ap.add_argument("--brand")
@@ -825,6 +827,15 @@ def main(argv=None) -> int:
             print("map_export: --animate --views needs --spec MAP.yaml", file=sys.stderr)
             return gc.EXIT_USAGE
         return va.main([spec, argv[i + 1]] + rest)
+    if "--animate" in argv and "--frames" in argv:  # 5.22.0 (run day 3, item 9): a time-lapse from a series of raster files (raster_series.py)
+        import raster_series as rs
+        rest = [x for x in argv if x != "--animate"]
+        spec = rest.pop(rest.index("--spec") + 1) if "--spec" in rest else None
+        rest = [x for x in rest if x != "--spec"]
+        if not spec:
+            print("map_export: --animate --frames needs --spec MAP.yaml (the map that draws one of the files)", file=sys.stderr)
+            return gc.EXIT_USAGE
+        return rs.main([spec] + rest)
     if "--events" in argv:                     # 1.14.0: its own options (--layer, --time-field, --highlight, --counter, ...)
         import events_anim as ev
         i = argv.index("--events")

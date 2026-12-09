@@ -37,8 +37,16 @@ def graduated_widths(k: int, given=None, look: str = "classic") -> list[float]:
         return w
     import map_look
     lo_, hi_, st_ = map_look.params(look)["grad"]
-    step = min(st_, (hi_ - lo_) / max(k - 1, 1))
-    return [round(lo_ + i * step, 3) for i in range(k)]
+    # 5.23.0 (cold reads of the golden network flow and flow tree: "the five width classes are hard to tell apart, especially 6.0-8.0 versus
+    # 8.0-9.5"): the step is never squeezed below the look's own step to fit its top width (five classes got 0.425 mm steps), and each
+    # width is at least GRAD_CLEAR_RATIO times the one below, so neighbouring classes read apart by eye; the top may pass the look's top
+    out = [float(lo_)]
+    for _i in range(1, k):
+        out.append(max(out[-1] + st_, out[-1] * GRAD_CLEAR_RATIO))
+    return [round(w, 3) for w in out]
+
+
+GRAD_CLEAR_RATIO = 1.3          # 5.23.0: each graduated width at least this much wider than the class below
 
 
 CLASS_DASHES = ("", "1.6 0.8", "0.3 0.7", "2.4 0.7 0.3 0.7", "3.2 1.4", "0.8 0.8")     # 1.4.0: solid, dashed, dotted, dash-dot, long, short
@@ -71,9 +79,14 @@ def after_classes(plan, l) -> None:
         l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
                           "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": w, **({"nodata": True} if it.get("nodata") else {})}
                                     for it in l.legend_block["items"]]}
+    # ---- 5.22.0 (run day 3, item 7; run day 8, items 22, 24): a classed point layer is keyed with its own symbol (a dot for round dots,
+    # its class shapes when it has them), not with the square swatches of an area layer
+    if l.kind == "point" and l.role != "proportional":
+        point_keys(l, sym)
     # ---- 1.4.0 (R2-TREAT): a pack that tells categories apart by pattern as well as tint (blueprint, monochrome)
     c = ly.get("classification") or {}
-    if (getattr(plan, "treatments", None) or {}).get("category_patterns") and l.cls is not None and l.role != "context":
+    import pack_rules                         # 5.23.0 (map-types spec 4): cartogram classes and chart parts patterned under ink and sketch too
+    if pack_rules.wants_patterns(plan, l) and l.cls is not None and l.role != "context":
         if l.kind == "line" and l.legend_block and l.legend_block.get("kind") == "lines" and not sym.get("_widths"):
             dashes = [CLASS_DASHES[i % len(CLASS_DASHES)] for i in range(l.cls.k)]
             sym["_class_dash"] = dashes
@@ -101,3 +114,58 @@ def after_classes(plan, l) -> None:
                         its[i] = {**it, "pattern": pats[i]}
                 l.legend_block = {**l.legend_block, "items": its}
     l.symbol = sym
+
+
+def point_keys(l, sym: dict) -> None:
+    """5.22.0: the rows of a classed point layer's key carry the symbol the map draws (`shape`, `size_mm`), so the print and the page draw
+    each class as that symbol in its colour; the block keeps its kind (classes or categories), its counts and its No data row."""
+    import legend as lg
+    blk = l.legend_block
+    if not isinstance(blk, dict) or blk.get("kind") not in ("classes", "categories") or blk.get("swatch"):
+        return
+    shape = str(sym.get("shape") or "circle").lower()
+    if shape == "none" or shape not in lg.SHAPES:
+        return
+    size = float(sym.get("_size_mm") or float(sym.get("size", 3)) * 0.35)
+    shapes = list(getattr(l, "class_shapes", None) or [])
+    items = []
+    for i, it in enumerate(blk.get("items") or []):
+        shp = shapes[i] if (i < len(shapes) and not it.get("nodata")) else shape
+        items.append({**it, "shape": shp, "size_mm": size})
+    l.legend_block = {**blk, "items": items, "point_keys": True}
+
+
+def rest_key(l, m, tokens: dict, hl: dict | None = None) -> bool:
+    """5.22.0 (run day 8, item 22): a one-symbol layer drawn in two strengths by a `highlight:` (the nearest hospitals at full colour, the
+    rest dimmed) is keyed in both: the layer's row for the highlighted features and a second row, in the dimmed colour, for the rest
+    (`highlight.rest_label` names it, else "Other <label>"). Returns True when the row was added."""
+    blk = l.legend_block
+    if l.cls is not None or not isinstance(blk, dict) or blk.get("kind") not in ("points", "lines", "polygons"):
+        return False
+    items = list(blk.get("items") or [])
+    if len(items) != 1 or m is None or not (0 < int(sum(bool(x) for x in m)) < len(m)):
+        return False
+    import map_look
+    hl = hl or {}
+    rest = (getattr(l, "highlight_rest", None) or {})
+    if rest.get("keep"):
+        return False
+    it = dict(items[0])
+    if hl.get("label"):
+        it["label"] = str(hl["label"])
+    label = str(items[0].get("label") or l.title or l.id)
+    other = dict(items[0])
+    other["label"] = str(hl.get("rest_label") or ("Other " + (label[:1].lower() + label[1:] if not label.isupper() else label)))
+    other["rest"] = True
+    other["opacity"] = round(float(other.get("opacity", 1.0)) * float(rest.get("opacity", map_look.HIGHLIGHT_REST_OPACITY)), 3)
+    if rest.get("neutral"):
+        import map_plan as mp
+        for key in ("fill", "stroke", "color"):
+            if isinstance(other.get(key), str) and other[key].startswith("#"):
+                other[key] = mp.neutral_rest_color(tokens or {}, 0)
+    elif rest.get("dim", True):
+        for key in ("fill", "stroke", "color"):
+            if isinstance(other.get(key), str) and other[key].startswith("#") and len(other[key]) == 7:
+                other[key] = map_look.dim(other[key])
+    l.legend_block = {**blk, "items": [it, other], "rest_row": True}
+    return True

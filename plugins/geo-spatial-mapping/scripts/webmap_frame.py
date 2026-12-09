@@ -37,7 +37,10 @@ PANEL_WIDTH = (320, 440)
 
 DEFAULTS = {
     "preset": "auto",
-    "panel": {"show": "auto", "side": "left", "width": 360, "start": "open", "remember": True, "tabs": list(TABS), "default_tab": "auto"},
+    # 5.23.0 (second cold read of the golden cube: "on phone the legend is hidden, so the cube cannot be decoded"): phone_start half opens a
+    # phone's sheet at half height (the key in view); a cube's page asks for it (space_time.web_edit)
+    "panel": {"show": "auto", "side": "left", "width": 360, "start": "open", "remember": True, "tabs": list(TABS), "default_tab": "auto",
+              "phone_start": "peek"},
     "title_chip": "auto",
     "controls": {"zoom": "auto", "compass": "auto", "dimension": "auto", "fullscreen": "on"},
     "playback": {"show": "auto", "mode": "full", "position": "map", "label": None, "speeds": [0.5, 1, 2, 4], "loop": False, "autoplay": False},
@@ -174,6 +177,8 @@ def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: li
         p["width"] = 360
     if p.get("start") not in ("open", "collapsed"):
         p["start"] = "open"
+    if p.get("phone_start") not in ("peek", "half"):
+        p["phone_start"] = "peek"
 
     pb = fc["playback"]
     pb["on"] = bool(time_on) and _onoff(pb.get("show"), True) and pb.get("mode") != "hidden"
@@ -631,6 +636,18 @@ def sprite() -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs>{syms}</defs></svg>'
 
 
+def courtesy_names(items: list[dict]) -> list[str]:
+    """5.22.0: the courtesy credits (public domain: not required in the corner), each once, as the corner would word them."""
+    out = []
+    for it in items or []:
+        if it.get("required") or not it.get("corner"):
+            continue
+        nm = str(it["corner"]).strip().rstrip(".")
+        if nm and nm not in out:
+            out.append(nm)
+    return out
+
+
 def credits_html(items: list[dict]) -> str:
     """The corner as the page first draws it (every item, in order); frame.js shows the ones that apply and keeps it current."""
     lis = []
@@ -896,7 +913,9 @@ FRAME_CSS = """
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
   .gm-ph .gm-logo,.gm-ph p,#gm-collapse{display:none}
-  .gm-ph h1{font-size:15px;-webkit-line-clamp:1}
+  .gm-ph h1{font-size:15px;-webkit-line-clamp:2}
+  .gm-pfoot .gm-dock .gm-speed{display:none}
+  .gm-pfoot #gm-time-label{min-width:0;font-size:12px}
   .gm-ph-t{display:flex;align-items:center;gap:6px;min-width:0}
   .gm-pfoot{flex-wrap:wrap;row-gap:6px;padding:6px 10px}
   .gm-pfoot .gm-dock{order:-1;flex:1 1 100%;height:44px}
@@ -1057,6 +1076,12 @@ def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes
                 lic.append(row)
     if lic:
         out.append(f'<h2 class="gm-h" id="gm-licences">Data licences</h2><ul class="gm-lic">{"".join(lic)}</ul>')
+    cour = courtesy_names(items)
+    if cour:
+        # 5.22.0 (run day 4, item 10; decision D7): the print map's source line names the public-domain sources and the page's corner does
+        # not; the page says so where the reader looks for the credits
+        out.append(f'<p class="gm-courtesy" id="gm-courtesy">{esc(", ".join(cour))} {"is" if len(cour) == 1 else "are"} in the public domain and '
+                   "need no credit on the map, so the map's corner leaves them out; they are credited here and on the printed map.</p>")
     if notes_lines:
         out.append('<h2 class="gm-h">Notes</h2><div id="gm-notes">' + "".join(f"<p>{esc(x)}</p>" for x in notes_lines) + "</div>")
     made_line = f"{esc(made)} · map made {esc(date)}"

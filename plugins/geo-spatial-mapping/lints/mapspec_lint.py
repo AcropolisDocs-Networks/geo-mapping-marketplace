@@ -33,6 +33,12 @@ def op_layer_refs(layer: dict) -> list[str]:
             v = o.get(k)
             if isinstance(v, str) and v and v not in out:
                 out.append(v)
+        # 5.23.0 (map-types spec T6b, T7): flow_assign routes on `network:`; dasymetric's `mask:` is a layer unless it names the built-up
+        # raster class
+        for k in ("network", "mask"):
+            v = o.get(k)
+            if isinstance(v, str) and v and v not in out and not (k == "mask" and v.lower().replace("_", "-") in ("built-up", "builtup")):
+                out.append(v)
     return out
 
 ELEMENTS = {"title", "legend", "north_arrow", "scale_bar", "graticule", "neatline", "inset_map", "logo", "source_note", "attribution",
@@ -252,7 +258,8 @@ def lint_spec(spec: dict) -> list[dict]:
                 out.append(finding("MAP-SPEC-005", "BLOCK", msg, tpl))
         except lo.LayoutError as ex:
             out.append(finding("MAP-SPEC-005", "BLOCK", str(ex), tpl))
-    elif isinstance(tpl, str) and tpl.startswith("user.template."):          # 5.20.0 (run day 2, platform item 5): a template of the person's own
+    elif isinstance(tpl, str) and (tpl.startswith("user.template.") or "--x" in tpl):
+        # 5.20.0 (run day 2, platform item 5): a template of the person's own; 5.22.0: a template on a larger sheet (a camera tour's renders)
         import layout as lo
         try:
             lo.load_template(tpl)

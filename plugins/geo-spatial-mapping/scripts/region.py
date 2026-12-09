@@ -637,6 +637,87 @@ def admin_by_name(text: str) -> str | None:
     return next(iter(codes))
 
 
+# ---------------------------------------------------------------------------------------------------------------- 5.22.0: a city, a landform
+PLACES = "ne_10m_places.parquet"
+URBAN = "ne_10m_urban_areas.parquet"
+CITY_MIN_POP = 100_000
+CITY_ADMIN_MAX_KM2 = 20_000.0
+LANDFORM_BUFFER_KM = 15.0
+
+
+def city_over_admin(text: str, code: str) -> dict | None:
+    """5.22.0 (run day 3, item 8): "Barcelona" resolved to the province (ES-B). A city that names a small admin-1 area of its own country (a
+    province, not a US state or a large region) is the city: {name, lon, lat, where, source, outline, admin} with its Natural Earth urban
+    area within 5 to 25 km of its centre (by population) as the outline (None when it has none), else None. The area stays one code away
+    (admin: ES-B)."""
+    code = str(code or "").upper()
+    if "-" not in code or code.startswith("US-") or "," in str(text):
+        return None
+    want = _norm(text)
+    try:
+        pl = _basemap(PLACES)
+        a1 = _basemap(ADMIN1)
+    except Exception:  # noqa: BLE001 - without the bundled places, the area stands
+        return None
+    hit = pl[((pl["name"].map(_norm) == want) | (pl["nameascii"].map(_norm) == want)) & (pl["iso_a2"].astype(str).str.upper() == code.split("-")[0])]
+    hit = hit[hit["pop_max"].astype(float) >= CITY_MIN_POP]
+    if not len(hit):
+        return None
+    row = hit.sort_values("pop_max", ascending=False).iloc[0]
+    area = a1[a1["iso_3166_2"].astype(str).str.upper() == code]
+    if len(area):
+        import geopandas as gpd
+        km2 = float(gpd.GeoSeries([area.geometry.iloc[0]], crs="EPSG:4326").to_crs("+proj=cea +datum=WGS84 +units=m").area.iloc[0]) / 1e6
+        if km2 > CITY_ADMIN_MAX_KM2:
+            return None
+    pt = row.geometry
+    outline = None
+    try:
+        ua = _basemap(URBAN)
+        near = ua[ua.intersects(pt.buffer(0.01))]
+        parts = [q for g in near.geometry for q in getattr(g, "geoms", [g])]        # one part of a multi-part urban area: the city's own
+        parts = sorted(parts, key=lambda q: q.distance(pt))
+        if parts:
+            # an urban area can run along a whole coast (Barcelona's reaches Tarragona): the part within a reach that grows with the city
+            km = max(5.0, min(25.0, 6.0 * (float(row["pop_max"]) / 1e6) ** 0.5))
+            outline = parts[0].intersection(_buffer(pt, km))
+            outline = None if outline.is_empty else outline
+    except Exception:  # noqa: BLE001
+        outline = None
+    return {"name": str(row["name"]), "lon": float(pt.x), "lat": float(pt.y), "where": code.split("-")[0], "admin": code, "outline": outline,
+            "source": "Natural Earth populated places and urban areas" if outline is not None else "Natural Earth populated places"}
+
+
+def _country_of(qual: str) -> str | None:
+    """The ISO alpha-2 country a qualifier after a comma names ("Japan", "JP", "US-WA" -> US), else None."""
+    q = str(qual or "").strip()
+    if re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z0-9]{1,3})?", q):
+        return q.split("-")[0].upper()
+    if _norm(q) in COUNTRY_WORDS or us_state_code(q):
+        return "US"
+    try:
+        code = admin_by_name(q)
+    except RegionError:
+        return None
+    return code.split("-")[0] if code else None
+
+
+def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None:
+    """5.22.0 (run day 5, item 14): a peak or another landform by name and country ("Mount Fuji, Japan") from GeoNames' class T features
+    (landform.py), or None. A name with no country is not looked up (each country's file is read on its own)."""
+    parts = [p.strip() for p in str(text).split(",") if p.strip()]
+    if len(parts) != 2:
+        return None
+    cc = _country_of(parts[1])
+    if not cc:
+        return None
+    try:
+        import landform
+        return landform.find(parts[0], cc, fetch=fetch and os.environ.get("GMAP_OFFLINE") != "1" or opener is not None, opener=opener)
+    except Exception:  # noqa: BLE001 - no GeoNames here: the error below asks for another form
+        return None
+
+
 # ---------------------------------------------------------------------------------------------------------------- resolving
 def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     """One region block (or a string: a place name or an admin code) -> Region."""
@@ -661,19 +742,25 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         sources.append("Natural Earth 1:110m countries")
         name, definition = cont, f"the countries of {cont} (Natural Earth), within its usual frame"
         notes.append(f"region '{cont}': {definition}")
+    city = None
     if "place" in block and find_place(str(block["place"]), base) is None:
         code = admin_by_name(str(block["place"]))           # 4.0.3: "Arizona", "Kenya", "Bavaria": the area, not a town of that name
-        if code is not None:
+        city = city_over_admin(str(block["place"]), code) if code else None
+        if code is not None and city is None:
             block = {**{k: v for k, v in block.items() if k != "place"}, "admin": code}
     if "place" in block:
         r = find_place(str(block["place"]), base)
-        town = None
+        town = city                                         # 5.22.0: a city named like its province (Barcelona) is the city
         if r is None:
             county = county_place(str(block["place"]))     # 4.0.3: "Maricopa County, Arizona", "Orleans Parish", "04013"
-        if r is None and county is None:
+        if r is None and county is None and town is None:
             town = town_place(str(block["place"]))         # 4.0.0 (GSC M-3): a town or city by name (GeoNames), framed with buffer_km
         if r is None and county is None and town is None and "," in str(block["place"]):
             county = county_place(str(block["place"]), need_word=False)   # "Yavapai, AZ" when no town has that name (with its state only)
+        if r is None and county is None and town is None:
+            lf = landform_place(str(block["place"]))       # 5.22.0 (run day 5, item 14): "Mount Fuji, Japan" was MAP-REG-001
+            if lf is not None:
+                town = {**lf, "where": lf["country"], "landform": True}
         if county is not None:
             name, definition = county["label"], f"{county['names'][0]} ({county['in']}, US Census counties)"
             block = {**{k: v for k, v in block.items() if k != "place"}, "admin2": {"in": county["in"], "names": county["names"]}}
@@ -682,7 +769,8 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
             raise RegionError(f"no named region '{block['place']}' in the gazetteer, and no single town of that name in GeoNames"
                               + (f" (did you mean {', '.join(near)}?)" if near else "")
                               + "; add it to .geo-mapping/regions.yaml, give admin: codes, name the town with its state or country "
-                                "(\"Bellevue, US-WA\"), or name a US county with its state (\"Maricopa County, AZ\")")
+                                "(\"Bellevue, US-WA\"), name a peak or another landform with its country (\"Mount Fuji, Japan\"), or name a US "
+                                "county with its state (\"Maricopa County, AZ\")")
     outline = None
     if "place" in block and town is not None and str(town.get("where") or "").startswith("US-"):
         outline = us_place_outline(town["name"], str(town["where"])[3:])
@@ -694,6 +782,24 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         definition = f"the town of {town['name']} ({town['where']}, US Census place outline)"
         members.append(town["name"])
         notes.append(f"region '{name}': {definition}")
+    elif "place" in block and town is not None and town.get("outline") is not None:
+        # 5.22.0 (run day 3, item 8): a city named like its province is framed by its urban area; the province is one code away
+        geoms.append(town["outline"])
+        sources.append(town["source"])
+        name = town["name"]
+        definition = f"the city of {town['name']} ({town['where']}, Natural Earth urban area); the province of that name is admin: {town['admin']}"
+        members.append(town["name"])
+        notes.append(f"region '{name}': {definition}")
+    elif "place" in block and town is not None and town.get("landform"):
+        from shapely.geometry import Point
+        geoms.append(Point(town["lon"], town["lat"]))
+        sources.append(town["source"])
+        name = town["name"]
+        el = f", {town['elevation']:,.0f} m" if town.get("elevation") is not None else ""
+        definition = f"{town['name']} ({town['country']}, GeoNames {town['code']}{el})"
+        members.append(town["name"])
+        block = {**block, "buffer_km": block.get("buffer_km") or LANDFORM_BUFFER_KM}
+        notes.append(f"region '{name}': {definition}, framed {float(block['buffer_km']):g} km around it")
     elif "place" in block and town is not None:
         from shapely.geometry import Point
         geoms.append(Point(town["lon"], town["lat"]))

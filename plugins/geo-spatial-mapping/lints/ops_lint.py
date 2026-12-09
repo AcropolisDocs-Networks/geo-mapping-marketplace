@@ -43,12 +43,13 @@ OP_NAMES = ("buffer", "centroid", "representative_point", "clip", "intersect", "
             "water",                                                            # 5.10.0: water from a water index
             "class_share",                                                      # 5.12.0 (B4): the share of each class in each area
             "junctions", "orientation",                                         # 5.20.0 (run a test map, item 8): the ops a test map did by hand
-            "cartogram")                                                        # 5.21.0 (map-types spec T1)
+            "cartogram",                                                        # 5.21.0 (map-types spec T1)
+            "interpolate", "vector_field", "flow_assign", "flow_tree", "dasymetric")    # 5.23.0 (map-types spec T3, T5, T6b, T6c, T7)
 ZONAL_STATS = ("sum", "mean", "min", "max", "count", "majority", "median", "std")
 NEEDS_LAYER = ("clip", "intersect", "intersection", "union", "difference", "symmetric_difference", "spatial_join", "nearest", "count_in", "sum_in",
                "population_covered", "coverage_share", "split_by", "reconcile")
 MASSING_FORMS = ("solid", "courtyard", "stepped", "raked")
-NEEDS_VALUE = ("sum_in", "population_covered", "coverage_share", "cartogram")
+NEEDS_VALUE = ("sum_in", "population_covered", "coverage_share", "cartogram", "interpolate", "dasymetric")
 
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
@@ -155,6 +156,8 @@ def lint_ops_spec(ops) -> list[dict]:
             if o.get("value") and RATE_HINT.search(str(o["value"])) and not RAW_COUNT_HINT.search(str(o["value"])):
                 out.append(finding("MAP-OPS-034", "WARN", f"ops[{i}] (cartogram): '{o['value']}' reads like a rate or share; an area's size should show an "
                                    "amount (people, subscribers, sales), and a rate is a choropleth's colour on top of it", o["value"]))
+        out += _lint_map_type_op(i, name, o)            # 5.23.0 (map-types spec T3 to T7)
+        out += _schematic_cube_checks(i, name, o)      # 5.23.0 (map-types spec T8, T9)
         if name == "buffer" and o.get("distance") is None and not o.get("rings"):
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (buffer) needs `distance` (or `rings`) with units", name))
         if name == "grid" and o.get("size") is None and str(o.get("shape", "square")) != "hex":
@@ -191,3 +194,55 @@ def lint_ops_spec(ops) -> list[dict]:
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (geocode) needs `address:` (the column, or street, city, state, zip) and `purpose: sites | venues | businesses` "
                                                    "(private individuals' addresses are never geocoded, MAP-SVC-035)", name))
     return sorted(out, key=lambda f: (SEV_ORDER[f["severity"]], f["id"]))
+
+
+# 5.23.0 (map-types spec T8, T9): the schematic and the space-time cube.
+OP_NAMES = OP_NAMES + ("schematize", "space_time_bins")
+OP_NAMES = OP_NAMES + ("flow_ends",)                 # 5.23.0 (cold reads of the golden flow maps): a flow layer's origin and destinations
+STC_UNITS = ("auto", "hour", "day", "week", "month", "quarter", "year")
+
+
+def _schematic_cube_checks(i: int, name: str, o: dict) -> list[dict]:
+    out = []
+    if name == "schematize":
+        if str(o.get("mode") or "octilinear").lower() != "octilinear":
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (schematize) mode is octilinear (edges at 0, 45 and 90 degrees), not '{o.get('mode')}'", name))
+        if str(o.get("spacing") or "equal").lower() not in ("equal", "proportional"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (schematize) spacing is equal or proportional, not '{o.get('spacing')}'", name))
+        if str(o.get("output") or "lines").lower() not in ("lines", "stations"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (schematize) output is lines or stations, not '{o.get('output')}'", name))
+        elif str(o.get("output") or "lines").lower() == "stations" and not o.get("layer"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (schematize, output: stations) needs `layer:` naming the lines the stations stand on", name))
+    if name == "space_time_bins":
+        if not o.get("time_field"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (space_time_bins) needs time_field: the column that says when each event happened", name))
+        if str(o.get("unit") or "auto").lower() not in STC_UNITS:
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (space_time_bins) unit is one of {', '.join(STC_UNITS)}, not '{o.get('unit')}'", name))
+        if str(o.get("agg") or "count").lower() != "count" and not o.get("value"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (space_time_bins) agg {o.get('agg')} needs value: the field it aggregates", name))
+        if str(o.get("grid") or "h3").lower() == "square" and o.get("size") is None:
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (space_time_bins, grid: square) needs size with units", name))
+    return out
+
+
+def _lint_map_type_op(i: int, name: str, o: dict) -> list[dict]:
+    """5.23.0 (map-types spec T3, T5, T6b, T6c, T7): the new ops' parameters, checked before any data is read (MAP-OPS-008)."""
+    out = []
+    if name == "interpolate":
+        meth = str(o.get("method") or "idw").lower()
+        if meth not in ("idw", "linear", "rbf"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (interpolate) method is idw, linear or rbf, not '{meth}'"
+                               + (" (kriging is not offered: it needs a variogram a person must judge)" if meth.startswith("krig") else ""), name))
+        if str(o.get("as") or "bands").lower() not in ("bands", "lines", "raster"):
+            out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (interpolate) as is bands, lines or raster, not '{o.get('as')}'", name))
+    if name == "vector_field" and not ((o.get("u") and o.get("v")) or (o.get("speed") and o.get("direction")) or (o.get("u_raster") and o.get("v_raster"))):
+        out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (vector_field) needs u and v, speed and direction, or u_raster and v_raster", name))
+    if name == "vector_field" and o.get("direction_is") not in (None, "from", "to"):
+        out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (vector_field) direction_is is from or to", name))
+    if name in ("flow_assign", "flow_tree") and not ((o.get("to_x") and o.get("to_y")) or o.get("to_id")):
+        out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] ({name}) needs the destination: to_x and to_y (longitude and latitude columns), or to_id with layer and id_field", name))
+    if name == "flow_assign" and not o.get("network"):
+        out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (flow_assign) needs network: the id of the line layer the pairs are routed on", name))
+    if name == "dasymetric" and not (o.get("mask") or o.get("mask_raster")):
+        out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] (dasymetric) needs mask: built-up, buildings or a polygon layer's id (or mask_raster)", name))
+    return out

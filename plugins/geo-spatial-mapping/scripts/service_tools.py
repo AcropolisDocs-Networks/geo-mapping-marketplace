@@ -744,7 +744,7 @@ def catalog_search(query: str, sources: str = "auto", bbox: str = "", limit: int
 
 @guarded
 def geocode_file(file: str, address: str, purpose: str, provider: str = "census", country: str = "us", terms_acknowledged: bool = False, output_format: str = "gpkg", id_column: str = "",
-                 http=None, transport=None) -> dict:
+                 http=None, transport=None, credential: str = "", store=None) -> dict:
     """Geocode a table file (CSV, TSV, XLSX) of site, venue or business addresses into a points file in the working folder. Returns counts, match rate, unmatched ids and paths, never the rows."""
     import geocode as gcd
     p = Path(file).expanduser()
@@ -754,7 +754,8 @@ def geocode_file(file: str, address: str, purpose: str, provider: str = "census"
         return fail("usage", "MAP-SVC-001", "geocode takes a CSV, TSV or XLSX table of addresses")
     out = outdir("geocode") / f"{sq.slug(p.stem)}.{'geojson' if output_format == 'geojson' else 'gpkg'}"
     try:
-        res = gcd.run_file(p, address, out, provider, purpose or None, country, bool(terms_acknowledged), http=http, transport=transport, resolver=RESOLVER, id_col=id_column or None)
+        res = gcd.run_file(p, address, out, provider, purpose or None, country, bool(terms_acknowledged), http=http, transport=transport, resolver=RESOLVER, id_col=id_column or None,
+                           credential=credential or None, store=store or (cred_store() if str(provider).lower() == "geoapify" else None))
     except gcd.GeocodeRefused as e:
         return {"ok": False, "error_kind": "lint", "findings": e.findings}
     except gcd.GeocodeError as e:
@@ -777,6 +778,25 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
         pre: list = []                       # 5.14.0: an area is entered at its edge while the edge points fit the provider's cap
         origins = iso.read_origins(Path(file).expanduser() if file else None, layer=layer or None, id_field=id_column or None, points=pts, names=nms,
                                    edge_budget=iso.edge_budget_for(prov, bool(valhalla_url)), notes=pre)
+        cap = iso.batch_cap(prov, bool(valhalla_url))
+        if cap and len(origins) > cap:
+            # 5.22.0 (run day 6, item 18): more origins than a run takes go in runs of the cap, in one tool call that continues on the next
+            import hashlib as _hl0
+            key = _hl0.sha256(";".join(f"{o['id']}@{o['lon']:.5f},{o['lat']:.5f}" for o in origins).encode("utf-8")).hexdigest()[:6]
+            mins_ = "-".join(str(m) for m in iso.parse_minutes(minutes))
+            outp = outdir("isochrones") / f"{sq.slug(f'{mode}-{mins_}min-{len(origins)}-origins')}-{key}.gpkg"
+            gdf, rep = iso.run_batched(origins, mode, minutes, prov, outp, valhalla_url=valhalla_url or None, dissolve=bool(dissolve), nested=bool(nested),
+                                       terms_acknowledged=bool(terms_acknowledged), credential=credential or None, http=http, transport=transport,
+                                       resolver=RESOLVER, store=store)
+            rep["findings"] = pre + list(rep.get("findings") or [])
+            if gdf is None:
+                return {"ok": True, "done": False, "batches": rep["batches"], "batches_done": rep["batches_done"], "origins": len(origins),
+                        "next": "call isochrone again with the same arguments: " + rep["next"], "findings": rep["findings"]}
+            out, rec = iso.write(gdf, rep, outp)
+            return {"ok": True, "done": True, "result": str(out), "record": str(rec), "layer": "isochrones", "features": len(gdf), "mode": mode,
+                    "provider": rep.get("provider"), "minutes": rep.get("minutes"), "origins": len(origins), "batches": rep["batches"],
+                    "skipped": rep.get("skipped"), "attribution": rep.get("attribution"),
+                    "bbox": [round(v, 6) for v in gdf.total_bounds.tolist()] if len(gdf) else None, "findings": rep["findings"]}
         gdf, rep = iso.run(origins, mode, minutes, prov, terms_acknowledged=bool(terms_acknowledged), valhalla_url=valhalla_url or None, credential=credential or None,
                            gtfs_path=Path(gtfs_feed).expanduser() if gtfs_feed else None, date=_dt.date.fromisoformat(date) if date else None, depart=depart,
                            window=int(window), step=int(step), dissolve=bool(dissolve), nested=bool(nested), http=http, transport=transport, resolver=RESOLVER, store=store)
@@ -873,11 +893,17 @@ def credentials_audit(folder: str = "", store=None) -> dict:
     return _cred_result(cr.audit(store or cred_store(), Path(folder).expanduser() if folder else None))
 
 
-def library_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool = False, store=None, http=None) -> dict:
-    """A library entry fetched on the person's computer: a registered credential is added at send time; GET only, public addresses, capped."""
+def library_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool = False, store=None, http=None, bbox: str = "") -> dict:
+    """A library entry fetched on the person's computer: a registered credential is added at send time; GET only, public addresses, capped.
+    5.22.0: an entry with a fetch route (OS Downloads, Who's On First by country, Google Open Buildings by box) takes bbox= and continues
+    across calls (done, next)."""
     import ref_fetch as rf
     try:
         h = http or oh.SafeHTTP(resolver=RESOLVER, limits={"timeout_s": 120, "max_bytes": oh.CEILING["max_bytes"], "retries": 1})
+        e_ = rf.find_entry(entry_id)
+        if (e_.get("delivery") or {}).get("route"):
+            bb = [float(v) for v in str(bbox).split(",")] if str(bbox or "").strip() else None
+            return {"ok": True, **rf.fetch_route(e_, variant=variant or None, bbox=bb, refresh=bool(refresh), http=h)}
         res = rf.fetch_entry(entry_id, variant or None, level or None, bool(refresh), http=h, store=store)
     except rf.FetchError as e:
         kind = {gc.EXIT_USAGE: "usage", gc.EXIT_LINT: "lint", gc.EXIT_REFUSED: "refused", gc.EXIT_SERVICE: "service"}.get(e.code, "service")
@@ -1285,6 +1311,8 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
             src = ({"type": "osm", "query": query, **({"bbox": b} if b else {})} if query else {"type": "osm", "tags": tl, "bbox": b})
             if isinstance(r, dict):
                 r.setdefault("path", str(dest))
+                if cache != dest:                         # 5.22.0 (run day 5, items 13, 14): the second copy is said, with why
+                    r["also_kept_as"] = {"file": cache.name, "why": "the name a MapSpec `source: {type: osm, tags, bbox}` looks for"}
                 r["source"] = src
                 r["file_source"] = {"type": "file", "path": str(dest)}
         except (ValueError, OSError):
@@ -1505,7 +1533,32 @@ def vm_mount_of(folder: Path) -> tuple[Path, bool]:
             continue
         if best is None or len(root.parts) > len(best.parts):
             best = root
-    return (best, False) if best is not None else (f, True)
+    if best is not None:
+        return best, False
+    # 5.22.0 (run day 8, items 20, 21; run day 5, items 13, 14): with no roots, the job folder was taken as the connected folder
+    # ($HOME/mnt/job-static/...). A script run in the Cowork VM leaves .geo-mapping/connected-folder.json in the folder the person connected
+    # (gmap_common.note_vm_mount): the innermost such folder holding the work folder is the mount. Without one, the outermost folder above the
+    # work folder that has a .geo-mapping of its own (the project's, which every job below it shares) is the better guess, still said assumed.
+    marked, project = None, None
+    try:
+        home = Path.home().resolve()
+    except (OSError, RuntimeError):
+        home = None
+    cur = f
+    for _ in range(10):
+        if home is not None and cur == home:
+            break
+        if (cur / gc.WORKDIR_NAME / gc.VM_MOUNT_MARKER).is_file():
+            marked = cur
+            break
+        if cur != f and (cur / gc.WORKDIR_NAME).is_dir():
+            project = cur
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    if marked is not None:
+        return marked, False
+    return (project, True) if project is not None else (f, True)
 
 
 def in_work_folder(work_folder: str, fn, *a, **k) -> dict:
@@ -1598,11 +1651,43 @@ def earthdata_nightlights_tool(bbox: str = "", year: int = 0, out: str = "", con
 
 
 # ---------------------------------------------------------------------------------------------------------------- 3.2.0: a library entry's own request
-def _kv(text: str) -> dict:
-    out = {}
-    for piece in [x for x in str(text or "").split(",") if "=" in x]:
-        k, _, v = piece.partition("=")
-        out[k.strip()] = v.strip()
+_KEY = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_.:-]*\s*=")
+
+
+def _kv(text) -> dict:
+    """k=v pairs, comma-separated. 5.22.0 (run day 3, item 7): a value may hold commas (an address: text=1 Main St, Phoenix, AZ): a piece
+    that does not start with a name and = belongs to the value before it; a value in double quotes is taken whole; a JSON object or a dict
+    is taken as it is."""
+    if isinstance(text, dict):
+        return {str(k): str(v) for k, v in text.items()}
+    t = str(text or "").strip()
+    if t.startswith("{"):
+        try:
+            d = json.loads(t)
+            if isinstance(d, dict):
+                return {str(k): str(v) for k, v in d.items()}
+        except ValueError:
+            pass
+    pieces, buf, quote = [], "", False
+    for ch in t:
+        if ch == '"':
+            quote = not quote
+            continue
+        if ch == "," and not quote:
+            pieces.append(buf)
+            buf = ""
+            continue
+        buf += ch
+    pieces.append(buf)
+    out: dict = {}
+    last = None
+    for piece in pieces:
+        if _KEY.match(piece):
+            k, _, v = piece.partition("=")
+            last = k.strip()
+            out[last] = v.strip()
+        elif last is not None and piece.strip():
+            out[last] = out[last] + "," + piece.rstrip()
     return out
 
 
@@ -1657,10 +1742,46 @@ def _src(res: dict) -> dict:
 
 def source_add_tool(entry=None, from_url: str = "", type_: str = "", answers=None, replace: bool = False, confirm_host: str = "", store=None, portal: str = "",
                     name: str = "", http=None) -> dict:
-    import user_sources as us
     if str(portal or "").strip():                       # 5.1.0: a whole portal (a Hub site, a CKAN, Socrata or OpenDataSoft catalog, an ArcGIS Server) as a catalog of the person's own
         import catalogs
-        return catalogs.add_portal(str(portal).strip(), confirm_host, name or None, http=http)
+        return mirror_sources(catalogs.add_portal(str(portal).strip(), confirm_host, name or None, http=http))
+    return mirror_sources(_source_add(entry, from_url, type_, answers, replace, confirm_host, store))
+
+
+def mirror_sources(res: dict, folder: str | None = None) -> dict:
+    """5.22.0 (run day 6, item 17): a source or portal saved in the person's own folder on the computer was not seen by the Cowork VM's shell,
+    which reads its connected folder. After a save, the person's sources (catalogs.yaml and entries/) are copied into the connected folder's
+    .geo-mapping/sources (the folder the app shares, or the one a call named), the place gmap_common.user_sources_dir() is in the VM; the
+    answer says where. Nothing is copied when no folder is known or it is the same place."""
+    import shutil
+    if not isinstance(res, dict) or res.get("ok") is False:
+        return res
+    named = folder or default_work_folder() or next(iter(ROOTS.get("folders") or []), "")
+    if not named or not Path(named).is_dir():
+        return res
+    mount, _assumed = vm_mount_of(Path(named))
+    src = gc.user_sources_dir()
+    dest = Path(mount) / gc.WORKDIR_NAME / "sources"
+    try:
+        if not src.is_dir() or dest.resolve() == src.resolve():
+            return res
+        dest.mkdir(parents=True, exist_ok=True)
+        if (src / "catalogs.yaml").is_file():
+            import yaml
+            mine = yaml.safe_load((src / "catalogs.yaml").read_text(encoding="utf-8")) or {}
+            theirs = (yaml.safe_load((dest / "catalogs.yaml").read_text(encoding="utf-8")) or {}) if (dest / "catalogs.yaml").is_file() else {}
+            rows = {**(theirs.get("catalogs") or {}), **(mine.get("catalogs") or {})}
+            (dest / "catalogs.yaml").write_text(yaml.safe_dump({**theirs, **mine, "catalogs": rows}, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        if (src / "entries").is_dir():
+            shutil.copytree(src / "entries", dest / "entries", dirs_exist_ok=True)
+    except (OSError, ValueError) as ex:
+        return {**res, "also_saved_to_failed": f"{dest}: {type(ex).__name__}"}
+    return {**res, "also_saved_to": str(dest), "vm_path": f"$HOME/mnt/{Path(mount).name}/{gc.WORKDIR_NAME}/sources",
+            "also_saved_why": "the Cowork VM's shell reads your sources from the connected folder"}
+
+
+def _source_add(entry, from_url, type_, answers, replace, confirm_host, store) -> dict:
+    import user_sources as us
     if isinstance(entry, str) and entry.strip():
         try:
             import yaml
@@ -1676,10 +1797,10 @@ def source_add_tool(entry=None, from_url: str = "", type_: str = "", answers=Non
                        confirm_host, store=store or cred_store()))
 
 
-def source_test_tool(entry_id: str, confirm_host: str = "", params: str = "", http=None, store=None) -> dict:
+def source_test_tool(entry_id: str, confirm_host: str = "", params: str = "", http=None, store=None, device_dir: str = "", run_result: str = "") -> dict:
     import user_sources as us
     h = http or oh.SafeHTTP(resolver=RESOLVER, limits={"timeout_s": 60, "max_bytes": oh.CEILING["max_bytes"], "retries": 1})
-    return _src(us.test(entry_id, confirm_host, _kv(params), http=h, store=store or cred_store()))
+    return _src(us.test(entry_id, confirm_host, _kv(params), http=h, store=store or cred_store(), device_dir=device_dir, run_result=run_result))
 
 
 def source_list_tool(include_drafts: bool = True, store=None) -> dict:

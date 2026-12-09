@@ -359,9 +359,15 @@ def check_009(plan, report) -> list[dict]:
     outcome = str(((getattr(plan, "spec", None) or {}).get("outcome")) or "")
     for lid, (n_out, n) in ((report or {}).get("subject_outside") or {}).items():
         # 5.21.7 (run day 8, item 22): an explore page set to a box on purpose (Reykjanes of all Iceland's towns) pans to the rest; a note there
-        sev = "BLOCK" if outcome == "inventory" else ("INFO" if outcome == "explore" and _set_frame(plan) else "WARN")
-        out.append(finding("MAP-CART-009", sev, f"layer '{lid}': {n_out} of its {n} points fall outside the map frame and are not drawn; widen the extent "
-                           "(or extent: {mode: fit_layers}) so the map shows what it says it shows", {"layer": lid, "outside": n_out, "of": n}))
+        # 5.22.0 (run day 5, items 13 and 14): a frame the MapSpec sets (extent: bbox, the person's own box) leaves the rest out on purpose; 65 of
+        # 79 points outside it warned on every draft. Said as a note there (the map's small print should say so); an inventory still BLOCKs
+        sev = "BLOCK" if outcome == "inventory" else ("INFO" if _set_frame(plan) else "WARN")
+        msg = (f"layer '{lid}': {n_out} of its {n} points fall outside the map frame and are not drawn; widen the extent "
+               "(or extent: {mode: fit_layers}) so the map shows what it says it shows")
+        if sev == "INFO":
+            msg = (f"layer '{lid}': {n_out} of its {n} points fall outside the frame the MapSpec sets (extent bbox) and are not drawn; say so in "
+                   "the note if the reader would expect them")
+        out.append(finding("MAP-CART-009", sev, msg, {"layer": lid, "outside": n_out, "of": n}))
     return out
 
 
@@ -561,8 +567,9 @@ def check_015(plan) -> list[dict]:
     out = []
     t = plan.tokens
     ui = {t[k].upper(): k for k in UI_TOKENS if isinstance(t.get(k), str)}
+    import schematic as _sch
     for l in plan.layers:
-        if label_only(l):
+        if label_only(l) or _sch.is_station_layer(l):      # 5.23.0: a schematic's stations are drawn in ink and paper, as metro maps are
             continue
         color, raw = _data_color(l)
         if not color or (not raw and l.kind == "polygon"):        # an unfilled polygon layer is an outline over the land on purpose

@@ -124,7 +124,10 @@ outcome: explain                   # what the map is for: explain | compare | lo
 ```
 
 `intent` (5.0.0) names the kind of map in one word, so the switches that belong together move together: `site-map`, `choropleth`,
-`network`, `terrain`, `transit`, `coverage`, `comparison`, `story`, `explore`, `art`, `cartogram` (`gmap.py intents`). What an intent sets counts as
+`network`, `terrain`, `transit`, `coverage`, `comparison`, `story`, `explore`, `art`, `cartogram`, `imagery`, `flow`, `schematic`,
+`space-time-cube` (`gmap.py intents`). `imagery`
+(5.22.0) is a map whose subject is a picture of the ground: land cover classes, a satellite or aerial picture, night lights, drawn as
+itself (never shaded as relief); the brief's words take the land-cover, satellite-imagery or night-lights need. What an intent sets counts as
 explained (`art` turns the names, the context, the bundled ground, the legend, the scale bar, the north arrow and the locator off, and
 leaves out the checks that ask for them). A build run by a job (`gmap.py draft`, `gmap.py build`) draws a default changed with no ask and
 no intent at its default and says so (MAP-POL-001); a direct build only lists it.
@@ -162,7 +165,8 @@ given. Use one of `normalize` and `denominator`, and never a `midpoint` with a c
 **A layer can be computed, not just drawn: `ops:`.** A list of geoprocessing steps runs on the layer after its join and repair, in order
 (the `geo-analyze` ops: `buffer`, `clip`, `intersect`, `union`, `difference`, `spatial_join`, `nearest`, `dissolve`, `explode`, `dedupe`, `repair`,
 `simplify`, `antimeridian_split`, `convex_hull`, `concave_hull`, `voronoi`, `area`, `length`, `count_in`, `sum_in`, `population_covered`,
-`coverage_share`, `overlap`, `grid`, `hexbin`, `cartogram`). An op that works against another layer names it with `layer:` (`clip_layer:` for a Voronoi);
+`coverage_share`, `overlap`, `grid`, `hexbin`, `cartogram`, `interpolate`, `vector_field`, `flow_assign`, `flow_tree`, `flow_ends`, `dasymetric`, `schematize`, `space_time_bins`). An op that works
+against another layer names it with `layer:` (`clip_layer:` for a Voronoi, `network:` for flow_assign, `mask:` for dasymetric);
 that layer is loaded first whatever the order in the spec, and a layer that is only there for the ops gets `draw: false` (loaded, joined, never
 drawn, never in the legend, the extent, the web page or the data package; its source still goes in the source note). Nothing is measured in
 degrees: a buffer or a grid is computed in a projected CRS chosen for the data, or in `crs: {measure: EPSG:26912}` when the person wants one
@@ -207,6 +211,144 @@ layers:
     ops: [{op: cartogram, value: POP_EST, method: contiguous, id_field: NAME}]
     value_field: POP_EST
     legend: {title: People (2019 estimate)}
+```
+
+<!-- for: choropleth, comparison, site-map, coverage, explore -->
+**A small chart at each place: `role: charts` with a `chart:` block (5.23.0).** `kind: pie | donut | bar | stacked | coxcomb | spark`, `fields`
+the columns each chart is made of in one order (one colour per part on every symbol; at most six parts, the rest summed as Other:
+MAP-CART-049), `size: {by: total, min_mm: 6, max_mm: 18}` (a pie's or donut's area shows its total; a coxcomb's petals sit at equal angles, the
+first at the top, a petal's area its value; bars and stacks share one height scale, sparks one y scale). Areas are charted at their inside
+point. Charts that collide move off their place by up to `max_shift_mm` with a thin leader, and the smallest that still collide are left out
+(MAP-CART-050). The key gives the parts, then the size. On a page each chart is one SVG (Leaflet icon, MapLibre image), at most 500 (the
+largest; MAP-WEB-048), the parts in the popup; the event video grows each chart over `time_field`. `gmap.py brief --map-type chart-symbols`
+(or `coxcomb`) plans it from the library entry.
+
+```yaml
+layers:
+  - id: markets
+    source: {type: file, path: spectrum.csv, x: lon, y: lat}
+    role: charts
+    chart: {kind: pie, fields: [mhz_600, mhz_700, mhz_1900, mhz_2500], size: {min_mm: 6, max_mm: 18}}
+    legend: {title: Spectrum by band (MHz)}
+```
+
+<!-- for: choropleth, coverage, site-map, comparison -->
+**A value measured at points, carried between them: `op: interpolate` (5.23.0).** `{value, method: idw | linear | rbf, power: 2, max_dist: auto,
+within: <land layer>, classes: 5, as: bands | lines | raster, unit}` on a point layer of samples: `bands` are polygons classed on `band` with
+labels in the value's unit (`role: choropleth`), `lines` are isolines with `value` and `label` (`role: lines`), `raster` a smooth surface drawn as
+a continuous ramp. Nothing is drawn further than `max_dist` from a sample (default twice the median spacing): no extrapolation. The samples are
+drawn small over it (a `<id>-samples` layer is added unless the spec draws the same source; `samples: false` leaves it out). The methods line
+and the op's record carry a leave-one-out error (RMSE and its share of the range): MAP-OPS-036 under 10 samples, 037 when the error passes
+25 percent of the range; the legend note is "Interpolated from N points (IDW)". A signal surface is "interpolated measurements", never
+coverage (MAP-TEL-020). A date or time `value` gives "reached by" bands (time bands). No kriging. `--map-type interpolated-surface`, `isolines`
+or `time-bands` plans it.
+
+<!-- for: site-map, network, coverage, terrain -->
+**Direction arrows: `op: vector_field` and `symbol: {shape: arrow}` (5.23.0).** `{u, v}` component columns, or `{speed, direction, direction_is:
+from | to}` (a direction with no direction_is is read as from, the weather convention: MAP-OPS-039), or `{u_raster, v_raster}` (ERA5 u10 and
+v10 through the CDS tools); `spacing_mm: 6` on a `frame_mm: 180` frame (or `spacing` in metres), `calm: 0.5`. The result is a grid of points
+with `speed`, `bearing` (where the flow goes), `calm` and `tier`; draw with `symbol: {shape: arrow, rotate_field: bearing, length_field: speed,
+length: {min_mm: 1.5, max_mm: 7}, unit: m/s}` (set by default after the op). The key holds a reference arrow and the calm dot; the page
+shows three densities by zoom. `vector_field.py openmeteo --bbox W,S,E,N --out winds.geojson` reads the current wind from Open-Meteo
+(keyless, non-commercial). No moving particles.
+
+<!-- for: flow, network, site-map -->
+**Flows (5.23.0, intent `flow`).** Radial: `flow_lines` from one origin with `bend: 0` (and `top`). Network flow: `op: flow_assign {network:
+<line layer id>, to_x, to_y | to_id, value}` routes each pair on the network (lines joined where they cross; `node: false` keeps bridges apart,
+`snap_m: 50`) and sums the volumes on each piece (`flow`, `pairs`); unrouted pairs are MAP-OPS-041; the small print says modelled paths, not
+measured traffic. Distributive: `op: flow_tree {to_x, to_y, value}` from one origin merges the destinations by bearing into branches as wide as
+everything downstream; "Branches show grouping, not the route travelled" (MAP-OPS-042; 043 for rows from another origin or a crossing). All
+three draw `role: lines` with graduated widths on `flow`. The flow intent picks one from the data (a line layer beside the pairs: network flow;
+one origin: radial, or a tree when the message speaks of distribution), or `--map-type`. Every flow layer also draws its origin (a labelled
+square named from an origin-name column or the place the message names: Depot) and its destinations (dots named from a name column), both
+keyed (`<id>-origin`, `<id>-destinations`, from `op: flow_ends`; `ends: false` leaves them out). The key title carries the unit: the op's
+`unit:`, the layer's `units: {tonnes: t}`, or a unit word in the column's name (MAP-OPS-049 when none says). The tree cannot cross itself (each
+branch point stands between its children's bearings, close enough to the origin that every branch moves outward). A flow_assign network
+with a name column is named along its streets, muted.
+
+<!-- for: choropleth, coverage, comparison -->
+**People where they live: `op: dasymetric` (5.23.0).** `{value, mask: built-up | buildings | <layer id>, weights, mask_raster}` on zones with a
+count moves each zone's total onto its inhabited part (WorldCover's built-up class by default, `weights: {50: 1, 40: 0.15}` for more classes,
+or a building layer of the spec) and draws `density_km2` there only; totals per zone are kept to 0.1 percent (MAP-OPS-046), a zone with no
+mask keeps its whole area (MAP-OPS-045), and the mask is named and credited (MAP-OPS-044). `population_covered --mode dasymetric --param
+mask=...` counts the people inside a footprint where they live.
+
+<!-- for: network, site-map, art, explore, story -->
+**Firefly: data that glows on a dark ground (5.23.0).** `style: {pack: firefly}` draws the map on the brand's dark ground (a very dark grey, never
+black), the context nearly grey and the data colours lifted to read as light, with a glow round every data point, line and area: a radial gradient
+round each point, fading passes under each line, inset passes along each area's edge, in each feature's own class colour (one gradient per
+colour), never an SVG filter. Any dark map can glow without the pack: `theme: dark` (or `style.look: dark`) with
+`style.treatments: {glow: true}`, or `{glow: {points_mm: 2.4, lines_mm: 1.1, passes: 3, core: 0.55}}`; a layer's `glow: false` leaves it plain.
+On a light ground (the paper packs, a light theme) the glow is dropped with MAP-STYLE-006. A tile or picture ground under it takes
+`basemap: {treatment: night}` (the provider's own dark style where its entry lists one, CARTO `dark_all`; else darkened and desaturated). The
+web page draws the glow as MapLibre `circle-blur` and `line-blur` layers or Leaflet stacked paths; the event video draws it under each event;
+the draw-on video draws it with its layer. `ref.map-type.firefly`.
+
+<!-- for: art, choropleth, explore -->
+**Names that fill their area (5.23.0): `labels: [{layer, field, fit: area, size_by}]`.** One name per area, set as large as the area holds along
+its long axis (`max_size`, default 60 pt), turned to that axis and kept upright (a level name wins when it is nearly as large), checked inside the
+shape; `size_by: <count column>` sets every name on one scale, by the square root of its value against the largest (so a size is a value), and
+draws a key (the word Name at the largest and the smallest value's size with those values; `key: false`, `key_title`, `key_sample`). A name
+that meets another is set smaller, down to the sheet's smallest label size; one that still cannot be set inside its area is left out and said
+(MAP-CART-051). Word clouds inside areas are not built. `ref.map-type.typographic`.
+
+```yaml
+intent: art
+layers:
+  - {id: countries, role: polygons, source: {type: ref, id: ref.boundary.world.country.ne50, where: "CONTINENT = 'South America'"}}
+labels:
+  - {layer: countries, field: NAME, fit: area, size_by: POP_EST}
+```
+
+<!-- for: schematic, transit, network -->
+**A schematic redraws a line network as a diagram: `op: schematize` with `intent: schematic`.** The lines (a field naming each line,
+`line_field`) are cut down to the stops, the junctions and the line ends; every edge between them runs at 0, 45 or 90 degrees, each node's
+edges keep the turn order they have on the ground, and no crossing is added (checked). `spacing: equal` (the default) makes every edge one
+length; `proportional` keeps each as long as its track. The layout that does not settle is still drawn, the best one found, with MAP-SCH-002
+(edges off the grid, turn order changed, more than eight branches at a node) or MAP-SCH-003 (a crossing the ground does not have). Name the
+stops with `layer:` and they are drawn at their stations (the stops layer gets the stations op, and the true lines and stops are read from
+hidden helper layers `<id>-true`); a stop further than `snap_m` (150 m) from every line is left out (MAP-SCH-004). The intent turns the ground,
+context, scale bar, north arrow, graticule and locator off; "Not to scale" goes in the small print and a detail inset shows the true lines
+(write `elements.detail` to place it yourself); it keeps off the stations. Colour the lines by their line and give them `symbol.parallel:
+true`, so lines along one edge run side by side; a line whose data has a colour (`route_color`, `colour`) is drawn in it, one whose name is a
+colour word (Red, Blue line) in the brand's colour for it. The stops are drawn as a metro map draws them: the interchanges (layer
+`<stops>-interchanges`) as white rings with a dark edge, the other stops as small dark dots; every station is named, horizontal, clear of the
+lines, interchanges first (`sch_name`, `sch_rank`). On the web page the true lines are a layer that is off until the reader turns it on.
+
+```yaml
+intent: schematic
+layers:
+  - id: lines
+    source: {type: file, path: metro_lines.geojson}
+    role: lines
+    classification: {method: categorical, field: line}
+    symbol: {parallel: true, width: 2.5}
+    ops: [{op: schematize, layer: stops, line_field: line, spacing: equal}]
+  - {id: stops, source: {type: file, path: metro_stops.geojson}, role: points}
+labels: [{layer: stops, field: name}]
+```
+
+<!-- for: space-time-cube, explore, comparison -->
+**A space-time cube stacks a hexbin by period: `op: space_time_bins` with `intent: space-time-cube`.** Events with a time (`time_field`) are
+counted in H3 hexagons at one resolution (or `grid: square` with `size`) for each `unit` (hour, day, week, month, quarter, year; `auto` takes
+the finest with at most 60 periods), every period from the first to the last a slice; `value` with `agg` (sum, mean, median, max, min) in
+place of the count. Each row is a cell in a period with `stc_value` (the colour), `stc_start`, `stc_label` and its slab (`stc_base_m`,
+`stc_top_m`, `stc_at_m`, `slab_m` high, auto about 0.6 times the data's width over the periods). On the web page the layer is drawn as slabs on
+the 3D page (`extrude`), one set of classes for every slice, the time slider lighting one slice over a faint neutral copy of the whole cube
+(`webmap.time.mode: slice`), the key saying "Height is time" with the first and last period. The page opens on the slice with the most in it,
+seen from the side its busiest cell is on and framed on the whole cube (unless `webmap.time.start` or `webmap.view` say otherwise), over the
+cells' footprint on the ground with a north arrow, N, E, S and W, and the nearest places; the video is an orbit of the page that steps
+through the slices (`map_export.py --flythrough PAGE.html --orbit`). Print is refused (MAP-STC-004, decision D6): `space_time.py by-time
+map.yaml` writes the flat sibling for `atlas.py build ... --by time --field stc_start` (one map per period, classes shared).
+
+```yaml
+intent: space-time-cube
+export: {formats: [html]}
+layers:
+  - id: alarms
+    source: {type: file, path: alarms.csv, x: lon, y: lat, crs: "EPSG:4326"}
+    ops: [{op: space_time_bins, time_field: raised_at, unit: hour, resolution: auto}]
+    legend: {title: Alarms per cell}
 ```
 
 <!-- for: site-map, choropleth, coverage, explore -->
@@ -290,6 +432,12 @@ box; the build reads the network only for a DEM, a service picture or a populati
   goes in the source note.
 - `role: contour` with a DEM the same way and `contours: {interval: 50 | auto, index_every: 5}`: thin neutral lines, every fifth one heavier and
   labelled with its elevation along the line; the interval goes in the source note.
+- **A topographic map (5.23.0, `ref.map-type.topographic`)**: relief, contours, water, roads and names as one recipe (`intent: terrain`,
+  `terrain: {on: true, contours: {on: true}}`, `context: {preset: full}`, names on). `style: {pack: topographic}` turns relief and contours on
+  (unless `terrain` says off) and says a map left flat with MAP-TER-010 (no DEM could be read). It gives the survey-sheet
+  convention: brown contours (the pack's `contour_ink`, heavier `contour_index_ink`), blue water, a green wood tint (`symbol: {fill: "@brand.wood"}`
+  on a woods layer; any pack's own ink token is named `@brand.<token>`), black roads, names and buildings, a bar border with coordinate ticks.
+  Under antique and classical a cartogram or schematic map leaves the hill glyphs and water lining off (no true ground under it).
 - **Terrain as context**: `terrain: {on: true}` draws relief from the authoritative DEM for the place: USGS 3DEP inside the United States (public domain),
   the Copernicus DEM GLO-30 everywhere else (keyless, from the AWS Open Data bucket; up to 16 one-degree tiles whole and up to 400 as COG overviews,
   GLO-90 where a 30 m tile is not public, its one-sentence notice printed for you), or `terrain: {source: dem.tif}`; `contours: {on: true}` adds contour lines. Terrain is off by default; `context: {preset: full}` on a
@@ -362,7 +510,11 @@ auto` makes a line or point subject the strongest mark (wider, cased, a raster s
 look's strengths). `elements.scale_bar: {units: nmi}` reads in nautical miles; `true_at: 41.5` (or `centre`) draws the bar true at one latitude
 and labels it so, which keeps a Web Mercator sea chart's bar. An element block with keys and no `on` keeps that element's default.
 `elements.section.line` is two or more points, or `{layer: route}` (the whole line, its parts joined; `straight: true` for the two ends only):
-the profile follows the line leg by leg and the cut on the map lies on it; `exaggeration: 3` and `rect_mm: [x, y, w, h]` set the box. A
+the profile follows the line leg by leg and the cut on the map lies on it; `exaggeration: 3` and `rect_mm: [x, y, w, h]` set the box
+(5.22.0: `rect_mm` is measured from the map frame's top-left corner, not the page's; `from: page` measures it from the page). Without
+rect_mm the box goes to a corner where it covers neither the cut nor the place at either end of it. `vertex_names: [Santiago, Los Andes,
+Mendoza]` (one per point of the line, or `{text, at: [lon, lat]}` items) names the route's points under the distance ticks, and
+`high_point: true` (the default; `high_name` for the summit's name) prints the top height beside the low point. A
 `terrain.source` file fetched from the library is credited to its entry (`terrain.entry`, which compose writes). A US town given as
 `region: {place: "Gilbert, Arizona"}` is its Census place outline, not a circle.
 

@@ -42,6 +42,7 @@ MERC_HALF = 20037508.342789244
 GLYPH_STACKS = {"Inter Regular": "inter-regular", "Inter SemiBold": "inter-semibold"}
 BASEMAP_GLYPH_RANGES = ("0-255", "256-511", "512-767", "8192-8447")     # a vector basemap's names are unknown when the page is built
 PMTILES_EMBED_MAX = 40 * 1024 * 1024    # a basemap file larger than this is not embedded: it is served beside the page
+FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the page (MapLibre refuses text of 255 px or more)
 NAME_TIERS = ("village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
 
 
@@ -625,6 +626,21 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             base.append(ptr)
         else:
             base.append(circ)
+        if s.get("svgIcons"):
+            # 5.23.0 (map-types spec T2, T5): a chart or an arrow per feature, the image its `_icon` names (the engine loads each `_svg`); an
+            # arrow is turned by `_rot` with the map; a vector field's densities are three layers, each shown from its own zoom (gm:tier)
+            hi_ = ["to-boolean", ["coalesce", ["get", "_icon"], ""]]
+            circ["filter"] = ["all", ["!", hi_], circ["filter"]] if circ.get("filter") else ["!", hi_]
+            lay_ = {**vis, "icon-image": ["get", "_icon"], "icon-allow-overlap": True, "icon-ignore-placement": True, "icon-anchor": "center",
+                    "icon-rotate": ["coalesce", ["get", "_rot"], 0], "icon-rotation-alignment": "map"}
+            for k_ in ((0, 1, 2) if s.get("zoomTiers") else (None,)):
+                f_ = ["all", hi_, ["==", ["coalesce", ["get", "_zt"], 0], k_]] if k_ is not None else hi_
+                ic = {"id": f"{lid}--svg" + (f"-{k_}" if k_ is not None else ""), "type": "symbol", "source": src, **sl,
+                      "metadata": _meta(lid, "data", **({"gm:tier": k_} if k_ is not None else {})),
+                      "filter": ["all", f_, pt_filter] if pt_filter else f_, "layout": dict(lay_)}
+                if "minzoom" in circ:
+                    ic["minzoom"] = circ["minzoom"]
+                base.append(ic)
         if s.get("shapes"):
             # 5.20.0 (run day 2, item 4): points with a shape of their own (`_s`: square, triangle, diamond, cross; summits as triangles) are the
             # page's SDF shape icons at the dot's size, filled and outlined as the dot; the rest stay dots
@@ -700,6 +716,14 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                              "paint": {"text-color": ctext, "icon-opacity": 0}})
     if s.get("highlight"):                    # 0.23.0: the print's highlight, as two passes over the same features (filters on _hl)
         base = highlight_passes(base, s["highlight"])
+    if s.get("glow"):                         # 5.23.0 (map-types spec T4): circle-blur and line-blur layers under the layer, its own colours
+        import glow
+        w_ = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s.get("weight", 1))
+        gl_ = glow.maplibre_layers(d, src, sl, vis, _meta(lid, "glow"), ["coalesce", ["get", "_r"], _num(s.get("radius", 3))], w_)
+        for x in gl_:
+            if tiled and d["kind"] == "point":
+                x["minzoom"] = tiled["points_zoom"]
+        base = gl_ + base
     return base, syms
 
 
@@ -749,6 +773,19 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> 
                         "text-justify": "auto"})
         out.append({"id": f"gm-names-{tier}", "type": "symbol", "source": "gm-names", "filter": ["all", ["==", ["get", "tier"], tier], zf],
                     "layout": lay, "paint": {"text-color": c["color"], **halo}, "metadata": _meta("gm-names", "names", tier=tier)})
+    # 5.23.0 (map-types spec T10): names that fill their area: each its own size at the opening zoom (`fs` px at page zoom `fz`), doubled at
+    # each zoom level in, and turned along its area (`rot`, with the map)
+    fs_raw = lambda z: ["*", ["get", "fs"], ["^", 2, ["-", z + 1, ["get", "fz"]]]]         # noqa: E731 - MapLibre's zoom is the page's less one
+    fs_at = lambda z: ["min", FIT_TEXT_MAX_PX, fs_raw(z)]                                  # noqa: E731 - MapLibre draws text under 255 px
+    out.append({"id": "gm-names-fit", "type": "symbol", "source": "gm-names", "filter": ["all", ["==", ["get", "tier"], "fit"], zf],
+                "layout": {"visibility": vis, "text-field": ["get", "name"], "text-font": ["Inter SemiBold"],
+                           "text-size": ["interpolate", ["exponential", 2], ["zoom"], 0, fs_at(0), 22, fs_at(22)],
+                           "text-rotate": ["get", "rot"], "text-rotation-alignment": "map", "text-max-width": 100, "symbol-sort-key": ["-", 0, ["get", "prio"]],
+                           "text-padding": 2},
+                "paint": {"text-color": t["label"], **halo,          # too small to read at a zoom: not drawn (area_names.PAGE_MIN_PX)
+                          "text-opacity": ["step", ["zoom"], *[x for z in range(23) for x in ((["case", ["<", fs_raw(z), 7], 0, 1],) if z == 0 else
+                                                                                          (z, ["case", ["<", fs_raw(z), 7], 0, 1]))]]},
+                "metadata": _meta("gm-names", "names", tier="fit")})
     return out
 
 
@@ -888,6 +925,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
                            "metadata": _meta(f"base:{b['id']}", "basemap")})
             if b.get("treatment"):                         # 0.22.0: greyed, and see-through over the land colour, as on paper
                 layers[-1]["paint"] = {"raster-saturation": -_num(b["treatment"]["grayscale"]), "raster-opacity": _num(b["treatment"]["opacity"])}
+                if b["treatment"].get("brightness"):          # 5.23.0 (map-types spec T4): basemap.treatment night, darkened
+                    layers[-1]["paint"]["raster-brightness-max"] = _num(b["treatment"]["brightness"])
         elif b["mode"] in ("vector", "vector-file"):
             sources[f"base-{b['id']}"] = ({"type": "vector", "tiles": [b["url"]], "maxzoom": int(b["nativeMaxZoom"]), "attribution": b.get("attribution") or ""}
                                           if b["mode"] == "vector" else {"type": "vector", "url": b["url"], "attribution": b.get("attribution") or ""})

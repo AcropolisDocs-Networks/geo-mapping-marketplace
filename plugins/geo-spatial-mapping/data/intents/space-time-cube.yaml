@@ -1,0 +1,20 @@
+# An intent (5.23.0, the map-types spec T9): events counted in hexagons by period, stacked as slabs on a 3D web page (a space-time cube).
+# See choropleth.yaml for the fields. A cube is a web page and a video only (decision D6): a print build is refused with the way to small
+# multiples by time.
+intent: space-time-cube
+says: 'Events counted in hexagons for each hour, day or month, stacked as slabs on a 3D web page with a slider that lights one slice (alarms per cell per hour over a week).'
+outcome: explore
+sets:
+  names.on: false
+  elements.scale_bar.on: false
+needs: []
+enrich:
+- boundaries-admin
+roles:
+  point: points
+  polygon: polygons
+  line: lines
+checks_off: []
+note: 'Give the events a time and run the space_time_bins op on them: {op: space_time_bins, time_field: <when>, unit: hour | day | week | month,
+  resolution: auto}. The page draws each period as a slab, the slider lights one; the video is an orbit of the page (map_export.py --flythrough
+  PAGE.html --orbit). Print is refused: space_time.py by-time MAP.yaml writes the small multiples by time for atlas.py.'

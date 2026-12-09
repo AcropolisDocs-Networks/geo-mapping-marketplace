@@ -1,0 +1,57 @@
+id: ref.map-type.isolines
+type: map-type
+rev: 2
+status: active
+title: Isolines of any value
+summary: 'Lines of equal value through an interpolated surface (equal temperature, equal signal), labelled in the value''s unit: the interpolate op with
+  as: lines.'
+tags:
+  use_for:
+  - isolines
+  avoid_for: []
+use_when:
+- The reader needs to read a value off the map at any place, between measured points.
+avoid_when:
+- 'Elevation from a DEM: role contour draws it from the raster itself.'
+- 'Few samples: the lines would be guesses.'
+chooses_when:
+  message_type:
+  - surface-lines
+  data_shape:
+  - point-measurement
+requires:
+  data_shape: see chooses_when
+  join_key: false
+recommended:
+  intent: choropleth
+  role: lines
+  ops:
+  - op: interpolate
+    value: <the measured value column>
+    method: rbf
+    as: lines
+  value_field: value
+  legend_note: Interpolated from <N> points (RBF)
+guarded_by:
+- MAP-OPS-035
+- MAP-OPS-036
+- MAP-OPS-037
+license:
+  class: open
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-08'
+  verify_by: '2027-12-08'
+  check: tests/test_release_5230_typesops.py
+  changelog:
+  - rev: 2
+    date: '2026-12-08'
+    note: 'Recommended method rbf (a smooth surface) in place of linear: lines traced from the triangulation broke into jagged pieces and
+      tight loops round single samples (cold read of the golden isolines). The op smooths the surface for lines, picks 4 to 7 levels, drops
+      stubs, fills the bands between the lines lightly and labels the samples.'
+  - rev: 1
+    date: '2026-12-08'
+    note: 'Active (5.23.0, the map-types spec T3): the interpolate op with as: lines (contour lines through the interpolated grid).'

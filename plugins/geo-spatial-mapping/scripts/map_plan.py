@@ -57,7 +57,7 @@ MAP_OWN_REFS = {**{v: "names" for v in NAMES_REFS.values()}, **{v: "context" for
                 "ref.context.world.ocean.ne50": "ground"}
 CONTEXT_PRESET_OF = {"ref.context.world.urban.ne10": "urban", "ref.context.world.rivers.ne10": "water", "ref.context.world.lakes.ne10": "water",
                      "ref.infrastructure.na.road.ne10": "roads"}
-DATA_ROLES = ("choropleth", "points", "lines", "polygons", "proportional", "heat", "hexbin", "grid", "raster")
+DATA_ROLES = ("choropleth", "points", "lines", "polygons", "proportional", "heat", "hexbin", "grid", "raster", "charts")     # 5.23.0: charts
 AREA_ROLES = ("choropleth", "hexbin", "grid")       # a classed fill over areas: equal-area display, water-only context, background-coloured outlines
 AGG_ROLES = ("hexbin", "heat", "grid")              # the layer's points are aggregated into cells before anything else looks at them (M11)
 def _catkey(x) -> str:
@@ -123,11 +123,16 @@ def names_config(spec: dict) -> dict:
     on = n.get("on", True)
     if "on" in el:
         on = el["on"]
+    # 5.22.0 (run day 5, item 14): names.script: local draws the bundled names (places, admin units, the locator's country) in the place's
+    # own script, as names.language: local does (SHIZUOKA PREFECTURE and JAPAN stayed English capitals beside Japanese labels)
+    script = str(n.get("script") or "auto").lower()
+    script = script if script in ("latin", "local") else "auto"
+    language = str(n.get("language") or ("local" if script == "local" else "auto"))
     return {"on": on is not False, "places": str(n.get("places") or "auto"), "water": n.get("water", True) is not False,
             "admin": n.get("admin", True) is not False, "max": n.get("max"), "min_pop": int(n.get("min_pop") or 0),
             "exclude": {str(x).strip().lower() for x in (n.get("exclude") or [])},
-            "language": str(n.get("language") or "auto"), "second_line": str(n.get("second_line") or "none"),
-            "script": "latin" if str(n.get("script") or "auto").lower() == "latin" else "auto",     # 5.15.0 (R9)
+            "language": language, "second_line": str(n.get("second_line") or "none"),
+            "script": script,     # 5.15.0 (R9); 5.22.0: local
             # 2.6.0 (V-06): one ink for every name over data (dark on a page-colour halo, the halo wider over dark classes); adaptive is 2.5's
             "ink": str(n.get("ink") or "uniform") if str(n.get("ink") or "uniform") in ("uniform", "adaptive") else "uniform",
             # 3.0.0 (G-08): places the message names are labelled at any scale tier
@@ -205,9 +210,49 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
         return en if lang_cfg not in ("auto", "local") or script != "Latn" else own
     if lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
         return en
+    if lang_cfg == "auto" and not own_script_here(iso, cfg):
+        return en
     st.use_lang(want)
     _k, miss = st.plan_for(local)
     return en if miss else local
+
+
+_COUNTRY_LOCAL: dict | None = None
+
+
+def country_name(iso, cfg: dict | None = None) -> str:
+    """5.22.0 (run day 5, item 14): a country's name as the names config asks: its own name in its own script under names.script: local
+    (or names.language: local) when this plugin can draw that script (data/country-local-names.yaml), the English name otherwise."""
+    import geo_locale as gl
+    en = str((gl.country(iso) or {}).get("name") or iso or "")
+    if str((cfg or {}).get("language") or "auto") != "local":
+        return en
+    global _COUNTRY_LOCAL
+    if _COUNTRY_LOCAL is None:
+        try:
+            _COUNTRY_LOCAL = {str(k).upper(): str(v) for k, v in ((gc.load_yaml(gc.plugin_root() / "data" / "country-local-names.yaml") or {}).get("names") or {}).items()}
+        except OSError:
+            _COUNTRY_LOCAL = {}
+    local = _COUNTRY_LOCAL.get(str(iso or "").upper())
+    if not local:
+        return en
+    import script_text as st
+    st.use_lang((gl.country(iso) or {}).get("lang"))
+    try:
+        _k, miss = st.plan_for(local)
+    finally:
+        st.use_lang(None)
+    return en if miss else local
+
+
+def own_script_here(iso, cfg) -> bool:
+    """5.22.0 (run day 4, item 12; run day 8, items 23, 24): under names.language auto a Greek or Cyrillic name is drawn in its own script
+    only on a map of its own country (the country under the frame's centre, `_home` in the names config). A world or continental map has
+    no one country, so Moscow is Moscow there, not МОСКВА among English names. A caller that sets no `_home` keeps the earlier rule."""
+    if not isinstance(cfg, dict) or "_home" not in cfg:
+        return True
+    home = cfg.get("_home")
+    return bool(home) and str(iso or "").upper() == str(home).upper()
 
 
 def is_latin(s) -> bool:
@@ -244,6 +289,8 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
             first, other = en_name, local
         elif lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
             first, other = en_name, local
+        elif lang_cfg == "auto" and script != "Latn" and not own_script_here(isos[i], cfg):
+            first, other = en_name, local          # 5.22.0: Cyrillic and Greek on their own country's map only
         else:
             first, other = local, en_name
         if cfg.get("script") == "latin" and not is_latin(first) and is_latin(en_name):     # 5.15.0 (R9): one script on the map
@@ -488,6 +535,8 @@ def resolve_color(value, tokens: dict, what: str = "color") -> str:
                 if not 0 <= i < n:
                     raise PlanError(f"{what}: '{v}' is not in the brand's {fam} ramp, which has {n} steps (@brand.{fam}.0 to .{max(n - 1, 0)})", gc.EXIT_USAGE)
                 return ramp[i]
+        if isinstance(tokens.get(key), str) and str(tokens[key]).startswith("#") and not key.startswith("_"):
+            return tokens[key]                # 5.23.0 (map-types spec 4): a pack's own ink token (@brand.wood under the topographic pack)
         raise PlanError(f"{what}: unknown brand color '{v}' (try @brand.accent, .land, .water, .status.success, .categorical.N, .sequential.N, .diverging.N, .neutral.N)")
     allowed = {c.upper() for c in _all_token_colors(tokens)}
     if v.upper() in allowed:
@@ -1230,11 +1279,11 @@ def place_bbox(name: str):
     raise PlanError(f"extent.place: '{name}' is not a state or country in the bundled layers; give a bbox instead", gc.EXIT_USAGE)
 
 
-def project_bbox(bbox, crs: str) -> tuple:
+def project_bbox(bbox, crs: str, n: int = 12) -> tuple:
     from pyproj import Transformer
     t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
-    xs = np.linspace(bbox[0], bbox[2], 12)
-    ys = np.linspace(bbox[1], bbox[3], 12)
+    xs = np.linspace(bbox[0], bbox[2], n)
+    ys = np.sort(np.append(np.linspace(bbox[1], bbox[3], n), 0.0 if bbox[1] < 0 < bbox[3] else bbox[1]))     # 5.22.0: the equator, where most are widest
     X, Y = np.meshgrid(xs, ys)
     px, py = t.transform(X.ravel(), Y.ravel())
     ok = np.isfinite(px) & np.isfinite(py)
@@ -1440,13 +1489,10 @@ def _bounds_text(lo_, hi_) -> str:
     return f"at least {lo_:g}" if lo_ is not None else f"at most {hi_:g}"
 
 
-def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measure_crs: str | None = None, spec: dict | None = None):
-    """Table join, then the layer's ops, then coordinate reduction, then sector wedges, in that order: an op works on the joined attributes,
-    and wedges are drawn from the already-reduced positions. `ctx_layers` holds the other layers already loaded (by id) for the ops."""
-    out = {"steps": [], "notes": [], "findings": [], "privacy": None, "join": None, "wedges": None, "table_sha256": None, "ops": [], "op_notes": []}
-    lid = layer["id"]
-    flts = layer.get("filter")
-    for flt in ([flts] if isinstance(flts, dict) else list(flts or [])):          # a list of filters all apply (an atlas adds its own)
+def _filter_rows(gdf, flts: list, layer: dict, lid: str, out: dict):
+    """The layer's `filter:` list, every one applied (an atlas adds its own). 5.23.0: split from postload, so the filters on a column an op
+    makes run after the ops."""
+    for flt in flts:
         col, vals = flt.get("column"), flt.get("in")
         if vals is None and (flt.get("min") is not None or flt.get("max") is not None):
             # 5.20.0 (run day 2, item 4): a numeric filter, `filter: {column, min, max}` (summits over 4,000 m needed a registered step)
@@ -1464,10 +1510,29 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
             keep = gdf[col].isin([v for v in vals if isinstance(v, bool)] + [str(v).lower() == "true" for v in vals if str(v).lower() in ("true", "false")])
         else:
             keep = gdf[col].astype(str).isin(want) | gdf[col].astype(str).str.lower().isin({w.lower() for w in want if w.lower() in ("true", "false", "yes", "no")})
-        if not keep.any() and not legend_only(layer):
+        # 5.23.0 (cold read of the golden schematic): `allow_empty: true` lets a filter keep nothing (a schematic's interchanges where no two
+        # lines meet)
+        if not keep.any() and not legend_only(layer) and not flt.get("allow_empty"):
             raise PlanError(f"layer '{lid}': filter {col} in {vals} keeps no feature", gc.EXIT_USAGE)
         out["steps"].append(f"kept {int(keep.sum())} of {len(gdf)} feature(s) where {col} is {', '.join(map(str, vals))}")
         gdf = gdf[keep].copy()
+    return gdf
+
+
+def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measure_crs: str | None = None, spec: dict | None = None):
+    """Table join, then the layer's ops, then coordinate reduction, then sector wedges, in that order: an op works on the joined attributes,
+    and wedges are drawn from the already-reduced positions. `ctx_layers` holds the other layers already loaded (by id) for the ops."""
+    out = {"steps": [], "notes": [], "findings": [], "privacy": None, "join": None, "wedges": None, "table_sha256": None, "ops": [], "op_notes": []}
+    lid = layer["id"]
+    flts = layer.get("filter")
+    flts = [flts] if isinstance(flts, dict) else list(flts or [])
+    after_ops = []
+    if layer.get("ops"):
+        # 5.23.0 (map-types spec T9): a filter on a column the layer's ops make (an atlas by time over a space-time cube's stc_start) is
+        # applied to what the ops made, after them
+        after_ops = [f_ for f_ in flts if isinstance(f_, dict) and f_.get("column") and f_.get("column") not in gdf.columns]
+        flts = [f_ for f_ in flts if f_ not in after_ops]
+    gdf = _filter_rows(gdf, flts, layer, lid, out)
     if layer.get("join"):
         import table_join as tj
         try:
@@ -1486,6 +1551,13 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         out["op_notes"] += [f"layer '{lid}': {n}" for n in notes]
         out["findings"] += fs
         out["ops"] = prov
+        if after_ops:
+            gdf = _filter_rows(gdf, after_ops, layer, lid, out)
+            if len(gdf) == 0 and any(f_.get("allow_empty") for f_ in after_ops) and layer.get("draw", True) is not False:
+                layer["draw"] = False                     # 5.23.0: a filter allowed to keep nothing leaves a layer not drawn, not a blocked map
+                out["notes"].append(f"layer '{lid}': its filter keeps no feature, so it is not drawn")
+        import space_time as _stc                         # 5.23.0 (map-types spec T9): the key's time axis
+        _stc.after_ops(layer, prov)
         carto = next((o for o in layer["ops"] if isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"), None)
         if carto is not None and not (layer.get("legend") or {}).get("note"):
             # 5.21.0 (map-types spec T1): the key says what an area's size shows, since it is no longer ground
@@ -1493,6 +1565,8 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
             what = what[:1].lower() + what[1:] if what[:2] != what[:2].upper() else what
             kind = {"dorling": ("Square area" if str(carto.get("shape")) == "square" else "Circle area")}.get(str(carto.get("method") or "").lower(), "Area")
             layer.setdefault("legend", {})["note"] = f"{kind} shows {what}"
+        import map_types
+        map_types.after_ops(layer, prov)                 # 5.23.0 (map-types spec T3 to T7): what the new ops' results need to read
         if len(gdf) == 0 and layer.get("draw", True) is not False:
             out["findings"].append({"id": "MAP-OPS-003", "severity": "BLOCK", "detail": {"rows_out": 0},
                                     "message": f"layer '{lid}': nothing is left after its ops ({', '.join(str(o.get('op')) for o in layer['ops'])}); a drawn layer cannot be empty. "
@@ -1768,6 +1842,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     gc.note_spec_folder(spec_path)                        # 1.14.0: a cache prepared beside the MapSpec is found from any folder
     if spec_edit:
         spec_edit(spec)
+    import map_types
+    map_types.extra_layers(spec)                          # 5.23.0 (map-types spec T3): an interpolated surface draws its samples too
+    import schematic as _sch                              # 5.23.0 (map-types spec T8): a schematic's stations, small print and inset
+    sch_notes = _sch.prepare_spec(spec)
     findings: list[dict] = []
     findings += ml.lint_spec(spec)
     if ml.worst(findings):
@@ -1784,8 +1862,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     look, look_why = map_look.resolve(spec)              # 0.22.0: auto resolves to a named look from the map's main data
     if look == "dark" and not mode:
         mode = THEME_MODES["dark"]                        # the dark look is a dark ground (an explicit --theme still wins)
-    mode = mode or theme_mode(spec)
     import map_style                                      # 1.4.0 (R2-PACK): the pack sets the base tokens and the type; fixed for this build
+    if not mode and map_style.dark_ground_asked(spec):
+        mode = THEME_MODES["dark"]                        # 5.23.0 (map-types spec T4): a dark-ground pack (firefly) draws in the dark theme
+    mode = mode or theme_mode(spec)
     try:
         style, base_tokens, style_notes = map_style.resolve_for_plan(spec, pack, mode)
     except map_style.StyleError as ex:
@@ -1822,6 +1902,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         for ref in ml.op_layer_refs(ly):
             used_by.setdefault(ref, []).append(ly["id"])
     pre_notes: list[str] = []                 # notes made before the Plan exists (a layer repair, an op); appended to plan.notes below
+    pre_notes += sch_notes
     _BUILD.clear()                            # 2.6.0: the region resolved once (G-01) and the map frame, for the H3 source and the extent
     if spec.get("region"):
         import region as region_mod
@@ -1856,7 +1937,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             gdf, repair_note = repair_layer(ly, gdf)
             pre_notes.append(f"layer '{lid}': {repair_note.msg}")
         gdf, post = postload(ly, gdf, base, ctx_layers=loaded, measure_crs=measure_crs, spec=spec)
+        draw = draw and ly.get("draw", True) is not False   # 5.23.0: a filter allowed to keep nothing turns its layer into a helper
         los_defaults(ly, gdf)
+        pre_notes += _sch.line_colours(spec, ly, gdf, tokens)     # 5.23.0 (cold read of the golden schematic): the Red line in red
         pre_notes += post["op_notes"]
         role = ly["role"]
         agg_info = None
@@ -1874,7 +1957,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         gdf, unpacked = unpack_collections(gdf)
         kind = geom_kind(gdf) if len(gdf) or not legend_only(ly) else ROLE_KIND.get(role, "point")
         gdf, dropped = keep_kind(gdf, kind)
-        if role == "proportional" and kind == "polygon" and len(gdf):
+        if role in ("proportional", "charts") and kind == "polygon" and len(gdf):          # 5.23.0: charts too (map-types spec T2)
             # 5.20.0 (run day 1, item 3): a proportional layer of areas (countries counted) drew no circle: the highlighted polygons filled
             # solid while the key showed circles. The circles stand at each area's inside point (of its largest part), as the web page does
             gdf, kind = inside_points(gdf), "point"
@@ -2037,6 +2120,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     if carto_layers and tiles_rec:                       # 5.21.0 (map-types spec T1): tiles show true ground; a cartogram's areas do not lie on it
         tiles_rec = None
         pre_notes.append(f"basemap: no tile ground under the cartogram ({', '.join(carto_layers)}): its areas no longer lie where the tiles' places are")
+    if tiles_rec and _sch.is_schematic(spec):            # 5.23.0 (map-types spec T8): a schematic's lines are not where the tiles' streets are
+        tiles_rec = None
+        pre_notes.append("basemap: no tile ground under the schematic: its lines are not drawn where they run")
     choice = ce.choose_display(wgs, "thematic" if area_stat else "reference", area_stat=area_stat or None, tiles=bool(tiles_rec), prefer=crs_spec.get("prefer"),
                               legacy=map_look.look_of(spec) == "classic")
     tiles_own_crs = bool(tiles_rec) and crs_spec.get("display") not in (None, "auto", "EPSG:3857")     # 1.11.0: the composite is warped to it
@@ -2091,6 +2177,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             findings.append({"id": "MAP-CRS-012", "severity": "WARN", "detail": l.id, "layer": l.id,
                              "message": f"layer '{l.id}': polygons in a projection with cuts draw wrongly where one crosses a cut; the ground is drawn "
                                         "by inverse projection, but a data polygon is not: use points, or a projection without cuts"})
+        import seam
+        l.gdf, n_seam = seam.cut_at_seam(l.gdf, display)     # 5.22.0 (run day 5, item 15): the seam of a world map centred off Greenwich
+        if n_seam:
+            l.transformations.append(f"cut at the projection's seam ({seam.seam_lon(display):g} degrees): {n_seam} feature(s) cross it")
         l.gdf = l.gdf.to_crs(display)
         if l.kind == "line" and len(l.gdf):
             # 4.1.0: touching parts of one feature are joined into one line, so a round cap no longer shows a dot at every
@@ -2119,9 +2209,27 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         extent = _bounds_of(data_layers)
     elif mode_e == "region":                  # the region's own outline in the display CRS, not its lon/lat box
         import geopandas as _gpd
-        extent = tuple(float(v) for v in _gpd.GeoSeries([_BUILD["region"].frame_geometry], crs="EPSG:4326").to_crs(display).total_bounds)
+        # 5.22.0 (run day 4, item 12): the outline is densified to a degree first. World's box has four corners, at 66 S and 85 N, where Equal
+        # Earth is narrowest, so its projected box left out the equator's widest reach: New Zealand and Fiji fell outside the frame
+        import shapely as _shp
+        _fg = _shp.segmentize(_BUILD["region"].frame_geometry, 1.0)
+        extent = tuple(float(v) for v in _gpd.GeoSeries([_fg], crs="EPSG:4326").to_crs(display).total_bounds)
+        import seam as _seam
+        if _seam.seam_lon(display) is not None and str(getattr(_BUILD["region"], "name", "") or "") == "World":
+            # 5.22.0 (run day 5, item 15): a world map centred off Greenwich is framed on the whole world from seam to seam (Robinson on 150 E
+            # framed only the Pacific half: the box's edges never reach the seam's widest point, on the equator)
+            extent = project_bbox(_seam.span_world(display, *(_BUILD["region"].frame_bounds[1::2])), display, n=73)
     else:
         extent = project_bbox(wgs, display)
+        if mode_e == "bbox" and isinstance(ext.get("display_bbox"), (list, tuple)) and len(ext["display_bbox"]) == 4:
+            # 5.22.0 (run day 4, item 12): a camera tour's render framed exactly on its window in the display CRS; the lon/lat box of a window
+            # cut wide and skewed in Equal Earth framed another place, and one past the globe's edge was cropped
+            extent = tuple(float(v) for v in ext["display_bbox"])
+        elif mode_e == "bbox" and data_layers:
+            import map_types as _mt                   # 5.23.0 (cold reads of the golden isolines and typographic maps): framed on the data
+            extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(data_layers))
+            if fit_note:
+                pre_notes.append(fit_note)
     if mode_e != "bbox" and ext.get("reach_named", True) is not False:
         extent, reach_note = reach_named_places(spec, extent, display)       # 5.5.0 (Q-03): the Gulf the legend names is in the frame
         if reach_note:
@@ -2146,6 +2254,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes += style_notes
     import treatments as treat_mod
     plan.treatments = treat_mod.merged(style, spec)
+    if treat_mod.ground_note(style, spec):
+        plan.notes.append(treat_mod.ground_note(style, spec))     # 5.23.0 (map-types spec 4): a cartogram has no true ground for hills
     if look != "classic":
         how = f"chosen by style.look auto for {look_why}" if plan.look_asked == "auto" else "asked for"
         plan.notes.append(f"look '{look}' ({how}): class colours generated from the brand colour, context drawn lighter than the data, casings under "
@@ -2239,7 +2349,12 @@ def draw_order(layers) -> list:
     ctx = [l for l in layers if l.role == "context"]
     cont = [l for l in layers if l.role == "contour"]
     rest = [l for l in layers if l.kind != "raster" and l.role not in ("context", "contour")]
-    return pics + ctx + cont + rest
+    # 5.22.0 (run day 5, item 18): a point layer listed before an area layer was drawn under it, so 87 stations vanished under their walk-time
+    # bands. Point layers are drawn after the other data layers, each group in the listed order; a point layer with `keep_order: true` keeps
+    # its listed place
+    def tier(l):
+        return 1 if l.kind == "point" and not (l.spec or {}).get("keep_order") else 0
+    return pics + ctx + cont + sorted(rest, key=tier)
 
 
 def scale_denominator(plan: Plan) -> float:
@@ -2283,7 +2398,10 @@ def add_context(plan: Plan) -> None:
     do not read them."""
     cfg = context_config(plan.spec)
     has_tiles = any(b.get("kind") == "tiles" for b in plan.basemap)
-    roles = ["points" if l.wedge_info else l.role for l in plan.layers]       # sector wedges are site geometry, not an area fill
+    import map_types as _mt
+    # sector wedges are site geometry, not an area fill; 5.23.0: the light fill under isolines and a typographic map's faint areas are not
+    # area fills either (map_types.context_role), so those maps keep the roads a reader places them by
+    roles = ["points" if l.wedge_info else _mt.context_role(plan, l) for l in plan.layers]
     preset, kinds = context_kinds(cfg, roles, has_tiles)
     import map_raster
     if kinds and any(map_raster.is_picture_spec(l.spec, l.entry) for l in plan.layers):
@@ -3127,7 +3245,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             # 5.21.5 (run day 7 TODO, item 19): classification.reverse is read as palette.reverse (the message check told the person
             # to "reverse the ramp", and the key they reached for was not read on a choropleth)
             colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor)["colors"]
-            if l.kind == "point" and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
+            # 5.23.0 (cold read of the golden space-time cube): raised slabs too (extrude): their palest class read as the page's ground
+            if (l.kind == "point" or ly.get("extrude")) and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
                 # 5.21.7 (run day 8, items 22-24): classed points on a light map drew their lowest class in the ramp's palest tint, the colour
                 # of the land and the sea under them (key contrast 2.26, "Under 5" unseen); points take the ramp one step short of its palest
                 rev = bool(pal.get("reverse") or c.get("reverse"))
@@ -3182,10 +3301,14 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 raise PlanError(f"layer '{l.id}': classification.labels has {len(c['labels'])} entries but there are {res.k} classes "
                                 f"({'; '.join(res.labels)}) (MAP-SPEC-006)", gc.EXIT_USAGE)
             res.labels = [str(x) for x in c["labels"]]
-        if res.kind == "categorical" and c.get("shapes"):
-            sh = list(c["shapes"])
+        # 5.22.0 (run day 3, item 7): `class_shapes` (on the layer, its symbol or its classification) is the same as classification.shapes,
+        # and numeric classes take shapes too; it was read only as classification.shapes on categories, and ignored otherwise
+        shapes_ = c.get("shapes") or c.get("class_shapes") or ly.get("class_shapes") or (ly.get("symbol") or {}).get("class_shapes")
+        if shapes_:
+            sh = list(shapes_)
             if len(sh) != res.k or any(x not in lg.SHAPES for x in sh):
-                raise PlanError(f"layer '{l.id}': classification.shapes needs one of {', '.join(lg.SHAPES)} for each of the {res.k} categories", gc.EXIT_USAGE)
+                raise PlanError(f"layer '{l.id}': classification.shapes needs one of {', '.join(lg.SHAPES)} for each of the {res.k} "
+                                + ("categories" if res.kind == "categorical" else "classes"), gc.EXIT_USAGE)
             if l.kind != "point":
                 raise PlanError(f"layer '{l.id}': classification.shapes is for point layers", gc.EXIT_USAGE)
             l.class_shapes = sh
@@ -3333,6 +3456,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         if l.role == "proportional":
             if not vf:
                 raise PlanError(f"layer '{l.id}': proportional symbols need value_field", gc.EXIT_USAGE)
+            if "max_size" not in (ly.get("symbol") or {}):
+                import prop_scale      # 5.22.0 (run day 4, item 12): the largest symbol scaled to the frame on a world or continental map
+                ms_ = prop_scale.default_max_size(plan)
+                if ms_ is not None:
+                    sym["max_size"] = ms_
+                    l.notes.append(f"layer '{l.id}': the largest symbol is {ms_:g} pt across, scaled to the frame "
+                                   "(symbol.max_size sets it)")
         elif str(sym.get("shape", "")).lower() == "none":
             # 1.2.0: a label-only point layer: no symbol, no legend entry; its labels are placed as usual
             l.legend_block = None
@@ -3342,6 +3472,11 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if getattr(l, "hollow", False):
                 for it in l.legend_block["items"]:
                     it.update(hollow=True, ring_mm=sym["_ring_mm"], fill=l.fill)
+    import map_types
+    try:
+        map_types.style_hook(plan, l, lg)          # 5.23.0 (map-types spec T2, T5): role charts and the arrows' key
+    except ValueError as ex:
+        raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE) from None
     if sym.get("parallel") and (l.kind != "line" or l.cls is None or getattr(l.cls, "kind", "categorical") != "categorical"):
         plan.findings.append({"id": "MAP-CART-023", "severity": "WARN", "layer": l.id, "detail": l.id,
                               "message": f"layer '{l.id}': symbol.parallel sets lines that share a path side by side, so it needs a lines layer "
@@ -3428,7 +3563,9 @@ def smooth_surface(plan: Plan, l: LayerPlan, ly: dict) -> None:
     stay the layer's classes, so the checks, the highlight and the counts read the map as before."""
     if l.kind != "polygon" or l.gdf is None or "band_fine" not in l.gdf.columns or l.cls is None or getattr(l.cls, "kind", None) != "numeric":
         return
-    if not any(isinstance(o, dict) and o.get("op") == "density_surface" and o.get("smooth") for o in (ly.get("ops") or [])):
+    import map_types
+    if not any(isinstance(o, dict) and o.get("op") == "density_surface" and o.get("smooth") for o in (ly.get("ops") or [])) \
+            and not map_types.is_smooth(ly.get("ops")):          # 5.23.0 (map-types spec T3): an interpolated surface as: raster
         return
     import pandas as pd
     fine = pd.to_numeric(l.gdf["band_fine"], errors="coerce").fillna(1).astype(int).to_numpy() - 1
@@ -3520,7 +3657,11 @@ def dim_legend_keys(l: LayerPlan, m, tokens: dict | None = None) -> None:
     """1.22.0: the key agrees with the map. A class or category with no highlighted feature is drawn in the legend at the strength the
     rest of the layer is drawn on the map (1.21 kept every key at full colour beside a map that had greyed two of the three)."""
     blk = l.legend_block
-    if l.cls is None or not isinstance(blk, dict) or blk.get("kind") not in ("classes", "categories") or len(l.cls.assigned) != len(m):
+    if l.cls is None:
+        import symbology       # 5.22.0 (run day 8, item 22): a one-symbol layer in two strengths keys both
+        symbology.rest_key(l, m, tokens or {}, (l.spec or {}).get("highlight") if isinstance((l.spec or {}).get("highlight"), dict) else None)
+        return
+    if not isinstance(blk, dict) or blk.get("kind") not in ("classes", "categories") or len(l.cls.assigned) != len(m):
         return
     import map_look
     asg = np.asarray(l.cls.assigned)
@@ -4278,6 +4419,13 @@ def choose_ground(plan: Plan, land_ne_ll):
         return None
     if got.get("land_ll") is None:
         return None
+    if pid == "global-overture":
+        # 5.22.0 (run day 3, item 8): a stray tile-cut piece dropped, and the inland core of the coarse land kept as land (ground_clean)
+        import ground_clean
+        got["land_ll"], mend = ground_clean.mend_land(got["land_ll"], land_ne_ll, win)
+        if mend["dropped"] or mend["filled_km2"] >= 0.1:
+            plan.notes.append(f"ground: Overture land mended: {mend['dropped']} stray piece(s) off the coast left out, "
+                              f"{mend['filled_km2']:,.1f} km² of inland ground the tiles did not cover drawn as land")
     wbox = box(*win)
     e = got["entries"][0] if got.get("entries") else None
     if pid == "global-overture":
@@ -4439,6 +4587,8 @@ def window_reproject(gdf, window, crs):
     clipped = shapely.clip_by_rect(np.asarray(g.geometry.values, dtype=object), *window)
     g = g.set_geometry(clipped)
     g = g[~g.geometry.is_empty & ~g.geometry.isna()]
+    import seam
+    g, _n = seam.cut_at_seam(g, crs)              # 5.22.0 (run day 5, item 15): cut at the seam of a world map centred off Greenwich
     g = g.to_crs(crs)
     ok = np.isfinite(shapely.get_coordinates(np.asarray(g.geometry.values, dtype=object))).all() if len(g) else True
     if not ok:

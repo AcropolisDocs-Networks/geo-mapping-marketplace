@@ -105,9 +105,10 @@ def _single_title(layer: dict) -> str | None:
 def points_block(layer: dict, tokens: dict) -> dict:
     sym = layer.get("symbol") or {}
     shape = sym.get("shape", "circle")
-    if shape not in SHAPES:
+    if shape not in SHAPES and shape != "arrow":            # 5.23.0 (map-types spec T5): arrow, a vector field's symbol
         raise LegendError(f"unknown symbol shape '{shape}'")
-    item = {"label": (layer.get("legend") or {}).get("label") or _layer_title(layer), "shape": "pointer" if sym.get("rotate_field") else shape,
+    item = {"label": (layer.get("legend") or {}).get("label") or _layer_title(layer),
+            "shape": "arrow" if shape == "arrow" else "pointer" if sym.get("rotate_field") else shape,
             "size_mm": float(sym["_size_mm"]) if sym.get("_size_mm") else float(sym.get("size", 3)) * 0.35,
             "fill": sym.get("_color") or tokens["emphasis"], "stroke": tokens["background"]}
     return {"layer": layer["id"], "title": _single_title(layer), "kind": "points", "items": [item], "note": _note(layer)}
@@ -599,6 +600,15 @@ def check_blocks(blocks: list[dict], layers: list[dict], classified: dict) -> li
                 decs = {len(x.split(".")[1]) if "." in x else 0 for lab in labels for x in _numbers(lab)}
                 if len(decs) > 1:
                     f("MAP-CART-006", "WARN", f"legend labels for '{b['layer']}' mix decimal places", labels)
+    for b in blocks:
+        # 5.23.0 (cold reads of the golden jobs, fixkeys 2): a template's <placeholder> left in the key ("Interpolated from <N> points") reads
+        # as an unfinished map; say which text holds it so the spec can be filled
+        import re
+        texts = [b.get("title"), b.get("note")] + [i.get("label") for i in b.get("items") or []]
+        held = [str(x) for x in texts if x and re.search(r"<[^<>\n]{1,40}>", str(x))]
+        if held:
+            f("MAP-CART-052", "WARN", f"the key for '{b['layer']}' still holds a template placeholder: {held[0]!r}; write the value in "
+                                      "(legend.note, legend.title or the label)", b["layer"])
     return out
 
 

@@ -514,10 +514,10 @@ entries:
 - id: ref.context.uk.basemap.os-open-zoomstack
   file: entries/data/ref.context.uk.basemap.os-open-zoomstack.yaml
   type: context
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: ecd466ca5446
-  entry_digest: d54254fc1f28
+  entry_digest: e85cd16866f4
 - id: ref.context.uk.built-up.os-open-built-up-areas
   file: entries/data/ref.context.uk.built-up.os-open-built-up-areas.yaml
   type: context
@@ -599,9 +599,9 @@ entries:
   file: entries/data/ref.context.world.building.google.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: aaf0b1648490
-  entry_digest: e4a8054c3298
+  entry_digest: 9ff3bbd70dc9
 - id: ref.context.world.building.microsoft
   file: entries/data/ref.context.world.building.microsoft.yaml
   type: context
@@ -802,9 +802,9 @@ entries:
   file: entries/data/ref.gazetteer.uk.place.os-open-names.yaml
   type: gazetteer
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 8393c4f0c210
-  entry_digest: f22965edb63b
+  entry_digest: 6bab63440cc5
 - id: ref.gazetteer.uk.postcode.os-code-point-open
   file: entries/data/ref.gazetteer.uk.postcode.os-code-point-open.yaml
   type: gazetteer
@@ -886,9 +886,9 @@ entries:
   file: entries/data/ref.gazetteer.world.place.wof.yaml
   type: gazetteer
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 98f2efa00ace
-  entry_digest: c280088d8538
+  entry_digest: 8041b5ab2b28
 - id: ref.infrastructure.ca.license.ised-spectrum
   file: entries/data/ref.infrastructure.ca.license.ised-spectrum.yaml
   type: infrastructure
@@ -1078,6 +1078,13 @@ entries:
   rev: 1
   tags_digest: 5ebedbdff6a6
   entry_digest: 734a37ef2424
+- id: ref.map-type.chart-symbols
+  file: entries/method/ref.map-type.chart-symbols.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: bd2e863ca84f
+  entry_digest: 6a80d5a61df3
 - id: ref.map-type.choropleth
   file: entries/method/ref.map-type.choropleth.yaml
   type: map-type
@@ -1092,6 +1099,20 @@ entries:
   rev: 2
   tags_digest: 02c843f1cb36
   entry_digest: 3250516eb77b
+- id: ref.map-type.coxcomb
+  file: entries/method/ref.map-type.coxcomb.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 3dc58da1702d
+  entry_digest: d984090ce1d7
+- id: ref.map-type.dasymetric
+  file: entries/method/ref.map-type.dasymetric.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 556656bdb736
+  entry_digest: 77e90963f8f3
 - id: ref.map-type.density-surface
   file: entries/method/ref.map-type.density-surface.yaml
   type: map-type
@@ -1106,6 +1127,13 @@ entries:
   rev: 3
   tags_digest: 699ad782a3bc
   entry_digest: 58d0563a72ed
+- id: ref.map-type.firefly
+  file: entries/method/ref.map-type.firefly.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 686f07830822
+  entry_digest: 93795a2a01dd
 - id: ref.map-type.flow-line
   file: entries/method/ref.map-type.flow-line.yaml
   type: map-type
@@ -1113,6 +1141,27 @@ entries:
   rev: 2
   tags_digest: 224b679528e7
   entry_digest: 02e53a881bcb
+- id: ref.map-type.flow-tree
+  file: entries/method/ref.map-type.flow-tree.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 9502251cf883
+  entry_digest: 81048536aafd
+- id: ref.map-type.interpolated-surface
+  file: entries/method/ref.map-type.interpolated-surface.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 5fbc07cb10a8
+  entry_digest: 325c54609bec
+- id: ref.map-type.isolines
+  file: entries/method/ref.map-type.isolines.yaml
+  type: map-type
+  status: active
+  rev: 2
+  tags_digest: f75f7d8a1fbb
+  entry_digest: 1d5e7debcc76
 - id: ref.map-type.locator-inset
   file: entries/method/ref.map-type.locator-inset.yaml
   type: map-type
@@ -1120,6 +1169,13 @@ entries:
   rev: 1
   tags_digest: 69798fb9768f
   entry_digest: 2e4ad1f981d9
+- id: ref.map-type.network-flow
+  file: entries/method/ref.map-type.network-flow.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 9bd56571a661
+  entry_digest: d03c72334359
 - id: ref.map-type.proportional-symbol
   file: entries/method/ref.map-type.proportional-symbol.yaml
   type: map-type
@@ -1127,6 +1183,13 @@ entries:
   rev: 1
   tags_digest: 07b325f89f37
   entry_digest: faf48cc49e69
+- id: ref.map-type.radial-flow
+  file: entries/method/ref.map-type.radial-flow.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 1182bcd1960d
+  entry_digest: 0d83fb1726c3
 - id: ref.map-type.rag-status
   file: entries/method/ref.map-type.rag-status.yaml
   type: map-type
@@ -1134,6 +1197,13 @@ entries:
   rev: 2
   tags_digest: 8159a65447fb
   entry_digest: 93ce30e97ef0
+- id: ref.map-type.schematic
+  file: entries/method/ref.map-type.schematic.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 18219cfae7de
+  entry_digest: 8c70140fc211
 - id: ref.map-type.sector-coverage
   file: entries/method/ref.map-type.sector-coverage.yaml
   type: map-type
@@ -1155,6 +1225,41 @@ entries:
   rev: 2
   tags_digest: 0c2b90a8422d
   entry_digest: fbada5a95b46
+- id: ref.map-type.space-time-cube
+  file: entries/method/ref.map-type.space-time-cube.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: cd1f0606c812
+  entry_digest: 9a8877638277
+- id: ref.map-type.time-bands
+  file: entries/method/ref.map-type.time-bands.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: b95f14e4a00a
+  entry_digest: 54808e664613
+- id: ref.map-type.topographic
+  file: entries/method/ref.map-type.topographic.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: 304c1ee86cd8
+  entry_digest: cb7928a5f675
+- id: ref.map-type.typographic
+  file: entries/method/ref.map-type.typographic.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: e9e04fba4b84
+  entry_digest: 5a9db005b0f5
+- id: ref.map-type.vector-field
+  file: entries/method/ref.map-type.vector-field.yaml
+  type: map-type
+  status: active
+  rev: 1
+  tags_digest: c0a2436c7a50
+  entry_digest: 78c4f8c86274
 - id: ref.map-type.what-if-walk
   file: entries/method/ref.map-type.what-if-walk.yaml
   type: map-type

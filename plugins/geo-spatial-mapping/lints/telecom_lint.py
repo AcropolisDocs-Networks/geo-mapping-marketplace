@@ -6,7 +6,8 @@ MAP-TEL-001 (privacy distance too small) is raised where the reduction is applie
 
 002  WARN  a client-confidential point or wedge layer on an external map is drawn at full precision (add `privacy:`)
 003  WARN  data from the FCC National Broadband Map is called "coverage"; it is provider-reported availability
-020  WARN  sector wedges are called coverage; they are display geometry
+020  WARN  sector wedges are called coverage; they are display geometry. 5.23.0 (map-types spec T3): a surface interpolated from measurements
+           (op interpolate) called coverage too: it is interpolated measurements
 021  INFO  a wedge layer's radius is a drawing choice (always reported so the legend note and methods say so)
 """
 from __future__ import annotations
@@ -52,4 +53,10 @@ def lint_plan(plan) -> list[dict]:
                 out.append(finding("MAP-TEL-020", "WARN",
                                    f"layer '{l.id}' draws sector wedges, which are display geometry; the {', '.join(hit)} call(s) them coverage. Say 'sectors' or 'antenna direction'", hit))
             out.append(finding("MAP-TEL-021", "INFO", f"layer '{l.id}': wedge radius {l.wedge_info['radius_m']:g} m is a drawing choice, stated in the methods note", l.wedge_info))
+        if any(isinstance(o, dict) and str(o.get("op")).lower() == "interpolate" for o in (l.spec.get("ops") or [])):
+            hit = [k for k, v in texts if COVER.search(v)]
+            if hit:
+                out.append(finding("MAP-TEL-020", "WARN",
+                                   f"layer '{l.id}' is a surface interpolated between measured points; the {', '.join(hit)} call(s) it coverage. "
+                                   "Say 'interpolated measurements' (it is no prediction of service)", hit))
     return out

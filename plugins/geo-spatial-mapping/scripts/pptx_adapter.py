@@ -162,7 +162,7 @@ def write_parts(spec_path, out_dir, template: str = DEFAULT_TEMPLATE, brand: str
 
 # ---------------------------------------------------------------------------------------------------------------- the slide
 SHAPE_OF = {"circle": "OVAL", "square": "RECTANGLE", "triangle": "ISOSCELES_TRIANGLE", "diamond": "DIAMOND", "cross": "MATH_PLUS",
-            "pointer": "TEAR"}                    # the direction-of-travel key (0.11.0): PowerPoint's teardrop is the nearest built-in shape
+            "pointer": "TEAR", "arrow": "RIGHT_ARROW"}     # 5.23.0: a vector field's reference arrow                    # the direction-of-travel key (0.11.0): PowerPoint's teardrop is the nearest built-in shape
 
 
 def _mm(v: float) -> int:

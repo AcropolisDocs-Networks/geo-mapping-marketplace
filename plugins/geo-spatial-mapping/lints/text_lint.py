@@ -2,7 +2,7 @@
 """text_lint: the words on the map (0.21.0; the map-text module, owner decisions 2026-11-08).
 
 The title names the subject; the subtitle adds the one thing a reader needs next; every other fact goes to the element that owns it (spec §3).
-MAP-TEXT-001 to 012 never block a build or a deliverable (D3): each is a WARN or INFO with the text it found and one suggested fix, and every
+MAP-TEXT-001 to 013 never block a build or a deliverable (D3): each is a WARN or INFO with the text it found and one suggested fix, and every
 WARN is listed in the chat build summary (`summary_lines`). Supplied text is drawn as written; only the title the plugin makes up when the
 MapSpec gives none is tidied (`tidy_title`). MAP-CART-022 (title over 90 characters) is superseded by MAP-TEXT-001.
 """
@@ -103,7 +103,8 @@ def ap_title_case(s: str) -> str:
             out.append(w.replace(core, core.lower()))
         else:                                             # each part of a hyphenated word: Drive-Test, Phone-Only, Up-to-Date
             parts = core.split("-")
-            parts = [pt[:1].upper() + pt[1:] if j == 0 or pt.lower() not in MINOR else pt.lower() for j, pt in enumerate(parts)]
+            # 5.23.0 (fixkeys 1): the last part is capitalized too ("Built-Up", as AP writes it); "Up-to-Date" is unchanged
+            parts = [pt[:1].upper() + pt[1:] if j in (0, len(parts) - 1) or pt.lower() not in MINOR else pt.lower() for j, pt in enumerate(parts)]
             out.append(w.replace(core, "-".join(parts)))
     return " ".join(out)
 
@@ -175,29 +176,143 @@ def strip_filler(s: str) -> str:
 
 DANGLING = {"a", "an", "the", "and", "or", "but", "across", "with", "in", "of", "for", "from", "to", "at", "by", "on", "over", "under", "into",
             "through", "per", "than", "as", "where", "that", "which", "who", "is", "are"}
+# 5.23.0 (cold reads of the golden jobs, fixkeys 1): words a title cannot end on, since each leads into what follows: the DANGLING words, the
+# place prepositions, determiners and quantifiers ("in a Few"), and adverbs that qualify what comes next ("Its Tonnage Mostly")
+LEADING = DANGLING | PLACE_PREPS | {"toward", "towards", "around", "along", "between", "beyond", "via", "during", "about", "against", "among",
+                                   "few", "many", "most", "some", "several", "each", "every", "all", "both", "any", "no", "its", "their", "our",
+                                   "your", "his", "her", "this", "these", "those", "mostly", "mainly", "largely", "chiefly", "partly", "only",
+                                   "almost", "nearly", "and", "or", "nor", "so", "yet", "while", "when", "whose", "was", "were", "be", "has", "have"}
+ARTICLES = {"a", "an", "the", "its", "their", "our", "your", "his", "her", "this", "these", "those", "each", "every", "few", "many", "some",
+            "several", "all", "both"}
+PHRASE_PREPS = PLACE_PREPS | {"during", "with", "for", "by", "over", "under", "past", "within", "without", "beside", "behind", "against",
+                              "among", "toward", "towards", "around", "along", "below", "above"}
+QUANTIFIERS = {"most", "some", "all", "each", "many", "few", "none", "one", "part", "share", "much", "half", "majority", "rest", "two", "three",
+               "four", "five", "any", "both", "several", "much"}
+# verbs a map's message is often built on: a phrase ends before one ("of the Synthetic Districts | Live in ...")
+VERBS = set(("live lives lived rise rises rose fall falls fell travel travels travelled traveled carry carries carried come comes came "
+                     "peak peaks peaked climb climbs climbed cover covers covered distribute distributes distributed reach reaches reached grow "
+                     "grows grew spread spreads sit sits sat stand stands stood cluster clusters clustered run runs ran lie lies lay show shows "
+                     "showed drop drops dropped gain gains gained lose loses lost move moves moved serve serves served cross crosses crossed "
+                     "follow follows followed outnumber outnumbers outpace outpaces lead leads led lag lags lagged trail trails trailed "
+                     "dominate dominates dominated is are was were has have had go goes went flow flows flowed head heads headed").split())
+TITLE_KEEP_MAX = 90          # a made title this long or shorter is kept whole (wrapped on the sheet) when no phrase can go cleanly
+
+
+def _bare(w: str) -> str:
+    return re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", w).lower()
+
+
+def ends_complete(s: str) -> bool:
+    """True when a title ends on a finished phrase: not on a word that leads into more (LEADING), and its last noun phrase is short and opened
+    by an article or a preposition ("from the West of Town", "the Land with 5G"). "Most of the Synthetic Depot's Tonnage Travels" and "The
+    People of the Synthetic Districts Live" end on a verb whose complement was cut: more than two words after the last article."""
+    ws = [w for w in s.split() if _bare(w)]
+    if not ws or _bare(ws[-1]) in LEADING:
+        return False
+    run = 0
+    for w in reversed(ws):
+        b = _bare(w)
+        if b in ARTICLES or b in PHRASE_PREPS:
+            return run <= 2
+        if b in LEADING or b in MINOR:
+            return run <= 2
+        run += 1
+    return run <= 3                                       # a short title with no article ("Sites by Band" has one; "Coverage Gaps" is whole)
+
+
+def _phrases(ws: list[str]) -> list[tuple[int, int]]:
+    """(start, end) word spans of the prepositional phrases in a title: a preposition up to the next one or the end. An 'of' phrase right
+    after a quantifier ("Most of the Tonnage") is the head's own, never a phrase to drop."""
+    starts = [i for i, w in enumerate(ws) if i > 0 and _bare(w) in PHRASE_PREPS
+              and not (_bare(w) == "of" and _bare(ws[i - 1]) in QUANTIFIERS)]
+    out = []
+    for j, st in enumerate(starts):
+        en = starts[j + 1] if j + 1 < len(starts) else len(ws)
+        en = next((k for k in range(st + 2, en) if _bare(ws[k]) in VERBS), en)     # the phrase ends where the clause's verb starts
+        out.append((st, en))
+    return out
+
+
+def _before_phrase(t: str) -> str:
+    """The title without the words that lead into more at its end (MAP-TEXT-013's suggestion)."""
+    ws = t.split()
+    k = len(ws)
+    while k > 1 and _bare(ws[k - 1]) in LEADING:
+        k -= 1
+    return " ".join(ws[:k]).rstrip(",;:-– ")
+
+
+def shorten_title(s: str, limit: int = TITLE_WARN) -> str:
+    """5.23.0 (cold reads of the golden jobs, fixkeys 1): a made title longer than `limit` loses whole phrases, never a cut word: the last
+    prepositional phrase first, then the one before it, and so on, the first whose removal fits and leaves a finished phrase (ends_complete)
+    wins ("Temperatures at the Synthetic Stations Rise Toward the South of Town" -> "... Rise Toward the South"). When none fits, the title
+    up to TITLE_KEEP_MAX characters is kept whole (the sheet wraps it; MAP-TEXT-001 asks for a shorter one); a longer one is cut at the
+    last phrase boundary that ends complete. 5.21 cut at 60 characters and dropped the dangling words, which left "... Tonnage Travels",
+    "... Live in a Few" and "... Tonnage Mostly"."""
+    if len(s) <= limit:
+        return s
+    ws = s.split()
+    spans = _phrases(ws)
+    for st, en in reversed(spans):
+        cand = " ".join(ws[:st] + ws[en:]).rstrip(",;:-– ")
+        if len(cand) <= limit and ends_complete(cand):
+            return cand
+    if len(s) <= TITLE_KEEP_MAX:
+        return s
+    for st, _en in reversed(spans):                       # the longest head that ends complete within the keep limit
+        cand = " ".join(ws[:st]).rstrip(",;:-– ")
+        if len(cand) <= TITLE_KEEP_MAX and ends_complete(cand):
+            return cand
+    cut = s[:TITLE_KEEP_MAX].rsplit(" ", 1)[0].rstrip(",;:-– ")
+    while True:                                           # the last resort: never end on a word that leads into what was cut
+        head, _, last = cut.rpartition(" ")
+        if head and _bare(last) in LEADING:
+            cut = head.rstrip(",;:-– ")
+        else:
+            return cut
+
+
+# 5.23.0 (cold reads, fixkeys 1): a year-like number is a date only where it reads as one: after a time preposition ("during 2024", "in Q3
+# 2026"), at the end of the message, or with a month. "The 1900 band" is a frequency band, not a year, and 5.21 dropped it ("The Band Carries").
+TIME_PREPS = r"(?:in|during|as of|since|for|by|of|from|through|throughout|until|till|before|after|around|circa|c\.)"
+
+
+def strip_dates(s: str) -> str:
+    s = re.sub(r"\b" + TIME_PREPS + r"\s+(?:the\s+)?(?:year\s+|end\s+of\s+|summer\s+of\s+|winter\s+of\s+)?(?:" + DATE_RX.pattern + r")", "", s, flags=re.I)
+    s = re.sub(r"\b(" + MONTHS + "|" + MONTHS_SHORT + r")\.?\s+" + YEAR + r"\b|\bQ[1-4]\s+" + YEAR + r"\b|\b\d\d?/\d\d(\d\d)?\b", "", s, flags=re.I)
+    s = re.sub(r"[,;:\s-]*(?:" + DATE_RX.pattern + r")\s*$", "", s, flags=re.I)      # a date that ends the message ("..., Q3 2026")
+    s = re.sub(r"^\s*(?:" + DATE_RX.pattern + r")\s*[,:–-]\s*", "", s, flags=re.I)  # a date that opens it ("2024: ...")
+    return s
+
+
+def date_mentions(s: str) -> list[str]:
+    """5.23.0 (fixkeys 1): the dates a text holds where they read as dates: a year after a time preposition, at the end or the start, a month
+    or quarter with its year, a slash date. "The 1900 Band" holds none (MAP-TEXT-004 flagged it as a year)."""
+    out = []
+    for m in DATE_RX.finditer(s or ""):
+        txt = m.group(0)
+        if not re.fullmatch(YEAR, txt):
+            out.append(txt)
+            continue
+        before = (s[:m.start()] or "").rstrip().lower()
+        after = (s[m.end():] or "").strip()
+        if re.search(r"\b" + TIME_PREPS + r"(\s+the)?(\s+year)?$", before) or not after or re.match(r"^[,;:)\-–—]|^(to|until|and|-)\b", after) \
+                or not before or re.search(r"[(,;:\-–—]$", before) or re.search(r"\b\d{4}\s*(to|until|-|–|—)$", before):
+            out.append(txt)
+    return out
 
 
 def tidy_title(message: str) -> str:
     """The title the plugin makes when the MapSpec gives none (spec §10, the part a script can do): the message's first sentence, cut at a dash,
-    colon or parenthesis, filler, dates and hashtags stripped, Title Case, no trailing period, at most 60 characters at a word boundary. The
-    map-create skill writes a subject-led title itself (§7) and the script uses this only when it does not."""
+    colon or parenthesis, filler, dates and hashtags stripped, Title Case, no trailing period, at most 60 characters by whole phrases
+    (shorten_title). The map-create skill writes a subject-led title itself (§7) and the script uses this only when it does not."""
     s = (message or "").split(". ")[0].strip().rstrip(".")
     s = strip_filler(_first_idea(s))
     s = re.sub(r"#\w+", "", s)
-    s = DATE_RX.sub("", s)
+    s = strip_dates(s)
     s = re.sub(r"\s+(in|of|for|from|during|as of|by)\s*(,|$)", r"\2", re.sub(r"\s{2,}", " ", s)).strip(" ,;:-–")
     s = ap_title_case(s[:1].upper() + s[1:] if s else s)
-    if len(s) > TITLE_WARN:
-        cut = s[:TITLE_WARN].rsplit(" ", 1)[0]
-        s = cut.rstrip(",;:-– ")
-        # 3.1.0: a cut never ends on a word that leads into what was cut ("... with 5G Across")
-        while True:
-            head, _, last = s.rpartition(" ")
-            if head and last.lower() in DANGLING:
-                s = head.rstrip(",;:-– ")
-            else:
-                break
-    return s
+    return shorten_title(s)
 
 
 def title_text(spec: dict) -> str:
@@ -253,7 +368,7 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             out.append(_f("MAP-TEXT-003", "WARN", "the title starts with filler (map of, overview of, sample, draft)", t,
                           f"\"{ap_title_case(strip_filler(t)[:1].upper() + strip_filler(t)[1:])}\"", "title"))
         low = t.lower()
-        found = [m.group(0) for m in DATE_RX.finditer(t)] + [w for w in METHOD_WORDS if re.search(rf"\b{re.escape(w)}\b", low)] \
+        found = date_mentions(t) + [w for w in METHOD_WORDS if re.search(rf"\b{re.escape(w)}\b", low)] \
             + [w for w in SOURCE_WORDS if re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", low)]
         span = CHANGE_RX.search(t)
         if found and span and not [w for w in found if not DATE_RX.fullmatch(w)] and all(w.lower() in span.group(0).lower() for w in found):
@@ -264,6 +379,12 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             out.append(_f("MAP-TEXT-004", "WARN", f"the title holds {', '.join(repr(x) for x in found[:3])} (a date, source or method word)", t,
                           "dates go to the subtitle's scope or the footer, sources to the source line, method words to the source line's method phrase",
                           "title"))
+        last = _bare(t.split()[-1]) if t.split() else ""
+        if last in LEADING:
+            # 5.23.0 (cold reads of the golden jobs, fixkeys 1): a title that ends on a preposition, article, determiner or a word that
+            # leads into more ("... Rise Toward", "... Live in a Few", "... Tonnage Mostly") reads as cut off mid-sentence
+            out.append(_f("MAP-TEXT-013", "WARN", f"the title ends on {last!r}, a word that leads into more: it reads as cut off mid-sentence", t,
+                          "finish the phrase, or end it before the phrase began: \"" + _before_phrase(t) + "\"", "title"))
         if all_caps(t) or t.endswith(".") or not is_title_case(t.rstrip(".")):
             out.append(_f("MAP-TEXT-010", "INFO", "the title is not in Title Case" + (" (it ends with a period)" if t.endswith(".") else ""), t,
                           f"\"{ap_title_case(t.rstrip('.').lower() if all_caps(t) else t.rstrip('.'))}\"", "title"))

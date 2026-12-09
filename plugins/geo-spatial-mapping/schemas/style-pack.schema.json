@@ -101,8 +101,10 @@
           "enum": [
             "brand",
             "white",
-            "paper"
-          ]
+            "paper",
+            "dark"
+          ],
+          "description": "5.23.0 (map-types spec T4): dark - the brand's dark (screen) ground in every mode, a very dark grey and never black, with the data colours lifted to `lightness_floor`"
         },
         "tokens": {
           "type": "object",
@@ -110,6 +112,12 @@
           "additionalProperties": {
             "$ref": "#/$defs/hex"
           }
+        },
+        "lightness_floor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "5.23.0: the lowest OKLab lightness (0 to 1) the emphasis, status and categorical colours keep, so they read as light on a dark ground (hue kept, chroma held in gamut)"
         }
       }
     },
@@ -378,6 +386,37 @@
         "category_patterns": {
           "type": "boolean",
           "description": "categories told apart by pattern (hatch, dot, dash) as well as tint"
+        },
+        "glow": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "5.23.0 (map-types spec T4): points as a radial gradient round each symbol, lines as widening, fading strokes under the line, areas as inset strokes clipped to the shape; gradients and opacity only, never an SVG filter (MAP-OUT-019). Drawn on a dark ground only: dropped with MAP-STYLE-006 on a light one",
+          "properties": {
+            "points_mm": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 12,
+              "description": "how far the glow reaches past a point symbol's edge"
+            },
+            "lines_mm": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 8,
+              "description": "how far the glow reaches past a line's edge (and into an area from its edge)"
+            },
+            "passes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "the fading strokes under a line or inside an area"
+            },
+            "core": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1,
+              "description": "the opacity of the glow's brightest part, next to the symbol"
+            }
+          }
         }
       }
     },

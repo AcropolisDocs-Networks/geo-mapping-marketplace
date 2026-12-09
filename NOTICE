@@ -26,7 +26,7 @@ Each keeps its own licence (paths are inside the plugin; in the source repositor
 
 - Inter typeface, Rasmus Andersson: SIL Open Font License 1.1, assets/fonts/inter/LICENSE.txt.
   The map-label glyph files in assets/glyphs/ are generated from Inter and are under the same licence.
-- Leaflet: BSD 2-Clause, vendor/leaflet/LICENSE.
+- Leaflet: BSD 2-Clause, vendor/leaflet/LICENSE (1.9.4) and vendor/leaflet2/LICENSE (the 2.0 beta, used only when a page asks for it).
 - Leaflet.markercluster: MIT, vendor/markercluster/LICENSE.
 - MapLibre GL JS: BSD 3-Clause, vendor/maplibre/LICENSE-maplibre-gl.txt.
 - pmtiles (Protomaps): BSD 3-Clause, vendor/maplibre/LICENSE-pmtiles.txt.

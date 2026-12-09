@@ -87,7 +87,9 @@ requirements-dev.txt`, which brings the test stack. On the person's own computer
    Leaflet; MapLibre takes over when the page carries more than 20,000 features, a layer is large enough to go in as tiles, the basemap is
    vector tiles, or the time slider or the swipe compare is on. Name an engine only when the person asks for one. MapLibre draws large layers
    from tiles embedded in the page, groups dense points into numbered clusters until they stand apart, sets every label in Inter, and saves
-   the view as a PNG; it needs a browser with WebGL (the static picture shows otherwise).
+   the view as a PNG; it needs a browser with WebGL (the static picture shows otherwise). `webmap.leaflet: "2"` (5.23.0) builds a Leaflet page
+   on Leaflet 2.0 (an ES module, no global L); it is a beta until 2.0.0 final is published, so Leaflet 1.9.4 stays the default: use it only
+   when the person asks.
 6. **Build, then look.** Build the page and report the findings, with every line of `map_text.callout` (the MAP-TEXT findings, never blocking).
    The `webmap-build` run opens the page in a headless browser at 1440x900, 1024x768 and 390x844 (the layout check) and keeps a screenshot of
    each size and state in the deliverable's `layout/` folder: look at them. The panel's header carries the same title and subtitle as the

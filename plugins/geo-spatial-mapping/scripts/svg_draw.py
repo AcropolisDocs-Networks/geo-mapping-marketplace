@@ -79,11 +79,20 @@ def symbol_path(shape: str, x: float, y: float, d: float) -> str:
         return f"M{num(x)} {num(y - r * 1.2)}L{num(x + r)} {num(y)}L{num(x)} {num(y + r * 1.2)}L{num(x - r)} {num(y)}Z"
     if shape == "pointer":                        # the direction-of-travel symbol, pointing up (legend keys; the map rotates each one)
         return pointer_path(x, y, d, 0.0)
+    if shape == "arrow":                          # 5.23.0 (map-types spec T5): the reference arrow of a vector field's key, pointing right
+        import vector_field
+        return vector_field.arrow_path(x, y, d, 90.0)
     if shape == "cross":
         t = d * 0.18
         return (f"M{num(x - t)} {num(y - r)}h{num(2 * t)}v{num(r - t)}h{num(r - t)}v{num(2 * t)}h{num(-(r - t))}v{num(r - t)}"
                 f"h{num(-2 * t)}v{num(-(r - t))}h{num(-(r - t))}v{num(-2 * t)}h{num(r - t)}Z")
     raise ValueError(f"unknown symbol shape '{shape}'")
+
+
+def svg_doc(w: float, h: float, body: str) -> str:
+    """5.23.0 (map-types spec T2, T5): a small standalone SVG in CSS pixels (a chart or an arrow icon on a web page), from markup made of the
+    plan's colours; no colour of its own."""
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{num(w)}" height="{num(h)}" viewBox="0 0 {num(w)} {num(h)}">{body}</svg>'
 
 
 def pointer_path(x: float, y: float, d: float, angle_deg: float) -> str:

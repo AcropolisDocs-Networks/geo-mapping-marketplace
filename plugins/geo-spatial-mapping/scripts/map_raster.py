@@ -153,7 +153,8 @@ def raster_cfg(ly: dict) -> dict:
             "labels": r.get("labels"), "opacity": max(0.0, min(1.0, op)), "resampling": str(r.get("resampling") or ("nearest" if ramp == "categorical" else "bilinear")),
             "nodata": r.get("nodata"), "midpoint": r.get("midpoint"), "reverse": bool(r.get("reverse")), "unit": r.get("unit"),
             "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
-            "classes_fixed": bool(r.get("classes_fixed"))}
+            "classes_fixed": bool(r.get("classes_fixed")), "groups": r.get("groups"), "stretch": str(r.get("stretch") or "auto").lower(),
+            "ramp_asked": "ramp" in r}
 
 
 RAMPS = ("sequential", "diverging", "hypsometric", "categorical")
@@ -175,10 +176,25 @@ def auto_opacity(plan, l, cfg: dict, picture: bool) -> float:
         return cfg["opacity"]
     spec = plan.spec or {}
     relief = terrain_wanted(spec)[0] or any(str(x.get("role")) == "hillshade" for x in spec.get("layers") or [])
+    import page_frame
+    if page_frame.on() and not relief:
+        # 5.22.0 (run day 7, item 19): on a page a data raster is drawn over the page's basemap, not under a print map's own ground; opaque, it
+        # hid the streets and names the reader pans by (Lagos Island)
+        plan.notes.append(f"layer '{l.id}': drawn at {page_frame.PAGE_RASTER_OPACITY:.0%} on the page so the basemap under it reads through "
+                          "(raster.opacity: 1 keeps it opaque)")
+        return page_frame.PAGE_RASTER_OPACITY
     if not relief:
         return cfg["opacity"]
     plan.notes.append(f"layer '{l.id}': drawn at {RELIEF_UNDER_OPACITY:.0%} so the relief under it reads through (raster.opacity: 1 keeps it opaque)")
     return RELIEF_UNDER_OPACITY
+
+
+def is_topographic(spec: dict) -> bool:
+    """5.23.0: a topographic map: the topographic style pack (style.pack) or map_type topographic."""
+    spec = spec or {}
+    st = spec.get("style")
+    pack = st.get("pack") if isinstance(st, dict) else None
+    return str(pack or "") == "topographic" or str(spec.get("map_type") or "") == "topographic"
 
 
 def terrain_config(spec: dict) -> dict:
@@ -189,6 +205,8 @@ def terrain_config(spec: dict) -> dict:
     if "on" in el:
         on = el["on"]
     c = dict(t.get("contours") or {})
+    if is_topographic(spec) and "on" not in c:              # 5.23.0 (cold read of the golden topographic map): relief and contours, as one
+        c["on"] = True                                      # survey sheet draws them, unless terrain.contours.on says otherwise
     op = t.get("opacity", "auto")
     return {"on": on, "source": str(t.get("source") or "auto"), "terms_acknowledged": bool(t.get("terms_acknowledged")),
             "opacity": (RELIEF_OPACITY if op in (None, "auto") else float(op)), "opacity_auto": op in (None, "auto"),
@@ -226,6 +244,8 @@ def terrain_wanted(spec: dict, tier: str | None = None) -> tuple[bool, str, bool
         return False, "terrain is off", False
     if cfg["on"] is True:
         return True, "terrain: {on: true}", True
+    if cfg["on"] is None and is_topographic(spec):         # 5.23.0: a topographic map is drawn on its relief unless terrain says off
+        return True, "a topographic map", True
     if not ctx["on"]:
         return False, "context is off", False
     asked = ctx["preset"] in ("full", "terrain") or ctx.get("terrain") is True
@@ -346,7 +366,14 @@ def _protocol(src: dict) -> str:
 def window(plan) -> tuple:
     """The display-CRS window every raster of the map is read for: the frame the map will show, plus a tenth on each side."""
     import map_plan as mp
-    return tuple(float(v) for v in mp.plan_visible_pad(plan))
+    win = tuple(float(v) for v in mp.plan_visible_pad(plan))
+    import page_frame
+    if page_frame.on():                  # 5.22.0 (run day 7, item 19): a page's rasters are read for the page's view, wider than the print frame
+        wide = page_frame.widen_window(win, plan.crs)
+        if wide != win and hasattr(plan, "notes"):
+            plan.notes.append("page: rasters and relief are read for the page's view (the map's box at 16:9), not only the print frame")
+        win = wide
+    return win
 
 
 def window_shape(plan, win, max_px: int = PRINT_MAX_PX) -> tuple[int, int]:
@@ -695,6 +722,15 @@ def record_coverage(plan, win) -> None:
     own_box = str(ext.get("mode") or "") == "bbox" and bool(ext.get("bbox"))
     for l in plan.layers:
         im = (l.raster or {}).get("image") if l.kind == "raster" else None
+        if im and im.get("limits") is not None and own_box and (l.raster or {}).get("src") == "file" and fetched_for_box(plan, l, ext):
+            # 5.22.0 (run day 3, item 9): a raster fetched for the map's own lon/lat box is that box, and in a projected map the box is a
+            # tilted shape inside the frame (Black Marble round the Suez Canal: bare corners, MAP-CART-040). The frame is fitted inside the
+            # data, and the note gives the lon/lat envelope of the frame to fetch for to keep the whole box
+            lims = merge_limits(lims, im["limits"])
+            env = window_wgs84(plan, first_visible(plan))
+            plan.notes.append(f"raster '{l.id}': it was fetched for the map's box, which is a tilted shape in {plan.crs}; the frame is fitted inside "
+                              f"its data. To keep the whole box, fetch it for the frame's envelope {', '.join(f'{v:.4f}' for v in env)}")
+            continue
         if im and im.get("limits") is not None and own_box and (l.raster or {}).get("src") == "file":
             # 5.10.0: a picture from a file under a MapSpec that names its box does not move the frame: the box is the
             # person's, and a series of files with edges a little apart kept moving the frame from year to year. Where the picture stops
@@ -710,6 +746,28 @@ def record_coverage(plan, win) -> None:
     plan.raster_limits = None if getattr(plan, "look", "classic") == "classic" else clearable(lims, first_visible(plan))
 
 
+BOX_MATCH = 0.02                   # 5.22.0: a file's lon/lat bounds within this share of the box's size of the MapSpec's box were fetched for it
+
+
+def fetched_for_box(plan, l, ext: dict) -> bool:
+    """5.22.0 (run day 3, item 9): whether a raster file's lon/lat bounds are the MapSpec's extent box (it was fetched for that box), in a map
+    whose CRS is not lon/lat (where the box is a rectangle and nothing is tilted)."""
+    try:
+        if str(plan.crs).upper() in ("EPSG:4326", "OGC:CRS84"):
+            return False
+        b = [float(v) for v in ext.get("bbox")]
+        info = _rio().open_info(l.raster["path"])
+        from pyproj import Transformer
+        bx0, by0, bx1, by1 = info["bounds"]
+        t = Transformer.from_crs(info["crs"], "EPSG:4326", always_xy=True)
+        xs, ys = t.transform([bx0, bx1, bx0, bx1], [by0, by0, by1, by1])
+        fb = (min(xs), min(ys), max(xs), max(ys))
+        tol_x, tol_y = BOX_MATCH * max(b[2] - b[0], 1e-9), BOX_MATCH * max(b[3] - b[1], 1e-9)
+        return all(abs(p_ - q_) <= (tol_x if k % 2 == 0 else tol_y) for k, (p_, q_) in enumerate(zip(fb, b)))
+    except Exception:  # noqa: BLE001 - not known: the 5.10 rule (the frame stays on the box)
+        return False
+
+
 def prepare(plan) -> None:
     """After the extent: every raster, hillshade and contour layer is read for the window, coloured and placed; then terrain as context."""
     import map_plan as mp
@@ -720,6 +778,7 @@ def prepare(plan) -> None:
         why_off = terrain_wanted(plan.spec, tier)[1]
         if "tier" in why_off:
             plan.notes.append(f"terrain: not drawn ({why_off})")
+        flat_topographic(plan, why_off)
         return
     win = window(plan)
     shape = window_shape(plan, win)
@@ -734,7 +793,23 @@ def prepare(plan) -> None:
         terrain_context(plan, win, shape, why, explicit, tier)
     elif "tier" in why:
         plan.notes.append(f"terrain: not drawn ({why})")
+    flat_topographic(plan, why if not want else "no DEM could be read for the window")
     record_coverage(plan, win)
+
+
+def flat_topographic(plan, why: str) -> None:
+    """5.23.0 (cold read of the golden topographic map): a topographic map that ends with neither relief nor contours is a flat map whose
+    title may promise high ground the reader cannot see; it is said (MAP-TER-010 WARN, offline too), never shipped quietly."""
+    if not is_topographic(plan.spec):
+        return
+    has_relief = any(b.get("kind") == "hillshade" for b in plan.basemap or [])
+    has_contours = any(getattr(l, "role", None) in ("contour", "contours") or str(getattr(l, "id", "")).endswith("contours") for l in plan.layers)
+    if has_relief or has_contours or any(f.get("id") == "MAP-TER-010" for f in plan.findings):
+        return
+    import re as _re
+    plan.findings.append(finding("MAP-TER-010", "WARN", "a topographic map with no relief and no contours: it is drawn flat ("
+                                 + _re.sub(r"\s+", " ", str(why)).strip()[:200] + "), so the lie of the land it is for cannot be seen. Give it "
+                                 "a DEM (terrain.source: a GeoTIFF, or build where one can be fetched), or say with the map that the ground is not shown"))
 
 
 _PROBE: dict | None = None
@@ -898,6 +973,14 @@ def raster_layer(plan, l, win, shape) -> None:
                           "breaks": [float(b) for b in breaks]}
         l.colors, l.palette_kind = colors, "diverging"
     elif cfg["ramp"] == "categorical":
+        if cfg.get("groups"):                             # 5.22.0 (run day 7, item 19): classes merged into the groups asked for, in the brand's colours
+            import raster_groups as rgp
+            try:
+                a, glabels, gnotes = rgp.apply(a, cfg["groups"], own, cfg["labels"] if isinstance(cfg["labels"], dict) else None)
+            except rgp.RasterGroupsError as ex:
+                raise RasterLayerError(f"layer '{l.id}': {ex}") from None
+            plan.notes += [f"layer '{l.id}': {n_}" for n_ in gnotes]
+            own, cfg["labels"] = {}, glabels
         vals = np.unique(a.compressed())
         import map_look
         publisher = bool(own) and str(given.get("colors") or "publisher").lower() != "brand" and all(own.get(float(v), {}).get("color") for v in vals)
@@ -915,8 +998,9 @@ def raster_layer(plan, l, win, shape) -> None:
                                       "the publisher's own class colours are drawn (the library entry's legend); a window with fewer classes takes the brand's")
                 else:
                     raise RasterLayerError(f"layer '{l.id}': {len(vals)} classes are more than the brand's {len(t['categorical'])} categorical colours, and "
-                                           "the library entry has no class colours of its own; make the window smaller, or bring the raster with fewer classes "
-                                           "(a sequential ramp would rank names that have no order)")
+                                           "the library entry has no class colours of its own; merge them with raster.groups ([{label: Trees, classes: [10, 95]}, "
+                                           "...], at most as many groups as the brand has colours), make the window smaller, or bring the raster with fewer "
+                                           "classes (a sequential ramp would rank names that have no order)")
             else:
                 colors = map_look.categorical_pick(t, len(vals))
         breaks = [float(x + y) / 2 for x, y in zip(vals, vals[1:])]
@@ -959,12 +1043,29 @@ def raster_layer(plan, l, win, shape) -> None:
     else:
         pk = cfg["ramp"]
         ramp = list(t["diverging_ramp" if pk == "diverging" else "sequential_ramp"])
+        import page_frame
+        import raster_groups as rgp
+        if pk == "sequential" and not cfg.get("ramp_asked") and page_frame.on() and rgp.shares_ramp_with_choropleth(plan, l):
+            # 5.22.0 (run day 7, item 19): on a page a raster and a choropleth on the one sequential ramp read as one layer (Lagos Island's
+            # HRSL beside its wards); the raster takes the brand's other hue (the far arm of its diverging ramp)
+            other = rgp.other_hue_ramp(t)
+            if other:
+                ramp = other
+                plan.notes.append(f"layer '{l.id}': drawn on the brand's other hue (its diverging ramp's far arm), so it does not read as the "
+                                  "choropleth on the sequential ramp beside it (raster.ramp: sequential keeps the sequential ramp)")
         if pk == "sequential" and cfg["from_land"]:
             ramp = [t["land"]] + ramp                     # a continuous surface starts at the land colour, so its low values fade into the ground
         if cfg["reverse"]:
             ramp = ramp[::-1]
         vmin, vmax = cfg["vmin"], cfg["vmax"]
         data = a.compressed()
+        stretch = rgp.stretch_for(cfg, data, pk, page_frame.on())
+        fmt_ = _fmt
+        if stretch == "log":                              # 5.22.0 (run day 7, item 19): a skewed count stretched on its logarithm
+            a, data, fmt_ = rgp.log_values(a), rgp.log_values(data), rgp.log_fmt(_fmt)
+            vmin = None if vmin is None else float(np.log10(1.0 + max(float(vmin), 0.0)))
+            vmax = None if vmax is None else float(np.log10(1.0 + max(float(vmax), 0.0)))
+            plan.notes.append(f"layer '{l.id}': the values are strongly skewed, so the ramp runs on their logarithm (raster.stretch: linear keeps it even)")
         lo = float(vmin) if vmin is not None else float(np.percentile(data, 2))
         hi = float(vmax) if vmax is not None else float(np.percentile(data, 98))
         if pk == "diverging":
@@ -980,15 +1081,16 @@ def raster_layer(plan, l, win, shape) -> None:
                 hi = nice_round(hi, "nearest")
             if hi <= lo:
                 hi = lo + 1.0
-        png, entries = rio.to_png(a, ramp, vmin=lo, vmax=hi, alpha=alpha, fmt=_fmt)
+        png, entries = rio.to_png(a, ramp, vmin=lo, vmax=hi, alpha=alpha, fmt=fmt_)
         vba = getattr(plan, "look", "classic") != "classic" and pk == "sequential" and not cfg["reverse"]
         if vba:                                       # 0.20.0: value by alpha: the low end lets the ground show, the high values stand out
             import map_look
             png = _scale_alpha(png, map_look.surface_alpha((np.ma.filled(a, np.nan) - lo) / ((hi - lo) or 1.0)))
         lo_v, hi_v = float(entries[0]["value"]), float(entries[-1]["value"])
-        entries[0]["label"] = _fmt(lo_v) + (" or less" if float(data.min()) < lo_v - 1e-9 else "")
-        entries[-1]["label"] = _fmt(hi_v) + (" or more" if float(data.max()) > hi_v + 1e-9 else "")
-        stops = [{"label": e["label"], "value": float(e["value"]), "pos": (float(e["value"]) - lo_v) / ((hi_v - lo_v) or 1.0)} for e in entries]
+        entries[0]["label"] = fmt_(lo_v) + (" or less" if float(data.min()) < lo_v - 1e-9 else "")
+        entries[-1]["label"] = fmt_(hi_v) + (" or more" if float(data.max()) > hi_v + 1e-9 else "")
+        stops = [{"label": e["label"], "value": rgp.unlog(float(e["value"])) if stretch == "log" else float(e["value"]),
+                  "pos": (float(e["value"]) - lo_v) / ((hi_v - lo_v) or 1.0)} for e in entries]
         if len(stops) == 5:                               # a bar reads best with its two ends and its middle labelled
             stops = [stops[0], stops[2], stops[4]]
         l.legend_block = lg.ramp_block(lspec, stops, ramp, t, opacity=cfg["opacity"], note=(l.spec.get("legend") or {}).get("note"))
@@ -996,7 +1098,8 @@ def raster_layer(plan, l, win, shape) -> None:
             import map_look
             l.legend_block["alpha_full_at"] = map_look.SURFACE_FULL_AT
         l.colors, l.palette_kind = ramp, pk
-        how = f"continuous on the brand's {pk} ramp from {_fmt(lo_v)} to {_fmt(hi_v)}" + (" (vmin and vmax as given)" if cfg["vmin"] is not None or cfg["vmax"] is not None else " (the 2nd to 98th percentile of the window)")
+        how = f"continuous on the brand's {pk} ramp from {fmt_(lo_v)} to {fmt_(hi_v)}" + (" (vmin and vmax as given)" if cfg["vmin"] is not None or cfg["vmax"] is not None else " (the 2nd to 98th percentile of the window)") \
+            + (", on a logarithmic stretch" if stretch == "log" else "")
     if (l.spec.get("legend") or {}).get("include") is False:
         l.legend_block = None
     rgba = png_rgba(png)
@@ -1144,15 +1247,22 @@ def dem_from_config(plan, win, shape, cfg: dict, explicit: bool) -> tuple[dict |
     import terrain_fetch as tf
     src = cfg["source"]
     sev = "WARN" if explicit else "INFO"
+    pre: list[dict] = []
+    import terrain_surface as tsf
+    if tsf.asked(plan.spec) != "dtm":                   # 5.22.0: terrain.surface dsm or ground+buildings, from lidar points
+        r_s, fs_s, handled = tsf.dem(plan, win, shape, cfg, explicit)
+        if handled:
+            return r_s, fs_s
+        pre = fs_s
     if src not in tf.SOURCE_NAMES:
         p = Path(src)
         p = p if p.is_absolute() else plan.spec_path.parent / p
         if not p.is_file():
             return None, [finding("MAP-TER-004", sev, f"terrain.source {src} is not a file; the map was built without relief")]
         try:
-            return tf.dem_for(None, dem_path=str(p), lidar_crs=cfg.get("crs")), []
+            return tf.dem_for(None, dem_path=str(p), lidar_crs=cfg.get("crs")), pre
         except Exception as ex:  # noqa: BLE001
-            return None, [finding("MAP-TER-004", sev, f"terrain.source {p.name} could not be read ({ex}); the map was built without relief")]
+            return None, pre + [finding("MAP-TER-004", sev, f"terrain.source {p.name} could not be read ({ex}); the map was built without relief")]
     try:
         r = fetch_dem(plan, win, shape, src, cfg["terms_acknowledged"], cfg.get("resolution_m"))
     except Exception as ex:  # noqa: BLE001 - never block a map on a context layer
@@ -1166,8 +1276,8 @@ def dem_from_config(plan, win, shape, cfg: dict, explicit: bool) -> tuple[dict |
                 fs.append({**f, "severity": sev, "message": f["message"] + "; the map was built without relief"})
             else:
                 fs.append(f)
-        return None, fs
-    return r, list(r.get("findings") or [])
+        return None, pre + fs
+    return r, pre + list(r.get("findings") or [])
 
 
 def exaggeration(cfg_value, tier: str) -> float:
@@ -1386,8 +1496,19 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
                 extra.append(ee)
     return {"kind": "hillshade", "gdf": None, "entry": entry_rec, "layer_id": layer_id, "title": title, "extra_entries": extra,
             "image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": g.transform, "crs": plan.crs, "opacity": opacity, "shape": [int(rgba.shape[1]), int(rgba.shape[2])],
-                      "limits": limits},
+                      "limits": limits, **_kept_mask(valid, g.transform)},
             "record": record, "dem_path": dem_path, "z": z, "sun": sun}
+
+
+def _kept_mask(valid, transform) -> dict:
+    """5.22.0 (run day 8, item 24): a small copy of the DEM's valid cells beside the relief picture, so MAP-CART-040 can see a tile missing from a
+    mosaic (an L-shaped edge) in the print frame and in a page's view (dem_coverage)."""
+    try:
+        import dem_coverage as dcv
+        m, tr = dcv.small_mask(valid, transform)
+        return {"valid": m, "valid_transform": tr}
+    except Exception:  # noqa: BLE001 - coverage is advice; the relief draws without it
+        return {}
 
 
 RELIEF_FEATHER_FRAC = 0.035        # 0.26.0: the fade at a DEM's edge inside the map, as a share of the picture's longer side
@@ -1637,12 +1758,12 @@ def make_contours(plan, lid: str, dem_path: str, rec: dict, win, shape, ccfg: di
     l = mp.LayerPlan(id=lid, spec=sp, role="contour", gdf=lines, kind="line", title=title, entry=entry)
     t = plan.tokens
     nr = list(t.get("neutral_ramp") or [t["frame"]])
-    l.stroke = nr[min(3, len(nr) - 1)]
+    l.stroke = t.get("contour_ink") or nr[min(3, len(nr) - 1)]         # 5.23.0: a pack's own contour ink (topographic: survey brown)
     import map_look
     cmm = map_look.params(getattr(plan, "look", "classic"))["contour_mm"] or (0.1, 0.22)     # 0.22.0 terrain look: 0.15 and 0.3 mm
     l.stroke_w_mm = cmm[0]
     l.stroke_opacity = 0.9
-    l.symbol = {"index_stroke": nr[-1], "index_w_mm": cmm[1], "labels": bool(ccfg.get("labels", True)), "interval": interval, "index_every": every}
+    l.symbol = {"index_stroke": t.get("contour_index_ink") or nr[-1], "index_w_mm": cmm[1], "labels": bool(ccfg.get("labels", True)), "interval": interval, "index_every": every}
     l.crs_original = str(rec.get("crs") or "unknown")
     l.rows_loaded = int(len(lines))
     l.src_file, l.src_sha256 = Path(dem_path).name, rec.get("sha256") or _sha(dem_path)

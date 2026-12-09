@@ -49,6 +49,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lints"))
 
 import gmap_common as gc  # noqa: E402
+import compose_rules  # noqa: E402
 import policy  # noqa: E402
 
 STEPS_FILE = ROOT / "data" / "steps.yaml"
@@ -492,6 +493,11 @@ def cmd_brief(a) -> int:
         return brief_update(a)
     if not a.message or len(a.message.split()) < 4:
         raise JobError('a brief needs --message "<one full sentence: what should the reader take from this map?>"')
+    if getattr(a, "map_type", None):
+        import map_types                                   # 5.23.0 (map-types spec section 5): the map type is planned from its library entry
+        if not map_types.known(a.map_type):
+            raise JobError(f"--map-type is one of: {', '.join(map_types.TYPES)}")
+        a.intent = a.intent or map_types.intent_of(a.map_type)
     idoc = policy.intent_doc(a.intent)
     if not idoc:
         raise JobError(f"--intent is one of: {', '.join(d.get('intent') for d in policy.intents())} (gmap.py intents)")
@@ -500,6 +506,8 @@ def cmd_brief(a) -> int:
     brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience, "template": a.template}
     if getattr(a, "kind", None):
         brief["kind"] = a.kind                            # 5.20.0 (run day 2, platform item 2): a page, a sheet or a series is built on the road too
+    if getattr(a, "map_type", None):
+        brief["map_type"] = map_types.entry_id(a.map_type)
     if a.bbox:
         try:
             brief["bbox"] = [float(v) for v in a.bbox.replace(";", ",").split(",")]
@@ -544,7 +552,10 @@ def cmd_brief(a) -> int:
         brief["chosen"] = chosen
     tdoc = themes.load()
     needs, unknown = [], []
-    for n in list(a.need or []) + [t for t in idoc.get("needs") or [] if not a.no_usual]:
+    # 5.22.0 (run day 6, item 18; run days 4 and 5; run day 7, item 19): an intent's conditional needs are taken when the brief's words name them
+    import intent_needs
+    usual, cond = intent_needs.needs_for(idoc, a.message, a.title, getattr(a, "title_supplied", None), *(a.need or []))
+    for n in list(a.need or []) + [t for t in usual if not a.no_usual]:
         name = n if n in (tdoc.get("themes") or {}) else (themes.find(n, tdoc)[:1] or [(None, 0)])[0][0]
         if not name:
             unknown.append(n)                             # 5.1.0: no library theme: the need stands in the person's words, and the catalogs are asked for it
@@ -586,6 +597,9 @@ def cmd_brief(a) -> int:
         L.append(f"  kept from the job it replaces: {len(kept['data'])} data item(s) ("
                  + ", ".join(sorted({d['door'] for d in kept['data']})) + "); a need's source is chosen again on the sheet")
     L.append("  needs: " + (", ".join(x["theme"] for x in needs) or "none named (the person's own data, or name one with --need)"))
+    left = [c["theme"] for c in cond if not c["taken"] and c["theme"] not in [x["theme"] for x in needs]]
+    if left and not a.no_usual:
+        L.append(f"  not needs here: {', '.join(left)} (the brief names nothing they are for; gmap.py need add <theme> takes one)")
     if unknown:
         L.append("  not a theme of the library: " + ", ".join(unknown) + " (gmap.py sources asks the open data catalogs for them)")
     L += where_lines(w)
@@ -612,7 +626,7 @@ def window_of(job: dict):
         return None
 
 
-def rank_candidates(job: dict, cands: list[dict]) -> list[dict]:
+def rank_candidates(job: dict, cands: list[dict], need: dict | None = None) -> list[dict]:
     """5.20.0 (audit A6): the sheet's candidates best first (themes.rank by place, scale, reach and audience), after leaving out an elevation
     model whose coverage does not reach the window (ArcticDEM, 60 N and north, was offered for the Alps)."""
     import themes
@@ -645,7 +659,11 @@ def rank_candidates(job: dict, cands: list[dict]) -> list[dict]:
     except Exception:  # noqa: BLE001
         pass
     linked = (job.get("where") or {}).get("computer") == "linked" or not (job.get("where") or {}).get("cloud")
-    return themes.rank(cands, ents, job.get("geography"), themes.tier_of_span(km), job.get("keys_ready"), linked)
+    # 5.22.0 (run day 4, items 10 and 11): the need's own words pick the kind (towns, summits, rivers), and a source that covers only some of
+    # the window's countries goes down the sheet
+    pref = themes.prefer_for(need["theme"], need.get("asked_as"), job["brief"].get("message")) if need else []
+    return themes.rank(cands, ents, job.get("geography"), themes.tier_of_span(km), job.get("keys_ready"), linked, prefer=pref,
+                       countries=job_countries(job) if bb else None)
 
 
 def job_countries(job: dict) -> list[str]:
@@ -717,7 +735,7 @@ def cmd_sources(a) -> int:
             L += catalog_lines(job, n, {})
             continue
         s = themes.show(n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1)
-        s["candidates"] = rank_candidates(job, s["candidates"])     # 5.20.0 (audit A6): best first, the first one the default
+        s["candidates"] = rank_candidates(job, s["candidates"], n)  # 5.20.0 (audit A6): best first, the first one the default
         if a.count:                                       # 5.20.0 (run day 2, item 4): every candidate, counted or said why not
             for c in s["candidates"]:
                 c["coverage_in_window"] = coverage_in_window(c["id"], bbox)
@@ -988,6 +1006,30 @@ def derived_source(label: str, sources) -> str:
     return f"Derived ({label}) from " + " and ".join(firsts) if firsts else f"Derived ({label})"
 
 
+def _entry_credit(eid: str) -> tuple[str, str]:
+    """5.22.0: (source, licence) for a library entry, as `data add` records a file fetched from it."""
+    e = _entry(eid) or {"id": eid}
+    return f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title') or eid}".strip(": "), _license_text(e) if e.get("license") else "see the source"
+
+
+def _entry_of_cached(job: dict):
+    """5.22.0: a function from a normalised path to the library entry (of the job's chosen needs) whose cached file it is, else None."""
+    table = {}
+    try:
+        import ref_fetch
+        for n in job.get("needs") or []:
+            if n.get("chosen"):
+                try:
+                    cp = ref_fetch.cached_path(ref_fetch.find_entry(n["chosen"]))
+                except Exception:  # noqa: BLE001
+                    cp = None
+                if cp:
+                    table[compose_rules.norm(cp)] = str(n["chosen"])
+    except Exception:  # noqa: BLE001
+        pass
+    return lambda q: table.get(q)
+
+
 def merged_licence(lics) -> str:
     """5.21.7: the licences of several inputs, each once ("ODbL 1.0; ODbL 1.0; CC BY 4.0" was printed with a licence twice)."""
     out = []
@@ -1216,6 +1258,12 @@ def _kind_of_entry(e: dict) -> str | None:
         return "raster"                                   # 5.2.0: a library raster is drawn as a raster layer
     if ".building." in str(e.get("id")) or "footprint" in str(e.get("title") or "").lower():
         return "polygon"                                  # 5.11.0: footprints are areas, whatever level they are tagged
+    # 5.22.0 (run days 4 and 5, items 13 and 15): the first geometry the entry's levels name decides; TeleGeography's cables (levels line,
+    # site: the cables and their landing points) were composed as role: points
+    for lv_ in ((e.get("tags") or {}).get("level") or []):
+        k_ = {"line": "line", "site": "point", "point": "point", "polygon": "polygon", "area": "polygon"}.get(str(lv_).lower())
+        if k_:
+            return k_
     lv = " ".join(str(x) for x in ((e.get("tags") or {}).get("level") or []))
     if "site" in lv:
         return "point"
@@ -1514,8 +1562,9 @@ def cmd_data(a) -> int:
             raise JobError(f"{a.path} is not a file here")
         if not (a.source and a.license):
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
+        given = p
         p = _raster_out_of_zip(p)                          # 5.21.4 (run day 7, item 20): GPW's GeoTIFF arrives zipped
-        item = {"name": name, "door": "the person's file", "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
+        item = {"name": name, "door": "the person's file", "path": str(p.resolve()), **({"given_path": str(given.resolve())} if given != p else {}), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer), "provenance": {"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()}, "at": now()}
         if any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
             item["need"] = _serve_need(job, name, name)    # 5.20.1 (run day 3, item 7): the person's file named after a need is its layer
@@ -1547,10 +1596,13 @@ def cmd_data(a) -> int:
             why = "; ".join(f"{f['id']}: {f['message']}" for f in rep.get("findings") or [] if f.get("severity") == "BLOCK")[:400]
             left = f" (the blocked file is still there, the folder does not allow deleting: {', '.join(rep['kept_blocked'])})" if rep.get("kept_blocked") else ""
             raise JobError(f"the op {a.do} wrote a file a check blocks, so it was not registered: {why}{left}; fix the input or pass --no-strict", gc.EXIT_LINT)
-        parents = [d for d in job["data"] if d.get("path") and Path(d["path"]).resolve() in (Path(a.src).resolve(), Path(a.other).resolve() if a.other else None)]
-        lic = merged_licence(d["provenance"]["license"] for d in parents) or "as its sources"
+        # 5.22.0 (run day 4, items 10 and 11; run day 3, items 7 to 9): the inputs' records are found through the files they were converted from
+        # (lineage.py) and the library entries they were read from; "Derived (count_in) from bg_boulder.gpkg", "as its sources" before
+        parents, ents_ = compose_rules.parents_of(job, [a.src, a.other], entry_of_cached=_entry_of_cached(job))
+        lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or "as its sources"
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)
-        src = derived_source(a.do, [d["provenance"]["source"] for d in parents]) if parents else f"Derived ({a.do}) from {Path(a.src).name}"
+        src = (derived_source(a.do, [d["provenance"]["source"] for d in parents] + [_entry_credit(x)[0] for x in ents_]) if (parents or ents_)
+               else f"Derived ({a.do}) from {Path(a.src).name}")
         p = Path(a.out)
         # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
@@ -1565,7 +1617,7 @@ def cmd_data(a) -> int:
                 "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size if p.is_file() else 0, "kind": _kind_of_file(p),
                 "provenance": prov, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
                 "at": now()}
-        if not parents:
+        if not parents and not ents_:
             item["auto_provenance"] = True                  # 5.20.0: worked out again when its inputs are registered
         if getattr(a, "serves", None):
             item["need"] = _serve_need(job, a.serves, name)
@@ -1602,8 +1654,10 @@ def cmd_data(a) -> int:
         missing = [str(p) for p in outs + sidecars if not p.is_file()]
         if missing:
             raise JobError(f"the step did not write {', '.join(missing)}; nothing was registered")
-        parents = [d for d in job["data"] if d.get("path") and Path(d["path"]).resolve() in [p.resolve() for p in ins]]
-        lic = merged_licence(d["provenance"]["license"] for d in parents) or (a.license or "as its sources")
+        parents, ents_ = compose_rules.parents_of(job, ins, entry_of_cached=_entry_of_cached(job))     # 5.22.0: through lineage too
+        lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or (a.license or "as its sources")
+        if ents_ and not parents:
+            parents = [{"provenance": {"source": _entry_credit(x)[0], "license": _entry_credit(x)[1]}} for x in ents_]
         src = a.source or (derived_source(name, [d["provenance"]["source"] for d in parents]) if parents else
                            ("Derived (" + name + ") from " + (", ".join(p.name for p in ins) or "the session's own script")))
         # 5.21.7 (run day 8, item 22): a step with no registered inputs that serves a need is made from that need's library entry (it fetched
@@ -1692,22 +1746,20 @@ def refresh_derived(job: dict) -> list[str]:
     """5.20.0 (run day 2, item 6): an op's or a step's output whose inputs were registered after it (data step before data add) said
     "license: as its sources". Its source and licence are worked out again from its inputs' records once they are in the job."""
     said = []
-    by_path = {}
-    for d in job["data"]:
-        if d.get("path") and d.get("provenance"):
-            by_path[str(Path(d["path"]).resolve())] = d
     for d in job["data"]:
         if not d.get("auto_provenance"):
             continue
-        ins = [str(Path(i.get("path") if isinstance(i, dict) else i).resolve()) for i in d.get("inputs") or [] if (i.get("path") if isinstance(i, dict) else i)]
-        parents = [by_path[x] for x in ins if x in by_path and by_path[x] is not d and not by_path[x].get("auto_provenance")]
-        if not parents:
+        ins = [str(i.get("path") if isinstance(i, dict) else i) for i in d.get("inputs") or [] if (i.get("path") if isinstance(i, dict) else i)]
+        # 5.22.0 (run day 3, items 7 to 9): a step that rewrote the person's file in place was its own parent by path and stayed "as its
+        # sources"; the parents are found by every item's path (not the last one with it), through lineage, and in the library
+        parents, ents_ = compose_rules.parents_of(job, ins, exclude=d, entry_of_cached=_entry_of_cached(job))
+        if not parents and not ents_:
             continue
         pv = d.setdefault("provenance", {})
-        lic = merged_licence(x["provenance"]["license"] for x in parents)
+        lic = merged_licence([x["provenance"]["license"] for x in parents] + [_entry_credit(x)[1] for x in ents_])
         label = d.get("op") or d.get("step_name") or d["name"]
         pv["license"] = lic
-        pv["source"] = derived_source(label, [x["provenance"]["source"] for x in parents])
+        pv["source"] = derived_source(label, [x["provenance"]["source"] for x in parents] + [_entry_credit(x)[0] for x in ents_])
         d.pop("auto_provenance", None)
         said.append(f"  {d['name']}: source and licence from its inputs now ({lic})")
     return said
@@ -1798,7 +1850,14 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     for n in job["needs"]:
         if n.get("status") != "chosen":
             continue
-        d = next((x for x in job["data"] if x.get("need") == n["theme"]), None)
+        # 5.22.0 (run day 7, item 17): a step's table kept as a sidecar ("not drawn") was taken as the need's layer and drawn as points; a
+        # drawable item of the need comes first, and a sidecar alone is a table, never a layer
+        d = next((x for x in job["data"] if x.get("need") == n["theme"] and not x.get("sidecar")), None) or \
+            next((x for x in job["data"] if x.get("need") == n["theme"]), None)
+        if d is not None and d.get("sidecar") and not (_entry(n["chosen"]) or {}).get("measure"):
+            used.add(d["name"])
+            log(job, "compose", f"{n['theme']}: {d['name']} is a table kept beside the map (a sidecar), not a layer; join it to a layer to draw it")
+            continue
         rs_name = relief_source(n["chosen"])
         if rs_name or (d and d.get("kind") == "raster" and n["theme"] == "elevation"):      # an elevation model is the map's relief, not a layer
             policy._set(spec, "terrain.on", True)
@@ -1818,8 +1877,12 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             log(job, "compose", f"{n['theme']}: {n['chosen']} is a service that makes data, not a layer; its output is drawn when added")
             continue                                        # 5.21.5 (run day 3 TODO, item 8): a REST router entry was written as a points layer
         own = drawn_by_map(n["chosen"]) if (d is None or d.get("ref") == n["chosen"]) else None
-        if own and n.get("asked_as") and n.get("asked_as") == (job["brief"].get("needs_named") or [None])[0]:
-            own = None                                      # 5.19.1 (run day 2, item 6): the subject the person named is a layer (the rivers of a rivers map)
+        if own and n.get("asked_as") and n.get("asked_as") in (job["brief"].get("needs_named") or []):
+            # 5.19.1 (run day 2, item 6): the subject the person named is a layer (the rivers of a rivers map); 5.22.0 (run days 4 and 5, items
+            # 13 and 15): every need the person named, not only the first (the chosen countries need was dropped)
+            own = None
+        elif own and _message_names(job, n):
+            own = None                                      # 5.22.0: the river the message is about is drawn, not faint in the context (the Columbia)
         if own:                                             # 5.15.0 (R4): the ground, the context pack or the names draw this already
             serve_by_map(spec, n, own)
             if d:
@@ -1849,6 +1912,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             # classes, a forest-loss grid) is drawn as itself, under the relief; it was composed as role: hillshade
             role_ = "raster"
         ly = {"id": lid, "source": _source_of(d, spec_dir) if d else {"type": "ref", "id": n["chosen"]}, "role": role_}
+        if d and compose_rules.count_style(d):
+            ly.update(compose_rules.count_style(d))       # 5.22.0 (run day 4, items 10 and 11): a count over areas is a choropleth of its count
         if not d:
             v = variant_for(e, b)
             if v:
@@ -1862,6 +1927,11 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         if _is_input_of_later(job, d):
             continue                                        # an input of a later step: the result is drawn, not the input
+        twin = compose_rules.same_file_as_step(job, d)
+        if twin is not None:
+            # 5.22.0 (run day 3, items 7 to 9): the person's file that a step wrote again is drawn once, as the step's output
+            log(job, "compose", f"{d['name']}: the same file as {twin['name']}'s output; drawn once, as {twin['name']}")
+            continue
         kind = d.get("kind")
         if kind is None and not d.get("sidecar") and d.get("door") == "the person's file":
             pts = csv_points(Path(d["path"])) if d.get("path") else None
@@ -1881,14 +1951,31 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             lid_ = d["name"].replace("-", "_")
         ly = {"id": lid_, "source": _source_of(d, spec_dir), "role": role, "provenance": d["provenance"]}
         access_style(ly, d, b)
+        if compose_rules.count_style(d) and not d.get("role"):
+            ly.update(compose_rules.count_style(d))       # 5.22.0 (run day 4, items 10 and 11): the derived counts were plain polygons
         layers.append(ly)
+    import map_types
+    for x in map_types.compose(job, layers, spec_dir):     # 5.23.0 (map-types spec section 5): the brief's map type, from its entry
+        log(job, "compose", x)
     layers = plan_statistic_joins(job, spec, layers)
     for ly in [x for x in layers if x.get("_table_file")]:     # a table with no boundary to join to is not a layer
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
     no_value_choropleth(job, layers)
+    for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
+        log(job, "compose", x)
     spec["layers"] = layers
     return spec
+
+
+def _message_names(job: dict, n: dict) -> bool:
+    """5.22.0 (run days 4 and 5, items 13 and 15): whether the brief's message names what a water need is (a river, a lake): then it is the
+    map's subject, drawn as a layer, not faintly in the context pack."""
+    if n.get("theme") != "water":
+        return False
+    import intent_needs
+    msg = intent_needs._text(job["brief"].get("message"), job["brief"].get("title"))
+    return intent_needs.names(["river", "rivers", "stream", "streams", "creek", "lake", "lakes", "canal", "canals", "reservoir", "estuary", "delta"], msg) is not None
 
 
 def no_value_choropleth(job: dict, layers: list[dict]) -> None:
@@ -1929,6 +2016,13 @@ def _replaced_by_step(job: dict, n: dict) -> bool:
             ip = str(i.get("path") if isinstance(i, dict) else i)
             if (cached and str(Path(ip).resolve()) == cached) or (len(tail) >= 4 and tail in Path(ip).stem.lower()):
                 return True
+    # 5.22.0 (run day 8, item 22; run day 4, items 10 and 11): a result made from the entry through a converted file, or credited to its
+    # publisher (the towns derived from GeoNames are the places), stands for it; the library places were drawn beside the derived towns
+    e_ = _entry(eid) or {"id": eid}
+    hit = compose_rules.derived_from_entry(job, n, e_, _kind_of_entry(e_), cached)
+    if hit is not None:
+        log(job, "compose", f"{n['theme']}: {hit['name']} was made from {eid}; the library layer is not drawn beside it")
+        return True
     return False
 
 
@@ -2049,19 +2143,9 @@ DERIVES_NEW = {"buffer", "centroid", "representative_point", "convex_hull", "con
 def _is_input_of_later(job: dict, d: dict) -> bool:
     """Whether another data item of the job (a step or an op) read this one's file and replaces it. 5.20.0 (run day 1, item 2): an op that
     makes something new beside its input (a buffer of the Metro stations) does not; the stations were left off the map."""
-    if not d.get("path"):
-        return False
-    rp = str(Path(d["path"]).resolve())
-    for x in job["data"]:
-        if x is d:
-            continue
-        if x.get("door") == "op" and x.get("op") in DERIVES_NEW:
-            continue
-        for i in x.get("inputs") or []:
-            ip = i.get("path") if isinstance(i, dict) else i
-            if ip and (ip == d["path"] or str(Path(ip).resolve()) == rp):
-                return True
-    return False
+    # 5.22.0 (run day 4, items 10 and 11): through the files an input was converted from (lineage.py), and a count over areas keeps the
+    # points it counted (compose_rules.replaced_inputs)
+    return compose_rules.is_input_of(job, d, DERIVES_NEW)
 
 
 _SCHEMA_CACHE: dict = {}
@@ -2191,6 +2275,7 @@ def cmd_compose(a) -> int:
                     policy._set(spec, k, v)
         except Exception:  # noqa: BLE001 - an unreadable old MapSpec is written over
             pass
+    compose_rules.carry_join_provenance(job, spec["layers"], path.resolve().parent)    # 5.22.0: a join kept from the old MapSpec too
     served = spec.pop("_served_by_map", [])
     if not spec["layers"]:
         raise JobError("the job has no data yet: gmap.py data plan says how each source comes in; gmap.py data file brings the person's own", EXIT_PERSON)
@@ -2349,6 +2434,8 @@ def cmd_set(a) -> int:
             job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key] + [key]
         if not a.layer and key.startswith("elements.") and key.count(".") >= 2:
             spec["elements"].setdefault(key.split(".")[1], {}).setdefault("on", True)
+    for x in compose_rules.carry_join_provenance(job, spec.get("layers") or [], path.resolve().parent):
+        L.append(f"  {x}")                                 # 5.22.0 (run day 7, item 17): a join set to a file of the job credits it
     write_spec(path, spec)
     log(job, "compose", "the MapSpec was changed", keys=[kv.split("=", 1)[0] for kv in a.pairs], asked=bool(a.asked))
     save(job)
@@ -2403,6 +2490,9 @@ def _prefetch_towns(job: dict) -> str | None:
         return f"GeoNames' towns were not fetched ({str(ex).splitlines()[0][:120] if str(ex) else type(ex).__name__}); the page names the bundled places only"
 
 
+DRAFT_PREPARE_S = 90          # 5.22.0 (run day 7, item 21): what a draft gives the ground read, so the draft itself still finishes in a 170 s call
+
+
 def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
     """5.0.1: the fetches a map needs before its plan can be made, done by the road itself: every library layer the MapSpec uses that is
     fetched on demand, and the detailed ground for its window (once a MapSpec; nothing is fetched twice). 5.0.0 said the build would fetch
@@ -2411,8 +2501,8 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
         return [], True
     spec = Path(job["spec"])
     sha = sha256(spec)
-    if (job.get("prepared") or {}).get("sha") == sha:
-        return [], True
+    if (job.get("prepared") or {}).get("sha") == sha and (job.get("prepared") or {}).get("ground_done") is not False:
+        return [], True                                   # 5.22.0 (run day 7, item 21): a ground read part-way is continued, not skipped
     import copy
     doc = copy.deepcopy(policy._norm_keys(gc.load_mapspec(spec)))
     try:
@@ -2429,7 +2519,9 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
     # Overture tiles); in a shell with a time limit (the Cowork VM's 180 s) the call was cut off with nothing printed. Say it first.
     print(f"Preparing the ground and library layers for the window (python3 {HERE / 'ground_detail.py'} prepare --spec {spec.name}; in a shell "
           "with a time limit, run that on its own first: it keeps what it reads)", file=sys.stderr, flush=True)
-    rc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(spec.parent))
+    # 5.22.0 (run day 7, item 21): the prepare reads for at most DRAFT_PREPARE_S, keeps what it read, and the draft builds on what is there
+    env_ = {**os.environ, "GEO_MAPPING_CALL_BUDGET_S": os.environ.get("GEO_MAPPING_CALL_BUDGET_S") or str(DRAFT_PREPARE_S)}
+    rc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(spec.parent), env=env_)
     try:
         res = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}
     except ValueError:
@@ -2444,6 +2536,10 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
         L.append(f"NOT fetched: {x.get('layer')} ({x.get('entry')}): {x.get('error')}")
     if res.get("provider"):
         L.append(f"Ground for the map's window: {res.get('provider')}" + (f" ({res.get('status')})" if res.get("status") else ""))
+        if res.get("done") is False:                      # 5.22.0 (run day 7, item 21): said, and continued by the next draft
+            fb = (res.get("fallback") or {}).get("provider") or "bundled-ne"
+            L.append(f"The Overture ground is {res.get('tiles_done', 0)} of {res.get('tiles', '?')} tile(s) read (kept); this draft draws "
+                     f"{'the OSM simplified land' if fb == 'global-osm-simplified' else 'the bundled ground'} meanwhile, and the next draft continues the read")
     elif rc.returncode != 0 and not bad:
         tail = (rc.stderr or "").strip().splitlines()[-1:] or ["no reason given"]
         if "library layer" in tail[0] or rc.returncode == gc.EXIT_REFUSED and "fetched on demand" in tail[0]:
@@ -2459,7 +2555,8 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
     if towns:
         L.append(towns)
     if ok:
-        job["prepared"] = {"sha": sha, "at": now(), "layers": [x.get("entry") for x in got], "ground": res.get("provider")}
+        job["prepared"] = {"sha": sha, "at": now(), "layers": [x.get("entry") for x in got], "ground": res.get("provider"),
+                           **({"ground_done": False} if res.get("done") is False else {})}
     else:
         L.append("STOP: a library layer of this map could not be fetched from here. Say which one and why; choose another source only on the person's word.")
     return L, ok
@@ -2493,6 +2590,8 @@ def build_kind(job: dict, asked: str | None = None) -> str:
                 return "sheet"
             fm = [str(x) for x in ((d.get("export") or {}).get("formats") or [])]
             if fm and all(x in ("html", "webmap") for x in fm):
+                return "web"
+            if d.get("intent") == "space-time-cube":         # 5.23.0 (map-types spec T9, D6): a cube is a page (and its video), never print
                 return "web"
     return "map"
 
@@ -2755,18 +2854,62 @@ def spec_message(job: dict) -> str:
     return m or job["brief"]["message"]
 
 
+ATLAS_DRAFT_PAGES = 2
+
+
+def atlas_args_of(job: dict, a) -> list[str]:
+    """5.22.0: an atlas's --by, --layer and --field from this command, else the ones the job kept from the last draft or build."""
+    got = [x for k, v in (("--by", getattr(a, "by", None)), ("--layer", getattr(a, "atlas_layer", None)), ("--field", getattr(a, "field", None)))
+           if v for x in (k, v)]
+    if got:
+        job["atlas_args"] = got
+    return list(job.get("atlas_args") or [])
+
+
+def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, str]:
+    """5.22.0 (run day 8 TODO): an atlas's draft is its first pages as pictures (atlas.py plan, then build --values of the first
+    ATLAS_DRAFT_PAGES, PNG) in out/draft-atlas, not the print map's draft of the whole MapSpec."""
+    spec = Path(job["spec"])
+    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"]}
+    args = list(atlas_args)
+    if "--values" not in args:
+        pr = subprocess.run([sys.executable, str(HERE / "atlas.py"), "plan", str(spec), *args], capture_output=True, text=True, env=env, cwd=str(spec.parent))
+        try:
+            plan = json.loads(pr.stdout)
+        except ValueError:
+            plan = None
+        if not isinstance(plan, dict) or not plan.get("ok"):
+            why = "; ".join(f"{f.get('id')}: {f.get('message')}" for f in (plan or {}).get("findings") or []) or (pr.stderr or "").strip()[-600:]
+            return pr.returncode or gc.EXIT_LINT, None, f"the atlas could not be planned: {why or 'atlas.py plan said nothing'}"
+        vals = [str(v) for v in plan.get("values") or []][:ATLAS_DRAFT_PAGES]
+        if vals:
+            args += ["--values", ",".join(vals)]
+    code, res, digest = _run_atlas(spec, spec.parent / "out" / "draft-atlas", env, "png", args)
+    return code, res, f"atlas draft: the first {ATLAS_DRAFT_PAGES} page(s) as pictures\n" + digest
+
+
 def cmd_draft(a) -> int:
     job = load(a.job)
     if not job.get("spec"):
         raise JobError("there is no MapSpec yet: gmap.py compose writes it")
-    pl, ok = prepare_data(job, ground=not a.no_ground)
+    kind = build_kind(job, getattr(a, "as_kind", None))
+    # 5.22.0 (run day 8 TODO): a sheet or an atlas job drafted the print map; a sheet is drafted as itself (its panels fetch their own layers),
+    # an atlas as its first pages, a page as the page
+    pl, ok = prepare_data(job, ground=not a.no_ground) if kind in ("map", "web", "atlas") else ([], True)
     if not ok:
         save(job)
         out(pl)
         return gc.EXIT_SERVICE
-    code, res, digest = _run_build(job, ["--draft"])
-    L = pl + [digest]
-    rec = {"at": now(), "exit": code, "blocked": bool((res or {}).get("blocked"))}
+    if kind == "atlas":
+        code, res, digest = _draft_atlas(job, atlas_args_of(job, a))
+    elif kind == "sheet":
+        code, res, digest = _run_build(job, ["--formats", "png"], kind="sheet")
+    elif kind == "web":
+        code, res, digest = _run_build(job, ["--formats", "html"], kind="web")
+    else:
+        code, res, digest = _run_build(job, ["--draft"])
+    L = pl + ([f"Drafted as {'an' if KIND_WORDS[kind][0] in 'aeiou' else 'a'} {KIND_WORDS[kind]}"] if kind != "map" else []) + [digest]
+    rec = {"at": now(), "exit": code, "blocked": bool((res or {}).get("blocked")), **({"kind": kind} if kind != "map" else {})}
     if res is None:
         job["drafts"].append(rec)
         save(job)
@@ -2871,11 +3014,10 @@ def cmd_build(a) -> int:
         save(job)
         out(pl)
         return gc.EXIT_SERVICE
-    atlas_args = [x for k, v in (("--by", getattr(a, "by", None)), ("--layer", getattr(a, "atlas_layer", None)), ("--field", getattr(a, "field", None)))
-                  if v for x in (k, v)]
+    atlas_args = atlas_args_of(job, a)                     # 5.22.0: kept from the draft when the build names none
     code, res, digest = _run_build(job, ["--formats", a.formats] + (["--strict"] if a.strict else []) + (["--px", a.px] if getattr(a, "px", None) else []),
                                    kind=kind, atlas_args=atlas_args)
-    L = pl + ([f"Built as a {KIND_WORDS[kind]} on the road (the standing rules enforced)"] if kind != "map" else []) + [digest]
+    L = pl + ([f"Built as {'an' if KIND_WORDS[kind][0] in 'aeiou' else 'a'} {KIND_WORDS[kind]} on the road (the standing rules enforced)"] if kind != "map" else []) + [digest]
     if cold_is_stale(job):           # 5.5.0: said, not refused; the evaluation stays observe only
         L += ["", "WARN the cold read is stale: it read an earlier draft. gmap.py draft --cold makes a packet for the latest picture."]
     rec = {"at": now(), "exit": code, "formats": a.formats, "kind": kind}
@@ -3390,6 +3532,8 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--audience", choices=["any", "internal", "external", "regulatory"], default="external")
     b.add_argument("--template", default="letter-landscape")
     b.add_argument("--kind", choices=["map", "web", "sheet", "atlas"], help="5.20.0: what the job builds (a print map by default; a web page, a sheet or an atlas)")
+    b.add_argument("--map-type", help="5.23.0: a map type of the library (chart-symbols, coxcomb, interpolated-surface, isolines, time-bands, vector-field, "
+                                      "radial-flow, network-flow, flow-tree, dasymetric); compose plans it from the entry")
     b.add_argument("--need", action="append")
     b.add_argument("--no-usual", action="store_true", help="leave out the themes the intent usually needs")
     b.add_argument("--file", action="append")
@@ -3468,6 +3612,10 @@ def parser() -> argparse.ArgumentParser:
     dr.add_argument("--no-cold", action="store_true")
     dr.add_argument("--no-ground", action="store_true", help="5.0.1: fetch the map's library layers and leave the detailed ground for later")
     dr.add_argument("--cold", action="store_true", help="ask for a cold read again (the frame or the emphasis changed)")
+    dr.add_argument("--as", dest="as_kind", choices=list(BUILD_KINDS), help="5.22.0: what to draft (default: the brief's --kind, else what the MapSpec is)")
+    dr.add_argument("--by", help="an atlas: one map per field value, time, admin1, admin2, regions or h3 (atlas.py --by)")
+    dr.add_argument("--atlas-layer", help="an atlas: the layer it divides by (atlas.py --layer)")
+    dr.add_argument("--field", help="an atlas: the field it divides by (atlas.py --field)")
     co = job_arg(sub.add_parser("cold"))
     co.add_argument("--answer")
     co.add_argument("--text")
@@ -3494,6 +3642,7 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     gc.utf8_console() if hasattr(gc, "utf8_console") else None
+    gc.note_vm_mount()                                    # 5.22.0 (run day 8, items 20, 21): the data server can then tell the connected folder
     argv = list(sys.argv[1:] if argv is None else argv)
     for i in range(len(argv) - 1, 0, -1):                 # a box that starts west of Greenwich begins with a minus sign: keep it one argument
         if argv[i - 1] == "--bbox" and re.match(r"^-\d", argv[i]):

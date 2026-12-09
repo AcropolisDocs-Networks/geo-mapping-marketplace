@@ -1,0 +1,16 @@
+# An intent (5.23.0, the map-types spec T6): movement between places. See site-map.yaml for the fields.
+intent: flow
+says: 'Movement between places: rays from one place (radial), volumes put on a network (network flow), or a tree whose branches add up (distributive).'
+outcome: explain
+sets: {}
+needs: []
+enrich:
+- boundaries-admin
+roles:
+  point: points
+  line: lines
+  polygon: polygons
+checks_off: []
+note: 'Give a table of origin and destination coordinates (and a volume). compose plans the map type from the data, or from --map-type: radial-flow
+  (flow_lines from one origin, straight), network-flow (flow_assign on a line layer you bring: modelled paths, not measured traffic) or flow-tree
+  (flow_tree from one origin: branches show grouping, not the route travelled). Widths are graduated on flow.'

@@ -1,6 +1,6 @@
 id: ref.gazetteer.uk.place.os-open-names
 type: gazetteer
-rev: 1
+rev: 2
 status: active
 title: 'OS Open Names: place names, road names and postcodes of Great Britain'
 summary: 'About three million named things of Great Britain as points: settlements, roads by name and number, postcodes, landforms, water and woodland, each with its type and the areas it is in.'
@@ -26,12 +26,18 @@ avoid_when:
 - 'Northern Ireland: Great Britain only.'
 crs: EPSG:27700
 delivery:
-  mode: user-supplied
-  format: Zip of the national file (EPSG:27700)
+  mode: fetch
+  route: os-downloads
+  os_product: OpenNames
+  os_format: GeoPackage
+  os_area: GB
+  format: Zip of the national GeoPackage (EPSG:27700)
   geometry: point
   size_mb: 209.5
   layer: named_place
-  note: 'Too large for one fetch (the zip opens to 2.1 GB, over the 2 GB a fetch may unpack). Download the GeoPackage zip once from the address under source.url (the OS Downloads API, no key), keep the zip as it is, and read the map''s box from it: ref_fetch.py read ref.gazetteer.uk.place.os-open-names <the zip> --bbox W,S,E,N [--layer NAME]. Only the box is read.'
+  note: 'Fetched into the project''s folder by byte ranges from the OS Downloads API (no key): ref_fetch.py fetch ref.gazetteer.uk.place.os-open-names
+    (or the data server''s ref_fetch) reads a bounded part each call and the next call continues; the publisher''s MD5 is checked at the end. Then read the
+    map''s box from the kept zip: ref_fetch.py read ref.gazetteer.uk.place.os-open-names --bbox=W,S,E,N [--layer NAME]. Only the box is read.'
 source:
   publisher: Ordnance Survey
   product: OS Open Names (2026-10)
@@ -60,3 +66,7 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.6). '
+  - rev: 2
+    date: '2026-12-08'
+    note: 'A fetch route (5.22.0, run day 6, item 16): the OS Downloads API''s list gives the GeoPackage zip''s address, size and MD5; it is read by byte
+      ranges into the project''s folder over as many calls as it takes, then read for the box. Was a file you bring.'

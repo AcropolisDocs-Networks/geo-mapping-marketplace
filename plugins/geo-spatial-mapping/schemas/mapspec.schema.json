@@ -442,6 +442,13 @@
                 "object",
                 "boolean"
               ]
+            },
+            "glow": {
+              "type": [
+                "object",
+                "boolean"
+              ],
+              "description": "5.23.0 (map-types spec T4): the glow treatment on a dark map (theme: dark, style.look: dark or a dark-ground pack): {points_mm, lines_mm, passes, core}; true takes the defaults. Dropped with MAP-STYLE-006 on a light ground"
             }
           }
         }
@@ -555,7 +562,11 @@
         "explore",
         "art",
         "access",
-        "cartogram"
+        "cartogram",
+        "imagery",
+        "flow",
+        "schematic",
+        "space-time-cube"
       ],
       "description": "5.0.0: the kind of map (data/intents/): one word that sets the switches that belong together, names the data themes the map usually needs and says which checks do not apply. art is a map with its references taken away on purpose (no names, context, ground, legend, scale bar, north arrow or locator; the title and the logo stay). A default an intent sets is an explained deviation."
     },
@@ -692,6 +703,15 @@
         "preset": {
           "type": "string"
         },
+        "display_bbox": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "5.22.0: with mode bbox, the frame's box in the display CRS [x0, y0, x1, y1] (projected units); the camera tour sets it so a render frames exactly its window. `bbox` stays the lon/lat box the data and names are read for."
+        },
         "padding_pct": {
           "type": "number",
           "minimum": 0,
@@ -787,6 +807,130 @@
         "measure": {
           "type": "string",
           "description": "the projected CRS every layer op measures in (buffers, grids, overlaps; for example EPSG:26912, UTM 12N). Unset, each op picks one from the data (the layer's own metric CRS, else UTM, Conus Albers or an equal-area projection). A geographic CRS is refused (MAP-OPS-001). Area and length fields are geodesic either way."
+        },
+        "type": {
+          "enum": [
+            "projected",
+            "polyhedral"
+          ],
+          "description": "5.23.0: polyhedral draws the world on the faces of a solid unfolded into a net (polyhedral_map.py, its own road through build_map: svg, pdf, png); projected (the default) is a pyproj CRS"
+        },
+        "solid": {
+          "type": "string",
+          "pattern": "^(cube|octahedron|icosahedron|truncated-icosahedron|football|dymaxion|rhombicuboctahedron|geodesic-[1-8])$",
+          "description": "5.23.0, with type polyhedral: the solid (default truncated-icosahedron, the football). dymaxion is Fuller's icosahedron; geodesic-N a myriahedral solid of 20 N^2 triangles"
+        },
+        "orientation": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "native"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 3
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "auto": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "keep_together": {
+                      "type": "string"
+                    },
+                    "avoid_seams": {
+                      "type": "boolean"
+                    },
+                    "keep_off": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "north_within_deg": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 180
+                    },
+                    "tries": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 50000
+                    },
+                    "seed": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "description": "5.23.0, with type polyhedral: auto (a seeded search), native (the solid's own placement; Fuller's for dymaxion) or [lon, lat, roll]: that place at the centre of face 0, turned roll degrees"
+        },
+        "net": {
+          "anyOf": [
+            {
+              "const": "auto"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          ],
+          "description": "5.23.0, with type polyhedral: auto (faces joined across the seams with the most land, never overlapping) or the faces in the order they are joined"
+        },
+        "north_within_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 180,
+          "description": "5.23.0, with type polyhedral: north at the map's subject is turned to within this many degrees of up (default 35); the turn that fits the sheet best is taken"
+        },
+        "fold": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "frames": {
+                  "type": "integer",
+                  "minimum": 4,
+                  "maximum": 240
+                },
+                "seconds": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 60
+                },
+                "size_px": {
+                  "type": "integer",
+                  "minimum": 160,
+                  "maximum": 2048
+                }
+              }
+            }
+          ],
+          "description": "5.23.0, with type polyhedral: also write the net folding into the solid as an animated GIF (<stem>_fold.gif)"
+        },
+        "graticule": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 90,
+          "description": "5.23.0, with type polyhedral: graticule spacing in degrees (default 15; 0 for none)"
         }
       }
     },
@@ -842,9 +986,10 @@
           "enum": [
             "none",
             "muted",
-            "knockout"
+            "knockout",
+            "night"
           ],
-          "description": "0.20.0: how a tile basemap sits behind the data on a print map. muted (the default under style.look auto): desaturated and pulled toward the brand land colour; knockout: further still; none (the classic default): the tiles as fetched"
+          "description": "0.20.0: how a tile basemap sits behind the data on a print map. muted (the default under style.look auto): desaturated and pulled toward the brand land colour; knockout: further still; none (the classic default): the tiles as fetched; night (5.23.0, map-types spec T4): darkened and desaturated to a very dark grey, or the provider's own dark style where its entry lists one (CARTO dark_all)"
         },
         "opacity": {
           "type": "number",
@@ -1367,9 +1512,46 @@
               "raster",
               "hillshade",
               "contour",
-              "buildings"
+              "buildings",
+              "charts"
             ],
-            "description": "buildings (0.24.0): footprints as polygons, extruded on a 3D page from height, then num_floors x 3.5 m, then 9 m, legend title Buildings; hexbin: the layer's points counted into H3 hexagons (the `hexbin` block) and drawn as a choropleth of the count; grid: the same with square cells (the `grid` block); heat: an alias of hexbin at automatic resolution (hex density; no kernel density surface is made); raster: a GeoTIFF (or a library raster, or a WMS / MapServer picture with source mode image) coloured on the brand's ramp (the `raster` block), with a ramp or class legend; hillshade: relief from a DEM drawn above the land and under every layer, never in the legend or the extent; contour: contour lines through a DEM (the `contours` block), thin neutral lines with labelled index lines (M12)"
+            "description": "charts (5.23.0): a small chart at each feature (a point, or the inside point of an area) from the `chart` block: pie, donut, bar, stacked, coxcomb or spark; buildings (0.24.0): footprints as polygons, extruded on a 3D page from height, then num_floors x 3.5 m, then 9 m, legend title Buildings; hexbin: the layer's points counted into H3 hexagons (the `hexbin` block) and drawn as a choropleth of the count; grid: the same with square cells (the `grid` block); heat: an alias of hexbin at automatic resolution (hex density; no kernel density surface is made); raster: a GeoTIFF (or a library raster, or a WMS / MapServer picture with source mode image) coloured on the brand's ramp (the `raster` block), with a ramp or class legend; hillshade: relief from a DEM drawn above the land and under every layer, never in the legend or the extent; contour: contour lines through a DEM (the `contours` block), thin neutral lines with labelled index lines (M12)"
+          },
+          "chart": {
+            "type": "object",
+            "description": "role charts only (5.23.0, map-types spec T2): kind pie | donut | bar | stacked | coxcomb | spark; fields, the columns each chart is made of (at most six parts drawn, the rest summed as Other; a spark's periods in order); size {by: total, min_mm: 6, max_mm: 18} (a round chart's area shows its total); max_shift_mm, how far a symbol may move off its place to clear another (with a leader); labels {field: text} for the key",
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "pie",
+                  "donut",
+                  "bar",
+                  "stacked",
+                  "coxcomb",
+                  "spark"
+                ]
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "size": {
+                "type": "object"
+              },
+              "max_shift_mm": {
+                "type": "number",
+                "minimum": 0
+              },
+              "labels": {
+                "type": "object"
+              }
+            }
           },
           "bivariate": {
             "type": "object",
@@ -1654,6 +1836,18 @@
             "default": true,
             "description": "false makes a helper layer: loaded, joined, repaired and available to other layers' ops by its id, but never drawn, never in the legend, the extent, the web page or the data package. Its source still goes in the source note and the methods page."
           },
+          "ends": {
+            "type": "boolean",
+            "default": true,
+            "description": "5.23.0: a flow layer (flow_lines, flow_assign, flow_tree) draws its origin as a marked, labelled point and its destinations as small dots, named when the data has names, both keyed (layers <id>-origin and <id>-destinations); false leaves them out"
+          },
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "5.23.0: the units of the layer's fields ({tonnes: t, volume: Gbps}); a flow layer's key title names the unit of its value (an op's own unit: wins)"
+          },
           "ops": {
             "type": "array",
             "description": "geoprocessing steps run on the layer after its join and repair, in order (geo_ops): a buffer, a clip by another layer, an overlay, a spatial join, nearest feature, population covered, a hex or grid aggregation. `layer:` and `clip_layer:` name another layer of this spec, which is loaded first. raster_zonal sums (or averages) a raster under each polygon; line_of_sight draws clear and obstructed links between sites over a bare-earth DEM; viewshed draws the ground visible from each site (M12). water (5.10.0) keeps the water inside each polygon from a water index (NDWI or MNDWI).",
@@ -1735,7 +1929,15 @@
                     "class_share",
                     "junctions",
                     "orientation",
-                    "cartogram"
+                    "cartogram",
+                    "interpolate",
+                    "vector_field",
+                    "flow_assign",
+                    "flow_tree",
+                    "dasymetric",
+                    "schematize",
+                    "space_time_bins",
+                    "flow_ends"
                   ]
                 },
                 "layer": {
@@ -2014,10 +2216,35 @@
                     "type": "number",
                     "minimum": 0.05,
                     "maximum": 0.95
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "5.22.0: the key's row for the highlighted features of a one-symbol layer (default: the layer's own label)"
+                  },
+                  "rest_label": {
+                    "type": "string",
+                    "description": "5.22.0: the key's row for the rest of a one-symbol layer, drawn at the rest's strength (default: Other <label>)"
                   }
                 }
               }
             ]
+          },
+          "class_shapes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "circle",
+                "square",
+                "triangle",
+                "diamond",
+                "cross"
+              ]
+            },
+            "description": "5.22.0: one symbol shape per class of a point layer, the same as classification.shapes (categories or numeric classes)"
+          },
+          "keep_order": {
+            "type": "boolean",
+            "description": "5.22.0: a point layer is drawn after the area and line layers whatever its place in the list; true keeps its listed place"
           },
           "emphasis": {
             "enum": [
@@ -2067,6 +2294,10 @@
                   "max": {
                     "type": "number",
                     "description": "5.20.0: keep the features whose column is at most this number (inclusive)"
+                  },
+                  "allow_empty": {
+                    "type": "boolean",
+                    "description": "5.23.0: the filter may keep no feature (a schematic's interchanges where no two lines meet); the layer is then drawn empty"
                   }
                 }
               },
@@ -2110,6 +2341,10 @@
                     "max": {
                       "type": "number",
                       "description": "5.20.0: keep the features whose column is at most this number (inclusive)"
+                    },
+                    "allow_empty": {
+                      "type": "boolean",
+                      "description": "5.23.0: the filter may keep no feature (a schematic's interchanges where no two lines meet); the layer is then drawn empty"
                     }
                   }
                 }
@@ -2362,6 +2597,47 @@
                 ],
                 "default": "auto",
                 "description": "5.12.0: auto mutes imagery that is the ground under data layers (about 60% less colour, lifted toward the page; the classic look keeps it); natural keeps the picture's own colours; muted always mutes"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "label",
+                    "classes"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "classes": {
+                      "oneOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "number",
+                              "string"
+                            ]
+                          }
+                        },
+                        {
+                          "const": "rest"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "description": "5.22.0: ramp categorical: classes merged into groups, each group one class of the map in the brand's categorical colours (a land cover with more classes than the brand has colours). classes are values or class names; `rest` takes every class no other group names; a class no group names stays its own class"
+              },
+              "stretch": {
+                "enum": [
+                  "auto",
+                  "linear",
+                  "log"
+                ],
+                "description": "5.22.0: a continuous raster's stretch between vmin and vmax: linear, or log (log10 of 1 + value, for a skewed count); auto (the default) is log on a web page for a strongly skewed sequential count, else linear"
               }
             }
           },
@@ -2614,9 +2890,10 @@
         "script": {
           "enum": [
             "auto",
-            "latin"
+            "latin",
+            "local"
           ],
-          "description": "5.15.0: latin draws a local name only when it is in Latin script, else the English name (one script on the map for a reader of English); auto (the default) follows names.language. MAP-LOC-005 (INFO) says when a map mixes scripts"
+          "description": "5.15.0: latin draws a local name only when it is in Latin script, else the English name (one script on the map for a reader of English); auto (the default) follows names.language. 5.22.0: local draws the bundled names (places, admin units, the locator's country) in the place's own script, as names.language: local; under auto a Greek or Cyrillic name is in its own script only on a map of its own country. MAP-LOC-005 (INFO) says when a map mixes scripts"
         },
         "language": {
           "type": "string",
@@ -2826,6 +3103,18 @@
               "type": "boolean"
             }
           }
+        },
+        "surface": {
+          "enum": [
+            "dtm",
+            "dsm",
+            "ground+buildings"
+          ],
+          "description": "5.22.0: for a lidar source (terrain.source usgs-lidar, or a LAS or LAZ file): the surface gridded from the points: dtm (bare earth, the default), dsm (everything but noise) or ground+buildings (bare earth with each building raised to its roof, from terrain.buildings; trees and wires left out)"
+        },
+        "buildings": {
+          "type": "string",
+          "description": "5.22.0: surface ground+buildings: the building footprints, the id of a polygon layer of this MapSpec or a file (Overture or OpenStreetMap buildings) beside it"
         }
       }
     },
@@ -2997,6 +3286,13 @@
           ],
           "description": "auto (default): MapLibre when the page carries more than 20,000 features, a layer goes in as tiles, the basemap is vector tiles, or the time slider or swipe compare is on; Leaflet otherwise"
         },
+        "leaflet": {
+          "enum": [
+            "1.9",
+            "2"
+          ],
+          "description": "5.23.0: which Leaflet a Leaflet page runs on. 1.9 (default): Leaflet 1.9.4. 2: Leaflet 2.0 as an ES module (no global L, classes), today the newest beta (2.0.0-beta.6) because no final 2.0.0 is published; the environment variable GMAP_LEAFLET=2 asks for it on every Leaflet page"
+        },
         "theme": {
           "enum": [
             "light",
@@ -3167,8 +3463,10 @@
             "mode": {
               "enum": [
                 "period",
-                "cumulative"
-              ]
+                "cumulative",
+                "slice"
+              ],
+              "description": "period: the layers show one period at a time; cumulative: every period up to the slider's; slice (5.23.0, a space-time cube): one period lit over the faint whole"
             },
             "play": {
               "type": "boolean"
@@ -3449,6 +3747,13 @@
                     "details",
                     "about"
                   ]
+                },
+                "phone_start": {
+                  "enum": [
+                    "peek",
+                    "half"
+                  ],
+                  "description": "5.23.0: the phone's sheet opens at peek height (default) or half (the key in view; a space-time cube asks for it)"
                 }
               }
             },

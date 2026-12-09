@@ -59,10 +59,18 @@ def all_entries(scope: str = "all") -> list[dict]:
         ul = user_lib()
         if not (ul.exists() and local_lib().exists() and ul.resolve() == local_lib().resolve()):
             import user_sources as us
-            for e in ll.load_entries(ul / "entries", "user"):
-                e = us.effective(e)
-                out.append(e)
-                out += us.overriding_copies(e)          # D2: overrides: ref.<id> stands in for that shipped entry
+            seen_ids: set = set()
+            # 5.22.0 (run day 6, item 17): every place the person's sources are kept (in a Cowork VM, the connected folder too), first wins
+            for d in [ul] + [x for x in gc.user_sources_dirs() if x != ul]:
+                if not (d / "entries").is_dir():
+                    continue
+                for e in ll.load_entries(d / "entries", "user"):
+                    if e.get("id") in seen_ids:
+                        continue
+                    seen_ids.add(e.get("id"))
+                    e = us.effective(e)
+                    out.append(e)
+                    out += us.overriding_copies(e)          # D2: overrides: ref.<id> stands in for that shipped entry
     if scope in ("local", "all"):
         out += ll.load_entries(local_lib() / "entries", "local")
     return out

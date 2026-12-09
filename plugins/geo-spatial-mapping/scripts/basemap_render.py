@@ -312,6 +312,9 @@ def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max
             return {"ok": False, "findings": [finding("MAP-WEB-011", "BLOCK", "Google Maps and Bing Maps tiles cannot be used, not even from a file")]}
     else:
         ack = bool(bm.get("terms_acknowledged")) if terms_acknowledged is None else bool(terms_acknowledged)
+        if not style:
+            import map_look
+            style = map_look.night_style(bm, tr.entry_for(provider, entries))     # 5.23.0 (T4): treatment night, the provider's dark style
         r = tr.resolve(provider, entries, style=style, audience=audience, env=env, terms_acknowledged=ack, purpose="print", time=bm.get("time"))
         fs += r["findings"]
         if not r["ok"] or r["mode"] != "tiles":

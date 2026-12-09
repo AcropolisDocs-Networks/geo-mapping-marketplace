@@ -248,11 +248,14 @@ def svg_label(s: str, x: float, y: float, size_mm: float, key: str, fill: str, *
     d, _w = path_d(s, x, y, size_mm, key, anchor, weight, tracking)
     fam = "Inter" if key == INTER else registry()["fonts"][key]["family"]
     tr = f' transform="{transform}"' if transform else ""
+    # 5.22.0 (run day 7 and the open list: the camera tour's outlined names): where the name is set from, its size and width (mm), so a
+    # reader of the sheet (the camera tour) can take an outlined name out of the map and draw it at the print size like any other name
+    at = f' data-gm-at="{x:.3f} {y:.3f} {size_mm:.3f} {_w:.3f} {anchor} {int(weight)}"'
     out = ""
     if halo and halo_w > 0:
         out += (f'<path class="gm-outlined-halo" aria-hidden="true" d="{d or "M0 0"}" fill="{halo}" stroke="{halo}" stroke-width="{halo_w:.3f}" '
-                f'stroke-linejoin="round"{tr}/>')
-    out += (f'<g class="gm-outlined gm-script" role="img" aria-label={quoteattr(s)} data-script-font="{escape(fam)}"{extra}{tr}>'
+                f'stroke-linejoin="round"{tr}{at} data-gm-text={quoteattr(s)}/>')
+    out += (f'<g class="gm-outlined gm-script" role="img" aria-label={quoteattr(s)} data-script-font="{escape(fam)}"{extra}{tr}{at}>'
             f'<title>{escape(s)}</title><path d="{d or "M0 0"}" fill="{fill}"/></g>')
     return out
 

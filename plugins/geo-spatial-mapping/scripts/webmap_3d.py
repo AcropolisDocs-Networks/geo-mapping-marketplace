@@ -1026,6 +1026,9 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
     out["cfg"] = {"pitch": s3["pitch"], "bearing": s3["bearing"], "terrain": bool(dem), "exaggeration": ex, "toggle": s3["toggle"], "start": s3["start"],
                   "maxPitch": s3.get("max_pitch_override") or max(60.0, min(MAX_PITCH, float(s3.get("top_pitch") or s3["pitch"]) + 10.0))}
     s3["maxPitch"] = out["cfg"]["maxPitch"]
+    import space_time as _stc                               # 5.23.0 (cold read of the golden cube): its footprint, compass and framing
+    if _stc.is_cube(plan.spec):
+        out["notes"] += _stc.page_ground(plan, s3, st, collections, out["cfg"], plan.tokens)
     if sky_wanted(s3):                                    # 1.6.0 (R4-SKY): a sky from the page's tokens above the horizon
         st["sky"] = sky_block(plan.tokens)
         out["notes"].append("sky: the background with a little emphasis above the horizon, haze toward it (webmap.3d.sky)")
