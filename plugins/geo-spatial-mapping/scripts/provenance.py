@@ -94,6 +94,9 @@ def record_for(l, plan) -> dict:
         rec["raster"] = dict(p["raster"])
     if p.get("contours"):
         rec["contours"] = dict(p["contours"])
+    so = (getattr(l, "spec", None) or {}).get("style_origin")
+    if isinstance(so, dict) and so:                          # 5.23.3 (run day 9, item 27): where an imported SLD came from
+        rec["style_origin"] = {k: withheld(v) if k == "server" else v for k, v in so.items()}
     for k in ("page_simplify", "thinning"):                  # M16: what the page did to a large layer (map_render), said in the record too
         if p.get(k):
             rec[k] = dict(p[k])

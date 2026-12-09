@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -1640,6 +1641,27 @@ def time_window(gdf, ly: dict, lid: str):
                  + f" ('{fld}')")
 
 
+def draft_latest_period(gdf, ly: dict, lid: str):
+    """5.23.3: a draft's layer with a time field and no time.at, at its latest period. -> (gdf, note)."""
+    import timekeys as tk
+    fld = ly.get("time_field")
+    try:
+        per = tk.periods(gdf[fld].tolist(), str((ly.get("time") or {}).get("unit") or "auto"), order=ly.get("time_order"))
+        keys = [k for k in per.keys if k is not None]
+        if len(set(keys)) < 2:
+            return gdf, None
+        order = list(per.order or [])
+        last = max(set(keys), key=(lambda k: order.index(k)) if order and all(k in order for k in set(keys)) else (lambda k: k))
+    except Exception:  # noqa: BLE001 - periods that cannot be read: the draft shows them all, as before
+        return gdf, None
+    import numpy as np
+    keep = np.asarray(per.at(last), bool)
+    lab = per.labels.get(last) or str(last)
+    n = len(set(keys))
+    return gdf[keep].copy(), (f"draft: layer '{lid}' drawn at its latest {per.word} ({lab}) of {n}; the atlas by time, the page's slider "
+                              f"or time.at shows the others")
+
+
 HEX_FEATURES_PER_CELL = 4.0     # `resolution: auto` on a map: cells average about this many features, so a count map has classes to show
 
 
@@ -1965,6 +1987,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         time_note = None
         if isinstance(ly.get("time"), dict) and ly["time"].get("at") is not None:
             gdf, time_note = time_window(gdf, ly, lid)          # 1.0.0 (TODO M15): one period (or everything up to it) on a single map
+        elif os.environ.get("GMAP_DRAFT_LATEST_PERIOD") == "1" and ly.get("time_field") in gdf.columns and len(gdf):
+            # 5.23.3 (run day 9, item 26): the draft of a layer with a time field drew every period on top of each other (five centuries of
+            # realms as one dark brown) and named none; it is drafted at its latest period, and the note says so
+            gdf, time_note = draft_latest_period(gdf, ly, lid)
         if role == "choropleth" and kind != "polygon":
             raise PlanError(f"layer '{lid}': a choropleth needs polygons, but this layer holds {kind}s", gc.EXIT_USAGE)
         lp = LayerPlan(id=lid, spec=layer_spec, role=role, gdf=gdf, kind=kind, title=lg._layer_title(layer_spec), value_field=layer_spec.get("value_field"),
@@ -2724,6 +2750,13 @@ def assign_palette(plan: Plan) -> None:
             continue
         free = [i for i in order if palette[i].upper() not in used]
         far = [i for i in free if apart(palette[i])] if plan.look != "classic" else []
+        if not far and not outline and ly.get("emphasis") == "supporting" and plan.look != "classic":
+            # 5.23.3 (run day 9, item 27): a supporting layer (the towns beside the deposits) took a class colour of another layer when no free
+            # colour stood apart; it takes the brand's neutral instead, so the key's colours keep one meaning each
+            nc = _neutral(t, 3)
+            ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
+            plan.notes.append(f"layer '{l.id}' (emphasis: supporting) takes a mid brand neutral ({nc}): no free palette colour stands apart from the classes")
+            continue
         i = far[0] if far else (free[0] if free else order[k % len(order)])
         k += 1
         used.add(palette[i].upper())
@@ -3154,6 +3187,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
     sym = dict(ly.get("symbol") or {})
     l.symbol = sym
+    _pop = ly.get("popup") if isinstance(ly.get("popup"), dict) else {}
+    if _pop.get("fields") and getattr(l, "gdf", None) is not None:     # 5.23.3 (run day 9): a popup field the layer does not have
+        _miss = [str(f) for f in _pop["fields"] if f not in l.gdf.columns]  # dropped silently from the popup
+        if _miss:
+            plan.findings.append({"id": "MAP-SPEC-016", "severity": "WARN", "layer": l.id,
+                                  "message": f"layer '{l.id}': popup.fields names {len(_miss)} column(s) the data does not have: "
+                                             + ", ".join(_miss[:6]) + (" ..." if len(_miss) > 6 else "")})
     size_note = point_size_units(sym)
     if size_note and l.kind == "point" and l.role != "proportional":
         l.notes.append(size_note)
@@ -3195,6 +3235,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         fmt = cf.number_format(c.get("format") or ly.get("legend", {}).get("format"))
         if method == "categorical":
             order = c.get("order")
+            if isinstance(order, list) and order:                # 5.23.3 (run day 9): an order value the data never holds is a typo or a
+                _have = set(map(str, l.gdf[vf].dropna().unique()))  # stale spec; it used to drop silently from the legend
+                _miss = [str(x) for x in order if str(x) not in _have]
+                if _miss:
+                    plan.findings.append({"id": "MAP-SPEC-016", "severity": "WARN", "layer": l.id,
+                                          "message": f"layer '{l.id}': classification.order names {len(_miss)} value(s) not in '{vf}': "
+                                                     + ", ".join(_miss[:6]) + (" ..." if len(_miss) > 6 else "")})
             if order is None and c.get("ordered") is True:        # 5.20.1 (run day 3, item 8): ordered classes in the order of their numbers,
                 order = cf.natural_order(l.gdf[vf].tolist())       # not by feature count ('0-5', '5-10', '10-15 min'; 5, 10, 15)
             order = _categorical_order(l, ly, vf, order, int(c.get("max_categories", cf.MAX_CATEGORIES)))
@@ -3376,8 +3423,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 l.stroke_w_mm = lk["wedge_stroke_mm"]
             if "opacity" not in sym:
                 l.group_opacity = lk["wedge_opacity"]
+        # 5.23.3 (run day 9, item 26): emphasis: primary keeps an area layer at full strength (MAP-STORY-004 asked for it and the fills stayed
+        # at 40 percent: the realms of 1500 washed out and their keys looked alike)
         if (l.role == "polygons" and plan.look != "classic" and "opacity" not in sym and not l.wedge_info and not outline
-                and (l.cls is not None or "_fill" in sym)):
+                and (l.cls is not None or "_fill" in sym) and ly.get("emphasis") != "primary"):
             # 0.22.0 (visual styling spec 3.1): an area layer that is not a choropleth lets the context show: the fill at 40 percent, the edge
             # in the fill's own colour at full strength, so the edge carries the shape
             l.fill_opacity = map_look.POLYGON_FILL_OPACITY

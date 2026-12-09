@@ -238,13 +238,14 @@ def service_profile_get(name: str) -> dict:
 
 @mcp.tool()
 @st.masked
-def service_profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = "") -> dict:
+def service_profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = "", work_folder: str = "") -> dict:
     """Save a service profile in the working folder. confirm_host must be the host name, typed by the person, so a host is never used on a guess.
 
     A profile that names a registered credential (auth.credentials: cred:NAME) is then offered one GetCapabilities to check its address: pass
     confirm_verify=<host>, typed back by the person, to send it. A failure there says the address did not answer and never marks the credential
-    rejected; verified_on is set only when the address answers."""
-    return st.profile_save(profile, confirm_host, confirm_verify)
+    rejected; verified_on is set only when the address answers. work_folder= stores it in that project folder (beside the captures its queries
+    make) instead of your own folder."""
+    return st.profile_save(profile, confirm_host, confirm_verify, work_folder=work_folder)
 
 @mcp.tool()
 @st.masked

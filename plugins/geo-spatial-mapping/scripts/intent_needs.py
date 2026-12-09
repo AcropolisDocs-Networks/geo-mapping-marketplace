@@ -38,7 +38,15 @@ def needs_for(idoc: dict, *words) -> tuple[list[str], list[dict]]:
             said.append({"theme": str(theme), "taken": True, "why": f"the brief says '{hit}'"})
         else:
             said.append({"theme": str(theme), "taken": False, "why": "the brief names nothing it is for"})
-    if idoc.get("needs_if") and not any(s["taken"] for s in said):
+    for theme, before in (idoc.get("needs_if_year_before") or {}).items():     # 5.23.3 (run day 9, item 26): "in 1500", "323 BC"
+        yr = next((int(m.group(1)) for m in re.finditer(r" (?:in|by|from|to|until|till|before|after|since|circa|c|around|about|year) (\d{3,4})(?= (?!m |km |mi |ft |people |sites |homes |towns ))", text)
+                   if int(m.group(1)) < int(before)), None)
+        bc = re.search(r" \d{1,4} (bc|bce) ", text)
+        if (yr is not None or bc) and theme not in out:
+            out.append(str(theme))
+            said = [s for s in said if s["theme"] != theme]
+            said.append({"theme": str(theme), "taken": True, "why": f"the brief names the year {yr if yr is not None else bc.group(0).strip()}"})
+    if (idoc.get("needs_if") or idoc.get("needs_if_year_before")) and not any(s["taken"] for s in said):
         for theme in idoc.get("needs_default") or []:
             if theme not in out:
                 out.append(str(theme))

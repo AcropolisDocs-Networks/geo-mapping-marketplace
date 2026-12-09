@@ -592,6 +592,7 @@ def geoserver_rest(profile: str = "", what: str = "layers", workspace: str = "",
         prof = sq.need_mcp_profile(profile)
     else:
         raise oh.Refusal("give profile= (a saved service profile) or url= (a public service address, confirmed once per session)", "MAP-SVC-001")
+    prof = geoserver_view(prof)
     lim = dict(prof.get("limits") or {})
     lim["timeout_s"] = min(float(lim.get("timeout_s") or REST_TIMEOUT_S), REST_TIMEOUT_S)
     prof = {**prof, "limits": lim}
@@ -604,10 +605,37 @@ def geoserver_rest(profile: str = "", what: str = "layers", workspace: str = "",
     try:
         return {"ok": True, **oc.geoserver_rest(h, prof, what, workspace or None, auth=auth)}
     except oh.ServiceError as e:
+        if getattr(e, "status", None) == 404 and prof.get("_rest_guessed"):
+            return fail("not_found", "MAP-SVC-040", f"no GeoServer REST API at {oh.redact_url(prof['base_url'])}/rest: the address is an OGC "
+                                                   "service, and its server does not answer as a GeoServer there; list its layers with ogc_capabilities")
         if getattr(e, "status", None) in (401, 403) and not credential:
             return fail("auth", "MAP-SVC-018", "this GeoServer keeps its REST API behind a login; register a read-only account with map-credentials "
                                                "(kind basic, this host) and pass credential=cred:NAME")
         raise
+
+
+_OWS_TAIL = re.compile(r"/(wfs|wms|wmts|wcs|ows)/?$", re.I)
+
+
+def geoserver_view(prof: dict) -> dict:
+    """5.23.3 (run day 9, item 27): REST discovery on an OGC address that is not typed geoserver. A one-shot WFS or WMS address of a GeoServer
+    that is not under /geoserver (Geoscience Australia's /gis/earthresource/wfs) came back 'REST discovery is for a GeoServer profile'
+    (MAP-SVC-040). Its root is read off the address as GeoServer lays out virtual services (<root>/<workspace>/wfs): the segment before the
+    protocol is the workspace when another segment comes before it; a 404 there then says the server is not a GeoServer."""
+    if (prof.get("type") or "") == "geoserver":
+        return prof
+    eps = prof.get("endpoints") if isinstance(prof.get("endpoints"), dict) else {}
+    addr = str(next(iter(eps.values()), "") or prof.get("base_url") or "")
+    u = urllib.parse.urlsplit(addr)
+    if not _OWS_TAIL.search(u.path or ""):
+        return prof
+    segs = [x for x in _OWS_TAIL.sub("", u.path).split("/") if x]
+    ws = segs.pop() if len(segs) >= 2 else None
+    root = urllib.parse.urlunsplit((u.scheme, u.netloc, "/" + "/".join(segs) if segs else "", "", ""))
+    out = {**prof, "type": "geoserver", "base_url": root.rstrip("/"), "_rest_guessed": True}
+    if ws and not prof.get("workspace"):
+        out["workspace"] = ws
+    return out
 
 
 @guarded
@@ -647,7 +675,25 @@ def profile_get(name: str) -> dict:
 
 
 @guarded
-def profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = "", http=None) -> dict:
+def profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = "", http=None, work_folder: str = "") -> dict:
+    """5.23.3 (run day 9, item 27): work_folder= stores the profile in that folder's .geo-mapping/services/, where the captures of its queries
+    land, instead of your own folder."""
+    named = (work_folder or "").strip()
+    if named:
+        try:
+            folder = check_work_folder(named)
+        except ValueError as e:
+            return fail("usage", "MAP-SVC-001", str(e))
+        _LAST_FOLDER["folder"] = str(folder)
+        with gc.outputs_in(folder) as od:
+            res = _profile_save(profile, confirm_host, confirm_verify, http, in_project=True)
+        if isinstance(res, dict) and res.get("ok"):
+            res = {**res, "work_folder": str(od)}
+        return res
+    return _profile_save(profile, confirm_host, confirm_verify, http)
+
+
+def _profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = "", http=None, in_project: bool = False) -> dict:
     """Store a profile after the person has confirmed the host by name. 1.0.2 (F5): a profile that names a registered credential is offered one
     GetCapabilities (or service information) to check its address, with the same consent as a probe (the host typed back as confirm_verify).
     A failure there is about the address, never the key: the credential's status is not changed, and verified_on is set only on success."""
@@ -655,7 +701,7 @@ def profile_save(profile: dict, confirm_host: str = "", confirm_verify: str = ""
     prof = dict(profile)
     if ref:
         prof.pop("verified_on", None)                    # set below, and only by an answer
-    path, fs = sr.save(prof, confirm_host or None)
+    path, fs = sr.save(prof, confirm_host or None, in_project=in_project)
     if path is None:
         return {"ok": False, "error_kind": "lint", "findings": fs}
     out = {"ok": True, "saved": path.name, "findings": fs}

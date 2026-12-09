@@ -186,6 +186,9 @@ def path_of(name: str) -> Path:
     p = services_dir() / f"{name}.yaml"
     if p.is_file():
         return p
+    q = gc.outputs_dir() / "services" / f"{name}.yaml"       # 5.23.3: a profile saved in the work folder (service_profile_save work_folder=)
+    if q.is_file():
+        return q
     return user_services_dir() / f"{name}.yaml"
 
 
@@ -253,6 +256,9 @@ def list_profiles() -> list[dict]:
     dirs = [services_dir()]
     if user_services_dir().resolve() != services_dir().resolve():
         dirs.append(user_services_dir())
+    wf = gc.outputs_dir() / "services"                       # 5.23.3: the work folder's own profiles (service_profile_save work_folder=)
+    if all(wf.resolve() != d.resolve() for d in dirs):
+        dirs.insert(1, wf)
     for i, d in enumerate(dirs):
         for p in sorted(d.glob("*.yaml")) if d.is_dir() else []:
             if p.stem in seen:
@@ -263,7 +269,7 @@ def list_profiles() -> list[dict]:
                 continue
             seen.add(p.stem)
             row = _row(y, p.stem, False, overrides=is_shipped(p.stem))
-            if i == 1:
+            if d == user_services_dir() and i > 0:
                 row["scope"] = "user"
             rows.append(row)
     sd = shipped_dir()
@@ -279,8 +285,9 @@ def list_profiles() -> list[dict]:
     return rows
 
 
-def save(profile: dict, confirm_host: str | None) -> tuple[Path | None, list[dict]]:
-    """Validate and store. The host must be typed back; nothing is stored on a BLOCK."""
+def save(profile: dict, confirm_host: str | None, *, in_project: bool = False) -> tuple[Path | None, list[dict]]:
+    """Validate and store. The host must be typed back; nothing is stored on a BLOCK. 5.23.3 (run day 9, item 27): in_project stores it in the
+    work folder's .geo-mapping/services/, beside the captures its queries make, not in your own folder."""
     fs = validate({**profile, "host_confirmed_on": profile.get("host_confirmed_on") or "x"})
     h = host_of(profile)
     if not confirm_host or confirm_host.strip().lower() != (h or "").lower():
@@ -289,7 +296,7 @@ def save(profile: dict, confirm_host: str | None) -> tuple[Path | None, list[dic
         return None, fs
     stored = {k: v for k, v in profile.items() if k != "host_confirmed_on"}
     stored["host_confirmed_on"] = dt.date.today().isoformat()
-    p = path_of(profile["profile"])
+    p = (gc.outputs_dir() / "services" / f"{profile['profile']}.yaml") if in_project else path_of(profile["profile"])
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump(stored, sort_keys=False), encoding="utf-8")
     try:                                                     # 0.23.0: a service you add is a customization; say so in plain words, never block on it

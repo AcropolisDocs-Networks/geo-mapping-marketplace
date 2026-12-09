@@ -460,8 +460,13 @@ def read_file(path: str | Path, **kw) -> dict:
         root = oh.safe_xml(data)
     except oh.ServiceError as ex:
         return {"ok": False, "findings": [finding("MAP-SLD-001", "BLOCK", str(ex))]}
+    origin = kw.pop("origin", None)
     r = convert(root, **kw)
     r.setdefault("source", {"file": p.name})
+    if r.get("ok"):                                      # 5.23.3 (run day 9, item 27): the snippet says where its style came from
+        so = {"file": p.name, "style": (r.get("report") or {}).get("style")}
+        so.update({k: str(v) for k, v in (origin or {}).items() if v})
+        r["layer"]["style_origin"] = so
     return r
 
 
@@ -473,7 +478,10 @@ def fetch_sld(http, profile: dict, layer: str, out: Path | None = None) -> dict:
     out = Path(out) if out else gc.workdir(True) / "styles" / (re.sub(r"[^a-z0-9]+", "-", f"{profile['profile']}-{layer}".lower()).strip("-") + ".sld")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(r.content)
-    return {"ok": True, "path": str(out), "bytes": len(r.content), "sha256": r.sha256}
+    import datetime as _dt
+    return {"ok": True, "path": str(out), "bytes": len(r.content), "sha256": r.sha256,
+            "origin": {"server": profile.get("profile"), "layer": layer, "fetched_on": _dt.date.today().isoformat()},
+            "then": f"sld_import.py read {out} --server {profile.get('profile')} --service-layer {layer} --fetched-on {_dt.date.today().isoformat()}"}
 
 
 def main(argv=None, http=None) -> int:
@@ -486,6 +494,9 @@ def main(argv=None, http=None) -> int:
     r.add_argument("--layer-id", default="styled")
     r.add_argument("--brand", help="a brand pack: each category takes the brand colour nearest its SLD colour (1.0.0)")
     r.add_argument("--out")
+    r.add_argument("--server", help="the service the SLD came from (host or profile), recorded as style_origin.server")
+    r.add_argument("--service-layer", help="the service layer the SLD styles, recorded as style_origin.layer")
+    r.add_argument("--fetched-on", help="the day the SLD was fetched (YYYY-MM-DD), recorded as style_origin.fetched_on")
     f = sub.add_parser("fetch")
     f.add_argument("--profile", required=True)
     f.add_argument("--layer", required=True)
@@ -502,7 +513,8 @@ def main(argv=None, http=None) -> int:
         if a.brand:
             import brandlib as bl
             toks = bl.load_pack(a.brand)["tokens"]["modes"]["print"]
-        res = read_file(a.file, style=a.style, role=a.role, layer_id=a.layer_id, tokens=toks)
+        res = read_file(a.file, style=a.style, role=a.role, layer_id=a.layer_id, tokens=toks,
+                        origin={"server": a.server, "layer": a.service_layer, "fetched_on": a.fetched_on})
         if res.get("ok") and a.out:
             Path(a.out).write_text(snippet(res), encoding="utf-8")
             res["snippet"] = a.out

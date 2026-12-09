@@ -159,7 +159,12 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
     assigned = np.asarray(l.cls.assigned) if (l.cls is not None and len(l.cls.assigned) == len(gdf)) else None
     rows = [i for i in np.where(keep)[0].tolist() if vals[i] is not None and not (isinstance(vals[i], float) and vals[i] != vals[i])
             and str(vals[i]).strip()]
-    parts = {i: _largest_part(geoms[i]) for i in rows}
+    # 5.23.3 (run day 9, item 26): a name fitted to a polygon that runs past the map's edge ran past the frame ("Arabs", "Red Sea" cut off);
+    # each area is fitted to the part of it that shows inside the frame, less the edge pad
+    from shapely.geometry import box as _box
+    fr = frame.rect
+    win = _box(fr.x0 + PAD_MM, fr.y0 + PAD_MM, fr.x1 - PAD_MM, fr.y1 - PAD_MM)
+    parts = {i: _largest_part(geoms[i].intersection(win) if geoms[i] is not None and not geoms[i].is_empty else geoms[i]) for i in rows}
     rows = [i for i in rows if parts[i] is not None and parts[i].area > 0]
     holds = {}
     for i in rows:                                          # what each area holds on its own

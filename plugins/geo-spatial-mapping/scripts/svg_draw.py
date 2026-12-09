@@ -263,7 +263,7 @@ def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int =
     size = size_pt * PT
     if not str(s).isascii():                          # 1.5.0 (R3-SCRIPT): outlined in the script's Noto face, the words in <title>
         import script_text as st
-        if st.needs_font(s):
+        if st.needs_font(s) and not tm.pack_face_covers(s):   # 5.23.3: the pack's own face draws Latin letters it has (Chişinău)
             k, _missing = st.plan_for(s)
             if not k:                                  # 5.21.1 (item 14): a renderer's fallback face draws it; the render says so (MAP-LOC-003)
                 SCRIPT_FALLBACK.update(_missing or st.scripts_in(s) or ["unknown"])

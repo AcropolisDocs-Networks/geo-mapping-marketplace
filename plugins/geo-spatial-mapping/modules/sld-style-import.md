@@ -15,6 +15,7 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
 python3 "$GMAP_ROOT/scripts/sld_import.py" read FILE.sld [--style NAME] [--layer-id ID] [--role auto|polygons|lines|points|choropleth] [--out snippet.yaml]
+    [--server HOST_OR_PROFILE --service-layer LAYER --fetched-on YYYY-MM-DD]
 python3 "$GMAP_ROOT/scripts/sld_import.py" fetch --profile P --layer L [--out file.sld]
 ```
 
@@ -26,7 +27,7 @@ python3 "$GMAP_ROOT/scripts/sld_import.py" fetch --profile P --layer L [--out fi
 2. **Colors were not carried over.** Say it first: the map uses the brand palette, so the SLD's red and blue become brand colors. `colors_replaced` lists each one if they ask.
 3. **What it could not carry.** Read `unsupported` out loud, every item: a label that is not one attribute, raster symbolizers, pattern fills, external graphics, rules on several attributes, filters it does not read. Never summarize this away. Scale-dependent rules are listed under `scale_rules` with their web zooms: a printed map has one scale, so say which rules apply at the map's scale.
 4. **Approximations.** Differing line widths (not growing with a ranged value) or point sizes become one middle value; a shape the renderer lacks becomes the nearest; a range's open or closed ends are not kept.
-5. **Use it.** Merge the snippet's fields into the layer of the MapSpec (`role`, `value_field`, `classification`, `palette`, `symbol`, `legend`) and build. The data layer itself comes from a capture or a file as usual.
+5. **Use it.** Merge the snippet's fields into the layer of the MapSpec (`role`, `value_field`, `classification`, `palette`, `symbol`, `legend`, `style_origin`) and build. `style_origin` (5.23.3) records the SLD's file and style and, with `--server`, `--service-layer` and `--fetched-on` (the `fetch` answer gives the command), where it came from; the provenance record carries it. The data layer itself comes from a capture or a file as usual.
 
 ## Never
 

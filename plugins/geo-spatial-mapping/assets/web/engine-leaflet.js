@@ -45,7 +45,9 @@
     E.resetView = function () {
       var sz = map.getSize(), phone = sz.x < 640, snap = map.options.zoomSnap;
       var pd = phone ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(sz.x, sz.y)))) : cfg.padding;
-      if (phone) map.options.zoomSnap = 0.1;
+      // 5.23.3 (run day 9, items 26 and 27): a desktop view snapped to whole zooms opened a box of the Mediterranean as half of Europe; the
+      // first fit is taken to a quarter zoom
+      map.options.zoomSnap = phone ? 0.1 : 0.25;
       try { map.fitBounds(bounds, { padding: [pd, pd], animate: false }); } finally { map.options.zoomSnap = snap; }
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
@@ -255,7 +257,16 @@
         var txt = n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
         var box = document.createElement("div");
         box.className = "gm-mc";
-        box.setAttribute("style", "width:" + size + "px;height:" + size + "px;background:" + best + ";border-color:" + def.cluster.stroke + ";color:" + textOn(best));
+        // 5.23.3 (run day 9, item 27; run day 5): a cluster of mixed classes keeps every class in sight: a ring split by each class's share
+        // round the disc of the class most of its points hold (a small class, "operating mine", was lost under the majority's colour)
+        var cols = Object.keys(counts), bg = best;
+        if (cols.length > 1) {
+          cols.sort(function (a, b) { return counts[b] - counts[a]; });
+          var at = 0, stops = cols.map(function (c) { var a0 = at; at += 100 * counts[c] / n; return c + " " + a0.toFixed(1) + "% " + at.toFixed(1) + "%"; });
+          bg = "radial-gradient(circle," + best + " 0 56%,transparent 57%),conic-gradient(" + stops.join(",") + ")";
+          box.setAttribute("data-classes", String(cols.length));
+        }
+        box.setAttribute("style", "width:" + size + "px;height:" + size + "px;background:" + bg + ";border-color:" + def.cluster.stroke + ";color:" + textOn(best));
         box.setAttribute("data-color", best);
         box.textContent = txt;
         return L.divIcon({ html: box, className: "gm-mc-icon", iconSize: [size, size] });

@@ -119,7 +119,7 @@ def load_views(src, default_bbox=None) -> dict:
                              f"frame when the MapSpec's extent is a bbox)")
         stop = v.get("stop", True) is not False
         out.append({"id": vid, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
-                    "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"),
+                    "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"), "focus": v.get("focus"),
                     "transition_s": float(v.get("transition_s", doc.get("transition_s", TRANSITION_S)))})
     return {"views": out, "transition_s": float(doc.get("transition_s", TRANSITION_S)), "chart": doc.get("chart"), "story": doc.get("story") or [],
             "title": doc.get("title")}
@@ -689,6 +689,8 @@ def place_names(pic, sources: list[tuple[list[dict], float]], win: tuple, table=
             fx = (lb["x"] - win[0]) / (win[2] - win[0]) * mw
             fy = (win[3] - lb["y"]) / (win[3] - win[1]) * mh
             box = (fx + lb["ox"], fy + lb["oy"], fx + lb["ox"] + lb["w"], fy + lb["oy"] + lb["h"])
+            if box[0] < 0 or box[1] < 0 or box[2] > mw or box[3] > mh:
+                continue                          # 5.23.3 (run day 9, item 27): a name whose place shows but whose letters run past the frame
             near = max(lb["w"], lb["h"]) * 2.0 + gap
             if any(abs(fx - px_) < near and abs(fy - py_) < near for px_, py_ in placed.get(lb["text"], ())):
                 continue
@@ -878,6 +880,7 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     mw, mh = int(round(mrect[2] - mrect[0])), int(round(mrect[3] - mrect[1]))
     aspect = mw / max(1, mh)
     views_disp = [fit_aspect(to_display(v["bbox"], crs), aspect) for v in doc["views"]]
+    views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
     # size, never 1.6 times it), framed on its window in the display CRS (run day 4, item 12: a lon/lat box of a skewed Equal Earth window
@@ -1028,8 +1031,9 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         cap = next((c for c in caps if c["start"] - CAPTION_LEAD_S <= t < c["end"]), None)
         fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
         cap_box = cap.get("box") if cap and fade > 0.02 else None
+        veil = focus_veil_alpha(doc["views"], views_own, views_disp, seg, t)
         key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), tuple(sorted((k_, round(v_, 3)) for k_, v_ in lit.items())),
-               tuple(round(v, 1) for v in cap_box) if cap_box else None)
+               tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2))
         whole = (key, cap["line"] if cap else None, round(fade, 3), round(pin_alpha(seg, t), 3) if pins else 0.0)
         if whole == last_whole and f > 0:              # a held frame with its caption and pins as they were: the same picture again
             if enc is not None:
@@ -1049,6 +1053,8 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             for i, wgt in src:
                 part = crop(imgs[i], recs[i], win, (mw, mh))
                 pic = part if pic is None else Image.blend(pic, part, wgt)
+            if veil > 0.005:
+                pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil)
             avoid_c = [(cap_box[0] - mx0, cap_box[1] - my0, cap_box[2] - mx0, cap_box[3] - my0)] if cap_box else ()
             for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table, avoid=avoid_c):
                 named[d_["text"]] = named.get(d_["text"], 0) + 1
@@ -1374,7 +1380,48 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
     d.text((x0 + px, y1 - hh - 4 * s), lab, font=f, fill=ink, anchor="ms")
 
 
-CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right")
+CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right")
+FOCUS_VEIL = 0.38            # 5.23.3 (run day 9, item 27): how far the land outside a stop's own box recedes while the camera rests on it
+FOCUS_MIN_GROWTH = 1.3       # ... when fitting the box to the video's shape grew it by this much or more (a tall state on a 16:9 frame)
+
+
+def focus_veil_alpha(views: list, own: list, disp: list, seg: dict, t: float) -> float:
+    """5.23.3 (run day 9, item 27; graders LAYOUT-3): the first view of Western Australia, fitted to 16:9, framed half the Northern Territory
+    and South Australia as well, and nothing said which was the stop. While the camera rests on a stop whose own box had to grow by
+    FOCUS_MIN_GROWTH or more, the rest of the frame recedes under a veil of the page colour; `focus: false` on a
+    view keeps the frame as drawn. -> the veil's strength now (0 to FOCUS_VEIL)."""
+    if seg.get("kind") != "hold":
+        return 0.0
+    i = seg["a"]
+    v = views[i] if i < len(views) else {}
+    if v.get("focus") is False:
+        return 0.0
+    a, b = own[i], disp[i]
+    grow = ((b[2] - b[0]) * (b[3] - b[1])) / max(1e-12, (a[2] - a[0]) * (a[3] - a[1]))
+    if grow < FOCUS_MIN_GROWTH and v.get("focus") is not True:
+        return 0.0
+    return FOCUS_VEIL                                 # whole for the hold, so its frames stay one picture (held frames are reused)
+
+
+def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float):
+    """The page colour at `alpha` over the map picture outside the stop's own box (display units -> picture pixels), its edge softened."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h = pic.size
+    sx, sy = w / max(1e-12, win[2] - win[0]), h / max(1e-12, win[3] - win[1])
+    box = [(own[0] - win[0]) * sx, (win[3] - own[3]) * sy, (own[2] - win[0]) * sx, (win[3] - own[1]) * sy]
+    mask = Image.new("L", (w, h), int(255 * alpha))
+    ImageDraw.Draw(mask).rectangle(box, fill=0)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(2, w // 160)))
+    veil = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
+    return Image.composite(veil, pic.convert("RGB"), mask)
+
+
+def _mid_map(b: tuple, mrect: list) -> bool:
+    """5.23.3 (run day 9, item 27; graders LAYOUT-1): a caption box whose middle lies in the middle two fifths of the map's height sits over
+    the subject; a bottom caption pushed up above a tall legend ended there."""
+    mh = mrect[3] - mrect[1]
+    cy = (b[1] + b[3]) / 2
+    return mrect[1] + 0.3 * mh < cy < mrect[3] - 0.3 * mh
 
 
 def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: str = "bottom") -> dict:
@@ -1398,12 +1445,12 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
     bw = max(d.textlength(x, font=f) for x in lines) + 36 * s
     bh = lh * len(lines) + 22 * s
     cx = (mrect[0] + mrect[2]) / 2
-    if where == "bottom-left":
+    if where in ("bottom-left", "top-left"):
         cx = mrect[0] + (mrect[2] - mrect[0]) * 0.27
-    elif where == "bottom-right":
+    elif where in ("bottom-right", "top-right"):
         cx = mrect[0] + (mrect[2] - mrect[0]) * 0.73
     cx = min(max(cx, mrect[0] + bw / 2 + 12 * s), mrect[2] - bw / 2 - 12 * s)
-    if where == "top":
+    if where.startswith("top"):
         y0 = mrect[1] + 24 * s
         for r in sorted(avoid or (), key=lambda r: r[3]):       # below any element the box would touch
             if r[0] < cx + bw / 2 + 8 * s and cx - bw / 2 - 8 * s < r[2] and r[1] < y0 + bh + 4 * s and y0 - 4 * s < r[3]:
@@ -1423,16 +1470,24 @@ def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: 
     best = None
     for i, where in enumerate(CAPTION_PLACES):
         b = caption_layout(size, line, mrect, font, avoid, where)["box"]
-        if b[1] < mrect[1] or b[3] > mrect[3] or (where != "bottom" and on_furniture is not None and on_furniture(b)):
+        if b[1] < mrect[1] or b[3] > mrect[3] or _mid_map(b, mrect) or (where != "bottom" and on_furniture is not None and on_furniture(b)):
             continue
         hits = sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
         if best is None or hits < best[2]:
             best = (where, b, hits)
         if hits == 0:
             break
-    if best is None:
-        b = caption_layout(size, line, mrect, font, avoid, "bottom")["box"]
-        best = ("bottom", b, sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3]))
+    if best is None:                                  # every place is off the map or over its middle: the one nearest an edge
+        cands = []
+        for where in CAPTION_PLACES:
+            b = caption_layout(size, line, mrect, font, avoid, where)["box"]
+            if b[1] >= mrect[1] and b[3] <= mrect[3]:
+                cands.append((min(b[1] - mrect[1], mrect[3] - b[3]), where, b))
+        if cands:
+            _d, where, b = min(cands, key=lambda c: c[0])
+        else:
+            where, b = "bottom", caption_layout(size, line, mrect, font, avoid, "bottom")["box"]
+        best = (where, b, sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3]))
     return best
 
 

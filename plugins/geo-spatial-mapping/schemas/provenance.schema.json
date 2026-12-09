@@ -18,6 +18,7 @@
     "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "library_ref": {"type": ["string", "null"]},
-    "library_rev": {"type": ["integer", "null"]}
+    "library_rev": {"type": ["integer", "null"]},
+    "style_origin": {"type": "object", "description": "5.23.3: the layer's imported style (MapSpec style_origin)"}
   }
 }

@@ -435,6 +435,14 @@ class SafeHTTP:
                 raise ServiceError(f"the service rejected the credential '{cred.name}' (HTTP {status}); the run stops here and is not retried. {hint}",
                                    "MAP-CRED-008", auth=True, status=status, rejected=True)
             if status in (401, 403):
+                vpath = urllib.parse.urlsplit(full).path
+                if status == 403 and re.search(r"/[^/]+/[^/]+/(wfs|wms|wcs|ows)/?$", vpath, re.I):
+                    # 5.23.3 (run day 9, item 27): a GeoServer virtual-service root (<root>/<workspace>/wfs) answers 403 when that workspace's
+                    # service is off or the layer is outside it; it was reported as a login the public server never asks for
+                    raise ServiceError("the service answered 403 at a per-workspace address (…/<workspace>/wfs): GeoServer refuses there when that "
+                                       "workspace's service is turned off or the layer is not in it. Try the server's own endpoint (the address "
+                                       "without the workspace) with the layer as workspace:name; if that also answers 403, it needs a registered "
+                                       "credential (map-credentials). Not retried", "MAP-SVC-018", auth=True, status=status)
                 raise ServiceError(f"the service answered {status}: it needs authentication. Not retried; a service that needs a key is used through a "
                                    "registered credential (map-credentials)", "MAP-SVC-018", auth=True, status=status)
             retry_on, retry_n = (((429, 500, 502, 503, 504), self.limits["retries"]) if retry is None else retry)

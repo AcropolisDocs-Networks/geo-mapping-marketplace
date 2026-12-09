@@ -93,6 +93,36 @@ def current_role() -> str:
     return _ROLE[-1]
 
 
+_FACE_CMAP: dict = {}
+
+
+def pack_face_covers(text: str) -> bool:
+    """5.23.3 (run day 9, item 26): whether the style pack's face for the current role (body when the role has none) draws every letter of
+    `text`. A Latin name with letters the embedded Inter file lacks (Chişinău, Iaşi) was outlined in Inter, a plain sans among the antique
+    pack's old-style names; the pack's own face draws it when its font has the letters. Never for another script (Greek, Cyrillic, CJK...)."""
+    t = _ACTIVE
+    if not t:
+        return False
+    f = t.get(current_role()) or t.get("body")
+    if not f or f.get("brand") or not f.get("file"):
+        return False
+    try:
+        import script_text as st
+        if st.scripts_in(text):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    path = str(f["file"])
+    if path not in _FACE_CMAP:
+        try:
+            from fontTools.ttLib import TTFont
+            _FACE_CMAP[path] = frozenset(TTFont(path, lazy=True).getBestCmap())
+        except Exception:  # noqa: BLE001 - an unreadable face: outlined as before
+            _FACE_CMAP[path] = frozenset()
+    cm = _FACE_CMAP[path]
+    return bool(cm) and all(ord(ch) in cm for ch in str(text) if not ch.isspace())
+
+
 def face_for(role_name: str | None = None) -> dict | None:
     """The active face for a role (the body face when the pack sets none for it); None under the brand's Inter."""
     if not _ACTIVE:
@@ -161,7 +191,7 @@ def width_em(text: str, weight: int = 400, tnum: bool = False) -> float:
 def width_mm(text: str, size_pt: float, weight: int = 400, tnum: bool = False) -> float:
     if not str(text).isascii():                      # 1.5.0 (R3-SCRIPT): a label in a script Inter lacks is measured in its own Noto face
         import script_text as st
-        if st.needs_font(text):
+        if st.needs_font(text) and not pack_face_covers(text):
             k, _missing = st.plan_for(text)
             if k:
                 return st.width_mm(text, size_pt * PT_MM, k, weight) * MARGIN

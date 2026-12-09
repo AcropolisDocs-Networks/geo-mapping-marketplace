@@ -40,7 +40,9 @@ description: >
   print size on every hold, never 1.6 times it), framed on its window in the map's own projection (a view under `crs.display` is where it
   is); a move of more than about 1.6 times its height gets renders between its stops, so no frame shows marks more than 1.3 times their
   print size (`report.between`, `report.max_mark_scale`). Names, outlined names in other scripts too, are drawn once at the print size; a
-  caption sits where it covers the fewest names (bottom, top, a lower corner) and a name under it waits until it goes; the footer credits
+  caption sits where it covers the fewest names (bottom, top, a corner; never over the middle of the map, 5.23.3) and a name under it
+  waits until it goes; a stop whose box had to grow to the video's shape has the rest of the frame veiled while the camera rests on it
+  (`focus: false` on the view keeps it as drawn, `focus: true` veils any stop); the footer credits
   the data and names every stop drew. The cost: one render per stop and per render between, plus three (the wide picture, the overlay and
   its bare twin), about a minute and a half each for a city street network.
   Beside the MP4: `<video>.holds.json` (each view's time on screen, which the grader reads), a `.vtt` of the captions and a poster PNG.

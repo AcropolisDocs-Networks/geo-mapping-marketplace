@@ -675,6 +675,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             ccol = cluster["fill"]
             ctext = cluster["text"]
             cls_ = cluster.get("classes") or []
+            cstroke, cwidth = cluster["stroke"], 1.5
             if cls_:
                 # 5.20.0 (run day 2, item 5): a cluster of a classed layer takes the colour of most of its points (BEAD unserved and underserved
                 # read apart before the points stand alone): MapLibre's own clusters count each class (clusterProperties c0, c1, ...), baked
@@ -683,6 +684,8 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                     ccol = ["coalesce", ["get", "_c"], cluster["fill"]]
                 else:
                     ccol = majority_color(cls_, cluster["fill"])
+                    if len(cls_) > 1:                # 5.23.3 (run day 9, item 27): a cluster that also holds another class rings in its smallest class
+                        cstroke, cwidth = minority_ring(cls_, cluster["stroke"])
                 tx = [x for c_ in cls_ for x in (c_["color"], c_["text"])]
                 ctext = ["match", ccol, *tx, cluster["text"]] if isinstance(ccol, list) else cls_[0]["text"]
             steps = ["step", ["get", "point_count"], 12, 100, 16, 1000, 21, 10000, 27]
@@ -707,8 +710,8 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                 zr = {} if zlo is None else {"minzoom": zlo, "maxzoom": zhi}
                 csrc = f"pc-{lid}" if own_clusters else src
                 base.append({"id": cid, "type": "circle", "source": csrc, **extra, **zr, "layout": dict(vis), "metadata": {**_meta(lid, "cluster"), **per},
-                             "paint": {"circle-color": ccol, "circle-radius": steps, "circle-opacity": 0.85, "circle-stroke-color": cluster["stroke"],
-                                       "circle-stroke-width": 1.5, "circle-stroke-opacity": 1}})
+                             "paint": {"circle-color": ccol, "circle-radius": steps, "circle-opacity": 0.85, "circle-stroke-color": cstroke,
+                                       "circle-stroke-width": cwidth, "circle-stroke-opacity": 1}})
                 syms.append({"id": cid + "-n", "type": "symbol", "source": csrc, **extra, **zr, "metadata": {**_meta(lid, "cluster-count"), **per},
                              "layout": {**vis, "text-field": ["get", "point_count_abbreviated"], "text-font": ["Inter SemiBold"], "text-size": 11,
                                         "text-allow-overlap": True, "text-ignore-placement": False, "icon-image": "gm-box",
@@ -733,6 +736,20 @@ CLUSTER_CLASSES_MAX = 8                 # 5.20.0: a classed point layer's cluste
 def cluster_properties(classes: list[dict]) -> dict:
     """5.20.0: MapLibre clusterProperties counting each class colour of a GeoJSON point layer (c0, c1, ...)."""
     return {f"c{i}": ["+", ["case", ["==", ["get", "_c"], c["color"]], 1, 0]] for i, c in enumerate(classes)}
+
+
+def minority_ring(classes: list[dict], stroke: str) -> tuple:
+    """5.23.3 (run day 9, item 27; run day 5): a cluster coloured by its majority hid a small class (operating mines among deposits); a
+    cluster holding more than one class is ringed in the colour of the smallest class it holds, 3 px wide; one class keeps the plain edge.
+    -> (circle-stroke-color, circle-stroke-width) expressions."""
+    n = len(classes)
+    present = ["+", *[["case", [">", ["get", f"c{i}"], 0], 1, 0] for i in range(n)]]
+    smallest: list = ["case"]
+    for i, c in enumerate(classes):
+        smallest += [["all", [">", ["get", f"c{i}"], 0],
+                      *[["any", ["==", ["get", f"c{j}"], 0], ["<" if j < i else "<=", ["get", f"c{i}"], ["get", f"c{j}"]]] for j in range(n) if j != i]], c["color"]]
+    smallest += [stroke]
+    return ["case", [">", present, 1], smallest, stroke], ["case", [">", present, 1], 3, 1.5]
 
 
 def majority_color(classes: list[dict], fallback: str) -> list:

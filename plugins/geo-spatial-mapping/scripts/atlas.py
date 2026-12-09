@@ -62,7 +62,9 @@ def finding(fid: str, sev: str, message: str, detail=None) -> dict:
 
 def slug(v) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", str(v).strip().lower()).strip("-")
-    return s[:40] or "map"
+    if len(s) > 40 and s[40] != "-" and "-" in s[20:40]:
+        return s[:40].rsplit("-", 1)[0]                   # 5.23.3: cut at a word, never inside one
+    return s[:40].rstrip("-") or "map"
 
 
 def norm_options(opt: dict) -> dict:

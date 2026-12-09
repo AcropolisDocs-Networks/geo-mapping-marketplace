@@ -72,6 +72,9 @@ def now() -> str:
 
 def slug(text: str, n: int = 48) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+    if len(s) > n and s[n] != "-" and "-" in s[n // 2:n]:
+        # 5.23.3 (run day 9, item 26): cut at a word, never inside one ("the-ottoman-tide-across-the-mediterranea")
+        return s[:n].rsplit("-", 1)[0] or "map"
     return (s[:n].rstrip("-")) or "map"
 
 
@@ -2657,6 +2660,8 @@ def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[
     spec = Path(job["spec"])
     out_dir = spec.parent / "out"
     env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_DRAFT_SVG": str(job_dir(job["id"]) / "draft.svg")}
+    if "--draft" in extra:
+        env["GMAP_DRAFT_LATEST_PERIOD"] = "1"           # 5.23.3 (run day 9, item 26): a layer with a time field is drafted at one period
     tok = subprocess.run([sys.executable, str(HERE / "env_probe.py"), "--begin-build", "--spec", str(spec), "--value"], capture_output=True, text=True, env=env, cwd=str(spec.parent))
     if tok.stdout.strip():
         env["GMAP_BUILD_TOKEN"] = tok.stdout.strip().splitlines()[-1]

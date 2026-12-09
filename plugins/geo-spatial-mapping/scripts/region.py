@@ -718,6 +718,42 @@ def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None
         return None
 
 
+MARINE_FILE = Path(__file__).resolve().parent.parent / "assets" / "basemaps" / "ne_10m_marine_areas.parquet"
+SEA_WORDS = ("sea", "gulf", "bay", "strait", "ocean", "channel", "sound", "bight", "basin", "lagoon")
+
+
+def marine_place(text: str) -> dict | None:
+    """5.23.3 (run day 9, item 26): a sea, gulf, bay or strait by name from Natural Earth's named marine areas (bundled, 1:10m): "Mediterranean
+    Sea", "the Mediterranean", "Gulf of Mexico". The frame is the water and its shores; nothing is masked. None when no name matches."""
+    t = _norm(re.sub(r"^\s*the\s+", "", str(text), flags=re.I))
+    if not t or not MARINE_FILE.is_file():
+        return None
+    try:
+        import geopandas as gpd
+        d = gpd.read_parquet(MARINE_FILE)
+    except Exception:  # noqa: BLE001 - no bundled marine areas: the error below asks for another form
+        return None
+    names = d["name"].fillna("").astype(str)
+    hit = d[names.map(_norm) == t]
+    if hit.empty:
+        # "the Mediterranean" for "Mediterranean Sea": the name without its sea word, when exactly one area answers to it
+        bare = names.map(lambda n: _norm(" ".join(w for w in n.split() if w.lower() not in SEA_WORDS)))
+        hit = d[bare == t]
+        if len(hit) != 1:
+            return None
+    from shapely.ops import unary_union
+    core = unary_union(list(hit.geometry.values))
+    # its own arms: the smaller named seas that meet it (the Mediterranean's Alboran, Tyrrhenian, Adriatic, Ionian and Aegean seas), never a
+    # larger water it opens onto (the Atlantic)
+    area = d.to_crs("EPSG:6933").geometry.area
+    core_area = float(area[hit.index].sum())
+    near = d[d.geometry.intersects(core.buffer(0.05)) & (area < core_area) & ~d.index.isin(hit.index)]
+    near = near[near["featurecla"].fillna("").isin(["sea", "gulf", "bay", "strait", "channel", "sound"])]
+    geom = unary_union([core, *near.geometry.values]) if len(near) else core
+    return {"name": str(hit["name"].iloc[0]), "geom": geom, "kind": str(hit["featurecla"].iloc[0] or "sea"),
+            "source": "Natural Earth 1:10m named marine areas"}
+
+
 # ---------------------------------------------------------------------------------------------------------------- resolving
 def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     """One region block (or a string: a place name or an admin code) -> Region."""
@@ -751,6 +787,10 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     if "place" in block:
         r = find_place(str(block["place"]), base)
         town = city                                         # 5.22.0: a city named like its province (Barcelona) is the city
+        if r is None and town is None and any(w in str(block["place"]).lower().split() for w in SEA_WORDS):
+            sea = marine_place(str(block["place"]))        # 5.23.3: "North Sea" is the sea, not the town of North Sea, NY
+            if sea is not None:
+                town = {**sea, "marine": True}
         if r is None:
             county = county_place(str(block["place"]))     # 4.0.3: "Maricopa County, Arizona", "Orleans Parish", "04013"
         if r is None and county is None and town is None:
@@ -761,6 +801,10 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
             lf = landform_place(str(block["place"]))       # 5.22.0 (run day 5, item 14): "Mount Fuji, Japan" was MAP-REG-001
             if lf is not None:
                 town = {**lf, "where": lf["country"], "landform": True}
+        if r is None and county is None and town is None:
+            sea = marine_place(str(block["place"]))        # 5.23.3 (run day 9, item 26): "Mediterranean Sea" was MAP-REG-001
+            if sea is not None:
+                town = {**sea, "marine": True}
         if county is not None:
             name, definition = county["label"], f"{county['names'][0]} ({county['in']}, US Census counties)"
             block = {**{k: v for k, v in block.items() if k != "place"}, "admin2": {"in": county["in"], "names": county["names"]}}
@@ -788,6 +832,13 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         sources.append(town["source"])
         name = town["name"]
         definition = f"the city of {town['name']} ({town['where']}, Natural Earth urban area); the province of that name is admin: {town['admin']}"
+        members.append(town["name"])
+        notes.append(f"region '{name}': {definition}")
+    elif "place" in block and town is not None and town.get("marine"):
+        geoms.append(town["geom"])
+        sources.append(town["source"])
+        name = town["name"]
+        definition = f"the {town['kind']} {town['name']} and its shores (Natural Earth named marine areas)"
         members.append(town["name"])
         notes.append(f"region '{name}': {definition}")
     elif "place" in block and town is not None and town.get("landform"):

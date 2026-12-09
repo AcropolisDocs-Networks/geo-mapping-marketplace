@@ -566,7 +566,8 @@
         "imagery",
         "flow",
         "schematic",
-        "space-time-cube"
+        "space-time-cube",
+        "reference"
       ],
       "description": "5.0.0: the kind of map (data/intents/): one word that sets the switches that belong together, names the data themes the map usually needs and says which checks do not apply. art is a map with its references taken away on purpose (no names, context, ground, legend, scale bar, north arrow or locator; the title and the logo stay). A default an intent sets is an explained deviation."
     },
@@ -2723,6 +2724,31 @@
           "water": {
             "type": "boolean",
             "description": "5.16.0: a polygon layer that is water (a historical bay, a reservoir): a pack's water lining follows its edge instead of the bundled ground's coast"
+          },
+          "style_origin": {
+            "type": "object",
+            "description": "5.23.3 (run day 9, item 27): where an imported style came from, so it can be fetched again and credited: {file (the SLD's name), style (the named style in it), server (the service host or profile), layer (the service layer it styles), fetched_on (YYYY-MM-DD)}. sld_import writes it; the provenance record carries it",
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "style": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "server": {
+                "type": "string"
+              },
+              "layer": {
+                "type": "string"
+              },
+              "fetched_on": {
+                "type": "string"
+              }
+            }
           }
         },
         "allOf": [

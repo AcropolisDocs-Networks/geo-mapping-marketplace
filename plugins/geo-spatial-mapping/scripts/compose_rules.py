@@ -45,7 +45,7 @@ def replaced_inputs(x: dict, derives_new: set) -> list[str]:
     if x.get("door") == "op" and x.get("op") in KEEPS_OTHER:
         ins = ins[:1]
     out: list[str] = []
-    table = lineage.rows()
+    table = lineage.rows(ins)
     for p in ins:
         for q in [norm(p), *lineage.ancestors(p, table)]:
             if q not in out:
@@ -58,7 +58,7 @@ def is_input_of(job: dict, d: dict, derives_new: set) -> bool:
     if not d.get("path"):
         return False
     rp = norm(d["path"])
-    table = lineage.rows()
+    table = lineage.rows([x.get("path") for x in job.get("data") or [] if x.get("path")])
     for x in job.get("data") or []:
         if x is d or norm(x.get("path") or "") == rp:
             continue
@@ -97,7 +97,7 @@ def derived_from_entry(job: dict, need: dict, entry: dict, entry_kind: str | Non
     -> that item, else None."""
     eid = str(entry.get("id") or need.get("chosen") or "")
     words = _words_of_entry(entry)
-    table = lineage.rows()
+    table = lineage.rows([_ip(i) for x in job.get("data") or [] for i in x.get("inputs") or [] if _ip(i)])
     for x in job.get("data") or []:
         if x.get("door") not in DERIVED_DOORS or x.get("sidecar") or x.get("draw") is False:
             continue
@@ -169,7 +169,7 @@ def parents_of(job: dict, paths, exclude=None, entry_of_cached=None) -> tuple[li
             if d.get(k):
                 by.setdefault(norm(d[k]), d)
     found, ents = [], []
-    table = lineage.rows()
+    table = lineage.rows([p for p in paths if p])
     for p in paths:
         if not p:
             continue

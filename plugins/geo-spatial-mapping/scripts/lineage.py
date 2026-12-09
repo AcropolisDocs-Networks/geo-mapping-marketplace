@@ -52,19 +52,41 @@ def note(out, inputs, tool: str) -> None:
         pass
 
 
-def rows() -> list[dict]:
-    try:
-        lines = _file().read_text(encoding="utf-8").splitlines()[-MAX_LINES:]
-    except OSError:
-        return []
-    out = []
-    for ln in lines:
+def _files_near(paths) -> list[Path]:
+    """5.23.3 (run day 9, item 26): the lineage files of the work folders beside these files (a file converted in another folder, e.g. the
+    item's data folder, noted its lineage there, so the job's compose drew the clipped copy beside the file it was cut from)."""
+    out: list[Path] = []
+    for p in paths or []:
         try:
-            r = json.loads(ln)
-        except ValueError:
+            d = Path(str(p)).expanduser().resolve().parent
+        except OSError:
             continue
-        if isinstance(r, dict) and r.get("out") and isinstance(r.get("inputs"), list):
-            out.append(r)
+        for q in (d, *list(d.parents)[:3]):
+            f = q / ".geo-mapping" / "lineage.jsonl"
+            if f.is_file() and f not in out:
+                out.append(f)
+    return out
+
+
+def rows(near=None) -> list[dict]:
+    """The lineage lines of the work folder, and (5.23.3) of the work folders beside the files in `near`."""
+    files = [_file()]
+    for f in _files_near(near):
+        if f not in files:
+            files.append(f)
+    out = []
+    for fp in files:
+        try:
+            lines = fp.read_text(encoding="utf-8").splitlines()[-MAX_LINES:]
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("out") and isinstance(r.get("inputs"), list):
+                out.append(r)
     return out
 
 

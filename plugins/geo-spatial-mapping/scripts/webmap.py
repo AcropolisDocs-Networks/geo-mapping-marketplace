@@ -836,6 +836,18 @@ def _pointer_d() -> str:
 POINTER_D = _pointer_d()
 
 
+def _rgba(hexc: str, a: float) -> str:
+    """A #RRGGBB colour at opacity a, as CSS rgba() (the colour itself when it is not a plain hex)."""
+    h = str(hexc or "").lstrip("#")
+    if len(h) != 6:
+        return str(hexc)
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return str(hexc)
+    return f"rgba({r},{g},{b},{a:g})"
+
+
 def swatch_html(block: dict, item: dict) -> str:
     kind = block["kind"]
     if kind == "swatches":                           # a MapServer legend swatch, as the server drew it (M12)
@@ -851,6 +863,11 @@ def swatch_html(block: dict, item: dict) -> str:
             bg = "transparent" if item.get("outline") else item["fill"]
             return (f'<span class="gm-sw" style="background:{bg};border-color:{item.get("stroke", item["fill"])};border-style:{style};'
                     f'border-width:2px"></span>')
+        # 5.23.3 (run day 9, item 26): an area drawn see-through (40 percent) keys at that strength, its edge at full; the key's strong colours
+        # did not match the washed-out fills (READ-2 = 1 on the page)
+        op = float(item.get("opacity", 1.0) or 1.0)
+        if op < 1:
+            return (f'<span class="gm-sw" style="background:{_rgba(item["fill"], op)};border-color:{item.get("stroke", item["fill"])}"></span>')
         return f'<span class="gm-sw" style="background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
     if kind == "lines":
         dash = "dashed" if item.get("dash") else "solid"
@@ -1086,7 +1103,10 @@ def time_periods(tcfg: dict, cols: dict[str, dict]) -> dict:
         if n > 400:
             raise ValueError(f"the time field spans {n} steps of {step:g}; set webmap.time.step larger (at most 400 periods)")
         fmt = (lambda x: f"{x:g}") if float(step).is_integer() else (lambda x: f"{x:.6g}")
-        out["labels"] = [fmt(lo + k * step) if step == 1 else f"{fmt(lo + k * step)} to {fmt(lo + (k + 1) * step)}" for k in range(n)]
+        # 5.23.3 (run day 9, item 26): when every value sits on a step (snapshots of 1300, 1400 ... 1700) each step is that one value, so it reads
+        # "1300", not "1300 to 1400"
+        on_steps = all(abs((float(v) - lo) / step - round((float(v) - lo) / step)) < 1e-9 for v in present)
+        out["labels"] = [fmt(lo + k * step) if (step == 1 or on_steps) else f"{fmt(lo + k * step)} to {fmt(lo + (k + 1) * step)}" for k in range(n)]
         key = lambda v: int(math.floor((float(v) - lo) / step))        # noqa: E731
         out["num"] = {"lo": lo, "step": step}
     elif tcfg.get("order") or any(_as_time(v) is None for v in present) or all(_clock_only(v) for v in present):
@@ -1850,7 +1870,19 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     # ---- view
     wgs = mp._wgs84_extent(plan)
     iv = cfg["view"]
-    bbox = list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else [float(v) for v in wgs]
+    # 5.23.3 (run day 9, items 26 and 27): the page opened on the print plan's extent, grown to the sheet's shape (and, with no extent, the
+    # data's); the brief's own box frames the page when the spec gives one
+    _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
+    _sb = _ext.get("bbox") if _ext.get("mode") == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
+    _rb = None
+    if not _sb and getattr(plan, "region", None) is not None and iv.get("mode") != "fit_layers":
+        try:
+            _rb = [float(v) for v in plan.region.frame_bounds]           # the region without its remote specks (region.frame_geometry)
+        except Exception:  # noqa: BLE001
+            _rb = None
+    bbox = (list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else
+            [float(v) for v in _sb] if _sb and iv.get("mode") != "fit_layers" else
+            _rb if _rb else [float(v) for v in wgs])
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", 6))
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
     mb = [max(-180.0, bbox[0] - w), max(-85.0, bbox[1] - h), min(180.0, bbox[2] + w), min(85.0, bbox[3] + h)]
