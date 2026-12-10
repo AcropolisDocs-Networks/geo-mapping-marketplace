@@ -733,6 +733,16 @@ def _load_ref_layer(entry_id: str, variant: str | None = None):
     return geo_io.read(path).gdf, e
 
 
+def clamp_to_globe(gdf):
+    """A geographic layer cut to -180..180, -90..90 when its bounds reach past them (5.23.4); empty parts dropped, attributes kept."""
+    b = gdf.total_bounds
+    if not (b[1] < -90 or b[3] > 90 or b[0] < -180 or b[2] > 180):
+        return gdf
+    g = gdf.copy()
+    g[g.geometry.name] = g.geometry.clip_by_rect(-180, -90, 180, 90)
+    return g[~g.geometry.is_empty & g.geometry.notna()]
+
+
 _BUILD = {}          # 2.6.0: what a source loader may need of the build: the region (G-01) and the map frame in mm (H-07)
 
 
@@ -901,7 +911,8 @@ def load_source(layer: dict, base: Path, window=None):
                 raise PlanError(f"layer '{layer['id']}': library entry '{src['id']}' is read for the map window, which only a map build knows", gc.EXIT_USAGE)
             wb, why = window()
             try:
-                gdf, wrec = window_read.read(ent0, wb, src)
+                reg = _BUILD.get("region")                # 5.23.4: by-state files are chosen by the map's region, not its padded frame
+                gdf, wrec = window_read.read(ent0, wb, src, focus=getattr(reg, "frame_bounds", None) if reg is not None else None)
             except window_read.WindowError as ex:
                 raise PlanError(f"{(ex.rule + ': ') if ex.rule and ex.rule not in str(ex) else ''}layer '{layer['id']}': {ex}{_other_sources(src['id'], str(ex))}",
                                 ex.code) from None
@@ -2209,6 +2220,10 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         l.gdf, n_seam = seam.cut_at_seam(l.gdf, display)     # 5.22.0 (run day 5, item 15): the seam of a world map centred off Greenwich
         if n_seam:
             l.transformations.append(f"cut at the projection's seam ({seam.seam_lon(display):g} degrees): {n_seam} feature(s) cross it")
+        if l.gdf.crs is not None and l.gdf.crs.is_geographic and len(l.gdf):
+            # 5.23.4 (run day 10, item 29): a geographic layer a hair past the poles or the antimeridian (Natural Earth's time zones reach
+            # 90.0002) projected to infinity in Equal Earth and the render crashed (non-finite envelope); it is clamped to the globe first
+            l.gdf = clamp_to_globe(l.gdf)
         l.gdf = l.gdf.to_crs(display)
         if l.kind == "line" and len(l.gdf):
             # 4.1.0: touching parts of one feature are joined into one line, so a round cap no longer shows a dot at every
@@ -3932,7 +3947,8 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     if o is False:
         return None
     labels = [str(x) for x in (c.get("order") or [])]
-    looks = bool(labels) and len(labels) >= 3 and all(BAND_LABEL.match(x) for x in labels)
+    # 5.23.4 (run day 10, item 28): two bands are a scale too (0-30 min, 30-60 min); they took the categorical hues
+    looks = bool(labels) and len(labels) >= 2 and all(BAND_LABEL.match(x) for x in labels)
     if not (o is True or (looks and c.get("order"))):
         return None
     strong = str(c.get("strong") or "last").lower()

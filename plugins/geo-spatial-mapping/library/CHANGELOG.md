@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-10
+
+- `ref.public-service.us.weather.nws-forecast` rev 2: Run day 10, item 29 (5.23.4): the forecast and hourly requests read one row per period (properties.periods).
+- `ref.public-service.world.weather.open-meteo` rev 3: Run day 10, item 29 (5.23.4): a daily request (today's high and low in the local time zone); several places in one request now go in whole.
+
 ## 2026-12-09
 
 - `ref.boundary.world.historical.basemaps` rev 2: One file a year (5.23.2, run day 9, item 26): delivery.url_template on raw.githubusercontent.com with variant_required (variant_key year), so a MapSpec layer names its year as source.variant (1500, bc323); without it the build fetched the repository page and read it as KML. world_1300 to world_1700 read on 2026-12-09.

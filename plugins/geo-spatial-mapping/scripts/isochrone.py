@@ -56,6 +56,7 @@ VALHALLA_URL = "https://valhalla1.openstreetmap.de/isochrone"
 VALHALLA_COSTING = {"walk": "pedestrian", "bike": "bicycle", "drive": "auto"}
 VALHALLA_MAX_CONTOURS = 4
 VALHALLA_MAX_MINUTES = 120
+FOSSGIS_MAX_MINUTES = 60      # 5.23.4 (run day 10, item 28): the public server answers 'Exceeded max time: 60' (error 151) past an hour
 PUBLIC_VALHALLA_MAX_ORIGINS = 25
 PUBLIC_VALHALLA_INTERVAL_S = 1.0
 ORS_URL = "https://api.heigit.org/openrouteservice/v2/isochrones/{profile}"     # 5.20.1 (run day 3, item 8): api.openrouteservice.org answers 410 since 2026-11-24
@@ -191,8 +192,11 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
         fs.append(finding("MAP-ISO-004", "BLOCK", "transit travel times are computed from a GTFS feed (provider gtfs, --gtfs FEED); the routing services do walk, bike and drive"
                           if mode == "transit" else "provider gtfs computes transit only; use valhalla or ors for walk, bike and drive"))
     if provider == "valhalla":
-        if minutes[-1] > VALHALLA_MAX_MINUTES:
-            fs.append(finding("MAP-ISO-004", "BLOCK", f"Valhalla draws bands up to {VALHALLA_MAX_MINUTES} minutes; the largest asked is {minutes[-1]}"))
+        lim = VALHALLA_MAX_MINUTES if own_server else FOSSGIS_MAX_MINUTES
+        if minutes[-1] > lim:
+            fs.append(finding("MAP-ISO-004", "BLOCK", f"{'Valhalla' if own_server else 'The shared FOSSGIS Valhalla server'} draws bands up to {lim} minutes; "
+                              f"the largest asked is {minutes[-1]}" + ("" if own_server else ". Openrouteservice also stops at 60; a longer band needs "
+                              "your own Valhalla server (valhalla_url=), which this plugin lets draw up to 120")))
         if not own_server:
             # 0.23.0: the default router; the plugin keeps to its terms by itself (one request a second, the origin cap, the credit), so there
             # is nothing to acknowledge. terms_acknowledged is kept for older callers.
@@ -202,7 +206,8 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
                                   "use your own openrouteservice key (provider ors) or your own Valhalla server (--valhalla-url), or split the list", len(origins)))
     if provider == "ors":
         if minutes[-1] > ORS_MAX_MINUTES:
-            fs.append(finding("MAP-ISO-004", "BLOCK", f"openrouteservice draws bands up to {ORS_MAX_MINUTES} minutes; the largest asked is {minutes[-1]}"))
+            fs.append(finding("MAP-ISO-004", "BLOCK", f"openrouteservice draws bands up to {ORS_MAX_MINUTES} minutes; the largest asked is {minutes[-1]}. "
+                              "The shared Valhalla server stops at 60 too; a longer band needs your own Valhalla server (valhalla_url=, up to 120)"))
         if len(minutes) > ORS_MAX_RANGES:
             fs.append(finding("MAP-ISO-004", "BLOCK", f"openrouteservice takes at most {ORS_MAX_RANGES} bands a request"))
         if len(origins) > ORS_MAX_ORIGINS:
@@ -255,6 +260,17 @@ def _polygonal(geojson_geom):
     return g
 
 
+def valhalla_reason(body) -> str | None:
+    """Valhalla's error code and text from a refused request's answer ({"error_code":151,"error":"Exceeded max time: 60"}), or None."""
+    try:
+        d = json.loads(str(body or "")[str(body or "").index("{"):])
+    except (ValueError, TypeError):
+        return None
+    if isinstance(d, dict) and d.get("error"):
+        return f"{d.get('error')} (error {d.get('error_code')})"
+    return None
+
+
 def valhalla_one(http, origin: dict, mode: str, minutes: list[int], url: str = VALHALLA_URL) -> dict:
     """{minutes: geometry} for one origin; contours are asked four at a time (the server's limit)."""
     import ogc_http as oh
@@ -268,6 +284,11 @@ def valhalla_one(http, origin: dict, mode: str, minutes: list[int], url: str = V
         except oh.ServiceError as ex:
             msg = str(ex)
             if getattr(ex, "status", None) == 400:
+                # 5.23.4 (run day 10, item 28): every 400 was said as "no road near it"; Valhalla's own error says which (151: past the
+                # server's time limit; 171: no road near the point)
+                why = valhalla_reason(getattr(ex, "body", None) or msg)
+                if why and "171" not in why and "no suitable edges" not in why.lower():
+                    raise IsoError(f"Valhalla refused the request for {origin['name']}: {why}")
                 raise IsoError(f"Valhalla could not route from {origin['name']} ({origin['lon']}, {origin['lat']}): no road or path near it")
             raise IsoError(f"Valhalla answered with an error for {origin['name']}: {msg[:200]}")
         doc = json.loads(r.content)
@@ -682,6 +703,7 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
 
 # ---------------------------------------------------------------------------------------------------------------- batches (5.22.0)
 BATCH_PAUSE_S = 5.0           # a pause between two batches on the shared FOSSGIS server, besides its one request a second
+ORS_BATCH_ORIGINS = 20        # 5.23.4: four requests of five origins, about 15-30 s a run
 CALL_BUDGET_S = 140.0         # one call stops between batches in time for a shell with a 170-180 s limit; the next call continues
 
 
@@ -691,7 +713,9 @@ def batch_cap(provider: str, own_server: bool = False) -> int | None:
     if provider == "valhalla" and not own_server:
         return PUBLIC_VALHALLA_MAX_ORIGINS
     if provider == "ors":
-        return ORS_MAX_ORIGINS
+        # 5.23.4 (run day 10, item 28): 200 origins in one run was 40 requests at the free plan's pace, past the data server's 140 s call (the
+        # app restarted the server and the call was lost); a run is now what one call sends in time, and the next call continues
+        return ORS_BATCH_ORIGINS
     return None
 
 

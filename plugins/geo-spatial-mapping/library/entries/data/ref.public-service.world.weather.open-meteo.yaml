@@ -1,6 +1,6 @@
 id: ref.public-service.world.weather.open-meteo
 type: public-service
-rev: 2
+rev: 3
 status: active
 title: Open-Meteo weather forecast and history API
 summary: Keyless worldwide weather forecasts, historical weather and climate data by coordinate from Open-Meteo; free for non-commercial use
@@ -54,6 +54,7 @@ delivery:
   requests:
     forecast: https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&hourly=temperature_2m,precipitation,wind_speed_10m
     current: https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m
+    daily: https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1
   note: 'No key. Several coordinates go in one request as comma-separated lists. The historical weather API is at archive-api.open-meteo.com.
     The forecast endpoint answered on 2026-11-07.'
 source:
@@ -89,3 +90,6 @@ maintenance:
   - rev: 2
     date: '2026-11-08'
     note: 'Wording (0.23.0): a customization beyond the defaults; the person''s one acknowledgment (map-services) replaces terms_acknowledged.'
+  - rev: 3
+    date: '2026-12-10'
+    note: 'Run day 10, item 29 (5.23.4): a daily request (today''s high and low in the local time zone); several places in one request now go in whole.'

@@ -2,7 +2,7 @@
 """pipelines: the machinery behind `/map-run` (spec 7.2): plan a pipeline, show its cost, run it only on a matching confirmation, and write a manifest.
 
     pipelines.py list
-    pipelines.py plan  PIPELINE [--spec F] [--out DIR] [--src DIR] [--to FMT] [--option key=value ...]
+    pipelines.py plan  PIPELINE [--spec F] [--src DIR] [--option out=DIR] [--option to=FMT] [--option key=value ...]
     pipelines.py run   PIPELINE --confirm TOKEN [same inputs as plan] [--param key=value ...]
     pipelines.py show  RUN_ID
 
@@ -2135,7 +2135,9 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
         run_dir = Path(f"{base}-{n}")
     run_dir.mkdir(parents=True)
     inp, opt = p["manifest"]["inputs"], p["manifest"]["options"]
-    outdir = Path(opt["out"]) if opt.get("out") else (Path.cwd() / "maps" if pipeline == "map-build" else None)
+    # 5.23.4 (run day 10, item 30): every pipeline that writes a deliverable folder has one by default (map-build's maps/); the atlas
+    # package crashed on Path(None) when out= was not given, after its eight maps and the contact sheet had been made
+    outdir = Path(opt["out"]) if opt.get("out") else Path.cwd() / "maps"
     c = Ctx(pipeline=pipeline, inputs=dict(inp), options=opt, params=params or {}, run_dir=run_dir, outdir=outdir, http=http)
     started = now()
     stages, status = [], "ok"
@@ -2150,7 +2152,12 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
         try:
             r = fn(c)
         except Exception as ex:  # noqa: BLE001
-            r = {"ok": False, "summary": f"{type(ex).__name__}: {str(ex)[:200]}", "findings": [finding("MAP-RUN-003", "BLOCK", f"stage '{sid}' failed: {type(ex).__name__}: {str(ex)[:300]}")]}
+            # 5.23.4 (run day 10, item 30): the line it failed at, so a crash in a stage can be found (it said only the exception's type)
+            import traceback as _tb
+            fr = [f_ for f_ in _tb.extract_tb(ex.__traceback__) if Path(f_.filename).parent == Path(__file__).parent] or _tb.extract_tb(ex.__traceback__)
+            at = f" (at {Path(fr[-1].filename).name}:{fr[-1].lineno} in {fr[-1].name})" if fr else ""
+            r = {"ok": False, "summary": f"{type(ex).__name__}: {str(ex)[:200]}{at}",
+                 "findings": [finding("MAP-RUN-003", "BLOCK", f"stage '{sid}' failed: {type(ex).__name__}: {str(ex)[:300]}{at}")]}
         c.findings += r["findings"]
         if sid == "build":
             c.results["all_findings"] = list(r["findings"])

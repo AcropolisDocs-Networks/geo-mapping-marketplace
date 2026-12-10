@@ -2237,7 +2237,10 @@ def _source_of(d: dict, spec_dir: Path) -> dict:
         rel = os.path.relpath(p, spec_dir)
     except ValueError:
         rel = str(p)
-    s = {"type": "file", "path": rel if not rel.startswith("..") else str(p)}
+    # 5.23.4 (run day 10, item 28): a file beside the job's folder (../data.gpkg) is written relative too; an absolute path from the device
+    # shell (/sessions/.../mnt/...) could not be read by the data server on the person's computer (basemap_tiles), nor by the next session
+    near = not rel.startswith("..") or rel.replace("\\", "/").count("../") <= 3
+    s = {"type": "file", "path": rel.replace("\\", "/") if near else str(p)}
     if d.get("layer"):
         s["layer"] = d["layer"]
     pts = csv_points(p)                                      # 5.20.0 (audit A2): a site list's own columns, as the build reads them
@@ -2898,6 +2901,8 @@ def atlas_args_of(job: dict, a) -> list[str]:
     """5.22.0: an atlas's --by, --layer and --field from this command, else the ones the job kept from the last draft or build."""
     got = [x for k, v in (("--by", getattr(a, "by", None)), ("--layer", getattr(a, "atlas_layer", None)), ("--field", getattr(a, "field", None)))
            if v for x in (k, v)]
+    if got and getattr(a, "contact_sheet", False):          # 5.23.4 (run day 10, item 30): the contact sheet from the road, not only the pipeline
+        got.append("--contact-sheet")
     if got:
         job["atlas_args"] = got
     return list(job.get("atlas_args") or [])
@@ -3669,6 +3674,7 @@ def parser() -> argparse.ArgumentParser:
     bu.add_argument("--by", help="an atlas: one map per field value, time, admin1, admin2, regions or h3 (atlas.py --by)")
     bu.add_argument("--atlas-layer", help="an atlas: the layer it divides by (atlas.py --layer)")
     bu.add_argument("--field", help="an atlas: the field it divides by (atlas.py --field)")
+    bu.add_argument("--contact-sheet", action="store_true", help="5.23.4: an atlas: every map on one sheet with one shared legend")
     bu.add_argument("--strict", action="store_true")
     bu.add_argument("--px", help="5.11.0 (J12): the PNG at a multiple of the template's size, e.g. 2x")
     rc_ = job_arg(sub.add_parser("record", help="5.20.0: a video (or another output) made from the job's MapSpec by another tool, as a build of the job"))

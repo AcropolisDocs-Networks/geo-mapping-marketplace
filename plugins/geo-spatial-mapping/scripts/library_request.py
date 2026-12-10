@@ -725,12 +725,18 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
 
 # ---------------------------------------------------------------------------------------------------------------- CLI
 def _kv(items) -> dict:
+    """k=v pairs, comma-separated or one a --param. 5.23.4 (run day 10, item 29): a piece with no '=' continues the value before it, so a
+    list goes in as written (lat=35.7,40.7,lon=139.7,-74.0: Open-Meteo's several places in one request); it was cut at the first comma."""
     out = {}
+    last = None
     for it in items or []:
         for piece in str(it).split(","):
             if "=" in piece:
                 k, _, v = piece.partition("=")
-                out[k.strip()] = v.strip()
+                last = k.strip()
+                out[last] = v.strip()
+            elif last is not None and piece.strip():
+                out[last] = f"{out[last]},{piece.strip()}"
     return out
 
 

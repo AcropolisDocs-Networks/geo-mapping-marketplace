@@ -429,6 +429,13 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         _e(spec)
         spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
     out_dir.mkdir(parents=True, exist_ok=True)
+    # 5.23.4 (run day 10, item 28): a render is kept with a key of what it is drawn from, so a tour cut off by a shell's time limit picks up
+    # where it stopped instead of drawing every stop again (the device shell's 180 s calls never finished a six-stop tour)
+    kept, ckey = _kept_render(spec_path, out_dir, view_ll, dpi, furniture=furniture, template=template, brand=brand, crs=crs, svg=svg,
+                              keys=keys if keys is not None else _KEYS.get("keys"), names_apart=names_apart, also_credit=also_credit,
+                              sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers)
+    if kept is not None:
+        return kept
     import map_plan as _mp
     try:
         res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
@@ -451,9 +458,88 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     fr = (res.get("report") or {}).get("frame") or {}
     k = float(res.get("dpi") or dpi) / 25.4
     r = fr.get("rect_mm") or [0, 0, 0, 0]
-    return {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
-            "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
-            "dpi": float(res.get("dpi") or dpi), "names": names, "credited": credited_layers(objs.get("plan")), "sheet_k": sheet_k or 1.0}
+    rec = {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
+           "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
+           "dpi": float(res.get("dpi") or dpi), "names": names, "credited": credited_layers(objs.get("plan")), "sheet_k": sheet_k or 1.0}
+    _keep_render(out_dir, ckey, rec)
+    return rec
+
+
+KEPT_RENDER = "render.kept.json"
+
+
+def _render_key(spec_path: Path, view_ll, dpi, **kw) -> str:
+    """What a render is drawn from: the MapSpec's bytes, the files it names (size and time), the window and every option, and the plugin."""
+    import hashlib
+    h = hashlib.sha256()
+    sp = Path(spec_path)
+    try:
+        h.update(sp.read_bytes())
+        spec = gc.load_mapspec(sp)
+    except Exception:  # noqa: BLE001 - an unreadable spec is simply not kept
+        return ""
+    for ly in (spec or {}).get("layers") or []:
+        f = ((ly or {}).get("source") or {}).get("path")
+        if f:
+            q = (sp.parent / f) if not Path(f).is_absolute() else Path(f)
+            if q.is_file():
+                st = q.stat()
+                h.update(f"{q}:{st.st_size}:{st.st_mtime_ns}".encode())
+    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
+    return h.hexdigest()
+
+
+def _plugin_version() -> str:
+    """The plugin's version (VERSION in the source tree, the manifest in an edition), so a new release draws every stop again."""
+    root = gc.plugin_root()
+    for f in (root / "VERSION", root / ".claude-plugin" / "plugin.json"):
+        if f.is_file():
+            t = f.read_text(encoding="utf-8")
+            return t.strip() if f.name == "VERSION" else str((json.loads(t) or {}).get("version") or "")
+    return ""
+
+
+def _kept_render(spec_path: Path, out_dir: Path, view_ll, dpi, **kw) -> tuple:
+    key = _render_key(spec_path, view_ll, dpi, **kw)
+    f = Path(out_dir) / KEPT_RENDER
+    if not key or not f.is_file():
+        return None, key
+    try:
+        doc = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, key
+    rec = doc.get("render") or {}
+    if doc.get("key") != key or not rec.get("png") or not Path(rec["png"]).is_file():
+        return None, key
+    rec["visible"] = tuple(rec.get("visible") or ())
+    labels = ((rec.get("names") or {}).get("labels")) or []
+    if labels:                                        # each name's picture is kept beside the record
+        from PIL import Image
+        try:
+            for lb in labels:
+                lb["image"] = Image.open(Path(out_dir) / lb["image"]).copy()
+        except (OSError, KeyError, TypeError):
+            return None, key
+    return rec, key
+
+
+def _keep_render(out_dir: Path, key: str, rec: dict) -> None:
+    if not key:
+        return
+    try:
+        doc = copy.deepcopy({k: v for k, v in rec.items() if k != "names"})
+        names = rec.get("names")
+        if names:
+            nd = {k: v for k, v in names.items() if k != "labels"}
+            nd["labels"] = []
+            for i, lb in enumerate(names.get("labels") or []):
+                fn = f"name-{i:04d}.png"
+                lb["image"].save(Path(out_dir) / fn)
+                nd["labels"].append({**{k: v for k, v in lb.items() if k != "image"}, "image": fn})
+            doc["names"] = nd
+        (Path(out_dir) / KEPT_RENDER).write_text(json.dumps({"key": key, "render": doc}, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError, AttributeError):
+        pass
 
 
 def credited_layers(plan) -> list[dict]:

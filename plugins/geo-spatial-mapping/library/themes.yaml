@@ -165,7 +165,8 @@ themes:
   public-facilities:
     says: "Schools, hospitals, fire and police stations"
     words: [schools, school, hospitals, hospital, clinics, fire stations, fire station, police stations, police, public facilities, anchor institutions, structures,
-            emergency services, colleges, universities]
+            emergency services, colleges, universities, trauma centres, trauma centers, trauma centre, trauma center, medical centres, medical centers,
+            health facilities, emergency rooms]
     entries: [infrastructure.us.structure.nsd, gazetteer.world.place.overture, public-service.world.osm.overpass, gazetteer.world.place.foursquare-os,
               infrastructure.world.osm.geofabrik]
     compare: true

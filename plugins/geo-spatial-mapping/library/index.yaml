@@ -1537,9 +1537,9 @@ entries:
   file: entries/data/ref.public-service.us.weather.nws-forecast.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 457caaa8aaf6
-  entry_digest: ad59fba362d3
+  entry_digest: b774c105a74d
 - id: ref.public-service.world.climate.copernicus-cds
   file: entries/data/ref.public-service.world.climate.copernicus-cds.yaml
   type: public-service
@@ -1642,9 +1642,9 @@ entries:
   file: entries/data/ref.public-service.world.weather.open-meteo.yaml
   type: public-service
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 83435ef5ea2f
-  entry_digest: 7c67d3e5d662
+  entry_digest: 0903fdff429a
 - id: ref.public-service.world.weather.openweathermap
   file: entries/data/ref.public-service.world.weather.openweathermap.yaml
   type: public-service

@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import time
+import warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -110,8 +111,25 @@ def _item(i: dict) -> dict | None:
             "published": str(i.get("publicationDate") or "")[:10], "updated": str(i.get("lastUpdated") or "")[:10], "extent": i.get("extent"), "box": box}
 
 
-def products(spec, bbox, http=None, limit: int = 400) -> list[dict]:
-    """Every staged product of the dataset whose box touches the window, as the API lists them (paged)."""
+def products(spec, bbox, http=None, limit: int = 400, tries: int = 3, sleep=time.sleep) -> list[dict]:
+    """Every staged product of the dataset whose box touches the window, as the API lists them (paged). 5.23.4 (run day 10, item 28): the
+    API, when busy, answers with no items or with fewer than its own total; the list is asked again (up to `tries` times) and a list still
+    short of its total is refused, never taken as the whole (an Arizona window was once read from Colorado, Nevada and New Mexico only)."""
+    last = None
+    for k in range(max(1, tries)):
+        out, total = _products_once(spec, bbox, http, limit)
+        if out and (total is None or len(out) >= min(total, limit)):
+            return out
+        last = (len(out), total)
+        if k + 1 < tries:
+            sleep(2.0 * (k + 1))
+    if last and last[0] and last[1] and last[0] < min(last[1], limit):
+        raise TNMError(f"The National Map's products API listed {last[0]} of the {last[1]} products it counts over this window ({tries} tries); "
+                       "it does this when busy: try again in a minute")
+    return out
+
+
+def _products_once(spec, bbox, http=None, limit: int = 400) -> tuple[list[dict], int | None]:
     import urllib.parse as up
     s, b, h = spec_of(spec), _box(bbox), _http(http)
     out, offset, total = [], 0, None
@@ -133,7 +151,7 @@ def products(spec, bbox, http=None, limit: int = 400) -> list[dict]:
         if not items:
             break
         offset += len(items)
-    return out
+    return out, total
 
 
 def _holds(box, b) -> bool:
@@ -145,6 +163,7 @@ def _touches(box, b) -> bool:
 
 
 _STATES = None
+SLIVER = 0.05                                       # 5.23.4: a neighbour's share of the window below which it is not read
 _HU2 = None
 
 
@@ -180,8 +199,17 @@ def states_over(bbox) -> list[str] | None:
             import geopandas as gpd
             _STATES = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "us_states_cb.parquet")[["NAME", "geometry"]]
         import shapely
-        hit = _STATES[_STATES.geometry.intersects(shapely.box(*_box(bbox)))]
-        return [str(n) for n in hit["NAME"]]
+        win = shapely.box(*_box(bbox))
+        hit = _STATES[_STATES.geometry.intersects(win)]
+        # 5.23.4 (run day 10, item 28): a state's window drawn a little wider than the state touched every neighbour along its edge, so an
+        # Arizona map asked for six state files (4.2 GB). A state whose shape covers under SLIVER of the window is left out, unless every
+        # state would be (a window over the sea or a border town keeps them all).
+        with warnings.catch_warnings():                      # a ratio of two areas in the same degrees: the warning does not apply
+            warnings.simplefilter("ignore")
+            share = hit.geometry.intersection(win).area / max(win.area, 1e-12)
+        # and one under a quarter of the main state's share: a state map's frame reaches over every border by the page's margins
+        kept = hit[share >= max(SLIVER, 0.25 * float(share.max() if len(share) else 0))]
+        return [str(n) for n in (kept if len(kept) else hit)["NAME"]]
     except Exception:  # noqa: BLE001 - without the outline every state whose box touches is taken
         return None
 
@@ -193,7 +221,7 @@ def _state_of(item: dict, names: list[str]) -> str | None:
     return max(hit, key=len) if hit else None
 
 
-def pick_vector(items: list[dict], bbox, cap_mb: float | None = None, max_files: int = 6) -> list[dict]:
+def pick_vector(items: list[dict], bbox, cap_mb: float | None = None, max_files: int = 6, focus=None) -> list[dict]:
     """The products that together hold the window, from the smallest kind of unit that does it in a few files. A product's box is not its
     coverage (a hydrologic unit is a watershed, a state has a shape), so every unit of one kind whose box touches the window is taken: a
     window across two watersheds reads both. Kinds are tried from the smallest unit up (HU-8, HU-4, state, national) until one fits in
@@ -211,7 +239,9 @@ def pick_vector(items: list[dict], bbox, cap_mb: float | None = None, max_files:
             kept = [i for i in kinds[k] if _hu_code(i) is None or _hu_code(i) in hu]
             if kept:
                 kinds[k] = kept
-    over = states_over(b)
+    # 5.23.4 (run day 10, item 28): `focus` is the map's own region box; the states are chosen by it, not by the page's frame, which
+    # for Arizona on a letter page reached 15 degrees across seven states
+    over = states_over(_box(focus) if focus is not None else b)
     if over is not None and "State" in kinds:               # a state's box reaches over its neighbours; its shape does not
         all_names = [str(n) for n in _STATES["NAME"]]
         kept = [i for i in kinds["State"] if _state_of(i, all_names) in over or _state_of(i, all_names) is None]
@@ -246,7 +276,7 @@ def pick_raster(items: list[dict], bbox) -> list[dict]:
     return sorted(best.values(), key=lambda i: i["url"])
 
 
-def plan(spec, bbox, http=None, cap_mb: float | None = None) -> dict:
+def plan(spec, bbox, http=None, cap_mb: float | None = None, focus=None) -> dict:
     s, b = spec_of(spec), _box(bbox)
     items = products(s, b, http)
     cap = float(cap_mb or s.get("cap_mb") or DEFAULT_CAP_MB)
@@ -255,7 +285,7 @@ def plan(spec, bbox, http=None, cap_mb: float | None = None) -> dict:
         cost = f"{len(take)} tile(s) read by window (the files hold {sum(i['bytes'] for i in take) / 1e6:,.0f} MB; only the window's cells are fetched)"
         refusal = None
     elif s["kind"] == "vector":
-        take = pick_vector(items, b, cap)
+        take = pick_vector(items, b, cap, focus=focus)
         mb = sum(i["bytes"] for i in take) / 1e6
         cost = f"{len(take)} file(s), {mb:,.0f} MB downloaded once and kept; each layer is then read for the window from the kept file"
         refusal = (f"the product(s) over this window hold {mb:,.0f} MB; the cap is {cap:g} MB. Say a higher cap for this read (source.cap_mb, or "
@@ -295,7 +325,8 @@ def layers_of(gpkg: Path) -> list[tuple[str, str | None]]:
     return [(str(n), (str(t) if t else None)) for n, t in pyogrio.list_layers(gpkg)]
 
 
-def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: float | None = None, refresh: bool = False):
+def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: float | None = None, refresh: bool = False,
+                budget_s: float | None = 140.0, focus=None):
     """(GeoDataFrame, record): the layer of the product(s) over the window, cut to the window. The zip is downloaded once and kept."""
     import geopandas as gpd
     import pandas as pd
@@ -307,7 +338,7 @@ def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: floa
     if s["kind"] != "vector":
         raise TNMError(f"{s['dataset']} is not read as features ({s['kind']})", gc.EXIT_USAGE)
     t0 = time.time()
-    p = plan(s, b, h, cap_mb)
+    p = plan(s, b, h, cap_mb, focus=focus)
     if p["refusal"]:
         raise TNMError(p["refusal"], gc.EXIT_REFUSED)
     want = layer or s.get("layer")
@@ -325,10 +356,20 @@ def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: floa
         if not got:
             if os.environ.get("GMAP_OFFLINE") == "1":
                 raise TNMError(f"offline (GMAP_OFFLINE=1): {z.name} is not kept and nothing is fetched", gc.EXIT_REFUSED)
+            # 5.23.4 (run day 10, item 28): read by byte ranges with a time budget, kept in .part and continued by the next call, as the
+            # other large routes are; one streamed GET of a 611 MB state file started again from nothing on every 180 s shell call.
+            import fetch_routes as fr
+            if refresh and z.exists():
+                z.unlink()
             try:
-                h.download(i["url"], z, max_mb=int(max(p["cap_mb"], i["bytes"] / 1e6) + 1))
+                r = fr.ranged_download(i["url"], z, http=h, size=None,  # the catalog size is not always the file's: the server's range answer says it
+                                       cap_mb=max(p["cap_mb"], i["bytes"] / 1e6) + 1,
+                                       time_budget_s=budget_s)
             except Exception as ex:  # noqa: BLE001
                 raise TNMError(f"{z.name} did not download ({str(ex)[:160]})") from None
+            if not r.get("done"):
+                raise TNMError(f"{z.name}: {r.get('bytes', 0) / 1e6:,.0f} of {(r.get('size') or i['bytes']) / 1e6:,.0f} MB kept; run the same read "
+                               "again to continue (each call reads for a bounded time)", gc.EXIT_SERVICE)
             side.write_text(json.dumps({"url": i["url"], "bytes": z.stat().st_size, "updated": i["updated"], "published": i["published"],
                                         "title": i["title"], "retrieved_at": dt.date.today().isoformat()}, indent=2), encoding="utf-8")
         g, more = rf.read_user_file({"id": "tnm", "delivery": {}}, z, bbox=b, layer=want)

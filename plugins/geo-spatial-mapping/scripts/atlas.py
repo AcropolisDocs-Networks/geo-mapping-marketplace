@@ -1286,13 +1286,15 @@ def main(argv=None) -> int:
     ap.add_argument("--table", help="5.9.0, by time over imagery: a CSV of each period's figures for the MapSpec's {placeholders}")
     ap.add_argument("--table-key", help="5.9.0: the table's period column (default period)")
     ap.add_argument("--overwrite", action="store_true", help="5.23.2: replace the atlas folder an earlier build left (the road's own builds pass it)")
+    ap.add_argument("--contact-sheet", action="store_true", help="5.23.4: every map side by side on one sheet with one shared legend (the pipeline's contact_sheet=true)")
     a = ap.parse_args(argv)
     opt = {"layer": a.layer, "field": a.field, "mode": a.mode, "values": a.values, "max_maps": a.max_maps,
            "shared_classes": False if a.no_shared_classes else True, "index_page": False if a.no_index else True,
            "by": a.by, "unit": a.unit, "cumulative": a.cumulative, **({"planned": False} if a.no_planned else {}), **({"animate": a.animate} if a.animate else {}),
            **({"region": a.region} if a.region else {}), "resolution": a.resolution,
            **{k: v for k, v in {"later_label": a.later_label, "years": a.years, "season": a.season, "skip": a.skip, "dates_from": a.dates_from, "table": a.table,
-                                "table_key": a.table_key}.items() if v}, **({"overwrite": True} if a.overwrite else {})}
+                                "table_key": a.table_key}.items() if v}, **({"overwrite": True} if a.overwrite else {}),
+           **({"contact_sheet": True} if a.contact_sheet else {})}
     try:
         d = discover(a.spec, opt)
     except AtlasError as ex:

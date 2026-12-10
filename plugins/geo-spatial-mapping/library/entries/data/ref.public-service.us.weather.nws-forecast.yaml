@@ -1,6 +1,6 @@
 id: ref.public-service.us.weather.nws-forecast
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: NOAA National Weather Service forecast API (api.weather.gov)
 summary: Keyless seven-day and hourly forecasts, station observations and alerts for any US point from the NWS API, as GeoJSON; the forecast partner of
@@ -56,6 +56,11 @@ delivery:
     forecast: https://api.weather.gov/gridpoints/{office}/{gridx},{gridy}/forecast
     hourly: https://api.weather.gov/gridpoints/{office}/{gridx},{gridy}/forecast/hourly
     observations: https://api.weather.gov/stations/{station}/observations/latest
+  read:
+    requests:
+      # 5.23.4 (run day 10, item 29): a forecast is read one row per period (Today, Tonight ...), not one row with the periods as text
+      forecast: {records: properties.periods}
+      hourly: {records: properties.periods}
   note: 'No key; a User-Agent identifying the application is required (an API key may replace it later). The points endpoint answered for Phoenix on 2026-11-07.
     Grid office and x,y can change: re-read /points before reusing a cached grid.'
 source:
@@ -85,3 +90,6 @@ maintenance:
   - rev: 1
     date: '2026-11-07'
     note: 'Seed (reference library additions, P2): API documentation read and the points endpoint answered on 2026-11-07.'
+  - rev: 2
+    date: '2026-12-10'
+    note: 'Run day 10, item 29 (5.23.4): the forecast and hourly requests read one row per period (properties.periods).'

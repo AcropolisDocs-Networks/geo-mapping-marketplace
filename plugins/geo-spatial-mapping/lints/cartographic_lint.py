@@ -171,7 +171,9 @@ def check_003(plan) -> list[dict]:
         if l.palette_kind == "diverging" and c.get("midpoint") is None:
             out.append(finding("MAP-CART-003", "BLOCK", f"layer '{l.id}': a diverging palette needs a meaningful midpoint (classification.midpoint)", None))
         elif l.palette_kind == "sequential" and l.value_field in l.gdf:
-            v = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
+            # 5.23.4 (run day 10, item 28): an ordered category on a sequential ramp ('0-15 min' ...) is text; the check is for numbers only
+            import pandas as pd
+            v = pd.to_numeric(l.gdf[l.value_field], errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
             v = v[np.isfinite(v)]
             if v.size and v.min() < 0 < v.max() and c.get("midpoint") is None:
                 out.append(finding("MAP-CART-003", "INFO",

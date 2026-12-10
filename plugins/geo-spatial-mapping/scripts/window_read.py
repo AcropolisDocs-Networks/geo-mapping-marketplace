@@ -291,7 +291,7 @@ def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Pat
 
 
 # ------------------------------------------------------------------------------------------------ the one call
-def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool = False, plan_only: bool = False) -> tuple:
+def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool = False, plan_only: bool = False, focus=None) -> tuple:
     """(GeoDataFrame, record) of the entry's features in the lon/lat window. Kept; a later window inside a kept one reads nothing."""
     import geopandas as gpd
     w = block(entry)
@@ -304,7 +304,9 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
         raise WindowError("the window is W,S,E,N with W < E and S < N", gc.EXIT_USAGE)
     span = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
     lim = float((src or {}).get("max_span_deg") or w.get("max_span_deg") or MAX_SPAN_DEG)
-    if span > lim:
+    # 5.23.4 (run day 10, item 28): USGS staged products come whole by state or watershed, so their cost is held by the file plan's cap,
+    # not by the span: a state map's frame (Arizona's, 13.2 degrees with the page's margins) was refused though one 583 MB file holds it.
+    if span > lim and w.get("reader") != "tnm":
         raise WindowError(f"the window is {span:.1f} degrees wide; {entry['id']} is read for a region of at most {lim:g} degrees. Draw a smaller window "
                           "(for a country of that size, read it in parts and join them with a registered step)", gc.EXIT_REFUSED)
     cap_mb = float((src or {}).get("cap_mb") or w.get("cap_mb") or DEFAULT_CAP_MB)
@@ -335,12 +337,12 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
             import tnm
             try:
                 if plan_only:
-                    pl = tnm.plan(w, bbox, http, cap_mb)
+                    pl = tnm.plan(w, bbox, http, cap_mb, focus=focus)
                     if pl["refusal"]:
                         raise WindowError(pl["refusal"], gc.EXIT_REFUSED)
                     return None, {"entry": entry["id"], "what": pl["dataset"], "window_wgs84": list(bbox), "cost": pl["cost"],
                                   "files": [{"title": i["title"], "bytes": i["bytes"], "published": i["published"]} for i in pl["take"]]}
-                g, trec = tnm.read_vector(w, bbox, layer=layer, http=http, cap_mb=cap_mb, refresh=refresh)
+                g, trec = tnm.read_vector(w, bbox, layer=layer, http=http, cap_mb=cap_mb, refresh=refresh, focus=focus)
             except tnm.TNMError as ex:
                 raise WindowError(str(ex), ex.code) from None
             cost = {"files": len(trec["files"]), "row_groups": 0, "bytes": trec["bytes"], "requests": trec["requests"], "products": trec["files"],

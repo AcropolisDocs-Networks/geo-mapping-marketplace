@@ -75,7 +75,8 @@ def info(iso3: str, level: str = "ADM1", *, http=None) -> dict:
     d = json.loads(r.content)
     d = d[0] if isinstance(d, list) else d
     keep = ("boundaryID", "boundaryName", "boundaryISO", "boundaryType", "boundaryCanonical", "boundaryYearRepresented", "boundarySource",
-            "boundaryLicense", "licenseDetail", "licenseSource", "boundarySourceURL", "admUnitCount", "gjDownloadURL", "simplifiedGeometryGeoJSON")
+            "boundaryLicense", "licenseDetail", "licenseSource", "boundarySourceURL", "admUnitCount", "gjDownloadURL", "simplifiedGeometryGeoJSON",
+            "tjDownloadURL")
     return {k: d.get(k) for k in keep if k in d}
 
 
@@ -129,12 +130,22 @@ def _download(url: str, http) -> tuple[bytes, str]:
         try:
             r = http.get(u, max_bytes=MAX_BYTES)
         except Exception as ex:  # noqa: BLE001 - a refused host is tried on the other
-            tried.append(f"{u.split('/')[2]}: {type(ex).__name__}")
+            tried.append(f"{u.split('/')[2]}: {type(ex).__name__} {str(ex)[:120]}")
             continue
         if r.status == 200 and r.content[:200].lstrip().startswith(b"{"):
             return r.content, u
         tried.append(f"{u.split('/')[2]}: HTTP {r.status}" + (" (a Git LFS pointer)" if r.content.startswith(b"version https://git-lfs") else ""))
     raise GBError("the geoBoundaries file could not be read (" + "; ".join(tried) + ")")
+
+
+def _download_topo(url: str, http) -> tuple[bytes, str]:
+    try:
+        r = http.get(url, max_bytes=MAX_BYTES)
+    except Exception as ex:  # noqa: BLE001
+        raise GBError(f"{url.split('/')[2]}: {type(ex).__name__} {str(ex)[:120]}") from None
+    if r.status == 200 and r.content[:200].lstrip().startswith(b"{"):
+        return r.content, url
+    raise GBError(f"{url.split('/')[2]}: HTTP {r.status}")
 
 
 def cache_path(entry_id: str, iso3: str, lv: str) -> Path:
@@ -158,8 +169,21 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
         raise GBError(f"geoBoundaries {iso3} {lv} is under '{meta.get('boundaryLicense')}', which is not CC BY 4.0 or more open, nor the ODbL; it is not used "
                       "(gbOpen, licence read from the API record)", gc.EXIT_REFUSED)
     url = meta.get("simplifiedGeometryGeoJSON" if simplified else "gjDownloadURL") or meta.get("gjDownloadURL")
-    data, got_from = _download(url, h)
-    tmp = out.with_suffix(".geojson.part")
+    try:
+        data, got_from = _download(url, h)
+        ext = ".geojson.part"
+    except GBError as ex:
+        # 5.23.4 (run day 10, item 30): Australia's ADM2 GeoJSON is 157 MB, over the cap, and the API no longer lists a simplified
+        # file; the same boundaries as TopoJSON (21 MB, which GDAL reads) are taken instead, and the refusal names the reason
+        tj = meta.get("tjDownloadURL")
+        if not tj:
+            raise
+        try:
+            data, got_from = _download_topo(tj, h)
+        except GBError as ex2:
+            raise GBError(f"{ex}; and the TopoJSON: {ex2}") from None
+        url, ext = tj, ".topojson.part"
+    tmp = out.with_suffix(ext)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_bytes(data)
     try:

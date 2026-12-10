@@ -139,7 +139,9 @@ def coordinate_problems(gdf) -> list[dict]:
         return out
     c = _crs(gdf.crs)
     if c.is_geographic:
-        if abs(miny) > 90 or abs(maxy) > 90:
+        # 5.23.4 (run day 10, item 29): Natural Earth's time zones reach the poles a hair past 90 (90.0002); the check said "latitude runs
+        # -90 to 90; valid latitudes are -90 to 90" and blocked a library layer. The same tolerance as longitude's.
+        if abs(miny) > 90.001 or abs(maxy) > 90.001:
             if abs(minx) <= 90 and abs(maxx) <= 90 and (abs(miny) <= 180 and abs(maxy) <= 180):
                 out.append({"code": "swapped", "severity": "BLOCK",
                             "message": f"latitude and longitude look swapped: y runs {miny:.4g} to {maxy:.4g} (latitude cannot pass 90) while x stays within 90"})

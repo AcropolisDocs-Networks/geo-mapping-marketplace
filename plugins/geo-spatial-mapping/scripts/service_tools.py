@@ -809,6 +809,9 @@ def geocode_file(file: str, address: str, purpose: str, provider: str = "census"
     return res
 
 
+MCP_ISO_BUDGET_S = 90.0   # 5.23.4 (run day 10, item 28): a data-server call answers within the app's 140 s wait; the next call continues
+
+
 def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = "", names: str = "", file: str = "", id_column: str = "", layer: str = "",
                    terms_acknowledged: bool = False, credential: str = "", valhalla_url: str = "", gtfs_feed: str = "", date: str = "", depart: str = "08:00",
                    window: int = 0, step: int = 10, dissolve: bool = False, nested: bool = False, http=None, transport=None, store=None) -> dict:
@@ -833,7 +836,7 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
             outp = outdir("isochrones") / f"{sq.slug(f'{mode}-{mins_}min-{len(origins)}-origins')}-{key}.gpkg"
             gdf, rep = iso.run_batched(origins, mode, minutes, prov, outp, valhalla_url=valhalla_url or None, dissolve=bool(dissolve), nested=bool(nested),
                                        terms_acknowledged=bool(terms_acknowledged), credential=credential or None, http=http, transport=transport,
-                                       resolver=RESOLVER, store=store)
+                                       resolver=RESOLVER, store=store, time_budget_s=MCP_ISO_BUDGET_S)
             rep["findings"] = pre + list(rep.get("findings") or [])
             if gdf is None:
                 return {"ok": True, "done": False, "batches": rep["batches"], "batches_done": rep["batches_done"], "origins": len(origins),
