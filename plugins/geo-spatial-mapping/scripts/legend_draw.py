@@ -105,7 +105,7 @@ def nested_key(out: list, b: dict, cx: float, cy: float, lpt: float, t: dict) ->
     out.append(f'<g class="gm-legend-nested" data-layer="{sd.esc(b["layer"])}">')
     for it, top in zip(g["items"], g["tops"]):               # largest first, so the smaller circles sit in front
         r = float(it["size_mm"]) / 2
-        out.append(f'<circle cx="{sd.num(x0)}" cy="{sd.num(cy + top + r)}" r="{sd.num(r)}" fill="{it["fill"]}" fill-opacity="0.78" '
+        out.append(f'<circle cx="{sd.num(x0)}" cy="{sd.num(cy + top + r)}" r="{sd.num(r)}" fill="{it["fill"]}" fill-opacity="{sd.num(lg.PROPORTIONAL_OPACITY)}" '
                    f'stroke="{ring}" stroke-width="0.18"/>')
     for it, top, ly in zip(g["items"], g["tops"], g["label_ys"]):
         y_top, y_lab = cy + top, cy + ly

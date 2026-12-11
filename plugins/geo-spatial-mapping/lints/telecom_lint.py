@@ -38,7 +38,7 @@ def lint_plan(plan) -> list[dict]:
     texts = _texts(plan)
     for l in plan.layers:
         pts = l.kind == "point" or l.wedge_info
-        if l.confidentiality == "client-confidential" and pts and not l.privacy and audience == "external":
+        if __import__("confidentiality").requires(l, "precision_note") and pts and not l.privacy and __import__("ref_select").is_public(audience):     # 5.24.0 (W6; audit PAR-01): the class test is confidentiality.py's
             out.append(finding("MAP-TEL-002", "WARN",
                                f"layer '{l.id}': client-confidential site positions are drawn at full precision on an external map; add `privacy: {{method: precision, meters: 500}}` or confirm they may be shown", l.id))
         ref = " ".join(str(x) for x in [(l.provenance or {}).get("library_ref"), (l.entry or {}).get("id"), (l.provenance or {}).get("source")] if x)

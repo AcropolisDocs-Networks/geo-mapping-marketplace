@@ -280,7 +280,8 @@ def _query_arg(a) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=("plan", "fetch"))
+    ap.add_argument("cmd", choices=("plan", "fetch"),
+                    help="plan: the query and its cost; fetch: one GET at once (the data server's wikidata_fetch asks confirm=true first)")
     ap.add_argument("--query", default="")
     ap.add_argument("--query-file")
     ap.add_argument("--limit", type=int)

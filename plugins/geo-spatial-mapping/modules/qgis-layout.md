@@ -34,5 +34,5 @@ python3 "$GMAP_ROOT/scripts/qgis_layout.py" kit --spec map.yaml --out kit       
 - Labels and place names are placed by the plugin's own label engine and carried as a `Labels` layer, each pinned at its point with its size, colours
   and side (1.11.0); QGIS does not move them. Labels the SVG path draws as outlines (non-Latin scripts) or along a curve are not carried; the notes
   count them. Class breaks, colors, shapes, the title and the source lines are the plugin's.
-- The confidentiality banner stays when a layer is client-confidential. Never remove it to make room.
+- The confidentiality banner stays when a layer is internal, restricted-license or client-confidential. Never remove it to make room.
 - Say "experimental" in the reply; the report says so too.

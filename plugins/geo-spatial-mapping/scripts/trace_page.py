@@ -508,19 +508,24 @@ def html(o: dict, generated: dt.datetime | None = None) -> str:
                              "the library should carry.</p>" + table(["Call", "What", "Libraries"], rows, {0})))
 
     # how measured
-    # 2.2.0: the map evaluator's grades of this session's outputs, when it ran (observe only: nothing that makes a map reads them)
+    # 2.2.0: the map evaluator's grades of this session's outputs, when it ran.
+    # 5.24.0 (spec one-contract W8; audits RUB-14, RUB-15): the section's title and this comment called the grades a record nothing that
+    # makes a map reads, against the contract of 5.20.0 (the road's grade step reads them); the floor's two numbers come with the grades
     mq = o.get("map_quality")
     if mq:
+        fl = mq.get("floor") if isinstance(mq.get("floor"), dict) else {}
+        floor = (f"Effectiveness {fl['effectiveness']:g}, Craft {fl['craft']:g}" if fl.get("effectiveness") is not None and fl.get("craft") is not None
+                 else "the contract's two numbers")
         rows = [[esc(x["output"]), esc(x["effectiveness"] if x["effectiveness"] is not None else "-"), esc(x["craft"] if x["craft"] is not None else "-"),
                  f'<span class="pill {dict(yes="ok", partly="warn", no="bad").get(x["works"], "info")}">{esc(x["works"])}</span>', esc(", ".join(x.get("flags") or []))]
                 for x in mq.get("outputs") or []]
         comps = "".join(f"<li><b>{esc(c['component'])}</b> ({c['count']}): {esc(c['example'])}</li>" for c in mq.get("top_components") or [])
         body = ("<p>The finished maps this session wrote, graded from the pictures alone against rubric " + esc(mq.get("rubric_version")) + ". Effectiveness and "
-                "Craft are kept apart; the works verdict sits beside them. Rubric 1.0 gates: a map below the floor (3.0 on either) is repaired by the road\'s grade step before it ships; these grades are also the record for improving the plugin.</p>"
+                f"Craft are kept apart; the works verdict sits beside them. The rubric gates: a map below the floor ({esc(floor)}) is repaired by the road\'s grade step before it ships; these grades are also the record for improving the plugin.</p>"
                 + table(["Output", "Effectiveness", "Craft", "Works", "Flags"], rows, {1, 2})
                 + (f"<p class='chartlabel'>Where the plugin fell short most often</p><ul class='notes'>{comps}</ul>" if comps else "")
                 + f"<p class='muted'>The full evaluation: <code>{esc(Path(str(mq.get('report') or '')).name)}</code> in the run folder <code>{esc(mq.get('run'))}</code>.</p>")
-        parts.append(section("Map quality (observed)", "How good the finished maps are", body))
+        parts.append(section("Map quality", "How good the finished maps are", body))
     notes = [f'Transcript <code>{esc(str(o.get("transcript", ""))[:8])}…</code>, found by {esc(o.get("found_by"))}.',
              f'Map call durations are {esc(t["durations"])}.',
              "A map call is this plugin's skill loaded, one of its scripts or lints run with Python (in the Bash or the PowerShell tool), or a tool "

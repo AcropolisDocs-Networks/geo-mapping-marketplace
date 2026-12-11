@@ -225,7 +225,8 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
 def _style(t: dict, geom: str) -> dict:
     """The brand's emphasis colour for a live vector layer: the service's own styling is never used (colours come from the brand)."""
     fill = t.get("emphasis") or t.get("frame")
-    return {"fill": fill, "fillOpacity": 0.35 if geom == "polygon" else 0.85, "stroke": fill if geom != "point" else t.get("background") or t.get("land"),
+    from webmap_maplibre import POINT_OPACITY          # 5.24.0 (audit PAR-20): the page's point strength, written once
+    return {"fill": fill, "fillOpacity": 0.35 if geom == "polygon" else POINT_OPACITY, "stroke": fill if geom != "point" else t.get("background") or t.get("land"),
             "weight": 1.5 if geom != "point" else 1, "radius": 4, "opacity": 1, "dash": None}
 
 

@@ -1,0 +1,275 @@
+# Every kind of deliverable the plugin makes, and the contract each one keeps (5.24.0; docs/spec-one-contract-2026-12-09.md).
+#
+# One table, read by the road (scripts/gmap.py: kinds, default formats, the draft's picture, the files the grade reads, the next-step
+# lines), by the shared finish (scripts/deliver.py: the result record every builder writes), by the hooks (which files are a deliverable,
+# and where its record is), by the evaluator (the medium) and by tools/wiring_check.py, which fails a release when a builder and this
+# table disagree. A difference between kinds is written here, with its reason, or it is a defect.
+#
+# The contract has seven stages. For each kind a stage is a value, or `{na: "<reason>"}` when it does not apply.
+#   rules      enforce: built with the standing rules (data/policy.yaml) and the job's asks; report: deviations listed, nothing put back
+#   lints      the lint families that run (names as the result record's `checks` ledger writes them)
+#   record     result: `<stem>.result.json` beside the files, written by deliver.finish (schemas/result.schema.json)
+#   readings   what is measured as a picture: `from` the file type, `with` the plugin's own SVG when there is one (text size, contrast,
+#              furniture cover and the legend's colours need it; without it the readings are partial and say so, MAP-READ-002)
+#   cold_read  what a fresh agent is shown at the draft
+#   grade      the files handed to the evaluator's gate (map_evaluate.gate_start)
+#   handoff    record: the hand-off hook reads the record (BLOCK, graded or not, below the floor, stale)
+#
+# `road` is how the kind is made on the road: `build` (gmap.py build, with --as for web, sheet, atlas) or `make` (gmap.py make <kind>).
+# `command` (made kinds) is the builder's command line as the road runs it: {spec} the job's MapSpec, {svg} and {page} the job's built
+# map and page, {out} the output folder, {stem} the job's file stem, {args} what follows `--` on the gmap.py make line.
+# `main: true` marks the kinds a job is about; the others are made from a job's map and are graded with `gmap.py grade --of <kind>`.
+deliverables_version: 1
+
+stages: [rules, lints, record, readings, cold_read, grade, handoff]
+
+# The lint families. `media` says where a family applies; a builder runs every family that applies to its medium.
+families:
+  plan:         {says: "the plan's own findings: data, joins, classes, CRS, layers", media: [all]}
+  render:       {says: "what the drawing found: layout, labels, legend, fit", media: [all]}
+  brand:        {says: "palette, fonts, stamps and accreditation of the drawn file", media: [all]}
+  voice:        {says: "the brand's voice in the map's words", media: [all]}
+  text:         {says: "title, subtitle, tagline, legend titles and captions", media: [all]}
+  provenance:   {says: "every layer has a record: source, licence, date", media: [all]}
+  reference:    {says: "the reference library's own rules for the entries drawn", media: [all], draft: skipped}
+  service:      {says: "service captures and live layers", media: [all]}
+  telecom:      {says: "sites, sectors, coverage and confidentiality of network data", media: [all]}
+  cartographic: {says: "the map as a map: classes, colours, scale, projection, symbols", media: [all]}
+  a11y:         {says: "contrast and colour-vision distinctness", media: [all]}
+  style:        {says: "the style pack and its look", media: [all]}
+  story:        {says: "the message check: does the drawing carry the message", media: [all]}
+  terms:        {says: "the terms register: each source's terms against the audience and the medium", media: [all], draft: skipped}
+  output:       {says: "the written files read back: SVG, PDF, PNG, MP4, PPTX, names", media: [all], draft: skipped}
+  web:          {says: "the page: payload, engine, controls, credits, privacy", media: [web]}
+  web_layout:   {says: "the page opened in a browser: overlaps, off-screen controls, phone layout", media: [web], needs: chromium}
+  sheet:        {says: "the panels against each other: shared frame, classes, keys", media: [sheet]}
+  atlas:        {says: "the pages against each other: shared classes, index, page count", media: [atlas]}
+  sequence:     {says: "frames or beats against each other: holds, captions, timing", media: [video, story]}
+  deck:         {says: "the slides: picture fit, alt text, notes", media: [slides]}
+  data:         {says: "data handed over as data: licence, redistribution, confidentiality", media: [data]}
+
+kinds:
+  map:
+    words: print map
+    main: true
+    road: build
+    builder: build_map.py
+    formats: [svg, pdf, png]
+    extensions: [.svg, .pdf, .png, .tif]
+    medium: print
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output]
+    record: result
+    readings: {from: png, with: svg}
+    cold_read: {from: draft}
+    grade: {from: [png, svg, pdf]}
+    handoff: record
+    next: {draft: build, build: grade, grade: review}
+
+  web:
+    words: web page
+    main: true
+    road: build
+    builder: build_map.py
+    formats: [html]
+    extensions: [.html, .htm]
+    medium: web
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output, web, web_layout]
+    record: result
+    readings: {from: page-shot, with: svg, fallback: "the page's own plan drawn as a still when no browser can open the page"}
+    cold_read: {from: draft}
+    grade: {from: [html]}
+    handoff: record
+    next: {draft: build, build: grade, grade: review}
+
+  cube:
+    words: space-time cube page
+    main: true
+    road: build
+    builder: build_map.py
+    same_as: web
+
+  sheet:
+    words: comparison sheet
+    main: true
+    road: build
+    builder: sheet.py
+    formats: [svg, pdf, png]
+    extensions: [.svg, .pdf, .png]
+    medium: print
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, terms, output, sheet]
+    record: result
+    readings: {from: png, with: svg}
+    cold_read: {from: draft}
+    grade: {from: [png, svg, pdf]}
+    handoff: record
+    next: {draft: build, build: grade, grade: review}
+    notes: {story: "the message check reads one map; a sheet's message is checked per panel"}
+
+  atlas:
+    words: atlas
+    main: true
+    road: build
+    builder: atlas.py
+    formats: [pdf]
+    extensions: [.pdf, .png, .svg]
+    medium: print
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output, atlas]
+    record: result
+    readings: {from: page-png, with: svg, says: "the first pages"}
+    cold_read: {from: draft, says: "the first page"}
+    grade: {from: [pdf, png]}
+    handoff: record
+    next: {draft: build, build: grade, grade: review}
+
+  polyhedral:
+    words: polyhedral map
+    main: true
+    road: build
+    builder: polyhedral_map.py
+    same_as: map
+    notes: {cartographic: "frame, scale bar and graticule checks read the net, not one projection"}
+
+  video.timelapse:
+    words: time-lapse video
+    road: make
+    command: "animate.py {args} --spec {spec} --out {out} --digest"   # args: the folder of an atlas built by time (gmap.py build --as atlas --by time)
+    builder: animate.py
+    extensions: [.mp4, .gif, .webm]
+    medium: video
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, sequence]
+    record: result
+    readings: {from: poster, says: "the poster frame and the holds"}
+    cold_read: {from: poster}
+    grade: {from: [mp4]}
+    handoff: record
+    next: {make: grade, grade: review}
+
+  video.tour:
+    words: camera tour
+    road: make
+    command: "views_anim.py {spec} {args} --out {out} --digest"   # args: the views file, then the tool's own options
+    builder: views_anim.py
+    same_as: video.timelapse
+
+  video.events:
+    words: events video
+    road: make
+    command: "events_anim.py {spec} --out {out} --digest {args}"  # args: --layer ID --time-field FIELD, then the tool's own options
+    builder: events_anim.py
+    same_as: video.timelapse
+
+  video.heat:
+    words: heat video
+    road: make
+    command: "events_anim.py {spec} --out {out} --digest {args}"  # args: --layer ID --time-field FIELD --trail settle, or --periods FIELD [--bandwidth METRES]
+    builder: events_anim.py
+    same_as: video.timelapse
+
+  video.flythrough:
+    words: flythrough
+    road: make
+    command: "flythrough.py {page} --out {out} --digest {args}"   # {page}: the job's built web page; args: --path, --chapters, --slider, ...
+    builder: flythrough.py
+    same_as: video.timelapse
+    notes: {a11y: "a tilted 3D frame has no flat text layer to measure; the overlay's text is checked"}
+
+  video.story:
+    words: story video
+    road: make
+    command: "events_anim.py {spec} --out {out} --digest {args}"  # args: --timeline FILE (story lines, counters, feature events); story.py --outputs video writes no video
+    builder: events_anim.py
+    same_as: video.timelapse
+
+  video.pen:
+    words: pen drawing
+    road: make
+    command: "drawon.py {svg} --out {out} --digest {args}"        # {svg}: the job's built map
+    builder: drawon.py
+    same_as: video.timelapse
+    readings: {na: "a drawing in progress is not a finished frame; the map it draws is measured as a print map"}
+    cold_read: {na: "the map it draws has its own cold read"}
+
+  slides:
+    words: slide deck
+    road: make
+    command: "pptx_adapter.py slide {spec} --out {out}/{stem}_slide.pptx --overwrite --digest {args}"   # its own stem: never the map's record
+    builder: pptx_adapter.py
+    extensions: [.pptx]
+    medium: slide
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, deck]
+    record: result
+    readings: {from: slide-png, with: svg}
+    cold_read: {from: slide-png}
+    grade: {from: [png, svg]}
+    handoff: record
+    next: {make: grade, grade: review}
+
+  story.page:
+    words: story page
+    road: make
+    command: "story.py build {spec} --out {out} --outputs web --digest {args}"   # the story: block is in the job's MapSpec
+    builder: story.py
+    same_as: web
+    lints_add: [sequence]
+
+  story.carousel:
+    words: carousel
+    road: make
+    command: "story.py build {spec} --out {out} --outputs carousel --digest {args}"
+    builder: story.py
+    extensions: [.png]
+    medium: social
+    rules: enforce
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, sequence]
+    record: result
+    readings: {from: png, with: svg, says: "each panel"}
+    cold_read: {from: png, says: "the panels in order"}
+    grade: {from: [png]}
+    handoff: record
+    next: {make: grade, grade: review}
+
+  story.panels:
+    words: panel sheet
+    road: make
+    command: "story.py build {spec} --out {out} --outputs sheet --digest {args}"
+    builder: story.py
+    same_as: sheet
+    lints_add: [sequence]
+
+  export.picture:
+    words: export
+    road: make
+    command: "map_export.py --svg {svg} --spec {spec} --out {out} --digest {args}"   # args: --dpi N --formats pdf,png (the graded picture), or --retemplate T (built again at that template into its own folder)
+    builder: map_export.py
+    extensions: [.pdf, .png, .svg]
+    medium: by-template
+    rules: enforce
+    lints: [brand, output]
+    record: result
+    readings: {from: png, with: svg}
+    cold_read: {na: "the same map at a new size: the map's cold read stands when the template's shape is the same, and a new draft is asked for when it is not"}
+    grade: {from: [png, svg, pdf], says: "a new template is a new picture and is graded; a new DPI or file type of the graded picture carries the map's grade"}
+    handoff: record
+    next: {make: grade, grade: review}
+
+  export.data:
+    words: data export
+    road: make
+    command: null                                             # made by the map-build pipeline (data_package) or geo-convert; recorded with gmap.py make export.data --files
+    builder: map_export.py
+    extensions: [.kmz, .kml, .gpkg, .pmtiles, .qgz, .qgs, .geojson, .zip]
+    medium: data
+    rules: {na: "data carries no drawing defaults"}
+    lints: [provenance, terms, data, output]
+    record: result
+    readings: {na: "not a picture"}
+    cold_read: {na: "not a picture"}
+    grade: {na: "not a picture; the rubric scores pictures"}
+    handoff: record
+    next: {make: review}

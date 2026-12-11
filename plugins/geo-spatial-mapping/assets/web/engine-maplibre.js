@@ -250,7 +250,8 @@
       E.map = map;
       maps = [map];
       if (cfg.controls.scale) {
-        scales = [new maplibregl.ScaleControl({ unit: "metric", maxWidth: 120 })];
+        scales = [];                                   // 5.24.0 (audit PAR-18): the system or systems the print scale bar shows
+        if (cfg.metric !== false) scales.push(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 120 }));
         if (cfg.imperial) scales.push(new maplibregl.ScaleControl({ unit: "imperial", maxWidth: 120 }));
         if (!mode3d) scales.forEach(function (s) { map.addControl(s, "bottom-left"); });
       }

@@ -22,6 +22,13 @@ How the line is built (spec 3.2):
   6. Public-domain courtesy text ("3DEP data courtesy of ...") is not required wording: the organization and product are printed instead.
   7. After the line is built, every credit `provenance.required_credit_lines` lists must appear in it; one that does not is appended and
      MAP-LIC-014 (WARN) says so. The per-layer record (sources, vintages, licences, hashes) is unchanged in the provenance JSON.
+
+One rule for a context layer, in every medium (5.24.0; spec one-contract W6, audit PAR-09). Rule 1 above was the consolidated line's alone:
+the detailed lines of a letter map (`provenance.source_lines`) credited a context layer only when it carried an attribution and dropped its
+source, so one MapSpec credited "Synthetic example grid (context only)" on a slide, a sheet and a page and not on the letter map, and the
+page said the printed map credited it. `context_sources(plan)` is the rule, written once; `detailed(plan)` is the detailed writer every
+medium calls (the letter footer, the page's Notes, the QGIS layout), and `consolidated(plan)` the one-line writer; both credit the same
+context layers.
 """
 from __future__ import annotations
 
@@ -29,7 +36,9 @@ import fnmatch
 import re
 from dataclasses import dataclass, field
 
-NO_CREDIT_NEEDED = {"public-domain", "cc0", "public domain"}
+import licences  # noqa: E402  5.24.0 (spec one-contract W7; audit R-05, PAR-10): the one set, asked the same way at every site
+
+NO_CREDIT_NEEDED = licences.NO_CREDIT_NEEDED
 _SCALE = re.compile(r",?\s*\b1?\d{1,3}\s?m\b.*$|,?\s*\b1:[\d,]+.*$", re.I)       # "Roads, 10m" and "1:500,000" are not products
 
 
@@ -242,6 +251,48 @@ def items(plan) -> list[Item]:
         ln = types.SimpleNamespace(id=str(rec.get("id")), role=str(rec.get("role") or "data"), provenance=dict(rec["provenance"]), entry=entry)
         out.append(layer_item(ln, "context" if ln.role == "context" else "data"))
     return [i for i in out if i]
+
+
+def context_sources(plan) -> list[str]:
+    """The context layers credited by their source: every credited context layer whose provenance gives no attribution of its own (one
+    that does is credited by that wording, on the Context or Basemap line), named as the consolidated line names it (its publisher, or
+    its source with its vintage), each once, in layer order. The one statement of rule 1 for the detailed lines."""
+    import provenance as pv
+    out: list[str] = []
+    for l in pv.all_layers(plan):
+        if l.role != "context" or not pv.credited(l):
+            continue
+        p = l.provenance or {}
+        if p.get("attribution"):
+            continue
+        src = pv.withheld(p.get("source")) if p.get("source") else None
+        name = pv.source_item(src, p.get("vintage")) if src else None
+        if not name:
+            it = layer_item(l, "context")
+            name = it.org if it else None
+        if name and str(name).rstrip(".") not in out:
+            out.append(str(name).rstrip("."))
+    return out
+
+
+def detailed(plan) -> list[str]:
+    """The detailed source lines (Source / attribution / Basemap / relief / Context, then notices), with every context layer credited as
+    the consolidated line credits it: a context layer's source joins the Context line unless a line already says it. 5.24.0 (audit
+    PAR-09): the writer the letter footer, the page's Notes and the QGIS layout call, in place of provenance.source_lines."""
+    import provenance as pv
+    lines = list(pv.source_lines(plan))
+    more = [n for n in context_sources(plan)
+            if not any(_norm_credit(n) in _norm_credit(x) for x in lines) and not pv.restates(n, lines)]
+    if not more:
+        return lines
+    for i, ln in enumerate(lines):
+        if ln.startswith("Context: "):
+            lines[i] = ln.rstrip(".") + "; " + "; ".join(more) + "."
+            return lines
+    tail = {x for x in pv.api_notice_lines(plan) + pv.as_of_notes(plan)}
+    at = next((i for i, ln in enumerate(lines) if ln in tail), len(lines))       # the Context line sits before the notices, as written there
+    lines.insert(at, "Context: " + "; ".join(more) + ".")
+    return lines
 
 
 _FILE_NAME = re.compile(r"\.(pmtiles|mbtiles|gpkg|geojson|parquet|shp|zip|tif|tiff|csv|json|fgb)\b", re.I)

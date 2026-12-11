@@ -68,7 +68,7 @@ def finding(fid: str, sev: str, message: str, detail=None) -> dict:
 # ------------------------------------------------------------------------------------------------------------------ evaluations (2.2.0)
 def check_no_evaluation(folder) -> list[dict]:
     """MAP-OUT-031: a deliverable folder never carries the map evaluator's records (scorecards, its evaluations folder, its reports). The
-    evaluator is observe only and keeps everything in the working folder (map evaluator spec, isolation I4)."""
+    evaluator keeps everything in the working folder; only the road's grade step reads its verdict (map evaluator spec, isolation I4)."""
     from pathlib import Path as _P
     root = _P(folder)
     if not root.is_dir():
@@ -77,8 +77,9 @@ def check_no_evaluation(folder) -> list[dict]:
                   or q.name in ("evaluation.json", "history.jsonl"))
     if not hits:
         return []
-    return [{"id": "MAP-OUT-031", "severity": "BLOCK", "message": "the deliverable folder holds the map evaluator's records; they stay in the working folder and never "
-             "ship with a map: " + ", ".join(hits[:5]), "layer": None}]
+    # 5.24.0 (spec one-contract W5; audit L-17): a literal with no `detail` (and a `layer` of None); the files found are its detail
+    return [finding("MAP-OUT-031", "BLOCK", "the deliverable folder holds the map evaluator's records; they stay in the working folder and never "
+                    "ship with a map: " + ", ".join(hits[:5]), hits[:20])]
 
 
 # ------------------------------------------------------------------------------------------------------------------ leaks
@@ -298,11 +299,6 @@ def declared_images(svg_text: str) -> list[tuple[int, int, str]]:
     return out
 
 
-def basemap_images(svg_text: str) -> list[tuple[int, int]]:
-    """The pixel sizes of the declared rasters an SVG embeds (tile composites, raster layers, reliefs); see declared_images."""
-    return [(w, h) for w, h, _k in declared_images(svg_text)]
-
-
 def _sibling_svg(p: Path) -> Path | None:
     """The SVG a PDF was made from: the same stem beside it, or the stem without the _geo / _methods suffix (build_map writes them so)."""
     for stem in (p.stem, re.sub(r"_(?:geo|methods)$", "", p.stem)):
@@ -316,9 +312,12 @@ def _norm_font(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
-def check_pdf(path: str, size_mm: tuple[float, float], *, basemap_px: list | None = None, fonts_allowed: list | None = None) -> list[dict]:
+def check_pdf(path: str, size_mm: tuple[float, float] | None, *, basemap_px: list | None = None, fonts_allowed: list | None = None,
+              pages: int | None = 1) -> list[dict]:
     """MAP-OUT-001/002: one page of the template's size, Inter embedded and nothing else, vector preserved, file size sane.
     Read back with pypdf (the acropolisdocs read-back library, via pdf_stack); pikepdf reads it only when pypdf is not installed.
+    5.24.0 (spec one-contract W5; audit L-10): `size_mm` None reads the page for what it is (no size to hold it to); `pages` None is a
+    file that may hold several pages (an atlas, an index), told as an INFO with the count where a map's own PDF is a BLOCK.
 
     `basemap_px` lists the pixel sizes of declared tile-basemap composites. A map with a tile basemap is a vector map over one raster by
     design, so that raster does not make it "not fully vector" (MAP-OUT-002 fired on every tile-basemap PDF and taught people to ignore
@@ -335,12 +334,15 @@ def check_pdf(path: str, size_mm: tuple[float, float], *, basemap_px: list | Non
         basemap_px = [(w, h) for w, h, _k in dec]
         kinds = {k for _w, _h, k in dec} or kinds
     try:
-        pages, sizes_pt, fonts, images = _read_back(p)
+        n_pages, sizes_pt, fonts, images = _read_back(p)
     except Exception as e:  # noqa: BLE001
         return [finding("MAP-OUT-002", "BLOCK", f"{p.name} cannot be opened: {str(e)[:100]}", None)]
-    if pages != 1:
-        out.append(finding("MAP-OUT-002", "BLOCK", f"the PDF has {pages} pages; a map is one page", pages))
-    if sizes_pt:
+    if pages is None and n_pages != 1:
+        out.append(finding("MAP-OUT-002", "INFO", f"{p.name} has {n_pages} pages", {"pages": n_pages}))
+    elif pages is not None and n_pages != pages:
+        out.append(finding("MAP-OUT-002", "BLOCK", f"the PDF has {n_pages} pages; a map is one page" if pages == 1 else
+                           f"the PDF has {n_pages} pages, not {pages}", n_pages))
+    if sizes_pt and size_mm:
         w, h = sizes_pt[0][0] * MM_PER_IN / 72, sizes_pt[0][1] * MM_PER_IN / 72
         if abs(w - size_mm[0]) > PDF_PAGE_TOLERANCE_MM or abs(h - size_mm[1]) > PDF_PAGE_TOLERANCE_MM:
             out.append(finding("MAP-OUT-001", "BLOCK", f"the PDF page is {w:.1f} x {h:.1f} mm but the template is {size_mm[0]:.1f} x {size_mm[1]:.1f} mm", [w, h]))

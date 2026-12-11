@@ -21,7 +21,7 @@ python3 "$GMAP_ROOT/scripts/basemap_render.py" render --spec map.yaml [--source 
 python3 "$GMAP_ROOT/scripts/basemap_render.py" show   --spec map.yaml
 ```
 
-In the MapSpec: `basemap: {provider: carto-positron, style: light_all, mode: static}`, or `provider: pmtiles` with `source: mbtiles:/path/file.mbtiles`.
+In the MapSpec: `basemap: {provider: carto-positron, style: light_all, mode: static}`, or your own tiles: `basemap: {provider: pmtiles, source: "mbtiles:/path/file.mbtiles"}`.
 
 ## Flow
 

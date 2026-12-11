@@ -603,15 +603,18 @@ def style_from_layerplan(layerplan, tokens: dict | None = None, label: dict | No
     else:
         st["stroke"] = l.stroke
         st["shape"] = str(sym.get("shape") or "circle")
-        st["size"] = round(float(sym.get("size", 3)) * PT_MM, 4)
-        st["width"] = 0.15 if l.role == "proportional" else 0.12
+        # 5.24.0 (spec one-contract W6; audit PAR-19): the size and outline the print map draws (the look sizes points: map_render reads
+        # _size_mm and _stroke_mm); the export wrote 1.06 mm with a 0.12 mm outline where the map drew 3.0 mm and 0.3 mm
+        st["size"] = round(float(sym["_size_mm"]) if sym.get("_size_mm") else float(sym.get("size", 3)) * PT_MM, 4)
+        st["width"] = round(float(sym.get("_stroke_mm", 0.15 if l.role == "proportional" else 0.12)), 4)
         if l.role == "proportional" and l.value_field and l.value_field in l.gdf.columns:
             import pandas as pd
             v = pd.to_numeric(l.gdf[l.value_field], errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
             v = v[np.isfinite(v) & (v > 0)]
             st["proportional"] = {"field": l.value_field, "max_value": float(v.max()) if len(v) else 1.0,
                                   "max_size": round(float(sym.get("max_size", 14)) * PT_MM, 4), "min_size": MIN_SYMBOL_MM}
-            st["opacity"] = 0.78
+            import legend as lg
+            st["opacity"] = lg.PROPORTIONAL_OPACITY          # 5.24.0 (audit PAR-20): one constant
     if label and label.get("field") and label["field"] in l.gdf.columns:
         st["label"] = {"field": label["field"], "size_pt": float(label.get("size") or 7)}
     return st

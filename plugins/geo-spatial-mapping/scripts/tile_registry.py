@@ -59,6 +59,12 @@ def imagery_day(asked, today=None) -> str:
         return d.isoformat()
     return (today - dt.timedelta(days=DAILY_LAG_DAYS)).isoformat()
 PUBLIC_AUDIENCES = ("any", "external", "regulatory")      # who may open the page: an unstated audience is treated as public
+
+
+def _public(audience) -> bool:
+    """5.24.0 (audit R-17): ref_select.is_public is the one test; None reads as public, as the line above says."""
+    import ref_select
+    return ref_select.is_public(audience)
 MAX_ZOOM_CAP = 18                                         # a web page never offers more than this, whatever the provider allows
 # zoom_offset: 512-pixel tiles numbered the Mapbox/MapTiler way (a zoom-z tile covers what four zoom-z 256 tiles do) are drawn one zoom
 # lower than the page's zoom (-1, the default for tile_size 512). A provider whose 512 tiles are @2x copies of its 256 grid says zoom_offset: 0.
@@ -188,10 +194,10 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
             return out
         out["terms_acknowledged"] = True
         out["customization"] = cz.how(terms_acknowledged)
-        out["findings"].append(finding("MAP-WEB-011", "WARN" if audience in PUBLIC_AUDIENCES else "INFO",
+        out["findings"].append(finding("MAP-WEB-011", "WARN" if _public(audience) else "INFO",
                                        f"{e.get('title')} allows light use only, and the plugin keeps to it: a few tiles for a printed map, fetched once and cached, "
                                        "the credit shown on the map, no bulk download" + (f". The audience of this map is {audience}: a busy page or a product needs "
-                                       "carto-positron with your own key or your own tiles" if audience in PUBLIC_AUDIENCES else ", and the page is for your own team")
+                                       "carto-positron with your own key or your own tiles" if _public(audience) else ", and the page is for your own team")
                                        + referer, e["id"]))
     if pr.get("commercial_ok") is False:
         if not keyed and not ack:

@@ -86,6 +86,55 @@ not_applicable:
   HIER-2: "an evoke map where the ground is the subject, or a terrain-only map"
   INFO-1: "locate and inventory maps (geography is the point by definition)"
 
+# 5.24.0 (spec one-contract W8; audits RUB-08, PS-18; decision D2): the same rules, as conditions the code evaluates. The lines above
+# stay the wording a person reads; map_evaluate.applicability() is the one function that decides what is scored, and it decides from
+# these entries alone. Nothing here adds, removes or changes a rule: each entry states what its line states.
+#   rules   the criterion is not scored when any rule in the list holds. `says` is the reason written into the record.
+#   when    {fact: NAME, is | in | at_least | at_most: VALUE}, {all: [...]}, {any: [...]}, or {by: outcome, outcomes: [...]}
+#   by: outcome   the exemption is written once, in data/applicability.yaml (criteria_off of the map's outcome), which the build and the
+#           draft readings read too. `outcomes` names the outcomes the line speaks of; the code checks the table agrees with it.
+#   scope   where a scored criterion is judged, when its line limits it (`frames: first`: the first frame only)
+# Facts: scale_denominator, has_legend, data_layers, branded, medium (print, slide, social, story, web, video), family, frames (the
+# pictures of one output), ground_is_subject (true when the layers are known and none is a data layer). An unknown fact matches nothing.
+not_applicable_when:
+  ORIENT-2:
+    rules:
+      - when: {fact: scale_denominator, at_least: 20000000}
+        says: "scale about 1:{scale_denominator:,}: world or continental"
+  READ-2:
+    rules:
+      - when: {all: [{fact: has_legend, is: false}, {fact: data_layers, at_most: 1}]}
+        says: "no legend and a single data layer"
+      - when: {by: outcome, outcomes: [evoke]}
+  HON-3:
+    rules:
+      - when: {fact: scale_denominator, at_most: 500000}
+        says: "scale about 1:{scale_denominator:,}: city or metro, distortion negligible"
+  STYLE-5:
+    rules:
+      - when: {fact: branded, is: false}
+        says: "built with branding off"
+  MEDIUM-3:
+    rules:
+      - when: {fact: medium, is: web}
+        says: "a single page: its desktop and phone views show one default view, not a sequence"
+      - when: {fact: frames, at_most: 1}
+        says: "a single still"
+  READ-5:
+    rules:
+      - when: {fact: medium, in: [print, web]}
+        says: "a {medium} output"
+    scope: {when: {fact: medium, is: video}, frames: first, says: "judged on the video's first frame"}
+  HIER-2:
+    rules:
+      - when: {all: [{by: outcome, outcomes: [evoke]}, {fact: ground_is_subject, is: true}]}
+        says: "an evoke map where the ground is the subject"
+      - when: {fact: family, is: terrain}
+        says: "a terrain-only map"
+  INFO-1:
+    rules:
+      - when: {by: outcome, outcomes: [locate, inventory]}
+
 areas:
   STORY:
     name: Story value

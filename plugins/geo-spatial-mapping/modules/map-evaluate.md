@@ -67,7 +67,29 @@ JSON whose page gets the Map quality section (the map trace sets it).
   owner-scores.yaml` (scored lines are kept as they are).
 - **The road rubric** (`evaluation/road.yaml`, printed by the map trace under `Road`) measures how a map was made: the plugin's share of the
   work, the layers that came through its door, the defaults changed with no ask. It is reported beside these grades and never blended
-  with them.
+  with them. Since 0.3 (5.24.0) each value is printed with its target from the file, every deliverable is found through its result
+  record and counted once with its kind (an atlas, a video in a subfolder, a pipeline's map), and four measures say whether the work was
+  graded before hand-over: `graded`, `floor_met`, `statement_carried` and `kinds`.
+
+## Since 5.24.0
+
+- **One reading of the rubric.** Which criteria are not scored is decided by one function from the conditions written beside the
+  rubric's `not_applicable` lines (`not_applicable_when`), following each line as written: a web page's desktop and phone views are one
+  picture (MEDIUM-3 is not scored); READ-5 is scored for social, slides, a carousel and a video's first frame; HIER-2 is off for an evoke
+  map only when the ground is the subject. Outcome exemptions stay in `data/applicability.yaml`, and the rubric's lines name them.
+  Every scorecard and history line carries `evaluator_conformance: 2` (a line without it was made before); the trend and the review
+  keep the two apart. The rubric is still 1.0.
+- **The brief's outcome reaches the gate.** The grade step hands the evaluator the job's card (outcome, intent, message, deliverable
+  kind); a MapSpec that names only an intent is read with the intent's outcome, as the build reads it.
+- **What could not be measured is said.** M-02, M-05, M-06, M-07 and M-09 need the plugin's own SVG: for a page, an atlas's PDF, a video
+  or panels with none, the graded prompt names them and the criteria judged without them, and the run's findings say so (MAP-EVAL-012).
+  A page or a PDF handed over with its SVG is measured from it.
+- **Reads that score nothing are not a verdict.** When every score of the reads is void, the gate says `void` with the reads' findings
+  and asks new agents again; nothing is recorded.
+- **Once per run.** Reading a gate run's verdict again writes nothing new; gate runs are in the trend (first passes only) with their job,
+  deliverable kind and medium, and `map_evaluate.py tracker` names them.
+- **The lock.** `tools/rubric.lock` holds the meaning of rubric.yaml and road.yaml with their versions; the release's check fails when a
+  file changed and its version did not.
 
 ## What the grades are and are not
 

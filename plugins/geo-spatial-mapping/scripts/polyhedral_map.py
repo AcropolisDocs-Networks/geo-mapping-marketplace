@@ -4,6 +4,10 @@ solids beyond the four": rhombicuboctahedron, myriahedral nets, an animated fold
 
     build_map.py --spec world-football.yaml --out out/        (a MapSpec whose crs is {type: polyhedral, ...})
     polyhedral_map.py fold  world-football.yaml --out out/ [--frames 48]      the net folding into the solid, as a GIF
+    polyhedral_map.py build world-football.yaml --out out/ [--formats svg,pdf,png] [--strict]
+
+# 5.24.0 (docs/spec-one-contract-2026-12-09.md, W1, W4, W5): a net keeps the contract a print map keeps: the standing rules, the lint
+# families through the ledger, stamped files read back, the provenance sidecar, the terms register and a result record (deliver.finish).
 
 # 5.23.0 (TODO, waiting list: polyhedral projections; D12 held them so the rest shipped): the plan still loads the layers, the brand, the
 # template and the credits (in lon/lat: the plan's CRS is EPSG:4326 on this road), then this module projects everything with polyhedral.py and
@@ -104,8 +108,65 @@ def _plan_edit(spec: dict) -> None:
     spec["extent"] = {"mode": "bbox", "bbox": [-180, -90, 180, 90]}
     spec["basemap"] = {"provider": "none"}
     el = spec.setdefault("elements", {})
-    for k in ("scale_bar", "locator", "north_arrow"):
-        el[k] = {**(el.get(k) or {}), "on": False} if isinstance(el.get(k), dict) or k in el else {"on": False}
+    # 5.24.0 (audit PS-03): the locator's element is `inset_map`; the edit wrote `locator`, so every net carried "unknown element
+    # 'locator'" (MAP-SPEC-004). The net's own `elements.inset: {kind: solid}` is read by this road and is not the plan's element.
+    el.pop("locator", None)
+    el.pop("inset", None)
+    for k in ("scale_bar", "inset_map", "north_arrow"):
+        el[k] = {**(el.get(k) if isinstance(el.get(k), dict) else {}), "on": False}
+
+
+# 5.24.0 (spec one-contract W5; audit L-02): what a net cannot be checked for, said in the result's ledger beside the families that ran.
+# The plan on this road is in lon/lat and has no single frame, so the checks that read one projection's frame have nothing to read.
+NET_SKIPPED = {
+    "rules.layout": "a net lays out its own sheet (the title, the legend and the solid in the free space between the faces, the logo and "
+                    "notes along the foot); the MapSpec's element positions and its locator, north arrow, scale bar, names and ground "
+                    "settings are not read on a net",
+    "cartographic.frame": "a net has no single frame or scale: the frame-fill, scale bar, north arrow and locator checks read one projection "
+                          "(MAP-POLY-004 says where the scale holds)",
+    "story.measures": "the message check measures the drawing of one projection (its focus and its furniture); a net has no such report",
+}
+# findings of the plan's lon/lat stand-in, which is this road's and not the map's
+NET_NOT_THE_MAPS = ("MAP-CRS-001", "MAP-CRS-002")
+
+
+def _land_record(fine: bool, crs_used: str, rows: int) -> dict | None:
+    """The provenance record of the land the net draws (the bundled Natural Earth countries), from its library entry."""
+    import map_plan as mp
+    import ref_library as rl
+    eid = mp.NE_COUNTRY_DETAIL["50m" if fine else "110m"]
+    e = next((x for x in rl.all_entries("all") if x.get("id") == eid), None)
+    if e is None:
+        return None
+    src = e.get("source") or {}
+    lic = e.get("license") or {}
+    return {"layer_id": "basemap:land", "source_name": f"{src.get('publisher', '')}, {src.get('product', e.get('title'))}".strip(", "),
+            "source_url": src.get("url"), "retrieved_at": str(e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on")),
+            "license": lic.get("class"), "attribution_text": lic.get("attribution_text"), "crs_original": "EPSG:4326", "crs_used": crs_used,
+            "transformations": ["projected onto the faces of the solid (gnomonic on each face) and cut at the net's seams"], "row_count": int(rows),
+            "library_ref": e["id"], "library_rev": e.get("rev")}
+
+
+def _file_checks(path, plan, *, checks, size_mm=None, dpi=None) -> list[dict]:
+    """5.24.0 (spec one-contract W5; audit L-02): the output and brand guards of one written file. deliver.file_checks is the one place
+    for them; an edition without it yet runs the same guards here, as build_map calls them."""
+    import deliver
+    import lint_run
+    # a file of ONE map (lint_run.map_file_checks: a PDF of two pages is a BLOCK), else the shared check by file type
+    fc = getattr(lint_run, "map_file_checks", None) or getattr(deliver, "file_checks", None)
+    if fc is not None:
+        return list(fc(path, plan, checks=checks, size_mm=size_mm, dpi=dpi) or [])
+    import output_lint
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext == ".svg":
+        text = p.read_text(encoding="utf-8")
+        return checks.run("brand", lambda: lint_run.guard_findings(text, plan)) + checks.run("output", lambda: output_lint.check_svg(text))
+    if ext == ".pdf":
+        return checks.run("output", lambda: output_lint.check_pdf(str(p), size_mm, fonts_allowed=lint_run.pdf_fonts(plan)))
+    if ext == ".png":
+        return checks.run("output", lambda: output_lint.check_png(str(p), size_mm, dpi))
+    return []
 
 
 def _land(fine: bool):
@@ -366,15 +427,42 @@ def layout(net, cfg: dict, ref_ll, W: float, H: float, margin: float, title_box:
             "inset": None, "turn_deg": round(up + best[1], 1), "north_off_deg": round(best[1], 1), "band_mm": title_box[1] + 2}
 
 
-def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=None, fold_frames: int | None = None, **_ignored) -> dict:
+def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=None, fold_frames: int | None = None, strict: bool = False,
+          draft: bool = False, keep: bool = False, spec_edit=None, pol: dict | None = None, export_options: dict | None = None,
+          **_ignored) -> dict:
+    """A map on a polyhedral net, from its MapSpec.
+    5.24.0 (spec one-contract W1, W4, W5; audits L-02, PS-03, BLD-08): a net left build_map before the rules, every lint after the plan,
+    the provenance sidecar and the terms register, and its files failed the brand guards by hand. It keeps the contract a print map keeps:
+    the standing rules act on the MapSpec before it is planned (policy.on_build, as build_map's own wrapper; a caller that ran them hands
+    in its `spec_edit` and the `pol` it filled), the sheet carries the stamps and hidden accreditation, the PDF and PNG are stamped, the
+    lint families of one map run on what a net has (NET_SKIPPED says what it has not), the files are read back, the sidecar and the terms
+    register are written, and the build ends in deliver.finish. `draft` writes one small picture in place of the full set."""
+    import copy
+    import os
     import shapely
+    import deliver
+    import lint_run
     import map_plan as mp
+    import map_render as mr
+    import provenance
     import svg_draw as sd
     import textmeasure as tm
-    import brandlib as bl
     spec_path = Path(spec_path)
     raw = gc.load_mapspec(spec_path)
     findings: list[dict] = []
+    own_rules = pol is None
+    pol = pol if pol is not None else {"dev": None, "reverted": [], "intent": []}
+
+    def edit(spec):                                       # a caller's edit, then the rules on the MapSpec as the person wrote it, then this road's own plan
+        if spec_edit:
+            spec_edit(spec)
+        if own_rules:
+            try:
+                import policy as _policy
+                _policy.on_build(spec, pol)
+            except Exception as ex:  # noqa: BLE001 - the rules never stop a build they cannot read
+                pol["error"] = type(ex).__name__
+        _plan_edit(spec)
     try:
         cfg = config(raw)
     except ph.PolyError as ex:
@@ -385,7 +473,7 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     bad = [f for f in formats if f not in ("svg", "pdf", "png")]
     if bad:
         raise mp.PlanError(f"MAP-POLY-001: a polyhedral map writes svg, pdf and png (not {', '.join(bad)}); a web page of a net is not built", gc.EXIT_USAGE)
-    plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=_plan_edit, use_tiles=False)
+    plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False)
     t = plan.tokens
     W, H = (float(v) for v in plan.tpl["size_mm"])
     margin = float(plan.tpl.get("margin_mm") or 8)
@@ -453,7 +541,7 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     for g in land_g.geometry.values:
         for f, pg in ph.project_geom(net, g):
             pieces_land.setdefault(f, []).append(pg)
-    body = [f'<rect x="0" y="0" width="{sd.num(W)}" height="{sd.num(H)}" fill="{t["background"]}"/>', '<g class="gm-net">']
+    body = [sd.rect(0, 0, W, H, t["background"], extra='class="gm-page"'), '<g class="gm-net">']
     for f in net.order:
         body.append(f'<path d="{_path(tf(net.polys[f]))}Z" fill="{t["water"]}" stroke="none" data-face="{f}" data-kind="{sol.kind_of(f)}"/>')
     body.append(f'<g fill="{t["land"]}" stroke="{t["frame"]}" stroke-width="0.12" stroke-linejoin="round">')
@@ -494,10 +582,15 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
         body += out_l
     body.append(f'<g fill="none" stroke="{t["frame"]}" stroke-width="0.25" stroke-linejoin="round" class="gm-faces">'
                 + "".join(f'<path d="{_path(tf(net.polys[f]))}Z"/>' for f in net.order) + "</g></g>")
-    # furniture
+    # furniture. 5.24.0 (audit PS-03): `elements.title.on` and `elements.legend.on` mean on a net what they mean on a print map (the net
+    # drew both whatever they said, so the deviations table and the drawing disagreed); off, the free space keeps their room
+    els_ = plan.spec.get("elements") or {}
+    title_on = (els_.get("title") or {}).get("on", True) is not False
+    legend_on = (els_.get("legend") or {}).get("on", True) is not False
     tx, ty, _w, _h = lay["title"]
-    body.append('<g class="gm-title">' + sd.text(tx, ty + t_pt * tm.PT_MM, title, t_pt, t["label"], weight=700)
-                + (sd.text(tx, ty + t_pt * tm.PT_MM * 1.25 + s_pt * tm.PT_MM * 1.1, sub, s_pt, t["label"]) if sub else "") + "</g>")
+    if title_on:
+        body.append('<g class="gm-title">' + sd.text(tx, ty + t_pt * tm.PT_MM, title, t_pt, t["label"], weight=700)
+                    + (sd.text(tx, ty + t_pt * tm.PT_MM * 1.25 + s_pt * tm.PT_MM * 1.1, sub, s_pt, t["label"]) if sub else "") + "</g>")
     lx, ly, lw_, lh_ = lay["legend"]
     leg = ['<g class="gm-legend">' + sd.rect(lx, ly, lw_, lh_, fill=t["legend_bg"], stroke=t["legend_frame"], sw=0.2)]
     yy = ly + l_pt * tm.PT_MM * 1.4
@@ -514,7 +607,8 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
             leg.append(sd.text(lx + 7, yy, str(lab), l_pt, t["label"]))
         yy += l_pt * tm.PT_MM * 1.6
     leg.append("</g>")
-    body += leg
+    if legend_on:
+        body += leg
     if inset_on:
         if lay["inset"]:
             view = ph.view_matrix(ref_ll[0], ref_ll[1], R)
@@ -529,44 +623,145 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
             f"growing to {corner:.1f} times that at its corners; no single scale bar holds across the seams.")
     credits = sorted({str((l.provenance or {}).get("attribution") or (l.provenance or {}).get("source") or "").strip() for l in drawn} - {""})
     src = "Sources: " + "; ".join(credits + ["Natural Earth"]) + "."
-    body.append('<g class="gm-notes">' + sd.text(margin, H - margin + n_pt * tm.PT_MM * 0.2 - n_pt * tm.PT_MM * 1.5, note, n_pt, t["label"])
-                + sd.text(margin, H - margin + n_pt * tm.PT_MM * 0.2, src, n_pt, t["label"]) + "</g>")
+    # 5.24.0 (audit PS-03): the standing rules say the logo is on (data/policy.yaml, lower left), and a net drew none, so a put-back
+    # "drawn as on" would have been false. The brand's mark stands in the notes band, the notes beside it, as on a comparison sheet;
+    # `elements.logo.on: false` (asked for) leaves it out.
+    nx = margin
+    foot_y = H - margin + n_pt * tm.PT_MM * 0.2
+    if ((plan.spec.get("elements") or {}).get("logo") or {}).get("on", True) is not False:
+        logo_h = min(float(plan.tpl.get("logo_height_mm", 10)), notes_h)
+        logo_svg, logo_w = mr.logo_markup(plan, t["background"], margin, foot_y - logo_h, logo_h)
+        if logo_svg:
+            body.append(f'<g class="gm-logo">{logo_svg}</g>')
+            nx = margin + logo_w + 3.0
+            report["logo"] = True
+    body.append('<g class="gm-notes">' + sd.text(nx, foot_y - n_pt * tm.PT_MM * 1.5, note, n_pt, t["label"])
+                + sd.text(nx, foot_y, src, n_pt, t["label"]) + "</g>")
     findings.append(finding("MAP-POLY-004", "INFO", "a polyhedral net has no single scale: the scale bar is left out and the scale at a face's "
                             f"centre is in the notes (1 cm is about {km_cm:,.0f} km there)", {"km_per_cm_at_centre": round(km_cm, 1)}))
-    style = bl.inter_font_face_css() + ".gm-t{font-family:Inter,sans-serif;font-kerning:normal;}.gm-num{font-variant-numeric:tabular-nums;}"
-    svg = (sd.sheet_open(W, H, title)[:-1] + f' data-map-brand="{sd.esc(plan.brand)}" data-map-id="{sd.esc(plan.spec["id"])}" data-crs="polyhedral:{sol.name}">'
-           + f"<title>{sd.esc(title)}</title><desc>{sd.esc(str(plan.spec.get('message') or ''))}</desc><style>{style}</style>" + "".join(body) + "</svg>")
-    import map_render as mr
-    stem = f"{plan.pack['tokens'].get('output_prefix', '')}{plan.spec['id']}_{plan.tpl_name}_v{mr.today().strftime('%Y%m%d')}"
+    # 5.24.0 (audits L-02, BLD-08): the sheet through the renderer's own page assembly, so it carries the brand and edition stamps, the
+    # hidden accreditation and the pack's faces (the hand-written root failed MAP-BRAND-010 and MAP-BRAND-004)
+    crs_label = f"polyhedral:{sol.name}"
+    aplan = copy.copy(plan)
+    aplan.crs = crs_label                                  # the map's projection in the metadata and the records; the plan keeps its lon/lat
+    alt = str(plan.spec.get("message") or title)
+    svg = mr.assemble_page(aplan, W, H, "".join(body), title, alt).replace("<svg ", f'<svg data-crs="{sd.esc(crs_label)}" ', 1)
+    stem = f"{plan.pack['tokens'].get('output_prefix', '')}{plan.spec['id']}_{plan.tpl_name}{mr.pack_suffix(plan)}_v{mr.today().strftime('%Y%m%d')}"
+    report.update(layout={k: lay[k] for k in ("turn_deg", "north_off_deg", "band_mm")}, features=counts, km_per_cm_at_centre=round(km_cm, 1))
+    recs = provenance.records(aplan)
+    land_rec = _land_record(len(sol.faces) <= 40, crs_label, len(land_g))
+    if land_rec:
+        recs.append(land_rec)
+    # ---- the lint families of one map, on what a net has (lint_run.plan_checks), through the ledger
+    checks = deliver.Checks()
+    plan.findings = [f for f in plan.findings if f.get("id") not in NET_NOT_THE_MAPS]      # the plan's lon/lat is this road's, not the map's
+    net_report = {"polyhedral": report, "overlays": {**({"title": {"rect_mm": list(lay["title"])}} if title_on else {}),
+                                                     **({"legend": {"rect_mm": list(lay["legend"])}} if legend_on else {})},
+                  "notes": [note]}
+    rendered = mr.Rendered(svg=svg, report=net_report, findings=findings, filename_stem=stem, title=title, alt_text=alt)
+    lint_fs, story_measures = lint_run.plan_checks(plan, rendered, checks=checks, draft=draft, recs=recs, out_dir=out_dir)
+    for fam, why in NET_SKIPPED.items():
+        checks.skipped(fam, why)
+    findings = [f for f in lint_fs if not _reads_one_projection(f)]
+    dpi = float((plan.spec.get("export") or {}).get("dpi") or 150)
+    extra = {"id": plan.spec["id"], "template": plan.tpl_name, "brand": plan.brand, "crs": crs_label, "polyhedral": report, "report": net_report,
+             "notes": list(plan.notes) + [note], "dpi": dpi, "svg_bytes": len(svg.encode("utf-8")),
+             "story": {"message": plan.spec.get("message"), "measures": story_measures}}
+    state: dict = {"files": [], "written": []}
+
+    def done():
+        import text_lint
+        el = (plan.spec.get("elements") or {}).get("title") or {}
+        extra["map_text"] = {"title": title, "subtitle": sub or None, "supplied": bool(el.get("text")),
+                             "callout": text_lint.summary_lines(findings, client=__import__("ref_select").is_public(plan.spec.get("audience")))}
+        if keep:                                          # the objects a pipeline packages from; never serialised
+            extra["_objects"] = {"plan": plan, "rendered": rendered, "records": recs, "methods": None}
+        # the shared finish (deliver.py): the rules' own findings and ledger line, what does not apply left out and counted, sorted,
+        # `--strict`, the record. The job is told by the road itself, as for a print map.
+        res = deliver.finish("polyhedral", stem=stem, out_dir=out_dir, files=state["files"], findings=findings, checks=checks, spec_path=spec_path,
+                             pol=pol, strict=strict, draft=draft, extra=extra, written=state["written"], link=False)
+        res["summary"] = f"polyhedral_map: {res.get('id')}: " + ("blocked" if res["blocked"] else "draft" if draft else f"{len(res['files'])} file(s)")
+        return res
+
+    if strict and any(f.get("severity") == "BLOCK" for f in findings):
+        return done()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    files = []
-    (out / f"{stem}.svg").write_text(svg, encoding="utf-8")
-    files.append(out / f"{stem}.svg")
+    written: list[Path] = state["written"]
+    if os.environ.get("GMAP_DRAFT_SVG") and draft:         # a job keeps the draft's SVG beside its record, for the draft's readings
+        try:
+            Path(os.environ["GMAP_DRAFT_SVG"]).write_text(svg, encoding="utf-8")
+        except OSError:
+            pass
+    if draft:
+        # one small picture of the whole sheet; the SVG, the PDF, the full-size PNG, the sidecar and the terms register are the full build's
+        import map_preview as pv
+        dp = pv.write_draft(svg, out, stem)
+        written.append(dp)
+        state["files"] = [str(dp)]
+        extra.update(dpi=pv.DRAFT_DPI)
+        extra["notes"] = extra["notes"] + ["draft: one picture at 96 dpi; build again without the draft for the SVG, PDF and full-size PNG "
+                                           "(and the reference library checks, the terms register and the file checks)"]
+        checks.skipped("terms", "the terms register is written by the full build, not by a draft")
+        return done()
+    sp = out / f"{stem}.svg"
+    sp.write_text(svg, encoding="utf-8")
+    written.append(sp)
+
+    def add(found: list[dict]) -> None:                   # a file check may repeat what the drawing's own check already said
+        seen = {(f.get("id"), f.get("message")) for f in findings}
+        findings.extend(f for f in found if (f.get("id"), f.get("message")) not in seen)
+    if "svg" in formats:
+        add(_file_checks(sp, aplan, checks=checks, size_mm=(W, H)))
     if "pdf" in formats or "png" in formats:
+        import map_brand
         import map_export as mx
-        pdf = mx.to_pdf_bytes(svg, title)
-        if "pdf" in formats:
-            (out / f"{stem}.pdf").write_bytes(pdf)
-            files.append(out / f"{stem}.pdf")
-        if "png" in formats:
-            dpi = float((plan.spec.get("export") or {}).get("dpi") or 150)
-            (out / f"{stem}.png").write_bytes(mx.rasterize(pdf, dpi, svg))
-            files.append(out / f"{stem}.png")
+        props = {f: map_brand.props_for(plan.brand, plan.manifest, f) for f in ("pdf", "png")}
+        try:
+            opts = mx.options_from(plan.spec.get("export"), export_options)
+        except mx.ExportError as ex:
+            raise mp.PlanError(str(ex), gc.EXIT_USAGE) from None
+        ex = mx.export(svg, out, stem, [f for f in formats if f in ("pdf", "png")], props=props, title=title, alt=alt, dpi=dpi,
+                       subject=str(plan.spec.get("message") or ""), options={**opts, "inkscape": False, "outline_text": False},
+                       style=getattr(plan, "style", None))
+        for fp in ex["files"]:
+            written.append(Path(fp))
+            add(_file_checks(fp, aplan, checks=checks, size_mm=ex["size_mm"], dpi=dpi))
+    import output_lint
+    add(output_lint.check_name(str(sp), plan.pack["tokens"].get("output_prefix") or None, plan.spec["id"], plan.tpl_name))
+    side = provenance.write_sidecar(out / f"{stem}.provenance.json", aplan, recs, None)
+    written.append(side)
+    import terms_register as tr
+    tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="map", stem=stem, outputs={"svg": svg, "html": None}, title=title,
+                                           audience=(plan.spec or {}).get("audience"))
+    findings += tfs
+    checks.ran("terms", len(tfs))
+    written += [Path(x) for x in tfiles]
+    extra.update(provenance=str(side), terms={"files": [str(f) for f in tfiles], "summary": tdoc["summary"]})
     if "svg" not in formats:
-        (out / f"{stem}.svg").unlink(missing_ok=True)
-        files = [f for f in files if f.suffix != ".svg"]
+        try:
+            sp.unlink()
+        except OSError:               # a folder that keeps its files (5.21.2 guarded the map's same step); the SVG stays, unlisted
+            pass
+    files = [w for w in written if w.suffix.lower() in (".svg", ".pdf", ".png") and (w != sp or "svg" in formats)]
     if cfg["fold"]:
         g = fold_gif(net, pieces_land, t, out / f"{stem}_fold.gif", frames=int(cfg["fold"]["frames"]), seconds=float(cfg["fold"]["seconds"]),
                      size_px=int(cfg["fold"]["size_px"]))
+        written.append(g)
         files.append(g)
         report["fold"] = {"file": str(g), **cfg["fold"]}
-    report.update(layout={k: lay[k] for k in ("turn_deg", "north_off_deg", "band_mm")}, features=counts, km_per_cm_at_centre=round(km_cm, 1))
-    findings = list(plan.findings) + findings
-    findings = [f for f in findings if f.get("id") not in ("MAP-CRS-001", "MAP-CRS-002")]       # the plan's lon/lat is this road's, not the map's
-    return {"id": plan.spec["id"], "stem": stem, "template": plan.tpl_name, "brand": plan.brand, "crs": f"polyhedral:{sol.name}",
-            "files": [str(f) for f in files], "findings": findings, "blocked": any(f.get("severity") == "BLOCK" for f in findings),
-            "polyhedral": report, "svg_bytes": len(svg.encode("utf-8"))}
+    state["files"] = [str(f) for f in files]
+    return done()
+
+
+def _reads_one_projection(f: dict) -> bool:
+    """A finding of the frame-reading checks, which a net cannot answer (NET_SKIPPED): the plan's lon/lat frame is this road's stand-in."""
+    msg = str(f.get("message") or "")
+    if f.get("id") == "MAP-CART-009":                     # the data against the frame
+        return True
+    if f.get("id") in ("MAP-CART-020", "MAP-CART-021"):   # north arrow and scale bar hidden: MAP-POLY-004 says it for a net
+        return True
+    return f.get("id") == "MAP-CART-011" and "scale" in msg
 
 
 def main(argv=None) -> int:
@@ -578,18 +773,20 @@ def main(argv=None) -> int:
         p.add_argument("--out", required=True)
         p.add_argument("--formats", default="")
         p.add_argument("--frames", type=int, default=FOLD_DEFAULT["frames"])
+        p.add_argument("--strict", action="store_true", help="5.24.0: a blocked build leaves no files behind (its record still says why)")
     a = ap.parse_args(argv)
     import map_plan as mp
     try:
         if a.cmd == "fold":
-            res = build(a.spec, a.out, ["svg"], fold_frames=a.frames)
+            res = build(a.spec, a.out, ["svg"], fold_frames=a.frames, strict=a.strict)
         else:
-            res = build(a.spec, a.out, [f for f in a.formats.split(",") if f] or None)
+            res = build(a.spec, a.out, [f for f in a.formats.split(",") if f] or None, strict=a.strict)
     except (mp.PlanError, ph.PolyError) as ex:
         print(f"polyhedral_map: {ex}", file=sys.stderr)
         return gc.EXIT_LINT
-    res.pop("_net", None)
-    print(json.dumps(res, indent=2, default=str))
+    print(json.dumps({k: v for k, v in res.items() if not str(k).startswith("_")}, indent=2, default=str))
+    if res.get("_result_path"):                           # 5.24.0: the record every builder leaves (deliver.finish), named for the road
+        print(f"result file: {res['_result_path']}", file=sys.stderr)
     return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
 
 

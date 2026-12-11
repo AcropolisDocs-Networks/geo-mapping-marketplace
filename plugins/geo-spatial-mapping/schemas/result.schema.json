@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acropolisdocs.com/schemas/geo-mapping/result.schema.json",
+  "title": "Result record, one per deliverable (5.24.0; docs/spec-one-contract-2026-12-09.md, section 4.3)",
+  "description": "Written beside a deliverable's files as <stem>.result.json (a draft's as <stem>_draft.result.json) by scripts/deliver.py for every builder. The hand-off hook, the road (gmap.py), the map trace and the release checks read it. A builder may add keys of its own; the keys here mean the same thing for every kind.",
+  "type": "object",
+  "required": ["result_version", "kind", "stem", "files", "blocked", "findings", "checks"],
+  "properties": {
+    "result_version": {"const": 1},
+    "kind": {"type": "string", "description": "a kind of data/deliverables.yaml: map, web, sheet, atlas, video.tour, slides, export.picture, ..."},
+    "job": {"type": ["string", "null"], "description": "the road job the deliverable belongs to, when there is one"},
+    "id": {"type": ["string", "null"]},
+    "stem": {"type": "string", "minLength": 1},
+    "spec": {"type": ["string", "null"], "description": "the MapSpec (or SheetSpec, views file, story file) it was built from"},
+    "at": {"type": "string"},
+    "draft": {"type": "boolean"},
+    "files": {"type": "array", "items": {"type": "string"}},
+    "file_hashes": {"type": "object", "additionalProperties": {"type": "string"}, "description": "file name -> the first 16 hex characters of its sha256, so a copy is matched to its record"},
+    "blocked": {"type": "boolean"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "message"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^MAP-[A-Z0-9]+-[0-9]{3}$"},
+          "severity": {"enum": ["BLOCK", "WARN", "INFO"]},
+          "message": {"type": "string"},
+          "detail": {}
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "description": "the ledger: each lint family the builder ran, skipped or could not run",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["state"],
+        "properties": {
+          "state": {"enum": ["ran", "skipped", "crashed"]},
+          "findings": {"type": "integer", "minimum": 0},
+          "why": {"type": "string"}
+        }
+      }
+    },
+    "not_applicable": {
+      "type": "object",
+      "required": ["count", "ids"],
+      "properties": {"count": {"type": "integer"}, "ids": {"type": "array", "items": {"type": "string"}}, "why": {"type": "string"}}
+    },
+    "deviations": {
+      "type": ["object", "null"],
+      "description": "the MapSpec against the standing defaults (data/policy.yaml): counts, what was put back, what the intent set",
+      "properties": {
+        "line": {"type": "string"},
+        "counts": {"type": ["object", "null"]},
+        "reverted": {"type": "array"},
+        "intent_set": {"type": "array"}
+      }
+    },
+    "readings": {
+      "type": "object",
+      "description": "the finished deliverable measured as a picture (gmap.py build): values, the flags past their line, the picture measured, and `partial` when the medium has no plugin SVG",
+      "properties": {
+        "values": {"type": "object"},
+        "flags": {"type": "array", "items": {"type": "string"}},
+        "picture": {"type": "string"},
+        "partial": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "description": "the grade step's verdict (gmap.py grade): graded or not and why, first-run and shipped numbers, the statement a map below the floor ships with",
+      "required": ["graded"],
+      "properties": {
+        "graded": {"type": "boolean"},
+        "why_not": {"type": ["string", "null"]},
+        "floor_met": {"type": ["boolean", "null"]},
+        "first_run": {"type": ["object", "null"]},
+        "shipped": {"type": ["object", "null"]},
+        "stop": {"type": ["string", "null"]},
+        "statement": {"type": ["string", "null"]},
+        "repairs": {"type": ["array", "null"]},
+        "graded_reads": {"type": ["integer", "null"]},
+        "picture_sha": {"type": ["string", "null"]},
+        "of": {"type": ["string", "null"], "description": "when this deliverable carries another's grade (a new DPI of the graded picture): that deliverable's record"},
+        "rubric_version": {"type": ["string", "null"]}
+      }
+    },
+    "provenance": {"type": ["string", "null"]},
+    "terms": {"type": ["object", "null"]}
+  },
+  "additionalProperties": true
+}

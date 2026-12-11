@@ -24,7 +24,7 @@ focus: {mask: auto, lift: true}    # auto: a choropleth or grid fades the land a
 message: "Water makes up a small share of Arizona county area, highest along the Colorado River."
 audience: external                 # any | internal | external | regulatory; who sees the map (default external, the safe assumption)
 task: [market-rollup]              # optional: what the map is for; the library warns when a layer says it is a poor fit
-extent: {mode: fit_layers, padding_pct: 6}
+extent: {mode: fit_layers, padding_pct: 5}   # 5 is the print default, 6 a page's (policy.yaml values.extent); leave it out to take the default
 basemap: {provider: bundled}       # or none; streets or terrain: {provider: carto-positron, style: light_all} after the `basemap-render` module's steps have prepared the tiles;
                                    # your own vector tile file as the ground, nothing to prepare: {provider: pmtiles, source: pmtiles:FILE}
                                    # 1.21.0: bundled: none (a bare page: no land, water, boundary lines or context pack) | land (no boundary lines) | full
@@ -33,7 +33,7 @@ layers:
     source: {type: ref, id: ref.boundary.us.county.cb}       # or {type: file, path: data.gpkg, layer: counties}
     role: choropleth
     value_field: water_share_pct
-    classification: {method: jenks, classes: 5, rounding: nice}   # quantile (equal_count) | equal_interval | pretty (rounded) | geometric | jenks | std_dev | log | head_tail | manual | categorical; rounding: nice (default) | none | a number
+    classification: {method: jenks, classes: 5, rounding: nice}   # auto (the default: one rule picks jenks, quantile or one class per value, and classes: auto five, four or three by the count of areas) | quantile (equal_count) | equal_interval | pretty (rounded) | geometric | jenks | std_dev | log | head_tail | manual | categorical; rounding: nice (default) | none | a number
     legend: {title: "Water share of area (%)"}
     # a library layer needs no provenance block: the entry supplies source, license and vintage
 labels:
@@ -61,8 +61,8 @@ Each note says what a key does. The version that added it is in the plugin's cha
 - crs.clip_to: auto | frame | hemisphere | none. A projection with a far side (two-point equidistant, orthographic, azimuthal) folds long lines back across the map; auto (default) cuts them where they jump and clips them to the frame. A layer's fit: false keeps it out of the frame (every layer fit: false is a PlanError). A ring round a pole in a projected crs.display is drawn whole (MAP-DATA-009 INFO)
 - change a MapSpec with map_restyle.py --set (or gmap_common.dump_mapspec): plain PyYAML writes on: back as true: (read as on again since 1.13.0)
 
-<!-- for: choropleth, comparison, coverage, access -->
-### Classed areas (choropleth, comparison, coverage, access)
+<!-- for: choropleth, comparison, coverage, access, reference -->
+### Classed areas (choropleth, comparison, coverage, access, reference)
 
 - a layer's highlight: auto writes the highlight the message implies (values it names, "top 5", "cheapest" or "highest" of a classed number); extent: {mode: fit_message} frames what the message names (its highlighted features when it has them), the rest as surroundings (padding_pct default 14); elements.legend: {direct: auto} names lines and categories on the map and takes them out of the key (a layer's legend: {direct: true | false} decides for it); legend: {counts: bars | numbers} on a classed layer (or elements.legend.counts for all) draws the features per class beside each class; build_map.py --draft writes <stem>_draft.png and <stem>_mute.png only; the message-check module has the loop and the MAP-STORY findings
 - a line layer's symbol.opacity (the layer as one see-through group: crossings of one class do not darken) and symbol.stroke_opacity (each stroke's own); a class of a line layer keyed as a line (legend.swatch: line) is at least 1.0 mm wide
@@ -79,7 +79,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 - elements.detail: {on: true, layer: id, where: {field: value} | bbox: [w, s, e, n] | subject: true, title, position: lower-left, w_mm: 70, pad: 0.25}: a detail inset: the same layers drawn closer in a corner, with its own scale bar and its window outlined on the map (for a subject that is small in a frame that has to stay wide). The locator (inset_map) says where the map is; the detail says what is at one spot on it
 - elements.detail takes layers: [ids, or inline layers], opacity, basemap: {...} and width: legend (as wide as the legend)
 
-<!-- for: terrain, art -->
+<!-- for: terrain, art, imagery -->
 ### Relief, rasters and sections
 
 - Symbols: a role: polygons layer with no fill (or symbol: {fill: none}) is an outline: no fill, its edge in the next palette color at 0.4 mm, so relief and context show through (1.2.0). Color it with symbol: {fill: "@brand.categorical.2", opacity: 0.4} (inside symbol, not at the layer's top level); symbol.stroke names the edge (drawn at full strength even in the fill's color), symbol.stroke_opacity its strength, symbol.dash: dashed | dotted | [1.2, 0.8] dashes it (a tribal or planning boundary), and the legend swatch shows the same. A point layer with symbol: {shape: none} draws only its labels (names at chosen spots; no legend entry)
@@ -101,6 +101,22 @@ Each note says what a key does. The version that added it is in the plugin's cha
 ### Stories
 
 - story: {claim, beats: [{role, title, say, figure, show: {view, focus, highlight, layers, time, marks}, hold}], counters, outputs}: one story, many formats (the map-story skill and the story-beats module; scripts/story.py plan | build). A map without it is a single map, as before
+
+<!-- for: imagery -->
+### Pictures of the ground (imagery)
+
+- the picture is a `role: raster` layer, usually a library entry read for the map's window (`source: {type: ref, id: ...}` for land cover, a satellite or aerial picture, night lights); it is drawn as itself and never shaded as relief
+- land cover: `raster: {ramp: categorical}` keeps the producer's classes, names and colours (`colors: publisher`, the default; `brand` for the brand's); `raster.groups: [{label, classes}]` merges classes into the few the message needs (`classes: rest` for the others)
+- a satellite or aerial picture: `raster.rgb: true` (or three band numbers, `[4, 3, 2]`) draws the bands as colour with no ramp and no legend; `raster.treatment: natural` keeps its own colours (auto mutes a picture that is ground under other layers)
+- night lights and other counts: `raster: {ramp: sequential, stretch: log}` for a skewed count; `vmin`, `vmax` fix the range
+- the date: a picture is of one time and one sensor; name its date or season and its source in the subtitle or the source line. One picture per period is an atlas by time (`map-atlas`, `imagery.py series`)
+
+<!-- for: reference -->
+### Reference maps (reference)
+
+- one colour per holder: `classification: {method: categorical}` on the holder's name field, the holders the message names first (`highlight: {column: NAME, in: [...]}`), the rest kept quiet (`rest: neutral` in the same block)
+- the names are the map's content: `labels: [{layer, field, fit: area}]` sets each holder's name inside its area; `names.places` (`capitals`, `major`, `all`) sets how many towns are named, `names.marine: auto` names the seas
+- a map of a past year states its year (title or subtitle) and draws no modern towns unless asked: `names: {on: false}` with the period's own towns as a points layer
 
 <!-- for: all -->
 
@@ -124,8 +140,8 @@ outcome: explain                   # what the map is for: explain | compare | lo
 ```
 
 `intent` (5.0.0) names the kind of map in one word, so the switches that belong together move together: `site-map`, `choropleth`,
-`network`, `terrain`, `transit`, `coverage`, `comparison`, `story`, `explore`, `art`, `cartogram`, `imagery`, `flow`, `schematic`,
-`space-time-cube` (`gmap.py intents`). `imagery`
+`network`, `terrain`, `transit`, `coverage`, `comparison`, `access`, `story`, `explore`, `art`, `cartogram`, `imagery`, `reference`, `flow`,
+`schematic`, `space-time-cube` (`gmap.py intents`). `imagery`
 (5.22.0) is a map whose subject is a picture of the ground: land cover classes, a satellite or aerial picture, night lights, drawn as
 itself (never shaded as relief); the brief's words take the land-cover, satellite-imagery or night-lights need. What an intent sets counts as
 explained (`art` turns the names, the context, the bundled ground, the legend, the scale bar, the north arrow and the locator off, and
@@ -284,7 +300,7 @@ On a light ground (the paper packs, a light theme) the glow is dropped with MAP-
 web page draws the glow as MapLibre `circle-blur` and `line-blur` layers or Leaflet stacked paths; the event video draws it under each event;
 the draw-on video draws it with its layer. `ref.map-type.firefly`.
 
-<!-- for: art, choropleth, explore -->
+<!-- for: art, choropleth, explore, reference -->
 **Names that fill their area (5.23.0): `labels: [{layer, field, fit: area, size_by}]`.** One name per area, set as large as the area holds along
 its long axis (`max_size`, default 60 pt), turned to that axis and kept upright (a level name wins when it is nearly as large), checked inside the
 shape; `size_by: <count column>` sets every name on one scale, by the square root of its value against the largest (so a size is a value), and
@@ -330,7 +346,7 @@ labels: [{layer: stops, field: name}]
 
 <!-- for: space-time-cube, explore, comparison -->
 **A space-time cube stacks a hexbin by period: `op: space_time_bins` with `intent: space-time-cube`.** Events with a time (`time_field`) are
-counted in H3 hexagons at one resolution (or `grid: square` with `size`) for each `unit` (hour, day, week, month, quarter, year; `auto` takes
+counted in H3 hexagons at one resolution (or a square grid: the op's `grid` set to `square`, with `size`) for each `unit` (hour, day, week, month, quarter, year; `auto` takes
 the finest with at most 60 periods), every period from the first to the last a slice; `value` with `agg` (sum, mean, median, max, min) in
 place of the count. Each row is a cell in a period with `stc_value` (the colour), `stc_start`, `stc_label` and its slab (`stc_base_m`,
 `stc_top_m`, `stc_at_m`, `slab_m` high, auto about 0.6 times the data's width over the periods). On the web page the layer is drawn as slabs on
@@ -397,7 +413,7 @@ areas per cell is a WARN (MAP-CART-018); when the dark theme's grid is too close
       y: {field: income_k, title: "Median household income ($k)", method: quantile}
 ```
 
-<!-- for: choropleth, comparison, coverage, access, network, site-map -->
+<!-- for: choropleth, comparison, coverage, access, network, site-map, reference -->
 **Other classed looks.** `classification: {method: log}` gives classes of equal ratio (values above zero only) and `head_tail` follows a heavy
 tail (a few very large values: the class count comes from the data, `classes` is the most). A classed lines layer is keyed with line samples; add
 `symbol: {graduated: true}` to draw its classes as wider lines in one colour (`widths_mm: [...]` sets them; MAP-CART-019 checks they can be told
@@ -412,7 +428,7 @@ on a polygon layer of service territories checks they tile the ground (`qa: {ter
 overlaps, gaps such as a city no territory covers, and a territory far sparser than the others (MAP-DATA-012). A layer with `time_field: on_air` (dates,
 years, months, quarters or named periods) can be made into one map per period with `map-atlas` (`by: time`); a single map of one period takes `time: {at: 2026-06}` on the layer (`cumulative: true` for everything up to it).
 
-<!-- for: terrain, art, site-map, coverage -->
+<!-- for: terrain, art, site-map, coverage, imagery -->
 **Rasters, relief and service pictures go on the map as layers too.** All four are read for the map's own window once its extent is known (the
 frame plus a margin, in the map's projection, at the export's pixel size, at most 4,096 px a side) and drawn as embedded pictures placed by their
 box; the build reads the network only for a DEM, a service picture or a population raster, caches each, and a second build is offline.
@@ -440,7 +456,7 @@ box; the build reads the network only for a DEM, a service picture or a populati
   Under antique and classical a cartogram or schematic map leaves the hill glyphs and water lining off (no true ground under it).
 - **Terrain as context**: `terrain: {on: true}` draws relief from the authoritative DEM for the place: USGS 3DEP inside the United States (public domain),
   the Copernicus DEM GLO-30 everywhere else (keyless, from the AWS Open Data bucket; up to 16 one-degree tiles whole and up to 400 as COG overviews,
-  GLO-90 where a 30 m tile is not public, its one-sentence notice printed for you), or `terrain: {source: dem.tif}`; `contours: {on: true}` adds contour lines. Terrain is off by default; `context: {preset: full}` on a
+  GLO-90 where a 30 m tile is not public, its one-sentence notice printed for you), or `terrain: {source: dem.tif}`; `terrain.contours: {on: true}` adds contour lines. Terrain is off by default; `context: {preset: full}` on a
   regional, metro or local sheet also brings it when the DEM can be had, and `context: {preset: terrain}` brings relief alone. A fetch that fails never
   stops the map: it is built without relief, with a note (MAP-TER-004).
 - **A WMS or ArcGIS picture as a print layer**: `role: raster` with `source: {type: service, mode: image, protocol: wms | arcgis, url, layers}`.
@@ -519,6 +535,28 @@ Mendoza]` (one per point of the line, or `{text, at: [lon, lat]}` items) names t
 `region: {place: "Gilbert, Arizona"}` is its Census place outline, not a circle.
 
 <!-- for: all -->
+Less common keys, one line each. `map_type` names the library map type the brief planned (`gmap.py brief --map-type`). `crs.datum_note`
+(at least 12 characters) acknowledges that the layers and the display CRS use different datums. `names.message_places` (default true)
+names the places the message names at any scale; `names.min_pop` keeps only places of at least that population on a local map.
+`terrain.resolution_m` is the DEM cell size to fetch (default: one output pixel, never finer than 10 m). `basemap.print_width_mm` is the
+width an inset's basemap prints at. A layer's `centroids: true` draws each area as a point inside it (symbols sized by value);
+`class_shapes` gives each class of a point layer its own shape; `keep_order: true` keeps a point layer at its place in the list (points
+are otherwise drawn last); `classification.keep_absent: true` keeps every category of `order` in the legend where no feature has it (an
+atlas's shared categories); `raster.classes_fixed: true` keeps the classes as given in every window (a camera tour); `raster.from_land:
+false` starts a sequential ramp at its own first colour, not the land's; `bivariate.swap_colors: true` puts the y hue on the x axis;
+`source.group_field` (an h3 source) is the column `h3.by` groups come from; `extrude: {floors_field, floor_m}` raises a block from its
+floor count, `extrude: {at_m, slab_m}` draws a slab at a height, and `extrude.lod_height` (`max`, the default, or `mean`) and `extrude.min_zoom`
+set a block's height and the lowest zoom that shows blocks. `source: {cds: {job, variable}}` reads a fetched Copernicus CDS job's
+variable as a raster. `classification.max_categories` is the most categories before the rest become one class. A web page's
+`popup_fields` lists the fields a layer's popup shows, `queryable: false` opens none, and `texture: true` says a layer is drawn as a
+texture on purpose; `home_addresses_reviewed: true` records that the person confirmed geocoded points are not private homes. The
+elements `neatline` (the line round the sheet) and `crs_note` (the projection line) take `on` like the others. `style_origin`
+(`file`, `style`, `server`, `layer`, `fetched_on`) records where an imported SLD style came from (written by `sld_import.py`; the
+provenance carries it). `webmap.fallbacks: {static_image: false, error_banners: false}` leaves out the page's still
+picture for a browser without WebGL and its error banners. `export.bleed_mm`, `export.crop_marks` and `export.outline_text` are the
+print-shop options (`map-pdf-publisher`). Written by the tools, never by hand: `extent.display_bbox` and `extent.fit_pan_mm` (a camera
+tour, an atlas or a sheet), `basemap.prepared_as` (an atlas's shared tiles).
+
 A `data step` script reads its files from the environment, never from paths typed into it: `GMAP_STEP_IN`, `GMAP_STEP_OUT` and
 `GMAP_STEP_SIDECAR` are JSON lists of absolute paths in the order given (`json.loads(os.environ["GMAP_STEP_OUT"])`). `--out FILE[:role]`
 names a drawn output (points, lines, polygons, raster, ...) and `--sidecar FILE` one that is not drawn (a stats JSON or CSV); each drawn file

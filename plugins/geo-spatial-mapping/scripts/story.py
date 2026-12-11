@@ -500,7 +500,8 @@ def _prepare(spec_path: Path):
     fs = lint(spec)
     if any(f["severity"] == "BLOCK" for f in fs):
         return spec, None, [], fs
-    plan = mp.prepare(str(spec_path), direct_labels=False)
+    import made
+    plan = mp.prepare(str(spec_path), direct_labels=False, spec_edit=made.rules_first())     # 5.24.0 (audit RM-06): the map's rules
     res, rfs = resolve(spec, plan)
     return spec, plan, res, fs + rfs
 
@@ -593,7 +594,10 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
     import pptx_adapter as pa
     import yaml
     out_dir = Path(out_dir)
-    work = out_dir / "beats"
+    # 5.24.0 (spec one-contract W6; audit BLD-25): each beat's MapSpec (and the copy the provenance record keeps beside a MapSpec) is a
+    # working file: it was written into the deliverable's own folder (out/slides/beats, with its .geo-mapping/mapspecs); it goes in the
+    # working folder now, where a later run finds it and nothing is handed over by mistake
+    work = gc.workdir(create=True) / "story" / str(spec.get("id") or "map") / "beats"
     work.mkdir(parents=True, exist_ok=True)
     fs: list[dict] = []
     deck: Path | None = None
@@ -601,6 +605,8 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
     # in the Cowork VM's view of a Windows folder deleting a file needs the person's yes, so unlinking the previous beat's deck crashed the slides
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="gmap-story-deck-"))
+    kept: dict = {"builds": [], "records": [], "plan": None, "footer": [], "svgs": []}      # 5.24.0: what the deck's record needs of the beats' builds
+    slides.last_build = kept
     for r in resolved:
         sp = copy.deepcopy(spec)
         atlas._abs_paths(sp, spec_path.parent)
@@ -615,6 +621,15 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
             fs.append(finding(getattr(ex, "fid", None) or "MAP-PPT-001", "BLOCK", f"beat {r['n']} ('{r['heading']}'): {ex}", {"beat": r["n"]}))
             break
         fs += [{**f, "beat": r["n"]} for f in res["findings"] if f["severity"] in ("BLOCK", "WARN")]
+        txt = res.pop("_text", None) or {}
+        b_ = txt.get("_build") or {}
+        kept["builds"].append({"checks": b_.get("checks") or {}})
+        kept["records"] += list(b_.get("records") or [])
+        kept["plan"] = kept["plan"] or b_.get("plan")
+        kept["footer"] = kept["footer"] or list(txt.get("footer") or [])
+        if b_.get("svg"):                                    # each slide's picture with its source lines, for the deck's terms register
+            import made
+            kept["svgs"].append(made.with_words(b_["svg"], list(txt.get("footer") or []), txt.get("label_color") or ""))
         if deck is not None:
             deck.unlink(missing_ok=True)
         deck = nxt
@@ -622,14 +637,31 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
         shutil.rmtree(tmp, ignore_errors=True)
         return None, fs
     final = out_dir / f"{spec.get('id') or 'map'}_story.pptx"
+    out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(str(deck), str(final))
     shutil.rmtree(tmp, ignore_errors=True)
     return str(final), fs
 
 
+# 5.24.0 (spec one-contract W2, W5): the kind of deliverable each output is, as data/deliverables.yaml names it. The video output is a
+# timeline and its captions, the input of the flythrough that flies the page; the flythrough writes that video's record.
+KIND_OF = {"web": "story.page", "carousel": "story.carousel", "sheet": "story.panels", "slides": "slides"}
+
+
 def build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | None = None, strict: bool = False) -> dict:
-    """Build the story's outputs. -> {claim, beats, outputs: {name: {files, findings, ...}}, findings, blocked, story_json}."""
+    """Build the story's outputs. -> {claim, beats, outputs: {name: {files, findings, ...}}, findings, blocked, story_json}.
+    5.24.0 (spec one-contract W2, W4, W5; audits RM-06, RM-09, RM-19, L-14): a story of a job's MapSpec is built with the job's rules, and
+    every output is a deliverable of its own kind with its own result record (the page, the carousel, each panel sheet, the deck), the job
+    told of each; the beats' words go through the voice rule."""
+    import made
+    with made.job_rules(spec_path):
+        return _build(spec_path, out_dir, only, brand=brand, strict=strict)
+
+
+def _build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | None = None, strict: bool = False) -> dict:
     import build_map
+    import deliver
+    import made
     import yaml
     spec_path = Path(spec_path).resolve()
     out = Path(out_dir)
@@ -643,14 +675,55 @@ def build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | Non
     n = len(res)
     per_beat: dict[int, dict] = {r["n"]: {} for r in res}
     stem = str(spec.get("id") or "map")
+    pol = made.rules_of(spec_path)
+    # what every output keeps of the story itself: the beats against each other (MAP-STORY-020 to 025, the `sequence` family) and the
+    # beats' words through the voice rule (audit L-14: a beat's line became a caption, a slide's subtitle and a carousel line unchecked)
+    said = [str(b.get(k) or "") for b in res for k in ("heading", "say")] + [str(result["claim"] or "")]
+    voice_checks = deliver.Checks()
+    voice_fs = made.words({"captions": [x for x in said if x.strip()]}, brand or getattr(_plan, "brand", None) or spec.get("brand"), checks=voice_checks)
+    result["findings"] += [f for f in voice_fs if f not in result["findings"]]
 
-    def note(name: str, files: list, findings: list, **more):
+    def finish_output(name: str, *, kind: str, stem_: str, out_dir_: Path, files: list, findings: list, builds: list, extra: dict | None = None,
+                      records: list | None = None, plan=None, shown: str = "", svg: str | None = None) -> dict:
+        """One output's record: the builds' ledgers, the story's own checks, the files read back, terms and provenance beside them."""
+        checks = deliver.Checks()
+        for b in builds:
+            made.take_ledger(checks, b)
+        checks.merge(voice_checks)
+        checks.ran("sequence", len(fs))
+        fs_ = list(made.carry(fs)) + list(findings) + [f for f in voice_fs if f not in findings]
+        for f_ in files:
+            p_ = Path(str(f_))
+            if p_.suffix.lower() in (".pptx", ".html", ".htm"):
+                fs_ += made.file_checks(p_, plan, checks=checks)
+        bes = {"terms": None, "provenance": None, "findings": []}
+        if files and records is not None:
+            bes = made.beside(out_dir_, stem_, records=records, plan=plan, shown=shown, svg=svg, deliverable=made.TERMS_AS.get(kind, "export"), title=result["claim"],
+                              audience=spec.get("audience"), checks=checks)
+            fs_ += bes["findings"]
+        rec = made.finish(kind, stem=stem_, out_dir=out_dir_, files=files, findings=fs_, checks=checks, spec_path=spec_path, pol=pol, strict=strict,
+                          extra={"id": stem, "story": name, "claim": result["claim"], "beats": n, "provenance": bes["provenance"],
+                                 "terms": bes["terms"], **(extra or {})},
+                          why_skipped=f"not run by the story's {name} for these files", tool="story")
+        return rec
+
+    def note(name: str, files: list, findings: list, record: dict | None = None, **more):
+        files = list((record or {}).get("files", files)) if record is not None else files
         result["outputs"][name] = {"files": [str(f) for f in files], "findings": findings, **more}
-        result["findings"] += [f for f in findings if f not in result["findings"]]
+        if record is not None:
+            result["outputs"][name].update({"kind": record.get("kind"), "blocked": bool(record.get("blocked")), "result_file": record.get("_result_path"),
+                                            "job": record.get("_job_lines") or []})
+            findings = record.get("findings") or findings
+            result["outputs"][name]["findings"] = findings
+        result["findings"] += [f for f in findings if f not in result["findings"] and f.get("severity") in ("BLOCK", "WARN", "INFO")]
 
     if "web" in outs:
-        r = build_map.build(str(spec_path), str(out / "web"), ["html"], brand=brand, strict=strict)
-        note("web", r["files"], r["findings"], chapters=((r.get("web") or {}).get("story") or {}).get("chapters"))
+        r = build_map.build(str(spec_path), str(out / "web"), ["html"], brand=brand, strict=strict, record=False)
+        page = next((f for f in r["files"] if f.endswith((".html", ".htm"))), None)
+        rec = finish_output("web", kind="story.page", stem_=r["stem"], out_dir_=out / "web", files=r["files"], findings=r["findings"], builds=[r],
+                            extra={"brand": r.get("brand"), "terms": r.get("terms"), "provenance": r.get("provenance"), "web": r.get("web")},
+                            plan=None)
+        note("web", r["files"], r["findings"], rec, chapters=((r.get("web") or {}).get("story") or {}).get("chapters"), page=page)
     if "video" in outs or "web" in outs:
         tl = timeline(res, counters=counters(spec))
         vdir = out / "video"
@@ -670,33 +743,55 @@ def build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | Non
             note("video", files, [], seconds=tl["duration"], keyframes=len(tl["keyframes"]), captions=len(tl["story"]),
                  next="map-run flythrough: the page, with --keyframes and --timeline on the timeline file")
     if "carousel" in outs:
-        files, cfs = [], []
+        files, cfs, builds, recs_c, svgs_c = [], [], [], [], []
         for r in res:
+            # each beat's picture is a part of the carousel, recorded once for the whole (record=False); its own findings are said with its number
             br = build_map.build(str(spec_path), str(out / "carousel"), ["png"], brand=brand, template="portrait-social", strict=strict,
-                                 spec_edit=beat_edit(spec, r, total=n, template="portrait-social"))
+                                 spec_edit=beat_edit(spec, r, total=n, template="portrait-social"), record=False, keep=True)
+            obj = br.pop("_objects", None) or {}
+            recs_c += list(obj.get("records") or [])
+            svgs_c.append(getattr(obj.get("rendered"), "svg", "") or "")
+            builds.append(br)
             png = [f for f in br["files"] if f.endswith(".png")]
             files += png
             per_beat[r["n"]]["carousel"] = png[0] if png else None
-            cfs += [{**f, "beat": r["n"]} for f in br["findings"] if f["severity"] in ("BLOCK", "WARN")]
-        note("carousel", files, cfs)
+            cfs += made.carry(br["findings"], label=f"[beat {r['n']}]", have=cfs, beat=r["n"])
+        rec = finish_output("carousel", kind="story.carousel", stem_=f"{stem}_carousel", out_dir_=out / "carousel", files=files, findings=cfs,
+                            builds=builds, records=recs_c, svg="".join(svgs_c), extra={"brand": (builds[0].get("brand") if builds else None)})
+        note("carousel", files, cfs, rec)
     if "sheet" in outs:
-        files, sfs = [], []
         (out / "sheet").mkdir(parents=True, exist_ok=True)
+        files_all, sfs_all, recs_s = [], [], []
         for sh in sheet_specs(spec_path, spec, res):
             sp = out / "sheet" / f"{sh['id']}.sheet.yaml"              # kept: the sheet can be rebuilt or edited by hand (its panels name the MapSpec by its full path)
             sp.write_text(yaml.safe_dump(sh, sort_keys=False, allow_unicode=True), encoding="utf-8")
-            sr = build_map.build(str(sp), str(out / "sheet"), ["svg", "pdf", "png"], brand=brand, strict=strict)
-            files += sr["files"]
-            sfs += [f for f in sr["findings"] if f["severity"] in ("BLOCK", "WARN")]
-        note("sheet", files, sfs)
+            sr = build_map.build(str(sp), str(out / "sheet"), ["svg", "pdf", "png"], brand=brand, strict=strict, record=False)
+            sfs = made.carry(sr["findings"])
+            rec = finish_output("sheet", kind="story.panels", stem_=str(sr.get("stem") or sh["id"]), out_dir_=out / "sheet", files=sr["files"],
+                                findings=sfs, builds=[sr], extra={"brand": sr.get("brand"), "sheet": str(sp), "terms": sr.get("terms"),
+                                                                  "provenance": sr.get("provenance")})
+            recs_s.append(rec)
+            files_all += rec["files"]
+            sfs_all += [f for f in rec["findings"] if f not in sfs_all]
+        note("sheet", files_all, sfs_all, None, records=[r_.get("_result_path") for r_ in recs_s])
+        if recs_s:
+            result["outputs"]["sheet"].update({"kind": "story.panels", "blocked": any(r_.get("blocked") for r_ in recs_s),
+                                               "result_file": recs_s[0].get("_result_path"), "job": [x for r_ in recs_s for x in r_.get("_job_lines") or []]})
     if "slides" in outs:
         deck, dfs = slides(spec_path, spec, res, out / "slides", brand=brand)
         for i, r in enumerate(res):
             per_beat[r["n"]]["slide"] = i + 1 if deck else None
-        note("slides", [deck] if deck else [], dfs)
+        rec = None
+        if deck:
+            built = getattr(slides, "last_build", None) or {}
+            rec = finish_output("slides", kind="slides", stem_=Path(deck).stem, out_dir_=out / "slides", files=[deck], findings=dfs,
+                                builds=built.get("builds") or [], records=built.get("records") or [], plan=built.get("plan"),
+                                shown="\n".join(built.get("footer") or []), svg="".join(built.get("svgs") or []) or None, extra={"slides": n})
+        note("slides", [deck] if deck else [], dfs, rec)
     for r in res:
         result["beats"].append({**{k: r[k] for k in ("n", "id", "role", "heading", "say", "figure", "bbox", "highlight", "highlighted", "seconds")}, "files": per_beat[r["n"]]})
     result["blocked"] = any(f["severity"] == "BLOCK" for f in result["findings"])
+    result["records"] = {k: v.get("result_file") for k, v in result["outputs"].items() if v.get("result_file")}
     sj = out / "story.json"
     sj.write_text(json.dumps({"story_version": 1, "map": spec.get("id"), "title": ((spec.get("elements") or {}).get("title") or {}).get("text"),
                               "claim": result["claim"], "beats": result["beats"],
@@ -713,6 +808,8 @@ def main(argv=None) -> int:
     ap.add_argument("--outputs", help=f"a comma list of {', '.join(OUTPUTS)} (default: the story's own outputs)")
     ap.add_argument("--brand")
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--digest", action="store_true", help="5.24.0: print each output in at most 25 lines, the last one `result file: <path>` "
+                                                          "of the last output built, in place of the whole report (story.json and the records keep it)")
     a = ap.parse_args(argv)
     import map_plan as mp
     try:
@@ -734,7 +831,19 @@ def main(argv=None) -> int:
     except mp.PlanError as ex:
         print(f"story: {ex}", file=sys.stderr)
         return ex.code
+    recs = [v.get("result_file") for v in (res.get("outputs") or {}).values() if v.get("result_file")]
+    if a.op == "build" and a.digest:
+        import deliver
+        for rp in recs:
+            doc = deliver.read_record(rp) or {}
+            print("\n".join(deliver.digest_lines(doc, rp)))
+        if not recs:
+            print(f"story: nothing built ({len(res.get('findings') or [])} finding(s)); " + "; ".join(
+                f"{f.get('id')} {f.get('severity')}: {str(f.get('message'))[:160]}" for f in (res.get("findings") or []) if f.get("severity") == "BLOCK")[:600])
+        return gc.EXIT_LINT if res.get("blocked") else gc.EXIT_OK
     print(json.dumps(res, indent=2, default=str))
+    for rp in recs:                                    # 5.24.0: each output's record, as build_map.py says its own (stderr: the JSON stays whole)
+        print(f"result file: {rp}", file=sys.stderr)
     return gc.EXIT_LINT if res.get("blocked") else gc.EXIT_OK
 
 

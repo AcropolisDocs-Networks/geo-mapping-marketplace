@@ -26,7 +26,6 @@ import gmap_common as gc  # noqa: E402
 SEV_ORDER = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 NULL_RATIO_WARN = 0.05
 REPAIR_AREA_BLOCK = 0.01          # a repair that changes area by more than 1 percent blocks (MAP-DATA-002)
-JOIN_MATCH_MIN = 0.95
 SIZE_FEATURES_WARN = 100_000
 SIZE_VERTICES_WARN = 2_000_000
 AREA_BASED_TYPES = {"choropleth", "density", "dasymetric", "hexbin-density", "cartogram"}
@@ -187,27 +186,8 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
     return out
 
 
-def check_join(left, right, key_left: str, key_right: str | None = None, threshold: float = JOIN_MATCH_MIN, override: bool = False) -> tuple[list[dict], dict]:
-    """Join integrity (MAP-DATA-006). Keys are compared as stripped strings so '04013' and 4013 are not silently merged."""
-    key_right = key_right or key_left
-    for df, k, nm in ((left, key_left, "left"), (right, key_right, "right")):
-        if k not in df.columns:
-            return [finding("MAP-DATA-006", "BLOCK", f"the {nm} table has no column '{k}'")], {}
-    lk = left[key_left].astype(str).str.strip()
-    rk = set(right[key_right].astype(str).str.strip())
-    matched = lk.isin(rk)
-    rate = float(matched.mean()) if len(lk) else 1.0
-    unmatched = lk[~matched].unique().tolist()
-    stats = {"left_rows": len(left), "matched": int(matched.sum()), "unmatched": int((~matched).sum()), "match_rate": rate,
-             "unmatched_keys_sample": unmatched[:20],
-             "right_only": len(rk - set(lk))}
-    if rate < threshold:
-        sev = "WARN" if override else "BLOCK"
-        return [finding("MAP-DATA-006", sev, f"only {rate * 100:.1f} percent of rows matched on '{key_left}' ({stats['unmatched']} unmatched; first: {unmatched[:5]}); the threshold is {threshold * 100:.0f} percent"
-                        + (" (overridden)" if override else ""), stats)], stats
-    if stats["unmatched"]:
-        return [finding("MAP-DATA-006", "INFO", f"{stats['unmatched']} row(s) did not match on '{key_left}' (match rate {rate * 100:.1f} percent)", stats)], stats
-    return [], stats
+# 5.24.0 (spec one-contract W5; audits L-06, TG-09): check_join (rule 006 of this lint, a BLOCK under a 95 percent match rate) had no caller
+# but its tests. A table is joined by table_join.py, which says what matched under MAP-JOIN-001, 003 and 004; the function and its id are retired.
 
 
 def check_encoding(gdf, cpg_found: bool | None = None) -> list[dict]:
@@ -377,10 +357,7 @@ def check_zm(gdf) -> list[dict]:
     return []
 
 
-def check_field_mapping(field_map: dict | None) -> list[dict]:
-    if field_map:
-        return [finding("MAP-DATA-011", "INFO", f"{len(field_map)} field name(s) were shortened for the shapefile (10 characters)", field_map)]
-    return []
+# 5.24.0 (audits L-06, TG-09): check_field_mapping had no caller but its test; MAP-DATA-011 is raised where a shapefile is written (geo_io).
 
 
 TERRITORY_OVERLAP_SHARE = 0.01      # two territories overlapping more than this share of the smaller one

@@ -12,6 +12,13 @@ sources, licenses and join keys. The open-data catalogs come second (`geo-catalo
 in one call, each result with its license and route). The web is the last fallback, and what it finds is reported as a **find record**,
 never used silently.
 
+**On a map job the source sheet comes first.** `gmap.py sources` lists every library source for each need of the brief, with licence, key
+and route, already held to the map's audience (`--search` adds the catalogs' candidates). Take the source there, so the job records it and
+the build credits it: `gmap.py choose <need> <entry id> --why "<one phrase>"` for a library entry; `gmap.py take <need> c<N>
+--confirm-host <host>` for a catalog find; `gmap.py data file <name> --path FILE --source "..." --license "..."` for a file from the web
+or the person; `gmap.py data add <need> --file FILE` for a file a data tool fetched for the chosen entry. Use the commands below to answer
+a question about data when no map is being made, or when the sheet has no fit.
+
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
@@ -61,7 +68,8 @@ python3 "$GMAP_ROOT/scripts/modules.py" read geo-catalog-search        # any mod
    map's window takes the country under its centre (a Lagos window chooses world entries and Nigerian ones, never a US-only entry).
    Levels: `admin0` to `admin4` are the international names and match the older ones (`admin1` = `state`, `admin2` = `county`,
    `admin3` = `county-subdivision`); the country's own word for each is in `data/countries.yaml` (region, prefecture, province, ...).
-2. **Ask the library.** `select` returns the best entry, the runners-up and, for each, why it ranked where it did. Exit 4 means
+2. **Ask the library.** `select` returns the best entry, the runners-up and, for each, why it ranked where it did (on a job the sheet's
+   own ranking and gates decide: choose from it). Exit 4 means
    "no reference entry fits"; exit 2 means a word is not in the vocabulary (the message lists the valid terms).
    Tell the person which entry fits and how it arrives (bundled, downloaded on first use, a service, or a file they supply).
    A `service` entry names a shipped profile (`delivery.profile`, such as `hifld-geoplatform`, `fema-nfhl`, `tigerweb`) and a layer:
@@ -85,7 +93,8 @@ python3 "$GMAP_ROOT/scripts/modules.py" read geo-catalog-search        # any mod
    been read); open that page to fill in the resolution and the data's own vintage before presenting it. A service address in a result is never
    queried from here: `geo-service-explore` with `url=` does that after the person confirms the host.
 5. **Still no fit: search the web.** See the recipe below. Only the publisher's own pages count as a source.
-6. **Report.** A fit: the entry id, vintage, license and a ready-to-paste `source: {type: ref, id: ...}` layer. No fit: the find record.
+6. **Report.** A fit: the entry id, vintage and license, and how it comes in: on a job `gmap.py choose <need> <entry id>` (a MapSpec
+   written by hand takes `source: {type: ref, id: ...}`). No fit: the find record.
 
 ## Web search recipe (only when the library and the catalogs have no fit)
 
@@ -105,8 +114,8 @@ presenting it; fix every BLOCK. A WARN (a host that does not look like the publi
 ## Tell the person
 
 Lead with the answer: the entry to use, or the dataset found. Then the license in plain words (can it go on a client slide? can it be
-shared?), the vintage, and how to get it. One next step: build the map with it, or, for a web find, bring the file in as a user layer
-(`geo-inspect` then `map-create`). A find worth keeping becomes a local draft library entry once its file is on disk: `/geo-spatial-mapping:reference-curate`
+shared?), the vintage, and how to get it. One next step: build the map with it (`map-create`: the source is chosen on its sheet), or,
+for a web find, bring the file in (`geo-inspect`, then on the job `gmap.py data file`). A find worth keeping becomes a local draft library entry once its file is on disk: `/geo-spatial-mapping:reference-curate`
 (`ref_library.py add --file FILE`) reads what it can verify, asks for the rest, and writes the draft into the local overlay. Offer that as the
 second step, not the first; a draft is never chosen for a map until the person activates it.
 

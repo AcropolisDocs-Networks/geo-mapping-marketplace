@@ -47,10 +47,7 @@ class StyleError(Exception):
 
 
 def finding(fid: str, sev: str, msg: str, detail=None) -> dict:
-    d = {"id": fid, "severity": sev, "message": msg}
-    if detail is not None:
-        d["detail"] = detail
-    return d
+    return {"id": fid, "severity": sev, "message": msg, "detail": detail}     # 5.24.0 (audit L-17): one shape, detail always there
 
 
 @dataclass
@@ -268,7 +265,7 @@ def mode_tokens(style: Style, brand_tokens_modes: dict, mode: str) -> dict:
 
 DARK_MODE = "screen"            # the brand pack's dark theme (map_plan.THEME_MODES: dark is screen)
 DARK_GROUND_MIN_L = 0.16        # 5.23.0: the OKLab lightness a dark ground never goes under: a very dark grey, never black
-DARK_WATER_DE = 10.0            # 5.23.0: water at least this far (CIELAB delta E) from a dark land and page (MAP-A11Y-006)
+DARK_WATER_DE = __import__("limits").get("dark_water_delta_e_min")   # 5.24.0 (L-13): data/limits.yaml;            # 5.23.0: water at least this far (CIELAB delta E) from a dark land and page (MAP-A11Y-006)
 
 
 def dark_ground(style) -> bool:
@@ -417,6 +414,9 @@ def derive_tokens(t: dict, d: dict, mode: str = "print") -> dict:
             if L < DARK_GROUND_MIN_L:
                 out[key] = cl.from_oklab(DARK_GROUND_MIN_L, a, b)
         out["label_halo"] = out["background"]
+        # 5.24.0: the data glows, so a classed ramp runs from near the ground up to light (the dark look's order); it ran light to dark as
+        # on paper, and the highest class of a choropleth sank into the night ground
+        out["_ramp"] = "flip"
         if isinstance(out.get("water"), str):
             out["water"] = dark_water(t.get("water") or out["water"], out["land"], out["background"])
         if isinstance(out.get("categorical"), list) and floor is not None:

@@ -8,7 +8,8 @@ description: >
 # map-story
 
 One story, many formats (2.0.0). A map makes one claim; a story makes it in steps. The claim and its beats are written once, in a `story:`
-block of the MapSpec, and every format is made from them. A single map does not need this skill: use `map-create`.
+block of the MapSpec, and every format is made from them. A single map does not need this skill: use `map-create`. **Every story output is
+made on the map's job** (`gmap.py make`), so it is built under the job's rules, recorded with its kind and graded before hand-over.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -16,9 +17,12 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/lints/mapspec_lint.py" map.yaml
-python3 "$GMAP_ROOT/scripts/story.py" plan map.yaml                                  # the beats as resolved, and what each output builds
-python3 "$GMAP_ROOT/scripts/story.py" build map.yaml --out out [--outputs web,sheet,carousel,slides,video]
+python3 "$GMAP_ROOT/scripts/gmap.py" check                                           # every problem of the job's MapSpec and its story: block
+python3 "$GMAP_ROOT/scripts/story.py" plan map.yaml                                  # the beats as resolved, and what each output builds; writes nothing
+python3 "$GMAP_ROOT/scripts/gmap.py" make story.panels                              # the panel sheet from the job's story: block; also story.page, story.carousel
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.story -- --timeline T.yaml           # a story video: its story lines, counters and events over the map
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of story.panels                         # fresh agents read it; one grade for each output handed over
+python3 "$GMAP_ROOT/scripts/gmap.py" review                                          # every deliverable of the job, its checks and its grade
 ```
 
 ## Your own settings in a Cowork session (3.7.0)
@@ -48,7 +52,7 @@ python3 "$GMAP_ROOT/scripts/modules.py" read story-beats        # any module in 
 ## Order of work
 
 **The same road as every map (5.0.0).** Gather the request as `map-create` does: `gmap.py brief` (intent `story`), `sources` and `choose`,
-`data`, `compose` (the defaults stay unwritten). Finish the single map (`gmap.py draft`, `build`), then tell it in beats as below.
+`data`, `compose` (the defaults stay unwritten). Finish the single map (`gmap.py draft`, `build`, `grade`), then tell it in beats as below.
 
 1. **The map first.** A story is built on a finished map. If there is none, make it with `map-create` (and `webmap-create` for a page) and
    pass its message check: a beat cannot rescue a map that needs explaining.
@@ -63,31 +67,37 @@ python3 "$GMAP_ROOT/scripts/modules.py" read story-beats        # any module in 
    A beat's line (`say`) is a caption: 84 characters or fewer, one fact, and it may state a finding. Its key number goes in `figure`. The
    map's title does not change from beat to beat and stays subject-led. A beat can point (`show.marks`: a ring, an arrow, a bracket), and
    a number that runs through the video is a `story.counters` entry read from the data, never typed.
-4. **Write the block** (read `story-beats` first), lint the MapSpec, then `story.py plan`. Read back each beat's `highlighted` count and
+4. **Write the block** in the job's MapSpec (read `story-beats` first), `gmap.py check`, then `story.py plan`. Read back each beat's `highlighted` count and
    `bbox`: a beat that highlights nothing (MAP-STORY-024) or repeats the beat before it (MAP-STORY-025) is fixed here, before anything is built.
 5. **Say the cost, then build.** The plan's `map_builds` is the number of maps the outputs draw (a page counts its chapters' print
-   pictures). Say it in one line ("4 beats, 3 outputs, 13 map builds"); over 20, ask before building. Then `story.py build`.
-6. **Look at what was made**: open the sheet's PNG (the whole story on one page) and two of the carousel pictures. Each beat should read
-   without its caption; if it does not, change its `show`, not its words.
-7. **The video** is a second step, through `/geo-spatial-mapping:map-run flythrough` on the page the story built, with `--keyframes` and
-   `--timeline` on `video/<id>_timeline.yaml`: a draft first, the final after the person has looked. The camera and the caption times in
-   that file come from the beats; do not type them. `--audio FILE` lays the person's own narration under it; `<id>.srt` and `<id>.vtt`
-   are written beside it.
+   pictures). Say it in one line ("4 beats, 3 outputs, 13 map builds"); over 20, ask before building. Then one `gmap.py make <kind> --
+   map.yaml` for each output asked for (the kinds are in the table below).
+6. **Look, then grade.** Open the sheet's PNG (the whole story on one page) and two of the carousel pictures. Each beat should read
+   without its caption; if it does not, change its `show`, not its words, and make it again. Then `gmap.py grade --of <kind>` for each
+   output: every read is a fresh agent's, never yours. With no way to start one: `gmap.py grade --of <kind> --none`, and say at hand-over
+   that the output was not graded.
+7. **The video** is a second step. `gmap.py make video.story -- map.yaml` writes `video/<id>_timeline.yaml` (the camera and the caption
+   times come from the beats; do not type them) with `<id>.srt` and `<id>.vtt`. `gmap.py make video.flythrough -- --keyframes
+   video/<id>_timeline.yaml --timeline video/<id>_timeline.yaml` then flies the job's page: a draft first, `--quality final` after the
+   person has looked; `--audio FILE` lays their own narration under it. A page that has no job is flown by the `flythrough` pipeline of
+   `/geo-spatial-mapping:map-run`, after its cost is confirmed (there the two files are `--option keyframes=FILE --option timeline=FILE`).
    5.13.0: a zoom tour over the print map (a city's street network, which a web page cannot show below zoom 14) takes a views file
-   instead: `map_export.py --animate --spec map.yaml --views views.yaml` (module `export-animation-profile`): stops, holds, captions by view
-   and a chart lit by view, with the furniture drawn once.
+   instead: `gmap.py make video.tour -- views.yaml` (module `export-animation-profile`): stops, holds, captions by view and a chart lit
+   by view, with the furniture drawn once.
 
-## What the build makes
+## What each kind makes
 
-| Output | Files | From each beat |
+| `gmap.py make` kind | Files | From each beat |
 |---|---|---|
-| `web` | `web/<name>.html` | a chapter: its heading, its line, its view, its layers, and its highlight drawn by the page |
-| `video` | `video/<id>_timeline.yaml`, `.srt`, `.vtt` | a camera keyframe at its view, held for its line's reading time |
-| `sheet` | `sheet/<name>.svg`, `.pdf`, `.png` | a numbered panel with its caption; six to a sheet |
-| `carousel` | `carousel/<name>-NN_portrait-social.png` | one picture, 1080 x 1350: the line as the subtitle, "N of M" in the tagline |
-| `slides` | `slides/<id>_story.pptx` | one slide: the map as a picture, the title, the line and the key as editable shapes |
+| `story.page` | `web/<name>.html` | a chapter: its heading, its line, its view, its layers, and its highlight drawn by the page |
+| `video.story` | `video/<id>_timeline.yaml`, `.srt`, `.vtt` | a camera keyframe at its view, held for its line's reading time |
+| `story.panels` | `sheet/<name>.svg`, `.pdf`, `.png` | a numbered panel with its caption; six to a sheet |
+| `story.carousel` | `carousel/<name>-NN_portrait-social.png` | one picture, 1080 x 1350: the line as the subtitle, "N of M" in the tagline |
 
-`story.json` lists the claim, the beats and each beat's files, for whoever places them in an article.
+`story.json` lists the claim, the beats and each beat's files, for whoever places them in an article. One slide a beat
+(`slides/<id>_story.pptx`: the map as a picture, the title, the line and the key as editable shapes) has no `make` kind: build it with
+`story.py build map.yaml --out out --outputs slides`, then `gmap.py record out/slides/<id>_story.pptx --kind slides --tool story` puts it
+on the job and `gmap.py grade --of slides` grades it. One slide of the map itself is `gmap.py make slides`.
 
 ## Rules
 
@@ -99,6 +109,6 @@ python3 "$GMAP_ROOT/scripts/modules.py" read story-beats        # any module in 
 
 ## Tell the person
 
-Lead with the sheet's PNG and the claim in one sentence. Then the files by output, one line each. Then at most three findings that change
-what they would do, and the message check and map text lines as `map-create` gives them. Offer one next step: the video draft, or a beat
-to change.
+Lead with the sheet's PNG and the claim in one sentence. Then the files by output, one line each, with each output's grade (or that it
+was not graded). Then at most three findings that change what they would do, and the message check and map text lines as `map-create`
+gives them. Offer one next step: the video draft, or a beat to change.

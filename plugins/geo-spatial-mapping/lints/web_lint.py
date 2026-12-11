@@ -12,7 +12,9 @@ Rule summary (BLOCK unless noted):
   009 usable at 360 px; touch targets (WARN)                    010 zoom and bounds set within the provider's limit (WARN)
   011 only active, allowed tile providers; the page's tile hosts match the library
   012 brand: Inter embedded, palette, stamps, hidden accreditation, no visible house credit
-  013 client-confidential layers: noindex, banner, no artifact publish without confirmation, precision note
+  013 confidential layers (client-confidential, internal, restricted-license; confidentiality.py says what each class requires): noindex,
+      the banner, no data download, no artifact publish without confirmation; a client-confidential layer left at full precision (WARN)
+  050 a confidential layer's coordinates are in the page: the layer, its class and what was done about precision (WARN)
   014 print stylesheet (INFO)                                   016 place names carried with a tier and a zoom, and a toggle (WARN)
 M14 (both engines unless noted; every check reads the page text back, not the builder's report):
   017 the Content-Security-Policy allows only what the page's engine needs: Leaflet no workers; MapLibre `worker-src blob:` and
@@ -46,6 +48,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import brand_lint as bl  # noqa: E402
+import confidentiality as cfd  # noqa: E402
+import limits as _limits  # noqa: E402
+
+# 5.24.0 (spec one-contract W5; audit L-13): the page's text contrast and the credits' least size, from data/limits.yaml
+TEXT_MIN = _limits.get("text_contrast_min", "web")
+CREDITS_MIN_PX = _limits.get("credits_min_px", "web")
 
 ALLOWED_CDNS = ("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com")
 ANALYTICS = re.compile(r"google-analytics|googletagmanager|gtag\(|\bga\(|segment\.(?:com|io)|hotjar|mixpanel|plausible\.io|matomo|sentry\.io|fullstory|clarity\.ms|sendBeacon|doubleclick\.net", re.I)
@@ -60,6 +68,57 @@ SIZE_NOTE_BYTES = 1024 * 1024
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
     return {"id": fid, "severity": sev, "message": message, "detail": detail}
+
+
+def check_confidential(text: str, report: dict, plan) -> list[dict]:
+    """MAP-WEB-013 and MAP-WEB-050 for a page that carries a confidential layer. 5.24.0 (spec one-contract W6; audits PAR-01, PAR-11): the
+    checks named client-confidential only and ran for those layers alone; what each class requires on a page is confidentiality.py's
+    table, so an internal or restricted-license layer is held to the same page rules. The banner test looked for "gm-conf" anywhere in
+    the page, which the page's own style sheet always holds, so it could not fail; it reads the banner element now. The WARN said
+    precision reduction "is not available in this release" whether or not `privacy:` had reduced the positions; the findings say what
+    was done, for each layer."""
+    conf = list(report.get("confidential") or [])
+    if not conf:
+        return []
+    out: list[dict] = []
+    by = {l.id: l for l in getattr(plan, "layers", None) or []}
+    cls = {i: cfd.of(by[i]) if i in by else cfd.CLIENT for i in conf}       # a layer the plan no longer holds is handled as the strictest
+
+    def named(ids):
+        return " and ".join(sorted({cls[i] for i in ids}, key=lambda c: cfd.TABLE[c]["rank"]))
+
+    no_index = [i for i in conf if not cfd.requires(cls[i], "page_indexable")]
+    if no_index and not re.search(r'<meta name="robots" content="[^"]*noindex', text):
+        out.append(finding("MAP-WEB-013", "BLOCK", f"layer(s) {', '.join(no_index)} are {named(no_index)} and the page is not marked noindex"))
+    need_banner = [i for i in conf if cfd.requires(cls[i], "banner")]
+    if need_banner and not re.search(r'<div class="gm-conf"[^>]*>\s*[^<\s]', strip_vendor(text)):
+        out.append(finding("MAP-WEB-013", "BLOCK", f"{named(need_banner)} data is shown without the confidentiality banner"))
+    confirm = [i for i in conf if cfd.needs_confirmation(cls[i], "page_publish")]
+    if confirm and "artifact" in (report.get("delivery") or []) and not report.get("confirm_publish"):
+        out.append(finding("MAP-WEB-013", "BLOCK", f"a page with {named(confirm)} data is not published as a shareable artifact without the owner's explicit "
+                           "confirmation (webmap.confirm_publish)"))
+    bad = [i for i in (report.get("downloadable") or []) if i in conf and not cfd.requires(cls[i], "page_download")]
+    if bad:
+        out.append(finding("MAP-WEB-013", "BLOCK", f"data download is on for confidential layer(s) {', '.join(bad)}"))
+    full = [i for i in conf if cls[i] == cfd.CLIENT and not (i in by and getattr(by[i], "privacy", None)) and getattr(by.get(i), "kind", None) != "raster"]
+    if full:
+        pts = [i for i in full if i in by and (by[i].kind == "point" or getattr(by[i], "wedge_info", None))]
+        rest = [i for i in full if i not in pts]
+        said = ([f"precision reduction was not applied to client-confidential layer(s) {', '.join(pts)} (no `privacy:` on the layer)"] if pts else []) + \
+               ([f"client-confidential layer(s) {', '.join(rest)} are lines or areas, which `privacy:` does not reduce"] if rest else [])
+        out.append(finding("MAP-WEB-013", "WARN", "; ".join(said) + ": the page shows the exact positions, so share it only with people who may see them", full))
+    for i in conf:                                  # 050: one line per layer, with its class and what was done about precision
+        l = by.get(i)
+        if l is None or getattr(l, "kind", None) == "raster":
+            continue
+        how = cfd.precision_text(l)
+        tail = ("anyone who has the file can read them, so share it only with people who may see them"
+                if not getattr(l, "privacy", None) else "the true positions are not in the page")
+        f = finding("MAP-WEB-050", "WARN", f"layer '{i}' is {cls[i]} and its coordinates are embedded in the page {how}: {tail}",
+                    {"class": cls[i], "precision": how})
+        f["layer"] = i
+        out.append(f)
+    return out
 
 
 def strip_vendor(text: str) -> str:
@@ -211,8 +270,8 @@ def lint_page(text: str, report: dict, plan, providers: list[dict] | None = None
         miss.append("button without a name")
     if miss:
         out.append(finding("MAP-WEB-008", "WARN", f"accessibility: missing {', '.join(miss)}", miss))
-    if report.get("contrast") is not None and report["contrast"] < 4.5:
-        out.append(finding("MAP-WEB-008", "WARN", f"the text on the panels has a contrast of {report['contrast']}:1; 4.5:1 is the minimum", report["contrast"]))
+    if report.get("contrast") is not None and report["contrast"] < TEXT_MIN:
+        out.append(finding("MAP-WEB-008", "WARN", f"the text on the panels has a contrast of {report['contrast']}:1; {TEXT_MIN:g}:1 is the minimum", report["contrast"]))
 
     # 009 small screens
     if 'name="viewport"' not in text or not re.search(r"max-width:6(?:39|40)px", text.replace(" ", "")):
@@ -262,20 +321,8 @@ def lint_page(text: str, report: dict, plan, providers: list[dict] | None = None
     if not re.search(r"@font-face\{font-family:Inter", text.replace(" ", "")):
         out.append(finding("MAP-WEB-012", "BLOCK", "Inter is not embedded in the page"))
 
-    # 013 confidential layers
-    conf = report.get("confidential") or []
-    if conf:
-        if not re.search(r'<meta name="robots" content="[^"]*noindex', text):
-            out.append(finding("MAP-WEB-013", "BLOCK", f"layer(s) {', '.join(conf)} are client-confidential and the page is not marked noindex"))
-        if "gm-conf" not in text:
-            out.append(finding("MAP-WEB-013", "BLOCK", "client-confidential data is shown without the confidentiality banner"))
-        if "artifact" in (report.get("delivery") or []) and not report.get("confirm_publish"):
-            out.append(finding("MAP-WEB-013", "BLOCK", "a page with client-confidential data is not published as a shareable artifact without the owner's explicit confirmation (webmap.confirm_publish)"))
-        out.append(finding("MAP-WEB-013", "WARN", "precision reduction for confidential coordinates is not available in this release; share the page only with people who may see the exact positions"))
-        if report.get("downloadable"):
-            bad = [l for l in report["downloadable"] if l in conf]
-            if bad:
-                out.append(finding("MAP-WEB-013", "BLOCK", f"data download is on for confidential layer(s) {', '.join(bad)}"))
+    # 013 and 050 confidential layers
+    out += check_confidential(text, report, plan)
 
     # data download only where the license allows
     if report.get("controls", {}).get("data_download") and not report.get("downloadable"):
@@ -800,11 +847,11 @@ def check_frame(text: str, own: str, report: dict, providers) -> list[dict]:
             if re.search(r"#gm-wordmark img\{[^}]*(?:filter|opacity\s*:\s*0)", own):
                 out.append(finding("MAP-WEB-032", "BLOCK", "the provider's logo is restyled; its terms require it unaltered", b.get("id")))
     m = re.search(r"#gm-credits\{[^}]*font-size:([\d.]+)px", own)
-    if m and float(m.group(1)) < 11:
-        out.append(finding("MAP-WEB-033", "WARN", f"the credits corner's text is {m.group(1)} px; 11 px is the least", float(m.group(1))))
+    if m and float(m.group(1)) < CREDITS_MIN_PX:
+        out.append(finding("MAP-WEB-033", "WARN", f"the credits corner's text is {m.group(1)} px; {CREDITS_MIN_PX:g} px is the least", float(m.group(1))))
     c = report.get("credits_contrast")
-    if c is not None and c < 4.5:
-        out.append(finding("MAP-WEB-033", "WARN", f"the credits corner's text has a contrast of {c}:1 on its ground; 4.5:1 is the minimum", c))
+    if c is not None and c < TEXT_MIN:
+        out.append(finding("MAP-WEB-033", "WARN", f"the credits corner's text has a contrast of {c}:1 on its ground; {TEXT_MIN:g}:1 is the minimum", c))
     for ch in (cfg.get("story") or {}).get("chapters") or []:
         m2 = re.search(r'<li class="gm-chapter" id="' + re.escape(str(ch.get("id"))) + r'".*?<div class="gm-ch-body">(.*?)</div></li>', text, re.S)
         words = len(re.sub(r"<[^>]+>", " ", m2.group(1)).split()) if m2 else 0

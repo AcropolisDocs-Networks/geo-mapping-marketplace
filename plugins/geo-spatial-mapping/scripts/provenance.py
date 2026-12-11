@@ -23,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import licences  # noqa: E402
 import svg_draw as sd  # noqa: E402
 import textmeasure as tm  # noqa: E402
 
@@ -58,16 +59,88 @@ def _date_of(p: dict, entry: dict | None) -> str | None:
     return None
 
 
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def _library_day() -> str | None:
+    """The reference library's version as a day (2026.12.9 -> 2026-12-09): the day a bundled entry's bytes were taken."""
+    m = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", _library_version())
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
+
+
+def retrieved_day(l, p: dict, e: dict | None) -> str | None:
+    """5.24.0 (spec one-contract W7; audit R-09): `retrieved_at` held the day a file was added, a capture's time, a vintage label
+    ("Natural Earth 5.1.2") or the day a maintainer last checked the entry's address, by door. It is the day the bytes were fetched,
+    for every door: the layer's own `retrieved_at` when that is a day; else the fetch record beside the file the layer was read from
+    (fetch_record: the library cache's record, a tool's record); else, for an entry that ships with the plugin, the library version's
+    day. A vintage and a review date go in their own keys. None when no day is known."""
+    for k in ("retrieved_at", "date"):
+        if p.get(k) and _ISO_DAY.match(str(p[k])):
+            return str(p[k])[:10]
+    fp = (getattr(l, "raster", None) or {}).get("path") or getattr(l, "src_path", None)
+    if fp:
+        try:
+            import fetch_record
+            rec = fetch_record.read(fp)
+            if rec and rec.get("retrieved_at"):
+                return str(rec["retrieved_at"])
+        except Exception:  # noqa: BLE001 - a record that cannot be read gives no day
+            pass
+    if e and (e.get("delivery") or {}).get("mode") == "bundled":
+        return _library_day()
+    return None
+
+
+_JOB_CHOICES: dict = {}
+
+
+def job_choices(plan) -> dict:
+    """5.24.0 (audit R-12): why each source was taken (`gmap.py choose --why`) and the sources seen and not taken never left job.json.
+    {library entry id: {why, also}} from the job whose folder holds this MapSpec (or the job GMAP_JOB names), so a `ref` layer the
+    road composed says it in its record as a file layer does."""
+    sp = getattr(plan, "spec_path", None)
+    key = str(sp)
+    if key in _JOB_CHOICES:
+        return _JOB_CHOICES[key]
+    out: dict = {}
+    try:
+        base = Path(sp).resolve().parent if sp else None
+        cands = [base / "job.json"] if base else []
+        jid = os.environ.get("GMAP_JOB")
+        roots = [gc.workdir() / "jobs"] + ([base / ".geo-mapping" / "jobs", base.parent / ".geo-mapping" / "jobs"] if base else [])
+        for root in roots:
+            if jid:
+                cands.append(root / jid / "job.json")
+            elif root.is_dir():
+                cands += sorted(root.glob("*/job.json"))[:200]
+        for jf in cands:
+            if not jf.is_file():
+                continue
+            job = json.loads(jf.read_text(encoding="utf-8"))
+            if not jid and sp and str(job.get("spec") or "") != str(Path(sp).resolve()):
+                continue
+            for n in job.get("needs") or []:
+                if n.get("chosen") and n.get("why"):
+                    out[str(n["chosen"])] = {"why": str(n["why"]), "also": [str(x) for x in n.get("not_taken") or []][:40]}
+            if out:
+                break
+    except Exception:  # noqa: BLE001 - no job can be read: the layers' own records stand
+        out = {}
+    _JOB_CHOICES[key] = out
+    return out
+
+
 def record_for(l, plan) -> dict:
     p = l.provenance or {}
     e = l.entry
     src = (e or {}).get("source") or {}
     license_url = p.get("license_url")
+    day = retrieved_day(l, p, e)
     rec = {
         "layer_id": l.id,
         "source_name": withheld(p.get("source") or l.id),
         "source_url": withheld(p.get("url") or src.get("url")),
-        "retrieved_at": _date_of(p, e) or "unknown",
+        "retrieved_at": day or "unknown",
         "license": p.get("license") or "unknown",
         "license_url": withheld(license_url),
         "attribution_text": p.get("attribution"),
@@ -84,6 +157,24 @@ def record_for(l, plan) -> dict:
         del rec["sha256"]
     if rec["bbox"] is None:
         del rec["bbox"]
+    # 5.24.0 (audit R-09): the vintage and the day the entry was last reviewed are their own keys, never a stand-in for the fetch day
+    vint = p.get("vintage") or ((e or {}).get("vintage") or {}).get("current") or (p.get("date") if not _ISO_DAY.match(str(p.get("date") or "")) else None) \
+        or (p.get("retrieved_at") if p.get("retrieved_at") and not _ISO_DAY.match(str(p["retrieved_at"])) else None)
+    if vint:
+        rec["vintage"] = str(vint)
+    if e and (e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on")):
+        rec["reviewed_on"] = str(e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on"))
+    # 5.24.0 (audit R-11, R-12): the capture a service layer was drawn from, the catalog page a find was taken from, why the source was
+    # chosen and the sources seen and not taken were kept in the job (or nowhere); the road rubric's "service" door read keys nobody wrote
+    for k in ("capture_id", "capture_route", "catalog_page", "chosen_because", "also_considered", "derived_from", "asked"):
+        if p.get(k):
+            rec[k] = withheld(p[k]) if isinstance(p[k], str) else list(p[k])
+    if e and "chosen_because" not in rec:
+        ch = job_choices(plan).get(str(e.get("id")))
+        if ch:
+            rec["chosen_because"] = ch["why"]
+            if ch.get("also"):
+                rec["also_considered"] = ch["also"]
     if l.confidentiality and l.confidentiality != "public":
         rec["confidentiality"] = l.confidentiality
     if p.get("ops"):                                         # one record per `ops:` step (M11): op, params, rows in and out, measurement CRS
@@ -143,8 +234,14 @@ def basemap_records(plan) -> list[dict]:
                                        + ([f"used as a customization beyond the defaults: the person's one acknowledgment ({im.get('customization') or 'asked'}) that they keep it within the provider's terms"] if im.get("terms_acknowledged") else []),
                         "row_count": 0, "library_ref": e["id"], "library_rev": e.get("rev"), "sha256": im.get("sha256")})
             continue
+        # 5.24.0 (audit R-09): a basemap piece that ships with the plugin was dated the day a maintainer last checked its address; its bytes
+        # are the library version's, and the review day is its own key
+        reviewed = e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on")
         out.append({"layer_id": f"basemap:{b['kind']}", "source_name": f"{src.get('publisher', '')}, {src.get('product', e.get('title'))}".strip(", "),
-                    "source_url": src.get("url"), "retrieved_at": str(e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on")),
+                    "source_url": src.get("url"),
+                    "retrieved_at": (_library_day() if (e.get("delivery") or {}).get("mode") == "bundled" else None) or str(reviewed),
+                    **({"reviewed_on": str(reviewed)} if reviewed else {}),
+                    **({"vintage": str((e.get("vintage") or {}).get("current"))} if (e.get("vintage") or {}).get("current") else {}),
                     "license": (e.get("license") or {}).get("class"), "attribution_text": (e.get("license") or {}).get("attribution_text"),
                     "crs_original": _crs_label(b["gdf"].crs) if b.get("gdf") is not None and b["gdf"].crs is not None else "unknown", "crs_used": plan.crs,
                     "transformations": ["clipped to a window around the map and reprojected"], "row_count": int(len(b["gdf"])) if b.get("gdf") is not None else 0,
@@ -188,17 +285,89 @@ def validate(plan, recs: list[dict] | None = None) -> list[dict]:
                 miss.append("source")
             if not p.get("license"):
                 miss.append("license")
-            if r["retrieved_at"] == "unknown":
+            if r["retrieved_at"] == "unknown" and not r.get("vintage"):
                 miss.append("date (vintage, retrieved_at or date)")
         if miss:
             out.append(_f("MAP-LIC-001", "BLOCK", f"layer '{l.id}' has no {', '.join(miss)} in its provenance; "
                           "add provenance: {source, license, vintage} to the layer so the source note can state them", miss))
+    out += licence_findings(plan, recs)
     for l in all_layers(plan):
         p = l.provenance or {}
         raw = [p.get("url"), p.get("source"), p.get("license_url"), (l.spec.get("source") or {}).get("url")]
         if any(has_internal(x) for x in raw):
             out.append(_f("MAP-LIC-009", "WARN", f"layer '{l.id}': an internal host name or address appears in its provenance; the output says \"internal data service\" instead",
                           [x for x in raw if has_internal(x)][:2]))
+    return out
+
+
+def _public(audience) -> bool:
+    try:
+        import ref_select
+        return ref_select.is_public(audience)
+    except Exception:  # noqa: BLE001 - the safe reading
+        return audience != "internal"
+
+
+def unknown_licence(layer_id, licence, audience, *, asked=None, entry: bool = False) -> dict | None:
+    """MAP-LIC-020 for one layer, or None. 5.24.0 (spec one-contract W7, decision D3; audit R-07): `license: unknown` (and the
+    placeholders the road writes: "as its sources", "see the source", "Terms not stated by the publisher") passed check and build for
+    an external audience through every file door; only a service capture stopped (MAP-SVC-012). No licence stated is a BLOCK for an
+    audience outside the organisation, a note for an internal one. A catalog find the person took on their own word (`gmap.py take
+    --asked`) keeps that word and is a note."""
+    if entry or licences.stated(licence):
+        return None
+    if asked:
+        return _f("MAP-LIC-020", "INFO", f"layer '{layer_id}': its publisher states no licence; it was taken on the person's word: \"{str(asked)[:160]}\"",
+                  {"layer": layer_id})
+    if _public(audience):
+        return {**_f("MAP-LIC-020", "BLOCK", f"layer '{layer_id}' states no licence ('{licence or 'none'}'), and this map is for an audience outside the "
+                     "organisation: find the licence on the publisher's page and record it, or ask the person and record their answer",
+                     {"layer": layer_id, "audience": audience}),
+                "fix": "gmap.py data file NAME --path F --source ... --license \"<as the publisher states it>\" (never invent one)"}
+    return _f("MAP-LIC-020", "INFO", f"layer '{layer_id}' states no licence ('{licence or 'none'}'): fine for an internal map; it cannot go outside the "
+              "organisation until the licence is recorded", {"layer": layer_id, "audience": audience})
+
+
+def spec_licence_findings(spec: dict) -> list[dict]:
+    """MAP-LIC-020 from a MapSpec alone (`gmap.py check`, before anything is planned): each file layer whose provenance states no licence."""
+    out = []
+    aud = (spec or {}).get("audience")
+    for ly in (spec or {}).get("layers") or []:
+        if not isinstance(ly, dict) or (ly.get("source") or {}).get("type") != "file" or not isinstance(ly.get("provenance"), dict):
+            continue
+        pv = ly["provenance"]
+        f = unknown_licence(ly.get("id"), pv.get("license"), aud, asked=pv.get("asked"), entry=bool(pv.get("library_entry")))
+        if f and pv.get("license") is not None:           # a provenance with no licence key at all is MAP-LIC-001's to say
+            out.append(f)
+    return out
+
+
+def licence_findings(plan, recs: list[dict]) -> list[dict]:
+    """The licence checks every door shares at build: MAP-LIC-020 (no licence stated), MAP-SRC-015 (what was typed disagrees with the
+    file's own fetch record) and MAP-REF-004 for a layer derived from a library entry the audience may not see (audit R-01)."""
+    out: list[dict] = []
+    aud = (plan.spec or {}).get("audience")
+    by_id = {r.get("layer_id"): r for r in recs}
+    for l in all_layers(plan):
+        p = l.provenance or {}
+        if l.role != "context" and not l.entry and p.get("license") and not getattr(l, "capture", None):
+            f = unknown_licence(l.id, (by_id.get(l.id) or {}).get("license") or p.get("license"), aud, asked=p.get("asked"))
+            if f:
+                out.append(f)
+        if p.get("disagrees"):
+            out.append(_f("MAP-SRC-015", "WARN", f"layer '{l.id}': {p['disagrees']}; the map uses what was typed. Check which is right before it is "
+                          "handed over", {"layer": l.id}))
+        for eid in p.get("derived_from") or []:
+            try:
+                import map_plan as mp
+                import ref_select
+                ent = mp.library_entry(str(eid))
+                why = ref_select.audience_reasons(ent, aud or "external", _today()) if ent else []
+            except Exception:  # noqa: BLE001 - an entry that cannot be read is not judged here
+                why = []
+            for r in why:
+                out.append(_f("MAP-REF-004", "BLOCK", f"layer '{l.id}' is derived from {eid}: {r} (audience of this map: {aud or 'external'})",
+                              {"audience": aud, "entry": eid, "derived": True}))
     return out
 
 
@@ -375,7 +544,7 @@ def _free_credit(plan, text) -> bool:
         lic_d = (b.get("entry") or {}).get("license") or {}
         if str(lic_d.get("attribution_text") or "").rstrip(".") == key:
             lics.append(str(lic_d.get("class") or (b.get("record") or {}).get("license") or "").strip().lower())
-    return bool(lics) and all(x.replace("_", "-") in NO_CREDIT_NEEDED or x == "public domain" for x in lics)
+    return bool(lics) and all(x in NO_CREDIT_NEEDED for x in lics)
 
 
 def as_of_notes(plan) -> list[str]:
@@ -451,7 +620,9 @@ def api_notice_lines(plan) -> list[str]:
 
 
 
-NO_CREDIT_NEEDED = {"public-domain", "cc0"}
+# 5.24.0 (spec one-contract W7; audit R-05, PAR-10): this list lacked "public domain" and "cc0-1.0", which two other copies held, so a
+# "Public domain" file kept a required credit here while the terms register said none was needed; the one set is licences.py's
+NO_CREDIT_NEEDED = licences.NO_CREDIT_NEEDED
 
 
 def required_credit_lines(plan, page: bool = False) -> list[str]:
@@ -502,7 +673,9 @@ def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
     spec = plan.spec
     layers = []
     for l, r in zip(all_layers(plan), recs):
-        item = {"layer": l.title or l.id, "id": l.id, "role": l.role, "source": r["source_name"], "date": r["retrieved_at"], "license": r["license"],
+        # the date a reader is shown is the data's own (its vintage when that is all it states), as before 5.24.0; the fetch day is `retrieved`
+        item = {"layer": l.title or l.id, "id": l.id, "role": l.role, "source": r["source_name"],
+                "date": _date_of(l.provenance or {}, l.entry) or r["retrieved_at"], "license": r["license"],
                 "rows": r["row_count"], "url": r.get("source_url"), "library": f"{r['library_ref']} rev {r['library_rev']}" if r.get("library_ref") else None,
                 "steps": r["transformations"], "confidentiality": r.get("confidentiality")}
         c = l.cls
@@ -515,8 +688,20 @@ def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
         if r.get("ops"):                                     # the methods page names each op and the GeoPandas expression that does the same (M11)
             import geo_ops
             item["ops"] = [{"op": o.get("op"), "params": o.get("params"), "rows_in": o.get("rows_in"), "rows_out": o.get("rows_out"),
-                            "measure_crs": o.get("measure_crs"), "equivalent": geo_ops.equivalent(str(o.get("op")), dict(o.get("params") or {}), o)["geopandas"]}
-                           for o in r["ops"]]
+                            "measure_crs": o.get("measure_crs"),
+                            # 5.24.0 (audit R-10): a registered step is the session's own script: named with its hash, it has no one-line equivalent
+                            "equivalent": (_step_equivalent(o) if str(o.get("op")).startswith("step:")
+                                           else geo_ops.equivalent(str(o.get("op")), dict(o.get("params") or {}), o)["geopandas"]),
+                            **({"inputs": o["inputs"]} if o.get("inputs") else {}), **({"note": o["note"]} if o.get("note") else {})}
+                           for o in r["ops"] if isinstance(o, dict)]
+        # 5.24.0 (audit R-09, R-11, R-12): the vintage beside the fetch day, the capture or catalog page, and why this source was taken
+        for k in ("vintage", "capture_id", "catalog_page", "also_considered", "derived_from"):
+            if r.get(k):
+                item[k] = r[k]
+        if r.get("chosen_because"):
+            item["chosen"] = {"why": r["chosen_because"], "seen": len(r.get("also_considered") or []) + 1}
+        if r["retrieved_at"] != "unknown":
+            item["retrieved"] = r["retrieved_at"]
         if r.get("drawn") is False:
             item["role"] = f"{l.role} (helper, not drawn)"
         layers.append(item)
@@ -534,6 +719,47 @@ def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
                             "plugin": f"{plan.manifest['plugin_name']} {plan.manifest.get('plugin_version', '')}".strip(),
                             "library_version": _library_version()},
     }
+
+
+def layer_method_lines(L: dict) -> list[str]:
+    """5.24.0 (spec one-contract W7; audit R-10, R-11, R-12): what a methods note says of one layer beyond its steps, in sentences: each
+    op with its parameters, the capture or the catalog page the data came from, and why the source was chosen. The print methods page
+    prints them; any other medium that lists a layer's method (a page's About tab, a video's credits file) reads the same lines."""
+    out: list[str] = []
+    for o in L.get("ops") or []:
+        op = str(o.get("op") or "")
+        if op.startswith("step:"):
+            ins = ", ".join(str(i.get("file") if isinstance(i, dict) else i) for i in o.get("inputs") or [])
+            out.append(f"made by {o.get('equivalent')}" + (f" from {ins}" if ins else ""))
+            continue
+        ps = ", ".join(f"{k}={v}" for k, v in (o.get("params") or {}).items() if not isinstance(v, (dict, list)))
+        rows = (f"; {o['rows_in']:,} in, {o['rows_out']:,} out" if isinstance(o.get("rows_in"), int) and isinstance(o.get("rows_out"), int) else "")
+        out.append(f"op {op}" + (f" ({ps})" if ps else "") + rows + (f": {str(o['note']).rstrip('.')}" if o.get("note") else ""))
+    if L.get("capture_id"):
+        out.append(f"read from a service and kept as capture {L['capture_id']}")
+    if L.get("catalog_page"):
+        out.append(f"found in an open data catalog: {L['catalog_page']}")
+    if L.get("derived_from"):
+        out.append("derived from " + ", ".join(str(x) for x in L["derived_from"]))
+    ch = L.get("chosen") or {}
+    if ch.get("why"):
+        n = int(ch.get("seen") or 1)
+        out.append((f"chosen from {n} sources" if n > 1 else "chosen") + f": {str(ch['why']).rstrip('.')}")
+    return out
+
+
+def _step_equivalent(o: dict) -> str:
+    return f"the registered script {(o.get('params') or {}).get('script')} (SHA-256 {str(o.get('script_sha256') or '')[:12]})"
+
+
+def record_method_lines(r: dict) -> list[str]:
+    """layer_method_lines from one provenance record (record_for) alone, for a medium that lists a layer's sources without the print
+    methods page: a web page's About tab, a video's credits file (5.24.0, audit R-10 to R-12)."""
+    L = {k: r[k] for k in ("capture_id", "catalog_page", "derived_from") if r.get(k)}
+    L["ops"] = [dict(o, equivalent=_step_equivalent(o)) if str(o.get("op")).startswith("step:") else o for o in r.get("ops") or [] if isinstance(o, dict)]
+    if r.get("chosen_because"):
+        L["chosen"] = {"why": r["chosen_because"], "seen": len(r.get("also_considered") or []) + 1}
+    return layer_method_lines(L)
 
 
 def _library_version() -> str:
@@ -586,7 +812,7 @@ def methods_svg(plan, m: dict, assemble_root) -> str:
             if c.get("breaks"):
                 txt += " Class edges: " + ", ".join(f"{b:g}" for b in c["breaks"]) + "."
             body(txt, indent=4.0, gap=0.4)
-        for s in L["steps"]:
+        for s in L["steps"] + layer_method_lines(L):
             body("- " + s, indent=4.0, gap=0.2)
         if L.get("confidentiality"):
             body(f"Handling: {L['confidentiality']}.", indent=4.0, gap=0.2)

@@ -3,7 +3,10 @@
 # MapSpec) and read by the build (which findings are left out), by the draft readings (which are shown) and by the map evaluation (which
 # criteria are scored). An intent adds its own `checks_off` (data/intents/).
 #
-#   checks_off     finding ids that do not apply; the build leaves them out and says how many
+#   checks_off     finding ids that do not apply; the build leaves them out and says how many. A BLOCK is never left out (5.24.0, audit
+#                  L-08): an id listed here whose finding can BLOCK is left out in its WARN and INFO forms only. MAP-CART-005 is the one
+#                  such id: when an intent's own settings or an ask took the legend off, the build raises it as an INFO that says who took
+#                  it off (lint_run.settle_legend_off), and that is what is left out; a legend switched off with no reason stays a BLOCK.
 #   readings_off   draft readings that do not apply
 #   criteria_off   criteria of the picture rubric that are not scored, with the reason
 applicability_version: 1

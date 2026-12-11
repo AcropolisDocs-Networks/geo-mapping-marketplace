@@ -143,7 +143,7 @@ def reference_layers(plan, tokens: dict | None = None) -> list[tuple]:
         if b.get("kind") not in ("boundary", "states", "countries") or b.get("gdf") is None or not len(b["gdf"]):
             continue
         lic = str(((b.get("entry") or {}).get("license") or {}).get("class") or "").lower()
-        if lic and not any(lic.startswith(x) for x in OPEN_REF_LICENCES):
+        if lic and not __import__("licences").is_open(lic):     # 5.24.0 (audit R-05): the one licence reader
             continue
         cls = str(b.get("class") or b.get("kind"))
         lid = f"context-{cls}".replace(" ", "-").lower()

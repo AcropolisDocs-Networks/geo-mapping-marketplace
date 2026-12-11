@@ -848,81 +848,346 @@ def main(argv=None) -> int:
         import flythrough as fl
         i = argv.index("--flythrough")
         return fl.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
+    ap.add_argument("--spec", help="5.24.0: the MapSpec (with --retemplate: the map built again at that template; with --svg: the map the "
+                                   "SVG was built from, when its record does not say)")
+    ap.add_argument("--retemplate", metavar="TEMPLATE", help="5.24.0: the map built again from --spec at this template (16x9-slide, "
+                    "tabloid-landscape, custom:WxH), into its own folder under --out, never over the build's picture and record; "
+                    "recorded as an export of the graded map when the sheet has the same shape, else as a new picture to grade")
+    ap.add_argument("--allow-restricted-data", action="store_true", help="5.24.0, with --h3-cells: write the cells although the layer's licence "
+                    "does not allow its data to be passed on (only when you hold the right to share it)")
+    ap.add_argument("--include-confidential", action="store_true", help="5.24.0, with --h3-cells: write the cells of a layer that is not "
+                    "public (internal, restricted-license, client-confidential) after you have confirmed it may leave")
+    ap.add_argument("--strict", action="store_true", help="5.24.0: a blocked export leaves no files (its record says why)")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
+    if a.retemplate:                           # 5.24.0 (spec one-contract W2, W4; audits RM-10, SK-02): a new template of a job's map
+        if not a.spec or not a.out:
+            print("map_export: --retemplate TEMPLATE needs --spec MAP.yaml and --out DIR", file=sys.stderr)
+            return gc.EXIT_USAGE
+        try:
+            res = retemplate(a.spec, a.retemplate, a.out, [f.strip() for f in (a.formats or "svg,pdf,png").split(",") if f.strip()],
+                             brand=a.brand, strict=a.strict, options=option_flags(a))
+        except ExportError as e:
+            print(f"map_export: {e}", file=sys.stderr)
+            return gc.EXIT_USAGE
+        except Exception as ex:  # noqa: BLE001 - a plan error says its own line and keeps its exit code, as build_map.py does
+            import map_plan as mp_
+            if isinstance(ex, mp_.PlanError):
+                print(f"map_export: {ex}", file=sys.stderr)
+                return ex.code
+            raise
+        made.say(res, res, digest=a.digest)
+        return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
     if not a.out:
         if a.svg:
             a.out = str(Path(a.svg).resolve().parent)
         else:
             ap.error("--out is needed (only --svg writes beside its input by default)")
     if a.h3_cells:                             # 2.6.0 (H-06): H3 out
-        import h3_source as hs
         if not a.layer:
             print("map_export: --h3-cells needs --layer ID", file=sys.stderr)
             return gc.EXIT_USAGE
+        import h3_source as hs
         try:
-            print(json.dumps(hs.export_cells(a.h3_cells, a.layer, a.out), indent=2))
+            res = export_h3(a.h3_cells, a.layer, a.out, allow_restricted=a.allow_restricted_data, include_confidential=a.include_confidential)
         except hs.H3SourceError as ex:
             print(f"map_export: {ex}", file=sys.stderr)
             return ex.code
-        return gc.EXIT_OK
+        made.say(res, res.get("_record"), digest=a.digest)
+        if res.get("refused"):
+            return gc.EXIT_REFUSED
+        return gc.EXIT_LINT if res.get("blocked") else gc.EXIT_OK
     if a.animate:                              # M15: animated export from an atlas-by-time run
         import animate as an
         try:
             r = an.animate(a.animate, a.out, sizes=[s.strip() for s in a.sizes.split(",") if s.strip()],
                            formats=[s.strip() for s in (a.formats or "gif,mp4").split(",") if s.strip()], hold=a.hold, last_hold=a.last_hold, brand=a.brand,
-                           timeline=a.timeline, jobs=a.jobs, fresh=a.fresh, fade=a.fade, progress=lambda m: print(m, file=sys.stderr, flush=True))
+                           timeline=a.timeline, jobs=a.jobs, fresh=a.fresh, fade=a.fade, progress=lambda m: print(m, file=sys.stderr, flush=True),
+                           spec_path=a.spec)
         except an.AnimateError as e:
             print(f"map_export: {e}", file=sys.stderr)
             return gc.EXIT_USAGE
-        print(json.dumps(r, indent=2, default=str))
+        made.say(r, r.get("_record"), digest=a.digest)
         return gc.EXIT_LINT if r["blocked"] else gc.EXIT_OK
     if not a.svg:
         print("map_export: give --svg MAP.svg (or --animate ATLAS_DIR)", file=sys.stderr)
         return gc.EXIT_USAGE
-    a.formats = a.formats or "pdf,png"
+    try:
+        res = export_svg(a.svg, a.out, [f.strip() for f in (a.formats or "pdf,png").split(",") if f.strip()], dpi=a.dpi, brand=a.brand,
+                         options=option_flags(a), spec_path=a.spec, strict=a.strict)
+    except ExportError as e:
+        print(f"map_export: {e}", file=sys.stderr)
+        return gc.EXIT_USAGE if "brand stamp" in str(e) else gc.EXIT_RUNTIME
+    made.say(res, res.get("_record"), digest=a.digest)
+    return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.24.0: the export's contract
+OWN_FOLDER = "export"          # an export never writes over the build's own picture and record: it goes in this folder beside them
+
+
+def _not_over_a_build(out: Path, stem: str, notes: list) -> Path:
+    """5.24.0 (audit RM-10): the folder an export of `stem` writes to. A folder that holds the record of a build of the same stem (the map, a
+    page, a sheet) keeps that build's picture and record: the export goes into its own folder inside it, and the note says so."""
+    import deliver
+    rp = out / deliver.record_name(stem)
+    doc = deliver.read_record(rp) if rp.is_file() else None
+    if doc is not None and str(doc.get("kind") or "map") != "export.picture":
+        notes.append(f"the build's own picture and record are in {out}; the export is written to {out / OWN_FOLDER} so they stay as they are")
+        return out / OWN_FOLDER
+    return out
+
+
+def export_svg(svg_path, out_dir, formats: list[str], *, dpi: float = 300, brand: str | None = None, options: dict | None = None, spec_path=None,
+               strict: bool = False) -> dict:
+    """A built map's SVG as PDF and PNG (and its variants), as a deliverable of kind export.picture. 5.24.0 (spec one-contract W5; audits
+    L-04, BLD-18): the SVG read is held to the brand guard as build_map holds its own drawing (palette, faces, stamps, hidden accreditation)
+    and every file written is read back (deliver.file_checks), so an SVG edited by hand with an off-palette colour is blocked where it was
+    exported clean. The map's own record gives the export its BLOCK and WARN findings, its checks and its deviations (a new DPI or file type
+    of the graded picture carries the map's grade: `of` names that record); the terms register and the provenance record are written beside
+    the files; one result record is written by deliver.finish. -> the report, with `_record`."""
+    import deliver
+    import made
     import map_brand
-    svg = Path(a.svg).read_text(encoding="utf-8")
-    svg, n_po = split_paint_order(svg)
+    sys.path.insert(0, str(HERE.parent / "lints"))
+    import output_lint
+    svg_path = Path(svg_path)
+    raw = svg_path.read_text(encoding="utf-8")
+    svg, n_po = split_paint_order(raw)
     m = re.search(r'data-map-brand="([^"]+)"', svg)
-    slug = a.brand or (m.group(1) if m else None)
+    slug = brand or (m.group(1) if m else None)
     if not slug:
-        print("map_export: the SVG carries no brand stamp; pass --brand", file=sys.stderr)
-        return gc.EXIT_USAGE
+        raise ExportError("the SVG carries no brand stamp; pass --brand")
     manifest = gc.build_manifest()
     props = {f: map_brand.props_for(slug, manifest, f) for f in ("pdf", "png")}
     t = re.search(r"<title[^>]*>(.*?)</title>", svg, re.S)
     d = re.search(r"<desc[^>]*>(.*?)</desc>", svg, re.S)
-    try:
-        opts = options_from(None, option_flags(a))
-        fmts = [f.strip() for f in a.formats.split(",") if f.strip()]
-        out = Path(a.out)
-        if "svg" in fmts and out.resolve() == Path(a.svg).resolve().parent and not opts["inkscape"]:
-            fmts.remove("svg")                                  # the SVG asked for is the one given
-        res = export(svg, out, Path(a.svg).stem, fmts, props=props, title=t.group(1) if t else "Map", alt=d.group(1) if d else "", dpi=a.dpi,
-                     options=opts)
-    except ExportError as e:
-        print(f"map_export: {e}", file=sys.stderr)
-        return gc.EXIT_RUNTIME
-    sys.path.insert(0, str(HERE.parent / "lints"))
-    import output_lint
-    res["findings"] = output_lint.check_export(res, svg)
-    if n_po:
-        res["findings"].append({"id": "MAP-OUT-030", "severity": "INFO", "message": f"{n_po} text(s) haloed with paint-order were redrawn as the map's two-pass halo "
-                                "(halo copy under the ink) because the PDF renderer ignores paint-order; the given SVG file is unchanged", "detail": n_po})
-    prov = Path(a.svg).with_name(Path(a.svg).stem + ".provenance.json")
-    if prov.is_file():                          # 1.3.0 (R1-TERMS): the export's own terms register, from the map's provenance
-        import terms_register as tr
+    stem = svg_path.stem
+    notes: list[str] = []
+    checks = deliver.Checks()
+    got = made.inherit(checks, "export.picture", svg_path, what="map")
+    side = made.sidecar_of(svg_path)
+    pdoc, recs = {}, []
+    if side is not None:
         try:
-            pdoc = json.loads(prov.read_text(encoding="utf-8"))
+            pdoc = json.loads(side.read_text(encoding="utf-8"))
             recs = pdoc.get("records") or []
-        except ValueError:
+        except (OSError, ValueError):
             pdoc, recs = {}, []
-        tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="export", stem=Path(a.svg).stem, outputs={"svg": svg},
-                                               title=t.group(1) if t else None, audience=pdoc.get("audience"))
-        res["findings"] += tfs
-        res["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
-    print(json.dumps(res, indent=2, default=str))
-    return gc.EXIT_LINT if any(f["severity"] == "BLOCK" for f in res["findings"]) else gc.EXIT_OK
+    fs = list(made.carry(got["findings"]))
+    # the SVG as read: the brand guard (with the publisher's colours of the library rasters its provenance names) and the SVG checks
+    style = made.style_of_svg(svg)
+    fs += checks.run("brand", lambda: made.svg_guard(raw, slug, records=recs))
+    fs += checks.run("output", lambda: output_lint.check_svg(raw, svg_path.name))
+    opts = options_from(None, options or {})
+    fmts = list(formats)
+    out = Path(out_dir)
+    if "svg" in fmts and out.resolve() == svg_path.resolve().parent and not opts["inkscape"]:
+        fmts.remove("svg")                                  # the SVG asked for is the one given
+    out = _not_over_a_build(out, stem, notes)
+    res = export(svg, out, stem, fmts, props=props, title=t.group(1) if t else "Map", alt=d.group(1) if d else "", dpi=dpi, options=opts,
+                 style=style)
+    shim = made.svg_plan(svg, slug, style)
+    for fp in res["files"]:
+        p = Path(fp)
+        if p.suffix.lower() == ".svg" and p.read_text(encoding="utf-8") == svg:
+            continue                                        # the SVG given, copied: read above
+        if p.suffix.lower() in (".pdf", ".png") and any(v.get("file") == fp for v in res["variants"].values()):
+            continue                                        # a variant (bleed, PDF/A, transparent, social) is read back by check_export below
+        fs += made.file_checks(p, shim, checks=checks, size_mm=res["size_mm"], dpi=dpi, fonts_allowed=made.pdf_fonts(style), guard=False)
+    fs += checks.run("output", lambda: output_lint.check_export(res, svg))
+    if n_po:
+        fs.append({"id": "MAP-OUT-030", "severity": "INFO", "message": f"{n_po} text(s) haloed with paint-order were redrawn as the map's two-pass halo "
+                   "(halo copy under the ink) because the PDF renderer ignores paint-order; the given SVG file is unchanged", "detail": n_po})
+    bes = {"terms": None, "provenance": None, "findings": []}
+    if res["files"]:
+        # 1.3.0 (R1-TERMS): the export's own terms register, from the map's provenance; 5.24.0: and its provenance record beside it
+        bes = made.beside(out, stem, records=recs, source_sidecar=side, deliverable="export", title=t.group(1) if t else None,
+                          audience=pdoc.get("audience"), checks=checks, svg=svg) if (recs or side) else bes
+        if not (recs or side):
+            checks.skipped("terms", f"{svg_path.name} has no provenance record beside it, so no terms register was written")
+        fs += bes["findings"]
+    if bes["terms"]:
+        res["terms"] = bes["terms"]
+    spec_ = got["spec"] or (str(Path(spec_path).resolve()) if spec_path else None)
+    rec = made.finish("export.picture", stem=stem, out_dir=out, files=res["files"], findings=fs, checks=checks, spec_path=spec_, pol=got["pol"],
+                      strict=strict, extra={"id": stem, "brand": slug, "of": got["record"], "svg": str(svg_path), "dpi": dpi,
+                                            "provenance": bes["provenance"], "terms": bes["terms"], "notes": notes,
+                                            "export": {k: v for k, v in res["variants"].items()}},
+                      why_skipped="the map this export shows was checked by its own build", tool="map_export")
+    res["notes"] = notes
+    made.into_report(res, rec)
+    res["files"] = rec["files"]
+    res["_record"] = rec
+    return res
+
+
+def _graded_build(spec_path) -> dict | None:
+    """The record of the job's own map build of this MapSpec ({record, template, doc}), or None when no job names it or it has not been built."""
+    import deliver
+    import job_link
+    try:
+        jf = job_link.job_for_spec(spec_path)
+        job = json.loads(jf.read_text(encoding="utf-8")) if jf else None
+    except (OSError, ValueError):
+        job = None
+    for b in reversed((job or {}).get("builds") or []):
+        if b.get("kind") not in (None, "map", "web", "sheet") or b.get("blocked") or not b.get("files"):
+            continue
+        for f in b["files"]:
+            rp = deliver.record_path(f)
+            doc = deliver.read_record(rp) if rp else None
+            if doc is not None and str(doc.get("kind") or "map") in ("map", "sheet", "polyhedral"):
+                return {"record": str(rp), "template": doc.get("template"), "doc": doc}
+    return None
+
+
+SHAPE_TOLERANCE = 1.10          # two sheets whose width-to-height ratios are within 10 percent have the same shape (letter and A4, landscape)
+
+
+def same_shape(a, b) -> bool | None:
+    """True when templates `a` and `b` are sheets of the same shape (portrait or landscape, ratio within SHAPE_TOLERANCE); None when either
+    cannot be read."""
+    import layout as lo
+    try:
+        ra = [float(v) for v in lo.load_template(a)["size_mm"]]
+        rb = [float(v) for v in lo.load_template(b)["size_mm"]]
+    except Exception:  # noqa: BLE001 - a template that cannot be read: the shape is not known
+        return None
+    x, y = ra[0] / ra[1], rb[0] / rb[1]
+    return max(x, y) / min(x, y) <= SHAPE_TOLERANCE
+
+
+def retemplate(spec_path, template: str, out_dir, formats: list[str], *, brand: str | None = None, strict: bool = False,
+               options: dict | None = None) -> dict:
+    """5.24.0 (spec one-contract W2, W4; audits RM-10, SK-02): the map built again at another template, as a deliverable of kind
+    export.picture, the road's way. `build_map.py --template` wrote into the build's folder under the build's stem, so the road's picture and
+    its record (readings, quality) were replaced by a picture nobody graded. Here the map is built with the job's rules (the job's MapSpec
+    is built as the job builds it) into its own folder (never the build's), and the record says which graded picture it came from (`of`)
+    when the new sheet has the same shape; a new shape is a new picture to grade (`of` is None and `same_shape` False). -> the record."""
+    import build_map as bm
+    import deliver
+    import job_link
+    import layout as lo
+    spec_path = Path(spec_path).resolve()
+    if not spec_path.is_file():
+        raise ExportError(f"no such MapSpec: {spec_path}")
+    try:
+        lo.load_template(template)
+    except Exception as ex:  # noqa: BLE001 - an unknown template is said in the layout's own words
+        raise ExportError(f"--retemplate: {ex}") from None
+    base = _graded_build(spec_path)
+    out = Path(out_dir)
+    notes: list[str] = []
+    if base is not None and out.resolve() == Path(base["record"]).parent.resolve():
+        out = out / f"{OWN_FOLDER}-{lo.template_label(template)}"
+        notes.append(f"the job's build is in {Path(base['record']).parent}; this template is written to {out}, so the graded picture and its "
+                     "record stay as they are")
+    with job_link.job_rules(spec_path):
+        res = bm.build(str(spec_path), str(out), formats or ["svg", "pdf", "png"], brand=brand, template=template, strict=strict,
+                       export_options=options, record=False)
+    shape = same_shape(base["template"], template) if base is not None and base.get("template") else None
+    checks = deliver.Checks()
+    checks.merge(res.get("checks") or {})
+    if base is None:
+        notes.append("no graded build of this MapSpec is recorded in a job, so this picture is graded on its own (gmap.py grade --of export.picture)")
+    elif not shape:
+        notes.append(f"the {template} sheet is not the shape of the graded {base['template']} map: it is a new picture to grade "
+                     "(gmap.py grade --of export.picture)")
+    keep = {k: v for k, v in res.items() if k not in ("findings", "files", "blocked", "checks", "kind", "result_version", "at", "file_hashes",
+                                                      "stem", "draft", "job", "spec")}
+    rec = deliver.finish("export.picture", stem=res["stem"], out_dir=out, files=res.get("files") or [], findings=res.get("findings") or [],
+                         checks=checks, spec_path=str(spec_path), pol=None, strict=strict, link=False,
+                         extra={**keep, "of": base["record"] if (base and shape) else None, "same_shape": shape, "retemplate": template,
+                                "notes": list(keep.get("notes") or []) + notes})
+    rec["_job_lines"] = deliver.link_job(rec, "map_export")
+    return rec
+
+
+def _h3_record(ly: dict, cells: int) -> dict:
+    """The provenance record of an h3 layer written as data, from its MapSpec block (no map is planned for an export of cells)."""
+    p = ly.get("provenance") or {}
+    rec = {"layer_id": ly.get("id"), "source_name": p.get("source") or ly.get("id"), "source_url": p.get("url"), "retrieved_at": p.get("retrieved_at") or "unknown",
+           "license": p.get("license") or "unknown", "license_url": p.get("license_url"), "attribution_text": p.get("attribution"),
+           "crs_original": "EPSG:4326", "crs_used": "EPSG:4326", "transformations": [], "row_count": int(cells), "library_ref": p.get("library_ref")}
+    if ly.get("confidentiality") and ly.get("confidentiality") != "public":
+        rec["confidentiality"] = ly["confidentiality"]
+    return rec
+
+
+def h3_gates(ly: dict, *, allow_restricted: bool = False, include_confidential: bool = False) -> list[dict]:
+    """5.24.0 (spec one-contract W5; audit BLD-19): the data package's gates on a layer about to leave as data (pipelines.data_package):
+    a licence that does not allow the data to be passed on (MAP-LIC-003), a share-alike licence that is not named (MAP-LIC-012), a layer
+    that is not public (MAP-LIC-007, the confidentiality table's `data_package` column). -> findings; a BLOCK means nothing is written."""
+    import pipelines as pl
+    import terms_register as tr
+    lid = ly.get("id")
+    p = ly.get("provenance") or {}
+    lic = str(p.get("license") or "").strip().lower()
+    ent = tr.entry_index().get(p.get("library_ref")) if p.get("library_ref") else None
+    ent_lic = (ent or {}).get("license") or {}
+    sa = lic in pl.SHARE_ALIKE or ent_lic.get("class") == "share-alike"
+    out = []
+    if ((lic not in pl.OPEN_LICENSES and not sa) or ent_lic.get("redistribute_ok") is False) and not allow_restricted:
+        out.append({"id": "MAP-LIC-003", "severity": "BLOCK", "message": f"layer '{lid}': its license ('{lic or 'none stated'}') does not allow the data "
+                    "to be passed on; pass --allow-restricted-data only if you hold the right to share it", "detail": lid})
+    if sa and not (p.get("license_name") or p.get("license_url") or lic in pl.SHARE_ALIKE_NAMES):
+        out.append({"id": "MAP-LIC-012", "severity": "BLOCK", "message": f"layer '{lid}' is share-alike but its licence is not named, so the cells "
+                    "cannot carry it: give provenance.license_name (ODbL 1.0, CC BY-SA 4.0) or license_url", "detail": lid})
+    try:
+        import confidentiality as conf_mod                 # the webparity package's one table (merged at integration)
+        needs = conf_mod.requires(ly, "data_package") == "confirm"
+    except ImportError:
+        needs = str(ly.get("confidentiality") or "public") not in ("public", "")
+    if needs and not include_confidential:
+        out.append({"id": "MAP-LIC-007", "severity": "BLOCK", "message": f"layer '{lid}' is {ly.get('confidentiality')}: its cells leave as data only "
+                    "after explicit confirmation (--include-confidential)", "detail": lid})
+    return out
+
+
+def export_h3(spec_path, layer_id: str, out, *, allow_restricted: bool = False, include_confidential: bool = False) -> dict:
+    """2.6.0 (H-06): an h3 layer's cells written as data (h3_source.export_cells), as a deliverable of kind export.data. 5.24.0 (audit
+    BLD-19): the cells pass the data package's licence and confidentiality gates first (h3_gates; a BLOCK writes nothing), the file is
+    read back, the terms register is written beside it with the layer's data as carried, and one result record is written."""
+    import deliver
+    import h3_source as hs
+    import made
+    sp = Path(spec_path).resolve()
+    spec = gc.load_mapspec(sp)
+    ly = next((x for x in spec.get("layers") or [] if isinstance(x, dict) and x.get("id") == layer_id), None)
+    if ly is None or (ly.get("source") or {}).get("type") != "h3":
+        raise hs.H3SourceError(f"layer '{layer_id}' is not an h3 layer of {sp.name}", gc.EXIT_USAGE, "MAP-HEX-001")
+    o = Path(out)
+    stem = o.stem
+    checks = deliver.Checks()
+    gates = checks.run("data", lambda: h3_gates(ly, allow_restricted=allow_restricted, include_confidential=include_confidential))
+    rep: dict = {"ok": False, "out": str(o), "layer": layer_id}
+    if any(f["severity"] == "BLOCK" for f in gates):
+        rep["refused"] = True
+        rec = made.finish("export.data", stem=stem, out_dir=o.parent, files=[], findings=gates, checks=checks, spec_path=sp, pol=None,
+                          extra={"id": layer_id, "layer": layer_id, "refused": True}, why_skipped="nothing was written: the layer's data may not leave",
+                          tool="map_export")
+        made.into_report(rep, rec)
+        rep["_record"] = rec
+        return rep
+    rep.update(hs.export_cells(sp, layer_id, o))
+    fs = list(gates)
+    fs += made.file_checks(o, checks=checks)
+    recs = [_h3_record(ly, rep.get("cells") or 0)]
+    bes = made.beside(o.parent, stem, records=recs, deliverable=made.TERMS_AS["export.data"], data_files=[o.name], audience=spec.get("audience"),
+                      embedded={layer_id}, checks=checks, title=layer_id,
+                      more={"map_id": spec.get("id"), "spec": {"path": str(sp)}, "layer": layer_id})
+    fs += bes["findings"]
+    rec = made.finish("export.data", stem=stem, out_dir=o.parent, files=[str(o)], findings=fs, checks=checks, spec_path=sp, pol=None,
+                      extra={"id": layer_id, "layer": layer_id, "cells": rep.get("cells"), "resolution": rep.get("resolution"),
+                             "terms": bes["terms"], "provenance": bes["provenance"]},
+                      why_skipped="not run for a table of cells", tool="map_export")
+    rep["terms"], rep["provenance"] = bes["terms"], bes["provenance"]
+    made.into_report(rep, rec)
+    rep["ok"] = not rep["blocked"]
+    rep["_record"] = rec
+    return rep
 
 
 def add_option_flags(ap) -> None:

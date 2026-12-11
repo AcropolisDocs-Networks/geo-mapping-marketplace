@@ -57,6 +57,9 @@ VALHALLA_COSTING = {"walk": "pedestrian", "bike": "bicycle", "drive": "auto"}
 VALHALLA_MAX_CONTOURS = 4
 VALHALLA_MAX_MINUTES = 120
 FOSSGIS_MAX_MINUTES = 60      # 5.23.4 (run day 10, item 28): the public server answers 'Exceeded max time: 60' (error 151) past an hour
+# 5.24.0: decided 2026-12-10 by the owner ("Keep 60min the longest"): 60 minutes is the longest drive-time band on the free routes; the
+# refusal says so, so a run does not stop to ask again. Your own Valhalla server (valhalla_url=) still draws up to 120.
+LONGEST_BAND_NOTE = ". The standing decision (2026-12-10) keeps 60 minutes as the longest band: draw 60 and say so"
 PUBLIC_VALHALLA_MAX_ORIGINS = 25
 PUBLIC_VALHALLA_INTERVAL_S = 1.0
 ORS_URL = "https://api.heigit.org/openrouteservice/v2/isochrones/{profile}"     # 5.20.1 (run day 3, item 8): api.openrouteservice.org answers 410 since 2026-11-24
@@ -196,7 +199,7 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
         if minutes[-1] > lim:
             fs.append(finding("MAP-ISO-004", "BLOCK", f"{'Valhalla' if own_server else 'The shared FOSSGIS Valhalla server'} draws bands up to {lim} minutes; "
                               f"the largest asked is {minutes[-1]}" + ("" if own_server else ". Openrouteservice also stops at 60; a longer band needs "
-                              "your own Valhalla server (valhalla_url=), which this plugin lets draw up to 120")))
+                              "your own Valhalla server (valhalla_url=), which this plugin lets draw up to 120") + ("" if own_server else LONGEST_BAND_NOTE)))
         if not own_server:
             # 0.23.0: the default router; the plugin keeps to its terms by itself (one request a second, the origin cap, the credit), so there
             # is nothing to acknowledge. terms_acknowledged is kept for older callers.
@@ -207,7 +210,7 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
     if provider == "ors":
         if minutes[-1] > ORS_MAX_MINUTES:
             fs.append(finding("MAP-ISO-004", "BLOCK", f"openrouteservice draws bands up to {ORS_MAX_MINUTES} minutes; the largest asked is {minutes[-1]}. "
-                              "The shared Valhalla server stops at 60 too; a longer band needs your own Valhalla server (valhalla_url=, up to 120)"))
+                              "The shared Valhalla server stops at 60 too; a longer band needs your own Valhalla server (valhalla_url=, up to 120)" + LONGEST_BAND_NOTE))
         if len(minutes) > ORS_MAX_RANGES:
             fs.append(finding("MAP-ISO-004", "BLOCK", f"openrouteservice takes at most {ORS_MAX_RANGES} bands a request"))
         if len(origins) > ORS_MAX_ORIGINS:

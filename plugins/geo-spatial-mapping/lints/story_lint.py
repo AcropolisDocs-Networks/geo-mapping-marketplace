@@ -13,6 +13,8 @@ whether the drawing agrees with that, on every build, from the plan and the layo
     MAP-STORY-006  the message singles out part of a layer that the drawing does not single out (with the highlight: line that would)
     MAP-STORY-007  a layer was named on the map in place of its key (legend.direct) and a name found no room
     MAP-STORY-008  (2.3.0) the highlighted features are drawn in colours so close to the land that they barely show at full strength
+    MAP-STORY-027  a layer is drawn as data, but the message, title and subtitle never name it
+    MAP-STORY-029  (5.5.0) the title states as fact what a modelled layer shows
 
 None blocks, and none moves a map element: each says what to change in the MapSpec. They are called out in chat beside the MAP-TEXT
 findings (`summary_lines`). The measures themselves go into the build result (`story.measures`) with the mute preview, a second picture
@@ -24,13 +26,14 @@ import math
 import re
 
 import colorlib as cl
+import limits
 
 SUBJECT_SPAN_MIN = 0.25          # 001: the subject's longer span as a share of the frame
 POINT_SPAN = 0.02                # 001: under this the subject is a point on the sheet, not an area that could fill it
 SUBJECT_WEIGHT_MIN = 0.40        # 002: the subject's share of the data's ink, when a supporting layer outweighs it
 LEGEND_WIDTH_MAX = 0.22          # 003: the legend's width as a share of the map's
 LEGEND_AREA_MAX = 0.12           # 003: its area as a share of the map's
-KEY_DELTA_E = 10.0               # 004: two categorical keys closer than this, as drawn over the land, read as one
+KEY_DELTA_E = limits.get("key_delta_e_min")   # 004: two categorical keys closer than this, as drawn over the land, read as one (5.24.0: data/limits.yaml)
 CALLOUTS_MAX = 2                 # 005
 CALLOUT_WORDS_MAX = 30           # 005
 SKIP_ROLES = ("context", "contour", "hillshade", "raster")
@@ -168,7 +171,7 @@ def lookalike_keys(plan) -> list[dict]:
     return out
 
 
-FAINT_DELTA_E = 15.0            # 2.3.0: highlighted features whose colours are all this close to the land barely show at full strength
+FAINT_DELTA_E = limits.get("highlight_delta_e_min")   # 2.3.0: highlighted features whose colours are all this close to the land barely show at full strength (5.24.0: data/limits.yaml)
 
 
 def faint_highlights(plan) -> list[dict]:

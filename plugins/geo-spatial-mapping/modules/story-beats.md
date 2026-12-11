@@ -69,17 +69,22 @@ a line says "a third" and the counter says 23 percent, the line is about other d
 
 ## The outputs
 
+Each output is made on the map's job with `gmap.py make <kind> -- map.yaml` (the road runs the story builder under the job's rules and
+records the files), then graded with `gmap.py grade --of <kind>`: `story.page` (web), `video.story` (video), `story.panels` (sheet),
+`story.carousel` (carousel). `slides` has no kind of its own: after it is built, `gmap.py record FILE --kind slides --tool story`.
+
 - **web**: the beats are the page's chapters when the MapSpec has no `webmap.story` of its own. A chapter's highlight is drawn by the page
   (MapLibre: the picked features at full strength, the rest of that layer faded; a Leaflet page moves the map and switches layers only). The
   chapters' print pictures show the same highlight. A chapter written by hand can carry `highlight: {layer, column, ...}` too.
 - **video**: `video/<id>_timeline.yaml` holds the camera keyframes (arrive at each beat's view, hold for the line's reading time: its
-  characters at 15 a second plus 1.2 s, never under 2.5 s, 2.2 s of flight between beats) and the captions. Fly it with
-  `map_export.py --flythrough PAGE.html --keyframes T.yaml --timeline T.yaml` through map-run's flythrough pipeline; each keyframe names its
+  characters at 15 a second plus 1.2 s, never under 2.5 s, 2.2 s of flight between beats) and the captions. Fly it on the map's job with
+  `gmap.py make video.flythrough -- --keyframes T.yaml --timeline T.yaml` (a draft first; `--quality final` after the person has looked;
+  a page with no job goes through map-run's flythrough pipeline, `--option keyframes=T.yaml --option timeline=T.yaml`); each keyframe names its
   chapter, so the page draws that beat's highlight in the frames. `story.counters` become the timeline's counters: each arrives with the
   camera, holds with the beat and runs during the flight to the next. `<id>.srt` and `<id>.vtt` carry the captions for players, search
   and translation; `--audio FILE` lays the person's own recording under the video (the plugin makes no voice).
 - **sheet**: a panel sheet, one numbered panel per beat with the line as its caption, one shared legend and sources line, six beats to a
-  sheet (a longer story makes more sheets). The sheet's `.sheet.yaml` is kept beside it and can be rebuilt with `build_map.py`.
+  sheet (a longer story makes more sheets). The sheet's `.sheet.yaml` is kept beside it; `gmap.py make story.panels` builds it again.
 - **carousel**: one `portrait-social` picture per beat. The title is the map's; the subtitle is the beat's line; the tagline counts
   ("2 of 4", before the map's own tagline when it has one).
 - **slides**: one deck, one `16x9-slide` per beat, through the slide adapter (the map as a picture; title, line and key as shapes).

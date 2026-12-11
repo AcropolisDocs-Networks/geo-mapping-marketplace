@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://acropolisdocs.com/schemas/geo-mapping/map-eval-1.json",
   "title": "Map evaluator scorecard (map-eval/1, 2.2.0)",
-  "description": "One finished output graded from its pictures against the evaluation rubric. Observe only: nothing that makes a map reads it. Written to <working folder>/evaluations/<run>/<output>.eval.json; never beside a deliverable.",
+  "description": "One finished output graded from its pictures against the evaluation rubric. Written to <working folder>/evaluations/<run>/<output>.eval.json; never beside a deliverable. Rubric 1.0 gates: the road's grade step (gmap.py grade) reads a verdict through the evaluator's gate and repairs a map below the floor; nothing else that makes a map reads a scorecard.",
   "type": "object",
   "required": ["schema", "rubric_version", "measure_version", "evaluated_at", "run", "output", "intent", "cold_read", "applicability", "scores", "areas", "headline", "passes"],
   "properties": {
@@ -13,7 +13,10 @@
     "model": {"type": ["string", "null"]},
     "evaluated_at": {"type": "string"},
     "run": {"type": "string"},
-    "mode": {"enum": ["day", "calibration"]},
+    "mode": {"enum": ["day", "calibration", "gate"], "description": "day: the map trace or the map-evaluate pipeline; calibration: the anchor set; gate: the road's grade step before hand-over (5.20.0)"},
+    "evaluator_conformance": {"type": "integer", "minimum": 1, "description": "5.24.0: which reading of the rubric's not_applicable lines and of the outcome made this scorecard. 2 since 5.24.0 (the code follows the rubric's own lines; the brief's outcome reaches the gate). A scorecard without the key is conformance 1. Trends are compared within one."},
+    "job": {"type": ["string", "null"], "description": "5.24.0: the road job the deliverable belongs to, when there is one"},
+    "kind": {"type": ["string", "null"], "description": "5.24.0: the deliverable's kind (data/deliverables.yaml: map, web, sheet, atlas, video.tour, slides, story.carousel ...), from the job's card or the file's result record; output.kind is the picture's form"},
     "output": {
       "type": "object",
       "required": ["id", "files", "kind", "medium", "frames"],

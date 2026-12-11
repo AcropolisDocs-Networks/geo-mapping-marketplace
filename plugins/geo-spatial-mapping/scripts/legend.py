@@ -43,7 +43,12 @@ PAD_MM = 3.0
 COL_GAP_MM = 5.0
 TITLE_PT, LABEL_PT = 8.5, 7.5
 NO_DATA_LABEL = "No data"
-MIN_LABEL_PT = {"print": 6.0, "slide": 10.0}
+# 5.24.0 (spec one-contract W6; audit PAR-20): the strength of a proportional symbol's fill (overlapping circles stay readable), written
+# once: the print map (map_render), the nested key (legend_draw) and the web page (webmap) read it. It stood as a literal in five places
+# and the page drew 0.85. Still literal in pptx_adapter.py and style_dict.py, which are not this module's to change.
+PROPORTIONAL_OPACITY = 0.78
+import limits as _limits  # noqa: E402 - 5.24.0 (spec one-contract W5; audit L-13): data/limits.yaml
+MIN_LABEL_PT = {m: _limits.get("text_min_pt", m) for m in ("print", "slide")}
 SHAPES = ("circle", "square", "triangle", "diamond", "cross")
 
 

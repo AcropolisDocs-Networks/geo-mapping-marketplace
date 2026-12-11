@@ -24,7 +24,7 @@ Read this when a conversion loses something, a file will not open elsewhere, or 
 | **GTFS** | A transit schedule: a zip of CSV tables (agency, routes, trips, stops, stop_times, shapes, feed_info). Read only. Routes become lines from `shapes.txt` (stop to stop when a route has none, with a warning); stations roll up their platforms and the routes calling there (from `stop_times`). Coordinates are WGS84. A feed has service dates: one that has ended shows a past network. Route colours are the agency's; maps use the brand palette unless asked. |
 | **GTFS-Realtime** | A protobuf snapshot (`.pb`) of vehicle positions, trip updates or alerts; vehicle positions are read as points. It holds route and trip ids only, so join it to the static feed for names. Positions are seconds old when fetched and only a snapshot once saved. Many agencies need an API key for it. |
 | **PMTiles, MBTiles** | Tile containers for basemaps, not interchange formats. |
-| **GeoTIFF, GeoPDF** | Written from a map: `build_map.py --formats geopdf,geotiff` (files `_geo.pdf`, `_geo.tif`). Only the map window is georeferenced, exact at its edges and about one map pixel inside it. Refused for client-confidential layers (MAP-GEO-001) and over tile basemaps (MAP-GEO-002); GeoTIFF needs an EPSG-coded coordinate system. Not a survey product. |
+| **GeoTIFF, GeoPDF** | Written from a map: `build_map.py --formats geopdf,geotiff` (files `_geo.pdf`, `_geo.tif`). Only the map window is georeferenced, exact at its edges and about one map pixel inside it. Refused for confidential layers (internal, restricted-license, client-confidential) (MAP-GEO-001) and over tile basemaps (MAP-GEO-002); GeoTIFF needs an EPSG-coded coordinate system. Not a survey product. |
 
 ## Choosing a format for a user
 

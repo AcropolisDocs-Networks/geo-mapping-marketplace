@@ -9,6 +9,12 @@ stops the command with exit 2 and the findings on stderr, which Claude Code show
 parse error, a missing module, a schema check that could not run because jsonschema is too old) lets the command run: the build lints the
 spec again and is the gate that counts. A `cd DIR &&` before the exporter is followed, so a relative --spec is found where the command runs.
 
+5.24.0 (spec one-contract W3): a SheetSpec (a top-level `sheet_version`) given to `build_map.py --spec` is checked as a SheetSpec, against
+its own schema and for its panels' MapSpecs (MAP-PNL-001), never as a MapSpec; a `map_restyle.py --build` is linted as the restyle will
+leave the MapSpec (its own parser and `apply`, nothing written), so a restyle that fixes a BLOCK runs. The road (`gmap.py draft|build|make`)
+and the other builders are not watched: each lints the MapSpec in its own process before it draws (the road names no MapSpec on its
+command line; it is the job's), so a hook in front of them would lint the same file twice (hooks/README.md).
+
 Reaches no network. 1.17.2: a stop also adds one line to the plugin's own hook log (hooks/hook_log.py: the call's id, the script and the
 finding ids, never the spec's text), so map-trace can tell a call this hook stopped from one that failed.
 """
@@ -99,6 +105,102 @@ def spec_arg(command: str, script: str) -> str | None:
     return None
 
 
+SHEET_KEY = re.compile(r"^sheet_version\s*:", re.M)
+SHELL_BREAK = {"&&", "||", ";", "|", "&", ">", ">>", "2>", "2>&1", "<", ")"}
+
+
+def sheet_findings(path: Path) -> list[dict] | None:
+    """A SheetSpec (a top-level `sheet_version`, the test build_map.py makes) checked as one: against schemas/sheetspec.schema.json, and
+    each panel's MapSpec there to read, as sheet.load and sheet.panel_specs check it (MAP-PNL-001). None when the file is not a SheetSpec;
+    [] when the check could not run here (the build checks it again)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not SHEET_KEY.search(text):
+        return None
+    try:
+        import gmap_common as gc
+        d = gc.load_yaml(path)
+    except Exception:                                    # noqa: BLE001 - a file the build cannot read either; it says why
+        return []
+    if not isinstance(d, dict) or "sheet_version" not in d:
+        return None
+    try:
+        import jsonschema
+        schema = json.loads((ROOT / "schemas" / "sheetspec.schema.json").read_text(encoding="utf-8"))
+        errs = sorted(jsonschema.Draft202012Validator(schema).iter_errors(d), key=lambda e: list(e.absolute_path))
+    except Exception:                                    # noqa: BLE001 - no or an old jsonschema: not a verdict
+        return []
+    out = [{"id": "MAP-PNL-001", "severity": "BLOCK",
+            "message": f"the SheetSpec is malformed at {'/'.join(str(p) for p in e.absolute_path) or 'top'}: {e.message}"} for e in errs]
+    if not out:
+        for k, p in enumerate(d.get("panels") or []):
+            ref = (p or {}).get("spec") or (p or {}).get("base") if isinstance(p, dict) else None
+            src = Path(str(ref)) if ref else None
+            if src is not None and not src.is_absolute():
+                src = path.parent / src
+            if src is None or not src.is_file():
+                out.append({"id": "MAP-PNL-001", "severity": "BLOCK", "message": f"panel {k + 1}: the MapSpec {ref} does not exist"})
+    return out
+
+
+def restyled(command: str, path: Path) -> dict | None:
+    """The MapSpec as this `map_restyle.py --build` command will leave it, worked out with map_restyle's own parser and `apply` (nothing is
+    written); None when it cannot be (a change map_restyle itself refuses, a new style pack, no change): the command then runs and
+    map_restyle lints the result before it writes or builds."""
+    try:
+        words = shlex.split(command, posix=True)
+    except ValueError:
+        return None
+    at = next((i for i, w in enumerate(words) if w.replace("\\", "/").endswith("/map_restyle.py") or w == "map_restyle.py"), None)
+    if at is None:
+        return None
+    argv: list[str] = []
+    for w in words[at + 1:]:
+        if w in SHELL_BREAK or w.endswith(";"):
+            break
+        argv.append(w)
+    try:
+        import argparse
+        import copy
+
+        import gmap_common as gc
+        import map_restyle as mr
+
+        class _Got(Exception):
+            pass
+
+        maker = getattr(mr, "parser", None)
+        if maker is not None:
+            ns = maker().parse_args(argv)
+        else:
+            # map_restyle builds its parser inside main(), and parsing is the first thing main() does: the parsed arguments are taken
+            # there and main() goes no further, so the restyle's own options are read exactly as the command will read them
+            keep = argparse.ArgumentParser.parse_args
+
+            def grab(self, args=None, namespace=None):
+                raise _Got(keep(self, args, namespace))
+
+            argparse.ArgumentParser.parse_args = grab
+            try:
+                mr.main(argv)
+                return None
+            except _Got as got:
+                ns = got.args[0]
+            finally:
+                argparse.ArgumentParser.parse_args = keep
+        if getattr(ns, "undo", False):
+            prev = path.with_name(path.name + ".prev")
+            return gc.load_mapspec(prev) if prev.is_file() else None
+        if getattr(ns, "pack", None):
+            return None                                  # a new pack rebuilds the map from its kept data; map_restyle checks that itself
+        new, done = mr.apply(copy.deepcopy(gc.load_mapspec(path)), ns, gc.build_manifest())
+        return new if done else None
+    except (Exception, SystemExit):                      # noqa: BLE001 - options map_restyle refuses: it says why, the hook does not
+        return None
+
+
 def decide(event: dict) -> tuple[int, str]:
     """(exit code, message for stderr): 0 and '' to let the command run, 2 and the findings to stop it."""
     tool = str(event.get("tool_name") or "")
@@ -122,10 +224,25 @@ def decide(event: dict) -> tuple[int, str]:
     if not path.is_file():
         return 0, ""
     sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "lints")]
+    what, after = "MapSpec", ""
     try:
         import gmap_common as gc
         import mapspec_lint
-        findings = mapspec_lint.lint_spec(gc.load_mapspec(path))
+        # 5.24.0 (spec one-contract W3; audits REC-07, BLD-01): a SheetSpec given to build_map.py --spec was linted as a MapSpec and refused
+        # with MAP-SPEC-001; it is checked as a SheetSpec, as build_map.py itself tells the two apart
+        findings = sheet_findings(path) if script == "build_map.py" else None
+        if findings is not None:
+            what = "SheetSpec"
+        else:
+            spec = None
+            if script == "map_restyle.py":
+                # 5.24.0 (W3; audit BLD-24): the MapSpec was linted as it stood before the restyle, so a restyle that fixes a BLOCK was
+                # refused; it is linted as the restyle will leave it
+                spec = restyled(command, path)
+                if spec is None:
+                    return 0, ""                         # map_restyle lints the MapSpec it makes before it writes or builds
+                after = " as this restyle leaves it"
+            findings = mapspec_lint.lint_spec(spec if spec is not None else gc.load_mapspec(path))
     except Exception:                                    # noqa: BLE001 - a hook never stops work it cannot judge
         return 0, ""
     if any(UNJUDGED in str(f.get("message")) for f in findings):
@@ -133,7 +250,7 @@ def decide(event: dict) -> tuple[int, str]:
     block = [f for f in findings if f.get("severity") == "BLOCK"]
     if not block:
         return 0, ""
-    lines = [f"geo-mapping pre-export check: {path.name} has {len(block)} blocking finding(s); fix the MapSpec, then run the command again."]
+    lines = [f"geo-mapping pre-export check: {path.name}{after} has {len(block)} blocking finding(s); fix the {what}, then run the command again."]
     lines += [f"  {f['id']}: {str(f['message'])[:220]}" for f in block[:8]]
     return 2, "\n".join(lines)
 

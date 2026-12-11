@@ -19,6 +19,9 @@ One row per source. Each row lists the source's obligations, each on its own wit
     terms accepted   "person to confirm" unless the plugin observed the acceptance (a CDS dataset licence on the account's list)
 
 MAP-LIC-017 (BLOCK): a required attribution or API notice is not shown. MAP-LIC-016 (WARN): share-alike data is carried in a web page or data export.
+MAP-LIC-019 (5.24.0): a non-commercial or no-redistribution term is not met for this deliverable: BLOCK for an external or regulatory
+audience (and for an audience that is not stated), WARN for an internal one. The person's own licence answers (licence_ack: commercial,
+redistribution) are read when deciding whether such a term is met.
 A **Components** section lists the fonts the outputs embed and, on a web page, the vendored libraries (from vendor/*/VENDOR.json).
 """
 from __future__ import annotations
@@ -35,12 +38,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import licences  # noqa: E402
 
 HEADER = ("A record of the terms the plugin read for each source and how this deliverable meets them. Not legal advice.")
-NO_CREDIT_NEEDED = {"public-domain", "public domain", "cc0", "cc0-1.0"}
-SHARE_ALIKE = {"share-alike", "odbl", "odbl-1.0", "cc-by-sa", "cc-by-sa-4.0", "cc-by-sa-3.0", "cc by-sa", "cc by-sa 4.0", "cc by-sa 3.0"}
-_SA_RE = re.compile(r"(?i)\bodbl\b|share[- ]?alike|\bby-sa\b|\bcc[- ]by[- ]sa\b")
-_NC_RE = re.compile(r"(?i)\bnon[- ]?commercial\b|\bby-nc\b|\bcc[- ]by[- ]nc\b|\bnc-sa\b")
+# 5.24.0 (spec one-contract W7; audit R-05, PAR-10): this module's own word lists had members the other four lacked; every list is
+# licences.py's now, asked the same way at every site
+NO_CREDIT_NEEDED = licences.NO_CREDIT_NEEDED
+SHARE_ALIKE = licences.SHARE_ALIKE
 _NOTICE_RE = re.compile(r"(?i)[^.]*\bnot endorsed or certified\b[^.]*\.")
 STATUSES = ("met", "not met", "person to confirm")
 USES = ("drawn", "embedded data", "derived", "tiles", "API")
@@ -122,22 +126,59 @@ def entry_index() -> dict:
     return _ENTRIES
 
 
+ack_for = licences.ack_for                                 # the person's licence answer for an entry that asks one (licence_ack)
+
+
 def _lic_of(rec: dict, entry: dict | None) -> dict:
     lic = dict((entry or {}).get("license") or {})
+    # 5.24.0 (audit R-16): the pop-up's "commercial" and "redistribution" answers were stored and never read by a build; the uses the
+    # person acknowledged for their own licence decide whether those terms are met (the entry's own flags still say what its licence asks)
+    ack = ack_for(entry)
+    if ack:
+        lic["acknowledged"] = {k: ack.get(k) for k in ("acknowledged_on", "uses", "provider") if ack.get(k)}
     cls = str(lic.get("class") or rec.get("license") or "unknown")
     return {"name": rec.get("license") if rec.get("license") not in (None, "", cls) else (lic.get("name") or cls), "class": cls,
             "url": rec.get("license_url") or lic.get("url"), "redistribute_ok": lic.get("redistribute_ok"), "commercial_ok": lic.get("commercial_ok"),
             "attribution": rec.get("attribution_text") or lic.get("attribution_text"), "note": lic.get("note"),
-            "terms_accepted": lic.get("terms_accepted"), "per_feature": rec.get("per_feature_licences") or []}
+            "terms_accepted": lic.get("terms_accepted"), "per_feature": rec.get("per_feature_licences") or [],
+            "acknowledged": lic.get("acknowledged"), "asks": bool(((entry or {}).get("license") or {}).get("acknowledgment"))}
 
 
 def _is_sa(lic: dict) -> bool:
-    c = str(lic["class"]).lower()
-    return c in SHARE_ALIKE or bool(_SA_RE.search(f"{lic['name']} {lic['class']}"))
+    return lic["class"] in SHARE_ALIKE or lic["name"] in SHARE_ALIKE
 
 
 def _is_nc(lic: dict) -> bool:
-    return lic.get("commercial_ok") is False or bool(_NC_RE.search(f"{lic['name']} {lic['class']}"))
+    return lic.get("commercial_ok") is False or lic["name"] in licences.NON_COMMERCIAL or lic["class"] in licences.NON_COMMERCIAL
+
+
+def _no_redistribution(lic: dict) -> bool:
+    """The entry's own flag, or a licence text that says so in words ("internal use only, no redistribution")."""
+    return lic.get("redistribute_ok") is False or (lic.get("redistribute_ok") is None and lic["name"] in licences.NO_REDISTRIBUTION)
+
+
+def _public(audience) -> bool:
+    """An audience outside the organisation, or one that is not stated (ref_select.is_public)."""
+    try:
+        import ref_select
+        return ref_select.is_public(audience)
+    except Exception:  # noqa: BLE001 - the safe reading
+        return audience != "internal"
+
+
+def term_finding(rec: dict, lic: dict, term: str, *, deliverable: str, audience, meets: str) -> dict:
+    """5.24.0 (spec one-contract W7; audit R-02): the register worked out "not met" for a non-commercial or no-redistribution term, wrote
+    it in a file nobody read, and raised nothing: a web page embedding no-redistribution data built with 0 BLOCK, 0 WARN. A term not met
+    is a finding: BLOCK when the deliverable leaves the organisation (or its audience is not stated), WARN for an internal one. A data
+    package's redistribution term is decided by the package's own gate (MAP-LIC-003, allow_restricted_data), so it is a WARN there."""
+    block = _public(audience) and not (deliverable == "data package" and term == "no redistribution")
+    who = {"internal": "an internal audience", "external": "an external audience", "regulatory": "a regulatory audience",
+           "any": "a map anyone may see"}.get(str(audience or ""), "an audience that is not stated")
+    what = ("allows non-commercial use only, and a brand deliverable is commercial" if term == "non-commercial"
+            else f"does not allow its data to be passed on, and this {deliverable} carries the data itself")
+    return finding("MAP-LIC-019", "BLOCK" if block else "WARN",           # the id written out, so the spec's rule table finds it
+                   f"{rec.get('source_name')}: the term '{term}' is not met for {who}: its licence ({lic['name']}) {what}. {meets}",
+                   {"layer": rec.get("layer_id"), "term": term, "entry": rec.get("library_ref"), "audience": audience})
 
 
 def _kind_of(rec: dict) -> str:
@@ -215,7 +256,7 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
                 o["note"] = note
             obl.append(o)
 
-        needs_credit = str(lic["class"]).lower() not in NO_CREDIT_NEEDED and uses != ["derived"]
+        needs_credit = lic["class"] not in NO_CREDIT_NEEDED and uses != ["derived"]
         att = lic["attribution"]
         if needs_credit and att:
             missing = [w for w, s in shown.items() if not shown_in(att, s)]
@@ -253,18 +294,40 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
             else:
                 ob("share-alike", "a rendered picture is a Produced Work: the credit is required, the picture is not under the database licence", "met")
         for pf in lic["per_feature"]:                        # R1-HIST: features carrying their own licence tag
-            if _SA_RE.search(str(pf.get("license"))):
+            if pf.get("license") in SHARE_ALIKE:
                 ob("share-alike", f"{pf.get('count', 'some')} feature(s) under {pf.get('license')}: share-alike applies when a significant part of them is reused",
                    "met" if "embedded data" not in uses else "person to confirm")
-        if _is_nc(lic) and audience == "internal":
+        acked = set((lic.get("acknowledged") or {}).get("uses") or [])
+        again = (" If your licence with the publisher covers it, answer the licence pop-up again (licence_acknowledge) and pick that use."
+                 if lic.get("asks") else "")
+        if _is_nc(lic) and "commercial" in acked:
+            ob("non-commercial", "the licence allows non-commercial use only", "met",
+               note=f"your own licence covers commercial deliverables (acknowledged on {lic['acknowledged'].get('acknowledged_on')})")
+        elif _is_nc(lic) and kind == "tiles":
+            # the tile provider's own rule (MAP-WEB-011) already decided this: a keyed plan is the person's, and their plan with the provider
+            # says whether it is commercial; the register does not judge it twice
+            ob("non-commercial", "the provider's free plan is for non-commercial use", "person to confirm",
+               note="your plan with the provider decides; a client deliverable needs its paid plan (MAP-WEB-011)")
+        elif _is_nc(lic) and audience == "internal":
             # 5.20.0 (run day 1, item 1): an internal map is not sold or published; whether its use is commercial is the person's to say
             ob("non-commercial", "the licence allows non-commercial use only; this map is for an internal audience", "person to confirm",
                note="met when the map is used inside the organisation for non-commercial work (research, review, planning); not met for a client or a sale")
         elif _is_nc(lic):
             ob("non-commercial", "the licence allows non-commercial use only; a brand deliverable is commercial", "not met")
-        if lic.get("redistribute_ok") is False:
-            ob("no redistribution", "the data may not be passed on", "not met" if "embedded data" in uses else "met",
-               note="drawn only, never carried as data" if "embedded data" not in uses else "this deliverable carries the data")
+            findings.append(term_finding(rec, lic, "non-commercial", deliverable=deliverable, audience=audience,
+                                         meets="Use a source whose licence allows commercial use, or keep the map to an internal audience." + again))
+        if _no_redistribution(lic):
+            carried = "embedded data" in uses
+            if carried and "redistribution" in acked:
+                ob("no redistribution", "the data may not be passed on without the publisher's licence", "met",
+                   note=f"your own licence covers passing the data on (acknowledged on {lic['acknowledged'].get('acknowledged_on')})")
+            else:
+                ob("no redistribution", "the data may not be passed on", "not met" if carried else "met",
+                   note="drawn only, never carried as data" if not carried else "this deliverable carries the data")
+                if carried:
+                    findings.append(term_finding(rec, lic, "no redistribution", deliverable=deliverable, audience=audience,
+                                                 meets="Draw it as a picture (a print map carries no data), leave the layer out of this "
+                                                       "deliverable, or use a source whose licence allows passing the data on." + again))
         lg = ((ent or {}).get("attribution") or {}).get("logo")
         if lg:
             alt = str(lg.get("alt") or "") if isinstance(lg, dict) else ""

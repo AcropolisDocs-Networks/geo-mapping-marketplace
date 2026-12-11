@@ -1,15 +1,21 @@
 ---
 name: export-animation-profile
 description: >
-  KNOWLEDGE MODULE - read by map-export. An animation of a rollout over time (GIF, MP4) and a link's elevation profile chart: options, sizes and what each needs installed.
+  KNOWLEDGE MODULE - read by map-export, map-story and map-atlas. The videos made from a map (time-lapse, camera tour, events, heat, flythrough, story, pen) and a link's elevation profile chart: the road's command for each, its options, sizes and what each needs installed.
 ---
 
 # export-animation-profile
 
 ## An animation of a rollout, and a link's profile chart
 
+**Every video is made on the map's job**: `gmap.py make video.<kind> -- <the builder's own options>`. The road runs the builder under the
+job's rules, reads the file back, records it with its kind and leaves it gradable: `gmap.py grade --of video.<kind>` before hand-over
+(every read is a fresh agent's, never yours). The kinds are `video.timelapse`, `video.tour`, `video.events`, `video.heat`,
+`video.flythrough`, `video.story` and `video.pen`; what follows `--` is shown with each kind below. A video made another way (a pipeline
+run, a render of your own) is put on the job with `gmap.py record FILE --kind video.<kind> --tool <what made it>`, then graded the same way.
+
 - **"Animate the rollout", "a GIF for LinkedIn", "a video of the build-out"**: the maps must first be an atlas made by time (`map-atlas`,
-  `by: time`, usually `cumulative: true`). Then `map_export.py --animate <atlas folder> --out out` writes an animated GIF and an MP4 at
+  `by: time`, usually cumulative). Then `gmap.py make video.timelapse -- <atlas folder>` writes an animated GIF and an MP4 at
   1080 x 1080 (square, for social posts) and 1920 x 1080 (slides), each period redrawn at that size; `--sizes square` or `slide` picks one,
   `--hold 1.0` and `--last-hold 3.0` set the seconds per period and on the last one. A thin bar along the bottom shows how far through the
   run each frame is. The MP4 needs ffmpeg (`pip install imageio-ffmpeg`); without it the GIF is still written and the report says so. Each file
@@ -25,8 +31,7 @@ description: >
   a counter's keys `[["1984", 564], ...]` or read from a table: `{text: "{v} km² of water", source: areas.csv, label: year, value:
   area_km2, format: ",.0f"}`. Both stay inside the map frame and clear of the chart and the map's elements.
 - **"Zoom around the city", "a tour from the good areas to the bad", "fly in on X, then over to Y"** (5.13.0): a camera over the print map,
-  from a views file, with no atlas: `map_export.py --animate --spec map.yaml --views views.yaml --out out [--size slide|square|portrait]
-  [--draft]`. Each view is `{id, bbox: [W, S, E, N] | center: [lon, lat] + height_km, hold, caption}`; `stop: false` makes it a
+  from a views file, with no atlas: `gmap.py make video.tour -- views.yaml [--size slide|square|portrait] [--draft]`. Each view is `{id, bbox: [W, S, E, N] | center: [lon, lat] + height_km, hold, caption}`; `stop: false` makes it a
   pass-through (a waypoint the camera zooms out through, no hold and no caption). `transition_s` (1.5, or a view's own) is each move's
   length. Each stop is rendered once, 1.6 times wider than its view, plus one wide picture of every view; the frames between are cut and
   scaled from them, the finer render dissolving into the coarser as the scale passes, at 25 fps: a real zoom and pan, not a cut. The title,
@@ -42,35 +47,38 @@ description: >
   print size (`report.between`, `report.max_mark_scale`). Names, outlined names in other scripts too, are drawn once at the print size; a
   caption sits where it covers the fewest names (bottom, top, a corner; never over the middle of the map, 5.23.3) and a name under it
   waits until it goes; a stop whose box had to grow to the video's shape has the rest of the frame veiled while the camera rests on it
-  (`focus: false` on the view keeps it as drawn, `focus: true` veils any stop); the footer credits
+  (a view's `focus` set to false keeps it as drawn, set to true veils any stop); the footer credits
   the data and names every stop drew. The cost: one render per stop and per render between, plus three (the wide picture, the overlay and
   its bare twin), about a minute and a half each for a city street network.
   Beside the MP4: `<video>.holds.json` (each view's time on screen, which the grader reads), a `.vtt` of the captions and a poster PNG.
 - **"A chart beside the time-lapse", "change since the first year", "bars up and down from 1984"** (5.8.0): `--timeline T.yaml` on
-  `--animate` draws the timeline's `chart:` on every period's frame, inside the map frame and clear of the legend, locator, title and logo
+  `video.timelapse` draws the timeline's `chart:` on every period's frame, inside the map frame and clear of the legend, locator, title and logo
   (the panel the events video uses). Its rows follow the periods (by label when `atlas.json` names `periods`, else in order). Read the rows
   from the data, never type them: `chart: {source: areas.csv, label: year, bar: area_km2}` (the table beside the timeline file).
   `baseline: first` (or `last`, or a number) draws each bar as its difference from that value: a gain rises from the zero line in the
   emphasis colour, a loss hangs below it in the danger colour, the current period at full strength and the line named after the baseline's
   row; the current difference is printed top right with a true minus (`bar_format: "{:+,.0f} km²"`). `reveal: true` adds the bars period
-  by period on the whole run's scale; `labels: ends` keeps the first, last and current labels on a long run of years. Only the chart is drawn
-  on an atlas animation: a timeline's story lines and counters are said to be left out (they stay with `--story` and `--events`).
-- **"Fly through it", "a video of the 3D page", "follow the route"** (1.6.0): always through map-run's `flythrough` pipeline, which shows the
-  frame count and the seconds a frame takes from a 10-frame warm-up before anything runs. `--path LAYER` follows a line layer (the camera
+  by period on the whole run's scale; the chart's `labels` set to `ends` keeps the first, last and current labels on a long run of years. Only the chart is drawn
+  on an atlas animation: a timeline's story lines and counters are said to be left out (they stay with the events video).
+- **"Fly through it", "a video of the 3D page", "follow the route"** (1.6.0): one door, `gmap.py make video.flythrough -- <options>`, which
+  flies the job's built page. Say the cost first: `--warmup` captures 10 frames and reports the frame count and the seconds a frame takes.
+  (A page that has no job is flown by map-run's `flythrough` pipeline, which confirms the cost itself; there each option is written
+  `--option path=LAYER`, `--option keyframes=FILE`, `--option timeline=FILE`, and its MP4 is recorded on a job with `gmap.py record`.)
+  `--path LAYER` follows a line layer (the camera
   behind a moving marker on the smoothed route, constant speed or a `time_field`), `--chapters` flies the story's chapters, `--orbit` circles
-  the centre. A draft (640 x 360 at 12.5 fps) comes first; the final (`--size 1280x720 | 1920x1080 | 1080x1350`, 25 fps) runs only after the
-  person has looked at the draft and confirmed. The title, the distance and the provider credits are drawn on every frame in Inter (MAP-OUT-020
+  the centre. A draft (640 x 360 at 12.5 fps) comes first; the final (`--quality final --size 1280x720 | 1920x1080 | 1080x1350`, 25 fps)
+  runs only after the person has looked at the draft and confirmed. The title, the distance and the provider credits are drawn on every frame in Inter (MAP-OUT-020
   blocks a frame that cannot carry the credits); frames are kept, so `--resume` continues a run; H.264 MP4, and a GIF for 10 s or less. It
   needs Playwright's Chromium (`pip install playwright`, then `python -m playwright install chromium`). `--gl auto` (the default) uses the
   GPU on Windows and macOS and software GL (2 to 6 s a frame) on Linux; the report names the renderer Chromium got, and MAP-OUT-021 warns
   when a GPU run fell back to software. On a time page the slider follows the marker, so a timed route draws in as it is flown.
   The path camera rides the route averaged over its lookahead and turns at most 30 degrees a second (`--steady 2`, `--max-turn 30`), so a
   winding road does not shake the view.
-- **"A video of the time slider", "time-lapse of the page"** (1.14.0): `map_export.py --timelapse PAGE.html --out DIR` (the flythrough capture
-  with `--slider`): the camera holds the page's own view and each period of the slider is shown for an equal share of the run, the last a little
-  longer, its label in the HUD. A MapLibre page (`webmap.engine: maplibre`); the same draft-then-final route through map-run.
-- **"Animate the events", "quakes popping in", "a running counter"** (1.14.0): `map_export.py --events map.yaml --layer quakes --time-field time
-  --highlight "mag>=7" --counter "{hl} of {n} by {date}" --size slide --out DIR [--quality final]`: the map is built once at the size (the event
+- **"A video of the time slider", "time-lapse of the page"** (1.14.0): `gmap.py make video.flythrough -- --slider` (the flythrough capture
+  playing the page's time slider): the camera holds the page's own view and each period of the slider is shown for an equal share of the run, the last a little
+  longer, its label in the HUD. A MapLibre page (`webmap.engine: maplibre`); the same draft first, then the final.
+- **"Animate the events", "quakes popping in", "a running counter"** (1.14.0): `gmap.py make video.events -- --layer quakes --time-field time
+  --highlight "mag>=7" --counter "{hl} of {n} by {date}" --size slide [--quality final]`: the map is built once at the size (the event
   layer stays in the legend only), then each event pops in at its time, a highlighted one ripples in the brand's danger colour and stays, and
   the counter runs in the lower left. A custom overlay of your own lines up with the map through the build report's `map_window`: `extent` (the
   map's window in its own CRS) fills `rect_mm` (millimetres on the page); a point's page position is rect_x0 + (x - x0) / (x1 - x0) x width,
@@ -78,7 +86,8 @@ description: >
   again with the same command: the frames already drawn are kept in `<out>/<stem>_frames` (with `resume.json`, what they were drawn from)
   and only the missing ones are drawn, then the MP4 is encoded; `--budget-s 150` (or `GMAP_CALL_BUDGET_S`) stops a run on its own before
   the limit and says "run the same command again".
-- **"Heat that builds up", "the city warms as the reports come in", "month by month"** (2.1.0): on the events video, `--trail settle` flashes
+- **"Heat that builds up", "the city warms as the reports come in", "month by month"** (2.1.0): `gmap.py make video.heat -- --layer reports
+  --time-field t --trail settle` (the events video's options): `--trail settle` flashes
   each event and fades it into a heat surface that grows on one scale (the end's peak, never re-scaled per frame); `--periods month` shows one
   surface per value of a column, all on the busiest period's scale, cross-faded (`--fade 0.8` s), the counter reading "{period}: {n} events".
   The heat is kept on the map's land, coloured from the sequential ramp, clear at the low end; `--bandwidth` sets its kernel in metres (default
@@ -99,9 +108,9 @@ description: >
   recording; the plugin makes no voice) is laid under a flythrough and cut at the video's last frame. A timeline with `story:` lines also
   writes `<video>.srt` and `<video>.vtt` beside the MP4 (two lines of at most 42 characters, shifted by the poster's lead-in), for players,
   search and translation. A keyframe's `chapter: N` asks the page for that story chapter's highlight in the frames.
-- **"The video of the story"** (2.0.0): do not write its timeline. `story.py build map.yaml --outputs video` writes
+- **"The video of the story"** (2.0.0): do not write its timeline. `gmap.py make video.story -- map.yaml` writes
   `video/<id>_timeline.yaml` from the story's beats (camera at each beat's view, held for the line's reading time, counters from the data);
-  pass it as both `--keyframes` and `--timeline`. The `story-beats` module has the timing.
+  pass it as both `--keyframes` and `--timeline` to `gmap.py make video.flythrough`. The `story-beats` module has the timing.
   Camera keyframes (`keyframes:`, or `--keyframes cam.yaml` alone) are either a free camera, `{t, camera: [lon, lat, height_m above the
   ground], target: [lon, lat, height_m], fov}` (pitch up to 115 degrees, looking up at a roof; the eye never goes under 6 m: MapLibre clips
   nearer ground, MAP-OUT-026), or the page's own `{t, center, zoom, pitch, bearing}`; each segment eases (`ease: smooth | linear | in | out |
@@ -113,10 +122,10 @@ description: >
   the print footer does. A story line keeps clear of a bottom-right counter. The draft is drawn at the final's field of view. A final MP4 over
   15 MB also gets `<stem>_web.mp4` under it (`--web-mb`). `--on-ready READY.js` (once the page has settled) and `--on-frame FRAME.js` (before
   each frame, with `map` and `cam`) run your own MapLibre code; a page error (a bad layer or filter) is reported as MAP-OUT-013, not lost.
-- **"Tear the map", "pieces drift away", "the empire shrinks"** (1.16.0): `map_export.py --story map.yaml --timeline T.yaml --out DIR`, the
+- **"Tear the map", "pieces drift away", "the empire shrinks"** (1.16.0): `gmap.py make video.events -- --timeline T.yaml`, the
   map video with no point layer: `features: {layer: pieces, id_field, label_field, events: [{t, ids | where, action: show | hide | fade | lift
   | drift | settle | recolor, dur, dx_mm, dy_mm, rotate, scale, colour}]}` moves a polygon layer's pieces over the map (keyed in the legend
-  only); labels stay upright and one size; pieces that end on top of each other are MAP-OUT-027. With `--events --layer quakes` the same
+  only); labels stay upright and one size; pieces that end on top of each other are MAP-OUT-027. With `--layer quakes` the same
   timeline adds its story line and counters to the event video. Cut a map into pieces with `ops: [{op: voronoi}]` or `split_by`.
 - **"The load moves through the day", "the cells change colour hour by hour"** (4.1.0): `values: {layer: cells, column_prefix: u (or
   columns: [u00, ..., u23]), start, end, interpolate: cubic | linear | step, cyclic: true, sparkline: {label}}` recolours a classed polygon
@@ -152,18 +161,26 @@ description: >
 - **"Check my own render", "QA this video I made"** (1.16.0): `map_export.py --external FILE.mp4 --spec map.yaml [--credits-shown "TEXT"]`
   gives a still or a video made outside the pipeline the build's paper trail: read back (MAP-OUT-013), every credit its sources need found in
   the credits it shows (MAP-OUT-028), colours outside the brand palette (MAP-OUT-029), a provenance sidecar and the hidden accreditation in
-  the file's metadata, and a short list to confirm by eye (logo, title, the illustrative note).
+  the file's metadata, and a short list to confirm by eye (logo, title, the illustrative note). Then `gmap.py record FILE.mp4 --kind
+  video.<kind> --tool <what made it>` puts it on the map's job, where `gmap.py grade --of FILE.mp4` grades it.
 - **"A profile of the link", "path profile", "show the Fresnel zone"**: `python3 "$GMAP_ROOT/scripts/terrain.py" profile-chart --dem dem.tif
   --a lon,lat --b lon,lat --ha 30 --hb 30 --freq 11 --out out` (or `--spec map.yaml --layer links --link SITE1-SITE2` for a link a
   `line_of_sight` op drew). A chart in the brand: the ground, the line of sight with earth curvature, the first Fresnel zone, the obstruction or
   the least clearance, both antenna heights; the source line credits the DEM and says it is bare earth (MAP-TER-006). SVG, PDF and PNG.
 
 ```bash
-python3 "$GMAP_ROOT/scripts/map_export.py" --animate out/rollout-atlas --out out/animation [--sizes square,slide] [--formats gif,mp4] [--timeline chart.yaml] [--jobs auto] [--fresh] [--fade 0.2]
-python3 "$GMAP_ROOT/scripts/map_export.py" --timelapse out/ferries.html --out out/video --size 1080x1350 [--quality final]
-python3 "$GMAP_ROOT/scripts/map_export.py" --events map.yaml --layer quakes --time-field time --highlight "mag>=7" --out out/video
-python3 "$GMAP_ROOT/scripts/map_export.py" --flythrough out/venue.html --timeline flight.yaml --poster last --out out/video
-python3 "$GMAP_ROOT/scripts/map_export.py" --story map.yaml --timeline tear.yaml --size slide --out out/video
-python3 "$GMAP_ROOT/scripts/map_export.py" --external out/custom.mp4 --spec map.yaml --credits-shown "Data: AWMC (ODbL)"
+GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
+[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || GMAP_ROOT=$(for d in "$HOME"/.claude/plugins/cache/*/geo-spatial-mapping/* "$HOME"/.claude/plugins/marketplaces/*/geo-spatial-mapping "$HOME"/mnt/.remote-plugins/plugin_* /mnt/skills/plugin-files/geo-spatial-mapping* "$HOME"/mnt/*-plugin /mnt/skills "$PWD"; do
+  [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
+[ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
+GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.timelapse -- out/rollout-atlas [--sizes square,slide] [--formats gif,mp4] [--timeline chart.yaml] [--jobs auto] [--fresh] [--fade 0.2]
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.tour -- views.yaml [--size slide] [--draft]
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.events -- --layer quakes --time-field time --highlight "mag>=7"
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.events -- --timeline tear.yaml --size slide                     # a story video over the map: no point layer
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.flythrough -- --timeline flight.yaml --poster last [--quality final]
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.flythrough -- --slider --size 1080x1350 [--quality final]       # the page's time slider played
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of video.flythrough                                                # each video is graded before hand-over
+python3 "$GMAP_ROOT/scripts/map_export.py" --external out/custom.mp4 --spec map.yaml --credits-shown "Data: AWMC (ODbL)"   # then gmap.py record out/custom.mp4 --kind video.events
 python3 "$GMAP_ROOT/scripts/terrain.py" profile-chart --spec map.yaml --layer links --link PHX01-PHX04 --out out --formats svg,pdf,png
 ```

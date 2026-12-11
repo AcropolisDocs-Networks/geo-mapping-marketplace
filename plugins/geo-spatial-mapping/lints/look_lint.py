@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 
+import limits
+
 WEIGHT_RATIO = 0.6
 CONTEXT_CONTRAST_RELIEF = 2.6        # 1.19.0: the budget when a relief is drawn under the map
 CONTEXT_CONTRAST_MAX = 1.8
@@ -23,7 +25,10 @@ POINT_MIN_MM = 1.4
 OVERLAP_MAX = 0.15
 SEQ_SPAN_MIN = 50.0
 SMALL_SYMBOL_MM = 3.0
-SMALL_DELTA_E = 25.0
+# 5.24.0 (spec one-contract W5; audit L-13): the two colour distances are data/limits.yaml's. The MAP-CART-034 message said "areas need 15"
+# while the build held areas to 10 (MAP-A11Y-001): it now says the number the build enforces.
+SMALL_DELTA_E = limits.get("small_symbol_delta_e_min")
+AREA_DELTA_E = limits.get("categorical_delta_e_min")
 
 
 def finding(fid: str, sev: str, message: str, detail=None, layer: str | None = None) -> dict:
@@ -172,7 +177,7 @@ def check_034(plan) -> list[dict]:
         d, pair = cl.min_pair_delta_e([c for c in l.colors if isinstance(c, str) and c.startswith("#")])
         if pair and d < SMALL_DELTA_E:
             out.append(finding("MAP-CART-034", "WARN", f"layer '{l.id}': {pair[0]} and {pair[1]} are delta E {d:.0f} apart under colour-vision simulation; on "
-                               f"symbols this small they need {SMALL_DELTA_E:g} (areas need 15); give the classes distinct shapes (class_shapes) or fewer classes",
+                               f"symbols this small they need {SMALL_DELTA_E:g} (areas need {AREA_DELTA_E:g}); give the classes distinct shapes (class_shapes) or fewer classes",
                                {"delta_e": round(d, 1), "pair": list(pair)}, l.id))
     return out
 

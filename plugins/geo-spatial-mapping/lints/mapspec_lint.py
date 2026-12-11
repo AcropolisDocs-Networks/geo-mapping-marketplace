@@ -41,20 +41,40 @@ def op_layer_refs(layer: dict) -> list[str]:
                 out.append(v)
     return out
 
-ELEMENTS = {"title", "legend", "north_arrow", "scale_bar", "graticule", "neatline", "inset_map", "logo", "source_note", "attribution",
-            "date_stamp", "crs_note", "disclaimer", "confidentiality_banner", "trademark_line", "callouts", "figures", "section", "marks", "detail", "data_table", "methods_page",
-            "names", "context", "terrain", "frame"}   # names, context and terrain are top-level blocks too; elements.<name> carries the on/off toggle (1.4.0: frame)
+# 5.24.0 (spec one-contract W9; audit PS-13): the MapSpec's words had three sources (the schema, hand lists here, and a regex gmap.py ran
+# over this file), and a typo under elements.<name>. or classification. passed all three. The schema is the one source now: the element
+# names, the corners and the layer keys are read from it, and a key the schema does not list where it lists the keys is MAP-SPEC-004 when
+# it is a near miss of one it does (elements.legend.postion: did you mean position?).
+_FALLBACK_ELEMENTS = {"title", "legend", "north_arrow", "scale_bar", "graticule", "neatline", "inset_map", "logo", "source_note", "attribution",
+                      "date_stamp", "crs_note", "disclaimer", "confidentiality_banner", "trademark_line", "callouts", "figures", "section", "marks",
+                      "detail", "data_table", "methods_page", "names", "context", "terrain", "frame"}
+
+
+def mapspec_schema() -> dict:
+    """The MapSpec schema (schemas/mapspec.schema.json), read once."""
+    if "schema" not in _SCHEMA:
+        try:
+            _SCHEMA["schema"] = json.loads((gc.plugin_root() / "schemas" / "mapspec.schema.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - without the schema here the lists below fall back and the schema check says so
+            _SCHEMA["schema"] = {}
+    return _SCHEMA["schema"]
+
+
+_SCHEMA: dict = {}
+_S = mapspec_schema()
+ELEMENTS = set(((_S.get("properties") or {}).get("elements") or {}).get("properties") or {}) or _FALLBACK_ELEMENTS
+POSITIONS = set((((_S.get("$defs") or {}).get("corner") or {}).get("anyOf") or [{}])[0].get("enum") or
+                ["upper-left", "upper-right", "lower-left", "lower-right", "auto"])      # auto: the layout may move it off the data
+SCHEMA_LAYER_KEYS = set(((((_S.get("properties") or {}).get("layers") or {}).get("items") or {}).get("properties") or {}))
+# 1.13.0 to 5.20.0 these were the layer keys the code reads that the schema did not list; 5.24.0: the schema lists them (qa, symbol,
+# value_field, title, provenance, palette, popup, popup_fields, queryable, visible, layout, home_addresses_reviewed, texture, certainty,
+# certainty_note, why), so nothing is kept here
+LAYER_KEYS_OUTSIDE_SCHEMA: frozenset[str] = frozenset()
 PALETTES = {"brand_sequential", "brand_diverging", "brand_categorical", "brand_neutral"}
-POSITIONS = {"upper-left", "upper-right", "lower-left", "lower-right", "auto"}      # auto: the layout may move it off the data
 PLACEHOLDER_MESSAGES = {"map", "a map", "title", "untitled", "todo", "tbd", "lorem ipsum", "test", "message", "my map", "new map"}
 ROLES_NEEDING_VALUE = {"choropleth"}
 
 
-# 1.13.0: layer keys the code reads that the schema does not list (the schema leaves layers open); anything else is MAP-SPEC-011
-LAYER_KEYS_OUTSIDE_SCHEMA = {"qa", "symbol", "value_field", "title", "provenance", "palette", "popup", "popup_fields", "queryable", "visible", "layout",
-                             "home_addresses_reviewed", "texture",   # 3.4.0: texture: true (a layer drawn as texture on purpose)
-                             "certainty", "certainty_note",          # 5.5.0 (Q-04): observed | modelled | reconstructed
-                             "why"}                                  # 5.20.0 (audit A5): the reason a layer sets a data default
 LAYER_KEY_HINTS = {"note": "legend.note", "label": "legend.label",
                    "where": "filter: {column, in: [...]} (a file layer; source.where is for a library service layer)", "color": "symbol.color", "colour": "symbol.color", "size": "symbol.size", "width": "symbol.width",
                    "opacity": "symbol.opacity", "max_size": "symbol.max_size", "scale_with": "symbol.scale_with", "shape": "symbol.shape",
@@ -84,10 +104,18 @@ def lint_spec(spec: dict) -> list[dict]:
     # 001 schema
     try:
         import jsonschema
-        schema = json.loads((gc.plugin_root() / "schemas" / "mapspec.schema.json").read_text(encoding="utf-8"))
+        schema = mapspec_schema()
+        if not schema:
+            raise FileNotFoundError("schemas/mapspec.schema.json could not be read")
         for e in sorted(jsonschema.Draft202012Validator(schema).iter_errors(spec), key=lambda e: list(e.path)):
             where = "/".join(str(p) for p in e.path) or "(root)"
             msg = f"{where}: {e.message[:160]}"
+            if e.validator == "additionalProperties" and isinstance(e.instance, dict):     # 5.24.0 (PS-13): name the key it was meant to be
+                props = list((e.schema or {}).get("properties") or {})
+                near = [f"'{k}': did you mean '{n[0]}'?" for k in e.instance if k not in props
+                        for n in [_near_key(str(k), props)] if n]
+                if near:
+                    msg += "; " + "; ".join(near)
             if re.fullmatch(r"layers/\d+/source", where):           # 5.20.0 (audit A7): the refusal says what a valid source looks like
                 msg += ("; a layer source is one of {type: file, path: f.gpkg} (a CSV of points adds x: lon, y: lat), {type: ref, id: ref.ENTRY}, "
                         "{type: service, ...}, {type: osm, tags: [...]}, {type: geocode, table: ...}, {type: h3, ...} or {cds: {job, variable}}")
@@ -125,7 +153,7 @@ def lint_spec(spec: dict) -> list[dict]:
             continue
         for k in ly:                          # 011 (1.13.0): a setting at the wrong level is ignored without a word
             if isinstance(k, str) and not k.startswith("_") and k not in known_keys:
-                hint = LAYER_KEY_HINTS.get(k)
+                hint = LAYER_KEY_HINTS.get(k) or next(iter(_near_key(k, known_keys)), None)    # 5.24.0 (PS-13): or the nearest layer key
                 out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': '{k}' is not a layer setting, so it is ignored"
                                    + (f"; did you mean {hint}?" if hint else ""), k))
         sym_ = ly.get("symbol") if isinstance(ly.get("symbol"), dict) else {}
@@ -162,7 +190,7 @@ def lint_spec(spec: dict) -> list[dict]:
                                "{anchor: '@brand.categorical.1'}", ly.get("id")))
             pal = None
         pal = (pal or {}).get("name")
-        if pal and pal not in PALETTES and not _user_palette_known(pal):      # 5.21.5: or a palette of the person's own (user_sources)
+        if pal and str(pal).strip().lower() != "auto" and pal not in PALETTES and not _user_palette_known(pal):      # 5.21.5: or a palette of the person's own; 5.24.0 (audit PS-11): auto is the default written out
             out.append(finding("MAP-SPEC-003", "BLOCK", f"layer '{ly.get('id')}': palette '{pal}' is not one of {', '.join(sorted(PALETTES))}", pal))
         if ly.get("role") in ROLES_NEEDING_VALUE and not ly.get("value_field") and not ly.get("bivariate"):
             out.append(finding("MAP-SPEC-003", "BLOCK", f"layer '{ly.get('id')}' is a choropleth and needs value_field (or bivariate: {{x: field, y: field}})", ly.get("id")))
@@ -246,8 +274,12 @@ def lint_spec(spec: dict) -> list[dict]:
         if key not in ELEMENTS:
             near = _nearest(key)
             out.append(finding("MAP-SPEC-004", "WARN", f"unknown element '{key}'" + (f"; did you mean '{near}'?" if near else ""), key))
-        elif isinstance(val, dict) and val.get("position") and val["position"] not in POSITIONS:
+        elif isinstance(val, dict) and val.get("position") and isinstance(val["position"], str) and val["position"] not in POSITIONS:
             out.append(finding("MAP-SPEC-004", "WARN", f"element '{key}': position '{val['position']}' is not one of {', '.join(sorted(POSITIONS))}", key))
+    # 004 (5.24.0, PS-13) a key misspelt under any block whose keys the schema lists: elements.legend.postion, classification.clases
+    for where, key, near in near_miss_keys(spec, schema):
+        out.append(finding("MAP-SPEC-004", "WARN", f"{where}: '{key}' is not a key the builder reads there, so it is ignored; did you mean "
+                           f"'{near}'?", f"{where}.{key}"))
     # 005 template exists (region overflow is checked by the layout)
     tpl = spec.get("template")
     if isinstance(tpl, dict) or (isinstance(tpl, str) and tpl.lower().startswith("custom:")):      # a custom sheet (M16)
@@ -390,6 +422,64 @@ def ops_cycle(refs: dict) -> list[str] | None:
             if c:
                 return c
     return None
+
+
+def _near_key(key: str, keys) -> list[str]:
+    """The listed key a misspelt one was meant to be (a close spelling), or nothing."""
+    import difflib
+    return difflib.get_close_matches(key, sorted(str(k) for k in keys), n=1, cutoff=0.8)
+
+
+def _resolve(node, schema: dict):
+    """A schema node with its local $ref followed, and an object alternative of a oneOf or anyOf taken (highlight: auto or a block)."""
+    for _ in range(4):
+        if isinstance(node, dict) and isinstance(node.get("$ref"), str) and node["$ref"].startswith("#/"):
+            cur = schema
+            for part in node["$ref"][2:].split("/"):
+                cur = (cur or {}).get(part) if isinstance(cur, dict) else None
+            node = cur
+            continue
+        break
+    if isinstance(node, dict) and not node.get("properties"):
+        for alt in node.get("oneOf") or node.get("anyOf") or []:
+            if isinstance(alt, dict) and alt.get("properties"):
+                return alt
+    return node
+
+
+def near_miss_keys(spec, schema: dict) -> list[tuple[str, str, str]]:
+    """5.24.0 (PS-13): (where, key, the key it was meant to be) for every key of the MapSpec, under a block whose keys the schema lists
+    and leaves open, that is not one of them and is a close spelling of one. A closed block is the schema's own BLOCK (MAP-SPEC-001); a
+    layer's own keys are MAP-SPEC-011; an unknown element is MAP-SPEC-004 above."""
+    out: list[tuple[str, str, str]] = []
+
+    def walk(val, node, where: str, depth: int, item_top: bool = False) -> None:
+        node = _resolve(node, schema)
+        if depth > 8 or not isinstance(node, dict):
+            return
+        if isinstance(val, list) and isinstance(node.get("items"), dict):
+            for i, v in enumerate(val):
+                name = f"layer '{v.get('id')}'" if where == "layers" and isinstance(v, dict) and v.get("id") else f"{where}/{i}"
+                walk(v, node["items"], name, depth + 1, item_top=where == "layers")
+            return
+        if not isinstance(val, dict):
+            return
+        props = node.get("properties") or {}
+        extra = node.get("additionalProperties")
+        for k, v in val.items():
+            k = str(k)
+            if k in props:
+                walk(v, props[k], f"{where}: {k}" if item_top else (f"{where}.{k}" if where else k), depth + 1)
+            elif isinstance(extra, dict):
+                continue                     # a key the block takes any of (an element not listed is MAP-SPEC-004 above)
+            elif props and extra is not False and not item_top and not k.startswith("_"):
+                near = _near_key(k, props)
+                if near:
+                    out.append((where, k, near[0]))
+
+    if isinstance(spec, dict) and schema:
+        walk(spec, schema, "", 0)
+    return out
 
 
 def _nearest(key: str) -> str | None:

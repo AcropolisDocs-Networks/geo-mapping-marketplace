@@ -33,8 +33,13 @@ import gmap_common as gc  # noqa: E402
 
 PIPELINE_VERSION = 1
 HASH_BUDGET = 500 * 1024 * 1024
-OPEN_LICENSES = {"public-domain", "open", "attribution", "cc0", "cc-by", "odbl", "odc-by"}
-SHARE_ALIKE = {"share-alike", "odbl", "odbl-1.0", "cc-by-sa", "cc-by-sa-4.0", "cc-by-sa-3.0"}       # 0.15.0: MAP-LIC-012
+# 5.24.0 (spec one-contract W7; audit R-05, PAR-10): this module's lists held class words and five licence names, so a file from an open
+# library entry (CC-BY-4.0, OGL-UK-3.0, "Public domain", CC0-1.0, about 70 entries) was refused by the data package and the same entry
+# drawn as a `ref` layer passed; the sets are licences.py's, and the package gate is licences.package_gate for both doors
+import licences  # noqa: E402
+
+OPEN_LICENSES = licences.OPEN
+SHARE_ALIKE = licences.SHARE_ALIKE                         # 0.15.0: MAP-LIC-012
 SHARE_ALIKE_NAMES = {"odbl": ("Open Database License (ODbL) 1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
                      "odbl-1.0": ("Open Database License (ODbL) 1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
                      "cc-by-sa": ("Creative Commons Attribution-ShareAlike 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"),
@@ -66,6 +71,8 @@ def share_alike_terms(l, rec: dict) -> dict | None:
     ent = (l.entry or {}).get("license") or {}
     prov = getattr(l, "provenance", None) or (l.spec.get("provenance") or {})
     name, url = SHARE_ALIKE_NAMES.get(lic, (None, None))
+    if name is None and lic in SHARE_ALIKE and lic not in ("share-alike", "open-share-alike"):
+        name = str(rec.get("license"))                       # 5.24.0: a share-alike licence written by its own name (GPL-3.0, ODbL 1.0) names itself
     name = prov.get("license_name") or name or (ent.get("note") or "").split(":")[0].strip() or None
     url = prov.get("license_url") or rec.get("license_url") or url
     if not name or name.lower() == "share-alike":
@@ -86,6 +93,11 @@ def write_share_alike(ddir: Path, terms: list[dict]) -> Path:
     return p
 DETERMINISTIC = {".svg", ".json", ".md", ".geojson", ".csv", ".yaml", ".txt"}
 SEV = {"BLOCK": 0, "WARN": 1, "INFO": 2}
+# 5.24.0 (spec one-contract W9; audit SK-05): the pipelines that deliver a map, a page, an atlas or a video, the kind each is recorded as on a
+# job, and the file the grade reads
+GRADE_KIND = {"map-build": "map", "coverage-map": "map", "market-map": "map", "program-map": "map", "network-analysis": "map",
+              "webmap-build": "web", "map-atlas-run": "atlas", "flythrough": "video.flythrough"}
+GRADE_EXT = {"map": ".png", "web": ".html", "atlas": ".pdf", "video.flythrough": ".mp4"}
 
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
@@ -376,9 +388,11 @@ def stage_data_package(c: Ctx) -> dict:
         rec = recs.get(l.id, {})
         lic = str(rec.get("license") or "").strip().lower()
         conf = l.confidentiality
-        ent_lic = ((l.entry or {}).get("license") or {})
-        sa = lic in SHARE_ALIKE or ent_lic.get("class") == "share-alike"
-        if (lic not in OPEN_LICENSES and not sa) or ent_lic.get("redistribute_ok") is False:
+        # 5.24.0 (audit R-05, R-16): one gate for a `ref` layer and a file from the same entry; the person's licence answer (the pop-up's
+        # "redistribution") is read, so a layer their own licence lets them pass on is carried without allow_restricted_data
+        gate = licences.layer_gate(lic, l.entry)
+        sa = gate["share_alike"]
+        if not gate["ok"]:
             if not c.options.get("allow_restricted_data"):
                 fs.append(finding("MAP-LIC-003", "BLOCK", f"layer '{l.id}': its license ('{lic or 'none stated'}') does not allow the data to be redistributed in a package; set allow_restricted_data only if you hold the right to share it", l.id))
                 continue
@@ -390,7 +404,7 @@ def stage_data_package(c: Ctx) -> dict:
                 continue
             sa_terms.append(terms)
             fs.append(finding("MAP-LIC-003", "WARN", f"layer '{l.id}' is share-alike ({terms['license']}): the data package must be shared under the same terms", l.id))
-        if conf not in ("public", None, "") and not c.options.get("include_confidential"):
+        if __import__("confidentiality").needs_confirmation(conf, "data_package") and not c.options.get("include_confidential"):     # 5.24.0 (W6; audit PAR-01): the class test is confidentiality.py's
             fs.append(finding("MAP-LIC-007", "BLOCK", f"layer '{l.id}' is {conf}: its raw coordinates go into a data package only after explicit confirmation (include_confidential)", l.id))
             continue
         if shippable:                        # M16: the raster's window as the map read it, a GeoTIFF in the map's CRS (licence checked above)
@@ -446,7 +460,8 @@ def stage_data_package(c: Ctx) -> dict:
         rend = obj.get("rendered")
         tdoc, tfs, tfiles = tr.for_deliverable(Path(c.results["dest"]), obj["records"], deliverable="data package", stem=stem,
                                                outputs={"svg": getattr(rend, "svg", None), "data": sorted(p_.name for p_ in ddir.iterdir())},
-                                               embedded=written_ids, notice=False, title=getattr(rend, "title", None))
+                                               embedded=written_ids, notice=False, title=getattr(rend, "title", None),
+                                               audience=(plan.spec or {}).get("audience"))   # 5.24.0 (audit R-02): MAP-LIC-019 by the map's audience
         fs += [f for f in tfs if f["id"] != "MAP-LIC-016"]           # MAP-LIC-012 already speaks for the package's share-alike data
     # M14: the styled outputs, from the layers the gates above let through, and only when none was refused (a partial KMZ or project would mislead)
     if styled and (passed or rasters) and not blocked(fs):
@@ -476,7 +491,12 @@ CHECKLIST = (
     ("brand look", ("MAP-BRAND-001", "MAP-BRAND-002", "MAP-BRAND-003", "MAP-OUT-008")),
     ("extent framing", ("MAP-CART-009", "MAP-CART-012")),
 )
-FIX_FAMILIES = ("MAP-CART", "MAP-A11Y", "MAP-BRAND", "MAP-LIC", "MAP-OUT", "MAP-DATA", "MAP-SPEC", "MAP-CRS")
+# 5.24.0 (spec one-contract W8; audit RUB-06): a warning of the families added since 5.0 (the message check, the map's words, a default
+# changed with no ask, a reading past its line, the page, the ground) did not move the verdict; each is a thing to fix like the others
+FIX_FAMILIES = ("MAP-CART", "MAP-A11Y", "MAP-BRAND", "MAP-LIC", "MAP-OUT", "MAP-DATA", "MAP-SPEC", "MAP-CRS",
+                "MAP-STORY", "MAP-TEXT", "MAP-POL", "MAP-READ", "MAP-WEB", "MAP-GND")
+# who answers the needs-eyes items: never the agent that built the map (data/steps.yaml: the agent that builds never grades)
+EYES = "the person, or a fresh agent shown only the picture (gmap.py cold); never the agent that built the map"
 
 
 def stage_qa_spec(c: Ctx) -> dict:
@@ -518,39 +538,144 @@ def stage_qa_spec(c: Ctx) -> dict:
     return {"ok": True, "summary": f"{len(allf)} finding(s)", "findings": allf}
 
 
+def _qa_record(p: Path) -> dict | None:
+    """The file's result record (deliver.record_path), or None."""
+    try:
+        import deliver
+        rp = deliver.record_path(p)
+        rec = deliver.read_record(rp) if rp else None
+    except Exception:  # noqa: BLE001 - a record is a help
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _png_sheet(p: Path, spec_path, rec: dict | None) -> tuple[tuple[float, float] | None, float | None, str]:
+    """5.24.0 (audit L-11): the size a PNG must be: the sheet (the template's size, or the SVG drawn beside it) at the MapSpec's dpi, else at
+    the dpi its build recorded. The PNG's own pixels and dpi were used before, so the size check compared the file with itself.
+    -> (size_mm, dpi, where from); (None, None, why) when nothing says."""
+    import layout
+    import map_plan as mp
+    spec = None
+    if spec_path:
+        try:
+            spec = _spec(spec_path)
+        except Exception:  # noqa: BLE001 - a MapSpec that cannot be read leaves the record and the SVG to say
+            spec = None
+    tname = (spec or {}).get("template") or (rec or {}).get("template")
+    tpl = None
+    if tname:
+        try:
+            tpl = layout.load_template(tname)
+        except Exception:  # noqa: BLE001 - an unknown template: the SVG beside the file may still say
+            tpl = None
+    dpi = mp.output_dpi(spec, tpl or {}) if spec else (float(rec["dpi"]) if (rec or {}).get("dpi") else None)
+    size, src = None, ""
+    svg = p.with_suffix(".svg")
+    if not svg.is_file():
+        svg = next((Path(str(f)) for f in (rec or {}).get("files") or [] if str(f).lower().endswith(".svg") and Path(str(f)).is_file()), svg)
+    if svg.is_file():
+        try:
+            import map_export as mx
+            size, src = mx.svg_size_mm(svg.read_text(encoding="utf-8", errors="replace")), f"the sheet of {svg.name}"
+        except Exception:  # noqa: BLE001 - an SVG with no viewBox: the template says
+            size = None
+    if size is None and tpl and tpl.get("size_mm"):
+        size, src = tuple(float(v) for v in tpl["size_mm"]), f"the template {tname}"
+    if size is None or not dpi:
+        return None, None, "no MapSpec, result record or SVG beside it says what sheet and dpi it was drawn for"
+    return size, float(dpi), f"{src} at {float(dpi):g} dpi ({'the MapSpec' if spec else 'its build record'})"
+
+
+def _qa_one(p: Path, spec_path) -> tuple[list[dict], list[str], list[str]]:
+    """The checks QA can make on one finished file, by its type. -> (findings, what was checked, what was not and why). Nothing checked
+    means the file is `not checked`, never a pass."""
+    import output_lint as ol
+    ext, rec = p.suffix.lower(), _qa_record(p)
+    fs: list[dict] = []
+    if ext == ".svg":
+        text = p.read_text(encoding="utf-8", errors="replace")
+        fs += [dict(f, layer=p.name) for f in ol.check_svg(text, p.name) + ol.check_leaks(text, p.name)]
+        return fs, ["the SVG read back: structure, fonts, hidden text and leaks"], []
+    if ext == ".pdf":
+        import pdf_stack
+        rd = pdf_stack.read_pdf(p)
+        wpt, hpt = pdf_stack.page_sizes_pt(rd)[0]
+        npages = len(rd.pages)
+        fs += [dict(f, layer=p.name) for f in ol.check_pdf(str(p), (wpt * 25.4 / 72, hpt * 25.4 / 72), fonts_allowed=_pack_fonts_beside(p))]
+        if npages != 1 and str((rec or {}).get("kind") or "") != "atlas":        # an atlas's PDF is many pages by design
+            fs.append(finding("MAP-OUT-002", "WARN", f"{p.name} has {npages} pages; a map is one page", p.name))
+        return fs, ["the PDF read back: fonts, images, page size" + (", one page" if str((rec or {}).get("kind") or "") != "atlas" else "")], []
+    if ext == ".png":
+        size, dpi, where = _png_sheet(p, spec_path, rec)
+        if size is None:
+            try:
+                ol.png_info(str(p))
+            except Exception as ex:  # noqa: BLE001 - unreadable is a finding even when the size cannot be judged
+                return [finding("MAP-OUT-001", "BLOCK", f"{p.name} is not a readable PNG: {str(ex)[:80]}", p.name)], ["the PNG read back"], []
+            return fs, [], [f"its size and dpi: {where}"]
+        fs += [dict(f, layer=p.name) for f in ol.check_png(str(p), size, dpi)]
+        return fs, [f"the PNG read back against {where}"], []
+    if ext in (".html", ".htm"):
+        import web_lint
+        fs += [dict(f, layer=p.name) for f in web_lint.lint_file(p)]
+        return fs, ["the page itself: self-contained, hosts, credentials, CSP, tiles, size, attribution, names"], [
+            "the page opened in a browser (overlaps, off-screen controls, the phone layout): the webmap-build pipeline and gmap.py build check it"]
+    if ext == ".mp4":
+        try:
+            info = ol.mp4_info(str(p))
+        except ImportError:
+            return fs, [], ["the video read back: imageio-ffmpeg is not installed here"]
+        except Exception as ex:  # noqa: BLE001 - an unreadable video is a finding, said by check_mp4 below
+            info = None
+            fs.append(finding("MAP-OUT-013", "BLOCK", f"{p.name} is not a readable video: {str(ex)[:120]}", p.name))
+        if info is not None:
+            fs += [dict(f, layer=p.name) for f in ol.check_mp4(str(p), tuple(info["size"]), float(info["seconds"]))]
+        return fs, ["the video read back: H.264, yuv420p, even dimensions"], ["its size and length against what was asked: QA has no plan for the video"]
+    if ext == ".gif":
+        from PIL import Image
+        try:
+            with Image.open(p) as im:
+                n, size = getattr(im, "n_frames", 1), im.size
+                durs = []
+                for k in range(n):
+                    im.seek(k)
+                    durs.append(int(im.info.get("duration", 0)))
+        except Exception as ex:  # noqa: BLE001
+            return [finding("MAP-OUT-013", "BLOCK", f"{p.name} is not a readable GIF: {str(ex)[:80]}", p.name)], ["the GIF read back"], []
+        fs += [dict(f, layer=p.name) for f in ol.check_gif(str(p), size, n, 0, 0, durations_ms=durs)]
+        return fs, ["the GIF read back: it loops and carries the hidden accreditation"], ["its frames and timing against what was asked: QA has no plan for it"]
+    return fs, [], [f"a {ext or 'file with no type'} file: QA has no check for this type"]
+
+
 def stage_qa_files(c: Ctx) -> dict:
+    """5.24.0 (spec one-contract W8; audits RUB-06, L-11): each file gets the checks of its type and a word of its own: `checks pass`,
+    `fix`, or `not checked` for a type QA cannot check (a page and a video were given one INFO, and the run then said SHIP). The grade
+    step's verdict, when the file's record holds one, is read beside it."""
     files = [Path(f) for f in (c.inputs.get("files") or [])]
     if not files:
         return {"ok": True, "summary": "no files given", "findings": [], "skipped": True}
-    import output_lint as ol
-    fs = []
+    import external_qa as xq
+    fs, per = [], []
     for p in files:
-        ext = p.suffix.lower()
         if not p.is_file():
-            fs.append(finding("MAP-OUT-002", "BLOCK", f"{p.name} was not found"))
+            f = [finding("MAP-OUT-002", "BLOCK", f"{p.name} was not found")]
+            fs += f
+            per.append({"file": p.name, "type": p.suffix.lower(), "verdict": xq.FIX, "checked": [], "not_checked": ["the file was not found"],
+                        "gate": xq.gate_of(p)})
             continue
-        if ext == ".svg":
-            text = p.read_text(encoding="utf-8", errors="replace")
-            fs += [dict(f, layer=p.name) for f in ol.check_svg(text, p.name) + ol.check_leaks(text, p.name)]
-        elif ext == ".pdf":
-            import pdf_stack
-            rd = pdf_stack.read_pdf(p)
-            wpt, hpt = pdf_stack.page_sizes_pt(rd)[0]
-            size = (wpt * 25.4 / 72, hpt * 25.4 / 72)
-            npages = len(rd.pages)
-            fs += [dict(f, layer=p.name) for f in ol.check_pdf(str(p), size, fonts_allowed=_pack_fonts_beside(p))]
-            if npages != 1:
-                fs.append(finding("MAP-OUT-002", "WARN", f"{p.name} has {npages} pages; a map is one page", p.name))
-        elif ext == ".png":
-            from PIL import Image
-            with Image.open(p) as im:
-                w, h = im.size
-                dpi = (im.info.get("dpi") or (300, 300))[0] or 300
-            fs += [dict(f, layer=p.name) for f in ol.check_png(str(p), (w / dpi * 25.4, h / dpi * 25.4), float(dpi))]
-        else:
-            fs.append(finding("MAP-OUT-002", "INFO", f"{p.name}: only svg, pdf and png are checked", p.name))
+        try:
+            got, done, not_done = _qa_one(p, c.inputs.get("spec"))
+        except Exception as ex:  # noqa: BLE001 - a check that crashes is said; the file is then not checked, never passed
+            got, done, not_done = [finding("MAP-OUT-002", "WARN", f"{p.name}: the check could not run ({type(ex).__name__}: {str(ex)[:100]})", p.name)], [], ["the check crashed"]
+        if not done:
+            got.append(finding("MAP-OUT-002", "INFO", f"{p.name}: not checked: {'; '.join(not_done)}", p.name))
+        fs += got
+        per.append({"file": p.name, "type": p.suffix.lower(), "verdict": xq.verdict_of(got, bool(done), FIX_FAMILIES), "checked": done,
+                    "not_checked": not_done, "gate": xq.gate_of(p)})
     c.results["qa_file_findings"] = fs
-    return {"ok": True, "summary": f"{len(files)} file(s), {len(fs)} finding(s)", "findings": fs}
+    c.results["qa_files"] = per
+    words = ", ".join(f"{x['file']}: {x['verdict']}" for x in per)
+    return {"ok": True, "summary": f"{len(files)} file(s), {len(fs)} finding(s); {words}", "findings": fs}
 
 
 def stage_verdict(c: Ctx) -> dict:
@@ -566,31 +691,57 @@ def stage_verdict(c: Ctx) -> dict:
     if c.inputs.get("spec"):
         ok = 3 <= len(msg.split()) <= 30
         checklist.append({"item": "one-sentence test (message is a single, short sentence)", "status": "pass" if ok else "fail", "evidence": [] if ok else ["MAP-SPEC-002"]})
-    checklist.append({"item": "a stranger can state the message in five seconds", "status": "needs-eyes", "evidence": ["preview.png"] if c.inputs.get("spec") else []})
+    checklist.append({"item": "a stranger can state the message in five seconds", "status": "needs-eyes", "evidence": ["preview.png"] if c.inputs.get("spec") else [],
+                      "who": EYES})
     if c.results.get("qa_mute"):              # 1.22.0: the same test with the words taken off: does the drawing carry the message by itself?
         story = sorted(f["id"] for f in allf if f["id"].startswith("MAP-STORY") and f["severity"] == "WARN")
-        checklist.append({"item": "with no words, the map still says its message (the mute picture)", "status": "needs-eyes", "evidence": ["mute.png"] + story})
-    if any(f["severity"] == "BLOCK" for f in allf):
-        verdict = "BLOCK"
-    elif any(f["severity"] == "WARN" and f["id"].startswith(FIX_FAMILIES) for f in allf) or any(x["status"] == "fail" for x in checklist):
-        verdict = "FIX"
-    else:
-        verdict = "SHIP"
-    why = {"BLOCK": [f for f in allf if f["severity"] == "BLOCK"], "FIX": [f for f in allf if f["severity"] == "WARN" and f["id"].startswith(FIX_FAMILIES)]}.get(verdict, [])
-    report = {"verdict": verdict, "counts": {s: sum(1 for f in allf if f["severity"] == s) for s in ("BLOCK", "WARN", "INFO")}, "checklist": checklist,
-              "reasons": [{"id": f["id"], "message": f["message"]} for f in why][:20], "visual_review": "pending: open preview.png and answer the needs-eyes items" if c.inputs.get("spec") else "not applicable (files only)"}
+        checklist.append({"item": "with no words, the map still says its message (the mute picture)", "status": "needs-eyes", "evidence": ["mute.png"] + story,
+                          "who": EYES})
+    # 5.24.0 (spec one-contract W8; audits RUB-06, L-11): QA says only what it computed. SHIP was said for a page and a video it never
+    # checked, and against the grade step's verdict: now each file has `checks pass`, `fix` or `not checked`, the grade is read from the
+    # file's record beside it, and a deliverable no fresh agent graded is never called ready ("checks pass; not graded")
+    import external_qa as xq
+    per = list(c.results.get("qa_files") or [])
+    words = []
+    if c.inputs.get("spec"):
+        spec_fix = blocked(spec_f) or any(f["severity"] == "WARN" and f["id"].startswith(FIX_FAMILIES) for f in spec_f) or any(x["status"] == "fail" for x in checklist)
+        words.append(xq.FIX if spec_fix else xq.CHECKS_PASS)
+    words += [x["verdict"] for x in per]
+    if any(x["status"] == "fail" for x in checklist) and xq.FIX not in words:
+        words.append(xq.FIX)
+    verdict = xq.FIX if xq.FIX in words else xq.NOT_CHECKED if words and all(w == xq.NOT_CHECKED for w in words) else xq.CHECKS_PASS
+    gates = [x["gate"] for x in per]
+    overall = xq.overall(words, gates)
+    why = [f for f in allf if f["severity"] == "BLOCK"] + [f for f in allf if f["severity"] == "WARN" and f["id"].startswith(FIX_FAMILIES)]
+    report = {"verdict": verdict, "overall": overall, "blocked": blocked(allf),
+              "counts": {s: sum(1 for f in allf if f["severity"] == s) for s in ("BLOCK", "WARN", "INFO")}, "checklist": checklist,
+              "files": per, "not_checked": [x["file"] for x in per if x["verdict"] == xq.NOT_CHECKED],
+              "grade": [{"file": x["file"], **{k: x["gate"].get(k) for k in ("graded", "floor_met", "text", "statement", "record")}} for x in per],
+              "reasons": [{"id": f["id"], "message": f["message"]} for f in why][:20],
+              "visual_review": (f"pending: open preview.png; the needs-eyes items are answered by {EYES}" if c.inputs.get("spec") else "not applicable (files only)"),
+              "not_the_grade": "QA checks files; it does not grade the map. The grade before hand-over is gmap.py grade (fresh agents, rubric 1.0)."}
     c.results["verdict"] = report
     out = c.run_dir / "qa_report.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     c.add_file(out, "qa")
-    md = [f"# QA verdict: {verdict}", "", f"{report['counts']['BLOCK']} BLOCK, {report['counts']['WARN']} WARN, {report['counts']['INFO']} INFO.", "", "## Checklist", ""]
-    md += [f"- [{'x' if x['status'] == 'pass' else ' '}] {x['item']} ({x['status']}{': ' + ', '.join(x['evidence']) if x['evidence'] else ''})" for x in checklist]
+    md = [f"# QA verdict: {overall}", "", f"{report['counts']['BLOCK']} BLOCK, {report['counts']['WARN']} WARN, {report['counts']['INFO']} INFO. "
+          + report["not_the_grade"], "", "## Checklist", ""]
+    md += [f"- [{'x' if x['status'] == 'pass' else ' '}] {x['item']} ({x['status']}{': ' + ', '.join(x['evidence']) if x['evidence'] else ''})"
+           + (f" (answered by {x['who']})" if x.get("who") else "") for x in checklist]
+    if per:
+        md += ["", "## Files", ""]
+        for x in per:
+            md.append(f"- {x['file']}: {x['verdict']}" + (f"; checked: {'; '.join(x['checked'])}" if x["checked"] else "")
+                      + (f"; not checked: {'; '.join(x['not_checked'])}" if x["not_checked"] else ""))
+            md.append(f"  - grade: {x['gate']['text']}")
+            if x["gate"].get("statement"):
+                md.append(f"  - say at hand-over: {x['gate']['statement']}")
     if report["reasons"]:
         md += ["", "## Why", ""] + [f"- {r['id']}: {r['message']}" for r in report["reasons"]]
     md += ["", "## All findings", "", _fs_md(allf)]
     (c.run_dir / "qa_report.md").write_text("\n".join(md), encoding="utf-8")
     c.add_file(c.run_dir / "qa_report.md", "qa")
-    return {"ok": True, "summary": verdict, "findings": []}
+    return {"ok": True, "summary": overall, "findings": []}
 
 
 # ---------------------------------------------------------------------------------------------------------------- format-batch
@@ -1430,7 +1581,7 @@ def stage_atlas_assemble(c: Ctx) -> dict:
             pdf_ = mx.stamp_pdf(mx.to_pdf_bytes(svg, f"{d['base_title']}: contact sheet"), props, f"{d['base_title']}: contact sheet", plan.spec["message"])
             sp.write_bytes(pdf_)
             pp = adir / f"{d['base_id']}-contact-sheet.png"
-            pp.write_bytes(mx.rasterize(pdf_, 150, svg))
+            pp.write_bytes(mx.stamp_png(mx.rasterize(pdf_, 150, svg), 150, map_brand.props_for(plan.brand, plan.manifest, "png"), f"{d['base_title']}: contact sheet", ""))   # 5.24.0 (BLD-16): stamped as every PNG
             c.results["atlas"]["contact_sheet"] = [str(sp), str(pp)]
     return {"ok": not blocked(fs), "summary": f"{got} page(s): {len(idx_pdfs)} index + {len(map_pdfs)} map(s)", "findings": fs}
 
@@ -1512,7 +1663,7 @@ def stage_atlas_package(c: Ctx) -> dict:
         (dest / "methods.md").write_text(methods_md(meth) + "\n## Atlas\n\n" + atlas.shared_note(d) + "\n", encoding="utf-8")
         c.add_file(dest / "methods.md", "methods")
     c.results["dest"] = str(dest)
-    return {"ok": True, "summary": f"packaged in {dest.name}/", "findings": []}
+    return {"ok": not blocked(tfs), "summary": f"packaged in {dest.name}/", "findings": tfs}     # 5.24.0 (R-19): the atlas register's BLOCK stops the run
 
 
 # ---------------------------------------------------------------------------------------------------------------- reference-refresh (M3b)
@@ -1695,7 +1846,7 @@ def stage_webmap_build(c: Ctx) -> dict:
     bdir = c.run_dir / "build"
     shutil.rmtree(bdir, ignore_errors=True)
     try:
-        res, c.results["spec_stamped"] = safe_build(c.inputs["spec"], bdir, ["html"], brand=c.options.get("brand"), template=c.options.get("template"), strict=False, keep=True)
+        res, c.results["spec_stamped"] = safe_build(c.inputs["spec"], bdir, ["html"], brand=c.options.get("brand"), template=c.options.get("template"), strict=False, keep=True, layout=False)   # 5.24.0 (W5; L-03): the layout stage below opens the page; the build's ledger says so
     except mp.PlanError as ex:
         return {"ok": False, "summary": str(ex).splitlines()[0][:200], "findings": [finding("MAP-RUN-003", "BLOCK", str(ex)[:600])]}
     c.results["build"] = res
@@ -1763,7 +1914,7 @@ WEBMAP_STAGES = [("probe", "Detect the tier", stage_probe), ("spec-lint", "Check
 
 
 # ---------------------------------------------------------------------------------------------------------------- map-evaluate (2.2.0)
-# Observe only (map evaluator spec, D1 and I1): these stages are the only place this module touches the evaluator, and they only make the
+# These stages are the only place this module touches the evaluator (map evaluator spec, D1 and I1), and they only make the
 # evaluation packets. No other stage, and no build, imports map_evaluate or reads what it writes (tests/test_evaluator_isolation.py).
 def plan_eval(inp: dict, opt: dict) -> dict:
     import map_evaluate as me
@@ -1824,8 +1975,8 @@ REGISTRY = {
         "delivers": True,
     },
     "map-qa": {
-        "title": "Map QA", "purpose": "A SHIP / FIX / BLOCK verdict on a MapSpec and/or finished map files, with the visual checklist.",
-        "inputs": {"spec": "path (optional)", "files": "list of svg/pdf/png (optional)"}, "options": {}, "plan": plan_map_qa,
+        "title": "Map QA", "purpose": "The checks a MapSpec and finished files can be put through: each file checks pass, fix or not checked, with the grade step's verdict read beside it; never a ship verdict.",
+        "inputs": {"spec": "path (optional)", "files": "list of svg/pdf/png/html/mp4/gif (optional; other types are not checked)"}, "options": {}, "plan": plan_map_qa,
         "stages": [("spec-and-build", "Lint the MapSpec and build a preview", stage_qa_spec), ("files", "Check the finished files", stage_qa_files), ("verdict", "Checklist and verdict", stage_verdict)],
         "delivers": False,
     },
@@ -2195,6 +2346,15 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
     if c.results.get("needs_size_confirmation"):
         status = "needs-size-confirmation" if status == "ok" else status
         extra["needs_size_confirmation"] = c.results["needs_size_confirmation"]
+    # 5.24.0 (spec one-contract W9; audit SK-05): a map-making pipeline's files were checked in report mode and handed over with no route to
+    # the cold read or the grade; the run ends with the grade step's lines for the file it delivered (map-run's skill says the same)
+    gk = GRADE_KIND.get(pipeline)
+    main_file = next((o["path"] for o in outputs if gk and str(o["path"]).lower().endswith(GRADE_EXT[gk])), None)
+    if main_file and status == "ok":
+        extra["next"] = [f"not graded: the pipeline checked this {gk} in report mode and no fresh agent has read it",
+                         'gmap.py status   (no job open: gmap.py brief --region "<place>" --message "<the map\'s message>")',
+                         f"gmap.py record {main_file} --kind {gk}", f"gmap.py grade --of {main_file}",
+                         "handed over without the grade, say so: checked by the pipeline and not graded"]
     rec = {"run_version": 1, "run_id": run_dir.name, "pipeline": pipeline, "manifest_id": mid, "status": status, "started_at": started, "finished_at": now(), "seconds": round(time.monotonic() - t_all, 2),
            "stages": stages, "outputs": outputs, "reproducibility": {"digest": digest, "deterministic_files": len(det), "note": "same inputs and edition give the same manifest id; files marked deterministic repeat byte for byte"},
            "findings": sorted(c.findings, key=lambda f: (SEV.get(f["severity"], 3), f["id"])), **extra}
@@ -2247,7 +2407,7 @@ def cli_gaps() -> list[str]:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)   # 5.24.0 (SK-14): --out is not --outputs
     ap.add_argument("op", choices=["list", "plan", "run", "show"])
     ap.add_argument("pipeline", nargs="?")
     ap.add_argument("--spec")
@@ -2296,6 +2456,12 @@ def main(argv=None) -> int:
         r = plan(a.pipeline, inputs, opts)
     else:
         r = run(a.pipeline, inputs, opts, confirm=a.confirm, params=kv(a.param))
+        if a.pipeline == "map-atlas-run" and r.get("run_dir"):           # 5.24.0 (spec one-contract W1): the atlas's own record, as atlas.py writes it
+            try:
+                import atlas
+                r["result_file"] = atlas.finish(inputs["spec"], opts.get("out") or ".", r).get("_result_path")
+            except Exception as ex:  # noqa: BLE001 - the run stands; its record is said to be missing
+                r["result_file_error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
     print(json.dumps(r, indent=2, default=str))
     return exit_code(r)
 

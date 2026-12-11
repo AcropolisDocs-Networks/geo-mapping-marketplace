@@ -44,3 +44,14 @@ A wedge is display geometry, not coverage: antenna height, downtilt and power ar
 output polygons as `--option coverage=FILE` (drawn as the availability layer, credited as supplied); for heights on a web page, a mast layer's
 `mast: {height_field}` raises each site in 3D (`webmap-create`).
 
+## Before hand-over: the grade
+
+This pipeline checks its map and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<stem>.png --kind map      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<stem>.png       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

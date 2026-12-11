@@ -1,19 +1,18 @@
 """Reference lint, MAP-REF-* (spec 12.7d): checks a map's use of the reference library. Not the library's own lint (library_lint.py).
 
     lint_plan(plan, entries, tags, types, today)   001-004, 006-009 from the plan (layers, map type, audience)
-    check_join(entry, values, key_values=None)     005, for a client table's key column against a library entry's join key
 
 Rule summary (BLOCK unless noted):
   001 every library id the MapSpec names resolves        002 status is not blocked, retired or draft (deprecated: WARN, names its replacement)
   003 stale entry or vintage (WARN)                      004 the license class permits the stated audience and use
-  005 join key present, same type and width             006 the map type fits the layers (needs a normalized rate, and so on)
+  005 retired in 5.24.0 (see below)                      006 the map type fits the layers (needs a normalized rate, and so on)
   007 the task is in avoid_for (WARN)                    008 provenance records library_ref and library_rev
   009 a local entry that supersedes a shipped one is named (WARN)
+  010 an entry's delivery.tool names a tool the plugin has a route for (5.24.0)
 """
 from __future__ import annotations
 
 import datetime as dt
-import re
 import sys
 from pathlib import Path
 
@@ -84,6 +83,11 @@ def lint_plan(plan, entries: list[dict], tags: dict, types: dict, today: dt.date
         for term in rs._list(spec.get("task")):
             if term in avoid:
                 out.append(finding("MAP-REF-007", "WARN", f"{label}: the task '{term}' is in the entry's avoid_for"))
+        # 5.24.0 (spec one-contract W7; audit R-14): MAP-REF-010, for an entry a map uses (a person's own source is not in the library's lint)
+        tool_ = (e.get("delivery") or {}).get("tool")
+        if tool_ and ll.tool_routes() and tool_ not in ll.tool_routes():
+            out.append(finding("MAP-REF-010", "BLOCK", f"{label}: its delivery.tool '{tool_}' names no tool the plugin has a route for, so the layer "
+                               "cannot be fetched; correct the entry's delivery.tool", {"entry": e["id"], "tool": tool_}))
         p = l.provenance or {}
         if p.get("library_ref") != e["id"] or p.get("library_rev") != e.get("rev"):
             out.append(finding("MAP-REF-008", "BLOCK", f"{label}: provenance does not record library_ref and library_rev", {"have": {k: p.get(k) for k in ("library_ref", "library_rev")}}))
@@ -133,51 +137,6 @@ def _stale(e: dict, today: dt.date, label: str | None = None) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------------------------------------------------------- MAP-REF-005
-def check_join(entry: dict, values, key_values=None, column: str = "key") -> list[dict]:
-    """Does a client key column join to the entry's join key? `values` is an iterable of the client's raw cell values;
-    `key_values` is the library side's key set when the payload is at hand."""
-    j = entry.get("join") or {}
-    out: list[dict] = []
-    if not j:
-        return [finding("MAP-REF-005", "BLOCK", f"{entry.get('id')} has no join key; it cannot be joined to a table")]
-    want_w, want_t = j.get("width"), j.get("type", "string")
-    vals = [v for v in values if v is not None and str(v).strip() != "" and str(v).lower() != "nan"]
-    if not vals:
-        return [finding("MAP-REF-005", "BLOCK", f"column '{column}' has no values to join")]
-    raw = [str(v).strip() for v in vals]
-    nonnum = [s for s in raw if not re.fullmatch(r"\d+(\.0+)?", s)]
-    floaty = [s for s in raw if re.fullmatch(r"\d+\.0+", s)]
-    if want_t == "string" and want_w:
-        if floaty:
-            out.append(finding("MAP-REF-005", "BLOCK", f"column '{column}' holds numbers with a decimal point ({floaty[0]}); the key {j['key']} is a string of {want_w} characters. "
-                               "Read the column as text, never as a number", floaty[:3]))
-        elif not nonnum:
-            widths = sorted({len(s) for s in raw})
-            if widths != [want_w]:
-                short = [s for s in raw if len(s) < want_w]
-                if short and not [s for s in raw if len(s) > want_w]:
-                    out.append(finding("MAP-REF-005", "BLOCK", f"column '{column}' has values shorter than {want_w} characters ({short[0]}); leading zeros were probably lost. "
-                                       f"Zero-pad to {want_w} (for example {short[0].zfill(want_w)}) and read the column as text", short[:3]))
-                else:
-                    out.append(finding("MAP-REF-005", "BLOCK", f"column '{column}' has values of width {widths}; the key {j['key']} is {want_w} characters", widths))
-        else:
-            bad = [s for s in raw if len(s) != want_w]
-            if bad:
-                out.append(finding("MAP-REF-005", "BLOCK", f"column '{column}' has values that are not {want_w} characters ({bad[0]}); the key {j['key']} is {want_w} characters", bad[:3]))
-    pat = j.get("pattern")
-    if pat and not [f for f in out if f["severity"] == "BLOCK"]:
-        odd = [s for s in raw if not re.fullmatch(pat, s)]
-        if odd:
-            out.append(finding("MAP-REF-005", "BLOCK", f"values in '{column}' such as {odd[0]} do not look like {j['key']} ({j.get('note', '').split('.')[0] or 'a code'}); "
-                               "this is probably a different kind of code, for example a postal abbreviation or a name instead of the numeric code", odd[:3]))
-    if key_values is not None and not [f for f in out if f["severity"] == "BLOCK"]:
-        keys = {str(k) for k in key_values}
-        hit = sum(1 for s in raw if s in keys)
-        rate = hit / len(raw)
-        if rate < 0.5:
-            out.append(finding("MAP-REF-005", "BLOCK", f"only {rate:.0%} of the values in '{column}' match {j['key']} in {entry.get('id')}; this is the wrong key or the wrong geography", {"matched": hit, "of": len(raw)}))
-        elif rate < 0.98:
-            miss = [s for s in raw if s not in keys][:3]
-            out.append(finding("MAP-REF-005", "WARN", f"{len(raw) - hit} of {len(raw)} values in '{column}' do not match {j['key']} (for example {', '.join(miss)})", miss))
-    return out
+# 5.24.0 (spec one-contract W5; audits L-06, TG-09): check_join (rule 005 of this lint: a client table's key column against a library entry's
+# join key) had no caller but its tests. A table is joined by table_join.py, which pads a key that lost its leading zeros and says so
+# (MAP-JOIN-005), and stops when a key column is missing or no row matches (MAP-JOIN-001); the function and its id are retired.

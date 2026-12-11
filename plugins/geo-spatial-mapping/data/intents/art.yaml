@@ -30,6 +30,10 @@ roles:
   polygon: polygons
   line: lines
   point: points
+# 5.24.0 (audits L-08, BLD-21): this intent sets elements.legend.on: false and lists MAP-CART-005, and was then blocked by MAP-CART-005 on
+# a classed layer, because what does not apply never removes a BLOCK. The build now raises it as an INFO when the intent itself (or an
+# ask) took the legend off, and this list leaves that INFO out and counts it. A map of this intent whose own MapSpec keeps a legend that
+# is incomplete is still blocked by the same id.
 checks_off:
 - MAP-CART-012
 - MAP-GND-002

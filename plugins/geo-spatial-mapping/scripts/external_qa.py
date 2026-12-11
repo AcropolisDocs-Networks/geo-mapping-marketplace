@@ -14,6 +14,11 @@ pipeline build gets, from the MapSpec that describes its data (the layers' sourc
 - a provenance sidecar beside the file (<file>.provenance.json, the same writer as a build) and the hidden accreditation in the file's own
   metadata (PNG text chunks; the MP4's metadata, copied without re-encoding)
 - the checks a person makes by eye (the logo bottom left, title and subtitle text, the illustrative note) listed in `confirm`
+
+5.24.0 (spec one-contract W8; audits RUB-06, L-11): the words a QA says, shared with the map-qa pipeline (`verdict_of`, `gate_of`,
+`overall`). A QA says only what it computed: `checks pass` or `fix` for a file it checked, `not checked` for a file type it cannot
+check, never a pass. It is not the grade: whether fresh agents graded the deliverable is read from the file's result record and said
+beside the QA's own words, and a deliverable with no graded read is never called ready to ship.
 """
 from __future__ import annotations
 
@@ -37,6 +42,75 @@ NEUTRAL_CHROMA = 12.0
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
     return {"id": fid, "severity": sev, "message": message, "detail": detail}
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5.24.0: what a QA says
+CHECKS_PASS, FIX, NOT_CHECKED = "checks pass", "fix", "not checked"
+NOT_GRADED = "not graded"
+
+
+def verdict_of(findings: list[dict], checked: bool, families: tuple | None = None) -> str:
+    """One file's QA verdict: `not checked` when no check of its type could be made; `fix` when a check blocks or warns (with
+    `families`, only a warning of those families counts); else `checks pass`."""
+    if not checked:
+        return NOT_CHECKED
+    bad = [f for f in findings or [] if f.get("severity") == "BLOCK"
+           or (f.get("severity") == "WARN" and (families is None or str(f.get("id") or "").startswith(tuple(families))))]
+    return FIX if bad else CHECKS_PASS
+
+
+def gate_of(path) -> dict:
+    """The grade step's verdict for a deliverable file, from its result record (deliver.record_path): the QA prints it beside its own
+    words and never against it. -> {graded, floor_met, text, statement, record}; `graded` is False with the reason when the record says
+    why it was not graded, and None when there is no record or no quality block."""
+    out = {"graded": None, "floor_met": None, "text": f"{NOT_GRADED} (no graded read is recorded for it: gmap.py grade)", "statement": None, "record": None}
+    try:
+        import deliver
+        rp = deliver.record_path(path)
+        rec = deliver.read_record(rp) if rp else None
+    except Exception:  # noqa: BLE001 - a record is a help
+        rp, rec = None, None
+    if not isinstance(rec, dict):
+        return out
+    out["record"] = str(rp)
+    return {**out, **quality_words(rec.get("quality"))}
+
+
+def quality_words(q) -> dict:
+    """A quality block (a result record's, or a job's) in the QA's words."""
+    if not isinstance(q, dict):
+        return {}
+    sh = q.get("shipped") if isinstance(q.get("shipped"), dict) else {}
+    if sh.get("effectiveness") is not None or sh.get("craft") is not None:
+        met_ = bool(sh.get("floor_met"))
+        text = (f"graded by fresh agents (the road's grade step): Effectiveness {sh.get('effectiveness')}, Craft {sh.get('craft')}; "
+                + ("the quality floor is met" if met_ else "below the quality floor" + ("; it ships with its statement, to be said word for word"
+                                                                                       if q.get("statement") else "")))
+        return {"graded": True, "floor_met": met_, "text": text, "statement": q.get("statement") or None}
+    if str(q.get("stop") or "").strip():
+        return {"graded": False, "floor_met": None, "text": str(q["stop"]).strip(), "statement": None}
+    return {}
+
+
+def overall(verdicts: list[str], gates: list[dict]) -> str:
+    """The QA's one line for a deliverable: its own computed verdict, then the grade. Never a word that reads as "ready to ship" for a
+    deliverable no fresh agent graded: `checks pass; not graded`."""
+    if FIX in verdicts:
+        own = FIX
+    elif verdicts and all(v == NOT_CHECKED for v in verdicts):
+        own = NOT_CHECKED
+    elif NOT_CHECKED in verdicts:
+        own = f"{CHECKS_PASS} for what was checked; {sum(1 for v in verdicts if v == NOT_CHECKED)} file(s) {NOT_CHECKED}"
+    else:
+        own = CHECKS_PASS
+    graded = [g for g in gates if g.get("graded")]
+    if not graded:
+        return f"{own}; {NOT_GRADED}"
+    if any(g.get("floor_met") is False for g in graded):
+        return f"{own}; graded: below the quality floor"
+    if len(graded) < len(gates):
+        return f"{own}; graded: floor met for {len(graded)} of {len(gates)} file(s), the rest {NOT_GRADED}"
+    return f"{own}; graded: floor met"
 
 
 def _norm(s: str) -> str:
@@ -175,8 +249,14 @@ def run(file, spec, *, credits_shown: str | None = None, out_dir=None, brand: st
                "the credits band readable at the size it is posted"]
     if any("illustrative" in (str((l.spec or {}).get("note") or "") + str((l.spec or {}).get("provenance") or "")).lower() for l in plan.layers):
         confirm.append("the 'illustrative' note on screen for the layers that are not surveyed")
+    # 5.24.0 (audit RUB-06): what was checked, in the shared words, and the grade beside it (this QA never grades)
+    gate = gate_of(f)
+    own = verdict_of(findings, True)
     return {"ok": not any(x["severity"] == "BLOCK" for x in findings), "file": str(f), "findings": findings, "required_credits": required,
-            "provenance": str(side), "stamped": stamped, "confirm": confirm}
+            "provenance": str(side), "stamped": stamped, "confirm": confirm,
+            "verdict": own, "checked": ["the file read back", "its colours against the brand palette"] + (["the credits it shows"] if credits_shown is not None else []),
+            "not_checked": ([] if credits_shown is not None else ["the credits it shows (pass --credits-shown)"]) + ["its layout, labels and message (a file made outside the plugin has no plan to lint)"],
+            "gate": gate, "overall": overall([own], [gate])}
 
 
 def main(argv=None) -> int:

@@ -32,7 +32,8 @@
       buildNames();
       map.on("zoomend moveend", thinLabels);
       map.whenReady(function () { setTimeout(thinLabels, 0); });
-      if (cfg.controls.scale) L.control.scale({ position: "bottomleft", metric: true, imperial: cfg.imperial, maxWidth: 120 }).addTo(map);
+      // 5.24.0 (audit PAR-18): the system or systems the print scale bar shows (cfg.metric, cfg.imperial), not always both
+      if (cfg.controls.scale) L.control.scale({ position: "bottomleft", metric: cfg.metric !== false, imperial: !!cfg.imperial, maxWidth: 120 }).addTo(map);
       map.on("click", function (e) { clickFns.forEach(function (fn) { fn(e.latlng.lng, e.latlng.lat); }); });
       map.on("moveend", function () { moveFns.forEach(function (fn) { fn(); }); });
       map.on("move", clipPanes);
@@ -180,14 +181,16 @@
       if (s.highlight && hv === 0) k *= s.highlight.rest;
       if (s.highlight && hv === 1) hs = s.highlight.size;
       var op = (s.opacity == null ? 1 : s.opacity) * k;
-      if (def.kind === "polygon") return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
+      // 5.24.0 (audit PAR-06): a no-data area recedes as on print: the feature carries its own strength (`_o`)
+      if (def.kind === "polygon") return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o), color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
       if (def.kind === "line") {
         var heavy = def.contour && p._i === 1;                          // index contours heavier and darker
         // 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
         return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : (p._w || s.weight)) * hs, opacity: op,
                  dashArray: s.dash || null, lineCap: "round" };
       }
-      return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.pointWeight || 1, opacity: k };
+      // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
+      return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.pointWeight || 1, opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone
@@ -229,7 +232,7 @@
       if (!path) return null;
       var w = Math.ceil(2 * (o.radius || 4) * 1.4 + 2 * (o.weight || 1) + 2), c = w / 2;
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-' + c + ' -' + c + ' ' + w + ' ' + w + '">' +
-        '<path d="' + path + '" fill="' + o.fillColor + '" fill-opacity="' + (o.fillOpacity == null ? 0.85 : o.fillOpacity) + '" stroke="' + o.color +
+        '<path d="' + path + '" fill="' + o.fillColor + '" fill-opacity="' + (o.fillOpacity == null ? cfg.pointOpacity : o.fillOpacity) + '" stroke="' + o.color +
         '" stroke-width="' + (o.weight || 1) + '" stroke-linejoin="round"/></svg>';
       return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-shape-icon", html: svg, iconSize: [w, w], iconAnchor: [c, c] }), keyboard: false });
     }
@@ -351,7 +354,7 @@
             var d = Math.max(12, 2 * (o.radius || 4)), s = d / 20, w = Math.ceil(d * 2.1);
             var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-21 -21 42 42">' +
               '<path d="' + cfg.pointer + '" transform="rotate(' + rot + ') scale(' + (20 * s / d) + ')" fill="' + o.fillColor + '" fill-opacity="' +
-              (o.fillOpacity == null ? 0.85 : o.fillOpacity) + '" stroke="' + o.color + '" stroke-width="' + Math.max(1, (o.weight || 1) / s) + '" stroke-linejoin="round"/></svg>';
+              (o.fillOpacity == null ? cfg.pointOpacity : o.fillOpacity) + '" stroke="' + o.color + '" stroke-width="' + Math.max(1, (o.weight || 1) / s) + '" stroke-linejoin="round"/></svg>';
             return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-ptr", html: svg, iconSize: [w, w], iconAnchor: [w / 2, w / 2] }),
                                   keyboard: false });
           }

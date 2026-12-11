@@ -47,6 +47,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import gmap_common as gc  # noqa: E402
 import text_lint  # noqa: E402
 
 EMU_PER_MM = 36000
@@ -83,9 +84,11 @@ def _map_only(spec: dict) -> None:
 
 
 def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None = None):
-    """(plan, rendered, text, findings). The plan is for the map-only render with the legend column reserved; `text` holds the pieces that stay text."""
+    """(plan, rendered, text, findings). The plan is for the map-only render with the legend column reserved; `text` holds the pieces that stay text.
+    5.24.0: `text["_build"]` keeps what the slide's record needs of the full map's build (its ledger and its provenance records)."""
     import build_map as bm
     import legend as lg
+    import made
     import map_plan as mp
     import map_render as mr
     full = bm.build(str(spec_path), tempfile.mkdtemp(prefix="gmap-pptx-"), ["svg"], brand=brand, template=template, strict=False, keep=True)
@@ -95,7 +98,11 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
         raise AdapterError("the map has blocking findings: " + "; ".join(f"{f['id']} {f['message'][:120]}" for f in fs if f["severity"] == "BLOCK")[:600])
     fplan = obj["plan"]
     blocks = [l.legend_block for l in fplan.layers if l.legend_block]
-    plan = mp.prepare(spec_path, brand=brand, template=template, spec_edit=_map_only, classic_layout=True, direct_labels=False)
+    # 5.24.0 (spec one-contract W4; audits RM-08, BLD-12): the slide's picture is planned through the same rules as the map it shows (the
+    # intent's settings, and on the road or for a job's MapSpec every default put back), then without its title, legend and notes; it was
+    # planned with none, so an art map's slide drew the ground, the names and the furniture its print map leaves out
+    plan = mp.prepare(spec_path, brand=brand, template=template, spec_edit=made.rules_first(_map_only, "the slide"), classic_layout=True,
+                      direct_labels=False)
     tpl = plan.tpl
     tpl["footer_fit"] = False             # the slide's source lines go in a text box in the template's footer band, so it keeps its height (M16)
     m = tpl["map"]
@@ -106,21 +113,44 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
         tpl["map"] = {**m, "w": float(m["w"]) - legend_w - LEGEND_GAP_MM}
     rendered = mr.render(plan)
     import provenance
+    els = fplan.spec.get("elements") or {}
+    # 5.24.0 (spec one-contract W6; audit PAR-07): the small print in the print map's order (sources, the projection note, the disclaimer,
+    # the trademark line) and its date stamp; the slide dropped the projection note and the date, and set the trademark before the disclaimer
     foot = list(provenance.source_lines(plan))
-    tm_line = plan.pack["pack"].get("trademark_line")
-    tm_on = ((fplan.spec.get("elements") or {}).get("trademark_line") or {}).get("on", "auto")
-    if tm_line and tm_on in ("auto", True):
-        foot.append(tm_line)
-    disc = (fplan.spec.get("elements") or {}).get("disclaimer") or {}
+    if (els.get("crs_note") or {}).get("on", False):
+        foot.append(f"Projection: {fplan.crs_info['name']}.")
+    disc = els.get("disclaimer") or {}
     if disc.get("on") and disc.get("text"):
         foot.append(str(disc["text"]))
-    title_el = (fplan.spec.get("elements") or {}).get("title") or {}
-    text = {"title": text_lint.title_text(fplan.spec), "subtitle": title_el.get("subtitle"), "message": fplan.spec["message"],
-            "footer": foot, "legend": blocks, "legend_width_mm": legend_w, "alt": rendered.alt_text,
+    tm_line = plan.pack["pack"].get("trademark_line")
+    tm_on = (els.get("trademark_line") or {}).get("on", "auto")
+    if tm_line and tm_on in ("auto", True):
+        foot.append(tm_line)
+    ds = els.get("date_stamp") or {}
+    date = None
+    if ds.get("on", True):
+        import geo_locale as gl
+        date = ds.get("text") if ds.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(fplan, mr.today())}"
+    title_el = els.get("title") or {}
+    title = text_lint.title_text(fplan.spec)
+    text = {"title": title, "subtitle": title_el.get("subtitle"), "tagline": title_el.get("tagline"), "message": fplan.spec["message"],
+            "footer": foot, "date": date, "legend": blocks, "legend_width_mm": legend_w, "alt": slide_alt(rendered.alt_text, title, fplan.spec["message"]),
             "fonts": dict(tpl["fonts"]), "label_color": plan.tokens["label"], "template": tpl, "brand": plan.brand,
-            "tokens": {k_: plan.tokens[k_] for k_ in ("label", "background", "legend_frame", "legend_bg", "label_halo") if k_ in plan.tokens}}
+            "tokens": {k_: plan.tokens[k_] for k_ in ("label", "background", "legend_frame", "legend_bg", "label_halo") if k_ in plan.tokens},
+            "_build": {"checks": full.get("checks") or {}, "records": list(obj.get("records") or []), "plan": fplan, "spec": str(spec_path),
+                       "svg": rendered.svg}}
     fs.append(finding("MAP-PPT-002", "INFO", "text is set in Inter by name; a .pptx cannot embed it, so PowerPoint shows Inter only where it is installed"))
     return plan, rendered, text, fs
+
+
+def slide_alt(alt: str, title: str | None, message: str) -> str:
+    """5.24.0 (spec one-contract W6; audit PAR-17): the picture's alt text names the map by its title, as the print map's does. The picture
+    is drawn with the title off, so its alt text began with the message where the title goes and then said the message again ("Map: Event
+    rates are highest ... cells.. Event rates are highest ...")."""
+    head = f"Map: {message}."
+    if title and alt.startswith(head):
+        return f"Map: {str(title).rstrip('.')}." + alt[len(head):]
+    return alt
 
 
 def crop_svg(svg: str, rect: dict, pad_mm: float = 0.3) -> str:
@@ -149,13 +179,13 @@ def write_parts(spec_path, out_dir, template: str = DEFAULT_TEMPLATE, brand: str
     ex = mx.export(svg, out, stem, ["png"], props=props, title=text["title"], alt=rendered.alt_text, dpi=dpi, subject=text["message"])
     png = Path(ex["files"][0])
     shutil.move(str(png), out / "map.png")
-    pub = {k: v for k, v in text.items() if k not in ("template", "legend")}
+    pub = {k: v for k, v in text.items() if k not in ("template", "legend") and not k.startswith("_")}
     pub["legend"] = text["legend"]
     pub["map_frame_mm"] = {k: round(float(v), 2) for k, v in plan.tpl["map"].items()}
     (out / "text.json").write_text(json.dumps(pub, indent=2, default=str), encoding="utf-8")
     notes = [f"# {text['title']}", "", text["message"], ""]
-    if text["footer"]:
-        notes += ["## Source and notes", ""] + [f"- {x}" for x in text["footer"]]
+    if text["footer"] or text.get("date"):
+        notes += ["## Source and notes", ""] + [f"- {x}" for x in text["footer"] + ([text["date"]] if text.get("date") else [])]
     (out / "notes.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
     return {"dir": str(out), "files": ["map.png", "map.svg", "text.json", "notes.md"], "plan": plan, "rendered": rendered, "text": text, "findings": fs, "png": str(out / "map.png")}
 
@@ -208,7 +238,7 @@ def _swatch(slide, kind: str, item: dict, x: float, y: float, w: float, h: float
         sh = slide.shapes.add_shape(getattr(MSO_SHAPE, shp_name), _mm(x + (w - d) / 2), _mm(y + (h - d) / 2), _mm(d), _mm(d))
     else:
         sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, _mm(x), _mm(y), _mm(w), _mm(h))
-    _fill(sh, item.get("fill") or label_color, item.get("pattern"), ink or label_color, alpha=0.78 if kind == "proportional" else None)
+    _fill(sh, item.get("fill") or label_color, item.get("pattern"), ink or label_color, alpha=__import__("legend").PROPORTIONAL_OPACITY if kind == "proportional" else None)
     if item.get("stroke"):
         sh.line.color.rgb = _hex(item["stroke"])
         sh.line.width = _mm(0.15)
@@ -432,7 +462,7 @@ def _nested(slide, b: dict, lx: float, y: float, k: float, lpt: float, tokens: d
         d = float(it["size_mm"]) * k
         sh = slide.shapes.add_shape(9, _mm(x0 - d / 2), _mm(y + top * k), _mm(d), _mm(d))      # 9 = MSO_SHAPE.OVAL
         sh.name = f"Legend circle: {it['label']}"
-        _fill(sh, it.get("fill") or lc, alpha=0.78)
+        _fill(sh, it.get("fill") or lc, alpha=__import__("legend").PROPORTIONAL_OPACITY)     # 5.24.0 (audit PAR-20)
         sh.line.color.rgb = _hex(ring)
         sh.line.width = _mm(0.18 * k)
         sh.shadow.inherit = False
@@ -469,14 +499,14 @@ def build_slide(slide, text: dict, png: Path, rect_scale: tuple[float, float, fl
         for para in title_ph.text_frame.paragraphs:
             for r in para.runs:
                 r.font.name = FONT
-        if text.get("subtitle") and subtitle_at:
+        if (text.get("subtitle") or text.get("tagline")) and subtitle_at:
             sx, sy, sw_ = subtitle_at
-            _textbox(slide, sx, sy, sw_, float(fonts["subtitle"]) * 25.4 / 72 * 1.3, [str(text["subtitle"])], float(fonts["subtitle"]), lc, name="Map subtitle")
+            _subtitle(slide, sx, sy, sw_, text, float(fonts["subtitle"]), lc)
     else:
         title_h = S(float(fonts["title"]) * 25.4 / 72 * 1.25)
         _textbox(slide, X(t["x"]), Y(t["y"]), S(t["w"]), title_h, [text["title"]], float(fonts["title"]) * k, lc, bold=True, name="Map title")
-        if text.get("subtitle"):
-            _textbox(slide, X(t["x"]), Y(t["y"]) + title_h, S(t["w"]), S(float(fonts["subtitle"]) * 25.4 / 72 * 1.3), [str(text["subtitle"])], float(fonts["subtitle"]) * k, lc, name="Map subtitle")
+        if text.get("subtitle") or text.get("tagline"):
+            _subtitle(slide, X(t["x"]), Y(t["y"]) + title_h, S(t["w"]), text, float(fonts["subtitle"]) * k, lc)
     pic = slide.shapes.add_picture(str(png), _mm(X(map_frame["x"] - 0.3)), _mm(Y(map_frame["y"] - 0.3)), _mm(S(map_frame["w"] + 0.6)), _mm(S(map_frame["h"] + 0.6)))
     pic.name = "Map"
     pic._element.nvPicPr.cNvPr.set("descr", alt)
@@ -497,10 +527,40 @@ def build_slide(slide, text: dict, png: Path, rect_scale: tuple[float, float, fl
             y = legend_block(slide, b, lx, y, lw, k, fonts, text.get("tokens") or {"label": lc}, text.setdefault("fallbacks", []))
             y += S(3.0)
     f = tpl["footer"]
+    np_ = float(fonts["note"]) * k
+    date_w = 0.0
+    if text.get("date"):                       # 5.24.0 (audit PAR-07): the date stamp at the footer's right end, as on the print map
+        import textmeasure as tm
+        date_w = tm.width_mm(str(text["date"]), np_, 400, tnum=True) + 1.0
+        db = _textbox(slide, X(f["x"]) + S(f["w"]) - date_w, Y(f["y"]), date_w, S(f["h"]), [str(text["date"])], np_, lc, name="Date stamp")
+        from pptx.enum.text import PP_ALIGN
+        db.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
     if text["footer"]:
-        np_ = float(fonts["note"]) * k
-        _textbox(slide, X(f["x"]), Y(f["y"]), S(f["w"]), S(f["h"]), list(text["footer"]), np_, lc, name="Source and notes")
-    slide.notes_slide.notes_text_frame.text = text["message"] + ("\n\n" + "\n".join(text["footer"]) if text["footer"] else "")
+        _textbox(slide, X(f["x"]), Y(f["y"]), S(f["w"]) - date_w - (S(3.0) if date_w else 0.0), S(f["h"]), list(text["footer"]), np_, lc,
+                 name="Source and notes")
+    slide.notes_slide.notes_text_frame.text = text["message"] + ("\n\n" + "\n".join(text["footer"] + ([text["date"]] if text.get("date") else []))
+                                                                 if (text["footer"] or text.get("date")) else "")
+
+
+def _subtitle(slide, x: float, y: float, w: float, text: dict, pt: float, color: str):
+    """The subtitle and (5.24.0, audit PAR-07) the tagline under it, as the print map's title block sets them: the tagline a line of its own
+    in an oblique (italic) face. -> the text box."""
+    from pptx.util import Pt
+    lines = [str(text["subtitle"])] if text.get("subtitle") else []
+    tag = str(text["tagline"]) if text.get("tagline") else None
+    n = len(lines) + (1 if tag else 0)
+    tb = _textbox(slide, x, y, w, pt * 25.4 / 72 * 1.3 * max(n, 1), lines or [tag], pt, color, name="Map subtitle")
+    if tag and lines:
+        para = tb.text_frame.add_paragraph()
+        r = para.add_run()
+        r.text = tag
+        r.font.name = FONT
+        r.font.size = Pt(pt)
+        r.font.color.rgb = _hex(color)
+        r.font.italic = True
+    elif tag:
+        tb.text_frame.paragraphs[0].runs[0].font.italic = True
+    return tb
 
 
 DECK_MARGIN_MM = 12.7                   # 0.5 in: the least margin a deck's content keeps from the slide's edges (1.17.0)
@@ -608,9 +668,9 @@ def write_slide(spec_path, out_pptx, *, deck: str | None = None, layout: str | N
         x0, x1 = min(float(t["x"]), float(mf["x"]) - 0.3), float(t["x"]) + float(t["w"])      # the picture bleeds 0.3 mm past its frame
         y0, y1 = float(mf["y"]) - 0.3, float(ft["y"]) + float(ft["h"])
         top = frame["top"] if frame["title"] is not None else DECK_MARGIN_MM + float(fonts["title"]) * 25.4 / 72 * 1.4
-        if text.get("subtitle"):
+        if text.get("subtitle") or text.get("tagline"):
             subtitle_at = (frame["left"], top, frame["right"] - frame["left"])
-            top += float(fonts["subtitle"]) * 25.4 / 72 * 1.3 + 3.0
+            top += float(fonts["subtitle"]) * 25.4 / 72 * 1.3 * (2 if (text.get("subtitle") and text.get("tagline")) else 1) + 3.0
         bw, bh = frame["right"] - frame["left"], frame["bottom"] - top
         k = min(bw / (x1 - x0), bh / (y1 - y0))
         off = (frame["left"] - x0 * k, top - y0 * k)
@@ -630,7 +690,8 @@ def write_slide(spec_path, out_pptx, *, deck: str | None = None, layout: str | N
     out_pptx.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_pptx))
     shutil.rmtree(tmp, ignore_errors=True)
-    return {"file": str(out_pptx), "findings": fs, "slides": len(prs.slides), "deck": bool(deck), "legend_fallbacks": list(text.get("fallbacks") or [])}
+    return {"file": str(out_pptx), "findings": fs, "slides": len(prs.slides), "deck": bool(deck), "legend_fallbacks": list(text.get("fallbacks") or []),
+            "_text": text}
 
 
 # ---------------------------------------------------------------------------------------------------------------- the drawn slide (1.12.0)
@@ -735,6 +796,88 @@ def check_slide(pptx_path, slide_index: int = -1, dpi: float = 110.0) -> dict:
             "keys_checked": keys, "keys_wrong": bad, "slide": idx + 1}
 
 
+# ---------------------------------------------------------------------------------------------------------------- 5.24.0: the deliverable
+def slide_pictures(pptx_path, out_dir: Path, stem: str, shown_svg: str | None, page: int = 1) -> tuple[list[str], str | None]:
+    """5.24.0 (spec one-contract W2; audit RM-07): the slide's own picture beside the deck, `<stem>.png`, with the SVG of the map it shows,
+    `<stem>.svg`, so the road can measure the slide, show it to a cold reader and grade it (the registry reads a deck from its picture; a
+    .pptx alone was graded nowhere). The slide as LibreOffice draws it; without LibreOffice, the map picture planned for the slide (its
+    title, legend and source lines drawn in the picture rather than as the slide's text boxes), and the note says so. -> (files, note)."""
+    out_dir = Path(out_dir)
+    files, note = [], None
+    if shown_svg:
+        sp = out_dir / f"{stem}.svg"
+        sp.write_text(shown_svg, encoding="utf-8")
+        files.append(str(sp))
+    png = out_dir / f"{stem}.png"
+    im, why = render_slide(pptx_path, page)
+    if im is not None:
+        im.save(png)
+        files.append(str(png))
+    elif shown_svg:
+        try:
+            import map_export as mx                           # the exporter's own rasterizer (the evaluator is imported only by its callers)
+            png.write_bytes(mx.rasterize(mx.to_pdf_bytes(shown_svg, "slide"), 150.0, shown_svg))
+            files.append(str(png))
+            note = f"the slide's picture ({png.name}) is the map planned for the slide, not the slide as PowerPoint shows it: {why}"
+        except Exception as ex:  # noqa: BLE001 - no picture: the deck cannot be graded and the road says so
+            note = f"no picture of the slide could be made ({why}; {type(ex).__name__}), so the deck cannot be measured or graded"
+    else:
+        note = f"no picture of the slide could be made ({why}), so the deck cannot be measured or graded"
+    return files, note
+
+
+def slide_deliverable(spec_path, out_pptx, *, check: bool = False, **kw) -> dict:
+    """The slide (write_slide) as a deliverable of kind `slides`. 5.24.0 (spec one-contract W2, W4, W5): built with the job's rules when the
+    MapSpec belongs to a job (the slide shows what the job's map shows); the map's own findings kept (BLOCK and WARN) with its ledger; the
+    slide checks (the deck's shape, its layout and page numbers, the legend's fallbacks and, with `check`, the drawn slide) are the `deck`
+    family; the slide's notes through the voice rule; the .pptx read back; the terms register and the provenance record beside it; one
+    result record by deliver.finish, and the job told. -> the report, with `_record`."""
+    import made
+    with made.job_rules(spec_path):
+        return _slide_deliverable(spec_path, out_pptx, check=check, **kw)
+
+
+def _slide_deliverable(spec_path, out_pptx, *, check: bool = False, **kw) -> dict:
+    import deliver
+    import made
+    spec_path, out_pptx = Path(spec_path).resolve(), Path(out_pptx)
+    checks = deliver.Checks()
+    pol = made.rules_of(spec_path)
+    r = write_slide(spec_path, out_pptx, **kw)
+    text = r.pop("_text", None) or {}
+    built = text.get("_build") or {}
+    made.take_ledger(checks, built)
+    fs = list(r["findings"])
+    if check:
+        c = check_slide(r["file"])
+        fs += c["findings"]
+        r["slide_check"] = {k: c.get(k) for k in ("checked", "picture_difference", "keys_checked", "keys_wrong")}
+    deck_fs = [f for f in fs if str(f.get("id") or "").startswith("MAP-PPT-")]
+    checks.ran("deck", len(deck_fs) + len(r.get("legend_fallbacks") or []))
+    fs += made.file_checks(out_pptx, built.get("plan"), checks=checks)
+    notes = [str(text.get("message") or "")] + [str(x) for x in text.get("footer") or []]
+    fs += made.words({"captions": [x for x in notes if x.strip()]}, text.get("brand"), checks=checks)
+    stem = out_pptx.stem
+    shown_svg = made.with_words(built.get("svg") or "", list(text.get("footer") or []), text.get("label_color") or "") if built.get("svg") else None
+    pics, pic_note = slide_pictures(r["file"], out_pptx.parent, stem, shown_svg, page=int(r.get("slides") or 1))
+    if pic_note:
+        fs.append(finding("MAP-PPT-005", "INFO", pic_note))
+    bes = made.beside(out_pptx.parent, stem, records=built.get("records"), plan=built.get("plan"), shown="\n".join(text.get("footer") or []),
+                      svg=shown_svg, deliverable=made.TERMS_AS["slides"], title=text.get("title"), audience=(getattr(built.get("plan"), "spec", None) or {}).get("audience"),
+                      checks=checks)
+    fs += bes["findings"]
+    rec = made.finish("slides", stem=stem, out_dir=out_pptx.parent, files=[r["file"], *pics], findings=fs, checks=checks, spec_path=spec_path, pol=pol,
+                      extra={"id": (getattr(built.get("plan"), "spec", None) or {}).get("id") or stem, "brand": text.get("brand"),
+                             "slides": r.get("slides"), "deck": r.get("deck"), "legend_fallbacks": r.get("legend_fallbacks"),
+                             "provenance": bes["provenance"], "terms": bes["terms"], "alt": text.get("alt")},
+                      why_skipped="not run by the slide adapter for this deck", tool="pptx_adapter")
+    r["terms"], r["provenance"] = bes["terms"], bes["provenance"]
+    made.into_report(r, rec)
+    r["ok"] = not r["blocked"]
+    r["_record"] = rec
+    return r
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("op", choices=["parts", "slide", "check"])
@@ -747,6 +890,8 @@ def main(argv=None) -> int:
     ap.add_argument("--deck")
     ap.add_argument("--layout")
     ap.add_argument("--overwrite", action="store_true")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     if a.op != "check" and not a.out:
         ap.error("--out is required")
@@ -756,16 +901,14 @@ def main(argv=None) -> int:
             print(json.dumps(r, indent=2, default=str))
             return 0 if r["ok"] else 3
         if a.op == "parts":
-            r = write_parts(a.spec, a.out, a.template, a.brand, a.dpi)
+            with made.job_rules(a.spec):                 # 5.24.0 (audit RM-06): a job's MapSpec is drawn with the job's rules
+                r = write_parts(a.spec, a.out, a.template, a.brand, a.dpi)
             print(json.dumps({"dir": r["dir"], "files": r["files"], "findings": r["findings"]}, indent=2, default=str))
-        else:
-            r = write_slide(a.spec, a.out, deck=a.deck, layout=a.layout, template=a.template, brand=a.brand, dpi=a.dpi, overwrite=a.overwrite)
-            if a.check:
-                c = check_slide(r["file"])
-                r["findings"] = list(r["findings"]) + c["findings"]
-                r["slide_check"] = {k: c.get(k) for k in ("checked", "picture_difference", "keys_checked", "keys_wrong")}
-            print(json.dumps(r, indent=2, default=str))
-        return 0
+            return 0
+        r = slide_deliverable(a.spec, a.out, deck=a.deck, layout=a.layout, template=a.template, brand=a.brand, dpi=a.dpi, overwrite=a.overwrite,
+                              check=a.check)
+        made.say(r, r.get("_record"), digest=a.digest)
+        return gc.EXIT_LINT if r["blocked"] else gc.EXIT_OK
     except AdapterError as ex:
         print(json.dumps({"ok": False, "findings": [finding(ex.fid, "BLOCK", str(ex))]}, indent=2))
         return 3

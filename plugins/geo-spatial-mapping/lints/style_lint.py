@@ -10,18 +10,19 @@ Every mode the pack draws is checked (print and screen), against the brand a bui
 from __future__ import annotations
 
 import colorlib as cl
+import limits
 
-DATA_ON_GROUND_MIN = 3.0
-LABEL_MIN = 4.5
-CAT_CVD_MIN = 10.0
+# 5.24.0 (spec one-contract W5; audit L-13): the three floors are data/limits.yaml's, the same numbers the accessibility lint holds a map to
+DATA_ON_GROUND_MIN = limits.get("graphic_contrast_min")
+LABEL_MIN = limits.get("text_contrast_min")
+CAT_CVD_MIN = limits.get("categorical_delta_e_min")
 CATS_CHECKED = 4              # the first categories a map usually shows; later ones are told apart by order and label as well
 
 
 def finding(fid: str, sev: str, msg: str, detail=None) -> dict:
-    d = {"id": fid, "severity": sev, "message": msg}
-    if detail is not None:
-        d["detail"] = detail
-    return d
+    # 5.24.0 (audit L-17): `detail` was left out when there was none, so a reader of f["detail"] failed on these findings alone; the four
+    # keys are always there
+    return {"id": fid, "severity": sev, "message": msg, "detail": detail}
 
 
 def lint_palette(style, brand_modes: dict) -> list[dict]:

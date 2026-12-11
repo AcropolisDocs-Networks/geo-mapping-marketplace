@@ -573,6 +573,16 @@ def _name_for(host: str, name: str | None) -> str:
     return n if n not in shipped() and not n.startswith("state-") else n + "-mine"
 
 
+_OFFLINE_SAYS = "offline (GMAP_OFFLINE=1): no catalog was asked; run again with the network allowed"
+
+
+def _offline() -> bool:
+    """5.24.0 (spec one-contract W7; audit R-15): GMAP_OFFLINE=1 was read by no catalog door; a portal probe and the catalog check honour it
+    (a search is held in catalog_search.search)."""
+    import os
+    return os.environ.get("GMAP_OFFLINE") == "1"
+
+
 def add_portal(url: str, confirm_host: str = "", name: str | None = None, http=None, coverage: list | None = None) -> dict:
     """One call from a portal's address to a tested catalog of the person's own. Nothing is asked of the host until the person has typed it
     back (confirm_host); the first call says which host that is. The row is saved only when the portal answered as a known platform."""
@@ -586,6 +596,8 @@ def add_portal(url: str, confirm_host: str = "", name: str | None = None, http=N
                 "message": f"Ask the person to type the host back before anything is asked of it: confirm_host={host}. A portal is theirs to vouch for; the plugin does not."}
     if name and not NAME_RE.match(name):
         return {"ok": False, "error_kind": "usage", "findings": [cs.finding("MAP-SVC-001", "BLOCK", "a portal's name is lower-case letters, digits and hyphens")]}
+    if http is None and _offline():
+        return {"ok": False, "error_kind": "offline", "contacted": False, "findings": [cs.finding("MAP-SVC-001", "BLOCK", _OFFLINE_SAYS)]}
     h = http or cs.oh.SafeHTTP(limits=PROBE_LIMITS)
     try:
         d = detect(url, h)
@@ -639,6 +651,8 @@ def remove_portal(name: str) -> dict:
 def check(http=None, with_states: bool = False, only: list | None = None) -> dict:
     """Ask every shipped root (and each state's portal) one small question. -> {rows: [{name, platform, ok, count, error}], ok, failed}."""
     cs = _cs()
+    if http is None and _offline():
+        return {"rows": [], "ok": False, "failed": [], "offline": True, "message": _OFFLINE_SAYS}
     h = http or cs.oh.SafeHTTP(limits=SLOW_LIMITS)
     rows = []
     todo = {**shipped(), **(states() if with_states else {})}

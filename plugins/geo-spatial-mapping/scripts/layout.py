@@ -44,7 +44,8 @@ def template_names() -> list[str]:
 # PNG at even 72 dpi is past the rasterizer's ceiling. A sheet longer than three times its width has no corner room for two overlays.
 CUSTOM_MIN_MM, CUSTOM_MAX_MM, CUSTOM_MAX_ASPECT = 100.0, 1500.0, 3.0
 CUSTOM_MAX_PIXELS = 100_000_000          # the default PNG dpi of a custom sheet is lowered until the picture is at most this many pixels
-MIN_FONT_PT = {"print": 6.0, "slide": 10.0, "social": 10.0}
+import limits as _limits  # noqa: E402 - 5.24.0 (spec one-contract W5; audit L-13): the smallest text by medium, from data/limits.yaml
+MIN_FONT_PT = {m: _limits.get("text_min_pt", m) for m in ("print", "slide", "social")}
 
 
 def custom_size(value) -> tuple[float, float] | None:
@@ -265,9 +266,21 @@ def fit_footer(tpl: dict, need_mm: float) -> float:
     return grow
 
 
+def _policy_default(key: str, fallback):
+    """5.24.0 (spec one-contract W4; audit PS-09): a default read from data/policy.yaml (policy.default_of), so the value drawn is the
+    value the deviations table names; `fallback` only for a checkout with no policy file (a test holds it equal to the file)."""
+    try:
+        import policy as _pol
+        v = _pol.default_of(key)
+    except Exception:  # noqa: BLE001 - no policy file here
+        v = None
+    return fallback if v is None else v
+
+
 def title_placement(spec: dict) -> str:
-    """'in-map' (the default: the title sits in a box in the map's upper-left) or 'outside' (the title band above the map)."""
-    v = (((spec.get("elements") or {}).get("title")) or {}).get("placement", "in-map")
+    """'in-map' (the default: the title sits in a box in the map's upper-left) or 'outside' (the title band above the map).
+    5.24.0 (audit PS-09): the default is policy.yaml's `elements.title.placement`, no longer a second literal here."""
+    v = (((spec.get("elements") or {}).get("title")) or {}).get("placement") or _policy_default("elements.title.placement", "in-map")
     return "outside" if v == "outside" else "in-map"
 
 

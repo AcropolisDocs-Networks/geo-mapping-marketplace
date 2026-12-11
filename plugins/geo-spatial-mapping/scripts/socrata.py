@@ -216,6 +216,10 @@ def fetch(domain: str, dataset: str, options: dict, *, location: str | None = No
     import ogc_http as oh
     import library_request as lr
     import pandas as pd
+    import os
+    if http is None and os.environ.get("GMAP_OFFLINE") == "1":
+        # 5.24.0 (spec one-contract W7; audit R-15): GMAP_OFFLINE=1 was never read here, so a dataset was downloaded with it set
+        raise SocrataError(f"offline (GMAP_OFFLINE=1): {domain} was not asked for {dataset}; run again with the network allowed")
     q, notes = soql(options, location)
     limit = int(options.get("limit") or 0) or MAX_ROWS
     limit = min(limit, MAX_ROWS)

@@ -33,42 +33,54 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import confidentiality as cfd  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
+import legend as lg  # noqa: E402
 import map_look  # noqa: E402
 import map_plan as mp  # noqa: E402
+import policy as _policy  # noqa: E402
 import provenance  # noqa: E402
 import tile_registry as tr  # noqa: E402
 import text_lint  # noqa: E402
 import webmap_leaflet2 as wl2  # noqa: E402
+import webmap_maplibre as wml_top  # noqa: E402
 
 LEAFLET_VERSION = "1.9.4"
 MARKERCLUSTER_VERSION = "2.0.0"   # 5.20.0 (decided 2026-12-01): Leaflet.markercluster on Leaflet 1.9.4 pages (vendor/markercluster)
 MARKERCLUSTER_LICENSE = "MIT"     # the package and its repository's MIT-LICENCE.txt at v2.0.0 say MIT (the TODO said BSD-2-Clause)
 MARKERCLUSTER_DIR = "markercluster"
-OPEN_LICENSES = ("public-domain", "open", "attribution", "share-alike")
+import licences  # noqa: E402  5.24.0 (spec one-contract W7; audit R-05, PAR-10): a CC BY layer was withheld from the page's download
+#                                and shipped in the data package; the one set decides both
+
+OPEN_LICENSES = licences.OPEN
 BUNDLED_MAX_ZOOM = 8            # the bundled background (Natural Earth) holds its shape to about this zoom; past it, it is faded, not a limit
 BUNDLED_ZOOM_IN = 4             # with only the bundled background, the page still zooms this far past the zoom that fits the data
 OVERZOOM_LEVELS = 2             # past a provider's last zoom the page enlarges its last tiles, up to this many levels (4x), and never asks for tiles that do not exist
 LARGE_LAYER_FEATURES = 2000     # above this many line or polygon features, the page carries only those within the map window plus a margin
 LARGE_LAYER_VERTICES = 100_000  # 5.20.0: above this many vertices a line or area layer is windowed, cut to the window and simplified too
-WEB_SHAPES = ("square", "triangle", "diamond", "cross")    # 5.20.0: point shapes the page draws as the print does (circle is the default dot)
+# 5.20.0: point shapes the page draws as the print does (circle is the default dot). 5.24.0 (audit PAR-20): from the legend's own list
+WEB_SHAPES = tuple(x for x in lg.SHAPES if x != "circle")
 SIMPLIFY_DIV = 1500             # large layers are simplified to a tolerance of this fraction of the map's width
 WINDOW_PAD = 0.5                # the margin, as a fraction of the map's width and height on each side
 DEFAULT_MAX_ZOOM = 16
 COORD_DECIMALS = 5
-CONTROL_DEFAULTS = {"title_panel": True, "legend": True, "layer_switcher": True, "basemap_switcher": False, "popups": True, "scale": True,
-                    "compass": False, "search": False, "fullscreen": True, "data_download": False, "share_state_in_url": True,
-                    "print_view": True, "error_banners": True, "logo": True,
-                    # M14: an opacity slider per layer, clustering of large point layers, measure, the time slider and the swipe compare (each
-                    # only when webmap.time / webmap.compare is set), and image export (MapLibre; Leaflet saves through the print view)
-                    "opacity": True, "cluster": True, "measure": True, "time_slider": True, "compare": True, "export_image": True}
+# 5.24.0 (spec one-contract W4; audits PS-02, BLD-05): a page's controls were a table here that data/policy.yaml did not know, so a page
+# with no logo, legend, title panel or scale was "deviations 0". The table is policy.yaml's `values.webmap.controls` (logo, legend,
+# title_panel and scale are spellings of the standing defaults there, counted and put back like `elements.logo.on`). M14: an opacity
+# slider per layer, clustering of large point layers, measure, the time slider and the swipe compare (each only when webmap.time /
+# webmap.compare is set), and image export (MapLibre; Leaflet saves through the print view).
+CONTROL_DEFAULTS = _policy.table("webmap.controls")
 ENGINES = ("auto", "leaflet", "maplibre")
 # 5.20.0 (run day 2, items 4 to 6): the checks of a printed sheet that a page does not have: its scale bar (CRS-003), its fixed frame and the
 # legend's share of it (CART-009, CART-020, STORY-001, STORY-003), points crowded on paper (CART-011, OUT-012; a page zooms and clusters) and
 # the title block over the data (CART-045; a page's title is in its panel). Kept off an HTML build, from its picture and from the page alike.
+# 5.24.0 (spec one-contract W5/W6; audit L-16): the two other checks measured in millimetres on the sheet still reached a page (points
+# under 1.4 mm, CART-031; ink in square millimetres, CART-035), and build_map kept a second list; this is the one complete list of
+# print-only checks, and build_map's STATIC_ONLY is made from it.
 PRINT_ONLY = frozenset({"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003", "MAP-CART-011", "MAP-OUT-012", "MAP-CART-045",
-                        "MAP-CART-029", "MAP-CART-039"})   # 5.21.5: line weight and length at print scale
+                        "MAP-CART-029", "MAP-CART-039",    # 5.21.5: line weight and length at print scale
+                        "MAP-CART-031", "MAP-CART-035"})   # 5.24.0: point size and ink weight at print scale
 AUTO_MAPLIBRE_FEATURES = 20_000   # engine auto: above this many features on the page, MapLibre
 SEARCH_TILED_MAX = 50_000         # a tiled layer's search index is carried as plain JSON up to this many features
 SEARCH_PACKED_MAX = 500_000       # 1.0.0 (TODO M14): above it, packed (texts and positions, gzip) and unpacked by the browser, up to this many
@@ -100,11 +112,12 @@ class WebPage:
 # ---------------------------------------------------------------------------------------------------------------- configuration
 def config_of(spec: dict) -> dict:
     wm = dict(spec.get("webmap") or {})
-    controls = dict(CONTROL_DEFAULTS)
+    controls = _policy.table("webmap.controls") or dict(CONTROL_DEFAULTS)      # read at each build: the file is the value drawn
     controls.update(wm.get("controls") or {})
     fb = {"static_image": True, "error_banners": True} | (wm.get("fallbacks") or {})
     controls["error_banners"] = bool(controls["error_banners"] and fb["error_banners"])
-    return {"engine": wm.get("engine", "auto"), "theme": wm.get("theme") or spec.get("theme") or "light", "delivery": wm.get("delivery") or ["file"],
+    return {"engine": wm.get("engine", "auto"), "theme": wm.get("theme") or spec.get("theme") or _policy.default_of("theme") or "light",
+            "delivery": wm.get("delivery") or ["file"],
             "basemaps": wm.get("basemaps"), "controls": controls, "view": wm.get("initial_view") or {}, "fallbacks": fb,
             "search_field": wm.get("search_field"), "confirm_publish": bool(wm.get("confirm_publish")),
             "time": wm.get("time"), "compare": wm.get("compare"), "basemap_file": wm.get("basemap_file") or "embed",
@@ -311,7 +324,16 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     if l.role == "proportional":
         vals = gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
         ok = np.isfinite(vals) & (vals > 0)
-        vmax = float(np.nanmax(vals[ok])) if ok.any() else 1.0
+        # 5.24.0 (audit PAR-04): the largest value of the layer's scale as print sizes it (symbol.scale_with shares one scale), from layer_style
+        vmax = float(px["vmax"]) if px.get("vmax") else (float(np.nanmax(vals[ok])) if ok.any() else 1.0)
+    # 5.24.0 (spec one-contract W6; audit PAR-06): a classed area layer's No data recedes on print (map_emphasis.NODATA_OPACITY) and was
+    # drawn at full strength on the page while the page's own key showed it at half; each no-data feature carries its strength as `_o`
+    nd_op = float(getattr(l, "nodata_opacity", 1.0) or 1.0) if l.kind == "polygon" else 1.0
+    # 5.24.0 (audit PAR-22): a context road's popup showed the file's raw route number ("10") where print names it "Highway 10"
+    road_cols = []
+    if l.role == "context" and getattr(l, "context_kind", None) == "roads":
+        import context_names
+        road_cols = [c for c in context_names.NAME_COLS if c in gdf.columns]
     feats = []
     cols = {c: gdf[c].tolist() for c in keep if c in gdf.columns}
     shown = set(pop["fields"]) - {time_field, label_field} - set(extra_fields or [])      # 5.21.4: the popup's fields, rounded for reading
@@ -361,10 +383,15 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
                 if g.is_empty:
                     continue
         props = {c: (popup_number(cols[c][i]) if c in shown else jsonable(cols[c][i])) for c in cols}
+        for c in road_cols:
+            if c in props:
+                props[c] = context_names._name({c: cols[c][i]}, [c]) or props[c]
         if l.cls is not None and assigned is not None and i < len(assigned):
             ci = int(assigned[i])
             props["_c"] = plan.tokens["no_data"] if ci < 0 else l.colors[ci]
-            props["_k"] = "no data" if ci < 0 else l.cls.labels[ci]
+            props["_k"] = lg.NO_DATA_LABEL if ci < 0 else l.cls.labels[ci]       # 5.24.0 (audit PAR-22): the key's own words ("no data" here)
+            if ci < 0 and nd_op < 1:
+                props["_o"] = round(nd_op, 3)
             if widths and 0 <= ci < len(widths):
                 props["_w"] = round(max(0.5, float(widths[ci]) * PX_PER_MM), 2)
             elif widths:
@@ -373,9 +400,11 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
                 props["_s"] = str(shapes[ci]).lower()
         if isinstance(shapes, str):
             props["_s"] = shapes
-            sm = getattr(l, "smooth", None)
-            if sm is not None and len(sm["fine"]) == len(gdf):          # 2.3.0: a smooth surface's step of the ramp, as in print
-                props["_c"] = sm["colors"][int(sm["fine"][i])]
+        # 5.24.0 (spec one-contract W6; audit PAR-03): this sat inside the point-shape test above since the 5.20.0 shape edit, and a smooth
+        # surface is an area layer, so it never ran and the page drew 5 class colours under a 30-step ramp key; each area takes its own step
+        sm = getattr(l, "smooth", None)
+        if sm is not None and len(sm["fine"]) == len(gdf):              # 2.3.0: a smooth surface's step of the ramp, as in print
+            props["_c"] = sm["colors"][int(sm["fine"][i])]
         if vals is not None:
             v = vals[i]
             if not (v == v) or v <= 0:
@@ -872,14 +901,14 @@ def swatch_html(block: dict, item: dict) -> str:
     if kind == "lines":
         dash = "dashed" if item.get("dash") else "solid"
         return f'<span class="gm-ln" style="border-top-color:{item["stroke"]};border-top-style:{dash}"></span>'
-    d = max(8, round(float(item.get("size_mm", 2.5)) * 3.78))
+    d = max(8, round(float(item.get("size_mm", 2.5)) * PX_PER_MM))
     shape = item.get("shape", "circle")
     if shape == "pointer":                       # 1.14.0: the direction-of-travel key, as on paper (a dot with a nose, pointing up)
         return (f'<svg class="gm-pt-svg" width="{d}" height="{round(d * 1.45)}" viewBox="-10 -19.5 20 29" aria-hidden="true">'
                 f'<path d="{POINTER_D}" fill="{item["fill"]}" stroke="{item.get("stroke", item["fill"])}" stroke-width="1.5" stroke-linejoin="round"/></svg>')
     if shape == "arrow":                         # 5.23.0 (map-types spec T5): a vector field's reference arrow, pointing right
         import vector_field
-        w_ = max(16, round(float(item.get("size_mm", 6)) * 3.78))
+        w_ = max(16, round(float(item.get("size_mm", 6)) * PX_PER_MM))
         return (f'<svg class="gm-pt-svg" width="{w_}" height="10" viewBox="0 0 {w_} 10" aria-hidden="true"><path d="'
                 f'{vector_field.arrow_path(w_ / 2, 5, w_ - 2, 90.0, width=2.0)}" fill="{item["fill"]}"/></svg>')
     rad = "50%" if shape == "circle" else "0"
@@ -915,6 +944,15 @@ def bivariate_key_html(block: dict) -> str:
     return out
 
 
+def key_swatch_html(block: dict, item: dict) -> str:
+    """A key's swatch at the strength the layer is drawn at. 5.24.0 (spec one-contract W6; audit PAR-05): a supporting or background
+    layer's key is dimmed on print (the block's `key_opacity`, map_emphasis) and was at full strength on the page; the swatch, not its
+    label, is dimmed, as print does."""
+    sw = swatch_html(block, item)
+    kop = float(block.get("key_opacity", 1.0) or 1.0)
+    return f'<span class="gm-kdim" style="opacity:{kop:g}">{sw}</span>' if kop < 1 else sw
+
+
 def legend_block_html(block: dict, hidden: bool = False) -> str:
     title = f'<h3>{esc(block["title"])}</h3>' if block.get("title") else ""
     note = f'<p class="gm-note">{esc(block["note"])}</p>' if block.get("note") else ""
@@ -924,26 +962,28 @@ def legend_block_html(block: dict, hidden: bool = False) -> str:
         stops = block["stops"]
         grad = ",".join(f"{c} {100 * i / (len(stops) - 1):.1f}%" for i, c in enumerate(stops))
         labs = "".join(f'<span class="gm-ramp-lb" style="left:{100 * float(it["pos"]):.1f}%">{esc(it["label"])}</span>' for it in block["items"])
-        op = float(block.get("opacity", 1.0))
+        op = float(block.get("opacity", 1.0)) * float(block.get("key_opacity", 1.0) or 1.0)
         return (head + f'<div class="gm-ramp" role="img" aria-label="{esc(block.get("title") or "")}: {esc(block["items"][0]["label"])} to {esc(block["items"][-1]["label"])}">'
                 f'<div class="gm-ramp-bar" style="background:linear-gradient(to right,{grad});opacity:{op:g}"></div><div class="gm-ramp-lbs">{labs}</div></div>{note}</section>')
     if block["kind"] == "image":                     # the service's own legend picture
         imgs = "".join(f'<img class="gm-lg-img" alt="Legend from the service" src="{it["href"]}">' for it in block["items"])
         return head + imgs + note + "</section>"
     if block["kind"] == "bivariate" and block.get("cells"):
-        return head + bivariate_key_html(block) + note + "</section>"
-    rows = "".join(f'<li>{swatch_html(block, it)}<span class="gm-lb">{esc(it["label"])}</span></li>' for it in block["items"])
+        bv, kop = bivariate_key_html(block), float(block.get("key_opacity", 1.0) or 1.0)
+        if kop < 1:                                  # 5.24.0 (audit PAR-05): print dims the whole grid of a quieter layer, as here
+            bv = f'<div class="gm-kdim" style="opacity:{kop:g}">{bv}</div>'
+        return head + bv + note + "</section>"
+    # 5.24.0 (audits PS-02, PAR-08): `legend.counts` (bars or numbers) draws the features per class on the page as on print
+    cm = lg.counts_mode(block)
+    top = max((int(it.get("count") or 0) for it in block["items"]), default=0) or 1
+
+    def _ct(it):
+        if not cm or it.get("count") is None:
+            return ""
+        bar = f'<span class="gm-ct-bar" style="width:{round(36 * int(it["count"]) / top)}px"></span>' if cm == "bars" else ""
+        return f'<span class="gm-ct">{bar}{esc(lg.count_text(it))}</span>'
+    rows = "".join(f'<li>{key_swatch_html(block, it)}<span class="gm-lb">{esc(it["label"])}</span>{_ct(it)}</li>' for it in block["items"])
     return f'{head}<ul>{rows}</ul>{note}</section>'
-
-
-def nice_number(v: float) -> float:
-    """5.21.4 (run day 7, item 21): the round number nearest v among 1, 2, 2.5 and 5 times a power of ten (the legend's middle circle read
-    "35.2" beds, the geometric mean of 8 and 155)."""
-    import math
-    if not v or not math.isfinite(v) or v <= 0:
-        return v
-    e = 10 ** math.floor(math.log10(v))
-    return min((m * e for m in (1, 2, 2.5, 5, 10)), key=lambda c: abs(math.log(c / v)))
 
 
 def popup_number(v):
@@ -957,36 +997,55 @@ def popup_number(v):
     return v
 
 
-def proportional_block(l, vmax: float, px: dict, color: str, stroke: str) -> dict:
-    import numpy as np
-    vals = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
-    vals = vals[np.isfinite(vals) & (vals > 0)]
-    if not len(vals):
-        return {}
-    lo, hi = float(vals.min()), float(vals.max())
-    mid = nice_number((lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2)
-    if not lo < mid < hi:
-        mid = (lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2
-
-    def fmt(v):
-        return f"{v:,.0f}" if v >= 100 or float(v).is_integer() else f"{v:,.3g}"
-    items = [{"label": fmt(v), "shape": "circle", "size_mm": 2 * max(px["min_r"], px["max_r"] * (v / hi) ** 0.5) / 3.78, "fill": color, "stroke": stroke} for v in (lo, mid, hi)]
-    title = (l.spec.get("legend") or {}).get("title") or l.title
-    return {"layer": l.id, "title": title, "kind": "proportional", "items": items}
-
-
+# 5.24.0 (spec one-contract W6; audit PAR-20): the page's unit factors and strengths, each written once (the millimetre factor stood five
+# more times in this file as a literal, the point factor twice, the point strength here and four times in the MapLibre style)
 PX_PER_MM = 3.78                 # CSS pixels per millimetre: a print width becomes a page width
+PX_PER_PT = 1.333                # CSS pixels per point: a MapSpec symbol size (points) becomes a page size
+POINT_OPACITY = wml_top.POINT_OPACITY     # a page's points let the ground through where they overlap (print draws them solid on a fixed sheet)
+MIN_RADIUS_PX = 2.5              # the smallest proportional symbol on a page: it has to be found with a pointer (print: map_render.MIN_SYMBOL_MM)
+MIN_MAX_RADIUS_PX = 6.0          # ...and the largest symbol is at least this
+
+
+def proportional_scale(plan, l) -> tuple[float, float]:
+    """(the value drawn at the largest size, that radius in CSS pixels) of a proportional layer, from the print map's own scale
+    (map_render.proportional_scale: symbol.max_size, and the scale the layer shares under symbol.scale_with)."""
+    import map_render as mr
+    vmax, dmax_mm = mr.proportional_scale(plan, l)
+    return vmax, max(MIN_MAX_RADIUS_PX, round(dmax_mm * PX_PER_MM / 2, 1))
+
+
+def proportional_key(plan, l, px: dict) -> dict | None:
+    """5.24.0 (spec one-contract W6; audit PAR-04): the size key of a proportional layer on a page is the print implementation's block
+    (legend.proportional_block through map_render.proportional_key: round values from legend.nice_key_values, legend.values, legend.count,
+    legend.format, the shared scale, the layer's emphasis), with each circle at the size the page draws that value. The page used to
+    key its own three values (the smallest, a rounded middle, the largest: 1, 20, 499 where print keyed 20, 100, 250)."""
+    import map_render as mr
+    vmax = float(px.get("vmax") or 0.0) or None
+    return mr.proportional_key(plan, l, plan.tokens,
+                               radius_mm=(lambda v: max(px["min_r"], px["max_r"] * (v / vmax) ** 0.5) / PX_PER_MM) if vmax else None)
 
 
 def layer_style(plan, l) -> tuple[dict, dict]:
     """(leaflet style dict, radius info for point layers) from the same plan the static map uses."""
     t = plan.tokens
-    px_w = max(0.5, round(l.stroke_w_mm * 3.78, 2))
+    px_w = max(0.5, round(l.stroke_w_mm * PX_PER_MM, 2))
     no_stroke = str(l.stroke or "").lower() == "none"        # the context pack's urban tint has no outline
-    s = {"fill": l.fill or t["land"], "fillOpacity": round(float(l.fill_opacity), 2) if l.kind == "polygon" else 0.85,
+    # 5.24.0 (spec one-contract W6; audit PAR-05): the layer's strength as a group (its emphasis tier: supporting 55 percent, background
+    # 30; a wedge layer's see-through group; symbol.opacity on lines) reached the page for lines only (5.11.0, A1), so a supporting
+    # choropleth was quiet on paper and at full strength on the page. Areas take it on fill and edge, points are never stronger than it.
+    grp = max(0.0, min(1.0, float(getattr(l, "group_opacity", 1.0) or 1.0)))
+    if l.kind == "polygon":
+        fill_op = float(l.fill_opacity) * grp
+    elif l.role == "proportional":
+        fill_op = lg.PROPORTIONAL_OPACITY * grp      # audit PAR-04: sized symbols at the print map's strength (the page drew them stronger)
+    else:
+        fill_op = min(POINT_OPACITY, grp)
+    s = {"fill": l.fill or t["land"], "fillOpacity": round(fill_op, 2),
          "stroke": (l.fill or t["land"]) if no_stroke else (l.stroke or t["frame"]), "weight": 0 if no_stroke else px_w,
-         "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * 1.333 * 0.9, 1)),
-         "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * (float(getattr(l, "group_opacity", 1.0) or 1.0) if l.kind == "line" else 1.0), 2)}     # 5.11.0 (A1)
+         "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * PX_PER_PT * 0.9, 1)),
+         "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * grp, 2)}
+    if l.kind == "polygon" and float(getattr(l, "nodata_opacity", 1.0) or 1.0) < 1:
+        s["nodataOpacity"] = round(float(l.nodata_opacity), 3)          # audit PAR-06: the factor each no-data feature carries as `_o`
     if l.kind == "point" and (l.symbol or {}).get("rotate_field"):
         s["pointer"] = True                                   # 1.14.0: a pointer where the heading is known, a dot elsewhere
     if getattr(l, "outline", False):                          # 1.2.0: an outline polygon layer has no fill on the page either
@@ -997,7 +1056,9 @@ def layer_style(plan, l) -> tuple[dict, dict]:
         s["graduated"] = True                                 # 5.20.0 (run day 2, item 6): each feature's own width, `_w`
     if l.kind == "point" and (getattr(l, "class_shapes", None) or str((l.symbol or {}).get("shape", "")).lower() in WEB_SHAPES):
         s["shapes"] = True                                    # 5.20.0 (run day 2, item 4): each feature's own shape, `_s`
-    px = {"min_r": 2.5, "max_r": max(6.0, round(float((l.symbol or {}).get("max_size", 14)) * 1.333 / 2, 1))}
+    px = {"min_r": MIN_RADIUS_PX, "max_r": max(MIN_MAX_RADIUS_PX, round(float((l.symbol or {}).get("max_size", 14)) * PX_PER_PT / 2, 1))}
+    if l.role == "proportional":
+        px["vmax"], px["max_r"] = proportional_scale(plan, l)
     # 0.22.0 (web parity with the print look): the casing under data lines, points at the print size with the print's light outline
     cas = getattr(l, "casing", None)
     if cas and l.kind == "line":
@@ -1019,7 +1080,8 @@ def layer_style(plan, l) -> tuple[dict, dict]:
 
 
 def source_note_lines(plan) -> list[str]:
-    return provenance.source_lines(plan)
+    import credits                       # 5.24.0 (audit PAR-09): the one detailed writer, as the letter footer (map_render.source_lines)
+    return credits.detailed(plan)
 
 
 def missing_credit_lines(defs: list[dict], lines: list[str]) -> list[str]:
@@ -1323,18 +1385,48 @@ def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: b
     return "leaflet", f"auto: a small page ({features:,} features, no tiles, no time slider or compare)"
 
 
-def measure_units(spec_in: dict, wgs) -> str:
-    """'imperial' or 'metric' for the measure tool, from the MapSpec's scale bar units (auto: miles in the United States)."""
-    u = (((spec_in.get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")
+def page_units(spec_in: dict, wgs, plan=None) -> dict:
+    """The distance units of a page, by the print scale bar's rule (scalebar.units_auto). 5.24.0 (spec one-contract W6; audit PAR-18): the
+    page chose its units by a rule of its own (the country under the centre, never the map's region; `nmi` and `both` read as auto) and
+    its scale control always showed kilometres and miles, in France as in the United States, where the print bar shows one. Now: the
+    MapSpec's elements.scale_bar.units when it names a system, `both` for both, else the region's units or the units of the country
+    under the centre, with a second system when a region mixes them. -> {"measure": imperial|metric, "metric": bool, "imperial": bool,
+    "note": a sentence when the page cannot draw what the MapSpec asks (nautical miles)}."""
+    u = str((((spec_in.get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")).lower()
+    second = None
+    note = None
     if u in ("mi", "ft", "imperial"):
-        return "imperial"
-    if u in ("km", "m", "metric"):
-        return "metric"
-    try:                                                       # 1.5.0 (R3-UNITS): the units of the country under the centre (no US box)
-        import geo_locale as gl
-        return "imperial" if gl.units_at((wgs[0] + wgs[2]) / 2, (wgs[1] + wgs[3]) / 2) == "mi" else "metric"
-    except Exception:  # noqa: BLE001
-        return "metric"
+        unit = "mi"
+    elif u in ("km", "m", "metric"):
+        unit = "km"
+    elif u == "both":
+        unit, second = "mi", "km"
+    elif u == "nmi":
+        unit = "km"
+        note = "the page's scale and its measure tool are in kilometres: a nautical-mile scale bar is drawn on the print map only"
+    else:
+        unit = "km"
+        try:
+            import scalebar as sb
+            reg = list(plan.region.countries) if plan is not None and getattr(plan, "region", None) is not None else None
+            tok = sb.REGION_COUNTRIES.set(reg)
+            try:
+                unit, _why, mixed = sb.units_auto("EPSG:4326", tuple(float(v) for v in wgs))
+            finally:
+                sb.REGION_COUNTRIES.reset(tok)
+            if reg and mixed:
+                second = "km" if unit == "mi" else "mi"
+        except Exception:  # noqa: BLE001 - a place that cannot be read is in kilometres, as on print
+            unit = "km"
+    if unit not in ("mi", "km"):
+        unit = "km"
+    return {"measure": "imperial" if unit == "mi" else "metric", "metric": unit == "km" or second == "km", "imperial": unit == "mi" or second == "mi",
+            "note": note}
+
+
+def measure_units(spec_in: dict, wgs, plan=None) -> str:
+    """'imperial' or 'metric' for the measure tool, from the MapSpec's scale bar units (auto: as the print scale bar, page_units)."""
+    return page_units(spec_in, wgs, plan)["measure"]
 
 
 def export_legend(blocks: list[dict]) -> list[dict]:
@@ -1344,8 +1436,13 @@ def export_legend(blocks: list[dict]) -> list[dict]:
         kind = b.get("kind")
         items = []
         for it in b.get("items") or []:          # 1.0.0: picture legends (a service's image, MapServer swatches) keep their address
-            items.append({k: it.get(k) for k in ("label", "fill", "stroke", "dash", "shape", "size_mm", "pos", "href") if it.get(k) is not None})
+            # 5.24.0 (audit PAR-06): "opacity" was left out, so the saved picture keyed No data (and any see-through area) at full strength
+            items.append({k: it.get(k) for k in ("label", "fill", "stroke", "dash", "shape", "size_mm", "pos", "href", "opacity") if it.get(k) is not None})
         row = {"layer": b.get("layer"), "title": b.get("title"), "kind": kind, "items": items, "stops": b.get("stops"), "note": b.get("note")}
+        if float(b.get("key_opacity", 1.0) or 1.0) < 1:        # audit PAR-05: a supporting or background layer's key, at the layer's strength
+            row["key_opacity"] = float(b["key_opacity"])
+        if kind == "ramp" and float(b.get("opacity", 1.0) or 1.0) < 1:
+            row["opacity"] = float(b["opacity"])
         if kind == "bivariate" and b.get("cells"):  # 1.0.0: the grid, not the list of nine
             row.update(n=int(b["n"]), cells=[[c["fill"] for c in r] for r in b["cells"]], x_title=(b.get("x") or {}).get("title"),
                        y_title=(b.get("y") or {}).get("title"), nodata=(b.get("nodata") or {}).get("fill"), nodata_label=(b.get("nodata") or {}).get("label"))
@@ -1404,16 +1501,20 @@ body{overflow:hidden}
 
 .gm-lg li{display:flex;align-items:center;gap:8px;font-size:12px;padding:1px 0}
 .gm-lb{font-variant-numeric:tabular-nums}
+.gm-ct{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:11px;font-variant-numeric:tabular-nums;opacity:.85}
+.gm-ct-bar{display:inline-block;height:6px;background:currentColor;opacity:.45;border-radius:1px}
+.gm-lg-title{margin:0 0 6px}
 .gm-sw{width:22px;height:12px;border:1px solid;flex:none}
 .gm-sw.gm-hex{width:14px;height:12px;border:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
 .gm-sw.gm-sq{width:12px;height:12px}
 .gm-ln{width:22px;border-top-width:3px;flex:none}
 .gm-pt{border:1px solid;flex:none;display:inline-block}
 .gm-note{margin:2px 0 0;font-size:11px}
+.gm-kdim{display:inline-flex;flex:none;align-items:center}
 .gm-ramp{width:220px;max-width:100%;margin:2px 8px 4px}.gm-ramp-bar{height:12px;border:1px solid @@legend_frame@@}
 .gm-ramp-lbs{position:relative;height:16px;font-size:11px;font-variant-numeric:tabular-nums}.gm-ramp-lb{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
 .gm-lg-img{display:block;max-width:220px;max-height:240px}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
-.gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@emphasis@@;color:@@background@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
+.gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@status_danger@@;color:@@conf_ink@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
 .gm-popup{font-family:Inter,system-ui,sans-serif;font-size:13px}
 .gm-faint path.gm-bundled{stroke-opacity:.45}
@@ -1483,8 +1584,11 @@ body{overflow:hidden}
 def build_css(t: dict) -> str:
     css = CSS
     import map_render as mr
+    import classify as cf
+    danger = cfd.token_color(t)          # 5.24.0 (audit PAR-15): the banner in the danger status, as on print (it was the emphasis colour here)
     vals = {"background": t["background"], "label": t["label"], "legend_bg": t["legend_bg"], "legend_frame": t["legend_frame"], "frame": t["frame"],
             "emphasis": t["emphasis"], "water": t["water"], "land": t["land"], "status_warning": t["status"]["warning"],
+            "status_danger": danger, "conf_ink": cf.text_on(danger, t["label"], t["background"]),
             "water_label": mr.water_label_color(t), "admin_label": mr.admin_label_color(t)[0]}
     for k, v in vals.items():
         css = css.replace(f"@@{k}@@", v)
@@ -1668,7 +1772,10 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
     flat_links: list[str] = []                       # 1.0.0: line-of-sight layers on a flat page (their profiles go in the popups)
     defs: list[dict] = []
     blocks: list[dict] = []
-    conf = [l.id for l in plan.layers if l.confidentiality == "client-confidential"]
+    # 5.24.0 (spec one-contract W6; audit PAR-01; decision D1): the page tested for client-confidential alone, so an internal or
+    # restricted-license layer went into the page as if public (downloadable, indexed, no banner) while the data package refused it.
+    # Every layer that is not public is listed, and what each class may do on a page is read from the one table (confidentiality.py)
+    conf = cfd.layers(plan)
     non_ctx = [l for l in plan.layers if l.role != "context"]
     search_field = cfg["search_field"] or next((label_by_layer.get(l.id) for l in non_ctx if label_by_layer.get(l.id)), None) or \
         next((c for l in non_ctx for c in ("NAME", "name", "NAMELSAD") if c in l.gdf.columns), None)
@@ -1747,12 +1854,12 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
         findings += mt_f
         col, pop = layer_collection(plan, l, label_by_layer.get(l.id), px, time_layers.get(l.id), extra=extra, extra_fields=keep_more)
         collections[l.id] = col
-        lic = ((l.entry or {}).get("license") or {})
-        redistribute = (bool(lic.get("redistribute_ok", True)) if l.entry
-                        else (l.spec.get("provenance") or {}).get("redistribute_ok", (l.spec.get("provenance") or {}).get("license") in OPEN_LICENSES))
+        pv_ = l.spec.get("provenance") or {}                 # 5.24.0 (audit PAR-10): the data package's gate (licences.layer_gate) decides
+        redistribute = pv_["redistribute_ok"] if "redistribute_ok" in pv_ else licences.layer_gate(pv_.get("license"), l.entry)["ok"]
         d = {"id": l.id, "title": l.title, "kind": l.kind, "role": l.role, "visible": l.spec.get("visible", True) is not False, "style": style,
-             "popup": pop if (pop["fields"] or pop["title"]) else None, "searchable": l.role != "context" and bool(search_field and search_field in l.gdf.columns),
-             "downloadable": l.role != "context" and l.confidentiality != "client-confidential" and redistribute, "context": l.role == "context",
+             "popup": pop if (pop["fields"] or pop["title"]) and cfd.requires(l, "popups") else None,
+             "searchable": l.role != "context" and bool(search_field and search_field in l.gdf.columns) and bool(cfd.requires(l, "search_index")),
+             "downloadable": l.role != "context" and bool(cfd.requires(l, "page_download")) and redistribute, "context": l.role == "context",
              "slider": bool(ctl["opacity"]) and l.role != "context",
              "credit": ((l.entry or {}).get("license") or {}).get("attribution_text") or (l.spec.get("provenance") or {}).get("source")}
         if l.id in time_layers:
@@ -1776,12 +1883,12 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
                 l.legend_block = {**l.legend_block, "note": f"Height: {d['per_unit_m']:g} m per {u}"}
         if l.role == "contour" and "elevation" in l.gdf.columns:             # index lines heavier, elevations along them at the deeper zooms (TODO M12)
             d["contour"] = {"index_stroke": l.symbol.get("index_stroke") or style["stroke"],
-                            "index_weight": round(max(1.0, float(l.symbol.get("index_w_mm") or l.stroke_w_mm * 2) * 3.78), 2),
+                            "index_weight": round(max(1.0, float(l.symbol.get("index_w_mm") or l.stroke_w_mm * 2) * PX_PER_MM), 2),
                             "labels": bool(l.symbol.get("labels", True)), "label_zoom": 12}
         defs.append(d)
-        if l.role == "proportional":
-            b = proportional_block(l, 1.0, px, l.fill or t["emphasis"], l.stroke or t["background"])
-            if b:
+        if l.role == "proportional" and l.legend_block is None and (l.spec.get("legend") or {}).get("include", True) is not False:
+            b = proportional_key(plan, l, px)          # audit PAR-04: the print implementation's block, at the page's sizes; the layer's
+            if b:                                      # own legend_block stays unset, so the fallback picture keys the print sizes
                 blocks.append(b)
         elif l.legend_block:
             blocks.append(l.legend_block)
@@ -1883,7 +1990,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     bbox = (list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else
             [float(v) for v in _sb] if _sb and iv.get("mode") != "fit_layers" else
             _rb if _rb else [float(v) for v in wgs])
-    pad_pct = float((spec.get("extent") or {}).get("padding_pct", 6))
+    pad_pct = float((spec.get("extent") or {}).get("padding_pct", _policy.default_of("webmap.padding_pct") or 6))    # 5.24.0 (audit PS-12): the page's own room, stated in policy.yaml
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
     mb = [max(-180.0, bbox[0] - w), max(-85.0, bbox[1] - h), min(180.0, bbox[2] + w), min(85.0, bbox[3] + h)]
     for d in live_defs:                              # a live WFS is read once, for the area the page can show
@@ -2274,7 +2381,11 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
     """build_page, stage 8 (1.9.0): the frame: webmap.frame, the credits corner, the brand mark, search and the panel. Split from build_page() unchanged."""
     # ---- the frame (1.1.0): webmap.frame, the credits corner, the brand chip, the layer names and the playback label
     import webmap_frame as wf
-    fc, ffs = wf.resolve(spec_in.get("webmap") or {}, story=bool(story_cfg), time_on=bool(time_cfg), three_d=bool(s3), delivery=cfg["delivery"], engine=engine)
+    # 5.24.0 (spec one-contract W4; audits PS-02, PAR-08): `elements.title.on`, `elements.legend.on`, `elements.logo.on` and
+    # `elements.scale_bar.on` did nothing on a page (an asked `elements.logo.on: false` kept the logo). They are read here from the
+    # MapSpec as the rules left it (`spec_in`: the plan's own copy has the static picture's scale bar switched off by web_edit).
+    fc, ffs = wf.resolve(spec_in.get("webmap") or {}, story=bool(story_cfg), time_on=bool(time_cfg), three_d=bool(s3), delivery=cfg["delivery"], engine=engine,
+                         elements=spec_in.get("elements") or {})
     findings += ffs
     findings += wf.layer_names(defs, blocks, spec_in.get("layers") or [])
     entries_by_id = {e.get("id"): e for e in rl.all_entries("all")}
@@ -2289,6 +2400,13 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
     want_tabs = [x for x in (fc["panel"].get("tabs") or wf.TABS) if x in wf.TABS and x not in fc["_drop_tabs"]]
     have = {"story": bool(story_cfg), "legend": bool(blocks), "layers": layers_on and (bool(shown_ids) or len(base_defs) > 1 or names_on), "details": has_details, "about": True}
     tabs = [x for x in want_tabs if have.get(x)][:5]
+    # 5.24.0 (audit PS-02): what the page shows, said as it is (the result's `web.controls` said logo, legend and title_panel on for a
+    # page that had none of them). The legend is on the page when its tab is, or when it floats on a page with no panel.
+    fc["legend"]["on"] = bool(blocks) and not fc["legend"].get("off") and ("legend" in tabs or fc["panel"]["show"] == "off")
+    ctl["logo"] = bd["show"] != "off"
+    ctl["legend"] = bool(fc["legend"]["on"])
+    ctl["title_panel"] = fc["panel"]["show"] != "off"
+    ctl["title"] = fc.get("title") != "off" and (fc["panel"]["show"] != "off" or fc.get("title_chip", "auto") not in ("off", False))
     default_tab = fc["panel"].get("default_tab") or "auto"
     if default_tab == "auto" or default_tab not in tabs:
         default_tab = "story" if "story" in tabs else ("legend" if "legend" in tabs else (tabs[0] if tabs else "about"))
@@ -2345,6 +2463,9 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     """build_page, stage 9 (1.9.0): the page configuration the script reads, and the tabs of the panel. Split from build_page() unchanged."""
     # ---- page configuration
     import map_brand
+    units_ = page_units(spec_in, wgs, plan)          # 5.24.0 (audit PAR-18): the scale control and the measure tool by the print bar's rule
+    if units_["note"] and units_["note"] not in notes:
+        notes.append(units_["note"])
     page_cfg = {
         "engine": engine, "minZoom": min_zoom, "maxZoom": max_zoom, "bundledMaxZoom": bundled_max, "bundledDetailZoom": bundled_detail_zoom(plan), "bounds": [round(v, 5) for v in bbox],
         "maxBounds": [[mb[1], mb[0]], [mb[3], mb[2]]], "padding": int(max(8, min(80, pad_pct * 6))), "controls": ctl, "layers": defs, "bundled": bdefs,
@@ -2352,10 +2473,11 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
         "basemaps": [{k: v for k, v in b.items() if k in ("id", "mode", "url", "attribution", "maxZoom", "nativeMaxZoom", "nativeMinZoom", "zoomOffset", "tileSize", "host", "wordmark", "treatment")}
                      for b in base_defs],
         **({"sizeBudgetMb": float((spec_in.get("webmap") or {})["size_budget_mb"])} if (spec_in.get("webmap") or {}).get("size_budget_mb") else {}),
-        "searchField": search_field, "searchNames": bool(tsearch and names_on), "imperial": True, "downloadName": f"{plan.spec['id']}.geojson",
+        "searchField": search_field, "searchNames": bool(tsearch and names_on), "imperial": units_["imperial"], "metric": units_["metric"],
+        "noDataLabel": lg.NO_DATA_LABEL, "pointOpacity": POINT_OPACITY, "downloadName": f"{plan.spec['id']}.geojson",
         "names": {"id": NAMES_ID, "on": names_on, "tier": names_stats.get("tier")}, "featureLabels": feature_labels, "labelZoom": label_zoom,
-        "imagePanes": images > 0, "units": measure_units(spec_in, wgs), "time": time_cfg, "compare": compare_cfg, "locale": gl.plan_locale(plan),
-        "legend": export_legend(blocks), "searchIndex": search_idx, "searchPacked": {k: f"gmap-search-{k}" for k in search_packed},
+        "imagePanes": images > 0, "units": units_["measure"], "time": time_cfg, "compare": compare_cfg, "locale": gl.plan_locale(plan),
+        "legend": export_legend(blocks if fc["legend"].get("on", True) else []), "searchIndex": search_idx, "searchPacked": {k: f"gmap-search-{k}" for k in search_packed},
         "tokens": {**{k: t[k] for k in ("label", "land", "water", "legend_bg", "legend_frame", "frame", "emphasis", "background")},
                    "label_halo": t.get("label_halo") or t["background"]},             # 2.3.0: the halo of the story's marks, as in print
         # the PNG text chunks of the print PNG, base64 so the page text holds none of their words (the brand lint reads the page for them)
@@ -2399,6 +2521,14 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     lyr_names = {d.get("id"): d.get("name") for d in defs if isinstance(d, dict)}   # 5.21.1 (item 13): the eye says the layer's name, not its id
     import space_time as _stl
     blocks = _stl.legend_order(blocks)                    # 5.23.0: a cube's lit slice keyed before its faint earlier periods
+    # 5.24.0 (audits PS-02, PAR-08): elements.legend.counts for every classed key, a layer's own legend.counts winning, as map_render does
+    counts_default = (els.get("legend") or {}).get("counts")
+    for b in blocks:
+        own = ((next((l.spec for l in plan.layers if l.id == b.get("layer")), None) or {}).get("legend") or {}).get("counts")
+        if own is not None:
+            b["counts"] = own
+        elif counts_default and "counts" not in b:
+            b["counts"] = counts_default
     legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b),
                                            name=lyr_names.get(b.get("layer"))) for b in blocks)
     if bool(fc["legend"].get("toggles", True)):
@@ -2410,7 +2540,14 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
                 legend_inner += wf.legend_block({"layer": d["id"]}, toggles=True, name=d.get("name"),
                                                 legend_html=(f'<section class="gm-lg" data-legend-for="{esc(d["id"])}"><h3>{esc(d.get("name") or d["id"])}</h3>'
                                                              "</section>"))
+    legend_title = str((els.get("legend") or {}).get("title") or "").strip()   # 5.24.0 (PS-02, PAR-08): the legend's own title heads the tab, as on print
+    if legend_title and blocks:
+        legend_inner = f'<h2 class="gm-h gm-lg-title">{esc(legend_title)}</h2>' + legend_inner
     float_inner = "".join(legend_block_html(b) for b in blocks) if fc["panel"]["show"] == "off" else ("" if not blocks else " ")   # with a panel, frame.js copies its Legend tab
+    if legend_title and float_inner.strip():
+        float_inner = f'<h2 class="gm-h gm-lg-title">{esc(legend_title)}</h2>' + float_inner
+    if not fc["legend"].get("on", True):
+        float_inner = ""                                  # 5.24.0 (audits PS-02, PAR-08): a legend switched off is not offered floating either
     panes = {}
     if "story" in tabs:
         panes["story"] = wf.story_tab(story_cfg, message=str(story_in.get("claim") or spec["message"]), cards=story_in.get("cards") or "compact", time_display=tdisp,
@@ -2433,15 +2570,19 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     notes_lines = list(notes_lines) + tool_notes
     if "about" in tabs:
         panes["about"] = wf.about_tab(plan, message=spec["message"], sources_line=sources_line, items=credit_list, notes_lines=notes_lines,
+                                      print_lines=list(((rendered.report or {}).get("footer") or {}).get("text") or []),
                                       base_defs=base_defs, brand=bd, house=plan.manifest.get("house_brand") == plan.brand,
                                       made=f'{plan.manifest.get("plugin_name", "geo-mapping")} {plan.manifest.get("version", "")}'.strip(),
                                       date=gl.plan_date_text(plan, today()), shortcuts=fc["shortcuts"])
-    frame_parts = wf.markup(fc=fc, tabs=tabs, panes=panes, default_tab=default_tab, title=title, subtitle=subtitle,
-                            tagline=(title_el.get("tagline") or ""), logo=logo_html(plan, t["legend_bg"]) if bd["show"] == "chip" else "",
+    title_on = fc.get("title") != "off"                   # 5.24.0 (audits PS-02, PAR-08): elements.title.on: false, as on paper
+    frame_parts = wf.markup(fc=fc, tabs=tabs, panes=panes, default_tab=default_tab, title=title if title_on else "", subtitle=subtitle if title_on else "",
+                            tagline=(title_el.get("tagline") or "") if title_on else "", logo=logo_html(plan, t["legend_bg"]) if bd["show"] == "chip" else "",
                             small_logo=logo_html(plan, t["legend_bg"], 20) if bd["show"] == "chip" else "", brand=bd, items=credit_list,
                             tools=tools, search=tsearch, search_field=search_field, names_on=names_on, three_d=bool(s3), engine=engine,
                             story=story_cfg, time_cfg=time_cfg, tdisp=tdisp, float_legend=float_inner, has_wordmark=any(b.get("wordmark") for b in base_defs),
                             share=bool(ctl["share_state_in_url"]))
+    if not title_on:                                      # no empty heading and no empty title chip left behind
+        frame_parts = {k: v.replace('<h1 id="gm-title"></h1>', "").replace('<span class="gm-ct"></span>', "") for k, v in frame_parts.items()}
     extra_ui = ""
     if "measure" in tools:
         extra_ui += '<div id="gm-measure" role="status" aria-live="polite" hidden></div>\n'
@@ -2450,13 +2591,18 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
         extra_ui += (f'<div id="gm-compare" role="separator" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pos:.0f}" style="left:{pos:.2f}%">'
                      f'<button type="button" aria-label="Drag, or use the arrow keys, to move the divider. Left: {esc(compare_cfg["leftLabel"])}. Right: {esc(compare_cfg["rightLabel"])}">&#8249;&#8250;</button></div>\n'
                      f'<p class="gm-cmp-tag" id="gm-cmp-tag-l">{esc(compare_cfg["leftLabel"])}</p><p class="gm-cmp-tag" id="gm-cmp-tag-r">{esc(compare_cfg["rightLabel"])}</p>\n')
-    conf_el = els.get("confidentiality_banner") or {}
+    # 5.24.0 (spec one-contract W6; audit PAR-01, PAR-15): the banner's classes, its text and its colour are confidentiality.py's, the
+    # same as on the print map (the default text stood here, in map_render and in qgis_layout)
+    banner_, need_banner, banner_off = cfd.banner_state(plan, els, t)
     conf_html = ""
-    if conf and conf_el.get("on", "auto") is not False:
-        conf_html = f'<div class="gm-conf" role="note">{esc(conf_el.get("text") or "CLIENT CONFIDENTIAL")}</div>'
-    elif conf:
-        findings.append(finding("MAP-LIC-007", "BLOCK", f"layer(s) {', '.join(conf)} are client-confidential but the confidentiality banner is off"))
-    alt = rendered.alt_text
+    if banner_ is not None:
+        conf_html = f'<div class="gm-conf" role="note" data-class="{esc(banner_["class"])}">{esc(banner_["text"])}</div>'
+    elif banner_off:
+        findings.append(finding("MAP-LIC-007", "BLOCK", cfd.off_message(plan, need_banner)))
+    # 5.24.0 (audit PAR-17): the page's description took the print sheet's ("Scale about 1:1,070,000"); a page has no fixed scale, and the
+    # fallback picture is shown at whatever size the window is, so the description is written without one
+    import map_render as mr
+    alt = mr.alt_text(plan, title, blocks, {})
     summary = (f"<p>{esc(alt)}</p><ul>" + "".join(f"<li>{esc(d['title'])}: {esc(d['role'])}, {source_counts.get(d['id'], 0) if d['kind'] != 'image' else 0} features</li>" for d in defs) + "</ul>")
     fb_img = noscript = ""
     if cfg["fallbacks"]["static_image"]:
@@ -2487,7 +2633,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
     live_img, live_conn = wlv.hosts_for(live_defs, engine)
     csp = wml.csp(engine, list(dict.fromkeys((raster_hosts if engine == "leaflet" else []) + live_img + logo_hosts)), list(dict.fromkeys(fetch_hosts + live_conn)),
                   self_fetch=any(b.get("beside") for b in base_defs))
-    robots = '<meta name="robots" content="noindex,nofollow">' if (conf or audience in ("internal",)) else ""
+    robots = '<meta name="robots" content="noindex,nofollow">' if (cfd.layers(plan, "page_indexable") or audience in ("internal",)) else ""
     page_js = asset_web("page.js")
     leaflet_v, page_script_html = wl2.wanted(spec), None       # 5.23.0 (TODO: Leaflet 2.0)
     if engine == "maplibre":
@@ -2539,7 +2685,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
     map_div = '<div id="gm-map" role="application" aria-label="Interactive map: {t}. {m}"></div>'.format(t=esc(title), m=esc(spec["message"]))
     story_print = ws.print_html(story_cfg, story_pics, title=title, message=spec["message"]) + "\n" if story_cfg else ""
     root_cls = f' class="gm-frame gm-preset-{fc["preset"]} gm-side-{fc["panel"]["side"]}{" gm-story-page" if story_cfg else ""}{" gm-nopanel" if fc["panel"]["show"] == "off" else ""}"'
-    frame_css = wf.css(t, fc["panel"]["width"])
+    frame_css = wf.css(t, fc["panel"]["width"], spec.get("elements") or {})     # 5.24.0 (PS-02): the logo's corner the MapSpec names
     frame_js = asset_web("frame.js")
     classic_page_script = f'<script id="gm-page-js">{engine_js}\n{frame_js}\n{page_js}</script>'
     doc = (
@@ -2569,6 +2715,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
               "engine": engine, "engine_why": engine_why, "features": payload_features, "source_features": source_counts, "data_bytes": data_bytes,
               "page_bytes": len(doc.encode("utf-8")), "hosts": tile_hosts, "controls": ctl,
               "layers": [d["id"] for d in defs], "basemaps": [b["id"] for b in base_defs], "min_zoom": min_zoom, "max_zoom": max_zoom, "confidential": conf,
+              "confidentiality": cfd.summary(plan),          # 5.24.0: each confidential layer's class and what was done about precision
               "audience": audience, "delivery": cfg["delivery"], "contrast": round(contrast(t["label"], t["legend_bg"]), 2),
               "credits_contrast": round(contrast(t["label"], t["legend_bg"]), 2), "frame": {"preset": fc["preset"], "tabs": tabs, "tools": tools,
               "credits": [it["corner"] for it in credit_list if it["required"]], "brand": bd["show"]},
@@ -2584,7 +2731,10 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
               "live": [{"id": d["id"], "protocol": d["live"], "host": d["host"], "profile": d["profile"], "cors": bool(d.get("cors_checked"))} for d in live_defs],
               "live_hosts": sorted({d["host"] for d in live_defs})}
     import web_lint
-    findings += web_lint.lint_page(doc, report, plan, [b for b in base_defs if b["mode"] in ("tiles", "vector")])
+    try:
+        findings += web_lint.lint_page(doc, report, plan, [b for b in base_defs if b["mode"] in ("tiles", "vector")])
+    except Exception as ex:  # noqa: BLE001 - 5.24.0 (spec one-contract W5; audit L-07): the build says it (`web` crashed, MAP-RUN-005)
+        report["lint_crashed"] = f"{type(ex).__name__}: {str(ex)[:160]}"
     recs = tile_records(base_defs, entries)
     if engine == "leaflet":                          # 5.23.0 (TODO: Leaflet 2.0): which Leaflet the page runs on, and why a beta when it is one
         report["leaflet"] = wl2.LEAFLET2_VERSION if leaflet_v == "2" else LEAFLET_VERSION
@@ -2599,7 +2749,17 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     import ref_library as rl
     import map_render as mr
     import webmap_maplibre as wml
-    spec_in = gc.load_mapspec(Path(spec_path))
+    spec_in = mp.layer_autos(gc.load_mapspec(Path(spec_path)))     # 5.24.0 (audit PS-11): `auto` written out is the default, as in the plan
+    # 5.24.0 (spec one-contract W4; audits PS-01, RM-03, BLD-04): the page read its theme, controls, frame, 3D, basemap and context from
+    # the file before the standing rules ran, so a road build said "theme: dark was not asked for; drawn as light" and drew it dark.
+    # The rules (and the caller's edit: build_map's wrapper) act on this copy first, as they act on the plan's, and every read of
+    # `spec_in` below sees what the plan sees: the intent's settings written in and, on the road, every unexplained deviation put back.
+    _policy.for_plan(spec_in)
+    try:
+        if spec_edit is not None:
+            spec_edit(spec_in)
+    finally:
+        _policy.end_plan(spec_in)
     import space_time as _stc                      # 5.23.0 (map-types spec T9): a cube's 3D, slider and engine, read from the spec as planned
     _stc.web_edit(spec_in)
     cfg = config_of(spec_in)
@@ -2746,12 +2906,13 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     notes_lines = source_note_lines(plan) if (els.get("source_note") or {}).get("on", True) else []
     if notes_lines:
         notes_lines += missing_credit_lines(defs, notes_lines)    # 5.22.0 (run day 5, item 14): every layer's credit in the source note
-    tm_line = plan.pack["pack"].get("trademark_line")
-    if tm_line and (els.get("trademark_line") or {}).get("on", "auto") in ("auto", True):
-        notes_lines.append(tm_line)
-    ds = els.get("date_stamp") or {}
-    if ds.get("on", True):
-        notes_lines.append(ds.get("text") if ds.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(plan, today())}")
+    # 5.24.0 (spec one-contract W6; audit PAR-07): the page's Notes held the source lines, the trademark line and the date; the
+    # disclaimer and the projection note were print-only lines read nowhere in the page code. The small print is one list
+    # (map_render.small_print), in the print footer's order; the projection note says the page's own projection beside the print map's
+    notes_lines += mr.small_print(plan, els, medium="page")
+    date_line = mr.date_stamp_text(plan, els)
+    if date_line:
+        notes_lines.append(date_line)
     attributions = []
     for r in brecs:                      # layer credits are in the source note; the attribution control carries the basemap's
         a = ((r or {}).get("license") or {}).get("attribution_text")
@@ -2801,6 +2962,7 @@ def preview(spec_path, env=None) -> dict:
     import ref_library as rl
     import webmap_maplibre as wml
     spec = gc.load_mapspec(Path(spec_path))
+    _policy.on_build(spec)                         # 5.24.0 (audit PS-01): the rules first, as build_page reads it
     import space_time as _stc                      # 5.23.0: as build_page plans it
     _stc.web_edit(spec)
     cfg = config_of(spec)

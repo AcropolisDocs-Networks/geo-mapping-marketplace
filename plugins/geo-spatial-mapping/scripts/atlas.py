@@ -2,7 +2,7 @@
 """atlas: one map per value of a field, from one MapSpec, with the same classes in every map and one combined PDF (spec 7.2 map-atlas-run, MAP-CART-014).
 
     atlas.py plan  MAP.yaml --layer ID --field COL [--mode filter|focus] [--values a,b,c] [--max-maps 60]
-    atlas.py build MAP.yaml --layer ID --field COL --out DIR [--formats pdf,png,svg] [--no-shared-classes] [--no-index]
+    atlas.py build MAP.yaml --layer ID --field COL --out DIR [--formats pdf,png,svg] [--no-shared-classes] [--no-index] [--contact-sheet] [--strict]
     atlas.py plan|build MAP.yaml --layer ID --by time [--field DATECOL] [--unit auto|year|quarter|month|day] [--cumulative] [--animate gif,mp4]
 
 by time (M15): one map per period of the layer's `time_field` (or --field), in time order, every page on the whole data's frame with the period as
@@ -13,6 +13,12 @@ The iterated layer is the one named by `layer`; `field` is a column of that laye
 
   mode filter  the layer shows only the features whose field equals the value (one vendor's sites, one state's counties); the extent follows the data
   mode focus   the layer keeps every feature and the extent is fitted to the value's features, so the others stay as context (one market among all markets)
+
+5.24.0 (spec one-contract W1, W2, W5): `atlas.py build` ends in the atlas's own result record, `<id>-atlas.result.json` beside the combined PDF
+(in --out when the atlas stopped before it was packaged), written by deliver.finish: its files one by one (the combined PDF first, the contact
+sheet, the pages, the index), the pages' checks merged with the atlas's own (the combined PDF, the index pages and the contact sheet read
+back), one deviations block, each put-back said once with its number of pages, the atlas's terms register; `--strict` leaves no files. The
+answer on stdout keeps `ok`, `deliverable` and `findings` and adds `files` and `result_file`; the last line on stderr is `result file: <path>`.
 
 Shared classes (default on): a numeric classified layer takes its class edges from ALL the data, not from each map's subset, so a color means the same thing on every page and the legend
 is identical (MAP-CART-014). Turn it off with `shared_classes: false` only when each map is meant to stand alone; the index page then says the maps are not comparable.
@@ -48,6 +54,10 @@ import text_lint  # noqa: E402
 DEFAULT_MAX = 60
 HARD_MAX = 300
 ROWS_PER_PAGE = 36
+# 5.24.0 (spec one-contract W1; audits RM-01, L-10, RM-16): the last atlas run in this process: its pages (build_all), its index pages and
+# its contact sheet as drawn (index_pages, contact_sheet). atlas.build reads it after the pipeline returns, to check the atlas's own files
+# and write the atlas's one record.
+_LAST_RUN: dict = {}
 
 
 class AtlasError(ValueError):
@@ -131,6 +141,17 @@ def _title_value(o: dict) -> str:
     if v is False or str(v).lower() in ("false", "off", "no", "none"):
         return "none"
     return "subtitle" if str(v).lower() == "subtitle" else "title"
+
+
+def title_value(value, base_title) -> str:
+    """5.24.0 (spec one-contract W6; audit PAR-16): the value set into a Title Case title is written in Title Case too. "Event Rate by Grid
+    Cell, rural" tripped the title rule (MAP-TEXT-010) on every page of an atlas the plugin titled itself; a title the person wrote in
+    another case keeps the value as the data has it."""
+    v = str(value)
+    t = str(base_title or "").strip()
+    if not t or not text_lint.is_title_case(t):
+        return v
+    return text_lint.ap_title_case(v)
 
 
 def _value_in_subtitle(title: dict, o: dict, value) -> None:
@@ -595,7 +616,7 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         _apply_shared(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
-        title["text"] = o["title"].format(title=disc["base_title"], value=v, field=o["field"])
+        title["text"] = o["title"].format(title=disc["base_title"], value=title_value(v, disc["base_title"]), field=o["field"])
         _value_in_subtitle(title, o, v)
         s.setdefault("elements", {})["title"] = title
         if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
@@ -638,7 +659,7 @@ def _unit_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         _apply_shared(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
-        title["text"] = o["title"].format(title=disc["base_title"], value=names.get(v, v), field=disc["units"]["level"])
+        title["text"] = o["title"].format(title=disc["base_title"], value=title_value(names.get(v, v), disc["base_title"]), field=disc["units"]["level"])
         _value_in_subtitle(title, o, names.get(v, v))
         s.setdefault("elements", {})["title"] = title
         if disc["tiles"] and not o.get("tiles"):
@@ -853,6 +874,8 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
             out.append(sd.text(mx_, H - 12, f"Index page {pi + 1} of {n_pages}", 8, t["label"], weight=400))
         body = "".join(out)
         pages.append(mr.assemble_page(plan, W, H, body, f"{title} (index)", f"Index of {len(rows)} maps: {disc['base_title']}"))
+    _LAST_RUN["index_svgs"] = list(pages)                  # 5.24.0 (audits L-10, BLD-16): read back by atlas.build with the brand guards
+    _LAST_RUN["index_plan"] = plan
     return pages
 
 
@@ -872,11 +895,16 @@ def shared_note(disc: dict) -> str:
         ex = ", ".join(f"{e:,.{b['x']['decimals']}f}" for e in b["x"]["edges"])
         ey = ", ".join(f"{e:,.{b['y']['decimals']}f}" for e in b["y"]["edges"])
         return f"{how} All maps use the same bivariate classes (x edges {ex}; y edges {ey}), so a colour means the same thing on every page."
+    nd = disc.get("nodata_pages") or []
+    nd_line = ((" The No data row is in the key of the pages that have features with no data: " + ", ".join(nd[:8])
+                + (f" and {len(nd) - 8} more" if len(nd) > 8 else "") + ".") if nd else "")
     if sh and sh.get("categorical"):
-        return f"{how} All maps use the same categories in the same colours, in one order, so a category missing from a page keeps its colour on the others."
+        return (f"{how} All maps use the same categories in the same colours, in one order, so a category missing from a page keeps its colour on "
+                f"the others.{nd_line}")
     if sh:
         edges = ", ".join(f"{e:,.{sh['decimals']}f}" for e in sh["edges"])
-        return f"{how} All maps use the same classes, with edges at {edges}, so a color means the same thing on every page and the pages can be compared."
+        return (f"{how} All maps use the same classes, with edges at {edges}, so a color means the same thing on every page and the pages can be "
+                f"compared.{nd_line}")
     if o["shared_classes"]:
         return f"{how} The maps share their colors and legend."
     return f"{how} Classes were set for each map on its own, so colors are not comparable between pages."
@@ -985,6 +1013,8 @@ def contact_sheet(results: list[dict], disc: dict) -> tuple[str | None, list[dic
     g = comp["report"].get("grid") or {}
     fs.append(finding("MAP-ATL-010", "INFO", f"contact sheet: {n} maps in {g.get('columns')} x {g.get('rows')} tiles of "
                       f"{(g.get('panel_mm') or [0, 0])[0]:.0f} x {(g.get('panel_mm') or [0, 0])[1]:.0f} mm, one shared legend"))
+    _LAST_RUN["contact"] = {"svg": comp["svg"], "plan": p0, "title": f"{disc.get('base_title') or ''}: contact sheet",
+                            "alt": sh.sheet_alt([str(r["value"]) for r in ok]) if hasattr(sh, "sheet_alt") else ""}
     return comp["svg"], fs
 
 
@@ -1211,10 +1241,40 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
             g["message"] = f"[{m['value']}] {f['message']}"
             fs.append(g)
         ok = not res["blocked"]
-        results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit")})
+        results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit"),
+                        **page_record(res)})
     if pre and results:
         results[0]["findings"] = pre + results[0]["findings"]
-    return share_fit(results, work, fmts, brand=brand, template=template)
+    out = share_fit(results, work, fmts, brand=brand, template=template)
+    nodata_note(out, disc)
+    # 5.24.0 (spec one-contract W1; audits RM-01, RM-16, PS-21): the pages of this run, for the atlas's own record (atlas.build reads them
+    # after the pipeline returns; the pipeline's stages call this module, so the run is kept here and not in the pipeline's context)
+    _LAST_RUN.clear()
+    _LAST_RUN.update(work=str(work), disc=disc, results=out)
+    return out
+
+
+def page_record(res: dict) -> dict:
+    """5.24.0 (audits RM-16, PS-21, L-09): what one page's build said beyond its findings, kept for the atlas's record: its ledger of checks,
+    its deviations from the standing defaults, what did not apply to it, and its brand, template and CRS. A page inside the atlas writes
+    no record of its own (build_map writes none inside a caller's frame session); the atlas writes one for all of them."""
+    return {"checks": dict(res.get("checks") or {}), "deviations": res.get("deviations"), "not_applicable": res.get("not_applicable"),
+            "brand": res.get("brand"), "template": res.get("template"), "crs": res.get("crs")}
+
+
+def nodata_note(results: list[dict], disc: dict) -> None:
+    """5.24.0 (spec one-contract W6; audit PAR-16): the pages share their classes, so their keys are the same, except for the No data row,
+    which a page's key has only when that page has features with no data. Which pages have it is kept in `disc` and said in the shared
+    note (the index page, atlas.json and the methods note), so a reader is told why one page's key has a row the others have not."""
+    have, n = [], 0
+    for r in results:
+        plan = (r.get("objects") or {}).get("plan")
+        if plan is None:
+            continue
+        n += 1
+        if any(it.get("nodata") for l in plan.layers if getattr(l, "legend_block", None) for it in (l.legend_block.get("items") or [])):
+            have.append(str(r["value"]))
+    disc["nodata_pages"] = have if 0 < len(have) < n else []
 
 
 def share_fit(results: list[dict], work: Path, fmts: list[str], *, brand=None, template=None) -> list[dict]:
@@ -1252,8 +1312,279 @@ def share_fit(results: list[dict], work: Path, fmts: list[str], *, brand=None, t
         obj = res.pop("_objects", None)
         fs = [dict(f, message=f"[{r['value']}] {f['message']}") for f in res["findings"]]
         out.append({**r, "ok": not res["blocked"], "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"],
-                    "fit": (res.get("report") or {}).get("fit")})
+                    "fit": (res.get("report") or {}).get("fit"), **page_record(res)})
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------- the atlas as one deliverable (5.24.0)
+def _module():
+    """This module as the pipeline's stages import it (`atlas`), also when this file runs as __main__, so the run they kept is read."""
+    import atlas as me
+    return me
+
+
+def build(spec_path, out_dir, formats=None, *, options: dict | None = None, brand=None, template=None, strict: bool = False,
+          draft: bool = False) -> dict:
+    """An atlas from its MapSpec: the map-atlas-run pipeline (plan, build every page under the standing rules, assemble the index, the
+    combined PDF and the contact sheet, package), then the atlas's own finish (see `finish`). `options` are the pipeline's atlas options
+    (layer, field, by, mode, values, max_maps, shared_classes, index_page, title, title_value, contact_sheet, tiles, unit, cumulative, ...).
+    -> the atlas's result record (a dict; `_result_path` is the record's file)."""
+    import pipelines as pl
+    fmts = [f for f in (formats or ["pdf"]) if f]
+    opt = {**(options or {}), "out": str(out_dir), "formats": fmts, **({"brand": brand} if brand else {}), **({"template": template} if template else {})}
+    _module()._LAST_RUN.clear()
+    p = pl.plan("map-atlas-run", {"spec": str(spec_path)}, opt)
+    r = pl.run("map-atlas-run", {"spec": str(spec_path)}, opt, confirm=p.get("confirm_token")) if p.get("ok") else p
+    return finish(spec_path, out_dir, r, strict=strict, draft=draft)
+
+
+def collapse_put_backs(findings: list[dict], n_pages: int) -> list[dict]:
+    """5.24.0 (audits RM-16, PS-21): every page put the same default back and said so, so one key was "put back" once per page (a dark
+    theme on a three-page atlas: three lines, counted as three). Each put-back is said once, with the number of pages it was put back on."""
+    out, groups = [], {}
+    for f in findings:
+        if f.get("id") != "MAP-POL-001":
+            out.append(f)
+            continue
+        d = f.get("detail") if isinstance(f.get("detail"), dict) else {}
+        msg = re.sub(r"^\[[^\]]*\]\s*", "", str(f.get("message") or ""))
+        key = (d.get("key"), str(d.get("asked_for")), str(d.get("drawn"))) if d.get("key") else ("message", msg)
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {**f, "message": msg, "detail": dict(d), "_n": 0}
+            out.append(g)
+        g["_n"] += 1
+    for g in groups.values():
+        n = g.pop("_n")
+        if n_pages > 1:
+            g["message"] = f"{g['message']} (on {n} of {n_pages} pages)"
+            g["detail"]["pages"] = n
+    return out
+
+
+def atlas_deviations(pages: list[dict]) -> dict | None:
+    """5.24.0 (audits PS-21, RM-16): the atlas's deviations block. Every page is the same MapSpec with its value written in, so the first
+    page's table stands for the atlas (counts, items, what the intent set); a default put back is listed once with the number of pages."""
+    devs = [pg["deviations"] for pg in pages if isinstance(pg.get("deviations"), dict)]
+    if not devs:
+        return None
+    first = devs[0]
+    rev: dict = {}
+    for d in devs:
+        for r_ in d.get("reverted") or []:
+            e = rev.setdefault(str(r_.get("key")), {**r_, "pages": 0})
+            e["pages"] += 1
+    n = len(pages)
+    line = re.sub(r";\s*\d+ put back to the default$", "", str(first.get("line") or "deviations from the defaults: not checked"))
+    out = {k: first[k] for k in ("policy_version", "items", "counts", "free", "mode", "intent_set") if k in first}
+    out.update(line=line + f" (the MapSpec of each of the {n} page(s))" + (f"; {len(rev)} put back to the default" if rev else ""),
+               reverted=list(rev.values()), pages=n,
+               unexplained_lines=[f"{r_.get('line')}" + (f" (on {r_['pages']} of {n} pages)" if n > 1 else "") for r_ in rev.values()]
+               or list(first.get("unexplained_lines") or []))
+    out.setdefault("intent_set", [])
+    return out
+
+
+def atlas_not_applicable(pages: list[dict]) -> dict | None:
+    """L-09: what did not apply was left out page by page (policy.applicability) and the count was dropped; it is counted for the atlas."""
+    nas = [pg["not_applicable"] for pg in pages if isinstance(pg.get("not_applicable"), dict) and pg["not_applicable"].get("count")]
+    if not nas:
+        return None
+    return {"count": sum(int(n["count"]) for n in nas), "ids": sorted({i for n in nas for i in n.get("ids") or []}),
+            "why": "; ".join(dict.fromkeys(str(n.get("why") or "") for n in nas))}
+
+
+def _file_checks(path, plan, *, checks, size_mm=None, dpi=None, pages=None) -> list[dict]:
+    """5.24.0 (spec one-contract W5; audits L-10, BLD-16): the output and brand guards of one written file (deliver.file_checks). An edition
+    without it yet runs the same guards here, as build_map calls them; a file of several pages (the combined PDF) is told as a count, and a
+    file with no template size is held to its own."""
+    import deliver
+    fc = getattr(deliver, "file_checks", None)
+    if fc is not None:
+        return list(fc(path, plan, checks=checks, size_mm=size_mm, dpi=dpi) or [])
+    import lint_run
+    import output_lint
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext == ".svg":
+        text = p.read_text(encoding="utf-8")
+        return checks.run("brand", lambda: lint_run.guard_findings(text, plan)) + checks.run("output", lambda: output_lint.check_svg(text))
+    if ext == ".pdf":
+        def pdf():
+            out = []
+            for f in output_lint.check_pdf(str(p), tuple(size_mm) if size_mm else (0.0, 0.0), fonts_allowed=lint_run.pdf_fonts(plan) if plan else None):
+                msg = str(f.get("message") or "")
+                if not size_mm and f.get("id") == "MAP-OUT-001" and msg.startswith("the PDF page is"):
+                    continue                              # no template size to hold the pages to: each page is its map's own size
+                if f.get("id") == "MAP-OUT-002" and msg.startswith("the PDF has") and isinstance(f.get("detail"), int):
+                    if pages is None or f["detail"] == pages:
+                        f = {**f, "severity": "INFO", "message": f"{p.name} has {f['detail']} pages", "detail": {"pages": f["detail"]}}
+                out.append(f)
+            return out
+        return checks.run("output", pdf)
+    if ext == ".png":
+        def png():
+            if dpi is None:
+                return []
+            info = output_lint.png_info(str(p))
+            size = tuple(size_mm) if size_mm else (info["width"] / float(dpi) * 25.4, info["height"] / float(dpi) * 25.4)
+            return output_lint.check_png(str(p), size, float(dpi))
+        return checks.run("output", png)
+    checks.ran("output", 0)
+    return []
+
+
+def _png_stamped(path) -> bool:
+    import output_lint
+    try:
+        return "Accreditation" in (output_lint.png_info(str(path)).get("text") or [])
+    except Exception:  # noqa: BLE001 - an unreadable PNG is said by the file check
+        return True
+
+
+def stamp_contact_png(png: Path, plan, contact: dict | None, dest: Path, dpi: float = 150.0) -> list[dict]:
+    """5.24.0 (audit BLD-16): the contact sheet's PNG was written straight from the rasteriser, with no dpi, no accreditation and no brand
+    properties (every other PNG of the plugin carries them, MAP-OUT-001 and MAP-BRAND-004 read them). It is stamped as a map's PNG is, and the
+    deliverable's manifest is told its new hash. A PNG already stamped is left as it is."""
+    import hashlib
+
+    import map_brand
+    import map_export as mx
+    if _png_stamped(png):
+        return []
+    props = map_brand.props_for(plan.brand, plan.manifest, "png")
+    c = contact or {}
+    png.write_bytes(mx.stamp_png(png.read_bytes(), dpi, props, str(c.get("title") or png.stem), str(c.get("alt") or "")))
+    man = dest / "manifest.json"
+    try:
+        doc = json.loads(man.read_text(encoding="utf-8"))
+        sha = hashlib.sha256(png.read_bytes()).hexdigest()
+        for e in doc.get("files") or []:
+            if Path(str(e.get("path"))).name == png.name:
+                e["sha256"] = sha
+        man.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def _named(fs: list[dict], what: str) -> list[dict]:
+    """A finding of one of the atlas's own files says which file it is about."""
+    return [{**f, "message": f"{what}: {f.get('message')}"} for f in fs]
+
+
+def finish(spec_path, out_dir, r: dict, *, strict: bool = False, draft: bool = False) -> dict:
+    """5.24.0 (spec one-contract W1, W2, W5; audits RM-01, RUB-01, REC-03, L-09, L-10, BLD-16, RM-16, PS-21, R-19): the atlas as one
+    deliverable, from the pipeline's answer `r` and the run this module kept. An atlas wrote no result record and named its folder as its
+    one file; it dropped the pages' not-applicable count and --strict; its combined PDF, index pages and contact sheet were never read
+    back, and the contact sheet's PNG was unstamped; a put-back was said once per page; the atlas's own terms register said nothing to the
+    build. It ends in deliver.finish("atlas", ...): every file listed (the combined PDF first), the pages' ledgers merged with the atlas's
+    own checks, one deviations block, the register's findings, the record beside the combined PDF (`<id>-atlas.result.json`; in the out
+    folder when the atlas stopped before it was packaged). -> the record."""
+    import deliver
+    import lint_run
+    import output_lint
+    me = _module()
+    run = me._LAST_RUN if me._LAST_RUN.get("work") == str(Path(str(r.get("run_dir") or "")) / "atlas-build") else {}
+    disc = run.get("disc") or {}
+    pages = list(run.get("results") or [])
+    n = len(pages)
+    try:
+        base_id = disc.get("base_id") or gc.load_mapspec(Path(spec_path)).get("id") or Path(spec_path).stem
+    except Exception:  # noqa: BLE001 - a MapSpec that cannot be read: the pipeline's findings say why
+        base_id = Path(spec_path).stem
+    stem = f"{base_id}-atlas"
+    rec = r.get("run") or {}
+    dest = Path(str(rec["deliverable"])) if r.get("ok") and rec.get("deliverable") else None
+    checks = deliver.Checks()
+    fs = collapse_put_backs(deliver.normalise(r.get("findings") or []), n)
+    rule_err = []
+    for pg in pages:                                   # each page's ledger (its own families ran on its own plan and drawing)
+        led = dict(pg.get("checks") or {})
+        ru = led.pop("rules", None)
+        if isinstance(ru, dict) and ru.get("state") == "crashed":
+            rule_err.append(f"[{pg.get('value')}] {ru.get('why')}")
+        checks.merge(led, prefix=f"[{pg.get('value')}] ")
+    if rule_err:
+        checks.crashed("rules", "; ".join(rule_err))
+    elif pages:
+        checks.ran("rules", sum(1 for f in fs if f.get("id") == "MAP-POL-001"))
+    checks.ran("atlas", sum(1 for f in fs if str(f.get("id", "")).startswith("MAP-ATL") or f.get("id") == "MAP-CART-014"))
+
+    def add(found: list[dict]) -> None:                   # a file check may repeat what a page's own check already said
+        seen = {(f.get("id"), f.get("message")) for f in fs}
+        fs.extend(f for f in deliver.normalise(found) if (f.get("id"), f.get("message")) not in seen)
+    plan0 = next(((pg.get("objects") or {}).get("plan") for pg in pages if (pg.get("objects") or {}).get("plan") is not None), None)
+    files: list[Path] = []
+    written: list[Path] = []
+    extra: dict = {"id": base_id, "brand": next((pg.get("brand") for pg in pages if pg.get("brand")), None),
+                   "template": next((pg.get("template") for pg in pages if pg.get("template")), None),
+                   "crs": next((pg.get("crs") for pg in pages if pg.get("crs")), None), "pages": n,
+                   "values": [str(pg.get("value")) for pg in pages], "deliverable": str(dest) if dest else None, "run_dir": r.get("run_dir"),
+                   "run_status": rec.get("status"), "deviations": atlas_deviations(pages)}
+    na = atlas_not_applicable(pages)
+    if na:
+        extra["not_applicable"] = na
+    if dest is not None and dest.is_dir():
+        combined = dest / f"{base_id}-atlas.pdf"
+        contact = [x for x in (dest / f"{base_id}-contact-sheet.png", dest / f"{base_id}-contact-sheet.pdf") if x.is_file()]
+        page_files = sorted(f for f in (dest / "maps").rglob("*") if f.is_file() and f.suffix.lower() in (".pdf", ".png", ".svg")) if (dest / "maps").is_dir() else []
+        files = [x for x in [combined, *contact, *page_files, dest / "index.csv"] if x.is_file()]
+        written = sorted(f for f in dest.rglob("*") if f.is_file())
+        if plan0 is not None:
+            for c in contact:
+                if c.suffix == ".png":
+                    stamp_contact_png(c, plan0, run.get("contact"), dest)
+        if combined.is_file():
+            add(_named(_file_checks(combined, plan0, checks=checks, pages=None), "the combined PDF"))
+        for c in contact:
+            add(_named(_file_checks(c, plan0, checks=checks, dpi=150.0 if c.suffix == ".png" else None), f"the contact sheet {c.suffix[1:].upper()}"))
+        iplan = run.get("index_plan") or plan0
+        for k, svg in enumerate(run.get("index_svgs") or [], 1):
+            add(_named(checks.run("brand", lambda svg=svg: lint_run.guard_findings(svg, iplan))
+                       + checks.run("output", lambda svg=svg: output_lint.check_svg(svg)), f"index page {k}"))
+        cs = run.get("contact") or {}
+        if cs.get("svg") and cs.get("plan") is not None:
+            add(_named(checks.run("brand", lambda: lint_run.guard_findings(cs["svg"], cs["plan"])), "the contact sheet"))
+        # the atlas's own terms register (R-19): the pipeline's package stage writes it for every caller of the pipeline, but its findings
+        # never reached the run (the stage returned none). Read here, and written when no caller wrote it.
+        if pages:
+            import terms_register as tr
+            recs = [x for pg in pages if pg.get("objects") for x in (pg["objects"].get("records") or [])]
+            svgs = "".join(pg["objects"]["rendered"].svg for pg in pages if pg.get("objects"))
+            aud = next((getattr(pg["objects"].get("plan"), "spec", {}).get("audience") for pg in pages
+                        if pg.get("objects") and pg["objects"].get("plan") is not None), None)
+            reg = [dest / f"{stem}.TERMS.md", dest / f"{stem}.terms.json"]
+            try:
+                if all(x.is_file() for x in reg):
+                    tdoc, tfs = tr.build(recs, deliverable="atlas", stem=stem, outputs={"svg": svgs}, components=tr.font_components(svgs, ""),
+                                         title=disc.get("base_title"), audience=aud)
+                    tfs = list(tfs) + list(tr.validate(tdoc))
+                    tfiles = reg + sorted(dest.glob(f"{stem}*SHARE-ALIKE*"))
+                else:
+                    tdoc, tfs, tfiles = tr.for_deliverable(dest, recs, deliverable="atlas", stem=stem, outputs={"svg": svgs}, title=disc.get("base_title"),
+                                                           audience=aud)
+                    written += [Path(x) for x in tfiles]
+            except OSError:
+                raise
+            except Exception as ex:  # noqa: BLE001 - a register that cannot be read is said (MAP-RUN-005), never a silent pass
+                checks.crashed("terms", ex)
+            else:
+                checks.ran("terms", len(tfs))
+                add(tfs)
+                extra["terms"] = {"files": [str(x) for x in tfiles], "summary": tdoc.get("summary")}
+    else:
+        why = next((f"{f['id']}: {str(f.get('message') or '')[:120]}" for f in fs if f.get("severity") == "BLOCK"), "the run did not finish")
+        for fam in ("terms", "output"):
+            checks.skipped(fam, f"the atlas was not packaged, so no atlas file was written or read back ({why})")
+    for fam in checks.against("atlas", draft):         # what the run never reached (a MapSpec that does not plan, a page that blocked)
+        checks.skipped(fam, "the atlas stopped before its pages were built" if not pages else "not reached")
+    blocked = any(f.get("severity") == "BLOCK" for f in fs)
+    extra["summary"] = f"atlas: {base_id}: " + ("blocked" if blocked else f"{n} page(s), {len(files)} file(s)")
+    # the shared finish (deliver.py): sorted, `blocked`, --strict (a blocked atlas leaves no files in its folder; the record stays and says
+    # why), the record. The job is told by the road itself.
+    return deliver.finish("atlas", stem=stem, out_dir=dest if dest is not None and dest.is_dir() else out_dir, files=files, findings=fs,
+                          checks=checks, spec_path=spec_path, strict=strict, draft=draft, extra=extra, written=written, link=False)
 
 
 def main(argv=None) -> int:
@@ -1286,15 +1617,32 @@ def main(argv=None) -> int:
     ap.add_argument("--table", help="5.9.0, by time over imagery: a CSV of each period's figures for the MapSpec's {placeholders}")
     ap.add_argument("--table-key", help="5.9.0: the table's period column (default period)")
     ap.add_argument("--overwrite", action="store_true", help="5.23.2: replace the atlas folder an earlier build left (the road's own builds pass it)")
-    ap.add_argument("--contact-sheet", action="store_true", help="5.23.4: every map side by side on one sheet with one shared legend (the pipeline's contact_sheet=true)")
+    # 5.24.0 (spec one-contract W2; audit RM-20): every option of the map-atlas-run pipeline has a flag, so the road (gmap.py build --as atlas
+    # ... -- <these flags>) and a person reach them all; before, the contact sheet, the title, the brand and the template needed the pipeline
+    ap.add_argument("--contact-sheet", action="store_true", help="5.24.0: also write the maps side by side on one sheet (PDF and PNG), up to 24 maps")
+    ap.add_argument("--title", help="5.24.0: each page's title, with {title}, {value} and {field} (default \"{title}, {value}\")")
+    ap.add_argument("--title-value", choices=["title", "subtitle", "none"], help="5.24.0: where each page's value goes: its title (default), "
+                    "its subtitle, or nowhere")
+    ap.add_argument("--tiles", action=argparse.BooleanOptionalAction, default=None, help="5.24.0: keep the MapSpec's tile basemap on every page "
+                    "(--no-tiles draws the bundled basemap); not said, the job's own prepared composite is kept when the pages share its extent")
+    ap.add_argument("--animate-sizes", help="5.24.0, by time with --animate: square,slide (the default) or one of them")
+    ap.add_argument("--hold", type=float, help="5.24.0, by time with --animate: seconds each frame is held (default 1.0)")
+    ap.add_argument("--last-hold", type=float, help="5.24.0, by time with --animate: seconds the last frame is held (default 3.0)")
+    ap.add_argument("--brand", help="5.24.0: the brand of every page (default: the MapSpec's, then the plugin's default)")
+    ap.add_argument("--template", help="5.24.0: the template of every page (default: the MapSpec's)")
+    ap.add_argument("--strict", action="store_true", help="5.24.0: a blocked atlas leaves no files in its folder (its result record still says why)")
+    ap.add_argument("--draft", action="store_true", help="5.24.0: the atlas is a draft (the road's first pages): its record is <id>-atlas_draft.result.json, "
+                    "so it never replaces a finished atlas's record")
     a = ap.parse_args(argv)
     opt = {"layer": a.layer, "field": a.field, "mode": a.mode, "values": a.values, "max_maps": a.max_maps,
            "shared_classes": False if a.no_shared_classes else True, "index_page": False if a.no_index else True,
            "by": a.by, "unit": a.unit, "cumulative": a.cumulative, **({"planned": False} if a.no_planned else {}), **({"animate": a.animate} if a.animate else {}),
            **({"region": a.region} if a.region else {}), "resolution": a.resolution,
            **{k: v for k, v in {"later_label": a.later_label, "years": a.years, "season": a.season, "skip": a.skip, "dates_from": a.dates_from, "table": a.table,
-                                "table_key": a.table_key}.items() if v}, **({"overwrite": True} if a.overwrite else {}),
-           **({"contact_sheet": True} if a.contact_sheet else {})}
+                                "table_key": a.table_key, "title": a.title, "animate_sizes": a.animate_sizes, "hold": a.hold, "last_hold": a.last_hold}.items() if v},
+           **({"overwrite": True} if a.overwrite else {}), **({"contact_sheet": True} if a.contact_sheet else {}),
+           **({"title_value": False if a.title_value == "none" else a.title_value} if a.title_value else {}),
+           **({"tiles": a.tiles} if a.tiles is not None else {})}
     try:
         d = discover(a.spec, opt)
     except AtlasError as ex:
@@ -1311,11 +1659,17 @@ def main(argv=None) -> int:
     if not a.out:
         print("atlas: build needs --out", file=sys.stderr)
         return 2
-    import pipelines as pl
-    plan = pl.plan("map-atlas-run", {"spec": a.spec}, {**opt, "out": a.out, "formats": a.formats.split(",")})
-    r = pl.run("map-atlas-run", {"spec": a.spec}, {**opt, "out": a.out, "formats": a.formats.split(",")}, confirm=plan.get("confirm_token"))
-    print(json.dumps({"ok": r["ok"], "deliverable": (r.get("run") or {}).get("deliverable"), "findings": r["findings"]}, indent=2, default=str))
-    return 0 if r["ok"] else 3
+    # 5.24.0 (spec one-contract W1; audits RM-01, REC-03): the atlas ends in its own record (deliver.finish). The answer keeps the keys the road
+    # reads (ok, deliverable, findings) and adds the files one by one and the record's path; the last line on stderr names the record.
+    res = _module().build(a.spec, a.out, [f for f in a.formats.split(",") if f], options=opt, brand=a.brand, template=a.template, strict=a.strict,
+                          draft=a.draft)
+    ok = not res["blocked"] and res.get("run_status") in ("ok", "needs-size-confirmation", "awaiting-reads")
+    print(json.dumps({"ok": ok, "deliverable": res.get("deliverable"), "findings": res["findings"], "kind": "atlas", "stem": res["stem"],
+                      "files": res["files"], "deviations": res.get("deviations"), "not_applicable": res.get("not_applicable"),
+                      "result_file": res.get("_result_path")}, indent=2, default=str))
+    if res.get("_result_path"):
+        print(f"result file: {res['_result_path']}", file=sys.stderr)
+    return 0 if ok else 3
 
 
 if __name__ == "__main__":

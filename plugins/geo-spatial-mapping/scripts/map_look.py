@@ -275,7 +275,7 @@ def class_colors(tokens: dict, kind: str, n: int, anchor: str | None = None) -> 
         return None
     g = ground_kind(tokens)
     if kind == "sequential":
-        return sequential(anchor or tokens["emphasis"], n, g, params(tokens["_look"])["ramp"])
+        return sequential(anchor or tokens["emphasis"], n, g, tokens.get("_ramp") or params(tokens["_look"])["ramp"])
     if kind == "diverging":
         lo, hi, mid = diverging_parts(tokens)
         if anchor:
@@ -295,7 +295,7 @@ def apply_tokens(tokens: dict, look: str) -> dict:
     g = ground_kind(t)
     t["_brand_sequential_ramp"] = list(tokens["sequential_ramp"])
     t["_brand_diverging_ramp"] = list(tokens["diverging_ramp"])
-    t["sequential_ramp"] = sequential(t["emphasis"], RAMP_STEPS, g, params(look)["ramp"])
+    t["sequential_ramp"] = sequential(t["emphasis"], RAMP_STEPS, g, t.get("_ramp") or params(look)["ramp"])     # 5.24.0: a dark-ground pack's own order
     lo, hi, mid = diverging_parts(t)
     t["diverging_ramp"] = diverging(lo, hi, mid, RAMP_STEPS, g)
     t["categorical_order"] = categorical_order(list(t.get("categorical") or []))

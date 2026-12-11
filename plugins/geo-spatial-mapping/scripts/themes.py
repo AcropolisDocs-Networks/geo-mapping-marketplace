@@ -99,6 +99,20 @@ def _regions() -> dict:
     return rs.regions(tags)
 
 
+def _public(audience) -> bool:
+    import ref_select as rs
+    return rs.is_public(audience)
+
+
+def _audience_reasons(e: dict, audience) -> list[str]:
+    try:
+        import ref_select as rs
+        return rs.audience_reasons(e, audience)
+    except Exception:  # noqa: BLE001 - without the selector the entry's own flag is the test, for every public audience
+        lic = e.get("license") or {}
+        return ["license_class: external_ok is false"] if (audience != "internal" and lic.get("external_ok") is False) else []
+
+
 def candidate(e: dict, audience: str | None = None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
@@ -120,9 +134,17 @@ def candidate(e: dict, audience: str | None = None) -> dict:
             lic = la.effective(lic, la.current(eid))
     except Exception:  # noqa: BLE001
         pass
-    if audience == "external" and lic.get("external_ok") is False:
+    # 5.24.0 (spec one-contract W7; audit R-03, R-17): the sheet's own test (`external_ok is False`, for the word `external` only) was
+    # weaker than the library's, so restricted NUTS was the DEFAULT for an external map and nothing was flagged for a regulatory one.
+    # The sheet asks the library's gate: licence class and flags, the entry's audience tags and its confidentiality.
+    reasons = _audience_reasons(e, audience) if audience else []
+    if any("is not acknowledged yet" in r for r in reasons) and (not _public(audience) or lic.get("external_ok") is not False):
+        # a source that asks the licence pop-up is still a choice: the build asks the person before it is drawn (MAP-LIC-018)
+        reasons = [r for r in reasons if "is not acknowledged yet" not in r]
+    if reasons:
         ok, why = False, ("its terms keep it to internal maps unless the person says theirs cover publication (the licence pop-up, licence_acknowledge)" if asks
-                          else "its licence keeps it to internal maps")
+                          else "its licence keeps it to internal maps" if any(r.startswith("license_class") for r in reasons)
+                          else "; ".join(reasons))
     return {"id": eid, "title": e.get("title"), "delivery": mode, "license": lic.get("class"), "key": (cred.get("name") if isinstance(cred, dict) else None),
             "fetch_from": where, "needs_computer": where.startswith("the person's computer"), "brings_file": mode == "user-supplied", "audience_ok": ok, "audience_note": why, "status": e.get("status"),
             "geography": (e.get("tags") or {}).get("geography") or [], "scale": (e.get("tags") or {}).get("scale") or []}

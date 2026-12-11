@@ -21,6 +21,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import brandlib as bl  # noqa: E402
 import classify as cf  # noqa: E402
+import confidentiality as cfd  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import label_engine as le  # noqa: E402
 import layout as lo  # noqa: E402
@@ -39,12 +40,13 @@ SIMPLIFY_MM = 0.04
 MIN_FEATURE_MM = 0.05            # a polygon smaller than this on the sheet is a speck
 PT = sd.PT
 PROP_SIZE_STEP_MM = 0.05          # 0.24.0: a very large proportional layer is drawn one path per size step of this much
+BANNER_H_MM = 6.0                  # the confidentiality banner's height across the top of the map frame
 MIN_SYMBOL_MM = 0.8               # the smallest proportional symbol still has to be seen; above this size area stays proportional
 OVERLAY_COVER_OK = 0.015          # overlays may sit over up to this share of the data cells; beyond it the map is reduced to make room (fit: shrink)
 SHRINK_STEPS = (0.2, 0.4, 0.6, 0.8, 1.0)   # 1.13.0: the shares of an element's strip the fit's shrink step tries, smallest first
 TITLE_COVER_MAX = 0.01          # 5.6.0 (Q-11): the title block may lie over at most this share of the data
 TITLE_SHRINK_MIN = 0.8          # ...and the map gives up at most a fifth of its size to clear it
-FIT_COVER_PCT = 5.0              # 1.3.0 (R1-FIT, owner's decision D2): fit auto and overlay let the elements together cover this much of the focus area
+FIT_COVER_PCT = __import__("policy").default_of("extent.fit_cover_pct")   # 5.24.0: the standing default (policy.yaml); limits.py check holds data/limits.yaml's furniture_cover_max_pct to it;              # 1.3.0 (R1-FIT, owner's decision D2): fit auto and overlay let the elements together cover this much of the focus area
 UNIFORM_HALO_WIDEN = 1.8         # 2.6.0 (V-06): names.ink uniform: the halo this much wider over a class the dark ink does not read on
 AREA_FILL_COVER_PCT = 2.0        # 2.6.0 (V-05): with a region and an area-filling layer (choropleth, cells, raster): 2 percent of the region
 # M16 (scale). A layer with more features than LARGE_LAYER is drawn in the compact forms: round point symbols as dots (one path for the
@@ -54,7 +56,7 @@ LARGE_LAYER = 5_000
 PAGE_SIMPLIFY_ABOVE = 20_000
 CELL_OUTLINE_FULL_MM = 1.0          # 0.23.0: hexbin and grid cells at least this wide on the sheet keep their full outline...
 CELL_OUTLINE_NONE_MM = 0.6          # ...and below this they are drawn without one
-CELL_EDGE_MAX_MM = 0.25 * 0.3528    # 2.6.0 (H-08): an H3 cells layer's edge: at most a quarter point...
+CELL_EDGE_MAX_MM = 0.25 * mp.PT_MM    # 2.6.0 (H-08): an H3 cells layer's edge: at most a quarter point...
 CELL_EDGE_SHARE = 0.06              # ...and at most 6 percent of a cell's printed width
 DENSE_FEATURE_MM = 2.0              # 2.6.0 (V-08): a polygon layer whose median feature is under this on the page gets cell-sized edges
 MERGE_ROLES = ("choropleth", "hexbin", "grid")       # cells that tile the map: features of one class never overlap, so one path draws the same
@@ -963,7 +965,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             vals = gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
             ok = vis & np.isfinite(vals) & (vals > 0)
             vmax = float(np.nanmax(vals[ok])) if ok.any() else 1.0
-            dmax = float(l.symbol.get("max_size", 14)) * 0.3528
+            dmax = float(l.symbol.get("max_size", 14)) * mp.PT_MM
             shared = prop_shared_scale(plan, l)                     # 1.13.0: symbol.scale_with puts layers on one size scale
             if shared:
                 vmax, dmax = shared
@@ -973,7 +975,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             l.symbol["_scale"] = {"max_value": vmax, "max_diameter_mm": dmax}
             l._drawn_sizes = size                                   # 1.2.0: each label sits beside its own circle
             order = np.argsort(-size)
-            g.append(f'<g fill="{l.fill}" fill-opacity="0.78" stroke="{l.stroke}" stroke-width="{sd.num(float(l.symbol.get("_stroke_mm", 0.15)))}">')
+            g.append(f'<g fill="{l.fill}" fill-opacity="{sd.num(lg.PROPORTIONAL_OPACITY)}" stroke="{l.stroke}" stroke-width="{sd.num(float(l.symbol.get("_stroke_mm", 0.15)))}">')
             if int(ok.sum()) > LARGE_LAYER:
                 # 0.24.0 (TODO M16 scale): a very large proportional layer is drawn one path per size step (0.05 mm), largest first, instead of
                 # one path a symbol, so 250,000 circles reach the PDF in a few hundred paths; each step's circles still sit under the smaller ones
@@ -997,7 +999,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
         elif str(shape).lower() == "none":
             rep.setdefault("notes", []).append(f"layer '{l.id}': symbol shape none, so only its labels are drawn")      # 1.2.0 label-only points
         else:
-            d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * 0.3528
+            d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM
             sw = float(l.symbol.get("_stroke_mm", 0.12))            # 0.17.0 auto: a wider light outline (the point's casing)
             halo = picture_halo(plan, l, gdf, vis)                  # 5.15.0 (R11): a point on a picture of its own colour keeps a casing
             if halo is not None:
@@ -1326,8 +1328,37 @@ def prop_shared_scale(plan: mp.Plan, l) -> tuple[float, float] | None:
         v = v[np.isfinite(v) & (v > 0)]
         if len(v):
             vmax = max(vmax, float(v.max()))
-    dmax = max(float((p.symbol or {}).get("max_size", 14)) for p in grp) * 0.3528
+    dmax = max(float((p.symbol or {}).get("max_size", 14)) for p in grp) * mp.PT_MM
     return (vmax or 1.0), dmax
+
+
+def proportional_scale(plan: mp.Plan, l) -> tuple[float, float]:
+    """(the value drawn at the largest size, that diameter in mm) of a proportional layer: its own largest value and symbol.max_size, or
+    the scale it shares under symbol.scale_with. The one statement of the size scale, for the map, its key and the web page."""
+    shared = prop_shared_scale(plan, l)
+    if shared:
+        return shared
+    vals = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
+    ok = np.isfinite(vals) & (vals > 0)
+    return (float(np.nanmax(vals[ok])) if ok.any() else 1.0), float((l.symbol or {}).get("max_size", 14)) * mp.PT_MM
+
+
+def proportional_key(plan: mp.Plan, l, t: dict, radius_mm=None) -> dict | None:
+    """The size key of a proportional layer (legend.proportional_block): round values, legend.values, legend.count, legend.format, on the
+    layer's size scale, at its emphasis. 5.24.0 (spec one-contract W6; audit PAR-04): the web page keyed its own three values with its
+    own formatting and none of the legend options; it now calls this, with `radius_mm` giving the size its own engine draws a value at."""
+    vals = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
+    vals = vals[np.isfinite(vals) & (vals > 0)]
+    if not len(vals):
+        return None
+    vmax, dmax = proportional_scale(plan, l)
+    fmt = cf.number_format((l.spec.get("legend") or {}).get("format")).fmt
+    block = lg.proportional_block(l.spec | {"title": l.title}, t, list(vals), radius_mm or (lambda v: max(MIN_SYMBOL_MM / 2, dmax / 2 * (v / vmax) ** 0.5)),
+                                  lambda v: fmt(v, 0 if float(v).is_integer() else 2), l.fill)
+    import map_emphasis
+    if map_emphasis.OPACITY.get(getattr(l, "emphasis", "primary"), 1.0) < 1:
+        block["key_opacity"] = map_emphasis.OPACITY[l.emphasis]
+    return block
 
 
 HIGHLIGHT_OUTLINE_MM = 0.6      # 5.20.0: the outline that lifts highlighted areas of a classed map
@@ -1356,7 +1387,7 @@ def highlight_groups(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: li
             # 5.20.0 (run day 2, item 5): the highlighted areas lifted by an outline in the label ink, over the rest, in their class colours
             c.stroke, c.edge_in_fill = plan.tokens["label"], False
             c.stroke_w_mm = max(float(l.stroke_w_mm or 0.0) * 2, HIGHLIGHT_OUTLINE_MM)
-            c.symbol["stroke_width"] = c.stroke_w_mm / 0.3528       # an edge asked for: not thinned with dense features
+            c.symbol["stroke_width"] = c.stroke_w_mm / mp.PT_MM       # an edge asked for: not thinned with dense features
         elif rest:
             c.id = f"{l.id}--rest"
             if how.get("neutral"):
@@ -1371,7 +1402,7 @@ def highlight_groups(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: li
         else:
             k = map_look.HIGHLIGHT_SIZE
             if l.kind == "point" and l.role != "proportional":
-                c.symbol["_size_mm"] = (float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * 0.3528) * k
+                c.symbol["_size_mm"] = (float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM) * k
             elif l.kind == "line":
                 c.stroke_w_mm = l.stroke_w_mm * k
                 if l.symbol.get("_widths"):
@@ -2316,19 +2347,9 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     classified = {l.id: l.cls for l in plan.layers if l.cls is not None}
     for l in plan.layers:
         if l.role == "proportional" and l.legend_block is None and (l.spec.get("legend") or {}).get("include", True) is not False:
-            vals = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
-            vals = vals[np.isfinite(vals) & (vals > 0)]
-            if len(vals):
-                dmax = float(l.symbol.get("max_size", 14)) * 0.3528
-                vmax = float(vals.max())
-                shared = prop_shared_scale(plan, l)
-                if shared:
-                    vmax, dmax = shared
-                fmt = cf.number_format((l.spec.get("legend") or {}).get("format")).fmt
-                l.legend_block = lg.proportional_block(l.spec | {"title": l.title}, t, list(vals), lambda v: max(MIN_SYMBOL_MM / 2, dmax / 2 * (v / vmax) ** 0.5), lambda v: fmt(v, 0 if float(v).is_integer() else 2), l.fill)
-                import map_emphasis
-                if map_emphasis.OPACITY.get(getattr(l, "emphasis", "primary"), 1.0) < 1:
-                    l.legend_block["key_opacity"] = map_emphasis.OPACITY[l.emphasis]
+            pk = proportional_key(plan, l, t)
+            if pk is not None:
+                l.legend_block = pk
                 blocks.append(l.legend_block)
         if l.role == "charts" and getattr(l, "chart", None) is not None and l.legend_block in blocks:
             import chart_symbols                                    # 5.23.0 (map-types spec T2): the key's size half, after the parts
@@ -2401,12 +2422,13 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
             findings.append(f("MAP-CART-005", "INFO", f"the legend is off; the key of {', '.join(sorted(carried))} is carried by a figure on the map"))
 
     # ---- confidentiality
-    conf = [l.id for l in plan.layers if l.confidentiality == "client-confidential"]
-    banner_on = on("confidentiality_banner", "auto")
-    banner_on = bool(conf) if banner_on == "auto" else bool(banner_on)
-    banner_h = 6.0 if banner_on else 0.0
-    if conf and not banner_on:
-        findings.append(f("MAP-LIC-007", "BLOCK", f"layer(s) {', '.join(conf)} are client-confidential but the confidentiality banner is off"))
+    # 5.24.0 (spec one-contract W6; audit PAR-01): the banner was drawn for client-confidential layers only, so an internal or
+    # restricted-license layer printed as if public; which classes carry a banner is read from the one table (confidentiality.py)
+    banner_, conf, banner_off = cfd.banner_state(plan, els, t)
+    banner_on = banner_ is not None
+    banner_h = BANNER_H_MM if banner_on else 0.0
+    if banner_off:
+        findings.append(f("MAP-LIC-007", "BLOCK", cfd.off_message(plan, conf)))
 
     # ---- inset (independent of the main frame)
     inset_cfg = els.get("inset_map") or {}
@@ -3101,7 +3123,8 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
         ov.append(co_svg)
     if "inset" in placed and inset:
         r = placed["inset"]["rect"]
-        ov.append(draw_inset(inset, r.x0, r.y0, t, frame.visible, float(fonts["label"]), highlight=inset_cfg.get("highlight") or {}))
+        ov.append(draw_inset(inset, r.x0, r.y0, t, frame.visible, float(fonts["label"]), highlight=inset_cfg.get("highlight") or {},
+                             min_pt=lo.MIN_FONT_PT.get(tpl.get("kind"), 5.0)))
     if "north" in placed:
         r = placed["north"]["rect"]
         if na_style == "compass-rose":                 # 1.4.0 (R2-ORN): 8 or 16 points, in the pack's ink
@@ -3117,11 +3140,13 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
                                     style=sb_style, lead_mm=float(rep.get("scale_lead_mm") or 0.0))
         ov.append(svg_)
     if banner_on:
-        txt = (els.get("confidentiality_banner") or {}).get("text") or "CLIENT CONFIDENTIAL"
-        fill = t["status"]["danger"]
-        tcol = cf.text_on(fill, t["label"], t["background"])
-        ov.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, banner_h, fill, "none"))
-        ov.append(sd.text(map_rect.x0 + map_rect.w / 2, map_rect.y0 + banner_h / 2 + fonts["banner"] * PT * 0.35, txt, fonts["banner"], tcol, weight=700, anchor="middle"))
+        # 5.24.0 (audit PAR-15): the banner's default text was written here, in the page and in the QGIS layout; its text, colour token and
+        # ink come from confidentiality.banner_state, the same for every medium
+        bn = cfd.banner_state(plan, els, t)[0]
+        ov.append(f'<g class="gm-conf-banner" data-class="{sd.esc(bn["class"])}">')
+        ov.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, banner_h, bn["fill"], "none"))
+        ov.append(sd.text(map_rect.x0 + map_rect.w / 2, map_rect.y0 + banner_h / 2 + fonts["banner"] * PT * 0.35, bn["text"], fonts["banner"], bn["ink"], weight=700, anchor="middle"))
+        ov.append("</g>")
     body += ov
     return body,
 
@@ -3483,7 +3508,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             elif str(l.symbol.get("shape", "")).lower() == "none":
                 d = 0.0
             else:
-                d = float(l.symbol.get("size", 3)) * 0.3528 / 2
+                d = float(l.symbol.get("size", 3)) * mp.PT_MM / 2
             sizes = getattr(l, "_drawn_sizes", None)
             sizes = sizes if (l.role == "proportional" and sizes is not None and len(sizes) == len(gp)) else None
             idx, vals = labelled(gp, np.where(vis)[0])
@@ -4597,7 +4622,7 @@ def _parallel_lines(plan, l, frame, rep):
         idx = np.where(assigned == ci)[0]
         if len(idx):
             order.append(vals[int(idx[0])])
-    gap_mm = float(l.symbol.get("parallel_gap", 0.0)) * 0.3528
+    gap_mm = float(l.symbol.get("parallel_gap", 0.0)) * mp.PT_MM
     tol = l.symbol.get("parallel_tolerance")
     out, info = pl.offset(l.gdf, l.value_field, order, 1.0 / frame.scale, float(l.stroke_w_mm), gap_mm, float(tol) if tol is not None else None)
     l._parallel_cache = (key, out)
@@ -5334,7 +5359,10 @@ INSET_HALO_MM = 0.7
 INSET_COLORS = ("emphasis", "danger", "warning", "label")
 
 
-def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None = None, label_pt: float = 7.0, highlight: dict | None = None) -> str:
+def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None = None, label_pt: float = 7.0, highlight: dict | None = None,
+               min_pt: float = 5.0) -> str:
+    """5.24.0 (data/limits.yaml text_min_pt): `min_pt` is the sheet's own floor for text (10 pt on a slide or a social square): the
+    locator's names are set a little under the map's labels and shrunk to find room, never under it."""
     """The locator. Everything is cut at the locator's own rectangle with a real clipPath (a CSS `clip-path: inset(0)` on a group clips to the
     group's own bounding box, which is no clip at all, and let the context layer spill out of the frame)."""
     w, h = inset["w"], inset["h"]
@@ -5393,10 +5421,10 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
     lab = inset.get("label")
     lab_rect = None
     if lab:                                                             # the state name in small capitals, when it fits and misses the box
-        pt = max(5.5, label_pt - 1.0)
+        pt = max(5.5, min_pt, label_pt - 1.0)
         # 5.23.0 (cold reads: "the inset's boundary strikes through MARICOPA COUNTY", "it runs to the inset edge"): a name that finds no
         # place clear of the lines and the frame is tried a little smaller (to 70 percent, never under 5 pt) before the line is broken under it
-        tries = [(p_, _inset_spots(inset, lab, p_, w, h, box_rect)) for p_ in sorted({max(5.0, pt * f_) for f_ in (1.0, 0.9, 0.8, 0.7)}, reverse=True)]
+        tries = [(p_, _inset_spots(inset, lab, p_, w, h, box_rect)) for p_ in sorted({max(5.0, min_pt, pt * f_) for f_ in (1.0, 0.9, 0.8, 0.7)}, reverse=True)]
         pt, (ok, inside, clear, track) = next(((p_, r_) for p_, r_ in tries if any(r_[2])), None) or \
             next(((p_, r_) for p_, r_ in tries if r_[0]), tries[0])
         pick = (next((c for c, i, k in zip(ok, inside, clear, strict=True) if i and k), None)
@@ -5412,7 +5440,7 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
     taken_i = ([box_rect.grown(0.6)] if box_rect else []) + ([lab_rect.grown(0.6)] if lab_rect else [])
     if inset.get("cities") or inset.get("state_name") or inset.get("mapped_city"):
         # 5.6.0 (Q-11): a metro locator names its state (in the corner, small capitals) and one or two cities, each a dot and its name
-        cpt = max(5.0, label_pt - 1.5)
+        cpt = max(5.0, min_pt, label_pt - 1.5)
         ch = cpt * PT
         for c in inset.get("cities") or []:
             cw = tm.width_mm(c["name"], cpt, 400)
@@ -5443,7 +5471,7 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
                 break
         sn = inset.get("state_name")
         if sn:
-            sp = max(5.0, label_pt - 1.5)
+            sp = max(5.0, min_pt, label_pt - 1.5)
             tr_ = sp * PT * 0.12
             txt = mp.upper_name(sn)
             sw = tm.width_mm(txt, sp, 500) + tr_ * max(len(txt) - 1, 0)
@@ -5665,8 +5693,42 @@ def draw_title(plan: mp.Plan, tpl: dict, fonts: dict, findings: list) -> tuple[s
 
 
 def source_lines(plan: mp.Plan) -> list[str]:
-    import provenance
-    return provenance.source_lines(plan)
+    import credits                       # 5.24.0 (audit PAR-09): the one detailed writer, which credits a context layer's source
+    return credits.detailed(plan)
+
+
+PAGE_PROJECTION = "Web Mercator"          # what a web page's interactive map is drawn in, whatever the print map's projection
+
+
+def small_print(plan: mp.Plan, els: dict | None = None, medium: str = "print") -> list[str]:
+    """The small print under the source lines, in the print footer's order: the projection note (elements.crs_note), the disclaimer
+    (elements.disclaimer) and the brand's trademark line (elements.trademark_line). 5.24.0 (spec one-contract W6; audit PAR-07): these
+    lines were composed in the print footer and again in the QGIS layout, and the web page kept the trademark line only, so a disclaimer
+    ("Planning use only; not a survey.") never reached a page. One list for the print footer, the page's Notes and the QGIS layout.
+    `medium: page` words the projection note for a page: its interactive map is in Web Mercator, and it says so beside the print map's
+    projection (a page that claimed the print projection would be wrong)."""
+    els = els if els is not None else (plan.spec.get("elements") or {})
+    lines: list[str] = []
+    if (els.get("crs_note") or {}).get("on", False):
+        name = plan.crs_info["name"]
+        lines.append(f"Projection: {PAGE_PROJECTION} on this page; {name} on the print map." if medium == "page" else f"Projection: {name}.")
+    disc = els.get("disclaimer") or {}
+    if disc.get("on") and disc.get("text"):
+        lines.append(str(disc["text"]))
+    tm_line = plan.pack["pack"].get("trademark_line")
+    if tm_line and (els.get("trademark_line") or {}).get("on", "auto") in ("auto", True):
+        lines.append(tm_line)
+    return lines
+
+
+def date_stamp_text(plan: mp.Plan, els: dict | None = None) -> str | None:
+    """The date stamp's line ("Map produced December 9, 2026" in the map's locale, or elements.date_stamp.text), None when the stamp is
+    off. 5.24.0 (audit PAR-20): the sentence was written out five times (twice here, in the page, the QGIS layout and the sheet)."""
+    els = els if els is not None else (plan.spec.get("elements") or {})
+    ds = els.get("date_stamp") or {}
+    if not ds.get("on", True):
+        return None
+    return ds.get("text") if ds.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(plan, today())}"
 
 
 def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: list, conf: list, logo_in_map: bool = False) -> tuple[str, dict]:
@@ -5682,7 +5744,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     if logo_on and not logo_in_map:
         logo_svg, logo_w = logo_markup(plan, t["background"], 0, 0, logo_h)
     ds0 = els.get("date_stamp") or {}
-    date_txt = ds0.get("text") if ds0.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(plan, today())}"
+    date_txt = date_stamp_text(plan, dict(els, date_stamp=dict(ds0, on=True)))      # its width is measured whether or not it is drawn
     classic = getattr(plan, "look", "classic") == "classic"
     # 0.19.0: the date stamp's width is kept free in every case (0.18 kept it only with the logo in the map, so with the logo in the footer a long
     # source note ran under the date); classic keeps the 0.16 arithmetic
@@ -5724,15 +5786,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
         if kept:
             lines += kept
             findings.append(f("MAP-LIC-010", "INFO", f"the source note is off; {len(kept)} credit line(s) the data's or basemap's terms require are still printed"))
-    if (els.get("crs_note") or {}).get("on", False):
-        lines.append(f"Projection: {plan.crs_info['name']}.")
-    disc = els.get("disclaimer") or {}
-    if disc.get("on") and disc.get("text"):
-        lines.append(str(disc["text"]))
-    tm_line = plan.pack["pack"].get("trademark_line")
-    tm_on = (els.get("trademark_line") or {}).get("on", "auto")
-    if tm_line and tm_on in ("auto", True):
-        lines.append(tm_line)
+    lines += small_print(plan, els)              # 5.24.0 (audit PAR-07): the projection note, the disclaimer and the trademark line, one list
     # fit the notes: wrap, shrink to the floor, then report
     npt0 = npt
 
@@ -5796,7 +5850,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     ds = els.get("date_stamp") or {}
     aso = None
     if ds.get("on", True):
-        txt = ds.get("text") if ds.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(plan, today())}"
+        txt = date_stamp_text(plan, els)
         out.append(sd.text(r.x1, ry + npt * PT * 0.95, txt, npt, t["label"], anchor="end", num_cls=True))
         aso, aso_fs = mex.data_as_of_text(plan, ds)             # 0.15.0: "Data as of" under the date when the data changes over time
         findings += aso_fs
@@ -5806,7 +5860,9 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
         findings.append(f("MAP-CART-028", "WARN", "the date stamp is off but the map has layers that change over time; turn it on so the map says how current it is"))
     out.append("</g>")
     right_h = (logo_h + 1.5 if logo_svg else 0.0) + (npt * PT * 1.25 if ds.get("on", True) else 0.0) + (tm.line_height_mm(npt) if aso else 0.0)
-    return "".join(out), {"note_pt": npt, "lines": len(wrapped), "logo": bool(logo_svg) or (logo_on and logo_in_map),
+    # 5.24.0 (audit PAR-09): "text" is the notes as printed, before wrapping: the page's About tab says "credited on the printed map" only
+    # of what is in it, and the parity check reads it
+    return "".join(out), {"note_pt": npt, "lines": len(wrapped), "text": list(lines), "logo": bool(logo_svg) or (logo_on and logo_in_map),
                           **({"provider_logos": [lg["file"] for _, lg in plogos]} if plogos else {}),
                           **({"source_note_style": style, "source_lines_before": lines_before,
                               "source_lines_after": sum(len(tm.wrap(ln, left_w, npt, 400)) for ln in lines[:1])} if lines_before is not None else {}),

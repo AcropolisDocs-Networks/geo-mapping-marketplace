@@ -215,6 +215,12 @@ def _render_one(k: int, sp: Path, size: str, work: Path, brand: str | None) -> t
     import terms_register as tr
     info["records"] = obj.get("records") or []
     info["shown"] = tr.svg_shown(obj["rendered"].svg)
+    # 5.24.0 (spec one-contract W5): what the video's record keeps of each frame's build: the ledger of the checks that ran, the brand
+    # and the style pack (the overlay's words are set in the pack's faces)
+    info["checks"] = res.get("checks") or {}
+    info["brand"] = obj["plan"].brand
+    st_ = getattr(obj["plan"], "style", None)
+    info["style"] = getattr(st_, "id", None)
     png = Path(next(f for f in res["files"] if f.endswith(".png"))).read_bytes()
     return fit_frame(png, *cfg["px"], _rgb(tokens["background"])), info
 
@@ -285,7 +291,10 @@ def frame_key(sp: Path, size: str, brand: str | None) -> str:
     import hashlib
     spec = _frame_spec(sp, size, brand)
     files = _files_named(spec, [sp.parent, Path.cwd()], {})
-    blob = json.dumps({"spec": spec, "size": size, "brand": brand, "files": files, "code": code_id()}, sort_keys=True, default=str)
+    # 5.24.0 (audit RM-06): the standing rules' mode is part of what a frame is drawn from: a frame kept from a run that only reported
+    # the deviations is not the frame a job's build draws (a default put back), so it is drawn again
+    import policy
+    blob = json.dumps({"spec": spec, "size": size, "brand": brand, "files": files, "code": code_id(), "rules": policy.mode()}, sort_keys=True, default=str)
     return hashlib.blake2b(blob.encode("utf-8"), digest_size=16).hexdigest()
 
 
@@ -718,13 +727,24 @@ def load_timeline_chart(timeline, specs: list[Path], meta: dict) -> tuple[dict |
     return ch, cur, notes
 
 
-def paint_overlay_frames(frames, tl: dict, hold: float, tokens: dict, fr: dict, extra_avoid=None) -> tuple[list, list[dict]]:
+def _style_of(pack_id):
+    """The style pack a frame was drawn in, by its id (None for the default pack or one that cannot be read: the brand's Inter)."""
+    if not pack_id or pack_id == "default":
+        return None
+    try:
+        import map_style
+        return map_style.load(str(pack_id))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def paint_overlay_frames(frames, tl: dict, hold: float, tokens: dict, fr: dict, extra_avoid=None, style=None) -> tuple[list, list[dict]]:
     """5.10.0: the timeline's story line and counters on each period's frame (period k at k x hold), inside the map frame and clear of its
-    elements and the chart."""
+    elements and the chart. 5.24.0 (audit PAR-13): in the style pack's title face, Inter where the pack keeps it."""
     import events_anim as ev
     import flythrough as fl
     import timeline as tlm
-    font = str(fl._inter_ttf(600))
+    font = str(fl.face_ttf(style, "title", 600))
     rect = fr.get("rect_px")
     ppm = fr.get("ppm") or 1.0
     avoid = ev.frame_avoid(fr.get("report"), ppm, frames[0].size, {}) + list(extra_avoid or [])
@@ -742,12 +762,13 @@ def paint_overlay_frames(frames, tl: dict, hold: float, tokens: dict, fr: dict, 
     return out, fs
 
 
-def paint_chart_frames(frames, chart: dict, cur: list[int], tokens: dict, fr: dict) -> tuple[list, list[dict]]:
-    """5.8.0: the chart panel on each period's frame (the period's row current), kept inside the map frame and clear of its elements."""
+def paint_chart_frames(frames, chart: dict, cur: list[int], tokens: dict, fr: dict, style=None) -> tuple[list, list[dict]]:
+    """5.8.0: the chart panel on each period's frame (the period's row current), kept inside the map frame and clear of its elements.
+    5.24.0 (audit PAR-13): in the style pack's body face, Inter where the pack keeps it."""
     import events_anim as ev
     import flythrough as fl
     import heat_anim as ha
-    font = str(fl._inter_ttf(600))
+    font = str(fl.face_ttf(style, "body", 600))
     rect = fr.get("rect_px")
     avoid = ev.frame_avoid(fr.get("report"), fr.get("ppm") or 1.0, frames[0].size, {})
     out, findings, outside = [], [], None
@@ -764,14 +785,34 @@ def paint_chart_frames(frames, chart: dict, cur: list[int], tokens: dict, fr: di
     return out, findings
 
 
-def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "mp4"), hold: float = 1.0, last_hold: float = 3.0, brand: str | None = None,
-            stem: str | None = None, timeline=None, jobs=1, fresh: bool = False, frames_dir=None, progress=None, fade: float = 0.0) -> dict:
+def animate(atlas_dir, out_dir, *, spec_path=None, **kw) -> dict:
+    """The time-lapse (see _animate) as a deliverable of kind video.timelapse. 5.24.0 (spec one-contract W2, W4, W5): `spec_path` is the
+    MapSpec the atlas was made from, when the caller knows it (a raster series does; an atlas folder's own atlas.json may say); its job's
+    rules hold for every frame, and the video's record is written by deliver.finish."""
+    import made
+    if spec_path is None:
+        try:
+            meta_ = json.loads((atlas_folder(atlas_dir) / "atlas.json").read_text(encoding="utf-8"))
+            cand = meta_.get("spec") or meta_.get("mapspec")
+            spec_path = cand if cand and Path(str(cand)).is_file() else None
+        except (OSError, ValueError):
+            spec_path = None
+    with made.job_rules(spec_path):
+        return _animate(atlas_dir, out_dir, spec_path=spec_path, **kw)
+
+
+def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "mp4"), hold: float = 1.0, last_hold: float = 3.0, brand: str | None = None,
+             stem: str | None = None, timeline=None, jobs=1, fresh: bool = False, frames_dir=None, progress=None, fade: float = 0.0,
+             spec_path=None) -> dict:
     """Frames for every period at every size, then the GIF and the MP4 per size, each read back by the output lint. 5.8.0: `timeline` (a
     path, a YAML string or a dict) with a chart: the chart drawn on every frame. 5.9.0: the frames are kept in `frames_dir` (default
     OUT/.frames/<size>) and read back on the next run when nothing they are drawn from changed; `jobs` draws them in parallel, `fresh`
     draws every frame again."""
+    import deliver
+    import made
     import map_brand
     import output_lint
+    checks = deliver.Checks()
     atlas_dir, out_dir = atlas_folder(atlas_dir), Path(out_dir)
     formats = [f for f in formats if f in ("gif", "mp4")] or ["gif"]
     if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):
@@ -783,7 +824,11 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
     sizes = check_sizes(sizes)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = stem or str(meta.get("base_id") or atlas_dir.name.replace("-atlas", ""))
+    # 5.24.0 (audit PS-23): the rules on the MapSpec the frames are drawn from (the atlas's base MapSpec when it is known, else the first
+    # period's own): its deviations and what a job's build puts back are the video's
+    pol = made.rules_of(spec_path or specs[0])
     rep = {"periods": len(specs), "sizes": sizes, "files": [], "findings": rs_.fit_findings(spec0, sizes), "notes": list(size_notes)}
+    seq_n = len(rep["findings"])
     chart, chart_cur, tl_over, cnotes = load_timeline(timeline, specs, meta, hold, last_hold)
     rep["notes"] += cnotes
     if chart:
@@ -807,14 +852,19 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
             seen.setdefault("records", []).extend(i.get("records") or [])
             seen.setdefault("shown", []).append(i.get("shown") or "")
             rep["findings"] += i.get("findings") or []
+            made.take_ledger(checks, i)
+            seen.setdefault("brand", i.get("brand"))
+        style_ = _style_of(next((i.get("style") for i in infos if i.get("style")), None))
         cboxes = []
         if chart:
-            frames, cfs = paint_chart_frames(frames, chart, chart_cur, tokens, fr_)
+            frames, cfs = paint_chart_frames(frames, chart, chart_cur, tokens, fr_, style=style_)
             cboxes = list(getattr(paint_chart_frames, "last_boxes", []) or [])
             rep["findings"] += [{**f_, "message": f"[{size}] {f_['message']}"} for f_ in cfs]
+            seq_n += len(cfs)
         if tl_over:
-            frames, ofs = paint_overlay_frames(frames, tl_over, hold, tokens, fr_, extra_avoid=[b_ for b_ in cboxes[:1] if b_])
+            frames, ofs = paint_overlay_frames(frames, tl_over, hold, tokens, fr_, extra_avoid=[b_ for b_ in cboxes[:1] if b_], style=style_)
             rep["findings"] += [{**f_, "message": f"[{size}] {f_['message']}"} for f_ in ofs]
+            seq_n += len(ofs)
         raw = [f.copy() for f in frames]
         frames = [progress_bar(f, i, len(frames), tokens, BAR_PX[size], rect=bar_rect) for i, f in enumerate(frames)]
         slug_ = brand or gc.load_mapspec(specs[0]).get("brand")
@@ -825,7 +875,8 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
             p = out_dir / f"{stem}_{size}_{w}x{h}.gif"
             g = write_gif(frames, p, hold, last_hold, comment, fade=fade)
             rep["files"].append(g)
-            rep["findings"] += output_lint.check_gif(str(p), (w, h), g["frames"], hold, last_hold, durations_ms=g["durations_ms"])
+            rep["findings"] += made.file_checks(p, checks=checks, own=lambda p=p, g=g, w=w, h=h: output_lint.check_gif(
+                str(p), (w, h), g["frames"], hold, last_hold, durations_ms=g["durations_ms"]))
         if "mp4" in formats:
             p = out_dir / f"{stem}_{size}_{w}x{h}.mp4"
             try:
@@ -834,7 +885,7 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
                                                             "copyright": props.get("Author", ""), "artist": props.get("Author", "")},
                               bar={"px": BAR_PX[size], "ink": tokens["neutral_ramp"][-1], "rect": bar_rect}, fade=fade)
                 rep["files"].append(m)
-                rep["findings"] += output_lint.check_mp4(str(p), (w, h), hold * (len(frames) - 1) + last_hold)
+                rep["findings"] += made.file_checks(p, checks=checks, size_px=(w, h), seconds=hold * (len(frames) - 1) + last_hold)
                 pm_ = [x.get("label") if isinstance(x, dict) else x for x in (meta.get("periods") or [])]
                 write_holds(p, [str(pm_[i] if i < len(pm_) and pm_[i] is not None else i + 1) for i in range(len(frames))],
                             [hold] * (len(frames) - 1) + [last_hold], fade)
@@ -844,19 +895,40 @@ def animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "m
                     rep["findings"].append({"id": "MAP-OUT-013", "severity": "WARN", "message": str(ex), "detail": None})
                 else:
                     raise
-    if rep["files"] and seen.get("records"):            # 1.3.0 (R1-TERMS): the video's credits are the frames' own source notes
-        import terms_register as tr
-        aud = None
-        for sp_ in specs[:1]:                           # 5.21.5 (TODO, left by 5.20.0): the frames' audience, so an internal video says so
-            try:
-                aud = (gc.load_yaml(sp_) or {}).get("audience")
-            except Exception:  # noqa: BLE001 - a spec that cannot be read again: no audience
-                aud = None
-        tdoc, tfs, tfiles = tr.for_deliverable(out_dir, seen["records"], deliverable="video", stem=stem, outputs={"video": " ".join(seen["shown"])},
-                                               title=str(meta.get("title") or stem), audience=aud)
-        rep["findings"] += tfs
-        rep["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
-    rep["blocked"] = any(f["severity"] == "BLOCK" for f in rep["findings"])
+    # 5.24.0 (spec one-contract W2, W5; audits L-14, BLD-14, RM-19): the time-lapse finishes through the shared contract. The frames
+    # against each other (a frame that leaves the map a strip, an overlay outside the map frame) are the `sequence` family; the
+    # timeline's words go through the text and voice rules; the terms register (1.3.0, R1-TERMS: the video's credits are the frames' own
+    # source notes) and now the provenance record are written beside the files; one result record; the job told once
+    checks.ran("sequence", seq_n)
+    said = []
+    if chart:
+        said += [str(chart.get("title") or "")] + [str(r_.get("label") or "") for r_ in chart.get("rows") or []]
+    if tl_over:
+        said += [str(r_.get("line") or "") for r_ in tl_over.get("story") or []] + [str(c_.get("text") or "") for c_ in tl_over.get("counters") or []]
+    rep["findings"] += made.words({"captions": [x for x in said if x.strip()]}, seen.get("brand") or brand or spec0.get("brand"), checks=checks)
+    aud = None
+    for sp_ in specs[:1]:                               # 5.21.5 (TODO, left by 5.20.0): the frames' audience, so an internal video says so
+        try:
+            aud = (gc.load_yaml(sp_) or {}).get("audience")
+        except Exception:  # noqa: BLE001 - a spec that cannot be read again: no audience
+            aud = None
+    paths = [f["path"] for f in rep["files"]]
+    side = {"terms": None, "provenance": None, "findings": []}
+    if paths:
+        side = made.beside(out_dir, stem, records=seen.get("records"), shown=" ".join(seen.get("shown") or []), deliverable="video",
+                           title=str(meta.get("title") or stem), audience=aud, checks=checks,
+                           more={"map_id": meta.get("base_id") or stem, **({"audience": str(aud)} if aud else {})})
+        rep["findings"] += side["findings"]
+        if side["terms"]:
+            rep["terms"] = side["terms"]
+        if side["provenance"]:
+            rep["provenance"] = side["provenance"]
+    res = made.finish("video.timelapse", stem=stem, out_dir=out_dir, files=paths, findings=rep["findings"], checks=checks, spec_path=spec_path, pol=pol,
+                      extra={"id": meta.get("base_id") or stem, "brand": seen.get("brand") or brand, "provenance": side["provenance"], "terms": side["terms"],
+                             "periods": len(specs), "sizes": list(sizes), "atlas": str(atlas_dir)},
+                      why_skipped="not run by the time-lapse for these files", tool="animate")
+    made.into_report(rep, res)
+    rep["_record"] = res
     return rep
 
 
@@ -873,15 +945,19 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", default="auto", help="5.9.0: frames drawn at once (worker processes), or auto (one per core but one, at most 4)")
     ap.add_argument("--fresh", action="store_true", help="5.9.0: draw every frame again, not the kept ones")
     ap.add_argument("--fade", type=float, default=0.0, help="5.10.0: seconds each period dissolves into the next (0: a cut)")
+    ap.add_argument("--spec", help="5.24.0: the MapSpec the atlas was built from (the road's job MapSpec): its job's rules hold for every "
+                                   "frame and the video is recorded against that job")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     try:
         r = animate(a.atlas, a.out, sizes=[s.strip() for s in a.sizes.split(",") if s.strip()], formats=[s.strip() for s in a.formats.split(",") if s.strip()],
                     hold=a.hold, last_hold=a.last_hold, brand=a.brand, timeline=a.timeline, jobs=a.jobs, fresh=a.fresh, fade=a.fade,
-                    progress=lambda m: print(m, file=sys.stderr, flush=True))
+                    progress=lambda m: print(m, file=sys.stderr, flush=True), spec_path=a.spec)
     except AnimateError as ex:
         print(f"animate: {ex}", file=sys.stderr)
         return gc.EXIT_USAGE
-    print(json.dumps(r, indent=2, default=str))
+    made.say(r, r.get("_record"), digest=a.digest)
     return gc.EXIT_LINT if r["blocked"] else gc.EXIT_OK
 
 

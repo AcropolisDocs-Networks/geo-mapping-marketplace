@@ -618,7 +618,8 @@ def source_layer(src: dict, base: Path, bbox_wgs=None):
 # ---------------------------------------------------------------------------------------------------------------- CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("op", choices=["plan", "fetch", "history"])
+    ap.add_argument("op", choices=["plan", "fetch", "history"],
+                    help="plan: the query and its cost; fetch: one GET at once (the data server's osm_fetch asks confirm=true first); history: the edit history of the area (counts, born, snapshot, users)")
     ap.add_argument("hop", nargs="?", choices=["counts", "born", "snapshot", "users"])
     ap.add_argument("--tags", action="append", default=[])
     ap.add_argument("--query-file")

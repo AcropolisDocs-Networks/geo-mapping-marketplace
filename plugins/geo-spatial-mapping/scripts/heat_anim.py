@@ -391,10 +391,11 @@ def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> 
     return sorted(keep)
 
 
-def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=None, ramp=None, frame=None):
+def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=None, ramp=None, frame=None, current: int | None = None):
     """The chart panel on a frame: bars (the current row in the emphasis colour, the others lighter), the line on its own axis with a dot on
     the current row, the row labels, the two series' names, and the heat key (Fewer, More) when `ramp` is given; or (5.5.0) a profile along
-    the flow with its marker at the flow's front. -> (image, panel rect)."""
+    the flow with its marker at the flow's front. -> (image, panel rect). 5.24.0 (audit PAR-13): `current` is the current row when the
+    caller knows it by something other than the rows' start times (a camera tour: the row of the view the camera is at; -1: no row)."""
     from PIL import Image, ImageDraw
     W, H = img.size
     k, f_s, f_t = _fonts(font_path, H, ch)
@@ -429,7 +430,7 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
         return im.convert("RGB"), [x0, y0, x0 + pw, y0 + ph]
     rows = ch["rows"]
     n = len(rows)
-    cur = chart_current(ch, t)
+    cur = chart_current(ch, t) if current is None else int(current)
     bmax = max(r["bar"] for r in rows) or 1.0
     axis_w = 0
     if ch.get("y_axis"):
@@ -475,15 +476,16 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
         d.text((boxes[i][0], ly), labs[i], font=f_s, fill=(*ink, 255 if i == cur else 170))
     if len(pts) >= 2:
         d.line(pts, fill=(*danger, 255), width=max(2, int(2 * k)))
-    if pts and rows[cur]["line"] is not None:
+    if pts and 0 <= cur < n and rows[cur]["line"] is not None:
         cx, cy = pts[min(cur, len(pts) - 1)]
         rr = max(3, int(3.5 * k))
         d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(*danger, 255), outline=(*bg, 255))
-    vals = ch["bar_format"].format(rows[cur]["bar"]) + (("  ·  " + ch["line_format"].format(rows[cur]["line"])) if rows[cur]["line"] is not None else "")
-    if ch.get("value_label"):
-        vals = f"{ch['value_label']}: {vals}"
-    tw = d.textlength(vals, font=f_s)
-    d.text((x0 + pw - pad - tw, y0 + pad), vals, font=f_s, fill=(*ink, 255))
+    if 0 <= cur < n:                                    # 5.24.0: with no current row (a tour between its charted views) no value is printed
+        vals = ch["bar_format"].format(rows[cur]["bar"]) + (("  ·  " + ch["line_format"].format(rows[cur]["line"])) if rows[cur]["line"] is not None else "")
+        if ch.get("value_label"):
+            vals = f"{ch['value_label']}: {vals}"
+        tw = d.textlength(vals, font=f_s)
+        d.text((x0 + pw - pad - tw, y0 + pad), vals, font=f_s, fill=(*ink, 255))
     if key_h:
         ky = y0 + ph - pad - int(f_s.size * 1.1)
         lw = d.textlength("Fewer", font=f_s)

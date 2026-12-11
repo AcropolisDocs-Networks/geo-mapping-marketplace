@@ -140,8 +140,12 @@ def effective(lic: dict, ack: dict | None) -> dict:
 
 
 def uses_needed(audience: str, *, commercial: bool = False, redistribute: bool = False) -> list[str]:
+    """The uses a map needs the person's licence to cover. 5.24.0 (audit R-17): the audience is read by the one test
+    (ref_select.is_public), so `any` needs publication as `external` does. `commercial` and `redistribute` are for a deliverable that
+    is sold or carries the data itself; the terms register reads the person's answers for those (audit R-16)."""
+    import ref_select
     need = ["internal"]
-    if audience in ("external", "regulatory"):
+    if ref_select.is_public(audience):
         need.append("publication")
     if commercial:
         need.append("commercial")

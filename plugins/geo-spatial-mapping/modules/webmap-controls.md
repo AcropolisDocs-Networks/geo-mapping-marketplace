@@ -55,7 +55,7 @@ The frame has one design on both engines and both themes. **Map first, panel sec
 `webmap.story` adds `cards: compact | full` (compact: the active chapter expanded, the others one line), `navigation: buttons | scroll | both`
 (scroll: a chapter becomes active when its card crosses 35% of the panel), `follow_time` (playing the slider activates the chapter whose period
 it reaches) and `print_pictures: on | off | first` (each chapter's picture in the print view is about 1.3 MB on a 3D page). A chapter's `time`
-is a value or a label and the value wins (`time: 6` is the period holding 6); `time_index:` names a period by its index. A chapter may name the
+is a value or a label and the value wins (a chapter's `time` of 6 is the period holding 6); `time_index:` names a period by its index. A chapter may name the
 relief by its spec id.
 
 `layers[].name` is the layer's name in the Layers tab. Without it: the legend label (a one-item legend block), the legend title when no other
@@ -68,12 +68,12 @@ They still work; each raises MAP-SPEC-008 (INFO, "moved to webmap.frame").
 | 1.0.x | 1.1.0 |
 |---|---|
 | `title_panel: false` | `frame.panel.show: off`, `title_chip: off` |
-| `legend: false` | the Legend tab is left out |
+| `webmap.controls.legend: false` | the Legend tab is left out |
 | `layer_switcher`, `basemap_switcher` | the Layers tab (a background list when `webmap.basemaps` names more than one) |
 | `opacity` | in each layer's ⋯ menu; pictures (raster, relief) and buildings keep the slider in the row |
 | `popups`, `scale`, `search`, `fullscreen`, `compass` | `frame.popups`, `frame.scale_bar`, `frame.search`, `frame.controls.*` |
 | `data_download`, `print_view`, `export_image`, `measure`, `share_state_in_url` | `frame.tools` |
-| `time_slider` | `frame.playback.show` (`time.play: false` is `mode: slider`) |
+| `time_slider` | `frame.playback.show` (`webmap.time.play: false` is `mode: slider`) |
 | `logo: false` | `frame.brand.show: off` with that reason |
 | `error_banners`, `cluster`, `compare` | unchanged |
 

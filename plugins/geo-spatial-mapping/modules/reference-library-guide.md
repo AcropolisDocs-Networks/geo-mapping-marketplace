@@ -64,7 +64,8 @@ kept so the id is never reused). `blocked` is for a source whose terms forbid us
    own key is checked with `/geo-spatial-mapping:map-credentials check --probe` on first use.
 4. Facets use only `tags.yaml` words; use_when and avoid_when are decisions, not descriptions.
 5. `rev` raised, a changelog line written, `reviewed_on` today, `verify_by` within the cadence.
-6. `library_lint.py` passes; `ref_release.py` bumps LIBRARY_VERSION and the CHANGELOG.
+6. `library_lint.py` passes. The release itself (LIBRARY_VERSION and the CHANGELOG) is the owner's step in the plugin's source tree
+   (`tools/ref_release.py`, which is not in the installed plugin).
 
 ## Deprecation and retirement
 

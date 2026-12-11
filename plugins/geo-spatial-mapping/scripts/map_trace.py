@@ -1395,6 +1395,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
         def add(p: Path, how: str):
             if is_temp_base(p):                              # 5.5.0 (T-01): a video's base map is a step of the video
                 return
+            if REPORT_NAME.search(p.stem) or (p.suffix.lower() in (".html", ".htm") and p.is_file() and is_report_page(p)):
+                return                                       # 5.24.0 (audit REC-12): the trace's own pages (HTML, PDF) are never its outputs
             if not p.is_file():                              # 5.22.0: made on another computer: looked for in the records (--records)
                 q = _records().locate(p)
                 if q is None:
@@ -1421,8 +1423,12 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
                 for b_ in jdoc.get("builds") or []:
                     for f_ in b_.get("files") or []:
                         fp = Path(f_)
-                        if fp.suffix.lower() in (".svg", ".png", ".pdf", ".html", ".mp4", ".gif") and "_draft" not in fp.name and "_mute" not in fp.name:
-                            add(fp if fp.is_absolute() else _resolve(str(fp), base), "job-record")
+                        fp = fp if fp.is_absolute() else _resolve(str(fp), base)
+                        # 5.24.0 (spec one-contract W8; audit REC-11): an atlas's build names its folder, and a recorded .webm or .mov was
+                        # not read, so an atlas and those videos were "0 outputs"; the folder's PDFs and every recorded type are taken
+                        for q_ in (sorted(fp.glob("*.pdf")) if fp.is_dir() else [fp]):
+                            if q_.suffix.lower() in JOB_FILE_EXT and "_draft" not in q_.name and "_mute" not in q_.name:
+                                add(q_, "job-record")
             except (OSError, ValueError):
                 pass
         for od in dict.fromkeys(outs):
@@ -1479,16 +1485,38 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
 
 
 COPY_STEM = re.compile(r"_(?:poster|qa|web)$", re.I)
+JOB_FILE_EXT = (".svg", ".png", ".pdf", ".html", ".htm", ".mp4", ".gif", ".webm", ".mov")
 # 5.17.0 (the pen-and-paper trace): the plugin's own guide page and package are never map outputs (the 5.16.0 guide was offered for grading)
-NOT_A_MAP = re.compile(r"(?:_guide$|^geo-spatial-mapping_v\d|^geo-mapping)", re.I)
+# 5.24.0 (spec one-contract W8; audit REC-12): nor are its own report pages. A map-trace page handed to the person carries the plugin's
+# generator mark, so a second trace of the session took it for a web map and offered it for grading
+NOT_A_MAP = re.compile(r"(?:_guide$|^geo-spatial-mapping_v\d|^geo-mapping|^map-trace_|^map-token-use|^map-evaluation|^session-report)", re.I)
+REPORT_NAME = re.compile(r"^(?:map-trace_|map-token-use|map-evaluation|session-report)", re.I)        # the session reports' own file names
+REPORT_PAGE = re.compile(rb"""data-doc-type=["'](?:map-trace-report|map-evaluation-report|map-evaluation-trend|anchor-scoring|session-report)["']"""
+                         rb"""|<meta name="generator" content="[^"]*\bmap-trace">""")
 # 5.5.0 (T-01, T-03): a video's base maps are drawn in a temporary work folder (events_anim.build_base, the flythrough and animation
 # scripts); they are steps of the video, never outputs handed over nor maps of their own on the road
-TEMP_BASE = re.compile(r"(?:^|[\\/])(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-video-)[^\\/]*[\\/]", re.I)
+# 5.24.0 (audit REC-11): a camera tour's stops are drawn in a hidden `.<stem>-renders` folder beside the video: four "unmanaged maps"
+TEMP_BASE = re.compile(r"(?:^|[\\/])(?:(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-video-)[^\\/]*|\.[^\\/]*-renders)[\\/]", re.I)
 
 
 def is_temp_base(p) -> bool:
     s = str(p)
     return bool(TEMP_BASE.search(s)) or "/.events-base." in s or ".events-base." in Path(s).name
+
+
+def is_report_page(p: Path) -> bool:
+    """One of the plugin's own report pages (a map trace, a token-use report, an evaluation report or trend): by its name, or, for a
+    renamed copy, by the page type it states. Such a page is never a map to grade nor a deliverable on the road."""
+    p = Path(p)
+    if NOT_A_MAP.search(p.stem):
+        return True
+    if p.suffix.lower() not in (".html", ".htm"):
+        return False
+    try:
+        with open(p, "rb") as fh:
+            return bool(REPORT_PAGE.search(fh.read(6_000_000)))
+    except OSError:
+        return False
 FORMAT_EXT = re.compile(r"\.(?:png|svg|pdf|mp4|gif|webm|html|jpe?g)$", re.I)
 DELIVERED_EXT = (".png", ".svg", ".pdf", ".mp4", ".gif", ".webm", ".html", ".jpg", ".jpeg")
 OUTPUTS_FOLDER = Path("/mnt/user-data/outputs")
@@ -1496,7 +1524,12 @@ OUTPUTS_FOLDER = Path("/mnt/user-data/outputs")
 
 def plugin_mark(p: Path) -> bool:
     """3.4.0 (F-4): the file carries this plugin's mark: a provenance sidecar beside it, the PNG's Software/BrandPack text, the MP4 comment
-    the encoder writes, the page's generator meta or the SVG's data-map-edition."""
+    the encoder writes, the page's generator meta or the SVG's data-map-edition. 5.24.0: deliver.has_mark, the one test (the hook uses it too)."""
+    try:
+        import deliver
+        return deliver.has_mark(p)
+    except Exception:  # noqa: BLE001 - an edition without deliver: the test below
+        pass
     for side in (p.with_name(p.name + SIDECAR), p.with_name(p.stem + SIDECAR)):
         if side.is_file():
             return True
@@ -1620,7 +1653,7 @@ def delivered_files(calls: list[dict], events: list[dict]) -> list[tuple[Path, i
     for q, n in out:
         if COPY_STEM.search(q.stem):                         # the video's poster still, its _qa and _web copies: the same map
             continue
-        if NOT_A_MAP.search(q.stem) or q.suffix.lower() == ".plugin":
+        if is_report_page(q) or q.suffix.lower() == ".plugin":
             continue
         if str(q) not in seen:
             seen.add(str(q))
@@ -1655,6 +1688,7 @@ def recorded_quality(outputs: list[dict], calls: list[dict]) -> dict | None:
                          "recorded": False})
     any_card = next(iter(cards.values()))
     return {"run": ", ".join(sorted({str(c.get("run")) for c in cards.values()})), "rubric_version": any_card.get("rubric_version"),
+            "floor": me.floor_of(Path(any_card["_file"]).parent),
             "report": str(Path(any_card["_file"]).parent / "report.html"), "outputs": rows, "top_components": [], "from": "recorded"}
 
 
@@ -1928,7 +1962,8 @@ def text_report(o: dict) -> str:
     mq = o.get("map_quality")
     if mq:
         L.append("")
-        L.append(f"Map quality (observed, rubric {mq.get('rubric_version')})")
+        # 5.24.0 (audit RUB-14): "observed" was the wording of the rubric before it gated (5.20.0)
+        L.append(f"Map quality (rubric {mq.get('rubric_version')})")
         for x in mq.get("outputs") or []:
             L.append(f"  {x['output'][:34]:<34} effectiveness {x['effectiveness'] if x['effectiveness'] is not None else '-':<4} craft {x['craft'] if x['craft'] is not None else '-':<4} works {x['works']}")
     pend = sum(1 for f in o["fix_spec"] if f["diagnosis"])

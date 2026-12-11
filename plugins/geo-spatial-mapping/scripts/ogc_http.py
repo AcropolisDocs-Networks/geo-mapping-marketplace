@@ -211,6 +211,20 @@ def check_auth_target(url: str, auth) -> None:
         raise Refusal(f"the credential '{auth.name}' is sent only to the default https port of {auth.host}", "MAP-CRED-005")
 
 
+_EDGE_MARKS = (("Akamai", re.compile(rb"<TITLE>\s*Access Denied\s*</TITLE>.*Reference\s*(&#32;)?(#|&#35;)", re.I | re.S)),
+               ("Cloudflare", re.compile(rb"(Attention Required!? \| Cloudflare|cf-error-details|Sorry, you have been blocked)", re.I)))
+
+
+def edge_block(body: bytes | None, headers=None) -> str | None:
+    """5.24.0: the name of the web firewall whose own refusal page this 403 body is (Akamai, Cloudflare), else None. Such a page is the
+    firewall's answer, not the service's, so it never says a key is wrong."""
+    head = (body or b"")[:4096]
+    for name, rx in _EDGE_MARKS:
+        if rx.search(head):
+            return name
+    return None
+
+
 class SafeHTTP:
     """`pin=True` (the default) connects to the checked address, except behind a proxy (proxy_for), where the proxy resolves the name; `pin=False`
     never pins. Either way the public-address check runs on every request and redirect hop. `env` replaces os.environ for the proxy rule (tests).
@@ -358,7 +372,10 @@ class SafeHTTP:
     def _get(self, full: str, expect: str, headers: dict | None, method: str, max_bytes: int | None, origin: str | None, cred, *, payload: bytes | None = None,
              retry: tuple | None = None, audit_extra: dict | None = None, sink=None, stream_cap: int | None = None) -> Response:
         """`retry` (1.3.0): None for a GET's usual rule (429 and 5xx, up to the client's retries); else (statuses, times) for a declared request."""
-        hdrs = {"User-Agent": self.user_agent, "Accept": "*/*", "Accept-Encoding": "gzip"}
+        # 5.24.0: "gzip, deflate", not "gzip" alone. The FCC's edge firewall (Akamai, bdc.fcc.gov) answers 403 "Access Denied" to a request whose
+        # Accept-Encoding is exactly "gzip" (also "identity" and "gzip, deflate, br"), measured 2026-12-10; the plugin had read that 403 as a wrong
+        # key and marked a good fcc-bdc key rejected on 2026-12-02. httpx decodes both.
+        hdrs = {"User-Agent": self.user_agent, "Accept": "*/*", "Accept-Encoding": "gzip, deflate"}
         hdrs.update(headers or {})
         if origin:
             hdrs["Origin"] = origin
@@ -417,6 +434,12 @@ class SafeHTTP:
                                        auth=True, status=status, rejected=True)
                 raise Refusal(f"the service answered {status} with a redirect to {untrusted(redact_url(nxt), 120)}; a request that carries the credential '{cred.name}' "
                               "never follows a redirect", "MAP-CRED-005")
+            if cred is not None and status == 403 and edge_block(body, resp.get("headers") if isinstance(resp, dict) else None):
+                # 5.24.0: a web firewall in front of the service (Akamai "Access Denied … Reference #", Cloudflare) refused the request before the
+                # service read the key, so the key says nothing about it: never marked rejected (a good fcc-bdc key was, on 2026-12-02)
+                raise ServiceError(f"the site's web firewall refused the request (HTTP 403, {edge_block(body, None)} page), before the service read "
+                                   f"the key; the credential '{cred.name}' was not marked rejected. Not retried; if it repeats, say so (the request's "
+                                   "headers may need to change for this host)", "MAP-SVC-013", auth=True, status=status)
             if cred is not None and status in (401, 403) and not cred.is_reject_status(status):
                 # 1.3.1: the entry declares which codes reject its key (CDS: 401 only; it answers 403 for a dataset licence not yet accepted):
                 # another 401 or 403 is a refusal of this request, and the credential is not marked rejected

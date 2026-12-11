@@ -2,13 +2,15 @@
 """map_evaluate: grade finished maps (2.2.0; the map-evaluate module). 5.20.0: rubric 1.0 gates through the road's grade step (gate_*).
 
 It looks at the rendered output only (a still, an SVG or PDF sheet, a web map's default view, a video's frames, a story's panels) and
-grades it against the rubric in evaluation/rubric.yaml, so the plugin's functions can be improved later. It never edits a map, never
-feeds a build, and nothing that makes a map reads what it writes (owner decision D1; the release gate's test_evaluator_isolation).
+grades it against the rubric in evaluation/rubric.yaml. It never edits a map and never feeds a build. One step reads a verdict: the
+road's grade step (gmap.py grade), through the gate_* functions below, which repairs a map below the floor before it is handed over.
+Nothing else that makes a map reads what is written here (the release gate's test_evaluator_isolation).
 
     map_evaluate.py status   --run DIR                 what is still needed: the reads each fresh agent must answer, with prompt and answer paths
     map_evaluate.py save     --run DIR --read ID --file F   store an agent's JSON answer unchanged (when the agent could not write the file itself)
-    map_evaluate.py record   --run DIR [--trace F.json]     score the reads, write the scorecards, the history line and the report page;
-                                                        with --trace, add the Map quality section to that map-trace page
+    map_evaluate.py record   --run DIR [--trace F.json]     score the reads, write the scorecards, the history line and the report page
+                                                        (once per run: a second call writes nothing new); with --trace, add the
+                                                        Map quality section to that map-trace page
     map_evaluate.py measure  FILE [--svg F]             the measurements alone (M-01 to M-12), as JSON
     map_evaluate.py trend    [--out F.html]             Effectiveness and Craft over time, from the history, within one rubric major version
     map_evaluate.py anchors  --set anchors.yaml --owner owner-scores.yaml [--run DIR ...]   agreement with the owner's scores
@@ -45,6 +47,13 @@ import gmap_common as gc  # noqa: E402
 
 SCHEMA = "map-eval/1"
 MEASURE_VERSION = "1"
+# 5.24.0 (spec one-contract W8; audits RUB-08, RUB-09; decision D2): the code now follows the frozen rubric's own not_applicable lines and
+# the brief's outcome reaches the gate, so scores of pages, sheets and videos can move with the rubric still at 1.0; every packet,
+# scorecard and history row says which reading of the rubric made it (rows without the key are conformance 1)
+EVALUATOR_CONFORMANCE = 2
+MEASURE_IDS = tuple(f"M-{i:02d}" for i in range(1, 13))
+STRUCTURE_MEASURES = ("M-02", "M-05", "M-06", "M-07", "M-09")      # made from the plugin's own SVG, and from nothing else
+MEDIA = ("print", "slide", "social", "story", "web", "video")
 EVAL_DIRNAME = "evaluations"
 READ_LONG_SIDE = 2000          # px: the picture an agent reads (big enough for the smallest print text, small enough to keep reads cheap)
 MEASURE_LONG_SIDE = 1600       # px: the copy the measurements run on
@@ -116,8 +125,108 @@ def rubric_path() -> Path:
     raise EvalError("evaluation/rubric.yaml is missing from the plugin", "MAP-EVAL-010")
 
 
+def applicability_table() -> dict:
+    """data/applicability.yaml, whole: the one place an outcome's exemptions are written (the build and the draft readings read it too).
+    {} when it cannot be read."""
+    try:
+        import yaml
+        return yaml.safe_load((HERE.parent / "data" / "applicability.yaml").read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001 - no table: no outcome exemption applies
+        return {}
+
+
+COND_TESTS = ("is", "in", "at_least", "at_most")
+COND_FACTS = ("scale_denominator", "has_legend", "data_layers", "branded", "medium", "family", "frames", "ground_is_subject", "outcome")
+
+
+def _cond_problems(cond, where: str, outcomes: list[str]) -> list[str]:
+    """What is wrong with one `when` of not_applicable_when ([] when it can be evaluated)."""
+    if not isinstance(cond, dict) or not cond:
+        return [f"{where}: a condition is a mapping"]
+    if "all" in cond or "any" in cond:
+        k = "all" if "all" in cond else "any"
+        if not isinstance(cond[k], list) or not cond[k] or set(cond) != {k}:
+            return [f"{where}: `{k}` takes a list of conditions and nothing else"]
+        return [p for i, c in enumerate(cond[k]) for p in _cond_problems(c, f"{where}.{k}[{i}]", outcomes)]
+    if "by" in cond:
+        if cond["by"] != "outcome" or set(cond) - {"by", "outcomes"} or not isinstance(cond.get("outcomes"), list) or not cond["outcomes"]:
+            return [f"{where}: `by: outcome` needs `outcomes: [...]`, the outcomes its line speaks of"]
+        return [f"{where}: '{o}' is not an outcome" for o in cond["outcomes"] if o not in outcomes]
+    if "fact" in cond:
+        tests = [k for k in cond if k != "fact"]
+        if cond["fact"] not in COND_FACTS:
+            return [f"{where}: '{cond['fact']}' is not a fact the evaluator knows ({', '.join(COND_FACTS)})"]
+        if len(tests) != 1 or tests[0] not in COND_TESTS:
+            return [f"{where}: a fact takes one of {', '.join(COND_TESTS)}"]
+        return []
+    return [f"{where}: a condition is `fact`, `by: outcome`, `all` or `any`"]
+
+
+def _by_outcome(cond) -> set[str]:
+    """The outcomes a condition hands to data/applicability.yaml."""
+    if not isinstance(cond, dict):
+        return set()
+    if "by" in cond:
+        return set(cond.get("outcomes") or [])
+    return {o for k in ("all", "any") for c in (cond.get(k) or []) for o in _by_outcome(c)}
+
+
+def condition_problems(rub: dict, live: bool) -> list[str]:
+    """5.24.0 (audits RUB-08, PS-18): the machine conditions beside the not_applicable lines, checked: a condition for every line and a
+    line for every condition, each one a thing applicability() can evaluate; and, for the plugin's own rubric (`live`), every outcome
+    exemption written in data/applicability.yaml is the one its rubric line names, so the two cannot drift apart."""
+    lines = rub.get("not_applicable") or {}
+    conds = rub.get("not_applicable_when")
+    if conds is None:
+        # a copy kept in a run folder before 5.24.0 has no conditions: its packets hold what was decided, and it still loads
+        return ["not_applicable_when is missing: every not_applicable line needs its condition"] if live else []
+    if not isinstance(conds, dict):
+        return ["not_applicable_when is a mapping of criterion ids"]
+    crit = {cid for area in (rub.get("areas") or {}).values() for cid in (area.get("criteria") or {})}
+    outcomes = list(rub.get("outcomes") or {})
+    out = [f"not_applicable line {cid} has no condition in not_applicable_when" for cid in lines if cid not in conds]
+    named: dict[str, set] = {}
+    for cid, e in conds.items():
+        if cid not in lines:
+            out.append(f"not_applicable_when.{cid} has no not_applicable line: a rule is written as a line first")
+        if cid not in crit:
+            out.append(f"not_applicable_when.{cid} is not a criterion")
+        rules = e.get("rules") if isinstance(e, dict) else None
+        if not isinstance(rules, list) or not rules:
+            out.append(f"not_applicable_when.{cid} needs `rules`, a list")
+            continue
+        for i, r in enumerate(rules):
+            if not isinstance(r, dict) or "when" not in r:
+                out.append(f"not_applicable_when.{cid}.rules[{i}] needs `when`")
+                continue
+            out += _cond_problems(r["when"], f"not_applicable_when.{cid}.rules[{i}]", outcomes)
+            named.setdefault(cid, set()).update(_by_outcome(r["when"]))
+            if not _by_outcome(r["when"]) and not str(r.get("says") or "").strip():
+                out.append(f"not_applicable_when.{cid}.rules[{i}] needs `says`, the reason written into the record")
+        sc = e.get("scope")
+        if sc is not None:
+            if not isinstance(sc, dict) or "when" not in sc or sc.get("frames") != "first":
+                out.append(f"not_applicable_when.{cid}.scope needs `when` and `frames: first`")
+            else:
+                out += _cond_problems(sc["when"], f"not_applicable_when.{cid}.scope", outcomes)
+    if live and not out:
+        table = (applicability_table().get("outcomes") or {})
+        in_file: dict[str, set] = {}
+        for o, row in table.items():
+            for cid in (row or {}).get("criteria_off") or {}:
+                in_file.setdefault(cid, set()).add(o)
+        for cid in sorted(set(in_file) | set(k for k, v in named.items() if v)):
+            a, b = in_file.get(cid, set()), named.get(cid, set())
+            if a != b:
+                out.append(f"{cid}: data/applicability.yaml switches it off for {sorted(a) or 'no outcome'} and the rubric's line names "
+                           f"{sorted(b) or 'no outcome'}; an outcome exemption is written in the table and named by its rubric line")
+    return out
+
+
 def load_rubric(path: Path | None = None) -> dict:
-    """The rubric, checked: every area weighted for every outcome, every criterion with its 5/3/1 descriptions, every component known."""
+    """The rubric, checked: every area weighted for every outcome, every criterion with its 5/3/1 descriptions, every component known,
+    every measure a criterion names a real one, and (5.24.0) every not_applicable line with a condition the code can evaluate."""
+    live = path is None or Path(path).resolve() == rubric_path().resolve()
     rub = gc.load_yaml(path or rubric_path())
     problems = []
     outcomes = list(rub.get("outcomes") or {})
@@ -138,10 +247,21 @@ def load_rubric(path: Path | None = None) -> dict:
             for comp in c.get("components") or []:
                 if comp not in comps:
                     problems.append(f"{cid} names an unknown component {comp}")
+            # 5.24.0 (spec one-contract W8; audit RUB-20): `experimental: true` was handled in two places and carried by no criterion; the
+            # branch is gone, so a criterion that carries it is refused rather than scored as an ordinary one without a word
+            if "experimental" in c:
+                problems.append(f"{cid} is marked experimental: this evaluator scores every criterion of the rubric and counts it; take "
+                                "the criterion out of the rubric (a new major version) instead")
+            # 5.24.0 (audit RUB-07): the per-criterion `measures:` were read by nothing, so a misspelt one passed; the grader's prompt now
+            # names each criterion's measures and says which could not be made, so each must be a real measure
+            for mid in c.get("measures") or []:
+                if mid not in MEASURE_IDS:
+                    problems.append(f"{cid} names an unknown measure {mid}")
     for h in (rub.get("headlines") or {}).values():
         for a in h:
             if a not in (rub.get("areas") or {}):
                 problems.append(f"headline area {a} is not an area")
+    problems += condition_problems(rub, live)
     if problems:
         raise EvalError("the rubric is not valid: " + "; ".join(problems), "MAP-EVAL-010")
     return rub
@@ -160,7 +280,9 @@ def rubric_major(v: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- finding the outputs
-VIDEO_BASE = re.compile(r"^(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-video-)", re.I)
+# 5.24.0 (spec one-contract W8; audit REC-11): a camera tour draws its stops in a hidden `.<stem>-renders` folder beside the video; those
+# four maps were graded and counted as unmanaged builds; they are steps of the video like the other work folders
+VIDEO_BASE = re.compile(r"^(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-video-)|^\.[^\\/]*-renders$", re.I)
 
 
 def _skip(p: Path) -> bool:
@@ -193,7 +315,7 @@ def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[d
         exts = {q.suffix.lower(): q for q in group}
         m = SEQ_STEM.match(stem)
         if m and set(exts) & STILL_EXT and not (set(exts) - STILL_EXT - {".svg"}):
-            seq.setdefault((parent, m.group(1)), []).append((int(m.group(2)), next(q for e, q in exts.items() if e in STILL_EXT)))
+            seq.setdefault((parent, m.group(1)), []).append((int(m.group(2)), next(q for e, q in exts.items() if e in STILL_EXT), exts.get(".svg")))
             continue
         svg = exts.get(".svg")
         if ".html" in exts or ".htm" in exts:
@@ -211,11 +333,19 @@ def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[d
         elif svg:
             outputs.append({"kind": "svg", "main": svg, "svg": svg})
     for (parent, base), items in seq.items():
-        items.sort()
+        items.sort(key=lambda it: (it[0], str(it[1])))
         if len(items) == 1:
-            outputs.append({"kind": "still", "main": items[0][1], "svg": None})
+            # 5.24.0 (spec one-contract W8; audit RUB-19): a map named `district-9.png` is one still, not a sequence of one; its SVG was
+            # dropped with the sequence, and the structure measures with it; the SVG beside it is kept
+            outputs.append({"kind": "still", "main": items[0][1], "svg": items[0][2]})
         else:
-            outputs.append({"kind": "sequence", "main": items[0][1], "members": [q for _, q in items], "svg": None, "stem": base})
+            outputs.append({"kind": "sequence", "main": items[0][1], "members": [q for _, q, _s in items], "svg": None, "stem": base,
+                            "svgs": {str(q): str(s) for _, q, s in items if s}})
+    return _name_outputs(outputs, specs), fs
+
+
+def _name_outputs(outputs: list[dict], specs: dict | None = None) -> list[dict]:
+    """Each output's id, MapSpec and file list (shared by discover and the gate's own grouping)."""
     seen: dict[str, int] = {}
     for o in outputs:
         stem = o.get("stem") or Path(o["main"]).stem
@@ -230,7 +360,51 @@ def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[d
         o["spec"] = beside or (specs or {}).get(str(o["main"])) or _spec_beside(Path(o["main"]))
         o["files"] = [str(q) for q in o.get("members") or [o["main"]]]
     outputs.sort(key=lambda o: o["id"])
-    return outputs, fs
+    return outputs
+
+
+def gate_output(files: list[str | Path], card: dict | None = None) -> tuple[dict | None, list[dict]]:
+    """5.24.0 (spec one-contract W8): the one output a gate run grades, from the files the road hands over for a deliverable of any kind.
+    discover() groups a folder by file name; the gate is told what the files are, so it takes them as given:
+      one HTML page (a plan SVG beside it in the list gives the structure measures); an MP4; a PDF (an atlas: its pages);
+      several pictures (a carousel, an atlas's pages) as one sequence in the order given; one picture with its SVG; an SVG alone.
+    -> (output or None, findings)."""
+    fs: list[dict] = []
+    ps: list[Path] = []
+    for x in files:
+        q = Path(x)
+        if not q.is_file():
+            fs.append(finding("MAP-EVAL-009", "WARN", f"{q.name} was not found; left out"))
+        elif _skip(q):
+            fs.append(finding("MAP-EVAL-009", "INFO", f"{q.name}: a working file (preview, mute, draft, sidecar), not an output; left out"))
+        else:
+            ps.append(q)
+    by = lambda exts: [q for q in ps if q.suffix.lower() in exts]  # noqa: E731
+    svgs, pages, vids, stills, pdfs = by({".svg"}), by({".html", ".htm"}), by(VIDEO_EXT), by(STILL_EXT), by({".pdf"})
+    kind = str((card or {}).get("kind") or "")
+
+    def svg_for(q: Path) -> Path | None:
+        same = next((s for s in svgs if s.stem == q.stem and s.parent == q.parent), None)
+        return same or (svgs[0] if len(svgs) == 1 else None)
+
+    o = None
+    if pages:
+        o = {"kind": "web", "main": pages[0], "svg": svgs[0] if svgs else None}
+    elif vids:
+        o = {"kind": "video", "main": vids[0], "svg": None}
+    elif pdfs and (not stills or kind.startswith("atlas")):
+        o = {"kind": "pdf", "main": pdfs[0], "svg": svg_for(pdfs[0])}
+    elif len(stills) > 1:
+        stem = os.path.commonprefix([q.stem for q in stills]).rstrip("_-. ") or stills[0].stem
+        o = {"kind": "sequence", "main": stills[0], "members": stills, "svg": None, "stem": stem,
+             "svgs": {str(q): str(s) for q in stills for s in svgs if s.stem == q.stem and s.parent == q.parent}}
+    elif stills:
+        o = {"kind": "still", "main": stills[0], "svg": svg_for(stills[0])}
+    elif svgs:
+        o = {"kind": "svg", "main": svgs[0], "svg": svgs[0]}
+    if o is None:
+        return None, fs
+    return _name_outputs([o])[0], fs
 
 
 def sidecar_spec(p: Path) -> dict | None:
@@ -330,6 +504,37 @@ def svg_facts(svg_text: str) -> dict:
     return out
 
 
+def template_medium(template: str | None, path: Path) -> str:
+    """print, slide, social or story from the sheet's template, else from the file's name."""
+    t = (template or "").lower()
+    name = path.name.lower()
+    if "slide" in t or "16x9" in t:
+        return "slide"
+    if "social" in t:
+        return "social"
+    if t == "story" or "story" in name:
+        return "story"
+    if "slide" in name or "16x9" in name:
+        return "slide"
+    if "social" in name:
+        return "social"
+    return "print"
+
+
+def registry_medium(deliverable: str | None, template: str | None, path: Path) -> str | None:
+    """5.24.0 (spec one-contract 4.2): the medium of a deliverable whose kind is known, from data/deliverables.yaml (a carousel is social,
+    a deck is slides, a page is web); a print kind is read by its template, since a print map on a social sheet is judged as social.
+    None when the kind is not in the registry or is not a picture."""
+    try:
+        import deliver
+        m = str(deliver.kind(str(deliverable)).get("medium") or "")
+    except Exception:  # noqa: BLE001 - an unknown kind: the picture's own form decides
+        return None
+    if m in ("print", "by-template"):
+        return template_medium(template, path)
+    return m if m in MEDIA else None
+
+
 def medium_of(kind: str, template: str | None, path: Path) -> str:
     t = (template or "").lower()
     name = path.name.lower()
@@ -373,15 +578,36 @@ def family_of(roles: list[str], kind: str, spec: dict | None) -> str:
     return {"web": "web", "video": "video", "sequence": "story"}.get(kind, "unknown")
 
 
+def intent_outcome(intent, outcome=None) -> str | None:
+    """5.24.0 (spec one-contract W8; audit PS-19): the outcome of a map that names an intent and no outcome, through the function the
+    build itself calls (policy.applicability: the intent's own `outcome` in data/intents/<intent>.yaml), so the build and the evaluator
+    read the same map the same way. None when the intent names none."""
+    if not intent and not outcome:
+        return None
+    try:
+        import policy
+        got = policy.applicability({"outcome": outcome, "intent": intent}).get("outcome")
+        if not got and intent:
+            got = policy.intent_doc(intent).get("outcome")
+    except Exception:  # noqa: BLE001 - no policy table: nothing is said
+        got = None
+    got = str(got or "").strip().lower()
+    return got if got in OUTCOMES else None
+
+
 def infer_outcome(spec: dict | None, roles: list[str], medium: str, message: str, family: str) -> tuple[str | None, str | None, str]:
     """(primary, secondary, source). Read from the MapSpec's own fields and the picture's kind; never from a field the evaluator added
     (the MapSpec has none, spec I2). None when nothing says: the cold read's guess is used then (MAP-EVAL-007)."""
     # 4.2.0: the MapSpec says what the map is for (`outcome`, `secondary_outcome`): nothing is guessed when it does. The field is written
     # when the map is asked for, by the person's request; it is not a field the evaluator added, and the evaluator never writes it.
     stated = str((spec or {}).get("outcome") or "").strip().lower()
+    second = str((spec or {}).get("secondary_outcome") or "").strip().lower()
     if stated in ("explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke"):
-        second = str((spec or {}).get("secondary_outcome") or "").strip().lower()
         return stated, (second if second in ("explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke") and second != stated else None), "mapspec"
+    # 5.24.0 (audit PS-19): an intent with no outcome was guessed here (art read as locate) while the build read the intent's own (evoke)
+    via = intent_outcome((spec or {}).get("intent")) if (spec or {}).get("intent") else None
+    if via:
+        return via, (second if second in OUTCOMES and second != via else None), "intent"
     task = " ".join(str(t).lower() for t in (spec or {}).get("task") or [])
     named = [o for o in ("explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke") if o in task]
     if named:
@@ -409,8 +635,41 @@ def infer_outcome(spec: dict | None, roles: list[str], medium: str, message: str
     return None, None, "unknown"
 
 
+def record_facts(main: Path) -> dict:
+    """5.24.0 (spec one-contract W8; audit RUB-07): what the build's own result record says of a file that has no plugin SVG to read (a
+    page, an atlas's PDF, a video): its kind and job, whether a legend was drawn, the brand, and the scale of the map window. The four
+    rules that read these facts (ORIENT-2, HON-3, READ-2, STYLE-5) never fired without an SVG. {} when the file has no record."""
+    try:
+        import deliver
+        rp = deliver.record_path(main)
+        rec = deliver.read_record(rp) if rp else None
+    except Exception:  # noqa: BLE001 - a record is a help
+        rec = None
+    if not rec:
+        return {}
+    out: dict = {"deliverable": rec.get("kind"), "job": rec.get("job"), "template": rec.get("template")}
+    rep_ = rec.get("report") if isinstance(rec.get("report"), dict) else {}
+    if rep_.get("legend_size_mm"):
+        out["has_legend"] = True
+    if "brand" in rec:
+        out["branded"] = bool(rec.get("brand")) and str(rec.get("brand")).lower() != "none"
+    try:
+        mw = rep_.get("map_window") or {}
+        w_, s_, e_, n_ = (float(v) for v in mw["lonlat"])
+        x0, _y0, x1, _y1 = (float(v) for v in mw["rect_mm"])
+        ground_m = abs(e_ - w_) * 111_320.0 * math.cos(math.radians((s_ + n_) / 2))
+        if x1 > x0 and ground_m > 0:
+            out["scale_denominator"] = int(round(ground_m / ((x1 - x0) / 1000.0), -2))
+    except (KeyError, TypeError, ValueError):
+        pass
+    return out
+
+
 def intent_card(o: dict, opts: dict | None = None) -> dict:
+    """What the map was for, fixed before any model sees it. `opts["card"]` is the job's own card ({outcome, secondary, intent, message,
+    kind, medium}, from the road's grade step): when it is given, what the brief says stands and nothing is inferred."""
     opts = opts or {}
+    job = opts.get("card") if isinstance(opts.get("card"), dict) else {}
     spec = None
     if o.get("spec"):
         try:
@@ -425,27 +684,57 @@ def intent_card(o: dict, opts: dict | None = None) -> dict:
             facts = {}
     elif Path(o["main"]).suffix.lower() == ".svg":
         facts = svg_facts(Path(o["main"]).read_text(encoding="utf-8", errors="replace"))
+    rfacts = record_facts(Path(o["main"]))
     roles = [str(l.get("role") or "") for l in (spec or {}).get("layers") or [] if l.get("draw", True) is not False]
     if not roles and facts.get("layers"):
         roles = [("context" if r == "context" else "contour" if r == "contour" else "data") for _, r in facts["layers"]]
     side = sidecar_spec(Path(o["main"])) if not spec else None          # 2.4.0 (MT-05): the message as the build recorded it
-    message = str((spec or {}).get("message") or ((spec or {}).get("story") or {}).get("claim") or (side or {}).get("message")
+    message = str(job.get("message") or (spec or {}).get("message") or ((spec or {}).get("story") or {}).get("claim") or (side or {}).get("message")
                   or facts.get("message") or "").strip()
-    template = (spec or {}).get("template") or facts.get("template")
-    medium = medium_of(o["kind"], template, Path(o["main"]))
+    template = (spec or {}).get("template") or facts.get("template") or rfacts.get("template")
+    deliverable = job.get("kind") or rfacts.get("deliverable")
+    # 5.24.0 (spec one-contract 4.2): the medium is the job's word, else the registry's for the deliverable's kind, else read off the file
+    medium = (job.get("medium") if job.get("medium") in MEDIA else None) or (registry_medium(deliverable, template, Path(o["main"])) if deliverable else None)
+    if medium in ("web", "video") and o["kind"] not in ("web", "video"):
+        medium = None                                   # a still handed over for a page or a video is judged as the still it is
+    medium = medium or medium_of(o["kind"], template, Path(o["main"]))
     family = family_of(roles, o["kind"], spec)
     if family == "unknown" and facts.get("focus_fill"):
         family = "choropleth"
-    prim, sec, source = infer_outcome(spec, roles, medium, message, family)
+    intent = job.get("intent") or (spec or {}).get("intent")
     if opts.get("outcome"):
         prim, sec, source = opts["outcome"], opts.get("secondary"), "option"
+    elif job:
+        # 5.24.0 (spec one-contract W8; audit RUB-09): the brief's outcome did not reach the gate, so a comparison sheet was graded with
+        # the outcome unknown and every area at one weight; the job's card is the intent card now, and nothing in it is a guess
+        jo, js = str(job.get("outcome") or "").strip().lower(), str(job.get("secondary") or "").strip().lower()
+        stated = str((spec or {}).get("outcome") or "").strip().lower()
+        if jo in OUTCOMES:
+            prim, source = jo, "job"
+        elif intent_outcome(job.get("intent")):
+            prim, source = intent_outcome(job.get("intent")), "intent"
+        elif stated in OUTCOMES:
+            prim, source = stated, "mapspec"
+        elif intent_outcome((spec or {}).get("intent")):
+            prim, source = intent_outcome((spec or {}).get("intent")), "intent"
+        else:
+            prim, source = None, "unknown"
+        sec = js if js in OUTCOMES and js != prim else None
+    else:
+        prim, sec, source = infer_outcome(spec, roles, medium, message, family)
     style = (spec or {}).get("style") or {}
+    legend_off = (((spec or {}).get("elements") or {}).get("legend") or {}).get("on") is False if isinstance((spec or {}).get("elements"), dict) else False
+    has_legend = facts.get("has_legend") if facts else (False if legend_off else rfacts.get("has_legend"))
+    data_layers = sum(1 for r in roles if r not in ("context", "contour", "hillshade"))
     return {"message": message or None, "outcome": prim, "secondary": sec, "outcome_source": source, "medium": medium, "family": family,
             "style_pack": (style.get("pack") if isinstance(style, dict) else None) or facts.get("style_pack") or "default",
-            "look": (style.get("look") if isinstance(style, dict) else None) or "auto", "template": template,
-            "scale_denominator": facts.get("scale_denominator"), "has_legend": facts.get("has_legend"),
-            "branded": facts.get("branded", True), "data_layers": sum(1 for r in roles if r not in ("context", "contour", "hillshade")),
-            "audience": (spec or {}).get("audience")}
+            "look": (style.get("look") if isinstance(style, dict) else None) or "auto",
+            "template": None if medium == "web" else template,      # a page has no sheet: the MapSpec's print template is not what is drawn
+            "scale_denominator": facts.get("scale_denominator") or rfacts.get("scale_denominator"), "has_legend": has_legend,
+            "branded": facts.get("branded", rfacts.get("branded", True)), "data_layers": data_layers,
+            # whether the layers are known at all: "no data layer" is a fact only then (HIER-2, the ground as the subject)
+            "layers_known": bool(roles), "facts_from": "svg" if facts else ("record" if rfacts else None),
+            "intent": intent, "deliverable": deliverable, "job": rfacts.get("job"), "audience": (spec or {}).get("audience")}
 
 
 # ---------------------------------------------------------------------------------------------------------------- applicability (pass 0)
@@ -467,50 +756,83 @@ def blended_weights(rub: dict, primary: str | None, secondary: str | None) -> di
 def outcome_criteria_off(outcome: str | None) -> dict:
     """5.0.0: the criteria that are not scored for a map with this outcome, from the one applicability table the build and the draft
     readings also read (data/applicability.yaml). {criterion id: reason}."""
+    return dict((((applicability_table().get("outcomes") or {}).get(str(outcome)) or {}).get("criteria_off")) or {})
+
+
+def card_facts(card: dict, frames: int) -> dict:
+    """The facts the rubric's conditions name, from an intent card and the number of pictures. None is "not known" and matches nothing."""
+    known = card.get("layers_known")
+    return {"scale_denominator": card.get("scale_denominator") or None, "has_legend": card.get("has_legend"),
+            "data_layers": card.get("data_layers", 0), "branded": card.get("branded"), "medium": card.get("medium"),
+            "family": card.get("family"), "frames": int(frames), "outcome": card.get("outcome"),
+            "ground_is_subject": (int(card.get("data_layers") or 0) == 0) if known else None}
+
+
+def _holds(cond: dict, facts: dict, by_outcome: dict, cid: str) -> bool:
+    """One condition of not_applicable_when against the facts."""
+    if "all" in cond:
+        return all(_holds(c, facts, by_outcome, cid) for c in cond["all"])
+    if "any" in cond:
+        return any(_holds(c, facts, by_outcome, cid) for c in cond["any"])
+    if "by" in cond:                                        # the outcome's own exemption, written once in data/applicability.yaml
+        return cid in by_outcome
+    v = facts.get(cond.get("fact"))
+    if v is None:
+        return False
+    if "is" in cond:
+        return v is cond["is"] if isinstance(cond["is"], bool) or isinstance(v, bool) else v == cond["is"]
+    if "in" in cond:
+        return v in list(cond["in"] or [])
+    num = isinstance(v, (int, float)) and not isinstance(v, bool)
+    if "at_least" in cond:
+        return num and v >= cond["at_least"]
+    if "at_most" in cond:
+        return num and v <= cond["at_most"]
+    return False
+
+
+def _say(text: str, facts: dict) -> str:
     try:
-        import yaml
-        doc = yaml.safe_load((HERE.parent / "data" / "applicability.yaml").read_text(encoding="utf-8")) or {}
-        return dict(((doc.get("outcomes") or {}).get(str(outcome)) or {}).get("criteria_off") or {})
-    except Exception:  # noqa: BLE001 - no table: every criterion the other rules leave on is scored
-        return {}
+        return str(text).format(**{k: ("" if v is None else v) for k, v in facts.items()})
+    except (KeyError, IndexError, ValueError):
+        return str(text)
 
 
 def applicability(rub: dict, card: dict, frames: int) -> dict:
-    """Pass 0 (spec 7.1): which criteria are scored and how much each area counts, fixed before any model sees the picture."""
+    """Pass 0 (spec 7.1): which criteria are scored and how much each area counts, fixed before any model sees the picture.
+
+    5.24.0 (spec one-contract W8; audits RUB-08, PS-18; decision D2): the one function that decides what is not scored. It evaluates the
+    conditions written beside the rubric's not_applicable lines (`not_applicable_when`) and nothing else; the rules used to be lines of
+    code here that had drifted from the rubric's own (MEDIUM-3 scored for one web page, READ-5 off for a carousel, HIER-2 off for every
+    evoke map). An outcome's exemption is read from data/applicability.yaml through its `by: outcome` rule."""
     w = blended_weights(rub, card.get("outcome"), card.get("secondary"))
-    na = []
-    reasons = rub.get("not_applicable") or {}
+    conds = rub.get("not_applicable_when")
+    if not isinstance(conds, dict):
+        raise EvalError("this rubric has no not_applicable_when block, so what is scored cannot be decided from it", "MAP-EVAL-010")
+    lines = rub.get("not_applicable") or {}
     prim = card.get("outcome")
-    den = card.get("scale_denominator")
-    medium, family = card.get("medium"), card.get("family")
-
-    def off(cid: str, why: str) -> None:
-        na.append({"id": cid, "reason": why, "rule": reasons.get(cid, "")})
-
-    if den and den >= 20_000_000:
-        off("ORIENT-2", f"scale about 1:{den:,}: world or continental")
-    by_outcome = outcome_criteria_off(prim)             # 5.0.0: what the map is for decides these, from one table (not from lines here)
-    for cid, why in by_outcome.items():
-        off(cid, f"a map to {prim}: {why}" if prim not in ("evoke",) else f"an evoke map: {why}")
-    if card.get("has_legend") is False and card.get("data_layers", 0) <= 1 and "READ-2" not in by_outcome:
-        off("READ-2", "no legend and a single data layer")
-    if den and den <= 500_000:
-        off("HON-3", f"scale about 1:{den:,}: city or metro, distortion negligible")
-    if card.get("branded") is False:
-        off("STYLE-5", "built with branding off")
-    if frames <= 1:
-        off("MEDIUM-3", "a single still")
-    if medium not in ("social", "slide", "video"):
-        off("READ-5", f"a {medium} output")
-    if family == "terrain" and "HIER-2" not in by_outcome:
-        off("HIER-2", "a terrain-only map")
+    facts = card_facts(card, frames)
+    by_outcome = outcome_criteria_off(prim)
+    na, scope = [], {}
+    for cid, entry in conds.items():
+        hit = next((r for r in entry.get("rules") or [] if _holds(r["when"], facts, by_outcome, cid)), None)
+        if hit is not None:
+            if hit.get("says"):
+                why = _say(hit["says"], facts)
+            else:
+                why = (f"an evoke map: {by_outcome.get(cid, '')}" if prim == "evoke" else f"a map to {prim}: {by_outcome.get(cid, '')}")
+            na.append({"id": cid, "reason": why, "rule": lines.get(cid, "")})
+        elif entry.get("scope") and _holds(entry["scope"]["when"], facts, by_outcome, cid):
+            scope[cid] = {"frames": entry["scope"].get("frames"), "says": entry["scope"].get("says") or "judged on the first frame"}
     crit = criteria(rub)
     na_ids = {x["id"] for x in na}
     scored = [cid for cid, c in crit.items() if w.get(c["area"], 0) > 0 and cid not in na_ids]
     for a, v in w.items():
         if v == 0:
             na += [{"id": cid, "reason": f"area {a} not scored for a {prim} map", "rule": "weights"} for cid, c in crit.items() if c["area"] == a]
-    return {"weights": w, "scored": scored, "na": na, "outcome": prim, "secondary": card.get("secondary")}
+    return {"weights": w, "scored": scored, "na": na, "outcome": prim, "secondary": card.get("secondary"),
+            "scope": {k: v for k, v in scope.items() if k in scored}, "evaluator_conformance": EVALUATOR_CONFORMANCE,
+            "applicability_version": applicability_table().get("applicability_version")}
 
 
 # ---------------------------------------------------------------------------------------------------------------- frames
@@ -1127,6 +1449,41 @@ def measures_text(m: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- packets and prompts
+NO_SVG_WHY = {"web": "a web page is pictured in the browser and came with no plan SVG",
+              "video": "a video's frames carry no SVG",
+              "pdf": "the PDF's pages came with no SVG of the plugin's",
+              "sequence": "the panels came with no SVG of the plugin's",
+              "still": "the picture came with no SVG of the plugin's"}
+
+
+def not_measured(o: dict, rub: dict, app: dict, per: list[dict], meas: dict) -> list[dict]:
+    """5.24.0 (spec one-contract W8; audit RUB-07): the measures that could not be made for this output, each with why and the scored
+    criteria that name it. M-02, M-05, M-06, M-07 and M-09 are made from the plugin's own SVG and from nothing else; for a page, an
+    atlas's PDF, a video and a sequence they vanished without a word, and the grader scored READ-1 and four others with no measurement
+    and no notice. -> [{id, why, criteria}]"""
+    first = per[0] if per else {}
+    crit = criteria(rub)
+    out = []
+
+    def uses(mid: str) -> list[str]:
+        return [cid for cid in app["scored"] if mid in (crit[cid].get("measures") or [])]
+
+    had_svg = bool(first.get("structure"))
+    for mid in STRUCTURE_MEASURES:
+        got = first.get(mid)
+        if mid == "M-05" and isinstance(got, dict) and not got.get("items"):
+            got = None
+        if mid == "M-07" and isinstance(got, dict) and int(got.get("swatches") or 0) < 2:
+            got = None if not had_svg else got                # a legend with one swatch is measured: there is nothing to tell apart
+        if got:
+            continue
+        why = "the SVG's renders failed or it holds nothing to measure" if had_svg else NO_SVG_WHY.get(o["kind"], NO_SVG_WHY["still"])
+        out.append({"id": mid, "why": why, "criteria": uses(mid)})
+    if "MEDIUM-3" in app["scored"] and not (isinstance(meas.get("M-12"), dict) and "furniture_band_change_mean" in meas["M-12"]):
+        out.append({"id": "M-12", "why": "the frames differ in size, so they were not compared", "criteria": uses("M-12")})
+    return [x for x in out if x["criteria"]]
+
+
 def packet_for(o: dict, run: Path, rub: dict, opts: dict) -> tuple[dict, list[dict]]:
     od = run / o["id"]
     cold = od / "cold"
@@ -1141,20 +1498,44 @@ def packet_for(o: dict, run: Path, rub: dict, opts: dict) -> tuple[dict, list[di
     app = applicability(rub, card, len(frames))
     mfs = []
     per = []
+    svgs = o.get("svgs") or {}
     for i, fr in enumerate(frames):
-        svg = Path(o["svg"]) if (o.get("svg") and i == 0 and o["kind"] in ("still", "pdf", "svg")) else (Path(o["main"]) if (o["kind"] == "svg" and i == 0) else None)
+        # 5.24.0 (audit RUB-07): the page's own plan SVG, an atlas page's SVG and each panel's SVG are used when the gate is handed them
+        if o["kind"] == "sequence":
+            src = (o.get("members") or [])[i] if i < len(o.get("members") or []) else None
+            svg = Path(svgs[str(src)]) if src is not None and str(src) in svgs else None
+        elif i == 0 and o.get("svg") and o["kind"] in ("still", "pdf", "svg", "web"):
+            svg = Path(o["svg"])
+        else:
+            svg = Path(o["main"]) if (o["kind"] == "svg" and i == 0) else None
         try:
             m, f2 = measure(cold / fr["file"], svg)
         except Exception as ex:  # noqa: BLE001
             m, f2 = {"error": f"{type(ex).__name__}"}, [finding("MAP-EVAL-009", "WARN", f"{o['id']} frame {i + 1}: not measured ({type(ex).__name__}: {str(ex)[:100]})")]
         mfs += f2
         per.append(m)
-    meas = {"frames": per, **sequence_measures([cold / f["file"] for f in frames])}
+    # 5.24.0 (audit RUB-08): M-12 compares the frames of a sequence; a page's views (panel open, panel shut, phone) are one picture, and
+    # their difference was printed as a change "across frames" and MEDIUM-3 scored from it
+    seq = sequence_measures([cold / f["file"] for f in frames]) if card["medium"] != "web" else {}
+    meas = {"frames": per, **seq}
+    if o["kind"] in ("web", "pdf") and o.get("svg") and per and per[0].get("structure"):
+        meas["structure_from"] = ("the page's own plan drawn as a still (its SVG), not the page's views" if o["kind"] == "web"
+                                  else "the SVG handed over with the PDF, for its first page")
+    missing = not_measured(o, rub, app, per, meas)
+    if missing:
+        meas["not_measured"] = missing
+        why = "; ".join(dict.fromkeys(x["why"] for x in missing))
+        crits = sorted({c for x in missing for c in x["criteria"]})
+        fs.append(finding("MAP-EVAL-012", "INFO", f"{o['id']}: {', '.join(crits)} scored without {', '.join(x['id'] for x in missing)} ({why}); "
+                                                  "the graded prompt says so, and those criteria are judged from the picture alone",
+                          {"measures": [x["id"] for x in missing], "criteria": crits}))
     if card["outcome"] is None:
         fs.append(finding("MAP-EVAL-007", "INFO", f"{o['id']}: nothing says what the map is for; the cold read's guess will set the outcome"))
     files_hash = {Path(f).name: _sha(Path(f)) for f in o["files"]}
     pk = {"id": o["id"], "kind": o["kind"], "files": [Path(f).name for f in o["files"]], "sha256": files_hash, "frames": frames,
-          "intent": card, "applicability": app, "status": "packed", "passes": int(opts.get("passes") or 1)}
+          "intent": card, "applicability": app, "status": "packed", "passes": int(opts.get("passes") or 1),
+          "evaluator_conformance": EVALUATOR_CONFORMANCE, "deliverable": card.get("deliverable"), "job": opts.get("job") or card.get("job"),
+          "not_measured": missing}
     (od / "packet.json").write_text(json.dumps(pk, indent=1, default=str), encoding="utf-8")
     (od / "measures.json").write_text(json.dumps(meas, indent=1, default=str), encoding="utf-8")
     (od / "prompt-cold.md").write_text(cold_prompt(od, frames), encoding="utf-8")
@@ -1224,9 +1605,19 @@ def graded_prompt(od: Path, pk: dict, rub: dict, cold: dict, n: int) -> str:
     files = "\n".join(f"- frame {i}: `{od / 'cold' / f['file']}` ({f['label']})" for i, f in enumerate(frames, 1))
     scale = "\n".join(f"- **{k}**: {v}" for k, v in sorted(rub["scale"].items(), key=lambda kv: -int(kv[0])))
     by_area: dict[str, list[str]] = {}
+    missing = {x["id"]: x for x in (meas.get("not_measured") or pk.get("not_measured") or [])}
+    scope = app.get("scope") or {}
     for cid in app["scored"]:
         c = crit[cid]
-        by_area.setdefault(c["area"], []).append(f"- **{cid} {c['name']}.** 5: {c[5]}. 3: {c[3]}. 1: {c[1]}." + (" *(experimental)*" if c.get("experimental") else ""))
+        # 5.24.0 (audit RUB-07): the grader was never told which measure belongs to which criterion, nor that one was missing
+        ms = list(c.get("measures") or [])
+        note = ""
+        if ms:
+            gone = [m_ for m_ in ms if m_ in missing]
+            note = f" *(measures: {', '.join(ms)}" + (f"; {', '.join(gone)} not made here" if gone else "") + ")*"
+        if cid in scope:
+            note += f" *({scope[cid]['says']})*"
+        by_area.setdefault(c["area"], []).append(f"- **{cid} {c['name']}.** 5: {c[5]}. 3: {c[3]}. 1: {c[1]}." + note)
     blocks = []
     for a in rub["areas"]:
         if a in by_area:
@@ -1240,6 +1631,13 @@ def graded_prompt(od: Path, pk: dict, rub: dict, cold: dict, n: int) -> str:
         mlines += measures_text(fm)
     if meas.get("M-12"):
         mlines.append(f"M-12 across frames: {meas['M-12']}")
+    if meas.get("structure_from"):
+        mlines.append(f"M-02, M-05, M-06, M-07 and M-09 above come from {meas['structure_from']}.")
+    if missing:
+        why = "; ".join(dict.fromkeys(x["why"] for x in missing.values()))
+        crits = sorted({c_ for x in missing.values() for c_ in x["criteria"]})
+        mlines.append(f"Not measured for this medium: {', '.join(missing)} ({why}). Judge {', '.join(crits)} from the picture alone, "
+                      "and say so in the evidence.")
     outcome = card.get("outcome") or cold.get("outcome_guess") or "unknown"
     return f"""# Graded read of a map (map evaluator, pass 2, read {n})
 
@@ -1253,7 +1651,7 @@ Look only at these pictures and the facts below. Do not open, list or search any
 
 ## What the map was for (the intent card)
 - Message: {card.get('message') or '(none given)'}
-- Outcome: {outcome}{(' (secondary: ' + card['secondary'] + ')') if card.get('secondary') else ''}{' (inferred)' if card.get('outcome_source') in ('inferred', 'unknown') else ''}
+- Outcome: {outcome}{(' (secondary: ' + card['secondary'] + ')') if card.get('secondary') else ''}{' (inferred)' if card.get('outcome_source') in ('inferred', 'unknown') else ''}{' (from the brief)' if card.get('outcome_source') == 'job' else ''}
 - Medium: {card.get('medium')} · family: {card.get('family')} · style pack: {card.get('style_pack')} (judge craft against this style, not against another)
 - Template: {card.get('template') or '-'}
 
@@ -1514,7 +1912,7 @@ def score_card(rub: dict, pk: dict, cold: dict, entries: dict) -> dict:
         flags.append("outcome_inferred")
     areas = {}
     for a in rub["areas"]:
-        vals = [e["score"] for cid, e in entries.items() if crit[cid]["area"] == a and "score" in e and not crit[cid].get("experimental")]
+        vals = [e["score"] for cid, e in entries.items() if crit[cid]["area"] == a and "score" in e]
         if vals and weights.get(a, 0) > 0:
             areas[a] = half(statistics.median(vals))
 
@@ -1580,15 +1978,79 @@ def _score_output(run: Path, oid: str, rub: dict, passes: int | None = None) -> 
     return cold, reads, entries, score_card(rub, pk, cold, entries), fs
 
 
+def _reads_signature(run: Path, outputs: list[str]) -> str:
+    """The reads of a run as one short hash: a run is recorded once per set of reads."""
+    h = hashlib.sha256()
+    for oid in outputs:
+        for q in sorted((run / oid / "reads").glob("*.json")):
+            h.update(q.name.encode("utf-8"))
+            h.update(q.read_bytes())
+    return h.hexdigest()[:24]
+
+
+def _drop_history_rows(hist: Path, run_name: str) -> int:
+    """Take a run's rows out of the history (before it is recorded again with other reads). -> rows removed."""
+    if not hist.is_file():
+        return 0
+    keep, gone = [], 0
+    for line in hist.read_text(encoding="utf-8").splitlines():
+        try:
+            if json.loads(line).get("run") == run_name:
+                gone += 1
+                continue
+        except json.JSONDecodeError:
+            pass
+        keep.append(line)
+    if gone:
+        hist.write_text("".join(ln + "\n" for ln in keep), encoding="utf-8")
+    return gone
+
+
+def _recorded(run: Path, ev: dict) -> dict | None:
+    """What `record` returned for this run when its reads are the ones already recorded, else None."""
+    if not ev.get("recorded_at"):
+        return None
+    oids = [o for o in ev["outputs"] if (run / o / "packet.json").is_file() and
+            json.loads((run / o / "packet.json").read_text(encoding="utf-8")).get("status") != "skipped"]
+    if ev.get("recorded_reads") not in (None, _reads_signature(run, oids)) or not all((run / f"{o}.eval.json").is_file() for o in oids):
+        return None
+    try:
+        res = json.loads((run / "record.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # a run recorded before 5.24.0 keeps no record.json: what it wrote is read back from its scorecards
+        cards = [json.loads((run / f"{o}.eval.json").read_text(encoding="utf-8")) for o in oids]
+        try:
+            fs = json.loads((run / "findings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            fs = []
+        res = {"ok": True, "run": str(run), "report": str(run / "report.html"), "scorecards": [str(run / f"{o}.eval.json") for o in oids],
+               "summary": [{"output": c["output"]["id"], "effectiveness": c["headline"]["effectiveness"], "craft": c["headline"]["craft"],
+                            "works": c["headline"]["works"]} for c in cards], "findings": fs, "backlog": []}
+    return {**res, "already_recorded": True}
+
+
 def record(run: Path, trace: Path | None = None) -> dict:
-    """Score every output of a run whose reads are all in; write the scorecards, the history lines, the backlog and the report page."""
+    """Score every output of a run whose reads are all in; write the scorecards, the history lines, the backlog and the report page.
+
+    5.24.0 (spec one-contract W8; audits RUB-12, REC-13): once per run. The gate's verdict is read on every `gmap.py grade` call, and each
+    read wrote the run's history line again (three lines for one graded map); a second call for a run whose reads have not changed now
+    writes nothing and returns what the first wrote. When a read was replaced since, the run's old lines are taken out first."""
     st = status(run)
     if not st["ready"]:
         raise EvalError(f"{len(st['pending'])} read(s) still missing: " + ", ".join(p["read"] for p in st["pending"][:8]), "MAP-EVAL-005")
     ev = load_run(run)
     rub = load_rubric(run / "rubric.yaml")
+    done = _recorded(run, ev)
+    if done is not None:
+        if trace:
+            cards_ = [json.loads(Path(c).read_text(encoding="utf-8")) for c in done.get("scorecards") or [] if Path(c).is_file()]
+            done["trace"] = attach_to_trace(trace, cards_, build_backlog(cards_, rub), run)
+        return done
     cards, fs = [], []
     hist = evaluations_root(create=True) / "history.jsonl"
+    if ev.get("recorded_at"):
+        _drop_history_rows(hist, run.name)
+    lines = []
     for oid in ev["outputs"]:
         od = run / oid
         pk = json.loads((od / "packet.json").read_text(encoding="utf-8"))
@@ -1600,23 +2062,38 @@ def record(run: Path, trace: Path | None = None) -> dict:
             fs.append(finding("MAP-EVAL-006", "INFO", f"{oid}: {cid} scores spread by {entries[cid]['spread']} across {len(reads)} reads (unstable)"))
         if sc["headline"]["caps"]:
             fs.append(finding("MAP-EVAL-008", "INFO", f"{oid}: Effectiveness limited: {'; '.join(sc['headline']['caps'])}"))
+        gone = pk.get("not_measured") or []
+        if gone:                                             # 5.24.0 (audit RUB-07): said in the run's findings as well as in the prompt
+            fs.append(finding("MAP-EVAL-012", "INFO", f"{oid}: {', '.join(sorted({c for x in gone for c in x['criteria']}))} scored without "
+                                                      f"{', '.join(x['id'] for x in gone)} ({'; '.join(dict.fromkeys(x['why'] for x in gone))})",
+                              {"measures": [x["id"] for x in gone]}))
         meas = json.loads((od / "measures.json").read_text(encoding="utf-8"))
+        # 5.24.0 (decision D2; audits REC-14, RUB-12): which reading of the rubric made the row (a packet made before 5.24.0 is conformance
+        # 1), the job, the deliverable's kind and the medium, so a trend can be told apart by each
+        conf = int(pk.get("evaluator_conformance") or 1)
+        job, deliverable = ev.get("job") or pk.get("job"), pk.get("deliverable")
         card = {"schema": SCHEMA, "rubric_version": ev["rubric_version"], "measure_version": MEASURE_VERSION, "plugin_version": plugin_version(),
                 "model": ev.get("model"), "evaluated_at": now(), "run": run.name, "mode": ev.get("mode", "day"),
+                "evaluator_conformance": conf, "job": job, "kind": deliverable,
                 "output": {"id": oid, "files": pk["files"], "sha256": pk["sha256"], "kind": pk["kind"], "medium": pk["intent"]["medium"], "frames": len(pk["frames"])},
                 "intent": pk["intent"], "cold_read": cold, "applicability": {"weights": sc["weights_used"], "outcome": sc["outcome_used"],
+                                                                             "scope": pk["applicability"].get("scope") or {},
+                                                                             "applicability_version": pk["applicability"].get("applicability_version"),
                                                                              "na": pk["applicability"]["na"] + [{"id": c, "reason": e["reason"], "rule": "grader"} for c, e in entries.items() if e.get("na")]},
                 "measures": _strip_measures(meas), "scores": [{"id": c, **e} for c, e in entries.items()], "areas": sc["areas"], "headline": sc["headline"],
                 "passes": len(reads), "unstable": sc["unstable"]}
         (run / f"{oid}.eval.json").write_text(json.dumps(card, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
         cards.append(card)
-        line = {"date": card["evaluated_at"][:10], "at": card["evaluated_at"], "run": run.name, "output": oid, "files": pk["files"], "kind": pk["kind"],
-                "medium": pk["intent"]["medium"], "family": pk["intent"]["family"], "outcome": sc["outcome_used"], "effectiveness": sc["headline"]["effectiveness"],
-                "craft": sc["headline"]["craft"], "works": sc["headline"]["works"], "areas": sc["areas"], "scores": {c: e["score"] for c, e in entries.items() if "score" in e},
-                "na_by_grader": [c for c, e in entries.items() if e.get("na")], "unstable": sc["unstable"], "rubric_version": ev["rubric_version"],
-                "measure_version": MEASURE_VERSION, "plugin_version": card["plugin_version"], "mode": card["mode"], "passes": len(reads),
-                "candidates": [{"criterion": c, "component": k["component"]} for c, e in entries.items() for k in e.get("candidates") or []]}
-        with open(hist, "a", encoding="utf-8") as fh:
+        lines.append({"date": card["evaluated_at"][:10], "at": card["evaluated_at"], "run": run.name, "output": oid, "files": pk["files"],
+                      "kind": deliverable, "form": pk["kind"], "job": job, "evaluator_conformance": conf,
+                      "medium": pk["intent"]["medium"], "family": pk["intent"]["family"], "outcome": sc["outcome_used"], "effectiveness": sc["headline"]["effectiveness"],
+                      "craft": sc["headline"]["craft"], "works": sc["headline"]["works"], "areas": sc["areas"], "scores": {c: e["score"] for c, e in entries.items() if "score" in e},
+                      "na_by_grader": [c for c, e in entries.items() if e.get("na")], "unstable": sc["unstable"], "rubric_version": ev["rubric_version"],
+                      "measure_version": MEASURE_VERSION, "plugin_version": card["plugin_version"], "mode": card["mode"], "passes": len(reads),
+                      **({"gate_pass": int(ev["gate_pass"])} if ev.get("gate_pass") else {}),
+                      "candidates": [{"criterion": c, "component": k["component"]} for c, e in entries.items() for k in e.get("candidates") or []]})
+    with open(hist, "a", encoding="utf-8") as fh:
+        for line in lines:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     backlog = build_backlog(cards, rub)
     (run / "backlog.json").write_text(json.dumps(backlog, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -1624,13 +2101,23 @@ def record(run: Path, trace: Path | None = None) -> dict:
     (run / "report.html").write_text(page, encoding="utf-8")
     (run / "findings.json").write_text(json.dumps(fs, indent=1, ensure_ascii=False), encoding="utf-8")
     ev["recorded_at"] = now()
+    ev["recorded_reads"] = _reads_signature(run, [c["output"]["id"] for c in cards])
     (run / "evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
     res = {"ok": True, "run": str(run), "report": str(run / "report.html"), "scorecards": [str(run / f"{c['output']['id']}.eval.json") for c in cards],
            "summary": [{"output": c["output"]["id"], "effectiveness": c["headline"]["effectiveness"], "craft": c["headline"]["craft"], "works": c["headline"]["works"]} for c in cards],
            "findings": fs, "backlog": backlog[:5]}
+    (run / "record.json").write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     if trace:
         res["trace"] = attach_to_trace(trace, cards, backlog, run)
     return res
+
+
+def floor_of(run: Path | None = None) -> dict:
+    """The contract's floor, from the rubric a run was graded with (else the plugin's): the one source of the two numbers a page prints."""
+    try:
+        return dict(contract(load_rubric(run / "rubric.yaml") if run is not None and (run / "rubric.yaml").is_file() else None)["floor"])
+    except Exception:  # noqa: BLE001 - a page line, never a reason to fail a record
+        return dict(contract({"contract": {}})["floor"])
 
 
 def _strip_measures(m: dict) -> dict:
@@ -1720,9 +2207,12 @@ def report_html(cards: list[dict], rub: dict, backlog: list[dict], run: Path) ->
     tiles = [(len(cards), "Outputs"), (f"{statistics.fmean(eff):.1f}" if eff else "-", "Effectiveness (mean)"), (f"{statistics.fmean(craft):.1f}" if craft else "-", "Craft (mean)"),
              (f"{works.count('yes')} / {works.count('partly')} / {works.count('no')}", "Works: yes / partly / no"), (cards[0]["rubric_version"] if cards else "-", "Rubric version"),
              (cards[0]["passes"] if cards else "-", "Graded reads per output")]
-    parts = [f'<section class="hero"><div class="wrap"><div><div>{tp.logo_svg(b["logo"], 54, b["name"])}</div><p class="eyebrow">Map evaluation (observed)</p>'
-             '<h1>How good the finished maps are, and why</h1><p class="sub">Graded from the pictures alone, against a rubric that is meant to change. '
-             'Rubric 1.0 gates: below the floor (3.0 on either number) a map is repaired by the road\'s grade step before it ships. These scores are also the record for improving the plugin.</p></div><div class="tiles">'
+    fl = contract(rub)["floor"]
+    # 5.24.0 (audits RUB-14, RUB-15): the page said "observed" and "a rubric that is meant to change" above a sentence saying it gates,
+    # with the floor typed in; the wording follows the contract and the numbers are read from it
+    parts = [f'<section class="hero"><div class="wrap"><div><div>{tp.logo_svg(b["logo"], 54, b["name"])}</div><p class="eyebrow">Map evaluation</p>'
+             '<h1>How good the finished maps are, and why</h1><p class="sub">Graded from the pictures alone by fresh agents. '
+             f'Rubric {esc(rub["rubric_version"])} gates: below the floor (Effectiveness {fl["effectiveness"]:g}, Craft {fl["craft"]:g}) a map is repaired by the road\'s grade step before it ships. These scores are also the record for improving the plugin.</p></div><div class="tiles">'
              + "".join(f'<div class="tile"><b>{esc(v)}</b><span>{esc(k)}</span></div>' for v, k in tiles) + "</div></div></section>"]
     crit = criteria(rub)
     for c in cards:
@@ -1773,9 +2263,10 @@ def report_html(cards: list[dict], rub: dict, backlog: list[dict], run: Path) ->
 
 
 def attach_to_trace(trace_json: Path, cards: list[dict], backlog: list[dict], run: Path) -> dict:
-    """Add the Map quality (observed) section to a map-trace report: its JSON, then its HTML and PDF page again."""
+    """Add the Map quality section to a map-trace report: its JSON, then its HTML and PDF page again."""
     o = json.loads(trace_json.read_text(encoding="utf-8"))
     o["map_quality"] = {"run": run.name, "report": str(run / "report.html"), "rubric_version": cards[0]["rubric_version"] if cards else None,
+                        "floor": floor_of(run),
                         "outputs": [{"output": c["output"]["id"], "effectiveness": c["headline"]["effectiveness"], "craft": c["headline"]["craft"],
                                      "works": c["headline"]["works"], "flags": c["headline"]["flags"]} for c in cards],
                         "top_components": [{"component": g["component"], "count": g["count"], "example": g["examples"][0]["text"] if g["examples"] else ""} for g in backlog[:3]]}
@@ -1904,10 +2395,15 @@ def tracker_lines(run: str | None = None, rows: list[dict] | None = None) -> lis
             latest[r["output"]] = r
     out = []
     for oid, r in sorted(latest.items()):
+        # 5.24.0 (audit REC-14): a tracker line said neither what kind of deliverable was graded nor where it was graded (the road's gate
+        # before hand-over, or the map evaluation after it), so a page, a sheet and a video read alike. A row that does not say is left so.
+        who = {"gate": "graded on the road", "day": "graded by the map evaluation", "calibration": "a calibration run"}.get(str(r.get("mode")), "")
+        what = ", ".join(x for x in (deliverable_of(r) or "", str(r.get("medium") or ""), who) if x)
         out.append({"output": oid, "effectiveness": r.get("effectiveness"), "craft": r.get("craft"), "works": r.get("works"), "outcome": r.get("outcome"),
-                    "rubric_version": r.get("rubric_version"), "date": r.get("date"),
+                    "rubric_version": r.get("rubric_version"), "date": r.get("date"), "kind": deliverable_of(r), "medium": r.get("medium"),
+                    "mode": r.get("mode", "day"), "job": r.get("job"), "evaluator_conformance": conformance_of(r),
                     "text": f"picture rubric {r.get('rubric_version')}: Effectiveness {r.get('effectiveness')}, Craft {r.get('craft')}, works: {r.get('works')}"
-                            + (f" (outcome {r.get('outcome')})" if r.get("outcome") else "")})
+                            + (f" (outcome {r.get('outcome')})" if r.get("outcome") else "") + (f" [{what}]" if what else "")})
     return out
 
 
@@ -2096,32 +2592,102 @@ def _line_svg(series: dict[str, list[tuple[str, float]]], w: int = 900, h: int =
     return "".join(out) + "</svg>"
 
 
+def one_row_per_run(rows: list[dict]) -> list[dict]:
+    """5.24.0 (audits RUB-12, REC-13): the newest row of each (run, output). Histories written before 5.24.0 hold one row per read of a gate
+    verdict; a row with no run or output (a hand-made or imported line) stands by itself."""
+    latest: dict = {}
+    for i, r in enumerate(rows):
+        key = (r.get("run"), r.get("output")) if r.get("run") and r.get("output") else ("", i)
+        if key not in latest or str(r.get("at") or "") >= str(latest[key].get("at") or ""):
+            latest[key] = r
+    return list(latest.values())
+
+
+def first_passes(rows: list[dict]) -> tuple[list[dict], int]:
+    """The rows a trend is drawn from: every day run, and of a job's gate runs the first (the rubric's contract judges the target on
+    first-run scores; a later pass is the same map after a repair). -> (rows, later passes left out)."""
+    first: dict = {}
+    for r in rows:
+        if r.get("mode") == "gate" and r.get("job"):
+            k = (r["job"], r.get("output"))
+            if k not in first or int(r.get("gate_pass") or 1) < int(first[k].get("gate_pass") or 1):
+                first[k] = r
+    keep = [r for r in rows if not (r.get("mode") == "gate" and r.get("job")) or first.get((r["job"], r.get("output"))) is r]
+    return keep, len(rows) - len(keep)
+
+
+def conformance_of(r: dict) -> int:
+    try:
+        return int(r.get("evaluator_conformance") or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def deliverable_of(r: dict) -> str | None:
+    """A history row's deliverable kind. Before 5.24.0 a row's `kind` was the picture's form (still, web, pdf ...), not the deliverable's."""
+    return (str(r.get("kind")) if r.get("kind") else None) if conformance_of(r) >= 2 else None
+
+
 def trend_html(rows: list[dict], rub: dict) -> str:
     import trace_page as tp
     major = rubric_major(rub["rubric_version"])
-    rows = [r for r in rows if rubric_major(r.get("rubric_version", "0")) == major and r.get("mode", "day") == "day"]
-    by_day: dict[str, dict[str, list[float]]] = {}
-    for r in rows:
-        d = by_day.setdefault(r["date"], {"Effectiveness": [], "Craft": []})
-        if r.get("effectiveness") is not None:
-            d["Effectiveness"].append(r["effectiveness"])
-        if r.get("craft") is not None:
-            d["Craft"].append(r["craft"])
-    series = {k: [(d, round(statistics.fmean(v[k]), 2)) for d, v in sorted(by_day.items()) if v[k]] for k in ("Effectiveness", "Craft")}
+    # 5.24.0 (spec one-contract W8; audits RUB-12, REC-13, REC-14): a map graded on the road never reached this page (gate rows were left
+    # out, and the page did not say so); gate rows are in, once per run, first passes only; rows made before and after the evaluator was
+    # brought to the rubric's own lines (conformance 2) are drawn apart and never averaged together
+    rows = [r for r in rows if rubric_major(r.get("rubric_version", "0")) == major and r.get("mode", "day") in ("day", "gate")]
+    rows, later = first_passes(one_row_per_run(rows))
+    confs = sorted({conformance_of(r) for r in rows})
+    split = len(confs) > 1
+    tag = lambda c: (" (before 5.24.0)" if c == 1 else "") if split else ""  # noqa: E731
+    series: dict[str, list[tuple[str, float]]] = {}
+    for c in confs:
+        by_day: dict[str, dict[str, list[float]]] = {}
+        for r in rows:
+            if conformance_of(r) != c:
+                continue
+            d = by_day.setdefault(r["date"], {"Effectiveness": [], "Craft": []})
+            if r.get("effectiveness") is not None:
+                d["Effectiveness"].append(r["effectiveness"])
+            if r.get("craft") is not None:
+                d["Craft"].append(r["craft"])
+        for k in ("Effectiveness", "Craft"):
+            s = [(d, round(statistics.fmean(v[k]), 2)) for d, v in sorted(by_day.items()) if v[k]]
+            if s or not split:
+                series[k + tag(c)] = s
     by_ver: dict[str, dict[str, list[float]]] = {}
     for r in rows:
-        bv = by_ver.setdefault(r.get("plugin_version") or "?", {})
+        bv = by_ver.setdefault((r.get("plugin_version") or "?") + tag(conformance_of(r)), {})
         for a, v in (r.get("areas") or {}).items():
             bv.setdefault(a, []).append(v)
     vrows = [[esc(v)] + [f"{statistics.fmean(d[a]):.1f}" if a in d else "-" for a in rub["areas"]] for v, d in sorted(by_ver.items())]
+    by_kind: dict[tuple, dict[str, list[float]]] = {}
+    for r in rows:
+        bk = by_kind.setdefault((deliverable_of(r) or "not recorded", str(r.get("medium") or "-"), "gate" if r.get("mode") == "gate" else "trace",
+                                 conformance_of(r)), {"e": [], "c": [], "n": []})
+        bk["n"].append(1)
+        if r.get("effectiveness") is not None:
+            bk["e"].append(r["effectiveness"])
+        if r.get("craft") is not None:
+            bk["c"].append(r["craft"])
+    krows = [[esc(k[0]), esc(k[1]), esc(k[2]), str(len(v["n"])), f"{statistics.fmean(v['e']):.1f}" if v["e"] else "-", f"{statistics.fmean(v['c']):.1f}" if v["c"] else "-"]
+             + ([esc("2" if k[3] >= 2 else "1 (before 5.24.0)")] if split else []) for k, v in sorted(by_kind.items())]
     comp: dict[str, int] = {}
     for r in rows:
         for k in r.get("candidates") or []:
             comp[k["component"]] = comp.get(k["component"], 0) + 1
     crow = [[esc(k), str(v)] for k, v in sorted(comp.items(), key=lambda kv: -kv[1])[:12]]
+    n_gate = sum(1 for r in rows if r.get("mode") == "gate")
+    sub = (f"{len(rows)} evaluated output(s), rubric {esc(major)}.x only; calibration runs left out."
+           + (f" {n_gate} graded on the road before hand-over (the gate), the rest by the map trace." if n_gate else "")
+           + (f" {later} later gate pass(es) of the same maps left out: the target is judged on first runs." if later else "")
+           + (f" {sum(1 for r in rows if conformance_of(r) >= 2)} graded since 5.24.0, when the evaluator was brought to the rubric's own "
+              f"not-applicable lines and the brief's outcome; {sum(1 for r in rows if conformance_of(r) < 2)} before it. The two are drawn "
+              "apart: scores of pages, sheets and videos are not comparable across that line." if split else ""))
     parts = [f'<section class="hero"><div class="wrap"><div><p class="eyebrow">Map evaluation trend</p><h1>Map quality over time</h1>'
-             f'<p class="sub">{len(rows)} evaluated output(s), rubric {esc(major)}.x only; calibration runs left out.</p></div></div></section>',
+             f'<p class="sub">{sub}</p></div></div></section>',
              tp.section("By day", "Effectiveness and Craft", _line_svg(series) or "<p>No scores yet.</p>"),
+             tp.section("By kind", "Deliverable kind, medium and who graded",
+                        tp.table(["Kind", "Medium", "Graded by", "Outputs", "Effectiveness", "Craft"] + (["Conformance"] if split else []), krows, {3, 4, 5}) if krows else "<p>None yet.</p>"),
              tp.section("By release", "Area scores by plugin version", tp.table(["Version"] + list(rub["areas"]), vrows, set(range(1, len(rub["areas"]) + 1))) if vrows else "<p>None yet.</p>"),
              tp.section("Backlog", "Components named most often", tp.table(["Component", "Candidates"], crow, {1}) if crow else "<p>None yet.</p>")]
     return _page("Map evaluation trend", parts, f"Map evaluation trend · {now()[:10]}", "map-evaluation-trend")
@@ -2198,12 +2764,7 @@ def anchors_agreement(anchor_set: Path, owner: Path, rows: list[dict] | None = N
             "note": "targets to learn from, not gates (spec 9.3); every disagreement of 2 or more changes a description or a weight (a new rubric version), or is recorded as taste"}
 
 
-def review(days: int | None = None, owner: Path | None = None, anchor_set: Path | None = None) -> dict:
-    """The 10-day rubric review (spec 9.3)."""
-    rows = history()
-    if days:
-        cut = (dt.date.today() - dt.timedelta(days=days)).isoformat()
-        rows = [r for r in rows if r["date"] >= cut]
+def _review_stats(rows: list[dict]) -> dict:
     by_c: dict[str, list[float]] = {}
     unstable: dict[str, int] = {}
     na: dict[str, int] = {}
@@ -2215,10 +2776,29 @@ def review(days: int | None = None, owner: Path | None = None, anchor_set: Path 
         for c in r.get("na_by_grader") or []:
             na[c] = na.get(c, 0) + 1
     flat = sorted(c for c, v in by_c.items() if len(v) >= 5 and statistics.pstdev(v) < 0.35)
-    out = {"outputs": len(rows), "window_days": days, "criteria": {c: {"n": len(v), "mean": round(statistics.fmean(v), 2), "sd": round(statistics.pstdev(v), 2)} for c, v in sorted(by_c.items())},
-           "unstable": unstable, "na_proposals": na, "flat_criteria": flat,
+    return {"outputs": len(rows), "criteria": {c: {"n": len(v), "mean": round(statistics.fmean(v), 2), "sd": round(statistics.pstdev(v), 2)} for c, v in sorted(by_c.items())},
+            "unstable": unstable, "na_proposals": na, "flat_criteria": flat}
+
+
+def review(days: int | None = None, owner: Path | None = None, anchor_set: Path | None = None) -> dict:
+    """The 10-day rubric review (spec 9.3).
+
+    5.24.0 (decision D2; audits RUB-12, REC-13): one row per run (a history written before 5.24.0 holds a row per read of a gate verdict,
+    and each was counted as an output), and the rows made under the newest evaluator conformance in the window stand alone; the rows
+    made before it are given apart under `earlier`, never mixed in (a grader's "not applicable" for MEDIUM-3 on a web page was a
+    missing rule before 5.24.0 and is not one now)."""
+    rows = history()
+    if days:
+        cut = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+        rows = [r for r in rows if r["date"] >= cut]
+    rows = one_row_per_run(rows)
+    confs = sorted({conformance_of(r) for r in rows})
+    top = confs[-1] if confs else EVALUATOR_CONFORMANCE
+    out = {**_review_stats([r for r in rows if conformance_of(r) == top]), "window_days": days, "evaluator_conformance": top,
            "questions": ["Which unstable criteria need clearer score descriptions?", "Are the grader's n/a proposals a missing applicability rule?",
                          "Does a flat criterion tell anything, or should it be merged or dropped?", "Do the owner's disagreements change a weight, or are they taste?"]}
+    if len(confs) > 1:
+        out["earlier"] = {str(c): {**_review_stats([r for r in rows if conformance_of(r) == c]), "evaluator_conformance": c} for c in confs[:-1]}
     if owner and anchor_set:
         out["anchors"] = anchors_agreement(anchor_set, owner, rows)
     return out
@@ -2260,7 +2840,9 @@ def start_run(run_id: str, outputs: list[dict], opts: dict) -> tuple[Path, dict,
         packed.append(pk)
     ev = {"schema": "map-eval-run/1", "run": run_id, "created_at": now(), "rubric_version": rub["rubric_version"], "measure_version": MEASURE_VERSION,
           "plugin_version": plugin_version(), "mode": opts.get("mode") or "day", "passes": int(opts.get("passes") or 1), "model": opts.get("model"),
-          "outputs": [p["id"] for p in packed], "skipped": [p for p in packed if p.get("status") == "skipped"], "trace": opts.get("trace")}
+          "outputs": [p["id"] for p in packed], "skipped": [p for p in packed if p.get("status") == "skipped"], "trace": opts.get("trace"),
+          "evaluator_conformance": EVALUATOR_CONFORMANCE, **({"job": opts["job"]} if opts.get("job") else {}),
+          **({"gate_pass": int(opts["gate_pass"])} if opts.get("gate_pass") else {}), **({"card": opts["card"]} if opts.get("card") else {})}
     (run / "evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
     return run, ev, fs
 
@@ -2280,21 +2862,35 @@ def contract(rub: dict | None = None) -> dict:
     return c
 
 
-def gate_start(job_id: str, files: list[str | Path], n: int) -> dict:
-    """A gate run on a finished map's files (the picture and its SVG). One graded read to begin; more when the first is near the line."""
-    outs, fs = discover(files)
-    outs = [o for o in outs if o["kind"] in ("still", "pdf", "svg", "sequence", "web", "video")][:1]
-    if not outs:
+def gate_start(job_id: str, files: list[str | Path], n: int, card: dict | None = None) -> dict:
+    """A gate run on a finished deliverable's files. One graded read to begin; more when the first is near the line.
+
+    `files` is what the road hands over for the deliverable's kind: a PNG with its SVG; an SVG alone; a PDF (an atlas: up to
+    MAX_PDF_PAGES pages); one HTML page (with its plan SVG when there is one); an MP4; several PNG panels (a carousel) as one sequence.
+    `card` (5.24.0, audits RUB-09, PS-19) is the job's own intent card, {outcome, secondary, intent, message, kind, medium}: what the
+    brief says the map is for, the deliverable's kind (data/deliverables.yaml) and its medium. When it is given nothing is inferred; an
+    intent with no outcome is read as the build reads it."""
+    out, fs = gate_output(files, card)
+    if out is None:
         raise EvalError("no finished picture to grade among: " + ", ".join(Path(f).name for f in files), "MAP-EVAL-005")
     rid = re.sub(r"[^a-z0-9-]+", "-", f"gate-{job_id}-{n}".lower())[:80]
-    run, ev, f2 = start_run(rid, outs, {"mode": "gate", "passes": 1})
+    opts = {"mode": "gate", "passes": 1, "job": str(job_id), "gate_pass": int(n)}
+    if isinstance(card, dict) and card:
+        opts["card"] = {k: card.get(k) for k in ("outcome", "secondary", "intent", "message", "kind", "medium")}
+    run, ev, f2 = start_run(rid, [out], opts)
     # 5.23.2 (run day 9, item 26): a page the machine cannot open (no Chromium) left no packet, and the status read crashed on the missing
     # packet.json; the reason is the answer
     if ev.get("skipped"):
         why = "; ".join(str(sk.get("reason") or "no frames") for sk in ev["skipped"])[:400]
-        raise EvalError(f"the map could not be graded here: {why}. Grade it where Chromium runs (the cloud workspace), or gmap.py grade --none "
+        need = "ffmpeg" if out["kind"] == "video" else "Chromium" if out["kind"] == "web" else "the picture tools"
+        raise EvalError(f"the map could not be graded here: {why}. Grade it where {need} runs (the cloud workspace), or gmap.py grade --none "
                         "and say at hand-over that it was not graded", "MAP-EVAL-009")
-    return {"run": str(run), "output": outs[0]["id"], "pending": status(run)["pending"], "findings": fs + f2}
+    pk = json.loads((run / out["id"] / "packet.json").read_text(encoding="utf-8"))
+    return {"run": str(run), "output": out["id"], "pending": status(run)["pending"], "findings": fs + f2,
+            # what the run was started as, for the road to print: the outcome and where it came from, the medium, the picture's form
+            "intent": {k: pk["intent"].get(k) for k in ("outcome", "secondary", "outcome_source", "medium", "family", "deliverable")},
+            "form": out["kind"], "frames": len(pk["frames"]), "scored": len(pk["applicability"]["scored"]),
+            "not_measured": [x["id"] for x in pk.get("not_measured") or []]}
 
 
 def gate_status(run: str | Path) -> dict:
@@ -2311,8 +2907,13 @@ def _clear(x: float | None, line: float, margin: float) -> bool:
 
 
 def gate_verdict(run: str | Path) -> dict:
-    """The map against the contract. -> {state: reads | more | graded, ...}. A first graded read more than the margin clear of the floor on
-    both numbers stands alone; otherwise more reads are asked for and their median decides, per criterion."""
+    """The map against the contract. -> {state: reads | more | void | graded, ...}. A first graded read more than the margin clear of the
+    floor on both numbers stands alone; otherwise more reads are asked for and their median decides, per criterion.
+
+    5.24.0 (spec one-contract W8; audit RUB-10): reads that score nothing are not a verdict. Three reads with no evidence ended "Exhausted
+    ... held by an ask" with Effectiveness None, a statement no ask stood behind. When no criterion was scored, or a headline number
+    could not be formed, the state is `void`: nothing is recorded, the reads' findings come back, and the reads are asked for again
+    from new agents. Every state past `reads` carries `findings`, the reads' own (a void score, an unknown criterion)."""
     run = Path(run)
     st = status(run)
     if not st["ready"]:
@@ -2326,6 +2927,17 @@ def gate_verdict(run: str | Path) -> dict:
     pk = json.loads(pkp.read_text(encoding="utf-8"))
     cold, reads, entries, sc, fs = _score_output(run, oid, rub)
     eff, craft = sc["headline"]["effectiveness"], sc["headline"]["craft"]
+    said = [f for f in fs if f.get("severity") != "INFO"]
+    void = sorted(cid for cid, e in entries.items() if "score" not in e and not e.get("na"))
+    if not any("score" in e for e in entries.values()) or eff is None or craft is None:
+        od = run / oid
+        again = [{"output": oid, "read": f"{oid}:graded-{n}", "prompt": str(od / f"prompt-graded-{n}.md"), "answer": str(od / "reads" / f"graded-{n}.json")}
+                 for n in range(1, len(reads) + 1)]
+        why = ("no criterion was scored: every score was void (a score needs a box in percent of the frame and what is seen there)"
+               if not any("score" in e for e in entries.values()) else
+               f"{'Effectiveness' if eff is None else 'Craft'} could not be formed: none of its criteria has a usable score")
+        return {"state": "void", "why": why, "reads": len(reads), "findings": said, "void": void, "pending": again,
+                "rubric_version": rub["rubric_version"]}
     fl = con["floor"]
     first = {"effectiveness": eff, "craft": craft, "works": sc["headline"]["works"]}
     if len(reads) == 1 and not (_clear(eff, fl["effectiveness"], con["stand_alone_margin"]) and _clear(craft, fl["craft"], con["stand_alone_margin"])):
@@ -2333,21 +2945,22 @@ def gate_verdict(run: str | Path) -> dict:
         pkp.write_text(json.dumps(pk, indent=1, default=str), encoding="utf-8")
         ev["passes"] = pk["passes"]
         (run / "evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
-        return {"state": "more", "first_read": first, "pending": status(run)["pending"],
+        return {"state": "more", "first_read": first, "pending": status(run)["pending"], "findings": said,
                 "why": f"the first read is within {con['stand_alone_margin']} of the floor on a number; the median of {pk['passes']} reads decides"}
-    rec = record(run)                                        # the evaluator's own records (history, scorecard, report), kept under evaluations/
-    below = (eff is None or craft is None or eff < fl["effectiveness"] or craft < fl["craft"] or sc["headline"]["works"] == "no"
-             or bool(sc["headline"]["caps"]))
+    rec = record(run)                                        # the evaluator's own records, once per run (history, scorecard, report)
+    below = (eff < fl["effectiveness"] or craft < fl["craft"] or sc["headline"]["works"] == "no" or bool(sc["headline"]["caps"]))
     rows = [(cid, e) for cid, e in entries.items() if "score" in e]
     lim = 3 if below else 4
     low = sorted(([cid, e] for cid, e in rows if e["score"] < lim), key=lambda x: (x[1]["score"], x[0]))
     return {"state": "graded", "rubric_version": rub["rubric_version"], "effectiveness": eff, "craft": craft, "works": sc["headline"]["works"],
             "caps": sc["headline"]["caps"], "flags": sc["headline"]["flags"], "reads": len(reads), "first_read": first if len(reads) > 1 else None,
             "floor": fl, "target": con["target"], "floor_met": not below,
-            "target_met": bool(eff is not None and craft is not None and eff >= con["target"]["effectiveness"] and craft >= con["target"]["craft"]),
+            "target_met": bool(eff >= con["target"]["effectiveness"] and craft >= con["target"]["craft"]),
             "low": [{"criterion": cid, "name": crit[cid]["name"], "score": e["score"], "components": crit[cid].get("components") or [],
                      "repairs": e.get("repairs") or []} for cid, e in low],
-            "max_repairs": con["max_repairs"], "min_gain": con["min_gain"], "report": rec.get("report"), "unstable": sc["unstable"]}
+            "max_repairs": con["max_repairs"], "min_gain": con["min_gain"], "report": rec.get("report"), "unstable": sc["unstable"],
+            "findings": said, "void": void, "outcome": sc["outcome_used"], "medium": pk["intent"].get("medium"),
+            "evaluator_conformance": int(pk.get("evaluator_conformance") or 1), "written_now": not rec.get("already_recorded")}
 
 
 # ---------------------------------------------------------------------------------------------------------------- CLI

@@ -43,6 +43,10 @@ GLYPH_STACKS = {"Inter Regular": "inter-regular", "Inter SemiBold": "inter-semib
 BASEMAP_GLYPH_RANGES = ("0-255", "256-511", "512-767", "8192-8447")     # a vector basemap's names are unknown when the page is built
 PMTILES_EMBED_MAX = 40 * 1024 * 1024    # a basemap file larger than this is not embedded: it is served beside the page
 FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the page (MapLibre refuses text of 255 px or more)
+# 5.24.0 (spec one-contract W6; audit PAR-20): a page's points (both engines, live layers, clusters) let the ground through where they
+# overlap, at this strength; print draws them solid on a fixed sheet. It stood as a literal in seven places; webmap and webmap_live read it
+# from here, the module the others import without a cycle.
+POINT_OPACITY = 0.85
 NAME_TIERS = ("village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
 
 
@@ -562,8 +566,18 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
     base, syms = [], []
     op = _num(s.get("opacity", 1) if s.get("opacity") is not None else 1)
     if d["kind"] == "polygon":
-        base.append({"id": f"{lid}--fill", "type": "fill", "source": src, **sl, "layout": dict(vis), "metadata": _meta(lid, "data"),
-                     "paint": {"fill-color": ["coalesce", ["get", "_c"], s["fill"]], "fill-opacity": _num(s.get("fillOpacity", 1))}})
+        fill = {"id": f"{lid}--fill", "type": "fill", "source": src, **sl, "layout": dict(vis), "metadata": _meta(lid, "data"),
+                "paint": {"fill-color": ["coalesce", ["get", "_c"], s["fill"]], "fill-opacity": _num(s.get("fillOpacity", 1))}}
+        nd = s.get("nodataOpacity")
+        if nd is not None and float(nd) < 1:
+            # 5.24.0 (spec one-contract W6; audit PAR-06): No data recedes as on print. The no-data features (they carry `_o`) are a layer
+            # of their own at the receded strength; both strengths stay plain numbers, which the opacity slider multiplies
+            fill["filter"] = ["!", ["has", "_o"]]
+            base.append(fill)
+            base.append({**fill, "id": f"{lid}--fill-nd", "filter": ["has", "_o"], "layout": dict(vis), "metadata": _meta(lid, "data"),
+                         "paint": {"fill-color": fill["paint"]["fill-color"], "fill-opacity": _num(float(s.get("fillOpacity", 1)) * float(nd))}})
+        else:
+            base.append(fill)
         if s.get("weight", 0) > 0:
             base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
                          "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}})
@@ -596,8 +610,10 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         radius = ["coalesce", ["get", "_r"], _num(s["radius"])]
         pt_filter = unclustered if cluster else None
         circ = {"id": f"{lid}--pt", "type": "circle", "source": src, **sl, "layout": dict(vis), "metadata": _meta(lid, "data"),
-                "paint": {"circle-radius": radius, "circle-color": ["coalesce", ["get", "_c"], s["fill"]], "circle-opacity": _num(s.get("fillOpacity", 0.85)),
-                          "circle-stroke-color": s["stroke"], "circle-stroke-width": _num(s.get("pointWeight", 1)), "circle-stroke-opacity": 1}}
+                # 5.24.0 (audit PAR-05): the outline at the layer's own strength (a supporting layer's points are quiet all through)
+                "paint": {"circle-radius": radius, "circle-color": ["coalesce", ["get", "_c"], s["fill"]], "circle-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
+                          "circle-stroke-color": s["stroke"], "circle-stroke-width": _num(s.get("pointWeight", 1)),
+                          "circle-stroke-opacity": op}}
         if pt_filter:
             circ["filter"] = pt_filter
         own_clusters = bool(cluster and cluster.get("geojson"))     # 1.12.0: per-period clusters of a GeoJSON layer, in their own source
@@ -617,7 +633,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                    "layout": {**vis, "icon-image": "gm-pointer", "icon-size": ["/", ["max", ["*", 2, radius], POINTER_MIN_PX], 11], "icon-rotate": ["get", "_rot"],
                               "icon-rotation-alignment": "map", "icon-pitch-alignment": "map", "icon-allow-overlap": True,
                               "icon-ignore-placement": True, "icon-anchor": "center"},
-                   "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", 0.85)),
+                   "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
                              "icon-halo-color": s["stroke"], "icon-halo-width": _num(max(0.5, float(s.get("pointWeight", 1)) * 0.75))}}
             for k in ("minzoom",):
                 if k in circ:
@@ -650,7 +666,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                    "filter": ["all", hs_, pt_filter] if pt_filter else hs_,
                    "layout": {**vis, "icon-image": ["concat", "gm-shape-", ["get", "_s"]], "icon-size": ["/", ["*", 2, radius], 10],
                               "icon-allow-overlap": True, "icon-ignore-placement": True, "icon-anchor": "center"},
-                   "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", 0.85)),
+                   "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
                              "icon-halo-color": s["stroke"], "icon-halo-width": _num(max(0.5, float(s.get("pointWeight", 1)) * 0.75))}}
             if "minzoom" in circ:
                 shp["minzoom"] = circ["minzoom"]
@@ -710,7 +726,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                 zr = {} if zlo is None else {"minzoom": zlo, "maxzoom": zhi}
                 csrc = f"pc-{lid}" if own_clusters else src
                 base.append({"id": cid, "type": "circle", "source": csrc, **extra, **zr, "layout": dict(vis), "metadata": {**_meta(lid, "cluster"), **per},
-                             "paint": {"circle-color": ccol, "circle-radius": steps, "circle-opacity": 0.85, "circle-stroke-color": cstroke,
+                             "paint": {"circle-color": ccol, "circle-radius": steps, "circle-opacity": POINT_OPACITY, "circle-stroke-color": cstroke,
                                        "circle-stroke-width": cwidth, "circle-stroke-opacity": 1}})
                 syms.append({"id": cid + "-n", "type": "symbol", "source": csrc, **extra, **zr, "metadata": {**_meta(lid, "cluster-count"), **per},
                              "layout": {**vis, "text-field": ["get", "point_count_abbreviated"], "text-font": ["Inter SemiBold"], "text-size": 11,

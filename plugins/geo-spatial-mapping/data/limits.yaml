@@ -1,0 +1,208 @@
+# The measured limits, in one place (5.24.0; docs/spec-one-contract-2026-12-09.md 4.4 and W5; audits L-13, RUB-11).
+#
+# A limit is a number a drawing is measured against: the smallest text, the contrast of text on its ground, how far apart two class
+# colours must be, how much of the map's focus the title and legend may cover. Each was written in several files, and the copies had
+# drifted: the lint held a dark land to 1.2:1 and the generator made it for 1.25:1; the draft's readings flagged text under 6 pt on a
+# slide whose own floor is 10 pt, and a five-class ramp at 10 where the build asks 5. Here each limit is stated once, with what it is,
+# its unit and its value for each medium. The value is the one the BUILD enforces (the lint that raises the finding); where a copy
+# disagreed, it gave way.
+#
+# Readers: scripts/limits.py (`limits.get(name, medium)`, `limits.for_medium(medium)`), and through it the lints (a11y_lint, style_lint,
+# look_lint, story_lint, cartographic_lint, web_layout_check) and the draft's and the build's readings (gmap.py). `limits.py check`
+# validates this file and compares every code constant named under `read_by` (it must equal the file) and `copies` (code that still
+# holds its own number: listed until it reads the file; `check --strict` fails while one differs).
+#
+#   says        what the limit is, in a sentence a person can read
+#   unit        pt | px | ratio (a contrast ratio, n:1) | delta_e (CIELAB) | delta_l (CIELAB lightness) | percent
+#   value       the limit in every medium, or
+#   by_medium   the limit for each medium: print (a sheet at a print template), slide, social, web (a page), video (a frame)
+#   side        min: a measurement under it is flagged; max: one over it
+#   rule        the finding that enforces it in a build
+#   reading     the reading of a draft or a finished map this limit is the line for (gmap.py: min_pt, key_min_contrast, furniture_cover,
+#               legend_de_deutan); `reading_scale` turns the limit into the reading's unit (a percent into a share); `reading_for` holds
+#               the line to one palette kind (categorical), where the limit without it is the line for the others
+#   read_by     code constants that take their value from this file (module.NAME, or module.NAME[key])
+#   copies      code constants that still state the number themselves
+limits_version: 1
+
+media: [print, slide, social, web, video]
+
+limits:
+  # ---------------------------------------------------------------------------------------------------------------- text size
+  text_min_pt:
+    says: The smallest text on the sheet, at the size it is printed or shown.
+    unit: pt
+    side: min
+    by_medium: {print: 6, slide: 10, social: 10, web: 6, video: 10}
+    rule: MAP-CART-007
+    reading: min_pt
+    notes: A page's own text is set in pixels (credits_min_px); its still picture is drawn on a print template, so 6 pt holds there. A video's frames are drawn on slide and social templates.
+    read_by: ["layout.MIN_FONT_PT[print]", "layout.MIN_FONT_PT[slide]", "layout.MIN_FONT_PT[social]", "legend.MIN_LABEL_PT[print]", "legend.MIN_LABEL_PT[slide]"]
+
+  credits_min_px:
+    says: The smallest size of a page's credits.
+    unit: px
+    side: min
+    value: 11
+    rule: MAP-WEB-033
+    read_by: [web_layout_check.CREDITS_MIN_PX, web_lint.CREDITS_MIN_PX]
+
+  # ---------------------------------------------------------------------------------------------------------------- contrast
+  text_contrast_min:
+    says: Text against the ground it is read on (WCAG 1.4.3).
+    unit: ratio
+    side: min
+    value: 4.5
+    rule: MAP-A11Y-002
+    notes: The build's rule reads each text's own colour against its ground. The reading of a draft (key_min_contrast) is estimated from the rendered picture, where a small letter's anti-aliased edges never reach its full colour (a 16:1 label reads about 4:1), so the reading is held to the 3:1 line below.
+    read_by: [a11y_lint.MIN_TEXT_CONTRAST, style_lint.LABEL_MIN, web_layout_check.CREDITS_CONTRAST_MIN, web_lint.TEXT_MIN]
+    copies: [brand_pack.LABEL_MIN]
+
+  graphic_contrast_min:
+    says: A symbol, a line or a box that carries meaning against the ground it is drawn on (WCAG 1.4.11).
+    unit: ratio
+    side: min
+    value: 3.0
+    rule: MAP-A11Y-007
+    reading: key_min_contrast
+    read_by: [a11y_lint.DATA_ON_LAND_MIN, a11y_lint.LOCATOR_BOX_MIN, style_lint.DATA_ON_GROUND_MIN]
+    copies: [brand_pack.CLASS_MIN]
+
+  dark_land_contrast_min:
+    says: Dark theme, land against the page, so the map's shapes read on it.
+    unit: ratio
+    side: min
+    value: 1.2
+    rule: MAP-A11Y-006
+    read_by: [a11y_lint.DARK_LAND_MIN]
+    copies: [brand_pack.DARK_LAND_MIN]
+
+  dark_frame_contrast_min:
+    says: Dark theme, the map frame and the locator outline against the page.
+    unit: ratio
+    side: min
+    value: 1.8
+    rule: MAP-A11Y-006
+    read_by: [a11y_lint.DARK_FRAME_MIN]
+    copies: [brand_pack.DARK_FRAME_MIN]
+
+  # ---------------------------------------------------------------------------------------------------------------- colour distance
+  ramp_delta_e_min:
+    says: Neighbouring classes of a sequential or diverging ramp, under the worst colour-vision type.
+    unit: delta_e
+    side: min
+    value: 5.0
+    rule: MAP-A11Y-001
+    reading: legend_de_deutan
+    read_by: ["a11y_lint.MIN_CVD_DELTA_E[sequential]", "a11y_lint.MIN_CVD_DELTA_E[diverging]"]
+
+  categorical_delta_e_min:
+    says: Any two categories of one layer, under the worst colour-vision type (areas, lines and points alike).
+    unit: delta_e
+    side: min
+    value: 10.0
+    rule: MAP-A11Y-001
+    reading: legend_de_deutan
+    reading_for: categorical
+    read_by: ["a11y_lint.MIN_CVD_DELTA_E[categorical]", style_lint.CAT_CVD_MIN, look_lint.AREA_DELTA_E]
+
+  bivariate_delta_e_min:
+    says: Any two cells of a bivariate grid, under the worst colour-vision type.
+    unit: delta_e
+    side: min
+    value: 8.0
+    rule: MAP-A11Y-001
+    read_by: ["a11y_lint.MIN_CVD_DELTA_E[bivariate]"]
+
+  small_symbol_delta_e_min:
+    says: Two categories drawn as lines or as points under 3 mm, which need more distance than areas do.
+    unit: delta_e
+    side: min
+    value: 25.0
+    rule: MAP-CART-034
+    read_by: [look_lint.SMALL_DELTA_E]
+
+  key_delta_e_min:
+    says: Two legend keys as drawn over the land, for normal colour vision.
+    unit: delta_e
+    side: min
+    value: 10.0
+    rule: MAP-STORY-004
+    read_by: [story_lint.KEY_DELTA_E, map_plan.CLASS_TWIN_DE]
+
+  layers_delta_e_min:
+    says: Two data layers of one map, under the worst colour-vision type.
+    unit: delta_e
+    side: min
+    value: 15.0
+    rule: MAP-CART-016
+    read_by: [cartographic_lint.DISTINCT_DELTA_E]
+
+  highlight_delta_e_min:
+    says: The highlighted features of a layer against the land they are drawn on, so a highlight at full strength still stands off it.
+    unit: delta_e
+    side: min
+    value: 15.0
+    rule: MAP-STORY-008
+    read_by: [story_lint.FAINT_DELTA_E]
+
+  dark_water_delta_e_min:
+    says: Dark theme, water from land and from the page, so the locator's land reads on its water.
+    unit: delta_e
+    side: min
+    value: 10.0
+    rule: MAP-A11Y-006
+    read_by: [a11y_lint.DARK_WATER_DE_MIN, map_style.DARK_WATER_DE]
+    copies: [brand_pack.DARK_WATER_DE_MIN]
+
+  grey_delta_l_min:
+    says: The lightness step between neighbouring classes of a sequential ramp, once colour is taken away.
+    unit: delta_l
+    side: min
+    value: 6.0
+    rule: MAP-A11Y-004
+    read_by: [a11y_lint.MIN_GREY_DELTA_L]
+
+  # ---------------------------------------------------------------------------------------------------------------- furniture
+  furniture_cover_max_pct:
+    says: The share of the map's focus area the title, legend and other elements together may cover (extent.fit_cover_pct changes it for one map).
+    unit: percent
+    side: max
+    value: 5
+    rule: MAP-SPEC-009
+    reading: furniture_cover
+    reading_scale: 0.01
+    read_by: [map_render.FIT_COVER_PCT]
+
+  # ---------------------------------------------------------------------------------------------------------------- a page in a browser
+  target_min_px:
+    says: The smaller side of a page control on a desktop.
+    unit: px
+    side: min
+    value: 32
+    rule: MAP-WEB-040
+    read_by: [web_layout_check.TARGET_MIN_PX]
+
+  touch_target_min_px:
+    says: The smaller side of a page control on a touch screen.
+    unit: px
+    side: min
+    value: 44
+    rule: MAP-WEB-040
+    read_by: [web_layout_check.TOUCH_TARGET_MIN_PX]
+
+  map_share_min_pct:
+    says: The map's share of a 1440 by 900 window with the panel open.
+    unit: percent
+    side: min
+    value: 75
+    rule: MAP-WEB-039
+    read_by: [web_layout_check.MAP_SHARE_MIN_PCT]
+
+  phone_map_share_min_pct:
+    says: The map's share of a phone's screen with the sheet at its peek.
+    unit: percent
+    side: min
+    value: 60
+    rule: MAP-WEB-039
+    read_by: [web_layout_check.PHONE_MAP_SHARE_MIN_PCT]

@@ -4,7 +4,7 @@
 The title names the subject; the subtitle adds the one thing a reader needs next; every other fact goes to the element that owns it (spec §3).
 MAP-TEXT-001 to 013 never block a build or a deliverable (D3): each is a WARN or INFO with the text it found and one suggested fix, and every
 WARN is listed in the chat build summary (`summary_lines`). Supplied text is drawn as written; only the title the plugin makes up when the
-MapSpec gives none is tidied (`tidy_title`). MAP-CART-022 (title over 90 characters) is superseded by MAP-TEXT-001.
+MapSpec gives none is tidied (`tidy_title`). The older rule for a title over 90 characters (retired) is superseded by MAP-TEXT-001.
 """
 from __future__ import annotations
 

@@ -22,9 +22,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
-import a11y_lint  # noqa: E402
-import brand_lint  # noqa: E402
-import cartographic_lint  # noqa: E402
 import georef  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import map_export as mx  # noqa: E402
@@ -33,95 +30,28 @@ import map_render as mr  # noqa: E402
 import output_lint  # noqa: E402
 import provenance  # noqa: E402
 import webmap  # noqa: E402
-import ref_lint  # noqa: E402
-import service_lint  # noqa: E402
 import story_lint  # noqa: E402
-import telecom_lint  # noqa: E402
 import text_lint  # noqa: E402
-import ref_library as rl  # noqa: E402
-import library_lint as ll  # noqa: E402
+
+import deliver  # noqa: E402
 
 SEV = {"BLOCK": 0, "WARN": 1, "INFO": 2}
-STATIC_ONLY = {"MAP-CART-009", "MAP-CRS-003", "MAP-CART-020", "MAP-STORY-001", "MAP-STORY-003", "MAP-CART-029", "MAP-CART-039"}     # 1.22.0: a page has no fixed frame and its legend is a tab
-STATIC_ONLY |= set(webmap.PRINT_ONLY)    # 5.20.0 (run day 2, items 4 to 6): crowded points on paper, the title block over the data (webmap.PRINT_ONLY)
+# 5.24.0 (spec one-contract W5; audit L-16): the checks of a printed sheet that a page does not have were listed here and again in
+# webmap.PRINT_ONLY; there is one list, the page's own, and this name is it (kept for the callers that import it).
+STATIC_ONLY = webmap.PRINT_ONLY
 
 
-def guard_findings(svg: str, plan: mp.Plan) -> list[dict]:
-    st = getattr(plan, "style", None)                  # 1.4.0: the brand lints check against the resolved style pack
-    return (brand_lint.check_palette(svg, plan.brand, st, brand_lint.publisher_colors(plan)) + brand_lint.check_fonts(svg, st.families() if st is not None else None)
-            + brand_lint.check_stamps(svg, plan.brand, plan.manifest)
-            + brand_lint.check_hidden_accreditation(svg, plan.brand, plan.manifest))
-
-
-def pdf_fonts(plan) -> list[str] | None:
-    import map_style
-    return map_style.pdf_font_names(getattr(plan, "style", None))
-
-
-def last_build_pack(out_dir, plan: mp.Plan) -> str | None:
-    """The style pack of the newest earlier build of this map in the output folder (its provenance sidecar), or None."""
-    prefix = plan.pack["tokens"].get("output_prefix") or ""
-    best = None
-    for p in Path(out_dir).glob(f"{prefix}{plan.spec['id']}_*.provenance.json") if Path(out_dir).is_dir() else []:
-        try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if doc.get("map_id") != plan.spec["id"]:
-            continue
-        if best is None or p.stat().st_mtime > best[0]:
-            best = (p.stat().st_mtime, (doc.get("style") or {}).get("pack") or "default")
-    return best[1] if best else None
-
-
-def style_findings(plan: mp.Plan, out_dir) -> list[dict]:
-    """MAP-STYLE-002 INFO: the pack changed since the last build of this map: the whole map was built again from its kept data (4.2)."""
-    st = getattr(plan, "style", None)
-    if st is None or out_dir is None:
-        return []
-    prev = last_build_pack(out_dir, plan)
-    if prev is not None and prev != st.id:
-        return [{"id": "MAP-STYLE-002", "severity": "INFO", "message": f"the pack changed from {prev} to {st.id}: the map is rebuilt from its data "
-                 "(the data, analysis and notes are kept; the plan, colours, labels, legend, layout and every output are new, under a new file name)"}]
-    return []
-
-
-def reference_findings(plan: mp.Plan) -> list[dict]:
-    import datetime as dt
-    import os
-    tags, types = ll.load_vocab(rl.shipped_lib())
-    today = dt.date.fromisoformat(os.environ["GMAP_FIXED_DATE"]) if os.environ.get("GMAP_FIXED_DATE") else None
-    return ref_lint.lint_plan(plan, rl.all_entries("all"), tags, types, today)
-
-
-def voice_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
-    text = " ".join([rendered.title, plan.spec["message"]] + [str(((plan.spec.get("elements") or {}).get("title") or {}).get("subtitle") or "")]
-                    + [l.title for l in plan.layers])
-    return brand_lint.check_voice(text, plan.brand)
-
-
-def text_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
-    """MAP-TEXT-001 to 012 (0.21.0, the map-text module): the title and subtitle against the elements that own the other facts.
-    WARN or INFO only, never BLOCK (D3)."""
-    els = plan.spec.get("elements") or {}
-    el = els.get("title") or {}
-    if el.get("on") is False:
-        return []
-    legends = [str((l.legend_block or {}).get("title") or "") for l in plan.layers if l.legend_block]
-    dt_cfg = els.get("data_table") or {}
-    fs = text_lint.lint(text_lint.title_text(plan.spec), el.get("subtitle"), tagline=el.get("tagline"), legend_titles=[x for x in legends if x],
-                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(mr.source_lines(plan)))
-    # 4.2.0: text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
-    # subtitle) or a list of the supplied ones ([subtitle]) says which; a brief's asks set it (5.0.0).
-    sup = el.get("supplied")
-    supplied = {"title", "subtitle"} if sup is True else {str(x) for x in sup} if isinstance(sup, (list, tuple)) else set()
-    return [f for f in fs if (f.get("detail") or {}).get("element") not in supplied]
+# 5.24.0 (spec one-contract W1, W5): the lint families and their helpers live in lint_run.py, where every builder shares them; the names
+# stay importable from here.
+import lint_run  # noqa: E402
+from lint_run import (guard_findings, last_build_pack, pdf_fonts, plan_checks, reference_findings, style_findings,  # noqa: E402,F401
+                      text_findings, voice_findings)
 
 
 def map_text_summary(plan: mp.Plan, findings: list[dict]) -> dict:
     """The title and subtitle drawn, and the chat callout (§11.1): every MAP-TEXT WARN, and the INFO ones too on a client deliverable."""
     el = (plan.spec.get("elements") or {}).get("title") or {}
-    client = plan.spec.get("audience") in ("external", "regulatory")
+    client = __import__("ref_select").is_public(plan.spec.get("audience"))     # 5.24.0 (audit R-17): one test of who may open the map
     return {"title": text_lint.title_text(plan.spec) if el.get("on") is not False else None, "subtitle": el.get("subtitle"),
             "supplied": bool(el.get("text")), "callout": text_lint.summary_lines(findings, client=client)}
 
@@ -152,16 +82,31 @@ def build(spec_path: str, out_dir: str, formats: list[str] | None = None, **kw) 
     """One map (see _build). 5.8.0: a build runs inside a frame session, so a second pass (the fit moved the frame, a name found no room, or
     the subject's attention was under the floor) reads its library layers and ground from the first pass instead of from disk. A caller's own
     session (an animation, an atlas, a story) is the one used."""
+    # 5.24.0 (spec one-contract W1; audit BLD-10): the result record is written here, for every caller (a pipeline, a script, the CLI), not
+    # by the CLI alone. A build inside a caller's own frame session (an atlas page, an animation's frame, a story's beat) is a part of
+    # that caller's deliverable, which writes one record for the whole; `record=True` or `False` says otherwise.
+    record = kw.pop("record", None)
+    outer = getattr(mp, "_SESSION", None) is not None
     with mp.frame_session():
-        return _build(spec_path, out_dir, formats, **kw)
+        res = _build(spec_path, out_dir, formats, **kw)
+    if "result_version" not in res:                       # a sheet or a net that has not stamped its own record yet
+        deliver.stamp(res, "sheet" if "panels" in res else "map", spec_path=spec_path)
+    # a strict build that blocked leaves nothing in the folder when called as a library (as before 5.24.0); the CLI still writes its record
+    if record if record is not None else (not outer and not (res.get("blocked") and kw.get("strict"))):
+        rp = deliver.write_record(res, out_dir)
+        if rp is not None:
+            res["_result_path"] = str(rp)
+    return res
 
 
 def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, brand: str | None = None, template: str | None = None,
            strict: bool = False, mode: str | None = None, keep: bool = False, export_options: dict | None = None, draft: bool = False,
-           mute: bool = False, spec_edit=None) -> dict:
+           mute: bool = False, spec_edit=None, layout: bool = True) -> dict:
     """`export_options` (M16): transparent, bleed_mm, crop_marks, pdfa, inkscape, outline_text over the MapSpec's `export:` block
     (map_export.options_from); each variant is read back (MAP-OUT-014 to 018). 1.3.0 (R1-PANEL): a file with a top-level `sheet_version` is a
-    SheetSpec, built by sheet.build (two to six panels with one shared frame)."""
+    SheetSpec, built by sheet.build (two to six panels with one shared frame). 5.24.0: a written page is opened in a headless browser
+    (lint_run.page_checks, the `web_layout` family); `layout=False` is for a caller that opens the page itself (the webmap-build
+    pipeline's layout stage), and the ledger says so."""
     gc.ledger_start_lazy("build_map.build")
     import sheet as sheet_mod
     if sheet_mod.is_sheet(spec_path):
@@ -170,10 +115,11 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         except sheet_mod.SheetError as ex:
             raise mp.PlanError(f"{ex.fid}: {ex}", gc.EXIT_LINT) from None
         fmts = formats if formats is not None else ((sh_.get("export") or {}).get("formats") or ["svg", "pdf"])
-        return sheet_mod.build(spec_path, out_dir, fmts, brand=brand, template=template, strict=strict, export_options=export_options)
+        return sheet_mod.build(spec_path, out_dir, fmts, brand=brand, template=template, strict=strict, export_options=export_options, draft=draft)
     import polyhedral_map as phm
     if phm.is_polyhedral(spec_path):          # 5.23.0 (TODO: polyhedral projections): a net takes its own road (its own projection and sheet)
-        return phm.build(spec_path, out_dir, formats, brand=brand, template=template, mode=mode)
+        return phm.build(spec_path, out_dir, formats, brand=brand, template=template, mode=mode, strict=strict, draft=draft, keep=keep,
+                         export_options=export_options, spec_edit=spec_edit)      # 5.24.0 (spec one-contract W4, W5; audit L-02, BLD-08)
     formats = formats if formats is not None else (gc.load_mapspec(Path(spec_path)).get("export", {}).get("formats") or ["svg"])
     formats = ["html" if f == "webmap" else f for f in formats]
     web_fmts = [f for f in formats if f == "html"]
@@ -280,21 +226,26 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         import map_brand
         map_brand.write_spec_brand(Path(spec_path), plan.brand)
     recs = provenance.records(plan) + (web.records if web else [])
-    findings = (plan.findings + rendered.findings + guard_findings(rendered.svg, plan) + voice_findings(plan, rendered)
-                + provenance.validate(plan, recs) + ([] if draft else reference_findings(plan)) + service_lint.lint_plan(plan) + telecom_lint.lint_plan(plan) + cartographic_lint.lint_plan(plan, rendered.report, rendered.svg) + a11y_lint.lint(plan, rendered) + output_lint.check_svg(rendered.svg)
-                + output_lint.check_layer_load(rendered.svg) + text_findings(plan, rendered))
-    findings += style_findings(plan, out_dir)
-    # 1.22.0: the message check, on every build: does the drawing carry the message by itself? Measures and findings, never a BLOCK.
-    try:
-        story_fs, story_measures = story_lint.lint(plan, rendered.report)
-    except Exception as ex:  # noqa: BLE001 - a check that cannot run never stops a build
-        story_fs, story_measures = [], {"error": f"{type(ex).__name__}: {str(ex)[:160]}"}
-    findings += story_fs
+    # 5.24.0 (spec one-contract W1; audits L-07, TG-02): every lint family runs through the ledger. The result record says which ran, which
+    # a draft left to the full build and which could not run (MAP-RUN-005, a finding: a lint that crashed used to pass in silence), so a
+    # family that stops running is seen by the golden jobs and the wiring check.
+    checks = deliver.Checks()
+    findings, story_measures = plan_checks(plan, rendered, checks=checks, draft=draft, recs=recs, out_dir=out_dir)
     if web and not static:        # a page has its own scale bar and fills its own frame: the print-sheet checks for those do not apply
-        findings = [f for f in findings if f["id"] not in STATIC_ONLY]
+        findings = [f for f in findings if f["id"] not in webmap.PRINT_ONLY]
     if web:
         seen = {(f["id"], f["message"]) for f in findings}
-        findings += [f for f in web.findings if (f["id"], f["message"]) not in seen]
+        # 5.24.0 (audit L-08): the page's own copy of a legend-off BLOCK the intent or an ask explains is settled as the print copy was
+        findings += [f for f in lint_run.settle_legend_off(list(web.findings), plan.spec) if (f["id"], f["message"]) not in seen]
+        lint_err = (web.report or {}).get("lint_crashed")
+        if lint_err:                                      # the page's own lint could not run (webmap.build_page says so in its report)
+            checks.crashed("web", str(lint_err))
+        else:
+            checks.ran("web", len(web.findings))
+        # 5.24.0 (spec one-contract W5; audit L-14): the words of a page's story chapters reached no text or voice rule: only the MapSpec's
+        # title block did. Each chapter's title and text go through them, and each finding says which chapter it is about.
+        for t_ in lint_run.chapter_texts((web.plan or plan).spec):
+            findings += lint_run.text_checks(t_, plan.brand, checks=checks, client=__import__("ref_select").is_public(plan.spec.get("audience")))
     dpi = mp.output_dpi(plan.spec, plan.tpl)
     try:
         opts = mx.options_from(plan.spec.get("export"), export_options)
@@ -317,16 +268,15 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     result["story"] = story
 
     def finish():
-        for r_ in pol.get("reverted") or []:               # 5.0.0: said once each, never blocking
-            findings.append({"id": "MAP-POL-001", "severity": "INFO", "message": r_["line"], "detail": {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}})
-        off = (pol.get("applies") or {}).get("checks_off") or set()
-        if off:                                              # 5.0.0: what does not apply to this kind of map is left out, and counted (never a BLOCK)
-            gone = [f for f in findings if f["id"] in off and f.get("severity") != "BLOCK"]
-            if gone:
-                findings[:] = [f for f in findings if f not in gone]
-                result["not_applicable"] = {"count": len(gone), "ids": sorted({f["id"] for f in gone}),
-                                            "why": "outcome " + str(pol["applies"].get("outcome")) + (", intent " + str(pol["applies"]["intent"]) if pol["applies"].get("intent") else "")}
-        findings.sort(key=lambda f: (SEV.get(f["severity"], 3), not f.get("degraded"), f["id"]))   # 2.4.0 (T-06): a missing relief leads the warnings
+        # 5.24.0: the shared finish (deliver.py), the same for every builder: the rules' own findings (MAP-POL-001, said once each, never
+        # blocking) and their ledger line, the ledger's crash findings, what does not apply left out and counted (never a BLOCK), sorted
+        # (2.4.0, T-06: a missing relief leads the warnings)
+        findings.extend(deliver.policy_findings(pol, checks))
+        findings.extend(f for f in checks.findings if f not in findings)
+        kept, na = deliver.apply_not_applicable(findings, pol.get("applies"))
+        if na:
+            result["not_applicable"] = na
+        findings[:] = deliver.sort_findings(deliver.normalise(kept))
         result["findings"] = findings
         result["degraded"] = list(getattr(plan, "degraded", []) or [])
         # 2.5.0 (I-22): a fetched DEM is never part of the hand-back; its request is, so the person's computer fetches it again if it needs it
@@ -347,9 +297,14 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         result["blocked"] = any(f["severity"] == "BLOCK" for f in findings)
         result["map_text"] = map_text_summary(plan, findings)
         story["callout"] = story_lint.summary_lines(findings)
+        deliver.stamp(result, "web" if (web and not static) else "map", spec_path=spec_path, checks=checks, draft=draft)
         return result
 
     if any(f["severity"] == "BLOCK" for f in findings) and strict:
+        why = "the build is blocked and --strict leaves no files, so none was written or read back"
+        checks.skipped("terms", why)                      # 5.24.0: the ledger has a line for every family, also when nothing is written
+        if web:
+            checks.skipped("web_layout", why)
         return finish()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -385,8 +340,16 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             except OSError:
                 pass
         result["files"] = [str(dp)] + ([story["mute_preview"]] if story.get("mute_preview") else [])
-        result["notes"] = list(result["notes"]) + ["draft: one picture at 96 dpi; run again without --draft for the SVG, PDF and full-size PNG "
-                                                   "(and the reference library checks, which a draft leaves to the full build)"]
+        # 5.24.0 (spec one-contract W5; audit L-12): a draft skips the reference lint, the terms register (MAP-LIC-016, and 017 which
+        # BLOCKs) and every read-back of a finished file, and its note named the first alone. The ledger names each family left to the
+        # full build, and the note is written from the ledger.
+        checks.skipped("terms", "the terms register is written by the full build, not by a draft")
+        if web:
+            checks.skipped("web_layout", "a draft writes no page; the full build opens it in a browser")
+        left = lint_run.left_to_full_build(checks)
+        result["notes"] = list(result["notes"]) + ["draft: one picture at 96 dpi; run again without --draft for the SVG, PDF and full-size PNG. "
+                                                   "A draft leaves these checks to the full build, and any of them can still stop it: "
+                                                   + "; ".join(left)]
         return finish()
     svg_path = out / f"{rendered.filename_stem}.svg"
     svg_path.write_text(mx.inkscape_svg(rendered.svg) if opts["inkscape"] else rendered.svg, encoding="utf-8")
@@ -398,7 +361,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             msvg = provenance.methods_svg(plan, meth, lambda W, H, body, title, alt: mr.assemble_page(plan, W, H, body, title, alt))
         except ValueError as ex:
             raise mp.PlanError(str(ex), gc.EXIT_LINT)
-        findings += guard_findings(msvg, plan) + output_lint.check_svg(msvg)
+        findings += checks.run("brand", lambda: guard_findings(msvg, plan)) + checks.run("output", lambda: output_lint.check_svg(msvg))
         mpath = out / f"{rendered.filename_stem}_methods.svg"
         mpath.write_text(msvg, encoding="utf-8")
         written.append(mpath)
@@ -409,29 +372,36 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             ppath.write_bytes(mx.stamp_pdf(mx.to_pdf_bytes(msvg, meth["title"], pdfa=opts["pdfa"]), props, f"Data & Methods: {meth['title']}",
                                            plan.spec["message"], pdfa=opts["pdfa"]))
             written.append(ppath)
-            findings += output_lint.check_pdf(str(ppath), provenance.PAGE_MM, fonts_allowed=pdf_fonts(plan))
+            findings += lint_run.map_file_checks(ppath, plan, checks=checks, size_mm=provenance.PAGE_MM)
     side = provenance.write_sidecar(out / f"{rendered.filename_stem}.provenance.json", plan, recs, meth)
     written.append(side)
     result["provenance"] = str(side)
-    findings += output_lint.check_name(str(svg_path), plan.pack["tokens"].get("output_prefix") or None, plan.spec["id"], plan.tpl_name)
+    # 5.24.0 (spec one-contract W5; audits L-15, BLD-23): the name rule was read off the SVG with the print template's name, so every
+    # page built alone (its stem says `_web_`, its SVG is never delivered) carried a false MAP-OUT-008. A file that is delivered is
+    # checked: the page as `web`, the print files by their template.
+    name_prefix = plan.pack["tokens"].get("output_prefix") or None
+    if static or not web:
+        findings += checks.run("output", lambda: output_lint.check_name(str(svg_path), name_prefix, plan.spec["id"], plan.tpl_name))
     if any(f in formats for f in ("pdf", "png")) or opts["outline_text"]:
         import map_brand
         props = {f: map_brand.props_for(plan.brand, plan.manifest, f) for f in ("pdf", "png")}
         ex = mx.export(rendered.svg, out, rendered.filename_stem, [f for f in formats if f in ("pdf", "png")], props=props,
                        title=rendered.title, alt=rendered.alt_text, dpi=dpi, subject=plan.spec["message"], options={**opts, "inkscape": False},
                        style=getattr(plan, "style", None))
+        # 5.24.0 (spec one-contract W5; audit BLD-09): every PNG the export listed was held to the sheet's size at the sheet's dpi, so the
+        # social picture (2160 px wide by design, `--social`) blocked its own build with two MAP-OUT-001. A variant that says its own
+        # dpi is read back at that dpi: still its own size and its own declared dpi, never the sheet's.
+        own_dpi = {str(v.get("file")): float(v["dpi"]) for v in ex["variants"].values() if isinstance(v, dict) and v.get("dpi")}
         for fp in ex["files"]:
             written.append(Path(fp))
-            if fp.endswith(".pdf"):
-                findings += output_lint.check_pdf(fp, ex["size_mm"], fonts_allowed=pdf_fonts(plan))
-            elif fp.endswith(".png"):
-                findings += output_lint.check_png(fp, ex["size_mm"], dpi)
+            if fp.endswith((".pdf", ".png")):
+                findings += lint_run.map_file_checks(fp, plan, checks=checks, size_mm=ex["size_mm"], dpi=own_dpi.get(str(fp), dpi))
         if opts["inkscape"]:
             ex["variants"]["inkscape"] = {"file": str(svg_path)}
-        findings += output_lint.check_export(ex, rendered.svg)
+        findings += checks.run("output", lambda: output_lint.check_export(ex, rendered.svg))
         result["export"] = {k: v for k, v in ex["variants"].items()}
     elif opts["inkscape"]:
-        findings += output_lint.check_inkscape_svg(svg_path.read_text(encoding="utf-8"), rendered.svg)
+        findings += checks.run("output", lambda: output_lint.check_inkscape_svg(svg_path.read_text(encoding="utf-8"), rendered.svg))
     geo_fmts = [f for f in formats if f in georef.GEO_FORMATS]
     if geo_fmts:
         import map_brand
@@ -447,7 +417,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
                 gp = out / f"{rendered.filename_stem}_geo.pdf"
                 gp.write_bytes(raw)
                 written.append(gp)
-                findings += georef.verify_pdf(raw, win) + output_lint.check_pdf(str(gp), mx.svg_size_mm(rendered.svg), fonts_allowed=pdf_fonts(plan))
+                findings += georef.verify_pdf(raw, win) + lint_run.map_file_checks(gp, plan, checks=checks, size_mm=mx.svg_size_mm(rendered.svg))
             if "geotiff" in ok_fmts:
                 nprops = map_brand.props_for(plan.brand, plan.manifest, "png")["tEXt"]
                 raw, _info = georef.geotiff_bytes(mx.rasterize(pdf, dpi, rendered.svg), win, dpi,
@@ -462,15 +432,32 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         hpath.write_text(web.html, encoding="utf-8")
         written.append(hpath)
         result["web"] = {k: v for k, v in web.report.items() if k != "notes"}
+        if not static:
+            findings += checks.run("output", lambda: output_lint.check_name(str(hpath), name_prefix, plan.spec["id"], "web"))
+        # 5.24.0 (spec one-contract W5; audits L-03, RM-11, BLD-13): the page is read back from disk (what is delivered, not what was
+        # assembled in memory) and opened in a browser. Both ran only in the webmap-build pipeline; a page built on the road had neither.
+        seen = {(f["id"], f["message"]) for f in findings}
+        findings += [f for f in deliver.file_checks(hpath, web.plan or plan, checks=checks) if (f["id"], f["message"]) not in seen]
+        layout_rep: dict = {}
+        findings += lint_run.page_checks(hpath, checks=checks, layout=layout, report=layout_rep)
+        result["web"]["layout"] = layout_rep                # the sizes and states measured, or why the page was not opened
     # 1.3.0 (R1-TERMS): the terms register beside the outputs, from the records and what the outputs show
     import terms_register as tr
     embedded = None
     if web:
         embedded = {l.id for l in provenance.all_layers(plan) if getattr(l, "kind", None) != "raster" and getattr(l, "draw", True)}
         embedded |= {r["layer_id"] for r in recs if str(r.get("layer_id", "")).startswith("basemap:") and r["layer_id"] != "basemap:tiles"}
-    tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="map" if static or not web else "web map", stem=rendered.filename_stem,
-                                           outputs={"svg": rendered.svg if static or not web else None, "html": web.html if web else None},
-                                           embedded=embedded, title=rendered.title, audience=(plan.spec or {}).get("audience"))
+    try:
+        tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="map" if static or not web else "web map", stem=rendered.filename_stem,
+                                               outputs={"svg": rendered.svg if static or not web else None, "html": web.html if web else None},
+                                               embedded=embedded, title=rendered.title, audience=(plan.spec or {}).get("audience"))
+    except OSError:                   # a folder that cannot be written is the build's own failure, said by its caller
+        raise
+    except Exception as ex:  # noqa: BLE001 - 5.24.0 (audit L-07): a register that cannot be made is said (MAP-RUN-005), never a silent pass
+        checks.crashed("terms", ex)
+        tdoc, tfs, tfiles = {"summary": None}, [], []
+    else:
+        checks.ran("terms", len(tfs))
     findings += tfs
     written += tfiles
     result["terms"] = {"files": [str(f) for f in tfiles], "summary": tdoc["summary"]}
@@ -510,14 +497,9 @@ _SEV_ORDER = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 
 def write_result(res: dict, out_dir: str) -> Path | None:
     """4.2.0 (trace T1): the whole build result as a file beside the map, `<stem>.result.json`, so nothing has to read it off the console
-    (three traces show a session's own parse of the printed result failing). -> the file, or None when it could not be written."""
-    try:
-        p = Path(out_dir) / f"{res.get('stem') or res.get('id') or 'map'}.result.json"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
-        return p
-    except OSError:
-        return None
+    (three traces show a session's own parse of the printed result failing). -> the file, or None when it could not be written.
+    5.24.0: written by deliver.write_record, the one writer every builder shares; a draft's record is `<stem>_draft.result.json`."""
+    return deliver.write_record(res, out_dir)
 
 
 def digest_lines(res: dict, result_file: Path | None = None) -> list[str]:
@@ -587,11 +569,11 @@ def main(argv=None) -> int:
               "(on a connected folder, deleting needs the person's permission). Build into a new folder (--out) or allow deletion there",
               file=sys.stderr)
         return gc.EXIT_RUNTIME
-    rfile = write_result(res, a.out)
+    rfile = Path(res["_result_path"]) if res.get("_result_path") else write_result(res, a.out)
     if a.digest:
         print("\n".join(digest_lines(res, rfile)))
         return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
-    print(json.dumps(res, indent=2, default=str))
+    print(json.dumps({k: v for k, v in res.items() if not str(k).startswith("_")}, indent=2, default=str))
     if rfile is not None:
         print(f"result file: {rfile}", file=sys.stderr)
     if res.get("summary"):

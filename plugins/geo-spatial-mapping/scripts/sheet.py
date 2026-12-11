@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -55,6 +56,13 @@ PANEL_MIN_MM = 40.0                 # MAP-PNL-006: below this a panel cannot hol
 SHARED_DEFAULTS = dict(lo.SHEET_SHARED)      # 5.20.0 (run day 2, platform item 1): the sheet's rules live beside the corners, in layout.resolve
 ELEMENT_OF = {"legend": "legend", "locator": "inset_map", "north_arrow": "north_arrow", "scale_bar": "scale_bar"}
 GROUP_OF = {"legend": "gm-legend", "locator": "gm-inset", "north_arrow": "gm-north", "scale_bar": "gm-scalebar"}
+# 5.24.0 (spec one-contract W4; audits PS-05, BLD-03, PS-06): the sheet's own settings that stand for a standing default (data/policy.yaml).
+# A sheet-wide `none` takes a default element off every panel, and the sheet's pack is every panel's: each is the sheet's deviation, explained
+# by the SheetSpec's own `asks:`, counted once, and put back on the road when nobody asked.
+SHEET_RULE_KEYS = {"shared.legend": "elements.legend.on", "shared.locator": "elements.inset_map.on", "shared.north_arrow": "elements.north_arrow.on",
+                   "shared.scale_bar": "elements.scale_bar.on", "style.pack": "style.pack"}
+# what a panel says about furniture the sheet draws once, or about a footer a panel does not have, is not the sheet's finding
+SHEET_OWNED = ("MAP-LIC-011", "MAP-CART-020", "MAP-CART-021")
 
 
 class SheetError(ValueError):
@@ -65,6 +73,27 @@ class SheetError(ValueError):
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
     return {"id": fid, "severity": sev, "message": message, "detail": detail}
+
+
+def carry(f: dict, k: int, sh: dict, titled: bool = True) -> dict | None:
+    """A panel's finding as the sheet's: marked with its panel ("[panel 2] ..."), or None when it is about something the sheet draws for
+    the panels (the shared legend, the scale bar and north arrow in the band, the one Sources line, the sheet's footer, the sheet's title).
+    5.24.0 (audit BLD-03): with `shared.legend: none` nobody draws a legend, so a panel's MAP-CART-005 stays, as on a single map; with
+    `each` the panel's own legend switch is the panel's."""
+    fid = f.get("id")
+    msg = str(f.get("message") or "")
+    if fid in SHEET_OWNED:
+        return None
+    if fid == "MAP-CART-013" and titled and "title is off" in msg:
+        return None                          # a panel's title is never drawn on a sheet: the sheet's own title states the message
+    if str(fid).startswith("MAP-TEXT-"):
+        return None                          # 5.24.0: the title rules read a panel's own title block, which a sheet never draws; the sheet's
+        #                                      title, subtitle and tagline are linted as the sheet's (lint_run.text_checks)
+    if fid == "MAP-CART-005" and sh.get("legend") in ("one", "shared"):
+        return None
+    if fid == "MAP-SPEC-005" and "footer notes need" in msg:
+        return None                          # 2.0.0: a panel has no footer of its own: the sources and the disclaimer are in the sheet's footer
+    return {**f, "message": f"[panel {k + 1}] {msg}", "panel": k + 1}
 
 
 def is_sheet(path) -> bool:
@@ -83,7 +112,7 @@ def load(path) -> dict:
         jsonschema.validate(d, schema)
     except jsonschema.ValidationError as ex:
         raise SheetError(f"the SheetSpec is malformed at {'/'.join(str(p) for p in ex.absolute_path) or 'top'}: {ex.message}", "MAP-PNL-001") from None
-    d["shared"] = {**SHARED_DEFAULTS, **(d.get("shared") or {})}
+    d["shared"] = {**SHARED_DEFAULTS, **{k: ("none" if v is False else v) for k, v in (d.get("shared") or {}).items()}}     # 5.24.0: false reads as none
     d["arrangement"] = {"gap_mm": 6, "caption": "below", **(d.get("arrangement") or {})}
     return d
 
@@ -267,9 +296,10 @@ def _sources_line(plans: list) -> str:
     return ("Sources: " + "; ".join(parts) + ".") if parts else ""
 
 
-def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False) -> dict:
+def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False, panel_findings: bool = True) -> dict:
     """The sheet from prepared panel plans ([{plan, caption}]): -> {svg, report, findings, rendered: [Rendered], frames}. `tpl` is the sheet's
-    template (classic layout: the title band above the map area)."""
+    template (classic layout: the title band above the map area). `panel_findings=False` leaves each panel's render findings on its own
+    Rendered for the caller to take with the panel's other lints (sheet.build runs lint_run.plan_checks per panel)."""
     import atlas
     import map_render as mr
     import svg_draw as sd
@@ -361,12 +391,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                                            and sh.get({v: kk for kk, v in ELEMENT_OF.items()}[x]) in ("one", "shared"))]
         r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on)
         rend.append(r)
-        for f_ in r.findings:
-            if f_["id"] in ("MAP-CART-005", "MAP-LIC-011", "MAP-CART-020", "MAP-CART-021"):
-                continue                     # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line
-            if f_["id"] == "MAP-SPEC-005" and "footer notes need" in f_["message"]:
-                continue                     # 2.0.0: a panel has no footer of its own: the sources and the disclaimer are in the sheet's footer
-            fs.append({**f_, "message": f"[panel {k + 1}] {f_['message']}"})
+        if panel_findings:                   # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line (carry)
+            fs += [g_ for g_ in (carry(f_, k, sh, bool((sheet.get("title") or {}).get("text"))) for f_ in r.findings) if g_ is not None]
     # ---- the sheet
     out = [sd.rect(0, 0, W, H, t["background"], extra='class="gm-page"')]
     ti = tpl["title"]
@@ -420,25 +446,56 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     ft = tpl["footer"]
     npt = float(fonts["note"])
     logo_svg, logo_w = mr.logo_markup(p0, t["background"], 0, 0, float(tpl.get("logo_height_mm", 10)))
+    # 5.24.0 (spec one-contract W6; audit PAR-21): the logos the panels' providers require beside their credit (OpenWeather's free plan),
+    # each once, before the Sources line as on a single map; a sheet drew none, so its terms register could only say "not met"
+    import provider_logos as plg
+    plogos, pfiles = [], set()
+    for plan in plans:
+        got, probs = plg.for_plan(plan)
+        for pr_ in probs:
+            fs.append(finding("MAP-LIC-015", "BLOCK", f"a provider's terms require its logo beside its credit and it cannot be drawn: {pr_}"))
+        for _eid, lg in got:
+            if lg["file"] not in pfiles:
+                pfiles.add(lg["file"])
+                plogos.append(lg)
+    plogo_h = {lg["file"]: lg["height_px"] * plg.PX_TO_MM for lg in plogos}
+    plogo_w = sum(plogo_h[lg["file"]] * lg["aspect"] + 1.2 for lg in plogos)
+    note_w = ft["w"] - logo_w - 8.0 - plogo_w
     lines = []
     if sh.get("sources", "one") == "one":
         src = _sources_line(plans)
-        lines += tm.wrap(src, ft["w"] - logo_w - 8.0, npt, 400) if src else []
+        lines += tm.wrap(src, note_w, npt, 400) if src else []
     els0 = p0.spec.get("elements") or {}
-    dis = els0.get("disclaimer") or {}
-    if dis.get("on") and dis.get("text"):                 # 2.0.0: the maps' disclaimer once, under the sources (a panel's own footer is not drawn)
-        lines += tm.wrap(str(dis["text"]), ft["w"] - logo_w - 8.0, npt, 400)
+    # 5.24.0 (spec one-contract W6; audit PAR-07): the small print of every panel, each line once: a panel's projection note and disclaimer
+    # (2.0.0 kept the first panel's disclaimer only), and the date stamp as the panels set it (it was written whatever `date_stamp` said)
+    small: list[str] = []
+    for plan in plans:
+        els_k = plan.spec.get("elements") or {}
+        if (els_k.get("crs_note") or {}).get("on", False):
+            small.append(f"Projection: {plan.crs_info['name']}.")
+        dis = els_k.get("disclaimer") or {}
+        if dis.get("on") and dis.get("text"):
+            small.append(str(dis["text"]))
+    for ln in dict.fromkeys(small):
+        lines += tm.wrap(ln, note_w, npt, 400)
     tml = p0.pack["pack"].get("trademark_line")
     if tml and (els0.get("trademark_line") or {}).get("on", "auto") in ("auto", True):
-        lines += tm.wrap(tml, ft["w"] - logo_w - 8.0, npt, 400)
+        lines += tm.wrap(tml, note_w, npt, 400)
     d = mr.today()
-    lines.append(f"Map produced {gl.plan_date_text(p0, d)}")
+    stamps = [(plan.spec.get("elements") or {}).get("date_stamp") or {} for plan in plans]
+    if contact or any(ds.get("on", True) for ds in stamps):          # off only when every panel turns its date stamp off
+        own = list(dict.fromkeys(str(ds["text"]) for ds in stamps if ds.get("on", True) and ds.get("text") not in (None, "auto")))
+        lines += own or [f"Map produced {gl.plan_date_text(p0, d)}"]
     fo = ['<g class="gm-footer">']
     y = ft["y"] + npt * 0.3528 * 1.2
     # 5.0.0: the logo's side is the standing default's (data/policy.yaml, lower left), the same on a sheet as on one map; the text stands beside it
     # 5.20.0 (run day 2, platform item 1): asked of the one layout resolver, as the print map and the web frame ask
     logo_left = bool(logo_svg) and lo.resolve("sheet", shared=sh)["logo"]["corner"].endswith("left")
     tx = ft["x"] + (logo_w + 4.0 if logo_left else 0.0)
+    for lg in plogos:                                    # each provider logo at its height, its foot on the first line's baseline
+        h_ = plogo_h[lg["file"]]
+        fo.append(f'<g class="gm-provider-logo">{plg.print_svg(lg, tx, y + npt * 0.3528 * 0.2 - h_, h_, t["label"])}</g>')
+        tx += h_ * lg["aspect"] + 1.2
     for ln in lines:
         fo.append(sd.text(tx, y, ln, npt, t["label"]))
         y += tm.line_height_mm(npt)
@@ -447,11 +504,12 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     fo.append("</g>")
     out += fo
     title = st.get("text") or sheet["id"]
-    alt = f"A sheet of {n} maps: " + "; ".join(str(p.get("caption") or f"panel {k + 1}") for k, p in enumerate(panels)) + "."
+    alt = sheet_alt([p.get("caption") for p in panels])
     svg = mr.assemble_page(p0, W, H, "".join(out), title, alt)
     rep = {"template": tpl.get("name"), "panels": rects_rep, "grid": {"columns": cols, "rows": rows, "panel_mm": [round(grid.pw, 2), round(grid.ph, 2)],
                                                                       "band": grid.band_side, "band_items": band_items},
-           "shared": dict(sh), "frame_shared": len({(round(x["scale"] or 0, 12), round(x["cx"] or 0, 6), round(x["cy"] or 0, 6)) for x in rects_rep}) == 1}
+           "shared": dict(sh), "frame_shared": len({(round(x["scale"] or 0, 12), round(x["cx"] or 0, 6), round(x["cy"] or 0, 6)) for x in rects_rep}) == 1,
+           "footer": {"lines": len(lines), **({"provider_logos": [lg["file"] for lg in plogos]} if plogos else {})}}
     return {"svg": svg, "report": rep, "findings": fs, "rendered": rend, "frames": frames}
 
 
@@ -468,82 +526,220 @@ def _tile(svg: str, rect, prefix: str, drop: tuple = (), keep_only: str | None =
 
 
 # ---------------------------------------------------------------------------------------------------------------- build
+def sheet_rules(sheet: dict) -> dict:
+    """5.24.0 (spec one-contract W4; audits PS-05, BLD-03, PS-06): the standing rules on the sheet's own settings. `shared.legend`,
+    `shared.locator`, `shared.north_arrow` and `shared.scale_bar` set to none take a default element off every panel, and `style.pack` is
+    every panel's pack: each is read as the default it stands for (SHEET_RULE_KEYS) and goes through policy.on_build like a MapSpec's keys,
+    with the SheetSpec's own `asks:`. An ask explains only the sheet key it names. On the road (enforce) what nobody asked for is put back
+    in `sheet` (in memory) and said. -> {dev, reverted, error}: `dev` as policy.deviations gives it, with the sheet's keys and values."""
+    import policy as _policy
+    sh = sheet["shared"]
+    pack = str((sheet.get("style") or {}).get("pack") or "default")
+    back = {v: k for k, v in SHEET_RULE_KEYS.items()}
+    pseudo: dict = {"elements": {}}
+    for skey, pkey in SHEET_RULE_KEYS.items():
+        if skey.startswith("shared.") and sh.get(skey.split(".", 1)[1]) == "none":
+            pseudo["elements"][pkey.split(".")[1]] = {"on": False}
+    if pack != "default":
+        pseudo["style"] = {"pack": pack}
+    known = {str(d_.get("id")) for d_ in (_policy.load().get("defaults") or [])}
+    asks = {}
+    for k, words in _policy.asks_of(sheet).items():      # an ask names the sheet's key, the default's key or the default's id; never a whole block
+        if k in SHEET_RULE_KEYS:
+            asks[SHEET_RULE_KEYS[k]] = words
+        elif k in back or k in known:
+            asks[k] = words
+    if asks:
+        pseudo["asks"] = [{"set": k, "words": w} for k, w in asks.items()]
+    pol = _policy.on_build(pseudo)
+    out: dict = {"dev": None, "reverted": [], "error": pol.get("error")}
+    if pol.get("dev") is None:
+        return out
+    shown = {skey: (pack if skey == "style.pack" else "none") for skey in SHEET_RULE_KEYS}
+    dflt = {skey: ("default" if skey == "style.pack" else SHARED_DEFAULTS[skey.split(".", 1)[1]]) for skey in SHEET_RULE_KEYS}
+    items = []
+    for it in pol["dev"].get("items") or []:
+        skey = back.get(it.get("key"))
+        if skey:
+            items.append({**it, "key": skey, "value": shown[skey], "default": dflt[skey]})
+    counts = {b_: sum(1 for i in items if i["box"] == b_) for b_ in ("asked", "intent", "reason", "repair", "unexplained")}
+    counts["free"] = 0
+    out["dev"] = {"items": items, "counts": counts,
+                  "unexplained_lines": [f"{i['key']}: {i['value']} was not asked for (the default is {i['default']}: {i['says']})"
+                                        for i in items if i["box"] == "unexplained"]}
+    for r_ in pol.get("reverted") or []:
+        skey = back.get(r_.get("key"))
+        if not skey:
+            continue
+        if skey == "style.pack":
+            sheet["style"] = {k: v for k, v in (sheet.get("style") or {}).items() if k != "pack"}
+        else:
+            sh[skey.split(".", 1)[1]] = dflt[skey]
+        out["reverted"].append({"key": skey, "value": shown[skey], "default": dflt[skey], "says": r_.get("says"),
+                                "line": f"{skey}: {shown[skey]} was not asked for; drawn as {dflt[skey]} ({r_.get('says')})"})
+    return out
+
+
+def _file_checks(path, plan, *, checks, size_mm=None, dpi=None) -> list[dict]:
+    """5.24.0 (spec one-contract W5; audits L-01, BLD-22): the output and brand guards of one written file. deliver.file_checks is the one
+    place for them; an edition without it yet runs the same guards here, as build_map calls them."""
+    import deliver
+    import lint_run
+    # a file of ONE map (lint_run.map_file_checks: a PDF of two pages is a BLOCK), else the shared check by file type
+    fc = getattr(lint_run, "map_file_checks", None) or getattr(deliver, "file_checks", None)
+    if fc is not None:
+        return list(fc(path, plan, checks=checks, size_mm=size_mm, dpi=dpi) or [])
+    import output_lint
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext == ".svg":
+        text = p.read_text(encoding="utf-8")
+        return checks.run("brand", lambda: lint_run.guard_findings(text, plan)) + checks.run("output", lambda: output_lint.check_svg(text))
+    if ext == ".pdf":
+        return checks.run("output", lambda: output_lint.check_pdf(str(p), size_mm, fonts_allowed=lint_run.pdf_fonts(plan)))
+    if ext == ".png":
+        return checks.run("output", lambda: output_lint.check_png(str(p), size_mm, dpi))
+    return []
+
+
 def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, brand: str | None = None, template: str | None = None,
-          strict: bool = False, export_options: dict | None = None) -> dict:
+          strict: bool = False, export_options: dict | None = None, draft: bool = False) -> dict:
     """A sheet from its SheetSpec: plan every panel (two passes: the first finds the shared CRS, extent and classes, the second plans with them),
-    compose, lint, export (SVG, PDF, PNG), provenance and the terms register."""
-    import build_map as bm
+    compose, lint, export (SVG, PDF, PNG), provenance and the terms register.
+    5.24.0 (spec one-contract W1, W4, W5): a sheet keeps the contract a single map keeps. The standing rules act on every panel and on the
+    sheet's own settings; every panel's plan and drawing go through the lint families of one map (lint_run.plan_checks) and each finding is
+    carried to the sheet marked with its panel; the sheet's title, subtitle and captions are linted; the written files are read back; and
+    the build ends in deliver.finish, which leaves out what does not apply, honours `strict`, sorts and writes the record. `draft` writes
+    one small picture (<stem>_draft.png) in place of the full set, as a map's draft does."""
+    import deliver
+    import lint_run
     import map_export as mx
     import map_plan as mp
+    import map_render as mr
+    import output_lint
+    import policy as _policy
     import provenance
     import terms_register as tr
+    import text_lint
     import yaml
     sheet_path = Path(sheet_path)
     sheet = load(sheet_path)
     fs: list[dict] = []
-    result = {"id": sheet["id"], "kind": "sheet", "findings": fs, "blocked": False, "files": []}
+    checks = deliver.Checks()
+    st_ = sheet.get("title") or {}
+    extra: dict = {"id": sheet["id"], "brand": brand, "template": None, "crs": None, "panels": len(sheet["panels"])}
+    state: dict = {"stem": sheet["id"], "files": [], "written": [], "na": [], "audience": None}
+    work = Path(out_dir) / ".sheet-work"
 
-    def done():
-        fs.sort(key=lambda x: (bm.SEV.get(x["severity"], 3), x["id"]))
-        result["blocked"] = any(x["severity"] == "BLOCK" for x in fs)
-        return result
+    def done(stopped: bool = False):
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+        # every family the registry names has a line: the sheet stopped before its panels were drawn and checked, or a blocked build with
+        # --strict wrote no file to read back or register
+        block = next((f_["id"] for f_ in fs if f_.get("severity") == "BLOCK"), None)
+        why = (f"the sheet stopped before this check ({block})" if stopped else
+               f"the sheet is blocked ({block}) and --strict leaves no files, so none was written or read back" if strict and block else "not reached")
+        for fam in checks.against("sheet", draft):
+            checks.skipped(fam, why)
+        if state["na"]:   # what does not apply to a panel's kind of map was left out panel by panel (policy.applicability), and is counted once
+            extra["not_applicable"] = {"count": sum(n["count"] for n in state["na"]), "ids": sorted({i for n in state["na"] for i in n["ids"]}),
+                                       "why": "; ".join(dict.fromkeys(n["why"] for n in state["na"]))}
+        extra["map_text"] = {"title": st_.get("text"), "subtitle": st_.get("subtitle"), "supplied": bool(st_.get("text")),
+                             "callout": text_lint.summary_lines(fs, client=__import__("ref_select").is_public(state["audience"]))}
+        blocked_now = any(f_.get("severity") == "BLOCK" for f_ in fs)
+        extra["summary"] = f"sheet: {sheet['id']}: " + ("blocked" if blocked_now else "draft" if draft else f"{len(state['files'])} file(s)")
+        # the shared finish (deliver.py): the ledger's crash findings, sorted, `blocked`, `--strict` (a blocked sheet leaves no files), the
+        # record. The job is told by the road itself, as for a print map.
+        return deliver.finish("sheet", stem=state["stem"], out_dir=out_dir, files=state["files"], findings=fs, checks=checks, spec_path=sheet_path,
+                              strict=strict, draft=draft, extra=extra, written=state["written"], link=False)
+
     if len(sheet["panels"]) > PANEL_MAX:
         fs.append(finding("MAP-PNL-002", "BLOCK", f"{len(sheet['panels'])} panels: a sheet holds at most {PANEL_MAX}; for more, make an atlas with a contact sheet"))
-        return done()
-    work = Path(out_dir) / ".sheet-work"
+        return done(True)
     try:
         pspecs = panel_specs(sheet, sheet_path, work)
     except SheetError as ex:
         fs.append(finding(ex.fid, "BLOCK", str(ex)))
-        return done()
+        return done(True)
+    # 5.24.0 (audits PS-05, BLD-03, PS-06): the sheet's own settings first. A sheet-wide `none` and the sheet's pack are the sheet's
+    # deviations, explained by the SheetSpec's `asks:`; on the road what nobody asked for is put back before a panel is planned.
+    pack_written = ((sheet.get("style") or {}).get("pack")) or "default"
+    srules = sheet_rules(sheet)
+    for r_ in srules["reverted"]:
+        if r_["key"] == "style.pack":
+            fs.append(finding("MAP-POL-001", "INFO", r_["line"], {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}))
+        else:
+            fs.append(finding("MAP-POL-003", "INFO", r_["line"], {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}))
+    if not srules["reverted"]:
+        # report mode (a build off the road): nothing is put back, and a sheet-wide `none` nobody asked for is said once, on the sheet's own
+        # line, as the default element it takes off every panel (a single map says the same in its deviations table)
+        for i in ((srules.get("dev") or {}).get("items") or []):
+            if i.get("box") == "unexplained" and str(i.get("key")).startswith("shared."):
+                fs.append(finding("MAP-POL-003", "INFO", f"{i['key']}: none takes the {i['key'].split('.', 1)[1].replace('_', ' ')} off every panel and "
+                                  f"was not asked for (the default is {i['default']}: {i['says']}); say why in the SheetSpec's asks:, or leave it out",
+                                  {"key": i["key"], "asked_for": i["value"], "drawn": i["value"]}))
     pack = ((sheet.get("style") or {}).get("pack")) or "default"
     for ps in pspecs:                                   # one pack per build (4.2): a panel that names another is refused
         pp = ((ps["data"].get("style") or {}).get("pack"))
-        if pp and pp != pack:
+        if pp and pp not in (pack, pack_written):       # a panel that names the pack the sheet named, put back on the road, is put back with it
             fs.append(finding("MAP-PNL-007", "BLOCK", f"panel {ps['index'] + 1} names the style pack '{pp}', but the sheet's is '{pack}': one pack per build"))
-        elif pack != "default" and not pp:                # 1.4.0: the sheet's pack is every panel's
-            st_ = ps["data"].get("style") if isinstance(ps["data"].get("style"), dict) else {}
-            ps["data"]["style"] = {**st_, "pack": pack}
-            Path(ps["spec"]).write_text(__import__("yaml").safe_dump(ps["data"], sort_keys=False, allow_unicode=True), encoding="utf-8")
     if any(x["severity"] == "BLOCK" for x in fs):
-        return done()
+        return done(True)
     # 5.20.0 (run day 2, platform item 2): every panel takes the standing rules as one map does (policy.on_build): its intent written in, its
     # deviations counted, and on the road (enforce) an unexplained one put back and said. The sheet's result carries them all, by panel.
-    import policy as _policy
-    devs = []
+    devs, pols, rule_errors = [], [], [srules["error"]] if srules.get("error") else []
     for ps in pspecs:
         pol_ = _policy.on_build(ps["data"])
-        if pol_.get("intent") or pol_.get("reverted"):
-            Path(ps["spec"]).write_text(yaml.safe_dump(ps["data"], sort_keys=False, allow_unicode=True), encoding="utf-8")
+        pols.append(pol_)
+        if pol_.get("error"):
+            rule_errors.append(f"panel {ps['index'] + 1}: {pol_['error']}")
         for r_ in pol_.get("reverted") or []:
-            fs.append(finding("MAP-POL-001", "INFO", f"[panel {ps['index'] + 1}] {r_['line']}", {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}))
+            fs.append({**finding("MAP-POL-001", "INFO", f"[panel {ps['index'] + 1}] {r_['line']}", {"key": r_["key"], "asked_for": r_["value"], "drawn": r_["default"]}),
+                       "panel": ps["index"] + 1})
         devs.append({"panel": ps["index"] + 1, **{k: v for k, v in (pol_.get("dev") or {}).items() if k in ("counts", "line", "items")},
                      "reverted": pol_.get("reverted") or [], "intent_set": pol_.get("intent") or []})
+        # 1.4.0: the sheet's pack is every panel's. 5.24.0 (audit PS-06): written in after the rules ran on the panel, so what the sheet
+        # itself sets is never a panel's unexplained deviation (it was put back in every panel on the road, as "not asked for")
+        if pack != "default" and not (ps["data"].get("style") or {}).get("pack"):
+            ps["data"]["style"] = {**(ps["data"].get("style") if isinstance(ps["data"].get("style"), dict) else {}), "pack": pack}
+        Path(ps["spec"]).write_text(yaml.safe_dump(ps["data"], sort_keys=False, allow_unicode=True), encoding="utf-8")
+    if rule_errors:
+        checks.crashed("rules", "; ".join(rule_errors))
+    else:
+        checks.ran("rules", sum(len(d_["reverted"]) for d_ in devs) + len(srules["reverted"]))
     counts: dict = {}
-    for d_ in devs:
-        for k, v in (d_.get("counts") or {}).items():
+    sdev = srules.get("dev") or {"items": [], "counts": {}, "unexplained_lines": []}
+    for c_ in [d_.get("counts") or {} for d_ in devs] + [sdev.get("counts") or {}]:
+        for k, v in c_.items():
             counts[k] = counts.get(k, 0) + int(v or 0)
-    rev = [r_ for d_ in devs for r_ in d_["reverted"]]
-    result["deviations"] = {"counts": counts, "reverted": rev, "panels": devs, "mode": _policy.mode(),
-                            "line": f"deviations from the defaults over {len(devs)} panels: {sum(v for k, v in counts.items() if k != 'free')}"
-                                    f" (unexplained {counts.get('unexplained', 0)})" + (f"; {len(rev)} put back to the default" if rev else "")}
+    rev = [{**r_, "panel": d_["panel"]} for d_ in devs for r_ in d_["reverted"]] + list(srules["reverted"])
+    said = [f"[panel {r_['panel']}] {r_['line']}" if r_.get("panel") else r_["line"] for r_ in rev]
+    open_ = [f"[panel {d_['panel']}] {i['key']}: {_show(i['value'])} was not asked for (the default is {_show(i['default'])}: {i['says']})"
+             for d_ in devs for i in d_.get("items") or [] if i.get("box") == "unexplained"] + list(sdev.get("unexplained_lines") or [])
+    extra["deviations"] = {"counts": counts, "reverted": rev, "panels": devs, "sheet": {**sdev, "reverted": srules["reverted"]}, "mode": _policy.mode(),
+                           "intent_set": [k for d_ in devs for k in d_["intent_set"]], "unexplained_lines": said or open_,
+                           "line": f"deviations from the defaults over {len(devs)} panels and the sheet's own settings: "
+                                   f"{sum(v for k, v in counts.items() if k != 'free')} (unexplained {counts.get('unexplained', 0)})"
+                                   + (f"; {len(rev)} put back to the default" if rev else "")}
     tname = template or sheet.get("template") or "tabloid-landscape"
     try:
         tpl = lo.apply_layout(lo.load_template(tname), {"elements": {"title": {"placement": "outside"}}}, classic=True)
     except lo.LayoutError as ex:
         fs.append(finding("MAP-PNL-001", "BLOCK", str(ex)))
-        return done()
+        return done(True)
     tpl["name"] = lo.template_label(tname)
+    extra["template"] = tpl["name"]
     # pass 1: each panel as written
     first = []
     for ps in pspecs:
         try:
-            first.append(mp.prepare(ps["spec"], brand=brand, template=tname))
+            first.append(mp.prepare(ps["spec"], brand=brand, template=tname, rules=False))     # the rules ran on the panel above
         except mp.PlanError as ex:
             fs.append(finding("MAP-PNL-001", "BLOCK", f"panel {ps['index'] + 1} does not plan: {str(ex).splitlines()[0][:300]}"))
     if len(first) != len(pspecs):
-        return done()
+        return done(True)
     crs0 = first[0].crs
+    extra.update(brand=first[0].brand, crs=crs0)
     # 4.2.0 (sheet #1): with shared.extent: each every panel has its own frame, so every panel keeps its own display CRS (Boston beside
     # Gilbert was drawn in Gilbert's UTM zone and came out rotated). One shared CRS is only needed where the panels share one frame.
     own_crs = (sheet.get("shared") or {}).get("extent") == "each"
@@ -552,7 +748,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
         if named and plan.crs != crs0 and not own_crs:
             fs.append(finding("MAP-PNL-003", "BLOCK", f"panel {ps['index'] + 1} names the display CRS {named}, but the sheet's panels take the first panel's, {crs0}"))
     if any(x["severity"] == "BLOCK" for x in fs):
-        return done()
+        return done(True)
     classes = shared_classes(first)
     sh = sheet["shared"]
     if sh.get("legend") == "shared":
@@ -564,7 +760,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
                     fs.append(finding("MAP-PNL-005", "BLOCK", f"shared.legend is shared, but layer '{l.id}' is classed differently in another panel; use legend: each"))
                     break
     if any(x["severity"] == "BLOCK" for x in fs):
-        return done()
+        return done(True)
     # pass 2: the first panel's CRS, the shared classes and, for union or first, an extent every panel's plan covers
     from pyproj import Transformer
     tx = Transformer.from_crs(crs0, "EPSG:4326", always_xy=True)
@@ -600,74 +796,144 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
                     ly["classification"] = c
         Path(ps["spec"]).write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
         try:
-            plans.append(mp.prepare(ps["spec"], brand=brand, template=ptpl))
+            plans.append(mp.prepare(ps["spec"], brand=brand, template=ptpl, rules=False))
         except mp.PlanError as ex:
             fs.append(finding("MAP-PNL-001", "BLOCK", f"panel {ps['index'] + 1} does not plan with the sheet's CRS and extent: {str(ex).splitlines()[0][:300]}"))
-            return done()
+            return done(True)
     if sh.get("extent") in ("union", "first"):                 # the frame is the panels' data, not the padded box the plans were given
         for plan in plans:
             plan.extent = ext
+    state["audience"] = _panels_audience(pspecs)
     try:
-        comp = compose(sheet, [{"plan": p, "caption": ps["caption"]} for p, ps in zip(plans, pspecs, strict=True)], tpl)
+        comp = compose(sheet, [{"plan": p, "caption": ps["caption"]} for p, ps in zip(plans, pspecs, strict=True)], tpl, panel_findings=False)
     except SheetError as ex:
         fs.append(finding(ex.fid, "BLOCK", str(ex)))
-        return done()
+        return done(True)
     fs += comp["findings"]
+    checks.ran("sheet", len([f_ for f_ in fs if str(f_.get("id", "")).startswith("MAP-PNL")]))
     if comp["svg"] is None:
-        return done()
+        return done(True)
     svg = comp["svg"]
     p0 = plans[0]
-    fs += bm.guard_findings(svg, p0)
-    import output_lint
-    fs += output_lint.check_svg(svg)
+    # 5.24.0 (spec one-contract W5; audits L-01, PAR-02, BLD-02): every panel's plan and drawing through the lint families of one map. A
+    # sheet ran 7 of the 15 and dropped every plan-time finding, so a MapSpec blocked alone (no licence, MAP-LIC-001) built clean as a
+    # panel, and a confidential layer lost its warning (MAP-TEL-002). Each finding is carried to the sheet marked with its panel; what
+    # does not apply to a panel's kind of map is left out and counted, as on one map.
+    panel_recs = []
+    for k, (plan, r) in enumerate(zip(plans, comp["rendered"], strict=True)):
+        recs_k = provenance.records(plan)
+        panel_recs.append(recs_k)
+        pc = deliver.Checks()
+        pfs, _story = lint_run.plan_checks(plan, r, checks=pc, draft=draft, recs=recs_k, out_dir=None)
+        pfs = list(pfs) + [f_ for f_ in pc.findings if f_ not in pfs]
+        kept, na = deliver.apply_not_applicable(deliver.normalise(pfs), pols[k].get("applies"))
+        if na:
+            state["na"].append(na)
+        fs += [g_ for g_ in (carry(f_, k, sh, bool(st_.get("text"))) for f_ in kept) if g_ is not None]
+        checks.merge(pc.ledger(), prefix=f"[panel {k + 1}] ")
+    # the sheet's own words: its title, subtitle, tagline and captions (audits L-01, L-14: the title a single map is warned about was drawn
+    # on a sheet with no check at all)
+    legend_titles = list(dict.fromkeys(str((l.legend_block or {}).get("title") or "") for plan in plans for l in plan.layers if l.legend_block))
+    fs += lint_run.text_checks({"title": st_.get("text"), "subtitle": st_.get("subtitle"), "tagline": st_.get("tagline"),
+                                "captions": [ps["caption"] for ps in pspecs], "legend_titles": [x for x in legend_titles if x],
+                                "source": _sources_line(plans)}, p0.brand, checks=checks, client=__import__("ref_select").is_public(state["audience"]))
+    fs += checks.run("brand", lambda: lint_run.guard_findings(svg, p0))
+    fs += checks.run("output", lambda: output_lint.check_svg(svg))
+    stem = f"{p0.pack['tokens'].get('output_prefix', '')}{sheet['id']}_{tpl['name']}{mr.pack_suffix(p0)}_v{mr.today().strftime('%Y%m%d')}"
+    state["stem"] = stem
+    # the sheet as one deliverable, for the checks and records that read a plan: its own id, its SheetSpec, its template
+    splan = copy.copy(p0)
+    splan.spec = {**p0.spec, "id": sheet["id"], "audience": state["audience"], "message": None}
+    splan.spec_path = str(sheet_path)
+    splan.tpl_name = tpl["name"]
+    fs += checks.run("style", lambda: lint_run.style_findings(splan, out_dir))
+    if os.environ.get("GMAP_DRAFT_SVG"):
+        # 5.24.0 (audit RM-14): a job keeps the drawing's SVG beside its record for the readings, as a map's draft does; a sheet wrote none,
+        # so its readings were a third of the set, or were taken from an earlier print draft's SVG
+        try:
+            Path(os.environ["GMAP_DRAFT_SVG"]).write_text(svg, encoding="utf-8")
+        except OSError:
+            pass
+    extra.update(report=comp["report"], style={"pack": getattr(getattr(p0, "style", None), "id", None) or pack}, audience=state["audience"],
+                 **({"panel_crs": [p.crs for p in plans]} if own_crs and len({p.crs for p in plans}) > 1 else {}))
     if strict and any(x["severity"] == "BLOCK" for x in fs):
         return done()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    stem = f"{p0.pack['tokens'].get('output_prefix', '')}{sheet['id']}_{tpl['name']}{__import__('map_render').pack_suffix(p0)}_v{__import__('map_render').today().strftime('%Y%m%d')}"
+    title = st_.get("text") or sheet["id"]
+    written: list[Path] = state["written"]
+    if draft:
+        # one small picture of the whole sheet; the SVG, the PDF, the full-size PNG, the provenance sidecar and the terms register are
+        # written by the build without `draft`, so a finished set is never half replaced
+        import map_preview as pv
+        dp = pv.write_draft(svg, out, stem)
+        written.append(dp)
+        state["files"] = [str(dp)]
+        extra.update(dpi=pv.DRAFT_DPI, notes=["draft: one picture at 96 dpi; build again without the draft for the SVG, PDF and full-size PNG "
+                                              "(and the reference library checks, the terms register and the file checks)"])
+        checks.skipped("terms", "the terms register is written by the full build, not by a draft")
+        return done()
     formats = formats or ["svg", "pdf"]
-    written = []
     sp = out / f"{stem}.svg"
     sp.write_text(svg, encoding="utf-8")
     written.append(sp)
-    title = (sheet.get("title") or {}).get("text") or sheet["id"]
+
+    def add(found: list[dict]) -> None:               # a file check may repeat what the drawing's own check already said
+        seen = {(f_.get("id"), f_.get("message")) for f_ in fs}
+        fs.extend(f_ for f_ in found if (f_.get("id"), f_.get("message")) not in seen)
+    if "svg" in formats:
+        add(_file_checks(sp, splan, checks=checks, size_mm=mx.svg_size_mm(svg)))
     if any(f_ in formats for f_ in ("pdf", "png")):
         import map_brand
         props = {f_: map_brand.props_for(p0.brand, p0.manifest, f_) for f_ in ("pdf", "png")}
-        dpi = float(p0.tpl.get("raster_default_dpi") or 300)
-        ex = mx.export(svg, out, stem, [f_ for f_ in formats if f_ in ("pdf", "png")], props=props, title=title, alt="", dpi=min(dpi, 200),
-                       subject=f"A sheet of {len(plans)} maps", options=mx.options_from(None, export_options))
+        dpi = min(float(p0.tpl.get("raster_default_dpi") or 300), 200)
+        ex = mx.export(svg, out, stem, [f_ for f_ in formats if f_ in ("pdf", "png")], props=props, title=title, alt=sheet_alt([ps["caption"] for ps in pspecs]), dpi=dpi,
+                       subject=f"A sheet of {len(plans)} maps", options=mx.options_from(None, export_options), style=getattr(p0, "style", None))
+        extra["dpi"] = dpi
         for fp in ex["files"]:
             written.append(Path(fp))
-            if fp.endswith(".pdf"):
-                fs.extend(output_lint.check_pdf(fp, ex["size_mm"], fonts_allowed=bm.pdf_fonts(p0)))
+            # 5.24.0 (audits L-01, BLD-22): every written file is read back; the PNG never was
+            add(_file_checks(fp, splan, checks=checks, size_mm=ex["size_mm"], dpi=dpi))
     # provenance: every panel's records, deduplicated, and a panels block
     recs, seen = [], set()
-    for k, plan in enumerate(plans):
-        for r in provenance.records(plan):
+    for k, recs_k in enumerate(panel_recs):
+        for r in recs_k:
             key = (r.get("source_name"), r.get("library_ref"), r.get("sha256"), r.get("layer_id") if not str(r.get("layer_id", "")).startswith("basemap:") else "")
             r = {**r, "layer_id": f"p{k + 1}:{r['layer_id']}"}
             if key in seen:
                 continue
             seen.add(key)
             recs.append(r)
-    doc = {"map_id": sheet["id"], "kind": "sheet", "records": recs,
-           "panels": [{"panel": k + 1, "spec": Path(ps["spec"]).name, "caption": ps["caption"], "frame": comp["report"]["panels"][k]} for k, ps in enumerate(pspecs)],
-           "reproducibility": {"map_id": sheet["id"], "built": __import__("map_render").today().isoformat(), "library_version": provenance._library_version()}}
-    prov = out / f"{stem}.provenance.json"
+    # 5.24.0 (audit BLD-22): the sidecar through provenance.write_sidecar, as a map's is, so it carries the spec it was built from (the
+    # SheetSpec, by hash), the style pack and the audience; the hand-written one had none of the three. The panels block stays.
+    prov = provenance.write_sidecar(out / f"{stem}.provenance.json", splan, recs, None)
+    doc = json.loads(prov.read_text(encoding="utf-8"))
+    doc.update({"kind": "sheet", "panels": [{"panel": k + 1, "spec": Path(ps["spec"]).name, "caption": ps["caption"], "frame": comp["report"]["panels"][k]}
+                                             for k, ps in enumerate(pspecs)]})
     prov.write_text(json.dumps(doc, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
+    written.append(prov)
     tdoc, tfs, tfiles = tr.for_deliverable(out, recs, deliverable="sheet", stem=stem, outputs={"svg": svg}, title=title,
-                                           audience=_panels_audience(pspecs))       # 5.21.5: an internal sheet says so
+                                           audience=state["audience"])       # 5.21.5: an internal sheet says so
     fs += tfs
+    checks.ran("terms", len(tfs))
+    written += [Path(x) for x in tfiles]
     if "svg" not in formats:
-        sp.unlink()
-        written.remove(sp)
-    result.update({"files": [str(w) for w in written], "provenance": str(prov), "stem": stem, "report": comp["report"], "template": tpl["name"],
-                   "terms": {"files": [str(x) for x in tfiles], "summary": tdoc["summary"]}, "crs": crs0,
-                   **({"panel_crs": [p.crs for p in plans]} if own_crs and len({p.crs for p in plans}) > 1 else {})})
-    import shutil
-    shutil.rmtree(work, ignore_errors=True)
+        try:
+            sp.unlink()
+        except OSError:               # 5.24.0 (audit BLD-22): a folder that keeps its files (5.21.2 guarded the map's same step); the SVG stays, unlisted
+            pass
+    state["files"] = [str(w) for w in written if w.suffix.lower() in (".svg", ".pdf", ".png") and (w != sp or "svg" in formats)]
+    extra.update(provenance=str(prov), terms={"files": [str(x) for x in tfiles], "summary": tdoc["summary"]}, svg_bytes=len(svg.encode("utf-8")))
     return done()
+
+
+def sheet_alt(captions: list) -> str:
+    """The sheet's alternative text, in its SVG and its PNG: how many maps, and each caption."""
+    return f"A sheet of {len(captions)} maps: " + "; ".join(str(c or f"panel {k + 1}") for k, c in enumerate(captions)) + "."
+
+
+def _show(v) -> str:
+    return ("on" if v else "off") if isinstance(v, bool) else str(v)
 
 
 def _panels_audience(pspecs) -> str | None:

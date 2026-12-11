@@ -65,7 +65,12 @@ If you are not sure which, ask once whether the service needs a login or is only
 3. **Plan.** `service-query-planner` turns the request into a filter, a box and field list, asks the server how many features match, and shows the query in words. Over the limit means narrow it, or take a defined sample with `max_features`; never raise the limit to make a block go away.
 4. **Fetch.** Pages come in a stable order, so none repeat or go missing. A server that silently returns fewer features than asked is detected and paged on. A result that does not add up is a BLOCK (MAP-SVC-005).
 5. **Check where it landed.** Coordinates must fall inside the layer's declared extent; a swapped axis order is named (MAP-SVC-007).
-6. **Use it.** The capture is a file plus `capture.json`. Put `source: {type: service, capture: <capture id>}` in the layer. The build never fetches; it draws the capture.
+6. **Use it.** The capture is a file plus `capture.json`: data, with its record. On a map job the source sheet comes first: when
+   `gmap.py sources` (`--search` adds the catalogs) lists the service, `gmap.py take <need> c<N> --confirm-host <host>` reads it for the
+   map's window and records it. A capture made here enters the job with `gmap.py data file <name> --path <the capture's file> --source
+   "<the service and its publisher>" --license "<its terms as the capture states them; unknown when it states none>"`, so the job
+   records it and the build credits it. A MapSpec written by hand takes `source: {type: service, capture: <capture id>}`. The build never
+   fetches; it draws the capture.
 
 ## Rules
 
@@ -73,7 +78,7 @@ If you are not sure which, ask once whether the service needs a login or is only
 - **Bulk data stays in files.** Report counts, fields, the bounding box and paths, not rows.
 - **License before sharing.** If the service states no terms the capture says `unknown`, which is fine for an internal map and a BLOCK for an external one (MAP-SVC-012). Ask the person for the terms; do not guess.
 - **A host that is private is not named in outputs.** Say "an internal data service".
-- **Live layers are not built.** `source: {mode: live}` is refused by the build (MAP-SVC-014); capture the data and draw the capture.
+- **Live layers are not built.** a layer whose source is live (`mode: live`) is refused by the build (MAP-SVC-014); capture the data and draw the capture.
 - **No credentials in this conversation.** If the person starts typing a password or key, stop them: it is not used, and a key already pasted is treated as exposed (rotate it).
   A service that needs an API key uses the person's own registered key: `/geo-spatial-mapping:map-credentials add NAME`, then a profile with
   `auth: {method: credential, credentials: cred:NAME}` (saved with `service_profile_save`; the host is confirmed as usual). The bundled server reads the key

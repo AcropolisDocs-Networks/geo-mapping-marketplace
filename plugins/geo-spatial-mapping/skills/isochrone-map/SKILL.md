@@ -7,8 +7,10 @@ description: >
 
 # isochrone-map
 
-Travel-time areas around one or more origins, as non-overlapping bands (0-5, 5-10, 10-15 min) in a GeoPackage, then a map. A straight-line ring
-(`geo-analyze` buffer) answers "within 800 m"; this answers "within a 10-minute walk", which follows the streets, the water and the bridges.
+Travel-time areas around one or more origins, as non-overlapping bands (0-5, 5-10, 10-15 min) in a GeoPackage with its record beside it.
+That file is data. A map of the bands is made on the road, as in `map-create`: the router is taken from the source sheet and the file
+enters the job with `gmap.py data add` (see Mapping the bands), never through a build of your own. A straight-line ring (`geo-analyze`
+buffer) answers "within 800 m"; this answers "within a 10-minute walk", which follows the streets, the water and the bridges.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -41,6 +43,7 @@ python3 "$GMAP_ROOT/scripts/modules.py" read credential-broker        # any modu
 | Module              | Read it |
 |---------------------|---|
 | `credential-broker` | when the person's openrouteservice key is used |
+| `map-ground-global` | for a metro or city map: the detailed water the bands stop at (`ground_detail.py prepare`) |
 
 A western longitude starts with a minus sign: write `--point=LON,LAT` with the equals sign. The bundled server offers the same as the `isochrone`
 tool (`mode`, `minutes`, `provider`, `points="lon,lat;lon,lat"`, `names="A;B"` or `file=` with `id_column=`, `credential`,
@@ -69,6 +72,17 @@ rail reach; for buses too, use the agency's bus feed (some regions publish one c
 
 ## Mapping the bands
 
+On a map job (`map-create` walks it): name the need on the brief (`--need routing`), take the router from the source sheet
+(`gmap.py sources`, then `gmap.py choose routing <the router's entry id>`), make the bands as above, and bring the file in:
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" data add routing --file walk.gpkg --tool isochrone           # recorded on the job: source, licence, date
+python3 "$GMAP_ROOT/scripts/gmap.py" compose                                                      # then gmap.py draft, gmap.py build, gmap.py grade
+```
+
+The job reads the record beside the file (`walk.isochrone.json`), so the layer is credited from it; `gmap.py compose` writes the layer
+and `gmap.py set ... --layer walk` changes it. The map is then drafted, built and graded like every map. The layer looks like this:
+
 ```yaml
 layers:
 - id: walk
@@ -85,7 +99,7 @@ layers:
 - Darker is nearer: `ordered: true, strong: first` puts the nearest band on the strongest step of one ramp (5.21.2: hand-picked
   `sequential.5/.3/.1` at 55% opacity read as look-alike keys, MAP-STORY-004 and MAP-CART-044, on run day 6's Copenhagen map). The bands do not overlap, so they can be opaque; keep some transparency when
   streets or names must show through.
-- Credit: copy the record's `provenance` block into the layer as it is (0.19.0). `derived_from: osm` files the bands under OpenStreetMap on the
+- Credit: the job takes it from the record; a MapSpec written by hand copies the record's `provenance` block as it is (0.19.0). `derived_from: osm` files the bands under OpenStreetMap on the
   consolidated source line, the service in the parentheses: "© OpenStreetMap contributors (walk times by Valhalla, FOSSGIS)"; a transit
   isochrone is credited to the agency named in the feed.
 - Many origins: `--dissolve` draws one set of bands, "within N minutes of any station"; without it each origin has its own bands (good for one to
@@ -96,7 +110,7 @@ layers:
   their bands joined back into one per area. Each point is a request, so when the areas' edge points would pass the provider's origin cap
   (25 a run on the public server, 200 with openrouteservice) auto asks once from each area's middle instead and says so (MAP-ISO-009).
   `--entry edge` keeps the edge points (with your own server), `--entry centroid` always asks from the middle.
-- A metro or city map: run `ground_detail.py prepare --spec` first, so the water the bands stop at is drawn in detail (see `map-create`).
+- A metro or city map: run `ground_detail.py prepare --spec` first, so the water the bands stop at is drawn in detail (`map-ground-global`).
 
 Tell the person: the provider and its terms, how many origins were skipped (no road near them, MAP-ISO-007) and, for transit, the date, the
-departures and that walking is approximate.
+departures and that walking is approximate. The GeoPackage alone is data, not a finished map: say which they are getting.

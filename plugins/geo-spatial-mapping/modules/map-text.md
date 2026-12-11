@@ -116,7 +116,7 @@ None of them blocks a build or a deliverable, MAP-TEXT-009 included.
 | MAP-TEXT-012 | INFO | A unit or date written two ways across the map's text (*min* and *minute*) |
 | MAP-TEXT-013 | WARN | The title ends on a preposition, article, determiner or a word that leads into more (*... Rise Toward*, *... Live in a Few*): it reads as cut off |
 
-MAP-CART-013 (the title states nothing of the message) still runs; MAP-TEXT-001 replaces MAP-CART-022.
+MAP-CART-013 (the title states nothing of the message) still runs; MAP-TEXT-001 holds the title's length (it replaced an older title-length rule).
 
 ## The callout in chat
 

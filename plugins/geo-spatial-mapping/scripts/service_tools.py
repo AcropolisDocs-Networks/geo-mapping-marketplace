@@ -1275,15 +1275,16 @@ def hist_fetch_tool(op: str, as_of: str, bbox: str, admin_level: str = "4", tags
         if features:                                   # 5.16.0: a town's streets, buildings, shores and piers as of a date
             if op == "plan":
                 return {"ok": True, **hf.plan_features(as_of, bbox, features)}
-            dest = Path(out) if out else gc.outputs_dir() / "cache" / "ohm" / f"ohm_{as_of}_features.gpkg"
+            # 5.24.0 (audit R-18): beside the maps inside a work folder, as osm_fetch and wikidata_fetch put theirs
+            dest = Path(out) if out else gc.data_dir("ohm") / f"ohm_{as_of}_features.gpkg"
             if not dest.is_absolute():
-                dest = gc.outputs_dir() / dest
+                dest = gc.data_dir("ohm") / dest
             return hf.fetch_features(as_of, bbox, features, dest, http=http, open_start=open_start)
         if op == "plan":
             return {"ok": True, **hf.plan(as_of, bbox, admin_level, tl)}
-        dest = Path(out) if out else gc.outputs_dir() / "cache" / "ohm" / f"ohm_{as_of}_{admin_level}.gpkg"
+        dest = Path(out) if out else gc.data_dir("ohm") / f"ohm_{as_of}_{admin_level}.gpkg"
         if not dest.is_absolute():
-            dest = gc.outputs_dir() / dest
+            dest = gc.data_dir("ohm") / dest
         return hf.fetch(as_of, bbox, admin_level, dest, tl, http=http)
     except hf.HistError as ex:
         return _tool_fail(ex)

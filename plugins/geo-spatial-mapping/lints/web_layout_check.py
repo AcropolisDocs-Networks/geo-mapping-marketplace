@@ -25,7 +25,18 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import limits  # noqa: E402
+
 SIZES = [(1440, 900, "desktop"), (1024, 768, "desktop-small"), (390, 844, "phone")]
+# 5.24.0 (spec one-contract W5; audit L-13): the numbers a page is measured against are data/limits.yaml's (they were literals here and in
+# web_lint's reading of the same credits)
+CREDITS_MIN_PX = limits.get("credits_min_px", "web")
+CREDITS_CONTRAST_MIN = limits.get("text_contrast_min", "web")
+TARGET_MIN_PX = limits.get("target_min_px", "web")
+TOUCH_TARGET_MIN_PX = limits.get("touch_target_min_px", "web")
+MAP_SHARE_MIN_PCT = limits.get("map_share_min_pct", "web")
+PHONE_MAP_SHARE_MIN_PCT = limits.get("phone_map_share_min_pct", "web")
 FRAME = {"rail": "#gm-rail", "dock": "#gm-time.gm-dock-map", "brand": "#gm-brand", "credits": "#gm-credits", "logo": "#gm-wordmark:not([hidden])",
          "chip": ".gm-chipbar", "caption": "#gm-caption.gm-has", "flegend": "#gm-flegend:not([hidden])",
          "scale": ".maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale, .leaflet-bottom.leaflet-left .leaflet-control-scale"}
@@ -124,17 +135,18 @@ def judge(m: dict, *, size: str, state: str, touch: bool) -> list[dict]:
     cs = m.get("credits_style")
     if cs:
         c = contrast(cs["color"], cs["bg"], cs["ground"])
-        if cs["size"] < 11 or c < 4.5:
-            fs.append(finding("MAP-WEB-033", "WARN", f"{where}: the credits are {cs['size']:g} px at {c}:1 on their ground (11 px and 4.5:1 at least)", {"size": cs["size"], "contrast": c}))
+        if cs["size"] < CREDITS_MIN_PX or c < CREDITS_CONTRAST_MIN:
+            fs.append(finding("MAP-WEB-033", "WARN", f"{where}: the credits are {cs['size']:g} px at {c}:1 on their ground ({CREDITS_MIN_PX:g} px and "
+                                                     f"{CREDITS_CONTRAST_MIN:g}:1 at least)", {"size": cs["size"], "contrast": c}))
     if m.get("stage"):
         st, (W, H) = m["stage"], m["window"]
         share = max(0.0, (st[2] - st[0]) * (st[3] - st[1])) / (W * H)
         m["map_share"] = round(share, 3)
-        if size == "desktop" and state == "panel open" and share < 0.75:
-            fs.append(finding("MAP-WEB-039", "WARN", f"{where}: the map is {share:.0%} of the window (75% at least)", share))
-        if size == "phone" and state == "sheet peek" and share < 0.60:
-            fs.append(finding("MAP-WEB-039", "WARN", f"{where}: the map is {share:.0%} of the screen at the sheet's peek (60% at least)", share))
-    least = 44 if touch else 32
+        if size == "desktop" and state == "panel open" and share < MAP_SHARE_MIN_PCT / 100.0:
+            fs.append(finding("MAP-WEB-039", "WARN", f"{where}: the map is {share:.0%} of the window ({MAP_SHARE_MIN_PCT:g}% at least)", share))
+        if size == "phone" and state == "sheet peek" and share < PHONE_MAP_SHARE_MIN_PCT / 100.0:
+            fs.append(finding("MAP-WEB-039", "WARN", f"{where}: the map is {share:.0%} of the screen at the sheet's peek ({PHONE_MAP_SHARE_MIN_PCT:g}% at least)", share))
+    least = int(TOUCH_TARGET_MIN_PX if touch else TARGET_MIN_PX)
     small = [t for t in m.get("targets") or [] if min(t["w"], t["h"]) < least - 0.5]
     if small:
         fs.append(finding("MAP-WEB-040", "WARN", f"{where}: {len(small)} control(s) under {least} px: " + ", ".join(f"{t['id']} {t['w']}x{t['h']}" for t in small[:5]), small[:10]))

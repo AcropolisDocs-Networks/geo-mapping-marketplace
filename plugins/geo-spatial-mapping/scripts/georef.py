@@ -12,7 +12,7 @@ coordinate system as WKT). Title, legend and footer stay outside the viewport. G
 ModelPixelScale, ModelTiepoint and an EPSG GeoKey directory (a CRS without an EPSG code is refused).
 
 Positions are exact at the window's edges and as accurate as one map pixel inside it; the drawing is simplified to sheet resolution and symbols are
-larger than the features they mark. Client-confidential layers are refused (MAP-GEO-001): a georeferenced picture hands any GIS the positions. No network.
+larger than the features they mark. Confidential layers (confidentiality.py: client-confidential, internal, restricted-license) are refused (MAP-GEO-001): a georeferenced picture hands any GIS the positions. No network.
 """
 from __future__ import annotations
 
@@ -151,13 +151,17 @@ def guard(plan, report: dict, formats: list[str], dpi: float) -> tuple[list[dict
         return [], set()
     out: list[dict] = []
     refused: set[str] = set()
-    conf = [l.id for l in plan.layers if l.confidentiality == "client-confidential"]
+    # 5.24.0 (spec one-contract W6; audit PAR-01): only client-confidential layers were refused, so an internal or restricted-license
+    # layer the data package would not take left as a GeoPDF; the classes that need a confirmation are read from confidentiality.py
+    import confidentiality as cfd
+    conf = cfd.layers(plan, "georef_export")
     opt = ((plan.spec.get("export") or {}).get("georeference") or {})
     if conf:
+        what = " and ".join(sorted({cfd.of(l) for l in plan.layers if l.id in conf}, key=lambda c: cfd.TABLE[c]["rank"]))
         if opt.get("allow_confidential") is True and str(opt.get("reason") or "").strip():
-            out.append(finding("MAP-GEO-001", "WARN", f"georeferenced output of client-confidential layer(s) {', '.join(conf)} was allowed by the MapSpec: {str(opt['reason']).strip()[:120]}"))
+            out.append(finding("MAP-GEO-001", "WARN", f"georeferenced output of {what} layer(s) {', '.join(conf)} was allowed by the MapSpec: {str(opt['reason']).strip()[:120]}"))
         else:
-            out.append(finding("MAP-GEO-001", "BLOCK", f"layer(s) {', '.join(conf)} are client-confidential, so a georeferenced file is refused: it gives any GIS the positions. "
+            out.append(finding("MAP-GEO-001", "BLOCK", f"layer(s) {', '.join(conf)} are {what}, so a georeferenced file is refused: it gives any GIS the positions. "
                                                       "Use the plain PDF or PNG, or set export.georeference.allow_confidential: true with a reason"))
             refused |= set(wanted)
     if any(b.get("kind") == "tiles" for b in plan.basemap):

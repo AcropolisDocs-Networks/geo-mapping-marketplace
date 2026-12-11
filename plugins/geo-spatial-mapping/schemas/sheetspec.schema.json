@@ -25,14 +25,30 @@
       "properties": {
         "extent": {"enum": ["union", "first", "each"]},
         "scale": {"enum": ["same", "each"]},
-        "legend": {"enum": ["shared", "each", "none"]},
-        "locator": {"enum": ["one", "each", "none"]},
-        "north_arrow": {"enum": ["one", "each", "none"]},
-        "scale_bar": {"enum": ["one", "each", "none"]},
+        "legend": {"enum": ["shared", "each", "none", false]},
+        "locator": {"enum": ["one", "each", "none", false]},
+        "north_arrow": {"enum": ["one", "each", "none", false]},
+        "scale_bar": {"enum": ["one", "each", "none", false]},
         "sources": {"enum": ["one"]}
       }
     },
     "export": {"type": "object", "properties": {"formats": {"type": "array", "items": {"enum": ["svg", "pdf", "png"]}}}},
+    "asks": {
+      "description": "5.24.0 (audit PS-05): what the person asked for on the sheet itself that departs from a default, each with their own words, in the same shape as a MapSpec's asks. A sheet-wide switch that removes a default element (shared.legend, shared.locator, shared.north_arrow, shared.scale_bar set to none) or a style pack other than default, with no entry here, is an unexplained deviation: counted in every build and put back on the road.",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["set", "words"], "additionalProperties": false,
+            "properties": {
+              "set": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}], "description": "the SheetSpec key the ask explains (shared.legend, shared.scale_bar, style.pack)"},
+              "words": {"type": "string", "minLength": 2, "description": "what the person said, as they said it"}
+            }
+          }
+        },
+        {"type": "object", "additionalProperties": {"type": "string"}}
+      ]
+    },
     "panels": {
       "type": "array", "minItems": 2,
       "items": {

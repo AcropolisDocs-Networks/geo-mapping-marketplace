@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import classify as cf  # noqa: E402
 import colorlib as cl  # noqa: E402
+import limits  # noqa: E402
 
 MIN_JUSTIFICATION_CHARS = 12
 
@@ -531,7 +532,7 @@ def check_013(plan) -> list[dict]:
 
 UI_TOKENS = ("label", "label_halo", "background", "land", "water", "frame", "legend_bg", "legend_frame", "no_data")
 DATA_ROLES = ("lines", "points", "polygons", "proportional")      # never "context": the bundled context pack is drawn in page colours on purpose
-DISTINCT_DELTA_E = 15.0     # two data layers closer than this (worst colour-vision type) read as the same layer
+DISTINCT_DELTA_E = limits.get("layers_delta_e_min")     # two data layers closer than this (worst colour-vision type) read as the same layer (5.24.0: data/limits.yaml)
 
 
 def _data_color(l) -> tuple[str | None, str | None]:
@@ -755,11 +756,6 @@ def lint_plan(plan, report: dict | None = None, svg: str | None = None) -> list[
     for fn in (check_009, check_011, check_012, check_024, check_025):
         out += fn(plan, report)
     out += check_007(report) + check_017(report) + check_019(plan, svg) + check_042(report) + check_046(plan, report, svg)
-    import look_lint                                      # 0.22.0: the visual hierarchy checks (MAP-CART-026 to 032), not under classic
+    import look_lint                                      # 0.22.0: the visual hierarchy checks (MAP-CART-029 to 035), not under classic
     out += look_lint.lint(plan, report, svg)
     return out
-
-
-def worst(findings: list[dict]) -> int:
-    import gmap_common as gc
-    return gc.EXIT_LINT if any(f["severity"] == "BLOCK" for f in findings) else gc.EXIT_OK

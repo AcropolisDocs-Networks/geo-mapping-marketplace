@@ -602,9 +602,12 @@
       "minLength": 8
     },
     "region": {
-      "type": "object",
+      "type": [
+        "object",
+        "string"
+      ],
       "additionalProperties": false,
-      "description": "3.0.0 (G-01): the place the map is about, resolved once to a geometry: the extent, the clip (ops: [{op: clip, layer: region}]), the H3 complete grid, the projection and the partitions every adapter fetches by",
+      "description": "3.0.0 (G-01): the place the map is about, resolved once to a geometry: the extent, the clip (ops: [{op: clip, layer: region}]), the H3 complete grid, the projection and the partitions every adapter fetches by. 5.24.0: a string is a place name or an admin code (region: \"Arizona\", region: US-AZ), read as {place: ...} or {admin: ...}",
       "properties": {
         "admin": {
           "anyOf": [
@@ -711,7 +714,7 @@
           },
           "minItems": 4,
           "maxItems": 4,
-          "description": "5.22.0: with mode bbox, the frame's box in the display CRS [x0, y0, x1, y1] (projected units); the camera tour sets it so a render frames exactly its window. `bbox` stays the lon/lat box the data and names are read for."
+          "description": "5.22.0: with mode bbox, the frame's box in the display CRS [x0, y0, x1, y1] (projected units); the camera tour sets it so a render frames exactly its window. `bbox` stays the lon/lat box the data and names are read for.. Written by a tool, never by hand"
         },
         "padding_pct": {
           "type": "number",
@@ -744,7 +747,11 @@
           },
           "minItems": 2,
           "maxItems": 2,
-          "description": "1.3.0: a fixed move of the data on the sheet [right, down] in mm, set by an atlas or a sheet so every page or panel takes one fit"
+          "description": "1.3.0: a fixed move of the data on the sheet [right, down] in mm, set by an atlas or a sheet so every page or panel takes one fit. Written by a tool, never by hand"
+        },
+        "reach_named": {
+          "type": "boolean",
+          "description": "5.5.0 (Q-03): a sea or place the map's words name is brought into the frame when that grows it by less than 30% (default true); false keeps the data's frame. 5.24.0: the build note that recommends it was refused here until then"
         }
       }
     },
@@ -1055,7 +1062,7 @@
         "prepared_as": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.-]{1,120}$",
-          "description": "1.12.0: the name the prepared tile composite is kept under when it is not the map's own id; written by map-atlas (tiles=true) so pages that show one extent share one composite"
+          "description": "1.12.0: the name the prepared tile composite is kept under when it is not the map's own id; written by map-atlas (tiles=true) so pages that show one extent share one composite. Written by a tool, never by hand"
         },
         "scheme": {
           "enum": [
@@ -2459,6 +2466,42 @@
               },
               "exception": {
                 "description": "5.12.0: the ordered category drawn in the brand's danger colour, beyond the ramp (a category, or true for the last)"
+              },
+              "classes": {
+                "description": "how many classes (auto: five from 15 areas, four from 8, three below)"
+              },
+              "breaks": {
+                "description": "manual class edges"
+              },
+              "rounding": {
+                "description": "nice (default) | none | a number"
+              },
+              "colors": {
+                "description": "one colour per class (null keeps the ramp's colour)"
+              },
+              "labels": {
+                "description": "one label per class"
+              },
+              "order": {
+                "description": "categorical: the categories in order"
+              },
+              "max_categories": {
+                "description": "categorical: the most categories before the rest are one class"
+              },
+              "patterns": {
+                "description": "auto | true | false: hatch the classes (auto: when colour alone fails the colour-vision check)"
+              },
+              "background": {
+                "description": "categorical: the categories drawn as background"
+              },
+              "shapes": {
+                "description": "one point shape per class"
+              },
+              "edges": {
+                "description": "fixed class edges, used as given (an atlas hands every page the same edges, MAP-CART-014)"
+              },
+              "field": {
+                "description": "the field the classes are read from when it is not the layer's value_field"
               }
             }
           },
@@ -2749,6 +2792,54 @@
                 "type": "string"
               }
             }
+          },
+          "qa": {
+            "description": "checks the layer asks for: territories (MAP-DATA-012)"
+          },
+          "symbol": {
+            "description": "how the layer is drawn: color, fill, stroke, stroke_width (points), width (mm), size (points), opacity, shape, dash, casing, graduated"
+          },
+          "value_field": {
+            "description": "the field the classes, the sizes or the colours are read from"
+          },
+          "title": {
+            "description": "the layer's name in the legend and the page's layer list"
+          },
+          "provenance": {
+            "description": "the layer's record: source, license, vintage, notes (a library layer needs none: the entry supplies it)"
+          },
+          "palette": {
+            "description": "{name: brand_sequential | brand_diverging | brand_categorical | brand_neutral, anchor, reverse} or one of the names"
+          },
+          "popup": {
+            "description": "a web page's popup for the layer"
+          },
+          "popup_fields": {
+            "description": "the fields a web page's popup shows"
+          },
+          "queryable": {
+            "description": "false: a web page's layer opens no popup"
+          },
+          "visible": {
+            "description": "false: a web page's layer starts switched off"
+          },
+          "layout": {
+            "description": "the layer's own layout hints"
+          },
+          "home_addresses_reviewed": {
+            "description": "true: the person has confirmed the points are not private homes (geocode-addresses)"
+          },
+          "texture": {
+            "description": "3.4.0: true: the layer is drawn as a texture on purpose"
+          },
+          "certainty": {
+            "description": "5.5.0 (Q-04): observed | modelled | reconstructed (a reconstructed line is drawn dashed)"
+          },
+          "certainty_note": {
+            "description": "5.5.0: the words of the certainty line in the source note"
+          },
+          "why": {
+            "description": "5.20.0 (audit A5): the reason a layer sets a data default"
           }
         },
         "allOf": [
@@ -3161,7 +3252,585 @@
           }
         },
         "description": "An element block. A block given without on (units, position only) keeps the element's own default (5.5.0)."
-      }
+      },
+      "properties": {
+        "title": {
+          "type": "object",
+          "description": "5.24.0: the title block: the title, the subtitle and the tagline. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "text": {},
+            "subtitle": {},
+            "tagline": {},
+            "supplied": {},
+            "placement": {},
+            "box": {},
+            "halo": {},
+            "frame_label": {},
+            "max_width_pct": {},
+            "scale": {},
+            "subtitle_style": {}
+          }
+        },
+        "legend": {
+          "type": "object",
+          "description": "5.24.0: the key. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "columns": {},
+            "counts": {},
+            "frame": {},
+            "title": {},
+            "direct": {},
+            "units": {}
+          }
+        },
+        "north_arrow": {
+          "type": "object",
+          "description": "5.24.0: the north arrow. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "size": {},
+            "style": {},
+            "points": {}
+          }
+        },
+        "scale_bar": {
+          "type": "object",
+          "description": "5.24.0: the scale bar. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "style": {},
+            "units": {},
+            "true_at": {},
+            "segments": {}
+          }
+        },
+        "graticule": {
+          "type": "object",
+          "description": "5.24.0: the lines of latitude and longitude. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "labels": {},
+            "style": {},
+            "interval": {}
+          }
+        },
+        "neatline": {
+          "type": "object",
+          "description": "5.24.0: the line round the sheet. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "inset_map": {
+          "type": "object",
+          "description": "5.24.0: the locator. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "extent": {},
+            "highlight": {},
+            "max_zoom_out": {},
+            "names": {},
+            "place": {}
+          }
+        },
+        "logo": {
+          "type": "object",
+          "description": "5.24.0: the brand's logo. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "variant": {}
+          }
+        },
+        "source_note": {
+          "type": "object",
+          "description": "5.24.0: the source lines under the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "style": {},
+            "reason": {},
+            "also_layers": {},
+            "also_entries": {},
+            "label": {}
+          }
+        },
+        "attribution": {
+          "type": "object",
+          "description": "5.24.0: the credits a licence asks for. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "date_stamp": {
+          "type": "object",
+          "description": "5.24.0: the date of production and the data's date. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "data_as_of": {},
+            "text": {}
+          }
+        },
+        "crs_note": {
+          "type": "object",
+          "description": "5.24.0: the projection line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "disclaimer": {
+          "type": "object",
+          "description": "5.24.0: a disclaimer line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "text": {}
+          }
+        },
+        "confidentiality_banner": {
+          "type": "object",
+          "description": "5.24.0: the confidentiality banner. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "text": {}
+          }
+        },
+        "trademark_line": {
+          "type": "object",
+          "description": "5.24.0: a trademark line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "text": {}
+          }
+        },
+        "callouts": {
+          "type": "object",
+          "description": "5.24.0: notes with a figure, pointing at a place. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "items": {},
+            "weight": {}
+          }
+        },
+        "figures": {
+          "type": "object",
+          "description": "5.24.0: SVG pictures drawn into the map frame. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "items": {}
+          }
+        },
+        "section": {
+          "type": "object",
+          "description": "5.24.0: a terrain cross-section box. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "line": {},
+            "dem": {},
+            "sun": {},
+            "labels": {},
+            "ends": {},
+            "title": {},
+            "w_mm": {},
+            "rect_mm": {},
+            "from": {},
+            "exaggeration": {},
+            "vertex_names": {},
+            "high_point": {},
+            "high_name": {},
+            "straight": {}
+          }
+        },
+        "marks": {
+          "type": "object",
+          "description": "5.24.0: rings, arrows and brackets. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "items": {}
+          }
+        },
+        "detail": {
+          "type": "object",
+          "description": "5.24.0: a detail inset: the same layers drawn closer in a corner. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "layer": {},
+            "where": {},
+            "bbox": {},
+            "subject": {},
+            "title": {},
+            "w_mm": {},
+            "pad": {},
+            "layers": {},
+            "opacity": {},
+            "basemap": {},
+            "width": {},
+            "window_name": {},
+            "outline": {}
+          }
+        },
+        "data_table": {
+          "type": "object",
+          "description": "5.24.0: a top-N table or bar chart on the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "layer": {},
+            "value_field": {},
+            "label_field": {},
+            "kind": {},
+            "top": {},
+            "title": {}
+          }
+        },
+        "methods_page": {
+          "type": "object",
+          "description": "5.24.0: the Data and Methods page. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "names": {
+          "type": "object",
+          "description": "5.24.0: the place names' switch (the names: block holds the rest). Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "context": {
+          "type": "object",
+          "description": "5.24.0: the context pack's switch (the context: block holds the rest). Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "terrain": {
+          "type": "object",
+          "description": "5.24.0: the relief's switch, the same as terrain.on. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            }
+          }
+        },
+        "frame": {
+          "type": "object",
+          "description": "5.24.0: the line round the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "style": {}
+          }
+        }
+      },
+      "description": "5.24.0: the elements of the sheet, each a block {on, position, ...}. An element name not listed here is MAP-SPEC-004 (WARN): nothing draws it"
     },
     "export": {
       "type": "object",
@@ -4280,6 +4949,23 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "corner": {
+      "description": "an element's corner: upper-left, upper-right, lower-left or lower-right, or auto (the layout may move it off the data). The builder places an element at its default corner when none is written; another word is MAP-SPEC-004 (WARN) and keeps the default",
+      "anyOf": [
+        {
+          "enum": [
+            "upper-left",
+            "upper-right",
+            "lower-left",
+            "lower-right",
+            "auto"
+          ]
+        },
+        {}
+      ]
     }
   }
 }

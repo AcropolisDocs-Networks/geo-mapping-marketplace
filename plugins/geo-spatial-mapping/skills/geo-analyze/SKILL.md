@@ -9,7 +9,8 @@ description: >
 
 One question, one op, one new file. The op runs on a layer (and, where it needs one, a second layer), writes the result in the
 format the output extension names, reads it back to check it, and prints the sentences the methods page will carry, the findings,
-a provenance record and the GeoPandas and PostGIS expression that does the same thing.
+a provenance record and the GeoPandas and PostGIS expression that does the same thing. The answer is a number or a layer file: data,
+not a map. A map of it is made on the road, where the op runs on the map's job (rule 3).
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -89,6 +90,7 @@ MapSpec layer, so a map can carry its own analysis.
 | A line network as a diagram (a metro map, a fibre ring) | `schematize [--param spacing=equal|proportional] [--param line_field=line] [--other stops.geojson --param layer=stops] [--param snap_m=150]` on lines → the lines at 0, 45 and 90 degrees between stations and junctions (`sch_edges`, `sch_stations`); `--param output=stations` on the stops (with the lines as `layer`) moves each stop to its station (`sch_kind`, `sch_lines`). MAP-SCH-002 when the layout does not settle (edges off the grid, turn order changed, a node with more than eight branches), 003 for a crossing the ground does not have, 004 for stops far from every line. Not to scale: the map says so and shows the true lines in an inset (5.23.0) |
 | Events by place and time (a space-time cube) | `space_time_bins --param time_field=raised_at [--param unit=hour|day|week|month|quarter|year|auto] [--resolution 8 or auto] [--value v --agg sum] [--param grid=square --param size=500m] [--param slab_m=40]` on points → one hexagon per cell and period with `count`, `stc_value`, `stc_period`, `stc_start`, `stc_label` and the slab's `stc_base_m`, `stc_top_m`, `stc_at_m`; MAP-STC-002 for too many or too few periods, 003 for unreadable times, 005 when the slabs hold too few events to read. Drawn on a 3D web page and in an orbit video; print is refused (MAP-STC-004): `space_time.py by-time` writes the small multiples by time (5.23.0) |
 | Density in H3 hexagons | `hexbin [--resolution 8 or auto] [--value rsrp --agg mean|sum|median|max] [--min-count 3]` |
+| The rest | `as_of`, `depressions`, `flow_ends`, `sample_along`, `sea_route`, `trace_downstream`: `geo_analyze.py ops` prints each one's parameters |
 
 ## Rules
 
@@ -98,9 +100,15 @@ MapSpec layer, so a map can carry its own analysis.
    (UTM for a local extent, Conus Albers for the lower 48, an equal-area projection elsewhere); the result comes back in the layer's own CRS.
    Area and length fields are geodesic on the WGS84 ellipsoid, so they do not depend on that pick. The provenance names the CRS used; say it
    in one phrase when the person asks how a number was made.
-3. **The result is a layer file plus a report.** Hand the output to `map-create` (`source: {type: file, path: ...}`) and copy the printed notes into the
-   layer's `provenance.notes`, or put the same op in the MapSpec as `ops:` so the map carries it. The report JSON holds notes, findings, the
-   provenance record and the equivalent expressions.
+3. **The result is a layer file plus a report: data.** For a map, run the op on the map's job, so its inputs, its output and its method
+   note are recorded and the layer keeps its sources' credit: `gmap.py data derive footprint --op buffer --in sites.csv --param distance=2
+   --param units=km --out footprint.gpkg` (the same ops; each option as `--param key=value`, the second layer as `--other`), or put the op
+   in the MapSpec as `ops:` so the map carries it. A file already made here enters the job with `gmap.py data file <name> --path <file>
+   --source "..." --license "..."` (its inputs' own; never invent them). The map is then made on the road (`map-create`: `gmap.py draft`,
+   `gmap.py build`, `gmap.py grade`), never by a build of your own. `cartogram.py morph` (a video) and `space_time.py by-time` (small
+   multiples) write deliverables from a job's MapSpec: put each file on the job with `gmap.py record FILE --tool cartogram|space_time`
+   and grade it with `gmap.py grade --of FILE` before hand-over. The report JSON holds notes, findings, the provenance record and the
+   equivalent expressions.
 4. **Population figures carry their vintage.** `population_covered` and `coverage_share` apportion a count by area (uniform density inside
    each zone; say so). When the zone layer came from the library (ACS 5-year population, households), read the entry's `vintage` and state it
    with the number ("about 42,000 households, ACS 2020-2024"). A rate (a percent, a density) cannot be apportioned; MAP-OPS-004 says so; use the

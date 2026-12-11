@@ -2,17 +2,25 @@
 # rule names one. `gmap.py rules STEP` prints a step; every gmap command ends with the next step's lines, so the rules arrive with the work.
 # 5.20.0 (audit B2, B5): a step's rules are printed in full the first time a job reaches it, then as one line (gmap.py rules STEP prints them
 # again). `read:` is a list, or a mapping keyed by intent: `all` for every map, then each intent's own pages, so a map reads what it needs.
+# 5.24.0 (spec one-contract W9; audits PS-17, REC-17): the pages were chosen by intent alone, so a page, an atlas, a story or a video was sent
+# to the print map's pages. `kinds:` beside `read:` names the pages by what the job builds or makes (web, sheet, atlas; in the make step
+# video, story, slides, export): a kind's list takes the place of the step's general list (the `read:` list, or its `all`), and the
+# intent's own pages are added either way. A job of a kind not named there, and the print map, read the general list.
+# `order` is the road every job walks. `make` is a step off that road: it runs only when something is made from the job's map
+# (gmap.py make <kind>), any number of times after a build, and is followed by the grade.
 # The standing defaults themselves are in policy.yaml; these lines say how to work, not what the defaults are.
-steps_version: 1
+steps_version: 2
 order: [brief, sources, data, compose, draft, build, grade, review]
+optional: [make]
 
 steps:
   brief:
     says: "What was asked: the place, the message, who it is for, what kind of map, what it is for, and what the person asked for that departs from a default."
-    command: 'gmap.py brief --region "<place or codes>" --message "<one sentence>" --intent <intent> [--need <theme> ...] [--ask "<key>=<value> | <their words>" ...]'
+    command: 'gmap.py brief --region "<place or codes>" --message "<one sentence>" --intent <intent> [--kind web|sheet|atlas] [--need <theme> ...] [--ask "<key>=<value> | <their words>" ...]'
     rules:
       - "One message, a full sentence. If the request has none, ask one short question and nothing else."
       - "Pick the intent from the request (gmap.py intents). art is the only way to take the references away in one step."
+      - "Say what is built when it is not a print map: --kind web for a page, sheet for a comparison sheet, atlas for a series. The draft, the build and the grade then work on that kind."
       - "Write an ask only for what the person said, in their words. A look you would like is not an ask."
       - "Text the person supplied (--title, --subtitle, --tagline) is drawn as written."
       - "With the person's computer linked, call the credentials_status tool once and pass the keys that are ready (--keys earthdata,opencellid): the source sheet then says which keyed sources can be used now."
@@ -36,6 +44,7 @@ steps:
     command: "gmap.py data plan   |   data add <need> --file <f>   |   data derive <name> --op <op> --in <f> --out <f>   |   data step <name> --script <s> --in <f> --out <f>"
     rules:
       - "A library layer is fetched by the build itself (source: {type: ref}) or by the data tool the plan names; never by curl or a script of your own."
+      - "A file a tool of the plugin made (travel-time areas, geocoded points, a service capture) comes in with gmap.py data add <need> --file <f> --tool <tool>: the job reads the record beside the file."
       - "Shape data with an op (geo_analyze.py ops lists them): clip, buffer, spatial_join, dissolve, hexbin, voronoi, viewshed, network_distance and the rest."
       - "When no op does it, write the script and run it as a registered step (data step): its inputs and outputs are recorded, the layer keeps its provenance, and the step is listed as a candidate op."
       - "Inspect a file the person brought (geo-inspect) before it is mapped."
@@ -45,6 +54,7 @@ steps:
       coverage: [telecom-geo, site-confidentiality]
       network: [telecom-geo]
       terrain: [raster-data]
+      imagery: [raster-data]
       when: "geo-io when a file will not read, crs-engine when it has no CRS, raster-data for a GeoTIFF"
   compose:
     says: "The MapSpec, written from the defaults, the intent, the brief, the asks and the data. Then the design choices that are yours."
@@ -66,42 +76,79 @@ steps:
       terrain: [projections-guide, basemap-render]
       access: [classify-and-color]
       explore: [map-build-options]
-      story: [message-check]
+      story: [message-check, story-beats]
       art: [map-brand, basemap-render]
+      cartogram: [cartography-principles, classify-and-color]
+      flow: [cartography-principles]
+      imagery: [raster-data, basemap-render]
+      reference: [classify-and-color, label-engine]
+      schematic: [cartography-principles, transit-maps]
+      space-time-cube: [cartography-principles, webmap-3d-story]
       when: "mapspec-reference --for <intent> when you write a key compose did not (modules.py read mapspec-reference --for choropleth); h3-grids for a hex grid, map-ground-global for a world or ocean map"
+    kinds:
+      web: [map-text, webmap-block-reference, webmap-controls]
+      sheet: [map-text, map-build-options]
+      atlas: [map-text, map-atlas-run]
   draft:
     says: "Look before you say: a small picture, its readings, and what a stranger reads in it."
-    command: "gmap.py draft   then, when the draft says so, the cold read by a fresh agent and   gmap.py cold --answer <file>"
+    command: "gmap.py draft [--as web|sheet|atlas]   then, when the draft says so, the cold read by a fresh agent and   gmap.py cold --answer <file>"
     rules:
       - "Open the draft and the mute picture and say what the map shows. If that is not the message, change the frame, the emphasis or the key, never by adding a callout."
+      - "Every kind is drafted as itself: a page as the page at its default view (with no browser, its own plan drawn as a still, and the draft says so), an atlas from its first pages, a sheet as the sheet."
       - "The readings are measurements, not grades: where the eye lands first, the data's share of the picture, the smallest text, what covers the focus. Act on one that contradicts the message."
       - "The cold read is made by a fresh agent that sees only the picture. Never answer it yourself and never tell that agent what the map is about."
       - "Fix a BLOCK by changing the MapSpec. Do not argue with it and do not work around it."
     read: [message-check, map-layout, legend-builder, label-engine, scalebar-northarrow]
+    kinds:
+      web: [message-check, webmap-render, webmap-controls]
+      sheet: [message-check, map-layout, legend-builder, label-engine, map-build-options]
+      atlas: [message-check, map-layout, legend-builder, label-engine, map-atlas-run]
   build:
     says: "The finished files, and the build's own account of them."
-    command: "gmap.py build [--formats svg,pdf,png]"
+    command: "gmap.py build [--as web|sheet|atlas] [--formats svg,pdf,png]"
     rules:
       - "Read the digest and the result file; never parse the console."
-      - "Lead with the picture and one sentence on what it shows; then at most three findings that change what the person would do; then the map text and message callouts as written."
-      - "Say the deviations line: what was asked, what the intent set, and anything that was put back to its default."
-      - "From the cloud workspace hand back the map files only."
-    read: [provenance-ledger, map-pdf-publisher, map-qa]
-  grade:
-    says: "The quality floor before hand-over: fresh agents grade the finished map; below the floor it is repaired, then it ships."
-    command: "gmap.py grade   then each read by a NEW agent and   gmap.py grade --save <read> --answer <file>   (repairs: gmap.py set <key>=<value> --repair <criterion>)"
+      - "Keep the deviations line for the telling: what was asked, what the intent set, and anything that was put back to its default."
+      - "The build is not the last step: the files go to the person after the grade."
+      - "A video, slides, a story output or an export of this map is made from the job (gmap.py make <kind>; gmap.py rules make), never with a builder run beside it."
+    read: [provenance-ledger, map-pdf-publisher]
+    kinds:
+      web: [provenance-ledger, webmap-build]
+      atlas: [provenance-ledger, map-pdf-publisher, map-atlas-run]
+  make:
+    says: "Something made from the job's map: a video, slides, a story output, an export. Built under the job's rules, checked and recorded with its kind."
+    command: "gmap.py make <kind> [--out DIR] [-- <the builder's own options>]   then   gmap.py grade --of <kind>   (made elsewhere: gmap.py make <kind> --files FILE ..., or gmap.py record FILE --kind <kind>)"
     rules:
+      - "The kinds: video.timelapse, video.tour, video.events, video.heat, video.flythrough, video.story, video.pen, slides, story.page, story.carousel, story.panels, export.picture, export.data."
+      - "Make it from the job, never with the builder run beside the job: only then is it built with the job's rules and asks, read back after it is written and recorded."
+      - "What follows -- goes to the kind's builder as written; the kind's page names its options."
+      - "A new picture (a video, slides, a story output, an export on another template) is graded before it goes to the person: gmap.py grade --of <kind>. Another file type or DPI of the graded map carries the map's grade. Data is not graded."
+      - "A file a pipeline or another tool made from the job's MapSpec is put on the job: gmap.py record FILE --kind <kind> --tool <name> (data files: gmap.py make export.data --files FILE ...)."
+    read: []
+    kinds:
+      video: [export-animation-profile]
+      story: [story-beats]
+      slides: [map-pptx-adapter]
+      export: [map-pdf-publisher, export-print-sheets, export-data-package]
+  grade:
+    says: "The quality floor before hand-over: fresh agents grade the finished deliverable; below the floor it is repaired, then it is handed over."
+    command: "gmap.py grade [--of <kind>|<file>]   then each read by a NEW agent and   gmap.py grade --save <read> --answer <file>   (repairs: gmap.py set <key>=<value> --repair <criterion>)"
+    rules:
+      - "gmap.py grade grades what the job is about (the map, the page, the sheet, the atlas). --of grades one thing made from it or recorded on it: a kind (gmap.py grade --of video.tour) or a file (gmap.py grade --of out/tour.mp4)."
       - "Every read is made by a fresh agent from the prompt the step prints, and nothing else. The agent that builds never grades and never tells a reader what the map is about."
       - "Above the floor it ships as it is; below the target is not polished in the session. The target is judged on the first run only."
       - "Below the floor: change only the levers the step names, each with --repair <criterion>; never a key an ask holds or text the person wrote. Build, then grade again."
       - "When the step says the work is exhausted, hand the map over with its statement, word for word."
-      - "With no way to start a fresh agent here: gmap.py grade --none, and say at hand-over that the map was not graded."
+      - "With no way to grade here: gmap.py grade --none --why agent (no fresh agent can be started), chromium (no browser for a page) or ffmpeg (no frames from a video), and say at hand-over that it was not graded."
+      - "Then hand over. Lead with the picture and one sentence on what it shows; then the deviations line; then at most three findings that change what the person would do; then the map text and message callouts as written."
+      - "From the cloud workspace hand back the map files only."
     read: []
   review:
-    says: "How the map was made, in numbers: the road, the drafts and blocked drafts, the quality the grade step found."
-    command: "gmap.py review   then   /map-trace"
+    says: "How the map was made, in numbers: the road, the drafts and blocked drafts, the quality the grade step found, and every deliverable of the job."
+    command: "gmap.py review   then   /geo-spatial-mapping:map-trace"
     rules:
       - "The road numbers come from the job's own record. Give them as they are."
       - "The quality numbers are the grade step's: first-run and shipped, with the repairs made. Give them as they are; a map that shipped below the floor carries its statement."
+      - "Every deliverable of the job is listed with its kind, its checks and its grade. One that was made and not graded is said to be ungraded when it is handed over."
       - "The map trace reads the whole session afterwards; it does not grade a map the grade step already graded."
     read: []

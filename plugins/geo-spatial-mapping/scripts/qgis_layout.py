@@ -35,7 +35,6 @@ sys.path.insert(0, str(HERE))
 import numpy as np  # noqa: E402
 
 import gmap_common as gc  # noqa: E402
-import geo_locale as gl  # noqa: E402
 
 PT = 25.4 / 72
 BUILD_SCRIPT = HERE / "qgis_build_layout.py"
@@ -300,7 +299,6 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     import layout as lo
     import map_plan as mp
     import map_render as mr
-    import provenance
     import scalebar as sbm
     from label_engine import Rect
 
@@ -334,10 +332,12 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
 
     map_rect = lo.rect_of(tpl["map"])
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", 5))
-    conf = [l.id for l in plan.layers if l.confidentiality == "client-confidential"]
-    banner_on = on("confidentiality_banner", "auto")
-    banner_on = bool(conf) if banner_on == "auto" else bool(banner_on)
-    banner_h = 6.0 if banner_on else 0.0
+    # 5.24.0 (spec one-contract W6; audit PAR-01, PAR-15): the layout tested for client-confidential and wrote the banner's text itself;
+    # which classes carry a banner, its text and its colour are confidentiality.py's, as on the print map and the page
+    import confidentiality as cfd
+    banner_ = cfd.banner_state(plan, els, t)[0]
+    banner_on = banner_ is not None
+    banner_h = mr.BANNER_H_MM if banner_on else 0.0
 
     # ---- layers: geometry, the value field and the class index only
     crs_obj = CRS.from_user_input(plan.crs)
@@ -375,18 +375,18 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
             data_geoms.extend(list(slim.geometry.values))
         L: dict = {"id": l.id, "table": table, "title": l.title, "kind": l.kind, "role": l.role, "rows": int(len(slim)),
                    "fill": l.fill, "stroke": l.stroke, "stroke_w_mm": round(float(l.stroke_w_mm), 4), "opacity": float(l.fill_opacity),
-                   "shape": str(l.symbol.get("shape") or "circle"), "size_mm": round(float(l.symbol.get("size", 3)) * 0.3528, 4)}
+                   "shape": str(l.symbol.get("shape") or "circle"), "size_mm": round(float(l.symbol.get("size", 3)) * mp.PT_MM, 4)}
         if l.cls is not None and "_cls" in cols:
             shapes = l.class_shapes or [L["shape"]] * len(l.colors)
             L["classes"] = [{"label": lab, "color": col, "shape": shp} for lab, col, shp in zip(l.cls.labels, l.colors, shapes, strict=True)]
             if int((np.asarray(l.cls.assigned) < 0).sum()):
-                L["nodata"] = {"label": "No data", "color": t["no_data"], "shape": L["shape"]}
+                L["nodata"] = {"label": mr.lg.NO_DATA_LABEL, "color": t["no_data"], "shape": L["shape"]}      # 5.24.0 (audit PAR-20): the legend's own label
             L["fill"] = None
         if l.role == "proportional" and vf:
             vals = gdf[vf].to_numpy(dtype="float64", na_value=np.nan)
             vals = vals[np.isfinite(vals) & (vals > 0)]
             if len(vals):
-                dmax = float(l.symbol.get("max_size", 14)) * 0.3528
+                dmax = float(l.symbol.get("max_size", 14)) * mp.PT_MM
                 L["size_expr"] = f'max({mr.MIN_SYMBOL_MM}, {dmax:.4f} * sqrt("{vf}" / {float(vals.max()):.6g}))'
         if lb and lb.get("field") in cols:
             L["label"] = {"field": lb["field"], "size_pt": float(lb.get("size", fonts["label"]))}
@@ -532,7 +532,8 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
                              "covered": round(float(cov), 4)}
     if "inset" in placed:
         c, r, cov = placed["inset"]
-        body_ = mr.draw_inset(locator, 0.0, 0.0, t, frame.visible, float(fonts["label"]), highlight=inset_cfg.get("highlight") or {})
+        body_ = mr.draw_inset(locator, 0.0, 0.0, t, frame.visible, float(fonts["label"]), highlight=inset_cfg.get("highlight") or {},
+                              min_pt=lo.MIN_FONT_PT.get(tpl.get("kind"), 5.0))
         import svg_draw as sd
         (out / "inset.svg").write_text(sd.sheet_open(float(locator["w"]), float(locator["h"]), "Locator map") + "<style>text{font-family:Inter,sans-serif}</style>"
                                        + body_ + "</" + "svg>", encoding="utf-8")
@@ -571,10 +572,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     if on("north_arrow") and not north_show:
         notes.append((info.get("north") or {}).get("reason") or "the north arrow is hidden")
     if banner_on:
-        fill = t["status"]["danger"]
-        import classify as cf
-        overlays["banner"] = {"text": (els.get("confidentiality_banner") or {}).get("text") or "CLIENT CONFIDENTIAL", "h": banner_h, "pt": float(fonts["banner"]),
-                              "color": fill, "text_color": cf.text_on(fill, t["label"], t["background"])}
+        overlays["banner"] = {"text": banner_["text"], "h": banner_h, "pt": float(fonts["banner"]), "color": banner_["fill"], "text_color": banner_["ink"]}
 
     # ---- title and footer text (fitted with the same measuring the SVG path uses)
     title_el = els.get("title") or {}
@@ -607,21 +605,10 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     left_w = fr.w - max(logo_w, 0) - 2.0 - 6.0
     lines: list[str] = []
     if (els.get("source_note") or {}).get("on", True):
-        lines += provenance.source_lines(plan)
-    if (els.get("crs_note") or {}).get("on", False):
-        lines.append(f"Projection: {plan.crs_info['name']}.")
-    disc = els.get("disclaimer") or {}
-    if disc.get("on") and disc.get("text"):
-        lines.append(str(disc["text"]))
-    tm_line = plan.pack["pack"].get("trademark_line")
-    if tm_line and (els.get("trademark_line") or {}).get("on", "auto") in ("auto", True):
-        lines.append(tm_line)
+        lines += mr.source_lines(plan)          # 5.24.0 (audit PAR-09): the one detailed writer (credits.detailed)
+    lines += mr.small_print(plan, els)           # 5.24.0 (audit PAR-07, PAR-20): the print footer's own small print and date line
     npt, need = _wrap_fit(lines, left_w, float(fonts["note"]), 6.0, fr.h)
-    ds = els.get("date_stamp") or {}
-    date_text = ""
-    if ds.get("on", True):
-        td = mr.today()
-        date_text = ds.get("text") if ds.get("text") not in (None, "auto") else f"Map produced {gl.plan_date_text(plan, td)}"
+    date_text = mr.date_stamp_text(plan, els) or ""
     footer = {"rect": {"x": fr.x0, "y": fr.y0, "w": fr.w, "h": fr.h}, "lines": lines, "left_w": round(left_w, 3), "note_pt": npt,
               "date_text": date_text, "date_y": round(logo_h + 1.5 if logo else 0.0, 3), "logo": logo, "need_mm": round(need, 2)}
     if need > fr.h + 0.2:

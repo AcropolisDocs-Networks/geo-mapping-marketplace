@@ -29,6 +29,37 @@ import layout as lo  # noqa: E402
 import legend as lg  # noqa: E402
 import map_look  # noqa: E402
 import mapspec_lint as ml  # noqa: E402
+import policy as _policy  # noqa: E402
+
+
+def _pdef(key: str, fallback):
+    """5.24.0 (spec one-contract W4; audits PS-09, PS-12): a default this module draws with, read from data/policy.yaml (policy.default_of)
+    in place of a literal here that only happened to equal it. `fallback` is for a checkout with no policy file; a test holds it equal."""
+    try:
+        v = _policy.default_of(key)
+    except Exception:  # noqa: BLE001 - no policy file here: the fallback
+        v = None
+    return fallback if v is None else v
+
+
+def default_template() -> str:
+    """The sheet of a map that names none."""
+    return str(_pdef("template", "letter-landscape"))
+
+
+def default_padding() -> float:
+    """The room round the data, in percent of the frame, when extent.padding_pct is not written."""
+    return float(_pdef("extent.padding_pct", 5))
+
+
+def default_class_method() -> str:
+    """A layer's classification method when it names none."""
+    return str(_pdef("classification.method", "auto"))
+
+
+def default_classes() -> int:
+    """The classes of a method written with no count."""
+    return int(_pdef("classification.count", 5))
 
 PRESET_BBOX = {          # WGS84 lon/lat boxes for extent.preset
     "conus": (-125.0, 24.3, -66.7, 49.6), "us": (-171.0, 15.5, -65.0, 71.6), "us_states": (-171.0, 15.5, -65.0, 71.6),
@@ -121,7 +152,7 @@ def names_config(spec: dict) -> dict:
     """The `names` block with its defaults, `elements.names.on` honoured as the toggle (every element is individually toggleable)."""
     n = dict(spec.get("names") or {})
     el = ((spec.get("elements") or {}).get("names") or {})
-    on = n.get("on", True)
+    on = n.get("on", _pdef("names.on", True))
     if "on" in el:
         on = el["on"]
     # 5.22.0 (run day 5, item 14): names.script: local draws the bundled names (places, admin units, the locator's country) in the place's
@@ -323,7 +354,7 @@ def context_config(spec: dict) -> dict:
     """The `context` block with its defaults, `elements.context.on` honoured as the toggle."""
     c = dict(spec.get("context") or {})
     el = ((spec.get("elements") or {}).get("context") or {})
-    on = c.get("on", True)
+    on = c.get("on", _pdef("context.on", True))
     if "on" in el:
         on = el["on"]
     return {"on": on is not False, "preset": str(c.get("preset") or "auto"), "roads": c.get("roads"), "urban": c.get("urban"), "water": c.get("water"),
@@ -501,6 +532,7 @@ class Plan:
     region: object = None                            # 3.0.0 (G-01): the resolved region (region.Region) when the MapSpec names one
     degraded: list = field(default_factory=list)     # 2.4.0 (T-06, X-04): what the spec asked for and the build could not draw ("relief missing: <reason>")
     subject: list = field(default_factory=list)      # 1.22.0: [(layer id, mask or None)]: what `extent: {mode: fit_message}` framed (the layers the message names, or their highlighted features)
+    policy: dict | None = None                       # 5.24.0: the standing rules' record for this plan (policy.on_build): intent, dev, applies, reverted; None with rules=False
 
 
 THEME_MODES = {"light": "print", "dark": "screen"}     # the MapSpec says light or dark; the brand pack calls them print and screen
@@ -508,7 +540,7 @@ THEME_MODES = {"light": "print", "dark": "screen"}     # the MapSpec says light 
 
 def theme_mode(spec: dict) -> str:
     """The token mode for a spec: light (the default) is print, dark is screen."""
-    return THEME_MODES.get(str(spec.get("theme") or "light"), "print")
+    return THEME_MODES.get(str(spec.get("theme") or _pdef("theme", "light")), "print")
 
 
 # ---------------------------------------------------------------------------------------------------------------- colors
@@ -751,7 +783,7 @@ def known_window(spec: dict, tpl: dict | None) -> tuple | None:
     None when the frame is fitted to the layers."""
     import map_sources as ms
     ext = spec.get("extent") or {}
-    pad = float(ext.get("padding_pct", 5))
+    pad = float(ext.get("padding_pct", default_padding()))
     mode = ext.get("mode", "region" if _BUILD.get("region") is not None else "fit_layers")
     try:
         if mode == "region" and _BUILD.get("region") is not None:
@@ -1022,7 +1054,7 @@ def home_address_findings(layers, audience: str) -> list[dict]:
         if len(reviewed) >= 12:
             out.append({"id": "MAP-LIC-013", "severity": "INFO", "message": f"layer '{l.id}' holds {why}; reviewed: {reviewed[:160]}", "detail": None, "layer": l.id})
             continue
-        sev = "BLOCK" if audience in ("external", "regulatory", "any") else "WARN"
+        sev = "BLOCK" if __import__("ref_select").is_public(audience) else "WARN"     # 5.24.0 (audit R-17): one test of who may open the map
         out.append({"id": "MAP-LIC-013", "severity": sev, "message": f"layer '{l.id}' looks like private individuals' home addresses ({why}). A map never "
                     "shows where people live: drop those columns and points, aggregate them (hexbin, counts per area), or, if they are business sites, "
                     "say so in the layer's home_addresses_reviewed (a reason of a dozen characters or more)", "detail": {"columns": home or person + addr}, "layer": l.id})
@@ -1864,17 +1896,52 @@ def foreign_keys(spec: dict, ly: dict) -> set[str]:
     return out
 
 
+def layer_autos(spec: dict) -> dict:
+    """5.24.0 (spec one-contract W4; audit PS-11): a data layer's defaults written out as `auto` (policy.yaml layer_defaults: `palette:
+    auto`, `classification.classes: auto`) are the defaults themselves, so they are taken out where the MapSpec is loaded, before the
+    rules and the lint read it: `classes: auto` ended the plan in an uncaught ValueError and `palette: auto` (loaded as {name: auto}) was
+    refused by MAP-SPEC-003 or put back as a deviation. Another key of the block (`palette: {name: auto, reverse: true}`) is kept."""
+    for ly in spec.get("layers") or []:
+        if not isinstance(ly, dict):
+            continue
+        p = ly.get("palette")
+        if isinstance(p, str) and p.strip().lower() == "auto":
+            ly.pop("palette")
+        elif isinstance(p, dict) and str(p.get("name") or "").strip().lower() == "auto":
+            rest = {k: v for k, v in p.items() if k != "name"}
+            if rest:
+                ly["palette"] = rest
+            else:
+                ly.pop("palette")
+        c = ly.get("classification")
+        if isinstance(c, dict) and str(c.get("classes") or "").strip().lower() == "auto":
+            ly["classification"] = {k: v for k, v in c.items() if k != "classes"}
+    return spec
+
+
 def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, template: str | None = None, spec_edit=None, use_tiles: bool = True, classic_layout: bool = False,
-            window: tuple | None = None, direct_labels: bool = True) -> Plan:
+            window: tuple | None = None, direct_labels: bool = True, rules: bool = True) -> Plan:
     """1.22.0: `direct_labels=False` keeps every layer in the legend (a web page and a slide draw their own keys from the blocks).
     `spec_edit(spec)` may adjust the loaded spec in memory (the web page turns the static scale bar off); the file is never changed.
     1.21.0: `window` (display CRS) widens the window rasters and the ground are read for: build_map passes the frame the fit
-    chose when it left the first window."""
+    chose when it left the first window.
+    5.24.0 (spec one-contract W4; audits BLD-12, RM-08, RM-09): the standing rules (policy.on_build: the intent's settings, the deviations
+    table and, on the road, every unexplained deviation put back) are applied here, to every plan made from a MapSpec file, on the MapSpec
+    as its file has it and before `spec_edit`: a slide's picture, a detail inset, a story chapter's picture and an events plan were
+    planned with none, because each builder had to remember the call. The record is `plan.policy`. A `spec_edit` that calls
+    policy.on_build itself (build_map's wrapper) gets this same record and nothing is applied twice. `rules=False` is for a caller that
+    plans a file it wrote itself from a MapSpec the rules already ran on (a sheet's panel files)."""
     spec_path = Path(spec_path)
     spec = gc.load_mapspec(spec_path)
     gc.note_spec_folder(spec_path)                        # 1.14.0: a cache prepared beside the MapSpec is found from any folder
-    if spec_edit:
-        spec_edit(spec)
+    layer_autos(spec)
+    pol = _policy.for_plan(spec) if rules else None
+    try:
+        if spec_edit:
+            spec_edit(spec)
+    finally:
+        if rules:
+            _policy.end_plan(spec)
     import map_types
     map_types.extra_layers(spec)                          # 5.23.0 (map-types spec T3): an interpolated surface draws its samples too
     import schematic as _sch                              # 5.23.0 (map-types spec T8): a schematic's stations, small print and inset
@@ -1908,13 +1975,13 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         tokens = {**tokens, "accent": tokens["emphasis"]}        # 4.1.0: @brand.accent is emphasis; the plan's own tokens say so too
     import style_lint
     findings += style_lint.lint_palette(style, pack["tokens"]["modes"])     # MAP-STYLE-005: the pack's colours for this brand
-    tpl_value = template or spec.get("template") or "letter-landscape"
+    tpl_value = template or spec.get("template") or default_template()
     tpl_auto = tpl_value == "auto"                       # 1.5.0 (R3-UNITS): Letter or A-series by the country under the map, chosen once the extent is known
     tpl_shape = tpl_value if isinstance(tpl_value, str) and tpl_value in SHAPE_AUTO else None     # 2.6.0 (V-04): portrait, square or landscape by the region's shape
     if tpl_shape:
         tpl_value = SHAPE_AUTO[tpl_shape][-1][1]          # a provisional sheet; the real one is chosen once the extent is known
     if tpl_auto:
-        tpl_value = str((pack.get("pack") or {}).get("default_template") or "letter-landscape")
+        tpl_value = str((pack.get("pack") or {}).get("default_template") or default_template())
     try:
         tpl_name = lo.template_label(tpl_value)              # a custom sheet goes by custom-<w>x<h>mm (M16)
         tpl = lo.apply_layout(lo.load_template(tpl_value), spec, classic_layout)
@@ -2181,7 +2248,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         # 3.7.0 (C5): a world of lines at sea (cables, shipping, currents) reads as one ocean in Spilhaus, which cuts through the land instead
         pre_notes.append("crs: a world map of lines; if they are at sea (cables, shipping), crs: {display: spilhaus} keeps the oceans whole")
     elements = spec.get("elements") or {}
-    sb_on = (elements.get("scale_bar") or {}).get("on", True) is not False
+    sb_on = (elements.get("scale_bar") or {}).get("on", _pdef("elements.scale_bar.on", True)) is not False
     vec = [l for l in layers if l.kind != "raster"]          # a raster is warped into the display grid when it is read; the vector checks are not for it
     findings += dl.lint_crs(display, map_type="choropleth" if area_stat else spec.get("map_type"), extent=wgs, has_tiles=bool(tiles_rec),
                             user_chosen=bool(crs_spec.get("display") and crs_spec.get("display") != "auto"),
@@ -2288,6 +2355,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan = Plan(spec=spec, spec_path=spec_path, manifest=manifest, brand=slug, brand_name=bl.brand_name(slug), pack=pack, tokens=tokens, mode=mode,
                 tpl=tpl, tpl_name=tpl_name, crs=display, crs_info=crs_info, extent=extent, layers=layers, basemap=[], findings=findings, helpers=helpers,
                 look=look, style=style)
+    plan.policy = pol                                     # 5.24.0: what the rules did to this plan's MapSpec, for a builder that plans without build_map
     plan.look_asked = map_look.look_of(spec)
     plan.region = _BUILD.get("region")
     plan.subject = [(l.id, m) for l, m in (subject if mode_e == "fit_message" else [])]
@@ -2404,7 +2472,7 @@ def scale_denominator(plan: Plan) -> float:
     """The main map's scale denominator as the frame will fit it (before any strip is reserved for overlays): what the tiers are read against."""
     import scalebar as sb
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
     try:
         den = sb.scale_info(plan.crs, fr.visible, rect.w).get("scale_denominator")
     except Exception:  # noqa: BLE001 - an exotic CRS without factors still gets context, at the world tier
@@ -2710,7 +2778,7 @@ def _colors_taken(plan: Plan) -> set:
                 pass
         c = ly.get("classification") or {}
         vf = ly.get("value_field")
-        if c and cf.ALIASES.get(c.get("method", "quantile"), c.get("method")) == "categorical" and not c.get("colors") and vf and vf in l.gdf.columns:
+        if c and cf.ALIASES.get(c.get("method", default_class_method()), c.get("method")) == "categorical" and not c.get("colors") and vf and vf in l.gdf.columns:
             n = min(int(l.gdf[vf].nunique()), int(c.get("max_categories", cf.MAX_CATEGORIES)), len(t["categorical"]))
             used |= {x.upper() for x in map_look.categorical_pick(t, n)}
         if l.role == "proportional" and not _explicit_colors(ly):
@@ -2740,7 +2808,7 @@ def assign_palette(plan: Plan) -> None:
     near = set(used)
     for l in plan.layers:
         c = l.spec.get("classification") or {}
-        if c and cf.ALIASES.get(c.get("method", "quantile"), c.get("method")) != "categorical" and plan.look != "classic":
+        if c and cf.ALIASES.get(c.get("method", default_class_method()), c.get("method")) != "categorical" and plan.look != "classic":
             pal = str((l.spec.get("palette") or {}).get("name") or "")
             near |= {x.upper() for x in (t.get("diverging_ramp") if "diverging" in pal or c.get("midpoint") is not None else t.get("sequential_ramp")) or []}
     import colorlib
@@ -2784,7 +2852,7 @@ def assign_palette(plan: Plan) -> None:
         plan.notes.append(f"layer '{l.id}' named no color, so it takes brand palette color categorical.{i} ({palette[i]})")
 
 
-CLASS_TWIN_DE = 10.0          # 5.5.0: two classes of one layer closer than this (CIEDE2000, normal vision) read as one
+CLASS_TWIN_DE = __import__("limits").get("key_delta_e_min")   # 5.24.0 (L-13): data/limits.yaml;          # 5.5.0: two classes of one layer closer than this (CIEDE2000, normal vision) read as one
 
 
 CLASS_PAIR_DE = 20.0          # 5.5.0 (Q-08): the two largest classes of a categorical layer, which meet most on the map, keep this far apart
@@ -3090,6 +3158,8 @@ def _palette(ly: dict) -> dict:
     (5.20.0, audit A5: palette is a layer default, auto unless a layer says otherwise)."""
     p = ly.get("palette")
     if isinstance(p, dict):
+        if str(p.get("name") or "").strip().lower() in ("auto", "none"):
+            return {k: v for k, v in p.items() if k != "name"}      # 5.24.0 (audit PS-11): `palette: auto` is loaded as {name: auto}
         return p
     if isinstance(p, str) and p.strip().lower() not in ("", "auto", "none"):
         return {"name": p.strip()}
@@ -3108,8 +3178,10 @@ def auto_classes(series, explicit: dict | None = None) -> dict:
     v = v[np.isfinite(v)]
     n = int(v.size)
     want = (explicit or {}).get("classes")
+    if str(want or "").strip().lower() == "auto":      # 5.24.0 (audit PS-11): `classes: auto` is the count not written
+        want = None
     if n == 0:
-        return {"method": "quantile", "classes": int(want or 5), "_why": "no values"}
+        return {"method": "quantile", "classes": int(want or default_classes()), "_why": "no values"}
     uniq = np.unique(v)
     if np.all(v == np.round(v)) and 2 <= uniq.size <= 7:
         return {"method": "discrete", "_why": f"{uniq.size} whole-number values, one class each"}
@@ -3233,11 +3305,16 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
     if l.role == "choropleth" and vf and not ly.get("classification") and not ly.get("bivariate"):
         ly["classification"] = {"method": "auto"}           # 5.20.0 (audit A4): a choropleth with a value and no classes was drawn grey and BLOCKed
     if l.role in (*AREA_ROLES, "points", "polygons", "lines") and vf and ly.get("classification"):
-        c = ly["classification"]
+        c = ly["classification"]                  # 5.24.0 (audit PS-11): `classes: auto` was taken out where the MapSpec was loaded (layer_autos)
+        if "method" not in c and not c.get("breaks") and not c.get("edges") and default_class_method() == "auto" and vf in l.gdf.columns:
+            # 5.24.0 (audit PS-12): a classification block that names no method was classed by quantiles while a layer with no block
+            # was classed by the one rule the policy states (auto); both take the policy's default now. A block with breaks or edges and
+            # no method is left on the path it had
+            c = ly["classification"] = {**c, "method": "auto"}
         if str(c.get("method") or "").lower() == "auto" and vf in l.gdf.columns:
             c = ly["classification"] = {**c, **auto_classes(l.gdf[vf], explicit=c)}
-            plan.notes.append(f"layer '{l.id}': classification auto chose {c['method']}, {c.get('classes', 5)} classes ({c.pop('_why', '')})")
-        method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))
+            plan.notes.append(f"layer '{l.id}': classification auto chose {c['method']}, {c.get('classes', default_classes())} classes ({c.pop('_why', '')})")
+        method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))      # no method here means breaks or edges were written
         if "method" not in c and not c.get("breaks") and not c.get("edges") and not c.get("classes") and vf in l.gdf.columns:
             try:                                  # 2.4.0 (V-01): a field of a few whole numbers (carriers 0 to 3) classes one class per value
                 _v = l.gdf[vf].to_numpy(dtype="float64", na_value=np.nan)
@@ -3296,7 +3373,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 except cf.ClassifyError as ex:
                     raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
             else:
-                res = cf.classify(vals, method, int(c.get("classes", 5)), c.get("breaks"), fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
+                res = cf.classify(vals, method, int(c.get("classes", default_classes())), c.get("breaks"), fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
             mid_spec = c.get("midpoint")
             kind = cf.choose_kind(method, mid_spec, vals if mid_spec is not None else None)
             if kind == "diverging":
@@ -3885,7 +3962,7 @@ def auto_line_width(plan, l) -> tuple[float, str]:
     import shapely
     lo_w = max(AUTO_LINE_MM[0], float(plan.tpl.get("line_min_mm") or 0.0))
     try:
-        fr = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+        fr = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
         g = np.asarray(l.gdf.geometry.values, dtype=object)
         g = g[~shapely.is_missing(g) & ~shapely.is_empty(g)]
         g = shapely.get_parts(g)                  # 5.14.0: a layer dissolved by class is measured by its parts
@@ -3977,7 +4054,7 @@ def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: s
     tried = []
     import colorlib as cl_
     ground = t.get("land") or t["background"]
-    for ramp in ("std", "bold"):
+    for ramp in ((t["_ramp"],) if t.get("_ramp") else ("std", "bold")):         # 5.24.0: a dark-ground pack's own order
         cols = map_look.sequential(base, max(n, 1), g, ramp)[:n]
         if kind in ("line", "point"):
             # a thin mark needs its lightest class darker than an area does: step the ramp in from its light end until it holds
@@ -4165,7 +4242,7 @@ def load_vector_ground(plan: Plan, path: Path) -> bool:
     name = Path(path).name
     den = scale_denominator(plan)
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
     seen = _wgs84_of_box(plan, fr.visible)
     window = _wgs84_of_box(plan, plan_visible_pad(plan))
     partial = None
@@ -4342,7 +4419,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
         plan.notes.append("ground: the bundled land and water are drawn under the " + ("context pack" if kinds else "relief") + " (basemap provider is none"
                           + ("; no boundary lines, basemap.bundled: land)" if mode == "land" else "; basemap.bundled: none leaves them out)"))
     if tiles_rec:
-        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5))).visible
+        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding()))).visible
         bb = tiles_rec["bbox_3857"]
         vis_m = vis if plan.crs == "EPSG:3857" else box_to_crs(vis, plan.crs, "EPSG:3857")
         item = None
@@ -4730,7 +4807,7 @@ def crop_extent(plan: Plan) -> None:
 def plan_visible_pad(plan: Plan):
     """The frame the map is fitted to, plus a tenth of its longer side all round: what rasters and the ground are read for. 1.21.0: with a window override (the build's second pass, after the fit moved the frame) the union of the two."""
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
     x0, y0, x1, y1 = fr.visible
     pad = 0.1 * max(x1 - x0, y1 - y0)
     out = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)

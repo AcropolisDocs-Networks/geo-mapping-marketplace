@@ -85,7 +85,10 @@ def lint_capture(rec: dict, profile: dict | None = None, audience: str | None = 
     if retried:
         out.append(f("MAP-SVC-010", "WARN", f"{len(retried)} request(s) were answered 429 or 5xx and retried with backoff"))
     if not license_known(rec):
-        sev = "BLOCK" if (audience or "") in ("external", "regulatory", "any") else "WARN"
+        # 5.24.0 (audit R-17): one test of who may open the map. A capture made with no audience named is not a publication yet: the map
+        # it goes into is held to its own audience at build (MAP-LIC-020), so here an unstated audience stays a warning
+        import ref_select
+        sev = "BLOCK" if audience and ref_select.is_public(audience) else "WARN"
         out.append(f("MAP-SVC-012", sev, "the service declares no license, terms or copyright, so its data cannot be published externally until you record the terms" + ("" if sev == "BLOCK" else " (fine for internal use)")))
     bad = find_secrets(json.dumps(rec, default=str))
     if bad:

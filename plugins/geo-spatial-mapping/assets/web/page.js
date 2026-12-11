@@ -842,7 +842,7 @@
         if (b.kind === "ramp") rows.push({ t: "ramp", b: b, h: 2 * rh });
         else if (b.kind === "bivariate" && b.cells) {
           rows.push({ t: "biv", b: b, h: b.n * bvc + 2 * rh });
-          if (b.nodata) rows.push({ t: "item", b: { kind: "classes" }, it: { label: b.nodata_label || "No data", fill: b.nodata }, h: rh });
+          if (b.nodata) rows.push({ t: "item", b: { kind: "classes" }, it: { label: b.nodata_label || cfg.noDataLabel, fill: b.nodata }, h: rh });
         } else if (b.kind === "image") {
           (b.items || []).forEach(function (it) {
             var im = pictureOf(it.href);
@@ -882,18 +882,25 @@
         else if (r.t === "ramp") {
           var stops = r.b.stops || [], gr = g.createLinearGradient(x, 0, x + 180 * s, 0);
           stops.forEach(function (c, i) { gr.addColorStop(stops.length > 1 ? i / (stops.length - 1) : 0, c); });
+          g.globalAlpha = (r.b.opacity == null ? 1 : r.b.opacity) * (r.b.key_opacity == null ? 1 : r.b.key_opacity);
           g.fillStyle = gr; g.fillRect(x, cy - 5 * s, 180 * s, 10 * s);
+          g.globalAlpha = 1;
           g.font = "400 " + 10 * s + "px Inter, sans-serif"; g.fillStyle = tk.label;
           (r.b.items || []).forEach(function (it) { g.fillText(it.label, x + 180 * s * (it.pos || 0) - g.measureText(it.label).width / 2, cy + rh); });
         } else {
           var it = r.it, kind = r.b.kind;
+          // 5.24.0 (audit PAR-05, PAR-06): the saved picture's key at the strength the page's own key shows: a no-data or see-through
+          // swatch (it.opacity) and a supporting layer's key (key_opacity); the label stays at full strength
+          var kop = r.b.key_opacity == null ? 1 : r.b.key_opacity, iop = it.opacity == null ? 1 : it.opacity;
           g.fillStyle = it.fill || tk.label; g.strokeStyle = it.stroke || it.fill || tk.label; g.lineWidth = s;
+          g.globalAlpha = kop;
           if (r.im) g.drawImage(r.im, x + 3 * s, cy - 8 * s, 16 * s, 16 * s);
           else if (kind === "lines") { g.lineWidth = 3 * s; g.setLineDash(it.dash ? [6 * s, 4 * s] : []); g.beginPath(); g.moveTo(x, cy); g.lineTo(x + 22 * s, cy); g.stroke(); g.setLineDash([]); }
           else if (kind === "points" || kind === "proportional" || kind === "categories" && it.shape) {
             var rr = Math.max(3 * s, Math.min(9 * s, (it.size_mm || 2.5) * 1.9 * s));
-            g.beginPath(); g.arc(x + 11 * s, cy, rr, 0, 2 * Math.PI); g.fill(); g.stroke();
-          } else { g.fillRect(x, cy - 6 * s, 22 * s, 12 * s); g.strokeRect(x, cy - 6 * s, 22 * s, 12 * s); }
+            g.beginPath(); g.arc(x + 11 * s, cy, rr, 0, 2 * Math.PI); g.globalAlpha = kop * iop; g.fill(); g.globalAlpha = kop; g.stroke();
+          } else { g.globalAlpha = kop * iop; g.fillRect(x, cy - 6 * s, 22 * s, 12 * s); g.globalAlpha = kop; g.strokeRect(x, cy - 6 * s, 22 * s, 12 * s); }
+          g.globalAlpha = 1;
           g.font = "400 " + 11 * s + "px Inter, sans-serif"; g.fillStyle = tk.label;
           g.fillText(it.label || "", x + 30 * s, cy);
         }

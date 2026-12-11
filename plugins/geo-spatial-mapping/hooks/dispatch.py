@@ -4,7 +4,8 @@
 Until 1.21.2 `PreToolUse` carried two entries, the timing hook and the pre-export check, so every shell call in every session started two
 Python processes before it ran (and a third after it), in sessions that never made a map as well. This script is the single `PreToolUse`
 entry: it reads the event once, lets the timing hook record the start of one of this plugin's own calls, then asks the pre-export check for
-its verdict. Both scope themselves as before (hooks/README.md), so any other call returns at once and unrecorded.
+its verdict. Both scope themselves as before (hooks/README.md), so any other call returns at once and unrecorded. A call that hands a file
+over (SendUserFile, device_commit_files, and since 5.24.0 an Artifact publish) goes to the hand-off check instead, which only adds a note.
 
 The exit code is the pre-export check's alone: 2 with its findings on stderr when a MapSpec has a blocking finding, otherwise 0. The timer
 can never change it: it runs first, inside its own guard. Reaches no network.
@@ -12,10 +13,14 @@ can never change it: it runs first, inside its own guard. Reaches no network.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# 5.24.0 (spec one-contract W3; audit REC-08): an Artifact publish is a hand-over too. The same test as handoff_check.TOOLS, kept here so a
+# shell call never imports the hand-off check (tests/test_release_5240_hooks.py holds the two equal)
+HANDOVER = re.compile(r"^SendUserFile$|device_commit_files$|(?:^|__)Artifact$")
 
 
 def main() -> int:
@@ -28,7 +33,7 @@ def main() -> int:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     tool = str(event.get("tool_name") or "")
-    if tool == "SendUserFile" or tool.endswith("device_commit_files"):
+    if HANDOVER.search(tool):
         try:                                             # 5.20.0 (audit A10): the hand-off check; it adds a note and never refuses
             import handoff_check
             return handoff_check.handle(event)

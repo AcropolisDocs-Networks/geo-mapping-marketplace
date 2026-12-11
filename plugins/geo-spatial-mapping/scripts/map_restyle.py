@@ -7,7 +7,12 @@
                    [--terrain on|off|contours]
                    [--title TEXT] [--subtitle TEXT] [--position ELEMENT:CORNER]
                    [--classes-method LAYER:log|head_tail[:K]] [--bivariate LAYER:XFIELD:YFIELD[:2|3]] [--patterns LAYER:auto|on|off]
-                   [--set dotted.path=YAML] [--undo] [--build OUT_DIR [--formats svg,pdf,png]]
+                   [--set dotted.path=YAML] [--asked "THE PERSON'S WORDS"] [--undo] [--build OUT_DIR [--formats svg,pdf,png]]
+
+5.24.0 (spec one-contract W9; audits BLD-07, SK-01): a change that moves a standing default (data/policy.yaml: the theme, an element
+turned off, a palette) is written into the MapSpec's `asks:` with the person's words (--asked), so the road's next build keeps it: an
+unexplained default is put back by `gmap.py build`. On a MapSpec that belongs to a job such a change is refused without --asked. `--build`
+builds through build_map.build with the job's rules and leaves the builder's own result record beside the files.
 
 Every change is validated before anything is written; the previous spec is kept beside it as `<spec>.prev` (one step of undo).
 Nothing here picks colors: palettes are named roles resolved from the brand tokens when the map is built. Comments in the
@@ -276,7 +281,29 @@ def apply(spec: dict, a, manifest: dict) -> tuple[dict, list[str]]:
     return s, done
 
 
-def main(argv=None) -> int:
+def defaults_moved(before: dict, after: dict) -> list[str]:
+    """The standing defaults this change moves and nothing explains: the keys unexplained in `after` that were not, or had another value,
+    in `before` (policy.deviations, the same table the road enforces)."""
+    import policy
+
+    def unexplained(spec):
+        return {i["key"]: i["value"] for i in policy.deviations(spec)["items"] if i["box"] == "unexplained"}
+    b, a = unexplained(before), unexplained(after)
+    return [k for k, v in a.items() if k not in b or b[k] != v]
+
+
+def write_asks(spec: dict, keys: list[str], words: str) -> None:
+    """The person's words for `keys` in the MapSpec's asks (the list form `gmap.py set --asked` writes), so the rules count each as asked."""
+    asks = spec.get("asks")
+    if isinstance(asks, dict):
+        for k in keys:
+            asks[k] = words
+        return
+    spec["asks"] = (list(asks) if isinstance(asks, list) else []) + [{"set": k, "words": words} for k in keys]
+
+
+def parser() -> argparse.ArgumentParser:
+    """5.24.0 (W3, hooks R4; audit BLD-24): the command line on its own, so the pre-export hook reads a restyle's changes without running it."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--spec", required=True)
     ap.add_argument("--off", action="append")
@@ -299,9 +326,16 @@ def main(argv=None) -> int:
     ap.add_argument("--patterns", action="append", help="LAYER:auto|on|off hatch patterns over the classes (auto: only when colours alone are too close)")
     ap.add_argument("--set", action="append")
     ap.add_argument("--undo", action="store_true")
-    ap.add_argument("--build")
+    ap.add_argument("--asked", help="5.24.0: the person's own words for this change (\"make it dark\"); written into the MapSpec's asks: so the "
+                                     "road's build keeps a changed default. Needed on a job's MapSpec when the change moves a default")
+    ap.add_argument("--build", help="build the restyled map into this folder (through build_map, with the job's rules; its result record is "
+                                    "written beside the files)")
     ap.add_argument("--formats")
-    a = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
     path = Path(a.spec)
     if not path.is_file():
         print(f"map_restyle: no such MapSpec: {path}", file=sys.stderr)
@@ -326,6 +360,24 @@ def main(argv=None) -> int:
     if not done:
         print("map_restyle: no change asked for", file=sys.stderr)
         return gc.EXIT_USAGE
+    # 5.24.0 (spec one-contract W9; audits BLD-07, SK-01): a restyle the road would undo. Each standing default the change moves is an ask
+    # in the person's words; on a job's MapSpec a default is not moved without them (the road's next build would put it back unsaid)
+    import job_link
+    try:
+        moved = defaults_moved(spec, new)
+    except Exception:  # noqa: BLE001 - the rules cannot read this MapSpec: nothing is asked or refused here; the build says it
+        moved = []
+    job = job_link.job_for_spec(path)
+    words = str(a.asked or "").strip()
+    if moved and not words and job is not None:
+        print(f"map_restyle: this MapSpec belongs to job {job.parent.name} and the change moves a standing default ({', '.join(moved)}); the road's "
+              "next build would put it back. Run it again with --asked \"<the person's words>\" (what they asked for), so the change is kept",
+              file=sys.stderr)
+        return gc.EXIT_REFUSED
+    asked_keys = []
+    if moved and words:
+        write_asks(new, moved, words)
+        asked_keys = moved
     findings = ml.lint_spec(new)
     if any(f["severity"] == "BLOCK" for f in findings):
         print(json.dumps({"written": False, "changes": done, "findings": findings}, indent=2))
@@ -333,13 +385,33 @@ def main(argv=None) -> int:
     shutil.copyfile(path, prev)
     path.write_text(gc.dump_mapspec(new), encoding="utf-8")
     out = {"written": True, "spec": str(path), "changes": done, "findings": findings, "undo": f"{Path(sys.argv[0]).name} --spec {path} --undo"}
+    if asked_keys:
+        out["asks"] = {"keys": asked_keys, "words": words}
+    elif moved:
+        out["notes"] = [f"{', '.join(moved)}: a standing default moved with no ask; a road build (gmap.py build) puts it back. Say the person's "
+                        "words with --asked to keep it"]
+    if job is not None:
+        out["job"] = job.parent.name
     rc = gc.EXIT_OK
     if a.build:
         import build_map
-        res = build_map.build(str(path), a.build, a.formats.split(",") if a.formats else None)
-        out["build"] = {k: res[k] for k in ("files", "blocked", "findings")}
+        import map_plan as mp
+        try:
+            with job_link.job_rules(path):                 # a job's MapSpec is built as the job builds it (audit RM-06)
+                res = build_map.build(str(path), a.build, a.formats.split(",") if a.formats else None)
+        except mp.PlanError as ex:                         # audit BLD-17: one line and the plan's own exit code, never a traceback
+            print(json.dumps(out, indent=2, default=str))
+            print(f"map_restyle: the restyled MapSpec was written; its build stopped: {ex}", file=sys.stderr)
+            return ex.code
+        # audit BLD-24: what the build said of the map's words, its message and its deviations, and where its own record is
+        out["build"] = {k: res.get(k) for k in ("files", "blocked", "findings", "deviations", "map_text", "story")}
+        out["build"]["result_file"] = res.get("_result_path")
+        import deliver                                     # audit RM-19: a build of a job's MapSpec beside the road tells the job, once
+        out["build"]["job"] = deliver.link_job(res, "map_restyle")
         rc = gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
     print(json.dumps(out, indent=2, default=str))
+    if (out.get("build") or {}).get("result_file"):
+        print(f"result file: {out['build']['result_file']}", file=sys.stderr)
     return rc
 
 

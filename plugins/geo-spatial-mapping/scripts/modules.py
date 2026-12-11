@@ -77,6 +77,11 @@ def sections_for(body: str, intent: str | None) -> str:
     return "".join(keep)
 
 
+def intents() -> list[str]:
+    """The intents a map can have (data/intents/<name>.yaml), the names `--for` takes."""
+    return sorted(p.stem for p in (MODULES.parent / "data" / "intents").glob("*.yaml"))
+
+
 def pipeline_doc(name: str) -> dict | None:
     """5.20.0 (run day 2, item 5): a pipeline's own record (inputs, options, params, stages) from pipelines.py's registry, or None."""
     try:
@@ -145,6 +150,13 @@ def main(argv=None) -> int:
             for r in rows:
                 print(f"{r['name']:<26} {r['kind']:<10} {r['description'][:110]}")
         return 0
+    if a.intent and a.intent not in intents():
+        # 5.24.0 (spec one-contract W9; audit SK-17): an intent that is not one was read as an intent with no sections of its own, so a
+        # misspelt name read the same page as `imagery` did, without a word
+        near = difflib.get_close_matches(a.intent, intents(), n=3, cutoff=0.5)
+        print(f"modules: --for {a.intent} is not an intent" + (f" (did you mean {', '.join(near)}?)" if near else "")
+              + f"; the intents are {', '.join(intents())}", file=sys.stderr)
+        return 2
     try:
         texts = [read(n, a.intent) for n in a.names]
     except KeyError as e:

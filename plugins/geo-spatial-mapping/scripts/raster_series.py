@@ -269,6 +269,8 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", default="auto")
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--plan", action="store_true", help="write the atlas folder only; draw nothing")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     try:
         s = build(a.spec, a.frames, a.out, labels=[x.strip() for x in a.labels.split(",")] if a.labels else None, layer=a.layer)
@@ -280,15 +282,17 @@ def main(argv=None) -> int:
         return gc.EXIT_OK
     import animate as an
     try:
+        # 5.24.0 (spec one-contract W2, W4): the MapSpec the series was made from is the time-lapse's own, so its job's rules hold for
+        # every frame and the video is recorded against that job (animate.animate, spec_path)
         r = an.animate(s["atlas_dir"], a.out, sizes=[x.strip() for x in a.sizes.split(",") if x.strip()],
                        formats=[x.strip() for x in a.formats.split(",") if x.strip()], hold=a.hold, last_hold=a.last_hold, brand=a.brand,
-                       jobs=a.jobs, fresh=a.fresh, fade=a.fade, progress=lambda m: print(m, file=sys.stderr, flush=True))
+                       jobs=a.jobs, fresh=a.fresh, fade=a.fade, progress=lambda m: print(m, file=sys.stderr, flush=True), spec_path=a.spec)
     except an.AnimateError as ex:
         print(f"raster_series: {ex}", file=sys.stderr)
         return gc.EXIT_USAGE
     r["notes"] = s["notes"] + list(r.get("notes") or [])
     r["series"] = {k: v for k, v in s.items() if k != "notes"}
-    print(json.dumps(r, indent=2, default=str))
+    made.say(r, r.get("_record"), digest=a.digest)
     return gc.EXIT_LINT if r.get("blocked") else gc.EXIT_OK
 
 

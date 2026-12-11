@@ -277,6 +277,8 @@ def fetch_service(entry: dict, variant: str | None = None, level: str | None = N
     rec_path = out.with_suffix(".json")
     if out.is_file() and not refresh:
         return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "level": level, "path": str(out), "record": str(rec_path), "cached": True, "run_card": card}
+    if offline() and http is None:                         # 5.24.0 (audit R-15)
+        raise FetchError(f"offline (GMAP_OFFLINE=1): {entry['id']} is not in the cache and nothing is asked", gc.EXIT_REFUSED, "MAP-SVC-001")
     auth = credential_for(entry, url, store)
     http = http or oh.SafeHTTP(limits={"timeout_s": 60, "max_bytes": 100_000_000, "retries": 1})
     try:
@@ -331,6 +333,57 @@ def find_entry(entry_id: str) -> dict:
     if not hits:
         raise FetchError(f"no entry '{entry_id}'", gc.EXIT_USAGE)
     return rl.pick(hits)                     # 3.7.0: local, then the person's own sources (user), then shipped
+
+
+# 5.24.0 (spec one-contract W7; audit R-14): how each value of a library entry's `delivery.tool` comes in. `gmap.py data plan` named the
+# tool from a word in the entry's id, so ERA5 (cds_retrieve) and GPW (earthdata) were said to be fetched by the draft, which this
+# module refuses. `by_build`: the build's own fetch step runs it for a `ref` layer; otherwise `tool` is what the person's data server
+# (or `cli` in the cloud) runs, and its file comes in with `gmap.py data add`. Every value an entry uses must be a key (MAP-REF-010).
+TOOL_ROUTES = {
+    "census_query": {"by_build": True, "tool": "census_query", "cli": "census_query.py"},
+    "fcc_bdc": {"by_build": True, "tool": "fcc_bdc_fetch", "cli": "fcc_bdc.py"},
+    "geoboundaries": {"by_build": True, "tool": "ref_fetch", "cli": "geoboundaries.py"},
+    "hdx_cod": {"by_build": True, "tool": "ref_fetch", "cli": "hdx_cod.py"},
+    "noaa_normals": {"by_build": True, "tool": "ref_fetch", "cli": "noaa_normals.py"},
+    "overture_io": {"by_build": True, "tool": "ref_fetch", "cli": "overture_io.py"},
+    "adapter": {"by_build": True, "tool": "ref_fetch", "cli": "tool_adapters.py"},
+    "github_fetch": {"by_build": True, "tool": "ref_fetch", "cli": "github_fetch.py"},
+    "lidar": {"by_build": True, "tool": "ref_fetch", "cli": "lidar.py"},
+    "earthdata": {"by_build": False, "tool": "earthdata_search then earthdata_fetch", "cli": "earthdata.py search | fetch"},
+    "cds_retrieve": {"by_build": False, "tool": "cds_plan, then cds_submit and cds_fetch", "cli": "cds_retrieve.py plan | submit | fetch"},
+    "hist_fetch": {"by_build": False, "tool": "hist_fetch", "cli": "hist_fetch.py fetch"},
+    "wikidata_fetch": {"by_build": False, "tool": "wikidata_fetch", "cli": "wikidata.py fetch"},
+    "osm_fetch": {"by_build": False, "tool": "osm_fetch", "cli": "osm.py fetch"},
+    "osm_history": {"by_build": False, "tool": "osm_history", "cli": "osm.py history"},
+}
+
+
+def tool_route(entry: dict | None) -> dict | None:
+    """The route of the entry's own `delivery.tool` (TOOL_ROUTES), or None when the entry names no tool or one that is not known."""
+    t = ((entry or {}).get("delivery") or {}).get("tool")
+    return dict(TOOL_ROUTES[t], name=t) if t in TOOL_ROUTES else None
+
+
+def offline() -> bool:
+    """GMAP_OFFLINE=1: nothing is downloaded (audit R-15: a brief's place lookup downloaded two library files, 53 MB, with it set)."""
+    import os
+    return os.environ.get("GMAP_OFFLINE") == "1"
+
+
+def write_fetch_record(out: Path, entry: dict, *, url: str | None, sha256: str | None, variant: str | None = None, features: int | None = None) -> Path | None:
+    """5.24.0 (audit R-09): a fetched library file left no record, so nothing said the day its bytes were fetched and the sidecar printed
+    a vintage label as `retrieved_at`. The record sits beside the cached file (<cache>.json), in the keys fetch_record reads."""
+    import datetime as _dt
+    import os
+    rec = {"fetch_version": 1, "entry": entry.get("id"), "rev": entry.get("rev"), "variant": variant,
+           "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or _dt.date.today().isoformat(), "url": url, "sha256": sha256, "features": features,
+           "provenance": {"library_ref": entry.get("id"), "library_rev": entry.get("rev"), "vintage": (entry.get("vintage") or {}).get("current")}}
+    try:
+        p = Path(out).with_suffix(".json")
+        p.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
+        return p
+    except OSError:                                        # a cache folder that cannot be written: the file itself is still used
+        return None
 
 
 TOOLS = ("census_query", "fcc_bdc", "hist_fetch", "cds_retrieve", "overture_io", "geoboundaries", "noaa_normals", "hdx_cod",
@@ -959,6 +1012,8 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
     out = cache_dir() / cache_name(entry["id"], variant)
     if out.is_file() and not refresh:
         return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": True, "url": url}
+    if offline() and opener is None and http is None:      # 5.24.0 (audit R-15): asked through no transport of the caller's, with the network off
+        raise FetchError(f"offline (GMAP_OFFLINE=1): {entry['id']} is not in the cache and nothing is downloaded", gc.EXIT_REFUSED, "MAP-SVC-001")
     out.parent.mkdir(parents=True, exist_ok=True)
     import credentials as cr
     auth = credential_for(entry, url, store) if cr.entry_block(entry) else None
@@ -1033,6 +1088,7 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             gdf.to_parquet(out, index=False)
         else:
             geo_io.write(gdf, out, "geoparquet")
+        write_fetch_record(out, entry, url=url, sha256=sha, variant=variant, features=int(len(gdf)))
         return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": False, "url": url, "sha256": sha,
                 "hash_checked": bool(hash_applies and want), "features": int(len(gdf)), "crs": None if table_only else str(gdf.crs), "notes": notes,
                 "format": fmt_read, "content_type": ctype, "geometry": not table_only}

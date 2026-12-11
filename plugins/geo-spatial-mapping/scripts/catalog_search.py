@@ -171,24 +171,18 @@ def _year(s) -> str | None:
 
 
 def license_class_of(text: str | None) -> tuple[str, str]:
-    """A guess at the library license class from a catalog's license string or URL, and why. Conservative: unknown is 'restricted' with a caveat."""
+    """A guess at the library license class from a catalog's license string or URL, and why. Conservative: unknown is 'restricted' with a caveat.
+    5.24.0 (spec one-contract W7; audit R-05, R-08): read by the one classifier (licences.py). This door tested "by" and "sa" before
+    any limit, so CC BY-NC, BY-NC-SA and BY-ND were open and `gmap.py take` took them without the person's word; they are `restricted`."""
+    import licences
     t = (text or "").lower()
     if not t or t in ("none", "null"):
         return "restricted", "the catalog records no license; read the publisher's terms before publishing"
-    # 5.21.2 (run day 6, item 17): NOAA's "As required by 17 U.S.C. 403 ..." is the notice for US government works (17 U.S.C. 105), read as
-    # "licensed" for its word "copyrighted"
-    us_gov = bool(re.search(r"17\s*u\.?\s*s\.?\s*c\.?\s*(§\s*)?(105|403)\b", t)) or "work of the u.s. government" in t or "works of the united states government" in t
-    if "publicdomain" in t or "public domain" in t or "cc0" in t or "pddl" in t or "us-pd" in t or "usgov" in t or us_gov:
-        return "public-domain", f"catalog license: {oh.untrusted(text, 120)}"
-    if "odbl" in t or "sa/" in t or "share-alike" in t or "sharealike" in t or "by-sa" in t:
-        return "share-alike", f"catalog license: {oh.untrusted(text, 120)}"
-    if "creativecommons.org/licenses/by" in t or "cc-by" in t or "cc by" in t or "odc-by" in t or "attribution" in t:
-        return "attribution", f"catalog license: {oh.untrusted(text, 120)}"
-    if ("opendefinition" in t or "open data commons" in t or "open government licence" in t or "open government license" in t
-            or "no access and use limitations" in t or "no access or use limitations" in t or "no use limitations" in t or "no restrictions" in t):      # 5.1.0: ArcGIS items' usual wording
-        return "open", f"catalog license: {oh.untrusted(text, 120)}"
-    if "proprietary" in t or "copyright" in t or "all rights" in t:
-        return "licensed", f"catalog license: {oh.untrusted(text, 120)}"
+    c = licences.classify(text)
+    if c["stated"] and c["class"] != "unknown":
+        cls = licences.library_class(text)
+        limit = {"non-commercial": "non-commercial use only", "no-derivatives": "no derivatives", "no-redistribution": "not to be passed on"}.get(c["class"])
+        return cls, (f"catalog license ({limit}): " if limit else "catalog license: ") + oh.untrusted(text, 120)
     return "restricted", f"catalog license not interpreted: {oh.untrusted(text, 120)}"
 
 
@@ -460,6 +454,13 @@ def search(query: str, sources=None, bbox=None, limit: int = 10, http=None, stac
         except Exception:  # noqa: BLE001 - a place that does not resolve here is searched by its words
             bb = None
     srcs = (["library"] if "library" in srcs else []) + [s for s in srcs if s != "library"]
+    # 5.24.0 (spec one-contract W7; audit R-15): GMAP_OFFLINE=1 was not read here, so a plain `gmap.py sources` asked nine public catalogs.
+    # Offline (and with no transport handed in), only the library is searched and the result says which catalogs were not asked.
+    import os
+    not_asked: list[str] = []
+    if os.environ.get("GMAP_OFFLINE") == "1" and http is None:
+        not_asked = [s for s in srcs if s != "library"]
+        srcs = [s for s in srcs if s == "library"]
     results: list[dict] = []
     try:
         ranked_adapters = adapters_for(region)
@@ -502,6 +503,9 @@ def search(query: str, sources=None, bbox=None, limit: int = 10, http=None, stac
             per.setdefault(s, {"count": 0})["left_out_elsewhere"] = n
             per[s]["count"] = max(0, per[s].get("count", 0) - n)
     out = {"ok": True, "query": query, "bbox": bb, "sources": srcs, "results": results, "per_source": per, "notice": NOTICE}
+    if not_asked:
+        out["offline"] = True
+        out["not_asked"] = not_asked
     if bb is not None and any(r.get("where") == "unknown" for r in results):
         out["place_note"] = ("results marked where=unknown come from catalogs that state no place for them (Socrata Discovery, some data.gov "
                              "records) and do not name this one: they are listed last; read the publisher before using one")

@@ -20,16 +20,18 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --draft      # two small pictures, seconds: <stem>_draft.png and <stem>_mute.png
-python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats svg,pdf,png     # the finished set, once the draft is right
+python3 "$GMAP_ROOT/scripts/gmap.py" draft      # two small pictures, seconds: <stem>_draft.png and <stem>_mute.png, with the readings
+python3 "$GMAP_ROOT/scripts/gmap.py" build      # the finished set, once the draft is right; then gmap.py grade
 ```
 
-1. Build with `--draft`. Nothing else is written, so a finished set is never half replaced.
+1. Draft on the map's job (`gmap.py draft`). Nothing else is written, so a finished set is never half replaced.
 2. **Open the mute picture first** (`story.mute_preview`): the sheet with its title, legend words, callouts, table and footer taken off.
-   Say in one sentence what it shows. If that is not the MapSpec's `message`, the drawing is not carrying it yet.
-3. Fix the drawing, not the words: the table below. Then the draft again.
-4. When the mute picture says the message, build the finished set. Every full build writes the mute picture too (`--no-mute` leaves it out)
-   and never lists it as a deliverable.
+   Say in one sentence what it shows. If that is not the MapSpec's `message`, the drawing is not carrying it yet. That sentence is your
+   own check, the builder's. The stranger's reading is the cold read the draft asks for: a fresh agent that sees only the picture makes
+   it, never you.
+3. Fix the drawing, not the words: the table below (`gmap.py set`). Then the draft again.
+4. When the mute picture says the message, build the finished set (`gmap.py build`), then `gmap.py grade` before hand-over. Every full
+   build writes the mute picture too and never lists it as a deliverable.
 
 ## What the build measures, and the line that fixes it
 
@@ -48,17 +50,21 @@ python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats sv
 ## The lines
 
 ```yaml
+mapspec_version: 1
+id: quincy-hydro
 message: Cheap hydro on the Mid-Columbia is why Washington's data centers sit in Quincy.   # names what stands out: layers, values, an end
 extent: {mode: fit_message}                # frame what the message names; fit_layers (default) frames every data layer
 elements:
   legend: {on: true, direct: auto, counts: bars}   # direct: lines and categories named on the map leave the key; counts: features per class beside each class
 layers:
   - id: rates
+    source: {type: file, path: rates.geojson}
     role: choropleth
     value_field: cents_kwh
     highlight: auto                        # the message says "cheapest": the lowest class at full strength, the rest faded; names ("Quincy", "n41") and "top 5" work the same way
     legend: {title: "Business rate (c/kWh)", counts: bars}     # or numbers; a layer's own setting wins over elements.legend.counts
   - id: lines
+    source: {type: file, path: lines.geojson}
     role: lines
     legend: {label: "345 kV and above", direct: true}          # named along its longest line with room; false keeps it in the key
 ```

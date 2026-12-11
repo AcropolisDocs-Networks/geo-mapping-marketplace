@@ -1,5 +1,13 @@
-# The map plugin's standing rules, as data (4.2.0). One place: the build's deviations table, the rules digest a map request gets, the guide
-# and (5.0.0) the skills, the layout resolver and the lints read this file, so a rule is changed here and nowhere else.
+# The map plugin's standing rules, as data (4.2.0). One place for what a map is drawn with when nobody asked for anything else.
+# 5.24.0 (spec one-contract W4; audit PS-09): the header named readers that never read this file (the guide, the lints); the real ones are
+#   scripts/policy.py     the deviations table of every build, what a road build puts back (on_build), default_of() for every other script
+#   scripts/map_plan.py   the rules on every plan made from a MapSpec file (prepare), and the values below it draws with
+#   scripts/layout.py     the six corners and the title's place
+#   scripts/webmap.py, webmap_frame.py   a page's theme, controls and frame (`values.webmap`)
+#   scripts/gmap.py       `set --asked`, the levers of a repair, the road's lines
+#   hooks/map_rules.py    the digest
+# A default that another script still writes as a literal is held equal to this file by tests/test_release_5240_policy.py, which finds
+# the literal itself and fails when either side moves alone.
 #
 # Three classes.
 #   fixed    never changed by a session, by a layout or by an intent. Each names the check that enforces it.
@@ -9,9 +17,13 @@
 #
 # 4.2.0 reports deviations and changes nothing. From 5.0.0 an unexplained deviation is drawn at its default and said in one line.
 #
-# A default: `keys` are the MapSpec paths that set it (the first is the one to write), `value` the default, `same` other values that mean
-# the default, `says` the rule in plain words, `serves` the rubric criteria it is there for (evaluation/rubric.yaml).
-policy_version: 1
+# A default: `keys` are the MapSpec paths that set it (the first is the one to write; 5.24.0: every spelling is checked and put back, and a
+# page's own spelling of a print default, `webmap.theme`, `webmap.controls.logo`, is one of them), `value` the default, `key_values` the
+# default of one spelling where its words differ (`webmap.frame.brand.show: mark`), `same` other values that mean the default, `says`
+# the rule in plain words, `serves` the rubric criteria it is there for (evaluation/rubric.yaml).
+# An ask explains the key it names (or the default's id, or another spelling of the same default); an ask that names a block
+# (`set: elements.legend`) explains that block's own on/off and nothing else under it.
+policy_version: 2          # 5.24.0: 2 (a page's spellings of the defaults, `switches`, `values`); 1 from 4.2.0 to 5.23.3
 
 fixed:
   - {id: logo-mark, says: "The logo is the brand's small mark only: no spelled-out name, no box behind it, on paper and on the web.", enforced_by: ["the renderer draws the pack's mark and nothing else (print and web)"]}
@@ -24,20 +36,20 @@ fixed:
   - {id: no-secrets, says: "No key, no private person's location and no internal host name reaches a map, a log or the chat.", enforced_by: [MAP-CRED-010, MAP-SVC-035]}
 
 defaults:
-  - {id: theme, keys: [theme], value: light, says: "Light theme. Dark only when the person asks for it.", serves: [READ-1, STYLE-1]}
+  - {id: theme, keys: [theme, webmap.theme], value: light, says: "Light theme. Dark only when the person asks for it.", serves: [READ-1, STYLE-1]}
   - {id: title-in-map, keys: [elements.title.placement], value: in-map, says: "The title sits inside the map.", serves: [LAYOUT-3]}
   - {id: title-corner, keys: [elements.title.position], value: upper-left, says: "The title is in the upper left.", serves: [LAYOUT-3]}
   - {id: legend-corner, keys: [elements.legend.position], value: upper-right, says: "The legend is in the upper right.", serves: [LAYOUT-3, READ-2]}
   - {id: logo-corner, keys: [elements.logo.position], value: lower-left, says: "The logo is in the lower left of the map.", serves: [STYLE-5, LAYOUT-3]}
-  - {id: logo-on, keys: [elements.logo.on], value: true, says: "The logo is on.", serves: [STYLE-5]}
+  - {id: logo-on, keys: [elements.logo.on, webmap.controls.logo, webmap.frame.brand.show, webmap.frame.brand], value: true, same: [mark, chip], key_values: {webmap.frame.brand.show: mark, webmap.frame.brand: mark}, says: "The logo is on.", serves: [STYLE-5]}
   - {id: inset-corner, keys: [elements.inset_map.position], value: lower-right, says: "The locator map is in the lower right.", serves: [ORIENT-1, LAYOUT-3]}
   - {id: inset-on, keys: [elements.inset_map.on], value: true, same: [auto], says: "The locator map is drawn when the builder finds it useful.", serves: [ORIENT-1, ORIENT-2]}
   - {id: north-corner, keys: [elements.north_arrow.position], value: upper-right, says: "The north arrow sits beside the legend.", serves: [ORIENT-2]}
   - {id: north-on, keys: [elements.north_arrow.on], value: true, same: [auto], says: "The north arrow is on where north means something.", serves: [ORIENT-2]}
   - {id: scale-corner, keys: [elements.scale_bar.position], value: lower-left, says: "The scale bar sits beside the logo.", serves: [ORIENT-2]}
-  - {id: scale-on, keys: [elements.scale_bar.on], value: true, same: [auto], says: "The scale bar is on where one scale holds.", serves: [ORIENT-2]}
-  - {id: legend-on, keys: [elements.legend.on], value: true, same: [auto], says: "The legend is on.", serves: [READ-2]}
-  - {id: title-on, keys: [elements.title.on], value: true, says: "The title is on.", serves: [STORY-2]}
+  - {id: scale-on, keys: [elements.scale_bar.on, webmap.controls.scale, webmap.frame.scale_bar], value: true, same: [auto], key_values: {webmap.frame.scale_bar: auto}, says: "The scale bar is on where one scale holds.", serves: [ORIENT-2]}
+  - {id: legend-on, keys: [elements.legend.on, webmap.controls.legend], value: true, same: [auto], says: "The legend is on.", serves: [READ-2]}
+  - {id: title-on, keys: [elements.title.on, webmap.controls.title_panel, webmap.frame.title_chip], value: true, same: [auto], key_values: {webmap.frame.title_chip: auto}, says: "The title is on.", serves: [STORY-2]}
   - {id: sources-on, keys: [elements.source_note.on], value: true, says: "The source line is on.", serves: [HON-4]}
   - {id: frame-on, keys: [elements.frame.on, elements.neatline.on], value: true, says: "The map has its frame line.", serves: [LAYOUT-4]}
   - {id: names-on, keys: [names.on, elements.names.on], value: true, says: "Place names are on.", serves: [ORIENT-1, ORIENT-3]}
@@ -50,15 +62,33 @@ defaults:
   - {id: style-pack, keys: [style.pack], value: default, says: "The default style pack. Another pack is named at the start, when the person asks for it.", serves: [STYLE-1]}
   - {id: focus, keys: [focus.mask], value: auto, says: "The study area stands out when the builder finds one.", serves: [HIER-1]}
   - {id: fit, keys: [extent.fit], value: auto, says: "The map moves before it shrinks; elements may cover up to 5% of the focus.", serves: [LAYOUT-2, LAYOUT-3]}
-  - {id: fit-cover, keys: [extent.fit_cover_pct], value: 5, says: "Elements may cover up to 5% of the map's focus area.", serves: [LAYOUT-3]}
+  # 5.24.0 (audit PS-12): the 2% the code drew with, unstated, where a region is set and an area layer fills it, is said here (values.extent)
+  - {id: fit-cover, keys: [extent.fit_cover_pct], value: 5, says: "Elements may cover up to 5% of the map's focus area (2% of a region that an area layer fills, unless the MapSpec names a share).", serves: [LAYOUT-3]}
+
+# 5.24.0 (spec one-contract W4; audit PS-07): a switch is a key under a standing default that takes part of it away at the values in `at`
+# (`names.places: none` empties the names while `names.on` still says on). At one of those values it is a deviation like any other: asked
+# (the ask names the key or the switch's id), set by the intent, or unexplained and put back. Any other value of the key is the map
+# maker's call, as before. `of` is the default it belongs to, `value` what the key means when it is not written.
+switches:
+  - {id: names-places, key: names.places, at: [none], value: auto, of: names-on, says: "Place names are drawn; `none` takes every one of them away.", serves: [ORIENT-1, ORIENT-3]}
+  - {id: names-max, key: names.max, at: [0], value: auto, of: names-on, says: "The number of place names is the builder's; 0 takes every one of them away.", serves: [ORIENT-1, ORIENT-3]}
+  - {id: names-water, key: names.water, at: [false], value: true, of: names-on, says: "Water names are drawn with the place names.", serves: [ORIENT-3]}
+  - {id: names-admin, key: names.admin, at: [false], value: true, of: names-on, says: "Country, state and county names are drawn with the place names.", serves: [ORIENT-3]}
+  - {id: context-roads, key: context.roads, at: [false], value: auto, of: context, says: "The context pack's roads are drawn where the pack has them.", serves: [ORIENT-3, INFO-4]}
+  - {id: context-urban, key: context.urban, at: [false], value: auto, of: context, says: "The context pack's built-up land is drawn where the pack has it.", serves: [ORIENT-3, INFO-4]}
+  - {id: context-water, key: context.water, at: [false], value: auto, of: context, says: "The context pack's water is drawn where the pack has it.", serves: [ORIENT-3, INFO-4]}
 
 # 5.20.0 (audit A5): defaults of a data layer, chosen from its data by one rule, so the same data gets the same map. A layer that sets one
 # of these has deviated: explained by an ask (set: layers.<id>.<key>, or the key) or by the layer's own `why:` (a reason, counted as one);
-# otherwise a build on the road puts it back to auto and says so. `roles` are the layer roles the default applies to.
+# otherwise a build on the road puts it back to its default and says so. `roles` are the layer roles the default applies to.
+# 5.24.0 (audit PS-11): `auto` written out (classification.classes: auto, palette: auto) is the default itself, never a deviation.
 layer_defaults:
   - {id: classes-method, key: classification.method, value: auto, roles: [choropleth], says: "Classes are chosen from the data by one rule (natural breaks, quantiles for a skewed spread, one class per value for a few whole numbers).", serves: [HON-2, READ-2]}
   - {id: classes-count, key: classification.classes, value: auto, roles: [choropleth], says: "Five classes from 15 areas, four from 8, three below.", serves: [READ-2, HON-2]}
   - {id: palette, key: palette, value: auto, roles: [choropleth], says: "The palette follows the data: sequential for one direction, diverging around a midpoint, categorical for kinds.", serves: [STYLE-3, HON-2]}
+  # 5.24.0 (audit PS-07): a drawn layer left out of the legend empties it while `elements.legend.on` still says on. `not_roles`: the roles
+  # that never had a key of their own (ground under the data).
+  - {id: legend-include, key: legend.include, value: true, not_roles: [context, hillshade, labels], says: "Every layer drawn on the map is in the legend.", serves: [READ-2]}
 
 # Free: the keys whose value is the map maker's call. They are counted in the deviations line so the count is honest about what was chosen.
 free:
@@ -73,17 +103,23 @@ free:
   - names.exclude
   - names.max
   - terrain
+  - webmap.controls          # 5.24.0: a page's controls and frame other than the standing defaults' own spellings (see values.webmap)
+  - webmap.frame
 
 # 5.20.0 (the quality contract): the MapSpec keys a repair may change, by the part of the tool a criterion names (the grader's components).
 # A map below the floor is repaired through these and nothing else; a key an ask holds is never changed by a repair, and a criterion whose
 # every key is held (by an ask or by text the person supplied) is "exhausted": the map ships with a statement saying so. `layers.` keys are
 # set per layer (gmap.py set <key>=<value> --layer <id> --repair <criterion>).
+# 5.24.0 (spec one-contract W4; audits PS-10, RUB-04): every lever is a key the MapSpec schema accepts (a test walks the schema): the
+# subtitle is elements.title.subtitle, and what marks uncertainty is a layer's certainty and certainty_note or the disclaimer line.
+# (audit RUB-03) A lever that names a block (style, basemap, focus, labels, terrain, webmap, story, brand, layers.legend) takes a repair
+# of the block or of any key under it; the repair recorded for either explains every key under it at the next build.
 levers:
   map_emphasis: [layers.emphasis, layers.highlight]
   highlight: [layers.highlight]
   map_look: [style, layers.emphasis]
   map_types: [layers.role]
-  mapspec_drafting: [elements.title.text, elements.subtitle.text]
+  mapspec_drafting: [elements.title.text, elements.title.subtitle]
   map_focus: [extent.mode, extent.padding_pct, focus]
   context_pack: [context.preset, context.on]
   toponymy: [names.on, names.max, names.exclude]
@@ -92,14 +128,14 @@ levers:
   look_lint: [style]
   label_faces: [labels]
   templates: [template]
-  map_text: [elements.title.text, elements.subtitle.text]
+  map_text: [elements.title.text, elements.title.subtitle]
   legend_builder: [layers.legend, elements.legend.position]
   label_placer: [labels, names.max]
   ramp_generator: [layers.palette]
   categorical_picker: [layers.palette]
   classification: [layers.classification.method, layers.classification.classes]
   projection_choice: [crs.display]
-  illustrative_note: [elements.notes]
+  illustrative_note: [layers.certainty, layers.certainty_note, elements.disclaimer.text]
   relief_3d: [terrain]
   locator_inset: [elements.inset_map.on]
   scalebar_north: [elements.scale_bar.on, elements.north_arrow.on]
@@ -109,12 +145,65 @@ levers:
   style_packs: [style]
   casings: [style]
   brand_pack: [brand]
-  video_renderer: []
+  video_renderer: [elements, labels, names]   # 5.24.0 (TG-08): what the frames take from the MapSpec (the furniture, the names); a video's own size and timing are its builder's arguments, changed by making it again
   story_beats: [story]
   atlas_classes: [layers.classification.method]
-  video_timeline: []
+  video_timeline: [story]                   # 5.24.0 (TG-08): the beats a story video follows; a tour's views file and an events timeline are the builder's arguments
 
-# The digest a map request gets once a session (hooks/credentials_reminder.py), 12 lines at most.
+# 5.24.0 (spec one-contract W4; audits PS-02, PS-09, PS-12, PS-23, BLD-05): the values the code draws with when a MapSpec (or a builder's
+# argument) says nothing, stated once. They are not standing rules a person must ask to change (those are `defaults`): they are what
+# "not written" means. policy.default_of("extent.padding_pct") and policy.table("webmap.controls") read them; a script that still
+# writes one as a literal is held equal to this block by the test.
+values:
+  template: letter-landscape         # a map's sheet; `template: auto` takes the brand pack's default_template instead
+  export:
+    formats: [svg]                   # a map built with no --formats and no export.formats
+  sheet:
+    template: tabloid-landscape      # a comparison sheet's sheet
+    formats: [svg, pdf]
+  extent:
+    padding_pct: 5                   # the room round the data on a print map, in percent of the frame
+    fit_cover_area_pct: 2            # the cover limit when a region is set and a layer fills it (extent.fit_cover_pct unset): 2, not 5
+  classification:
+    count: 5                         # the classes of a method written with no count (method auto: 5 from 15 areas, 4 from 8, 3 below)
+  webmap:
+    theme: light
+    padding_pct: 6                   # a page fits its data with a little more room than paper: the panel covers part of the map
+    # a page's controls (webmap.controls.<name>); logo, legend, title_panel and scale are spellings of the standing defaults above
+    controls: {title_panel: true, legend: true, layer_switcher: true, basemap_switcher: false, popups: true, scale: true, compass: false,
+               search: false, fullscreen: true, data_download: false, share_state_in_url: true, print_view: true, error_banners: true,
+               logo: true, opacity: true, cluster: true, measure: true, time_slider: true, compare: true, export_image: true}
+    # a page's frame (webmap.frame); brand.show, scale_bar and title_chip are spellings of the standing defaults above
+    frame:
+      preset: auto
+      panel: {show: auto, side: left, width: 360, start: open, remember: true, tabs: [story, legend, layers, details, about], default_tab: auto, phone_start: peek}
+      title_chip: auto
+      controls: {zoom: auto, compass: auto, dimension: auto, fullscreen: "on"}
+      playback: {show: auto, mode: full, position: map, label: null, speeds: [0.5, 1, 2, 4], loop: false, autoplay: false}
+      legend: {float: auto, toggles: true}
+      brand: {show: mark, co_brand: null, reason: null}
+      attribution: {collapse: auto}
+      scale_bar: auto
+      locator: "off"                 # a page draws no locator map yet (MAP-SPEC-008 says so when one is asked for)
+      search: auto
+      popups: auto
+      tools: [measure, save_image, print, copy_link, download]
+      shortcuts: "on"
+  # a video's timing. A builder's own argument (--hold, --fps) wins; these are what it means when it is not given.
+  video:
+    fps: 25
+    hold_s: 1.0                      # a period of a time-lapse
+    last_hold_s: 3.0                 # its last period
+    fade_s: 0.0                      # the dissolve between two periods of a time-lapse (0: a cut)
+    events_fade_s: 0.8               # the cross-fade between periods of an events video
+    tour_hold_s: 3.0                 # a stop of a camera tour
+    tour_transition_s: 1.5           # the flight between two stops
+    story_read_cps: 15.0             # characters a second a caption is read at
+    story_hold_min_s: 2.5            # a beat with no words is still looked at this long
+    story_fly_s: 2.2                 # the flight from one beat's view to the next
+    story_end_hold_s: 3.0            # the last beat's hold
+
+# The digest a map request gets once a session (hooks/map_rules.py, called by hooks/credentials_reminder.py), 12 lines at most.
 digest:
   - "Map rules that hold for every map (geo-spatial-mapping):"
   - "- Keep the defaults: light theme, title in the map (upper left), legend upper right, logo lower left, locator lower right, names, context and ground on."

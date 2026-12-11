@@ -81,3 +81,15 @@ drive-test map and for what a site list holds.
 - *"Which neighbour relations hand over badly?"* `--option analysis=neighbors --option neighbors=ncr.csv`
 - *"Bin the drive test by RSRP."* `--option analysis=drive-test --option samples=drive.csv --option kpi_field=rsrp --option agg=p10 --option min_count=5`
 - *"Colour the sectors by PRB utilisation change."* `--option analysis=sector-kpi --option kpi=prb.csv --option key=cell_id --option value=prb_delta`
+
+## Before hand-over: the grade
+
+This pipeline checks its map and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<stem>.png --kind map      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<stem>.png       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

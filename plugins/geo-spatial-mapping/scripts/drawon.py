@@ -567,8 +567,63 @@ def accreditation(svg_text: str) -> dict:
     return out
 
 
-def draw(svg_path, out_dir, *, timeline=None, size: str = "1920x1080", fps: int = FPS, formats=("mp4", "html"), stem: str | None = None,
-         progress=None, duration: float | None = None) -> dict:
+def draw(svg_path, out_dir, **kw) -> dict:
+    """The pen drawing (see _draw) as a deliverable of kind video.pen. 5.24.0 (spec one-contract W2, W5): a drawing of a built map keeps
+    the map's contract. The SVG it is given goes through the brand guard and the SVG checks (a hand-edited SVG was drawn unchecked); the
+    map's own record gives it the BLOCK and WARN findings, the checks that ran and the deviations its build put back; the MP4 is read
+    back; the terms register and the provenance record are written beside it from the map's; one result record is written."""
+    import deliver
+    import made
+    svg_path, out = Path(svg_path), Path(out_dir)
+    rep = _draw(svg_path, out, **kw)
+    checks = deliver.Checks()
+    got = made.inherit(checks, "video.pen", svg_path, what="map")
+    side = made.sidecar_of(svg_path)
+    recs = []
+    if side is not None:
+        try:
+            recs = json.loads(side.read_text(encoding="utf-8")).get("records") or []
+        except (OSError, ValueError):
+            recs = []
+    fs = list(rep.get("findings") or [])
+    fs += made.carry(got["findings"], have=fs)
+    svg_text = svg_path.read_text(encoding="utf-8")
+    # the SVG as read: `brand` and `output` are said for the file this drawing was made from, whatever its own build recorded
+    import output_lint
+    fs += checks.run("brand", lambda: made.svg_guard(svg_text, records=recs))
+    fs += checks.run("output", lambda: output_lint.check_svg(svg_text, svg_path.name))
+    paths = [f["path"] for f in rep.get("files") or [] if isinstance(f, dict) and f.get("path")]
+    mp4 = next((Path(x) for x in paths if x.endswith(".mp4")), None)
+    if mp4 is not None:
+        m_ = re.search(r"_(\d+)x(\d+)\.mp4$", mp4.name)
+        if m_:
+            fs += made.file_checks(mp4, checks=checks, size_px=(int(m_.group(1)), int(m_.group(2))), seconds=float(rep["draw"]["duration"]))
+    checks.ran("sequence", len(rep.get("findings") or []))
+    stem = str(kw.get("stem") or svg_path.stem) + "_draw"
+    bes = {"terms": None, "provenance": None, "findings": []}
+    if paths:
+        bes = made.beside(out, stem, source_sidecar=side, deliverable="video", checks=checks, shown=_shown(svg_text))
+        fs += bes["findings"]
+    res = made.finish("video.pen", stem=stem, out_dir=out, files=paths, findings=fs, checks=checks, spec_path=got["spec"], pol=got["pol"],
+                      extra={"id": svg_path.stem, "provenance": bes["provenance"], "terms": bes["terms"], "of": got["record"], "svg": str(svg_path)},
+                      why_skipped="the map this drawing draws was checked by its own build; not run again for the drawing", tool="drawon")
+    rep["terms"], rep["provenance"] = bes["terms"], bes["provenance"]
+    made.into_report(rep, res)
+    rep["_record"] = res
+    rep["ok"] = not rep["blocked"]
+    return rep
+
+
+def _shown(svg_text: str) -> str:
+    try:
+        import terms_register as tr
+        return tr.svg_shown(svg_text)
+    except Exception:  # noqa: BLE001 - the sheet's text could not be read back: the register says what it cannot find
+        return ""
+
+
+def _draw(svg_path, out_dir, *, timeline=None, size: str = "1920x1080", fps: int = FPS, formats=("mp4", "html"), stem: str | None = None,
+          progress=None, duration: float | None = None) -> dict:
     """The draw page, its frames and the MP4 (and a GIF when asked), read back by the output lint."""
     svg_path, out_dir = Path(svg_path), Path(out_dir)
     if size not in SIZES:
@@ -602,11 +657,7 @@ def draw(svg_path, out_dir, *, timeline=None, size: str = "1920x1080", fps: int 
             mp = out_dir / f"{stem}_draw_{W}x{H}.mp4"
             m = encode(fdir, mp, fps, meta)
             rep["files"].append(m)
-            try:
-                import output_lint
-                rep["findings"] += output_lint.check_mp4(str(mp), (W, H), cfg["duration"])
-            except Exception as ex:  # noqa: BLE001 - the read-back is a check; a failure to read is said, never hidden
-                rep["findings"].append({"id": "MAP-OUT-013", "severity": "WARN", "message": f"the MP4 was not read back: {ex}"})
+            # (5.24.0: the MP4 is read back by the shared finish in draw(), through the ledger: a check that cannot run is MAP-RUN-005)
         if "gif" in formats:
             from PIL import Image
             fr = sorted(fdir.glob("f*.png"))[:: max(1, fps // 10)]
@@ -628,6 +679,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fps", type=int, default=FPS)
     ap.add_argument("--formats", default="mp4,html")
     ap.add_argument("--stem")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     try:
         rep = draw(a.svg, a.out, timeline=a.timeline, size=a.size, fps=a.fps, formats=[x.strip() for x in a.formats.split(",") if x.strip()],
@@ -635,8 +688,8 @@ def main(argv=None) -> int:
     except DrawError as ex:
         print(json.dumps({"ok": False, "findings": [{"id": "MAP-OUT-040", "severity": "BLOCK", "message": str(ex)}]}, indent=2))
         return gc.EXIT_USAGE
-    print(json.dumps(rep, indent=2, default=str))
-    return 0 if rep["ok"] else 1
+    made.say(rep, rep.get("_record"), digest=a.digest)
+    return 0 if rep["ok"] else gc.EXIT_LINT
 
 
 if __name__ == "__main__":

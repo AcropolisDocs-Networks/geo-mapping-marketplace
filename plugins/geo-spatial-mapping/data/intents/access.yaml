@@ -26,7 +26,11 @@ roles:
   polygon: polygons
   point: points
 checks_off: [MAP-CART-039]
-op: network_nearest            # the measure: along the streets to the edge of the nearest destination (entry: auto)
-bands: [5, 10, 15]             # minute classes; the last is open (15+)
-classification: {method: categorical, ordered: true, strong: last}
+# 5.24.0 (spec one-contract W9; audit PS-24): these three sat at the top of the file as if the intent set them, and no code reads them: the
+# op and the minute classes are written by gmap.py compose (access_style: network_nearest, bands 5, 10 and 15, the last open) and the
+# op's own default (geo_ops), the classes by compose too. Kept under `notes:`, which nothing loads, as a record of what an access map draws.
+notes:
+  op: network_nearest            # the measure: along the streets to the edge of the nearest destination (entry: auto)
+  bands: [5, 10, 15]             # minute classes; the last is open (15+)
+  classification: {method: categorical, ordered: true, strong: last}
 note: 'Walk or drive times are modelled along the mapped network, not timed: the map says so in its small print. Areas (parks) are entered at their edge.'

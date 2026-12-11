@@ -7,7 +7,7 @@ description: >
 
 # webmap-build
 
-Two ways in. A quick page from `webmap-create`:
+Two ways in. On the road, from `webmap-create`: the page is drafted, built under the job's rules and graded.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -15,15 +15,15 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/build_map.py" --spec map.yaml --out out --formats html
+python3 "$GMAP_ROOT/scripts/gmap.py" build --as web      # the road runs build_map.py --formats html on the job's MapSpec
 ```
 
-or the pipeline, for a page that goes to someone (a deliverable folder with the MapSpec, provenance, lint report, methods and a page report),
-started only through `map-run` after the person agrees to its cost:
+or the pipeline, for a delivery folder (the page with its MapSpec, provenance, lint report, methods and a page report), started only
+through `map-run` after the person agrees to its cost:
 
 ```bash
-python3 "$GMAP_ROOT/scripts/pipelines.py" plan webmap-build --spec map.yaml --out maps
-python3 "$GMAP_ROOT/scripts/pipelines.py" run  webmap-build --spec map.yaml --out maps --confirm <token from the plan>
+python3 "$GMAP_ROOT/scripts/pipelines.py" plan webmap-build --spec map.yaml --option out=maps
+python3 "$GMAP_ROOT/scripts/pipelines.py" run  webmap-build --spec map.yaml --option out=maps --confirm <token from the plan>
 ```
 
 The plan's cost line says the number of features, the page size to expect, the engine and why, the basemap, and what the page calls when it
@@ -84,3 +84,15 @@ feature counts and fetches nothing.
 - **A story** renders one print picture per chapter: the build takes about ten seconds more per chapter, and the page about 0.5 to 2 MB
   more per chapter (an SVG, or a PNG of it when the SVG is over 1.5 MB).
 - `python3 "$GMAP_ROOT/lints/web_lint.py"` is not a separate command: the lint runs inside the build and again in the pipeline's web-lint stage.
+
+## Before hand-over: the grade
+
+This pipeline checks its page and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<page>.html --kind web      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<page>.html       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

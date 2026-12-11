@@ -31,7 +31,7 @@ PRESETS = ("auto", "standard", "story", "minimal", "presentation", "embed")
 TABS = ("story", "legend", "layers", "details", "about")
 TOOLS = ("measure", "save_image", "print", "copy_link", "download")
 COLLAPSE = ("never", "after_interaction", "allowed")
-NO_CREDIT_NEEDED = {"public-domain", "cc0", "public domain"}
+NO_CREDIT_NEEDED = __import__("licences").NO_CREDIT_NEEDED     # 5.24.0 (audit R-05, PAR-10): the print credit's own list (CC0-1.0, PDDL, US government)
 SEARCH_AUTO_MIN = 20              # search: auto turns on above about this many named features
 PANEL_WIDTH = (320, 440)
 
@@ -128,9 +128,18 @@ def controls_mapping(asked: dict) -> tuple[dict, list[str]]:
     return out, moved
 
 
-def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: list, engine: str = "leaflet") -> tuple[dict, list[dict]]:
-    """The frame config for a page: the preset, then the defaults, then what webmap.frame and the 1.0.x webmap.controls say."""
+def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: list, engine: str = "leaflet", elements: dict | None = None) -> tuple[dict, list[dict]]:
+    """The frame config for a page: the preset, then the defaults, then what webmap.frame and the 1.0.x webmap.controls say.
+    5.24.0 (spec one-contract W4; audits PS-02, BLD-05, PAR-08): the frame's defaults are data/policy.yaml's `values.webmap.frame`
+    (DEFAULTS above is the same table, held equal by a test, and stands in where there is no policy file); and `elements` (the MapSpec's
+    block, after the standing rules) switches the page's logo, legend, title and scale bar as it switches the print map's, under what
+    the page's own keys say."""
     fs: list[dict] = []
+    try:
+        import policy as _policy
+        frame_defaults = _policy.table("webmap.frame") or DEFAULTS
+    except Exception:  # noqa: BLE001 - no policy file here: the table above
+        frame_defaults = DEFAULTS
     asked = dict((wm or {}).get("frame") or {})
     preset = asked.get("preset") or "auto"
     if preset not in PRESETS:
@@ -143,7 +152,15 @@ def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: li
         fs.append(finding("MAP-SPEC-008", "INFO", "moved to webmap.frame: the 1.0.x webmap.controls key(s) " + ", ".join(sorted(moved))
                           + " still work and are mapped to the frame (see webmap-controls)", sorted(moved)))
     fill = copy.deepcopy(PRESET_FILL.get(preset, {}))
-    fc = _merge(_merge(_merge(DEFAULTS, {k: v for k, v in fill.items() if k in FRAME_KEYS}), {k: v for k, v in mapped.items() if k in FRAME_KEYS}),
+    # the print switches, as frame settings: under the 1.0.x controls and webmap.frame, which name the page itself
+    els = elements if isinstance(elements, dict) else {}
+    el_off = {k for k in ("logo", "legend", "title", "scale_bar") if isinstance(els.get(k), dict) and els[k].get("on") is False}
+    from_els: dict = {}
+    if "logo" in el_off:
+        from_els["brand"] = {"show": "off", "reason": "elements.logo.on: false"}
+    if "scale_bar" in el_off:
+        from_els["scale_bar"] = "off"
+    fc = _merge(_merge(_merge(_merge(frame_defaults, {k: v for k, v in fill.items() if k in FRAME_KEYS}), from_els), {k: v for k, v in mapped.items() if k in FRAME_KEYS}),
                 {k: v for k, v in asked.items() if k in FRAME_KEYS})
     fc["preset"] = preset
     fc["fade_rail"] = bool(fill.get("fade_rail"))
@@ -163,6 +180,10 @@ def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: li
             tools.remove(t)
     fc["tools"] = tools
     fc["_drop_tabs"] = list(mapped.get("_drop_tabs") or [])
+    if "legend" in el_off and "legend" not in fc["_drop_tabs"]:
+        fc["_drop_tabs"].append("legend")
+    fc["legend"]["off"] = "legend" in fc["_drop_tabs"]       # the legend switched off (elements.legend.on or webmap.controls.legend): no tab, not floating, not in a saved picture
+    fc["title"] = "off" if "title" in el_off else "on"       # elements.title.on: false: no title in the panel head or on the chip
     fc["_layers_off"] = list(mapped.get("_layers_off") or [])
 
     p = fc["panel"]
@@ -718,14 +739,14 @@ def dock_html(fc: dict, time_cfg: dict, display: list[str], start: int, where: s
             f'<output id="gm-time-label" for="gm-time-range">{lab}</output>{tail}</section>')
 
 
-def css(t: dict, width: int = 360) -> str:
+def css(t: dict, width: int = 360, els: dict | None = None) -> str:
     ink = t["background"] if contrast(t["background"], t["emphasis"]) >= contrast(t["label"], t["emphasis"]) else t["label"]
     vals = {"bg": t["background"], "label": t["label"], "panel": t["legend_bg"], "line": t["legend_frame"], "frame": t["frame"], "accent": t["emphasis"],
             "ink": ink, "water": t["water"]}
     out = FRAME_CSS.replace("@@w@@", str(int(width)))
     try:                                         # 5.20.0 (run day 2, platform item 1): the brand mark's corner from the one layout resolver
         import layout as _lo
-        out = out.replace("#gm-brand{position:absolute;left:8px;bottom:8px}", "#gm-brand{position:absolute;" + _lo.resolve("web")["logo"]["css"] + "}")
+        out = out.replace("#gm-brand{position:absolute;left:8px;bottom:8px}", "#gm-brand{position:absolute;" + _lo.resolve("web", els)["logo"]["css"] + "}")
     except ImportError:
         pass
     for k, v in vals.items():
@@ -909,6 +930,7 @@ FRAME_CSS = """
   #gm-root[data-sheet=full] #gm-stage{bottom:calc(100% - 48px)}
   .gm-sheet-handle{display:flex;flex:none;align-items:flex-start;justify-content:center;width:100%;height:44px;margin-bottom:-28px;padding:8px 0 0;border:0;background:transparent;color:@@label@@;cursor:pointer;position:relative;z-index:1}
   #gm-root[data-sheet=full] .gm-tr{display:none}
+  #gm-root[data-sheet=full] #gm-banners{display:none}
   .gm-dot{width:44px;height:44px}.gm-dot::before{left:18px;top:18px}
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
@@ -1046,8 +1068,21 @@ def layers_tab(defs: list[dict], blocks: list[dict], bases: list[dict], *, names
     return "".join(out)
 
 
+def on_print(names: list[str], print_lines: list[str]) -> list[str]:
+    """The courtesy credits the printed map's footer also gives: a name is on print when the footer says it, its "Source:" label set
+    aside, word for word or with every word of it in one printed credit (provenance.restates)."""
+    import provenance as pv
+    said = " · ".join(_norm(x) for x in print_lines or [])
+    out = []
+    for n in names:
+        k = _norm(re.sub(r"^\s*sources?\s*:\s*", "", n, flags=re.I))
+        if k and (k in said or pv.restates(n, print_lines or [])):
+            out.append(n)
+    return out
+
+
 def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes_lines: list[str], base_defs: list[dict], brand: dict, house: bool,
-              made: str, date: str, shortcuts: bool) -> str:
+              made: str, date: str, shortcuts: bool, print_lines: list[str] | None = None) -> str:
     out = [f'<p>{esc(message)}</p>', '<h2 class="gm-h">Sources</h2>']
     if sources_line:
         out.append(f'<p id="gm-sources-line">{esc(sources_line.rstrip("."))}.</p>')
@@ -1057,6 +1092,11 @@ def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes
         lic = p.get("license") or ((l.entry or {}).get("license") or {}).get("class")
         bits = [x for x in (p.get("source") or ((l.entry or {}).get("source") or {}).get("publisher"), p.get("vintage"), lic,
                             ("retrieved " + str(p.get("retrieved") or p.get("retrieved_on"))) if (p.get("retrieved") or p.get("retrieved_on")) else None) if x]
+        try:                                               # 5.24.0 (audit R-10 to R-12): the same lines as the print methods page
+            import provenance as _pv
+            bits += _pv.record_method_lines(_pv.record_for(l, plan))
+        except Exception:  # noqa: BLE001 - a layer without a frame still lists its source
+            pass
         rows.append(f'<li><strong>{esc(l.title or l.id)}</strong>: {esc(", ".join(map(str, bits)) or "source not recorded")}</li>')
     for b in base_defs:
         if b.get("mode") != "bundled":
@@ -1080,8 +1120,20 @@ def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes
     if cour:
         # 5.22.0 (run day 4, item 10; decision D7): the print map's source line names the public-domain sources and the page's corner does
         # not; the page says so where the reader looks for the credits
+        # 5.24.0 (spec one-contract W6; audit PAR-09): "and on the printed map" was written whatever the print footer held (a context
+        # layer's source was not on a letter map, and a map with its source note off printed none of them); the sentence now says it only
+        # of the names the print footer gives (print_lines: the footer of this page's own print picture, as printed)
+        where = "they are credited here"
+        if print_lines is not None:
+            there = on_print(cour, print_lines)
+            if len(there) == len(cour):
+                where += " and on the printed map"
+            elif there:
+                where += f"; the printed map credits {', '.join(there)}"
+        else:
+            where += " and on the printed map"
         out.append(f'<p class="gm-courtesy" id="gm-courtesy">{esc(", ".join(cour))} {"is" if len(cour) == 1 else "are"} in the public domain and '
-                   "need no credit on the map, so the map's corner leaves them out; they are credited here and on the printed map.</p>")
+                   f"need no credit on the map, so the map's corner leaves them out; {esc(where)}.</p>")
     if notes_lines:
         out.append('<h2 class="gm-h">Notes</h2><div id="gm-notes">' + "".join(f"<p>{esc(x)}</p>" for x in notes_lines) + "</div>")
     made_line = f"{esc(made)} · map made {esc(date)}"

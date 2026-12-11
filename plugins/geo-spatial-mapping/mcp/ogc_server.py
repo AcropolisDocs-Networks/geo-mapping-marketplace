@@ -155,12 +155,13 @@ def ogc_plan_query(profile: str = "", layer: str = "", protocol: str = "wfs", cq
 @st.masked
 def ogc_fetch_features(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: str = "", bbox: str = "", properties: str = "", page_size: int = 0, sort_by: str = "", max_features: int = 0,
                        accept_over_cap: bool = False, output_format: str = "gpkg", version: str = "2.0.0", url: str = "", confirm_host: str = "", work_folder: str = "",
-                       conditions: str = "") -> dict:
+                       conditions: str = "", generalize_m: float = 0.0) -> dict:
     """Download features: bounded, paged with stable ordering, resumable, truncation reported. Writes a GeoPackage (or GeoJSON) and a capture record in the working folder.
 
+    generalize_m= simplifies lines and shapes to that many metres as they are written (the CLI's --generalize-m); 0 keeps them as served.
     Returns the file paths, counts, bounding box and fields, never the data itself. work_folder=: see the server notes. profile= or url= with confirm_host=: see the server notes."""
     return st.in_work_folder(work_folder, st.fetch_features, profile, layer, protocol, cql_filter, bbox, properties, page_size, sort_by, max_features, accept_over_cap,
-                             output_format, version, url, confirm_host, conditions=conditions)
+                             output_format, version, url, confirm_host, conditions=conditions, generalize_m=generalize_m or 0)
 
 @mcp.tool()
 @st.masked

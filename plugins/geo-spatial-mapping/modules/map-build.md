@@ -34,8 +34,20 @@ python3 "$GMAP_ROOT/scripts/pipelines.py" run  map-build --spec MAP.yaml --optio
 
 ## Data package gates
 
-Layer data is written only when `data_package=true`. A layer whose license does not allow redistribution stops it (MAP-LIC-003); a client-confidential layer goes in only after the person says so (`include_confidential=true`, MAP-LIC-007). Never set either on your own.
+Layer data is written only when `data_package=true`. A layer whose license does not allow redistribution stops it (MAP-LIC-003); a confidential layer (internal, restricted-license or client-confidential) goes in only after the person says so (`include_confidential=true`, MAP-LIC-007). Never set either on your own.
 
 ## Never
 
 Run without a matching token; overwrite an existing package without `overwrite=true`; put raw coordinates of a confidential layer in a package unasked.
+
+## Before hand-over: the grade
+
+This pipeline checks its map and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<stem>.png --kind map      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<stem>.png       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

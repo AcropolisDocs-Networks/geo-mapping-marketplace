@@ -10,6 +10,20 @@ import yaml
 
 import library_gen as lg
 
+
+def tool_routes() -> dict:
+    """5.24.0 (audit R-14): the values a library entry's `delivery.tool` may take: the keys of ref_fetch.TOOL_ROUTES (one table, read by
+    `gmap.py data plan`). Empty when the scripts are not beside the lints, and then nothing is judged."""
+    try:
+        import sys
+        _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+        if _scripts not in sys.path:
+            sys.path.insert(0, _scripts)
+        import ref_fetch
+        return dict(ref_fetch.TOOL_ROUTES)
+    except Exception:  # noqa: BLE001
+        return {}
+
 SEV_ORDER = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 _PRIVATE = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|localhost|[\w.-]+\.(?:internal|corp|lan|local))\b", re.I)
 _SECRET = re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|authorization)\b\s*[:=]\s*(?!\{key\})\S+|\bbearer\b\s*[:=]\s*(?!\{key\}|true\b)\S+")     # {key}: a url_template placeholder (Stadia api_key={key})
@@ -308,6 +322,13 @@ def lint_entries(entries: list[dict], lib: Path, plugin_root: Path | None = None
             findings.append(f("MAP-LIB-007", "BLOCK", eid, "public-domain entries cannot forbid redistribution"))
         if lc in ("restricted", "licensed") and lic.get("redistribute_ok") is True and e.get("delivery", {}).get("mode") == "bundled":
             findings.append(f("MAP-LIB-007", "BLOCK", eid, "a restricted or licensed entry cannot be bundled"))
+
+        # 5.24.0 (spec one-contract W7; audit R-14): MAP-REF-010. `delivery.tool` was read by nothing that checked it, and `gmap.py data
+        # plan` named the tool from a word in the entry's id instead; the field must name a tool the plugin has a route for
+        tool_ = (e.get("delivery") or {}).get("tool") if isinstance(e.get("delivery"), dict) else None
+        if tool_ and tool_routes() and tool_ not in tool_routes():
+            findings.append(f("MAP-REF-010", "BLOCK", eid, f"delivery.tool '{tool_}' names no tool the plugin has a route for "
+                              f"({', '.join(sorted(tool_routes()))}); correct the name, or add its route to ref_fetch.TOOL_ROUTES", tool_))
 
         # 009 shipped entries: no brand assets, secrets, internal hostnames
         if e["_scope"] == "shipped":

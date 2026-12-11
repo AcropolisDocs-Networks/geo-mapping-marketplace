@@ -36,3 +36,15 @@ region (each page clipped and framed to its area, the classes shared) instead of
 ## Never
 
 Run without a matching token; change the person's MapSpec (the per-map copies live in the run folder); make more than `max_maps` maps without the person raising it; present maps with different classes as comparable.
+
+## Before hand-over: the grade
+
+This pipeline checks every map of its atlas and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<atlas>.pdf --kind atlas      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<atlas>.pdf       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

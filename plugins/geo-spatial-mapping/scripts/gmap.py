@@ -169,26 +169,64 @@ def steps_doc() -> dict:
 _JOB: dict = {}           # 5.20.0 (audit B2, B5): the job this command works on, for the rules it prints
 
 
-def step_reads(st: dict, intent: str | None) -> tuple[list[str], str | None]:
-    """A step's pages to read: a list, or by intent (`all` plus the intent's own; `when` is a line about pages for particular cases)."""
+def step_reads(st: dict, intent: str | None, kind: str | None = None) -> tuple[list[str], str | None]:
+    """A step's pages to read: a list, or by intent (`all` plus the intent's own; `when` is a line about pages for particular cases).
+    5.24.0 (spec one-contract W2, W9; audits PS-17, REC-17): and by the deliverable's kind, from the step's `kinds:` (beside `read:`, as
+    data/steps.yaml writes it; a `kinds:` inside `read:` is read too): the kind's list (or its family's: video, story, slides, export) takes
+    the place of the general list, and the intent's own pages are added. With neither intent nor kind: every page named."""
     rd = st.get("read") or []
+    by_kind = st.get("kinds") if isinstance(st.get("kinds"), dict) else {}
+    if isinstance(rd, dict) and isinstance(rd.get("kinds"), dict):
+        by_kind = {**rd["kinds"], **by_kind}
+    own = (by_kind.get(kind) or by_kind.get(kind_group(kind)) or by_kind.get(str(kind).split(".")[0])) if kind else None
     if isinstance(rd, list):
-        return rd, None
-    pages = list(rd.get("all") or []) + [p for p in (rd.get(intent) or []) if p not in (rd.get("all") or [])] if intent else \
-        list(dict.fromkeys(p for k, v in rd.items() if k != "when" for p in v or []))
-    return pages, rd.get("when")
+        return (list(own) if own else list(rd)), None
+    if not intent and not kind:
+        pages = [p for k, v in rd.items() if k not in ("when", "kinds") and isinstance(v, list) for p in v] + [p for v in by_kind.values() for p in v or []]
+        return list(dict.fromkeys(pages)), rd.get("when")
+    base = list(own) if own else list(rd.get("all") or [])
+    pages = base + ([p for p in (rd.get(intent) or []) if p not in base] if intent else [])
+    return list(dict.fromkeys(pages)), rd.get("when")
 
 
-def rules_lines(step: str, limit: int = 40, full: bool = True) -> list[str]:
-    """A step's rules in at most `limit` lines: what it is for, the command, the rules, the pages to read. Not `full`: the command only."""
-    st = (steps_doc().get("steps") or {}).get(step)
+def kind_group(kind: str | None) -> str | None:
+    """The name a kind is read under in steps.yaml `kinds:`: web (a page, a cube), atlas, sheet, video (every video kind), story (a story
+    output), slides, export."""
+    k = str(kind or "")
+    return ("web" if k in ("web", "cube") else "video" if k.startswith("video") else "story" if k.startswith("story") else
+            "export" if k.startswith("export") else k or None)
+
+
+# a step steps.yaml does not have yet (the `make` step), so its lines are never "no step"
+_STEP_FALLBACK = {"make": {"says": "A deliverable made from the job's map (a video, slides, a story output, an export), with the job's rules enforced, "
+                                   "recorded in the job with its kind.",
+                           "command": "gmap.py make <kind> [--out DIR] [--files FILE ...] [-- <builder arguments>]",
+                           "rules": ["The builder runs with the job's rules enforced; its deviations and findings are in its record. Never run the "
+                                     "builder by hand for a job's map.",
+                                     "A file made elsewhere from the job's map comes in with gmap.py record FILE --kind KIND.",
+                                     "Grade it with gmap.py grade --of <kind>; a data export is not a picture and is not graded."]}}
+
+
+def _job_kind() -> str | None:
+    try:
+        return build_kind(_JOB) if _JOB.get("spec") or (_JOB.get("brief") or {}).get("kind") else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def rules_lines(step: str, limit: int = 40, full: bool = True, kind: str | None = None) -> list[str]:
+    """A step's rules in at most `limit` lines: what it is for, the command, the rules, the pages to read. Not `full`: the command only.
+    5.24.0 (spec one-contract W2; audit RM-12): the command is the kind's (a page is built as html, an atlas with --as atlas, a made
+    deliverable is graded with --of); the kind is the job's when none is given."""
+    st = (steps_doc().get("steps") or {}).get(step) or _STEP_FALLBACK.get(step)
     if not st:
         return [f"no step '{step}' (the steps: {', '.join(steps_doc().get('order') or [])})"]
-    L = [f"Step: {step}. {st.get('says')}", f"  {st.get('command')}"]
+    kind = kind or _job_kind()
+    L = [f"Step: {step}. {st.get('says')}", f"  {(_kind_command(step, kind) if kind else None) or st.get('command')}"]
     if not full:
         return L + [f"  (its rules were printed earlier in this job: gmap.py rules {step})"]
     L += [f"  - {r}" for r in st.get("rules") or []]
-    pages, when = step_reads(st, ((_JOB.get("brief") or {}).get("intent")))
+    pages, when = step_reads(st, ((_JOB.get("brief") or {}).get("intent")), kind)
     if pages:
         L.append("  read when a rule names it: " + ", ".join(pages) + '   (python3 "$GMAP_ROOT/scripts/modules.py" read <page>)')
     if when:
@@ -206,9 +244,9 @@ def _once(step: str) -> list[str]:
     return rules_lines(step)
 
 
-def next_lines(step: str) -> list[str]:
+def next_lines(step: str, kind: str | None = None) -> list[str]:
     """The next step's lines: in full the first time the job reaches it, then the command alone (audit B2: 42% of the road's printed
-    output was rules printed again)."""
+    output was rules printed again). 5.24.0: `kind`, the deliverable the step is for (its command; default the job's)."""
     shown = _JOB.setdefault("rules_shown", []) if _JOB else []
     full = step not in shown
     if _JOB and full:
@@ -217,7 +255,7 @@ def next_lines(step: str) -> list[str]:
             save(_JOB)
         except Exception:  # noqa: BLE001
             pass
-    return ["", "Next"] + rules_lines(step, full=full) + ([f'  (gmap.py is: python3 "{HERE / "gmap.py"}")'] if full else [])
+    return ["", "Next"] + rules_lines(step, full=full, kind=kind) + ([f'  (gmap.py is: python3 "{HERE / "gmap.py"}")'] if full else [])
 
 
 _OUT_BYTES = [0]
@@ -429,13 +467,32 @@ def resolve_region(block: dict, text: str) -> dict | None:
     try:
         r = region_mod.resolve(block)
     except region_mod.RegionError as ex:
-        raise JobError(f"the region '{text}' is not one the build can draw ({ex.rule}): {ex}. Or frame the map with --bbox W,S,E,N "
+        # 5.24.0 (spec one-contract W7; audit R-15): with GMAP_OFFLINE=1 the town lookup downloaded two library files (53 MB); it reads only
+        # the cache now, and a place it could not look up for that reason says so
+        miss = _place_files_missing() if os.environ.get("GMAP_OFFLINE") == "1" else []
+        off = (f" GMAP_OFFLINE is set and the town lookup's files ({', '.join(miss)}) are not in the cache, so nothing was downloaded: run "
+               "the brief with the network allowed to look the place up." if miss else "")
+        raise JobError(f"the region '{text}' is not one the build can draw ({ex.rule}): {ex}.{off} Or frame the map with --bbox W,S,E,N "
                        "(and --place NAME for its title)") from None
     except ImportError:
         return None
     rec = r.record()
     rec["frame_bounds"] = [round(v, 5) for v in r.frame_bounds]
     return {k: rec[k] for k in ("name", "definition", "countries", "admin1", "bounds", "frame_bounds")}
+
+
+def _place_files_missing() -> list[str]:
+    """5.24.0 (audit R-15): the library files a place lookup would fetch (town outlines, the gazetteer) that are not in the cache."""
+    out = []
+    try:
+        import ref_fetch
+        import region as region_mod
+        for eid in [getattr(region_mod, "US_PLACE_ENTRY", None), *list(getattr(region_mod, "TOWN_IDS", []) or [])]:
+            if eid and ref_fetch.cached_path(ref_fetch.find_entry(eid)) is None:
+                out.append(str(eid))
+    except Exception:  # noqa: BLE001 - nothing to say when the library cannot be read
+        return []
+    return out
 
 
 BRIEF_DEFAULTS = {"template": "letter-landscape", "audience": "external"}
@@ -810,7 +867,10 @@ def cmd_sources(a) -> int:
     return gc.EXIT_OK
 
 
-OPEN_CLASSES = ("public-domain", "open", "attribution", "share-alike")
+# 5.24.0 (spec one-contract W7; audit R-05, R-08): the open classes are licences.py's; the gate below reads the find's own licence text
+import licences  # noqa: E402
+
+OPEN_CLASSES = licences.OPEN_CLASSES
 TAKE_FORMATS = ("GeoJSON", "GeoPackage", "Shapefile", "Shapefile (zip)", "KML", "FlatGeobuf")
 TAKE_MAX_BYTES = 150_000_000
 
@@ -847,6 +907,12 @@ def catalog_lines(job: dict, n: dict, sheet: dict) -> list[str]:
                 f"(doctor.py --fix --quick) once, then sources --search again"]
     except Exception as ex:  # noqa: BLE001 - the library's sheet stands on its own
         return [f"  the catalogs were not searched ({type(ex).__name__}: {str(ex)[:120]})"]
+    if res.get("not_asked"):
+        # 5.24.0 (spec one-contract W7; audit R-15): a plain `gmap.py sources` asked nine public catalogs with GMAP_OFFLINE=1 set; the
+        # search asks none offline (catalog_search.search) and the sheet says so
+        n["found"] = []
+        return [f"  the open data catalogs were not asked for \"{words}\" ({len(res['not_asked'])} not asked: {', '.join(res['not_asked'][:9])}): "
+                "GMAP_OFFLINE is set (run gmap.py sources --search with the network allowed, or bring a file: gmap.py data file)"]
     rows = [r for r in res.get("results") or [] if r.get("source") != "library"]
     for k, v in list((res.get("per_source") or {}).items()):     # 5.11.0 (J20): one catalog that failed for a missing package says which
         err = str(v.get("error") or "")
@@ -889,7 +955,9 @@ def cmd_take(a) -> int:
     if r.get("marking") in ("subscriber", "premium"):
         raise JobError(f"{a.pick} is {r['marking']} content of its catalog: shown, never fetched", EXIT_PERSON)
     aud = job["brief"].get("audience")
-    open_terms = r.get("license_class") in OPEN_CLASSES
+    # 5.24.0 (audit R-08): CC BY-NC, BY-NC-SA and BY-ND were classed open (the catalog door tested "by" and "sa" first), so they came in
+    # without the person's word; the terms are read by the one classifier, from the text the catalog states
+    open_terms = bool(r.get("license")) and licences.is_open(r.get("license")) and r.get("license_class") in OPEN_CLASSES
     if not open_terms and not a.asked:
         raise JobError(f"the terms of {a.pick} are " + (f"'{str(r['license'])[:100]}' ({r['license_class']})" if r.get("license") else "not stated by its catalog")
                        + f", and this map is for an {aud} audience. Show the person the dataset's page ({r.get('access_url')}) and take it only on their word: "
@@ -952,7 +1020,23 @@ def cmd_take(a) -> int:
     item = {"name": name, "need": n["theme"], "door": door, "path": str(path.resolve()), "sha256": sha256(path), "bytes": path.stat().st_size, "kind": kind,
             "catalog": {"source": r["source"], "id": r.get("id"), "page": r.get("access_url"), "address": target, "host": host, "updated": r.get("updated")},
             "provenance": {"source": f"{r.get('publisher') or r.get('catalog')}: {r.get('title')}"[:200], "license": terms, "retrieved_at": dt.date.today().isoformat()}, "at": now()}
+    # 5.24.0 (audit R-11, R-12): the catalog page, the capture and why this find was taken stayed in job.json; they go with the layer, so the
+    # provenance sidecar and the methods note say where it came from
+    pv_ = item["provenance"]
+    if r.get("access_url"):
+        pv_["catalog_page"] = str(r["access_url"])
+        pv_["url"] = str(r["access_url"])
+    if door == "service capture":
+        try:
+            pv_["capture_id"] = str(json.loads(Path(str(res.get("record"))).read_text(encoding="utf-8"))["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    pv_["chosen_because"] = (a.why or f"found in {r['catalog']}").strip()
+    seen_ = [c["id"] for c in n.get("candidates") or []] + [str(x.get("id") or x["n"]) for x in n.get("found") or [] if x["n"] != a.pick]
+    if seen_:
+        pv_["also_considered"] = seen_[:40]
     if a.asked:
+        pv_["asked"] = a.asked.strip()                    # the person's word for terms that are not open (audit R-07): kept with the layer
         item["asked"] = a.asked.strip()
         job["asks"] = [x for x in job.get("asks") or [] if x.get("set") != f"source.{name}"] + [{"set": f"source.{name}", "value": r.get("id"), "words": a.asked.strip()}]
     job["data"] = [d for d in job["data"] if d["name"] != name] + [item]
@@ -1011,9 +1095,10 @@ def derived_source(label: str, sources) -> str:
 
 
 def _entry_credit(eid: str) -> tuple[str, str]:
-    """5.22.0: (source, licence) for a library entry, as `data add` records a file fetched from it."""
+    """5.22.0: (source, licence) for a library entry, as `data add` records a file fetched from it. 5.24.0 (audit R-07): an entry with
+    no licence block says "unknown", which every check reads as no licence stated ("see the source" passed them as a licence)."""
     e = _entry(eid) or {"id": eid}
-    return f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title') or eid}".strip(": "), _license_text(e) if e.get("license") else "see the source"
+    return f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title') or eid}".strip(": "), _license_text(e) if e.get("license") else "unknown"
 
 
 def _entry_of_cached(job: dict):
@@ -1189,6 +1274,26 @@ def _entry(eid: str) -> dict | None:
     return next((x for x in rl.all_entries("all") if x.get("id") == eid), None)
 
 
+def plan_tool(e: dict | None, entry_id: str) -> str:
+    """5.24.0 (audit R-14): the data tool a source comes in by, from the entry's own `delivery.tool` (ref_fetch.TOOL_ROUTES). TOOL_FOR's
+    words, found by a part of the entry's id, are kept where they name the same tool with its parameters (osm_fetch (extract=auto))."""
+    import ref_fetch
+    rt = ref_fetch.tool_route(e)
+    hint = next((t for w, t in TOOL_FOR if w in str(entry_id)), None)
+    if rt is None:
+        return hint or "ref_fetch"
+    if hint and hint.split("_")[0] == str(rt["tool"]).split("_")[0]:
+        return hint
+    return str(rt["tool"])
+
+
+def tool_only(e: dict | None) -> dict | None:
+    """The route of an entry the build's own fetch step does not run (its `delivery.tool` is run by the person's data server), else None."""
+    import ref_fetch
+    rt = ref_fetch.tool_route(e)
+    return rt if rt and not rt["by_build"] and rt["name"] not in ("hist_fetch", "wikidata_fetch") else None
+
+
 def variant_for(e: dict, brief: dict) -> str | None:
     """5.2.0: the state, county or country code a per-area library source needs (delivery.variant_key), read from the brief's place:
     statefp from the state the map is in, county from the county under the window's centre, iso3 from the country under it."""
@@ -1220,25 +1325,17 @@ def variant_for(e: dict, brief: dict) -> str | None:
         return None
 
 
-LICENSE_NAMES = ((r"\bODbL\b|Open Data(?:base)? Licen[cs]e", "ODbL-1.0"), (r"CC[\s-]?BY[\s-]?SA[\s-]?(\d\.\d)", "CC-BY-SA-{0}"),
-                 (r"CC[\s-]?BY[\s-]?NC[\s-]?(\d\.\d)", "CC-BY-NC-{0}"), (r"CC[\s-]?BY[\s-]?(\d\.\d)", "CC-BY-{0}"), (r"\bCC0\b", "CC0-1.0"),
-                 (r"Licence Ouverte|Open Licence(?: 2\.0)? \(Etalab\)|Etalab", "Licence Ouverte 2.0"),
-                 (r"Open Government Licen[cs]e", "OGL-UK-3.0"), (r"\bGPL[\s-]?(\d\.\d)|GNU General Public Licen[cs]e", "GPL-3.0"),   # 5.23.2: historical-basemaps
-                 (r"public domain", "Public domain"))
+LICENSE_NAMES = licences.NAMES                           # 5.24.0: the patterns live with the classifier (licences.py)
 
 
 def _license_text(e: dict) -> str:
-    """The licence a file from this entry carries. 5.20.0 (run day 2, items 4 and 6): the licence's own name, read from the entry's credit
-    and note (ODbL-1.0 for OpenStreetMap), not its class: an Overpass file was written `license: share-alike`."""
+    """The licence a file from this entry carries (licences.entry_licence). 5.20.0 (run day 2, items 4 and 6): the licence's own name
+    (ODbL-1.0 for OpenStreetMap), not its class: an Overpass file was written `license: share-alike`.
+    5.24.0 (spec one-contract W7; audit R-04): the name was the first pattern found in the entry's credit and note, so a licensed entry
+    was written CC-BY-SA-4.0, a no-redistribution one ODbL-1.0 and a non-commercial one CC-BY-4.0. The note is never read; a name in the
+    credit is kept only when it allows exactly what the entry's own class and flags allow, else the class is written."""
     lic = e.get("license") or {}
-    if lic.get("name") or lic.get("spdx"):
-        return str(lic.get("name") or lic.get("spdx"))
-    text = " ".join(str(lic.get(k) or "") for k in ("attribution_text", "note"))
-    for pat, name in LICENSE_NAMES:
-        m = re.search(pat, text, re.I)
-        if m:
-            return name.format(*m.groups())
-    return str(lic.get("class") or "see the source")
+    return licences.entry_licence(lic) if lic else "unknown"
 
 
 def _is_service_tool(entry_id) -> bool:
@@ -1458,7 +1555,7 @@ def data_plan(job: dict) -> list[dict]:
             plan.append({"need": n["theme"], "how": "relief", "says": f"the ground's shape, fetched by the build for the map's window (terrain: {{on: true, source: {relief_source(n['chosen'])}}}); "
                          "for a profile, a line of sight or a viewshed, the terrain tools fetch the same model (terrain.py)"})
         elif n.get("needs_computer"):
-            tool = next((t for w, t in TOOL_FOR if w in n["chosen"]), "ref_fetch")
+            tool = plan_tool(e, n["chosen"])
             tags_ = ""
             if tool.startswith("osm_fetch"):                # 5.20.0 (run day 2, item 4): the theme's own tags (places-names: natural=peak, natural=glacier)
                 try:
@@ -1511,6 +1608,13 @@ def data_plan(job: dict) -> list[dict]:
                          "says": f"read by a SPARQL query (points from P625) with the data tool wikidata_fetch, or here: "
                          f'python3 "$GMAP_ROOT/scripts/wikidata.py" fetch --query-file Q.rq --out {f_} (plan first: the same with `plan`), '
                          f"then: gmap.py data add {n['theme']} --file {f_} --tool wikidata_fetch"})
+        elif tool_only(e):
+            # 5.24.0 (spec one-contract W7; audit R-14): an entry whose own delivery.tool is one the build does not run (ERA5 through
+            # cds_retrieve, GPW through earthdata) was said to be "drawn as a library layer; gmap.py draft fetches it", which the fetcher refuses
+            rt = tool_only(e)
+            plan.append({"need": n["theme"], "how": "tool", "tool": plan_tool(e, n["chosen"]),
+                         "says": f"fetched with the data tool {plan_tool(e, n['chosen'])} (in the cloud: {rt['cli']}; the plan first, it says the cost), "
+                                 f"then: gmap.py data add {n['theme']} --file <the file it wrote>"})
         elif _is_service_tool(n["chosen"]):
             # 5.21.5 (run day 6 TODO, item 18): a router or a geocoder is a tool that makes data, not a layer: "the Valhalla router was drawn
             # as a library layer"
@@ -1520,6 +1624,89 @@ def data_plan(job: dict) -> list[dict]:
         else:
             plan.append({"need": n["theme"], "how": "ref", "says": f"drawn as a library layer (source: {{type: ref, id: {n['chosen']}}}); " + ("gmap.py draft fetches it once and keeps it" if mode == "fetch" else "read for the map's window when the map is drawn" if mode == "service" else "it ships with the plugin" if mode == "bundled" else "read when the map is drawn")})
     return plan
+
+
+def derived_from(parents: list, ents) -> list[str]:
+    """5.24.0 (audit R-01): the library entries an op's or a step's inputs came from, so a layer derived from a restricted source is
+    still checked against the audience at build (provenance.validate), as the source itself is."""
+    ids = [str((d.get("provenance") or {}).get("library_entry") or d.get("ref") or "") for d in parents]
+    ids += [x for d in parents for x in ((d.get("provenance") or {}).get("derived_from") or [])]
+    return sorted({str(x) for x in ids + [str(x) for x in ents or []] if x and str(x).startswith("ref.")})
+
+
+def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, source: str | None, licence: str | None, tool: str | None,
+                   typed: bool = True) -> tuple[dict, str | None, list[str]]:
+    """What a file brought into a job carries: (its provenance, the library entry it is recorded against, MAP-SRC-015 sentences).
+
+    5.24.0 (spec one-contract W7; audit R-01, R-04, R-06, R-09, R-11, R-12). In order: the words the person typed (`source`, `licence`);
+    the record its tool wrote beside it (fetch_record.read: `rec`); the need's chosen entry (`e`). A record that names a library entry
+    decides which entry the file is; licence and credit are the entry's own fields (licences.entry_terms), and the entry's id stays with
+    the layer as `library_entry` (with `library_ref` and `library_rev`), so the build checks it exactly as a `ref` layer. `retrieved_at`
+    is the day the bytes were fetched: the record's day, else the day the file was written; never the day it was added. What was typed
+    against the record is a sentence for MAP-SRC-015. The capture id, the catalog page, why the source was chosen and the sources seen
+    and not taken go with the layer too."""
+    import fetch_record
+    rec = rec or {}
+    said: list[str] = []
+    try:
+        day = rec.get("retrieved_at") or dt.date.fromtimestamp(p.stat().st_mtime).isoformat()
+    except OSError:
+        day = dt.date.today().isoformat()
+    rec_e = _entry(rec["entry"]) if rec.get("entry") else None
+    ent = None
+    if source and licence:                               # the person's or the publisher's own words
+        prov = {"source": source, "license": licence, "retrieved_at": day}
+        if typed:
+            dis = fetch_record.disagreement(rec, source, licence)
+            if dis:
+                said.append(f"{p.name}: {dis}; recorded as typed. If the record is right, add the file again without --source and --license")
+                prov["disagrees"] = dis
+        if rec.get("attribution"):
+            prov["attribution"] = rec["attribution"]
+        if not typed and rec_e:
+            ent = rec_e
+    else:
+        # the record's own entry, else the need's chosen entry when the record names none (the tool was run for it)
+        rec_states = bool(rec.get("source") and rec.get("license") and licences.stated(rec["license"]))
+        ent = rec_e or (None if (rec_states and e is not None and not _record_fits(rec, e)) else e)
+        if rec_e is not None and e is not None and rec_e.get("id") != e.get("id"):
+            said.append(f"{p.name}: its own record says it is {rec.get('source') or rec_e.get('title')} ({rec_e['id']}), not the source taken for "
+                        f"{(n or {}).get('theme')} ({e['id']}); recorded as its record says. If this file is the need's layer, take the source it "
+                        f"came from: gmap.py choose {(n or {}).get('theme')} {rec_e['id']} --why \"...\"")
+        elif ent is None and e is not None:
+            said.append(f"{p.name}: its own record says {rec.get('source')} under '{rec.get('license')}', which is not what the source taken for "
+                        f"{(n or {}).get('theme')} ({e['id']}) allows; recorded as its record says")
+        terms = licences.entry_terms(ent) if ent else {}
+        own = licences.for_entry((ent or {}).get("license")) if ent else None
+        lic_ = rec.get("license") if (rec.get("license") and (own is None or licences.same_terms(licences.classify(rec["license"]), own))) else terms.get("license")
+        src_ = rec.get("source") or (f"{((ent or {}).get('source') or {}).get('publisher') or ''}: {(ent or {}).get('title')}".strip(": ") if ent else None)
+        prov = {"source": src_, "license": lic_ or "unknown", "retrieved_at": day}
+        # 5.23.2 (run day 9, item 26): the entry's own credit goes with the file, so the terms register finds the wording it asks
+        # for ("attribution: person to confirm" on historical-basemaps although the entry states it)
+        att = terms.get("attribution") or rec.get("attribution")
+        if att:
+            prov["attribution"] = str(att)
+    if ent is not None:
+        prov.update(library_entry=ent["id"], library_ref=ent["id"], library_rev=ent.get("rev"))
+    for k_rec, k in (("capture_id", "capture_id"), ("catalog_page", "catalog_page"), ("source_url", "url"), ("license_url", "license_url"), ("vintage", "vintage")):
+        if rec.get(k_rec) and k not in prov:
+            prov[k] = rec[k_rec]
+    if tool and rec.get("tool") and str(tool).split()[0].replace("-", "_") not in str(rec["tool"]) and str(rec["tool"]) not in str(tool):
+        said.append(f"{p.name}: --tool says {tool} and its own record was written by {rec['tool']}; the record's tool is kept")
+    if n and n.get("why") and ent is not None and ent.get("id") == n.get("chosen"):
+        prov["chosen_because"] = str(n["why"])
+        if n.get("not_taken"):
+            prov["also_considered"] = [str(x) for x in n["not_taken"]][:40]
+    return prov, (ent or {}).get("id"), said
+
+
+def _record_fits(rec: dict, e: dict) -> bool:
+    """Whether a fetch record that names no library entry can be the chosen entry's own data: it was read through the entry's profile, or
+    its licence allows what the entry's does."""
+    dl = e.get("delivery") or {}
+    if rec.get("profile") and dl.get("profile") and str(rec["profile"]) == str(dl["profile"]):
+        return True
+    return licences.same_terms(licences.classify(rec.get("license")), licences.for_entry(e.get("license")))
 
 
 def cmd_data(a) -> int:
@@ -1545,35 +1732,51 @@ def cmd_data(a) -> int:
             raise JobError(f"{a.file} is not a file here")
         e = _entry(n["chosen"]) if n.get("chosen") else None
         own_words = bool(a.source and a.license)
-        if e is None and not own_words:
-            raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry; "
-                           "a file from elsewhere comes in with --source and --license, as the person or its publisher gives them")
+        # 5.24.0 (spec one-contract W7; audit R-01, R-04, R-06, R-09): the file's own fetch record is read first (fetch_record), the library
+        # entry it came from stays with the layer (provenance.library_entry, which the build reads to run MAP-REF-004, MAP-LIC-018 and the
+        # redistribution gate), and the licence is the entry's own, never a guess from its prose
+        import fetch_record
+        rec = fetch_record.read(p)
+        if e is None and not own_words and not (rec and rec.get("source") and rec.get("license")):
+            raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry or the "
+                           "record its tool wrote beside it; a file from elsewhere comes in with --source and --license, as the person or its "
+                           "publisher gives them")
         if (a.source or a.license) and not own_words:
             raise JobError("--source and --license go together: give both, as the person or the file's publisher states them (never invent them)", EXIT_PERSON)
         # 5.20.2 (run day 4, item 11): a file that is not the chosen entry's own (a county's addresses under the OpenAddresses need) was
         # recorded as the entry ("OpenAddresses ... Public domain") and the page credited the wrong source and licence. Its own words win.
-        prov = ({"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()} if own_words else
-                {"source": f"{(e.get('source') or {}).get('publisher') or ''}: {e.get('title')}".strip(": "), "license": _license_text(e),
-                 "retrieved_at": dt.date.today().isoformat(),
-                 # 5.23.2 (run day 9, item 26): the entry's own credit goes with the file, so the terms register finds the wording it asks
-                 # for ("attribution: person to confirm" on historical-basemaps although the entry states it)
-                 **({"attribution": str((e.get("license") or {}).get("attribution_text"))} if (e.get("license") or {}).get("attribution_text") else {})})
+        prov, ref_id, said = add_provenance(n, p, e, rec, a.source if own_words else None, a.license if own_words else None, a.tool)
+        tool = a.tool or (rec or {}).get("tool")
         item = {"name": add_name(a, n, p), "need": n["theme"], "door": ("the person's file" if own_words else
-                ("data tool" if a.tool or n.get("needs_computer") else "library fetch")), "tool": a.tool, "ref": None if own_words else n["chosen"],
+                ("data tool" if tool or n.get("needs_computer") else "library fetch")), "tool": tool, "ref": ref_id,
                 "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer) or (_kind_of_entry(e) if e else None), "provenance": prov, "at": now()}
-        if own_words:
+        if rec and rec.get("record"):
+            item["record"] = rec["record"]
+        if said:
+            item["findings"] = [{"id": "MAP-SRC-015", "severity": "WARN", "message": x} for x in said]
+            print("\n".join(f"  WARN MAP-SRC-015: {x}" for x in said))
+        if own_words or ref_id != n.get("chosen"):
             _serve_need(job, n["theme"], item["name"])
     elif a.op == "file":
         p = Path(a.path).expanduser()
         if not p.is_file():
             raise JobError(f"{a.path} is not a file here")
-        if not (a.source and a.license):
+        # 5.24.0 (audit R-06, R-09): a record its tool wrote beside the file fills what was not typed, and gives the day it was fetched;
+        # what is typed against the record is said (MAP-SRC-015)
+        import fetch_record
+        rec = fetch_record.read(p)
+        src_, lic_ = a.source or (rec or {}).get("source"), a.license or (rec or {}).get("license")
+        if not (src_ and lic_):
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
         given = p
         p = _raster_out_of_zip(p)                          # 5.21.4 (run day 7, item 20): GPW's GeoTIFF arrives zipped
+        prov, _ref, said = add_provenance(None, given, None, rec, src_, lic_, None, typed=bool(a.source and a.license))
         item = {"name": name, "door": "the person's file", "path": str(p.resolve()), **({"given_path": str(given.resolve())} if given != p else {}), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
-                "kind": _kind_of_file(p, a.layer), "provenance": {"source": a.source, "license": a.license, "retrieved_at": dt.date.today().isoformat()}, "at": now()}
+                "kind": _kind_of_file(p, a.layer), "provenance": prov, "at": now()}
+        if said:
+            item["findings"] = [{"id": "MAP-SRC-015", "severity": "WARN", "message": x} for x in said]
+            print("\n".join(f"  WARN MAP-SRC-015: {x}" for x in said))
         if any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
             item["need"] = _serve_need(job, name, name)    # 5.20.1 (run day 3, item 7): the person's file named after a need is its layer
     elif a.op == "derive":
@@ -1608,6 +1811,7 @@ def cmd_data(a) -> int:
         # (lineage.py) and the library entries they were read from; "Derived (count_in) from bg_boulder.gpkg", "as its sources" before
         parents, ents_ = compose_rules.parents_of(job, [a.src, a.other], entry_of_cached=_entry_of_cached(job))
         lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or "as its sources"
+        from_ = derived_from(parents, ents_)
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)
         src = (derived_source(a.do, [d["provenance"]["source"] for d in parents] + [_entry_credit(x)[0] for x in ents_]) if (parents or ents_)
                else f"Derived ({a.do}) from {Path(a.src).name}")
@@ -1616,11 +1820,15 @@ def cmd_data(a) -> int:
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
         ops_rec = [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])]
         pr = rep.get("provenance") or {}
-        if pr:
-            ops_rec.append({k: pr[k] for k in ("op", "method_note") if pr.get(k)})
-        prov = {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat()}
-        if any(o.get("method_note") for o in ops_rec):
-            prov["ops"] = [o for o in ops_rec if o]
+        # 5.24.0 (spec one-contract W7; audit R-10): the op, its parameters and its inputs stayed in job.json and only a method note reached
+        # the layer, so the methods note never said the 200 m of a buffer; the whole step is the layer's record now
+        ops_rec.append({"op": a.do, "params": dict(params), "rows_in": rep.get("features_in"), "rows_out": rep.get("features_out"),
+                        "inputs": [Path(x).name for x in (a.src, a.other) if x],
+                        **({"note": str((rep.get("notes") or [""])[0])[:300]} if rep.get("notes") else {}),
+                        **({"method_note": pr["method_note"]} if pr.get("method_note") else {})})
+        prov = {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat(), "ops": [o for o in ops_rec if o]}
+        if from_:
+            prov["derived_from"] = from_
         item = {"name": name, "door": "op", "op": a.do, "params": params, "inputs": [str(Path(a.src).resolve())] + ([str(Path(a.other).resolve())] if a.other else []),
                 "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size if p.is_file() else 0, "kind": _kind_of_file(p),
                 "provenance": prov, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
@@ -1683,6 +1891,10 @@ def cmd_data(a) -> int:
                 lic = (lic_.get("id") or lic_.get("name") or lic) if isinstance(lic_, dict) else (str(lic_) or lic)
         items, said = [], []
         o_src, o_lic = list(a.out_source or []), list(a.out_license or [])
+        # 5.24.0 (audit R-10): a registered step's record (its script by hash, its libraries, its inputs by hash) goes with each layer it wrote
+        step_op = {"op": f"step:{name}", "params": {"script": sp.name, "libraries": libs}, "script_sha256": sha256(sp),
+                   "inputs": [{"file": q.name, "sha256": before[str(q)]} for q in ins]}
+        from_ = derived_from(parents, ents_)
         common = {"door": "registered step", "step": name, "script": sp.name, "script_sha256": sha256(sp), "libraries": libs,
                   "inputs": [{"path": str(q.resolve()), "sha256": before[str(q)]} for q in ins], "candidate_op": True}
         for k, p in enumerate(outs):
@@ -1691,7 +1903,9 @@ def cmd_data(a) -> int:
             st_ = stems_[k] if stems_.count(stems_[k]) == 1 else f"{stems_[k]}-{k + 1}"
             nm = name if len(outs) == 1 else f"{name}-{st_}"
             prov = {"source": (o_src[k] if k < len(o_src) and o_src[k] else src), "license": (o_lic[k] if k < len(o_lic) and o_lic[k] else lic),
-                    "retrieved_at": dt.date.today().isoformat()}
+                    "retrieved_at": dt.date.today().isoformat(),
+                    "ops": [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])] + [dict(step_op)],
+                    **({"derived_from": from_} if from_ else {})}
             item = {"name": nm, **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": kind, "provenance": prov, "at": now(),
                     "layer_id": (st_ if len(outs) > 1 else slug(name, 24)).replace("-", "_"), "step_name": name}
             if not parents and not a.license and not (k < len(o_lic) and o_lic[k]):
@@ -2182,6 +2396,10 @@ def _schema_has(path: str) -> bool:
         if props and part in props:
             node = props[part]
             continue
+        # 5.24.0 (spec one-contract W9; audit PS-13): a close spelling of a key the block lists is a typo, not an open key
+        # (elements.legend.postion, classification.clases): mapspec_lint says MAP-SPEC-004 for it, and set says so here
+        if props and __import__("difflib").get_close_matches(part, list(props), n=1, cutoff=0.8):
+            return False
         # 5.21.3 (run day 7, item 19): an object that does not close itself (no additionalProperties: false) takes any key, as JSON Schema reads
         # it: layer legend.title, classification.breaks and .reverse were called "not a layer setting" though the build reads them. The
         # MapSpec's top level and a layer's own top level stay closed (the lint's lists decide those)
@@ -2284,6 +2502,15 @@ def cmd_compose(a) -> int:
                 v = policy.lookup(old, k)
                 if v is not policy._MISSING:
                     policy._set(spec, k, v)
+            # 5.24.0 (spec one-contract W9; audit BLD-07, media request 5): an ask written into the MapSpec by a restyle (map_restyle.py
+            # --asked) is the person's word too: composing again keeps it and its value, beside the job's own asks
+            have = {x.get("set") for x in spec.get("asks") or [] if isinstance(x, dict)}
+            for x in old.get("asks") or []:
+                if isinstance(x, dict) and x.get("set") and x["set"] not in have:
+                    v = policy.lookup(old, str(x["set"]))
+                    if v is not policy._MISSING:
+                        policy._set(spec, str(x["set"]), v)
+                    spec.setdefault("asks", []).append(x)
         except Exception:  # noqa: BLE001 - an unreadable old MapSpec is written over
             pass
     compose_rules.carry_join_provenance(job, spec["layers"], path.resolve().parent)    # 5.22.0: a join kept from the old MapSpec too
@@ -2349,6 +2576,51 @@ def spec_changes(job: dict) -> list[str]:
     return ch
 
 
+def _served_by_adopted(job: dict, spec: dict, base: Path) -> list[str]:
+    """5.24.0 (audit R-20): the open needs an adopted MapSpec draws itself are served by it: a `ref` layer whose entry is on the need's
+    theme, or a file layer the job registered for the need."""
+    said = []
+    try:
+        import themes
+        tdoc = themes.load()
+    except Exception:  # noqa: BLE001
+        tdoc = {}
+    layers = [ly for ly in spec.get("layers") or [] if isinstance(ly, dict)]
+    for pn in spec.get("panels") or []:                    # a SheetSpec: its panels' own MapSpecs
+        try:
+            sub = gc.load_mapspec(base / str(pn.get("spec"))) if isinstance(pn, dict) and pn.get("spec") else None
+            layers += [ly for ly in (sub or {}).get("layers") or [] if isinstance(ly, dict)]
+        except Exception:  # noqa: BLE001 - a panel that cannot be read serves nothing
+            continue
+    refs = {str((ly.get("source") or {}).get("id") or "").removeprefix("ref."): ly.get("id") for ly in layers if (ly.get("source") or {}).get("type") == "ref"}
+    paths = {compose_rules.norm(base / str((ly.get("source") or {}).get("path"))): ly.get("id") for ly in layers
+             if (ly.get("source") or {}).get("type") == "file" and (ly.get("source") or {}).get("path")}
+    for n in job["needs"]:
+        if n.get("status") in ("chosen", "declined", "served"):
+            continue
+        ents = [str(x).removeprefix("ref.") for x in ((tdoc.get("themes") or {}).get(n["theme"]) or {}).get("entries") or []]
+        hit = next((lid for eid, lid in refs.items() if eid in ents), None)
+        if hit is None:
+            hit = next((paths[compose_rules.norm(d["path"])] for d in job.get("data") or []
+                        if d.get("need") == n["theme"] and d.get("path") and compose_rules.norm(d["path"]) in paths), None)
+        if hit is not None:
+            n.update(status="served", served_by=f"the adopted MapSpec's layer {hit}")
+            said.append(f"{n['theme']}: served by the adopted MapSpec's layer {hit}")
+    return said
+
+
+def _typed_layers(job: dict, spec: dict, base: Path) -> list[str]:
+    """5.24.0 (audit R-20): the file layers of an adopted MapSpec that no step of the job registered, said once: their source and licence
+    are as typed in the MapSpec, not a record the road made."""
+    have = {compose_rules.norm(d["path"]) for d in job.get("data") or [] if d.get("path")}
+    typed = [str(ly.get("id")) for ly in spec.get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "file"
+             and (ly.get("source") or {}).get("path") and compose_rules.norm(base / str(ly["source"]["path"])) not in have]
+    if not typed:
+        return []
+    return [f"  {len(typed)} file layer(s) no step of this job registered ({', '.join(typed[:6])}{' ...' if len(typed) > 6 else ''}): their source and "
+            "licence are as typed in the MapSpec (gmap.py data file NAME --path F records one with the job)"]
+
+
 def cmd_adopt(a) -> int:
     """5.5.0: a MapSpec written by hand is registered with the job as it is (compose would write over it); its deviations from the
     standing rules are computed and said, like compose's."""
@@ -2360,6 +2632,18 @@ def cmd_adopt(a) -> int:
         spec = gc.load_mapspec(path)
     except Exception as ex:  # noqa: BLE001
         raise JobError(f"{path.name} could not be read as a MapSpec: {str(ex)[:200]}") from None
+    # 5.24.0 (spec one-contract W7; audit R-20): compose refuses while a need is open or an offer is unanswered and adopt had neither
+    # test, so a hand-written MapSpec skipped the sources step ("sources seen 0"). The same rule holds here. A need the adopted MapSpec
+    # itself draws (a `ref` layer from the need's theme, or a file the job registered for it) is served by it.
+    _one_choice_serves(job)
+    said_served = _served_by_adopted(job, spec if isinstance(spec, dict) else {}, path.resolve().parent)
+    open_ = [n["theme"] for n in job["needs"] if n.get("status") not in ("chosen", "declined", "served")]
+    if open_:
+        raise JobError(f"no source is taken for: {', '.join(open_)} (gmap.py sources, then gmap.py choose; or, when this MapSpec does not need "
+                       f"it: gmap.py need decline {' '.join(open_)} --why \"...\")", EXIT_PERSON)
+    waiting = [e["theme"] for e in job.get("enrich") or [] if not e.get("answer")]
+    if waiting:
+        raise JobError(f"answer each 'also available here' line first: {', '.join(waiting)} (gmap.py need add <theme> | gmap.py need decline <theme> [<theme> ...] --why ... | gmap.py need decline offers --why ...)")
     if isinstance(spec, dict) and "sheet_version" in spec:
         # 5.20.0 (run day 2, platform item 2): a SheetSpec is adopted too, and gmap.py build builds it as a sheet with every panel's rules enforced
         if not spec.get("panels"):
@@ -2380,7 +2664,7 @@ def cmd_adopt(a) -> int:
     save(job)
     dev = policy.deviations(policy._norm_keys(spec))
     L = [f"MapSpec adopted: {path}  ({len(spec['layers'])} layer(s): " + ", ".join(f"{ly.get('id')} as {ly.get('role')}" for ly in spec["layers"] if isinstance(ly, dict)) + ")",
-         f"  {dev['line']}"] + lint_lines(path)
+         f"  {dev['line']}"] + [f"  {x}" for x in said_served] + _typed_layers(job, spec, path.resolve().parent) + lint_lines(path)
     # 5.20.0 (run day 2, item 6): adopting is compose's step done by hand; compose's own rules ("Step: compose") are not printed as next
     shown = _JOB.setdefault("rules_shown", [])
     if "compose" not in shown:
@@ -2409,9 +2693,6 @@ def cmd_set(a) -> int:
         raise JobError("there is no MapSpec yet: gmap.py compose writes it")
     path = Path(job["spec"])
     spec = policy._norm_keys(gc.load_mapspec(path))
-    pol = policy.load()
-    by_key = {k: d for d in pol.get("defaults") or [] for k in d["keys"]}
-    isets = policy.intent_sets(spec)
     L = []
     target = spec
     if a.layer:
@@ -2433,7 +2714,7 @@ def cmd_set(a) -> int:
             raise JobError(f"set takes KEY=VALUE (got {kv})")
         key, raw = kv.split("=", 1)
         key, val = key.strip(), _value(raw.strip())
-        d = None if a.layer else by_key.get(key)
+        d = None if a.layer else policy.deviates(key, val, spec)     # 5.24.0 (spec one-contract W4; audits PS-02, PS-07): a page's spellings and the switches too
         # 5.21.2 (run day 6, item 16): `set legend_label=... --layer x` and `set elements.subtitle.text=...` were written and taken without a
         # word, then ignored by the build (MAP-SPEC-011 / MAP-SPEC-004 only at draft); say it here, where the key was typed
         if not _schema_has(f"layers.{key}" if a.layer else key) or (not a.layer and _unknown_element(key)):
@@ -2442,10 +2723,10 @@ def cmd_set(a) -> int:
         if getattr(a, "repair", None):                    # 5.20.0 (the quality contract): a repair of a map below the floor
             full = f"layers.{a.layer}.{key}" if a.layer else key
             lever = f"layers.{key}" if a.layer else key
-            allowed = set(job.get("quality", {}).get("levers") or [])
-            if allowed and lever not in allowed and full not in allowed:
-                raise JobError(f"{lever} is not a lever of the criteria below the floor ({', '.join(sorted(allowed))}): gmap.py grade lists them")
-            why = policy.held(lever, spec, job["brief"].get("supplied") or [])
+            # 5.24.0 (spec one-contract W2; audit RUB-02, RUB-03): refused unless the last grade put the criterion below the floor and the key
+            # is one of its free levers (a block lever takes its sub-keys); with no verdict every key used to pass
+            _repair_check(job, a.repair, lever, full)
+            why = policy.held(lever, spec, job["brief"].get("supplied") or [], value=val)
             if why:
                 raise JobError(f"{lever} is held ({why}); a repair never changes what the person asked for or wrote", EXIT_PERSON)
             reps = spec.setdefault("repairs", [])
@@ -2454,7 +2735,7 @@ def cmd_set(a) -> int:
             L.append(f"{full} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}  (repair of {a.repair.strip().upper()})")
             policy._set(target, key, val)
             continue
-        if d is not None and not policy._same(val, d.get("value"), d.get("same") or []) and not (key in isets and policy._same(val, isets[key], [])):
+        if d is not None:                                  # policy.deviates already said whether this value deviates (the intent's value does not)
             if not a.asked:
                 raise JobError(f"{key} is a standing default ({d['says']}). Change it only on the person's word: gmap.py set {key}={raw} --asked \"<their words>\"", EXIT_PERSON)
             asks = spec.setdefault("asks", [])
@@ -2601,9 +2882,86 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
 # their request on the road and then built with their own tool in report mode, so their defaults were counted and never enforced. Each is now a
 # `gmap.py build` of its own (--as, or the brief's --kind, or the job's MapSpec itself): the same tool runs with GMAP_POLICY=enforce, and every
 # build path (build_map, webmap.build_page, each sheet panel, each atlas page) takes the rules through one call, policy.on_build.
-BUILD_KINDS = ("map", "web", "sheet", "atlas")
-KIND_FORMATS = {"map": "svg,pdf,png", "web": "html", "sheet": "svg,pdf,png", "atlas": "pdf"}
-KIND_WORDS = {"map": "print map", "web": "web page", "sheet": "comparison sheet", "atlas": "atlas"}
+# 5.24.0 (spec one-contract W2; audit RM-12, RM-15): the kinds, their formats and words were three literals here and in the parser; they come
+# from the registry (data/deliverables.yaml) now, the same table the hooks, the evaluator and the builders read. The road builds the main kinds
+# as themselves (a cube as a page, a polyhedral map as a map) and makes the others from the job's map (gmap.py make).
+import deliver  # noqa: E402
+
+try:
+    BUILD_KINDS = tuple(deliver.road_kinds())
+    KIND_FORMATS = {n: ",".join(str(f) for f in deliver.kind(n).get("formats") or []) for n in BUILD_KINDS}
+    KIND_WORDS = {n: deliver.words(n) for n in deliver.kinds()}
+    MADE_KINDS = tuple(deliver.made_kinds())
+except Exception:  # noqa: BLE001 - a registry that cannot be read leaves the road its four kinds; deliver.py kinds says what is wrong
+    BUILD_KINDS = ("map", "web", "sheet", "atlas")
+    KIND_FORMATS = {"map": "svg,pdf,png", "web": "html", "sheet": "svg,pdf,png", "atlas": "pdf"}
+    KIND_WORDS = {"map": "print map", "web": "web page", "sheet": "comparison sheet", "atlas": "atlas"}
+    MADE_KINDS = ()
+
+
+def _a(words: str) -> str:
+    return f"{'an' if str(words)[:1].lower() in 'aeiou' else 'a'} {words}"
+
+
+def kind_words(kind: str) -> str:
+    return KIND_WORDS.get(kind) or str(kind)
+
+
+def _stage(kind: str, stage: str):
+    try:
+        return deliver.stage(kind, stage)
+    except Exception:  # noqa: BLE001
+        return {"na": "not in the registry"}
+
+
+def _next_step(kind: str, step: str) -> str:
+    """The step after this one for a kind, from the registry's `next:` (a data export goes from make to review)."""
+    try:
+        nx = deliver.kind(kind).get("next") or {}
+    except Exception:  # noqa: BLE001
+        nx = {}
+    return str(nx.get(step) or {"draft": "build", "build": "grade", "grade": "review", "make": "grade"}.get(step, "review"))
+
+
+def _build_command(job: dict, kind: str) -> str:
+    asked = kind != build_kind(job)
+    return f"gmap.py build{f' --as {kind}' if asked else ''}" + (" [-- <atlas.py options>]" if kind == "atlas" else "")
+
+
+def _kind_command(step: str, kind: str | None) -> str | None:
+    """The command of a step for one kind of deliverable, where it differs from the print map's line in steps.yaml (audit RM-12: a page job
+    was told `gmap.py build [--formats svg,pdf,png]`, an atlas draft `gmap.py build`, which builds a print map)."""
+    if not kind:
+        return None
+    try:
+        jk = build_kind(_JOB) if _JOB.get("spec") or (_JOB.get("brief") or {}).get("kind") else "map"
+    except Exception:  # noqa: BLE001
+        jk = "map"
+    words = kind_words(kind)
+    if step == "draft" and kind in BUILD_KINDS and kind != jk:
+        return f"gmap.py draft --as {kind}" + (" --by ... [-- <atlas.py options>]" if kind == "atlas" else "") + f"   ({_a(words)}, drafted as itself)"
+    if step == "build" and kind in BUILD_KINDS and (kind != "map" or jk != "map"):
+        fm = KIND_FORMATS.get(kind) or ""
+        return (f"gmap.py build{f' --as {kind}' if kind != jk else ''}" + (" [-- <atlas.py options>]" if kind == "atlas" else "")
+                + f"   ({_a(words)}: --formats {fm} by default)")
+    if step == "grade" and kind in MADE_KINDS:
+        return (f"gmap.py grade --of {kind}   then each read by a NEW agent and   gmap.py grade --of {kind} --save <read> --answer <file>"
+                f"   (no fresh agent here: gmap.py grade --of {kind} --none)")
+    if step == "make":
+        return f"gmap.py make {kind if kind in MADE_KINDS else '<kind>'} [--out DIR] [--files FILE ...] [-- <builder arguments>]"
+    return None
+
+
+def _medium(kind: str, template: str | None = None) -> str:
+    """The medium a kind is measured and graded for: the registry's, a template's for an export at a new size (slide, social, print)."""
+    try:
+        m = str(deliver.kind(kind).get("medium") or "print")
+    except Exception:  # noqa: BLE001
+        return "print"
+    if m == "by-template":
+        t = str(template or "")
+        return "slide" if "slide" in t else "social" if "social" in t else "print"
+    return m
 
 
 def build_kind(job: dict, asked: str | None = None) -> str:
@@ -2631,8 +2989,9 @@ def build_kind(job: dict, asked: str | None = None) -> str:
     return "map"
 
 
-def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: list[str]) -> tuple[int, dict | None, str]:
-    """An atlas on the road: atlas.py build with the rules enforced on every page (build_map.build -> policy.on_build in enforce mode)."""
+def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: list[str], draft: bool = False) -> tuple[int, dict | None, str]:
+    """An atlas on the road: atlas.py build with the rules enforced on every page (build_map.build -> policy.on_build in enforce mode).
+    -> (exit, the atlas's record with `_result_path`, digest)."""
     # 5.23.2 (run day 9, item 26): the road owns its out folder, so a rebuild replaces the atlas an earlier (stopped) build left (MAP-RUN-004)
     rc = subprocess.run([sys.executable, str(HERE / "atlas.py"), "build", str(spec), "--out", str(out_dir), "--formats", formats, "--overwrite", *atlas_args],
                         capture_output=True, text=True, env=env, cwd=str(spec.parent))
@@ -2643,25 +3002,109 @@ def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: l
     if doc is None:
         return rc.returncode, None, ((rc.stderr or "").strip()[-1500:] or f"the atlas stopped (exit {rc.returncode}) and said nothing")
     fs = doc.get("findings") or []
-    rev = [f for f in fs if f.get("id") == "MAP-POL-001"]
     dl = doc.get("deliverable")
-    files = [str(dl)] if isinstance(dl, str) else ([str(x) for x in (dl or {}).get("files") or []] if isinstance(dl, dict) else [])
-    res = {"kind": "atlas", "blocked": not doc.get("ok"), "files": files, "findings": fs, "stem": spec.stem,
-           "deviations": {"counts": {"unexplained": len(rev)}, "reverted": [{"key": (f.get("detail") or {}).get("key"), "line": f.get("message")} for f in rev],
-                          "line": f"deviations put back to the default over the atlas pages: {len(rev)}"}}
+    folder = Path(dl) if isinstance(dl, str) and dl else None
+    # 5.24.0 (spec one-contract W2; audit RM-01, RM-16, REC-03, PS-21): the atlas's "file" was its folder, its stem the MapSpec's name and its
+    # deviations one put-back per page; nothing could measure, grade or find it. The atlas's own record (atlas.py through deliver.finish:
+    # `result_file` in its answer, or a `result file:` line) is read when there is one; else the files are listed from the folder and the road
+    # writes the record itself, from the atlas's answer, and says so.
+    rp = _result_file_of(rc.stdout, rc.stderr, doc, spec.parent)
+    if rp is None and folder is not None and folder.is_dir():
+        rp = deliver.record_path(folder / f"{folder.name}.pdf") or next(iter(sorted(folder.glob("*.result.json"))), None)
+    rec_doc = deliver.read_record(rp) if rp else None
+    files = [str(f) for f in (rec_doc or {}).get("files") or []] or _atlas_files(folder, dl)
+    rev = [f for f in fs if f.get("id") == "MAP-POL-001"]
+    keys = list(dict.fromkeys(str((f.get("detail") or {}).get("key") or f.get("message")) for f in rev))
+    dev = (rec_doc or {}).get("deviations") if isinstance((rec_doc or {}).get("deviations"), dict) else None
+    if dev is None:
+        pages = len(rev) // max(1, len(keys))
+        dev = {"counts": {"unexplained": len(keys)}, "reverted": [{"key": k, "line": next(str(f.get("message")) for f in rev
+                                                                                          if str((f.get("detail") or {}).get("key") or f.get("message")) == k)} for k in keys],
+               "line": f"deviations put back to the default over the atlas pages: {len(keys)}" + (f" (each on {pages} page(s))" if keys else "")}
+    stem = str((rec_doc or {}).get("stem") or (folder.name if folder is not None else spec.stem))
+    res = {**(rec_doc or {}), "kind": "atlas", "blocked": bool((rec_doc or {}).get("blocked", not doc.get("ok"))), "files": files,
+           "findings": (rec_doc or {}).get("findings") or fs, "stem": stem, "deviations": dev}
+    if folder is not None:
+        res["folder"] = str(folder)
+    said = []
+    if rec_doc is None and folder is not None and folder.is_dir():
+        res.update(spec=str(spec), draft=bool(draft), job=env.get("GMAP_JOB"), record_by="gmap.py (atlas.py wrote no result record; this one is made from its answer)")
+        deliver.stamp(res, "atlas", spec_path=spec, draft=draft)
+        rp = deliver.write_record(res, folder)
+        said.append("the atlas wrote no result record of its own; the road wrote one from the atlas's answer")
+    if rp:
+        res["_result_path"] = str(rp)
+    fs = res["findings"]
     n = {s_: sum(1 for f in fs if f.get("severity") == s_) for s_ in ("BLOCK", "WARN", "INFO")}
-    lines = [f"{'BLOCKED' if res['blocked'] else 'built'}: atlas of {spec.name}", *[f"file: {x}" for x in files[:6]], res["deviations"]["line"],
-             f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO",
+    lines = [f"{'BLOCKED' if res['blocked'] else 'built'}: atlas of {spec.name}", *[f"file: {x}" for x in ([str(folder)] if folder else files[:6])],
+             str(dev.get("line") or ""), f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO",
              # 5.23.2 (run day 9, item 26): the digest said "1 BLOCK" and not which; the BLOCK is the next thing the person needs
-             *[f"  {f.get('id')} BLOCK: {str(f.get('message') or '')[:300]}" for f in fs if f.get("severity") == "BLOCK"]]
-    return rc.returncode, res, "\n".join(lines)
+             *[f"  {f.get('id')} BLOCK: {str(f.get('message') or '')[:300]}" for f in fs if f.get("severity") == "BLOCK"], *said]
+    if rp:
+        lines.append(f"result file: {rp}")
+    return rc.returncode, res, "\n".join(x for x in lines if x)
 
 
-def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[str] | None = None) -> tuple[int, dict | None, str]:
+def _atlas_files(folder: Path | None, dl) -> list[str]:
+    """An atlas's files when it wrote no record: its manifest's list, else the combined PDF and the page files in its folder (never the folder)."""
+    if isinstance(dl, dict):
+        return [str(x) for x in dl.get("files") or []]
+    if folder is None or not folder.is_dir():
+        return []
+    try:
+        man = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        got = [str(folder / str(f.get("path"))) for f in man.get("files") or [] if isinstance(f, dict) and f.get("path")]
+    except (OSError, ValueError):
+        got = []
+    if not got:
+        got = [str(p) for p in sorted(folder.rglob("*")) if p.is_file()]
+    keep = (".pdf", ".png", ".svg", ".csv", ".md", ".json")
+    lead = [f for f in got if Path(f).parent == folder and Path(f).suffix.lower() == ".pdf"]
+    return lead + [f for f in got if f not in lead and Path(f).suffix.lower() in keep and not f.endswith(".result.json")]
+
+
+def own_record(f) -> Path | None:
+    """The record of this very file: deliver.record_path's, when that record lists the file (by its path). A record found by stem in the
+    folder above belongs to another file of the same name (an export written to out/export.picture would take the map's own record and
+    then its grade)."""
+    p = Path(str(f))
+    rp = deliver.record_path(p)
+    doc = deliver.read_record(rp) if rp else None
+    if doc is None:
+        return None
+    try:
+        want = p.resolve()
+        for x in doc.get("files") or []:
+            q = Path(str(x))
+            if any(c.resolve() == want for c in ([q] if q.is_absolute() else [rp.parent / q, rp.parent.parent / q, Path.cwd() / q])):
+                return rp
+    except OSError:
+        return None
+    return rp if rp.parent == p.parent and not doc.get("files") else None
+
+
+def _result_file_of(stdout: str, stderr: str, doc: dict | None, base: Path) -> Path | None:
+    """The record a builder says it wrote: `result_file` in its JSON answer, else its last `result file: <path>` line (stdout, then stderr)."""
+    cand = (doc or {}).get("result_file") if isinstance(doc, dict) else None
+    if not cand:
+        for text in (stdout or "", stderr or ""):
+            m = re.findall(r"^result file: (.+?)\s*$", text, re.M)
+            if m:
+                cand = m[-1]
+                break
+    if not cand:
+        return None
+    p = Path(str(cand))
+    p = p if p.is_absolute() else base / p
+    return p if p.is_file() else None
+
+
+def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[str] | None = None, out_dir: Path | None = None) -> tuple[int, dict | None, str]:
     """The plugin's own build as a person would run it (token, lint, build), with the standing rules enforced. -> (exit, result, digest).
-    5.20.0: `kind` map, web and sheet run build_map (a SheetSpec is a sheet; a page is --formats html); atlas runs atlas.py build."""
+    5.20.0: `kind` map, web and sheet run build_map (a SheetSpec is a sheet; a page is --formats html); atlas runs atlas.py build.
+    5.24.0: `out_dir` (default `<spec folder>/out`): a page or a sheet is drafted in a folder of its own, never over the finished files."""
     spec = Path(job["spec"])
-    out_dir = spec.parent / "out"
+    out_dir = out_dir or spec.parent / "out"
     env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_DRAFT_SVG": str(job_dir(job["id"]) / "draft.svg")}
     if "--draft" in extra:
         env["GMAP_DRAFT_LATEST_PERIOD"] = "1"           # 5.23.3 (run day 9, item 26): a layer with a time field is drafted at one period
@@ -2720,6 +3163,12 @@ def check_findings(spec_path: Path) -> list[dict]:
             out.append({"id": "MAP-JOIN-001", "severity": "BLOCK", "message": f"layer '{lid}': join table {tbl} is not there", "fix": "the table's right path"})
         if ly.get("role") == "choropleth" and not ly.get("value_field"):
             out.append({"id": "MAP-SPEC-003", "severity": "BLOCK", "message": f"layer '{lid}': a choropleth needs value_field", "fix": f"gmap.py set value_field=<column> --layer {lid}"})
+    try:                                                    # 5.24.0 (spec one-contract W7, D3; audit R-07): no licence stated, for an external audience
+        import provenance
+        out += [dict(f, fix=f.get("fix") or "gmap.py data file NAME --license ... (the publisher's own words; ask the person, never invent)")
+                for f in provenance.spec_licence_findings(spec)]
+    except Exception:  # noqa: BLE001 - the build says it (provenance.validate)
+        pass
     for ln in policy.deviations(policy._norm_keys(spec))["unexplained_lines"]:
         out.append({"id": "MAP-POL-001", "severity": "WARN", "message": ln, "fix": "drawn at its default; if the person asked for it: gmap.py set KEY=VALUE --asked \"their words\""})
     return out
@@ -2794,13 +3243,200 @@ def reading_values(m: dict) -> dict:
     return {k: x for k, x in v.items() if x is not None}
 
 
-def reading_flags(v: dict) -> list[str]:
+# 5.24.0 (spec one-contract W2; audit PS-20): the reading each limited value belongs to, so a reading the outcome turns off
+# (policy.applicability readings_off) is not flagged either (it was hidden from the lines and still flagged)
+READING_OFF = {"min_pt": "smallest_text", "key_min_contrast": "contrast", "furniture_cover": "furniture", "legend_de_deutan": "legend"}
+def reading_limits(medium: str = "print", palette_kind: str | None = None, fit_cover_pct=None) -> dict:
+    """{reading: (op, line)} for a medium: the build's own lines from data/limits.yaml (limits.reading_lines, 5.24.0; audits L-13, RUB-11:
+    the readings held every medium to 6 pt, 3:1 and delta E 10 while the build asked 10 pt of a slide, 4.5:1, and 5 of a ramp), else
+    READING_LIMITS when an edition has no limits file. A line the file does not give keeps its value here."""
+    lim = dict(READING_LIMITS)
+    try:
+        import limits as _limits
+        got = _limits.reading_lines(medium, palette_kind=palette_kind, fit_cover_pct=fit_cover_pct)
+    except Exception:  # noqa: BLE001 - no limits file in this edition: the values above
+        return lim
+    lim.update({k: v for k, v in (got or {}).items() if k in lim})
+    return lim
+
+
+def reading_lines_for(spec_path, kind: str | None = None) -> dict:
+    """The lines this map's readings are held to: its medium (a page is web; else its template's kind), its legend's palette kind and its
+    own extent.fit_cover_pct."""
+    try:
+        spec = gc.load_mapspec(Path(spec_path))
+        import layout
+        import limits as _limits
+        tk = layout.load_template(spec.get("template") or "letter-landscape").get("kind")
+        cats = any(isinstance(ly, dict) and str((ly.get("classification") or {}).get("method") or "").lower() in ("categorical", "unique", "categories")
+                   for ly in spec.get("layers") or [])
+        return reading_limits(_limits.medium_of(tk, kind), "categorical" if cats else None, (spec.get("extent") or {}).get("fit_cover_pct"))
+    except Exception:  # noqa: BLE001 - a MapSpec that cannot be read is held to print's lines
+        return reading_limits("print")
+
+
+def reading_flags(v: dict, off=None, limits: dict | None = None) -> list[str]:
+    off = set(off or ())
     flags = []
-    for k, (op, lim) in READING_LIMITS.items():
+    for k, (op, lim) in (limits or READING_LIMITS).items():
+        if READING_OFF.get(k) in off:
+            continue
         x = v.get(k)
         if isinstance(x, (int, float)) and not (x >= lim if op == ">=" else x <= lim):
             flags.append(f"{k} {x} (should be {op} {lim})")
     return flags
+
+
+# the readings that need the plugin's own SVG (text size and contrast, the legend's colours, what the furniture covers, the data's weight):
+# measured from a picture alone they are missing, and the readings say so (MAP-READ-002)
+SVG_READINGS = ("data_share", "smallest_text", "contrast", "legend", "furniture")
+
+
+def _render_for_measure(src: Path, dest: Path) -> Path | None:
+    """An SVG or a PDF drawn as a PNG for measuring (an SVG-only or PDF-only build has no picture of its own). Never in the output folder."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix.lower() == ".svg":
+        import map_export as mx                          # the exporter's own rasterizer, as the build's PNG is drawn
+        text = src.read_text(encoding="utf-8", errors="replace")
+        try:
+            w, h = mx.svg_size_mm(text)
+        except Exception:  # noqa: BLE001 - an SVG with no size is drawn at a letter page's
+            w, h = 279.4, 215.9
+        dpi = max(float(mx.MIN_DPI), min(300.0, 1600 / (max(w, h, 1.0) / 25.4)))
+        dest.write_bytes(mx.rasterize(mx.to_pdf_bytes(text, "measure"), dpi, text))
+        return dest
+    if src.suffix.lower() == ".pdf":
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(str(src))
+        try:
+            page = doc[0]
+            w, h = page.get_size()
+            page.render(scale=1600 / max(w, h)).to_pil().convert("RGB").save(dest, "PNG")
+        finally:
+            doc.close()
+        return dest
+    return None
+
+
+def _main_file(files: list, stem: str | None, ext: str) -> Path | None:
+    """The deliverable's own file of a type: `<stem><ext>`, else the one that is not a variant (transparent, social, draft, mute, a size)."""
+    fs = [Path(str(f)) for f in files or [] if str(f).lower().endswith(ext) and Path(str(f)).is_file()]
+    if stem:
+        hit = next((f for f in fs if f.name == f"{stem}{ext}"), None)
+        if hit is not None:
+            return hit
+    return next((f for f in fs if not deliver.is_variant(f)), None)
+
+
+def page_shot(page: Path, dest: Path) -> tuple[Path | None, str | None]:
+    """A page's default view at desktop size, as the evaluator takes it (map_evaluate.frames_for in Chromium). -> (picture, why not)."""
+    try:
+        import map_evaluate as me
+        frames, fs = me.frames_for({"kind": "web", "main": str(page)}, dest)
+        if not frames and any("could not be opened" in str(f.get("message")) for f in fs):
+            frames, fs = me.frames_for({"kind": "web", "main": str(page)}, dest)      # once more: a browser that failed to start once
+    except Exception as ex:  # noqa: BLE001 - no browser here is an answer, said
+        return None, f"the page could not be opened in a browser here ({type(ex).__name__}: {str(ex)[:120]})"
+    if not frames:
+        why = "; ".join(str(f.get("message")) for f in fs) or "the browser gave no picture"
+        return None, why
+    return dest / frames[0]["file"], None
+
+
+def picture_of(job: dict, kind: str, files: list, stem: str | None, dest: Path) -> dict:
+    """The picture a deliverable is measured from, by its kind (data/deliverables.yaml `readings`): {picture, svg, partial, why, rendered}.
+    A print map, a sheet and an export: their own PNG (never a variant) with their SVG; an SVG-only build drawn from the SVG; a PDF-only one
+    from its first page. An atlas: its first page. A page: its default view in a browser. `partial` names what could not be measured."""
+    rs = _stage(kind, "readings")
+    if isinstance(rs, dict) and "na" in rs:
+        return {"picture": None, "why": f"{_a(kind_words(kind))} is not measured as a picture ({rs['na']})"}
+    fr = str((rs or {}).get("from") or "png")
+    fs = [Path(str(f)) for f in files or []]
+    if kind == "atlas" or fr == "page-png":
+        pages = sorted(f for f in fs if f.is_file() and f.parent.parent.name == "maps" and f.suffix.lower() in (".png", ".pdf", ".svg"))
+        first = sorted({f.parent for f in pages})[:1]
+        idx = next((f for f in fs if f.name == "index.csv" and f.is_file()), None)
+        try:                                                # the first page as the atlas orders them, not by name
+            import csv
+            with open(idx, encoding="utf-8") as fh:
+                row = next(csv.DictReader(fh), None)
+            if row and row.get("folder") and (idx.parent / row["folder"]).is_dir():
+                first = [idx.parent / row["folder"]]
+        except (TypeError, OSError, ValueError, StopIteration):
+            pass
+        fs = [f for f in pages if first and f.parent == first[0]] or [f for f in fs if f.suffix.lower() == ".pdf"][:1]
+        stem = None
+    if fr == "poster":
+        vid = next((f for f in fs if f.suffix.lower() in deliver.VIDEO_EXT and f.is_file()), None)
+        cands = [f for f in fs if f.suffix.lower() == ".png" and "poster" in f.name.lower()]
+        if vid is not None:
+            cands += sorted(p for p in vid.parent.glob(f"{vid.stem}*poster*.png"))
+        pic = next((f for f in cands if f.is_file()), None)
+        if pic is None:
+            return {"picture": None, "why": "no poster picture beside the video to measure"}
+        return {"picture": pic, "svg": None, "partial": "a video is measured from its poster frame, with no SVG of its own: " + ", ".join(SVG_READINGS)
+                + " could not be measured"}
+    if fr == "page-shot" or (kind in ("web", "story.page") and any(f.suffix.lower() in (".html", ".htm") for f in fs)):
+        page = next((f for f in fs if f.suffix.lower() in (".html", ".htm") and f.is_file()), None)
+        if page is None:
+            return {"picture": None, "why": "the build has no page to open"}
+        pic, why = page_shot(page, dest)
+        if pic is None:
+            return {"picture": None, "why": why, "page": str(page)}
+        return {"picture": pic, "svg": None, "rendered": True, "partial": "a page is measured from its default view in a browser, with no SVG of "
+                "its own: " + ", ".join(SVG_READINGS) + " could not be measured"}
+    png, svg = _main_file(fs, stem, ".png"), _main_file(fs, stem, ".svg")
+    pdf = _main_file(fs, stem, ".pdf")
+    out = {"svg": svg}
+    try:
+        if png is not None:
+            out["picture"] = png
+        elif svg is not None:
+            out.update(picture=_render_for_measure(svg, dest / f"{svg.stem}.png"), rendered=True)
+        elif pdf is not None:
+            out.update(picture=_render_for_measure(pdf, dest / f"{pdf.stem}.png"), rendered=True)
+        else:
+            return {"picture": None, "why": f"no picture among the files ({', '.join(f.name for f in fs[:4]) or 'none'})"}
+    except Exception as ex:  # noqa: BLE001 - a file that cannot be drawn for measuring is said
+        return {"picture": None, "why": f"the file could not be drawn for measuring ({type(ex).__name__}: {str(ex)[:120]})"}
+    if svg is None:
+        out["partial"] = f"no SVG of the {kind_words(kind)} beside its picture: " + ", ".join(SVG_READINGS) + " could not be measured"
+    return out
+
+
+def measure_readings(job: dict, kind: str, pic: dict, *, medium: str | None = None) -> tuple[dict, list[str]]:
+    """The readings of a picture found by picture_of: -> ({values, flags, picture, partial?}, plain lines). Flags skip the readings the
+    outcome turns off (PS-20) and use the medium's limits."""
+    try:
+        off = policy.applicability(policy._norm_keys(gc.load_mapspec(Path(job["spec"]))))["readings_off"]
+    except Exception:  # noqa: BLE001 - a SheetSpec or an unreadable MapSpec turns nothing off
+        off = set()
+    m = measure_picture(Path(pic["picture"]), Path(pic["svg"]) if pic.get("svg") else None)
+    lines = readings(Path(pic["picture"]), None, off, m)
+    vals = reading_values(m)
+    lines_ = reading_limits(medium) if medium else reading_lines_for(job["spec"], kind)    # 5.24.0 (L-13, RUB-11): the build's own lines
+    rec = {"values": vals, "flags": reading_flags(vals, off, lines_), "picture": str(pic["picture"])}
+    if pic.get("partial"):
+        rec["partial"] = pic["partial"]
+    return rec, lines
+
+
+def _read_findings(rdg: dict) -> list[dict]:
+    """MAP-READ-001 for a reading past its line (WARN, as before), MAP-READ-002 when the readings are partial for this medium (INFO)."""
+    out = [deliver.finding("MAP-READ-001", "WARN", f"a reading of the finished map is past its line: {fl}") for fl in rdg.get("flags") or []]
+    if rdg.get("partial"):
+        out.append(deliver.finding("MAP-READ-002", "INFO", f"readings are partial for this medium: {rdg['partial']}", {"partial": rdg["partial"]}))
+    return out
+
+
+def _put_readings(rp, rdg: dict, draft: bool = False) -> bool:
+    """The readings into a deliverable's own record, with their findings in place of earlier MAP-READ ones (a draft's record takes only
+    MAP-READ-002: a draft's readings past their line are said, as before, and are not findings of the map)."""
+    doc = deliver.read_record(rp) if rp else None
+    if doc is None:
+        return False
+    new = [f for f in _read_findings(rdg) if not draft or f["id"] == "MAP-READ-002"]
+    return deliver.update_record(rp, readings=rdg, findings=[f for f in doc.get("findings") or [] if not str(f.get("id", "")).startswith("MAP-READ-")] + new)
 
 
 def measure_picture(picture: Path, svg: Path | None) -> dict:
@@ -2842,14 +3478,15 @@ def readings(picture: Path, svg: Path | None, off: set, m: dict | None = None) -
     return L
 
 
-def cold_packet(job: dict, pictures: list[Path]) -> dict | None:
-    """The cold read's prompt for a fresh agent: the pictures and five questions, and nothing about what the map is meant to say."""
+def cold_packet(job: dict, pictures: list[Path], label: str | None = None) -> dict | None:
+    """The cold read's prompt for a fresh agent: the pictures and five questions, and nothing about what the map is meant to say.
+    5.24.0 (audit RM-07): `label` names the folder of a made deliverable's packet (make-<kind>-<n>) beside the drafts' (draft-<n>)."""
     try:
         import shutil
 
         import map_evaluate as me
         n = len(job.get("drafts") or []) + 1
-        od = job_dir(job["id"]) / "cold" / f"draft-{n}"
+        od = job_dir(job["id"]) / "cold" / (label or f"draft-{n}")
         (od / "cold").mkdir(parents=True, exist_ok=True)
         (od / "reads").mkdir(parents=True, exist_ok=True)
         frames = []
@@ -2898,19 +3535,45 @@ ATLAS_DRAFT_PAGES = 2
 
 
 def atlas_args_of(job: dict, a) -> list[str]:
-    """5.22.0: an atlas's --by, --layer and --field from this command, else the ones the job kept from the last draft or build."""
+    """5.22.0: an atlas's --by, --layer and --field from this command, else the ones the job kept from the last draft or build.
+    5.24.0 (spec one-contract W2; audit RM-20): and every atlas.py option after `--` on the gmap.py line (--mode focus, --values, --unit,
+    --cumulative, --animate, --no-index, ...), kept the same way, so the road reaches the whole atlas and not three of its options."""
     got = [x for k, v in (("--by", getattr(a, "by", None)), ("--layer", getattr(a, "atlas_layer", None)), ("--field", getattr(a, "field", None)))
            if v for x in (k, v)]
     if got and getattr(a, "contact_sheet", False):          # 5.23.4 (run day 10, item 30): the contact sheet from the road, not only the pipeline
         got.append("--contact-sheet")
     if got:
         job["atlas_args"] = got
-    return list(job.get("atlas_args") or [])
+    rest = [str(x) for x in getattr(a, "rest", None) or []]
+    if rest:
+        job["atlas_more"] = rest
+    return list(job.get("atlas_args") or []) + list(job.get("atlas_more") or [])
+
+
+def _mark_draft_record(res: dict | None) -> None:
+    """A draft built in its own folder by a builder that has no draft mode (a page, a sheet, an atlas) writes its record under the finished
+    name; it is kept as `<stem>_draft.result.json` with `draft: true`, so nothing takes it for a finished build's record (audit REC-06)."""
+    rp = Path(str((res or {}).get("_result_path") or ""))
+    if not rp.name.endswith(".result.json") or rp.name.endswith("_draft.result.json") or not rp.is_file():
+        return
+    doc = deliver.read_record(rp)
+    if doc is None:
+        return
+    doc["draft"] = True
+    new = rp.with_name(rp.name[: -len(".result.json")] + "_draft.result.json")
+    try:
+        new.write_text(json.dumps(doc, indent=2, default=str), encoding="utf-8")
+        rp.unlink()
+        res["_result_path"] = str(new)
+        res["draft"] = True
+    except OSError:
+        pass
 
 
 def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, str]:
     """5.22.0 (run day 8 TODO): an atlas's draft is its first pages as pictures (atlas.py plan, then build --values of the first
-    ATLAS_DRAFT_PAGES, PNG) in out/draft-atlas, not the print map's draft of the whole MapSpec."""
+    ATLAS_DRAFT_PAGES, PNG) in out/draft-atlas, not the print map's draft of the whole MapSpec.
+    5.24.0 (spec one-contract W2; audit RM-01): the pages are drawn as PNG and SVG, so the first page is measured with its own SVG."""
     spec = Path(job["spec"])
     env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"]}
     args = list(atlas_args)
@@ -2926,8 +3589,20 @@ def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, st
         vals = [str(v) for v in plan.get("values") or []][:ATLAS_DRAFT_PAGES]
         if vals:
             args += ["--values", ",".join(vals)]
-    code, res, digest = _run_atlas(spec, spec.parent / "out" / "draft-atlas", env, "png", args)
+    code, res, digest = _run_atlas(spec, spec.parent / "out" / "draft-atlas", env, "png,svg", args, draft=True)
+    _mark_draft_record(res)
     return code, res, f"atlas draft: the first {ATLAS_DRAFT_PAGES} page(s) as pictures\n" + digest
+
+
+def _fresh_draft_svg(job: dict) -> Path:
+    """The job's draft SVG (build_map --draft, and a sheet, write it there): taken away before each draft, so a sheet's draft is never measured
+    with an earlier print draft's SVG (audit RM-14)."""
+    p = job_dir(job["id"]) / "draft.svg"
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return p
 
 
 def cmd_draft(a) -> int:
@@ -2942,15 +3617,26 @@ def cmd_draft(a) -> int:
         save(job)
         out(pl)
         return gc.EXIT_SERVICE
+    if getattr(a, "rest", None) and kind != "atlas":
+        pl = pl + [f"  note: what follows -- is for an atlas (atlas.py); {_a(kind_words(kind))} takes none, so it was left out"]
+    draft_svg = _fresh_draft_svg(job)
+    out_root = Path(job["spec"]).parent / "out"
+    stand_in = None
+    # 5.24.0 (spec one-contract W2; audit RM-01, RM-02, RM-14, REC-06): every main kind is drafted as itself and pictured: a page at its default
+    # view in a browser (the print draft of the same MapSpec stands in when no browser can open it, and the draft says so), a sheet as PNG and
+    # SVG, an atlas as its first pages. A page and a sheet are drafted in their own folder (out/draft-web, out/draft-sheet), so a draft never
+    # replaces the finished files or their record.
     if kind == "atlas":
         code, res, digest = _draft_atlas(job, atlas_args_of(job, a))
     elif kind == "sheet":
-        code, res, digest = _run_build(job, ["--formats", "png"], kind="sheet")
+        code, res, digest = _run_build(job, ["--formats", "png,svg"], kind="sheet", out_dir=out_root / "draft-sheet")
+        _mark_draft_record(res)
     elif kind == "web":
-        code, res, digest = _run_build(job, ["--formats", "html"], kind="web")
+        code, res, digest = _run_build(job, ["--formats", "html"], kind="web", out_dir=out_root / "draft-web")
+        _mark_draft_record(res)
     else:
         code, res, digest = _run_build(job, ["--draft"])
-    L = pl + ([f"Drafted as {'an' if KIND_WORDS[kind][0] in 'aeiou' else 'a'} {KIND_WORDS[kind]}"] if kind != "map" else []) + [digest]
+    L = pl + ([f"Drafted as {_a(kind_words(kind))}"] if kind != "map" else []) + [digest]
     rec = {"at": now(), "exit": code, "blocked": bool((res or {}).get("blocked")), **({"kind": kind} if kind != "map" else {})}
     if res is None:
         job["drafts"].append(rec)
@@ -2958,30 +3644,59 @@ def cmd_draft(a) -> int:
         out(L)
         return code or gc.EXIT_RUNTIME
     rec["deviations"] = (res.get("deviations") or {}).get("counts")
-    rec["reverted"] = [r["key"] for r in (res.get("deviations") or {}).get("reverted") or []]
+    rec["reverted"] = [r["key"] for r in (res.get("deviations") or {}).get("reverted") or [] if isinstance(r, dict)]
+    if res.get("_result_path"):
+        rec["result"] = res["_result_path"]
     files = [Path(f) for f in res.get("files") or []]
-    pic = next((f for f in files if f.name.endswith("_draft.png")), None) or next((f for f in files if f.suffix == ".png" and "_mute" not in f.name), None)
-    mute = next((f for f in files if f.name.endswith("_mute.png")), None)
-    if pic is None:
-        stem = res.get("stem")
-        cand = sorted((Path(job["spec"]).parent / "out").glob(f"{stem}*_draft.png")) if stem else []
-        pic = cand[-1] if cand else None
-        mute = mute or next(iter(sorted((Path(job["spec"]).parent / "out").glob(f"{stem}*_mute.png"))), None) if stem else mute
-    if pic is not None and pic.is_file():
-        off = policy.applicability(policy._norm_keys(gc.load_mapspec(Path(job["spec"]))))["readings_off"]
+    shots = job_dir(job["id"]) / "shots" / f"draft-{len(job.get('drafts') or []) + 1}"
+    mute = None
+    if kind == "map":
+        pic_ = next((f for f in files if f.name.endswith("_draft.png")), None) or next((f for f in files if f.suffix == ".png" and "_mute" not in f.name), None)
+        mute = next((f for f in files if f.name.endswith("_mute.png")), None)
+        if pic_ is None:
+            stem = res.get("stem")
+            cand = sorted(out_root.glob(f"{stem}*_draft.png")) if stem else []
+            pic_ = cand[-1] if cand else None
+            mute = mute or next(iter(sorted(out_root.glob(f"{stem}*_mute.png"))), None) if stem else mute
+        pic = {"picture": pic_, "svg": draft_svg if draft_svg.is_file() else None} if pic_ is not None and pic_.is_file() else \
+            {"picture": None, "why": "the draft wrote no picture"}
+    else:
+        pic = picture_of(job, kind, files, res.get("stem"), shots)
+        if kind == "sheet" and pic.get("picture") is not None and draft_svg.is_file():
+            pic["svg"] = draft_svg                          # the sheet's own SVG, written for this draft
+            pic.pop("partial", None)
+        if kind == "web" and pic.get("picture") is None and not res.get("blocked"):
+            # no browser here: the print draft of the same MapSpec stands in for the picture, the readings and the cold read
+            why = pic.get("why")
+            sc, sres, _sd = _run_build(job, ["--draft", "--formats", "png"])
+            sfiles = [Path(f) for f in (sres or {}).get("files") or []]
+            sp = next((f for f in sfiles if f.name.endswith("_draft.png") and f.is_file()), None)
+            if sp is not None:
+                stand_in = why
+                pic = {"picture": sp, "svg": draft_svg if draft_svg.is_file() else None,
+                       "partial": f"the page could not be pictured here ({why}); these are the readings of the print draft of the same MapSpec, not of the page"}
+                mute = next((f for f in sfiles if f.name.endswith("_mute.png") and f.is_file()), None)
+                L += ["", f"The page could not be opened in a browser here ({why}). The print draft of the same MapSpec stands in for its picture, "
+                      "its readings and its cold read; they are the map's, not the page's."]
+    if pic.get("picture") is not None:
         try:
-            mm = measure_picture(pic, job_dir(job["id"]) / "draft.svg")
-            rl = readings(pic, None, off, mm)
-            vals = reading_values(mm)
-            rec["readings"] = {"values": vals, "flags": reading_flags(vals)}
-            if rec["readings"]["flags"]:
-                rl.append("  past its line: " + "; ".join(rec["readings"]["flags"]))
+            rdg, rl = measure_readings(job, kind if not stand_in else "map", pic)
+            if stand_in:
+                rdg["stand_in"] = "print draft"
+            rec["readings"] = rdg
+            if rdg["flags"]:
+                rl.append("  past its line: " + "; ".join(rdg["flags"]))
+            if rdg.get("partial"):
+                rl.append(f"  partial: {rdg['partial']}")
+            if rec.get("result"):
+                _put_readings(rec["result"], rdg, draft=True)
         except Exception as ex:  # noqa: BLE001 - readings are a help
             rl = [f"  the readings could not be made ({type(ex).__name__})"]
+        pic_p = Path(pic["picture"])
         L += ["", "Readings (measurements of this draft, not grades)"] + (rl or ["  none could be made from this picture"])
-        rec["picture"] = str(pic)
-        rec["picture_sha"] = sha = picture_sha(pic)
-        L += ["", f"Look at: {pic}" + (f"  and  {mute}" if mute else "")]
+        rec["picture"] = str(pic_p)
+        rec["picture_sha"] = sha = picture_sha(pic_p)
+        L += ["", f"Look at: {pic_p}" + (f"  and  {mute}" if mute else "")]
         # 5.5.0 (E-01): the cold read is made on the draft about to be built. A new picture gets a new packet; a cold read of an
         # earlier picture is marked stale (it used to be made once, on draft 1, and never again).
         prev = last_cold_packet(job)
@@ -2990,7 +3705,7 @@ def cmd_draft(a) -> int:
             job["cold_read"]["stale"] = True
             L += ["", "The cold read came back for an earlier draft; this picture has changed since, so that read is stale."]
         if (not a.no_cold and (prev is None or changed)) or a.cold:
-            pk = cold_packet(job, [p for p in (pic, mute) if p is not None and p.is_file()][:1])
+            pk = cold_packet(job, [p for p in (pic_p, mute) if p is not None and p.is_file()][:1])
             if pk:
                 rec["cold_asked"] = True
                 rec["cold"] = pk
@@ -2999,24 +3714,21 @@ def cmd_draft(a) -> int:
                       "  Never answer it yourself and never tell that agent what the map is about. Then:",
                       f'  gmap.py cold --answer "{pk["answer"]}"',
                       "  With no way to start a fresh agent here, say so: gmap.py cold --none"]
+    elif not rec["blocked"]:
+        # 5.24.0 (audit RM-02): a draft with nothing to look at said nothing about it
+        L += ["", f"No picture of this draft could be made ({pic.get('why')}): it has no readings and no cold-read packet. "
+              "Look at the files themselves before you build."]
     job["drafts"].append(rec)
     log(job, "draft", "a draft was built", blocked=rec["blocked"])
-    history_line(job, "draft", rec)
+    history_line(job, "draft", {**rec, "kind": kind})
     save(job)
-    out(L + next_lines("build"))
+    out(L + next_lines(_next_step(kind, "draft"), kind=kind))
     return code
 
 
-def cmd_cold(a) -> int:
-    job = load(a.job)
-    msg = spec_message(job)
-    if a.none:
-        job["cold_read"] = {"made": False, "why": "no fresh agent could be started in this session", "at": now()}
-        log(job, "draft", "no cold read was made")
-        save(job)
-        out(["no cold read made (recorded). The map trace's graded read, after the map is finished, still gives one."])
-        return gc.EXIT_OK
-    said = a.text
+def _cold_said(a) -> tuple[str | None, str | None]:
+    """The reader's answer from --answer FILE (the fresh agent's JSON) or --text: (what they said the map tells, the outcome they saw)."""
+    said, outcome = a.text, None
     if a.answer:
         try:
             doc = json.loads(Path(a.answer).read_text(encoding="utf-8"))
@@ -3025,10 +3737,53 @@ def cmd_cold(a) -> int:
         said = next((str(doc[k]) for k in ("telling", "tells", "says", "message", "q1", "1") if isinstance(doc, dict) and doc.get(k)), None) or \
             (str(next(iter(doc.values()))) if isinstance(doc, dict) and doc else None)
         outcome = doc.get("outcome") if isinstance(doc, dict) else None
-    else:
-        outcome = None
     if not said:
         raise JobError('give the reader\'s answer: --answer FILE (the agent\'s JSON) or --text "what they said the map tells"')
+    return said, outcome
+
+
+def _cold_of(job: dict, kind: str, a) -> int:
+    """5.24.0 (spec one-contract W2; audit RM-07): the cold read of a deliverable made from the map (a video's poster, a deck's slide, a
+    carousel's panels), kept on that deliverable's own entry, never in place of the map's."""
+    b = next((x for x in reversed(job.get("builds") or []) if str(x.get("kind")) == kind and not _is_main(x)), None)
+    if b is None:
+        raise JobError(f"no {kind_words(kind)} has been made in this job: gmap.py make {kind}")
+    if a.none:
+        b["cold_read"] = {"made": False, "why": "no fresh agent could be started in this session", "at": now()}
+        log(job, "make", f"no cold read of the {kind_words(kind)} was made", kind=kind)
+        save(job)
+        out([f"no cold read of the {kind_words(kind)} made (recorded). The grade step (gmap.py grade --of {kind}) still reads it cold first."])
+        return gc.EXIT_OK
+    if not isinstance(b.get("cold"), dict):
+        raise JobError(f"the last {kind_words(kind)} has no cold-read packet (its kind has none, or no picture could be made): gmap.py grade --of {kind}")
+    said, outcome = _cold_said(a)
+    msg = spec_message(job)
+    share = len({w for w in re.findall(r"[a-z0-9]{4,}", msg.lower())} & {w for w in re.findall(r"[a-z0-9]{4,}", said.lower())}) / \
+        max(1, len({w for w in re.findall(r"[a-z0-9]{4,}", msg.lower())}))
+    b["cold_read"] = {"made": True, "said": said[:600], "outcome_seen": outcome, "shared_words": round(share, 2), "at": now(),
+                      "picture_sha": b["cold"].get("picture_sha"), "message": msg[:400]}
+    log(job, "make", f"the cold read of the {kind_words(kind)} came back", kind=kind)
+    save(job)
+    L = [f"A stranger says the {kind_words(kind)} tells:", f"  {said[:400]}", "The message is:", f"  {msg}",
+         f"  words of the message the stranger used: {round(100 * share)}%" + (f"; they took it to be for: {outcome}" if outcome else ""),
+         f"If the two say different things, the {kind_words(kind)} is not showing the map's message: change what it shows (not the words), "
+         f"then gmap.py make {kind} again."]
+    out(L + next_lines(_next_step(kind, "make"), kind=kind))
+    return gc.EXIT_OK
+
+
+def cmd_cold(a) -> int:
+    job = load(a.job)
+    if getattr(a, "of", None):
+        return _cold_of(job, a.of, a)
+    msg = spec_message(job)
+    if a.none:
+        job["cold_read"] = {"made": False, "why": "no fresh agent could be started in this session", "at": now()}
+        log(job, "draft", "no cold read was made")
+        save(job)
+        out(["no cold read made (recorded). The grade step (gmap.py grade) starts with a cold read of the finished map by a fresh agent."])
+        return gc.EXIT_OK
+    said, outcome = _cold_said(a)
     a_w = {w for w in re.findall(r"[a-z0-9]{4,}", msg.lower())}
     b_w = {w for w in re.findall(r"[a-z0-9]{4,}", said.lower())}
     share = len(a_w & b_w) / max(1, len(a_w))
@@ -3041,7 +3796,8 @@ def cmd_cold(a) -> int:
          f"  words of the message the stranger used: {round(100 * share)}%" + (f"; they took it to be for: {outcome}" if outcome else ""),
          "If the two say different things, the map is not showing its message: change the frame, the emphasis or the key (not the words), draft again.",
          "If they agree, build."]
-    out(L + next_lines("build"))
+    # 5.24.0 (audit RM-12): the build named next is the kind the last draft was (an atlas draft is followed by an atlas build)
+    out(L + next_lines("build", kind=((job.get("drafts") or [{}])[-1] or {}).get("kind")))
     return gc.EXIT_OK
 
 
@@ -3056,41 +3812,50 @@ def cmd_build(a) -> int:
         save(job)
         out(pl)
         return gc.EXIT_SERVICE
+    if getattr(a, "rest", None) and kind != "atlas":
+        pl = pl + [f"  note: what follows -- is for an atlas (atlas.py); {_a(kind_words(kind))} takes none, so it was left out"]
     atlas_args = atlas_args_of(job, a)                     # 5.22.0: kept from the draft when the build names none
     code, res, digest = _run_build(job, ["--formats", a.formats] + (["--strict"] if a.strict else []) + (["--px", a.px] if getattr(a, "px", None) else []),
                                    kind=kind, atlas_args=atlas_args)
-    L = pl + ([f"Built as {'an' if KIND_WORDS[kind][0] in 'aeiou' else 'a'} {KIND_WORDS[kind]} on the road (the standing rules enforced)"] if kind != "map" else []) + [digest]
-    if cold_is_stale(job):           # 5.5.0: said, not refused; the evaluation stays observe only
+    L = pl + ([f"Built as {_a(kind_words(kind))} on the road (the standing rules enforced)"] if kind != "map" else []) + [digest]
+    if cold_is_stale(job):           # 5.5.0: said, not refused; the grade step reads the finished map cold before it is handed over
         L += ["", "WARN the cold read is stale: it read an earlier draft. gmap.py draft --cold makes a packet for the latest picture."]
     rec = {"at": now(), "exit": code, "formats": a.formats, "kind": kind}
     if res is not None:
         dev = res.get("deviations") or {}
-        rec.update(files=res.get("files") or [], blocked=bool(res.get("blocked")), deviations=dev.get("counts"), reverted=[r["key"] for r in dev.get("reverted") or []],
+        rec.update(files=res.get("files") or [], blocked=bool(res.get("blocked")), deviations=dev.get("counts"),
+                   reverted=[r["key"] for r in dev.get("reverted") or [] if isinstance(r, dict)],
                    stem=res.get("stem"), not_applicable=(res.get("not_applicable") or {}).get("count", 0))
+        # 5.24.0 (spec one-contract W2; audit RM-04, REC-02): the build keeps where its record is, so the grade writes its verdict there whatever
+        # the files are (it was found only through a `.png` name)
+        if res.get("_result_path"):
+            rec["result"] = res["_result_path"]
         rec["changed_since_compose"] = spec_changes(job)[:60] if kind != "atlas" else []
         if rec["changed_since_compose"]:
             L += ["", f"Changed by hand since compose ({len(rec['changed_since_compose'])}): " + ", ".join(rec["changed_since_compose"][:12])
                   + (" ..." if len(rec["changed_since_compose"]) > 12 else "")]
         note_usage(job)
-        # 5.20.0 (audit C1): the final map is measured as the draft was, and the readings go in the job and the result file
-        png = next((Path(f) for f in rec["files"] if str(f).lower().endswith(".png") and "_draft" not in str(f) and "_mute" not in str(f)), None)
-        if png is not None and png.is_file():
-            try:
-                svg = next((Path(f) for f in rec["files"] if str(f).lower().endswith(".svg")), None)
-                vals = reading_values(measure_picture(png, svg))
-                rec["readings"] = {"values": vals, "flags": reading_flags(vals), "picture": str(png)}
-                if rec["readings"]["flags"]:
-                    L += ["", "Readings of the finished map past their line: " + "; ".join(rec["readings"]["flags"])]
-                rp = res.get("_result_path")
-                if rp and Path(rp).is_file():
-                    doc = json.loads(Path(rp).read_text(encoding="utf-8"))
-                    doc["readings"] = rec["readings"]
+        # 5.20.0 (audit C1): the final map is measured as the draft was, and the readings go in the job and the result file.
+        # 5.24.0 (spec one-contract W2; audit RM-02, RM-13, RM-17, REC-05): every kind with a picture is measured: an SVG-only or PDF-only map is
+        # drawn for measuring, a page from its default view, an atlas from its first page; a PNG variant (transparent, social) is never the
+        # map's picture. Readings from a picture alone are partial, and the record says which (MAP-READ-002).
+        if rec["files"]:
+            pic = picture_of(job, kind, rec["files"], rec.get("stem"), job_dir(job["id"]) / "shots" / f"build-{len(job.get('builds') or []) + 1}")
+            if pic.get("picture") is not None:
+                try:
+                    rdg, _rl = measure_readings(job, kind, pic)
+                    rec["readings"] = rdg
+                    if rdg["flags"]:
+                        L += ["", "Readings of the finished map past their line: " + "; ".join(rdg["flags"])]
+                    if rdg.get("partial"):
+                        L += ["", f"Readings are partial for {_a(kind_words(kind))}: {rdg['partial']}"]
                     # 5.20.0 (audit C2): a reading past its line is a finding of the map, WARN (never a BLOCK: the lines are not calibrated yet)
-                    doc["findings"] = [f for f in doc.get("findings") or [] if not str(f.get("id", "")).startswith("MAP-READ-")] + [
-                        {"id": "MAP-READ-001", "severity": "WARN", "message": f"a reading of the finished map is past its line: {fl}"} for fl in rec["readings"]["flags"]]
-                    Path(rp).write_text(json.dumps(doc, indent=2, default=str), encoding="utf-8")
-            except Exception as ex:  # noqa: BLE001 - readings are a help
-                rec["readings"] = {"error": type(ex).__name__}
+                    if rec.get("result") and not _put_readings(rec["result"], rdg):
+                        L += [f"  (the readings could not be written into {rel(rec['result'])})"]
+                except Exception as ex:  # noqa: BLE001 - readings are a help
+                    rec["readings"] = {"error": type(ex).__name__}
+            else:
+                L += ["", f"No readings of this {kind_words(kind)}: {pic.get('why')}"]
     job["builds"].append(rec)
     log(job, "build", "the map was built", blocked=rec.get("blocked"))
     history_line(job, "build", rec)
@@ -3099,33 +3864,180 @@ def cmd_build(a) -> int:
         L += [""] + road_lines(road_of(job))
     if res is None or res.get("blocked") or code not in (0, None):
         # 5.20.1 (run day 3, item 7): a build that stopped is fixed and built again; the grade step comes after a finished map
-        out(L + ["", "Next", "Fix the MapSpec for the finding above (a BLOCK is a rule the map breaks), then: gmap.py build"])
+        out(L + ["", "Next", f"Fix the MapSpec for the finding above (a BLOCK is a rule the map breaks), then: {_build_command(job, kind)}"])
         return code
-    out(L + next_lines("grade"))
+    out(L + next_lines(_next_step(kind, "build"), kind=kind))
     return code
 
 
 # ---------------------------------------------------------------------------------------------------------------- 5.20.0: the grade gate
-def _q(job: dict) -> dict:
-    q = job.setdefault("quality", {})
+def _q(job: dict, key: str | None = None) -> dict:
+    """The grade's state for the job's main deliverable (job["quality"]), or for a deliverable made from it (job["quality_of"][key]): each keeps
+    its own runs, verdict and repairs (5.24.0, spec one-contract W2: a graded video used to overwrite the map's verdict, RM-05)."""
+    q = job.setdefault("quality", {}) if key is None else job.setdefault("quality_of", {}).setdefault(key, {})
     for k, v in (("runs", []), ("repairs", []), ("pending", []), ("backlog", [])):
         q.setdefault(k, v)
     return q
 
 
-def _gate_files(job: dict) -> tuple[list[str], str | None]:
-    """The latest unblocked build's picture and its SVG, and the picture's hash (a gate run belongs to one picture)."""
-    b = next((x for x in reversed(job.get("builds") or []) if not x.get("blocked") and x.get("exit") in (0, None) and x.get("files") and x.get("kind") != "video"), None)
+def _is_main(b: dict) -> bool:
+    """A build of the job's main deliverable by gmap.py build (a print map, a page, a sheet, an atlas), never one made or recorded from it."""
+    return (str(b.get("kind") or "map") in BUILD_KINDS or str(b.get("kind")) in ("cube", "polyhedral")) and not b.get("tool") \
+        and b.get("via") in (None, "build")
+
+
+def _usable(b: dict) -> bool:
+    return b.get("blocked") is not True and b.get("exit") in (0, None) and bool(b.get("files"))
+
+
+def _q_key(b: dict | None) -> str | None:
+    """The key a made deliverable's grade is kept under: its kind and stem (None for the main deliverable)."""
+    if not b or _is_main(b):
+        return None
+    stem = b.get("stem") or (Path(str((b.get("files") or ["x"])[0])).stem)
+    return f"{b.get('kind')}:{stem}"
+
+
+def _graded_build(job: dict, of: str | None = None) -> tuple[int | None, dict | None, str | None]:
+    """The build the grade is for: the main deliverable's last finished, unblocked build (5.24.0, audit RM-05: never a video recorded after it),
+    or with `of` the last made deliverable of that kind (`video.tour`, or `video` for any video) or the build that holds that file.
+    -> (its 1-based index in job["builds"], the build, why there is none)."""
+    builds = job.get("builds") or []
+    if not of:
+        for i in range(len(builds) - 1, -1, -1):
+            if _is_main(builds[i]) and _usable(builds[i]):
+                return i + 1, builds[i], None
+        return None, None, "there is no finished, unblocked build to grade: gmap.py build first"
+    try:
+        kinds_ = set(deliver.kinds())
+    except Exception:  # noqa: BLE001
+        kinds_ = set(BUILD_KINDS)
+    if of in kinds_ or any(k.startswith(of + ".") for k in kinds_):
+        for i in range(len(builds) - 1, -1, -1):
+            k = str(builds[i].get("kind") or "map")
+            if (k == of or k.startswith(of + ".")) and _usable(builds[i]):
+                return i + 1, builds[i], None
+        return None, None, (f"the job has no finished {kind_words(of)} to grade: " + (f"gmap.py make {of}" if of in MADE_KINDS else
+                                                                                        f"gmap.py build --as {of}" if of in BUILD_KINDS else "gmap.py make <kind>"))
+    p = Path(of).expanduser()
+    want = str(p.resolve()) if p.exists() else None
+    for i in range(len(builds) - 1, -1, -1):
+        for f in builds[i].get("files") or []:
+            if (want and str(Path(str(f)).resolve()) == want) or Path(str(f)).name == p.name:
+                return i + 1, builds[i], None
+    if p.is_file():
+        return None, None, f"{of} is not a deliverable of this job yet: gmap.py record {of} --kind <kind> records it, then grade it"
+    return None, None, f"--of takes a kind ({', '.join(MADE_KINDS[:4])}, ...) or a file of the job; '{of}' is neither"
+
+
+def _gate_files(job: dict, of: str | None = None) -> tuple[list[str], str | None, int | None]:
+    """The files the gate is handed for the build being graded, their hash and the build's index (a gate run belongs to one picture and one
+    build). 5.21.7: a page (.html) is graded from its default views. 5.24.0 (spec one-contract W2; audit RUB-01, RM-13, REC-03, REC-05): by kind,
+    from the registry's `grade.from`: a PNG with its SVG, an SVG alone, a PDF, one .html page, an atlas's combined PDF, a video, a carousel's
+    panels; every picture has a hash (an SVG-only build hashes its SVG)."""
+    idx, b, _why = _graded_build(job, of)
     if b is None:
-        return [], None
-    fs = [str(f) for f in b["files"] if Path(f).suffix.lower() in (".png", ".svg") and Path(f).is_file()]
-    png = next((f for f in fs if f.lower().endswith(".png")), None)
+        return [], None, None
+    fs = _gate_pick(str(b.get("kind") or "map"), b.get("files") or [], b.get("stem"))
+    return fs, _files_sha(fs), idx
+
+
+def _gate_pick(kind: str, files: list, stem: str | None) -> list[str]:
+    gs = _stage(kind, "grade")
+    if isinstance(gs, dict) and "na" in gs:
+        return []
+    fr = [str(x).lower() for x in ((gs or {}).get("from") if isinstance(gs, dict) else None) or ["png", "svg", "pdf"]]
+    fs: list[Path] = []
+    for f in files or []:
+        p = Path(str(f))
+        fs += sorted(x for x in p.rglob("*") if x.is_file()) if p.is_dir() else ([p] if p.is_file() else [])
+    for t in fr:
+        if t in ("png", "svg"):
+            if fr == ["png"] and _medium(kind) == "social":        # a carousel: its panels in order, one sequence
+                got = sorted(f for f in fs if f.suffix.lower() == ".png" and not deliver.is_variant(f))
+            else:
+                got = [x for x in (_main_file(fs, stem, ".png") if "png" in fr else None, _main_file(fs, stem, ".svg") if "svg" in fr else None) if x]
+            if got:
+                return [str(x) for x in got]
+        elif t == "pdf":
+            pdfs = [f for f in fs if f.suffix.lower() == ".pdf" and f.parent.parent.name != "maps" and not deliver.is_variant(f)]
+            pdf = (next((f for f in pdfs if f.stem == f.parent.name), None) or next(iter(pdfs), None)) if kind == "atlas" else _main_file(fs, stem, ".pdf")
+            if pdf is not None:
+                return [str(pdf)]
+        elif t in ("html", "htm"):
+            page = next((f for f in fs if f.suffix.lower() in (".html", ".htm")), None)
+            if page is not None:
+                return [str(page)]
+        elif t in ("mp4", "video"):
+            vids = [f for f in fs if f.suffix.lower() in deliver.VIDEO_EXT and "_draft" not in f.stem]
+            vid = next((f for f in vids if f.suffix.lower() == ".mp4"), None) or next(iter(vids), None)
+            if vid is not None:
+                return [str(vid)]
+    return []
+
+
+def _files_sha(fs: list) -> str | None:
+    """The hash a gate run is keyed by: the first file's (the PNG of a PNG and its SVG, an SVG alone, the PDF, the page, the video), or of a
+    carousel's panels together."""
     if not fs:
-        # 5.21.7 (run day 8, items 22-24): a page build was never graded ("no finished, unblocked build"); the page is graded from its
-        # default views at desktop and phone size, as map-evaluate takes them
-        fs = [str(f) for f in b["files"] if Path(f).suffix.lower() in (".html", ".htm") and Path(f).is_file()][:1]
-        return fs, picture_sha(Path(fs[0])) if fs else None
-    return fs, picture_sha(Path(png)) if png else None
+        return None
+    if len(fs) <= 2:
+        return picture_sha(Path(fs[0]))
+    return hashlib.sha256("".join(picture_sha(Path(f)) or "" for f in fs).encode()).hexdigest()[:16]
+
+
+def _record_for(b: dict | None) -> Path | None:
+    """A build's own result record: the path the build kept, else deliver.record_path of its files."""
+    if not b:
+        return None
+    rp = b.get("result")
+    if rp and Path(str(rp)).is_file():
+        return Path(str(rp))
+    for f in b.get("files") or []:
+        got = own_record(f)
+        if got is not None:
+            return got
+    return None
+
+
+def _quality_block(q: dict, run: dict | None = None) -> dict:
+    """The `quality` block of a result record (schemas/result.schema.json)."""
+    graded = q.get("graded") is not False and bool(q.get("shipped"))
+    sh = q.get("shipped") or {}
+    return {"graded": graded, "why_not": None if graded else (q.get("why_not") or q.get("stop")), "floor_met": sh.get("floor_met") if graded else None,
+            "first_run": q.get("first_run"), "shipped": q.get("shipped"), "stop": q.get("stop"), "statement": q.get("statement"),
+            "repairs": q.get("repairs"), "graded_reads": sum(int(r.get("reads") or 0) for r in q.get("runs") or []),
+            "picture_sha": (run or {}).get("picture_sha"), "rubric_version": sh.get("rubric_version")}
+
+
+WHY_NOT = {"agent": "no fresh agent could be started in this session", "chromium": "the page could not be opened in a browser here (no Chromium)",
+           "ffmpeg": "the video's frames could not be read here (no ffmpeg)"}
+
+
+def _repair_check(job: dict, criterion: str, lever: str, full: str) -> None:
+    """5.24.0 (spec one-contract W2; audit RUB-02, RUB-03): `gmap.py set ... --repair C` is a repair only when the last grade put C below the
+    floor and the key is one of C's free levers (repair_plan); a lever that is a block (style, basemap, labels) takes its sub-keys. With no
+    verdict, or after "floor met", every key used to pass and was counted a repair, never put back."""
+    crit = str(criterion or "").strip().upper()
+    qs = [q for q in [job.get("quality") or {}] + list((job.get("quality_of") or {}).values()) if isinstance(q, dict) and q.get("levers")]
+    if not qs:
+        raise JobError("--repair is for a map below the quality floor, and no grade of this job has named a repair (gmap.py grade names the "
+                       "criteria and their levers). A default changed on the person's word: gmap.py set KEY=VALUE --asked \"<their words>\"")
+
+    def covers(lv: str, key: str) -> bool:
+        return key == lv or key.startswith(lv + ".")
+    lows = [x for q in qs for x in q.get("low") or []]
+    if not lows:                                        # a verdict recorded before 5.24.0 kept the levers only
+        if not any(covers(lv, k) for q in qs for lv in q["levers"] for k in (lever, full)):
+            raise JobError(f"{lever} is not a lever of the criteria below the floor ({', '.join(sorted({x for q in qs for x in q['levers']}))}): gmap.py grade lists them")
+        return
+    hit = [x for x in lows if str(x.get("criterion")).upper() == crit]
+    if not hit:
+        raise JobError(f"{crit} is not a criterion below the floor in the last grade (below it: {', '.join(sorted({str(x.get('criterion')) for x in lows}))}); "
+                       "a repair names the criterion it is for")
+    free = [lv for x in hit for lv in x.get("free") or []]
+    if not any(covers(lv, k) for lv in free for k in (lever, full)):
+        raise JobError(f"{lever} is not a lever of {crit} ({', '.join(free) or 'none is free'}): gmap.py grade lists them")
 
 
 def _verdict_lines(v: dict) -> list[str]:
@@ -3165,32 +4077,70 @@ def exhausted_statement(v: dict, plan: list[dict], why: str) -> str:
 
 def cmd_grade(a) -> int:
     """The quality gate before hand-over (owner decisions, 2026-12-02): fresh agents grade the finished map; below the floor it is
-    repaired through the levers no ask holds, at most twice, then ships, with a statement when the floor is still not met."""
+    repaired through the levers no ask holds, at most twice, then ships, with a statement when the floor is still not met.
+    5.24.0 (spec one-contract W2; audit RUB-01, RM-04, RM-05, RM-13, REC-02 to REC-05, RUB-18): every kind is graded from the files the registry
+    names, `--of` grades a deliverable made from the map, the verdict goes into that deliverable's own record whatever its file type, and
+    `--none --why` records why not for every kind."""
+    import inspect
+
     import map_evaluate as me
     job = load(a.job)
-    q = _q(job)
-    files, sha = _gate_files(job)
-    if not files:
-        raise JobError("there is no finished, unblocked build to grade: gmap.py build first")
+    of = getattr(a, "of", None)
+    idx, b, why_none = _graded_build(job, of)
+    kind = str((b or {}).get("kind") or (of if of in MADE_KINDS or of in BUILD_KINDS else None) or build_kind(job))
+    main = b is None and not of or (b is not None and _is_main(b))
+    key = None if main else (_q_key(b) or f"{kind}:")
+    q = _q(job, key)
+    if key:
+        q.update(kind=kind, stem=(b or {}).get("stem"))
+    words = "map" if main and kind == "map" else kind_words(kind)
     if a.none:
-        q.update(stop="not graded: no fresh agent could be started in this session", graded=False, at=now())
-        log(job, "grade", "no graded read was made")
+        why = WHY_NOT.get(str(getattr(a, "why", None) or ""), None) or q.get("refused") or WHY_NOT["agent"]
+        q.update(stop=f"not graded: {why}", graded=False, why_not=why, at=now())
+        rp = _record_for(b)
+        wrote = bool(rp) and deliver.update_record(rp, quality=_quality_block(q))
+        log(job, "grade", "no graded read was made", kind=kind)
+        history_line(job, "grade", {"at": now(), "exit": 0, "blocked": (b or {}).get("blocked"), "kind": kind, "stem": (b or {}).get("stem"),
+                                    "quality": {"graded": False, "why_not": why}})
         save(job)
-        out(["not graded (recorded): this session cannot start a fresh agent. Say so when the map is handed over; the map trace grades it later."])
+        L = [f"not graded (recorded): {why}. Say so when the {words} is handed over; the map trace grades it later."]
+        L += [f"  written into its record: {rel(rp)}"] if wrote else (["  (no finished build yet: recorded in the job only)"] if b is None else
+                                                                        ["  (it has no result record to write it into: recorded in the job only)"])
+        out(L + next_lines("review", kind=kind))
         return gc.EXIT_OK
+    if b is None:
+        raise JobError(why_none or "there is no finished, unblocked build to grade: gmap.py build first")
+    gs = _stage(kind, "grade")
+    if isinstance(gs, dict) and "na" in gs:
+        raise JobError(f"{_a(kind_words(kind))} is not graded ({gs['na']}); gmap.py grade --of {of or kind} --none --why agent records that it was not")
+    files = _gate_pick(kind, b.get("files") or [], b.get("stem"))
+    if not files:
+        fr = ", ".join(str(x) for x in (gs or {}).get("from") or []) if isinstance(gs, dict) else "pictures"
+        raise JobError(f"the gate cannot read any file of this {kind_words(kind)} ({', '.join(Path(str(f)).name for f in (b.get('files') or [])[:4])}; it "
+                       f"reads {fr}): gmap.py grade{' --of ' + of if of else ''} --none --why agent records that it was not graded")
+    sha = _files_sha(files)
     run = next((r for r in q["runs"] if r.get("picture_sha") == sha), None)
     L: list[str] = []
     if run is None:
         if q.get("stop") and q["runs"]:
-            L.append("this picture is new since the map was graded; it is graded again")
+            L.append(f"this picture is new since the {words} was graded; it is graded again")
             q.pop("stop", None)
+        # the brief's outcome and intent reach the gate when the evaluator takes them (the evaluator's `card`, 5.24.0)
+        card = {"outcome": job["brief"].get("outcome"), "intent": job["brief"].get("intent"), "message": spec_message(job), "kind": kind,
+                "medium": _medium(kind, job["brief"].get("template")), **({"secondary": job["brief"]["secondary"]} if job["brief"].get("secondary") else {})}
         try:
-            g = me.gate_start(job["id"], files, len(q["runs"]) + 1)
+            kw = {"card": card} if "card" in inspect.signature(me.gate_start).parameters else {}
+        except (TypeError, ValueError):
+            kw = {}
+        try:
+            g = me.gate_start(job["id"] if main else f"{job['id']}-{kind}", files, len(q["runs"]) + 1, **kw)
         except Exception as ex:  # noqa: BLE001 - the evaluator's own refusal (MAP-EVAL-009: no Chromium) is the answer; anything else is raised
             if getattr(ex, "fid", None) != "MAP-EVAL-009":
                 raise
+            q["refused"] = f"{ex}"[:300]
+            save(job)
             raise JobError(f"{ex.fid}: {ex}") from None
-        run = {"run": g["run"], "picture_sha": sha, "build": len(job.get("builds") or []), "at": now(), "state": "reads"}
+        run = {"run": g["run"], "picture_sha": sha, "build": idx, "kind": kind, "at": now(), "state": "reads"}
         q["runs"].append(run)
         save(job)
     if a.save:
@@ -3203,23 +4153,41 @@ def cmd_grade(a) -> int:
         L.append(f"saved {a.save}")
     v = me.gate_verdict(run["run"])
     run["state"] = v["state"]
+    ofs = f" --of {of}" if of else ""
     if v["state"] in ("reads", "more"):
         if v["state"] == "more":
             run["first_read"] = v["first_read"]
             L.append(f"First graded read: Effectiveness {v['first_read']['effectiveness']}, Craft {v['first_read']['craft']}. {v['why']}.")
-        L += ["", "Reads to make. Each by a NEW agent, given exactly this and nothing else (never answer one yourself, never say what the map is about):"]
+        L += ["", f"Reads to make. Each by a NEW agent, given exactly this and nothing else (never answer one yourself, never say what the {words} is about):"]
         for p in v["pending"][:3]:
             L.append(f'  {p["read"]}: "Read the file {p["prompt"]} and follow its instructions exactly. Do nothing else."')
-            L.append(f'     then: gmap.py grade --save {p["read"]} --answer "{p["answer"]}"')
+            L.append(f'     then: gmap.py grade{ofs} --save {p["read"]} --answer "{p["answer"]}"')
         if len(v["pending"]) > 3:
             L.append(f"  ... {len(v['pending']) - 3} more after these")
-        L.append("  The graded reads are written once the cold read is saved. With no way to start a fresh agent here: gmap.py grade --none")
+        L.append(f"  The graded reads are written once the cold read is saved. With no way to start a fresh agent here: gmap.py grade{ofs} --none")
         save(job)
         out(L)
+        return gc.EXIT_OK
+    rp = _record_for(b)
+    if v["state"] == "void":
+        # 5.24.0 (spec one-contract W2; audit RUB-10, the evaluator's `void` verdict): no criterion was scored, so the map is not graded; it was
+        # "exhausted ... held by an ask", which was not true, and the reads' findings were never shown
+        why = "the reads were void (no criterion was scored)"
+        q.update(stop=f"not graded: {why}", graded=False, why_not=why, at=now(), levers=[], low=[])
+        if rp:
+            deliver.update_record(rp, quality=_quality_block(q, run))
+        L += [f"not graded: {why}. The reads say:"] + [f"  {f.get('id')} {f.get('severity')}: {str(f.get('message') or '')[:200]}" for f in (v.get("findings") or [])[:8]]
+        L += ["  Start new reads (a NEW agent each), or record why it is not graded: gmap.py grade" + ofs + " --none --why agent"]
+        log(job, "grade", "the reads were void", kind=kind)
+        history_line(job, "grade", {"at": now(), "exit": 0, "blocked": False, "kind": kind, "stem": b.get("stem"), "quality": {"graded": False, "why_not": why}})
+        save(job)
+        out(L + next_lines("review", kind=kind))
         return gc.EXIT_OK
     # graded
     summary = {k: v.get(k) for k in ("effectiveness", "craft", "works", "caps", "reads", "floor_met", "target_met", "rubric_version")}
     run.update(summary)
+    q["graded"] = True
+    q.pop("why_not", None)
     if q.get("first_run") is None:
         q["first_run"] = dict(summary, first_read=v.get("first_read"))
     prev = next((r for r in reversed(q["runs"][:-1]) if r.get("state") == "graded"), None) if len(q["runs"]) > 1 else None
@@ -3230,11 +4198,12 @@ def cmd_grade(a) -> int:
             q["repairs"].append({**r, "gain": round(lo_now - lo_prev, 2), "run": run["run"]})
         q["pending"] = []
     q["shipped"] = summary
-    L += ["The map against the quality floor:"] + _verdict_lines(v)
+    L += [f"The {words} against the quality floor:"] + _verdict_lines(v)
     repairs_done = len({r["run"] for r in q["repairs"]})
     if v["floor_met"]:
         q["stop"] = "floor met"
         q["levers"] = []
+        q["low"] = []
         if not v["target_met"]:
             q["backlog"] = [{"criterion": c["criterion"], "score": c["score"], "components": c["components"]} for c in v["low"]]
             L.append("  It clears the floor and ships as it is (no polishing in the session). Below the target: "
@@ -3257,50 +4226,69 @@ def cmd_grade(a) -> int:
         if stop:
             q["stop"] = stop
             q["levers"] = []
+            q["low"] = []
             q["statement"] = exhausted_statement(v, plan, stop)
-            L += ["", "Exhausted. The map ships with this statement (say it when you hand the map over):", "  " + q["statement"]]
+            L += ["", f"Exhausted. The {words} ships with this statement (say it when you hand it over):", "  " + q["statement"]]
         else:
             q["levers"] = sorted({f for p in plan for f in p["free"]})
+            q["low"] = [{"criterion": p["criterion"], "free": p["free"]} for p in plan]          # 5.24.0 (audit RUB-02): what --repair may name
             q.pop("stop", None)
             L += ["", f"Below the floor: repair it before it ships (pass {repairs_done + 1} of at most {v['max_repairs']}). Change only these levers, "
                   "each with the criterion it is for, then build and grade again:"]
             for p in plan:
                 if not p["free"]:
                     continue
-                L.append(f"  {p['criterion']} {p['name']} ({p['score']}): " + ", ".join(p["free"]))
+                L.append(f"  {p['criterion']} {p['name']} ({p['score']}): " + ", ".join(p["free"])
+                         + (f"  (defaults that serve it: {', '.join(p['serves'][:3])})" if p.get("serves") else ""))      # 5.24.0 (RUB-20): serves: is read
                 for r_ in p.get("repairs")[:2]:
                     L.append(f"     a reader's repair note: {r_['text']}")
-            L += ["  gmap.py set <key>=<value> [--layer <id>] --repair <criterion>   then   gmap.py build   then   gmap.py grade",
+            L += [("  gmap.py set <key>=<value> [--layer <id>] --repair <criterion>   then   gmap.py build   then   gmap.py grade" if main else
+                   f"  gmap.py set <key>=<value> [--layer <id>] --repair <criterion>   then   gmap.py build, gmap.py make {kind}   then   gmap.py grade --of {kind}"),
                   "  Never change a key an ask holds. A new picture gets new fresh reads; the agent that builds never grades."]
-    # the result file carries the verdict, so the hand-off check and the person see it
-    try:
-        b = (job.get("builds") or [])[run["build"] - 1]
-        rp = next((Path(f).with_name(Path(f).name.split(".")[0] + ".result.json") for f in b.get("files") or [] if str(f).endswith(".png")), None)
-        if rp and rp.is_file():
-            doc = json.loads(rp.read_text(encoding="utf-8"))
-            doc["quality"] = {"first_run": q.get("first_run"), "shipped": q.get("shipped"), "stop": q.get("stop"), "statement": q.get("statement"),
-                              "repairs": q.get("repairs"), "graded_reads": sum(int(r.get("reads") or 0) for r in q["runs"])}
-            rp.write_text(json.dumps(doc, indent=2, default=str), encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        pass
-    log(job, "grade", "the map was graded", floor_met=v["floor_met"])
-    history_line(job, "grade", {"at": now(), "exit": 0, "blocked": False, "quality": {"first_run": q.get("first_run"), "shipped": q.get("shipped"),
-                                                                                       "stop": q.get("stop"), "repairs": len(q["repairs"])}})
+    # 5.24.0 (spec one-contract W2; audit RM-04, REC-02): the verdict goes into the graded deliverable's own record, whatever its files are (it
+    # reached the record only through a `.png` name), so the hand-off check and the person see it; and into the job (q above)
+    if rp is None or not deliver.update_record(rp, quality=_quality_block(q, run)):
+        L.append(f"  (the {words} has no result record to carry the verdict; it is in the job)")
+    log(job, "grade", "the map was graded", floor_met=v["floor_met"], kind=kind)
+    if v.get("written_now", True):      # 5.24.0 (spec one-contract W8; audits REC-13, RUB-12): a verdict read again writes no second row
+        history_line(job, "grade", {"at": now(), "exit": 0, "blocked": False, "kind": kind, "stem": b.get("stem"),
+                                    "quality": {"first_run": q.get("first_run"), "shipped": q.get("shipped"), "stop": q.get("stop"), "repairs": len(q["repairs"])}})
     save(job)
-    out(L + ([] if q.get("levers") else next_lines("review")))
+    out(L + ([] if q.get("levers") else next_lines("review", kind=kind)))
     return gc.EXIT_OK
 
 
 # ---------------------------------------------------------------------------------------------------------------- the road, usage
+def _grade_state(q: dict | None, kind: str) -> str:
+    """One deliverable's grade as a phrase: graded and how, below the floor with its statement, not graded and why, or not graded yet."""
+    q = q or {}
+    gs = _stage(kind, "grade")
+    if isinstance(gs, dict) and "na" in gs and not q:
+        return f"not graded ({gs['na']})"
+    if q.get("graded") is not False and q.get("shipped"):
+        sh = q["shipped"]
+        return (f"graded {sh.get('effectiveness')} / {sh.get('craft')}" + ("" if sh.get("floor_met") else ", below the floor (it ships with its statement)")
+                + (f"; stopped: {q.get('stop')}" if q.get("stop") and q.get("stop") != "floor met" else ""))
+    if q.get("stop"):
+        return str(q["stop"])
+    if q.get("runs"):
+        return "grade started, reads to make (gmap.py grade" + ("" if kind in BUILD_KINDS else f" --of {kind}") + ")"
+    return "not graded yet (gmap.py grade" + ("" if kind in BUILD_KINDS else f" --of {kind}") + ")"
+
+
 def road_of(job: dict) -> dict:
-    """How this map was made, from the job's own record (the road rubric's measures for one map)."""
+    """How this map was made, from the job's own record (the road rubric's measures for one map).
+    5.24.0 (spec one-contract W2; audit RM-15, REC-15): the deviations, put-backs and readings are the last build of the MAIN deliverable's
+    (a video recorded after it took them over); every other deliverable is listed with its kind, files, blocked state and grade; a cold
+    read of an earlier draft is "stale", not "made"."""
     data = job.get("data") or []
     refs = [n for n in job["needs"] if n.get("status") == "chosen" and not any(d.get("need") == n["theme"] for d in data)]
     doors = [d["door"] for d in data] + ["library layer"] * len(refs)
     steps = [d for d in data if d["door"] == "registered step"]
-    last = (job.get("builds") or [{}])[-1]
-    printed = next((b for b in reversed(job.get("builds") or []) if b.get("kind") != "video"), {})
-    dev = last.get("deviations") or {}
+    builds = job.get("builds") or []
+    # with no build of the main deliverable yet, the last deliverable made from the MapSpec stands in (a job that only made a video)
+    printed = next((b for b in reversed(builds) if _is_main(b)), None) or (builds[-1] if builds else {})
+    dev = printed.get("deviations") or {}
     seen = sum(len(n.get("candidates") or []) for n in job["needs"])
     used = sorted({n["chosen"] for n in job["needs"] if n.get("chosen")})
     enrich = job.get("enrich") or []
@@ -3308,41 +4296,83 @@ def road_of(job: dict) -> dict:
     added = [n["theme"] for n in job["needs"] if n.get("added") and n["theme"] not in offered]
     # 5.20.0 (run day 1, items 1-3): the asks the build does not count (the sheet, the audience, an ask with no default behind it) are the
     # person's too: "asked 0" was printed for a job whose template and audience were asked
-    brief_asked = sorted(set((job["brief"].get("chosen") or {}).keys()) | {x["set"] for x in job.get("asks") or [] if policy.default_of(x["set"]) is None})
-    return {"job": job["id"], "layers": len(doors), "through_the_door": len(doors), "by_door": {k: doors.count(k) for k in sorted(set(doors))},
-            "asked_in_brief": brief_asked, "needs_added": added, "videos": len([b for b in job.get("builds") or [] if b.get("kind") == "video"]),
+    brief_asked = sorted(set((job["brief"].get("chosen") or {}).keys()) | {x["set"] for x in job.get("asks") or [] if not policy.counted(x["set"])})
+    made = []
+    for b in builds:
+        if _is_main(b):
+            continue
+        k = str(b.get("kind") or "video")
+        made.append({"kind": k, "files": [str(f) for f in b.get("files") or []], "blocked": b.get("blocked"), "via": b.get("via") or "record",
+                     "grade": _grade_state((job.get("quality_of") or {}).get(_q_key(b) or ""), k if k in deliver.kinds() else "video.timelapse"),
+                     # 5.24.0 (audit RM-07): its own cold read: made, said not made, asked and not answered, or none asked
+                     "cold_read": (b.get("cold_read") or {}).get("made") if b.get("cold_read") else ("asked" if b.get("cold") else None)})
+    cr = job.get("cold_read") or {}
+    q = job.get("quality") or {}
+    quality = {k: q.get(k) for k in ("first_run", "shipped", "repairs", "stop", "statement")} if job.get("quality") else None
+    if quality and q.get("shipped"):
+        graded_sha = next((r.get("picture_sha") for r in reversed(q.get("runs") or []) if r.get("state") == "graded"), None)
+        try:
+            _fs, now_sha, _i = _gate_files(job)
+        except Exception:  # noqa: BLE001
+            now_sha = None
+        if graded_sha and now_sha and graded_sha != now_sha:
+            quality["earlier_build"] = True
+    out = {"job": job["id"], "main_kind": str(printed.get("kind") or build_kind(job)), "layers": len(doors), "through_the_door": len(doors),
+            "by_door": {k: doors.count(k) for k in sorted(set(doors))},
+            "asked_in_brief": brief_asked, "needs_added": added, "videos": len([m for m in made if m["kind"] == "video" or m["kind"].startswith("video.")]),
+            "made": made,
             "registered_steps": [{"name": d["name"], "libraries": d.get("libraries") or []} for d in steps],
             "sources_seen": seen, "sources_taken": used, "needs": len(job["needs"]), "enrichment": {"offered": len(enrich), "accepted": sum(1 for e in enrich if e.get("answer") == "accepted") + len(added),
                                                                                              "declined": sum(1 for e in enrich if e.get("answer") == "declined")},
-            "deviations": dev or None, "put_back": last.get("reverted") or [], "cold_read": (job.get("cold_read") or {}).get("made"),
-            "drafts": len(job.get("drafts") or []), "builds": len(job.get("builds") or []),
+            "deviations": dev or None, "put_back": printed.get("reverted") or [],
+            "cold_read": "stale" if cr.get("made") and (cr.get("stale") or cold_is_stale(job)) else cr.get("made"),
+            "drafts": len(job.get("drafts") or []), "builds": len(builds),
             # 5.20.0 (audit C4): a draft that BLOCKed is a retry, counted apart from the drafts that could be looked at
             "drafts_blocked": sum(1 for d in job.get("drafts") or [] if d.get("blocked") or d.get("exit") not in (0, None)),
-            "builds_blocked": sum(1 for b in job.get("builds") or [] if b.get("blocked") or b.get("exit") not in (0, None)),
+            "builds_blocked": sum(1 for b in builds if b.get("blocked") or b.get("exit") not in (0, None)),
             "readings_final": (printed.get("readings") or {}).get("values"),
             "readings_flags": (printed.get("readings") or {}).get("flags") or [],
+            "readings_partial": (printed.get("readings") or {}).get("partial"),
             "changed_since_compose": len(printed.get("changed_since_compose") or []),
             # 5.20.0 (the quality contract): first-run and shipped numbers, the repairs and why the loop stopped
-            "quality": {k: (job.get("quality") or {}).get(k) for k in ("first_run", "shipped", "repairs", "stop", "statement")} if job.get("quality") else None}
+            "quality": quality}
+    # 5.24.0 (audit RUB-13): a file layer the MapSpec names by hand, with no data record, came in outside the door: "N of N" counts it
+    try:
+        spec_ = gc.load_mapspec(Path(job["spec"])) if job.get("spec") and Path(job["spec"]).is_file() else {}
+    except Exception:  # noqa: BLE001 - a MapSpec that cannot be read is gmap.py check's to say
+        spec_ = {}
+    held = {str(d.get("layer") or d.get("name")) for d in data}
+    outside = [str(ly.get("id")) for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "file"
+               and str(ly.get("id")) not in held
+               and not any(str(d.get("path") or "").endswith(str((ly.get("source") or {}).get("path") or "\0")) for d in data)]
+    out["layers"] = len(doors) + len(outside)
+    out["outside_the_door"] = outside
+    return out
 
 
 def road_lines(r: dict) -> list[str]:
     d = r.get("deviations") or {}
     L = [f"Road (job {r['job']})",
-         f"  layers through the plugin's door: {r['through_the_door']} of {r['layers']}  (" + ", ".join(f"{k}: {v}" for k, v in r["by_door"].items()) + ")",
+         f"  layers through the plugin's door: {r['through_the_door']} of {r['layers']}  (" + ", ".join(f"{k}: {v}" for k, v in r["by_door"].items()) + ")"
+         + (f"; outside it: {', '.join(r['outside_the_door'])}" if r.get("outside_the_door") else ""),
          f"  sources seen {r['sources_seen']}, taken {len(r['sources_taken'])} for {r['needs']} need(s); also offered {r['enrichment']['offered']} "
          f"(accepted {r['enrichment']['accepted']}, declined {r['enrichment']['declined']})"
          + (f"; needs added after the brief: {', '.join(r['needs_added'])}" if r.get("needs_added") else ""),
          "  deviations from the defaults: " + (f"asked {d.get('asked', 0) + len(r.get('asked_in_brief') or [])}, intent {d.get('intent', 0)}, "
-                                               f"unexplained {d.get('unexplained', 0)}" if d else "not known yet")
+                                               + (f"repair {d['repair']}, " if d.get("repair") else "")       # 5.24.0 (audit RUB-02): repairs were not in the line
+                                               + f"unexplained {d.get('unexplained', 0)}" if d else "not known yet")
          + (f" (asked in the brief: {', '.join(r['asked_in_brief'])})" if d and r.get("asked_in_brief") else "")
          + (f"; put back: {', '.join(r['put_back'])}" if r["put_back"] else ""),
          f"  registered steps (candidate ops): {len(r['registered_steps'])}" + (": " + ", ".join(s["name"] for s in r["registered_steps"]) if r["registered_steps"] else ""),
-         "  cold read: " + {True: "made", False: "not made (no fresh agent here)", None: "not made yet"}[r["cold_read"]],
+         "  cold read: " + {True: "made", False: "not made (no fresh agent here)", None: "not made yet",
+                            "stale": "made, but on an earlier draft (stale): gmap.py draft --cold asks for one on the latest"}.get(r["cold_read"], str(r["cold_read"])),
          f"  drafts: {r['drafts']} ({r.get('drafts_blocked', 0)} stopped by a BLOCK); builds: {r['builds']} ({r.get('builds_blocked', 0)} stopped)"
-         + (f", of them {r['videos']} video(s) made from the MapSpec" if r.get("videos") else "")]
+         + (f", of them {r['videos']} video(s) made from the MapSpec" if r.get("videos") else "")
+         + (f"; {len(r['made']) - r.get('videos', 0)} other deliverable(s) made from it" if len(r.get("made") or []) > r.get("videos", 0) else "")]
     if r.get("readings_flags"):
         L.append("  readings past their line: " + "; ".join(r["readings_flags"]))
+    if r.get("readings_partial"):
+        L.append(f"  readings partial: {r['readings_partial']}")
     if r.get("changed_since_compose"):
         L.append(f"  MapSpec keys changed by hand after compose: {r['changed_since_compose']}")
     q = r.get("quality") or {}
@@ -3352,17 +4382,28 @@ def road_lines(r: dict) -> list[str]:
                  f" after {len({x['run'] for x in q.get('repairs') or []})} repair pass(es); stopped: {q.get('stop') or 'not yet'}")
         if q.get("statement"):
             L.append(f"  statement: {q['statement']}")
+        if q.get("earlier_build"):
+            L.append("  note: that grade was of an earlier build; this one is not graded yet (gmap.py grade)")
     elif q.get("stop"):
         L.append(f"  quality: {q['stop']}")
     else:
         L.append("  quality: not graded yet (gmap.py grade)")
+    # 5.24.0 (spec one-contract W2; audit RM-15, REC-04, REC-10): each deliverable made from the map, with its kind, files, checks and grade
+    for m in r.get("made") or []:
+        names = ", ".join(Path(f).name for f in m["files"][:3]) + (f" and {len(m['files']) - 3} more" if len(m["files"]) > 3 else "")
+        chk = {True: "BLOCKED", False: "built clean of BLOCKs", None: "blocked or not: not known (no result record)"}.get(m.get("blocked"), str(m.get("blocked")))
+        cold = {True: "; read cold", False: "; no cold read (said)", "asked": "; cold read asked, not answered (gmap.py cold --of " + m["kind"] + ")"}.get(m.get("cold_read"), "")
+        L.append(f"  {kind_words(m['kind'])} ({m['kind']}): {names}; {chk}; {m['grade']}{cold}")
     return L
 
 
-def history_line(job: dict, kind: str, rec: dict) -> None:
-    """5.20.0 (audit C6): one line per draft or build in <workdir>/builds.jsonl, so maps can be compared across jobs and sessions."""
+def history_line(job: dict, step: str, rec: dict) -> None:
+    """5.20.0 (audit C6): one line per draft or build in <workdir>/builds.jsonl, so maps can be compared across jobs and sessions.
+    5.24.0 (spec one-contract W2; audit RM-21): `kind` is the deliverable's kind (map, web, atlas, video.tour, ...) and `step` the road's step
+    (draft, build, grade, make, record); `kind` used to hold the step."""
     try:
-        row = {"at": rec.get("at") or now(), "job": job["id"], "kind": kind, "intent": job["brief"].get("intent"), "geography": job.get("geography"),
+        kind = rec.get("kind") or (build_kind(job) if job.get("spec") else "map")
+        row = {"at": rec.get("at") or now(), "job": job["id"], "step": step, "kind": kind, "intent": job["brief"].get("intent"), "geography": job.get("geography"),
                "plugin_version": _version(), "exit": rec.get("exit"), "blocked": rec.get("blocked"), "deviations": rec.get("deviations"),
                "reverted": rec.get("reverted") or [], "readings": (rec.get("readings") or {}).get("values"),
                "flags": (rec.get("readings") or {}).get("flags") or [], "stem": rec.get("stem"), "formats": rec.get("formats"),
@@ -3480,47 +4521,282 @@ def cmd_usage(a) -> int:
 VIDEO_EXT = (".mp4", ".gif", ".webm", ".mov")
 
 
+def _deliverable_rec(kind: str, files: list[Path], rp: Path | None, *, tool: str | None, via: str, exit_: int = 0, spec=None) -> dict:
+    """A deliverable made from the job's map, as an entry of job["builds"]: its kind, files and record; blocked as its record says, else
+    None (never "not blocked" without a record that says so: audit BLD-15). With no record, the deviations are the MapSpec's as a build
+    counts them (the intent applied, audit RM-15), and the entry says so."""
+    doc = deliver.read_record(rp) if rp else None
+    dev = (doc or {}).get("deviations") if isinstance((doc or {}).get("deviations"), dict) else {}
+    if not dev and spec:
+        try:
+            pol = policy.on_build(policy._norm_keys(gc.load_mapspec(Path(str(spec)))))
+            dev = {"counts": (pol.get("dev") or {}).get("counts"), "reverted": [], "of": "the MapSpec (the file has no record of its own)"}
+        except Exception:  # noqa: BLE001 - not known, and said as not known
+            dev = {}
+    rec = {"at": now(), "exit": exit_, "kind": kind, "via": via, "files": [str(p) for p in files],
+           "formats": ",".join(sorted({p.suffix.lstrip(".").lower() for p in files if p.suffix})), "result": str(rp) if rp else None,
+           "blocked": doc.get("blocked") if isinstance((doc or {}).get("blocked"), bool) else None,
+           "deviations": dev.get("counts") if dev else None, "reverted": [r.get("key") for r in dev.get("reverted") or [] if isinstance(r, dict)] if dev else [],
+           **({"deviations_of": dev["of"]} if dev.get("of") else {}),
+           "stem": (doc or {}).get("stem") or deliver._stem_of(files[0].name) if files else None}
+    if tool:
+        rec["tool"] = tool
+    if doc and isinstance(doc.get("readings"), dict):
+        rec["readings"] = doc["readings"]
+    return rec
+
+
+def _record_lines(rec: dict) -> list[str]:
+    L = [f"  recorded as a build of the job: {_a(kind_words(rec['kind']))} ({rec['kind']}) made from its MapSpec: " + ", ".join(rel(f) for f in rec["files"][:4])
+         + (f" and {len(rec['files']) - 4} more" if len(rec["files"]) > 4 else "")]
+    if rec.get("result") is None:
+        L.append("    no result record beside it (made off the road, or its record did not travel with it): whether it is blocked is not known; say so")
+    else:
+        L.append(f"    its record: {rel(rec['result'])} ({'BLOCKED' if rec.get('blocked') else 'no BLOCK' if rec.get('blocked') is False else 'blocked: not said'})")
+    return L
+
+
+def _kind_of_tool(tool: str | None, p: Path) -> str | None:
+    """The kind a file is when the tool that made it is named and it has no record: the registry's kind of that builder that writes this file
+    type (views_anim and an .mp4: a camera tour)."""
+    if not tool:
+        return None
+    name = Path(str(tool)).stem
+    return next((n for n, k in deliver.kinds().items() if Path(str(k.get("builder") or "")).stem == name and not k.get("main")
+                 and p.suffix.lower() in deliver.extensions(n)), None)
+
+
+def record_files(job: dict, files: list[Path], kind: str | None = None, tool: str | None = None, via: str = "record") -> tuple[list[str], list[dict]]:
+    """5.24.0 (spec one-contract W2; audit SK-16, BLD-15, REC-10, RM-15): files made from the job's map by another tool (or found under
+    out/), recorded as deliverables of the job with their kind: the one given, else their record's, else the file type's (a deck is slides, a
+    KMZ a data export), each with its record; files that share a record are one deliverable. -> (lines said, the entries added)."""
+    have = {str(Path(str(f)).resolve()) for b in job.get("builds") or [] for f in b.get("files") or []}
+    new = [p.resolve() for p in files if p.is_file() and str(p.resolve()) not in have]
+    groups: dict = {}
+    for p in new:
+        rp = own_record(p)
+        doc = deliver.read_record(rp) if rp else None
+        k = kind or str((doc or {}).get("kind") or "") or _kind_of_tool(tool, p) or deliver.kind_of_file(p)
+        if k not in deliver.kinds():
+            k = deliver.kind_of_file(p)
+        groups.setdefault((k, str(rp) if rp else None), []).append(p)
+    L: list[str] = []
+    added = []
+    for (k, rp), ps in groups.items():
+        rec = _deliverable_rec(k, ps, Path(rp) if rp else None, tool=tool, via=via, spec=job.get("spec"))
+        job["builds"].append(rec)
+        added.append(rec)
+        log(job, "build", f"{len(ps)} file(s) of {_a(kind_words(k))} made from the MapSpec recorded", tool=tool, kind=k)
+        history_line(job, via, rec)
+        L += _record_lines(rec)
+    return L, added
+
+
 def record_videos(job: dict, files: list[Path] | None = None, tool: str | None = None) -> list[str]:
     """5.20.0 (run day 1, items 1-3): a video made from the job's MapSpec by another tool (an atlas rollout, a views tour, an events video)
-    is a build of the job: recorded with its files and the MapSpec's deviations from the defaults. Video jobs said "no finished build" and
-    their deviations were never counted. With no files given, the videos in the MapSpec's out/ folder written since the job began."""
+    is a build of the job. With no files given, the videos in the MapSpec's out/ folder written since the job began (a draft video is not a
+    deliverable and is left out). 5.24.0: recorded through record_files, with their kind and record."""
     if not job.get("spec"):
         return []
     spec_p = Path(job["spec"])
-    have = {str(f) for b in job.get("builds") or [] for f in b.get("files") or []}
     if files is None:
         try:
             t0 = dt.datetime.fromisoformat(job["created"]).timestamp()
         except (KeyError, ValueError):
             t0 = 0.0
         try:
-            files = sorted(p for p in (spec_p.parent / "out").rglob("*") if p.suffix.lower() in VIDEO_EXT and p.stat().st_mtime >= t0 and ".frames" not in p.parts)
+            files = sorted(p for p in (spec_p.parent / "out").rglob("*") if p.suffix.lower() in VIDEO_EXT and p.stat().st_mtime >= t0
+                           and ".frames" not in p.parts and "_draft" not in p.stem)
         except OSError:
             files = []
-    new = [p.resolve() for p in files if p.is_file() and str(p.resolve()) not in have]
-    if not new:
-        return []
-    try:
-        dev = policy.deviations(policy._norm_keys(gc.load_mapspec(spec_p)))
-    except Exception:  # noqa: BLE001
-        dev = {"counts": None, "items": []}
-    rec = {"at": now(), "exit": 0, "kind": "video", "tool": tool, "files": [str(p) for p in new], "blocked": False, "deviations": dev.get("counts"),
-           "reverted": [], "formats": ",".join(sorted({p.suffix.lstrip(".") for p in new}))}
-    job["builds"].append(rec)
-    log(job, "build", f"{len(new)} video file(s) made from the MapSpec recorded", tool=tool)
-    history_line(job, "video", rec)
-    return [f"  recorded as a build of the job (a video made from its MapSpec): {rel(p)}" for p in new]
+    return record_files(job, list(files), None, tool)[0]
 
 
 def cmd_record(a) -> int:
     job = load(a.job)
+    if not job.get("spec"):
+        raise JobError("there is no MapSpec yet: a file is recorded against a job's map (gmap.py compose or adopt first)")
     files = [Path(f).expanduser() for f in a.files]
     missing = [str(f) for f in files if not f.is_file()]
     if missing:
         raise JobError(f"not a file here: {', '.join(missing)}")
-    L = record_videos(job, files, a.tool)
+    L, added = record_files(job, files, getattr(a, "kind", None), a.tool)
     save(job)
-    out(L or ["already recorded"])
+    if not added:
+        out(["already recorded"])
+        return gc.EXIT_OK
+    k = added[-1]["kind"]
+    out(L + next_lines(_next_step(k, "make"), kind=k))
+    return gc.EXIT_OK
+
+
+def _make_argv(cmd: str, subs: dict, rest: list[str]) -> list[str]:
+    """A registry `command:` as the argument list the road runs: {args} becomes what followed `--`; the other {names} are filled in."""
+    import shlex
+    toks = []
+    for t in shlex.split(cmd):
+        if t == "{args}":
+            toks += rest
+            continue
+        for k, v in subs.items():
+            t = t.replace("{" + k + "}", str(v))
+        toks.append(t)
+    return [sys.executable, str(HERE / toks[0]), *toks[1:]]
+
+
+def _files_said(stdout: str, doc, base: Path, exts: tuple, since: float, out_dir: Path) -> list[Path]:
+    """The files a builder made, when it wrote no record: the paths in its JSON answer and its `file:` lines, else the new files of the kind's
+    types in its output folder."""
+    got: list[str] = []
+
+    def walk(x):
+        if isinstance(x, str):
+            got.append(x)
+        elif isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(doc)
+    got += re.findall(r"^\s*file: (.+?)\s*$", stdout or "", re.M)
+    fs = []
+    for g in got:
+        p = Path(g) if Path(g).is_absolute() else base / g
+        if p.suffix.lower() in exts and p.is_file() and p not in fs:
+            fs.append(p)
+    if not fs and out_dir.is_dir():
+        fs = sorted(p for p in out_dir.rglob("*") if p.is_file() and p.suffix.lower() in exts and p.stat().st_mtime >= since - 1)
+    return fs
+
+
+def cmd_make(a) -> int:
+    """5.24.0 (spec one-contract W2; audit RM-06, RM-07, RM-19, BLD-06, BLD-15, REC-10): a deliverable made FROM the job's map (a video, slides,
+    a story output, an export) by its builder from the registry, with the job's rules enforced (GMAP_POLICY=enforce, GMAP_JOB, GMAP_ROAD=1),
+    recorded in the job with its kind and its record, so it can be graded (gmap.py grade --of KIND) and reviewed. `--files` records files a
+    pipeline or another route made (a kind with no command)."""
+    import time
+    job = load(a.job)
+    if not job.get("spec"):
+        raise JobError("there is no MapSpec yet: gmap.py compose writes it, then gmap.py build")
+    kind = a.kind
+    k = deliver.kind(kind)
+    spec = Path(job["spec"])
+    rest = list(getattr(a, "rest", None) or [])
+    if a.files:
+        files = [Path(f).expanduser() for f in a.files]
+        missing = [str(f) for f in files if not f.is_file()]
+        if missing:
+            raise JobError(f"not a file here: {', '.join(missing)}")
+        L, added = record_files(job, files, kind, k.get("builder"), via="make")
+        save(job)
+        if not added:
+            out(["already recorded"])
+            return gc.EXIT_OK
+        out(L + next_lines(_next_step(kind, "make"), kind=kind))
+        return gc.EXIT_OK
+    cmd = k.get("command")
+    if not cmd:
+        raise JobError(f"{_a(kind_words(kind))} has no builder the road runs (it is made by a pipeline or another tool): record its files with "
+                       f"gmap.py make {kind} --files FILE ...")
+    mains = [b for b in job.get("builds") or [] if _is_main(b) and _usable(b)]
+    last = mains[-1] if mains else {}
+    bf = [Path(str(f)) for b in reversed(mains) for f in b.get("files") or []]
+    svg = next((f for f in bf if f.suffix.lower() == ".svg" and f.is_file() and not deliver.is_variant(f)), None)
+    page = next((f for f in bf if f.suffix.lower() in (".html", ".htm") and f.is_file()), None)
+    out_dir = Path(a.out).expanduser().resolve() if a.out else spec.parent / "out" / kind
+    stem = str(last.get("stem") or spec.stem)
+    need = [n for n, v in (("svg", svg), ("page", page)) if "{" + n + "}" in cmd and v is None]
+    if need:
+        raise JobError(f"gmap.py make {kind} draws from the job's built " + ("map (its SVG): gmap.py build first" if need[0] == "svg" else
+                                                                            "page: gmap.py build --as web first"))
+    # 5.24.0: a story output reads the story: block of the job's own MapSpec ({spec}); only these two take their input after --
+    if "{args}" in cmd and not rest and kind in ("video.timelapse", "video.story"):
+        raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time" if kind == "video.timelapse"
+                                                                                       else "the timeline file (--timeline FILE)") + " after --")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    argv = _make_argv(str(cmd), {"spec": spec, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem}, rest)
+    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_ROAD": "1"}
+    tok = subprocess.run([sys.executable, str(HERE / "env_probe.py"), "--begin-build", "--spec", str(spec), "--value"], capture_output=True, text=True,
+                         env=env, cwd=str(spec.parent))
+    if tok.stdout.strip():
+        env["GMAP_BUILD_TOKEN"] = tok.stdout.strip().splitlines()[-1]
+    t0 = time.time()
+    rc = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(spec.parent))
+    try:
+        doc = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else None
+    except ValueError:
+        doc = None
+    rp = _result_file_of(rc.stdout, rc.stderr, doc, spec.parent)
+    exts = deliver.extensions(kind) or deliver.extensions()
+    rec_doc = deliver.read_record(rp) if rp else None
+    if rec_doc is not None:
+        files = [Path(str(f)) for f in rec_doc.get("files") or [] if Path(str(f)).is_file()]
+    else:
+        files = _files_said(rc.stdout, doc, spec.parent, exts, t0, out_dir)
+        rp = next((r for r in (own_record(f) for f in files) if r is not None), None)
+    L = [f"Made {_a(kind_words(kind))} from the job's map, the standing rules enforced: {Path(argv[1]).name} " + " ".join(rel(x) for x in argv[2:])]
+    if rec_doc is not None:
+        L += deliver.digest_lines(rec_doc, rp)
+    elif isinstance(doc, dict):                         # the builder's JSON answer: what it found, not the whole answer
+        fs_ = [f for f in doc.get("findings") or [] if isinstance(f, dict)]
+        n = {s_: sum(1 for f in fs_ if f.get("severity") == s_) for s_ in ("BLOCK", "WARN", "INFO")}
+        L += [f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO"] + [f"  {f.get('id')} {f.get('severity')}: {str(f.get('message') or '')[:200]}"
+                                                                                       for f in fs_ if f.get("severity") in ("BLOCK", "WARN")][:12]
+        L.append(f"  {k.get('builder')} wrote no result record: its files were read from its answer and from {rel(out_dir)}")
+    else:
+        tail = [ln for ln in (rc.stdout or "").strip().splitlines() if ln.strip()][-20:]
+        L += tail or [ln for ln in (rc.stderr or "").strip().splitlines() if ln.strip()][-12:]
+        L.append(f"  {k.get('builder')} wrote no result record: its files were read from what it printed and from {rel(out_dir)}")
+    if not files:
+        rec = {"at": now(), "exit": rc.returncode, "kind": kind, "via": "make", "tool": k.get("builder"), "files": [], "blocked": None, "result": None}
+        job["builds"].append(rec)
+        history_line(job, "make", rec)
+        save(job)
+        err = [ln for ln in (rc.stderr or "").strip().splitlines() if ln.strip()][-8:]
+        out(L + err + ["", "Next", f"Nothing was made (exit {rc.returncode}). Fix what the builder said above, then: gmap.py make {kind} -- ..."])
+        return rc.returncode or gc.EXIT_RUNTIME
+    rec = _deliverable_rec(kind, files, rp, tool=k.get("builder"), via="make", exit_=rc.returncode, spec=spec)
+    if rec["blocked"] is None and isinstance(doc, dict) and (doc.get("blocked") is True or any(isinstance(f, dict) and f.get("severity") == "BLOCK"
+                                                                                               for f in doc.get("findings") or [])):
+        rec["blocked"] = True                           # a BLOCK the builder said is a BLOCK, record or not; "not blocked" needs a record
+    # the readings of a made picture (a carousel, an export at a new size), as a build's: into its record
+    pic = None
+    if rec.get("result") and "readings" not in rec and rc.returncode in (0, None):
+        pic = picture_of(job, kind, files, rec.get("stem"), job_dir(job["id"]) / "shots" / f"make-{len(job.get('builds') or []) + 1}")
+        if pic.get("picture") is not None:
+            try:
+                rdg, _rl = measure_readings(job, kind, pic, medium=_medium(kind, (rec_doc or {}).get("template")))
+                rec["readings"] = rdg
+                _put_readings(rec["result"], rdg)
+                if rdg["flags"]:
+                    L += ["", "Readings past their line: " + "; ".join(rdg["flags"])]
+            except Exception as ex:  # noqa: BLE001 - readings are a help
+                rec["readings"] = {"error": type(ex).__name__}
+    # 5.24.0 (spec one-contract W2; audit RM-07): the cold read the registry names for a made kind (a video's poster, a deck's slide, a
+    # carousel's panels), asked of a fresh agent as a draft's is; a kind whose row says na (an export, a pen drawing) has none
+    cs = _stage(kind, "cold_read")
+    if not rec.get("blocked") and rc.returncode in (0, None) and not (isinstance(cs, dict) and "na" in cs):
+        if pic is None:
+            pic = picture_of(job, kind, files, rec.get("stem"), job_dir(job["id"]) / "shots" / f"make-{len(job.get('builds') or []) + 1}")
+        if pic.get("picture") is not None and Path(str(pic["picture"])).is_file():
+            pk = cold_packet(job, [Path(str(pic["picture"]))], label=f"make-{kind}-{len(job.get('builds') or []) + 1}")
+            if pk:
+                rec["cold"] = {**pk, "from": str((cs or {}).get("from") or "png") if isinstance(cs, dict) else "png"}
+                L += ["", f"Cold read of the {kind_words(kind)}: start a NEW agent with exactly this, and nothing else:",
+                      f'  "Read the file {pk["prompt"]} and follow its instructions exactly. Do nothing else."',
+                      "  Never answer it yourself and never tell that agent what the map is about. Then:",
+                      f'  gmap.py cold --of {kind} --answer "{pk["answer"]}"',
+                      f"  With no way to start a fresh agent here, say so: gmap.py cold --of {kind} --none"]
+    job["builds"].append(rec)
+    log(job, "make", f"{_a(kind_words(kind))} was made from the map", kind=kind, blocked=rec.get("blocked"))
+    history_line(job, "make", rec)
+    save(job)
+    L += [""] + _record_lines(rec)
+    if rec.get("blocked") or rc.returncode not in (0, None):
+        out(L + ["", "Next", f"Fix what the record says above (a BLOCK is a rule the deliverable breaks), then: gmap.py make {kind}" + (" -- ..." if rest else "")])
+        return rc.returncode or gc.EXIT_LINT
+    out(L + next_lines(_next_step(kind, "make"), kind=kind))
     return gc.EXIT_OK
 
 
@@ -3533,8 +4809,10 @@ def cmd_review(a) -> int:
     save(job)
     L = found + road_lines(r)
     if not job.get("builds"):
-        L.append("  no finished build yet: gmap.py build (a video made from the MapSpec: gmap.py record FILE)")
-    out(L + ["", "The map trace (/map-trace) reads the whole session afterwards; the quality numbers above are the grade step's, made by fresh agents before hand-over."])
+        L.append("  no finished build yet: gmap.py build (a file made from the MapSpec by another tool: gmap.py record FILE --kind KIND)")
+    # 5.24.0 (spec one-contract W2; audit SK-13): the hand-over rules are the review step's (and the grade step's); said once in the job
+    out(L + ["", "The map trace (/map-trace) reads the whole session afterwards; the quality numbers above are the grade step's, made by fresh agents before hand-over."]
+        + _once("review"))
     return gc.EXIT_OK
 
 
@@ -3544,12 +4822,15 @@ def cmd_status(a) -> int:
     at = job.get("step", "brief")
     nxt = order[min(order.index(at) + 1, len(order) - 1)] if at in order else "sources"
     msg = spec_message(job)                               # 5.20.0 (run day 2, item 6): the message the map now carries (an adopted MapSpec's)
+    kind = build_kind(job) if job.get("spec") else str((job.get("brief") or {}).get("kind") or "map")
+    made = [b for b in job.get("builds") or [] if not _is_main(b)]
     L = [f"Job {job['id']} is at: {at}", f"  message: {msg}" + ("" if msg == job["brief"]["message"] else "  (the MapSpec's; the brief said: "
                                                                  + job["brief"]["message"] + ")"), f"  intent {job['brief']['intent']}, for {job['brief']['outcome']}",
          "  needs: " + (", ".join(f"{n['theme']} ({n.get('chosen') or 'open'})" for n in job["needs"]) or "none"),
          f"  data in hand: {', '.join(d['name'] + ' (' + d['door'] + ')' for d in job['data']) or 'none'}", f"  MapSpec: {job.get('spec') or 'not written'}",
-         f"  drafts {len(job['drafts'])}, builds {len(job['builds'])}"]
-    out(L + next_lines(nxt))
+         f"  the deliverable: {_a(kind_words(kind))}; drafts {len(job['drafts'])}, builds {len(job['builds']) - len(made)}"
+         + ("; made from it: " + ", ".join(f"{b.get('kind')}" for b in made) if made else "")]
+    out(L + next_lines(nxt, kind=kind))
     return gc.EXIT_OK
 
 
@@ -3656,6 +4937,10 @@ def parser() -> argparse.ArgumentParser:
     gr.add_argument("--save", help="the read's id, as grade printed it (output:cold, output:graded-1)")
     gr.add_argument("--answer", help="the fresh agent's JSON file")
     gr.add_argument("--none", action="store_true", help="no fresh agent can be started in this session: recorded, and said at hand-over")
+    gr.add_argument("--of", help="5.24.0: grade a deliverable made from the map: its kind (video.tour, slides, story.carousel; video for the latest "
+                                 "video) or one of its files (default: the job's main deliverable, its last finished build)")
+    gr.add_argument("--why", choices=sorted(WHY_NOT), help="5.24.0, with --none: why it is not graded (agent: no fresh agent here; chromium: the page "
+                                                          "cannot be opened here; ffmpeg: the video's frames cannot be read here). Default: the gate's last refusal, else agent")
     dr = job_arg(sub.add_parser("draft"))
     dr.add_argument("--no-cold", action="store_true")
     dr.add_argument("--no-ground", action="store_true", help="5.0.1: fetch the map's library layers and leave the detailed ground for later")
@@ -3664,10 +4949,12 @@ def parser() -> argparse.ArgumentParser:
     dr.add_argument("--by", help="an atlas: one map per field value, time, admin1, admin2, regions or h3 (atlas.py --by)")
     dr.add_argument("--atlas-layer", help="an atlas: the layer it divides by (atlas.py --layer)")
     dr.add_argument("--field", help="an atlas: the field it divides by (atlas.py --field)")
+    dr.epilog = "5.24.0: an atlas takes every other atlas.py option after -- (gmap.py draft --as atlas --by field ... -- --mode focus --no-index)"
     co = job_arg(sub.add_parser("cold"))
     co.add_argument("--answer")
     co.add_argument("--text")
     co.add_argument("--none", action="store_true")
+    co.add_argument("--of", help="5.24.0: the cold read of a deliverable made from the map (gmap.py make KIND): a video, slides, a story output")
     bu = job_arg(sub.add_parser("build"))
     bu.add_argument("--formats", help="default by kind: svg,pdf,png for a map or a sheet, html for a page, pdf for an atlas")
     bu.add_argument("--as", dest="as_kind", choices=list(BUILD_KINDS), help="5.20.0: what to build (default: the brief's --kind, else what the MapSpec is)")
@@ -3677,8 +4964,18 @@ def parser() -> argparse.ArgumentParser:
     bu.add_argument("--contact-sheet", action="store_true", help="5.23.4: an atlas: every map on one sheet with one shared legend")
     bu.add_argument("--strict", action="store_true")
     bu.add_argument("--px", help="5.11.0 (J12): the PNG at a multiple of the template's size, e.g. 2x")
-    rc_ = job_arg(sub.add_parser("record", help="5.20.0: a video (or another output) made from the job's MapSpec by another tool, as a build of the job"))
+    bu.epilog = "5.24.0: an atlas takes every other atlas.py option after -- (gmap.py build --as atlas -- --mode focus --cumulative --animate mp4)"
+    mk = job_arg(sub.add_parser("make", help="5.24.0: a deliverable made from the job's map (a video, slides, a story output, an export) by its builder, "
+                                              "with the job's rules enforced, recorded in the job"))
+    mk.add_argument("kind", choices=list(MADE_KINDS) or None, help="what to make: " + ", ".join(MADE_KINDS))
+    mk.add_argument("--out", help="the folder it is written to (default <MapSpec folder>/out/<kind>)")
+    mk.add_argument("--files", nargs="+", help="record files a pipeline or another route made from the map, as this kind (a kind with no builder "
+                                                "the road runs, export.data, takes only this)")
+    mk.epilog = "The builder's own arguments follow -- (gmap.py make video.tour -- views.yaml --quality draft)."
+    rc_ = job_arg(sub.add_parser("record", help="5.20.0: a file made from the job's MapSpec by another tool, as a deliverable of the job"))
     rc_.add_argument("files", nargs="+")
+    rc_.add_argument("--kind", choices=sorted(KIND_WORDS) or None, help="5.24.0: what it is (default: its record's kind, else by file type: a video, "
+                                                                     "slides for a .pptx, a data export for a KMZ or GeoPackage)")
     rc_.add_argument("--tool", help="the tool that made it (atlas, views_anim, events_anim, flythrough, map_export)")
     job_arg(sub.add_parser("review"))
     job_arg(sub.add_parser("status"))
@@ -3726,7 +5023,7 @@ def main(argv=None) -> int:
                 raise JobError("data file NAME --path FILE --source ... --license ...")
         return {"brief": cmd_brief, "sources": cmd_sources, "choose": cmd_choose, "take": cmd_take, "need": cmd_need, "data": cmd_data, "compose": cmd_compose, "adopt": cmd_adopt, "set": cmd_set, "draft": cmd_draft,
                 "cold": cmd_cold, "build": cmd_build, "grade": cmd_grade, "check": cmd_check, "review": cmd_review, "status": cmd_status, "usage": cmd_usage,
-                "record": cmd_record}[a.cmd](a)
+                "record": cmd_record, "make": cmd_make}[a.cmd](a)
     except JobError as ex:
         print(f"gmap: {ex}", file=sys.stderr)
         return ex.code

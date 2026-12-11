@@ -52,8 +52,9 @@ What to ask for, in the person's words:
 - "Masts with their heights": `mast: {height_field}` on the sites layer. "Sectors at antenna height": `wedges` plus `extrude: {at_field, slab_m}`.
 - "Line of sight in 3D": a `line_of_sight` layer is drawn between antenna tops at the ray's clearance over the ground shown, clear and
   obstructed in the print colours; a click on a link opens its profile chart.
-- "A story map", "walk the client through it": `webmap.story.chapters`, each with a view, the layers it shows, a period (with the time
-  slider) and a selection for the KPI panel. Check that each chapter's view shows its layers (MAP-WEB-026 warns when it lands on an empty
+- Chapters on the page: `webmap.story.chapters`, each with a view, the layers it shows, a period (with the time slider) and a selection
+  for the KPI panel. A request for "a story map" or "walk me through it" is the `map-story` skill's: its beats are written once and
+  become these chapters; write chapters by hand only for a page that is not told in beats. Check that each chapter's view shows its layers (MAP-WEB-026 warns when it lands on an empty
   view). A pitched view shows more ground at the top than a flat one; give a centre and a zoom rather than a box for a close view. A chapter
   that names no layers shows all the page's data layers (1.16.0).
 - "Make this chapter about the n41 sites" (2.0.0): a chapter's `highlight: {layer, column, in | min | max | top}` is drawn by the page when

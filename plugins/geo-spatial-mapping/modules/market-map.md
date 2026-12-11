@@ -37,3 +37,14 @@ The package also holds `mapspec.yaml` (the generated MapSpec, editable and re-bu
 - Keys: a county table needs 5-digit FIPS (GEOID); a state table takes FIPS or postal codes. Dropped leading zeros are repaired and reported (MAP-JOIN-005). Duplicate keys stop the build (MAP-JOIN-002); counties missing from the table are drawn as No data (MAP-JOIN-004).
 - The client table is credited in the source note ("Data: client table ...") and is client-confidential unless `confidential=false`.
 
+## Before hand-over: the grade
+
+This pipeline checks its map and writes a result record beside it, in report mode: nothing is drafted, read cold or graded. Before
+hand-over, put the delivered file on a map job and grade it there (`map-run` has the lines):
+
+```bash
+python3 "$GMAP_ROOT/scripts/gmap.py" record <package>/<stem>.png --kind map      # needs an open job: gmap.py status, else gmap.py brief
+python3 "$GMAP_ROOT/scripts/gmap.py" grade --of <package>/<stem>.png       # the reads are made by fresh agents, never by you
+```
+
+Handed over without it, say so: the pipeline checked it and no fresh agent graded it.

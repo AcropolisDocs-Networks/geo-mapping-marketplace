@@ -42,10 +42,39 @@ PREFERRED_DETAIL = {"world": "generalized", "national": "generalized", "regional
 NEAR_MISS = {"site": ("site-precision", "engineering-grade", "parcel-level"), "local": ("site-precision", "parcel-level")}
 DATA_FAMILIES = {"data"}
 SCOPE_ORDER = {"local": 0, "user": 1, "shipped": 2}       # 3.7.0: the person's own sources between local and shipped; ranking is by fit (D3)
+# which entries (by their `tags.audience`) a map for each audience may draw. 5.24.0 (audit R-17): `any` let every entry through, an
+# internal-only one too; a map that may be shown to anyone is held to the public rule (is_public below)
 AUDIENCE_OK = {"internal": {"any", "internal", "external", "regulatory"},
                "external": {"any", "external", "regulatory"},
                "regulatory": {"any", "regulatory"},
-               "any": {"any", "internal", "external", "regulatory"}}
+               "any": {"any", "external", "regulatory"}}
+AUDIENCES = ("internal", "external", "regulatory", "any")
+
+
+def is_public(audience) -> bool:
+    """Whether a map for this audience leaves the organisation that made it: the one test for every check that asks.
+
+        internal     read only inside the organisation. Licensed and restricted data the organisation holds may be drawn; a term not
+                     met is a warning, an unknown licence is a note.
+        external     shown outside it (a client, the web, print, a social post). Only sources whose terms allow publication.
+        regulatory   filed with a regulator: public as `external` is, and only sources tagged for a regulatory audience or for any.
+        any          may be shown to anyone, so it is held to the public rule. An audience that is not stated, or a word that is not
+                     one of these four, reads the same way: the safe reading.
+
+    5.24.0 (spec one-contract W7; audit R-17): eight checks each tested the audience with their own list. `any` was public in three
+    (MAP-SVC-012, MAP-LIC-013, the tile registry), not public in three (this module's licence gate, licence_ack, the build's text
+    callout), and two tested `external` alone (the source sheet, MAP-TEL-002), so `regulatory` slipped through them."""
+    return str(audience or "any").strip().lower() != "internal"
+
+
+def audience_reasons(e: dict, audience, today: dt.date | None = None) -> list[str]:
+    """Why a library entry may not be drawn for this audience: its licence class and flags, the audiences it is tagged for and its
+    confidentiality, exactly as `gates` gives them (the library's selector, MAP-REF-004 and the source sheet ask this one function).
+
+    5.24.0 (audit R-03): the source sheet tested only `external_ok is False` for the one word `external`, so a restricted entry with
+    the flag unset, or tagged for internal use, was offered as the DEFAULT for an external map."""
+    reasons, _ = gates(e, {"audience": audience or "any"}, today or dt.date.today())
+    return [r for r in reasons if r.startswith(("license_class", "entry audience", "entry confidentiality", "commercial", "redistribution"))]
 
 
 class SelectError(ValueError):
@@ -168,7 +197,7 @@ def license_gate(e: dict, req: dict) -> tuple[list[str], list[str]]:
     lc = lic.get("class")
     aud = req.get("audience", "any")
     reasons, cautions = [], []
-    external = aud in ("external", "regulatory")
+    external = is_public(aud)
     # 1.15.0: data under a third party's licence is not hidden: the person says, in a pop-up, whether they hold that licence and for which
     # uses (licence_ack). Until they answer, the reason names the pop-up; after, their licence decides external, commercial and redistribution.
     import licence_ack as la
@@ -210,7 +239,23 @@ def license_gate(e: dict, req: dict) -> tuple[list[str], list[str]]:
     return reasons, cautions
 
 
+def _publication_acknowledged(e: dict) -> bool:
+    """Whether the person answered the licence pop-up for this entry and said their licence covers publication."""
+    try:
+        import licence_ack as la
+        if not la.required(e) or la.required(e).get("per_variant"):
+            return False
+        ack = la.current(e.get("id", ""))
+        return bool(ack) and "publication" in (ack.get("uses") or [])
+    except Exception:  # noqa: BLE001 - no answer can be read: the tag stands
+        return False
+
+
 def gates(e: dict, req: dict, today: dt.date) -> tuple[list[str], list[str]]:
+    """Every reason a library entry may not be used for a request, and the cautions that go with using it: its status, its licence
+    against the audience (license_gate), the audiences it is tagged for, its confidentiality, its tier and what it is to be avoided
+    for. The one audience gate: the library's selector, MAP-REF-004 at build and the source sheet (through audience_reasons) ask it.
+    What each audience word means is written once, in is_public."""
     reasons, cautions = [], []
     tg = e.get("tags") or {}
     st = e.get("status")
@@ -226,10 +271,13 @@ def gates(e: dict, req: dict, today: dt.date) -> tuple[list[str], list[str]]:
     cautions += lc
     aud = req.get("audience", "any")
     ent_aud = set(tg.get("audience") or ["any"])
-    if not ent_aud & AUDIENCE_OK[aud]:
+    if not ent_aud & AUDIENCE_OK.get(aud, AUDIENCE_OK["any"]) and not _publication_acknowledged(e):
+        # 5.24.0 (audit R-03): an entry tagged for internal maps because of its licence was still refused here after the person said
+        # their own licence covers publication (the licence gate above let it through, this line did not, so the sheet and the build
+        # disagreed); the person's answer decides, as licence_ack says it does
         reasons.append(f"entry audience={'/'.join(sorted(ent_aud))}; audience={aud} not permitted")
     conf = set(tg.get("confidentiality") or ["public"])
-    if aud in ("external", "regulatory") and conf & {"internal", "client-confidential"} and "public" not in conf:
+    if is_public(aud) and conf & {"internal", "client-confidential"} and "public" not in conf:
         reasons.append(f"entry confidentiality={'/'.join(sorted(conf))}; audience={aud} not permitted")
     tier = req.get("tier")
     if tier:

@@ -6,12 +6,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import colorlib as cl  # noqa: E402
+import limits  # noqa: E402
 
-MIN_CVD_DELTA_E = {"sequential": 5.0, "diverging": 5.0, "categorical": 10.0,     # CIELAB distance under the worst colour-vision type
-                   "bivariate": 8.0}                                               # every cell against every other (any two can be neighbours) (M15)
+# 5.24.0 (spec one-contract W5; audit L-13): every number this lint measures against was a literal here and again in the generators and the
+# readings, and the copies had drifted; each is read from data/limits.yaml, the one place that states it.
+MIN_CVD_DELTA_E = {"sequential": limits.get("ramp_delta_e_min"), "diverging": limits.get("ramp_delta_e_min"),     # CIELAB distance under the worst colour-vision type
+                   "categorical": limits.get("categorical_delta_e_min"),
+                   "bivariate": limits.get("bivariate_delta_e_min")}               # every cell against every other (any two can be neighbours) (M15)
 
-MIN_GREY_DELTA_L = 6.0      # lightness step between neighbouring classes once colour is removed
-MIN_TEXT_CONTRAST = 4.5
+MIN_GREY_DELTA_L = limits.get("grey_delta_l_min")      # lightness step between neighbouring classes once colour is removed
+MIN_TEXT_CONTRAST = limits.get("text_contrast_min")
 
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
@@ -141,13 +145,14 @@ def check_005(plan, rendered) -> list[dict]:
     return out
 
 
-# The theme's grounds (0.2.1). The same minimums tools/import_brand.py applies when it derives the tokens, re-checked here because a pack
-# may carry hand overrides.
-DARK_LAND_MIN = 1.2          # land against the page (dark theme): the map's shapes must read on the page
-DARK_WATER_DE_MIN = 10.0     # water against land and page (dark theme), CIE delta E: the locator's land must read on its water
-DARK_FRAME_MIN = 1.8         # map frame and locator outline against the page (dark theme)
-LOCATOR_BOX_MIN = 3.0        # the locator's box against its land and water (WCAG 1.4.11, non-text contrast)
-DATA_ON_LAND_MIN = 3.0       # a single-symbol line or point layer against the land it is drawn on
+# The theme's grounds (0.2.1). The minimums the brand import (scripts/brand_pack.py) derives the tokens for, re-checked here because a pack
+# may carry hand overrides. 5.24.0 (audit L-13, L-19): the import held 1.25, 12 and 2.0 where this lint held 1.2, 10 and 1.8, and the
+# comment named a tool that does not hold them; both read data/limits.yaml, at the values this lint enforces.
+DARK_LAND_MIN = limits.get("dark_land_contrast_min")       # land against the page (dark theme): the map's shapes must read on the page
+DARK_WATER_DE_MIN = limits.get("dark_water_delta_e_min")   # water against land and page (dark theme), CIE delta E: the locator's land must read on its water
+DARK_FRAME_MIN = limits.get("dark_frame_contrast_min")     # map frame and locator outline against the page (dark theme)
+LOCATOR_BOX_MIN = limits.get("graphic_contrast_min")       # the locator's box against its land and water (WCAG 1.4.11, non-text contrast)
+DATA_ON_LAND_MIN = limits.get("graphic_contrast_min")      # a single-symbol line or point layer against the land it is drawn on
 
 
 def check_006(plan) -> list[dict]:

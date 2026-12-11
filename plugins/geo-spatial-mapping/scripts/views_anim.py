@@ -429,17 +429,21 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         _e(spec)
         spec.setdefault("export", {})["dpi"] = max(72, int(math.ceil(float(_dpi))))
     out_dir.mkdir(parents=True, exist_ok=True)
+    import made
     # 5.23.4 (run day 10, item 28): a render is kept with a key of what it is drawn from, so a tour cut off by a shell's time limit picks up
     # where it stopped instead of drawing every stop again (the device shell's 180 s calls never finished a six-stop tour)
-    kept, ckey = _kept_render(spec_path, out_dir, view_ll, dpi, furniture=furniture, template=template, brand=brand, crs=crs, svg=svg,
+    kept, ckey = (None, "") if furniture else _kept_render(spec_path, out_dir, view_ll, dpi, furniture=furniture, template=template, brand=brand, crs=crs, svg=svg,
                               keys=keys if keys is not None else _KEYS.get("keys"), names_apart=names_apart, also_credit=also_credit,
                               sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers)
     if kept is not None:
         return kept
     import map_plan as _mp
     try:
+        # 5.24.0 (spec one-contract W4; audits RM-06, PS-23): the standing rules act on the person's MapSpec first and the tour's own
+        # settings (a bare frame, a fixed window) after them, so a tour of a job's map draws what the job's build drew and a rule put
+        # back never turns the stops' furniture on again (made.rules_first)
         res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
-                       keep=True, spec_edit=edit2)
+                       keep=True, spec_edit=made.rules_first(edit2, "the camera tour"))
     except _mp.PlanError as ex:
         # 5.21.3 (run day 7, item 19): a stop's wider window past a raster's read cap (HRSL: 4,096 cells a side) ended the tour in a traceback;
         # it is said as the view that cannot be drawn, with the plan's own reason
@@ -459,9 +463,11 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     k = float(res.get("dpi") or dpi) / 25.4
     r = fr.get("rect_mm") or [0, 0, 0, 0]
     rec = {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
-           "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
-           "dpi": float(res.get("dpi") or dpi), "names": names, "credited": credited_layers(objs.get("plan")), "sheet_k": sheet_k or 1.0}
-    _keep_render(out_dir, ckey, rec)
+            "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
+            "dpi": float(res.get("dpi") or dpi), "names": names, "credited": credited_layers(objs.get("plan")), "sheet_k": sheet_k or 1.0,
+            "checks": res.get("checks") or {}, "records": list(objs.get("records") or []), "plan": objs.get("plan") if furniture else None}
+    if not furniture:                                # 5.23.4: a stop's render is kept; a frame with its furniture (the plan) is not
+        _keep_render(out_dir, ckey, {k: v for k, v in rec.items() if k not in ("plan", "records")})
     return rec
 
 
@@ -512,6 +518,8 @@ def _kept_render(spec_path: Path, out_dir: Path, view_ll, dpi, **kw) -> tuple:
     if doc.get("key") != key or not rec.get("png") or not Path(rec["png"]).is_file():
         return None, key
     rec["visible"] = tuple(rec.get("visible") or ())
+    rec.setdefault("records", [])                     # 5.24.0 merge: a kept stop carries no plan objects (a frame with furniture is not kept)
+    rec.setdefault("plan", None)
     labels = ((rec.get("names") or {}).get("labels")) or []
     if labels:                                        # each name's picture is kept beside the record
         from PIL import Image
@@ -595,11 +603,58 @@ def _name_units(root) -> list:
     for el in root.iter(f"{ns}text", f"{ns}path", f"{ns}g"):
         if not _in_names(el):
             continue
-        if el.tag == f"{ns}text":
-            out.append(el)
+        if el.tag == f"{ns}g" and LINE_LABEL in (el.get("class") or "").split():
+            out.append(el)                                # 5.24.0: a name set along its line is one name (see line_name)
+        elif el.tag == f"{ns}text":
+            if not any(LINE_LABEL in (a.get("class") or "").split() for a in el.iterancestors()):
+                out.append(el)
         elif el.get("data-gm-at") and not any(a.get("data-gm-at") for a in el.iterancestors()):
             out.append(el)
     return out
+
+
+LINE_LABEL = "gm-line-label"     # map_extras.line_label_markup: one group per name along a line, a halo and an ink <text> per letter
+
+
+def line_name(el) -> dict | None:
+    """5.24.0 (spec one-contract W6; audit PAR-12): a name set along its line (a road, a river: one <text> per letter, each turned to the
+    line) read as one name. The tour took every <text> of the names for a name of its own and placed them one at a time, so "Highway 10"
+    reached the video as "Highway", "1", "0", or as a few of its letters. -> {text, x, y (the name's middle, sheet mm), size, glyphs:
+    [(x, y, angle)], halo, ...}; the words are the letters in order, a space where the gap between two letters is a space wide."""
+    import re
+    ns = "{http://www.w3.org/2000/svg}"
+    num = lambda v, d=0.0: float(v) if v not in (None, "") else d     # noqa: E731
+    glyphs, halo, size, weight = [], 0.0, 3.5, 500
+    for t in el.iter(f"{ns}text"):
+        ch = "".join(t.itertext())
+        if t.get("stroke"):                               # the halo's copy of the letter
+            halo = max(halo, num(t.get("stroke-width")))
+            continue
+        if not ch.strip():
+            continue
+        rot = re.search(r"rotate\(\s*(-?[0-9.]+)", t.get("transform") or "")
+        size = num(t.get("font-size"), size)
+        weight = int(num(t.get("font-weight"), weight))
+        glyphs.append((ch, num(t.get("x")), num(t.get("y")) - size * 0.35, float(rot.group(1)) if rot else 0.0))
+    if not glyphs:
+        return None
+    import textmeasure as tm
+    pt = size * 72.0 / 25.4
+
+    def wide(ch: str) -> float:
+        try:
+            return float(tm.width_mm(ch, pt, 500))
+        except Exception:  # noqa: BLE001 - a letter the face cannot measure: an average one
+            return 0.55 * size
+    words = glyphs[0][0]
+    for (c0, x0, y0, _a0), (c1, x1, y1, _a1) in zip(glyphs, glyphs[1:]):
+        # the print map steps a space 0.28 of the size along the line and draws no letter for it: a gap half of that wider than the two
+        # letters' own halves is a space
+        words += (" " if math.hypot(x1 - x0, y1 - y0) > (wide(c0) + wide(c1)) / 2 + 0.14 * size else "") + c1
+    cx = sum(g[1] for g in glyphs) / len(glyphs)
+    cy = sum(g[2] for g in glyphs) / len(glyphs)
+    return {"text": words, "x": cx, "y": cy, "size": size, "anchor": "middle", "weight": weight, "tracking": 0.0, "rotate": 0.0, "halo": halo,
+            "glyphs": [(g[1], g[2], g[3]) for g in glyphs]}
 
 
 def split_names(svg_text: str) -> tuple[str, str, list[dict]]:
@@ -616,6 +671,11 @@ def split_names(svg_text: str) -> tuple[str, str, list[dict]]:
     names: dict = {}
     for el in texts:
         at = (el.get("data-gm-at") or "").split()
+        if LINE_LABEL in (el.get("class") or "").split():
+            ln = line_name(el)
+            if ln:
+                names[("line", round(ln["x"], 3), round(ln["y"], 3), ln["text"])] = ln
+            continue
         if len(at) == 6:          # 5.22.0: an outlined name (script_text.svg_label): its words, place and size are on the element
             s = (el.get("aria-label") or el.get("data-gm-text") or "").strip()
             key = (at[0], at[1], s, el.get("transform"))
@@ -670,7 +730,16 @@ def draw_apart(svg_path: Path, dpi: float) -> dict:
     k = dpi / 25.4
     measure = {}
     boxes = []                                           # each name's measured box, in its own (unrotated) frame about its anchor
-    for n in names:
+    box_of = []                                          # 5.24.0: the name each box belongs to (a name along a line has a box per letter)
+    for i_n, n in enumerate(names):
+        if n.get("glyphs"):
+            hs = n["size"] * k
+            pad = (n["halo"] / 2 + 0.3) * k
+            for gx, gy, ga in n["glyphs"]:
+                boxes.append((gx * k, gy * k, math.radians(ga), -0.6 * hs - pad, -0.75 * hs - pad, 0.6 * hs + pad, 0.75 * hs + pad))
+                box_of.append(i_n)
+            continue
+        box_of.append(i_n)
         wt = 600 if n["weight"] >= 550 else 400
         if wt not in measure:
             measure[wt] = _font(wt)
@@ -701,7 +770,7 @@ def draw_apart(svg_path: Path, dpi: float) -> dict:
             if bd is None or d < bd:
                 best, bd = i, d
         if best >= 0 and bd <= 0.6 * k:
-            owner[j] = best
+            owner[j] = box_of[best]
     for i, n in enumerate(names):
         js = np.where(owner == i)[0]
         if not len(js):
@@ -891,10 +960,20 @@ def plan_ladder(wins: list[tuple], metas: list[dict], aspect: float, mw: float, 
 
 
 # ---------------------------------------------------------------------------------------------------------------- the run
-def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS, brand: str | None = None, draft: bool = False,
-        stem: str | None = None, keep_frames: bool = False) -> dict:
+def run(spec_path, views_src, out_dir, **kw) -> dict:
+    """The camera tour (see _run), as a deliverable of kind video.tour. 5.24.0 (spec one-contract W2, W4, W5): built with the job's rules
+    when the MapSpec belongs to a job (job_link.job_rules), its record written by deliver.finish, the job told once and never of a draft."""
+    import made
+    with made.job_rules(spec_path):
+        return _run(spec_path, views_src, out_dir, **kw)
+
+
+def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS, brand: str | None = None, draft: bool = False,
+         stem: str | None = None, keep_frames: bool = False) -> dict:
     """Render the stops, the wide picture and the overlay, then the frames and the MP4. -> the report."""
     from PIL import Image
+    import deliver
+    import made
     import animate as an
     import map_plan as mp
     spec_path = Path(spec_path).resolve()
@@ -922,8 +1001,11 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             if r["label"] == r["view"] and r["view"] in names:
                 r["label"] = names[r["view"]]
     # 0. the print map as it is: its projection pins every render (5.15.0, R10), its tokens colour the overlay, its callouts follow the camera
-    import policy as _policy                       # 5.20.1 (run day 3, item 8): the standing rules, as build_map applies them to every render,
-    plan0 = mp.prepare(str(spec_path), direct_labels=False, spec_edit=lambda sp: _policy.on_build(sp))   # so the tour's classes are the map's
+    # 5.20.1 (run day 3, item 8): the standing rules, as build_map applies them to every render, so the tour's classes are the map's.
+    # 5.24.0: the rules' own result on the MapSpec as the person wrote it is the record's (its deviations, what was put back)
+    checks = deliver.Checks()
+    pol = made.rules_of(spec_path)
+    plan0 = mp.prepare(str(spec_path), direct_labels=False, spec_edit=made.rules_first())
     pinned = str(plan0.crs)
     tokens = plan0.tokens
     pins = callout_pins(plan0)
@@ -954,7 +1036,10 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     cover = float((np.asarray(overlay.getchannel("A"))[r0[1]:r0[3], r0[0]:r0[2]] > 0).mean())
     if cover > OVERLAY_MAX:                           # the furniture would hide the moving map
         raise ViewsError(f"the furniture covers {cover:.0%} of the map; turn some of it off for the video (elements.*.on: false)", gc.EXIT_RUNTIME)
-    fs += [f for f in first["findings"] if f["severity"] == "BLOCK"]
+    # 5.24.0 (spec one-contract W5; audit L-05): the map's own findings are kept as every video tool keeps them, BLOCK and WARN alike
+    # (the tour kept BLOCK only, so a text or accessibility warning of the same MapSpec was said for a time-lapse and not for a tour)
+    fs += made.carry(first["findings"], have=fs)
+    made.take_ledger(checks, first)
     # 5.21.5 (run day 3 TODO, item 8): a sheet whose furniture does not fit (the footer's credits running out of the frame) is not filmed
     sheet_blocks = [f for f in first["findings"] if f["severity"] == "BLOCK" and f.get("id") == "MAP-SPEC-005"]
     if sheet_blocks:
@@ -1034,6 +1119,7 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
                              "report it with the MapSpec", gc.EXIT_RUNTIME)
         fs += own_blocks(r["findings"], own_ids, fs)
+        made.take_ledger(checks, r)
     # 5.21.7 (run day 8, items 22 and 24): the footer is the first view's, so names a stop drew from GeoNames went uncredited; when a stop
     # drew names the first view did not, the overlay is drawn again with those names' sources on its footer
     def _names_of(rec):
@@ -1055,13 +1141,18 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             fs.append(finding("MAP-LIC-014", "INFO", "the tour's footer credits the data the stops drew that its first view does not show "
                                                      f"({', '.join(r['id'] for r in more_l)})"))
     imgs = [Image.open(r["png"]).convert("RGB") for r in recs]
-    font = _font(600)
-    font_r = _font(400)
+    style0 = getattr(plan0, "style", None)
+    font = _font(600, style0, "title")                # the captions and the pins' figures: the video's headline words, in the title's face
+    font_r = _font(400, style0, "body")
     inset = (first["report"] or {}).get("inset") or {}
     units = ((first["report"] or {}).get("scale") or {}).get("units") or "km"
     asked_u = str(((spec.get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")
     logo_px = _logo_px(first, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky)     # 5.21.5: the scale bar's box kept off the logo
-    units_by_frame = asked_u not in ("mi", "km")      # 5.21.5 (run day 7 TODO): miles over Hanoi; each frame's window takes its own place's units
+    # 5.21.5 (run day 7 TODO): miles over Hanoi; each frame's window takes its own place's units. 5.24.0: units the MapSpec names
+    # (nautical miles on a sea chart, metres on a plan) are the tour's too, as they are the print map's
+    units_by_frame = asked_u not in ("mi", "km", "nmi", "m")
+    if not units_by_frame:
+        units = asked_u
     # the furniture's boxes the caption keeps clear of (the locator, the legend), in video pixels
     keep_clear = [[r["rect_mm"][0] * first["dpi"] / 25.4 * kx, r["rect_mm"][1] * first["dpi"] / 25.4 * ky,
                    r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
@@ -1077,6 +1168,18 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     fa[max(0, mh - int(72 * s_)):, :min(mw, int(mw * 0.32 + 80 * s_))] = True       # the scale bar's corner (_scale_bar), drawn each frame
     for r in keep_clear:
         fa[max(0, int(r[1] - my0)):max(0, int(math.ceil(r[3] - my0))), max(0, int(r[0] - mx0)):max(0, int(math.ceil(r[2] - mx0)))] = True
+    panel, panel_font, panel_avoid = None, None, []
+    if chart:
+        # 5.24.0 (audit PAR-13): the chart is the videos' one chart panel, placed once for the whole run, inside the map frame and clear of
+        # the furniture and the scale bar's corner; the names and the captions keep clear of it as of any other element
+        import flythrough as _fl
+        import heat_anim as _ha
+        panel = chart_panel(chart)
+        panel_font = str(_fl.face_ttf(style0, "body", 600))
+        panel_avoid = [list(r) for r in keep_clear] + [[mrect[0], mrect[3] - 72 * s_, mrect[0] + mw * 0.32 + 80 * s_, mrect[3]]]
+        prect = _ha.paint_chart(Image.new("RGB", (W, H)), 0.0, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect, current=-1)[1]
+        keep_clear = keep_clear + [[float(v) for v in prect]]
+        fa[max(0, int(prect[1] - my0)):max(0, int(math.ceil(prect[3] - my0))), max(0, int(prect[0] - mx0)):max(0, int(math.ceil(prect[2] - mx0)))] = True
     table = blocked_table(fa)
     sprites = [name_sprites(r, (dpi_out / r["dpi"]) * kx) for r in recs]
     # 5.22.0 (run day 8, items 22 and 23): each caption sits where it covers the fewest names of its view (the bottom first, then the top,
@@ -1096,9 +1199,15 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     mp4 = out_dir / f"{stem}_{W}x{H}.mp4"
     enc = None
     if exe:
+        # 5.24.0 (audit BLD-14): the hidden accreditation in the file's metadata, as every other video tool writes it (the tour's comment
+        # was one fixed line), never in a frame
+        meta = made.video_meta(plan0.brand, str(spec.get("id") or stem))
         cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-framerate", f"{fps:g}", "-i", "-",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-               "-metadata", f"title={spec.get('id')}", "-metadata", "comment=geo-mapping views video", str(mp4)]
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        for k_, v_ in meta.items():
+            if v_:
+                cmd += ["-metadata", f"{k_}={v_}"]
+        cmd.append(str(mp4))
         enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     frames_dir = Path(tempfile.mkdtemp(prefix="gm-views-"))
     poster = out_dir / f"{stem}_poster.png"
@@ -1118,7 +1227,7 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
         fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
         cap_box = cap.get("box") if cap and fade > 0.02 else None
         veil = focus_veil_alpha(doc["views"], views_own, views_disp, seg, t)
-        key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), tuple(sorted((k_, round(v_, 3)) for k_, v_ in lit.items())),
+        key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), current_row(lit) if chart else -1,
                tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2))
         whole = (key, cap["line"] if cap else None, round(fade, 3), round(pin_alpha(seg, t), 3) if pins else 0.0)
         if whole == last_whole and f > 0:              # a held frame with its caption and pins as they were: the same picture again
@@ -1149,9 +1258,11 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
             _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
             _scale_bar(frame, win, mrect, mw, _frame_units(crs, win, units) if units_by_frame else units, tokens, font_r, crs,
-                       after=logo_px)
+                       after=logo_px, frame_mm=map_mm_w)
             if chart:
-                _chart(frame, chart, lit, mrect, tokens, font, font_r)
+                import heat_anim as _ha
+                frame = _ha.paint_chart(frame, t, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect,
+                                        current=current_row(lit))[0].convert("RGBA")
             last_key, last_base = key, frame.copy()
         if pins:
             _pins(frame, pins, win, seg, t, mrect, (mw, mh), tokens, font, font_r)
@@ -1201,6 +1312,38 @@ def run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS,
     if relief_pre["notes"] or relief_pre["record"]:
         rep["relief"] = {"notes": relief_pre["notes"], "record": relief_pre["record"]}
     _KEYS.pop("terrain", None)
+    # 5.24.0 (spec one-contract W2, W5; audits L-05, L-14, BLD-14, PAR-14, RM-19): the tour finishes as the print map does. Its MP4 is
+    # read back (it never was), its captions and chart words go through the text and voice rules, the terms register and the provenance
+    # record are written beside it (it wrote neither), and one result record says the kind, the checks that ran and the map's deviations
+    import flythrough as _fl
+    note_f = _fl.face_note(style0)
+    if note_f:
+        rep["notes"] = [note_f]
+    checks.ran("sequence", len(cfs) + len(chfs) + (1 if poor else 0))      # the stops against each other: captions, chart rows, moves
+    if enc is not None:
+        fs += made.file_checks(mp4, checks=checks, size_px=(W, H), seconds=n / fps)
+    else:
+        checks.skipped("output", "no MP4 was written (ffmpeg is not installed here), so there is no video file to read back")
+    fs += made.words({"captions": [c["line"] for c in caps] + ([chart["title"]] + [r["label"] for r in chart["rows"]] if chart else [])},
+                     plan0.brand, checks=checks)
+    shown = ""
+    try:
+        import terms_register as tr
+        shown = tr.svg_shown(Path(first["svg"]).read_text(encoding="utf-8")) if first.get("svg") else ""
+    except Exception:  # noqa: BLE001 - the footer's text could not be read back: the register says what it cannot find
+        shown = ""
+    recs_p = list(first.get("records") or []) + [x for r in recs for x in r.get("records") or []]
+    side = made.beside(out_dir, stem, records=recs_p, plan=first.get("plan"), shown=shown, deliverable="video",
+                       title=str(((spec.get("elements") or {}).get("title") or {}).get("text") or spec.get("id") or stem),
+                       audience=spec.get("audience"), checks=checks)
+    fs += side["findings"]
+    res = made.finish("video.tour", stem=stem, out_dir=out_dir, files=files, findings=fs, checks=checks, spec_path=spec_path, pol=pol, draft=draft,
+                      extra={"id": spec.get("id"), "brand": plan0.brand, "template": template, "provenance": side["provenance"], "terms": side["terms"],
+                             "seconds": seconds, "size": [W, H], "views": rep["views"]},
+                      why_skipped="not run by the camera tour for this video", tool="views_anim")
+    rep["terms"], rep["provenance"] = side["terms"], side["provenance"]
+    made.into_report(rep, res)
+    rep["_record"] = res
     return rep
 
 
@@ -1234,10 +1377,13 @@ CAPTION_LEAD_S = 0.4         # 5.15.0: a caption starts to fade in this long bef
 
 
 def own_blocks(found: list[dict], own_ids: set, have: list[dict]) -> list[dict]:
-    """5.15.0 (R10): a render with its furniture off by the animator reports only the BLOCKs the full render also reports (the legend check
-    on a bare stop, MAP-CART-005, is about furniture the overlay draws), each once."""
-    seen = {(f.get("id"), f.get("message")) for f in have}
-    return [f for f in found if f["severity"] == "BLOCK" and f.get("id") in own_ids and (f.get("id"), f.get("message")) not in seen]
+    """5.15.0 (R10): a render with its furniture off by the animator reports only the findings the full render also reports (the legend
+    check on a bare stop, MAP-CART-005, is about furniture the overlay draws), each once. 5.24.0 (audit L-05): BLOCK and WARN alike."""
+    import made
+    # a warning the full render already gave (the ground is generalized at this scale, the subject is small in the frame) is not said
+    # again for every stop with another number in it: one per id; a BLOCK is said for each stop it holds for
+    warned = {f.get("id") for f in have if f.get("severity") == "WARN"}
+    return [f for f in made.carry(found, have=have, only_ids=own_ids) if f["severity"] == "BLOCK" or f.get("id") not in warned]
 
 
 def furniture_overlay(first: dict, size: tuple):
@@ -1346,10 +1492,13 @@ def overlay_of(full, bare):
     return out
 
 
-def _font(weight: int):
+def _font(weight: int, style=None, role: str = "body"):
+    """A face at a weight as a function of the size. 5.24.0 (audit PAR-13): the style pack's face for the role (flythrough.face_ttf),
+    Inter where the pack keeps the brand's typeface; the overlays loaded Inter whatever the pack."""
     from PIL import ImageFont
     import flythrough as fl
-    return lambda size: ImageFont.truetype(str(fl._inter_ttf(weight)), int(size))
+    path = str(fl.face_ttf(style, role, weight))
+    return lambda size: ImageFont.truetype(path, int(size))
 
 
 def _hex(c: str, a: int = 255) -> tuple:
@@ -1392,20 +1541,6 @@ def _frame_units(crs, win, fallback: str) -> str:
         return fallback
 
 
-def nice_length(target: float) -> float:
-    """5.21.5 (run day 4 and 7 TODO): a round bar length near `target` at any size: 1, 2, 2.5 or 5 times a power of ten (the list stopped at
-    500 and longer bars printed "969.159 mi")."""
-    if not target or target <= 0 or not math.isfinite(target):
-        return 1.0
-    e = math.floor(math.log10(target * 0.6))
-    for k in (e, e + 1):
-        for m in (1, 2, 2.5, 5):
-            v = m * 10 ** k
-            if v >= target * 0.6:
-                return float(f"{v:.6g}")
-    return float(f"{10 ** (e + 2):.6g}")
-
-
 def _thousands(v) -> str:
     """5.21.5 (run day 4 TODO, items 10 to 12): a chart value with thousands separators ("12,345", not "12345"); decimals kept below 1,000."""
     try:
@@ -1431,39 +1566,47 @@ def _logo_px(first: dict, sx: float, sy: float) -> list | None:
     return [x * sx, y * sy, (x + w) * sx, (y + h) * sy]
 
 
-def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str, after: list | None = None) -> None:
-    """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice)."""
-    from PIL import ImageDraw
-    from pyproj import CRS
-    unit_m = 1.0
+def scale_bar_model(win: tuple, crs: str, frame_mm: float, units: str) -> dict | None:
+    """5.24.0 (spec one-contract W6; audit PAR-13): a frame's scale bar is the print map's (scalebar.scale_info and bar_model): its length
+    corrected for the projection's local scale at the window's centre, in miles, kilometres, nautical miles or metres, a round total of at
+    most 28 percent of the frame, and no bar at all below 1:50M. The tour had a second bar of its own (a grid distance, miles or kilometres
+    only, 18 percent of the frame). `frame_mm` is the map frame's width on the print-size sheet. -> scalebar's bar ({total, unit,
+    length_mm, segments, ticks}), or None where print draws none."""
+    import scalebar as sb
     try:
-        c = CRS.from_user_input(crs)
-        if c.is_geographic:
-            unit_m = 111320.0 * math.cos(math.radians((win[1] + win[3]) / 2))
-        else:
-            unit_m = float(c.axis_info[0].unit_conversion_factor or 1.0)
-    except Exception:  # noqa: BLE001
-        pass
-    m_per_px = (win[2] - win[0]) * unit_m / mw
-    per = 1609.344 if units == "mi" else 1000.0
-    target = mw * 0.18 * m_per_px / per
-    nice = nice_length(target)
-    px = nice * per / m_per_px
+        info = sb.scale_info(crs, tuple(win), float(frame_mm), units=units if units in sb.PER_UNIT else "km")
+    except Exception:  # noqa: BLE001 - a window the projection cannot measure has no bar
+        return None
+    return info.get("bar") or None
+
+
+def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str, after: list | None = None,
+               frame_mm: float | None = None) -> None:
+    """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice): the print map's bar
+    (scale_bar_model) in the print map's manner, filled and open segments with haloed labels and no box behind them."""
+    from PIL import ImageDraw
+    import scalebar as sb
+    bar = scale_bar_model(win, crs, frame_mm or 250.0, units)
+    if not bar or not bar.get("ticks"):
+        return
+    k = mw / float(frame_mm or 250.0)                   # video pixels to one millimetre of the print-size frame
+    px = bar["length_mm"] * k
     s = frame.size[0] / 1920
     x0, y1 = mrect[0] + 26 * s, mrect[3] - 26 * s
     if after and after[0] < x0 + px + 50 * s and after[2] > x0 - 6 * s and after[1] < y1 + 6 * s and after[3] > y1 - 40 * s:
-        x0 = after[2] + 16 * s                 # 5.21.5 (run days 4 to 7 TODO): the bar's box hid the logo in the same corner; it starts after it
+        x0 = after[2] + 16 * s                 # 5.21.5 (run days 4 to 7 TODO): the bar hid the logo in the same corner; it starts after it
     d = ImageDraw.Draw(frame)
     ink = _hex(t["label"])
-    halo = _hex(t["background"], 210)
+    paper = _hex(t["background"])
+    halo = _hex(t.get("label_halo") or t["background"])
     hh = max(4, int(7 * s))
-    d.rectangle([x0 - 6 * s, y1 - hh - 30 * s, x0 + px + 50 * s, y1 + 6 * s], fill=halo)
-    d.rectangle([x0, y1 - hh, x0 + px / 2, y1], fill=ink)
-    d.rectangle([x0 + px / 2, y1 - hh, x0 + px, y1], outline=ink, width=max(1, int(1.5 * s)))
+    for i, sg in enumerate(bar["segments"]):
+        d.rectangle([x0 + sg["start_mm"] * k, y1 - hh, x0 + sg["end_mm"] * k, y1], fill=ink if i % 2 == 0 else paper, outline=ink,
+                    width=max(1, int(1.5 * s)))
     f = font(int(17 * s))
-    d.text((x0, y1 - hh - 4 * s), "0", font=f, fill=ink, anchor="ls")
-    lab = f"{nice:,.0f} {units}" if nice >= 1000 else f"{nice:g} {units}"
-    d.text((x0 + px, y1 - hh - 4 * s), lab, font=f, fill=ink, anchor="ms")
+    for tk in sb.thin_ticks(bar["ticks"], lambda lab: d.textlength(str(lab), font=f) / k, halo_mm=sb.LABEL_HALO_MM):
+        d.text((x0 + tk["at_mm"] * k, y1 - hh - 4 * s), str(tk["label"]), font=f, fill=ink, anchor="ms", stroke_width=max(1, int(round(2 * s))),
+               stroke_fill=halo)
 
 
 CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right")
@@ -1591,37 +1734,39 @@ def _caption(frame, line: str, mrect: list, t: dict, font, fade: float, avoid=()
     frame.alpha_composite(layer)
 
 
-def _chart(frame, chart: dict, lit: dict, mrect: list, t: dict, font, font_r) -> None:
-    """C15: a bar chart in the overlay, one place for the whole run; the row of the camera's view lit, easing between stops."""
-    from PIL import ImageDraw
-    s = frame.size[0] / 1920
-    rows = chart["rows"]
-    fw = font_r(int(17 * s))
-    ft = font(int(19 * s))
-    d = ImageDraw.Draw(frame)
-    lab_w = max(d.textlength(r["label"], font=fw) for r in rows) + 10 * s
-    bar_w = 170 * s
-    val_w = 60 * s
-    rh = 26 * s
-    w = lab_w + bar_w + val_w + 24 * s
-    h = rh * len(rows) + 44 * s
-    x0 = mrect[0] + 24 * s
-    y0 = mrect[3] - 110 * s - h
-    d.rectangle([x0, y0, x0 + w, y0 + h], fill=_hex(t["legend_bg"], 232), outline=_hex(t["legend_frame"]))
-    d.text((x0 + 12 * s, y0 + 10 * s), chart["title"], font=ft, fill=_hex(t["label"]))
-    vmax = max(abs(r["value"]) for r in rows) or 1.0
-    nr = list(t.get("neutral_ramp") or [])
-    base = _hex(nr[len(nr) // 2] if nr else t["legend_frame"])
-    hi = _hex(t["status"]["danger"])
-    for i, r in enumerate(rows):
-        y = y0 + 38 * s + rh * i
-        k = float(lit.get(i, 0.0))
-        col = tuple(int(base[j] + (hi[j] - base[j]) * k) for j in range(3)) + (255,)
-        d.text((x0 + 12 * s, y + rh * 0.5), r["label"], font=fw, fill=_hex(t["label"]), anchor="lm")
-        bl = bar_w * abs(r["value"]) / vmax
-        bx = x0 + 12 * s + lab_w
-        d.rectangle([bx, y + rh * 0.2, bx + max(1.0, bl), y + rh * 0.8], fill=col)
-        d.text((bx + bar_w + 8 * s, y + rh * 0.5), (chart["format"].format(v=r["value"]) if chart.get("format") else _thousands(r["value"])), font=(ft if k > 0.5 else fw), fill=_hex(t["label"]), anchor="lm")
+class _ValueFormat:
+    """A tour chart's value as the chart panel prints it: the views file's own format ("{v:.0f}%"), else with thousands separators."""
+
+    def __init__(self, fmt: str | None):
+        self.fmt = fmt
+
+    def format(self, v) -> str:
+        return self.fmt.format(v=v) if self.fmt else _thousands(v)
+
+
+PANEL_PLACES = {"lower-left": "bottom-left", "lower-right": "bottom-right", "upper-left": "top-left", "upper-right": "top-right",
+                "bottom-left": "bottom-left", "bottom-right": "bottom-right", "top-left": "top-left", "top-right": "top-right", "left": "left",
+                "right": "right", "auto": "auto"}
+
+
+def chart_panel(chart: dict) -> dict:
+    """5.24.0 (spec one-contract W6; audit PAR-13): the tour's chart as the videos' one chart panel (heat_anim.load_chart, drawn by
+    heat_anim.paint_chart as on a time-lapse and an events video): the row of the camera's view in the brand's emphasis colour, the panel
+    placed inside the map frame and clear of the furniture. The tour drew a chart of its own (the lit row in the danger colour, one fixed
+    place)."""
+    import heat_anim as ha
+    ch = ha.load_chart({"rows": [{"label": r["label"], "bar": float(r["value"])} for r in chart["rows"]], "title": chart.get("title") or "",
+                        "position": PANEL_PLACES.get(str(chart.get("position") or "auto"), "auto")})
+    ch["bar_format"] = _ValueFormat(chart.get("format"))
+    return ch
+
+
+def current_row(lit: dict) -> int:
+    """The row the chart panel shows as current: the one the camera is at or nearer to in a move (lit_row), -1 when its view has no row."""
+    if not lit:
+        return -1
+    i, k = max(lit.items(), key=lambda kv: kv[1])
+    return int(i) if k >= 0.5 else -1
 
 
 def main(argv=None) -> int:
@@ -1635,17 +1780,17 @@ def main(argv=None) -> int:
     ap.add_argument("--draft", action="store_true", help="half size at 12.5 fps, to look at before the final")
     ap.add_argument("--stem")
     ap.add_argument("--keep-frames", action="store_true")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     try:
         rep = run(a.spec, a.views, a.out, size=a.size, fps=a.fps, brand=a.brand, draft=a.draft, stem=a.stem, keep_frames=a.keep_frames)
     except ViewsError as ex:
         print(f"views_anim: {ex}", file=sys.stderr)
         return ex.code
-    if not rep["blocked"] and not a.draft:
-        # 5.22.0 (run day 4 TODO, all items): a camera tour of a job's MapSpec is a build of that job (job_link), as `gmap.py record` made it
-        import job_link
-        rep["job"] = job_link.record(a.spec, rep.get("files") or [], "views_anim")
-    print(json.dumps({k: v for k, v in rep.items() if k != "captions"}, indent=1, default=str))
+    # 5.24.0 (audit RM-19): a camera tour of a job's MapSpec is a build of that job, recorded once by the shared finish (deliver.finish
+    # through job_link.record_deliverable) with its kind, its record and what was put back; a draft is never recorded
+    made.say(rep, rep.get("_record"), digest=a.digest, drop=("captions",))
     return gc.EXIT_LINT if rep["blocked"] else gc.EXIT_OK
 
 

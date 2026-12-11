@@ -481,7 +481,8 @@ def hud_hash(*, title, credits, date_text, hud_on, logo, tl, wh, tokens) -> str:
         except Exception:  # noqa: BLE001
             lb = repr(logo).encode()
     blob = json.dumps({"title": title, "credits": credits, "date": date_text, "hud": bool(hud_on), "tl": tlm.dumps(tl)[:20000], "wh": list(wh),
-                       "tokens": tokens, "logo": hashlib.sha256(lb).hexdigest()}, sort_keys=True, default=str)
+                       "tokens": tokens, "logo": hashlib.sha256(lb).hexdigest(), **({"pack": getattr(_HUD_STYLE, "id", None)} if _HUD_STYLE else {})},
+                      sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
@@ -538,6 +539,58 @@ def _inter_ttf(weight: int) -> Path:
     return out
 
 
+FACE_NOTES: dict = {}        # 5.24.0: {family: why Inter was used in its place}, for the builder's notes (never silent)
+_HUD_STYLE = None            # 5.24.0: the style pack of the page being flown (run sets it), so the HUD's words are in the pack's faces
+
+
+def face_ttf(style, role: str, weight: int) -> Path:
+    """5.24.0 (spec one-contract W6; audit PAR-13): the face a video overlay sets its words in. Every overlay loaded Inter's Latin file
+    whatever the style pack (the editorial pack sets its title in a serif), so a video's caption and its map's title were two typefaces.
+    -> the style pack's own face for the role (title, label or body; body when the role has none) as a TTF Pillow can read, at the weight
+    asked for when the face is variable; Inter where the pack keeps the brand's typeface, and where its face cannot be read (FACE_NOTES
+    says which and why)."""
+    f = None
+    try:
+        t = getattr(style, "type", None) or {}
+        f = t.get(role) or t.get("body")
+    except Exception:  # noqa: BLE001 - no style: the brand's Inter
+        f = None
+    if not f or f.get("brand") or not f.get("file"):
+        return _inter_ttf(weight)
+    src = Path(str(f["file"]))
+    try:
+        import hashlib
+        key = hashlib.sha256(f"{src}:{src.stat().st_size}:{src.stat().st_mtime_ns}".encode("utf-8")).hexdigest()[:10]
+        name = "".join(c if c.isalnum() else "-" for c in str(f.get("family") or src.stem).lower())
+        out = gc.workdir(create=True) / "fonts" / f"{name}-{key}-{weight}.ttf"
+        if out.is_file():
+            return out
+        from fontTools.ttLib import TTFont
+        font = TTFont(str(src))
+        if "fvar" in font:
+            axes = {a.axisTag: (a.minValue, a.maxValue) for a in font["fvar"].axes}
+            if "wght" in axes:
+                from fontTools.varLib import instancer
+                lo, hi = axes["wght"]
+                font = instancer.instantiateVariableFont(font, {"wght": max(lo, min(hi, float(weight)))})
+        font.flavor = None
+        out.parent.mkdir(parents=True, exist_ok=True)
+        font.save(str(out))
+        return out
+    except Exception as ex:  # noqa: BLE001 - a face Pillow cannot be given: Inter, and the builder says so
+        FACE_NOTES[str(f.get("family") or src.name)] = f"{type(ex).__name__}: {str(ex)[:120]}"
+        return _inter_ttf(weight)
+
+
+def face_note(style) -> str | None:
+    """One line for a builder's notes when a pack face was replaced by Inter in an overlay, else None."""
+    fams = [fam for fam in FACE_NOTES if any((f or {}).get("family") == fam for f in (getattr(style, "type", None) or {}).values())]
+    if not fams:
+        return None
+    return (f"the style pack's {', '.join(sorted(fams))} could not be read for the video's overlay ({FACE_NOTES[fams[0]]}); its words are set "
+            "in Inter there, the map's own words in the pack's face")
+
+
 def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict, info: dict | None = None, date_text: str | None = None):
     """The overlay drawn on a frame: the title top left, the clock and distance lines under it, the credits along the bottom on a band, and
     (1.19.0) the date at the band's right end in the credits' face, as the print map's footer carries it.
@@ -545,8 +598,8 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     from PIL import Image, ImageDraw, ImageFont
     W, H = img.size
     k = H / 720.0
-    big = ImageFont.truetype(str(_inter_ttf(700)), max(12, int(30 * k)))
-    small = ImageFont.truetype(str(_inter_ttf(500)), max(10, int(18 * k)))
+    big = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "title", 700)), max(12, int(30 * k)))      # 5.24.0 (audit PAR-13): the pack's faces
+    small = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 500)), max(10, int(18 * k)))
     cred_size = max(9, int(13 * k))
     im = img.convert("RGBA")
     over = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -575,7 +628,7 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
         placed["date"] = False
     if credits or date_text:
         size = cred_size
-        df = ImageFont.truetype(str(_inter_ttf(400)), size)
+        df = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 400)), size)
         dw = (d.textlength(date_text, font=df) + 24 * k) if date_text else 0.0
         cf = df
         clines = [x for x in str(credits or "").split("\n") if x.strip()][:2]       # 3.7.0 (B13): one line, or two
@@ -583,7 +636,7 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
         def widest(font):
             return max((d.textlength(x, font=font) for x in clines), default=0.0)
         while clines and size >= max(7, int(8 * k)):
-            cf = ImageFont.truetype(str(_inter_ttf(400)), size)
+            cf = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 400)), size)
             if widest(cf) <= W - 32 * k - dw:
                 break
             size -= 1
@@ -600,7 +653,7 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
                     d.text((int(16 * k), H - band + int(size * 0.45) + int(j * size * 1.3)), x, font=cf, fill=ink)
                 placed["credits"] = True
             if date_text:
-                df = ImageFont.truetype(str(_inter_ttf(400)), size)
+                df = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 400)), size)
                 d.text((W - int(16 * k) - d.textlength(date_text, font=df), H - band + int(size * 0.45)), date_text, font=df, fill=ink)
                 placed["date"] = True
             info["band_px"] = band
@@ -799,11 +852,83 @@ def plan(n_frames: int, sec_per_frame: float | None) -> dict:
             "line": f"{n_frames} frames" + (f", about {sec_per_frame:.1f} s a frame: {est / 60:.0f} minutes" if est else "")}
 
 
-def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, duration: float = 32.0, fps: float = 25.0, size: str = "1280x720",
-        marker: str | None = None, hud_on: bool = True, quality: str = "final", resume: bool = False, gl: str = "auto", frames: int | None = None,
-        title: str | None = None, warmup_only: bool = False, capture_factory=None, steady_s: float = STEADY_S, max_turn: float = MAX_TURN,
-        timeline=None, poster: str | None = None, web_mb: float = WEB_MB, hooks: dict | None = None, audio=None,
-        lookahead_m: float | None = None, smooth_m: float | None = None, rail_m: float | None = None, camera: str | None = None) -> dict:
+def run(page_html, out_dir, **kw) -> dict:
+    """The flythrough (see _run) as a deliverable of kind video.flythrough (video.timelapse for a page's time slider). 5.24.0 (spec
+    one-contract W2, W5, W6): a video flown over a built page keeps the page's contract. The page's own record gives it the map's
+    BLOCK and WARN findings, the checks that ran and the deviations its build put back; the MP4 is read back; the terms register and the
+    provenance record are written beside it from the page's; one result record is written by deliver.finish; and the HUD's words are set
+    in the page's style pack's faces."""
+    global _HUD_STYLE
+    import animate
+    import made
+    had = _HUD_STYLE
+    side = made.sidecar_of(page_html)
+    try:
+        _HUD_STYLE = animate._style_of(((json.loads(side.read_text(encoding="utf-8")).get("style") or {}).get("pack")) if side else None)
+    except (OSError, ValueError):
+        _HUD_STYLE = None
+    try:
+        rep = _run(page_html, out_dir, **kw)
+    finally:
+        style_, _HUD_STYLE = _HUD_STYLE, had
+    if rep.get("skipped_reason") or kw.get("warmup_only"):
+        rep.pop("_said", None)
+        return rep                                       # nothing was made: no record
+    return _finish(rep, Path(page_html), Path(out_dir), side, style_, kw)
+
+
+def _finish(rep: dict, page_html: Path, out: Path, side, style_, kw: dict) -> dict:
+    import deliver
+    import made
+    checks = deliver.Checks()
+    slider = kw.get("mode") == "slider"
+    kind = "video.timelapse" if slider else "video.flythrough"
+    got = made.inherit(checks, kind, page_html, what="page")
+    fs = list(rep.get("findings") or [])
+    checks.ran("sequence", len(fs))                      # the timeline, the credits on every frame, the page's own errors while it was flown
+    fs += made.carry(got["findings"], have=fs)
+    draft = kw.get("quality", "final") == "draft"
+    stem = f"{page_html.stem}_{'timelapse' if slider else 'flythrough'}"
+    mp4 = next((Path(f) for f in rep.get("files") or [] if str(f).endswith(".mp4") and not str(f).endswith("_web.mp4")), None)
+    if mp4 is not None and rep.get("video_frames"):
+        w_, h_ = (int(v) for v in rep["size"])
+        fs += made.file_checks(mp4, checks=checks, size_px=(w_ - w_ % 2, h_ - h_ % 2), seconds=rep["video_frames"] / float(rep["fps"]))
+    else:
+        checks.skipped("output", "no MP4 was written, so there is no video file to read back")
+    said = [str(x) for x in rep.pop("_said", []) if str(x).strip()]
+    brand = None
+    try:
+        import re
+        m_ = re.search(r'data-map-brand="([a-z0-9]+)"', page_html.read_text(encoding="utf-8", errors="replace")[:20000])
+        brand = m_.group(1) if m_ else None
+    except OSError:
+        brand = None
+    if brand:
+        fs += made.words({"captions": said}, brand, checks=checks)
+    bes = {"terms": None, "provenance": None, "findings": []}
+    if rep.get("files"):
+        bes = made.beside(out, stem, source_sidecar=side, shown=str(rep.get("credits") or ""), deliverable="video", title=said[0] if said else None,
+                          checks=checks)
+        fs += bes["findings"]
+    note_f = face_note(style_)
+    if note_f:
+        rep.setdefault("notes", []).append(note_f)
+    res = made.finish(kind, stem=stem, out_dir=out, files=rep.get("files") or [], findings=fs, checks=checks, spec_path=got["spec"], pol=got["pol"],
+                      draft=draft, extra={"id": page_html.stem, "provenance": bes["provenance"], "terms": bes["terms"], "page": str(page_html),
+                                          "of": got["record"], "size": rep.get("size"), "frames": rep.get("frames")},
+                      why_skipped="a tilted 3D frame has no flat text layer to measure; not run by the flythrough for this video", tool="flythrough")
+    rep["terms"], rep["provenance"] = bes["terms"], bes["provenance"]
+    made.into_report(rep, res)
+    rep["_record"] = res
+    rep["ok"] = not rep["blocked"]
+    return rep
+
+
+def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, duration: float = 32.0, fps: float = 25.0, size: str = "1280x720",
+         marker: str | None = None, hud_on: bool = True, quality: str = "final", resume: bool = False, gl: str = "auto", frames: int | None = None,
+         title: str | None = None, warmup_only: bool = False, capture_factory=None, steady_s: float = STEADY_S, max_turn: float = MAX_TURN,
+         timeline=None, poster: str | None = None, web_mb: float = WEB_MB, hooks: dict | None = None, audio=None,
+         lookahead_m: float | None = None, smooth_m: float | None = None, rail_m: float | None = None, camera: str | None = None) -> dict:
     """Capture, composite and encode. `frames` overrides duration x fps (tests). Returns the report: files, frames done and skipped, the seconds
     a frame took, the findings (MAP-OUT-013 from the read-back, MAP-OUT-020 when a credit could not be placed)."""
     import map_brand
@@ -879,7 +1004,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
             logo = _Image.open(_io.BytesIO(base64.b64decode(ctx["logo_png"].split(",", 1)[1])))
         elif tl.get("logo", True):
             notes.append("the page shows no brand logo (svg.gm-brand-logo), so the video carries none")
-        font_tl = str(_inter_ttf(600))
+        font_tl = str(face_ttf(_HUD_STYLE, "title", 600))
         if any("time" in c for c in cams) and ctx.get("can_time") is False:
             notes.append("the page was built before 1.6.2, so its time slider stays where it starts: rebuild the page (webmap.py --spec) for the "
                          "course to draw in as it is flown")
@@ -957,7 +1082,10 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
         if recomposited:
             notes.append(f"{recomposited} frame(s) kept as drawn and composited again: their HUD or credits changed since they were made")
         rep = {"ok": True, "frames": n, "done": done, "skipped": skipped, "recomposited": recomposited, "sec_per_frame": spf, "gl": getattr(cap, "gl", gl), "renderer": renderer, "notes": notes, "size": list(wh), "fps": fps,
-               "frames_dir": str(fdir), "files": [], "findings": findings, "credits": credits, "estimate": plan(n, spf)}
+               "frames_dir": str(fdir), "files": [], "findings": findings, "credits": credits, "estimate": plan(n, spf),
+               # 5.24.0 (audit L-14): the words this video adds to the page's (its title, story lines and counters), for the text and voice rules
+               "_said": ([title] if (title and hud_on) else []) + [str(r_.get("line") or "") for r_ in tl.get("story") or []]
+                        + [str(c_.get("text") or "") for c_ in tl.get("counters") or []]}
         if warmup_only:
             return rep
     finally:
@@ -986,9 +1114,7 @@ def run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, du
     try:
         rep["files"].append(encode(seq_dir, mp4, fps, meta, audio=audio, seconds=n_out / fps)["path"])
         rep["files"] += tlm.write_captions(tl, out, stem, fps)            # 2.0.0: <stem>.srt and <stem>.vtt when the timeline has a story line
-        import output_lint as ol
-        rep["findings"] += ol.check_mp4(str(mp4), tuple(w - w % 2 for w in wh), n_out / fps)
-        if quality == "final":
+        if quality == "final":                               # (the MP4 is read back by the shared finish, 5.24.0)
             wc = web_copy(seq_dir, mp4, fps, meta, web_mb)
             if wc:
                 rep["files"].append(wc["path"])
@@ -1033,6 +1159,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lookahead-m", type=float, help="3.7.0: metres ahead the path camera keeps in view (default 1,500)")
     ap.add_argument("--smooth-m", type=float, help="3.7.0: metres the line is smoothed over (default 400)")
     ap.add_argument("--rail-m", type=float, help="3.7.0: metres the camera's rail is averaged over (default the larger of the two)")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     mode = "path" if a.path else "chapters" if a.chapters else "slider" if a.slider else "keyframes" if a.keyframes else "orbit"
     try:
@@ -1044,7 +1172,7 @@ def main(argv=None) -> int:
     except FlyError as ex:
         print(f"flythrough: {ex}", file=sys.stderr)
         return ex.code
-    print(json.dumps(rep, indent=2, default=str))
+    made.say(rep, rep.get("_record"), digest=a.digest)
     return gc.EXIT_OK if rep.get("ok") else gc.EXIT_LINT
 
 

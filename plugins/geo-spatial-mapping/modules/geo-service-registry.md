@@ -23,6 +23,7 @@ python3 "$GMAP_ROOT/scripts/service_registry.py" save FILE --confirm-host gis.ex
 
 ## The fields that matter
 
+<!-- example: not-a-mapspec -->
 ```yaml
 profile: county-gis
 type: geoserver                 # geoserver | arcgis-rest | ogc-api-features | wmts | ogc-generic

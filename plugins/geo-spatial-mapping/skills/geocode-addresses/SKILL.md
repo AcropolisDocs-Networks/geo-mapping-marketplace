@@ -80,13 +80,21 @@ good for a market or county map, not for a parcel-level map. Say so when the map
 ## The record
 
 `<out>.geocode.json` beside the points: provider, endpoint, purpose, rows, matched, match rate, the ids of unmatched rows, quality counts, the
-attribution, the terms, every call (URL, status, bytes, SHA-256) and the findings. The map's methods page takes the provider, the count and the
-attribution from it; the unmatched ids go in the reply so the person can fix those rows.
+attribution, the terms, every call (URL, status, bytes, SHA-256) and the findings. The unmatched ids go in the reply so the person can fix
+those rows.
+
+## Onto a map
+
+The points are data, not a map. A map of them is made on the road (`map-create`), where the geocoder is a source like any other: name the
+need on the brief (`--need geocoding`), take the geocoder from the source sheet (`gmap.py sources`, then `gmap.py choose geocoding <its
+entry id>`), geocode as above, and bring the points in with `gmap.py data add geocoding --file venues.gpkg --tool geocode`. The job reads
+the record beside the file, so the map's methods page carries the provider, the count and the attribution; a GeoPackage added without
+that step carries none of it. Then `gmap.py compose`, `gmap.py draft`, `gmap.py build` and `gmap.py grade`, as for every map.
 
 ## Tell the person
 
 How many rows geocoded of how many, with which provider; the match-quality counts; the unmatched rows by id; the attribution line the map must
-carry; and the next step (`map-create` with the GeoPackage, or `/geo-spatial-mapping:map-run program-map` for a tracker). When the gate refused the table, say which column
+carry; and the next step (a map on the road, as in Onto a map, or `/geo-spatial-mapping:map-run program-map` for a tracker). When the gate refused the table, say which column
 set it saw and what to change: declare the purpose, or drop the person-name columns.
 
 ## Venues by name (3.7.0)

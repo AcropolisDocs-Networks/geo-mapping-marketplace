@@ -407,13 +407,18 @@ def picture_edit(base_edit, ch: dict, time_cfg: dict | None, time_values: dict, 
 
 
 def pictures(spec_path, chapters: list[dict], *, brand, template, mode: str, base_edit, time_cfg, time_values, title: str, uri) -> tuple[list, list[str]]:
-    """A static picture per chapter, through the print path. -> ([data URI or None], notes)."""
+    """A static picture per chapter, through the print path. -> ([data URI or None], notes).
+    5.24.0 (spec one-contract W4; audit RM-09): each picture is planned through the standing rules first (the intent's settings and, on the
+    road or for a job's MapSpec, every default put back), as the page's own plan is; the pictures were planned with the page's print edit
+    alone, so an art map's chapter picture drew the names and the ground its print map leaves out."""
+    import made
     import map_plan as mp
     import map_render as mr
     out, notes = [], []
     for i, ch in enumerate(chapters):
         try:
-            p = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=picture_edit(base_edit, ch, time_cfg, time_values, title), use_tiles=False)
+            p = mp.prepare(spec_path, mode=mode, brand=brand, template=template, use_tiles=False,
+                           spec_edit=made.rules_first(picture_edit(base_edit, ch, time_cfg, time_values, title), "the story page's chapter picture"))
             r = mr.render(p)
             out.append(uri(r, ch["title"], notes))
         except Exception as ex:  # noqa: BLE001 - a chapter without a picture still prints its words

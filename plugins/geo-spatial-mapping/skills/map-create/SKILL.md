@@ -7,8 +7,8 @@ description: >
 
 # map-create
 
-Turns a request into a finished map (SVG master, PDF, PNG). **Every map takes one road**, and each step prints the rules for the next, so
-the rules arrive with the work: brief, sources, data, compose, draft, build, grade, review.
+Turns a request into a finished map (SVG master, PDF, PNG). **Every map takes one road**, and each step prints the rules for the next:
+brief, sources, data, compose, draft, build, grade, review.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -28,16 +28,15 @@ python3 "$GMAP_ROOT/scripts/gmap.py" grade                 # the quality floor b
 python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was made, in numbers
 ```
 
-`gmap.py intents` lists the kinds of map (site-map, choropleth, network, terrain, transit, coverage, comparison, story, explore, art, reference and more);
-`brief --map-type T` plans a library map type from its entry;
+`gmap.py intents` lists the kinds of map and what each is for; `brief --map-type T` plans a library map type from its entry;
 `gmap.py rules <step>` prints a step's rules again; `gmap.py status` says where a job stands. Exit 0 done; 2 a request it cannot carry out as given;
 3 a BLOCK finding; 4 stop and ask the person (a source needs their computer, a need has no source, a default would change without their word).
 
 ## How to walk it
 
 - **Start with the brief, always.** One message, a full sentence; if the request has none, ask one short question ("What should the reader
-  take from this map?") and nothing else. Write an `--ask` only for what the person said, in their words. `--intent art` is the one way to
-  take the references away in one step.
+  take from this map?") and nothing else. Write an `--ask` only for what the person said, in their words. `--intent art` alone takes the
+  references away in one step.
 - **Take sources from the sheet.** It lists every source the library holds for what the thing is, with licence, key and where it can be
   fetched from. When it says to compare, count first. When the best source needs the person's computer and none is linked, the job stops:
   ask them; never swap the source yourself. Answer each "also available here" line (add or decline). `--search` (5.1.0) adds what the open
@@ -52,14 +51,16 @@ python3 "$GMAP_ROOT/scripts/gmap.py" review                # how the map was mad
   A default changed with no ask is drawn at its default and said in one line.
 - **Look before you say.** Open the draft and the mute picture and say what the map shows; act on a reading that contradicts the message
   (`message-check`). The cold read is made by a fresh agent that sees only the picture: never answer it yourself. A changed picture needs a new read.
-- `brief --title` is yours (checked), `--title-supplied` theirs; `gmap.py adopt map.yaml` takes a hand-written MapSpec.
+- `brief --title` is yours (checked), `--title-supplied` theirs.
 - **Grade before hand-over.** `gmap.py grade` prints reads for new agents; never answer one yourself. Below the floor change only the
   levers it names (`set ... --repair <criterion>`), build, grade again; an exhausted map goes over with its statement, word for word.
 - **Fix, do not argue.** A BLOCK is a rule the map breaks: change the MapSpec and draft again. Overrides exist only for MAP-CART-001 and
   MAP-CART-010 and only with the person's own written reason.
 
-A MapSpec the person already has comes onto the road with `gmap.py adopt map.yaml`; the build itself (`scripts/build_map.py`) runs through
-`gmap.py build`, never beside the job. The result is in `out/<stem>.result.json`; `gmap.py check` lists every MapSpec problem with its fix.
+A MapSpec the person already has comes onto the road after the brief (it needs the open job): `gmap.py adopt map.yaml`. The build itself
+(`scripts/build_map.py`) runs through `gmap.py build`, never beside the job. The result is in `out/<stem>.result.json`; `gmap.py check`
+lists every MapSpec problem with its fix. Videos, slides and other files of the finished map are made on its job (`gmap.py make`, see
+`map-export`); a file made elsewhere joins it with `gmap.py record FILE --kind KIND`.
 
 **A fresh cloud workspace has no map packages**: the build's first line installs them. Elsewhere run `doctor.py --fix --quick` once, first;
 never `pip install -r requirements-dev.txt`. On the person's own computer, ask before installing. In Cowork call `user_settings`
@@ -80,37 +81,37 @@ cannot load them.
 python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the table
 ```
 
-| Module                   | Read it |
-|--------------------------|---|
-| `map-text`               | before writing the title, subtitle, tagline or a legend title |
-| `message-check`          | **before looking at a draft**, and when a build lists Message check findings |
+| Module | Read it |
+|---|---|
+| `map-text` | before writing the title, subtitle, tagline or a legend title |
+| `message-check` | **before looking at a draft**, and when a build lists Message check findings |
 | `cartography-principles` | when choosing the map type, the classes or what to leave out |
-| `classify-and-color`     | for classification methods, class labels, and a count that needs dividing first |
-| `color-accessibility`    | when choosing colours, or a colour or contrast finding needs a fix |
-| `ref-library`            | for the `ref_library.py select` facets and what a library entry carries |
-| `geodata-sources`        | for the gotchas of Census, TIGER, Natural Earth, FCC, HIFLD and OSM data |
-| `geo-io`                 | when a file will not read, or needs a layer, encoding or size option |
-| `crs-engine`             | no CRS, swapped coordinates, or a projection chosen by hand |
-| `projections-guide`      | for which projection suits the extent and the job, and datum caveats |
-| `telecom-geo`            | for a site list: columns, sectors, bands, status words, confidential sites |
-| `site-confidentiality`   | before client site points go on a map for an external audience |
-| `basemap-render`         | a street or terrain tile background on a print map |
-| `tile-licensing`         | before naming any tile provider |
-| `raster-data`            | for a GeoTIFF, hillshade or contour layer |
-| `map-layout`             | when a layout finding moves or drops an element |
-| `legend-builder`         | when a legend finding needs a fix |
-| `label-engine`           | when labels collide, drop out or fall below the minimum size |
-| `scalebar-northarrow`    | when the scale bar or north arrow is hidden or flagged |
-| `map-brand`              | when the person names a brand, or a brand finding appears |
-| `provenance-ledger`      | for the source line, the Data and Methods page, or a provenance finding |
-| `map-pdf-publisher`      | when the PDF or PNG step fails, or needs a size or DPI option |
-| `mapspec-reference`      | a key compose did not write: `read mapspec-reference --for <intent>` |
-| `transit-maps`           | for a transit map from a GTFS feed |
-| `map-ground-global`      | detailed land and water for a city, and any map outside the US |
-| `map-build-options`      | for a layer over 50,000 features, panels and the fit, a style pack |
-| `map-env-probe`          | when `env_probe.py` stops the build (tier, packages, two editions installed) |
-| `regions`                | a place that is not a plain name or admin codes |
-| `h3-grids`               | for data on the H3 grid (FCC mobile hexagons) |
+| `classify-and-color` | for classification methods, class labels, and a count that needs dividing first |
+| `color-accessibility` | when choosing colours, or a colour or contrast finding needs a fix |
+| `ref-library` | for the `ref_library.py select` facets and what a library entry carries |
+| `geodata-sources` | for the gotchas of Census, TIGER, Natural Earth, FCC, HIFLD and OSM data |
+| `geo-io` | when a file will not read, or needs a layer, encoding or size option |
+| `crs-engine` | no CRS, swapped coordinates, or a projection chosen by hand |
+| `projections-guide` | for which projection suits the extent and the job, and datum caveats |
+| `telecom-geo` | for a site list: columns, sectors, bands, status words, confidential sites |
+| `site-confidentiality` | before client site points go on a map for an external audience |
+| `basemap-render` | a street or terrain tile background on a print map |
+| `tile-licensing` | before naming any tile provider |
+| `raster-data` | for a GeoTIFF, hillshade or contour layer |
+| `map-layout` | when a layout finding moves or drops an element |
+| `legend-builder` | when a legend finding needs a fix |
+| `label-engine` | when labels collide, drop out or fall below the minimum size |
+| `scalebar-northarrow` | when the scale bar or north arrow is hidden or flagged |
+| `map-brand` | when the person names a brand, or a brand finding appears |
+| `provenance-ledger` | for the source line, the Data and Methods page, or a provenance finding |
+| `map-pdf-publisher` | when the PDF or PNG step fails, or needs a size or DPI option |
+| `mapspec-reference` | a key compose did not write: `read mapspec-reference --for <intent>` |
+| `transit-maps` | for a transit map from a GTFS feed |
+| `map-ground-global` | detailed land and water for a city, and any map outside the US |
+| `map-build-options` | for a layer over 50,000 features, panels and the fit, a style pack |
+| `map-env-probe` | when `env_probe.py` stops the build (tier, packages, two editions installed) |
+| `regions` | a place that is not a plain name or admin codes |
+| `h3-grids` | for data on the H3 grid (FCC mobile hexagons) |
 
 ## Rules the builder enforces (so do not work around them)
 
@@ -128,5 +129,5 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 Lead with the result: the PNG and one sentence on what the map shows. Then the deviations line (what was asked, what the intent set,
 anything put back to its default). Then at most three findings that change what they would do. Then the map text and the message check,
 every callout line as written; these never block. When the build's summary says relief was left out, say that line first. Change supplied
-text only when the person says so. Offer one next step: `map-restyle` for a look change, `map-export` for another size. From the cloud
+text only when the person says so. Offer one next step: `map-restyle` for a look or a sheet size, `map-export` for other files. From the cloud
 workspace hand back only the map files. Files are `<brand prefix><id>_<template>_v<YYYYMMDD>.<ext>`, with a `.provenance.json` beside them.

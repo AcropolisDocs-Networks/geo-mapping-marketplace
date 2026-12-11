@@ -71,7 +71,7 @@ reads within a 40 MB budget. MAP-TER-001 says which and why; it caches by source
 returns `{ok, findings, path, record}`. Water is masked from the relief with the map's own ocean and lakes (`terrain.bathymetry: true` keeps a sea floor). The record is provenance: source, entry, CRS, resolution reached, tiles or pixels, bytes, sha256,
 attribution text, `retrieved_at`, the User-Agent, and every request (redacted URL, status, bytes, time, sha256).
 `public_record(rec)` is the same with the request list reduced to counts, for a map's provenance file. A `dem_path` the person supplies is
-recorded as `source: user` and nothing is fetched.
+recorded with its source as the person's own file (`user`) and nothing is fetched.
 
 ## Rules
 

@@ -416,9 +416,15 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     if size not in animate.SIZES:
         raise EventsError(f"size {size} is not one of {', '.join(animate.SIZES)}")
     cfg = animate.SIZES[size]
+    import made
     spec = gc.load_mapspec(spec_path)
     names = ', '.join(ly.get('id', '?') for ly in spec.get('layers') or [])
-    plan = mp.prepare(str(spec_path))
+    # 5.24.0 (spec one-contract W4; audits RM-06, BLD-12, PS-23): the standing rules act on the person's MapSpec before the video's own
+    # settings are written into its working copy, and the plan the events and their colours are read from is planned with the rules too
+    # (it was planned with none, so not even a named intent's settings reached it)
+    made.apply_rules(spec)
+    before_ = made.unexplained(spec)
+    plan = mp.prepare(str(spec_path), spec_edit=made.rules_first())
     events_gdf, layer_colour, extra = None, None, {}
     if reveal:                                            # 3.4.0: the reveal's layer, keyed only, its flash keyed as a row of its own
         lay = next((ly for ly in spec.get("layers") or [] if ly.get("id") == reveal["layer"]), None)
@@ -462,6 +468,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     # draft's 0.5 gave 54 dpi: the draft and every scale but 1.0 stopped. The base is drawn at that dpi and fitted to the frame's pixels.
     dpi = base_dpi(cfg["dpi"], scale)
     spec["export"] = {**(spec.get("export") or {}), "dpi": dpi}
+    made.explain(spec, before_, "the events video")       # the video's own settings (a map without its key) are not the person's deviations
     work.mkdir(parents=True, exist_ok=True)
     tmp = spec_path.parent / f".{spec_path.stem}.events-base.yaml"          # beside the MapSpec, so its relative data paths still resolve
     tmp.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -489,15 +496,26 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
             png = buf.getvalue()
     base = animate.fit_frame(png, *px, _rgb(obj["plan"].tokens["background"]))
     obj["plan"]._base_svg, obj["plan"]._base_dpi = obj["rendered"].svg, dpi      # 4.1.0: the furniture drawn again on a transparent sheet
+    # 5.24.0 (audit L-05): what the video keeps of its map's build: the findings (BLOCK stops above; WARN is carried, it was dropped), the
+    # ledger of the checks that ran, and the provenance records for the terms register beside the video
+    obj["plan"]._base_build = {"findings": list(res.get("findings") or []), "checks": res.get("checks") or {}, "records": list(obj.get("records") or [])}
     # the frame's own pixels per inch (the base is fitted to them), not the dpi it was drawn at: the overlays are placed by it
     return base, obj["rendered"].report, obj["plan"], events_gdf, layer_colour, float(cfg["dpi"]) * float(scale), extra
 
 
-def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
-        duration: float = 30.0, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
-        brand: str | None = None, frames: int | None = None, timeline=None, poster: str | None = None, trail: str = "stay",
-        periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None,
-        budget_s: float | None = None) -> dict:
+def run(spec_path, out_dir, **kw) -> dict:
+    """The events, heat or story video (see _run) as a deliverable of kind video.events, video.heat or video.story. 5.24.0 (spec
+    one-contract W2, W4, W5): built with the job's rules when the MapSpec belongs to a job, its record written by deliver.finish."""
+    import made
+    with made.job_rules(spec_path):
+        return _run(spec_path, out_dir, **kw)
+
+
+def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
+         duration: float = 30.0, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
+         brand: str | None = None, frames: int | None = None, timeline=None, poster: str | None = None, trail: str = "stay",
+         periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None,
+         budget_s: float | None = None) -> dict:
     """Build the base map, place the events, draw the frames, encode the MP4. `frames` overrides duration x fps (tests). 1.16.0: a timeline
     (story line, counters, feature events, poster, end hold); with a timeline the point event layer is optional. 2.1.0 (heat_anim): `trail`
     settle (each event flashes and fades into a heat surface on the end's scale), `periods` (a heat surface per value of a column, all on the
@@ -516,10 +534,14 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     if (trail == "settle" or periods) and not layer:
         raise EventsError("--trail settle and --periods need --layer (the point layer of events)")
     import animate
+    import deliver
     import flythrough as fl
+    import made
     import map_brand
     from PIL import ImageFont
     spec_path, out = Path(spec_path), Path(out_dir)
+    checks = deliver.Checks()
+    pol = made.rules_of(spec_path)
     if quality == "draft":
         fps = DRAFT["fps"]
     scale = DRAFT["scale"] if quality == "draft" else 1.0
@@ -604,7 +626,11 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
                "ink": _rgb(t["label"]), "halo": _rgb(t.get("label_halo") or t["background"])}
     date_text = date_formatter(kind, [e["t"] for e in events], date_format, plan)       # 5.20.0: a yearly series counts in years
     names_top = names_layer(plan, base.size) if events else None                         # 5.20.0: the names stay over the dots
-    font =ImageFont.truetype(str(fl._inter_ttf(600)), max(12, round(base.size[1] * 0.032)))
+    # 5.24.0 (audit PAR-13): the overlay's words are set in the style pack's faces (the counter, the pieces and the moving layers' words
+    # in the body face, the story line in the title's), Inter where the pack keeps it; they were Inter whatever the pack
+    style_ = getattr(plan, "style", None)
+    face_b = str(fl.face_ttf(style_, "body", 600))
+    font = ImageFont.truetype(face_b, max(12, round(base.size[1] * 0.032)))
     r_px = max(2.0, base.size[1] * 0.0042)
     import glow as glow_mod
     glow_v = glow_mod.video_glow(plan, r_px, ppm)                    # 5.23.0 (map-types spec T4): the map's glow round each event, or None
@@ -612,7 +638,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     stem = f"{spec_path.stem}_{'events' if layer else 'story'}{'_draft' if quality == 'draft' else ''}"
     fdir = out / f"{stem}_frames"
     fdir.mkdir(parents=True, exist_ok=True)
-    pieces = Pieces(extra[feats["layer"]], feats, win, ppm, base.size, plan.tokens, font_path=str(fl._inter_ttf(600))) if feats else None
+    pieces = Pieces(extra[feats["layer"]], feats, win, ppm, base.size, plan.tokens, font_path=face_b) if feats else None
     rv = None
     if rv_cfg:                                        # 3.4.0 (Antakya #3): the layer appears feature by feature, from an id raster
         import reveal as rvm
@@ -627,6 +653,10 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
                 c["keys"] = [(t_, float(rv.counts(t_).get(c.get("class") or "alive", 0))) for t_ in ts]
                 c["start"] = min(c["start"], 0.0)
     findings = list(tl["findings"])
+    built_ = getattr(plan, "_base_build", None) or {}
+    carried_ = made.carry(built_.get("findings"), have=findings)      # 5.24.0 (audit L-05): the map's own WARNs, as every video keeps them
+    findings += carried_
+    made.take_ledger(checks, built_)
     mo = _motion_setup(tl, plan, extra, win, ppm, base.size, duration, findings, fps, n, report)
     mo_small = None
     if mo and mo.get("top") is not None and small_base is not None:
@@ -639,7 +669,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         mo_small = {**mo, "top": top_s}
     findings += [f for f in tl.get("findings") or [] if f not in findings]
     bottom_px = max(0, base.size[1] - round(win["rect_mm"][3] * ppm)) + round(base.size[1] * 0.02)
-    font_tl = str(fl._inter_ttf(600))
+    font_tl = str(fl.face_ttf(style_, "title", 600))
     avoid = [[v * ppm for v in (o or {}).get("rect_mm")] for o in ((report or {}).get("overlays") or {}).values()
              if isinstance(o, dict) and (o or {}).get("rect_mm")]
     heat = _heat_setup(ha, plan, gdf, events, win, ppm, base.size, t, trail=trail, periods=periods, bandwidth=bandwidth, n=n, fps=fps,
@@ -683,7 +713,7 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
         if rv is not None:
             b = rv.draw(b, tk)
         if mo:
-            b = _motion_frame(mo_small if (mo_small is not None and tlm.legend_mix(tl, tk) >= 0.5) else mo, b, tk, plan.tokens, str(fl._inter_ttf(600)))
+            b = _motion_frame(mo_small if (mo_small is not None and tlm.legend_mix(tl, tk) >= 0.5) else mo, b, tk, plan.tokens, face_b)
         fields = None
         if heat:
             b, shown, fields = _heat_frame(ha, heat, b, k, fps, events)
@@ -751,15 +781,46 @@ def run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None 
     mp4 = out / f"{stem}.mp4"
     seq_dir, n_out = tlm.assemble(fdir, n, fps, tl)
     rep["video_frames"], rep["poster"] = n_out, tl["poster"]
+    # 5.24.0 (spec one-contract W5): what the frames were checked for against each other (the timeline, the overlays inside the frame,
+    # the pieces' end state) is the `sequence` family; the MP4 is read back through the shared file check
+    checks.ran("sequence", max(0, len(findings) - len(carried_)))
     try:
         rep["files"].append(fl.encode(seq_dir, mp4, fps, {"title": plan.spec.get("id") or stem, "comment": comment,
                                                            "copyright": props.get("Author", ""), "artist": props.get("Author", "")})["path"])
         rep["files"] += tlm.write_captions(tl, mp4.parent, mp4.stem, fps)       # 2.0.0: the story line as <stem>.srt and <stem>.vtt
-        import output_lint as ol
-        rep["findings"] += ol.check_mp4(str(mp4), tuple(v - v % 2 for v in base.size), n_out / fps)
+        rep["findings"] += made.file_checks(mp4, checks=checks, size_px=tuple(v - v % 2 for v in base.size), seconds=n_out / fps)
     except (fl.FlyError, animate.AnimateError) as ex:
         rep["findings"].append({"id": "MAP-OUT-013", "severity": "WARN", "message": str(ex)})
-    rep["ok"] = not any(f["severity"] == "BLOCK" for f in rep["findings"])
+        checks.skipped("output", "no MP4 was written, so there is no video file to read back")
+    note_f = fl.face_note(style_)
+    if note_f:
+        rep["notes"].append(note_f)
+    # 5.24.0 (audits L-14, BLD-14, PAR-14, RM-19): the video's own words through the text and voice rules, the terms register and the
+    # provenance record beside the MP4 (an events video wrote neither), one result record, and the job told once (never of a draft)
+    said = [str(r_.get("line") or "") for r_ in tl.get("story") or []] + [str(c_.get("text") or "") for c_ in tl.get("counters") or []]
+    said += [str((tl.get("chart") or {}).get("title") or "")] + ([str(counter)] if counter and events else [])
+    rep["findings"] += made.words({"captions": [x for x in said if x.strip()]}, plan.brand, checks=checks)
+    shown = ""
+    try:
+        import terms_register as tr
+        shown = tr.svg_shown(getattr(plan, "_base_svg", "") or "")
+    except Exception:  # noqa: BLE001 - the footer's text could not be read back: the register says what it cannot find
+        shown = ""
+    stem_r = stem[:-len("_draft")] if stem.endswith("_draft") else stem
+    side = made.beside(out, stem_r, records=built_.get("records"), plan=plan, shown=shown, deliverable="video",
+                       title=str(((plan.spec.get("elements") or {}).get("title") or {}).get("text") or plan.spec.get("id") or stem_r),
+                       audience=plan.spec.get("audience"), checks=checks)
+    rep["findings"] += side["findings"]
+    rep["terms"], rep["provenance"] = side["terms"], side["provenance"]
+    kind = "video.heat" if heat else ("video.events" if layer else "video.story")
+    res = made.finish(kind, stem=stem_r, out_dir=out, files=rep["files"], findings=rep["findings"], checks=checks, spec_path=spec_path, pol=pol,
+                      draft=quality == "draft",
+                      extra={"id": plan.spec.get("id"), "brand": plan.brand, "provenance": side["provenance"], "terms": side["terms"],
+                             "seconds": n_out / fps, "size": list(base.size)},
+                      why_skipped="not run by the events video for this file", tool="events_anim")
+    made.into_report(rep, res)
+    rep["_record"] = res
+    rep["ok"] = not rep["blocked"]
     return rep
 
 
@@ -1081,6 +1142,8 @@ def main(argv=None) -> int:
     ap.add_argument("--date-format", help="5.20.0: the counter's {date} as strftime (%%Y, \"%%b %%Y\"); a yearly series prints its year by itself")
     ap.add_argument("--budget-s", type=float, help="5.22.0: stop on its own after this many seconds with the frames kept (run the same command "
                                                    "again to go on); default GMAP_CALL_BUDGET_S, else none")
+    import made
+    made.add_digest_flag(ap)
     a = ap.parse_args(argv)
     try:
         rep = run(a.spec, a.out, layer=a.layer, time_field=a.time_field, highlight=a.highlight, size=a.size, duration=a.duration, fps=a.fps,
@@ -1089,10 +1152,9 @@ def main(argv=None) -> int:
     except EventsError as ex:
         print(f"events: {ex}", file=sys.stderr)
         return ex.code
-    if rep.get("ok"):
-        import job_link                                    # 5.22.0: an events video of a job's MapSpec is a build of that job
-        rep["job"] = job_link.record(a.spec, rep.get("files") or [], "events_anim")
-    print(json.dumps(rep, indent=2, default=str))
+    # 5.24.0 (audit RM-19): an events video of a job's MapSpec is a build of that job, recorded by the shared finish (deliver.finish) with
+    # its kind and its record; a draft (this tool's default quality) is never recorded: it was, under a name the evaluator skips
+    made.say(rep, rep.get("_record"), digest=a.digest)
     return gc.EXIT_OK if rep.get("ok") else gc.EXIT_LINT
 
 
