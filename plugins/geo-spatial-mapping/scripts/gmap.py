@@ -1861,9 +1861,26 @@ def cmd_data(a) -> int:
         # GMAP_STEP_SIDECAR (absolute paths, in the order given), so it needs no hard-coded path; anything after -- is passed on as is.
         env = {**os.environ, "GMAP_STEP_IN": json.dumps([str(p.resolve()) for p in ins]), "GMAP_STEP_OUT": json.dumps([str(p.resolve()) for p in outs]),
                "GMAP_STEP_SIDECAR": json.dumps([str(p.resolve()) for p in sidecars]), "GMAP_JOB": job["id"]}
+        # 5.24.1 (run day 11, item 31): what the step writes is cleared first, so a GeoPackage left half-written by a failed run (SQLite on a
+        # mounted folder: 'no such table: gpkg_contents') never stops the next run; a failed run's outputs are cleared again
+        stale = [p for p in outs + sidecars if p.is_file() and str(p.resolve()) not in {str(i.resolve()) for i in ins}]
+        for p in stale:
+            for q in (p, p.with_name(p.name + "-journal"), p.with_name(p.name + "-wal"), p.with_name(p.name + "-shm")):
+                try:
+                    q.unlink()
+                except OSError:
+                    pass
         rc = subprocess.run([sys.executable, str(sp), *(a.rest or [])], capture_output=True, text=True, env=env)
         tail = (rc.stdout or "")[-1200:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
         if rc.returncode != 0:
+            for p in outs + sidecars:
+                if str(p.resolve()) in {str(i.resolve()) for i in ins}:
+                    continue
+                for q in (p, p.with_name(p.name + "-journal")):
+                    try:
+                        q.unlink()
+                    except OSError:
+                        pass
             print(tail)
             print(STEP_CONTRACT)                            # 5.15.0 (R5): the contract under the script's own error
             raise JobError(f"the step's script ended with exit {rc.returncode}; nothing was registered", gc.EXIT_RUNTIME)

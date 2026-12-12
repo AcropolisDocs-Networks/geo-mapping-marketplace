@@ -152,7 +152,9 @@
       map.getPane("gm-cmp-l").style.clip = left; map.getPane("gm-cmp-li").style.clip = left;
       map.getPane("gm-cmp-r").style.clip = right; map.getPane("gm-cmp-ri").style.clip = right;
     }
-    E.setCompare = function (x) { cmpX = x; clipPanes(); };
+    E.setCompare = function (x, stageLeft) {   // 5.24.1 (run day 11, item 33): x on the stage, moved into the map's own box
+      cmpX = x + (stageLeft == null ? 0 : stageLeft - map.getContainer().getBoundingClientRect().left); clipPanes();
+    };
 
     // ---- data layers
     function timeOk(f) {

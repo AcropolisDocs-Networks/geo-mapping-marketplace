@@ -762,9 +762,14 @@
         maps.forEach(function (m) { if (m.getLayer(l.id)) m.setFilter(l.id, f); });
       });
     };
-    E.setCompare = function (x) {
+    E.setCompare = function (x, stageLeft) {
       cmpX = x;
-      if (mapB) mapB.getContainer().style.clipPath = "inset(0 0 0 " + x + "px)";
+      // 5.24.1 (run day 11, item 33): x is measured on the stage beside the panel; the map's own box may start under the panel, so the clip
+      // is moved by the gap between the two (with the panel open the left picture was hidden under it)
+      if (mapB) {
+        var c = mapB.getContainer(), off = stageLeft == null ? 0 : stageLeft - c.getBoundingClientRect().left;
+        c.style.clipPath = "inset(0 0 0 " + Math.round(x + off) + "px)";
+      }
     };
 
     // ---- popups, search, measure

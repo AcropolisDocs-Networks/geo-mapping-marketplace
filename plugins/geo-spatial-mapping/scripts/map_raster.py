@@ -401,6 +401,30 @@ def window_wgs84(plan, win) -> tuple:
     return (max(-180.0, float(lon[ok].min())), max(-89.9, float(lat[ok].min())), min(180.0, float(lon[ok].max())), min(89.9, float(lat[ok].max())))
 
 
+def read_window_wgs84(plan, win, entry_id: str | None = None) -> tuple:
+    """5.24.1 (run day 11, item 33): the window a library raster is read for. A page's default view (a whole zoom level) can be far wider
+    than the brief's box; imagery refuses a window past its span (12 degrees), so when the drawn window is wider than that span the read
+    keeps to the MapSpec's own box (extent.bbox), the box the brief framed. Other rasters read the drawn window as before."""
+    w = window_wgs84(plan, win)
+    try:
+        import raster_fetch as rf
+        block = rf.stac_block(entry_id) if entry_id else None
+    except Exception:  # noqa: BLE001 - no imagery block: the drawn window
+        block = None
+    if not block:
+        return w
+    span = float(block.get("max_span_deg") or 12.0)
+    if max(w[2] - w[0], w[3] - w[1]) <= span:
+        return w
+    ext = (getattr(plan, "spec", None) or {}).get("extent") or {}
+    bb = ext.get("bbox") if isinstance(ext, dict) else None
+    if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+        return w
+    b = [float(v) for v in bb]
+    pad_x = pad_y = 0.0
+    return (max(w[0], b[0] - pad_x), max(w[1], b[1] - pad_y), min(w[2], b[2] + pad_x), min(w[3], b[3] + pad_y))
+
+
 def ground_m_per_px(plan, win, shape) -> float:
     """Metres of ground per output pixel at the window's centre (a projected display CRS in metres; Web Mercator scaled by latitude)."""
     wgs = window_wgs84(plan, win)
@@ -853,17 +877,18 @@ def _source_path(plan, l, win, shape=(512, 512)) -> tuple[str, dict | None, list
     if src == "pop":
         import raster_fetch as rf
         if _PROBE is not None and _PROBE.get("want") in (None, l.id):
-            _PROBE.update({"layer": l.id, "bounds": window_wgs84(plan, win), "entry": info["entry_id"], "source": dict(l.spec.get("source") or {})})
+            _PROBE.update({"layer": l.id, "bounds": read_window_wgs84(plan, win, info["entry_id"]), "entry": info["entry_id"], "source": dict(l.spec.get("source") or {})})
             raise WindowProbe(l.id)
         try:
-            r = rf.raster_for(info["entry_id"], window_wgs84(plan, win), variant=(l.spec.get("source") or {}).get("variant"), params=l.spec.get("source") or {})
+            r = rf.raster_for(info["entry_id"], read_window_wgs84(plan, win, info["entry_id"]), variant=(l.spec.get("source") or {}).get("variant"),
+                              params=l.spec.get("source") or {})
         except Exception as ex:  # noqa: BLE001 - RasterFetchError, or a service failure under it
             raise RasterLayerError(f"layer '{l.id}': {ex}", gc.EXIT_RUNTIME)
         return r["path"], r["record"], r["findings"]
     if src == "dem":
         import terrain_fetch as tf
         if _PROBE is not None and _PROBE.get("want") in (None, l.id):        # 5.15.0 (R1): an elevation layer's window, for raster_fetch --spec
-            _PROBE.update({"layer": l.id, "bounds": window_wgs84(plan, win), "entry": info["entry_id"], "source": dict(l.spec.get("source") or {})})
+            _PROBE.update({"layer": l.id, "bounds": read_window_wgs84(plan, win, info["entry_id"]), "entry": info["entry_id"], "source": dict(l.spec.get("source") or {})})
             raise WindowProbe(l.id)
         cfg = terrain_config(plan.spec)
         source = tf.source_for_entry(info["entry_id"]) or "terrarium"          # 5.15.0 (R1): GEBCO is GEBCO, not Terrarium

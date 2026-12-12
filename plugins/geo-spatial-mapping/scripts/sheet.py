@@ -454,12 +454,12 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         got, probs = plg.for_plan(plan)
         for pr_ in probs:
             fs.append(finding("MAP-LIC-015", "BLOCK", f"a provider's terms require its logo beside its credit and it cannot be drawn: {pr_}"))
-        for _eid, lg in got:
-            if lg["file"] not in pfiles:
-                pfiles.add(lg["file"])
-                plogos.append(lg)
-    plogo_h = {lg["file"]: lg["height_px"] * plg.PX_TO_MM for lg in plogos}
-    plogo_w = sum(plogo_h[lg["file"]] * lg["aspect"] + 1.2 for lg in plogos)
+        for _eid, logo in got:
+            if logo["file"] not in pfiles:
+                pfiles.add(logo["file"])
+                plogos.append(logo)
+    plogo_h = {logo["file"]: logo["height_px"] * plg.PX_TO_MM for logo in plogos}
+    plogo_w = sum(plogo_h[logo["file"]] * logo["aspect"] + 1.2 for logo in plogos)
     note_w = ft["w"] - logo_w - 8.0 - plogo_w
     lines = []
     if sh.get("sources", "one") == "one":
@@ -492,10 +492,10 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     # 5.20.0 (run day 2, platform item 1): asked of the one layout resolver, as the print map and the web frame ask
     logo_left = bool(logo_svg) and lo.resolve("sheet", shared=sh)["logo"]["corner"].endswith("left")
     tx = ft["x"] + (logo_w + 4.0 if logo_left else 0.0)
-    for lg in plogos:                                    # each provider logo at its height, its foot on the first line's baseline
-        h_ = plogo_h[lg["file"]]
-        fo.append(f'<g class="gm-provider-logo">{plg.print_svg(lg, tx, y + npt * 0.3528 * 0.2 - h_, h_, t["label"])}</g>')
-        tx += h_ * lg["aspect"] + 1.2
+    for logo in plogos:                                  # each provider logo at its height, its foot on the first line's baseline
+        h_ = plogo_h[logo["file"]]
+        fo.append(f'<g class="gm-provider-logo">{plg.print_svg(logo, tx, y + npt * 0.3528 * 0.2 - h_, h_, t["label"])}</g>')
+        tx += h_ * logo["aspect"] + 1.2
     for ln in lines:
         fo.append(sd.text(tx, y, ln, npt, t["label"]))
         y += tm.line_height_mm(npt)
@@ -509,7 +509,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     rep = {"template": tpl.get("name"), "panels": rects_rep, "grid": {"columns": cols, "rows": rows, "panel_mm": [round(grid.pw, 2), round(grid.ph, 2)],
                                                                       "band": grid.band_side, "band_items": band_items},
            "shared": dict(sh), "frame_shared": len({(round(x["scale"] or 0, 12), round(x["cx"] or 0, 6), round(x["cy"] or 0, 6)) for x in rects_rep}) == 1,
-           "footer": {"lines": len(lines), **({"provider_logos": [lg["file"] for lg in plogos]} if plogos else {})}}
+           "footer": {"lines": len(lines), **({"provider_logos": [logo["file"] for logo in plogos]} if plogos else {})}}
     return {"svg": svg, "report": rep, "findings": fs, "rendered": rend, "frames": frames}
 
 

@@ -489,7 +489,7 @@
       cdiv.setAttribute("aria-valuenow", String(Math.round(cfrac * 100)));
       if (tagL) tagL.style.right = (w - x + 8) + "px";
       if (tagR) tagR.style.left = (x + 8) + "px";
-      E.setCompare(x);
+      E.setCompare(x, cstage.getBoundingClientRect().left);   // 5.24.1 (run day 11, item 33): the divider is placed on the stage; the engine clips its map from the same place
     }
     if (C && cdiv) {
       var dragging = false, handle = cdiv.querySelector("button");

@@ -325,7 +325,7 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     available to the ops as layer 'clip' (a {"op": "clip", "layer": "clip"} op is prepended when no op names it).
     minzoom, maxzoom: the zooms of a pmtiles or mbtiles output; kml_style: a style dict (or a path to one) for a styled .kml or .kmz."""
     outp = Path(out)
-    fmt = fmt or geo_io.detect_write_format(outp)
+    fmt = str(fmt).strip().lower() if fmt else geo_io.detect_write_format(outp)
     notes: list = []
     tiled = fmt in geo_io.TILE_FORMATS
     if (minzoom is not None or maxzoom is not None) and not tiled:
@@ -356,7 +356,8 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     frames, read_notes, engines = [], [], []
     for i, sp in enumerate(sources):
         r = geo_io.read(sp, layer=layer if i == 0 else None, crs_assume=crs_assume, lat_col=lat_col, lon_col=lon_col, wkt_col=wkt_col,
-                        where=where, bbox=bbox, columns=need, engine=engine)
+                        where=where, bbox=bbox, columns=need, engine=engine,
+                        drop_z=str(fmt).lower() != "gpx")      # 5.24.1 (run day 11, item 31): a track's heights go on into the GPX
         frames.append(r.gdf)
         read_notes += r.notes
         if r.engine:

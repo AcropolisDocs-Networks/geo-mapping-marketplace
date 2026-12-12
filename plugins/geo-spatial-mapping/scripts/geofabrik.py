@@ -95,8 +95,12 @@ def find(text: str, regions: list[dict]) -> dict:
     """A region by its id (us/arizona), its name (Arizona) or an ISO code (US-AZ, KE)."""
     t = str(text or "").strip()
     low = t.lower()
+    parts = [x for x in low.split("/") if x]
+    # 5.24.1 (run day 11, item 31): Geofabrik's own download path (europe/spain/galicia) names a region by its last part, its parent before it
+    by_path = (lambda r: len(parts) > 1 and r["id"].lower() in (parts[-1], "/".join(parts[-2:]))
+               and (r.get("parent") or "").lower() in (parts[-2], "/".join(parts[-3:-1])))
     for test in (lambda r: r["id"].lower() == low, lambda r: r["name"].lower() == low, lambda r: r["iso"] == [t.upper()],
-                 lambda r: r["id"].lower().endswith("/" + low)):
+                 lambda r: r["id"].lower().endswith("/" + low), by_path):
         hit = [r for r in regions if test(r)]
         if len(hit) == 1:
             return hit[0]
@@ -409,7 +413,9 @@ def read(pbf, tags: list[str], bbox=None, kinds=None) -> tuple[dict, dict]:
     box = tuple(osm.check_bbox(bbox)) if bbox is not None else None
     rows = {"points": [], "lines": [], "polygons": []}
     seen = {}
-    for layer, kind in (("points", "points"), ("lines", "lines"), ("multipolygons", "polygons")):
+    # 5.24.1 (run day 11, item 31): route relations (a hiking route, a pilgrim way, a bus line) are the OSM driver's multilinestrings layer;
+    # they are read with the lines, so route=hiking finds the Camino as it does through Overpass
+    for layer, kind in (("points", "points"), ("lines", "lines"), ("multilinestrings", "lines"), ("multipolygons", "polygons")):
         if kind not in want:
             continue
         with warnings.catch_warnings():
@@ -420,7 +426,7 @@ def read(pbf, tags: list[str], bbox=None, kinds=None) -> tuple[dict, dict]:
                 g = pyogrio.read_dataframe(str(pbf), layer=layer, bbox=box, where=_sql(sets, tagcols))
             except Exception as ex:  # noqa: BLE001
                 raise GeofabrikError(f"{Path(str(pbf)).name} could not be read as OpenStreetMap PBF ({str(ex)[:200]})") from None
-        seen[kind] = int(len(g))
+        seen[kind] = seen.get(kind, 0) + int(len(g))
         if not len(g):
             continue
         recs = g.drop(columns="geometry").to_dict("records")
@@ -434,6 +440,8 @@ def read(pbf, tags: list[str], bbox=None, kinds=None) -> tuple[dict, dict]:
                 typ, oid = "node", rec.get("osm_id")
             elif layer == "lines":
                 typ, oid = "way", rec.get("osm_id")
+            elif layer == "multilinestrings":
+                typ, oid = "relation", rec.get("osm_id")
             else:
                 rel = rec.get("osm_id")
                 typ, oid = ("relation", rel) if rel is not None and rel == rel and str(rel) != "" else ("way", rec.get("osm_way_id"))
@@ -485,7 +493,7 @@ def fetch(tags: list[str], bbox, out, *, region: str | None = None, http=None, r
            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "findings": fs, "file": str(out) if counts else None, "left_out": p.get("left_out") or [],
            "provenance": {"source": f"OpenStreetMap, Geofabrik extract of {', '.join(f['name'] for f in files)}", "license": osm.LICENSE, "attribution": CREDIT,
                           "library_ref": ENTRY, "vintage": f"extract of {'; '.join(dates)}",
-                          "note": "counts are what OpenStreetMap contributors have mapped; route relations (multilinestrings) are not read"}}
+                          "note": "counts are what OpenStreetMap contributors have mapped; route relations are read with the lines (5.24.1)"}}
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
     gc.ledger_note(outputs=[str(out)] if counts else None)
     res = {"ok": True, "file": rec["file"], "record": str(out.with_suffix(".json")), "layers": counts, "regions": files, "seconds": rec["seconds"],

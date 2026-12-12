@@ -1121,7 +1121,11 @@ def write(gdf, path: str | Path, fmt: str | None = None, layer: str | None = Non
     {minzoom, maxzoom, simplify, attribution, name, description} (tiles_out.write_tiles)."""
     import pyogrio
     p = Path(path)
-    fmt = fmt or detect_write_format(p)
+    fmt = str(fmt).strip().lower() if fmt else detect_write_format(p)    # 5.24.1 (run day 11, item 31): --format GPX as well as gpx
+    if fmt not in WRITE_FORMATS and fmt in {k.lower(): k for k in WRITE_FORMATS}:
+        fmt = {k.lower(): k for k in WRITE_FORMATS}[fmt]
+    if fmt not in WRITE_FORMATS:                                           # a GDAL driver name (GPKG, ESRI Shapefile) names its format
+        fmt = next((k for k, f in WRITE_FORMATS.items() if str(getattr(f, "driver", "") or "").lower() == fmt), fmt)
     if fmt not in WRITE_FORMATS or not WRITE_FORMATS[fmt].write:
         raise GeoIOError(f"cannot write '{fmt}'")
     if p.exists() and not overwrite and not append:
@@ -1133,7 +1137,8 @@ def write(gdf, path: str | Path, fmt: str | None = None, layer: str | None = Non
     field_map: dict = {}
     layer = layer or p.stem
 
-    gdf = _drop_zm(gdf, notes, "on writing")
+    if fmt != "gpx":                     # 5.24.1 (run day 11, item 31): a GPX track keeps its heights as <ele>
+        gdf = _drop_zm(gdf, notes, "on writing")
     if FORMATS[fmt].wgs84_only:
         gdf = _to_wgs84(gdf, notes, f"{FORMATS[fmt].label} requires WGS84")
     if gdf.crs is None and fmt not in ("csv",):
