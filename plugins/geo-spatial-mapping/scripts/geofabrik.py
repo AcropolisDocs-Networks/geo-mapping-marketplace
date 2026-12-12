@@ -342,6 +342,11 @@ def parse_sets(tags: list[str]) -> list[list[tuple[str, str, str]]]:
     return sets
 
 
+def _nfc(x: str) -> str:
+    import unicodedata
+    return unicodedata.normalize("NFC", str(x))
+
+
 def _holds(tags: dict, one: list[tuple[str, str, str]]) -> bool:
     for k, op, v in one:
         have = tags.get(k)
@@ -353,10 +358,10 @@ def _holds(tags: dict, one: list[tuple[str, str, str]]) -> bool:
             ok = have == v
         elif op == "!=":
             ok = have != v
-        elif op == "~":
-            ok = have is not None and re.search(v, have) is not None
+        elif op == "~":                                 # 5.24.2 (31.5): both sides in one Unicode form (an accent typed apart from its letter)
+            ok = have is not None and re.search(_nfc(v), _nfc(have)) is not None
         else:
-            ok = have is None or re.search(v, have) is None
+            ok = have is None or re.search(_nfc(v), _nfc(have)) is None
         if not ok:
             return False
     return True
@@ -484,7 +489,13 @@ def fetch(tags: list[str], bbox, out, *, region: str | None = None, http=None, r
         g.to_file(out, layer=kind, driver="GPKG")
         counts[kind] = int(len(g))
     fs = []
-    if not counts:
+    if not counts and sum(seen_all.values()):
+        # 5.24.2 (run 11, item 31.5): rows with the first key were read and none passed every filter; said with the numbers, not as "nothing
+        # carries these tags" (an anchored name list matched nothing, silently)
+        fs.append(osm.finding("MAP-OSM-004", "WARN", f"{sum(seen_all.values()):,} feature(s) in the box carry the first key of a tag set, and none "
+                              f"passed every filter of {'; '.join(tags)}. A ~ filter is a regular expression tested on the whole value with search "
+                              "(^...$ must match it all, accents included); check each value's spelling in OpenStreetMap, or drop the anchors"))
+    elif not counts:
         fs.append(osm.finding("MAP-OSM-004", "WARN", "nothing in the box carries these tags in the extract: check the tags and the box (OpenStreetMap "
                               "carries only what contributors have mapped)"))
     dates = sorted({str(f.get("last_modified") or f.get("retrieved_at")) for f in files})

@@ -418,6 +418,93 @@ def is_web_mercator(crs) -> bool:
         return False
 
 
+BLOCK_STATS = ("sum", "mean", "count", "min", "max")
+BLOCK_MIN_ZONES = 20          # 5.24.2: from this many zones that do not overlap, the raster is read once, in blocks
+BLOCK_PX = 2048
+
+
+def _apart(polys) -> bool:
+    """True when the zones do not overlap (their union's area is their areas' sum within a thousandth): each cell belongs to one zone, so the
+    raster can be read once with every zone burned into one label grid."""
+    try:
+        from shapely import union_all
+        g = [x for x in polys.geometry if x is not None and not x.is_empty]
+        total = float(sum(x.area for x in g))
+        return total > 0 and abs(float(union_all(g).area) - total) <= 1e-3 * total
+    except Exception:  # noqa: BLE001 - when in doubt, zone by zone
+        return False
+
+
+def _zonal_by_blocks(src, polys, band: int, nd, st: str):
+    """5.24.2 (run 10, item 30.2): the zones' statistic read in one pass over the raster in BLOCK_PX blocks: each block's cells labelled
+    with their zone (the cell's centre inside it, as zone by zone) and summed with bincount. 547 Australian LGAs over WorldPop's 100 m
+    grid took more than 175 s zone by zone (each zone read its whole bounding window: an outback shire is millions of cells); the same
+    numbers come from one read. -> (vals, cells, nodata) per zone, or None when the raster has no overlap with the zones."""
+    from rasterio import features
+    from rasterio.windows import Window, from_bounds
+    from shapely import STRtree, box as _box
+    geoms = list(polys.geometry)
+    idx_ok = [i for i, g in enumerate(geoms) if g is not None and not g.is_empty]
+    if not idx_ok:
+        return None
+    n = len(geoms)
+    tree = STRtree([geoms[i] for i in idx_ok])
+    tb = polys.total_bounds
+    try:
+        w = from_bounds(*tb, transform=src.transform).round_offsets().round_lengths()
+    except Exception:  # noqa: BLE001
+        return None
+    c_lo, r_lo = max(0, int(w.col_off)), max(0, int(w.row_off))
+    c_hi, r_hi = min(src.width, int(w.col_off + w.width) + 1), min(src.height, int(w.row_off + w.height) + 1)
+    if c_hi <= c_lo or r_hi <= r_lo:
+        return None
+    sums, cnts, ndc = np.zeros(n), np.zeros(n, dtype=np.int64), np.zeros(n, dtype=np.int64)
+    mins, maxs = np.full(n, np.inf), np.full(n, -np.inf)
+    for r0 in range(r_lo, r_hi, BLOCK_PX):
+        for c0 in range(c_lo, c_hi, BLOCK_PX):
+            win = Window(c0, r0, min(BLOCK_PX, c_hi - c0), min(BLOCK_PX, r_hi - r0))
+            hit = tree.query(_box(*src.window_bounds(win)))
+            if not len(hit):
+                continue
+            wt = src.window_transform(win)
+            lab = features.rasterize([(geoms[idx_ok[j]], idx_ok[j] + 1) for j in hit], out_shape=(int(win.height), int(win.width)),
+                                     transform=wt, fill=0, dtype="int32")
+            inz = lab > 0
+            if not inz.any():
+                continue
+            a = src.read(band, window=win, masked=True)
+            if nd is not None and not np.ma.is_masked(a):
+                a = np.ma.masked_equal(a, nd)
+            valid = ~np.ma.getmaskarray(a)
+            if np.issubdtype(a.dtype, np.floating):
+                valid &= np.isfinite(np.ma.filled(a, np.nan))
+            z = lab - 1
+            good = inz & valid
+            v = np.ma.filled(a, 0)[good].astype(np.float64)
+            zg = z[good]
+            sums += np.bincount(zg, weights=v, minlength=n)
+            cnts += np.bincount(zg, minlength=n)
+            ndc += np.bincount(z[inz & ~valid], minlength=n)
+            if st in ("min", "max") and zg.size:
+                np.minimum.at(mins, zg, v)
+                np.maximum.at(maxs, zg, v)
+    vals = []
+    for i in range(n):
+        if cnts[i] == 0:
+            vals.append(0.0 if st in ("sum", "count") else np.nan)
+        elif st == "sum":
+            vals.append(float(sums[i]))
+        elif st == "mean":
+            vals.append(float(sums[i] / cnts[i]))
+        elif st == "count":
+            vals.append(int(cnts[i]))
+        elif st == "min":
+            vals.append(float(mins[i]))
+        else:
+            vals.append(float(maxs[i]))
+    return vals, [int(x) for x in cnts], [int(x) for x in ndc]
+
+
 def zonal(path, polygons, stat: str = "sum", band: int = 1, all_touched: bool = False, field: str | None = None, nodata=None):
     """A statistic of the raster inside each polygon, as a new field. -> (GeoDataFrame, provenance dict).
 
@@ -443,7 +530,12 @@ def zonal(path, polygons, stat: str = "sum", band: int = 1, all_touched: bool = 
         T = src.transform
         inv = ~T
         vals, cells, nds = [], [], []
-        for geom in polys.geometry:
+        blocks = None
+        if st in BLOCK_STATS and not all_touched and len(polys) >= BLOCK_MIN_ZONES and _apart(polys):
+            blocks = _zonal_by_blocks(src, polys, band, nd, st)       # 5.24.2 (run 10, item 30.2)
+        if blocks is not None:
+            vals, cells, nds = blocks
+        for geom in (polys.geometry if blocks is None else []):
             if geom is None or geom.is_empty:
                 vals.append(np.nan); cells.append(0); nds.append(0)
                 continue

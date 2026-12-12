@@ -53,6 +53,8 @@ class AnimateError(RuntimeError):
     pass
 
 
+TIMELAPSE_TARGET_S = 30.0   # 5.24.2 (run 11, item 33.14): a time-lapse with no --hold runs about this long
+
 def ffmpeg_exe() -> str | None:
     """imageio-ffmpeg's bundled binary first, then a system ffmpeg; None when neither is there."""
     try:
@@ -801,7 +803,7 @@ def animate(atlas_dir, out_dir, *, spec_path=None, **kw) -> dict:
         return _animate(atlas_dir, out_dir, spec_path=spec_path, **kw)
 
 
-def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "mp4"), hold: float = 1.0, last_hold: float = 3.0, brand: str | None = None,
+def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "mp4"), hold: float | None = None, last_hold: float = 3.0, brand: str | None = None,
              stem: str | None = None, timeline=None, jobs=1, fresh: bool = False, frames_dir=None, progress=None, fade: float = 0.0,
              spec_path=None) -> dict:
     """Frames for every period at every size, then the GIF and the MP4 per size, each read back by the output lint. 5.8.0: `timeline` (a
@@ -815,9 +817,13 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     checks = deliver.Checks()
     atlas_dir, out_dir = atlas_folder(atlas_dir), Path(out_dir)
     formats = [f for f in formats if f in ("gif", "mp4")] or ["gif"]
+    specs, meta = specs_of(atlas_dir)
+    auto_hold = hold is None
+    if auto_hold:                                       # 5.24.2 (run 11, item 33.14): 8 periods ran 10 s at a 1-second hold; with no --hold
+        hold = max(1.0, min(4.0, (TIMELAPSE_TARGET_S - last_hold) / max(1, len(specs) - 1)))      # each period holds so the run is about 30 s
+        last_hold = max(last_hold, hold)
     if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):
         raise AnimateError("hold is 0.2 to 10 seconds and last_hold at least hold and at most 20")
-    specs, meta = specs_of(atlas_dir)
     import raster_series as rs_                         # 5.22.0 (run day 3, item 9): --sizes auto, and a frame that leaves the map a strip said
     spec0 = gc.load_mapspec(specs[0])
     sizes, size_notes = rs_.resolve_sizes(list(sizes), spec0)
@@ -828,6 +834,9 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     # period's own): its deviations and what a job's build puts back are the video's
     pol = made.rules_of(spec_path or specs[0])
     rep = {"periods": len(specs), "sizes": sizes, "files": [], "findings": rs_.fit_findings(spec0, sizes), "notes": list(size_notes)}
+    if auto_hold:
+        rep["notes"].append(f"each period holds {hold:.2g} s (the last {last_hold:.2g} s), so the time-lapse runs about "
+                            f"{hold * (len(specs) - 1) + last_hold:.0f} s; --hold sets it")
     seq_n = len(rep["findings"])
     chart, chart_cur, tl_over, cnotes = load_timeline(timeline, specs, meta, hold, last_hold)
     rep["notes"] += cnotes
@@ -933,6 +942,15 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--frames" in argv:                              # 5.24.2 (run 11, item 33.12): gmap.py make video.timelapse -- --frames A.tif B.tif ...
+        import raster_series as rs_                     # a series of raster files, as map_export --animate --frames takes it
+        spec = argv.pop(argv.index("--spec") + 1) if "--spec" in argv else None
+        argv = [x for x in argv if x != "--spec"]
+        if not spec:
+            print("animate: --frames needs --spec MAP.yaml (the map that draws one of the files)", file=sys.stderr)
+            return gc.EXIT_USAGE
+        return rs_.main([spec] + argv)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("atlas")
     ap.add_argument("--out", required=True)

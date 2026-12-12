@@ -47,7 +47,7 @@ def op_layer_refs(layer: dict) -> list[str]:
 # it is a near miss of one it does (elements.legend.postion: did you mean position?).
 _FALLBACK_ELEMENTS = {"title", "legend", "north_arrow", "scale_bar", "graticule", "neatline", "inset_map", "logo", "source_note", "attribution",
                       "date_stamp", "crs_note", "disclaimer", "confidentiality_banner", "trademark_line", "callouts", "figures", "section", "marks",
-                      "detail", "data_table", "methods_page", "names", "context", "terrain", "frame"}
+                      "detail", "data_table", "methods_page", "names", "context", "terrain", "frame", "strip"}
 
 
 def mapspec_schema() -> dict:

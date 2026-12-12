@@ -169,6 +169,21 @@ def _cwh(b):
     return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1])
 
 
+def caption_room(b, view: dict, mw: float, mh: float, s: float) -> tuple:
+    """5.24.2 (run 10, item 28.26): a view's display box grown on the side its caption is drawn (caption_layout: 30 px words in lines of
+    62% of the map, 40 px apart), so the hold shows the whole box above (or below) the caption."""
+    line = str(view.get("caption") or "")
+    if not line or mh <= 0:
+        return tuple(b)
+    per_line = max(20, int(mw * 0.62 / (15 * max(s, 1e-6))))   # about 15 px a letter at 30 px
+    n = max(1, -(-len(line) // per_line))
+    share = min(0.35, ((40 * n + 22) * s + 24 * s) / mh)
+    x0, y0, x1, y1 = b
+    grow = (y1 - y0) * share / (1 - share)
+    where = str(view.get("caption_where") or view.get("where") or "bottom")
+    return (x0, y0, x1, y1 + grow) if where.startswith("top") else (x0, y0 - grow, x1, y1)
+
+
 def fit_aspect(b, aspect: float) -> tuple:
     """A window grown to the frame's shape (width / height) about its centre."""
     cx, cy, w, h = _cwh(b)
@@ -1050,7 +1065,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     mrect = [first["rect_px"][0] * kx, first["rect_px"][1] * ky, first["rect_px"][2] * kx, first["rect_px"][3] * ky]
     mw, mh = int(round(mrect[2] - mrect[0])), int(round(mrect[3] - mrect[1]))
     aspect = mw / max(1, mh)
-    views_disp = [fit_aspect(to_display(v["bbox"], crs), aspect) for v in doc["views"]]
+    # 5.24.2 (run 10, item 28.26): a stop holds its whole box clear of its caption; the caption sat over Arizona's south on the first stop
+    views_disp = [fit_aspect(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), aspect) for v in doc["views"]]
     views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
@@ -1133,6 +1149,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     if more_n or more_l:
         first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True,
                        also_credit=more_n, also_layers=more_l)
+        # 5.24.2 (run 10, item 28.25): the bare sheet keeps its footer (OFF), so it is drawn again with the same credits; the first view's
+        # shorter source line stayed under the overlay's longer one and the two printed over each other
+        bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
+                      also_credit=more_n, also_layers=more_l)
+        sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
         overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
             Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
         if more_n:

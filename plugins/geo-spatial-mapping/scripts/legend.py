@@ -256,7 +256,8 @@ BIV_CELL_MM = 8.0             # a bivariate key's cell, at least; wider when the
 BIV_AXIS_GAP_MM = 0.8         # between the grid and an axis line
 BIV_ARROW_MM = 2.8            # how far an axis runs past the grid to its arrowhead
 BIV_TICK_MM = 0.7
-NESTED_LEADER_MM = 2.4        # a nested circle key: from the largest circle's edge to the labels
+NESTED_LEADER_MM = 3.6        # a nested circle key: from the largest circle's edge to the labels (5.24.2, run 10 item 29.7: 2.4 bent every leader into its number)
+NESTED_LABEL_GAP_MM = 1.2     # 5.24.2: the leader stops this far short of its number
 
 
 def bivariate_layout(block: dict, label_pt: float = LABEL_PT) -> dict:
@@ -308,15 +309,15 @@ def nested_layout(block: dict, label_pt: float = LABEL_PT) -> dict:
     tops = [bottom - float(it["size_mm"]) for it in items]
     ys = []
     for t_ in tops:                                         # from the largest (highest top) down, keep a line apart; small circles let the
-        ys.append(max(t_, (ys[-1] + lh * 0.95) if ys else t_))   # labels run below their bottom rather than above the largest
+        ys.append(max(t_, (ys[-1] + lh * 1.1) if ys else t_))    # labels run below their bottom rather than above the largest (5.24.2: 0.95 cramped)
     shift = -min(0.0, min(ys) - lh * 0.6) if ys else 0.0   # the first label's cap height above the largest top pushes everything down
     tops = [t_ + shift for t_ in tops]
     ys = [y + shift for y in ys]
     bottom += shift
     lx = cx + dmax / 2 + NESTED_LEADER_MM
     lw = max((tm.width_mm(it["label"], label_pt, 400, tnum=True) for it in items), default=0.0)
-    return {"items": items, "cx": cx, "bottom": bottom, "tops": tops, "label_ys": ys, "label_x": lx + 0.6, "leader_x": lx,
-            "w": lx + 0.6 + lw, "h": max(bottom, (ys[-1] + lh * 0.4) if ys else 0.0)}
+    return {"items": items, "cx": cx, "bottom": bottom, "tops": tops, "label_ys": ys, "label_x": lx + NESTED_LABEL_GAP_MM, "leader_x": lx,
+            "w": lx + NESTED_LABEL_GAP_MM + lw, "h": max(bottom, (ys[-1] + lh * 0.4) if ys else 0.0)}
 
 
 # ---------------------------------------------------------------------------------------------------------------- sizing

@@ -6,13 +6,13 @@
  "font": {
   "family": "Architects Daughter",
   "file": "fonts/ArchitectsDaughter-Regular.ttf",
-  "sha256": "6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359"
+  "sha256": "9f88d741fda83bc638af272d58f0b565d2e84f235980da68889201cc895cd3a1"
  },
  "ranges": {
   "0-255": {
    "glyphs": 190,
    "bytes": 70136,
-   "sha256": "b0fa269c2f2b8fe114cd2f7fc45f839f55ad318b0893cc88abae9219061a061a",
+   "sha256": "925e8c84e7458421fa52fde299df3bbdc3f8eae6444493d084803b08b86e66c4",
    "codepoints": [
     [
      32,

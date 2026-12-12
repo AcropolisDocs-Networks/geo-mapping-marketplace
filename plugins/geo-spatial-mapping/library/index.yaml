@@ -26,8 +26,8 @@ entries:
   type: basemap-provider
   status: active
   rev: 1
-  tags_digest: 41ed646f3212
-  entry_digest: 1f4dc949332c
+  tags_digest: e5c35248b0d1
+  entry_digest: 1c47990b5824
 - id: ref.basemap-provider.google-maps
   file: entries/data/ref.basemap-provider.google-maps.yaml
   type: basemap-provider
@@ -124,8 +124,8 @@ entries:
   type: basemap-provider
   status: active
   rev: 4
-  tags_digest: c0cd0c24b3b4
-  entry_digest: 8772517cb7b1
+  tags_digest: f3cfccbcfd6f
+  entry_digest: 4f1324883e66
 - id: ref.boundary-derived.us.cbrs-pal.fcc
   file: entries/data/ref.boundary-derived.us.cbrs-pal.fcc.yaml
   type: boundary-derived
@@ -244,7 +244,7 @@ entries:
   status: active
   rev: 4
   tags_digest: e5249f0a1877
-  entry_digest: 428b70cbe5ae
+  entry_digest: 607f872acc93
 - id: ref.boundary.us.county.cb500k
   file: entries/data/ref.boundary.us.county.cb500k.yaml
   type: boundary
@@ -349,14 +349,14 @@ entries:
   status: active
   rev: 2
   tags_digest: 638a633ac8da
-  entry_digest: 6efff8048220
+  entry_digest: 474f9baf0406
 - id: ref.boundary.us.state.cb5m
   file: entries/data/ref.boundary.us.state.cb5m.yaml
   type: boundary
   status: active
   rev: 1
   tags_digest: 207a484e4e9f
-  entry_digest: 7c050842bfd2
+  entry_digest: c25aba7016d2
 - id: ref.boundary.us.surface-management.blm
   file: entries/data/ref.boundary.us.surface-management.blm.yaml
   type: boundary
@@ -426,7 +426,7 @@ entries:
   status: active
   rev: 2
   tags_digest: 7c3414d259c5
-  entry_digest: bfaef0f655ab
+  entry_digest: e4dec88c0b76
 - id: ref.boundary.world.country.ne50
   file: entries/data/ref.boundary.world.country.ne50.yaml
   type: boundary
@@ -496,14 +496,14 @@ entries:
   status: active
   rev: 1
   tags_digest: b170098be83d
-  entry_digest: 71e895b709e4
+  entry_digest: e6c77521cb81
 - id: ref.boundary.world.state.ne50
   file: entries/data/ref.boundary.world.state.ne50.yaml
   type: boundary
   status: active
   rev: 1
   tags_digest: 47bd4b8cdc7e
-  entry_digest: cebe1a1a34d6
+  entry_digest: e79e383d07ae
 - id: ref.boundary.world.time-zones.ne10
   file: entries/data/ref.boundary.world.time-zones.ne10.yaml
   type: boundary
@@ -594,7 +594,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 50733778d17e
-  entry_digest: 0f85d742b368
+  entry_digest: b297f6b5fbae
 - id: ref.context.world.building.google
   file: entries/data/ref.context.world.building.google.yaml
   type: context
@@ -622,7 +622,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 9ce2e92f50c6
-  entry_digest: b55f65c9a062
+  entry_digest: 69168762e76d
 - id: ref.context.world.coastline.ne50
   file: entries/data/ref.context.world.coastline.ne50.yaml
   type: context
@@ -699,7 +699,7 @@ entries:
   status: active
   rev: 1
   tags_digest: 84955c38b5af
-  entry_digest: d3b7272e1342
+  entry_digest: adceab5ab053
 - id: ref.context.world.lakes.ne50
   file: entries/data/ref.context.world.lakes.ne50.yaml
   type: context
@@ -741,7 +741,7 @@ entries:
   status: active
   rev: 1
   tags_digest: e93d9e372278
-  entry_digest: 7635e165b7c9
+  entry_digest: 1e8633e3a5ac
 - id: ref.context.world.ocean.ne50
   file: entries/data/ref.context.world.ocean.ne50.yaml
   type: context
@@ -790,7 +790,7 @@ entries:
   status: active
   rev: 1
   tags_digest: ef287baf36a2
-  entry_digest: 7add6d2dcf1c
+  entry_digest: 334ef92d7de2
 - id: ref.crosswalk.us.county-cbsa.omb2023
   file: entries/data/ref.crosswalk.us.county-cbsa.omb2023.yaml
   type: crosswalk
@@ -860,14 +860,14 @@ entries:
   status: active
   rev: 1
   tags_digest: 2d30da6748ff
-  entry_digest: b225fbfa6494
+  entry_digest: 665677b79db1
 - id: ref.gazetteer.world.place.ne110
   file: entries/data/ref.gazetteer.world.place.ne110.yaml
   type: gazetteer
   status: active
   rev: 1
   tags_digest: f86a1f0ecd96
-  entry_digest: 259076d80293
+  entry_digest: 4c3f8e2623d3
 - id: ref.gazetteer.world.place.ne50
   file: entries/data/ref.gazetteer.world.place.ne50.yaml
   type: gazetteer
@@ -902,7 +902,7 @@ entries:
   status: active
   rev: 1
   tags_digest: b0c9ac12d292
-  entry_digest: 04d0d40ba09c
+  entry_digest: 96e81d949e57
 - id: ref.infrastructure.uk.road.os-open-roads
   file: entries/data/ref.infrastructure.uk.road.os-open-roads.yaml
   type: infrastructure

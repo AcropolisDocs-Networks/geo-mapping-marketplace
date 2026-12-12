@@ -25,7 +25,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_110m_lakes.parquet
-  sha256: 268b72cf484326957653432c9e6621dd88c685659bd660e93cb3f9c48b65dd2d
+  sha256: d3c322a7bddf125566a61f76dcb18ed51c9c581191c37c8c3db548a33f12b55b
   size_mb: 0.02
   format: GeoParquet (zstd)
   features: 24

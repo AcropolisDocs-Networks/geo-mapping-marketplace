@@ -575,7 +575,7 @@ def layer_names(defs: list[dict], blocks: list[dict], spec_layers: list[dict]) -
         s = by_spec.get(d.get("alias") or d["id"]) or {}
         b = blk.get(d["id"]) or {}
         items = b.get("items") or []
-        name = s.get("name")
+        name = s.get("name") or s.get("title")             # 5.24.2 (run 11, item 33.5): the layer's own title before its id ('Aral 1989')
         if not name and len(items) == 1 and items[0].get("label"):
             name = items[0]["label"]
         if not name and b.get("title") and titles.count(str(b["title"])) == 1:

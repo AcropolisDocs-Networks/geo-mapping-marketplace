@@ -82,6 +82,8 @@ def _covers(e: dict, geography: str | None) -> bool:
     if not geography:
         return True
     geos = [str(g) for g in ((e.get("tags") or {}).get("geography") or [])]
+    if not geos and str(e.get("type") or "") == "basemap-provider":
+        geos = ["world"]          # 5.24.2 (run 11, item 31.2): a tile service with no place tag serves the world (Protomaps listed nowhere)
     try:
         import ref_select as rs
         return rs.geo_cover(geos, geography.lower(), _regions()) is not None

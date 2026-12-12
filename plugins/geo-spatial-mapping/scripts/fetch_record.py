@@ -165,6 +165,7 @@ def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
         "catalog_page": _text((from_cat.get("page") if isinstance(from_cat, dict) else None) or (cat.get("page") if isinstance(cat, dict) else None), 500),
         "vintage": _text(pv.get("vintage") or d.get("vintage") or d.get("as_of") or d.get("year"), 80),
         "license_url": _text(pv.get("license_url") or d.get("license_url"), 300),
+        "method_note": _text(pv.get("method_note") or d.get("method_note"), 300),     # 5.24.2 (run 10, item 30.9): a fetch's caveat
         "record": str(record) if record else None,
         "shape": shape,
     }

@@ -1002,6 +1002,14 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM
             sw = float(l.symbol.get("_stroke_mm", 0.12))            # 0.17.0 auto: a wider light outline (the point's casing)
             halo = picture_halo(plan, l, gdf, vis)                  # 5.15.0 (R11): a point on a picture of its own colour keeps a casing
+            if halo is None:
+                halo = line_halo(plan, l, gdf, vis, frame, d_mm)    # 5.24.2 (run 11, item 31.15): or on a line as wide as itself
+                if halo is not None:
+                    l.stroke, sw = halo
+                    l.symbol["_cased_on_line"] = True
+                    rep.setdefault("notes", []).append(f"layer '{l.id}': its points sit on a line drawn about as wide as they are, so each has a "
+                                                       f"{sw:g} mm casing in {l.stroke}")
+                    halo = None
             if halo is not None:
                 l.stroke, sw = halo
                 rep.setdefault("notes", []).append(f"layer '{l.id}': its points sit on a raster of a close colour, so each has a "
@@ -1426,6 +1434,34 @@ SHORT_LINE_SHARE = 0.5
 PICTURE_CASING_OPACITY = 0.55     # 5.12.0 (A5): a casing over imagery, at this strength
 POINT_PICTURE_CONTRAST = 3.0      # 5.15.0 (R11): a point's fill against the raster under it, at least this contrast, else a casing
 POINT_PICTURE_CASING_MM = 0.35
+
+
+LINE_HALO_MM = 0.45          # 5.24.2 (item 31.15): the light casing of a point that sits on a data line
+
+
+def line_halo(plan, l, gdf, vis, frame, d_mm: float) -> tuple[str, float] | None:
+    """5.24.2 (run 11, item 31.15): (casing colour, width) for a point layer whose points sit on a data line at least 40 percent as wide as
+    the points (hostels and stage towns lost under the Camino's route line), else None. A casing the person set (symbol.stroke) is kept."""
+    if (l.symbol or {}).get("stroke") or l.role not in ("points", "proportional") or not len(gdf):
+        return None
+    lines = [x for x in plan.layers if x is not l and getattr(x, "kind", None) == "line" and x.role not in ("context", "contour")
+             and not getattr(x, "legend_only", False) and float(getattr(x, "stroke_w_mm", 0) or 0) >= 0.4 * d_mm]
+    if not lines:
+        return None
+    try:
+        from shapely.ops import unary_union
+        pts = gdf.geometry[np.asarray(vis)] if vis is not None else gdf.geometry
+        if not len(pts):
+            return None
+        for x in lines:
+            u = unary_union([g for g in x.gdf.geometry if g is not None and not g.is_empty])
+            reach = (float(x.stroke_w_mm) / 2 + d_mm / 2) / max(frame.scale, 1e-12)
+            near = sum(1 for p in pts if p is not None and u.distance(p) <= reach)
+            if near and near >= max(1, 0.2 * len(pts)):
+                return plan.tokens["background"], LINE_HALO_MM
+    except Exception:  # noqa: BLE001 - not judged: drawn as before
+        return None
+    return None
 
 
 def picture_halo(plan, l, gdf, vis) -> tuple[str, float] | None:
@@ -2522,7 +2558,10 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
     if frame is not None:
         fit_mode = "fixed"                                     # a sheet's shared frame: no move, no shrink
     fit_limit = float(ext_cfg.get("fit_cover_pct", FIT_COVER_PCT)) / 100.0
-    area_filling = any(l.role in ("choropleth", "hexbin", "grid", "raster") or getattr(l, "cells_layer", False) for l in plan.layers)
+    # 5.24.2 (run 10, item 28.14): classed polygons over a region (drive-time bands, flood zones) fill it as a choropleth does, and the
+    # region left unfilled is the message (more than an hour away); the legend sat over north-east Arizona
+    area_filling = any(l.role in ("choropleth", "hexbin", "grid", "raster") or getattr(l, "cells_layer", False)
+                       or (l.role == "polygons" and getattr(getattr(l, "cls", None), "k", 0)) for l in plan.layers)
     if getattr(plan, "region", None) is not None and area_filling and "fit_cover_pct" not in ext_cfg:
         fit_limit = min(fit_limit, AREA_FILL_COVER_PCT / 100.0)    # 2.6.0 (V-05): furniture never covers the subject region of an area-filling map
     forced_pan = ext_cfg.get("fit_pan_mm")                     # an atlas or a sheet gives every page one shared move
@@ -3017,10 +3056,11 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
     if sc_cfg.get("on", bool(sc_cfg.get("line"))) and sc_cfg.get("line"):
         import section as sec                                # 1.20.0: a terrain cross-section, drawn as a figure
         try:
-            sc = sec.for_map(plan, sc_cfg)
+            sc = sec.for_map(plan, sc_cfg, map_w_mm=getattr(map_rect, "w", None))
             fg_cfg["items"] = list(fg_cfg.get("items") or []) + [sc["figure"]]
             sec.LAST_SHEET.clear()
             body.append(sec.map_line(plan, frame, sc["line"], sc["ends"], t, float(fonts["label"]), to_sheet))
+            obstacles += [Rect(*bx) for bx in sec.LAST_SHEET.get("end_boxes") or []]     # 5.24.2 (item 31.14): the names keep off the end letters
             sc["figure"]["_avoid"] = sec.keep_off()          # 5.22.0 (run day 8, item 24): the box keeps off the cut and its ends
             rep.setdefault("notes", []).extend(sc["notes"])
             rep["section"] = {"length_m": round(sc["profile"]["length_m"], 1), "shadow_share": sc["profile"].get("shadow_share"),
@@ -3651,7 +3691,8 @@ def water_label_color(t: dict) -> str:
     ok = [c for c in cands if cl.contrast(c, water) >= 3.0]
     if not ok:
         return t["label"]
-    return min(ok, key=lambda c: min(abs(cl.hls(c)[0] - hw), 1.0 - abs(cl.hls(c)[0] - hw)))
+    # 5.24.2: colorlib's hue is in degrees; the distance was taken as if it ran 0 to 1, so the label colour always won
+    return min(ok, key=lambda c: min(abs(cl.hls(c)[0] - hw), 360.0 - abs(cl.hls(c)[0] - hw)))
 
 
 def admin_label_color(t: dict) -> tuple[str, float]:
@@ -4052,6 +4093,20 @@ def names_asked(spec: dict) -> bool:
     return "on" in (spec.get("names") or {}) or "on" in ((spec.get("elements") or {}).get("names") or {})
 
 
+def historical_map(plan) -> bool:
+    """5.24.2: whether the map's subject is a past period: a data layer from a historical library entry (historical-basemaps, AWMC, OpenHistoricalMap)
+    or read with hist_fetch."""
+    for l in plan.layers:
+        if l.role == "context":
+            continue
+        pv = getattr(l, "provenance", None) or {}
+        src = (l.spec or {}).get("source") or {}
+        ids = " ".join(str(x) for x in (pv.get("library_entry"), src.get("id"), pv.get("tool"), *(pv.get("derived_from") or [])) if x)
+        if ".historical." in ids or "hist_fetch" in ids:
+            return True
+    return False
+
+
 @_role("label")
 def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacles: list[Rect], fonts: dict, tpl: dict, out_taken: list | None = None) -> tuple[str, dict]:
     """Place, water and admin names from the bundled gazetteer, placed after the data labels (so they lose every collision with them).
@@ -4085,6 +4140,12 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         # José and Costa Rica a second time; they are off there by default, as on the web page (names: {on: true} turns them on)
         plan.notes.append("names: off over a tile basemap that carries its own place names (names: {on: true} draws the plugin's names too)")
         return "", {"on": False, "why": "the tile basemap carries names"}
+    if cfg["on"] and historical_map(plan) and not ((plan.spec.get("names") or {}).get("modern") is True):
+        # 5.24.2 (the owner's decision, 2026-12-12): a historical map names its places as they were then (its own layers' labels); today's
+        # towns and countries are drawn only when asked for as a reference (names: {modern: true})
+        plan.notes.append("names: a historical map names its places from its own data; today's place names are left off "
+                          "(names: {modern: true} adds them for reference)")
+        return "", {"on": False, "why": "a historical map: modern names only on request"}
     stats: dict = {"on": cfg["on"]}
     import treatments as trm
     glyphs = "place_glyphs" in (getattr(plan, "treatments", None) or {})     # 1.4.0 (R2-TREAT): town glyphs in place of the dots
@@ -4239,6 +4300,17 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             groups[gk].append(le.Candidate(text, "point", x, y, float(sel["_prio"].iloc[i]), radius=(trm.GLYPH_MM.get(tr, 2.0) / 2 if glyphs else CITY_DOT_MM / 2 + (0.25 if tr == "capital" else 0.0)),
                                            weight=(ref_w if tr in ("capital", "city") else 400), tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_ else 0.0),
                                            style={"tier": tr, "cx": x, "cy": y, "alt": sel_alt[i], "quiet": quiet_}))
+        n_said = len({k for k, _x, _y in said})
+        if cfg["places"] == "auto" and n_said >= 5 and tier.get("tier") in ("world", "continental"):
+            # 5.24.2 (run 10, item 29.14): over a map of labelled data places (twenty cities), the reference names never outnumber them: at
+            # most half as many, highest first; the capitals had out-numbered the data cities on a world map
+            keep_n = max(3, n_said // 2)
+            allc = sorted(((c, k) for k, cs in groups.items() for c in cs), key=lambda ck: -ck[0].priority)
+            kept_ids = {id(c) for c, _k in allc[:keep_n]}
+            dropped_ = sum(1 for c, _k in allc if id(c) not in kept_ids)
+            if dropped_:
+                groups = {k: [c for c in cs if id(c) in kept_ids] for k, cs in groups.items()}
+                pstats["fewer_than_data"] = dropped_
         for cands in groups.values():                           # every place's dot is kept clear of other names, named or not
             for c in cands:
                 taken.append(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))

@@ -54,6 +54,7 @@ import licences  # noqa: E402  5.24.0 (spec one-contract W7; audit R-05, PAR-10)
 #                                and shipped in the data package; the one set decides both
 
 OPEN_LICENSES = licences.OPEN
+WEB_DATA_MIN_RADIUS_PX = 4.5    # 5.24.2 (run 10, item 29.10): the smallest a data point is drawn on a page
 BUNDLED_MAX_ZOOM = 8            # the bundled background (Natural Earth) holds its shape to about this zoom; past it, it is faded, not a limit
 BUNDLED_ZOOM_IN = 4             # with only the bundled background, the page still zooms this far past the zoom that fits the data
 OVERZOOM_LEVELS = 2             # past a provider's last zoom the page enlarges its last tiles, up to this many levels (4x), and never asks for tiles that do not exist
@@ -1044,6 +1045,12 @@ def layer_style(plan, l) -> tuple[dict, dict]:
          "stroke": (l.fill or t["land"]) if no_stroke else (l.stroke or t["frame"]), "weight": 0 if no_stroke else px_w,
          "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * PX_PER_PT * 0.9, 1)),
          "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * grp, 2)}
+    if l.kind == "polygon" and grp < 1 and s["weight"]:
+        # 5.24.2 (run 10, item 29.10): a supporting or background area layer's edges thin with its strength too; at background emphasis
+        # the time zones' many edges still read heavier than the data over them
+        s["weight"] = round(max(0.4, s["weight"] * (0.5 + grp / 2)), 2)
+    if l.kind == "point" and l.role not in ("context", "labels") and s["radius"]:
+        s["radius"] = max(WEB_DATA_MIN_RADIUS_PX, s["radius"])     # 5.24.2 (29.10): a data point stays a dot a finger can find on a page
     if l.kind == "polygon" and float(getattr(l, "nodata_opacity", 1.0) or 1.0) < 1:
         s["nodataOpacity"] = round(float(l.nodata_opacity), 3)          # audit PAR-06: the factor each no-data feature carries as `_o`
     if l.kind == "point" and (l.symbol or {}).get("rotate_field"):
@@ -1064,7 +1071,7 @@ def layer_style(plan, l) -> tuple[dict, dict]:
     if cas and l.kind == "line":
         s["casing"] = {"color": cas["color"], "weight": round((float(l.stroke_w_mm) + float(cas["extra_mm"])) * PX_PER_MM, 2), "opacity": float(cas["opacity"])}
     if l.kind == "point" and l.role != "proportional" and getattr(plan, "look", "classic") != "classic" and (l.symbol or {}).get("_size_mm"):
-        s["radius"] = round(max(3.0, float(l.symbol["_size_mm"]) * PX_PER_MM / 2), 1)
+        s["radius"] = round(max(WEB_DATA_MIN_RADIUS_PX, float(l.symbol["_size_mm"]) * PX_PER_MM / 2), 1)
         s["pointWeight"] = round(max(1.0, float(l.symbol.get("_stroke_mm", 0.3)) * PX_PER_MM), 2)
     if getattr(l, "highlight", None) is not None:              # 0.23.0: the print's highlight (map_look), carried to Leaflet and MapLibre
         import map_look
@@ -1861,7 +1868,8 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
              "searchable": l.role != "context" and bool(search_field and search_field in l.gdf.columns) and bool(cfd.requires(l, "search_index")),
              "downloadable": l.role != "context" and bool(cfd.requires(l, "page_download")) and redistribute, "context": l.role == "context",
              "slider": bool(ctl["opacity"]) and l.role != "context",
-             "credit": ((l.entry or {}).get("license") or {}).get("attribution_text") or (l.spec.get("provenance") or {}).get("source")}
+             "credit": (((l.entry or {}).get("license") or {}).get("attribution_text") or (l.spec.get("provenance") or {}).get("attribution")   # 5.24.2 (28.19): a derived layer's inputs' credit
+                        or (l.spec.get("provenance") or {}).get("source"))}
         if l.id in time_layers:
             d["time"] = True
             if str(l.spec.get("time_mode") or "") == "before":
@@ -2028,7 +2036,8 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         if max_zoom > bdz:
             findings.append(finding("MAP-WEB-010", "INFO", f"the data needs zoom {fit} to fit, so the page zooms to {max_zoom}; the bundled background is generalized and is faded past zoom "
                                     f"{bdz}, where its coasts and borders are approximate. For street-level context use a tile basemap"))
-    min_zoom = int(iv.get("min_zoom") if iv.get("min_zoom") is not None else 2)
+    # 5.24.2 (run 10, item 29.11): a world page opens on the whole world; min zoom 2 held a phone (and a desktop) to half of it
+    min_zoom = int(iv.get("min_zoom") if iv.get("min_zoom") is not None else max(0, min(2, fit - 1)))
     if fit < min_zoom:
         findings.append(finding("MAP-WEB-010", "WARN", f"the data needs zoom {fit} to fit in a window, below the page's minimum zoom {min_zoom}; the first view shows only part of it"))
     if fit > max_zoom:

@@ -65,8 +65,8 @@ crs: EPSG:4269
 delivery:
   mode: bundled
   path: assets/basemaps/us_states_cb.parquet
-  sha256: a6b5d5aa3c6262a29bd9233d64a37354610b6e88bc4a982bc5ddd56f5dbddcc1
-  size_mb: 0.15
+  sha256: 44681aacf99c745bfec66bcddc191d6d293b57db3ff9893fbd34e6f4693f7d36
+  size_mb: 0.10
   format: GeoParquet (zstd)
   features: 52
   columns:

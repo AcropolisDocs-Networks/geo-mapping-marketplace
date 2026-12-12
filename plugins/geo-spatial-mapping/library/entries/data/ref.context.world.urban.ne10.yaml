@@ -26,8 +26,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_urban_areas.parquet
-  sha256: b1b61407571a3a12ef41f9c27ff8d127da70a190b1ffa4f6b0fb9fdcd1ff834e
-  size_mb: 2.54
+  sha256: 1f47368581cb6bdcd7d8d88c6c3506d94de7de798ecac0d39778aee8b160abd3
+  size_mb: 1.28
   format: GeoParquet (zstd)
   features: 11878
   columns: [scalerank, area_sqkm, min_zoom]

@@ -6,6 +6,8 @@ title: IGN Géoplateforme basemaps (Plan IGN, orthophotos), keyless
 summary: France's national basemaps from the IGN Géoplateforme WMTS (Plan IGN v2, orthophotos, cadastre), keyless and open (Licence Ouverte 2.0), with world
   coverage beyond France for Plan IGN at small scales.
 tags:
+  geography:
+  - fr
   use_for:
   - context-basemap
   avoid_for: []

@@ -640,7 +640,13 @@ def cmd_brief(a) -> int:
     log(job, "brief", "the brief was written")
     _use(job)
     save(job)
-    L = [f"Job {jid}: {idoc.get('says')}", f"  message: {brief['message']}", f"  for: {brief['outcome']} ({brief['audience']} audience) on {brief['template']}"]
+    # 5.24.2 (run 11, item 33.3): a web brief with intent comparison read "Two to six maps on one sheet ... A SheetSpec" on letter-landscape;
+    # a page compares by a swipe or side by side, and it has no paper size
+    web_ = str(getattr(a, "kind", None) or "") == "web"
+    says_ = ("Maps to be read against each other on one web page: a swipe between two, or side by side" if web_ and idoc.get("intent") == "comparison"
+             else idoc.get("says"))
+    L = [f"Job {jid}: {says_}", f"  message: {brief['message']}",
+         f"  for: {brief['outcome']} ({brief['audience']} audience) " + ("as a web page" if web_ else f"on {brief['template']}")]
     rr = brief.get("region_resolved")
     if rr:
         L.append(f"  region: {rr['name']} ({rr['definition']})")
@@ -648,7 +654,7 @@ def cmd_brief(a) -> int:
         L.append("  region: not looked up here (the map packages are not installed: map-doctor); the build resolves it")
     if idoc.get("sets"):
         L.append("  the intent sets: " + ", ".join(f"{k}={policy._show(v)}" for k, v in idoc["sets"].items()))
-    if idoc.get("note"):
+    if idoc.get("note") and not (web_ and "SheetSpec" in str(idoc["note"])):
         L.append(f"  note: {idoc['note']}")
     L += [f"  asked: {x['set']}={policy._show(x['value'])}  (\"{x['words']}\")" for x in asks] or ([] if chosen else ["  asked: nothing that departs from a default"])
     if chosen:
@@ -1153,6 +1159,10 @@ def cmd_choose(a) -> int:
     if not a.why or len(a.why.strip()) < 3:
         raise JobError('say why in one phrase: --why "the fullest count in the window"')
     n.update(chosen=c["id"], why=a.why.strip(), status="chosen", not_taken=[x["id"] for x in cands if x["id"] != c["id"]], needs_computer=bool(c.get("needs_computer")))
+    if getattr(a, "where", None):
+        # 5.24.2 (run day 10, item 28): the condition the data plan asks for on a bulk source ("FCode = 80012", the hospitals of the
+        # structures file) is kept with the need and written into the layer's source by compose; it was typed into the read and lost
+        n["where"] = str(a.where).strip()
     log(job, "sources", f"{n['theme']}: took {c['id']}", why=a.why.strip(), seen=len(cands))
     save(job)
     L = [f"{n['theme']}: {c['id']} taken ({a.why.strip()}); {len(cands) - 1} other source(s) seen and not taken"]
@@ -1370,6 +1380,13 @@ def _kind_of_entry(e: dict) -> str | None:
     if "site" in lv:
         return "point"
     t = str(e.get("id"))
+    # 5.24.2 (run 11, item 32.5): TIGER area water (level: water, no geometry named) was composed as role: points; an entry that says it is
+    # an area, a watershed or a lake is polygons, a linear or a stream one lines
+    tt = (t + " " + str(e.get("title") or "")).lower()
+    if re.search(r"water-area|area water|\bareas?\b|watershed|\blakes?\b|\bwbd\b|parcels?|footprints?", tt):
+        return "polygon"
+    if re.search(r"linear|flowline|streams?|rivers?|\bnhd\b", tt):
+        return "line"
     return "raster" if ".terrain." in t else "polygon" if ".boundary" in t else "line" if (".road" in t or ".rail" in t) else None
 
 
@@ -1590,7 +1607,8 @@ def data_plan(job: dict) -> list[dict]:
             box = ",".join(f"{float(v):g}" for v in b) if b else "W,S,E,N"
             lay = f", layer: {w['layer']}" if len(w.get("layers") or []) > 1 else ""
             plan.append({"need": n["theme"], "how": "window", "says": f"read for the map's window by the draft and kept (source: {{type: ref, id: {n['chosen']}{lay}"
-                         ', where: "<a condition on its columns>"}); '
+                         + (f', where: "{n["where"]}"' if n.get("where") else ', where: "<a condition on its columns>"') + "}); "
+                         + ("" if n.get("where") else f'keep the condition with the need: gmap.py choose {n["theme"]} {n["chosen"]} --why "..." --where "<condition>"; ')
                          + (f"its layers: {', '.join(w['layers'])}; " if lay else "")
                          + ("what the read would download, before it: " + f'python3 "$GMAP_ROOT/scripts/window_read.py" plan {n["chosen"]} --bbox={box}'
                             if w.get("reader") != "overture" else "an Overture read says its cost in the build notes (the entry caps it)")})
@@ -1626,12 +1644,57 @@ def data_plan(job: dict) -> list[dict]:
     return plan
 
 
+def parent_attributions(parents: list, ents) -> str | None:
+    """5.24.2 (run 10, item 28.19): the credits a derived layer's inputs carry (openrouteservice's HeiGIT and OSM line, a CC BY table),
+    once each, so a page or a print map drawing only the derived layer still gives them. Public-domain parents need none."""
+    import provenance as _pv
+    out: list[str] = []
+    for d in parents or []:
+        pv_ = d.get("provenance") or {}
+        a = str(pv_.get("attribution") or "").strip()
+        if a and str(pv_.get("license") or "").strip().lower() not in _pv.NO_CREDIT_NEEDED and a.rstrip(".") not in out:
+            out.append(a.rstrip("."))
+    for eid in ents or []:
+        e = _entry(eid) or {}
+        lic_ = e.get("license") or {}
+        a = str((lic_.get("attribution_text") if isinstance(lic_, dict) else "") or "").strip()
+        cls = str((lic_.get("class") if isinstance(lic_, dict) else "") or "").strip().lower()
+        if a and cls not in _pv.NO_CREDIT_NEEDED and a.rstrip(".") not in out:
+            out.append(a.rstrip("."))
+    return "; ".join(out) or None
+
+
 def derived_from(parents: list, ents) -> list[str]:
     """5.24.0 (audit R-01): the library entries an op's or a step's inputs came from, so a layer derived from a restricted source is
     still checked against the audience at build (provenance.validate), as the source itself is."""
     ids = [str((d.get("provenance") or {}).get("library_entry") or d.get("ref") or "") for d in parents]
     ids += [x for d in parents for x in ((d.get("provenance") or {}).get("derived_from") or [])]
     return sorted({str(x) for x in ids + [str(x) for x in ents or []] if x and str(x).startswith("ref.")})
+
+
+def record_from_job(job: dict, p: Path) -> dict | None:
+    """5.24.2 (run 11, items 31.10 and 31.11): a file made outside the job's steps from a file the job already holds (a GPX geo_convert wrote
+    from a registered step's output) has no record of its own; its lineage leads to that job item, whose provenance it carries. A record
+    shape as fetch_record.read gives it, or None."""
+    try:
+        import lineage
+        anc = set(lineage.ancestors(str(p)))
+    except Exception:  # noqa: BLE001
+        return None
+    if not anc:
+        return None
+    for d in reversed(job.get("data") or []):
+        try:
+            if lineage.norm(d.get("path") or "") not in anc:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        pv = d.get("provenance") or {}
+        if pv.get("source") and pv.get("license"):
+            return {"source": pv["source"], "license": pv["license"], "attribution": pv.get("attribution"), "retrieved_at": pv.get("retrieved_at"),
+                    "entry": pv.get("library_entry"), "tool": "geo_convert", "record": None, "shape": "job lineage", "from_item": d.get("name"),
+                    "method_note": pv.get("method_note")}
+    return None
 
 
 def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, source: str | None, licence: str | None, tool: str | None,
@@ -1688,7 +1751,8 @@ def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, so
             prov["attribution"] = str(att)
     if ent is not None:
         prov.update(library_entry=ent["id"], library_ref=ent["id"], library_rev=ent.get("rev"))
-    for k_rec, k in (("capture_id", "capture_id"), ("catalog_page", "catalog_page"), ("source_url", "url"), ("license_url", "license_url"), ("vintage", "vintage")):
+    for k_rec, k in (("capture_id", "capture_id"), ("catalog_page", "catalog_page"), ("source_url", "url"), ("license_url", "license_url"), ("vintage", "vintage"),
+                     ("method_note", "method_note")):      # 5.24.2 (run 10, item 30.9): a fetch's caveat goes with the layer
         if rec.get(k_rec) and k not in prov:
             prov[k] = rec[k_rec]
     if tool and rec.get("tool") and str(tool).split()[0].replace("-", "_") not in str(rec["tool"]) and str(rec["tool"]) not in str(tool):
@@ -1737,6 +1801,8 @@ def cmd_data(a) -> int:
         # redistribution gate), and the licence is the entry's own, never a guess from its prose
         import fetch_record
         rec = fetch_record.read(p)
+        if not (rec and rec.get("source") and rec.get("license")):
+            rec = record_from_job(job, p) or rec          # 5.24.2 (run 11, item 31.10): made from this job's own file
         if e is None and not own_words and not (rec and rec.get("source") and rec.get("license")):
             raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry or the "
                            "record its tool wrote beside it; a file from elsewhere comes in with --source and --license, as the person or its "
@@ -1766,6 +1832,8 @@ def cmd_data(a) -> int:
         # what is typed against the record is said (MAP-SRC-015)
         import fetch_record
         rec = fetch_record.read(p)
+        if not (rec and rec.get("source") and rec.get("license")):
+            rec = record_from_job(job, p) or rec          # 5.24.2 (run 11, item 31.10)
         src_, lic_ = a.source or (rec or {}).get("source"), a.license or (rec or {}).get("license")
         if not (src_ and lic_):
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
@@ -1829,6 +1897,9 @@ def cmd_data(a) -> int:
         prov = {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat(), "ops": [o for o in ops_rec if o]}
         if from_:
             prov["derived_from"] = from_
+        att_ = parent_attributions(parents, ents_)
+        if att_:
+            prov["attribution"] = att_
         item = {"name": name, "door": "op", "op": a.do, "params": params, "inputs": [str(Path(a.src).resolve())] + ([str(Path(a.other).resolve())] if a.other else []),
                 "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size if p.is_file() else 0, "kind": _kind_of_file(p),
                 "provenance": prov, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
@@ -1923,6 +1994,8 @@ def cmd_data(a) -> int:
                     "retrieved_at": dt.date.today().isoformat(),
                     "ops": [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])] + [dict(step_op)],
                     **({"derived_from": from_} if from_ else {})}
+            if parent_attributions(parents, ents_) and not (k < len(o_src) and o_src[k]):
+                prov["attribution"] = parent_attributions(parents, ents_)
             item = {"name": nm, **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": kind, "provenance": prov, "at": now(),
                     "layer_id": (st_ if len(outs) > 1 else slug(name, 24)).replace("-", "_"), "step_name": name}
             if not parents and not a.license and not (k < len(o_lic) and o_lic[k]):
@@ -2084,6 +2157,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         asks.append({"set": "terrain.on", "words": f"declined the elevation need: {dec_el.get('why') or 'no relief'}"})
         spec["asks"] = asks
     layers = []
+    terrain_only: list[dict] = []
     roles = idoc.get("roles") or {}
     used = set()
     for n in job["needs"]:
@@ -2099,6 +2173,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         rs_name = relief_source(n["chosen"])
         if rs_name or (d and d.get("kind") == "raster" and n["theme"] == "elevation"):      # an elevation model is the map's relief, not a layer
+            terrain_only.append({"source": {"type": "file", "path": _source_of(d, spec_dir)["path"]} if d else {"type": "ref", "id": n["chosen"]},
+                                 **({"provenance": d["provenance"]} if d and d.get("provenance") else {})})
             policy._set(spec, "terrain.on", True)
             policy._set(spec, "terrain.source", d["path"] if d else rs_name)
             if d:
@@ -2151,6 +2227,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             # classes, a forest-loss grid) is drawn as itself, under the relief; it was composed as role: hillshade
             role_ = "raster"
         ly = {"id": lid, "source": _source_of(d, spec_dir) if d else {"type": "ref", "id": n["chosen"]}, "role": role_}
+        if not d and n.get("where"):
+            ly["source"]["where"] = n["where"]              # 5.24.2 (run day 10, item 28): the data plan's condition, kept
         if d and compose_rules.count_style(d):
             ly.update(compose_rules.count_style(d))       # 5.22.0 (run day 4, items 10 and 11): a count over areas is a choropleth of its count
         if not d:
@@ -2203,7 +2281,32 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     no_value_choropleth(job, layers)
     for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
         log(job, "compose", x)
+    # 5.24.2 (run day 10, item 28): a class count, method or palette compose itself wrote for the data (the isochrone bands as ordered
+    # classes, a count as a choropleth) carried no why:, so the build put it back to auto and said "yours to choose"; the rule that wrote it
+    # is now its reason
+    for d in policy.layer_deviations({"layers": layers}, policy.load(), {}):
+        ly = next((x for x in layers if x.get("id") == d.get("layer")), None)
+        if ly is not None and d["box"] == "unexplained" and not str(ly.get("why") or "").strip():
+            ly["why"] = f"compose: chosen for this data by the plugin's compose rules ({d['key'].split('.', 2)[-1]})"
+    if not layers and terrain_only:
+        # 5.24.2 (run 10, item 30.11): a map of the ground alone (Hobart under the mountain) had nothing to compose ("no data yet") once its
+        # elevation model became the relief; the model is drawn as the map's subject too, its heights tinted over the relief
+        t0 = terrain_only[0]
+        layers.append({"id": "elevation", "title": "Elevation", "role": "raster", "source": dict(t0["source"]),
+                       "raster": {"ramp": "hypsometric"}, **({"provenance": t0["provenance"]} if t0.get("provenance") else {}),
+                       "why": "compose: a map of the ground alone draws its elevation model as the subject, over the relief"})
+        log(job, "compose", "no data layer: the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
+    # 5.24.2 (run 11, item 33.4): a swipe asked in the brief ("under a swipe") was recorded and compose wrote no webmap.compare, so the page
+    # drew both layers stacked; with two data layers the first listed goes on the left and the second on the right
+    words_ = " ".join(str(x.get("words") or "") for x in job.get("asks") or []) + " " + str((job.get("brief") or {}).get("message") or "")
+    if (re.search(r"\bswipe\b", words_, re.I) and not (spec.get("webmap") or {}).get("compare")):
+        data_ = [x for x in layers if x.get("role") not in ("context", "hillshade", "contour")]
+        if len(data_) == 2:
+            spec.setdefault("webmap", {})["compare"] = {"left": [data_[0]["id"]], "right": [data_[1]["id"]]}
+            log(job, "compose", f"the swipe asked for: webmap.compare puts {data_[0]['id']} on the left and {data_[1]['id']} on the right")
+        else:
+            log(job, "compose", f"a swipe was asked for but the map has {len(data_)} data layers; name the sides with gmap.py set webmap.compare=...")
     return spec
 
 
@@ -2344,7 +2447,11 @@ def serve_by_map(spec: dict, need: dict, own: str) -> None:
     import map_plan as mp
     eid = str(need["chosen"]) if str(need["chosen"]).startswith("ref.") else f"ref.{need['chosen']}"
     if own == "names":
-        spec.setdefault("names", {})["on"] = True
+        # 5.24.2 (run day 10, item 28): names are on by default; writing names.on: true read as the person's ask, so the plugin's names were
+        # drawn again over a TomTom ground that letters its own (the 5.20.0 rule leaves them off there unless asked). The need is served by
+        # the default, and a names block someone switched off is turned back on.
+        if (spec.get("names") or {}).get("on") is False:
+            spec["names"]["on"] = True
     elif own == "context" and not (spec.get("context") or {}).get("preset"):
         pre = mp.CONTEXT_PRESET_OF.get(eid)
         if pre:
@@ -2507,8 +2614,16 @@ def cmd_compose(a) -> int:
             old = policy._norm_keys(gc.load_mapspec(path))
             old_layers = {ly.get("id"): ly for ly in old.get("layers") or [] if isinstance(ly, dict)}
             spec["layers"] = [{**old_layers.get(ly["id"], {}), **{k: v for k, v in ly.items() if k in ("id", "source", "provenance") or ly["id"] not in old_layers}} for ly in spec["layers"]]
+            # 5.24.2 (run day 11, item 32): a layer written into the MapSpec by hand after compose (not in what compose last wrote) and the
+            # extent set by hand were dropped when `data add` was followed by compose; both stay
+            was = _composed_before(job)
+            new_ids = {ly["id"] for ly in spec["layers"]}
+            hand = [ly for i, ly in old_layers.items() if i not in new_ids and was is not None and i not in was["layers"]]
+            spec["layers"] += hand
             for k, v in old.items():
                 if k not in spec and k not in ("layers", "asks", "terrain"):
+                    spec[k] = v
+                elif k == "extent" and was is not None and v != was["extent"]:
                     spec[k] = v
             for el, v in (old.get("elements") or {}).items():
                 if el not in spec["elements"]:
@@ -2553,6 +2668,15 @@ def cmd_compose(a) -> int:
                      f"gmap.py set source.dates=2024-06-01/2024-09-30 --layer {ly['id']}   (source.product: true-color | false-color | ndvi)")
     out(L + _once("compose") + next_lines("draft"))
     return gc.EXIT_OK
+
+
+def _composed_before(job: dict) -> dict | None:
+    """5.24.2: {layers: ids, extent: block} of the MapSpec as compose last wrote it, or None when there is no copy."""
+    try:
+        c = gc.load_yaml(job_dir(job["id"]) / "composed.yaml") or {}
+    except Exception:  # noqa: BLE001
+        return None
+    return {"layers": {ly.get("id") for ly in c.get("layers") or [] if isinstance(ly, dict)}, "extent": c.get("extent")}
 
 
 def keep_composed(job: dict, path: Path) -> None:
@@ -2673,6 +2797,11 @@ def cmd_adopt(a) -> int:
             + next_lines("draft"))
         return gc.EXIT_OK
     if not isinstance(spec, dict) or not spec.get("layers"):
+        if isinstance(spec, dict) and (spec.get("terrain") or {}).get("on"):
+            # 5.24.2 (run 10, item 30.11): a map of the ground alone says how to write it
+            raise JobError(f"{path.name} has no layers: a map of the ground alone draws its elevation as its one layer (layers: [{{id: elevation, "
+                           "role: raster, raster: {ref: <DEM entry> or path: dem.tif, ramp: hypsometric}}]) over terrain: {on: true}; or gmap.py "
+                           "compose writes it from the job's elevation source")
         raise JobError(f"{path.name} has no layers: it is not a MapSpec")
     job["spec"] = str(path.resolve())
     keep_composed(job, path)
@@ -2734,7 +2863,13 @@ def cmd_set(a) -> int:
         d = None if a.layer else policy.deviates(key, val, spec)     # 5.24.0 (spec one-contract W4; audits PS-02, PS-07): a page's spellings and the switches too
         # 5.21.2 (run day 6, item 16): `set legend_label=... --layer x` and `set elements.subtitle.text=...` were written and taken without a
         # word, then ignored by the build (MAP-SPEC-011 / MAP-SPEC-004 only at draft); say it here, where the key was typed
-        if not _schema_has(f"layers.{key}" if a.layer else key) or (not a.layer and _unknown_element(key)):
+        if a.layer and not _schema_has(f"layers.{key}"):
+            # 5.24.2 (run 11, item 31.13): `set label_field=name --layer stops` was written with a note and ignored by the build; a key that
+            # is not a layer setting is refused here, and a label key names the labels: block that labels a layer
+            hint = (f"; a layer's names are the labels block: gmap.py set 'labels=[{{\"layer\": \"{a.layer}\", \"field\": \"{raw.strip()}\"}}]'"
+                    if "label" in key.lower() else "; mapspec-reference names the layer fields")
+            raise JobError(f"'{key}' is not a layer setting, so the build would ignore it{hint}")
+        if not _schema_has(key if not a.layer else f"layers.{key}") or (not a.layer and _unknown_element(key)):
             L.append(f"  note: '{key}' is not a {'layer setting' if a.layer else 'MapSpec field'}, so the build ignores it (gmap.py check; "
                      f"mapspec-reference names the fields{': the subtitle is elements.title.subtitle' if 'subtitle' in key else ''})")
         if getattr(a, "repair", None):                    # 5.20.0 (the quality contract): a repair of a map below the floor
@@ -4042,7 +4177,14 @@ def _repair_check(job: dict, criterion: str, lever: str, full: str) -> None:
                        "criteria and their levers). A default changed on the person's word: gmap.py set KEY=VALUE --asked \"<their words>\"")
 
     def covers(lv: str, key: str) -> bool:
-        return key == lv or key.startswith(lv + ".")
+        if key == lv or key.startswith(lv + "."):
+            return True
+        # 5.24.2 (run 10, item 29.9): a layer's key typed with its id (layers.cities.legend.nested) is the id-less lever's (layers.legend)
+        ps = key.split(".")
+        if len(ps) >= 3 and ps[0] == "layers" and lv.startswith("layers."):
+            k2 = ".".join([ps[0]] + ps[2:])
+            return k2 == lv or k2.startswith(lv + ".")
+        return False
     lows = [x for q in qs for x in q.get("low") or []]
     if not lows:                                        # a verdict recorded before 5.24.0 kept the levers only
         if not any(covers(lv, k) for q in qs for lv in q["levers"] for k in (lever, full)):
@@ -4054,7 +4196,10 @@ def _repair_check(job: dict, criterion: str, lever: str, full: str) -> None:
                        "a repair names the criterion it is for")
     free = [lv for x in hit for lv in x.get("free") or []]
     if not any(covers(lv, k) for lv in free for k in (lever, full)):
-        raise JobError(f"{lever} is not a lever of {crit} ({', '.join(free) or 'none is free'}): gmap.py grade lists them")
+        hint = ""
+        if any(lv.startswith("layers.") and (lv[7:] == lever or lever.startswith(lv[7:] + ".")) for lv in free):
+            hint = f"; {lever} is a layer's key: gmap.py set --layer ID {lever}=VALUE --repair {crit}"
+        raise JobError(f"{lever} is not a lever of {crit} ({', '.join(free) or 'none is free'}): gmap.py grade lists them{hint}")
 
 
 def _verdict_lines(v: dict) -> list[str]:
@@ -4911,6 +5056,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("need")
     c.add_argument("entry")
     c.add_argument("--why")
+    c.add_argument("--where", help="5.24.2: a condition on the source's columns, kept for the layer (source.where): \"FCode = 80012\"")
     n = job_arg(sub.add_parser("need"))
     n.add_argument("op", choices=["add", "decline"])
     n.add_argument("theme", nargs="+", help="one or more themes; 5.20.0: 'offers' is every 'also available here' line not yet answered")

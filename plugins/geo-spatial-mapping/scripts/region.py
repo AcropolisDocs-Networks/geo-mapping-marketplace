@@ -183,6 +183,20 @@ def find_place(name: str, base: Path | None = None) -> dict | None:
     for r in gazetteer(base):
         if want == _norm(r["name"]) or want in {_norm(a) for a in r.get("aliases") or []}:
             return r
+    # 5.24.2 (run 11, item 31.1): "Galicia, Spain": a named region with its country after a comma, when every member is in that country
+    parts = [p_.strip() for p_ in str(name).split(",") if p_.strip()]
+    if len(parts) == 2:
+        try:
+            cc = _country_of(parts[1])
+        except Exception:  # noqa: BLE001
+            cc = None
+        if cc:
+            want = _norm(parts[0])
+            for r in gazetteer(base):
+                if want == _norm(r["name"]) or want in {_norm(a) for a in r.get("aliases") or []}:
+                    mem = [m.get("in") if isinstance(m, dict) else m for m in r.get("members") or []]
+                    if mem and all(str(m).upper().split("-")[0] == cc for m in mem):
+                        return r
     return None
 
 
@@ -688,6 +702,58 @@ def city_over_admin(text: str, code: str) -> dict | None:
             "source": "Natural Earth populated places and urban areas" if outline is not None else "Natural Earth populated places"}
 
 
+METRO_MIN_POP = 1_000_000
+
+
+def metro_place(text: str) -> dict | None:
+    """5.24.2 (run 10, item 30.10): a city of a million or more outside the US by its name ("Sydney", "Sydney, Australia") is its
+    metropolitan area: the Natural Earth urban area round it, within a reach that grows with the city (Greater Sydney, not the town's point
+    grown by 10 km; "Sydney" alone was not a region at all, Nova Scotia's Sydney sharing the name). {name, lon, lat, where, source, outline}
+    or None (a US city keeps its Census outline; two large cities of one name with no country named is None)."""
+    parts = [p_.strip() for p_ in str(text).split(",") if p_.strip()]
+    if not parts or len(parts) > 2:
+        return None
+    want = _norm(parts[0])
+    cc = _country_of(parts[1]) if len(parts) == 2 else None
+    if len(parts) == 2 and not cc:
+        return None
+    try:
+        pl = _basemap(PLACES)
+    except Exception:  # noqa: BLE001 - without the bundled places, the town search stands
+        return None
+    hit = pl[((pl["name"].map(_norm) == want) | (pl["nameascii"].map(_norm) == want)) & (pl["pop_max"].astype(float) >= METRO_MIN_POP)]
+    if cc:
+        hit = hit[hit["iso_a2"].astype(str).str.upper() == cc]
+    if not len(hit):
+        return None
+    hit = hit.sort_values("pop_max", ascending=False)
+    if len(hit) > 1 and float(hit["pop_max"].iloc[0]) < 3 * float(hit["pop_max"].iloc[1]):
+        return None
+    row = hit.iloc[0]
+    if str(row.get("iso_a2") or "").upper() == "US":
+        return None
+    pt = row.geometry
+    try:
+        ua = _basemap(URBAN)
+        near = ua[ua.intersects(pt.buffer(0.02))]
+        pieces = sorted([q for g in near.geometry for q in getattr(g, "geoms", [g])], key=lambda q: q.distance(pt))
+    except Exception:  # noqa: BLE001
+        pieces = []
+    if not pieces:
+        return None
+    km = max(15.0, min(60.0, 15.0 * (float(row["pop_max"]) / 1e6) ** 0.5))
+    reach = _buffer(pt, km)
+    outline = None
+    for q in pieces:                                     # the urban parts within the reach (a metro area in several pieces)
+        if q.intersects(reach):
+            part = q.intersection(reach)
+            outline = part if outline is None else outline.union(part)
+    if outline is None or outline.is_empty:
+        return None
+    return {"name": f"Greater {row['name']}", "lon": float(pt.x), "lat": float(pt.y), "where": str(row.get("iso_a2") or "").upper(),
+            "admin": None, "outline": outline, "metro": True, "source": "Natural Earth populated places and urban areas"}
+
+
 def _country_of(qual: str) -> str | None:
     """The ISO alpha-2 country a qualifier after a comma names ("Japan", "JP", "US-WA" -> US), else None."""
     q = str(qual or "").strip()
@@ -793,6 +859,8 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
                 town = {**sea, "marine": True}
         if r is None:
             county = county_place(str(block["place"]))     # 4.0.3: "Maricopa County, Arizona", "Orleans Parish", "04013"
+        if r is None and county is None and town is None and not block.get("buffer_km"):
+            town = metro_place(str(block["place"]))        # 5.24.2 (run 10, item 30.10): a city of a million is its metropolitan area
         if r is None and county is None and town is None:
             town = town_place(str(block["place"]))         # 4.0.0 (GSC M-3): a town or city by name (GeoNames), framed with buffer_km
         if r is None and county is None and town is None and "," in str(block["place"]):
@@ -831,7 +899,9 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         geoms.append(town["outline"])
         sources.append(town["source"])
         name = town["name"]
-        definition = f"the city of {town['name']} ({town['where']}, Natural Earth urban area); the province of that name is admin: {town['admin']}"
+        definition = (f"{town['name']} ({town['where']}, the Natural Earth urban area round the city; buffer_km frames the city's point instead)"
+                      if town.get("metro") else
+                      f"the city of {town['name']} ({town['where']}, Natural Earth urban area); the province of that name is admin: {town['admin']}")
         members.append(town["name"])
         notes.append(f"region '{name}': {definition}")
     elif "place" in block and town is not None and town.get("marine"):

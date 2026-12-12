@@ -409,7 +409,13 @@ def _credit_words(s: str) -> set[str]:
     s = re.sub(r"^\s*[A-Za-z][A-Za-z ]{0,24}:\s*", "", str(s))
     # 5.21.5 (run day 5 TODO, item 13): connecting words carry no credit ("..., via GeoPlatform" beside "... re-hosted by the GeoPlatform ..."
     # printed DHS HIFLD twice)
-    return {w.lower() for w in _WORDS.findall(s)} - _JOINERS
+    # 5.24.2 (run day 10, item 28): a plural is the same word ("TIGER/Line Shapefiles." beside "TIGER/Line Shapefile 2025" printed the
+    # Census credit twice on one map)
+    return {_singular(w.lower()) for w in _WORDS.findall(s)} - _JOINERS
+
+
+def _singular(w: str) -> str:
+    return w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
 
 
 _JOINERS = {"via", "from", "by", "and", "the", "of", "with", "courtesy", "provided", "through", "on", "for"}
@@ -588,6 +594,9 @@ def method_notes(plan) -> list[str]:
     for l in all_layers(plan):
         if not credited(l):
             continue
+        own = (l.provenance or {}).get("method_note")      # 5.24.2 (run 10, item 30.9): a fetch's own caveat (a generalised TopoJSON)
+        if own and str(own).rstrip(".") + "." not in out:
+            out.append(str(own).rstrip(".") + ".")
         for o in (l.provenance or {}).get("ops") or []:
             if isinstance(o, dict) and o.get("method_note"):
                 n = str(o["method_note"]).rstrip(".") + "."

@@ -69,10 +69,14 @@ def shares(plan, cfg: dict, stops, order: list[int]) -> tuple[list[list[int]], l
     st = cfg.get("stack") or {}
     pl = _layer(plan, st.get("layer") or "")
     if pl.cls is None:
-        raise StripError(f"elements.strip: the stack layer '{pl.id}' has no classes (give it a categorical classification)")
-    labels = list(pl.cls.labels)
-    colors = list(pl.colors)
-    assigned = np.asarray(pl.cls.assigned) if pl.cls.assigned is not None and len(pl.cls.assigned) == len(pl.gdf) else np.full(len(pl.gdf), -1)
+        # 5.24.2 (run 11, item 31.12): a stack layer with no classes was refused; its points are one class, in the layer's own colour
+        labels = [str(pl.spec.get("title") or pl.id)]
+        colors = [(list(getattr(pl, "colors", None) or []) or [(plan.tokens or {}).get("emphasis") or plan.tokens["label"]])[0]]
+        assigned = np.zeros(len(pl.gdf), dtype=int)
+    else:
+        labels = list(pl.cls.labels)
+        colors = list(pl.colors)
+        assigned = np.asarray(pl.cls.assigned) if pl.cls.assigned is not None and len(pl.cls.assigned) == len(pl.gdf) else np.full(len(pl.gdf), -1)
     bg = [str(x) for x in ((pl.spec.get("classification") or {}).get("background") or (pl.symbol or {}).get("background") or [])]
     cls_order = [i for i in range(len(labels)) if labels[i] not in bg] + [i for i in range(len(labels)) if labels[i] in bg]
     lf = cfg.get("label_field")
@@ -125,7 +129,7 @@ def svg(plan, cfg: dict, w_mm: float, h_mm: float, label_pt: float) -> tuple[str
     key_h = (label_pt * PT * 1.6 * math.ceil(len(clabels) / 4)) + 1.5 if key_on else 0.0
     longest = max((len(x) for x in names), default=4)
     name_h = min(label_pt * PT * 0.9 * 6.5, (longest * (label_pt - 1.5) * PT * 0.55) * math.sin(math.radians(55)) + 2.5)   # rotated names
-    call_h = label_pt * PT * 1.4 if any(callouts) else 0.0
+    call_h = (label_pt * PT * 1.4 if any(callouts) else 0.0) + (label_pt * PT * 1.1 if (cfg.get("stack") or {}).get("counts", True) is not False else 0.0)
     title_h = label_pt * PT * 1.5 if cfg.get("title") else 0.0
     plot_top = pad + title_h + call_h
     plot_bot = h_mm - pad - key_h - name_h - 2.0
@@ -136,7 +140,9 @@ def svg(plan, cfg: dict, w_mm: float, h_mm: float, label_pt: float) -> tuple[str
     out = [f'<rect x="0" y="0" width="{sd.num(w_mm)}" height="{sd.num(h_mm)}" fill="{bg}" fill-opacity="0.94" rx="1.2"/>']
     if cfg.get("title"):
         out.append(sd.text(pad, pad + label_pt * PT, str(cfg["title"]), label_pt, ink, weight=600))
-    norm = (cfg.get("stack") or {}).get("normalize", True) is not False
+    # 5.24.2 (run 11, item 31.12): one class normalized drew every bar full height (six equal bars); a single class is drawn by count
+    norm = (cfg.get("stack") or {}).get("normalize", len(clabels) > 1) is not False
+    show_n = (cfg.get("stack") or {}).get("counts", True) is not False
     tmax = max(totals) if totals else 1
     xs = [x0 + k * step for k in range(n)]
     for k in range(n):
@@ -151,8 +157,11 @@ def svg(plan, cfg: dict, w_mm: float, h_mm: float, label_pt: float) -> tuple[str
             hh = c * scale
             out.append(f'<rect x="{sd.num(xs[k] - bw / 2)}" y="{sd.num(y - hh)}" width="{sd.num(bw)}" height="{sd.num(hh)}" fill="{colors[ci]}"/>')
             y -= hh
+        if show_n:                                         # 5.24.2 (item 31.12): the count on each bar
+            top_n = plot_bot - (plot_h if norm else tot * scale)
+            out.append(sd.text(xs[k], top_n - 0.8, f"{tot:,}", label_pt - 2, ink, anchor="middle", halo=bg, halo_w=0.4))
         if callouts[k]:
-            top = plot_bot - (plot_h if norm else tot * scale)
+            top = plot_bot - (plot_h if norm else tot * scale) - (label_pt * PT * 1.1 if show_n else 0.0)
             out.append(sd.text(xs[k], top - 1.0, callouts[k], label_pt - 1.5, ink, anchor="start", rotate=-55, weight=600, halo=bg, halo_w=0.4))
     yl = plot_bot + 1.2
     out.append(f'<line x1="{sd.num(x0)}" y1="{sd.num(yl)}" x2="{sd.num(x1)}" y2="{sd.num(yl)}" stroke="{line_col}" stroke-width="0.9" stroke-linecap="round"/>')

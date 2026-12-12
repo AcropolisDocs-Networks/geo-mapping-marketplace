@@ -21,8 +21,10 @@ from pathlib import Path
 
 import lineage
 
-# ops whose second input (--other) stands beside the result: the points a count over areas counted
-KEEPS_OTHER = {"count_in", "sum_in", "population_covered", "coverage_share"}
+# ops whose second input (--other) stands beside the result: the points a count over areas counted. 5.24.2 (run day 10, item 28): the
+# population a band or coverage share was measured with (census tracts) is a denominator, not a layer of the map; population_covered and
+# coverage_share replace both their inputs
+KEEPS_OTHER = {"count_in", "sum_in"}
 # ops whose result is a value per area, drawn as a choropleth of it: op -> the field it writes when its params name none
 COUNT_FIELD = {"count_in": "count", "grid": "count", "hexbin": "count"}
 DERIVED_DOORS = ("registered step", "op")

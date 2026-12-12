@@ -318,7 +318,9 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
     # 3.4.0: "derived by © OpenStreetMap contributors" under © OpenStreetMap contributors says the source twice: a via whose maker
     # is the credited organization itself is dropped
     vias = [v for v in vias if not any(_same_party(v.split(" by ", 1)[-1], x) for x in [org, *required])]
-    head = "; ".join(required) if required else org
+    # 5.24.2 (run 11, item 31.18): an empty or bare-punctuation wording printed "Protomaps; (PMTiles archive)" on the tour's footer
+    required = [r for r in (str(x).strip().strip(";,").strip() for x in required or []) if r]
+    head = "; ".join(dict.fromkeys(required)) if required else org
     inner, seen = [], set()
     for x in products + vias:
         k = _norm_credit(x)

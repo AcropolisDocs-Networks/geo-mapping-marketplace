@@ -28,8 +28,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_roads_na.parquet
-  sha256: 0312f2110de8241209ee408e377851788a1494e41bfc2aa9a300f3548c66b70c
-  size_mb: 1.02
+  sha256: 88cb9dd62ecb3af50afa51e3dc58ce53948ef62985c5bbc63667e755eeb23221
+  size_mb: 0.70
   format: GeoParquet (zstd)
   features: 9237
   columns: [type, name, label, sov_a3, scalerank, min_zoom, min_label]

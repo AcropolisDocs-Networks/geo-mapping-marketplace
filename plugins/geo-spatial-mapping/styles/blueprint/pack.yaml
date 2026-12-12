@@ -28,11 +28,11 @@ modes:
   screen: {inherit: print}
 ramps: pack
 type:
-  title: {family: IBM Plex Sans Condensed SemiBold, file: fonts/IBMPlexSansCondensed-SemiBold.ttf, sha256: a081ca60548aea14100757a2d6fe71ca60fd90ebce779c9a8ae5a0c8fb4526d4, style: normal, generic: sans-serif, licence: LICENSES/OFL-IBMPlexSansCondensed.txt,
+  title: {family: IBM Plex Sans Condensed SemiBold, file: fonts/IBMPlexSansCondensed-SemiBold.ttf, sha256: a2e33345e3bb97c95a3468ac5961ad6fe81397b20e2444d27f51cff3d9aba206, style: normal, generic: sans-serif, licence: LICENSES/OFL-IBMPlexSansCondensed.txt,
           licence_id: OFL-1.1, upstream: 'https://github.com/google/fonts/tree/main/ofl/ibmplexsanscondensed'}
-  label: {family: IBM Plex Sans Condensed, file: fonts/IBMPlexSansCondensed-Regular.ttf, sha256: e7437c072eef2ef592ae6f2beb0000446287385907abb57ac1cf07bcbaa2aa33, style: normal, generic: sans-serif, licence: LICENSES/OFL-IBMPlexSansCondensed.txt,
+  label: {family: IBM Plex Sans Condensed, file: fonts/IBMPlexSansCondensed-Regular.ttf, sha256: 683e2f525963f2d9af64ce0f5ddba5550c3fa54f18b22a825186570feb5eb441, style: normal, generic: sans-serif, licence: LICENSES/OFL-IBMPlexSansCondensed.txt,
           licence_id: OFL-1.1, upstream: 'https://github.com/google/fonts/tree/main/ofl/ibmplexsanscondensed'}
-  body: {family: IBM Plex Mono, file: fonts/IBMPlexMono-Regular.ttf, sha256: 6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46, style: normal, generic: monospace, licence: LICENSES/OFL-IBMPlexMono.txt, licence_id: OFL-1.1,
+  body: {family: IBM Plex Mono, file: fonts/IBMPlexMono-Regular.ttf, sha256: fa2d50ba65075c17cebce4d87eb89622598711ccc95b0ff072dc3736583974f1, style: normal, generic: monospace, licence: LICENSES/OFL-IBMPlexMono.txt, licence_id: OFL-1.1,
          upstream: 'https://github.com/google/fonts/tree/main/ofl/ibmplexmono'}
 elements:
   frame: {style: double}
@@ -45,12 +45,12 @@ treatments:
   category_patterns: true
 web: full
 files:
-  'glyphs/MANIFEST.json': 75075d616c3d41122ab6cf5d5feb500bac08611bb2a550a33d2d77e6fb27db86
-  'glyphs/8192-8447.pbf': 2d6e7e8cecfe0ddd59d9a5b69a122f7413b4fc4f3c421c050a45b117befa12fd
-  'glyphs/256-511.pbf': c108dda8e16eb2ecdae402b510e30016b39afe0ad40d221d55aa3aba55e8c9c2
-  'glyphs/0-255.pbf': 0539d050286c75fc8996f2ec1052f4d0546ae8b45564edad5b1d819edcd6a90f
   'LICENSES/OFL-IBMPlexMono.txt': 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da
   'LICENSES/OFL-IBMPlexSansCondensed.txt': 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da
-  'fonts/IBMPlexMono-Regular.ttf': 6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46
-  'fonts/IBMPlexSansCondensed-Regular.ttf': e7437c072eef2ef592ae6f2beb0000446287385907abb57ac1cf07bcbaa2aa33
-  'fonts/IBMPlexSansCondensed-SemiBold.ttf': a081ca60548aea14100757a2d6fe71ca60fd90ebce779c9a8ae5a0c8fb4526d4
+  'fonts/IBMPlexMono-Regular.ttf': fa2d50ba65075c17cebce4d87eb89622598711ccc95b0ff072dc3736583974f1
+  'fonts/IBMPlexSansCondensed-Regular.ttf': 683e2f525963f2d9af64ce0f5ddba5550c3fa54f18b22a825186570feb5eb441
+  'fonts/IBMPlexSansCondensed-SemiBold.ttf': a2e33345e3bb97c95a3468ac5961ad6fe81397b20e2444d27f51cff3d9aba206
+  'glyphs/0-255.pbf': 58c47fa40398dc13b5479b80da39086f1f0b086aa3fbc89872e947bc90e36b4f
+  'glyphs/256-511.pbf': a062cf57dd4d286cd56507306f88672d0e1bb06d8962a80184939a0895a2dc15
+  'glyphs/8192-8447.pbf': 4d8d1b14a58a6d8418a4a37ff1feb705cacbc5063e7d2fce8661258a0ff13854
+  'glyphs/MANIFEST.json': 8bd560c5091213a39ba4d8635c14f885dfc7abdd39caa172f8c3aee504cc65b8

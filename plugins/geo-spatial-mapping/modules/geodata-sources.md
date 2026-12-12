@@ -32,7 +32,7 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.us.block-group.cb500k` | US block groups, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 12 chars) |
 | `ref.boundary.us.cbsa.cb500k` | US metropolitan and micropolitan areas, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 5 chars) |
 | `ref.boundary.us.congressional.cb500k` | US congressional districts, 119th Congress, 1:500,000 (Census cartographic boundary) | US Census Bureau, 119th Congress (2025) | downloaded on first use | public-domain | GEOID (string) |
-| `ref.boundary.us.county.cb` | US counties, generalized (Census cartographic boundary) | US Census Bureau, 2025 | bundled (0.49 MB) | public-domain | GEOID (string, 5 chars) |
+| `ref.boundary.us.county.cb` | US counties, generalized (Census cartographic boundary) | US Census Bureau, 2025 | bundled (0.4 MB) | public-domain | GEOID (string, 5 chars) |
 | `ref.boundary.us.county.cb500k` | US counties, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 5 chars) |
 | `ref.boundary.us.county.tiger` | US counties, full detail (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 5 chars) |
 | `ref.boundary.us.cousub.tiger` | US county subdivisions by state (Census TIGER/Line), the land base for detailed ground | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 10 chars) |
@@ -47,8 +47,8 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.us.school-unified.cb500k` | US school districts, unified, 1:500,000, by state (Census cartographic boundary) | US Census Bureau, 2025 (school year 2024-2025) | downloaded on first use | public-domain | GEOID (string) |
 | `ref.boundary.us.state-legislative-lower.cb500k` | US state legislative districts, lower chamber, 1:500,000, by state (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string) |
 | `ref.boundary.us.state-legislative-upper.cb500k` | US state legislative districts, upper chamber, 1:500,000, by state (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string) |
-| `ref.boundary.us.state.cb20m` | US states, generalized (Census cartographic boundary) | US Census Bureau, 2025 | bundled (0.15 MB) | public-domain | GEOID (string, 2 chars) |
-| `ref.boundary.us.state.cb5m` | US states, moderately generalized (Census cartographic boundary, 1:5,000,000) | US Census Bureau, 2025 | bundled (0.69 MB) | public-domain | GEOID (string, 2 chars) |
+| `ref.boundary.us.state.cb20m` | US states, generalized (Census cartographic boundary) | US Census Bureau, 2025 | bundled (0.1 MB) | public-domain | GEOID (string, 2 chars) |
+| `ref.boundary.us.state.cb5m` | US states, moderately generalized (Census cartographic boundary, 1:5,000,000) | US Census Bureau, 2025 | bundled (0.49 MB) | public-domain | GEOID (string, 2 chars) |
 | `ref.boundary.us.surface-management.blm` | BLM National Surface Management Agency (federal and state land ownership) | Bureau of Land Management, current BLM service | web service | public-domain | ADMIN_AGENCY_CODE (string) |
 | `ref.boundary.us.tract.cb500k` | US census tracts, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 11 chars) |
 | `ref.boundary.us.urban-area.cb2020-500k` | US urban areas (2020 Census), 1:500,000 (cartographic boundary) | US Census Bureau, 2020 (decennial definition) | downloaded on first use | public-domain | GEOID20 (string, 5 chars) |
@@ -58,7 +58,7 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.world.admin.gadm41` | GADM 4.1 (administrative areas worldwide, restricted licence) | GADM (University of California, Davis), 4.1 (July 2022) | downloaded on first use | restricted | GID_1 (string) |
 | `ref.boundary.world.country.geoboundaries` | geoBoundaries (administrative boundaries worldwide) | geoBoundaries (William & Mary geoLab), current gbOpen release (CAN ADM1 represents 2023) | downloaded on first use | attribution, share-alike | shapeISO (string) |
 | `ref.boundary.world.country.ne10` | World countries, 10m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | ISO_A3_EH (string, 3 chars) |
-| `ref.boundary.world.country.ne110` | World countries, 110m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.15 MB) | public-domain | ISO_A3_EH (string, 3 chars) |
+| `ref.boundary.world.country.ne110` | World countries, 110m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.1 MB) | public-domain | ISO_A3_EH (string, 3 chars) |
 | `ref.boundary.world.country.ne50` | World countries, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.57 MB) | public-domain | ISO_A3_EH (string, 3 chars) |
 | `ref.boundary.world.disputed-areas.ne50` | Disputed and breakaway areas, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | none (string) |
 | `ref.boundary.world.disputed-lines.ne50` | Disputed international boundary lines, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | none (string) |
@@ -68,8 +68,8 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.world.historical.ohm` | OpenHistoricalMap administrative boundaries as of a date | OpenHistoricalMap, live, edited daily | web service | public-domain | ohm_id (integer) |
 | `ref.boundary.world.protected.wdpa` | World Database on Protected Areas (WDPA, Protected Planet), by map window | UNEP-WCMC and IUCN, November 2026 (the service is replaced each month) | web service | restricted | site_id (string) |
 | `ref.boundary.world.state.ne10` | States and provinces worldwide, 1:10,000,000 (Natural Earth admin-1) | Natural Earth, 5.1.x (naciscdn.org current file, downloaded 2026-11-04) | downloaded on first use | public-domain | iso_3166_2 (string) |
-| `ref.boundary.world.state.ne10-locator` | World first-level divisions for locators and country lookup, 10m simplified (Natural Earth) | Natural Earth 5.1.1 | bundled (2.79 MB) | public-domain | iso_3166_2 (string) |
-| `ref.boundary.world.state.ne50` | World first-level divisions, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.72 MB) | public-domain | adm1_code (string, 8 chars) |
+| `ref.boundary.world.state.ne10-locator` | World first-level divisions for locators and country lookup, 10m simplified (Natural Earth) | Natural Earth 5.1.1 | bundled (2.0 MB) | public-domain | iso_3166_2 (string) |
+| `ref.boundary.world.state.ne50` | World first-level divisions, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.44 MB) | public-domain | adm1_code (string, 8 chars) |
 | `ref.boundary.world.time-zones.ne10` | World time zones (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | none (string) |
 | `ref.context.uk.basemap.os-open-zoomstack` | OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-12 | downloaded on first use | attribution |  |
 | `ref.context.uk.built-up.os-open-built-up-areas` | OS Open Built Up Areas: towns and cities of Great Britain as areas | Ordnance Survey, 2026-04 | downloaded on first use | attribution | gsscode (string) |
@@ -82,11 +82,11 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.us.landcover.nlcd` | NLCD land cover (MRLC web map service) | Multi-Resolution Land Characteristics (MRLC) Consortium, USGS, NLCD 2021 (service); Annual NLCD 2024 (download) | web service | public-domain |  |
 | `ref.context.us.water-area.tiger` | US area water by county (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.context.us.water-linear.tiger` | US linear water by county (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
-| `ref.context.us.watershed.wbd` | Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map) | US Geological Survey and USDA Natural Resources Conservation Service, each file names its publication date (region 15: 2025-01-08) | downloaded on first use | public-domain |  |
+| `ref.context.us.watershed.wbd` | Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map) | US Geological Survey and USDA Natural Resources Conservation Service, each file names its publication date; each read records its own region and date | downloaded on first use | public-domain |  |
 | `ref.context.world.building.google` | Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean) | Google Research, v3 (2023) | downloaded on first use | attribution |  |
 | `ref.context.world.building.microsoft` | Microsoft Global ML Building Footprints | Microsoft, 2026-02-03 | you supply the file | share-alike |  |
 | `ref.context.world.building.overture` | Overture Maps buildings (footprints) | Overture Maps Foundation, 2026-10-21.0 | you supply the file | share-alike |  |
-| `ref.context.world.coastline.ne110` | World coastline, 110m (Natural Earth) | Natural Earth 4.1.0 | bundled (0.09 MB) | public-domain |  |
+| `ref.context.world.coastline.ne110` | World coastline, 110m (Natural Earth) | Natural Earth 4.1.0 | bundled (0.06 MB) | public-domain |  |
 | `ref.context.world.coastline.ne50` | World coastline, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.forest.global-forest-change` | Global Forest Change 2000 to 2024 (Hansen, UMD and GLAD), 30 m | Hansen, Potapov, Moore, Hancher et al., University of Maryland (GLAD), Google, USGS and NASA, 2000 to 2024 (v1.12) | downloaded on first use | attribution |  |
 | `ref.context.world.geographic-lines.ne50` | Equator, tropics, polar circles and the date line (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
@@ -102,13 +102,13 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.world.land.osm-simplified` | OpenStreetMap simplified land polygons (osmdata.openstreetmap.de) | OpenStreetMap Data (osmdata.openstreetmap.de, FOSSGIS), daily build | downloaded on first use | share-alike |  |
 | `ref.context.world.landcover.esa-worldcover` | ESA WorldCover 2021 land cover, 10 m, the whole world | European Space Agency (ESA) WorldCover consortium, led by VITO, 2021 (v200) | downloaded on first use | attribution |  |
 | `ref.context.world.marine-areas.ne50` | World seas, gulfs and bays as named areas, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
-| `ref.context.world.ocean.ne10` | World ocean, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (2.49 MB) | public-domain |  |
+| `ref.context.world.ocean.ne10` | World ocean, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (2.34 MB) | public-domain |  |
 | `ref.context.world.ocean.ne50` | World ocean, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.playas.ne50` | World playas and salt flats, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.reefs.ne10` | World coral reefs, 10m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.rivers.ne10` | World rivers and lake centerlines, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.22 MB) | public-domain |  |
 | `ref.context.world.rivers.ne50` | World rivers, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.38 MB) | public-domain |  |
-| `ref.context.world.urban.ne10` | World urban areas, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (2.54 MB) | public-domain |  |
+| `ref.context.world.urban.ne10` | World urban areas, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.28 MB) | public-domain |  |
 | `ref.crosswalk.us.county-cbsa.omb2023` | US county to metro/micro area crosswalk (OMB July 2023 delineations) | US Census Bureau, Population Division, from OMB Bulletin 23-01, OMB July 2023 | bundled (0.2 MB) | public-domain | county_geoid (string, 5 chars) |
 | `ref.gazetteer.uk.place.os-open-names` | OS Open Names: place names, road names and postcodes of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.gazetteer.uk.postcode.os-code-point-open` | Code-Point Open: postcode unit points of Great Britain | Ordnance Survey, 2026-11 | downloaded on first use | attribution | postcode (string) |
@@ -118,13 +118,13 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.gazetteer.world.place.foursquare-os` | Foursquare Open Source Places (points of interest, worldwide; on Source Cooperative) | Foursquare Labs, Inc., repartitioned by Fused on Source Cooperative, 2025-02-06 | downloaded on first use | open |  |
 | `ref.gazetteer.world.place.geonames` | GeoNames populated places (cities15000) | GeoNames, daily dump (downloaded 2026-11-05) | downloaded on first use | attribution |  |
 | `ref.gazetteer.world.place.geonames-cities1000` | GeoNames populated places (cities1000) | GeoNames, daily dump (downloaded 2026-11-20) | downloaded on first use | attribution |  |
-| `ref.gazetteer.world.place.ne10` | World populated places, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.33 MB) | public-domain |  |
+| `ref.gazetteer.world.place.ne10` | World populated places, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.28 MB) | public-domain |  |
 | `ref.gazetteer.world.place.ne110` | World populated places, 110m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.03 MB) | public-domain |  |
 | `ref.gazetteer.world.place.ne50` | World cities and towns, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.gazetteer.world.place.overture` | Overture Maps places (points of interest) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | attribution | id (string) |
 | `ref.gazetteer.world.place.wof` | Who's On First gazetteer | Who's On First (Geocode Earth), not verified | downloaded on first use | attribution | wof:id (integer) |
 | `ref.infrastructure.ca.license.ised-spectrum` | ISED spectrum licence and site data (Canada) | Innovation, Science and Economic Development Canada, monthly extracts (2026-11-03 files) | you supply the file | attribution |  |
-| `ref.infrastructure.na.road.ne10` | North America roads, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.02 MB) | public-domain |  |
+| `ref.infrastructure.na.road.ne10` | North America roads, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.7 MB) | public-domain |  |
 | `ref.infrastructure.uk.road.os-open-roads` | OS Open Roads: the road network of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | you supply the file | attribution |  |
 | `ref.infrastructure.us-az.road.adot-functional-system` | Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online) | Arizona Department of Transportation (ADOT), 2024 (the 2024 HPMS federal report; the item says so) | web service | open |  |
 | `ref.infrastructure.us.energy.substations` | US electric substations (OpenStreetMap; the HIFLD layer is withdrawn) | OpenStreetMap contributors (via Overpass), not verified | you supply the file | share-alike |  |

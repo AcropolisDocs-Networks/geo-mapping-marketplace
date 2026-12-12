@@ -30,8 +30,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_admin1_loc.parquet
-  sha256: 36efc3308c73dec7a2285eafeb0bae978039ae5de9336e0357e1945e1dd260d7
-  size_mb: 2.79
+  sha256: 03f152e47b28bcf6165a4a7aa23b108d401f855a3091d79d4f9d1779313e3774
+  size_mb: 2.00
   format: GeoParquet (zstd)
   features: 4596
   columns: [name, name_en, name_local, admin, adm0_a3, iso_a2, iso_3166_2, type_en, latitude, longitude, name_el, name_ja, name_zh,

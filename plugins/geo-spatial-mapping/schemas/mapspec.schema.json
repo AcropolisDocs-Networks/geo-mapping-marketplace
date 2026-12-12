@@ -3041,6 +3041,10 @@
           ],
           "default": "auto",
           "description": "5.12.0: neighbourhood names (Overture divisions, ODbL) at city and local scale: auto draws them at 1:300,000 and larger (macrohoods; neighbourhoods too from 1:60,000), read once by ground_detail.py prepare --spec or hoods.py prepare"
+        },
+        "modern": {
+          "type": "boolean",
+          "description": "5.24.2: on a historical map (a historical library entry or hist_fetch data), today's place names are left off; true draws them for reference"
         }
       }
     },
@@ -3828,6 +3832,10 @@
             },
             "style": {}
           }
+        },
+        "strip": {
+          "type": "object",
+          "description": "3.7.0: a line's stops drawn straight with a stacked bar per stop (route_strip): on, layer, label_field, order_field | line, line_label, stack {layer, by, normalize, join, max_m, counts}, callout_field, marks, position | rect_mm, w_mm, h_mm, key, title. 5.24.2: listed here, so it is not MAP-SPEC-004"
         }
       },
       "description": "5.24.0: the elements of the sheet, each a block {on, position, ...}. An element name not listed here is MAP-SPEC-004 (WARN): nothing draws it"

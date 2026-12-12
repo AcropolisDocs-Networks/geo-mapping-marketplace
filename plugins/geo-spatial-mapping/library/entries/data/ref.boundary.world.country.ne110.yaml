@@ -30,8 +30,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_110m_countries.parquet
-  sha256: ec9964e6a52cdc0d89df05a109c74e7d99a4c2edb57e15fe9a5765b84ca25b88
-  size_mb: 0.15
+  sha256: 9608c51d5eddad169f8b6f03074d5c33682118d46319bcfac2f55543f22daae6
+  size_mb: 0.10
   format: GeoParquet (zstd)
   features: 177
   columns: [NAME, ADMIN, SOVEREIGNT, ADM0_A3, ISO_A2_EH, ISO_A3_EH, CONTINENT, SUBREGION, POP_EST, LABEL_X, LABEL_Y, MIN_LABEL, MAX_LABEL,

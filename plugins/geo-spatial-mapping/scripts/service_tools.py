@@ -1492,6 +1492,18 @@ def default_work_folder() -> str:
     return roots[0] if STICKY and roots else ""
 
 
+WF_SOURCES = {"env": "GMAP_WORK_FOLDER", "last": "the folder the last call named", "roots": "the app's first connected folder"}
+
+
+def default_work_folder_source() -> str:
+    """5.24.2: where default_work_folder() found its folder: env, last or roots."""
+    if (os.environ.get("GMAP_WORK_FOLDER") or "").strip():
+        return "env"
+    if STICKY and _LAST_FOLDER.get("folder"):
+        return "last"
+    return "roots"
+
+
 ROOTS: dict = {}
 
 
@@ -1557,7 +1569,9 @@ def located(res: dict, folder: Path) -> dict:
                 except (OSError, ValueError):
                     tail = Path(p0["relative_path"])
                 base = folder.resolve()
-                for _ in range(4):
+                # 5.24.2 (run day 10, item 28): a job folder five levels under the connected folder (map-build-100\item028\data\job-static)
+                # left the real mount out of four candidates; every folder up to the drive is offered, nearest first
+                for _ in range(12):
                     cands.append(f"$HOME/mnt/{base.name}/{tail.as_posix()}")
                     if base.parent == base or not base.parent.name:
                         break
@@ -1616,10 +1630,12 @@ def in_work_folder(work_folder: str, fn, *a, **k) -> dict:
     that names none uses default_work_folder(); fetched data lands in WORK_FOLDER/data/<kind>/ (gmap_common.data_dir), and results carry
     relative and Cowork VM paths (located)."""
     named = (work_folder or "").strip()
+    source = "named"
     if not named:
         named = default_work_folder()
         if not named:
             return fn(*a, **k)
+        source = default_work_folder_source()
     try:
         folder = check_work_folder(named)
     except ValueError as e:
@@ -1632,6 +1648,12 @@ def in_work_folder(work_folder: str, fn, *a, **k) -> dict:
         res = fn(*a, **k)
     if isinstance(res, dict) and res.get("ok") is not False:
         res = {**located(res, folder), "work_folder": str(od)}
+        if source != "named":
+            # 5.24.2 (run day 10, item 29): a call that named no folder used the one an earlier call named; a run that moves from one item's
+            # folder to the next found its weather tables in the item before. The answer now says which folder it used and why.
+            res["work_folder_source"] = source
+            res["work_folder_note"] = (f"no work_folder= was named, so this used {od.parent} ({WF_SOURCES.get(source, source)}); "
+                                       "name work_folder= when the work has moved to another folder")
     return res
 
 

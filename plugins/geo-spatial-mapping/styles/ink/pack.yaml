@@ -11,11 +11,11 @@ derive:
   tokens: {paper: '#F6F1E4', paper_land: '#F6F1E4', grid: '#A7B0BA', water_line: '#55657A'}
 ramps: pack
 type:
-  title: {family: Kalam, file: fonts/Kalam-Bold.ttf, sha256: 2f6576601db015d4f6c08678120277fc8510b98c06e932ce7a6a9cbff4cbdded, style: normal, generic: cursive, licence: LICENSES/OFL-Kalam.txt, licence_id: OFL-1.1,
+  title: {family: Kalam, file: fonts/Kalam-Bold.ttf, sha256: fa2c38efd4b5657e02da0dc8132420c937aef9347ac23ad28039bf5b2d2bc1cc, style: normal, generic: cursive, licence: LICENSES/OFL-Kalam.txt, licence_id: OFL-1.1,
           upstream: 'https://github.com/google/fonts/tree/main/ofl/kalam'}
-  label: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
+  label: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 9f88d741fda83bc638af272d58f0b565d2e84f235980da68889201cc895cd3a1, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
           upstream: 'https://github.com/google/fonts/tree/main/ofl/architectsdaughter'}
-  body: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
+  body: {family: Architects Daughter, file: fonts/ArchitectsDaughter-Regular.ttf, sha256: 9f88d741fda83bc638af272d58f0b565d2e84f235980da68889201cc895cd3a1, style: normal, generic: cursive, licence: LICENSES/OFL-ArchitectsDaughter.txt, licence_id: OFL-1.1,
          upstream: 'https://github.com/google/fonts/tree/main/ofl/architectsdaughter'}
 elements:
   frame: {style: single}
@@ -29,12 +29,12 @@ treatments:
   line_character: {style: ink, amplitude_mm: 0.12, wavelength_mm: 5.0, overdraw: false, hatch_fills: true, hatch_spacing_mm: 1.1, crosshatch: true}
 web: palette-only
 files:
-  'glyphs/MANIFEST.json': 71326b8bbad2a472ebf91186663a3ccf1f675844b0e7836b7ff49e07d2f05cb7
-  'glyphs/8192-8447.pbf': 328f2f8beb0ced74a357dc3ca12ceb03124a7c3f092603cf612b65edbd6cc4fb
-  'glyphs/256-511.pbf': b03a24f3fb8b4b2b23c1de62ef654911f3d84c1b16104a2438242af0811cb4ac
-  'glyphs/0-255.pbf': b0fa269c2f2b8fe114cd2f7fc45f839f55ad318b0893cc88abae9219061a061a
   'LICENSES/OFL-ArchitectsDaughter.txt': 0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485
   'LICENSES/OFL-Kalam.txt': f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f
   'assets/paper.jpg': 2bf44ac339cd50814bf1abee59eebcc5bdbed90d59f1704b536b6363405efc55
-  'fonts/ArchitectsDaughter-Regular.ttf': 6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359
-  'fonts/Kalam-Bold.ttf': 2f6576601db015d4f6c08678120277fc8510b98c06e932ce7a6a9cbff4cbdded
+  'fonts/ArchitectsDaughter-Regular.ttf': 9f88d741fda83bc638af272d58f0b565d2e84f235980da68889201cc895cd3a1
+  'fonts/Kalam-Bold.ttf': fa2c38efd4b5657e02da0dc8132420c937aef9347ac23ad28039bf5b2d2bc1cc
+  'glyphs/0-255.pbf': 925e8c84e7458421fa52fde299df3bbdc3f8eae6444493d084803b08b86e66c4
+  'glyphs/256-511.pbf': b03a24f3fb8b4b2b23c1de62ef654911f3d84c1b16104a2438242af0811cb4ac
+  'glyphs/8192-8447.pbf': 328f2f8beb0ced74a357dc3ca12ceb03124a7c3f092603cf612b65edbd6cc4fb
+  'glyphs/MANIFEST.json': f0458b4ae74c8c1460c490046f0382890372cc1fc40a619c3f600dd5fdc03a25

@@ -612,7 +612,9 @@ def source_layer(src: dict, base: Path, bbox_wgs=None):
     if lay not in layers:
         raise OsmError(f"the OSM answer has no {lay} (it has {', '.join(layers)})", "MAP-OSM-004", gc.EXIT_LINT)
     gdf = gpd.read_file(f, layer=lay)
-    return gdf, rec.get("provenance") or {"source": "OpenStreetMap via the Overpass API", "license": LICENSE, "attribution": CREDIT}
+    # 5.24.2 (run 11, item 31.11): an extract's answer with no record beside it was credited "via the Overpass API"
+    return gdf, rec.get("provenance") or {"source": "OpenStreetMap, Geofabrik extract" if ext else "OpenStreetMap via the Overpass API",
+                                          "license": LICENSE, "attribution": CREDIT}
 
 
 # ---------------------------------------------------------------------------------------------------------------- CLI

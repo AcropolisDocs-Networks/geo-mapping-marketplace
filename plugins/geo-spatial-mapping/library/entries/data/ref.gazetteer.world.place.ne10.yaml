@@ -28,8 +28,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_places.parquet
-  sha256: 16a9eb207af98eac1751c800e738b3c91dadd12e663a915b208707bf8bae0257
-  size_mb: 0.33
+  sha256: cca4d9236c5baf790ee7fde45e7ee12dba312338c1e4d168b62a3086373f33bb
+  size_mb: 0.28
   format: GeoParquet (zstd)
   features: 7342
   columns: [name, nameascii, adm0name, adm0_a3, adm1name, iso_a2, adm0cap, worldcity, megacity, pop_max, labelrank, scalerank, min_zoom, featurecla, ne_id]

@@ -162,7 +162,8 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
     if out.is_file() and rec_p.is_file() and not refresh:
         rec = json.loads(rec_p.read_text(encoding="utf-8"))
         return {"id": entry_id, "variant": iso3.lower(), "level": lv, "path": str(out), "record": str(rec_p), "cached": True,
-                "licence": rec.get("licence"), "features": rec.get("features")}
+                "licence": rec.get("licence"), "features": rec.get("features"),
+                **({"generalised": True, "note": rec.get("generalised_note")} if rec.get("generalised") else {})}
     h = _http(http)
     meta = info(iso3, lv, http=h)
     if not licence_ok(meta):
@@ -202,9 +203,18 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
         rec.update(license_name=ODBL_NAME, license_url=ODBL_URL, share_alike_note=(
             "ODbL: a rendered map is a Produced Work (the credit is required); a web page or data export that carries these features passes the "
             "database on under the ODbL, with the notice LICENSE-SHARE-ALIKE.txt (MAP-LIC-016), as OpenStreetMap data does"))
+    topo_note = None
+    if ext.startswith(".topojson"):
+        # 5.24.2 (run 10, item 30.9): the TopoJSON stand-in is quantised and generalised (the ACT came out a four-point shape); said in the
+        # record, the answer and the layer's method note, so the map's source note and the person know the outlines are not the full file's
+        topo_note = (f"geoBoundaries {iso3} {lv} read from its TopoJSON (the GeoJSON is over the download cap): the outlines are generalised, "
+                     "so small areas are drawn with few points; for full detail fetch the GeoJSON elsewhere and add it as a file")
+        rec.update(generalised=True, generalised_note=topo_note, method_note="Boundaries generalised (geoBoundaries TopoJSON): small areas drawn with few points")
     rec_p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    notes_ = [x for x in (rec.get("share_alike_note"), topo_note) if x]
     return {"id": entry_id, "variant": iso3.lower(), "level": lv, "path": str(out), "record": str(rec_p), "cached": False,
-            "licence": rec["licence"], "features": len(g), **({"share_alike": True, "note": rec["share_alike_note"]} if rec["share_alike"] else {})}
+            "licence": rec["licence"], "features": len(g), **({"share_alike": True} if rec["share_alike"] else {}),
+            **({"generalised": True} if topo_note else {}), **({"note": " ".join(notes_)} if notes_ else {})}
 
 
 def from_library(entry: dict, params: dict, *, refresh: bool = False, http=None, store=None) -> dict:

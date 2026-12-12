@@ -928,7 +928,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dates-file", help="series: a JSON or YAML file of period: START/END, for dates that differ by year")
     ap.add_argument("--jobs", type=int, default=3, help="series: reads at once (default 3, at most 8)")
     ap.add_argument("--plan-only", action="store_true", help="series: ask the catalog only; nothing is read")
-    ap.add_argument("--out", help="series: the series file, written after every period (default stdout only)")
+    ap.add_argument("--out", help="series: the series file, written after every period (default stdout only); fetch: where the composite "
+                    "GeoTIFF is copied (a .tif path or a folder), with its record beside it")
     ap.add_argument("--dates", help="START/END (2024-06-01/2024-09-30) or one year")
     ap.add_argument("--cloud", type=float, help="the most cloud cover a scene may have, in percent (default 20)")
     ap.add_argument("--product", choices=list(PRODUCTS))
@@ -989,6 +990,17 @@ def main(argv=None) -> int:
         else:
             r = fetch(a.entry, b, src)
             r = {"path": r["path"], "record": r["record"], "findings": r["findings"]}
+            if a.out:                                       # 5.24.2 (run 11, item 33.8): --out was ignored silently on fetch
+                import shutil
+                dst = Path(a.out)
+                if dst.suffix.lower() not in (".tif", ".tiff"):
+                    dst = dst / Path(r["path"]).name if dst.is_dir() or not dst.suffix else dst.with_suffix(".tif")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(r["path"], dst)
+                side = Path(r["path"]).with_suffix(".json")
+                if side.is_file():                          # the fetch record goes with it, so the copy is credited
+                    shutil.copyfile(side, dst.with_suffix(".json"))
+                r["cache_path"], r["path"] = r["path"], str(dst)
     except rio.RasterError as ex:
         print(f"imagery: {ex}", file=sys.stderr)
         return getattr(ex, "code", gc.EXIT_RUNTIME)

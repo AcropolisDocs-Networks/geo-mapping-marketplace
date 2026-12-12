@@ -26,8 +26,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_ocean.parquet
-  sha256: e6f67b19d199bf623cd7bcaa9aa6432a45ad9879fbdcc4d1433ae7a72a7f53df
-  size_mb: 2.49
+  sha256: 8c9e32cd4768e7f9f8f3f798ed0aa6f2cbc559314bdd5fbc7f2556589e206789
+  size_mb: 2.34
   format: GeoParquet (zstd)
   features: 2
   columns: [featurecla, area_deg2]

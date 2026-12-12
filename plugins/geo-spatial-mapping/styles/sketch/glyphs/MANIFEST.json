@@ -6,13 +6,13 @@
  "font": {
   "family": "Patrick Hand",
   "file": "fonts/PatrickHand-Regular.ttf",
-  "sha256": "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc"
+  "sha256": "7b0289c41c045cb23219cc4c1642608488f8ca43c5237e4461c36922d1b14aa8"
  },
  "ranges": {
   "0-255": {
    "glyphs": 192,
-   "bytes": 60533,
-   "sha256": "65598ec9a483ba99a54c2526b9d20fc3ac85bfb7613c7b68610b9d5ee62f2890",
+   "bytes": 60454,
+   "sha256": "ac78baac21bbae54f52b7b50ee771b678bc2fcbf45fd15d7e7f40cfd5409855b",
    "codepoints": [
     [
      0,
@@ -38,8 +38,8 @@
   },
   "256-511": {
    "glyphs": 148,
-   "bytes": 57885,
-   "sha256": "b20e01dc3e87e674768fbb0580b8f519c30808adfd0f9edf7e4ace10ee89f104",
+   "bytes": 57921,
+   "sha256": "a165d1d1eb9b43118ed3fb7e768f24d1e624fccd64424b1314c9f530510eee1f",
    "codepoints": [
     [
      256,
@@ -73,8 +73,8 @@
   },
   "8192-8447": {
    "glyphs": 29,
-   "bytes": 6541,
-   "sha256": "89a5e9bbeecc805d75c5ac8a044c4070312f41d72bef884f2b55bfc970a057a4",
+   "bytes": 6551,
+   "sha256": "0f922f99d74a887502b291e9b628a874aaf6951ed9ecbe0bc762f7bd9b27e2d2",
    "codepoints": [
     [
      8211,

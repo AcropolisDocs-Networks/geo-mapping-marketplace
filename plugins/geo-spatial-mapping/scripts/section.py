@@ -477,7 +477,7 @@ def endpoints(cfg: dict, plan) -> tuple[tuple, tuple]:
     return v[0], v[-1]
 
 
-def for_map(plan, cfg: dict) -> dict:
+def for_map(plan, cfg: dict, map_w_mm: float | None = None) -> dict:
     """Everything the render needs from elements.section: {figure: a place_figures item, line: (a, b), ends, notes}. The DEM is the section's
     own (cfg.dem, beside the MapSpec) or the hillshade's; the sun the hillshade's one sun (sun: auto), the one given, or none."""
     verts = cut_vertices(cfg, plan)
@@ -499,7 +499,10 @@ def for_map(plan, cfg: dict) -> dict:
         sun = {"azimuth": relief["sun"]["azimuth"], "altitude": relief["sun"]["altitude"]}
     prof = compute(dem, a, b, sun, verts=verts)
     prof["a"], prof["b"], prof["verts"] = a, b, verts
-    inner, box, notes = svg(prof, cfg, plan.tokens, float(cfg.get("w_mm", 120.0)))
+    # 5.24.2 (run 11, item 31.14): the box was 120 mm whatever the page, small and flat on a portrait letter map; with no w_mm it takes most
+    # of the map's width (map_w_mm, given by the render)
+    w_def = 120.0 if not map_w_mm else max(120.0, min(0.86 * float(map_w_mm), 220.0))
+    inner, box, notes = svg(prof, cfg, plan.tokens, float(cfg.get("w_mm") or w_def))
     ends = list(cfg.get("ends") or ["A", "A′"])
     item = {"_svg": inner, "_box": box, "title": str(cfg.get("title") or "Section"), "position": cfg.get("position", "lower-left"),
             "w_mm": box[2], "h_mm": box[3]}
@@ -536,8 +539,15 @@ def map_line(plan, frame, verts, ends, t: dict, label_pt: float, to_sheet) -> st
     dx, dy = x1_ - x0_, y1_ - y0_
     L = math.hypot(dx, dy) or 1.0
     ux, uy = dx / L, dy / L
+    # 5.24.2 (run 11, item 31.14): the letters sat 2.2 mm past the ends and a town's name was set over them ('ASarria'); they stand a
+    # little farther out, and their boxes go to the names as obstacles (LAST_SHEET["end_boxes"])
+    boxes = []
     for (x, y), lab, s in (((x0_, y0_), ends[0], -1), ((x1_, y1_), ends[-1], 1)):
-        out.append(sd.text(x + s * ux * 2.2, y + s * uy * 2.2 + label_pt * PT * 0.35, str(lab), label_pt, t["label"], weight=700, anchor="middle",
+        tx, ty = x + s * ux * 3.0, y + s * uy * 3.0
+        out.append(sd.text(tx, ty + label_pt * PT * 0.35, str(lab), label_pt, t["label"], weight=700, anchor="middle",
                            halo=t["background"], halo_w=0.5))
+        hw, hh = max(1.0, len(str(lab)) * label_pt * PT * 0.36) + 0.6, label_pt * PT * 0.6 + 0.6
+        boxes.append((tx - hw, ty - hh, tx + hw, ty + hh))
+    LAST_SHEET["end_boxes"] = boxes
     out.append("</g>")
     return "".join(out)

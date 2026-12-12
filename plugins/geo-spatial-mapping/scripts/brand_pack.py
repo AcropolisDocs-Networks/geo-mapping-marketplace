@@ -214,6 +214,16 @@ def derive_mode(brand: dict, mode: str, pal: dict, subs: list, categorical: str 
     lo = [cl.mix(mid, info_c, k / 3) for k in (3, 2, 1)]
     hi = [cl.mix(mid, acc, k / 3) for k in (1, 2, 3)]
     put("diverging_ramp", lo + [mid] + hi, "single-hue ramps from semantic.info and accent_1 meeting at a neutral midpoint" + rule_extra)
+    # 5.24.2 (decision accepted 2026-12-12): every pack declares water_label, a darker shade of its own water colour (lighter on a dark
+    # page) that reads at 4.5:1 on the water; a brand owner may set another under overrides
+    wh_, wl_, ws_ = cl.hls(t["water"])
+    step_ = -0.02 if mode == "print" else 0.02
+    lab_, lt_ = t["water"], wl_
+    while 0.0 < lt_ < 1.0 and cl.contrast(lab_, t["water"]) < 4.5:
+        lt_ += step_
+        lab_ = cl.from_hls(wh_, max(0.0, min(1.0, lt_)), max(ws_, 0.35))
+    put("water_label", lab_ if cl.contrast(lab_, t["water"]) >= 4.5 else t["label"],
+        "a darker shade of the water's own colour (lighter on a dark page), saturation at least 0.35, that reads at 4.5:1 on the water")
     return t, r
 
 

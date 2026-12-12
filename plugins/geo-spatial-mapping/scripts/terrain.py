@@ -512,7 +512,9 @@ def main(argv=None) -> int:
     try:
         if a.op == "fetch":
             import terrain_fetch as tf
-            if a.hgt or (a.source == "nasadem" and a.route != "auto"):
+            # 5.24.2 (run 11, item 31.7): --source nasadem always takes its own route, which stops at once without a key (the generic
+            # chain ran past the shell's 170 s with no output)
+            if a.hgt or a.source == "nasadem":
                 return _fetch_nasadem(a)
             if not a.bounds or not a.out:
                 raise TerrainError("fetch needs --bounds lon0,lat0,lon1,lat1 and --out dem.tif")

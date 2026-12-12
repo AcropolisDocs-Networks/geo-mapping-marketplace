@@ -221,7 +221,10 @@ def _discover(spec_path, opt: dict) -> dict:
     try:
         plan = mp.prepare(spec_path)
     except mp.PlanError as ex:
-        raise AtlasError(str(ex).splitlines()[0], "MAP-ATL-001")
+        # 5.24.2 (run 10, item 30.6b): the first line is only "the MapSpec has blocking problems:"; the problems are the lines after it
+        lines_ = [x.strip() for x in str(ex).splitlines() if x.strip()]
+        msg = lines_[0] if len(lines_) < 2 else lines_[0].rstrip(":") + ": " + "; ".join(x.lstrip("-* ") for x in lines_[1:6])
+        raise AtlasError(msg[:900], "MAP-ATL-001")
     layers = {l.id: l for l in plan.layers}
     if not o["layer"]:
         cand = [l.id for l in plan.layers if l.role in ("choropleth", "points", "polygons", "proportional", "lines")]
@@ -599,12 +602,18 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
             sl = f"{sl}-{seen[sl]}"
         s["id"] = f"{base_spec['id']}-{sl}"
         ly = next(l for l in s["layers"] if l["id"] == disc["layer"])
+        framed = o["mode"] != "filter"
         if o["mode"] == "filter":
             flt = ly.get("filter")
             flts = [flt] if isinstance(flt, dict) else list(flt or [])
             flts.append({"column": o["field"], "in": [v]})
             ly["filter"] = flts if len(flts) > 1 else flts[0]
-        else:
+            if base_spec.get("region"):
+                # 5.24.2 (run 10, item 30.5): a filtered page of a MapSpec with a region was framed on the whole region (one state's LGAs
+                # on 4 percent of an Australia frame); each page is framed on its own value, and the region gives way to it
+                s.pop("region", None)
+                framed = True
+        if framed:
             g = disc["gdf"]
             sel = g[g[o["field"]].astype(str).str.strip() == v]
             minx, miny, maxx, maxy = [float(x) for x in sel.to_crs("EPSG:4326").total_bounds]
@@ -626,7 +635,7 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         elif disc["tiles"]:
             # 1.12.0: the page keeps the tile basemap. Pages that show the same extent (a time atlas, a filter atlas) share one composite;
             # a focus atlas zooms each page, so each has its own
-            own_extent = o.get("by") != "time" and o.get("mode") == "focus"
+            own_extent = o.get("by") != "time" and (o.get("mode") == "focus" or bool(base_spec.get("region")))
             s["basemap"] = {**(s.get("basemap") or {}), "prepared_as": s["id"] if own_extent else f"{disc['base_id']}-atlas"}
         p = out_dir / f"{sl}.yaml"
         p.write_text(yaml.safe_dump(s, sort_keys=False, allow_unicode=True), encoding="utf-8")

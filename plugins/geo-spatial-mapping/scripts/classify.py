@@ -431,6 +431,8 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
         # data itself is written, unless the classes need it to stay apart
         data_d = _decimals_exact([float(v) for v in np.unique(x)[:5000]])
         d = max(_decimals_needed(edges), min(d, data_d))
+    if fmt.decimals is None and method != "manual" and d > 0 and max(abs(float(e)) for e in edges) >= 1000 and _decimals_needed(edges) == 0:
+        d = 0                                # 5.24.2 (run 10, item 30.7): thousands are not shown to the hundredth ("80,011.01 per km²")
     # Snap the interior edges to the shown precision so a label states exactly which values it holds.
     # Whole-number data: ceil keeps every value in the class it was already in.
     if method == "discrete" and not res.integer_data and fmt.decimals is None:
@@ -467,6 +469,8 @@ def classify_fixed(values, edges, decimals: int = 0, fmt: NumberFormat | None = 
     arr = np.asarray(values, dtype="float64")
     ok = np.isfinite(arr)
     res = Classification(method=method, kind="numeric", nodata=int((~ok).sum()))
+    if fmt.decimals is None and int(decimals) > 0 and max(abs(v) for v in e) >= 1000 and _decimals_needed(e) == 0:
+        decimals = 0                         # 5.24.2 (run 10, item 30.7): an atlas's shared classes in thousands too
     res.edges, res.decimals, res.integer_data, res.fixed = e, int(decimals), bool(integer_data), True
     kk = len(e) - 1
     res.assigned = np.full(arr.shape, -1, dtype=int)

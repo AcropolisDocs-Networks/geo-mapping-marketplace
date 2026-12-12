@@ -951,6 +951,17 @@ def raster_layer(plan, l, win, shape) -> None:
         pm = np.ma.asarray(g.array)
         seen = ~np.ma.getmaskarray(pm).any(axis=0)
         px = np.ma.filled(pm, 0)
+        if info.get("nodata") is None and cfg["nodata"] is None:
+            # 5.24.2 (run 11, items 32.9 and 32.13): a mosaic with no nodata value (NAIP, 35 percent covered) filled its gaps with 0 in every
+            # band, and they were drawn as blank rectangles; a cell 0 in all three bands is a gap, transparent, and the share drawn is said
+            seen &= ~(px == 0).all(axis=0)
+        cover = float(seen.mean()) if seen.size else 0.0
+        l.raster["coverage"] = round(cover, 3)
+        if 0 < cover < 0.9:
+            plan.findings.append({"id": "MAP-CART-040", "severity": "INFO", "layer": l.id,
+                                  "message": f"layer '{l.id}': the picture covers {cover:.0%} of the map window; the rest is left clear (no scene was "
+                                             "taken there), and the legend says so"})
+            l.spec.setdefault("legend", {}).setdefault("note", f"Imagery covers {cover:.0%} of the map")
         if str(info.get("dtype")) != "uint8":                 # a picture kept in another type is scaled to its own 2nd to 98th percentile
             v = px[:, seen] if seen.any() else px.reshape(3, -1)
             lo_, hi_ = (np.percentile(v, 2), np.percentile(v, 98)) if v.size else (0.0, 1.0)
@@ -1101,7 +1112,8 @@ def raster_layer(plan, l, win, shape) -> None:
                 lo, hi = mid - r, mid + r
         else:
             if cfg["vmin"] is None:
-                lo = 0.0 if 0 <= lo < 0.02 * max(hi - lo, 1e-9) else nice_round(lo, "down")
+                # 5.24.2 (run 10, item 30.13): ground a hair below zero (a DEM's -0.77 m at the shore) starts the ramp at 0, not at "-0.77"
+                lo = 0.0 if abs(lo) < 0.02 * max(hi - lo, 1e-9) and (lo >= 0 or data.min() > -0.05 * max(hi, 1e-9)) else nice_round(lo, "down")
             if cfg["vmax"] is None:
                 hi = nice_round(hi, "nearest")
             if hi <= lo:

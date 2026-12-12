@@ -388,6 +388,14 @@ def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: floa
            "features": int(len(g)), "files": files, "bytes": sum(f["bytes"] for f in files if not f["kept"]), "requests": 1 + sum(1 for f in files if not f["kept"]),
            "seconds": round(time.time() - t0, 1), "published": max((f["published"] for f in files), default=None), "notes": notes,
            "retrieved_at": dt.date.today().isoformat()}
+    # 5.24.2 (run 11, item 32.10): the credit named the entry's example region (15) for a region-12 read; the read names its own
+    regs = []
+    for f_ in files:
+        m_ = re.search(r"_(\d{2})(?:\d*)_HU\d", str(f_.get("name") or ""), re.I) or re.search(r"_(\d{2})\d*_", str(f_.get("name") or ""))
+        if m_:
+            regs.append(f"region {m_.group(1)}" + (f": {f_['published']}" if f_.get("published") else ""))
+    if regs:
+        rec["vintage"] = "; ".join(dict.fromkeys(regs))
     return g, rec
 
 

@@ -488,6 +488,42 @@ def route_file(e: dict, bbox=None, variant: str | None = None) -> Path | None:
     return None
 
 
+def _raster_route(e: dict, variant: str | None) -> dict | None:
+    """5.24.2 (run 10, item 30.3): a library raster that raster_fetch reads (WorldPop by country, GHSL by tile, a COG) was refused here as
+    "not a file type this plugin reads". It is fetched for a window: the variant is W,S,E,N or a country (ISO 3166 alpha-2 or alpha-3, or its
+    name), whose Natural Earth outline gives the box. None when the entry is not such a raster."""
+    try:
+        import raster_fetch as rf
+        if not rf.known(e["id"]) or rf.terrain_source(e["id"]) is not None:
+            return None
+    except Exception:  # noqa: BLE001 - no raster reader here: the vector path answers
+        return None
+    v = str(variant or "").strip()
+    bounds = None
+    if re.fullmatch(r"\s*-?\d+(\.\d+)?\s*(,\s*-?\d+(\.\d+)?\s*){3}", v):
+        bounds = tuple(float(x) for x in v.split(","))
+    elif v:
+        try:
+            import region as rg
+            code = rg._country_of(v) or (v.upper() if len(v) == 3 and v.isalpha() else None)
+            cs = rg._basemap("ne_110m_countries.parquet")
+            col = "ISO_A3_EH" if code and len(code) == 3 else "ISO_A2_EH"
+            hit = cs[cs[col].astype(str).str.upper() == str(code or "").upper()] if code and col in cs.columns else cs.iloc[0:0]
+            if len(hit):
+                bounds = tuple(float(x) for x in hit.geometry.iloc[0].bounds)
+        except Exception:  # noqa: BLE001
+            bounds = None
+    if bounds is None:
+        raise FetchError(f"{e['id']} is a raster read for a window: give the variant as W,S,E,N (a box in degrees) or a country (AU, AUS or "
+                         "Australia); a map's raster layer reads it for its own frame, and raster_zonal for its zones", gc.EXIT_USAGE)
+    try:
+        r = rf.raster_for(e["id"], bounds)
+    except rf.RasterFetchError as ex:
+        raise FetchError(str(ex), gc.EXIT_REFUSED) from None
+    return {"id": e["id"], "variant": v, "path": str(r["path"]), "raster": True, "bbox": list(bounds), "record": r.get("record"),
+            "findings": r.get("findings") or []}
+
+
 def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = None, refresh: bool = False, http=None, store=None) -> dict:
     """One library fetch by id, whatever its mode (the host-side MCP tool and the CLI share this)."""
     e = find_entry(entry_id)
@@ -504,8 +540,15 @@ def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = N
         dem = False
     if dem or str(e.get("type") or "") in ("terrain", "dem"):
         # 2.4.0 (T-02): a DEM is not a vector file to cache; the build fetches it for its own window (terrain_fetch.dem_for)
+        nasa = "nasadem" in entry_id.lower()             # 5.24.2 (run 11, item 31.7): the route that works for NASADEM, named
         raise FetchError(f"{entry_id} is an elevation model: DEM entries are fetched for a window by the build (role: hillshade, terrain: "
-                         "{on: true}), not cached ahead; to fetch one for a box run terrain_fetch.py fetch --bbox W,S,E,N", gc.EXIT_USAGE, "MAP-TER-007")
+                         "{on: true}), not cached ahead; to fetch one for a box run "
+                         + ("terrain.py fetch --source nasadem --bounds W,S,E,N --out dem.tif (with an Earthdata token or OpenTopography key), or "
+                            "earthdata_fetch the NASADEM_HGT tiles and terrain.py fetch --hgt them" if nasa else
+                            "terrain.py fetch --bounds W,S,E,N --source auto --out dem.tif"), gc.EXIT_USAGE, "MAP-TER-007")
+    rast = _raster_route(e, variant)                      # 5.24.2 (run 10, item 30.3): a library raster (WorldPop) through raster_fetch
+    if rast is not None:
+        return rast
     if d.get("tool") == "earthdata":                     # 3.2.0: NASA Earthdata needs a box, dates and the person's agreement to a download plan
         raise FetchError(f"{entry_id} is fetched with the Earthdata tools and your one token (cred:earthdata): earthdata_search to find files, "
                          "earthdata_fetch to download them after the plan is agreed" + (", earthdata_nightlights for a box" if "black-marble" in entry_id else ""),

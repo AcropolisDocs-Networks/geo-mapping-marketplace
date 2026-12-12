@@ -25,8 +25,8 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_110m_coastline.parquet
-  sha256: 2dac13dbd3fa05f8030b1e8461fdc227fca0e1c1413bbe90dfcc445e562b3235
-  size_mb: 0.09
+  sha256: b76cb9f499f18eb2b51e5752a88f1faee9b8b44c2535602d9082c49ead542a54
+  size_mb: 0.06
   format: GeoParquet (zstd)
   features: 134
   columns: [scalerank, featurecla, min_zoom]

@@ -25,7 +25,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_110m_places.parquet
-  sha256: 8a20e9ed6c310193b8ec955840bbc65bfdc291d83754b243bbe4850f8bc213b4
+  sha256: 2b0cc7561baa45ea72b147dbf292885e5c906d31389b7f61ba15e9f2f6d43b9a
   size_mb: 0.03
   format: GeoParquet (zstd)
   features: 243

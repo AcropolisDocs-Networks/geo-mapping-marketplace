@@ -5,6 +5,8 @@ status: active
 title: USGS National Map topographic tiles
 summary: Topographic and imagery tiles from the USGS National Map, for US terrain context.
 tags:
+  geography:
+  - us
   use_for:
   - context-basemap
   avoid_for: []

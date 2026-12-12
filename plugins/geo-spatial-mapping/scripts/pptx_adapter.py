@@ -468,9 +468,13 @@ def _nested(slide, b: dict, lx: float, y: float, k: float, lpt: float, tokens: d
         sh.shadow.inherit = False
     for it, top, ly in zip(g["items"], g["tops"], g["label_ys"]):
         yt, yl = y + top * k, y + ly * k
-        knee = lx + (g["leader_x"] - 0.9) * k
+        bend = 1.4 if abs(ly - top) > 0.05 else 0.0       # 5.24.2 (run 10, item 29.7): as the print key draws it (legend_draw.nested_key)
+        knee = lx + (g["leader_x"] - bend - 0.5) * k
+        foot = lx + (g["leader_x"] - 0.5) * k
         _line(slide, x0, yt, knee, yt, lc, 0.15 * k, dash=True)
-        _line(slide, knee, yt, lx + g["leader_x"] * k, yl, lc, 0.15 * k, dash=True)
+        if bend:
+            _line(slide, knee, yt, foot, yl, lc, 0.15 * k, dash=True)
+        _line(slide, foot, yl, lx + (g["label_x"] - 0.5) * k, yl, lc, 0.15 * k, dash=True)
         _label(slide, lx + g["label_x"] * k, yl + lpt * PT_MM * 0.35 * k, it["label"], lpt * k, lc)
     return y + g["h"] * k
 

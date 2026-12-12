@@ -170,6 +170,31 @@ def basemap_block(spec: dict) -> dict:
     return bm if isinstance(bm, dict) else {}
 
 
+def _frame_stand_in(spec: dict, spec_path: Path) -> str | None:
+    """5.24.2: a one-point GeoJSON inside the map's frame when the frame does not depend on the data (a region, a bbox, a place or a
+    preset), so the tile plan need not read the layers; None when the frame is fitted to the data."""
+    ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
+    mode = ext.get("mode") or ("region" if spec.get("region") else "fit_layers")
+    box = None
+    try:
+        if mode == "bbox" and ext.get("bbox"):
+            box = [float(v) for v in ext["bbox"]]
+        elif mode == "region" and spec.get("region"):
+            import region as region_mod
+            box = list(region_mod.resolve(spec["region"], spec_path.parent).frame_bounds)
+    except Exception:  # noqa: BLE001 - the plan reads the data as before and says what is wrong
+        return None
+    if not box:
+        return None
+    import json as _json
+    import tempfile
+    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+    f = Path(tempfile.mkdtemp(prefix="gmap-frame-")) / "frame.geojson"
+    f.write_text(_json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+                              "geometry": {"type": "Point", "coordinates": [cx, cy]}}]}), encoding="utf-8")
+    return str(f)
+
+
 def spec_extent(spec_path, inset: str | None = None):
     """The map window in Web Mercator (the box the page shows, with the build's own padding), the map width in mm, the dpi, the map id, the audience, the spec.
     The map is planned the way the build will plan it when tiles exist: Web Mercator, bundled basemap. 5.20.0: `inset: detail`
@@ -190,10 +215,17 @@ def spec_extent(spec_path, inset: str | None = None):
     named = str((spec0.get("crs") or {}).get("display") or "auto")
     own = named not in ("auto", "EPSG:3857", "epsg:3857")          # 1.11.0: a map in a projection of its own; the composite is warped to it
 
+    stand_in = _frame_stand_in(spec0, Path(spec_path))
+
     def edit(s):
         s["basemap"] = {"provider": "bundled"}
         if not own:
             s.setdefault("crs", {})["display"] = "EPSG:3857"
+        if stand_in:
+            # 5.24.2 (run day 10, item 28): a map framed by its region or a box needs none of its data to find its window; the plan read
+            # every layer (a 4 GB structures file) before a tile was counted. One point inside the frame stands in for them.
+            s["layers"] = [{"id": "frame_stand_in", "source": {"type": "file", "path": stand_in}, "role": "points"}]
+            s.pop("story", None)
     plan = mp.prepare(str(spec_path), spec_edit=edit)
     win = mp.plan_visible_pad(plan)
     if own and plan.crs != "EPSG:3857":

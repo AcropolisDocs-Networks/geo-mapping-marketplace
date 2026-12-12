@@ -51,7 +51,7 @@ source:
   api: https://tnmaccess.nationalmap.gov/api/v1/docs
 url_verified_on: '2026-11-25'
 vintage:
-  current: 'each file names its publication date (region 15: 2025-01-08)'
+  current: 'each file names its publication date; each read records its own region and date'
   cadence: irregular
 license:
   class: public-domain

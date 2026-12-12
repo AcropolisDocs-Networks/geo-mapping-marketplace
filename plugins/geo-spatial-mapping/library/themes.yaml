@@ -184,8 +184,8 @@ themes:
     says: "Satellite and aerial pictures of the ground"
     words: [satellite, satellite image, satellite imagery, imagery, aerial, aerial photo, aerial photography, orthophoto, sentinel, landsat, naip, ndvi, true colour, true color,
             then and now, before and after]
-    entries: [context.world.imagery.sentinel-2-l2a, context.world.imagery.landsat-c2-l2, context.us.imagery.naip]
-    note: "Satellite pictures need their dates (source.dates). Sentinel-2 is 10 m since 2017; Landsat is 30 m since 1982; NAIP is under a metre, United States only, one flight every two or three years."
+    entries: [context.world.imagery.sentinel-2-l2a, context.world.imagery.landsat-c2-l2, context.us.imagery.naip, basemap-provider.nasa-gibs]
+    note: "Satellite pictures need their dates (source.dates). Sentinel-2 is 10 m since 2017; Landsat is 30 m since 1982; NAIP is under a metre, United States only, one flight every two or three years. NASA GIBS (5.24.2) serves daily satellite pictures as tiles for a web page's background: no bulk reads."
   night-lights-imagery:
     says: "Night lights, satellite and street-level pictures"
     words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level]

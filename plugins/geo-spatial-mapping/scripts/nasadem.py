@@ -183,7 +183,9 @@ def fetch(bounds, res_m: float, out: Path, *, http=None, store=None, route: str 
                 return rec
             if not have_token:
                 raise NasademError("NASADEM needs your Earthdata token (map-credentials add earthdata) or an OpenTopography key (map-credentials "
-                                   "add opentopography); none is registered on this computer")
+                                   "add opentopography); none can be read here. Where the keys are kept on the person's computer and this shell "
+                                   "cannot read them, fetch the tiles with the data server's earthdata_search and earthdata_fetch (short_name "
+                                   "NASADEM_HGT), then mosaic them: terrain.py fetch --hgt TILE.zip ... --bounds W,S,E,N --out dem.tif")
     urls, used_route = None, None
     if route in ("auto", "cmr"):
         try:

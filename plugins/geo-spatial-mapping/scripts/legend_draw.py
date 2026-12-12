@@ -109,7 +109,11 @@ def nested_key(out: list, b: dict, cx: float, cy: float, lpt: float, t: dict) ->
                    f'stroke="{ring}" stroke-width="0.18"/>')
     for it, top, ly in zip(g["items"], g["tops"], g["label_ys"]):
         y_top, y_lab = cy + top, cy + ly
-        out.append(f'<path d="M{sd.num(x0)} {sd.num(y_top)}H{sd.num(cx + g["leader_x"] - 0.9)}L{sd.num(cx + g["leader_x"])} {sd.num(y_lab)}" '
+        # 5.24.2 (run 10, item 29.7): straight across when the number is level with its circle's top; else across, a short slope, and a
+        # level tick into the number, stopping short of it
+        bend = 1.4 if abs(y_lab - y_top) > 0.05 else 0.0
+        out.append(f'<path d="M{sd.num(x0)} {sd.num(y_top)}H{sd.num(cx + g["leader_x"] - bend - 0.5)}L{sd.num(cx + g["leader_x"] - 0.5)} {sd.num(y_lab)}'
+                   f'H{sd.num(cx + g["label_x"] - 0.5)}" '
                    f'stroke="{col}" stroke-width="0.15" fill="none" stroke-dasharray="0.5 0.35"/>')
         out.append(sd.text(cx + g["label_x"], y_lab + lpt * PT * 0.35, it["label"], lpt, col, num_cls=True))
     out.append("</g>")

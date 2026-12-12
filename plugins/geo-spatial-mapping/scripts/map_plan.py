@@ -3396,6 +3396,15 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 colors = more[:-1] if rev else more[1:]
         except cf.ClassifyError as ex:
             raise PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE)
+        if res.kind == "categorical" and not c.get("colors") and pk == "categorical":
+            # 5.24.2 (run 11, item 33.10): two one-class categorical layers (1989's water, 2025's water) both took palette slot 0; a layer's
+            # classes start at the first palette colour no earlier categorical layer of this map took
+            taken_ = plan.__dict__.setdefault("_cat_taken", [])
+            if taken_ and res.k < len(t.get("categorical") or []):
+                free_ = [x for x in cf.palette(t, "categorical", len(t["categorical"]), False)["colors"] if x.upper() not in {u.upper() for u in taken_}]
+                if len(free_) >= res.k and any(x.upper() in {u.upper() for u in taken_} for x in colors):
+                    colors = free_[:res.k]
+            taken_ += list(colors)
         if res.kind == "categorical" and not c.get("colors") and len(colors) >= 2 and (getattr(res, "categories", None) or [None])[-1] == "Other":
             # 5.23.2 (run day 9, items 26 and 27): 'Other' took the next palette colour, a dark purple next to the first class's slate blue,
             # on all six categorical maps of the day ("operating mine, historic mine and Other look the same"); Other is a neutral
@@ -3909,6 +3918,8 @@ def capture_provenance(l: LayerPlan, p: dict) -> dict:
 
 
 LINE_CLASS_KEY_MM = 1.0       # 5.11.0 (A7): the narrowest line a class of a line layer is keyed with
+BAND_PHRASE = re.compile(r"^\s*(?:under|over|less than|more than|up to|within|beyond|below|above|[<>≤≥])?\s*\d+(?:[.,]\d+)?"
+                         r"(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*\+?\s*(?:min(?:ute)?s?|h(?:ours?)?|km|mi(?:les?)?|m)\b(?:\s*\+)?(?:\s*[:(,].*)?$", re.I)
 BAND_LABEL = re.compile(r"^\s*[<>≤≥]?\s*\d+(?:[.,]\d+)?\s*(?:[-–to]+\s*\d+(?:[.,]\d+)?|\+)?\s*[a-zA-Z%°²]*\s*\+?\s*$")
 ORDERED_CVD_MIN = 10.0        # 5.12.0 (A3): neighbouring ordered classes stay this far apart under deuteranopia and protanopia
 
@@ -4024,9 +4035,14 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     if o is False:
         return None
     labels = [str(x) for x in (c.get("order") or [])]
+    # 5.24.2 (run day 10, item 28): with no order given, the data's own categories are read the same way; and a band said in words with
+    # its count after it ("Under 30 minutes: 6.88 million people", "30 to 60 minutes", "Over 60 minutes") is a band too
+    from_data = not labels
+    if from_data:
+        labels = [str(x) for x in (getattr(res, "categories", None) or [])]
     # 5.23.4 (run day 10, item 28): two bands are a scale too (0-30 min, 30-60 min); they took the categorical hues
-    looks = bool(labels) and len(labels) >= 2 and all(BAND_LABEL.match(x) for x in labels)
-    if not (o is True or (looks and c.get("order"))):
+    looks = bool(labels) and len(labels) >= 2 and all(BAND_LABEL.match(x) or BAND_PHRASE.match(x) for x in labels)
+    if not (o is True or looks):
         return None
     strong = str(c.get("strong") or "last").lower()
     ex = c.get("exception")
@@ -4039,6 +4055,7 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     return {"strong": "first" if strong == "first" else "last", "exception": ex_i}
 
 
+ORDERED_AREA_MIN_CONTRAST = 1.15   # 5.24.2: an area class's lightest step keeps this contrast with the ground (it read as no data)
 ORDERED_LINE_MIN_CONTRAST = 1.6     # 5.14.0 (the re-grades: the 0-5 min streets vanished on five maps, HIER-2 and READ-4): a line or point
 #                                    class's lightest step keeps this contrast with the ground
 
@@ -4056,12 +4073,13 @@ def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: s
     ground = t.get("land") or t["background"]
     for ramp in ((t["_ramp"],) if t.get("_ramp") else ("std", "bold")):         # 5.24.0: a dark-ground pack's own order
         cols = map_look.sequential(base, max(n, 1), g, ramp)[:n]
-        if kind in ("line", "point"):
-            # a thin mark needs its lightest class darker than an area does: step the ramp in from its light end until it holds
-            for extra in range(1, 4):
-                if cl_.contrast(cols[0], ground) >= ORDERED_LINE_MIN_CONTRAST:
-                    break
-                cols = map_look.sequential(base, max(n, 1) + extra, g, ramp)[extra:extra + n]
+        # a thin mark needs its lightest class darker than an area does: step the ramp in from its light end until it holds. 5.24.2 (run
+        # day 10, item 28): an area's lightest class keeps a contrast of its own (two drive-time bands: the 0-30 minute class was near white)
+        need = ORDERED_LINE_MIN_CONTRAST if kind in ("line", "point") else ORDERED_AREA_MIN_CONTRAST
+        for extra in range(1, 4):
+            if cl_.contrast(cols[0], ground) >= need:
+                break
+            cols = map_look.sequential(base, max(n, 1) + extra, g, ramp)[extra:extra + n]
         worst = min((cl_.cvd_min_delta_e(a, b) for a, b in zip(cols, cols[1:])), default=99.0)
         tried.append((worst, cols, ramp))
         if worst >= ORDERED_CVD_MIN:

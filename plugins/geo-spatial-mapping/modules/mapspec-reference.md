@@ -116,6 +116,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 
 - one colour per holder: `classification: {method: categorical}` on the holder's name field, the holders the message names first (`highlight: {column: NAME, in: [...]}`), the rest kept quiet (`rest: neutral` in the same block)
 - the names are the map's content: `labels: [{layer, field, fit: area}]` sets each holder's name inside its area; `names.places` (`capitals`, `major`, `all`) sets how many towns are named, `names.marine: auto` names the seas
+- a historical map (data from a historical library entry or hist_fetch) names its places from its own data, as they were then; today's place names are left off unless `names: {modern: true}` asks for them as a reference (5.24.2)
 - a map of a past year states its year (title or subtitle) and draws no modern towns unless asked: `names: {on: false}` with the period's own towns as a points layer
 
 <!-- for: all -->

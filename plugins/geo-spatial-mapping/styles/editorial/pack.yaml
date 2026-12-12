@@ -10,7 +10,7 @@ derive:
   ground: white
 ramps: pack
 type:
-  title: {family: Source Serif 4, file: 'fonts/SourceSerif4-opsz-wght.ttf', sha256: 97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b, style: normal, generic: serif, licence: LICENSES/OFL-SourceSerif4.txt, licence_id: OFL-1.1,
+  title: {family: Source Serif 4, file: 'fonts/SourceSerif4-opsz-wght.ttf', sha256: 0195c1ffb1f7d2469205dec4fcb2dcbd231ed6a1d8c9b283d25dd306dc814fa7, style: normal, generic: serif, licence: LICENSES/OFL-SourceSerif4.txt, licence_id: OFL-1.1,
           upstream: 'https://github.com/google/fonts/tree/main/ofl/sourceserif4'}
   label: {family: Inter}
   body: {family: Inter}
@@ -22,4 +22,4 @@ elements:
 web: full
 files:
   'LICENSES/OFL-SourceSerif4.txt': 5f94c3fd3a23131a417ab5a0c8452de57e70c3cfb9f604d88241f7065ebf9fd9
-  'fonts/SourceSerif4-opsz-wght.ttf': 97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b
+  'fonts/SourceSerif4-opsz-wght.ttf': 0195c1ffb1f7d2469205dec4fcb2dcbd231ed6a1d8c9b283d25dd306dc814fa7

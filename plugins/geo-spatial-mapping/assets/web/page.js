@@ -49,6 +49,15 @@
     showFallback(msg(e));
   }
 
+  // 5.24.2 (run day 10, item 28): a number in a popup read 135031.99999999 or 6880000; it is grouped in thousands, with at most two
+  // decimals (one when it is over 100), in the page's own locale. A year-like or code-like whole number (2024, 04013) is left as it is.
+  function fmtValue(v) {
+    if (typeof v !== "number" || !isFinite(v)) return String(v);
+    if (Number.isInteger(v) && v >= 1000 && v <= 2100) return String(v);
+    var dp = Math.abs(v) >= 100 ? (Number.isInteger(v) ? 0 : 1) : 2;
+    try { return v.toLocaleString(cfg.locale || undefined, { maximumFractionDigits: dp }); } catch (e) { return String(Math.round(v * 100) / 100); }
+  }
+
   // a feature's popup: the title field, then the fields the MapSpec lists, then its class; text only, never markup
   function popupContent(def, p) {
     var box = document.createElement("div");
@@ -63,7 +72,7 @@
     (def.popup.fields || []).forEach(function (f) {
       if (f === def.popup.title || p[f] == null) return;
       var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
-      var dd = document.createElement("dd"); dd.textContent = String(p[f]);
+      var dd = document.createElement("dd"); dd.textContent = fmtValue(p[f]);
       dl.appendChild(dt); dl.appendChild(dd);
     });
     if (p._k && def.popup.classRow !== false) {
@@ -686,6 +695,9 @@
         if (cb) cb.checked = showIt;
         legendFor(d.id, showIt);
       });
+    } else {
+      // a layer that starts hidden (visible: false) shows its legend block as hidden too, with its eye shut (5.24.2)
+      cfg.layers.forEach(function (d) { if (d.visible === false) legendFor(d.id, false); });
     }
     if (st && st.n === "0" && cfg.names && cfg.names.on) {
       E.setNamesVisible(false);

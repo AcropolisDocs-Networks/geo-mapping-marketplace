@@ -52,6 +52,7 @@ modes:
     - '#B9B9C8'
     - '#8184A8'
     - '#4A5088'
+    water_label: '#5359AC'
   screen:
     background: '#1A1A1A'
     land: '#2D2D2D'
@@ -98,6 +99,7 @@ modes:
     - '#494A56'
     - '#64687F'
     - '#8085A8'
+    water_label: '#7D85C7'
 rules:
   print:
     background: palette.print.bg_primary
@@ -119,6 +121,8 @@ rules:
     no_data: first brand grey, else neutral_ramp[2]
     diverging_ramp: single-hue ramps from semantic.info and accent_1 meeting at a neutral midpoint; semantic.info shares the
       accent hue, so the opposite end uses the derived hue farthest from the accent
+    water_label: a darker shade of the water's own colour (lighter on a dark page), saturation at least 0.35, that reads at
+      4.5:1 on the water
   screen:
     background: palette.screen.bg_primary lifted to HLS lightness 0.1 (a very dark grey; a map never sits on black)
     land: palette.screen.bg_surface, at least 1.25:1 lighter than the background
@@ -140,6 +144,8 @@ rules:
     no_data: first brand grey, else neutral_ramp[2]
     diverging_ramp: single-hue ramps from semantic.info and accent_1 meeting at a neutral midpoint; semantic.info shares the
       accent hue, so the opposite end uses the derived hue farthest from the accent
+    water_label: a darker shade of the water's own colour (lighter on a dark page), saturation at least 0.35, that reads at
+      4.5:1 on the water
 substitutions:
 - mode: print
   token: categorical.accent_3

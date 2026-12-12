@@ -124,4 +124,8 @@ def apply(spec: dict, edit: dict | None) -> None:
         return
     t = dict(spec.get("terrain") or {})
     t.update(edit)
+    # 5.24.2 (run 11, item 31.19): relief asked through the context preset is drawn on regional, metro and local sheets only, so a stop closer
+    # in or farther out than those tiers lost it (the climb beat had none); the tour drew relief on its first view, so every beat draws it
+    if edit.get("source") and t.get("on") is not False:
+        t["on"] = True
     spec["terrain"] = t

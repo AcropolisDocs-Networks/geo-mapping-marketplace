@@ -96,3 +96,40 @@
 - {name: "Occitanie", codes: [FR-OCC], members: [FR-09, FR-11, FR-12, FR-30, FR-31, FR-32, FR-34, FR-46, FR-48, FR-65, FR-66, FR-81, FR-82]}
 - {name: "Pays de la Loire", codes: [FR-PDL], members: [FR-44, FR-49, FR-53, FR-72, FR-85]}
 - {name: "Provence-Alpes-Côte d'Azur", codes: [FR-PAC], aliases: ["PACA", "Provence"], members: [FR-04, FR-05, FR-06, FR-13, FR-83, FR-84]}
+# 5.24.2 (run 11, item 31.1): Spain's autonomous communities and Italy's regions as their provinces (Natural Earth's admin-1 for both is the
+# province), so "Galicia, Spain" and "Lombardy" are regions, as the French regions are
+- {name: "Andalucía", codes: [ES-AN], aliases: ["Andalusia", "Andalucia"], members: [ES-AL, ES-CA, ES-CO, ES-GR, ES-H, ES-J, ES-MA, ES-SE]}
+- {name: "Aragón", codes: [ES-AR], aliases: ["Aragon"], members: [ES-HU, ES-TE, ES-Z]}
+- {name: "Asturias", codes: [ES-AS], aliases: ["Principado de Asturias"], members: [ES-O]}
+- {name: "Illes Balears", codes: [ES-IB], aliases: ["Balearic Islands", "Islas Baleares"], members: [ES-PM]}
+- {name: "Canarias", codes: [ES-CN], aliases: ["Canary Islands", "Islas Canarias"], members: [ES-GC, ES-TF]}
+- {name: "Cantabria", codes: [ES-CB], members: [ES-S]}
+- {name: "Castilla-La Mancha", codes: [ES-CM], aliases: ["Castile-La Mancha"], members: [ES-AB, ES-CR, ES-CU, ES-GU, ES-TO]}
+- {name: "Castilla y León", codes: [ES-CL], aliases: ["Castile and León", "Castile and Leon", "Castilla y Leon"], members: [ES-AV, ES-BU, ES-LE, ES-P, ES-SA, ES-SG, ES-SO, ES-VA, ES-ZA]}
+- {name: "Cataluña", codes: [ES-CT], aliases: ["Catalonia", "Catalunya"], members: [ES-B, ES-GI, ES-L, ES-T]}
+- {name: "Comunitat Valenciana", codes: [ES-VC], aliases: ["Valencian Community", "Comunidad Valenciana"], members: [ES-A, ES-CS, ES-V]}
+- {name: "Extremadura", codes: [ES-EX], members: [ES-BA, ES-CC]}
+- {name: "Galicia", codes: [ES-GA], members: [ES-C, ES-LU, ES-OR, ES-PO]}
+- {name: "Comunidad de Madrid", codes: [ES-MD], aliases: ["Community of Madrid", "Madrid region"], members: [ES-M]}
+- {name: "Región de Murcia", codes: [ES-MC], aliases: ["Region of Murcia"], members: [ES-MU]}
+- {name: "País Vasco", codes: [ES-PV], aliases: ["Basque Country", "Euskadi", "Pais Vasco"], members: [ES-BI, ES-SS, ES-VI]}
+- {name: "La Rioja (Spain)", codes: [ES-RI], members: [ES-LO]}
+- {name: "Abruzzo", codes: [IT-65], members: [IT-AQ, IT-CH, IT-PE, IT-TE]}
+- {name: "Basilicata", codes: [IT-77], members: [IT-MT, IT-PZ]}
+- {name: "Calabria", codes: [IT-78], members: [IT-CS, IT-CZ, IT-KR, IT-RC, IT-VV]}
+- {name: "Campania", codes: [IT-72], members: [IT-AV, IT-BN, IT-CE, IT-NA, IT-SA]}
+- {name: "Emilia-Romagna", codes: [IT-45], members: [IT-BO, IT-FC, IT-FE, IT-MO, IT-PC, IT-PR, IT-RA, IT-RE, IT-RN]}
+- {name: "Friuli-Venezia Giulia", codes: [IT-36], aliases: ["Friuli Venezia Giulia"], members: [IT-GO, IT-PN, IT-TS, IT-UD]}
+- {name: "Lazio", codes: [IT-62], aliases: ["Latium"], members: [IT-FR, IT-LT, IT-RI, IT-RM, IT-VT]}
+- {name: "Liguria", codes: [IT-42], members: [IT-GE, IT-IM, IT-SP, IT-SV]}
+- {name: "Lombardia", codes: [IT-25], aliases: ["Lombardy"], members: [IT-BG, IT-BS, IT-CO, IT-CR, IT-LC, IT-LO, IT-MB, IT-MI, IT-MN, IT-PV, IT-SO, IT-VA]}
+- {name: "Marche", codes: [IT-57], aliases: ["The Marches"], members: [IT-AN, IT-AP, IT-FM, IT-MC, IT-PU]}
+- {name: "Molise", codes: [IT-67], members: [IT-CB, IT-IS]}
+- {name: "Piemonte", codes: [IT-21], aliases: ["Piedmont"], members: [IT-AL, IT-AT, IT-BI, IT-CN, IT-NO, IT-TO, IT-VB, IT-VC]}
+- {name: "Puglia", codes: [IT-75], aliases: ["Apulia"], members: [IT-BA, IT-BR, IT-BT, IT-FG, IT-LE, IT-TA]}
+- {name: "Sardegna", codes: [IT-88], aliases: ["Sardinia"], members: [IT-CA, IT-CI, IT-NU, IT-OG, IT-OR, IT-OT, IT-SS, IT-VS]}
+- {name: "Sicilia", codes: [IT-82], aliases: ["Sicily"], members: [IT-AG, IT-CL, IT-CT, IT-EN, IT-ME, IT-PA, IT-RG, IT-SR, IT-TP]}
+- {name: "Toscana", codes: [IT-52], aliases: ["Tuscany"], members: [IT-AR, IT-FI, IT-GR, IT-LI, IT-LU, IT-MS, IT-PI, IT-PO, IT-PT, IT-SI]}
+- {name: "Trentino-Alto Adige", codes: [IT-32], aliases: ["Trentino-South Tyrol", "Trentino-Südtirol"], members: [IT-BZ, IT-TN]}
+- {name: "Umbria", codes: [IT-55], members: [IT-PG, IT-TR]}
+- {name: "Veneto", codes: [IT-34], members: [IT-BL, IT-PD, IT-RO, IT-TV, IT-VE, IT-VI, IT-VR]}

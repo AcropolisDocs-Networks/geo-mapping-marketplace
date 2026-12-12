@@ -227,6 +227,16 @@ def deviations(spec: dict, policy: dict | None = None) -> dict:
             continue
         items.append(item(d, d["key"], v, d.get("value", "auto")))
     items += layer_deviations(spec, pol, asks)
+    # 5.24.2 (run days 10 and 11, items 28 and 31): an ask for a free choice ("TomTom base": basemap.provider) was recorded and the line
+    # still said "asked 0"; a free key the person asked for is now counted as asked, beside the defaults they asked to change
+    said = {i["key"] for i in items} | {i["id"] for i in items}
+    for k, words in asks.items():
+        if k in said or not str(words).strip():
+            continue
+        v = lookup(spec, k)
+        if v is _MISSING or isinstance(v, dict):
+            continue
+        items.append({"id": k, "key": k, "value": v, "default": "a free choice", "box": "asked", "words": words, "says": "a free choice"})
     taken = {i["key"] for i in items}
     dkeys = [k for d in pol.get("defaults") or [] for k in d["keys"]]
     free = sorted({f for f in pol.get("free") or [] if f not in taken and _sets_free(spec, f, dkeys)})
