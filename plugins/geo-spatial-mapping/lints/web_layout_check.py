@@ -56,7 +56,11 @@ JS_MEASURE = """(frame) => {
   out.window = [innerWidth, innerHeight];
   const corners = (el) => {
     if (!vis(el)) return null;
-    const r = el.getBoundingClientRect(), pts = [[r.left + 1, r.top + 1], [r.right - 1, r.top + 1], [r.left + 1, r.bottom - 1], [r.right - 1, r.bottom - 1]];
+    // 5.24.5 (run 13, item 37): a rounded corner is not part of the box; a point 1 px in from it lies outside the credits and hit the map's
+    // own SVG behind them (MAP-WEB-034 on a page that was fine). Each corner is tested its radius in from the edge
+    const cs = getComputedStyle(el), rad = (p) => Math.max(1, Math.ceil((parseFloat(cs[p]) || 0) * 0.3) + 1);
+    const tl = rad('borderTopLeftRadius'), tr = rad('borderTopRightRadius'), bl = rad('borderBottomLeftRadius'), br = rad('borderBottomRightRadius');
+    const r = el.getBoundingClientRect(), pts = [[r.left + tl, r.top + tl], [r.right - tr, r.top + tr], [r.left + bl, r.bottom - bl], [r.right - br, r.bottom - br]];
     return pts.map(([x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)) ? null : (hit ? (hit.id || hit.className || hit.tagName) : 'outside'); });
   };
   const cr = document.getElementById('gm-credits');

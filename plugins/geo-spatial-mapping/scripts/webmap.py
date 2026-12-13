@@ -1632,11 +1632,12 @@ body{overflow:hidden}
 #gm-map-b{position:absolute;inset:0}
 #gm-ctl-host{position:absolute;inset:0;pointer-events:none;z-index:792}
 #gm-compare{position:absolute;z-index:790;top:0;bottom:var(--gm-bottom,0px);width:0;left:50%;border-left:2px solid @@emphasis@@;touch-action:none}
-#gm-compare button{position:absolute;top:30%;left:-17px;width:32px;height:44px;margin-top:-22px;border:1px solid @@emphasis@@;border-radius:6px;background:@@legend_bg@@;color:@@label@@;
+#gm-compare button{position:absolute;top:30%;left:-23px;width:44px;height:44px;margin-top:-22px;border:1px solid @@emphasis@@;border-radius:6px;background:@@legend_bg@@;color:@@label@@;
   font:inherit;font-size:14px;font-weight:700;cursor:ew-resize;touch-action:none}
 .gm-cmp-tag{position:absolute;z-index:791;top:calc(30% + 30px);margin:0;max-width:40vw;padding:2px 8px;font-size:11px;font-weight:600;background:@@legend_bg@@;
   color:@@label@@;border:1px solid @@legend_frame@@;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 #gm-cmp-tag-l{right:calc(50% + 8px)}#gm-cmp-tag-r{left:calc(50% + 8px)}
+@media (max-width:600px){.gm-cmp-tag{top:auto;bottom:calc(var(--gm-bottom,0px) + 64px)}}  /* 5.24.5 (run 13, item 39): on a phone the date tags sat on the floating legend */
 .gm-link-popup .maplibregl-popup-content{padding:8px 10px}
 .gm-link-pop strong{display:block;margin:0 26px 4px 0}
 .gm-profile{display:block;width:min(600px,84vw);height:auto}
@@ -1875,6 +1876,7 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
                      "slider": False, "pane": "gm-relief"})
         collections[f"relief-{b.get('layer_id')}"] = {"type": "FeatureCollection", "features": []}
         images += 1
+    raster_keys: set = set()
     for l in mp.draw_order(plan.layers):             # the page adds layers in this order: the context pack under the data
         if getattr(l, "legend_only", False):         # 1.14.0: keyed in the legend, not drawn (no eye: there is nothing to hide)
             if l.legend_block:
@@ -1893,7 +1895,12 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             collections[l.id] = {"type": "FeatureCollection", "features": []}
             images += 1
             if l.legend_block:
-                blocks.append(l.legend_block)
+                # 5.24.5 (run 13, item 39): two pictures with the same classes (a swipe's February and April) gave two identical keys side by side;
+                # one key serves both
+                sig = json.dumps({k: v for k, v in l.legend_block.items() if k != "layer"}, sort_keys=True, default=str)
+                if sig not in raster_keys:
+                    raster_keys.add(sig)
+                    blocks.append(l.legend_block)
             continue
         style, px = layer_style(plan, l)
         extra, d3 = {}, None

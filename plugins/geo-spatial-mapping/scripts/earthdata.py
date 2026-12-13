@@ -324,6 +324,20 @@ def fetch(*, urls=None, max_files: int = MAX_FILES, max_mb: float = MAX_MB, refr
               "calls": [{k: v for k, v in c.items() if k in ("url", "status", "bytes", "ms", "sha256", "handoff_to", "credential")} for c in http.audit.calls]}
     record, _ = redact.scrub_obj(record)
     folder.mkdir(parents=True, exist_ok=True)
+    # 5.24.5 (run 13, item 39): seven fetches of one collection (a winter, a day at a time) each wrote the record afresh, so it named only the
+    # last day's two files. Files fetched before stay in the record, and each call's request is kept under fetches
+    old = folder / "earthdata-fetch.json"
+    try:
+        prev = json.loads(old.read_text(encoding="utf-8")) if old.is_file() else {}
+    except (OSError, ValueError):
+        prev = {}
+    if prev.get("short_name") == record["short_name"]:
+        now_paths = {Path(str(x.get("path"))).name for x in record["files"]}
+        earlier = [x for x in prev.get("files") or [] if Path(str(x.get("path"))).name not in now_paths and Path(str(x.get("path"))).is_file()]
+        record["files"] = earlier + record["files"]
+        record["fetches"] = (prev.get("fetches") or []) + [{"retrieved_at": record["retrieved_at"], "files": len(got) + len(kept)}]
+    else:
+        record["fetches"] = [{"retrieved_at": record["retrieved_at"], "files": len(got) + len(kept)}]
     (folder / "earthdata-fetch.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     return {"ok": True, "short_name": p["short_name"], "downloaded": len(got), "cached": len(kept), "files": [x["path"] for x in got + kept],
             "bytes": sum(x["bytes"] for x in got), "folder": str(folder), "record": str(folder / "earthdata-fetch.json"),
@@ -454,6 +468,71 @@ def nightlights(bounds, out: Path, *, year: int | None = None, http=None, store=
            "units": BLACK_MARBLE["units"], "path": str(out), "bytes": wr["bytes"], "sha256": wr["sha256"], "pixels": [w, h],
            "attribution": BLACK_MARBLE["attribution"], "credential": f"cred:{CRED}", "downloads": got["files"],
            "valid_share": float(np.isfinite(arr).mean()), "max": float(np.nanmax(arr)) if np.isfinite(arr).any() else None}
+    out.with_suffix(".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return {"ok": True, **rec}
+
+
+# 5.24.5 (run 13, item 39): MODIS and VIIRS land products on the sinusoidal tile grid (snow VNP10A1F / MOD10A1, vegetation, LST) come as
+# whole h/v tiles in HDF-EOS (HDF5 for VIIRS) with no geotransform GDAL can read, so a fetched granule could not be placed on a map.
+SIN_TILE_M = 1111950.5197665233                  # one tile side, metres (36 x 18 tiles over the sphere of radius 6,371,007.181 m)
+SIN_X0, SIN_Y0 = -20015109.355798, 10007554.677899
+SIN_CRS = "+proj=sinu +lon_0=0 +x_0=0 +y_0=0 +R=6371007.181 +units=m +no_defs"
+
+
+def sin_tile(name: str) -> tuple[int, int] | None:
+    """h and v from a granule name such as VNP10A1F.A2026041.h18v04.002.<stamp>.h5."""
+    m = re.search(r"\.h(\d{2})v(\d{2})\.", name)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def sin_transform(h: int, v: int, cols: int, rows: int | None = None):
+    from rasterio.transform import Affine
+    rows = rows or cols
+    return Affine(SIN_TILE_M / cols, 0.0, SIN_X0 + h * SIN_TILE_M, 0.0, -SIN_TILE_M / rows, SIN_Y0 - v * SIN_TILE_M)
+
+
+def sinusoidal_mosaic(files, dataset: str, bounds, out: Path, *, valid=(0, 100), res_deg: float | None = None, nodata: int = 255) -> dict:
+    """One GeoTIFF in lon/lat for a window from sinusoidal-grid tiles of one day: each tile is placed by its h/v number, values outside
+    `valid` (the product's flag codes: cloud, night, water, fill) become nodata, and the tiles are mosaicked by nearest neighbour."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.warp import reproject, Resampling
+    W, S, E, N = bounds
+    files = [Path(f) for f in files]
+    tiles = [(f, sin_tile(f.name)) for f in files]
+    bad = [f.name for f, t in tiles if t is None]
+    if bad:
+        raise EarthdataError(f"not a sinusoidal-grid tile (no hNNvNN in the name): {', '.join(bad)}", gc.EXIT_USAGE, "MAP-SVC-013")
+    dx = None
+    arr = None
+    lo, hi = valid
+    for f, (h, v) in tiles:
+        sfx = f.suffix.lower()
+        sub = (f'HDF5:"{f}"://{dataset}' if sfx in (".h5", ".he5") else str(f) if sfx in (".tif", ".tiff")
+               else f'HDF4_EOS:EOS_GRID:"{f}":{dataset}')
+        with rasterio.open(sub) as ds:
+            a = ds.read(1)
+        rows, cols = a.shape
+        src_tr = sin_transform(h, v, cols, rows)
+        if dx is None:
+            dx = float(res_deg) if res_deg else round(SIN_TILE_M / cols / 111195.0, 6)
+            w, hgt = max(1, int(round((E - W) / dx))), max(1, int(round((N - S) / dx)))
+            dst_tr = from_origin(W, N, dx, dx)
+            arr = np.full((hgt, w), nodata, dtype="uint8")
+        a = np.where((a >= lo) & (a <= hi), a, nodata).astype("uint8")
+        tmp = np.full(arr.shape, nodata, dtype="uint8")
+        reproject(a, tmp, src_transform=src_tr, src_crs=SIN_CRS, dst_transform=dst_tr, dst_crs="EPSG:4326", src_nodata=nodata,
+                  dst_nodata=nodata, resampling=Resampling.nearest)
+        ok = (tmp != nodata) & (arr == nodata)
+        arr[ok] = tmp[ok]
+    import raster_io as rio
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wr = rio.write_geotiff(out, arr, dst_tr, "EPSG:4326", nodata=nodata)
+    rec = {"source": "sinusoidal-tiles", "dataset": dataset, "tiles": sorted(f"h{h:02d}v{v:02d}" for _, (h, v) in tiles),
+           "files": [f.name for f in files], "valid": [lo, hi], "res_deg": dx, "pixels": [int(arr.shape[1]), int(arr.shape[0])],
+           "valid_share": float((arr != nodata).mean()), "path": str(out), "bytes": wr["bytes"], "sha256": wr["sha256"]}
     out.with_suffix(".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
     return {"ok": True, **rec}
 
@@ -736,8 +815,20 @@ def main(argv=None) -> int:
     p.add_argument("--bbox", required=True)
     p.add_argument("--year", type=int)
     p.add_argument("--out", required=True)
+    p = sub.add_parser("mosaic", help="5.24.5: sinusoidal-grid tiles (MODIS, VIIRS) of one day as one lon/lat GeoTIFF for a box")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--dataset", required=True, help="the grid's dataset, such as HDFEOS/GRIDS/VIIRS_Grid_IMG_2D/Data_Fields/CGF_NDSI_Snow_Cover")
+    p.add_argument("--bbox", required=True)
+    p.add_argument("--valid", default="0,100", help="the range of real values; the product's flag codes outside it become nodata")
+    p.add_argument("--res-deg", type=float)
+    p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
+        if a.op == "mosaic":
+            lo, hi = (float(v) for v in a.valid.split(","))
+            res = sinusoidal_mosaic(a.files, a.dataset, _bbox(a.bbox), Path(a.out), valid=(lo, hi), res_deg=a.res_deg)
+            print(json.dumps(res, indent=2, default=str))
+            return gc.EXIT_OK
         store = _store(a)
         if a.op == "nightlights":
             res = nightlights(_bbox(a.bbox), Path(a.out), year=a.year, store=store)

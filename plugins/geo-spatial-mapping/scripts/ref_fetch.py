@@ -1068,6 +1068,32 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
     return g, notes
 
 
+def is_gtfs_zip(path: Path) -> bool:
+    """5.24.5: a zip that is a GTFS feed (stops.txt with routes.txt or trips.txt, at the top or in one folder)."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = {Path(n).name.lower() for n in z.namelist() if n.count("/") <= 1}
+    except (zipfile.BadZipFile, OSError):
+        return False
+    return "stops.txt" in names and bool({"routes.txt", "trips.txt"} & names)
+
+
+def gtfs_stops(path: Path):
+    """The stops of a GTFS zip as points in EPSG:4326 (stop_id, stop_name, location_type and the rest of stops.txt as text)."""
+    import zipfile
+    import geopandas as gpd
+    import pandas as pd
+    with zipfile.ZipFile(path) as z:
+        member = next(n for n in z.namelist() if Path(n).name.lower() == "stops.txt")
+        with z.open(member) as f:
+            df = pd.read_csv(f, dtype=str, encoding="utf-8-sig", keep_default_na=False)
+    lat, lon = pd.to_numeric(df.get("stop_lat"), errors="coerce"), pd.to_numeric(df.get("stop_lon"), errors="coerce")
+    ok = lat.notna() & lon.notna()
+    df = df[ok].reset_index(drop=True)
+    return gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(lon[ok], lat[ok]), crs="EPSG:4326")
+
+
 def _fetch_members(entry: dict, url: str, out: Path, tmp: Path, http=None) -> dict:
     """1.17.0: `delivery.remote_members` ({path, prefix, crc32}): only the named files of a large remote zip, read by byte ranges
     (remote_zip.py), each checked against the CRC-32 the archive records and the one the entry recorded."""
@@ -1185,7 +1211,17 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         raw.rename(src)
         table_only = False
         try:
-            if declares_layout(d, suffix, src):                # header-less text, several coordinate pairs, a plain Parquet (M13)
+            gtfs_zip = suffix == ".zip" and is_gtfs_zip(src)
+            if gtfs_zip:
+                # 5.24.5 (run 13, item 38): a GTFS feed (Île-de-France Mobilités) was read by GDAL's GTFS driver, which builds lines from
+                # shapes.txt and failed on an empty part ("Can't create MultiLineString with empty component"), so the source never left draft.
+                # A feed is read as its stops (points); the zip itself is kept beside the cache for the transit tools (isochrone gtfs_feed=)
+                gdf = gtfs_stops(src)
+                fmt_read = "gtfs"
+                keep = out.with_name(out.stem + ".gtfs.zip")
+                shutil.copyfile(src, keep)
+                notes.append(f"a GTFS feed: cached as its {len(gdf)} stop(s); the feed itself is kept as {keep.name} for transit travel times")
+            elif declares_layout(d, suffix, src):                # header-less text, several coordinate pairs, a plain Parquet (M13)
                 gdf, table_only, fmt_read, more = read_declared(d, src, tmp)
                 notes += more
             else:

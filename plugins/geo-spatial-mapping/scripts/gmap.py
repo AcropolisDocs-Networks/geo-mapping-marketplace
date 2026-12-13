@@ -699,8 +699,12 @@ def cmd_brief(a) -> int:
     rr = brief.get("region_resolved")
     if rr:
         L.append(f"  region: {rr['name']} ({rr['definition']})")
-    elif a.region:
-        L.append("  region: not looked up here (the map packages are not installed: map-doctor); the build resolves it")
+    elif a.region and not brief.get("region_note"):
+        # 5.24.5 (run 13, items 37 and 39): said with geopandas installed, beside the region note that gave the real reason (the gazetteer
+        # could not name the place); the packages are named only when they are missing
+        import importlib.util as _iu
+        why_ = "the map packages are not installed: map-doctor" if _iu.find_spec("geopandas") is None else "the gazetteer could not be read here"
+        L.append(f"  region: not looked up here ({why_}); the build resolves it")
     if idoc.get("sets"):
         L.append("  the intent sets: " + ", ".join(f"{k}={policy._show(v)}" for k, v in idoc["sets"].items()))
     if idoc.get("note") and not (web_ and "SheetSpec" in str(idoc["note"])):
@@ -1331,6 +1335,11 @@ def _need_one(a, theme: str) -> int:
     for n in job["needs"]:
         if n["theme"] == name and n.get("status") != "chosen":
             n.update(status="declined", why=a.why.strip())
+        elif n["theme"] == name:
+            # 5.24.5 (run 13, item 39): a need declined after its source was chosen (Sentinel-2 that could not be read) kept the choice,
+            # and compose still wrote its layer onto the map. The later word wins: the choice is dropped
+            n.pop("chosen", None)
+            n.update(status="declined", why=a.why.strip(), declined_after_choice=True)
     _one_choice_serves(job)
     log(job, "sources", f"declined: {name}", why=a.why.strip())
     save(job)
@@ -1944,7 +1953,10 @@ def cmd_data(a) -> int:
         if said:
             item["findings"] = [{"id": "MAP-SRC-015", "severity": "WARN", "message": x} for x in said]
             print("\n".join(f"  WARN MAP-SRC-015: {x}" for x in said))
-        if any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
+        if getattr(a, "serves", None):
+            # 5.24.5 (run 13, item 39): --serves was taken and ignored for the person's file (compose then stopped: "no source is taken")
+            item["need"] = _serve_need(job, a.serves, name)
+        elif any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
             item["need"] = _serve_need(job, name, name)    # 5.20.1 (run day 3, item 7): the person's file named after a need is its layer
     elif a.op == "derive":
         import geo_analyze
@@ -2081,6 +2093,11 @@ def cmd_data(a) -> int:
                 lic = (lic_.get("id") or lic_.get("name") or lic) if isinstance(lic_, dict) else (str(lic_) or lic)
         items, said = [], []
         o_src, o_lic = list(a.out_source or []), list(a.out_license or [])
+        # 5.24.5 (run 13, item 39): one --out-source / --out-license for a step with several outputs named only the first; the others read
+        # "Derived (...) from <every input>" under "as its sources". One value now stands for every output
+        if len(outs) > 1:
+            o_src = o_src * len(outs) if len(o_src) == 1 else o_src
+            o_lic = o_lic * len(outs) if len(o_lic) == 1 else o_lic
         # 5.24.0 (audit R-10): a registered step's record (its script by hash, its libraries, its inputs by hash) goes with each layer it wrote
         step_op = {"op": f"step:{name}", "params": {"script": sp.name, "libraries": libs}, "script_sha256": sha256(sp),
                    "inputs": [{"file": q.name, "sha256": before[str(q)]} for q in ins]}
@@ -2365,6 +2382,11 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         layers.append(ly)
     for d in job["data"]:
         if d["name"] in used or d.get("draw") is False:
+            continue
+        if d.get("path") and not d.get("ref") and not Path(d["path"]).is_file():
+            # 5.24.5 (run 13, item 39): a file that was registered and then removed (the step wrote it again under another name) was still
+            # written as a layer, and the build then failed on a missing file
+            log(job, "compose", f"{d['name']}: its file {Path(d['path']).name} is gone; not drawn (gmap.py data registers it again)")
             continue
         if _is_input_of_later(job, d) and d["name"] not in (job.get("layer_sets") or {}) and d.get("draw") is not True:
             # 5.24.3 (run day 12, i034.7): an input the person styled (`set ... --layer` on it) or kept (`data keep`) stays on the map beside

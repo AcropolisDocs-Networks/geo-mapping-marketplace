@@ -509,7 +509,10 @@ def _lines(v) -> list[str]:
 
 
 def _slug(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")[:40] or "source"
+    # 5.24.5 (run 13, item 38): letters with accents were dropped, not folded ("Île-de-France Mobilités" gave le-de-france-mobilit-s)
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-")[:40].strip("-") or "source"
 
 
 def scaffold(url: str, answers: dict | None = None, type_: str = "") -> tuple[dict | None, dict, dict]:

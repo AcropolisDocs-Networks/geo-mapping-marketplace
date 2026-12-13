@@ -199,6 +199,11 @@ themes:
     words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level]
     entries: [statistic.world.night-lights.black-marble, public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, public-service.world.street-imagery.mapillary]
     note: "Black Marble and the other NASA Earthdata products need the person's Earthdata token, which is on their computer, not in the cloud workspace."
+  snow-ice:
+    says: "Snow cover, glaciers and sea ice"
+    words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice]
+    entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs]
+    note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page."
   energy:
     says: "Power lines, substations and energy statistics"
     words: [power, energy, transmission, substation, substations, grid, electricity, power lines]

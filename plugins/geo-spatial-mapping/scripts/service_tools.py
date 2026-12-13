@@ -137,7 +137,7 @@ def session_dir(create: bool = False) -> Path:
     return d
 
 
-def derive_profile(url: str) -> dict:
+def derive_profile(url: str, protocol: str = "") -> dict:
     """A profile from an address alone, no network: the type, base address and, as `hint`, the protocol, path or layer the address pointed at.
     Raises Refusal MAP-SVC-034 when the address does not say what kind of service it is."""
     u = urllib.parse.urlsplit(url)
@@ -159,7 +159,10 @@ def derive_profile(url: str) -> dict:
             hint["layer"] = rest
         return {**prof, "hint": hint}
     j = low.find("/collections")
-    if j >= 0 or low.rstrip("/").endswith(("/ogcapi", "/ogc/features", "/features")):
+    # 5.24.5 (run 13, item 37): protocol=ogcapi with an API's landing page (https://environment.data.gov.uk/geoservices/datasets/<id>/ogc/features/v1
+    # has no /collections in it, nor a known ending) was refused as an address of no known kind (MAP-SVC-034); the caller's word says it
+    said_ogcapi = str(protocol or "").lower().replace("-", "").replace("_", "") in ("ogcapi", "ogcapifeatures", "features")
+    if j >= 0 or low.rstrip("/").endswith(("/ogcapi", "/ogc/features", "/features")) or said_ogcapi:
         base_path = path[:j] if j >= 0 else path.rstrip("/")
         prof.update(type="ogc-api-features", base_url=urllib.parse.urlunsplit((u.scheme, u.netloc, base_path.rstrip("/") or "/", "", "")))
         hint = {"protocol": "ogcapi"}
@@ -260,7 +263,7 @@ def _shipped_hint(prof: dict, url: str) -> dict:
         return {}
 
 
-def oneshot_profile(url: str, confirm_host: str = "") -> dict:
+def oneshot_profile(url: str, confirm_host: str = "", protocol: str = "") -> dict:
     """The temporary profile for a public address once its host is confirmed for this session. Raises Refusal (MAP-SVC-002/020/022/034) or NeedsConfirmation (MAP-SVC-033).
     An address that a shipped profile covers uses that profile, with no confirmation (the same read-only, secret and public-address checks first)."""
     import yaml
@@ -281,7 +284,7 @@ def oneshot_profile(url: str, confirm_host: str = "") -> dict:
         prof = sq.need_mcp_profile(shipped)              # the registry's order: a working-folder copy of that name overrides the shipped one
         prof["_oneshot"] = {"host": host, "hint": _shipped_hint(prof, url), "url": oh.redact_url(url), "shipped": shipped}
         return prof
-    derived = derive_profile(url)
+    derived = derive_profile(url, protocol)
     hint = derived.pop("hint", {})
     state = _read_cache(host)
     confirmed = bool(state and state.get("confirmed_host") is True and state.get("session") == session_token())
@@ -323,9 +326,9 @@ def session_profile(name: str) -> dict | None:
     return None
 
 
-def _setup(profile: str, http=None, url: str = "", confirm_host: str = ""):
+def _setup(profile: str, http=None, url: str = "", confirm_host: str = "", protocol: str = ""):
     if url and not profile:
-        prof = oneshot_profile(url, confirm_host)
+        prof = oneshot_profile(url, confirm_host, protocol)
     elif profile and session_profile(profile) is not None:
         prof = session_profile(profile)
     elif profile:
@@ -391,7 +394,7 @@ def capabilities(profile: str = "", protocol: str = "", path: str = "", max_laye
     """GetCapabilities, OGC API collections or ArcGIS service info, parsed. 4.0.0 (GSC G-3): a count of layers per workspace (the part of a
     name before ':') first, then the layers of `workspace` (or all) in pages of max_layers from `offset`, with the next offset; G-2: a damaged
     document read in part says so (MAP-SVC-013 as a WARN); G-5: write operations the service advertises are named (an INFO; never tried)."""
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
     c = sq.explore(h, prof, _hint(prof, "protocol", protocol) or None, _hint(prof, "path", path, ""))
     layers = c.get("layers", [])
     counts: dict = {}
@@ -432,7 +435,7 @@ def _oneshot_note(prof: dict) -> dict:
 
 @guarded
 def describe_layer(profile: str = "", layer: str = "", protocol: str = "wfs", version: str = "", url: str = "", confirm_host: str = "", http=None) -> dict:
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
     layer, protocol = _need_layer(prof, layer), _hint(prof, "protocol", protocol)
     d = sq.describe(h, prof, protocol, layer, version or None)
     d["response"] = d.pop("_response", None)
@@ -450,7 +453,7 @@ def _need_layer(prof: dict, layer: str) -> str:
 def hits(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: str = "", bbox: str = "", version: str = "2.0.0", url: str = "", confirm_host: str = "", http=None,
          conditions: str = "") -> dict:
     """Feature count for a filter, plus a warning when the server's own limit is lower."""
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
     layer, protocol = _need_layer(prof, layer), _hint(prof, "protocol", protocol)
     req = sq.request_from({"profile": prof["profile"], "protocol": protocol, "layer": layer, "version": version, "cql_filter": cql_filter or None, "bbox": _bbox(bbox),
                            "conditions": conditions or None})
@@ -478,7 +481,7 @@ def hits(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: 
 def fetch_features(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: str = "", bbox: str = "", properties: str = "", page_size: int = 0, sort_by: str = "", max_features: int = 0,
                    accept_over_cap: bool = False, output_format: str = "gpkg", version: str = "2.0.0", url: str = "", confirm_host: str = "", http=None, conditions: str = "", generalize_m: float = 0) -> dict:
     """A bounded, paged, resumable download into the working folder. Returns a file path, counts and the capture record path, not the data."""
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
     layer, protocol = _need_layer(prof, layer), _hint(prof, "protocol", protocol)
     req = sq.request_from({"profile": prof["profile"], "protocol": protocol, "layer": layer, "version": version, "cql_filter": cql_filter or None, "bbox": _bbox(bbox), "properties": _split(properties),
                            "page_size": page_size or None, "sort_by": sort_by or None, "max_features": max_features or None, "accept_over_cap": accept_over_cap,
@@ -762,7 +765,7 @@ def verify_saved(name: str, confirm_verify: str = "", http=None) -> dict:
 def plan(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: str = "", bbox: str = "", properties: str = "", page_size: int = 0, sort_by: str = "", max_features: int = 0,
          accept_over_cap: bool = False, version: str = "2.0.0", url: str = "", confirm_host: str = "", http=None, conditions: str = "", generalize_m: float = 0) -> dict:
     """Validate a request against the service and show the query in words, without downloading anything."""
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
     layer, protocol = _need_layer(prof, layer), _hint(prof, "protocol", protocol)
     req = sq.request_from({"profile": prof["profile"], "protocol": protocol, "layer": layer, "version": version, "cql_filter": cql_filter or None, "bbox": _bbox(bbox), "properties": _split(properties),
                            "page_size": page_size or None, "sort_by": sort_by or None, "max_features": max_features or None, "accept_over_cap": accept_over_cap,
@@ -846,6 +849,11 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
                     "provider": rep.get("provider"), "minutes": rep.get("minutes"), "origins": len(origins), "batches": rep["batches"],
                     "skipped": rep.get("skipped"), "attribution": rep.get("attribution"),
                     "bbox": [round(v, 6) for v in gdf.total_bounds.tolist()] if len(gdf) else None, "findings": rep["findings"]}
+        if gtfs_feed and re.match(r"(?i)^[a-z][a-z0-9+.-]*://", gtfs_feed.strip()):
+            # 5.24.5 (run 13, item 38): an address was taken for a file name and refused as "not a GTFS zip or folder"
+            return {"ok": False, "error_kind": "usage", "findings": [{"id": "MAP-GTFS-004", "severity": "BLOCK", "message":
+                    "gtfs_feed is a file on this computer, not an address: add the feed as a source (source_add from_url=..., then source_test), "
+                    "fetch it with ref_fetch, and pass the .gtfs.zip the fetch keeps beside its cache", "detail": gtfs_feed}]}
         gdf, rep = iso.run(origins, mode, minutes, prov, terms_acknowledged=bool(terms_acknowledged), valhalla_url=valhalla_url or None, credential=credential or None,
                            gtfs_path=Path(gtfs_feed).expanduser() if gtfs_feed else None, date=_dt.date.fromisoformat(date) if date else None, depart=depart,
                            window=int(window), step=int(step), dissolve=bool(dissolve), nested=bool(nested), http=http, transport=transport, resolver=RESOLVER, store=store)
