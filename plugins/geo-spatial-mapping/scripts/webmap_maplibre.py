@@ -754,6 +754,21 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
 CLUSTER_CLASSES_MAX = 8                 # 5.20.0: a classed point layer's clusters are coloured by class up to this many class colours
 
 
+def class_cluster_sources(src: dict, cluster: dict) -> list[tuple[dict, dict]]:
+    """5.24.4 (run 11, item 32.14): one clustered GeoJSON source per class colour of a point layer (the layer's data, filtered to the points of
+    that class by `_c`), each with the cluster settings of its one class. -> [(source, cluster)], in the classes' order."""
+    out = []
+    cls_ = cluster.get("classes") or []
+    for i, c in enumerate(cls_):
+        one = {**cluster, "classes": [c]}
+        if i < len(cls_) - 1:
+            flt = ["==", ["coalesce", ["get", "_c"], ""], c["color"]]
+        else:                                   # the last class also takes a point whose colour is no class's (a dimmed one): none is lost
+            flt = ["!", ["in", ["coalesce", ["get", "_c"], ""], ["literal", [x["color"] for x in cls_[:-1]]]]]
+        out.append(({**src, "filter": flt, "clusterProperties": cluster_properties([c])}, one))
+    return out
+
+
 def cluster_properties(classes: list[dict]) -> dict:
     """5.20.0: MapLibre clusterProperties counting each class colour of a GeoJSON point layer (c0, c1, ...)."""
     return {f"c{i}": ["+", ["case", ["==", ["get", "_c"], c["color"]], 1, 0]] for i, c in enumerate(classes)}
@@ -1012,6 +1027,16 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
             elif clusters.get(d["id"]):
                 c = clusters[d["id"]]
                 src.update({"cluster": True, "clusterRadius": CLUSTER_RADIUS_PX, "clusterMaxZoom": max(0, int(c["points_zoom"]) - 1)})
+                if len(c.get("classes") or []) > 1:
+                    # 5.24.4 (run 11, item 32.14): MapLibre's own clustering gathered in-zone and outside points into one cluster; each class
+                    # is now a clustered source of its own (the same data, filtered to the class), so a cluster holds one class only
+                    for i, (k_src, k_c) in enumerate(class_cluster_sources(src, c)):
+                        sources[f"{sid}--k{i}"] = k_src
+                        b, s = data_layers(d, f"{sid}--k{i}", None, t, visible=d["visible"], cluster=k_c, label_field=label_fields.get(d["id"]),
+                                           label_zoom=label_zoom, tiled=None)
+                        layers += [{**x, "id": f"{x['id']}--k{i}"} for x in b]
+                        syms += [{**x, "id": f"{x['id']}--k{i}"} for x in s]
+                    continue
                 if c.get("classes"):                  # 5.20.0: each class counted in every cluster, so a cluster takes its points' colour
                     src["clusterProperties"] = cluster_properties(c["classes"])
             sources[sid] = src

@@ -358,6 +358,22 @@ def which_how_many(title: str, said: str) -> str | None:
     return None
 
 
+PAGE_WORDS = re.compile(r"\b(swipe|slider|click|clicks|tap|taps|toggle|toggles|hover|drag|pop-?ups?|zoom in|zoom out|scroll)\b", re.I)
+
+
+def page_words(title: str | None, subtitle: str | None) -> list[dict]:
+    """5.24.4 (run 11, item 33.14): a video made from a web job's MapSpec carried the page's subtitle ("... under a swipe"), which a video
+    never shows. MAP-TEXT-015 (WARN) names the words a video or a print map cannot do."""
+    out = []
+    for el, txt in (("title", title), ("subtitle", subtitle)):
+        hits = sorted({m.group(0).lower() for m in PAGE_WORDS.finditer(str(txt or ""))})
+        if hits:
+            out.append(_f("MAP-TEXT-015", "WARN", f"the {el} speaks of the web page ({', '.join(repr(h) for h in hits)}), which a video does not have",
+                          str(txt), f"write the {el} for the video: gmap.py set elements.title.{'text' if el == 'title' else 'subtitle'}=\"...\" on its job",
+                          el))
+    return out
+
+
 def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None, legend_titles: list[str] | None = None,
          table_title: str | None = None, source: str | None = None, message: str | None = None) -> list[dict]:
     """MAP-TEXT findings for the map's text. Never BLOCK (D3)."""

@@ -908,6 +908,36 @@ def place_names(pic, sources: list[tuple[list[dict], float]], win: tuple, table=
 
 
 # ---------------------------------------------------------------------------------------------------------------- one frame
+RENDERS_HELD = 3            # 5.24.4 (run 11, item 32.12): decoded renders kept in memory at once (a blend takes two, the next stop a third)
+
+
+class RenderCache:
+    """5.24.4 (run 11, item 32.12): the camera's renders, decoded when a frame needs one and let go of when RENDERS_HELD others are newer.
+    Every render was held decoded for the whole tour: with an aerial picture under the data (NAIP over Houston) the stops, the wide
+    picture and the renders between were each tens of megapixels, and the tour was killed at 8 GB, even at --draft."""
+
+    def __init__(self, paths: list, held: int = RENDERS_HELD):
+        self.paths, self.held = [str(p) for p in paths], max(1, int(held))
+        self._open: dict = {}
+        self.loads = 0
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def __getitem__(self, i: int):
+        from PIL import Image
+        if i in self._open:
+            img = self._open.pop(i)
+        else:
+            with Image.open(self.paths[i]) as im:
+                img = im.convert("RGB")
+            self.loads += 1
+            while len(self._open) >= self.held:
+                self._open.pop(next(iter(self._open)))       # the one used longest ago
+        self._open[i] = img
+        return img
+
+
 def crop(img, rec: dict, win: tuple, size: tuple):
     """The part of a render's map area that shows `win`, scaled to `size` (subpixel exact: an affine transform, not a rounded crop)."""
     from PIL import Image
@@ -1194,7 +1224,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         if more_l:
             fs.append(finding("MAP-LIC-014", "INFO", "the tour's footer credits the data the stops drew that its first view does not show "
                                                      f"({', '.join(r['id'] for r in more_l)})"))
-    imgs = [Image.open(r["png"]).convert("RGB") for r in recs]
+    imgs = RenderCache([r["png"] for r in recs])       # 5.24.4 (run 11, item 32.12): at most RENDERS_HELD decoded at once
     style0 = getattr(plan0, "style", None)
     font = _font(600, style0, "title")                # the captions and the pins' figures: the video's headline words, in the title's face
     font_r = _font(400, style0, "body")

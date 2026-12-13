@@ -130,6 +130,16 @@ def shared_stretch(files: list[Path], band: int = 1) -> dict | None:
     return {"vmin": min(lo), "vmax": max(hi)}
 
 
+def _pictures(files: list[Path]) -> bool:
+    """Every file of the series a colour picture (map_raster.is_colour_picture)."""
+    import map_raster as mr
+    import raster_io as rio
+    try:
+        return bool(files) and all(mr.is_colour_picture(rio.open_info(str(f))) for f in files)
+    except Exception:  # noqa: BLE001 - a file that cannot be read is said when its frame is drawn
+        return False
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "frame"
 
@@ -145,7 +155,11 @@ def build(spec_path, frames, out_dir, *, labels: list[str] | None = None, layer:
     notes = [f"series: {len(files)} raster files, ordered and labelled by {how}"]
     r = dict(ly0.get("raster") or {})
     shared = None
-    if str(r.get("ramp") or "sequential") in ("sequential", "diverging") and r.get("vmin") is None and r.get("vmax") is None and not r.get("classes"):
+    picture = bool(r.get("rgb")) or _pictures(files)
+    if picture:
+        # 5.24.4 (run 11, item 33.13): true-colour frames are pictures: drawn red, green and blue as they are, no stretch and no legend
+        notes.append("series: colour pictures (red, green and blue bands): every frame drawn as it is, with no stretch and no legend")
+    elif str(r.get("ramp") or "sequential") in ("sequential", "diverging") and r.get("vmin") is None and r.get("vmax") is None and not r.get("classes"):
         shared = shared_stretch(files, int(r.get("band") or 1))
         if shared:
             notes.append(f"series: one stretch for every frame, {shared['vmin']:.4g} to {shared['vmax']:.4g} (the 2nd to 98th percentile over all the files)")
@@ -166,6 +180,8 @@ def build(spec_path, frames, out_dir, *, labels: list[str] | None = None, layer:
         rr.pop("path", None)
         if shared:
             rr.update(shared)
+        if picture and rr.get("rgb") is None:
+            rr["rgb"] = True
         if rr or "raster" in ly:
             ly["raster"] = rr
         s["id"] = f"{base.get('id', 'map')}-{_slug(lab)}"
@@ -262,7 +278,7 @@ def main(argv=None) -> int:
     ap.add_argument("--layer")
     ap.add_argument("--sizes", default="auto")
     ap.add_argument("--formats", default="gif,mp4")
-    ap.add_argument("--hold", type=float, default=1.0)
+    ap.add_argument("--hold", type=float, help="seconds a frame is held (5.24.4, run 11 item 33.14: by default each frame holds so the run is about 30 s)")
     ap.add_argument("--last-hold", type=float, default=3.0)
     ap.add_argument("--fade", type=float, default=0.0)
     ap.add_argument("--brand")

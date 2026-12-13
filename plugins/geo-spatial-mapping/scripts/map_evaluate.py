@@ -994,7 +994,16 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
         try:
             from playwright.sync_api import sync_playwright
         except Exception:  # noqa: BLE001
-            return [], [finding("MAP-EVAL-009", "WARN", f"{main.name}: Chromium (Playwright) is not available, so the web map's views cannot be taken")]
+            kept = kept_views(main)
+            if kept:                                   # 5.24.4 (run 11, item 31.17): the views another session took of this very page
+                for v in kept:
+                    with Image.open(v["path"]) as im:
+                        add(im.copy(), v["label"], view=v.get("view"), taken_elsewhere=True)
+                return frames, fs + [finding("MAP-EVAL-009", "INFO", f"{main.name}: no Chromium here; the views were taken in another session "
+                                                                      f"for this exact page ({main.stem}.views, its SHA-256 checked)")]
+            return [], [finding("MAP-EVAL-009", "WARN", f"{main.name}: Chromium (Playwright) is not available, so the web map's views cannot be taken; "
+                                                        f"take them where Chromium is (the cloud workspace): map_evaluate.py views {main.name}, then bring the "
+                                                        f"{main.stem}.views folder back beside the page")]
         try:
             with sync_playwright() as pw:
                 b = pw.chromium.launch()
@@ -1016,6 +1025,51 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
         except Exception as ex:  # noqa: BLE001
             return frames, fs + [finding("MAP-EVAL-009", "WARN", f"{main.name}: the web map could not be opened in Chromium ({type(ex).__name__}: {str(ex)[:120]})")]
     return frames, fs
+
+
+def views_dir(page: Path) -> Path:
+    return Path(page).with_name(Path(page).stem + ".views")
+
+
+def _sha_file(p: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def take_views(page: Path) -> dict:
+    """5.24.4 (run 11, item 31.17): a web page's views taken where Chromium is (the cloud workspace) and kept beside the page as
+    <stem>.views/ (the pictures and views.json, bound to the page by its SHA-256), so a shell with no Chromium grades the page from them."""
+    page = Path(page)
+    d = views_dir(page)
+    frames, fs = frames_for({"kind": "web", "main": str(page)}, d)
+    if not frames or any(f.get("taken_elsewhere") for f in frames):
+        raise EvalError("; ".join(str(f.get("message")) for f in fs) or "no view was taken", "MAP-EVAL-009")
+    man = {"page": page.name, "page_sha256": _sha_file(page), "taken_at": now(),
+           "views": [{"file": f["file"], "label": f["label"], "view": f.get("view")} for f in frames]}
+    (d / "views.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+    return {"folder": str(d), "views": len(frames), "page_sha256": man["page_sha256"]}
+
+
+def kept_views(page: Path) -> list[dict] | None:
+    """The views kept beside the page (take_views), when they were taken of this very page; None otherwise (a changed page is taken again)."""
+    d = views_dir(page)
+    try:
+        man = json.loads((d / "views.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if man.get("page_sha256") != _sha_file(Path(page)):
+        return None
+    out = []
+    for v in man.get("views") or []:
+        p = d / Path(str(v.get("file") or "")).name
+        if not p.is_file():
+            return None
+        out.append({"path": p, "label": str(v.get("label") or "a view"), "view": v.get("view")})
+    return out or None
 
 
 # ---------------------------------------------------------------------------------------------------------------- measurements (M-01 to M-12)
@@ -2966,7 +3020,7 @@ def gate_verdict(run: str | Path) -> dict:
 # ---------------------------------------------------------------------------------------------------------------- CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("op", choices=["status", "save", "record", "measure", "trend", "anchors", "review", "export", "import", "tracker", "scoring-page"])
+    ap.add_argument("op", choices=["status", "save", "record", "measure", "trend", "anchors", "review", "export", "import", "tracker", "scoring-page", "views"])
     ap.add_argument("--root", help="4.2.0, scoring-page: the folder the anchor set's files are in, when it is not where the set says")
     ap.add_argument("--since", help="4.2.0, export: the history lines from this date (YYYY-MM-DD) on")
     ap.add_argument("--sync", action="store_true", help="4.2.0, anchors: bring the owner's score sheet in step with the anchor set (no comparison)")
@@ -2981,6 +3035,12 @@ def main(argv=None) -> int:
     ap.add_argument("--days", type=int)
     a = ap.parse_args(argv)
     try:
+        if a.op == "views":                                 # 5.24.4 (item 31.17): take a page's views here for a shell without Chromium
+            if not a.file:
+                print("map_evaluate: views needs the page (an .html file)", file=sys.stderr)
+                return gc.EXIT_USAGE
+            print(json.dumps(take_views(Path(a.file)), indent=1))
+            return gc.EXIT_OK
         if a.op in ("status", "save", "record"):
             if not a.run:
                 print("map_evaluate: --run DIR is needed (the run folder the pipeline printed)", file=sys.stderr)

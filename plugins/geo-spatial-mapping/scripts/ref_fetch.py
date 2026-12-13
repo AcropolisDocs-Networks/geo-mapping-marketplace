@@ -39,6 +39,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -925,6 +926,34 @@ def read_wof_sqlite(path: Path, placetype: str | None, bbox=None):
                  + (f"; {len(rows) - len(gdf)} without a readable geometry skipped" if len(rows) > len(gdf) else "")]
 
 
+UNPACK_BUDGET_S = 140.0        # 5.24.4 (run 11, item 32.1): one call unpacks for at most this long (the device shell ends a call at 180 s)
+
+
+def unpack_resumable(z, info, part: Path, budget_s: float | None = None) -> tuple[bool, int]:
+    """5.24.4 (run 11, item 32.1): the Texas structures GeoPackage (2.5 GB zipped, 10 GB unpacked) was unpacked from the start on every
+    180 s call and never finished on the device shell. The member is written to `part` for a bounded time and kept; the next call skips what
+    `part` already holds (decompressing it without writing, the fast part) and goes on. -> (done, bytes in part)."""
+    import time as _t
+    budget = float(budget_s if budget_s is not None else os.environ.get("GMAP_UNPACK_BUDGET_S") or UNPACK_BUDGET_S)
+    have = part.stat().st_size if part.is_file() else 0
+    if have > info.file_size:
+        part.unlink()
+        have = 0
+    t0 = _t.monotonic()
+    with z.open(info) as zs, open(part, "ab") as out_f:
+        if have:
+            zs.seek(have)
+        while True:
+            chunk = zs.read(1 << 22)
+            if not chunk:
+                break
+            out_f.write(chunk)
+            have += len(chunk)
+            if _t.monotonic() - t0 > budget and have < info.file_size:
+                return False, have
+    return have == info.file_size, have
+
+
 def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = None, layer: str | None = None) -> tuple[object, list[str]]:
     """A file the person supplied for a user-supplied entry, read by the entry's declared layout (or by geo_io when it declares none); a box
     keeps what intersects it (with `delivery.quadkey_column`, a Parquet is first cut to the quadkeys over the box, so the world is not parsed)."""
@@ -1005,12 +1034,14 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
                                                      f"{free / 1e9:.1f} GB free: put the zip on a disk with room (the project's folder) and read it "
                                                      "there, or unzip it yourself and give the .gpkg", gc.EXIT_REFUSED)
                                 try:
-                                    with z.open(inner[0]) as zs, open(part, "wb") as out_f:
-                                        shutil.copyfileobj(zs, out_f, 1 << 22)
+                                    done, got = unpack_resumable(z, inner[0], part)
                                 except OSError as err:
                                     with contextlib.suppress(OSError):
                                         part.unlink()
                                     raise FetchError(f"{inner[0].filename} could not be unpacked beside the zip ({err})", gc.EXIT_REFUSED) from err
+                                if not done:
+                                    raise FetchError(f"{inner[0].filename}: {got / 1e9:,.2f} of {inner[0].file_size / 1e9:,.2f} GB unpacked and kept; run the "
+                                                     "same read again to continue (each call unpacks for a bounded time)", gc.EXIT_SERVICE)
                                 part.replace(dest)
                                 notes.append(f"unpacked {inner[0].filename} ({inner[0].file_size / 1e6:,.0f} MB) beside the zip, once")
                             path, suffix = dest, ".gpkg"
@@ -1085,6 +1116,9 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         raise FetchError(f"{entry['id']} is delivered as {(entry.get('delivery') or {}).get('mode')}, not by fetch", gc.EXIT_USAGE)
     if (entry.get("delivery") or {}).get("route"):       # 5.22.0: a large open file's own route (fetch_routes.py)
         return fetch_route(entry, variant=variant, refresh=refresh, http=http)
+    if (entry.get("delivery") or {}).get("window"):      # 5.24.4 (run 11, item 32.2): its source.url is a web page, never the data
+        raise FetchError(f"{entry['id']} is read for a window, never downloaded whole: ref_fetch with bbox=W,S,E,N, or window_read.py read "
+                         f"{entry['id']} --bbox=W,S,E,N, or a MapSpec layer (source: {{type: ref, id: {entry['id']}}})", gc.EXIT_USAGE)
     import licence_ack as la                               # 3.7.0 (C7): a third party's licence is asked before its data is fetched
     if la.required(entry) and la.current(la.key_for(entry, variant)) is None:
         raise FetchError(f"MAP-LIC-018: {la.refusal(entry, variant=variant)}", gc.EXIT_REFUSED, "MAP-LIC-018")

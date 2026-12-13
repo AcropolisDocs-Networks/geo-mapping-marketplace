@@ -786,7 +786,7 @@ def main(argv=None) -> int:
     ap.add_argument("--formats", help="pdf,png for --svg (the default); gif,mp4 for --animate (the default)")
     ap.add_argument("--dpi", type=float, default=300)
     ap.add_argument("--sizes", default="square,slide", help="--animate: square (1080 x 1080), portrait (1080 x 1350) and/or slide (1920 x 1080); 5.22.0: auto, the one that fits the map's box")
-    ap.add_argument("--hold", type=float, default=1.0, help="--animate: seconds each period stays on screen")
+    ap.add_argument("--hold", type=float, help="--animate: seconds each period stays on screen (5.24.4: by default the run is about 30 s)")
     ap.add_argument("--last-hold", type=float, default=3.0, help="--animate: seconds the last period stays")
     ap.add_argument("--brand")
     ap.add_argument("--jobs", default="auto", help="5.9.0, --animate: frames drawn at once (worker processes), or auto")

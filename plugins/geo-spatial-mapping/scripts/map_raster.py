@@ -900,6 +900,13 @@ def _source_path(plan, l, win, shape=(512, 512)) -> tuple[str, dict | None, list
     raise RasterLayerError(f"layer '{l.id}': no raster source")
 
 
+def is_colour_picture(info: dict | None) -> bool:
+    """5.24.4 (run 11, item 33.13): a file whose first three bands say red, green and blue (photometric RGB, as imagery.py writes a true- or
+    false-colour composite) is a picture. A time-lapse of such files drew each frame as one band on the brand's ramp, with a 17-255 legend."""
+    ci = [str(c).lower() for c in (info or {}).get("colorinterp") or []]
+    return int((info or {}).get("bands") or 0) >= 3 and ci[:3] == ["red", "green", "blue"]
+
+
 def raster_layer(plan, l, win, shape) -> None:
     """`role: raster`: the window read at the export's pixel size, coloured on the brand's ramp, placed by its box; legend from the entries."""
     if (l.raster or {}).get("src") == "service":
@@ -937,7 +944,7 @@ def raster_layer(plan, l, win, shape) -> None:
     # no legend. Asked with raster: {rgb: true} (or [3, 2, 1]); taken for granted for imagery this build fetched and for an entry that says so.
     rgb = given.get("rgb", edef.get("rgb"))
     if rgb is None:
-        rgb = bool(fetch_rec and fetch_rec.get("product") in ("true-color", "false-color"))
+        rgb = bool(fetch_rec and fetch_rec.get("product") in ("true-color", "false-color")) or is_colour_picture(info)
     picture = bool(rgb) and int(info.get("bands") or 0) >= 3
     if rgb and not picture:
         raise RasterLayerError(f"layer '{l.id}': raster.rgb needs a file with three bands; {Path(path).name} has {info.get('bands')}")

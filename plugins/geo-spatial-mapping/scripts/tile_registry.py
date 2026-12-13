@@ -138,6 +138,15 @@ def strip_key(template: str) -> str:
     return base + ("?" + "&".join(keep) if keep else "")
 
 
+KEY_STANDIN = "GMAPKEYPENDING"
+
+
+def key_placeholder(cname: str) -> str:
+    """5.24.4 (item 31.16): the stand-in a shell-built page carries for a browser key the data server writes in (letters, digits, _ only)."""
+    import re as _re
+    return f"{KEY_STANDIN}_{_re.sub(r'[^A-Za-z0-9]', '_', str(cname))}_"
+
+
 def resolve(provider: str, entries: list[dict], *, style: str | None = None, audience: str = "external", env=None, engine: str = "leaflet",
             terms_acknowledged: bool = False, source: str | None = None, base_dir=None, purpose: str = "web", creds=None, time: str | None = None) -> dict:
     """Returns {ok, mode: 'tiles'|'vector'|'vector-file'|'bundled', findings, ...}. mode 'bundled' with ok True means a fallback was made; ok
@@ -289,6 +298,15 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
                 out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')}'s key {cname} could not be read here ({unreadable[0]}), so the bundled "
                                                f"basemap is used. Check it with /{cr._prefix()}:map-credentials check {cname}", name))
                 return out
+            if not key and gc.ephemeral_home() and purpose == "web" and os.environ.get("GMAP_KEYS_FROM_SERVER") == "1":
+                # 5.24.4 (run 11, item 31.16): a page built in a shell that cannot read the person's keys carries a stand-in in its tile
+                # address; the data server on their computer, which can, writes the browser-class key in its place (webmap_keys) and
+                # refuses a secret-class one. Nothing of the key passes through this shell, the chat or a log.
+                key = key_placeholder(cname)
+                out["key_pending"] = cname
+                out["findings"].append(finding("MAP-WEB-015", "WARN", f"the page's {e.get('title')} tiles wait for your {cname} key: this shell cannot read it, so "
+                                               "the tile address holds a stand-in. Ask the data server to write the key in: the webmap_keys tool with "
+                                               "page=<the page>. Until then the page draws no tiles", name))
             if not key and gc.ephemeral_home():
                 # 5.21.1 (item 13): in a Cowork VM the person's keys stay with the data server on their computer; this shell cannot read
                 # them, so "none is registered" was wrong (credentials_status listed mapbox as ready). A page needs a browser-class key.

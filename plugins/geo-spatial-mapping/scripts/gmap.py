@@ -666,6 +666,12 @@ def cmd_brief(a) -> int:
                 needs.append({"theme": slug(n, 32), "asked_as": n, "status": "open", "free": True})
         elif name not in [x["theme"] for x in needs]:
             needs.append({"theme": name, "asked_as": n, "status": "open"})
+        elif n in (a.need or []) and slug(n, 32) != name and not any(x.get("asked_as") == n for x in needs) \
+                and any(x["theme"] == name and x.get("asked_as") in (a.need or []) for x in needs):
+            # 5.24.4 (run 11, item 32.6): --need streams --need watersheds: two of the person's words for one theme are two needs
+            key = f"{name}-{slug(n, 24)}"
+            if key not in [x["theme"] for x in needs]:
+                needs.append({"theme": key, "of": name, "asked_as": n, "status": "open"})
     jid = job_id_for(a.id, brief)
     if (job_dir(jid) / "job.json").is_file() and not a.replace:
         raise JobError(f"a job '{jid}' is already here: gmap.py status shows it; --update changes its words and keeps its choices, "
@@ -772,7 +778,7 @@ def rank_candidates(job: dict, cands: list[dict], need: dict | None = None) -> l
     linked = (job.get("where") or {}).get("computer") == "linked" or not (job.get("where") or {}).get("cloud")
     # 5.22.0 (run day 4, items 10 and 11): the need's own words pick the kind (towns, summits, rivers), and a source that covers only some of
     # the window's countries goes down the sheet
-    pref = themes.prefer_for(need["theme"], need.get("asked_as"), job["brief"].get("message")) if need else []
+    pref = themes.prefer_for(need.get("of") or need["theme"], need.get("asked_as"), job["brief"].get("message")) if need else []
     return themes.rank(cands, ents, job.get("geography"), themes.tier_of_span(km), job.get("keys_ready"), linked, prefer=pref,
                        countries=job_countries(job) if bb else None)
 
@@ -845,7 +851,7 @@ def cmd_sources(a) -> int:
             L += ["", f"Need: {n['asked_as']}  (not a theme of the library)" + (f"  taken: {n['chosen']}" if n.get("chosen") else "")]
             L += catalog_lines(job, n, {})
             continue
-        s = themes.show(n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1)
+        s = themes.show(n.get("of") or n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1)
         s["candidates"] = rank_candidates(job, s["candidates"], n)  # 5.20.0 (audit A6): best first, the first one the default
         if a.count:                                       # 5.20.0 (run day 2, item 4): every candidate, counted or said why not
             for c in s["candidates"]:
@@ -1293,8 +1299,22 @@ def _need_one(a, theme: str) -> int:
         raise JobError(f"no theme '{a.theme}' (python3 scripts/themes.py list)")
     e = next((x for x in job["enrich"] if x["theme"] == name), None)
     if a.op == "add":
-        if not any(n["theme"] == name for n in job["needs"]):
+        have = next((n for n in job["needs"] if n["theme"] == name), None)
+        if have is None:
             job["needs"].append({"theme": name, "asked_as": a.theme, "status": "open", "added": True})   # 5.20.0: counted by the road
+        elif a.theme not in (name, have.get("asked_as")) and slug(a.theme, 32) != name:
+            # 5.24.4 (run 11, item 32.6): `need add streams watersheds` both read as 'water' and the second was lost, so NHD, WBD and TIGER
+            # could not all be taken for one map. A second word for a theme already needed is a need of its own, taken from the same sheet
+            key = f"{name}-{slug(a.theme, 24)}"
+            if not any(n["theme"] == key for n in job["needs"]):
+                job["needs"].append({"theme": key, "of": name, "asked_as": a.theme, "status": "open", "added": True})
+                if e:
+                    e["answer"] = "accepted"
+                log(job, "sources", f"need added: {key} (a second '{name}' need)")
+                save(job)
+                out([f"need added: {key}, a second '{name}' need in your words ('{a.theme}'); gmap.py sources lists the {name} sheet for it, and "
+                     f"gmap.py choose {key} <entry> takes its own source"])
+                return gc.EXIT_OK
         if e:
             e["answer"] = "accepted"
         log(job, "sources", f"need added: {name}")
@@ -1330,7 +1350,7 @@ def _one_choice_serves(job: dict) -> list[str]:
     except Exception:  # noqa: BLE001
         return said
     for n in job["needs"]:
-        other = SERVES_BOTH.get(n["theme"])
+        other = SERVES_BOTH.get(n.get("of") or n["theme"])
         if n.get("status") != "chosen" or not other:
             continue
         o = next((x for x in job["needs"] if x["theme"] == other and x.get("status") not in ("chosen", "declined")), None)
@@ -1646,7 +1666,7 @@ def data_plan(job: dict) -> list[dict]:
             if tool.startswith("osm_fetch"):                # 5.20.0 (run day 2, item 4): the theme's own tags (places-names: natural=peak, natural=glacier)
                 try:
                     import themes
-                    tg = themes.osm_tags(n["theme"], asked=n.get("asked_as"))
+                    tg = themes.osm_tags(n.get("of") or n["theme"], asked=n.get("asked_as"))
                 except Exception:  # noqa: BLE001
                     tg = []
                 tags_ = f", tags={';'.join(tg)}" if tg else ""
@@ -2935,7 +2955,7 @@ def _served_by_adopted(job: dict, spec: dict, base: Path) -> list[str]:
     for n in job["needs"]:
         if n.get("status") in ("chosen", "declined", "served"):
             continue
-        ents = [str(x).removeprefix("ref.") for x in ((tdoc.get("themes") or {}).get(n["theme"]) or {}).get("entries") or []]
+        ents = [str(x).removeprefix("ref.") for x in ((tdoc.get("themes") or {}).get(n.get("of") or n["theme"]) or {}).get("entries") or []]
         hit = next((lid for eid, lid in refs.items() if eid in ents), None)
         if hit is None:
             hit = next((paths[compose_rules.norm(d["path"])] for d in job.get("data") or []

@@ -192,7 +192,7 @@ values:
   # a video's timing. A builder's own argument (--hold, --fps) wins; these are what it means when it is not given.
   video:
     fps: 25
-    hold_s: 1.0                      # a period of a time-lapse
+    hold_s: 1.0                      # a period of a time-lapse: its shortest hold (5.24.4: with no --hold the run is about 30 s)
     last_hold_s: 3.0                 # its last period
     fade_s: 0.0                      # the dissolve between two periods of a time-lapse (0: a cut)
     events_fade_s: 0.8               # the cross-fade between periods of an events video

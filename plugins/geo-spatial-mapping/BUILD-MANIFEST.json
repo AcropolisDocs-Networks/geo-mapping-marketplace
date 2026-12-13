@@ -1,8 +1,8 @@
 {
   "profile": "acropolisdocs",
   "plugin_name": "geo-spatial-mapping",
-  "version": "5.24.3",
-  "distribution_filename": "geo-spatial-mapping_v5.24.3.plugin",
+  "version": "5.24.4",
+  "distribution_filename": "geo-spatial-mapping_v5.24.4.plugin",
   "default_content_brand": "acropolisdocs",
   "house_brand": "acropolisdocs",
   "brands_bundled": [
@@ -17,13 +17,13 @@
       "tokens_sha256": "21bfb9557ad46220312062321307a6dfc857032210cacb71ba0f9d7266bb707d"
     }
   ],
-  "source_commit": "0a1a9c1ad494c1087b9508b1b01a2d9fe1d05b79",
-  "content_digest": "d7a5999636d189b42c9a038b9f43afeb06445fbb49512ea7fe025e61cc5f9124",
+  "source_commit": "9b3afe6bb568a2da6ed54cc6acea130c8686001a",
+  "content_digest": "7d7b504bfd54259e553b0063155a469cc76d1f242dac4400d2e0ab1b2eb36139",
   "file_count": 928,
   "library_digest": "d5254903ca99680948c71399709cc415fc900c5e13d1f30364b1f9796ca06b12",
   "library_version": "2026.12.10",
-  "mcp_digest": "9a84fe4a07454c7c85a85a3be00b329eb9d3304e25c2c00859c45a891fcbfba8",
-  "built_at_utc": "2026-12-13T05:28:06Z",
+  "mcp_digest": "c8ccf91daf071fbfc58d73b6425129f5e112602be2d9ef8da47a6b02ab8e9d8c",
+  "built_at_utc": "2026-12-13T10:03:52Z",
   "profile_snapshot": {
     "profile": "acropolisdocs",
     "plugin_name": "geo-spatial-mapping",

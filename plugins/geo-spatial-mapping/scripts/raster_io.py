@@ -167,6 +167,59 @@ def _bounds_ok(b):
     return x0, y0, x1, y1
 
 
+DECIMATE_MIN_PIXELS = 16_000_000      # 5.24.4 (run 10, item 30.12): a raster this large with no overviews is read through a decimated copy
+_DECIMATED: dict = {}
+
+
+def _decimate_dir() -> Path:
+    import os
+    import tempfile
+    d = Path(os.environ.get("GMAP_RASTER_CACHE") or (Path(tempfile.gettempdir()) / "geo-mapping-raster-levels"))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def decimated_copy(path, level: int, how: str = "average") -> Path:
+    """5.24.4 (run 10, item 30.12): a 5 m LiDAR raster with no overviews was warped from every one of its cells for each render of a camera
+    tour (a draft ran past 175 s on the device shell). The file read once at 1/`level` of its cells (each output cell the mean of the
+    level x level cells under it; `how` mode for classes), written beside the temp folder as a tiled GeoTIFF and kept for the process and later calls, keyed by the
+    file's path, size, time and the level. The source file is never changed."""
+    rasterio = _rasterio()
+    from rasterio.enums import Resampling
+    from rasterio.windows import Window
+    import hashlib
+    p = Path(path).resolve()
+    st = p.stat()
+    key = hashlib.sha256(f"{p}|{st.st_size}|{st.st_mtime_ns}|{int(level)}|{how}".encode()).hexdigest()[:20]
+    if key in _DECIMATED and Path(_DECIMATED[key]).is_file():
+        return Path(_DECIMATED[key])
+    out = _decimate_dir() / f"{p.stem[:40]}-x{int(level)}-{key}.tif"
+    if out.is_file() and out.stat().st_size > 0:
+        _DECIMATED[key] = str(out)
+        return out
+    tmp = out.with_suffix(".part.tif")
+    with rasterio.open(p) as src:
+        L = int(level)
+        W, H = max(1, src.width // L), max(1, src.height // L)
+        prof = {"driver": "GTiff", "width": W, "height": H, "count": src.count, "dtype": src.dtypes[0], "crs": src.crs,
+                "transform": src.transform * src.transform.scale(src.width / W, src.height / H), "nodata": src.nodata,
+                "tiled": True, "blockxsize": 256, "blockysize": 256, "compress": "deflate"}
+        rows = max(1, (64 * 1024 * 1024) // max(1, src.width * src.count * np.dtype(src.dtypes[0]).itemsize * L))     # about 64 MB of source a strip
+        with rasterio.open(tmp, "w", **prof) as dst:
+            r = 0
+            while r < H:
+                n = min(rows, H - r)
+                sw = Window(0, r * L, src.width, min(src.height - r * L, n * L))
+                data = src.read(window=sw, out_shape=(src.count, n, W), resampling=getattr(Resampling, how), masked=src.nodata is not None)
+                if np.ma.isMaskedArray(data):
+                    data = data.filled(src.nodata)
+                dst.write(data, window=Window(0, r, W, n))
+                r += n
+    tmp.replace(out)
+    _DECIMATED[key] = str(out)
+    return out
+
+
 def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int = MAX_PX_DEFAULT, band=1, resampling: str = "bilinear",
                 nodata=None) -> Grid:
     """The part of the raster inside `bounds` (in `crs`), reprojected to `crs` through a WarpedVRT, as a masked array with its transform.
@@ -182,6 +235,7 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
     rs = _resampling(resampling)
     p = Path(path)
     bands = [int(band)] if isinstance(band, (int, np.integer)) else [int(b) for b in band]
+    decimated, meta_from = None, {}
     with rasterio.open(p) as src:
         if src.crs is None:
             raise RasterError(f"{p.name} has no CRS; say which it uses first (gdal_edit -a_srs, or raster_io.assign)")
@@ -202,6 +256,15 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
                 w, h = max(1, int(round(w / k))), max(1, int(round(h / k)))
         if w * h > max_px * max_px * 4:
             raise RasterError(f"a {w} x {h} window is too large; lower out_shape or max_px")
+        k = min(win.width / max(w, 1), win.height / max(h, 1))
+        if k >= 4 and src.width * src.height >= DECIMATE_MIN_PIXELS and not any(src.overviews(b) for b in src.indexes):
+            level = 2 ** int(math.log2(k / 2))                               # still two source cells to each output cell
+            how = "mode" if str(resampling or "").lower() in ("nearest", "mode") else "average"     # classes stay classes
+            decimated = (level, decimated_copy(p, level, how), [float(abs(src.res[0])), float(abs(src.res[1]))])
+    if decimated:
+        meta_from = {"decimated_from": str(p), "level": decimated[0], "src_res": decimated[2], "path": str(p)}
+        p = decimated[1]
+    with rasterio.open(p) as src:
         t = from_bounds(x0, y0, x1, y1, w, h)
         if nd is None:                                                      # no nodata value: an alpha band marks what lies outside the source
             kw["add_alpha"] = True
@@ -216,7 +279,7 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
     if np.issubdtype(np.asarray(arr).dtype, np.floating):
         arr = np.ma.masked_invalid(arr)
     return Grid(arr, t, vcrs, (x0, y0, x1, y1), nd, {"path": str(p), "bands": bands, "resampling": (resampling or "bilinear"), "src_crs": crs_string(src.crs),
-                                                      "src_res": [float(abs(src.res[0])), float(abs(src.res[1]))], "out_shape": [h, w]})
+                                                      "src_res": [float(abs(src.res[0])), float(abs(src.res[1]))], "out_shape": [h, w], **meta_from})
 
 
 def sample(path, lonlats, crs_of_points: str = "EPSG:4326", band: int = 1, method: str = "bilinear"):

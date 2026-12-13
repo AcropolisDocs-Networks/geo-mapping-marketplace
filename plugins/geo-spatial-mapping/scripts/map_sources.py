@@ -292,7 +292,7 @@ def request_for(entry: dict, src: dict, bbox: tuple, profile: dict) -> dict:
     props = src.get("properties")
     props = [p.strip() for p in props.split(",")] if isinstance(props, str) else (list(props) if props else None)
     cap = int((profile.get("limits") or {}).get("max_total_features") or 200_000)
-    return sq.request_from({"profile": d["profile"], "protocol": d.get("protocol") or "arcgis", "layer": d["layer"], "cql_filter": src.get("where") or None,
+    return sq.request_from({"profile": d["profile"], "protocol": d.get("protocol") or "arcgis", "layer": d["layer"], "where": src.get("where") or None,
                             "bbox": [float(v) for v in bbox], "srs": "EPSG:4326", "properties": props, "max_features": cap})
 
 
@@ -330,7 +330,104 @@ def _mark_truncated(rp: Path, rec: dict, profile: dict, accept: str | None) -> d
     return rec
 
 
-def fetch(entry: dict, src: dict, bbox: tuple, *, refresh: bool = False, http=None) -> tuple[Path, bool]:
+SPLIT_DEPTH = 2              # 5.24.4 (run 11, item 32.3): a window the host will not answer is read as 2 x 2 boxes, each of those once more
+ID_FIELDS = ("objectid", "fid", "gml_id", "id", "globalid")
+
+
+def kept_containing(entry: dict, req: dict) -> Path | None:
+    """5.24.4 (run 11, item 32.3): a capture kept for the same entry, rev, layer, filter and fields whose box holds this one, complete (not
+    truncated): the map draws its window from it, and nothing is fetched. A rebuild whose window moved by the page's widening read again."""
+    root = cache_root()
+    if not root.is_dir():
+        return None
+    b = req.get("bbox") or []
+    if len(b) != 4:
+        return None
+    same = {k: req.get(k) for k in ("profile", "protocol", "layer", "cql_filter", "properties")}
+    best = None
+    for rp in root.glob(f"{slug(entry['id'])}-*/*/capture.json"):
+        try:
+            rec = json.loads(rp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        asked = rec.get("asked") or {}
+        lib = rec.get("library_kept") or {}
+        if lib.get("id") != entry["id"] or lib.get("rev") != entry.get("rev") or rec.get("truncated"):
+            continue
+        if any(asked.get(k) != v for k, v in same.items() if k not in ("profile",)):
+            continue
+        kb = asked.get("bbox") or []
+        if len(kb) != 4 or not (kb[0] <= b[0] and kb[1] <= b[1] and kb[2] >= b[2] and kb[3] >= b[3]):
+            continue
+        res = rec.get("result") or {}
+        if not res.get("path") or not (Path(res["path"]).is_file() or (rp.parent / Path(res["path"]).name).is_file()):
+            continue
+        area = (kb[2] - kb[0]) * (kb[3] - kb[1])
+        if best is None or area < best[0]:
+            best = (area, rp)
+    return best[1] if best else None
+
+
+def _quarters(b) -> list[tuple]:
+    x0, y0, x1, y1 = (float(v) for v in b)
+    cx, cy = round((x0 + x1) / 2, WINDOW_DECIMALS), round((y0 + y1) / 2, WINDOW_DECIMALS)
+    return [(x0, y0, cx, cy), (cx, y0, x1, cy), (x0, cy, cx, y1), (cx, cy, x1, y1)]
+
+
+def _fetch_split(entry: dict, src: dict, bbox: tuple, folder: Path, req: dict, why: str, *, refresh: bool, http, depth: int) -> tuple[Path, bool]:
+    """5.24.4 (run 11, item 32.3): the FEMA host reset a county-wide read (ConnectError, then 500) and the build fetched it again on every
+    try. The window is read as four boxes (each paged as usual, kept on its own, so a later try reads only the boxes still missing), and the
+    four are joined into one capture for the window, features on a box edge once."""
+    import geopandas as gpd
+    import pandas as pd
+    import geo_io
+    subs, cached_all = [], True
+    for q in _quarters(bbox):
+        rp, cached = fetch(entry, src, q, refresh=refresh, http=http, _depth=depth + 1)
+        subs.append(json.loads(rp.read_text(encoding="utf-8")) | {"_rp": str(rp)})
+        cached_all = cached_all and cached
+    frames = []
+    for s in subs:
+        res = s.get("result") or {}
+        p = Path(res.get("path") or "")
+        if not p.is_file():
+            p = Path(s["_rp"]).parent / p.name
+        if res.get("path") and p.is_file():
+            frames.append(geo_io.read(p).gdf)
+    g = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs=frames[0].crs) if frames else None
+    if g is not None and len(g):
+        idf = next((c for c in g.columns if str(c).lower() in ID_FIELDS), None)
+        if idf is not None:
+            g = g.drop_duplicates(subset=[idf]).reset_index(drop=True)
+        else:
+            g = g.loc[~g.geometry.to_wkb().duplicated()].reset_index(drop=True)
+    out = folder / "split"
+    out.mkdir(parents=True, exist_ok=True)
+    result = None
+    if g is not None and len(g):
+        dp = out / "joined.gpkg"
+        geo_io.gpkg_write(g, dp, layer="joined")
+        result = {"path": str(dp), "format": "gpkg", "sha256": hashlib.sha256(dp.read_bytes()).hexdigest(), "features": int(len(g)),
+                  "bbox": [float(v) for v in g.total_bounds], "crs": str(subs[0].get("result", {}).get("crs") or "EPSG:4326"),
+                  "fields": [c for c in g.columns if c != "geometry"]}
+    first = subs[0]
+    rec = {k: v for k, v in first.items() if not k.startswith("_")}
+    rec.update({"id": f"{first.get('id', 'capture')}-split", "asked": {**(first.get("asked") or {}), "bbox": list(bbox)},
+                "request": {**(first.get("request") or {}), "bbox": list(bbox)},
+                "hits_expected": sum(int(s.get("hits_expected") or 0) for s in subs) if all(s.get("hits_expected") is not None for s in subs) else None,
+                "received": sum(int(s.get("received") or 0) for s in subs), "truncated": any(s.get("truncated") for s in subs),
+                "pages": [p_ for s in subs for p_ in s.get("pages") or []], "calls": [c for s in subs for c in s.get("calls") or []],
+                "result": result, "findings": [f for s in subs for f in s.get("findings") or []],
+                "notes": [f"the host did not answer the read of the whole window ({why}); it was read as 4 boxes and joined, "
+                          f"{len(g) if g is not None else 0} feature(s), each once"] + [n for s in subs for n in s.get("notes") or []],
+                "split": {"boxes": [list(q) for q in _quarters(bbox)], "depth": depth + 1, "captures": [s["_rp"] for s in subs]},
+                "library_kept": {"id": entry["id"], "rev": entry.get("rev")}})
+    rp = out / "capture.json"
+    rp.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
+    return rp, cached_all
+
+
+def fetch(entry: dict, src: dict, bbox: tuple, *, refresh: bool = False, http=None, _depth: int = 0) -> tuple[Path, bool]:
     """(capture record path, came from the cache). Raises SourceError for a refusal, a service failure or a BLOCK finding."""
     import ogc_http as oh
     import service_query as sq
@@ -341,7 +438,10 @@ def fetch(entry: dict, src: dict, bbox: tuple, *, refresh: bool = False, http=No
         raise SourceError(f"library entry '{entry['id']}' names the service profile '{d['profile']}', which is neither shipped nor saved: {ex}", gc.EXIT_USAGE)
     except oh.Refusal as ex:
         raise SourceError(f"{ex.rule or 'MAP-SVC-019'} library entry '{entry['id']}': the profile '{d['profile']}' cannot be used by the plugin's client: {ex}", gc.EXIT_REFUSED)
-    req = request_for(entry, src, bbox, profile)
+    try:
+        req = request_for(entry, src, bbox, profile)
+    except oh.Refusal as ex:                             # 5.24.4 (item 32.4): a where the service cannot be sent is refused before any request
+        raise SourceError(f"{ex.rule or 'MAP-SVC-038'} library entry '{entry['id']}': source.where: {ex}", gc.EXIT_REFUSED)
     folder = cache_root() / f"{slug(entry['id'])}-{cache_key(entry, req)}"
     if not refresh:
         hit = cached_record(folder)
@@ -352,19 +452,28 @@ def fetch(entry: dict, src: dict, bbox: tuple, *, refresh: bool = False, http=No
                 rec.pop("accepted_incomplete", None)
                 _mark_truncated(hit, rec, profile, accept)
             return hit, True
+        held = kept_containing(entry, req) if _depth == 0 else None
+        if held is not None:                              # 5.24.4 (item 32.3): a kept read of a wider window serves this one
+            return held, True
     folder.mkdir(parents=True, exist_ok=True)
     try:
         r = sq.capture(http or make_http(profile), profile, req, outroot=folder, resume=not refresh)
     except oh.Refusal as ex:
         raise SourceError(f"{ex.rule or 'MAP-SVC-020'} library entry '{entry['id']}': {ex}", gc.EXIT_REFUSED)
     except oh.ServiceError as ex:
-        raise SourceError(f"{ex.rule or 'MAP-SVC-013'} library entry '{entry['id']}': the service did not answer the fetch for the map window: {ex}", gc.EXIT_SERVICE)
+        if _depth < SPLIT_DEPTH and (bbox[2] - bbox[0]) > 2 * 10 ** -WINDOW_DECIMALS and (bbox[3] - bbox[1]) > 2 * 10 ** -WINDOW_DECIMALS:
+            return _fetch_split(entry, src, tuple(bbox), folder, req, f"{ex.rule or 'MAP-SVC-013'}: {str(ex)[:120]}", refresh=refresh, http=http, depth=_depth)
+        raise SourceError(f"{ex.rule or 'MAP-SVC-013'} library entry '{entry['id']}': the service did not answer the fetch for the map window"
+                          + (f" (read as {4 ** _depth} boxes)" if _depth else "") + f": {ex}", gc.EXIT_SERVICE)
     rec = r.get("record")
     blocks = [f for f in r.get("findings") or [] if f.get("severity") == "BLOCK"]
     if rec is None:
         f0 = blocks[0] if blocks else {"id": "MAP-SVC-013", "message": "no capture was made"}
         raise SourceError(f"{f0['id']} library entry '{entry['id']}': {f0['message']}", gc.EXIT_LINT)
     rp = Path(r["record_path"])
+    if rec.get("result") and rec.get("library_kept") is None:   # 5.24.4 (item 32.3): which entry and rev this read was for, for a later window
+        rec["library_kept"] = {"id": entry["id"], "rev": entry.get("rev")}
+        rp.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
     if rec.get("hits_expected") is not None and (rec.get("received") or 0) < rec["hits_expected"]:
         rec = _mark_truncated(rp, rec, profile, src.get("accept_incomplete"))
     hard = [f for f in blocks if f.get("id") not in ("MAP-SVC-005", "MAP-SVC-012")]

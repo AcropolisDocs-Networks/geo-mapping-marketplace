@@ -606,7 +606,49 @@ def prefetch_union(entry_id: str, windows: list, src: dict | None = None, *, pad
         _UNION_PX["px"] = None
 
 
-def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=None) -> dict:
+def read_box(bounds) -> tuple:
+    """5.24.4 (run 11, item 33.7): the box a picture is read for and kept by: the window snapped outward to a step of about a two-hundredth
+    of its span (a power of ten in degrees). The PC could not reuse the cloud's reads: the key came from the drawn window, which differs by a
+    hair between a page and a print sheet of the same place; snapped, both name one read."""
+    import math as _m
+    W, S, E, N = (float(v) for v in bounds)
+    span = max(E - W, N - S, 1e-9)
+    step = 10.0 ** _m.floor(_m.log10(span / 200.0))
+    eps = 1e-6                                           # 6.40 / 0.0001 is 63999.99999...: a value on the lattice stays where it is
+    snap = (_m.floor(W / step + eps) * step, _m.floor(S / step + eps) * step, _m.ceil(E / step - eps) * step, _m.ceil(N / step - eps) * step)
+    return tuple(round(v, 9) for v in snap)
+
+
+def _parts_dir(root: Path, key: str) -> Path:
+    return root / ".parts" / key
+
+
+def _read_kept(parts: Path | None, url_fn, label: str, grid: tuple, http, **kw) -> tuple:
+    """5.24.4 (item 33.7): each scene's band read is kept as it arrives (.parts/<key>/), so a read cut short by a shell's time limit goes on
+    from the bands already read when the same command runs again; the folder is removed once the picture is written."""
+    import numpy as np
+    f = parts / (label.replace("/", "_") + ".npz") if parts is not None else None
+    if f is not None and f.is_file():
+        try:
+            z = np.load(f, allow_pickle=False)
+            nd = None if bool(z["nd_none"]) else float(z["nd"])
+            return z["a"], nd, 0, 0
+        except Exception:  # noqa: BLE001 - a part cut off mid-write is read again
+            pass
+    a, nd, b, r = read_onto(url_fn(), label, grid, http, **kw)
+    if f is not None:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".part.npz")
+        np.savez_compressed(tmp, a=a, nd=0.0 if nd is None else float(nd), nd_none=nd is None)
+        tmp.replace(f)
+    return a, nd, b, r
+
+
+class ImageryPartial(ImageryError):
+    """5.24.4 (item 33.7): the time budget ran out with scenes still to read; what was read is kept and the same command goes on from it."""
+
+
+def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=None, budget_s: float | None = None) -> dict:
     """The picture for the window as a GeoTIFF: three bands (uint8, with a mask) for a colour picture, one float band for NDVI. -> {path, record, findings, entry}."""
     import numpy as np
     rasterio = rio._rasterio()
@@ -614,7 +656,8 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
     if e.get("status") in ("blocked", "retired", "draft"):
         raise ImageryError(f"library entry '{entry_id}' is {e.get('status')}", gc.EXIT_REFUSED)
     block = stac_block(e) or {}
-    bounds = tuple(float(v) for v in bounds)
+    asked = tuple(float(v) for v in bounds)
+    bounds = read_box(asked)
     root = rf.cache_root(cache_dir) / entry_id
     p0 = params_of(src, block) if block else {}
     key = hashlib.sha256(json.dumps([[round(v, 4) for v in bounds], cache_params(p0, block) if block else p0], sort_keys=True).encode()).hexdigest()[:12]
@@ -644,6 +687,12 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         return {**r, "record": rec, "findings": [note] + list(r.get("findings") or [])}
     if rf.offline():
         raise ImageryError("offline (GMAP_OFFLINE=1): this picture is not in the cache and nothing is fetched")
+    import os as _os
+    import time as _time
+    t_start = _time.monotonic()
+    if budget_s is None and _os.environ.get("GMAP_IMAGERY_BUDGET_S"):
+        budget_s = float(_os.environ["GMAP_IMAGERY_BUDGET_S"])
+    parts = _parts_dir(root, key)
     h = _http(http)
     pl = plan(entry_id, bounds, src, h)
     route, grid, p, scenes = pl["_route"], pl["_grid"], pl["_params"], pl["_scenes"]
@@ -659,14 +708,15 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         for asset, names in multi.items():                     # one file that holds several bands (aerial photography)
             want = [r for r in need if r in names]
             if want and asset in s["assets"]:
-                a, nd, b, r = read_onto(sign(route, s["assets"][asset], h), f"{s['id']}_{asset}.tif", grid, h, bands=[names.index(x) + 1 for x in want])
+                a, nd, b, r = _read_kept(parts, lambda: sign(route, s["assets"][asset], h), f"{s['id']}_{asset}.tif", grid, h,
+                                         bands=[names.index(x) + 1 for x in want])
                 tally["b"], tally["r"] = tally["b"] + b, tally["r"] + r
                 for i, x in enumerate(want):
                     data[x] = (a[i].astype("float32"), nd, None)
         for role in need:
             if role in data:
                 continue
-            a, nd, b, r = read_onto(sign(route, s["assets"][role], h), f"{s['id']}_{role}.tif", grid, h)
+            a, nd, b, r = _read_kept(parts, lambda: sign(route, s["assets"][role], h), f"{s['id']}_{role}.tif", grid, h)
             tally["b"], tally["r"] = tally["b"] + b, tally["r"] + r
             data[role] = (a[0].astype("float32"), nd, s["scale"].get(role))
         ok = np.ones((height, width), bool)
@@ -675,7 +725,7 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
             ok &= (a != (nd if nd is not None else 0)) if (nd is not None or sc) else np.ones_like(ok)
         ok &= np.any(np.stack([data[r][0] for r in need]) != 0, axis=0)
         if p["pick"] == "median" and "mask" in s["assets"] and mspec:
-            m, _nd, b, r = read_onto(sign(route, s["assets"]["mask"], h), f"{s['id']}_mask.tif", grid, h, resampling="nearest")
+            m, _nd, b, r = _read_kept(parts, lambda: sign(route, s["assets"]["mask"], h), f"{s['id']}_mask.tif", grid, h, resampling="nearest")
             tally["b"], tally["r"] = tally["b"] + b, tally["r"] + r
             ok &= ~_bad(m[0], mspec)
         vals = []
@@ -686,7 +736,7 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         valid.append(ok)
         used.append(s)
 
-    for s in scenes:
+    for i_s, s in enumerate(scenes):
         try:
             read_scene(s)
         except ImageryError as ex:
@@ -695,6 +745,9 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
             raise ex
         if tally["b"] > 3 * rf.MAX_BYTES:
             break
+        if budget_s and i_s + 1 < len(scenes) and _time.monotonic() - t_start > float(budget_s):
+            raise ImageryPartial(f"{i_s + 1} of {len(scenes)} scenes read in {_time.monotonic() - t_start:.0f} s, past the {float(budget_s):.0f} s budget; "
+                                 "what was read is kept: run the same command again and it goes on from there", gc.EXIT_SERVICE)
     # 5.9.0: a degraded scene's stripes left empty: the next passes of a degraded group (other dates) are read until the window is full
     cap = int(block.get("max_scenes") or MAX_SCENES)
     if stacks and p["pick"] != "median" and any(s_.get("degraded") for s_ in used):
@@ -709,6 +762,7 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
     if not stacks:
         raise ImageryError("no scene could be read for this window", gc.EXIT_SERVICE)
     cube = np.stack(stacks)                                      # scenes x bands x rows x cols, in reflectance (0 to 1)
+    seams: list = []
     vmask = np.stack(valid)
     if p["pick"] == "median" and len(stacks) > 1:
         c = np.where(vmask[:, None, :, :], cube, np.nan)
@@ -721,6 +775,20 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         okc = np.zeros((height, width), bool)
         for i in range(len(stacks)):                             # the clearest scene first; each later one fills only what is still empty
             take = vmask[i] & ~okc
+            if i and take.any():
+                # 5.24.4 (run 11, item 33.9): a later scene (another day, another sun) is brought to the picture's brightness where the two
+                # overlap, band by band, so its patch does not show as a seam; with too little overlap the seam is said instead
+                both = vmask[i] & okc
+                frac = float(both.sum()) / max(1, int(take.sum()))
+                if both.sum() >= max(64, 0.01 * take.sum()):
+                    with np.errstate(all="ignore"):
+                        gains = [float(np.clip(np.median(comp[b][both]) / max(float(np.median(cube[i][b][both])), 1e-6), 0.5, 2.0))
+                                 for b in range(cube.shape[1])]
+                    for b, g_ in enumerate(gains):
+                        cube[i][b] = cube[i][b] * g_
+                    seams.append({"scene": used[i]["id"], "gains": [round(g_, 3) for g_ in gains], "overlap": round(min(frac, 1.0), 3)})
+                else:
+                    seams.append({"scene": used[i]["id"], "gains": None, "overlap": round(frac, 3)})
             comp[:, take] = cube[i][:, take]
             okc |= take
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -759,8 +827,10 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
            "retrieved_at": rf.today(), "sha256": rf._sha(out), "path": str(out), "attribution": lic.get("attribution_text"), "license": lic.get("class"),
            "refused_routes": pl.get("refused_routes") or [], "files": [{"scene": s["id"], "cached": False} for s in used], **stats,
            "tiers": True, "degraded_used": [s["id"] for s in used if s.get("degraded")], "filled_from_around": [s["id"] for s in used if s.get("fill")],
-           "params_key": pkey}
+           "params_key": pkey, "asked_bounds": list(asked), "resumed_parts": bool(parts.is_dir()), **({"seams": seams} if seams else {})}
     rec_p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    import shutil as _sh
+    _sh.rmtree(parts, ignore_errors=True)
     findings = []
     if pl.get("refused_routes"):
         findings.append({"id": "MAP-SVC-046", "severity": "INFO", "detail": pl["refused_routes"],
@@ -773,6 +843,11 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
                          "message": f"{len(deg_used)} of the {len(used)} scenes are from a degraded instrument ({deg_used[0]['degraded']}); "
                                     + ("they fill only what the clean scenes leave" if clean_n else
                                        "no clean scene covers these dates, so the picture may show its stripes; widen source.dates or take pick: median")})
+    unbalanced = [x["scene"] for x in seams if x["gains"] is None]
+    if unbalanced:
+        findings.append({"id": "MAP-TER-005", "severity": "INFO", "detail": {"scenes": unbalanced},
+                         "message": f"{len(unbalanced)} scene(s) fill a part of the picture they barely overlap ({', '.join(unbalanced[:3])}), so their brightness "
+                                    "could not be matched: a seam may show where they meet; pick: median evens it out"})
     if covered < 0.98:
         findings.append({"id": "MAP-TER-005", "severity": "WARN", "detail": {"covered": round(covered, 3)},
                          "message": f"the picture covers {covered:.0%} of the window: the scenes chosen ({len(used)}) leave the rest empty; widen source.dates or raise source.cloud_max"})
@@ -940,6 +1015,8 @@ def main(argv=None) -> int:
     ap.add_argument("--exclude-platforms", help="5.9.0: never these satellites (landsat-7)")
     ap.add_argument("--keep-degraded", action="store_true", help="5.9.0: rank a degraded instrument's scenes with the clean ones (default: last)")
     ap.add_argument("--fill-days", type=int, help="5.9.0: days before and after the dates a scene may come from to fill an edge (Landsat: 16)")
+    ap.add_argument("--budget-s", type=float, help="5.24.4: fetch: stop after this many seconds with the scenes read so far kept (exit 5); "
+                    "the same command goes on from them (for a shell that ends a call at 180 s, --budget-s 150)")
     a = ap.parse_args(argv)
     src = {k: v for k, v in {"dates": a.dates, "cloud_max": a.cloud, "product": a.product, "pick": a.pick, "scenes": a.scenes, "route": a.route,
                               "platforms": a.platforms, "exclude_platforms": a.exclude_platforms, "fill_days": a.fill_days,
@@ -988,7 +1065,7 @@ def main(argv=None) -> int:
         if a.cmd == "plan":
             r = {k: v for k, v in plan(a.entry, b, src).items() if not k.startswith("_")}
         else:
-            r = fetch(a.entry, b, src)
+            r = fetch(a.entry, b, src, budget_s=a.budget_s)
             r = {"path": r["path"], "record": r["record"], "findings": r["findings"]}
             if a.out:                                       # 5.24.2 (run 11, item 33.8): --out was ignored silently on fetch
                 import shutil

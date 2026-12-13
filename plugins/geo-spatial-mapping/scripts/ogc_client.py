@@ -521,46 +521,138 @@ FILTER_OPS = {"=": "PropertyIsEqualTo", "!=": "PropertyIsNotEqualTo", "<": "Prop
 _COND = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s*(>=|<=|!=|=|<|>|~)\s*(.*?)\s*$")
 
 
-def parse_conditions(text: str | list | None) -> list[dict]:
+_SQL_IN = re.compile(r"(?is)^\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s+IN\s*\((.*)\)\s*$")
+_SQL_NULL = re.compile(r"(?is)^\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s+IS\s+(NOT\s+)?NULL\s*$")
+_SQL_LIKE = re.compile(r"(?is)^\s*([A-Za-z_][A-Za-z0-9_.:-]{0,63})\s+LIKE\s+'((?:[^']|'')*)'\s*$")
+_LIT = re.compile(r"\s*(?:'((?:[^']|'')*)'|(-?\d+(?:\.\d+)?))\s*(?:,|$)")
+_AND = re.compile(r"(?i)\s+AND\s+")
+
+
+def _balanced(s: str) -> bool:
+    d, q = 0, False
+    for ch in s:
+        if ch == "'":
+            q = not q
+        elif not q:
+            d += {"(": 1, ")": -1}.get(ch, 0)
+            if d < 0:
+                return False
+    return d == 0 and not q
+
+
+def _split_and(text: str) -> list[str]:
+    """5.24.4 (run 11, item 32.4): a where clause split into its terms at `;` and at AND outside quotes; outer brackets around a term are
+    dropped (a preset's filter is joined as `(a) AND (b)`)."""
+    out, cur, q, i, t = [], "", False, 0, str(text)
+    while i < len(t):
+        ch = t[i]
+        if ch == "'" and q and t[i + 1:i + 2] == "'":         # a doubled quote inside a literal
+            cur += "''"
+            i += 2
+            continue
+        if ch == "'" and (q or not (cur[-1:].isalnum())):     # O'Hare: an apostrophe inside a bare word opens no literal
+            q = not q
+        m = None if q else (True if ch == ";" else _AND.match(t, i))
+        if m:
+            out.append(cur)
+            cur, i = "", (i + 1 if m is True else m.end())
+            continue
+        cur += ch
+        i += 1
+    out.append(cur)
+    terms = []
+    for it in (x.strip() for x in out):
+        while it.startswith("(") and it.endswith(")") and _balanced(it[1:-1]):
+            it = it[1:-1].strip()
+        if it:
+            terms.append(it)
+    return terms
+
+
+def parse_conditions(text: str | list | None, extended: bool = False) -> list[dict]:
     """`STATE=AZ; POP>=1000; NAME~Phoe*` (or a list of {property, op, value}) as conditions joined by AND. `~` is a like-match with `*` as the
-    wildcard. A property is a plain name; a value is taken as text (the server compares it by the property's type)."""
+    wildcard. A property is a plain name; a value is taken as text (the server compares it by the property's type).
+
+    5.24.4 (run 11, item 32.4): one grammar for every service where clause. The terms may also be joined by AND and written as SQL writes
+    them (`SFHA_TF = 'T'`, `ZONE <> 'X'`, `NAME LIKE 'Phoe%'`); `extended` adds `FIELD IN ('a', 'b')` and `FIELD IS [NOT] NULL` (a library
+    or service layer's where, sent as an SQL or CQL2 clause). OR, NOT, BETWEEN and anything else this cannot send is refused (MAP-SVC-038),
+    never sent as text a server answers with nothing or an error."""
     if not text:
         return []
-    items = text if isinstance(text, list) else [s for s in str(text).split(";") if s.strip()]
+    items = text if isinstance(text, list) else _split_and(str(text))
     out = []
     for it in items:
         if isinstance(it, dict):
             prop, op, val = it.get("property"), it.get("op", "="), it.get("value")
         else:
-            m = _COND.match(it)
+            bare = re.sub(r"'(?:[^']|'')*'", "''", it)
+            if re.search(r"(?i)\bOR\b|\bBETWEEN\b|\|\|", bare) or (re.search(r"(?i)\bNOT\b", bare) and not _SQL_NULL.match(it)):
+                raise Refusal(f"'{untrusted(it, 60)}': a where clause here is conditions joined by AND (STATE=AZ; POP>=1000; NAME~Phoe*"
+                              + ("; FIELD IN ('a','b'); FIELD IS NULL" if extended else "") + "); OR, NOT and BETWEEN are not sent: "
+                              + ("list the values with IN, or " if extended else "") + "draw one layer for each alternative", "MAP-SVC-038")
+            m_in, m_null, m_like = _SQL_IN.match(it), _SQL_NULL.match(it), _SQL_LIKE.match(it)
+            if m_in or m_null:
+                if not extended:
+                    raise Refusal(f"'{untrusted(it, 60)}': IN and IS NULL are sent only in a layer's where clause; here give one condition per value",
+                                  "MAP-SVC-038")
+                if m_null:
+                    out.append({"property": m_null.group(1), "op": "notnull" if m_null.group(2) else "null", "value": ""})
+                    continue
+                body, vals, pos = m_in.group(2), [], 0
+                while pos < len(body):
+                    lm = _LIT.match(body, pos)
+                    if not lm or lm.end() == pos:
+                        raise Refusal(f"'{untrusted(it, 60)}': the IN list takes quoted text or numbers, separated by commas", "MAP-SVC-038")
+                    vals.append(lm.group(1).replace("''", "'") if lm.group(1) is not None else lm.group(2))
+                    pos = lm.end()
+                if not vals or len(vals) > 200:
+                    raise Refusal(f"'{untrusted(it, 60)}': the IN list holds 1 to 200 values", "MAP-SVC-038")
+                out.append({"property": m_in.group(1), "op": "in", "value": [str(v)[:200] for v in vals]})
+                continue
+            if m_like:
+                v = m_like.group(2).replace("''", "'")
+                out.append({"property": m_like.group(1), "op": "~", "value": v.replace("%", "*")[:200]})
+                continue
+            it2 = re.sub(r"^(\s*[A-Za-z_][A-Za-z0-9_.:-]{0,63}\s*)<>", r"\1!=", it)
+            m = _COND.match(it2)
             if not m:
                 raise Refusal(f"'{untrusted(it, 60)}' is not a condition such as STATE=AZ, POP>=1000 or NAME~Phoe*", "MAP-SVC-038")
             prop, op, val = m.groups()
+            quoted = len(val) >= 2 and val[0] == val[-1] and val[0] in "'\""
+            if not quoted and re.search(r"\s[A-Za-z_][A-Za-z0-9_.:-]*\s*(>=|<=|!=|<>|=|<|>|~)", val):
+                raise Refusal(f"'{untrusted(it, 60)}': one operator per condition; quote a value that holds spaces", "MAP-SVC-038")
         if isinstance(val, str) and val[:1] in "<>=!~":            # STATE<>AZ would otherwise read as STATE < ">AZ"
             raise Refusal(f"'{untrusted(str(it), 60)}': use != for 'not equal', and one operator per condition", "MAP-SVC-038")
         if isinstance(val, str) and len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
-            # 5.20.0 (run day 2, item 1): iso3 = 'CRI' as SQL writes it: the quotes are the value's, not part of it (it was sent as '''CRI''')
-            val = val[1:-1]
+            # 5.20.0 (run day 2, item 1): iso3 = 'CRI' as SQL writes it: the quotes are the value's, not part of it
+            val = val[1:-1].replace("''", "'") if val[0] == "'" else val[1:-1]
         if not (isinstance(prop, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.:-]{0,63}", prop)) or op not in FILTER_OPS:
             raise Refusal(f"condition on '{untrusted(prop, 40)}' with '{op}' is not one this plugin sends", "MAP-SVC-038")
         out.append({"property": prop, "op": op, "value": "" if val is None else str(val)[:200]})
     return out
 
 
+def _lit(v: str) -> str:
+    return v if re.fullmatch(r"-?\d+(\.\d+)?", v) else "'" + v.replace("'", "''") + "'"
+
+
 def conditions_text(conds: list[dict], dialect: str = "cql2") -> str:
     """The same conditions as text for a service that takes a text filter: CQL2 text (OGC API Features) or an SQL where clause (ArcGIS). A
-    value is quoted (with quotes doubled) unless it is a plain number; `~` becomes LIKE with % for *."""
+    value is quoted (with quotes doubled) unless it is a plain number; `~` becomes LIKE with % for *; IN and IS [NOT] NULL as both write them."""
     out = []
     for c in conds:
         v = c["value"]
-        num = bool(re.fullmatch(r"-?\d+(\.\d+)?", v))
-        if c["op"] == "~":
-            lit = "'" + v.replace("'", "''").replace("*", "%") + "'"
-            out.append(f"{c['property']} LIKE {lit}")
+        if c["op"] == "in":
+            out.append(f"{c['property']} IN ({', '.join(_lit(str(x)) for x in v)})")
             continue
-        lit = v if num else "'" + v.replace("'", "''") + "'"
+        if c["op"] in ("null", "notnull"):
+            out.append(f"{c['property']} IS {'NOT ' if c['op'] == 'notnull' else ''}NULL")
+            continue
+        if c["op"] == "~":
+            out.append(f"{c['property']} LIKE " + "'" + v.replace("'", "''").replace("*", "%") + "'")
+            continue
         op = "<>" if c["op"] == "!=" else c["op"]
-        out.append(f"{c['property']} {op} {lit}")
+        out.append(f"{c['property']} {op} {_lit(v)}")
     return " AND ".join(out)
 
 
@@ -572,6 +664,15 @@ def filter_xml(conds: list[dict], version: str = "2.0.0", bbox: list | None = No
     ns, pfx, ref = (("http://www.opengis.net/fes/2.0", "fes", "ValueReference") if v2 else ("http://www.opengis.net/ogc", "ogc", "PropertyName"))
     parts = []
     for c in conds:
+        if c["op"] == "in":                                     # 5.24.4 (item 32.4): IN as an Or of equals
+            eqs = "".join(f'<{pfx}:PropertyIsEqualTo matchCase="true"><{pfx}:{ref}>{escape(c["property"])}</{pfx}:{ref}><{pfx}:Literal>{escape(str(x))}</{pfx}:Literal>'
+                          f"</{pfx}:PropertyIsEqualTo>" for x in c["value"])
+            parts.append(eqs if len(c["value"]) == 1 else f"<{pfx}:Or>{eqs}</{pfx}:Or>")
+            continue
+        if c["op"] in ("null", "notnull"):
+            isn = f"<{pfx}:PropertyIsNull><{pfx}:{ref}>{escape(c['property'])}</{pfx}:{ref}></{pfx}:PropertyIsNull>"
+            parts.append(isn if c["op"] == "null" else f"<{pfx}:Not>{isn}</{pfx}:Not>")
+            continue
         tag = FILTER_OPS[c["op"]]
         attrs = ' wildCard="*" singleChar="." escapeChar="!"' if c["op"] == "~" else (' matchCase="true"' if c["op"] in ("=", "!=") else "")
         parts.append(f"<{pfx}:{tag}{attrs}><{pfx}:{ref}>{escape(c['property'])}</{pfx}:{ref}><{pfx}:Literal>{escape(c['value'])}</{pfx}:Literal></{pfx}:{tag}>")

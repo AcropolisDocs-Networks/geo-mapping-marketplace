@@ -107,7 +107,7 @@ def norm_options(opt: dict) -> dict:
             # prepared composite when the pages share its extent; false draws the bundled basemap
             "tiles": _flag(o.get("tiles"), None),
             "animate": _list(o.get("animate")), "animate_sizes": _list(o.get("animate_sizes")) or ["square", "slide"],
-            "hold": float(o.get("hold") or 1.0), "last_hold": float(o.get("last_hold") or 3.0),
+            "hold": float(o["hold"]) if o.get("hold") else None, "last_hold": float(o.get("last_hold") or 3.0),
             "contact_sheet": _flag(o.get("contact_sheet"), False),
             "region": o.get("region"), "resolution": int(o.get("resolution") or 4),
             # 5.9.0: by time over a picture: each period's dates for the imagery layer, and a table of each period's figures for its text

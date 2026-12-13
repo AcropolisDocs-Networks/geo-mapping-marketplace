@@ -51,11 +51,23 @@ def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:48] or "layer"
 
 
+def service_where(where, protocol: str = "arcgis") -> str | None:
+    """5.24.4 (run 11, item 32.4): a library or service layer's `where` read by the same grammar as `service_query --where`
+    (ogc_client.parse_conditions, with IN and IS NULL) and written the way the service takes it: an SQL where clause for ArcGIS, CQL2 text
+    for OGC API Features, CQL text for WFS. `SFHA_TF=T` is sent as `SFHA_TF = 'T'` (it went raw and the server answered 400); OR, NOT and
+    BETWEEN are refused (MAP-SVC-038) instead of being sent and counting nothing."""
+    if not where or not str(where).strip():
+        return None
+    conds = oc.parse_conditions(str(where), extended=True)
+    return oc.conditions_text(conds, "cql2" if protocol == "ogcapi" else "sql") or None
+
+
 def request_from(d: dict) -> dict:
-    """A request dict from a MapSpec layer source or CLI options."""
+    """A request dict from a MapSpec layer source or CLI options. A `where` goes through service_where (5.24.4); `cql_filter` is sent as given."""
     layer = d.get("layer") or d.get("typename") or d.get("collection")
     proto = d.get("protocol") or {"wfs": "wfs"}.get(d.get("type"), "wfs")
-    r = {"profile": d.get("profile"), "protocol": proto, "layer": layer, "version": d.get("version") or "2.0.0", "cql_filter": d.get("cql_filter") or d.get("where"),
+    r = {"profile": d.get("profile"), "protocol": proto, "layer": layer, "version": d.get("version") or "2.0.0",
+         "cql_filter": d.get("cql_filter") or service_where(d.get("where"), proto),
          "bbox": d.get("bbox"), "srs": d.get("srs") or "EPSG:4326", "properties": d.get("properties"), "page_size": d.get("page_size"), "sort_by": d.get("sort_by"),
          "max_features": d.get("max_features"), "accept_over_cap": bool(d.get("accept_over_cap")), "conditions": d.get("conditions") or None,
          "generalize_m": d.get("generalize_m")}
@@ -68,7 +80,7 @@ def plan_of(req: dict, profile: dict) -> oc.FetchPlan:
     page = min(page, int(lim["max_features_per_request"]))
     if lim.get("server_max_features"):
         page = min(page, int(lim["server_max_features"]))
-    conds = oc.parse_conditions(req.get("conditions"))          # 0.15.0: Filter XML for WFS, CQL2 text for OGC API, a where clause for ArcGIS
+    conds = oc.parse_conditions(req.get("conditions"), extended=True)   # 0.15.0: Filter XML for WFS, CQL2 text for OGC API, a where clause for ArcGIS
     cql = req.get("cql_filter")
     if conds and cql:
         raise oc.Refusal("give either a CQL filter (--cql) or conditions (--where), not both", "MAP-SVC-038")

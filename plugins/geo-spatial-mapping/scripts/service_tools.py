@@ -955,12 +955,76 @@ def library_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bo
         if (e_.get("delivery") or {}).get("route"):
             bb = [float(v) for v in str(bbox).split(",")] if str(bbox or "").strip() else None
             return {"ok": True, **rf.fetch_route(e_, variant=variant or None, bbox=bb, refresh=bool(refresh), http=h)}
+        if (e_.get("delivery") or {}).get("window"):
+            # 5.24.4 (run 11, item 32.2): the structures entry is read for a window (USGS staged state files, Overture, GeoParquet); a fetch
+            # of it downloaded the entry's web page and answered with a 404 HTML page. It is read through its window reader, kept, by bbox=
+            return window_fetch(e_, bbox, refresh=bool(refresh), http=h)
         res = rf.fetch_entry(entry_id, variant or None, level or None, bool(refresh), http=h, store=store)
     except rf.FetchError as e:
         kind = {gc.EXIT_USAGE: "usage", gc.EXIT_LINT: "lint", gc.EXIT_REFUSED: "refused", gc.EXIT_SERVICE: "service"}.get(e.code, "service")
         return fail(kind, e.rule or ("MAP-SVC-001" if kind == "usage" else "MAP-SVC-013"), str(e))
     _copy_user_source(entry_id)
     return {"ok": True, **res}
+
+
+def window_fetch(entry: dict, bbox: str, *, refresh: bool = False, http=None) -> dict:
+    """5.24.4 (item 32.2): a window-read entry through ref_fetch: bbox= is its window; the layer is kept as GeoParquet and the answer says
+    where, how many features and what was read (a state file downloaded or unpacked part way says so and continues on the next call)."""
+    import window_read as wr
+    if not str(bbox or "").strip():
+        return fail("usage", "MAP-SVC-001", f"{entry['id']} is read for a window, never whole: give bbox=W,S,E,N (the map's window); "
+                    f"window_read.py plan {entry['id']} --bbox=W,S,E,N names the file(s) and their size first")
+    try:
+        bb = [float(v) for v in str(bbox).split(",")]
+        g, rec = wr.read(entry, bb, http=http, refresh=refresh)
+    except ValueError:
+        return fail("usage", "MAP-SVC-001", "bbox is four numbers: W,S,E,N")
+    except wr.WindowError as ex:
+        kind = {gc.EXIT_USAGE: "usage", gc.EXIT_REFUSED: "refused"}.get(getattr(ex, "code", None), "service")
+        return fail(kind, getattr(ex, "rule", None) or "MAP-SVC-013", str(ex))
+    return {"ok": True, "id": entry["id"], "path": rec.get("path"), "features": rec.get("features"), "cached": bool(rec.get("cached")),
+            "window_wgs84": rec.get("window_wgs84"), "what": rec.get("what"), "route": "window", "attribution": rec.get("attribution")}
+
+
+def webmap_keys(page: str) -> dict:
+    """5.24.4 (run 11, item 31.16): a web page built in a shell that cannot read the person's keys (GMAP_KEYS_FROM_SERVER=1) carries a
+    stand-in in its tile address; this server, which can read them, writes each browser-class key in its place and keeps the rest of the page
+    as it was. A secret-class key is refused (MAP-CRED-011) and stays out of the page; the key is sent to no host and never appears in the
+    answer. The page is rewritten in place, through a temporary file."""
+    import re as _re
+    import urllib.parse as _up
+    import credentials as cr
+    import tile_registry as tr
+    p = Path(str(page or "")).expanduser()
+    if not p.is_file() or p.suffix.lower() not in (".html", ".htm"):
+        return fail("usage", "MAP-WEB-015", "page= is the built web page (an .html file) whose tiles wait for a key")
+    text = p.read_text(encoding="utf-8")
+    pat = _re.compile(_re.escape(tr.KEY_STANDIN) + r"_([A-Za-z0-9_]+?)_(?![A-Za-z0-9])")
+    names = sorted(set(pat.findall(text)))
+    if not names:
+        return {"ok": True, "filled": [], "findings": [{"id": "MAP-WEB-015", "severity": "INFO", "message": f"{p.name} holds no key stand-in; nothing was changed"}]}
+    store = cr.Store()
+    reg = {_re.sub(r"[^A-Za-z0-9]", "_", str(n)): str(n) for n in (store.load().get("credentials") or {})}
+    filled, fs = [], []
+    for nm in names:
+        cname = reg.get(nm, nm)
+        hosts = {(_up.urlsplit(u).hostname or "").lower() for u in _re.findall(r"https://[^\s\"'<>]*" + _re.escape(tr.key_placeholder(cname)), text)}
+        try:
+            res = cr.resolve(f"cred:{cname}", store=store, host=next(iter(hosts)) if len(hosts) == 1 else None, purpose="page")
+            value = res.page_value()
+        except cr.CredentialError as ex:
+            fs += ex.findings
+            continue
+        text = text.replace(tr.key_placeholder(cname), _up.quote(value, safe=""))
+        filled.append(cname)
+        fs.append({"id": "MAP-WEB-003", "severity": "WARN", "message": f"the page now carries your {cname} browser key in its tile address, so anyone with "
+                   "the page can read it. Keep it restricted to the page's domain in the provider's dashboard"})
+    if filled:
+        tmp = p.with_name(p.name + ".keys.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(p)
+    return {"ok": bool(filled) and len(filled) == len(names), "page": str(p), "filled": filled, "waiting": [n for n in names if reg.get(n, n) not in filled],
+            "findings": fs}
 
 
 def _copy_user_source(entry_id: str) -> None:

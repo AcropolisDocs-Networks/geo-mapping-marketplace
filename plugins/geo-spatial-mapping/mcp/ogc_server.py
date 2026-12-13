@@ -422,6 +422,14 @@ def credentials_check(name: str, probe: bool = False, confirm_probe: str = "", f
 
 @mcp.tool()
 @st.masked
+def webmap_keys(page: str, work_folder: str = "") -> dict:
+    """5.24.4: a web page built where the person's keys cannot be read (a Cowork or device shell, GMAP_KEYS_FROM_SERVER=1) waits for its tile key;
+    this writes each browser-class key into the page's tile address, on this computer, and refuses a secret-class one (MAP-CRED-011). The answer
+    names the keys written, never their values. page= is the built .html; work_folder=: see the server notes."""
+    return st.in_work_folder(work_folder, st.webmap_keys, page)
+
+@mcp.tool()
+@st.masked
 def credentials_rotate(name: str, finish: bool = False, probe: bool = False, confirm_probe: str = "", cancel: bool = False) -> dict:
     """Replace a key. Without finish: create an empty private NAME.next.key for the person to paste the new key into. With finish=true: check it (and,
     with confirm_probe, test it once), switch the registry to it and keep the old file as previous_file for the person to delete. cancel=true closes

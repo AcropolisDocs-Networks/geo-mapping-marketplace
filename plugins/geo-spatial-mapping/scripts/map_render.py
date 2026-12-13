@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import brandlib as bl  # noqa: E402
 import classify as cf  # noqa: E402
 import confidentiality as cfd  # noqa: E402
+import contextvars as _cv  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import label_engine as le  # noqa: E402
 import layout as lo  # noqa: E402
@@ -3366,6 +3367,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     plan.__dict__["_hatch"] = {}
     sd.SCRIPT_FALLBACK.clear()                            # 5.21.1 (item 14): text in a script with no face here is said at the end
     sb.REGION_COUNTRIES.set(list(plan.region.countries) if getattr(plan, "region", None) is not None else None)   # 3.0.0 (G-10)
+    OWN_COUNTRIES.set(own_countries(plan))
     if getattr(plan, "style", None) is not None:          # 1.4.0: the plan's pack faces (another plan may have been prepared since)
         tm.use_type({r: f_ for r, f_ in plan.style.type.items() if not f_.get("brand")} or None)
     W, H = tpl["size_mm"]
@@ -3810,6 +3812,23 @@ OUTSIDE_NAME_STEP_PT = 1.0          # 0.22.0: a place name outside the study are
 TIER_SIZE = {"capital": 0.0, "city": 0.0, "town": -0.5, "village": -1.0}   # pt offsets from the template's label size
 BIG_CITY_POP = 1_000_000
 NAME_TIER_PRIORITY = {"capital": 3, "city": 2, "town": 1, "village": 0}
+OWN_COUNTRIES: "_cv.ContextVar[tuple | None]" = _cv.ContextVar("gmap_own_countries", default=None)
+
+
+def own_countries(plan) -> tuple | None:
+    """5.24.4 (run day 12, i035.27): the map's own countries and how strongly their names are preferred: the region's countries (one tier
+    up, as since 5.21.5), else the country under the frame's centre (a camera tour's stop, a box) when the look is not classic. On a
+    regional or local map that is not classic, a name outside them also ranks a tier down, so the Pyrenees stop of a tour of France names
+    French valleys before Pamplona and San Sebastian. -> (countries, strong) or None."""
+    reg = list(getattr(getattr(plan, "region", None), "countries", None) or [])
+    strong = getattr(plan, "look", "") != "classic"
+    if not reg and strong:
+        try:
+            c = gl.plan_country(plan)
+            reg = [c] if c else []
+        except Exception:  # noqa: BLE001 - no window: no country of its own
+            reg = []
+    return (tuple(str(c).upper() for c in reg), strong) if reg else None
 MAX_NAME_CANDIDATES = 1500
 
 
@@ -3907,12 +3926,11 @@ def select_places(gdf, cfg: dict, tier: dict):
     pop = pd.to_numeric(g["pop_max"], errors="coerce").fillna(0)
     # 5.21.5 (run days 4 to 6 TODO, items 10, 12, 13, 17): names of the region the brief names go first, before the neighbours'
     # (Washington's map named Nanaimo, Penticton and Abbotsford but not Seattle, Spokane or Tacoma): one tier up inside the region's countries
-    reg = None
-    try:
-        reg = {str(c).upper() for c in (sb.REGION_COUNTRIES.get() or [])}
-    except Exception:  # noqa: BLE001
-        reg = None
+    own = OWN_COUNTRIES.get()
+    reg = set(own[0]) if own else None
     inreg = (g["iso_a2"].astype(str).str.upper().isin(reg) if reg and "iso_a2" in g.columns and len(reg) < 8 else pd.Series(False, index=g.index))
+    outreg = (~inreg if reg and own[1] and "iso_a2" in g.columns and len(reg) < 8 and tier.get("tier") not in ("world", "continental")
+              else pd.Series(False, index=g.index))
     # 5.22.0 (run day 4, items 10, 12): on a world or continental map a small country's capital no longer outranks a great city: Caribbean
     # capitals were named while Mexico City, Toronto and Chicago were dropped. A capital under a million ranks with the cities, a city of
     # five million or more with the capitals (each still drawn in its own style)
@@ -3924,8 +3942,8 @@ def select_places(gdf, cfg: dict, tier: dict):
         if wide and t_ == "city" and p_ >= 5_000_000:
             return NAME_TIER_PRIORITY["capital"]
         return NAME_TIER_PRIORITY[t_]
-    g["_prio"] = [rank_(t, p) * 1e9 + (1e9 if r else 0) + p + (1e12 if n else 0)
-                  for t, p, n, r in zip(g["_tier"], pop, g["_named"], inreg, strict=True)]
+    g["_prio"] = [rank_(t, p) * 1e9 + (1e9 if r else 0) - (1e9 if o else 0) + p + (1e12 if n else 0)
+                  for t, p, n, r, o in zip(g["_tier"], pop, g["_named"], inreg, outreg, strict=True)]
     g = g.sort_values("_prio", ascending=False)
     if cfg["max"] is not None:
         g = g.head(int(cfg["max"]))

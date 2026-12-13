@@ -956,7 +956,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--sizes", default="square,slide")
     ap.add_argument("--formats", default="gif,mp4")
-    ap.add_argument("--hold", type=float, default=1.0)
+    ap.add_argument("--hold", type=float, help="seconds a period is held (5.24.4: by default each period holds so the run is about 30 s, at least 1 s)")
     ap.add_argument("--last-hold", type=float, default=3.0)
     ap.add_argument("--brand")
     ap.add_argument("--timeline", help="5.8.0: a timeline with a chart: block, drawn on every period's frame")

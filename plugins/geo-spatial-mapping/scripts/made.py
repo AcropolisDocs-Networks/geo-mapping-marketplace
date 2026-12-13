@@ -469,11 +469,24 @@ def video_meta(brand: str | None, title: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the finish
+def video_text_findings(kind: str, spec_path) -> list[dict]:
+    """5.24.4 (run 11, item 33.14): a video's title and subtitle are its MapSpec's; words for a web page (a swipe, a click) are named."""
+    if not str(kind).startswith("video.") or not spec_path:
+        return []
+    try:
+        import text_lint
+        el = ((gc.load_mapspec(spec_path).get("elements") or {}).get("title") or {})
+        return text_lint.page_words(el.get("text"), el.get("subtitle"))
+    except Exception:  # noqa: BLE001 - an unreadable MapSpec has its own findings
+        return []
+
+
 def finish(kind: str, *, stem: str, out_dir, files, findings, checks: deliver.Checks, spec_path=None, pol: dict | None = None, draft: bool = False,
            extra: dict | None = None, why_skipped: str | None = None, strict: bool = False, link: bool = True, tool: str | None = None) -> dict:
     """deliver.finish for a made deliverable: every family the registry names for the kind has a line (what this builder did not run is
     `skipped` with `why_skipped`), the record is written beside the files and the job is told (never of a draft, never twice)."""
     account(checks, kind, why_skipped or "not run by this builder for this deliverable", draft)
+    findings = list(findings or []) + video_text_findings(kind, spec_path)
     res = deliver.finish(kind, stem=stem, out_dir=out_dir, files=[f for f in files or [] if f], findings=findings, checks=checks,
                          spec_path=str(spec_path) if spec_path else None, pol=pol, strict=strict, draft=draft, extra=extra, link=False)
     if link:

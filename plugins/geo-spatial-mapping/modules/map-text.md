@@ -115,6 +115,7 @@ None of them blocks a build or a deliverable, MAP-TEXT-009 included.
 | MAP-TEXT-011 | WARN | A series name, hashtag or production date in the title or subtitle |
 | MAP-TEXT-012 | INFO | A unit or date written two ways across the map's text (*min* and *minute*) |
 | MAP-TEXT-013 | WARN | The title ends on a preposition, article, determiner or a word that leads into more (*... Rise Toward*, *... Live in a Few*): it reads as cut off |
+| MAP-TEXT-015 | WARN | A video's title or subtitle speaks of the web page (a swipe, a slider, a click): a video made from a web job's MapSpec needs words for the video |
 
 MAP-CART-013 (the title states nothing of the message) still runs; MAP-TEXT-001 holds the title's length (it replaced an older title-length rule).
 
