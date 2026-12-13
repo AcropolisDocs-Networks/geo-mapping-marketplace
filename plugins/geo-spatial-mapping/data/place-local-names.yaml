@@ -1,0 +1,45 @@
+# 5.24.3 (run day 12, i036.37 and i036.51): the bundled places' names in their own language where Natural Earth's 26 name columns have none
+# (Serbian, Bulgarian, Macedonian and Albanian are not among them, so names.script: local left Belgrade, Sofia and Skopje in English).
+# Keyed by the place's ne_id in assets/basemaps/ne_10m_places.parquet, then by language. Kosovo's towns carry both official forms, Albanian
+# then Serbian, as Kosovo's law of languages writes them. Checked against each city's own administration's spelling (2026-12-12).
+names:
+  # Serbia (sr, Cyrillic)
+  1159130873: {sr: Суботица}
+  1159131621: {sr: Крагујевац}
+  1159131625: {sr: Зрењанин}
+  1159144041: {sr: Чачак}
+  1159144045: {sr: Ниш}
+  1159144059: {sr: Нови Сад}
+  1159151079: {sr: Београд}
+  # Bulgaria (bg)
+  1159121071: {bg: Ловеч}
+  1159121085: {bg: Монтана}
+  1159121103: {bg: Разград}
+  1159132273: {bg: Сливен}
+  1159132279: {bg: Пловдив}
+  1159132283: {bg: Перник}
+  1159132287: {bg: Враца}
+  1159132291: {bg: Шумен}
+  1159145047: {bg: Хасково}
+  1159145051: {bg: Стара Загора}
+  1159145057: {bg: Плевен}
+  1159145061: {bg: Велико Търново}
+  1159145065: {bg: Кюстендил}
+  1159145069: {bg: Добрич}
+  1159145075: {bg: Варна}
+  1159145079: {bg: Русе}
+  1159149053: {bg: Бургас}
+  1159151147: {bg: София}
+  # North Macedonia (mk)
+  1159129473: {mk: Тетово}
+  1159138957: {mk: Битола}
+  1159150073: {mk: Скопје}
+  # Albania (sq)
+  1159151117: {sq: Tiranë}
+  # Kosovo (sq / sr): both forms
+  1159128447: {sq: Prizren}
+  1159136207: {sq: Pejë / Peć}
+  1159149757: {sq: Prishtinë / Priština}
+  # Romania (ro): two names Natural Earth misspells
+  1159114767: {ro: Alba Iulia}
+  1159114857: {ro: Râmnicu Vâlcea}

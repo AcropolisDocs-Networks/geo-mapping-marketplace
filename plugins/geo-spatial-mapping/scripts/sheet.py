@@ -161,17 +161,32 @@ def panel_specs(sheet: dict, sheet_path: Path, work: Path) -> list[dict]:
         except Exception as ex:  # noqa: BLE001
             raise SheetError(f"panel {k + 1}: {ref} cannot be read: {str(ex).splitlines()[0][:200]}", "MAP-PNL-001") from None
         atlas._abs_paths(spec, src.parent)
+        adapter_folders(spec, src.parent)
         if p.get("override"):
             over = copy.deepcopy(p["override"])
             atlas._abs_paths(over, sheet_path.parent)
             spec = merge(spec, over)
         spec["id"] = f"{sheet['id']}-p{k + 1}"
+        if sheet.get("audience") and not spec.get("audience"):     # 5.24.3 (run day 12, i035.49): the sheet's audience reaches its panels
+            spec["audience"] = sheet["audience"]
         if sheet.get("template"):
             spec["template"] = sheet["template"]
         dest = work / f"panel-{k + 1}.yaml"
         dest.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
         out.append({"spec": str(dest), "caption": p.get("caption"), "index": k, "data": spec})
     return out
+
+
+def adapter_folders(spec: dict, base: Path) -> None:
+    """5.24.3 (run day 12, i035.53): an adapter layer with no `source.path` reads data/<adapter> beside its MapSpec. The panel's spec is
+    written into the sheet's work folder, where that folder is not, so every panel of a three-country coverage sheet BLOCKed with MAP-REG-003
+    although the files were in the job's data/. The folder is made absolute against the panel's own MapSpec, as its other paths are."""
+    for l in spec.get("layers") or []:
+        src = l.get("source") if isinstance(l, dict) else None
+        if isinstance(src, dict) and src.get("adapter"):
+            f = Path(str(src.get("path") or f"data/{src['adapter']}"))
+            if not f.is_absolute():
+                src["path"] = str((Path(base) / f).resolve())
 
 
 # ---------------------------------------------------------------------------------------------------------------- geometry
@@ -184,6 +199,25 @@ class Grid:
     pw: float = 0.0
     ph: float = 0.0
     notes: list = field(default_factory=list)
+
+
+def grid_for_shapes(area, n: int, aspects: list[float], *, gap: float = 6.0, caption: bool = True) -> tuple[int, int]:
+    """5.24.3 (run day 12, i035.73): the columns and rows whose panels hold the largest share of their maps: each panel's map (width over
+    height `aspects[k]`) is fitted into its cell, and the fitted areas are summed. No grid leaves a whole empty row or column."""
+    best, best_score = (max(1, n), 1), -1.0
+    for cols in range(1, n + 1):
+        rows = -(-n // cols)
+        if cols * rows - n >= min(cols, rows):
+            continue
+        g = panel_grid(area, cols, rows, n, gap=gap, caption=caption)
+        if g.pw <= 0 or g.ph <= 0:
+            continue
+        score = 0.0
+        for a in aspects[:n]:
+            score += (g.pw * g.pw / a) if a > g.pw / g.ph else (g.ph * g.ph * a)
+        if score > best_score + 1e-6:
+            best, best_score = (cols, rows), score
+    return best
 
 
 def panel_grid(area, cols: int, rows: int, n: int, *, gap: float, caption: bool, band_w: float = 0.0, band_h: float = 0.0, cap_mm: float | None = None) -> Grid:
@@ -240,6 +274,24 @@ def template_for_aspect(aspect: float) -> str:
         else:
             hi_h = mid
     return f"custom:{w:g}x{round((lo_h + hi_h) / 2, 1):g}"
+
+
+def merge_panel_notes(plans: list, captions: list | None = None) -> None:
+    """5.24.3 (run day 12, i035.67 and i035.70): the shared legend is drawn from panel 1, so it carried panel 1's legend note alone (Arcep's
+    counting rule for all three regulators) and panel 1's H3 resolution (5, where the Australia panel drew 4). Where the panels' notes for
+    a layer differ, panel 1's note names each panel's own, by its caption or its number."""
+    by: dict = {}
+    for k, plan in enumerate(plans):
+        for l in plan.layers:
+            n = str((l.legend_block or {}).get("note") or "").strip()
+            if n:
+                by.setdefault(l.id, []).append((k, n))
+    for l in plans[0].layers:
+        ns = by.get(l.id) or []
+        if len({n for _k, n in ns}) < 2 or not l.legend_block:
+            continue
+        name = lambda k: (str(captions[k]).split(":")[0].strip() if captions and k < len(captions) and captions[k] else f"Panel {k + 1}")   # noqa: E731
+        l.legend_block = {**l.legend_block, "note": "; ".join(f"{name(k)}: {n}" for k, n in ns)}
 
 
 def bare_template(base: dict, pw: float, ph: float, legend_w: float | None = None) -> dict:
@@ -316,6 +368,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     n = len(panels)
     cols = int(arr.get("columns") or 0)
     rows = int(arr.get("rows") or 0)
+    if not cols and not rows and sheet.get("_grid"):
+        cols, rows = (int(v) for v in sheet["_grid"])        # 5.24.3 (i035.73): chosen from the panels' shapes when the plans were made
     if not cols or not rows:
         cols = int(arr.get("columns") or max(1, round((n * area.w / max(area.h, 1)) ** 0.5)))
         rows = -(-n // cols)
@@ -380,8 +434,10 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     off = [ELEMENT_OF[k] for k in ELEMENT_OF if sh.get(k) in ("one", "shared", "none")] + ["title", "logo"]
     if contact:
         off = ["legend", "inset_map", "north_arrow", "title", "logo"]
-    if mode == "each" and sh.get("scale") == "each" and "scale_bar" in off:
-        off.remove("scale_bar")
+    if mode == "each" and sh.get("scale") == "each" and "scale_bar" in off and sh.get("scale_bar") != "none":
+        off.remove("scale_bar")                         # 5.24.3 (run day 12, i035.66): never over shared.scale_bar: none
+    if sh.get("legend") in ("one", "shared") and len(plans) > 1:
+        merge_panel_notes(plans, [p.get("caption") for p in panels])
     rend = []
     for k, (plan, fr) in enumerate(zip(plans, frames, strict=True)):
         shared_legend = k == 0 and sh.get("legend") in ("one", "shared") and grid.band is not None
@@ -389,7 +445,16 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         plan.tpl_name = tpl.get("name", plan.tpl_name)
         keep_on = [x for x in off if not (k == 0 and x in ("legend", "inset_map", "north_arrow", "scale_bar")
                                            and sh.get({v: kk for kk, v in ELEMENT_OF.items()}[x]) in ("one", "shared"))]
-        r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on)
+        try:
+            r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on)
+        except lo.LayoutError as ex:
+            # 5.24.3 (run day 12, i035.69): a panel with no room for its own scale bar (a small draft picture, a wide country in a short
+            # panel) BLOCKed the whole sheet with MAP-SPEC-005; the scale bar is left off that panel, and the sheet says so
+            if "scale" not in str(ex) or "scale_bar" in keep_on:
+                raise
+            r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on + ["scale_bar"])
+            fs.append(finding("MAP-PNL-008", "WARN", f"panel {k + 1} has no room for its scale bar, so it is left off that panel ({str(ex)[:120]}); "
+                                                    "shared.scale_bar: one draws one bar for the sheet"))
         rend.append(r)
         if panel_findings:                   # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line (carry)
             fs += [g_ for g_ in (carry(f_, k, sh, bool((sheet.get("title") or {}).get("text"))) for f_ in r.findings) if g_ is not None]
@@ -774,7 +839,14 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     n = len(pspecs)
     cols, rows = int(arr.get("columns") or 0), int(arr.get("rows") or 0)
     area = lo.rect_of(tpl["map"])
-    if not cols or not rows:
+    if not cols and not rows:
+        # 5.24.3 (run day 12, i035.73): the grid from the panels' shapes: three wide countries side by side left Australia small in a tall
+        # panel; the arrangement whose panels hold the most of their maps wins
+        shp = exts if sh.get("extent") == "each" else [ext] * n
+        aspects = [max(1e-6, (e[2] - e[0])) / max(1e-6, (e[3] - e[1])) for e in shp]
+        cols, rows = grid_for_shapes(area, n, aspects, gap=float(arr.get("gap_mm", 6)))
+        sheet["_grid"] = [cols, rows]
+    elif not cols or not rows:
         cols = cols or max(1, round((n * area.w / max(area.h, 1)) ** 0.5))
         rows = -(-n // cols)
     aspect = ((area.w * 0.8 - (cols - 1) * 6) / cols) / max(1.0, (area.h - (rows - 1) * 6) / rows - CAPTION_MM)
@@ -803,7 +875,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if sh.get("extent") in ("union", "first"):                 # the frame is the panels' data, not the padded box the plans were given
         for plan in plans:
             plan.extent = ext
-    state["audience"] = _panels_audience(pspecs)
+    state["audience"] = sheet.get("audience") or _panels_audience(pspecs)
     try:
         comp = compose(sheet, [{"plan": p, "caption": ps["caption"]} for p, ps in zip(plans, pspecs, strict=True)], tpl, panel_findings=False)
     except SheetError as ex:

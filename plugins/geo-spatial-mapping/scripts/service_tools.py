@@ -922,9 +922,9 @@ def credentials_check(name: str, probe: bool = False, confirm_probe: str = "", f
     return _cred_result(cr.check(store or cred_store(), name, probe=bool(probe), probe_host=confirm_probe, http=http, fix=bool(fix)))
 
 
-def credentials_rotate(name: str, finish: bool = False, probe: bool = False, confirm_probe: str = "", store=None, http=None) -> dict:
+def credentials_rotate(name: str, finish: bool = False, probe: bool = False, confirm_probe: str = "", store=None, http=None, cancel: bool = False) -> dict:
     import credentials as cr
-    return _cred_result(cr.rotate(store or cred_store(), name, finish=bool(finish), probe=bool(probe), probe_host=confirm_probe, http=http))
+    return _cred_result(cr.rotate(store or cred_store(), name, finish=bool(finish), probe=bool(probe), probe_host=confirm_probe, http=http, cancel=bool(cancel)))
 
 
 def credentials_remove(name: str, delete_files: bool = False, store=None) -> dict:
@@ -932,8 +932,10 @@ def credentials_remove(name: str, delete_files: bool = False, store=None) -> dic
     return _cred_result(cr.remove(store or cred_store(), name, delete_files=bool(delete_files)))
 
 
-def credentials_keychain(name: str, to_file: bool = False, store=None) -> dict:
+def credentials_keychain(name: str, to_file: bool = False, store=None, dry_run: bool = False) -> dict:
     import credentials as cr
+    if dry_run:                                     # 5.24.3 (run day 12, i034.18): every check, nothing moved
+        return _cred_result(cr.keychain_dry_run(store or cred_store(), name))
     return _cred_result(cr.keychain(store or cred_store(), name, to_file=bool(to_file)))
 
 

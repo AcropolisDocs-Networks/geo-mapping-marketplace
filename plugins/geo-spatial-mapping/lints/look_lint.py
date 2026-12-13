@@ -211,14 +211,46 @@ def weight(l, plan, k: float) -> float:
         ds = [abs(land_l - cl.lab(c)[0]) / 100.0 for c in cols if isinstance(c, str) and c.startswith("#")]
         dark = float(np.mean(ds)) if ds else dark
     op = float(getattr(l, "group_opacity", 1.0) or 1.0)
+    sym = l.symbol or {}
     if l.kind == "polygon":
+        # 5.24.3 (run day 12, i034.9 / i036.39): an outline-only polygon (fill: none) weighs its drawn line, not its area: the 45 km ring
+        # was counted as 99% of the ink and MAP-STORY-002 then told it to "draw as an outline", which it already was
+        if _no_fill(l):
+            sd = abs(land_l - cl.lab(l.stroke)[0]) / 100.0 if isinstance(l.stroke, str) and l.stroke.startswith("#") else 0.5
+            return float(g.boundary.length.sum()) * k * float(l.stroke_w_mm or 0.15) * sd * op * float(getattr(l, "stroke_opacity", 1.0) or 1.0)
         op *= float(l.fill_opacity or 1.0)
         return float(g.area.sum()) * k * k * dark * op
     if l.kind == "line":
         op *= float(getattr(l, "stroke_opacity", 1.0) or 1.0)
         return float(g.length.sum()) * k * float(np.mean(_line_widths(l))) * dark * op
+    if str(sym.get("shape", "")).lower() == "none":
+        # 5.24.3 (run day 12, i034.9 / i036.39): a label-only point layer draws no marks; its ink is its names (about 2.5 mm x 2 mm a
+        # character at a 7 pt label, in the label colour), so the place names a names map is about are weighed as what the reader sees
+        txt = _label_chars(l, plan)
+        lab = cl.lab(plan.tokens["label"])[0] if isinstance(plan.tokens.get("label"), str) else 20.0
+        return txt * 2.5 * 2.0 * abs(land_l - lab) / 100.0 * 0.45 * op
     d = _point_d(l)
     return len(g) * math.pi * (d / 2) ** 2 * dark * op
+
+
+def _no_fill(l) -> bool:
+    f = getattr(l, "fill", None)
+    sym = getattr(l, "symbol", None) or {}
+    return (f is None and not getattr(l, "colors", None)) or str(f).lower() == "none" or str(sym.get("fill", "")).lower() == "none" or float(getattr(l, "fill_opacity", None) if getattr(l, "fill_opacity", None) is not None else 1.0) == 0.0
+
+
+def _label_chars(l, plan) -> int:
+    """Characters of the names drawn on a layer (its labels: entry's field, else name), at most 40 a feature."""
+    fld = None
+    for lb in (getattr(plan, "spec", None) or {}).get("labels") or []:
+        if isinstance(lb, dict) and str(lb.get("layer")) == str(l.id):
+            fld = lb.get("field")
+            break
+    gdf = l.gdf
+    fld = fld if fld in getattr(gdf, "columns", []) else next((c for c in ("name", "label", "NAME") if c in getattr(gdf, "columns", [])), None)
+    if fld is None:
+        return len(gdf) * 8
+    return int(sum(min(40, len(str(v))) for v in gdf[fld].fillna("")))
 
 
 def check_035(plan) -> list[dict]:

@@ -347,12 +347,26 @@ def facts(s: str) -> set[str]:
     return out
 
 
+COUNT_WORDS = re.compile(r"\b(how many|number of|count of|counts?)\b", re.I)
+
+
+def which_how_many(title: str, said: str) -> str | None:
+    """5.24.3 (run day 12, i035.77): a title that asks "Which ..." over a map of how many (a count of networks a place gets): the page said
+    "Which 4G Networks Reach Each Part of France" and showed how many. -> the finding's words, or None."""
+    if re.match(r"\s*which\b", title or "", re.I) and COUNT_WORDS.search(said or "") and not COUNT_WORDS.search(title):
+        return "the title asks which, while the map shows how many (its message or key is a count)"
+    return None
+
+
 def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None, legend_titles: list[str] | None = None,
-         table_title: str | None = None, source: str | None = None) -> list[dict]:
+         table_title: str | None = None, source: str | None = None, message: str | None = None) -> list[dict]:
     """MAP-TEXT findings for the map's text. Never BLOCK (D3)."""
     out: list[dict] = []
     t = (title or "").strip()
     s = (subtitle or "").strip()
+    q = which_how_many(t, " ".join(x for x in [message or "", s] + list(legend_titles or []) if x))
+    if q:
+        out.append(_f("MAP-TEXT-014", "WARN", q, t, "ask the question the map answers: \"How Many ...\" for a count, \"Which ...\" for named groups", "title"))
     if t:
         if len(t) > TITLE_WARN:
             out.append(_f("MAP-TEXT-001", "WARN", f"the title is {len(t)} characters (limit {TITLE_WARN}, target {TITLE_INFO})", t,

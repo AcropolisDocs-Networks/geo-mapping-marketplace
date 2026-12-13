@@ -97,6 +97,20 @@ def subject_layers(spec: dict, layers) -> list:
     return marked
 
 
+ANSWER_OPS = ("viewshed", "line_of_sight", "isochrone", "coverage_share", "population_covered")
+
+
+def _answers_from(l) -> bool:
+    """5.24.3 (run day 12, i034.14): a layer made by an op that answers the map's question from a site (what a light sees, how far one
+    walks) is the subject with the site: Cape Akrotiri's visible land was "supporting" (40 percent) because its title shares no word with
+    the message, and the red drew pale pink over the relief."""
+    ops = []
+    for src in (getattr(l, "provenance", None) or {}, (getattr(l, "spec", None) or {}).get("provenance") or {}):
+        ops += [o for o in (src.get("ops") or []) if isinstance(o, dict)]
+    ops += [o for o in ((getattr(l, "spec", None) or {}).get("ops") or []) if isinstance(o, dict)]
+    return any(str(o.get("op") or "").split(":")[-1] in ANSWER_OPS for o in ops)
+
+
 def assign(plan) -> dict:
     """Give each data layer its emphasis and draw strength. -> {layer id: emphasis}; also plan.emphasis, notes and MAP-CART-038."""
     mode = config(plan.spec, getattr(plan, "look", "classic"))
@@ -118,7 +132,7 @@ def assign(plan) -> dict:
                 why = "no layer is named in the message"
             else:
                 for l in autos:
-                    tiers[l.id] = "primary" if l.id in hit else "supporting"
+                    tiers[l.id] = "primary" if l.id in hit or _answers_from(l) else "supporting"
                 why = "the layers the message names are primary"
     for l in layers:
         tier = tiers.get(l.id, "primary")

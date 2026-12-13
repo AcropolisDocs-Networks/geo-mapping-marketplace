@@ -322,7 +322,10 @@ def load_layer(layer: dict, base: Path, *, region_geom=None, mm_per_km=None, rea
     if src.get("adapter"):
         import adapters
         try:
-            got = adapters.get(src["adapter"]).fetch_h3(src, base, region_geom)
+            # 5.24.3 (run day 12, i035.60): the adapter fills at the page's need plus two resolutions, never finer than its own
+            want_ = cfg.get("resolution", "auto")
+            fill_ = (int(want_) + 2 if str(want_).isdigit() else resolution_for_page(mm_per_km)[0] + 2 if mm_per_km else None)
+            got = adapters.get(src["adapter"]).fetch_h3({**src, **({"_fill_res": fill_} if fill_ is not None else {})}, base, region_geom)
         except adapters.AdapterError as ex:
             raise H3SourceError(str(ex), ex.code, ex.rule) from None
         df, src_steps = got["table"], got["steps"]

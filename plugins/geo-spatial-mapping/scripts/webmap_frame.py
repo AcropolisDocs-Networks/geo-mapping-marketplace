@@ -951,7 +951,13 @@ FRAME_CSS = """
   .gm-lrow{min-height:44px}
   #gm-credits{max-width:80%}
   .gm-tl{display:none}
+  #gm-root[data-sheet=peek] .gm-minikey{display:block}
 }
+.gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:500;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
+  box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;pointer-events:none}
+.gm-minikey ul{list-style:none;margin:0;padding:0}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
+.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-more{opacity:.75}
+.gm-minikey .gm-sw,.gm-minikey .gm-pt{flex:none;width:12px;height:12px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}
 @media print{

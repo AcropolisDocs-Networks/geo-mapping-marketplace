@@ -184,6 +184,30 @@ def caption_room(b, view: dict, mw: float, mh: float, s: float) -> tuple:
     return (x0, y0, x1, y1 + grow) if where.startswith("top") else (x0, y0 - grow, x1, y1)
 
 
+FURNITURE_ROOM_MAX = 0.3      # 5.24.3: a stop is grown by at most this share of its width (or height) on a side the furniture takes
+
+
+def furniture_room(b, boxes: list, mrect: list) -> tuple:
+    """5.24.3 (run day 12, i035.82): a stop's display box grown on each side of the frame that furniture (the legend, the locator, the
+    north arrow, in video pixels) stands against, by the share of the map it takes there, so the stop's own box lies in the clear part."""
+    mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
+    if mw <= 0 or mh <= 0 or not boxes:
+        return tuple(b)
+    grow = {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+    for x0, y0, x1, y1 in boxes:
+        gaps = {"left": x0 - mrect[0], "right": mrect[2] - x1, "top": y0 - mrect[1], "bottom": mrect[3] - y1}
+        side = min(gaps, key=gaps.get)
+        if gaps[side] > 0.08 * (mw if side in ("left", "right") else mh):
+            continue                                   # not against an edge: a box in the middle is not furniture to frame round
+        depth = (x1 - mrect[0] if side == "left" else mrect[2] - x0) / mw if side in ("left", "right") else \
+                (y1 - mrect[1] if side == "top" else mrect[3] - y0) / mh
+        grow[side] = max(grow[side], min(FURNITURE_ROOM_MAX, max(0.0, depth)))
+    x0, y0, x1, y1 = b
+    w, h = x1 - x0, y1 - y0
+    k = lambda g: g / (1 - g) if g < 1 else 0.0
+    return (x0 - w * k(grow["left"]), y0 - h * k(grow["bottom"]), x1 + w * k(grow["right"]), y1 + h * k(grow["top"]))
+
+
 def fit_aspect(b, aspect: float) -> tuple:
     """A window grown to the frame's shape (width / height) about its centre."""
     cx, cy, w, h = _cwh(b)
@@ -837,14 +861,18 @@ def _box_hits(t, box) -> bool:
 
 
 def place_names(pic, sources: list[tuple[list[dict], float]], win: tuple, table=None, gap: float = 4.0, avoid=(), dry: bool = False,
-                size: tuple | None = None) -> list[dict]:
+                size: tuple | None = None, prefer=()) -> list[dict]:
     """5.20.0: the names on this frame's map picture, each drawn once. The finer render's names go first; a name the coarser render also
     has is drawn whole (never two copies cross-fading at two sizes), one the other render does not have fades with its render's weight; a
     name that would touch one already drawn, or the furniture over the map (`table`, blocked_table), is left out. -> the names drawn.
     5.22.0 (run day 4, item 12; run day 5, items 16 and 17): a name already drawn near its place is not drawn again from another render
     ("Canongate" twice, "DAKAR DAKAR"); a name under a box of `avoid` (the caption, map picture pixels) is left out while that box shows;
-    `dry` places without drawing (`pic` may then be None, with `size`)."""
+    `dry` places without drawing (`pic` may then be None, with `size`). 5.24.3 (run day 12, i034.30): the names in `prefer` (the ones the
+    showing caption says) are placed first, so a caption that names Fira and Thirasia finds them on the map."""
     mw, mh = pic.size if pic is not None else size
+    if prefer:
+        pf = set(prefer)
+        sources = [(sorted(labs, key=lambda lb: lb["text"] not in pf), w_) for labs, w_ in sources]
     drawn, boxes = [], []
     placed: dict = {}                          # text -> the centres where it is drawn
     texts = [{lb["text"] for lb in labs} for labs, _w in sources]
@@ -1066,7 +1094,12 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     mw, mh = int(round(mrect[2] - mrect[0])), int(round(mrect[3] - mrect[1]))
     aspect = mw / max(1, mh)
     # 5.24.2 (run 10, item 28.26): a stop holds its whole box clear of its caption; the caption sat over Arizona's south on the first stop
-    views_disp = [fit_aspect(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), aspect) for v in doc["views"]]
+    furn_boxes = [[r["rect_mm"][0] * first["dpi"] / 25.4 * kx, r["rect_mm"][1] * first["dpi"] / 25.4 * ky,
+                   r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
+                  for r in ((first["report"] or {}).get("overlays") or {}).values() if r.get("rect_mm")]
+    # 5.24.3 (run day 12, i035.82): and clear of the legend, the locator and the north arrow, which sat over the cells of zoomed stops
+    views_disp = [fit_aspect(furniture_room(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
+                  for v in doc["views"]]
     views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
@@ -1205,13 +1238,20 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     sprites = [name_sprites(r, (dpi_out / r["dpi"]) * kx) for r in recs]
     # 5.22.0 (run day 8, items 22 and 23): each caption sits where it covers the fewest names of its view (the bottom first, then the top,
     # then a lower corner), and a name its box still meets is left out while it shows: a tour caption box covered Hvolsvöllur
+    subj_pts = subject_points(plan0, crs)
+    # 5.24.3 (run day 12, i035.84 and i035.81): on a map whose colours run light to dark for less to more, a veil that lightens the land
+    # outside the stop reads as less of the thing; there it greys the land instead, keeping its lightness
+    veil_grey = any(getattr(l, "palette_kind", None) in ("sequential", "diverging") for l in getattr(plan0, "layers", []) or [])
+    all_texts = {lb["text"] for sp in sprites for lb in sp}
     for c in caps:
         win_c, seg_c = camera(views_disp, segs, min(seconds - 1e-6, c["start"] + 1e-3))
-        src_c = [(stop_rec[seg_c["a"]], 1.0)] if seg_c["kind"] == "hold" and seg_c["a"] in stop_rec else sources_for(recs, win_c)
-        drawn_c = place_names(None, [(sprites[i], wgt) for i, wgt in src_c], win_c, table, dry=True, size=(mw, mh))
+        src_c = hold_source(recs, stop_rec, seg_c, win_c)
+        c["said"] = said_names(c["line"], all_texts)
+        drawn_c = place_names(None, [(sprites[i], wgt) for i, wgt in src_c], win_c, table, dry=True, size=(mw, mh), prefer=c["said"])
         c["where"], c["box"], c["covers"] = caption_place(c["line"], (W, H), mrect, font, keep_clear,
                                                           [(d["box"][0] + mx0, d["box"][1] + my0, d["box"][2] + mx0, d["box"][3] + my0) for d in drawn_c],
-                                                          lambda b: _box_hits(table, (b[0] - mx0, b[1] - my0, b[2] - mx0, b[3] - my0)))
+                                                          lambda b: _box_hits(table, (b[0] - mx0, b[1] - my0, b[2] - mx0, b[3] - my0)),
+                                                          subject=subject_boxes(subj_pts, win_c, [mx0, my0, mx0 + mw, my0 + mh], W / 1920))
     t_f = _time.time()
     # 3. the frames, piped to ffmpeg as raw pictures (5.20.0, run day 2, item 4: a 40 s tour took 8 min 47 s writing and reading a PNG a frame);
     # a frame whose window, renders and lit row are the last frame's (every frame of a hold) reuses its map and furniture
@@ -1224,7 +1264,9 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         # was one fixed line), never in a frame
         meta = made.video_meta(plan0.brand, str(spec.get("id") or stem))
         cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-framerate", f"{fps:g}", "-i", "-",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+               # 5.24.3 (run day 12, i035.78): a ceiling on the bit rate, so a dense mesh (France's H3 cells) does not make a 49 s tour 25.6 MB
+               "-maxrate", f"{tour_kbps(W, H)}k", "-bufsize", f"{2 * tour_kbps(W, H)}k"]
         for k_, v_ in meta.items():
             if v_:
                 cmd += ["-metadata", f"{k_}={v_}"]
@@ -1241,7 +1283,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         t = f / fps
         win, seg = camera(views_disp, segs, t)
         # 5.20.0 (run day 1, item 2): a hold is drawn from its own stop's render alone, never a dissolve
-        src = [(stop_rec[seg["a"]], 1.0)] if seg["kind"] == "hold" and seg["a"] in stop_rec else sources_for(recs, win)
+        src = hold_source(recs, stop_rec, seg, win)
         mark_scale = max(mark_scale, _nominal(recs[src[0][0]]) / (win[2] - win[0]))     # 5.22.0: the marks' size against the print map's
         lit = lit_row(chart, doc, segs, t) if chart else {}
         cap = next((c for c in caps if c["start"] - CAPTION_LEAD_S <= t < c["end"]), None)
@@ -1270,10 +1312,12 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                 part = crop(imgs[i], recs[i], win, (mw, mh))
                 pic = part if pic is None else Image.blend(pic, part, wgt)
             if veil > 0.005:
-                pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil)
+                pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil, grey=veil_grey)
             avoid_c = [(cap_box[0] - mx0, cap_box[1] - my0, cap_box[2] - mx0, cap_box[3] - my0)] if cap_box else ()
-            for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table, avoid=avoid_c):
+            for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table, avoid=avoid_c, prefer=(cap or {}).get("said") or ()):
                 named[d_["text"]] = named.get(d_["text"], 0) + 1
+                if cap is not None:
+                    cap.setdefault("_shown", set()).add(d_["text"])
             frame = sheet_b.convert("RGB").copy()
             frame.paste(pic, (mx0, my0))
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
@@ -1303,6 +1347,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         elif enc is None:
             break                                       # no ffmpeg: the poster is all there is to write
     timing = {"renders_s": round(t_f - t_r, 1), "frames_s": round(_time.time() - t_f, 1), "frames_reused": reused}
+    # 5.24.3 (run day 12, i034.30): a caption that names a place the map has a name for, while that name never shows under it
+    unseen = caption_names_unseen(caps)
+    if enc is not None:
+        fs += unseen
     # 4. the video, its holds record, its captions and its poster
     if enc is not None:
         _out, err = enc.communicate()
@@ -1653,8 +1701,9 @@ def focus_veil_alpha(views: list, own: list, disp: list, seg: dict, t: float) ->
     return FOCUS_VEIL                                 # whole for the hold, so its frames stay one picture (held frames are reused)
 
 
-def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float):
-    """The page colour at `alpha` over the map picture outside the stop's own box (display units -> picture pixels), its edge softened."""
+def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool = False):
+    """The page colour at `alpha` over the map picture outside the stop's own box (display units -> picture pixels), its edge softened.
+    5.24.3 (run day 12, i035.84): `grey` turns the land outside grey at its own lightness instead (a sequential map's light means less)."""
     from PIL import Image, ImageDraw, ImageFilter
     w, h = pic.size
     sx, sy = w / max(1e-12, win[2] - win[0]), h / max(1e-12, win[3] - win[1])
@@ -1662,6 +1711,9 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float):
     mask = Image.new("L", (w, h), int(255 * alpha))
     ImageDraw.Draw(mask).rectangle(box, fill=0)
     mask = mask.filter(ImageFilter.GaussianBlur(max(2, w // 160)))
+    if grey:
+        base = pic.convert("RGB")
+        return Image.composite(base.convert("L").convert("RGB"), base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))
     veil = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
     return Image.composite(veil, pic.convert("RGB"), mask)
 
@@ -1714,15 +1766,90 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
     return {"box": (cx - bw / 2, y1 - bh, cx + bw / 2, y1), "lines": lines, "cx": cx, "lh": lh, "font": f, "s": s}
 
 
-def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: list, on_furniture=None) -> tuple[str, tuple, int]:
+SUBJECT_HIT = 5              # 5.24.3 (run day 12, i034.28): a caption over one of the message's own marks counts as covering this many names
+SUBJECT_R_PX = 14            # the half-size (video pixels at 1920 wide) of the box a subject mark keeps clear of a caption
+
+
+def caption_names_unseen(caps: list[dict]) -> list[dict]:
+    """5.24.3 (run day 12, i034.30): a caption that names a place the map has a name for, while that name never shows on any frame under it
+    (MAP-STORY-032, WARN). Each caption carries `said` (the names it says) and `_shown` (the names drawn while it was on); `_shown` is dropped."""
+    out = []
+    for c in caps:
+        miss = [x for x in c.get("said") or [] if x not in (c.get("_shown") or set())]
+        c.pop("_shown", None)
+        if miss:
+            out.append(finding("MAP-STORY-032", "WARN", f"the caption \"{c['line'][:60]}\" names {', '.join(miss)}, but the map never shows that name "
+                                                       "while it is on (the caption or the furniture covers it, or it is outside the stop): "
+                                                       "move the stop or the caption, or say what the map shows", c.get("view")))
+    return out
+
+
+def said_names(line: str, texts) -> list[str]:
+    """5.24.3 (run day 12, i034.30): the map's names a caption says (whole words, any case): Fira, Thirasia."""
+    import re
+    low = str(line or "").lower()
+    return sorted({t for t in texts if t and len(t) > 2 and re.search(r"(?<!\w)" + re.escape(t.lower()) + r"(?!\w)", low)})
+
+
+def subject_points(plan, crs: str) -> list[tuple]:
+    """5.24.3 (run day 12, i034.28 and i036.57): the message's own marks a caption keeps clear of: the points of the primary point layers
+    (a lighthouse, the capitals), in the display CRS, at most 400."""
+    out: list = []
+    for l in getattr(plan, "layers", []) or []:
+        if getattr(l, "kind", None) != "point" or getattr(l, "emphasis", "primary") != "primary" or getattr(l, "context_kind", None):
+            continue
+        g = getattr(l, "gdf", None)
+        if g is None or len(g) == 0 or len(g) > 400:
+            continue
+        try:
+            gg = g.to_crs(crs) if g.crs is not None and str(g.crs) != str(crs) else g
+            out += [(float(p.x), float(p.y)) for p in gg.geometry.representative_point() if p is not None and not p.is_empty]
+        except Exception:  # noqa: BLE001 - a layer that cannot be projected is left out of the caption's check
+            continue
+    return out[:400]
+
+
+def subject_boxes(points: list, win: tuple, mrect: list, s: float = 1.0) -> list[tuple]:
+    """The subject marks inside `win` (display units) as small boxes in video pixels."""
+    mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
+    r = SUBJECT_R_PX * s
+    out = []
+    for x, y in points:
+        if win[0] <= x <= win[2] and win[1] <= y <= win[3]:
+            fx = mrect[0] + (x - win[0]) / (win[2] - win[0]) * mw
+            fy = mrect[1] + (win[3] - y) / (win[3] - win[1]) * mh
+            out.append((fx - r, fy - r, fx + r, fy + r))
+    return out
+
+
+def hold_source(recs: list[dict], stop_rec: dict, seg: dict, win: tuple) -> list[tuple[int, float]]:
+    """5.24.3 (run day 12, i034.29): a hold is drawn from its stop's render alone when that render holds the whole window; a closing stop
+    whose window ran past its oversize render showed the render's lighter edge against the sea outside it, so such a hold is drawn from the
+    renders that hold it (sources_for)."""
+    if seg.get("kind") == "hold" and seg.get("a") in stop_rec and contains(recs[stop_rec[seg["a"]]]["visible"], win, tol=1e-6 * max(1.0, win[2] - win[0])):
+        return [(stop_rec[seg["a"]], 1.0)]
+    return sources_for(recs, win)
+
+
+TOUR_KBPS_1080 = 2800        # 5.24.3: the tour's bit rate ceiling at 1920x1080 (about 21 MB a minute), scaled by the frame's pixels
+
+
+def tour_kbps(w: int, h: int) -> int:
+    return max(600, int(round(TOUR_KBPS_1080 * (w * h) / (1920 * 1080))))
+
+
+def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: list, on_furniture=None, subject: list | None = None) -> tuple[str, tuple, int]:
     """5.22.0 (run day 8, items 22 and 23): the place of CAPTION_PLACES where the caption covers the fewest of its view's names (video
-    pixels), in that order on a tie, never one over the furniture or out of the map. -> (place, box, names it still covers)."""
+    pixels), in that order on a tie, never one over the furniture or out of the map. -> (place, box, names it still covers).
+    5.24.3 (run day 12, i034.28): a mark of the message's own (`subject`, subject_boxes) under the box counts SUBJECT_HIT names."""
     best = None
+    subject = subject or []
     for i, where in enumerate(CAPTION_PLACES):
         b = caption_layout(size, line, mrect, font, avoid, where)["box"]
         if b[1] < mrect[1] or b[3] > mrect[3] or _mid_map(b, mrect) or (where != "bottom" and on_furniture is not None and on_furniture(b)):
             continue
         hits = sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
+        hits += SUBJECT_HIT * sum(1 for n in subject if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
         if best is None or hits < best[2]:
             best = (where, b, hits)
         if hits == 0:

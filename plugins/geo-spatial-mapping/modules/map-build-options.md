@@ -24,7 +24,7 @@ description: >
 ## Panels and the fit (1.3.0)
 
 Two to six maps on one sheet with one shared frame (a diptych, before and after, shade and heat) are a SheetSpec, built by the same command:
-a file with `sheet_version: 1`, the sheet's `template`, `title`, `arrangement` (columns, rows, gap, captions) and `shared` (extent union, first or
+a file with `sheet_version: 1`, the sheet's `template`, `title`, `arrangement` (`columns`, `rows`, `gap_mm`, `caption: below | none`) and `shared` (extent union, first or
 each; legend shared, each or none; one locator, north arrow, scale bar and Sources line), and `panels` (`spec:` a MapSpec, or `base:` with
 `override:`). Panels that share one frame (extent union or first) take the first panel's CRS; with `shared.extent: each` every panel keeps
 its own (4.2.0: two cities far apart are each drawn north up). Same-field layers share their classes. The sheet's `title` takes a `tagline`

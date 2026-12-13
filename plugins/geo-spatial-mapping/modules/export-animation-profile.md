@@ -40,7 +40,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   leaves | <view id>, line}]`; one ends when the camera leaves its view, and a stop with none is MAP-STORY-030. A `chart:` is drawn once in
   the overlay, one row per view, the camera's view lit and easing to the next: `rows: [{view, label, value}]`, or read from a `class_share`
   stats file (`stats: walk_share.stats.json, class: "15+ min", format: "{v:.0f}%"`, rows named as the views are; a row keyed to no view is
-  MAP-STORY-031), or lit by `clock: [{t: seconds, row: <view id>}]`. Line widths follow each render (`symbol.width: auto`). 5.22.0: each
+  MAP-STORY-031), or lit by `clock: [{t: seconds, row: <view id>}]`. 5.24.3: a caption keeps clear of the primary point layer's marks (a mark under it counts as five names), the names it says are placed first, and a caption that names a place whose name never shows while it is on is MAP-STORY-032; on a map with a sequential or diverging palette the land outside a stop is greyed, not lightened. Line widths follow each render (`symbol.width: auto`). 5.22.0: each
   stop is drawn on the slide's sheet scaled to its wider window, so its view has the print map's millimetres (symbols, lines and names at the
   print size on every hold, never 1.6 times it), framed on its window in the map's own projection (a view under `crs.display` is where it
   is); a move of more than about 1.6 times its height gets renders between its stops, so no frame shows marks more than 1.3 times their

@@ -11,7 +11,7 @@ through the plugin's credentials module (map-credentials add earthdata); never p
 NASADEM_HGT_*.zip or *.hgt tiles a person brought (nothing is fetched) and names any tile of the window that is missing.
     terrain.py profile   --dem dem.tif --a lon,lat --b lon,lat [--samples 200] [--out profile.json] [--csv profile.csv]
     terrain.py los       --dem dem.tif --a lon,lat --b lon,lat --ha 30 --hb 30 [--k 1.333] [--freq 11] [--out los.json]
-    terrain.py viewshed  --dem dem.tif --point lon,lat --h 30 --radius 10000 [--step 1] [--target-h 1.5] --out visible.geojson
+    terrain.py viewshed  --dem dem.tif --point lon,lat --h 30 --radius 10000 [--step 1] [--target-h 0 (ground; 1.5 for a person standing)] --out visible.geojson
     terrain.py hillshade --dem dem.tif --out hill.tif|hill.png [--azimuth 315] [--altitude 45] [--z 1] [--multi]
     terrain.py contours  --dem dem.tif --interval 50 --out contours.gpkg [--index 5] [--bounds lon0,lat0,lon1,lat1]
     terrain.py profile-chart --dem dem.tif --a lon,lat --b lon,lat --ha 30 --hb 30 [--freq 11] --out DIR   (a brand chart; profile_chart.py, M15)
@@ -263,6 +263,19 @@ def los_matrix(dem_path, sites, links, heights=None, *, id_field: str | None = N
 
 # --------------------------------------------------------------------------------------------------------------- viewshed
 
+def _ground_at(dem_path, lon: float, lat: float, z_grid: float) -> tuple[float, str]:
+    """5.24.3 (run day 12, i034.1): the observer's ground height read from the DEM's own cells at the point (bilinear), not from the
+    resampled viewshed grid: on a cliff a coarse grid cell averages the drop below it, and Cape Akrotiri's light sat 29 m low (62 m on an
+    88 m grid against 91.4 m on the 30 m DEM), so the near ground went missing. Falls back to the grid when the point has no native value."""
+    try:
+        v = float(rio.sample(dem_path, [(lon, lat)])[0])
+    except Exception:  # noqa: BLE001 - a DEM that cannot be sampled natively keeps the grid's value
+        v = float("nan")
+    if np.isfinite(v):
+        return v, "dem"
+    return float(z_grid), "grid"
+
+
 def viewshed(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0, step_deg: float = 1.0, *, target_h_m: float = 0.0, k_factor: float = K_DEFAULT,
              max_px: int = 1024) -> dict:
     """The ground visible from a point `h_m` above the terrain within `radius_m`, by ray marching every `step_deg` degrees on an azimuthal
@@ -285,6 +298,7 @@ def viewshed(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0
     inv = ~g.transform
     cx, cy = inv @ (0.0, 0.0)
     z0 = rio.bilinear(z, np.array([cx - 0.5]), np.array([cy - 0.5]))[0]
+    z0, z0_from = _ground_at(dem_path, lon, lat, z0)
     if not np.isfinite(z0):
         raise TerrainError("the DEM has no elevation at the point")
     eye = z0 + h_m
@@ -330,7 +344,7 @@ def viewshed(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0
     geom_ll = shapely.transform(geom, lambda c: np.column_stack(tr.transform(c[:, 0], c[:, 1])))
     share = float(vis_len / (n_rays * radius_m)) if n_rays else 0.0
     return {"point": [lon, lat], "h_m": float(h_m), "target_h_m": float(target_h_m), "radius_m": float(radius_m), "step_deg": float(step_deg), "k_factor": float(k_factor),
-            "elevation_m": float(z0), "eye_m": float(eye), "rays": n_rays, "samples_per_ray": nstep, "cell_m": float(cell), "dem": str(dem_path), "dem_resolution_m": res,
+            "elevation_m": float(z0), "elevation_from": z0_from, "eye_m": float(eye), "rays": n_rays, "samples_per_ray": nstep, "cell_m": float(cell), "dem": str(dem_path), "dem_resolution_m": res,
             "visible_share_of_rays": share, "visible_area_km2": float(geom.area / 1e6), "geometry": geom_ll, "crs": WGS84,
             "method": f"ray marching every {step_deg:g} degrees on an azimuthal equidistant grid of {cell:.0f} m cells; approximate, bare earth, k = {k_factor:.3g}",
             "gdf": gpd.GeoDataFrame({"h_m": [h_m], "radius_m": [radius_m]}, geometry=[geom_ll], crs=WGS84)}
@@ -368,6 +382,7 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
     inv = ~g.transform
     cx, cy = inv * (0.0, 0.0)
     z0 = rio.bilinear(z, np.array([cx - 0.5]), np.array([cy - 0.5]))[0]
+    z0, z0_from = _ground_at(dem_path, lon, lat, z0)
     if not np.isfinite(z0):
         raise TerrainError("the DEM has no elevation at the point")
     eye = z0 + h_m
@@ -377,6 +392,7 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
     n_rays = int(math.ceil(2 * math.pi * nstep * 1.25))
     az = np.arange(n_rays) * (2 * math.pi / n_rays)
     mask = np.zeros((side, side), dtype=np.uint8)
+    hit = np.zeros(mask.shape, dtype=bool)
     for s in range(0, n_rays, GRID_RAY_CHUNK):
         a_ = az[s:s + GRID_RAY_CHUNK][:, None]
         xs, ys = np.sin(a_) * dist[None, :], np.cos(a_) * dist[None, :]
@@ -391,6 +407,11 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
         ci, ri = np.floor(cols).astype(int), np.floor(rows).astype(int)
         inside = vis & (ci >= 0) & (ci < side) & (ri >= 0) & (ri < side)
         mask[ri[inside], ci[inside]] = 1
+        onm = ok & (ci >= 0) & (ci < side) & (ri >= 0) & (ri < side)
+        hit[ri[onm], ci[onm]] = True
+    # 5.24.3 (run day 12, i034.22): a cell no ray sampled stayed "not visible", so the far edge of a viewshed was a moire of cell-sized holes;
+    # an unsampled cell takes what most of its sampled neighbours are
+    mask = _fill_unsampled(mask, hit)
     ccx = (np.arange(side) + 0.5) * g.transform.a + g.transform.c
     ccy = (np.arange(side) + 0.5) * g.transform.e + g.transform.f
     outside = (ccx[None, :] ** 2 + ccy[:, None] ** 2) > radius_m ** 2
@@ -403,12 +424,32 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
     mask_out = mask.copy()
     mask_out[outside] = 255
     return {"point": [lon, lat], "h_m": float(h_m), "target_h_m": float(target_h_m), "radius_m": float(radius_m), "k_factor": float(k_factor),
-            "elevation_m": float(z0), "eye_m": float(eye), "rays": n_rays, "samples_per_ray": nstep, "cell_m": float(cell), "dem": str(dem_path), "dem_resolution_m": res,
+            "elevation_m": float(z0), "elevation_from": z0_from, "eye_m": float(eye), "rays": n_rays, "samples_per_ray": nstep, "cell_m": float(cell), "dem": str(dem_path), "dem_resolution_m": res,
             "visible_share_of_rays": float(seen / total) if total else 0.0, "visible_share": float(seen / total) if total else 0.0,
             "visible_area_km2": float(seen * cell * cell / 1e6), "polygons": len(polys), "geometry": geom_ll, "crs": WGS84,
             "method": f"ray marching on an azimuthal equidistant grid of {cell:.1f} m cells, {n_rays:,} rays, visible cells kept as a grid; k = {k_factor:.3g}",
             "mask": mask_out, "transform": g.transform, "grid_crs": aeqd,
             "gdf": gpd.GeoDataFrame({"h_m": [h_m], "radius_m": [radius_m]}, geometry=[geom_ll], crs=WGS84)}
+
+
+def _fill_unsampled(mask, hit):
+    """Cells no ray reached take the majority of their sampled 8-neighbours (ties stay not visible)."""
+    miss = ~hit
+    if not miss.any():
+        return mask
+    m = mask.astype(np.int16)
+    h = hit.astype(np.int16)
+    vis_n = np.zeros_like(m)
+    hit_n = np.zeros_like(m)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dx == 0 and dy == 0:
+                continue
+            vis_n += np.roll(np.roll(m * h, dy, axis=0), dx, axis=1)
+            hit_n += np.roll(np.roll(h, dy, axis=0), dx, axis=1)
+    out = mask.copy()
+    out[miss & (hit_n > 0) & (2 * vis_n > hit_n)] = 1
+    return out
 
 
 def write_viewshed_raster(r: dict, path) -> dict:
@@ -478,7 +519,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ha", type=float, default=0.0)
     ap.add_argument("--hb", type=float, default=0.0)
     ap.add_argument("--h", type=float, default=10.0)
-    ap.add_argument("--target-h", type=float, default=0.0)
+    ap.add_argument("--target-h", type=float, default=0.0, help="height of the seen point above ground in metres (default 0: the ground itself; 1.5 for a person standing)")
     ap.add_argument("--k", type=float, default=K_DEFAULT)
     ap.add_argument("--freq", type=float)
     ap.add_argument("--samples", type=int)

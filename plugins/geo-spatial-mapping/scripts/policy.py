@@ -171,9 +171,20 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
             words = next((asks[k] for k in (key, d["key"], d["id"]) if k in asks and asks[k].strip()), None)
             rep = repair_of(key, spec)                      # 5.24.0 (audit RUB-03): or of a block above it (layers.<id>.legend)
             box, why = ("asked", words) if words is not None else (("repair", f"repair of {rep}") if rep else
-                                                                    (("reason", str(ly["why"])) if str(ly.get("why") or "").strip() else ("unexplained", None)))
+                                                                    (("reason", _why_of(ly, d["key"])) if _why_of(ly, d["key"]) else ("unexplained", None)))
             out.append({"id": d["id"], "key": key, "value": v, "default": d.get("value"), "box": box, "words": why, "says": d.get("says"), "layer": ly.get("id")})
     return out
+
+
+def _why_of(ly: dict, key: str) -> str | None:
+    """A layer's reason for a key it changes: its own `why:`, or (5.24.3, run day 12, i035.63) the `why:` inside the block the key is in
+    (`classification: {method: discrete, why: ...}`), which was ignored without a word."""
+    w = str(ly.get("why") or "").strip()
+    if w:
+        return w
+    blk = ly.get(key.split(".")[0]) if "." in key else None
+    w = str(blk.get("why") or "").strip() if isinstance(blk, dict) else ""
+    return w or None
 
 
 def intent_sets(spec: dict) -> dict:

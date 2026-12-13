@@ -60,10 +60,12 @@ def make(name: str, region_text: str, **opts) -> dict:
         raise SystemExit(f"recipe: no recipe '{name}' (recipes: {', '.join(rs)})")
     r = rs[name]
     d = dict(r["recipe"].get("defaults") or {})
-    d.update({k: v for k, v in opts.items() if v})
     import region as region_mod
     blk = region_block(region_text)
     reg = region_mod.resolve(blk)
+    if r["recipe"].get("defaults_outside_us") and {str(c).upper().split("-")[0] for c in reg.countries} - {"US"}:
+        d.update(r["recipe"]["defaults_outside_us"])         # 5.24.3 (run day 12, i035.47)
+    d.update({k: v for k, v in opts.items() if v})
     slug = re.sub(r"[^a-z0-9]+", "-", reg.name.lower()).strip("-")[:40]
     vals = {**d, "region_block": blk, "region_name": reg.name, "technology_label": TECH_LABEL.get(str(d.get("technology")), str(d.get("technology"))),
             "id": f"{name}-{slug}"}

@@ -18,6 +18,7 @@ import textmeasure as tm  # noqa: E402
 
 PAD_MM = 0.35
 POINT_OFFSET_MM = 1.4
+MISREAD_MARGIN_MM = 0.3      # 5.24.3: a point label may not sit this much nearer another dot than its own
 
 
 @dataclass
@@ -79,6 +80,7 @@ class Result:
     dropped_size: int = 0
     dropped_outside: int = 0
     dropped_lines: list = field(default_factory=list)      # 1.2.0: names left out only because every free position crossed a line
+    dropped_misread: list = field(default_factory=list)    # 5.24.3: tries skipped because the label would sit nearer another dot
     dropped_texts: list = field(default_factory=list)      # 4.1.0: what was left out, so a small layer's drop is said by name
 
     @property
@@ -164,6 +166,19 @@ class RectIndex:
         return len(self.rects)
 
 
+def rect_gap(r: Rect, x: float, y: float) -> float:
+    """How far a point lies from a rectangle (0 inside it)."""
+    dx = max(r.x0 - x, 0.0, x - r.x1)
+    dy = max(r.y0 - y, 0.0, y - r.y1)
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def reads_as_other(r: Rect, own: tuple, dots: list, margin: float = MISREAD_MARGIN_MM) -> bool:
+    """5.24.3 (i036.45): a point label whose box sits nearer another dot than its own reads as that dot's name, so the try is skipped."""
+    mine = rect_gap(r, *own)
+    return any(rect_gap(r, x, y) + margin < mine for x, y in dots if (x, y) != tuple(own))
+
+
 def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: float, weight: int = 400, min_pt: float = 6.0,
           max_candidates: int = MAX_CANDIDATES, avoid=None) -> Result:
     """Place labels in priority order. Area labels sit centered on the anchor (nudged up to 2 label-heights to fit); point labels try
@@ -174,6 +189,7 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
         res.dropped_size = len(cands)
         return res
     taken = RectIndex(o.grown(PAD_MM) for o in obstacles)
+    dots = [(c.x, c.y) for c in cands if c.kind != "area"]
     for c in sorted(cands, key=lambda c: -c.priority)[:max_candidates]:
         wt = c.weight if c.weight is not None else weight
         w = tm.width_mm(c.text, size_pt, wt) + c.tracking * max(len(c.text) - 1, 0)
@@ -200,6 +216,9 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
                 continue
             outside_only = False
             if taken.hits(r):
+                continue
+            if c.kind != "area" and reads_as_other(r, (c.x, c.y), dots):
+                res.dropped_misread.append(c.text)
                 continue
             if avoid is not None and avoid(r):          # 1.0.0: a shape the label may not sit on (a data line, for place names)
                 line_blocked = True

@@ -83,6 +83,14 @@ themes:
     entries: ["boundary.us.state.*", "boundary.us.county.*", boundary.us.place.cb500k, boundary.us.cousub.tiger, "boundary.ca.*", "boundary.mx.*", "boundary.fr.*", boundary.uk.lad.ons,
               boundary.uk.admin.os-boundary-line, boundary.europe.nuts.gisco2024, "boundary.world.country.*", "boundary.world.state.*", boundary.world.admin.cod-ab, boundary.world.admin.gadm41,
               boundary.world.division.overture, boundary.world.disputed-lines.ne50, boundary.world.disputed-areas.ne50]
+  boundaries-disputed:
+    # 5.24.3 (run day 12, i036.33): "disputed areas" and "disputed boundaries" named no theme, so Natural Earth's disputed entries could not
+    # be chosen from the sources sheet
+    says: "Disputed areas and boundaries"
+    words: [disputed, disputed area, disputed areas, disputed boundary, disputed boundaries, disputed border, disputed borders, disputed territory,
+            disputed territories, territorial claims, claims, line of control, breakaway, de facto]
+    entries: [boundary.world.disputed-areas.ne50, boundary.world.disputed-lines.ne50, boundary.world.division.overture]
+    note: "Natural Earth's disputed areas (polygons) and boundary lines (lines) show what is claimed, not who is right: draw them neutrally (a dashed grey line), and say in the notes whose de facto view the country layer takes."
   boundaries-statistical:
     says: "Census and market areas"
     words: [tract, tracts, block group, zip, zcta, cbsa, metro area, urban area, market, dma, crosswalk, puma, microdata]
@@ -216,11 +224,16 @@ themes:
     note: "OpenStreetMap tags staffed huts tourism=alpine_hut (with capacity and ele where mapped) and unstaffed ones tourism=wilderness_hut; amenity=shelter adds simple shelters (leave it out with a narrower tag list). ODbL: the credit on the map."
   places-names:
     says: "Place names and landforms"
-    words: [place names, names, gazetteer, cities, towns, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier, glaciers]
+    words: [place names, names, gazetteer, cities, towns, populated places, populated place, settlements, villages, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier, glaciers, island names, islands, islets]
     entries: [gazetteer.world.place.ne10, gazetteer.world.place.ne110, gazetteer.world.place.geonames-cities1000, gazetteer.world.place.geonames, gazetteer.world.place.overture, gazetteer.world.place.foursquare-os,
               gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50,
               public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
     osm_tags: ["natural=peak", "natural=volcano", "natural=glacier"]
+    # 5.24.3 (run day 12, i034.11): small islands' names (Thirasia, Nea Kameni) are in neither Natural Earth nor GeoNames' towns; OpenStreetMap
+    # names every island and islet (place=island, place=islet), as points or polygons with a name
+    osm_tags_by:
+    - words: [island, islands, islet, islets, archipelago]
+      tags: ["place=island", "place=islet", "place=archipelago"]
     # 5.22.0 (run day 4, items 10 and 11): the kind the need's words name leads the sheet: "towns" took GNIS landforms first and GNIS ranked
     # fourth for US summits (themes.rank, prefer)
     prefer:
@@ -229,6 +242,8 @@ themes:
                 gazetteer.world.place.wof, gazetteer.uk.place.os-open-names]
     - words: [peak, peaks, summit, summits, mountain, mountains, landform, landforms, volcano, volcanoes, glacier, glaciers, ridge, ridges]
       entries: [gazetteer.us.landform.gnis, public-service.world.osm.overpass]
+    - words: [island, islands, islet, islets, archipelago]
+      entries: [public-service.world.osm.overpass, infrastructure.world.osm.geofabrik, public-service.world.wikidata]
     note: "Peak and glacier names outside the United States (5.20.0, run day 2, item 4): GNIS is US only, so OpenStreetMap is the world source: osm_fetch tags natural=peak;natural=volcano;natural=glacier with a box (peaks as points with name and ele, glaciers as polygons with name), or extract=auto for a range wider than a city. ODbL: the credit on the map, the share-alike notice when a page carries the data. Wikidata (wikidata_fetch, P625) adds peaks by class (wd:Q8502 mountain) when OSM is thin."
   address-points:
     # 5.22.0 (run day 4, items 10 and 11): "address points" found the geocoding need, with the Census geocoder first; a file of address

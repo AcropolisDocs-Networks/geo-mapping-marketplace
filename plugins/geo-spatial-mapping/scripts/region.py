@@ -82,6 +82,34 @@ def drop_specks(geom, share: float = 0.005, reach: float = 0.2):
     return geom if len(near) == len(small) else unary_union(keep + near)
 
 
+def drop_remote(geom, far_k: float = 2.0, share: float = 0.25):
+    """5.24.3 (run day 12, i035.65): a (multi)polygon without the parts that lie far from its main body: each under `share` of the area and
+    farther from the main part than `far_k` times the main part's size (French Guiana, Réunion and Mayotte from France, 7,000 km and more
+    from Paris; France was framed from the Caribbean to Strasbourg). The Canaries, about one Spain's width off it, stay; a part near any
+    part kept is kept, so an island chain stays whole."""
+    parts = sorted(getattr(geom, "geoms", [geom]), key=lambda g: g.area, reverse=True)
+    if len(parts) < 2:
+        return geom
+    total = sum(g.area for g in parts) or 1.0
+    main = parts[0]
+    W, S, E, N = main.bounds
+    reach = far_k * max(E - W, N - S)
+    keep = [g for g in parts if g is main or g.area >= share * total]
+    rest = [g for g in parts if not any(g is k for k in keep)]
+    grew = True
+    while grew and rest:                     # chained: an island chain (Hawaii's) stays whole, each island near the one before it
+        grew = False
+        for g in list(rest):
+            if any(g.distance(k) <= reach for k in keep):
+                keep.append(g)
+                rest.remove(g)
+                grew = True
+    if len(keep) == len(parts):
+        return geom
+    from shapely.ops import unary_union
+    return unary_union(keep)
+
+
 @dataclass
 class Region:
     geometry: object
@@ -102,8 +130,9 @@ class Region:
     @property
     def frame_geometry(self):
         """3.1.0: the region without its remote specks (Rockall off Scotland), so the frame fits the land people mean. The data and the
-        outline keep every part."""
-        return drop_specks(self.geometry)
+        outline keep every part. 5.24.3 (run day 12, i035.65): and without its far overseas parts (drop_remote), so France is framed on
+        its metropolitan part as the United States is on the lower 48."""
+        return drop_remote(drop_specks(self.geometry))
 
     @property
     def frame_bounds(self) -> tuple:

@@ -464,7 +464,10 @@ def classify_fixed(values, edges, decimals: int = 0, fmt: NumberFormat | None = 
     A value below the first edge or above the last falls in the end class; a class that holds nothing stays in the legend."""
     fmt = fmt or NumberFormat()
     e = [float(x) for x in edges]
-    if len(e) < 3 or any(b <= a for a, b in zip(e, e[1:])):
+    # 5.24.3 (run day 12, i035.64): discrete classes' edges end on their top value twice ([0, 1, 2, 3, 4, 4]: each value its own class, the
+    # highest included); shared across a sheet's panels they were refused here and every panel BLOCKed with MAP-PNL-001
+    top_single = len(e) >= 3 and e[-1] == e[-2] and all(b > a for a, b in zip(e[:-1], e[1:-1]))
+    if len(e) < 3 or (not top_single and any(b <= a for a, b in zip(e, e[1:]))):
         raise ClassifyError("fixed edges need at least three increasing values")
     arr = np.asarray(values, dtype="float64")
     ok = np.isfinite(arr)
@@ -476,7 +479,7 @@ def classify_fixed(values, edges, decimals: int = 0, fmt: NumberFormat | None = 
     res.assigned = np.full(arr.shape, -1, dtype=int)
     res.assigned[ok] = np.clip(np.searchsorted(np.array(e[1:-1]), arr[ok], side="right"), 0, kk - 1)
     res.counts = [int((res.assigned == i).sum()) for i in range(kk)]
-    res.labels = range_labels(e, res.decimals, fmt, res.integer_data, label_style)
+    res.labels = [fmt.fmt(v, res.decimals) for v in e[:-1]] if top_single else range_labels(e, res.decimals, fmt, res.integer_data, label_style)
     return res
 
 
@@ -640,7 +643,7 @@ def normalization_check(name: str, values, areas=None, populations=None) -> dict
 
 
 # ---------------------------------------------------------------------------------------------------------------- palettes
-def ramp_pick(ramp: list[str], n: int, reverse: bool = False) -> list[str]:
+def ramp_pick(ramp: list[str], n: int, reverse: bool = False, even_lightness: bool = False) -> list[str]:
     """n evenly spaced steps picked from a declared ramp (never interpolated; spec 11.3)."""
     if not (1 <= n <= len(ramp)):
         raise ClassifyError(f"cannot pick {n} classes from a {len(ramp)}-step ramp")
@@ -648,8 +651,32 @@ def ramp_pick(ramp: list[str], n: int, reverse: bool = False) -> list[str]:
         idx = [len(ramp) // 2]
     else:
         idx = [int(round(i * (len(ramp) - 1) / (n - 1))) for i in range(n)]
+    if even_lightness and 2 < n < len(ramp):
+        idx = even_steps(ramp, n) or idx
     out = [ramp[i] for i in idx]
     return out[::-1] if reverse else out
+
+
+def even_steps(ramp: list[str], n: int) -> list[int] | None:
+    """5.24.3 (run day 12, i035.72): the n steps of a one-hue ramp, both ends kept, whose smallest lightness step is the largest: picking
+    evenly by position put classes 2, 3 and 4 of the brand's 7-step ramp 6 L apart (one grey in print), because the ramp's own steps are not
+    even. Ties keep the positional pick."""
+    import itertools
+    import map_look
+    try:
+        L = [map_look._oklch(c)[0] for c in ramp]
+    except Exception:  # noqa: BLE001 - a colour this cannot read: the positional pick
+        return None
+    last = len(ramp) - 1
+    pos = [int(round(i * last / (n - 1))) for i in range(n)]
+    best, best_gap = None, -1.0
+    for mid in itertools.combinations(range(1, last), n - 2):
+        idx = [0, *mid, last]
+        gap = min(abs(L[b] - L[a]) for a, b in zip(idx, idx[1:]))
+        if gap > best_gap + 1e-9 or (abs(gap - best_gap) <= 1e-9 and idx == pos):
+            best, best_gap = idx, gap
+    pos_gap = min(abs(L[b] - L[a]) for a, b in zip(pos, pos[1:]))
+    return best if best_gap > pos_gap + 0.005 else None
 
 
 def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str | None = None) -> dict:
@@ -665,7 +692,7 @@ def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str 
     if gen is not None:
         cols = gen[::-1] if reverse else gen
     elif kind == "sequential":
-        cols = ramp_pick(tokens["sequential_ramp"], n, reverse)
+        cols = ramp_pick(tokens["sequential_ramp"], n, reverse, even_lightness=True)
     elif kind == "diverging":
         cols = ramp_pick(tokens["diverging_ramp"], n, reverse)
     elif kind == "neutral":

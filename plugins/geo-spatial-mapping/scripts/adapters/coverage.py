@@ -110,25 +110,53 @@ def points_to_cells(lon, lat, res: int) -> np.ndarray:
 
 
 def polys_to_cells(geoms, res: int, clip=None) -> list[np.ndarray]:
-    """One array of H3 cell ids (centres inside) per polygon, clipped to `clip` (lon/lat) first."""
+    """One array of H3 cell ids (centres inside) per polygon, clipped to `clip` (lon/lat) first.
+    5.24.3 (run day 12, i035.60b): the cells are the clip's (or the polygons' box's) complete grid at `res`, and each polygon keeps the cells
+    whose centre it contains: a prepared polygon and shapely.contains_xy over the centres in its box. h3's polyfill of each of Arcep's
+    polygons (286 a file, 45 million vertices) took over ten minutes a file at resolution 7; this takes about a minute for four operators."""
     import h3
-    from shapely.geometry import mapping
+    import shapely
+    from shapely.geometry import box, mapping
+    geoms = list(geoms)
+    live = [g for g in geoms if g is not None and not g.is_empty]
+    if not live:
+        return [np.array([], dtype=np.uint64) for _ in geoms]
+    bs = np.array([g.bounds for g in live])
+    area = box(bs[:, 0].min(), bs[:, 1].min(), bs[:, 2].max(), bs[:, 3].max())
+    if clip is not None:
+        area = area.intersection(clip)
+    cand: set = set()
+    for p in [q for q in getattr(area, "geoms", [area]) if q.geom_type == "Polygon" and not q.is_empty]:
+        try:
+            cand |= set(h3.geo_to_cells(mapping(p), res))
+        except Exception:  # noqa: BLE001 - a part h3 cannot read: its exterior alone
+            cand |= set(h3.geo_to_cells(mapping(shapely.Polygon(p.exterior)), res))
+    cells = sorted(cand)
+    ids = np.fromiter((int(c, 16) for c in cells), dtype=np.uint64, count=len(cells))
+    ll = np.array([h3.cell_to_latlng(c) for c in cells], dtype="float64").reshape(-1, 2)
+    ys, xs = ll[:, 0], ll[:, 1]
     out = []
     for g in geoms:
-        if g is None or g.is_empty:
+        if g is None or g.is_empty or not len(ids):
             out.append(np.array([], dtype=np.uint64))
             continue
-        if clip is not None:
-            g = g.intersection(clip)
-        parts = [p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon" and not p.is_empty]
-        cells: set = set()
-        for p in parts:
-            try:
-                cells |= set(h3.geo_to_cells(mapping(p), res))
-            except Exception:  # noqa: BLE001 - a sliver with no cell centre inside, or a ring h3 cannot read
-                continue
-        out.append(np.fromiter((int(c, 16) for c in cells), dtype=np.uint64, count=len(cells)))
+        b = g.bounds
+        m = (xs >= b[0]) & (xs <= b[2]) & (ys >= b[1]) & (ys <= b[3])
+        if not m.any():
+            out.append(np.array([], dtype=np.uint64))
+            continue
+        shapely.prepare(g)
+        inside = shapely.contains_xy(g, xs[m], ys[m])
+        out.append(ids[m][inside])
     return out
+
+
+def fill_res(adapter_res: int, opts: dict) -> int:
+    """5.24.3 (run day 12, i035.60): the resolution an adapter fills its polygons at: its own, or the page's need plus two (`_fill_res`, from
+    h3_source.load_layer), whichever is coarser. A national three-panel sheet filled France at Arcep's resolution 9 for 25 CPU minutes and
+    3.2 GB before it was stopped; the page drew resolution 5."""
+    v = opts.get("_fill_res")
+    return min(int(adapter_res), int(v)) if v not in (None, "") else int(adapter_res)
 
 
 def frame_of(cells: list[np.ndarray], groups: list[str], col: str = "provider"):
@@ -289,6 +317,9 @@ ARCEP_OPS = {"OF": "Orange", "SFR0": "SFR", "SFR": "SFR", "BOUY": "Bouygues Tele
              "DIGIC": "Digicel", "FRCA": "Free Caraïbe", "OMT": "Orange Caraïbe", "ORCA": "Orange Caraïbe", "SRR": "SFR Réunion", "TELC": "Telco OI",
              "MAOR": "Maore Mobile", "UTS": "UTS Caraïbe", "DAUPH": "Dauphin Telecom"}
 ARCEP_DOM = {"GP": "971", "MQ": "972", "GF": "973", "RE": "974", "YT": "976", "BL": "977", "MF": "978"}
+ARCEP_METRO_BOX = (-5.6, 41.2, 9.7, 51.2)
+ARCEP_DOM_BOX = {"GP": (-61.9, 15.8, -60.9, 16.6), "MQ": (-61.3, 14.3, -60.8, 14.9), "GF": (-54.7, 2.1, -51.6, 5.8), "RE": (55.2, -21.4, 55.9, -20.8),
+                 "YT": (44.9, -13.1, 45.4, -12.6), "BL": (-62.95, 17.85, -62.78, 17.97), "MF": (-63.16, 18.04, -62.96, 18.13)}
 ARCEP_FILE = re.compile(r"(?P<q>\d{4}_T\d)_couv_(?P<terr>Metropole|\d{3})_(?P<op>[A-Z0-9]+)_(?P<tech>2G3G|2G|3G|4G|5G)_(?P<use>voix|data)\.(?:gpkg\.)?7z$")
 ARCEP_LEVELS = {"very-good": ("TBC",), "good": ("TBC", "BC"), "any": ("TBC", "BC", "CL")}
 
@@ -303,7 +334,16 @@ class Arcep(FileAdapter):
     defaults = {"by": "provider", "agg": "count_groups"}
 
     def territories(self, region) -> list[str]:
-        """Metropole when a metropolitan department is in the region (or France as a whole), and the INSEE code of each overseas one."""
+        """Metropole when a metropolitan department is in the region (or France as a whole), and the INSEE code of each overseas one.
+        5.24.3 (run day 12, i035.48): only the territories the map's frame reaches (Region.frame_geometry): a map of France framed on its
+        metropolitan part fetched the overseas departments' 20 files as well."""
+        fr = getattr(region, "frame_geometry", None)
+        if fr is not None and not getattr(fr, "is_empty", True):
+            from shapely.geometry import box as _box
+            got = (["Metropole"] if fr.intersects(_box(*ARCEP_METRO_BOX)) else []) + \
+                  [ARCEP_DOM[c] for c, b in ARCEP_DOM_BOX.items() if fr.intersects(_box(*b))]
+            if got:
+                return got
         a1 = [str(c).upper() for c in region.admin1]
         dom = {f"FR-{k}": v for k, v in ARCEP_DOM.items()}
         out = []
@@ -390,12 +430,13 @@ class Arcep(FileAdapter):
             if "niveau" in gdf.columns and gdf["niveau"].notna().any():
                 gdf = gdf[gdf["niveau"].isin(levels)]
             gdf = gpd.GeoDataFrame(gdf, crs=crs).to_crs(4326)
-            cs = polys_to_cells(list(gdf.geometry), self.res, region.geometry)
+            res = fill_res(self.res, opts)
+            cs = polys_to_cells(list(gdf.geometry), res, region.geometry)
             op = ARCEP_OPS.get(m["op"], m["op"])
             cells += cs
             groups += [op] * len(cs)
             steps.append(f"Arcep {m['q']} {m['tech']} {m['use']} coverage of {op} ({p.name}), levels {', '.join(levels)}: "
-                         f"{sum(len(c) for c in cs):,} H3 cells at resolution {self.res}")
+                         f"{sum(len(c) for c in cs):,} H3 cells at resolution {res}" + (f" (filled at the page's need; the adapter's own is {self.res})" if res != self.res else ""))
         return frame_of(cells, groups), steps
 
 
@@ -462,13 +503,68 @@ class Accc(FileAdapter):
                 import zipfile
                 inner = [n for n in zipfile.ZipFile(p).namelist() if n.lower().endswith((".kml", ".shp", ".gpkg"))]
                 src = f"/vsizip/{p}/{inner[0]}"
-            gdf = gpd.GeoDataFrame(pyogrio.read_dataframe(src, bbox=region.bounds), crs=4326)
+            how = ""
+            try:
+                gdf = gpd.GeoDataFrame(pyogrio.read_dataframe(src, bbox=region.bounds), crs=4326)
+            except Exception as ex:  # noqa: BLE001 - 5.24.3 (run day 12, i035.62): GDAL's KML driver runs out of memory on a 1.39 GB file
+                if not str(src).lower().endswith(".kml"):
+                    raise
+                gdf = kml_polygons(p, src, region.bounds)
+                how = f"; read as a stream (GDAL could not: {str(ex)[:80]})"
             op = {"telstra": "Telstra", "optus": "Optus", "tpg": "TPG"}.get(p.name.split("-")[2], p.name.split("-")[2])
-            cs = polys_to_cells(list(gdf.geometry), self.res, region.geometry)
+            res = fill_res(self.res, opts)
+            cs = polys_to_cells(list(gdf.geometry), res, region.geometry)
             cells += cs
             groups += [op] * len(cs)
-            steps.append(f"ACCC coverage map of {op} ({p.name}): {sum(len(c) for c in cs):,} H3 cells at resolution {self.res} in {region.name}")
+            steps.append(f"ACCC coverage map of {op} ({p.name}): {sum(len(c) for c in cs):,} H3 cells at resolution {res} in {region.name}{how}")
         return frame_of(cells, groups), steps
+
+
+def kml_polygons(path: Path, src: str, bbox=None):
+    """5.24.3 (run day 12, i035.62): a KML's polygons read as a stream (lxml iterparse, huge_tree), one Placemark at a time, for a file GDAL's
+    KML driver refuses ("out of memory on line 1": the ACCC's Optus 4G outdoor KML is 1.39 GB). `src` is a path or /vsizip/<zip>/<member>;
+    polygons outside `bbox` (lon/lat) are skipped. -> a GeoDataFrame in EPSG:4326."""
+    import zipfile
+
+    import geopandas as gpd
+    from lxml import etree
+    from shapely.geometry import MultiPolygon, Polygon, box
+    keep = box(*bbox) if bbox else None
+
+    def ring(el):
+        t = (el.text or "").split() if el is not None else []
+        pts = []
+        for c in t:
+            v = c.split(",")
+            if len(v) >= 2:
+                pts.append((float(v[0]), float(v[1])))
+        return pts
+
+    if str(src).startswith("/vsizip/"):
+        member = str(src)[len("/vsizip/") + len(str(path)) + 1:]
+        fh = zipfile.ZipFile(path).open(member)
+    else:
+        fh = open(src, "rb")  # noqa: SIM115 - closed below
+    geoms = []
+    try:
+        for _ev, pm in etree.iterparse(fh, events=("end",), tag="{*}Placemark", huge_tree=True, resolve_entities=False, no_network=True):
+            polys = []
+            for pg in pm.iter("{*}Polygon"):
+                outer = ring(pg.find(".//{*}outerBoundaryIs//{*}coordinates"))
+                if len(outer) < 4:
+                    continue
+                holes = [h for h in (ring(e) for e in pg.findall(".//{*}innerBoundaryIs//{*}coordinates")) if len(h) >= 4]
+                poly = Polygon(outer, holes)
+                if keep is None or poly.intersects(keep):
+                    polys.append(poly if poly.is_valid else poly.buffer(0))
+            if polys:
+                geoms.append(polys[0] if len(polys) == 1 else MultiPolygon([q for g in polys for q in getattr(g, "geoms", [g])]))
+            pm.clear()
+            while pm.getprevious() is not None:
+                del pm.getparent()[0]
+    finally:
+        fh.close()
+    return gpd.GeoDataFrame({"geometry": geoms}, geometry="geometry", crs=4326)
 
 
 # ---------------------------------------------------------------------------------------------------------------- Canada
@@ -524,12 +620,12 @@ class CanadaWireless(FileAdapter):
             gdf = gdf[gdf["Speed"].astype(str).str.upper() == want]
         cells, groups = [], []
         for sp, sub in gdf.groupby("Speed"):
-            cs = polys_to_cells(list(sub.geometry), self.res, region.geometry)
+            cs = polys_to_cells(list(sub.geometry), fill_res(self.res, opts), region.geometry)
             cells += cs
             groups += [str(sp)] * len(cs)
         df = frame_of(cells, groups, "technology")
         return df, [f"Atlas of Canada Wireless Data Network (CRTC data): LTE and 5G availability in {region.name}, {len(df):,} H3 cell-technology pairs "
-                    "at resolution 9; not by provider"]
+                    f"at resolution {fill_res(self.res, opts)}; not by provider"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- United Kingdom

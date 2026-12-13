@@ -3192,3 +3192,52 @@ def op_flow_ends(gdf, p: dict, ctx: Ctx) -> OpResult:
 OPS["flow_ends"] = op_flow_ends
 EQUIVALENTS_5230["flow_ends"] = ("gpd.points_from_xy(df[to_x], df[to_y]) grouped by place, the value summed (or the rows' own points for the origin)",
                                  "SELECT ST_MakePoint(to_x, to_y), sum(value) FROM pairs GROUP BY 1")
+
+
+# 5.24.3 (run day 12, i034.5): keeping one feature by a column's value (the Cape Akrotiri light out of four OpenStreetMap lights) needed a
+# registered step; `filter` keeps the rows whose field equals a value, is in a list, or lies in a range, and says how many it kept.
+def op_filter(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """filter {field, equals | in | not_in | min | max | contains}: keep the rows whose field matches (one feature by its id or name)"""
+    import pandas as pd
+    fld = p.get("field")
+    if not fld:
+        raise OpsError("filter needs field: the column to test (and equals, in, not_in, min, max or contains)")
+    if fld not in gdf.columns:
+        raise OpsError(f"filter: field '{fld}' is not in the data (columns: {', '.join(str(c) for c in gdf.columns if c != gdf.geometry.name)[:300]})")
+    col = gdf[fld]
+    keep = pd.Series(True, index=gdf.index)
+    said = []
+
+    def _same(v):
+        # an id read as text in one file and a number in another still matches ("1234" and 1234)
+        return col.astype(str).str.strip() == str(v).strip()
+    if "equals" in p:
+        keep &= _same(p["equals"])
+        said.append(f"{fld} = {p['equals']!r}")
+    if p.get("in") is not None:
+        vals = [str(v).strip() for v in _list(p["in"])]
+        keep &= col.astype(str).str.strip().isin(vals)
+        said.append(f"{fld} in {len(vals)} value(s)")
+    if p.get("not_in") is not None:
+        vals = [str(v).strip() for v in _list(p["not_in"])]
+        keep &= ~col.astype(str).str.strip().isin(vals)
+        said.append(f"{fld} not in {len(vals)} value(s)")
+    if p.get("contains") is not None:
+        keep &= col.astype(str).str.contains(str(p["contains"]), case=False, regex=False, na=False)
+        said.append(f"{fld} contains {p['contains']!r}")
+    for k, cmp in (("min", "ge"), ("max", "le")):
+        if p.get(k) is not None:
+            num = pd.to_numeric(col, errors="coerce")
+            keep &= getattr(num, cmp)(float(p[k])).fillna(False)
+            said.append(f"{fld} {'>=' if k == 'min' else '<='} {p[k]}")
+    if not said:
+        raise OpsError("filter needs a test: equals, in, not_in, contains, min or max")
+    out = gdf[keep.values].reset_index(drop=True)
+    if len(out) == 0:
+        raise OpsError(f"filter kept nothing ({'; '.join(said)}): check the value against the data")
+    note = f"Kept {len(out)} of {len(gdf)} feature(s) where {'; '.join(said)}."
+    return OpResult(out, [note], [], _prov("filter", p, len(gdf), len(out), None))
+
+
+OPS["filter"] = op_filter
+EQUIVALENTS_5230["filter"] = ("gdf[gdf[field] == value] (or .isin(values), .between(min, max))", "SELECT * FROM layer WHERE field = value")

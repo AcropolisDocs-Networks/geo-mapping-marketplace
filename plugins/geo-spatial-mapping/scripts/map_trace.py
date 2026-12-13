@@ -488,6 +488,9 @@ def call_folders(calls: list[dict]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+ROAD_OWNER = {"gmap": "map-create"}       # 5.24.3: the road's scripts and the lane they count under outside a skill window
+
+
 def classify(call: dict, inv: dict, pname: str, window: str | None, written: dict | None = None) -> dict:
     """Map lane, basis, scripts, op, options and the keys rework detection uses, or lane None for a call that is not the map plugin's."""
     tool, inp = call["tool"], call["input"]
@@ -535,8 +538,10 @@ def classify(call: dict, inv: dict, pname: str, window: str | None, written: dic
         others += [f"{s}.py" for s in found[1:] if s not in PREAMBLE_SCRIPTS]
     if others:
         ev["shared"] = list(dict.fromkeys(others))[:4]       # 2.1.0: the call's time is the whole command's
-    owner = inv["owners"].get(main)
-    lane = window if (window and window in inv["skills"] and owner in (None, window)) else (owner or f"({main})")
+    # 5.24.3 (run day 12, i035.86): the road (gmap.py) is every map skill's, never the first skill whose page names it: 136 road calls of a
+    # run that made no isochrone were put under isochrone-map. A road call goes to the skill window it runs in, else to map-create
+    owner = ROAD_OWNER.get(main) or inv["owners"].get(main)
+    lane = window if (window and window in inv["skills"] and (owner in (None, window) or main in ROAD_OWNER)) else (owner or f"({main})")
     if how in ("import", "import-file"):
         # 4.1.0 (T-01): the session's own script that imports the plugin's modules (render_cells.py importing events_anim) is the
         # session's work: its failures and its time are its own, not a crash or a slow call of the module it imports
@@ -1356,6 +1361,12 @@ def _job_doc(base: Path) -> dict | None:
     return _records().job_doc(base) if _records().roots else None
 
 
+def is_draft_path(p) -> bool:
+    """5.24.3 (run day 12, i035.83): a draft's own folder (out/draft-sheet, out/draft-web: gmap.py draft writes a sheet's and a page's draft
+    there) holds no finished output; the sheet's blocked draft (no legend) was listed and graded, and its cold reader said "no legend"."""
+    return any(str(x).lower().startswith("draft-") for x in Path(str(p)).parts[:-1])
+
+
 def session_outputs(calls: list[dict], events: list[dict], records: list[dict], why: bool = False):
     """The finished maps this session wrote through the plugin (2.2.0, widened in 2.4.0). Routes, in order, for every map-writing call that ran
     ok: (1) the outputs the plugin's run ledger recorded for it (X-02, X-03); (2) the paths its printed result names, absolute or relative to
@@ -1393,7 +1404,7 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
         before = len(found)
 
         def add(p: Path, how: str):
-            if is_temp_base(p):                              # 5.5.0 (T-01): a video's base map is a step of the video
+            if is_temp_base(p) or is_draft_path(p):          # 5.5.0 (T-01): a video's base map is a step of the video
                 return
             if REPORT_NAME.search(p.stem) or (p.suffix.lower() in (".html", ".htm") and p.is_file() and is_report_page(p)):
                 return                                       # 5.24.0 (audit REC-12): the trace's own pages (HTML, PDF) are never its outputs

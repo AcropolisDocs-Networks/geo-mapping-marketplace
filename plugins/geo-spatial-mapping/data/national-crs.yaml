@@ -12,7 +12,9 @@ countries:
   BE: {crs: EPSG:31370, name: Belgian Lambert 72}
   CH: {crs: EPSG:2056, name: CH1903+ / LV95}
   PT: {crs: EPSG:3763, name: ETRS89 / Portugal TM06}
-  GR: {crs: EPSG:2100, name: GGRS87 / Greek Grid}
+  # 5.24.3 (run day 12, i034.19): GGRS87 / Greek Grid (EPSG:2100) is on its own datum, reached from WGS84 by a ballpark shift, so every map of
+  # Greece warned MAP-CRS-004 about a choice the builder made itself; ETRS89 / UTM (the WGS84-aligned datum) draws the same country without it
+  GR: {utm: {34: EPSG:25834, 35: EPSG:25835}, thematic: EPSG:3035, name: ETRS89 / UTM}
   SE: {crs: EPSG:3006, name: SWEREF99 TM}
   PL: {crs: EPSG:2180, name: ETRF2000-PL / CS92}
   CZ: {crs: EPSG:5514, name: S-JTSK / Krovak East North}

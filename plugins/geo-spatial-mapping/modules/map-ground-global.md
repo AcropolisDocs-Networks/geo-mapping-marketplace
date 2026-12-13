@@ -53,8 +53,8 @@ Nothing assumes the United States; the country under the map's centre decides (`
   across countries with different units keeps the centre's and says so (MAP-LOC-002). `elements.scale_bar.units` overrides.
 - **Dates**: `locale: auto` gives "10 November 2026" outside the US, Liberia and Myanmar; `en-US`, `en-GB` or `iso` (2026-11-10) as asked.
 - **Paper**: `template: auto` takes Letter in the Letter countries (US, Canada, Mexico, the Philippines, ...) and A4 elsewhere.
-- **Projection**: a map inside one country with a national grid takes it (`data/national-crs.yaml`: British National Grid, Lambert-93, the Greek
-  Grid, JGD2011 UTM in Japan, ...); a map across Europe takes ETRS89-LAEA (EPSG:3035). `crs: {prefer: auto}` keeps the generic rule, `prefer:
+- **Projection**: a map inside one country with a national grid takes it (`data/national-crs.yaml`: British National Grid, Lambert-93, ETRS89 UTM in
+  Greece, JGD2011 UTM in Japan, ...); a map across Europe takes ETRS89-LAEA (EPSG:3035). `crs: {prefer: auto}` keeps the generic rule, `prefer:
   EPSG:2100` names one.
 - **Names**: `names: {language: auto}` gives local names in Latin script (München), Greek and Cyrillic ones on a map of their own country
   (Αθήνα on a map of Greece, Athens on a world map), and English names otherwise; `names: {script: local}` draws the bundled names, admin
@@ -79,4 +79,4 @@ layers:
     provenance: {source: "Client site list", license: "client-confidential", retrieved_at: "2026-11-10"}
 ```
 
-Then `ground_detail.py prepare --spec map.yaml` once (the Overture coast of the Saronic Gulf), and build: the Greek Grid (EPSG:2100), kilometres.
+Then `ground_detail.py prepare --spec map.yaml` once (the Overture coast of the Saronic Gulf), and build: ETRS89 / UTM zone 34N (EPSG:25834), kilometres.

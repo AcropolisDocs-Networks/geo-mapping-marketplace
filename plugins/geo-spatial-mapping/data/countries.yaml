@@ -75,6 +75,7 @@ countries:
     paper: a
     admin:
     - county
+    lang: sq
   AM:
     name: Armenia
     iso3: ARM
@@ -200,6 +201,7 @@ countries:
     paper: a
     admin:
     - canton
+    lang: bs
   BB:
     name: Barbados
     iso3: BRB
@@ -256,6 +258,7 @@ countries:
     paper: a
     admin:
     - province
+    lang: bg
   BH:
     name: Bahrain
     iso3: BHR
@@ -1122,6 +1125,7 @@ countries:
     paper: a
     admin:
     - county
+    lang: hr
   HT:
     name: Haiti
     iso3: HTI
@@ -1604,6 +1608,7 @@ countries:
     paper: a
     admin:
     - municipality
+    lang: sr
   MF:
     name: Saint Martin (French part)
     iso3: MAF
@@ -1648,6 +1653,7 @@ countries:
     paper: a
     admin:
     - statistical region
+    lang: mk
   ML:
     name: Mali
     iso3: MLI
@@ -2159,6 +2165,7 @@ countries:
     paper: a
     admin:
     - county
+    lang: ro
   RS:
     name: Serbia
     iso3: SRB
@@ -2170,6 +2177,7 @@ countries:
     paper: a
     admin:
     - district
+    lang: sr
   RU:
     name: Russian Federation
     iso3: RUS
@@ -2284,6 +2292,7 @@ countries:
     paper: a
     admin:
     - commune|municipality
+    lang: sl
   SJ:
     name: Svalbard and Jan Mayen
     iso3: SJM

@@ -125,6 +125,15 @@ def layer_patterns(l, frame, t: dict, to_sheet) -> str:
     with its class and pattern so the accessibility lint can read back what was drawn (a11y_lint.svg_patterns)."""
     pats = (l.symbol or {}).get("_patterns")
     nd = (l.symbol or {}).get("_nodata_pattern")         # 5.23.0 (fixkeys 5): the unclassed areas hatched (a dasymetric zone with no mask)
+    one = (l.symbol or {}).get("_one_pattern")
+    if one and l.kind == "polygon" and l.cls is None:     # 5.24.3 (run 11, item 32.8): one hatch over a single-symbol area layer
+        geoms, keep = to_sheet(l.gdf, frame, True)
+        d, url = _pattern_ref(l.id, one, l.fill if str(l.fill or "").startswith("#") else t["land"], t)
+        paths = "".join(f'<path d="{p}"/>' for p in (sd.polygon_path(geoms[i]) for i in np.where(keep)[0]) if p)
+        if not url or not paths:
+            return ""
+        return (f"<defs>{d}</defs>" f'<g class="gm-pattern" data-layer="{sd.esc(l.id)}" data-class="0" data-pattern="{one}" fill="{url}" '
+                f'stroke="none" fill-rule="evenodd">{paths}</g>')
     if not (pats or nd) or l.kind != "polygon" or l.cls is None:
         return ""
     geoms, keep = to_sheet(l.gdf, frame, True)

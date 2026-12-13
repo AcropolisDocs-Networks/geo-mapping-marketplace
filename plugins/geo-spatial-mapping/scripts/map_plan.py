@@ -161,7 +161,7 @@ def names_config(spec: dict) -> dict:
     script = script if script in ("latin", "local") else "auto"
     language = str(n.get("language") or ("local" if script == "local" else "auto"))
     return {"on": on is not False, "places": str(n.get("places") or "auto"), "water": n.get("water", True) is not False,
-            "admin": n.get("admin", True) is not False, "max": n.get("max"), "min_pop": int(n.get("min_pop") or 0),
+            "admin": n.get("admin", True) is not False, "countries": n.get("countries", True) is not False, "max": n.get("max"), "min_pop": int(n.get("min_pop") or 0),
             "exclude": {str(x).strip().lower() for x in (n.get("exclude") or [])},
             "language": language, "second_line": str(n.get("second_line") or "none"),
             "script": script,     # 5.15.0 (R9); 5.22.0: local
@@ -238,6 +238,8 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
         # d'Aosta was drawn AOSTE, the French form) or misspells it (data/admin1-local-names.yaml)
         fixed = admin1_local_names().get(val("iso_3166_2") or "")
         return fixed or val("name_local") or own or en         # the unit's own spelling (Vilniaus, Bayern)
+    if not local and want in ("sr", "bg", "mk") and lang_cfg in ("auto", "local"):
+        return val("name_local") or own or en          # 5.24.3: no Cyrillic admin-1 names in the table: the unit's own spelling, as before
     if not local:
         return en if lang_cfg not in ("auto", "local") or script != "Latn" else own
     if lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
@@ -293,6 +295,51 @@ def is_latin(s) -> bool:
     return all(not ch.isalpha() or "LATIN" in ud.name(ch, "") for ch in str(s))
 
 
+_PLACE_LOCAL: dict | None = None
+PLACE_LANG_EXTRA = {"XK": "sq"}          # 5.24.3: Kosovo is not in data/countries.yaml; its places' names are in Albanian and Serbian
+
+
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def place_local_names() -> dict:
+    """ne_id -> {lang: name}: the bundled places' own-language names that Natural Earth's name columns lack (data/place-local-names.yaml)."""
+    global _PLACE_LOCAL
+    if _PLACE_LOCAL is None:
+        try:
+            _PLACE_LOCAL = {int(k): {str(a): str(b) for a, b in (v or {}).items()}
+                            for k, v in ((gc.load_yaml(gc.plugin_root() / "data" / "place-local-names.yaml") or {}).get("names") or {}).items()}
+        except OSError:
+            _PLACE_LOCAL = {}
+    return _PLACE_LOCAL
+
+
+POINT_DE_MIN = 25.0          # 5.24.3 (i036.44): small dots of two classes closer than this (CIELAB ΔE) are hard to tell apart
+
+
+def apart_for_points(pal: list[str], k: int) -> list[str] | None:
+    """5.24.3 (run day 12, i036.44): the categorical colours a point layer of k classes takes: the palette's first k when they stand apart
+    as small dots (ΔE at least POINT_DE_MIN, normal and deuteranope vision), else the palette's first colour and then, each time, the one
+    farthest from those taken. Slots 3 (olive) and 1 (green) were hard to tell apart as 2 mm dots. -> the colours, or None to keep them."""
+    import colorlib as cl
+
+    def gap(a, b):
+        return min(cl.delta_e(a, b), cl.delta_e(a, b, "deutan"))
+    first = pal[:k]
+    if min(gap(a, b) for i, a in enumerate(first) for b in first[i + 1:]) >= POINT_DE_MIN:
+        return None
+    out = [pal[0]]
+    while len(out) < k:
+        out.append(max((x for x in pal if x not in out), key=lambda x: min(gap(x, y) for y in out)))
+    if min(gap(a, b) for i, a in enumerate(out) for b in out[i + 1:]) <= min(gap(a, b) for i, a in enumerate(first) for b in first[i + 1:]):
+        return None
+    return out
+
+
 def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
     """1.5.0 (R3-SCRIPT): (the name to draw, the second line or None, the scripts left out) for each place row, by `names.language`:
     auto: the local name where the place's country writes in Latin, Greek or Cyrillic (Athína is Αθήνα, Munich is München), English otherwise;
@@ -309,14 +356,22 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
     if tbl is None or "ne_id" not in g.columns:
         return names, [None] * len(names), set()
     m = g[["ne_id"]].merge(tbl, on="ne_id", how="left")
+    extra = place_local_names()
+    ne_ids = list(g["ne_id"])
     isos = list(g["iso_a2"].astype(str)) if "iso_a2" in g.columns else [""] * len(g)
+    # 5.24.3 (run day 12, i036.37): Kosovo's places carry iso_a2 -99 in Natural Earth; their own languages are Albanian and Serbian
+    isos = ["XK" if x == "-99" and str(g["adm0name"].iloc[i] if "adm0name" in g.columns else "").startswith("Kosovo") else x for i, x in enumerate(isos)]
     out, alt, left = [], [], set()
     for i, en in enumerate(names):
         en_name = m["name_en"].iloc[i] if "name_en" in m.columns and isinstance(m["name_en"].iloc[i], str) else en
-        clang = (gl.country(isos[i]) or {}).get("lang")
+        clang = (gl.country(isos[i]) or {}).get("lang") or PLACE_LANG_EXTRA.get(isos[i])
         want = clang if lang_cfg in ("auto", "local") else (None if lang_cfg == "en" else lang_cfg.lower().replace("-hant", "t").replace("-tw", "t").split("-")[0])
         local = m[f"name_{want}"].iloc[i] if want and f"name_{want}" in m.columns and isinstance(m[f"name_{want}"].iloc[i], str) else None
+        if local is None and want:                 # 5.24.3 (run day 12, i036.37): data/place-local-names.yaml where the table has no column
+            local = (extra.get(_int(ne_ids[i])) or {}).get(want)
         script = st.LANG_SCRIPT.get(want or "", "Latn")
+        if local is None and want and script == "Latn" and lang_cfg in ("auto", "local") and en != en_name:
+            local = en                             # the bundled name is the place's own Latin spelling (Sarandë, not Saranda)
         if lang_cfg == "en" or not local:
             first, other = en_name, local
         elif lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
@@ -2393,12 +2448,64 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes += tiles_notes
     load_basemap(plan, tiles_rec, explained=bool(tiles_notes), vector_file=vector_source(spec, base) if use_tiles else None)
     add_context(plan)
+    swatch_grounds(plan)                      # 5.24.3: a see-through area's key shows the ground it is drawn over
     import map_raster
     try:
         map_raster.prepare(plan)              # rasters read for the window, relief under the land's layers, contours as line layers (M12)
     except map_raster.RasterLayerError as ex:
         raise PlanError(str(ex), ex.code)
     return plan
+
+
+SWATCH_OVER_SHARE = 0.5
+
+
+def swatch_grounds(plan) -> None:
+    """5.24.3 (run day 12, i034.20 / i034.23; run day 11, i033.11): a see-through area is keyed over what it is drawn over. The 2025 water drawn
+    over the 1989 water, and a viewshed at 45 percent over the sea, were keyed over white (the page) or the land colour, so key and map did
+    not match. Each key item of a see-through area layer gets `ground`: the fill of an area layer drawn under it that covers most of it,
+    else the water colour when most of it lies at sea, else the land colour."""
+    import colorlib as cl
+    t = plan.tokens
+    try:
+        import shapely
+        land = [b["gdf"] for b in plan.basemap or [] if b.get("kind") in ("land", "country", "state") and b.get("gdf") is not None]
+        land_u = shapely.union_all([g for gdf in land for g in gdf.geometry.values if g is not None]) if land else None
+    except Exception:  # noqa: BLE001 - no land to test against: the land colour, as before
+        land_u = None
+    drawn = []
+    for l in plan.layers:
+        blk = l.legend_block if isinstance(getattr(l, "legend_block", None), dict) else None
+        items = (blk or {}).get("items") or []
+        if l.kind == "polygon" and float(l.fill_opacity if l.fill_opacity is not None else 1.0) < 1:
+            # i034.23: a classed or categorical area drawn at symbol.opacity was keyed at full strength (its items carried no opacity)
+            for it in items:
+                if isinstance(it, dict) and "opacity" not in it and not it.get("outline") and not it.get("nodata"):
+                    it["opacity"] = float(l.fill_opacity)
+        see = [it for it in items if isinstance(it, dict) and it.get("fill") and float(it.get("opacity", 1.0) or 1.0) < 1 and not it.get("outline")]
+        if l.kind == "polygon" and see and l.gdf is not None and len(l.gdf) <= 20000:
+            ground = None
+            try:
+                import shapely
+                mine = shapely.union_all(l.gdf.geometry.values)
+                area = float(mine.area) or 0.0
+                for u, u_geom in reversed(drawn):
+                    if area and float(mine.intersection(u_geom).area) / area >= SWATCH_OVER_SHARE:
+                        under_op = float(u.fill_opacity or 1.0)
+                        ground = cl.mix(t["land"], u.fill, under_op) if under_op < 1 else u.fill
+                        break
+                if ground is None and land_u is not None and area and float(mine.intersection(land_u).area) / area < SWATCH_OVER_SHARE:
+                    ground = t["water"]
+            except Exception:  # noqa: BLE001 - an overlay that fails keys over the land, as before
+                ground = None
+            for it in see:
+                it["ground"] = ground or t["land"]
+        if l.kind == "polygon" and l.role not in ("context",) and isinstance(l.fill, str) and l.fill.startswith("#") and l.gdf is not None and len(l.gdf) <= 20000:
+            try:
+                import shapely
+                drawn.append((l, shapely.union_all(l.gdf.geometry.values)))
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def raster_layer_plan(ly: dict, base: Path) -> LayerPlan:
@@ -3404,6 +3511,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 free_ = [x for x in cf.palette(t, "categorical", len(t["categorical"]), False)["colors"] if x.upper() not in {u.upper() for u in taken_}]
                 if len(free_) >= res.k and any(x.upper() in {u.upper() for u in taken_} for x in colors):
                     colors = free_[:res.k]
+            first_ = not taken_
+            if first_ and l.kind == "point" and 3 <= res.k < len(t.get("categorical") or []):
+                colors = apart_for_points(cf.palette(t, "categorical", len(t["categorical"]), False)["colors"], res.k) or colors
             taken_ += list(colors)
         if res.kind == "categorical" and not c.get("colors") and len(colors) >= 2 and (getattr(res, "categories", None) or [None])[-1] == "Other":
             # 5.23.2 (run day 9, items 26 and 27): 'Other' took the next palette colour, a dark purple next to the first class's slate blue,

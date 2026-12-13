@@ -300,7 +300,14 @@ def where(computer: str | None = None) -> dict:
     return {"place": pl, "says": line, "computer": computer, "cloud": cloud, "cannot_reach": cannot}
 
 
-def where_lines(w: dict) -> list[str]:
+def where_lines(w: dict, files=None) -> list[str]:
+    # 5.24.3 (run day 12, i034.4): a brief that named the person's files (--file) and can read them said in the same breath that their files
+    # were "not reachable from here"; the clause is dropped when every named file is readable, and names the ones that are not
+    files = [str(f) for f in files or []]
+    if files and w.get("cannot_reach"):
+        missing = [f for f in files if not Path(f).expanduser().is_file()]
+        w = dict(w, cannot_reach=[c for c in w["cannot_reach"] if not c.startswith("the person's own files")]
+                 + ([f"the person's files not found here: {', '.join(missing)}"] if missing else []))
     L = [f"Runs in: {w['says']}" + {"linked": "; the person's computer is linked (its data tools hold the keys)",
                                     "none": "; no computer is linked"}.get(w["computer"], "; whether a computer is linked was not said (--computer linked|none)")]
     if w["cannot_reach"]:
@@ -541,8 +548,26 @@ def brief_update(a) -> int:
     log(job, "brief", "the brief's " + ", ".join(changed) + " changed (--update)")
     save(job)
     L = [f"Job {job['id']}: the brief's {', '.join(changed)} changed; its choices, data and MapSpec are kept", f"  message: {b['message']}"]
-    if job.get("spec"):
-        L.append("  compose again to carry the words into the MapSpec (its design choices are kept): gmap.py compose")
+    # 5.24.3 (run day 12, i034.8): the next draft kept the old subtitle without a word (the words reached the MapSpec only on another
+    # compose); a MapSpec that exists is written now, its design choices untouched
+    sp = Path(job["spec"]) if job.get("spec") else None
+    if sp is not None and sp.is_file():
+        try:
+            spec = gc.load_mapspec(sp)
+            el = spec.setdefault("elements", {}).setdefault("title", {"on": True})
+            for k, key in (("title", "text"), ("subtitle", "subtitle"), ("tagline", "tagline")):
+                if k in changed:
+                    el[key] = b[k]
+            sup_ts = [x for x in b["supplied"] if x in ("title", "subtitle")]
+            if sup_ts:
+                el["supplied"] = True if set(sup_ts) == {"title", "subtitle"} else sup_ts
+            else:
+                el.pop("supplied", None)
+            write_spec(sp, spec)
+            L.append("  the MapSpec's " + ", ".join(k for k in changed if k != "message") + " written (its design choices are kept)"
+                     if [k for k in changed if k != "message"] else "  the message is the brief's; the MapSpec's words are unchanged")
+        except Exception as ex:  # noqa: BLE001 - said, and compose carries the words instead
+            L.append(f"  the MapSpec was not changed ({str(ex)[:120]}): gmap.py compose carries the words into it")
     out(L)
     return gc.EXIT_OK
 
@@ -561,6 +586,8 @@ def cmd_brief(a) -> int:
     idoc = policy.intent_doc(a.intent)
     if not idoc:
         raise JobError(f"--intent is one of: {', '.join(d.get('intent') for d in policy.intents())} (gmap.py intents)")
+    regions_ = [r for r in (a.region if isinstance(a.region, list) else [a.region] if a.region else []) if str(r).strip()]
+    a.region = regions_[0] if regions_ else None
     if not (a.region or a.bbox):
         raise JobError('a brief needs the place: --region "<name or admin codes>" or --bbox W,S,E,N')
     brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience, "template": a.template}
@@ -576,10 +603,26 @@ def cmd_brief(a) -> int:
             raise JobError("--bbox is W,S,E,N in degrees") from None
         if a.place:
             brief["place_name"] = a.place
+    if len(regions_) > 1:
+        # 5.24.3 (run day 12, i035.46): a comparison of places (France, Germany, Australia) is one panel a place on a sheet; one --region could
+        # name only one of them. The first frames the job's MapSpec; compose writes a SheetSpec with a panel for each
+        if len(regions_) > 6:
+            raise JobError("a sheet holds at most six panels: give at most six --region")
+        brief["regions"] = list(regions_)
     if a.region:
         import recipe
         brief["region"] = recipe.region_block(a.region)
-        brief["region_resolved"] = resolve_region(brief["region"], a.region)
+        try:
+            brief["region_resolved"] = resolve_region(brief["region"], a.region)
+        except JobError as ex:
+            # 5.24.3 (run day 12, i034.3): "Santorini, Greece" with --bbox was refused (MAP-REG-001: an island the gazetteer lacks) though the
+            # box already framed the map; with a box the region name is only the place's name, so it becomes --place and the box frames it
+            if not brief.get("bbox"):
+                raise
+            brief.pop("region", None)
+            brief.setdefault("place_name", a.region)
+            brief["region_note"] = (f"'{a.region}' is not a region the build can draw ({str(ex).split(':', 1)[-1].strip()[:160]}); "
+                                    "the map is framed by --bbox and the name is its place name")
     # 5.5.0: --title is text the model wrote (checked by map-text); --title-supplied is the person's own words (left as given)
     supplied = []
     for k in ("title", "subtitle", "tagline"):
@@ -659,6 +702,8 @@ def cmd_brief(a) -> int:
     L += [f"  asked: {x['set']}={policy._show(x['value'])}  (\"{x['words']}\")" for x in asks] or ([] if chosen else ["  asked: nothing that departs from a default"])
     if chosen:
         L.append("  chosen in the brief: " + ", ".join(f"{k}={v}" for k, v in chosen.items()))
+    if brief.get("region_note"):
+        L.append("  region: " + brief["region_note"])
     if kept.get("data"):
         L.append(f"  kept from the job it replaces: {len(kept['data'])} data item(s) ("
                  + ", ".join(sorted({d['door'] for d in kept['data']})) + "); a need's source is chosen again on the sheet")
@@ -668,7 +713,7 @@ def cmd_brief(a) -> int:
         L.append(f"  not needs here: {', '.join(left)} (the brief names nothing they are for; gmap.py need add <theme> takes one)")
     if unknown:
         L.append("  not a theme of the library: " + ", ".join(unknown) + " (gmap.py sources asks the open data catalogs for them)")
-    L += where_lines(w)
+    L += where_lines(w, a.file or [])
     if job.get("keys_ready") is not None:
         L.append("  keys ready: " + (", ".join(job["keys_ready"]) or "none"))
     elif w["computer"] == "linked":
@@ -1083,6 +1128,20 @@ def _need(job: dict, name: str) -> dict:
     raise JobError(f"no need '{name}' in this job (needs: {', '.join(n['theme'] for n in job['needs']) or 'none'})")
 
 
+def step_libraries(body: str) -> list[str]:
+    """The geodata libraries a step's script imports. 5.24.3 (run day 12, i034.15): "import json, os, geopandas as gpd" recorded none (only
+    the first name of an import line was read); every name of an import line counts, and a dotted one by its package."""
+    found = set()
+    for m in re.finditer(r"^\s*import\s+([^\n#;]+)", body, re.M):
+        for part in m.group(1).split(","):
+            nm = part.strip().split(" as ")[0].strip().split(".")[0]
+            if nm:
+                found.add(nm)
+    for m in re.finditer(r"^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import", body, re.M):
+        found.add(m.group(1).split(".")[0])
+    return sorted(n for n in found if n in GEO_LIBS)
+
+
 def derived_source(label: str, sources) -> str:
     """5.21.7 (run day 8, items 22 and 24): "Derived (flow_lines) from Derived (hospitals) from OpenStreetMap" read as a chain of the session's
     own steps; the credit is the first-hand sources, each once: "Derived (flow_lines) from OpenStreetMap"."""
@@ -1190,10 +1249,20 @@ def cmd_need(a) -> int:
             return gc.EXIT_OK
     if a.op == "decline" and not a.why:
         raise JobError('declining needs one phrase: --why "the map is about the towers only"')
+    offers = list(a.theme) == ["offers"] if isinstance(a.theme, list) else a.theme == "offers"
     for t in themes_:
         rc = _need_one(a, t)
         if rc != gc.EXIT_OK:
             return rc
+    if offers:
+        # 5.24.3 (run day 12, i034.26): `need decline offers` answered the first line and left water and places-names waiting in one job: an
+        # offer whose theme the lookup read as another name was answered under that name. Every line the call named is answered here
+        job = load(a.job)
+        left = [e for e in job.get("enrich") or [] if not e.get("answer") and e["theme"] in themes_]
+        for e in left:
+            e.update(answer="declined" if a.op == "decline" else "accepted", **({"why": a.why.strip()} if a.op == "decline" and a.why else {}))
+        if left:
+            save(job)
     return gc.EXIT_OK
 
 
@@ -1577,7 +1646,7 @@ def data_plan(job: dict) -> list[dict]:
             if tool.startswith("osm_fetch"):                # 5.20.0 (run day 2, item 4): the theme's own tags (places-names: natural=peak, natural=glacier)
                 try:
                     import themes
-                    tg = themes.osm_tags(n["theme"])
+                    tg = themes.osm_tags(n["theme"], asked=n.get("asked_as"))
                 except Exception:  # noqa: BLE001
                     tg = []
                 tags_ = f", tags={';'.join(tg)}" if tg else ""
@@ -1789,6 +1858,16 @@ def cmd_data(a) -> int:
         out(L + next_lines("compose"))
         return gc.EXIT_OK
     name = slug(a.name, 32)
+    if a.op == "keep":
+        # 5.24.3 (run day 12, i034.7): an input a later op or step read is drawn beside what was made from it
+        it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
+        if it is None:
+            raise JobError(f"no data item '{a.name}' (in hand: {', '.join(d['name'] for d in job['data']) or 'none'})")
+        it["draw"] = True
+        log(job, "data", f"{it['name']} is kept on the map beside what was made from it")
+        save(job)
+        out([f"{it['name']}: kept on the map (compose draws it beside the layers made from it)"] + next_lines("compose"))
+        return gc.EXIT_OK
     if a.op == "add":
         n = _need(job, a.name)
         p = Path(a.file).expanduser()
@@ -1877,7 +1956,10 @@ def cmd_data(a) -> int:
             raise JobError(f"the op {a.do} wrote a file a check blocks, so it was not registered: {why}{left}; fix the input or pass --no-strict", gc.EXIT_LINT)
         # 5.22.0 (run day 4, items 10 and 11; run day 3, items 7 to 9): the inputs' records are found through the files they were converted from
         # (lineage.py) and the library entries they were read from; "Derived (count_in) from bg_boulder.gpkg", "as its sources" before
-        parents, ents_ = compose_rules.parents_of(job, [a.src, a.other], entry_of_cached=_entry_of_cached(job))
+        # 5.24.3 (run day 12, i034.6): a terrain op's DEM is an input too; "Derived (viewshed) from OpenStreetMap" left out the elevation
+        # model the visible ground was worked out on (OpenTopography's Copernicus DEM); the DEM's own record joins the parents
+        dem_in = [str(params.get("dem"))] if params.get("dem") and str(params.get("dem")) != "auto" and Path(str(params.get("dem"))).expanduser().is_file() else []
+        parents, ents_ = compose_rules.parents_of(job, [a.src, a.other] + dem_in, entry_of_cached=_entry_of_cached(job))
         lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or "as its sources"
         from_ = derived_from(parents, ents_)
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)
@@ -1926,7 +2008,7 @@ def cmd_data(a) -> int:
         if not outs and not sidecars:
             raise JobError("a registered step names what it writes: --out FILE[:role] [FILE ...] (drawn) and --sidecar FILE (not drawn)")
         body = sp.read_text(encoding="utf-8", errors="replace")
-        libs = sorted({m for m in re.findall(r"^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)", body, re.M) if m in GEO_LIBS})
+        libs = step_libraries(body)
         before = {str(p): sha256(p) for p in ins}
         # 5.5.0: the contract. The script gets its inputs and outputs as JSON lists in GMAP_STEP_IN, GMAP_STEP_OUT and
         # GMAP_STEP_SIDECAR (absolute paths, in the order given), so it needs no hard-coded path; anything after -- is passed on as is.
@@ -2029,8 +2111,11 @@ def cmd_data(a) -> int:
         return gc.EXIT_OK
     else:
         raise JobError("data: plan | add | file | derive | step")
+    renamed = unique_name(job, item)
     items = split_layers(item)
     job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}] + items
+    if renamed:
+        print(f"  {renamed}")
     for it in items:
         log(job, "data", f"{it['door']}: {it['name']}")
     again = refresh_derived(job)
@@ -2039,6 +2124,25 @@ def cmd_data(a) -> int:
          + (f", layer {it['layer']}, {it['features']:,} feature(s)" if it.get("features") is not None else f", {it.get('bytes', 0):,} bytes")
          for it in items] + again + next_lines("compose"))
     return gc.EXIT_OK
+
+
+def unique_name(job: dict, item: dict) -> str | None:
+    """5.24.3 (run day 12, i036.31): a file named like a layer already in hand from another file (two library files, disputed-areas and
+    disputed-lines, both shortened to ref-boundary-world-disputed) replaced the first one without a word. The same file again replaces its
+    layer, as before; another file gets the name with -2, -3 ... and the line that says so. -> that line, or None."""
+    nm = item.get("name")
+    if not nm or not item.get("path"):
+        return None
+    same = [d for d in job.get("data") or [] if d.get("name") == nm]
+    if not same or any(str(d.get("path")) == str(item["path"]) or str(d.get("given_path")) == str(item.get("given_path") or item["path"]) for d in same):
+        return None
+    names = {d.get("name") for d in job.get("data") or []}
+    k = 2
+    while f"{nm[:29]}-{k}" in names:
+        k += 1
+    item["name"] = f"{nm[:29]}-{k}"
+    return (f"a layer called {nm} is already in hand from {Path(str(same[0]['path'])).name}; this file is {item['name']} "
+            f"(give --as NAME to name it)")
 
 
 GENERIC_STEMS = {"data", "out", "output", "result", "results", "export", "download", "features", "layer", "file", "tmp", "temp", "fetch", "query",
@@ -2242,7 +2346,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     for d in job["data"]:
         if d["name"] in used or d.get("draw") is False:
             continue
-        if _is_input_of_later(job, d):
+        if _is_input_of_later(job, d) and d["name"] not in (job.get("layer_sets") or {}) and d.get("draw") is not True:
+            # 5.24.3 (run day 12, i034.7): an input the person styled (`set ... --layer` on it) or kept (`data keep`) stays on the map beside
+            # the layer made from it; the light's whole viewshed was dropped once it was clipped to land, and its symbol choices with it
             continue                                        # an input of a later step: the result is drawn, not the input
         twin = compose_rules.same_file_as_step(job, d)
         if twin is not None:
@@ -2634,6 +2740,10 @@ def cmd_compose(a) -> int:
                 v = policy.lookup(old, k)
                 if v is not policy._MISSING:
                     policy._set(spec, k, v)
+            # 5.24.3 (run day 12, i034.7): what `gmap.py set --layer` wrote on a layer stays when compose runs again
+            for ly in spec["layers"]:
+                for k, v in ((job.get("layer_sets") or {}).get(ly.get("id")) or {}).items():
+                    policy._set(ly, k, v)
             # 5.24.0 (spec one-contract W9; audit BLD-07, media request 5): an ask written into the MapSpec by a restyle (map_restyle.py
             # --asked) is the person's word too: composing again keeps it and its value, beside the job's own asks
             have = {x.get("set") for x in spec.get("asks") or [] if isinstance(x, dict)}
@@ -2649,7 +2759,13 @@ def cmd_compose(a) -> int:
     served = spec.pop("_served_by_map", [])
     if not spec["layers"]:
         raise JobError("the job has no data yet: gmap.py data plan says how each source comes in; gmap.py data file brings the person's own", EXIT_PERSON)
+    coverage_as_cells(job, spec)
     write_spec(path, spec)
+    filled = provenance_from_job(job, spec, path.resolve().parent)
+    if filled:
+        import yaml
+        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        served = list(served) + [f"the provenance the job recorded written into {len(filled)} file layer(s) that had none: {', '.join(filled[:6])}"]
     job["spec"] = str(path.resolve())
     keep_composed(job, path)
     log(job, "compose", f"the MapSpec was written: {path.name}", layers=len(spec["layers"]))
@@ -2666,8 +2782,88 @@ def cmd_compose(a) -> int:
         if st and st.get("cloud_property") and not src.get("dates"):
             L.append(f"  layer {ly['id']} is satellite imagery and has no dates yet. Ask the person which season or year, then: "
                      f"gmap.py set source.dates=2024-06-01/2024-09-30 --layer {ly['id']}   (source.product: true-color | false-color | ndvi)")
+    sheet_ = compose_sheet(job, spec, path.resolve())
+    if sheet_:
+        L.append(f"  comparison sheet written: {sheet_}  ({len(job['brief']['regions'])} panels, one a place). Build it on the road with "
+                 f"gmap.py adopt {Path(sheet_).name}, then draft --as sheet; the MapSpec above is its first panel's design")
+        save(job)
     out(L + _once("compose") + next_lines("draft"))
     return gc.EXIT_OK
+
+
+COVERAGE_RECIPE = "carrier-choice-h3"
+
+
+def _cells_entry(e: dict) -> bool:
+    """A library coverage entry published as polygons and read onto the H3 grid by its adapter (Arcep, ACCC, BNetzA, the FCC's hexagons)."""
+    return ".coverage." in str(e.get("id")) and str((e.get("join") or {}).get("key") or "").lower() == "h3"
+
+
+def coverage_as_cells(job: dict, spec: dict) -> list[str]:
+    """5.24.3 (run day 12, i035.46): a library coverage layer read onto H3 by an adapter was composed as role: points over the raw file; it is
+    the coverage recipe's cells layer for the brief's place (its regulator's adapter, the count of operators, discrete classes). -> ids swapped."""
+    reg = (job.get("brief") or {}).get("regions") or [(job.get("brief") or {}).get("place_name") or _region_text(job)]
+    swapped = []
+    for i, ly in enumerate(list(spec.get("layers") or [])):
+        src = ly.get("source") or {}
+        if src.get("type") != "ref" or not _cells_entry(_entry(str(src.get("id"))) or {}):
+            continue
+        try:
+            import recipe
+            made_ = recipe.make(COVERAGE_RECIPE, str(reg[0]))
+        except (Exception, SystemExit):  # noqa: BLE001 - no recipe for this place: the layer stays as composed
+            continue
+        cells = dict(made_["spec"]["layers"][0])
+        cells["id"] = ly.get("id") or cells["id"]
+        spec["layers"][i] = cells
+        swapped.append(cells["id"])
+    return swapped
+
+
+def _region_text(job: dict) -> str:
+    r = (job.get("brief") or {}).get("region") or {}
+    return str(r.get("place") or (r.get("admin") if isinstance(r.get("admin"), str) else ",".join(r.get("admin") or [])) or "")
+
+
+def compose_sheet(job: dict, spec: dict, path: Path) -> str | None:
+    """5.24.3 (run day 12, i035.46): a brief that names two to six places (--region given again for each) is a comparison sheet: one panel a
+    place, each with its own frame and scale (shared.extent: each), the legend shared when every panel draws the same classes. A coverage
+    layer's panel is the coverage recipe made for that place (its own regulator); any other panel is the MapSpec with its region swapped.
+    -> the SheetSpec's path, or None for a brief of one place."""
+    b = job.get("brief") or {}
+    regs = list(b.get("regions") or [])
+    if len(regs) < 2:
+        return None
+    import yaml
+    import recipe
+    cells = any(_cells_entry(_entry(str((ly.get("source") or {}).get("id"))) or {}) for ly in spec.get("layers") or []
+                if (ly.get("source") or {}).get("type") == "ref") or any((ly.get("source") or {}).get("type") == "h3" for ly in spec.get("layers") or [])
+    panels = []
+    for r in regs:
+        if cells:
+            try:
+                made_ = recipe.make(COVERAGE_RECIPE, str(r))
+            except (Exception, SystemExit) as ex:  # noqa: BLE001
+                raise JobError(f"the coverage panel for '{r}' could not be made: {ex}") from None
+            ps = made_["spec"]
+            ps["audience"] = b.get("audience") or ps.get("audience")
+            pf = path.with_name(f"{path.stem}-{slug(str(r), 24)}.yaml")
+            pf.write_text(yaml.safe_dump(ps, sort_keys=False, allow_unicode=True), encoding="utf-8")
+            panels.append({"spec": pf.name, "caption": str(r)})
+        else:
+            panels.append({"base": path.name, "override": {"region": recipe.region_block(str(r))}, "caption": str(r)})
+    title = ((spec.get("elements") or {}).get("title") or {}).get("text") or b.get("title") or b.get("message")
+    sheet_ = {"sheet_version": 1, "id": slug(str(spec.get("id") or job["id"]) + "-sheet", 40),
+              "template": b.get("template") if str(b.get("template") or "").endswith("landscape") else "tabloid-landscape",
+              "title": {"text": str(title)[:120]}, "audience": b.get("audience") or "external", "message": b.get("message"),
+              "arrangement": {"gap_mm": 6, "caption": "below"},
+              "shared": {"extent": "each", "scale": "each", "legend": "shared" if cells else "each", "locator": "none",
+                         "north_arrow": "one", "scale_bar": "each", "sources": "one"},
+              "panels": panels}
+    sp = path.with_name(f"{path.stem}-sheet.yaml")
+    sp.write_text(yaml.safe_dump(sheet_, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    job["sheet"] = str(sp)
+    return str(sp)
 
 
 def _composed_before(job: dict) -> dict | None:
@@ -2750,6 +2946,29 @@ def _served_by_adopted(job: dict, spec: dict, base: Path) -> list[str]:
     return said
 
 
+def provenance_from_job(job: dict, spec: dict, base: Path) -> list[str]:
+    """5.24.3 (run day 12, i036.42): a file layer of an adopted MapSpec with no provenance takes the one the job recorded for that file (a
+    registered step's output carries its source and licence); a MapSpec edited by hand and adopted lost them and BLOCKed with MAP-LIC-001.
+    -> the layer ids filled."""
+    by = {}
+    for d in job.get("data") or []:
+        if d.get("path") and (d.get("provenance") or {}).get("source") and (d.get("provenance") or {}).get("license"):
+            by[compose_rules.norm(d["path"])] = d["provenance"]
+    out = []
+    for ly in spec.get("layers") or []:
+        if not isinstance(ly, dict) or ly.get("provenance"):
+            continue
+        src = ly.get("source") or {}
+        if src.get("type") != "file" or not src.get("path"):
+            continue
+        p = Path(str(src["path"]))
+        pv = by.get(compose_rules.norm(p if p.is_absolute() else base / p))
+        if pv:
+            ly["provenance"] = json.loads(json.dumps(pv))
+            out.append(str(ly.get("id")))
+    return out
+
+
 def _typed_layers(job: dict, spec: dict, base: Path) -> list[str]:
     """5.24.0 (audit R-20): the file layers of an adopted MapSpec that no step of the job registered, said once: their source and licence
     are as typed in the MapSpec, not a record the road made."""
@@ -2789,12 +3008,13 @@ def cmd_adopt(a) -> int:
         # 5.20.0 (run day 2, platform item 2): a SheetSpec is adopted too, and gmap.py build builds it as a sheet with every panel's rules enforced
         if not spec.get("panels"):
             raise JobError(f"{path.name} is a SheetSpec with no panels")
+        carried = carry_brief_to_sheet(job, path, spec)
         job["spec"] = str(path.resolve())
         job.setdefault("adopted", []).append({"at": now(), "spec": job["spec"], "kind": "sheet"})
         log(job, "compose", f"a SheetSpec was adopted: {path.name}", panels=len(spec["panels"]))
         save(job)
         out([f"SheetSpec adopted: {path}  ({len(spec['panels'])} panel(s)); gmap.py build builds it as a sheet, the standing rules enforced on every panel"]
-            + next_lines("draft"))
+            + ([f"  the brief's {' and '.join(carried)} written into it (it stated none)"] if carried else []) + next_lines("draft"))
         return gc.EXIT_OK
     if not isinstance(spec, dict) or not spec.get("layers"):
         if isinstance(spec, dict) and (spec.get("terrain") or {}).get("on"):
@@ -2803,6 +3023,11 @@ def cmd_adopt(a) -> int:
                            "role: raster, raster: {ref: <DEM entry> or path: dem.tif, ramp: hypsometric}}]) over terrain: {on: true}; or gmap.py "
                            "compose writes it from the job's elevation source")
         raise JobError(f"{path.name} has no layers: it is not a MapSpec")
+    filled = provenance_from_job(job, spec, path.resolve().parent)
+    if filled:
+        import yaml
+        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        said_served = said_served + [f"the provenance the job recorded written into {len(filled)} file layer(s) that had none: {', '.join(filled[:6])}"]
     job["spec"] = str(path.resolve())
     keep_composed(job, path)
     job.setdefault("adopted", []).append({"at": now(), "spec": job["spec"]})
@@ -2898,6 +3123,8 @@ def cmd_set(a) -> int:
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
         policy._set(target, key, val)
+        if a.layer:                                       # 5.24.3 (run day 12, i034.7): kept for the next compose
+            job.setdefault("layer_sets", {}).setdefault(a.layer, {})[key] = val
         if not a.layer:                                   # 5.21.5 (run day 6 TODO, items 16, 18): kept when compose runs again
             job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key] + [key]
         if not a.layer and key.startswith("elements.") and key.count(".") >= 2:
@@ -3291,6 +3518,9 @@ def check_findings(spec_path: Path) -> list[dict]:
     """5.20.0 (audit B6): every problem a MapSpec has before a draft, in one pass, each with its fix: the schema and spec lint, the files
     and library entries it names, provenance for a file layer and a joined table, and the defaults it changes with no ask."""
     out: list[dict] = []
+    sl = sheet_lint(spec_path)
+    if sl is not None:
+        return sl
     try:
         sys.path.insert(0, str(HERE.parent / "lints"))
         import mapspec_lint
@@ -3345,8 +3575,42 @@ def cmd_check(a) -> int:
     return gc.EXIT_LINT if n else gc.EXIT_OK
 
 
+def carry_brief_to_sheet(job: dict, path: Path, spec: dict) -> list[str]:
+    """5.24.3 (run day 12, i035.49): an adopted SheetSpec takes the job's audience and message when it states none, as compose writes them
+    into a MapSpec (the internal audience and the brief's message were lost on the sheet). -> the keys written."""
+    b = job.get("brief") or {}
+    wrote = []
+    if b.get("audience") and not spec.get("audience"):
+        spec["audience"] = b["audience"]
+        wrote.append("audience")
+    msg = b.get("message")
+    if msg and len(str(msg)) >= 8 and not spec.get("message"):
+        spec["message"] = str(msg)
+        wrote.append("message")
+    if wrote:
+        import yaml
+        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return wrote
+
+
+def sheet_lint(spec_path: Path) -> list[dict] | None:
+    """5.24.3 (run day 12, i035.49): a SheetSpec is checked against its own schema (sheet.load), not the MapSpec's: an adopted three-panel
+    sheet got three MAP-SPEC-001 BLOCKs for its sheet_version, arrangement and panels. -> its findings, or None when it is not a sheet."""
+    import sheet as _sh
+    if not _sh.is_sheet(spec_path):
+        return None
+    try:
+        _sh.load(spec_path)
+    except _sh.SheetError as ex:
+        return [{"id": "MAP-PNL-001", "severity": "BLOCK", "message": str(ex)[:300], "fix": "correct the SheetSpec (schemas/sheetspec.schema.json)"}]
+    return []
+
+
 def lint_lines(spec: Path) -> list[str]:
     """The MapSpec's own findings as lines, BLOCK first (5.5.0)."""
+    sl = sheet_lint(spec)
+    if sl is not None:
+        return [f"  {f['severity']} {f['id']}: {f['message']}" for f in sl]
     try:
         sys.path.insert(0, str(HERE.parent / "lints"))
         import mapspec_lint
@@ -4237,6 +4501,23 @@ def exhausted_statement(v: dict, plan: list[dict], why: str) -> str:
     return " ".join(parts)
 
 
+def _review_cold(job: dict, cr: dict):
+    """The review's cold-read state. 5.24.3 (run day 12, i035.85 and i034.36): the grade step reads the finished map cold before its graded
+    reads; when the draft's cold read is stale or was never made (every draft of a sheet blocked), the grade's cold read of the picture that
+    shipped is the map's cold read ("grade"), not "not made yet"."""
+    state = "stale" if cr.get("made") and (cr.get("stale") or cold_is_stale(job)) else cr.get("made")
+    if state is True:
+        return True
+    q = job.get("quality") or {}
+    try:
+        _fs, now_sha, _i = _gate_files(job)
+    except Exception:  # noqa: BLE001 - no finished build: the draft's state stands
+        now_sha = None
+    if any(r.get("state") not in (None, "reads") and (now_sha is None or r.get("picture_sha") == now_sha) for r in q.get("runs") or []):
+        return "grade"
+    return state
+
+
 def cmd_grade(a) -> int:
     """The quality gate before hand-over (owner decisions, 2026-12-02): fresh agents grade the finished map; below the floor it is
     repaired through the levers no ask holds, at most twice, then ships, with a statement when the floor is still not met.
@@ -4359,6 +4640,13 @@ def cmd_grade(a) -> int:
         for r in q["pending"]:
             q["repairs"].append({**r, "gain": round(lo_now - lo_prev, 2), "run": run["run"]})
         q["pending"] = []
+    elif prev and not q["pending"] and prev.get("floor_met") is False:
+        # 5.24.3 (run day 12, i036.58): a map below the floor repaired by a new MapSpec (adopted, or edited and built) and graded again was
+        # recorded as "after 0 repair passes"; the new picture's grade is that repair's result
+        lo_prev = min(x for x in (prev.get("effectiveness"), prev.get("craft")) if x is not None)
+        lo_now = min(x for x in (v.get("effectiveness"), v.get("craft")) if x is not None)
+        q["repairs"].append({"criterion": "ALL", "lever": "a new MapSpec (adopted or edited), built again", "gain": round(lo_now - lo_prev, 2),
+                             "run": run["run"], "at": now()})
     q["shipped"] = summary
     L += [f"The {words} against the quality floor:"] + _verdict_lines(v)
     repairs_done = len({r["run"] for r in q["repairs"]})
@@ -4487,7 +4775,7 @@ def road_of(job: dict) -> dict:
             "sources_seen": seen, "sources_taken": used, "needs": len(job["needs"]), "enrichment": {"offered": len(enrich), "accepted": sum(1 for e in enrich if e.get("answer") == "accepted") + len(added),
                                                                                              "declined": sum(1 for e in enrich if e.get("answer") == "declined")},
             "deviations": dev or None, "put_back": printed.get("reverted") or [],
-            "cold_read": "stale" if cr.get("made") and (cr.get("stale") or cold_is_stale(job)) else cr.get("made"),
+            "cold_read": _review_cold(job, cr),
             "drafts": len(job.get("drafts") or []), "builds": len(builds),
             # 5.20.0 (audit C4): a draft that BLOCKed is a retry, counted apart from the drafts that could be looked at
             "drafts_blocked": sum(1 for d in job.get("drafts") or [] if d.get("blocked") or d.get("exit") not in (0, None)),
@@ -4527,7 +4815,8 @@ def road_lines(r: dict) -> list[str]:
          + (f"; put back: {', '.join(r['put_back'])}" if r["put_back"] else ""),
          f"  registered steps (candidate ops): {len(r['registered_steps'])}" + (": " + ", ".join(s["name"] for s in r["registered_steps"]) if r["registered_steps"] else ""),
          "  cold read: " + {True: "made", False: "not made (no fresh agent here)", None: "not made yet",
-                            "stale": "made, but on an earlier draft (stale): gmap.py draft --cold asks for one on the latest"}.get(r["cold_read"], str(r["cold_read"])),
+                            "stale": "made, but on an earlier draft (stale): gmap.py draft --cold asks for one on the latest",
+                            "grade": "made by the grade step on the finished map"}.get(r["cold_read"], str(r["cold_read"])),
          f"  drafts: {r['drafts']} ({r.get('drafts_blocked', 0)} stopped by a BLOCK); builds: {r['builds']} ({r.get('builds_blocked', 0)} stopped)"
          + (f", of them {r['videos']} video(s) made from the MapSpec" if r.get("videos") else "")
          + (f"; {len(r['made']) - r.get('videos', 0)} other deliverable(s) made from it" if len(r.get("made") or []) > r.get("videos", 0) else "")]
@@ -4978,6 +5267,19 @@ def cmd_review(a) -> int:
     return gc.EXIT_OK
 
 
+def need_state(job: dict, n: dict) -> str:
+    """5.24.3 (run day 12, i034.16): status said a need was "open" when a step or a file served it, or its file was in hand, because it read
+    only the choice; it says what closed it."""
+    got = next((d["name"] for d in job.get("data") or [] if d.get("need") == n["theme"]), None)
+    if n.get("chosen"):
+        return n["chosen"] + (f", in hand as {got}" if got else "")
+    if n.get("status") == "served":
+        return f"served by {n.get('served_by') or got or 'a layer'}"
+    if n.get("status") == "declined":
+        return "declined"
+    return f"in hand as {got}" if got else "open"
+
+
 def cmd_status(a) -> int:
     job = load(a.job)
     order = steps_doc().get("order") or []
@@ -4988,7 +5290,7 @@ def cmd_status(a) -> int:
     made = [b for b in job.get("builds") or [] if not _is_main(b)]
     L = [f"Job {job['id']} is at: {at}", f"  message: {msg}" + ("" if msg == job["brief"]["message"] else "  (the MapSpec's; the brief said: "
                                                                  + job["brief"]["message"] + ")"), f"  intent {job['brief']['intent']}, for {job['brief']['outcome']}",
-         "  needs: " + (", ".join(f"{n['theme']} ({n.get('chosen') or 'open'})" for n in job["needs"]) or "none"),
+         "  needs: " + (", ".join(f"{n['theme']} ({need_state(job, n)})" for n in job["needs"]) or "none"),
          f"  data in hand: {', '.join(d['name'] + ' (' + d['door'] + ')' for d in job['data']) or 'none'}", f"  MapSpec: {job.get('spec') or 'not written'}",
          f"  the deliverable: {_a(kind_words(kind))}; drafts {len(job['drafts'])}, builds {len(job['builds']) - len(made)}"
          + ("; made from it: " + ", ".join(f"{b.get('kind')}" for b in made) if made else "")]
@@ -5013,7 +5315,7 @@ def parser() -> argparse.ArgumentParser:
         return p
     b = job_arg(sub.add_parser("brief"))
     b.add_argument("--id")
-    b.add_argument("--region")
+    b.add_argument("--region", action="append", help="the place; give it again for each panel of a comparison sheet (5.24.3)")
     b.add_argument("--bbox")
     b.add_argument("--place")
     b.add_argument("--message")
@@ -5062,7 +5364,7 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("theme", nargs="+", help="one or more themes; 5.20.0: 'offers' is every 'also available here' line not yet answered")
     n.add_argument("--why")
     d = job_arg(sub.add_parser("data"))
-    d.add_argument("op", choices=["plan", "add", "file", "derive", "step"])
+    d.add_argument("op", choices=["plan", "add", "file", "derive", "step", "keep"], help="5.24.3: keep NAME draws a layer a later op or step read (the whole viewshed beside its clip)")
     d.add_argument("name", nargs="?")
     d.add_argument("--file")
     d.add_argument("--path")

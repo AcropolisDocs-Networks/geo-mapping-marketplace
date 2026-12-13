@@ -199,7 +199,7 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
     cx, cy = _merc(lon, lat)
     w = np.ones(len(cx), dtype="int64")
     # 5.20.0 (run day 2, item 5): with `colors` (one class colour per point) each cluster counts its points of each colour and carries the
-    # colour most of them have as `_c`
+    # colour most of them have as `_c`; 5.24.3: a cluster holds one class only, so that colour is all of them
     pal, cnt = None, None
     if colors is not None and len(colors) == len(cx):
         pal = sorted({str(c) for c in colors if c})
@@ -228,6 +228,11 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
                 continue
             nb = np.sort(near(i))
             nb = nb[~taken[nb]]
+            if cnt is not None and len(nb) > 1:
+                # 5.24.3 (run 11, item 32.14): a cluster gathers points of its own class only, so in-zone and outside points are never
+                # counted under one colour (each class clusters apart)
+                own = np.argmax(cnt[i])
+                nb = nb[np.argmax(cnt[nb], axis=1) == own]
             taken[nb] = True
             ww = w[nb]
             s = ww.sum()

@@ -278,8 +278,8 @@ def lint_spec(spec: dict) -> list[dict]:
             out.append(finding("MAP-SPEC-004", "WARN", f"element '{key}': position '{val['position']}' is not one of {', '.join(sorted(POSITIONS))}", key))
     # 004 (5.24.0, PS-13) a key misspelt under any block whose keys the schema lists: elements.legend.postion, classification.clases
     for where, key, near in near_miss_keys(spec, schema):
-        out.append(finding("MAP-SPEC-004", "WARN", f"{where}: '{key}' is not a key the builder reads there, so it is ignored; did you mean "
-                           f"'{near}'?", f"{where}.{key}"))
+        out.append(finding("MAP-SPEC-004", "WARN", f"{where}: '{key}' is not a key the builder reads there, so it is ignored"
+                           + (f"; did you mean '{near}'?" if near else " (mapspec-reference lists the keys)"), f"{where}.{key}"))
     # 005 template exists (region overflow is checked by the layout)
     tpl = spec.get("template")
     if isinstance(tpl, dict) or (isinstance(tpl, str) and tpl.lower().startswith("custom:")):      # a custom sheet (M16)
@@ -447,6 +447,12 @@ def _resolve(node, schema: dict):
     return node
 
 
+# 5.24.3 (run day 12, i036.43): keys other tools use for what the MapSpec calls otherwise: (the block they sit in, the MapSpec's key)
+KEY_ALIASES = {"type": ("classification", "method"), "palette": ("classification", "the layer's own palette (layers.<id>.palette)"),
+               "n": ("classification", "classes"), "k": ("classification", "classes"), "colours": ("classification", "colors"),
+               "value": ("classification", "the layer's value_field"), "attribute": ("classification", "the layer's value_field")}
+
+
 def near_miss_keys(spec, schema: dict) -> list[tuple[str, str, str]]:
     """5.24.0 (PS-13): (where, key, the key it was meant to be) for every key of the MapSpec, under a block whose keys the schema lists
     and leaves open, that is not one of them and is a close spelling of one. A closed block is the schema's own BLOCK (MAP-SPEC-001); a
@@ -476,6 +482,10 @@ def near_miss_keys(spec, schema: dict) -> list[tuple[str, str, str]]:
                 near = _near_key(k, props)
                 if near:
                     out.append((where, k, near[0]))
+                elif k in KEY_ALIASES and where.endswith(KEY_ALIASES[k][0]):
+                    out.append((where, k, KEY_ALIASES[k][1]))      # 5.24.3 (run day 12, i036.43): classification.type is method
+                elif where.endswith("classification") and k not in ("why", "decimals", "integer_data"):     # a why: there is read (policy._why_of); an atlas writes its shared edges' decimals and integer_data
+                    out.append((where, k, ""))                     # 5.24.3: an unknown key under classification is said, not passed
 
     if isinstance(spec, dict) and schema:
         walk(spec, schema, "", 0)

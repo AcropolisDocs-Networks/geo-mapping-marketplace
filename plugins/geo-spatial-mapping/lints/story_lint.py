@@ -318,7 +318,9 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
     if w and singled and w["heaviest_other"] and w["subject_share"] < SUBJECT_WEIGHT_MIN and w["heaviest_other_share"] > w["subject_share"]:
         o = w["heaviest_other"]
         ol = next((l for l in plan.layers if l.id == o), None)
-        how = ("draw it as an outline (symbol: {fill: none})" if ol is not None and ol.kind == "polygon" else
+        import look_lint as _ll
+        how = ("draw it as an outline (symbol: {fill: none})" if ol is not None and ol.kind == "polygon" and not _ll._no_fill(ol) else
+               "draw its outline thinner or lighter (stroke_width, or a neutral colour)" if ol is not None and ol.kind == "polygon" else
                "draw it thinner (symbol: {width: ...})" if ol is not None and ol.kind == "line" else "draw it smaller (symbol: {size: ...})")
         # 5.20.0 (run day 2, item 6): a layer already at emphasis: background is not told to take it again; the other ways are named
         already = ol is not None and (str(getattr(ol, "emphasis", "") or "") == "background" or str((getattr(ol, "spec", None) or {}).get("emphasis") or "") == "background")

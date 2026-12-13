@@ -111,7 +111,8 @@ def text_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
     legends = [str((l.legend_block or {}).get("title") or "") for l in plan.layers if l.legend_block]
     dt_cfg = els.get("data_table") or {}
     fs = text_lint.lint(text_lint.title_text(plan.spec), el.get("subtitle"), tagline=el.get("tagline"), legend_titles=[x for x in legends if x],
-                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(mr.source_lines(plan)))
+                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(mr.source_lines(plan)),
+                        message=(plan.spec or {}).get("message"))
     # 4.2.0: text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
     # subtitle) or a list of the supplied ones ([subtitle]) says which; a brief's asks set it (5.0.0).
     sup = el.get("supplied")

@@ -173,6 +173,47 @@ def download_with_type(url: str, dest: Path, opener=None) -> tuple[str, str | No
     return h.hexdigest(), (str(ctype) if ctype else None)
 
 
+MOJIBAKE = re.compile("[\u00c2-\u00c5\u00c9\u00ce\u00d0\u00d1][\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]")
+
+
+def unmojibake(v):
+    """5.24.3 (run day 12, i036.35): UTF-8 text that was decoded as Latin-1 or cp1252 ('BeogradÂ', 'MÃ©xico') back to what it says; any
+    other value is returned as it is."""
+    if not isinstance(v, str) or not MOJIBAKE.search(v):
+        return v
+    for enc in ("cp1252", "latin-1"):
+        try:
+            out = v.encode(enc).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        return out
+    return v
+
+
+def fix_mojibake(df) -> list[str]:
+    """Repair mis-decoded text in every text column of a table, in place; the names of the columns changed."""
+    changed = []
+    for c in df.columns:
+        if c == getattr(df, "_geometry_column_name", "geometry") or str(df[c].dtype) not in ("object", "string", "str"):
+            continue
+        col = df[c]
+        new = col.map(unmojibake)
+        if not new.equals(col):
+            df[c] = new
+            changed.append(str(c))
+    return changed
+
+
+NE_MIRROR = "naturalearth.s3.amazonaws.com"
+
+
+def mirror_of(url: str) -> str | None:
+    """5.24.3 (run day 12, i036.34): Natural Earth's own mirror of a naciscdn.org file (naciscdn.org/naturalearth/10m/cultural/X.zip is
+    naturalearth.s3.amazonaws.com/10m_cultural/X.zip); None for any other address."""
+    m = re.match(r"https://(?:www\.)?naciscdn\.org/naturalearth/(10m|50m|110m)/(cultural|physical|raster)/([^/?#]+)$", str(url))
+    return f"https://{NE_MIRROR}/{m.group(1)}_{m.group(2)}/{m.group(3)}" if m else None
+
+
 def download(url: str, dest: Path, opener=None) -> str:
     """Stream a URL to dest and return its sha256 (ref_maint's verify uses this form)."""
     return download_with_type(url, dest, opener)[0]
@@ -1071,14 +1112,22 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             shutil.rmtree(tmp, ignore_errors=True)
     try:
         raw = tmp / "download.bin"
+        notes: list[str] = []
         try:
-            sha, ctype = download_safe(url, raw, http, auth) if http is not None else download_with_type(url, raw, opener)
+            try:
+                sha, ctype = download_safe(url, raw, http, auth) if http is not None else download_with_type(url, raw, opener)
+            except FetchError as ex:
+                alt = mirror_of(url)
+                if alt is None or auth is not None or ex.code != gc.EXIT_SERVICE:
+                    raise
+                # 5.24.3 (run day 12, i036.34): Natural Earth's CDN failed; the same file from Natural Earth's own S3 mirror
+                sha, ctype = download_safe(alt, raw, http, None) if http is not None else download_with_type(alt, raw, opener)
+                notes.append(f"{urllib.parse.urlsplit(url).hostname} failed ({ex}); the same file came from Natural Earth's mirror {urllib.parse.urlsplit(alt).hostname}")
         finally:
             if auth is not None:
                 auth.close()
         d = entry.get("delivery") or {}
         rolling = d.get("rolling") is True
-        notes: list[str] = []
         want = (entry.get("source") or {}).get("file_sha256")
         if hash_applies and want and sha != want:
             if not rolling:
@@ -1121,6 +1170,9 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         except geo_io.GeoIOError as ex:
             raise FetchError(f"{entry['id']}: the download could not be read as {suffix[1:]}: {ex}", gc.EXIT_LINT)
         notes += derive_columns(gdf, d.get("derive"))
+        fixed = fix_mojibake(gdf)
+        if fixed:
+            notes.append(f"text read twice as Latin-1 (mojibake such as 'MÃ©xico') repaired to UTF-8 in {', '.join(fixed)}")
         exp = d.get("features")
         if hash_applies and exp and len(gdf) != exp:
             tol = float(d.get("features_tolerance_pct", 5)) / 100.0 if rolling else 0.0

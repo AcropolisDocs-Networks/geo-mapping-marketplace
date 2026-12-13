@@ -140,6 +140,7 @@ def check_coordinates(gdf) -> list[dict]:
 
 
 ID_LIKE = re.compile(r"(^|_)(id|fid|gid|objectid|geoid|fips|code|key)$", re.I)
+REFERENCE_ID = re.compile(r"^(woe|gn|gns|geonames|fclass|ne|wof|wikidata|adm0|adm1|sov|gu|su|brk|un|wb|iso|fips_10|postal|tlc|min_)[_a-z0-9]*(id|code|key|a3|_a2)?$", re.I)
 FOREIGN_PREFIX = re.compile(r"^(admin\d*|nearest|parent|to|from|country|state|county|region|province|district|hub|hosp|station)_", re.I)
 
 
@@ -164,6 +165,10 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
             # 5.21.7 (run day 8, item 22): GeoNames' admin1_code and admin2_code and a nearest op's nearest_id (several towns share a hospital)
             # name another thing's key, not this layer's id, and are not checked
             if d and not id_field and FOREIGN_PREFIX.match(str(c)):
+                continue
+            # 5.24.3 (run day 12, i036.56): Natural Earth's and the gazetteers' cross-reference ids (woe_id, gn_id, FCLASS_ID, ne_id, wikidataid)
+            # name another register's record and repeat by design; they warned on every reference map
+            if d and not id_field and REFERENCE_ID.match(str(c)):
                 continue
             if d:
                 out.append(finding("MAP-DATA-005", "WARN", f"'{c}' has {d} duplicated value(s) across {len(gdf)} features", c))
@@ -677,8 +682,14 @@ def not_an_outline(layer_id: str, role: str | None = None, title: str | None = N
         return True
     if isinstance(spec, dict) and spec.get("alignment_check") is False:
         return True
+    # 5.24.3 (run day 12, i034.10): a range ring or a buffer (an op's circle round a point) is a distance, not an area the other layers
+    # belong inside; the island names outside the 45 km ring were MAP-CRS-007
+    if isinstance(spec, dict) and any(isinstance(o, dict) and o.get("op") in ("buffer", "viewshed", "convex_hull", "concave_hull") for o in spec.get("ops") or []):
+        return True
     import re as _re
     words = set(_re.split(r"[^a-z]+", f"{layer_id} {title or ''}".lower()))
+    if words & {"ring", "rings", "range", "radius", "buffer", "reach"}:
+        return True
     return any(w in words or (w + "s") in words for w in WATERY + ANALYSIS_WORDS)
 
 

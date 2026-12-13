@@ -121,7 +121,7 @@ levers:
   map_types: [layers.role]
   mapspec_drafting: [elements.title.text, elements.title.subtitle]
   map_focus: [extent.mode, extent.padding_pct, focus]
-  context_pack: [context.preset, context.on]
+  context_pack: [context.preset, context.on, names.on]          # 5.24.3 (i036.55): the readers' repair for missing place names
   toponymy: [names.on, names.max, names.exclude]
   map_look_tiers: [style, context.preset]
   tile_treatment: [basemap]
@@ -130,9 +130,9 @@ levers:
   templates: [template]
   map_text: [elements.title.text, elements.title.subtitle]
   legend_builder: [layers.legend, elements.legend.position]
-  label_placer: [labels, names.max]
-  ramp_generator: [layers.palette]
-  categorical_picker: [layers.palette]
+  label_placer: [labels, names.max, names.on]
+  ramp_generator: [layers.palette, layers.classification.colors, layers.classification.reverse]   # 5.24.3 (i036.55, i035.76): recolour one class; run the ramp the other way
+  categorical_picker: [layers.palette, layers.classification.colors]
   classification: [layers.classification.method, layers.classification.classes]
   projection_choice: [crs.display]
   illustrative_note: [layers.certainty, layers.certainty_note, elements.disclaimer.text]

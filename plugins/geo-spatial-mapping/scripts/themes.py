@@ -176,9 +176,15 @@ def show(name: str, geography: str | None = None, audience: str | None = None, d
             **({"osm_tags": list(th["osm_tags"])} if th.get("osm_tags") else {})}
 
 
-def osm_tags(name: str, doc: dict | None = None) -> list[str]:
-    """5.20.0 (run day 2, item 4): the OpenStreetMap tags a theme names for osm_fetch (places-names: natural=peak, natural=glacier)."""
+def osm_tags(name: str, doc: dict | None = None, asked: str | None = None) -> list[str]:
+    """5.20.0 (run day 2, item 4): the OpenStreetMap tags a theme names for osm_fetch (places-names: natural=peak, natural=glacier).
+    5.24.3 (run day 12, i034.11): the need's own words pick a narrower set where the theme names one (`osm_tags_by`): "island names" asks
+    for place=island and place=islet, which Natural Earth and GeoNames' towns do not carry for small islands (Thirasia, Nea Kameni)."""
     th = ((doc or load()).get("themes") or {}).get(name) or {}
+    words = set(re.split(r"[^a-z]+", str(asked or "").lower())) - {""}
+    for grp in th.get("osm_tags_by") or []:
+        if isinstance(grp, dict) and words & {str(w).lower() for w in grp.get("words") or []}:
+            return [str(t) for t in grp.get("tags") or []]
     return [str(t) for t in th.get("osm_tags") or []]
 
 

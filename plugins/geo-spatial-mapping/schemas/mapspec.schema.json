@@ -1945,7 +1945,8 @@
                     "dasymetric",
                     "schematize",
                     "space_time_bins",
-                    "flow_ends"
+                    "flow_ends",
+                    "filter"
                   ]
                 },
                 "layer": {
@@ -2981,6 +2982,11 @@
           "type": "boolean",
           "default": true,
           "description": "lake and river names, oblique in the water label colour"
+        },
+        "countries": {
+          "type": "boolean",
+          "default": true,
+          "description": "5.24.3: country names, uppercase and letter-spaced, on a regional, continental or world map that shows at least two countries with 2 percent of the frame each"
         },
         "admin": {
           "type": "boolean",

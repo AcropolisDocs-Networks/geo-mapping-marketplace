@@ -389,7 +389,14 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
                 props[c] = context_names._name({c: cols[c][i]}, [c]) or props[c]
         if l.cls is not None and assigned is not None and i < len(assigned):
             ci = int(assigned[i])
+            if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "none":
+                continue                                    # 5.24.3 (run day 12, i035.74): the empty class drawn as nothing, as on print
             props["_c"] = plan.tokens["no_data"] if ci < 0 else l.colors[ci]
+            if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "outline":
+                # 5.24.3 (run day 12, i035.74): the zero class of a complete grid is an outline swatch named None in the key; on the page it
+                # was the ramp's palest tint, white specks that read as texture. It is the print map's frame-colour tint over the land
+                import colorlib as _cl
+                props["_c"] = _cl.mix(plan.tokens["land"], plan.tokens["frame"], WEB_EMPTY_TINT)
             props["_k"] = lg.NO_DATA_LABEL if ci < 0 else l.cls.labels[ci]       # 5.24.0 (audit PAR-22): the key's own words ("no data" here)
             if ci < 0 and nd_op < 1:
                 props["_o"] = round(nd_op, 3)
@@ -445,6 +452,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
 
 NAMES_MAX_FEATURES = 900        # the page carries at most this many place, water and admin names (the highest tiers first)
 NAMES_ID = "gm-names"
+WEB_EMPTY_TINT = 0.22          # 5.24.3 (i035.74): the empty class of a cells grid on a page, a share of the frame colour over the land
 ADMIN_NAME_ZOOM = (4, 8)        # state and province names are shown between these zooms
 
 
@@ -866,6 +874,43 @@ def _pointer_d() -> str:
 POINTER_D = _pointer_d()
 
 
+VIEW_GROW_MAX = 3.0
+
+
+def grow_to_data(box, plan):
+    """5.24.3 (run day 12, i034.21): a page opened on the brief's box cut its largest data layer on every side (four lights' 30 km viewsheds
+    round a 25 km box). When a data layer runs past the box on three or more sides, the page opens on the box grown to hold it, at most three
+    times the box's span. -> (bbox, note or None)."""
+    try:
+        bx = [float(v) for v in box]
+        bw, bh = bx[2] - bx[0], bx[3] - bx[1]
+        best = None
+        for l in plan.layers:
+            if l.role in ("context", "contour") or l.kind not in ("polygon", "line", "point") or l.gdf is None or not len(l.gdf):
+                continue
+            b = [float(v) for v in l.gdf.to_crs("EPSG:4326").total_bounds]
+            sides = sum((b[0] < bx[0] - 0.02 * bw, b[1] < bx[1] - 0.02 * bh, b[2] > bx[2] + 0.02 * bw, b[3] > bx[3] + 0.02 * bh))
+            if sides >= 3:
+                best = b if best is None else [min(best[0], b[0]), min(best[1], b[1]), max(best[2], b[2]), max(best[3], b[3])]
+        if best is None:
+            return bx, None
+        cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
+        hw, hh = VIEW_GROW_MAX * bw / 2, VIEW_GROW_MAX * bh / 2
+        out = [max(min(bx[0], best[0]), cx - hw), max(min(bx[1], best[1]), cy - hh), min(max(bx[2], best[2]), cx + hw), min(max(bx[3], best[3]), cy + hh)]
+        return out, "The page opens on the brief's box grown to hold the data that ran past it on three or more sides"
+    except Exception:  # noqa: BLE001 - the box as given
+        return list(box), None
+
+
+def _over(fill: str, a: float, ground: str) -> str:
+    """The colour of `fill` at opacity a over `ground` (5.24.3), as two CSS background layers of brand tokens (the fill at its strength over
+    the ground colour), so the page carries no colour of its own making (MAP-BRAND-001)."""
+    rg = _rgba(fill, max(0.0, min(1.0, float(a))))
+    if not str(ground or "").startswith("#") or rg == str(fill):
+        return rg
+    return f"linear-gradient({rg},{rg}),{ground}"
+
+
 def _rgba(hexc: str, a: float) -> str:
     """A #RRGGBB colour at opacity a, as CSS rgba() (the colour itself when it is not a plain hex)."""
     h = str(hexc or "").lstrip("#")
@@ -897,7 +942,10 @@ def swatch_html(block: dict, item: dict) -> str:
         # did not match the washed-out fills (READ-2 = 1 on the page)
         op = float(item.get("opacity", 1.0) or 1.0)
         if op < 1:
-            return (f'<span class="gm-sw" style="background:{_rgba(item["fill"], op)};border-color:{item.get("stroke", item["fill"])}"></span>')
+            # 5.24.3 (run day 12, i034.20 / i034.23; run day 11, i033.11): the key is the colour the reader sees, the fill over what it is
+            # drawn over (the sea, the layer under it, the land), not a see-through colour over the white panel
+            bg = _over(item["fill"], op, item.get("ground")) if item.get("ground") else _rgba(item["fill"], op)
+            return (f'<span class="gm-sw" style="background:{bg};border-color:{item.get("stroke", item["fill"])}"></span>')
         return f'<span class="gm-sw" style="background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
     if kind == "lines":
         dash = "dashed" if item.get("dash") else "solid"
@@ -952,6 +1000,29 @@ def key_swatch_html(block: dict, item: dict) -> str:
     sw = swatch_html(block, item)
     kop = float(block.get("key_opacity", 1.0) or 1.0)
     return f'<span class="gm-kdim" style="opacity:{kop:g}">{sw}</span>' if kop < 1 else sw
+
+
+MINIKEY_ITEMS = 6
+PHONE_LABEL_MAX_FEATURES = 300
+
+
+def minikey_html(blocks) -> str:
+    """5.24.3 (run day 12, i034.24, i035.79, i036.54): on a phone the panel opens as a peek and the Legend tab is hidden under it, so the
+    map showed dots and hexagons with no key at all (MEDIUM-2 = 2 on every read). The first data key is repeated small in the map's corner,
+    shown only on a phone while the sheet is at its peek; it goes when the sheet is raised (the full legend is then in view)."""
+    for b in blocks or []:
+        if not isinstance(b, dict) or b.get("kind") not in ("classes", "categories", "polygons", "points", "lines"):
+            continue
+        items = [it for it in b.get("items") or [] if isinstance(it, dict) and it.get("label")][:MINIKEY_ITEMS]
+        if not items:
+            continue
+        more = len([it for it in b.get("items") or [] if isinstance(it, dict)]) - len(items)
+        rows = "".join(f'<li>{swatch_html(b, it)}<span>{esc(str(it["label"])[:28])}</span></li>' for it in items)
+        if more > 0:
+            rows += f'<li class="gm-mk-more"><span>+{more} more in Legend</span></li>'
+        ttl = f'<p class="gm-mk-t">{esc(str(b.get("title"))[:40])}</p>' if b.get("title") else ""
+        return f'<div class="gm-minikey" aria-hidden="true">{ttl}<ul>{rows}</ul></div>\n'
+    return ""
 
 
 def legend_block_html(block: dict, hidden: bool = False) -> str:
@@ -1527,9 +1598,9 @@ body{overflow:hidden}
 .gm-faint path.gm-bundled{stroke-opacity:.45}
 .gm-name-icon{background:none;border:0;pointer-events:none}
 .gm-ptr{background:none;border:0}
-.gm-name{position:absolute;white-space:nowrap;font-family:Inter,system-ui,sans-serif;font-size:11px;line-height:1;color:@@label@@;pointer-events:none;
+.gm-name{position:absolute;white-space:nowrap;font-family:Inter,system-ui,sans-serif;font-size:11px;line-height:1;color:@@admin_label@@;pointer-events:none;
   text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@}
-.gm-name-dot{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:@@label@@}
+.gm-name-dot{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:@@admin_label@@}
 .gm-name-capital .gm-name-dot{left:-3.5px;top:-3.5px;width:5px;height:5px;background:@@legend_bg@@;border:1.5px solid @@label@@}
 .gm-name-text{position:absolute;left:6px;top:-6px}
 .gm-name-capital .gm-name-text{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:12px}
@@ -1541,7 +1612,7 @@ body{overflow:hidden}
 .gm-hidden{visibility:hidden!important}
 .leaflet-tooltip.gm-elev{background:none;border:0;box-shadow:none;padding:0;font-family:Inter,system-ui,sans-serif;font-size:10px;color:@@label@@;text-shadow:0 0 2px @@land@@,0 0 2px @@land@@}
 .leaflet-tooltip.gm-elev::before{display:none}
-.leaflet-tooltip.gm-flabel{background:none;border:0;box-shadow:none;padding:0 0 0 2px;font-family:Inter,system-ui,sans-serif;font-size:11px;color:@@label@@;
+.leaflet-tooltip.gm-flabel{background:none;border:0;box-shadow:none;padding:0 0 0 2px;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:600;color:@@label@@;
   text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@;pointer-events:none}
 .leaflet-tooltip.gm-flabel::before{display:none}
 .gm-popup dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
@@ -1902,7 +1973,10 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             blocks.append(l.legend_block)
     # 5.22.0: the layers are drawn points last (map_plan.draw_order), but the key keeps the MapSpec's order, as on paper
     _pos = {l.id: i for i, l in enumerate(plan.layers)}
-    blocks = sorted(blocks, key=lambda b: _pos.get(b.get("layer"), len(_pos)))
+    # 5.24.3 (run day 12, i036.50): the subject's key first, then supporting, then background, as print orders it (map_render.EMPHASIS_RANK)
+    import map_render as _mr
+    _emph = {l.id: _mr.EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1) for l in plan.layers}
+    blocks = sorted(blocks, key=lambda b: (_emph.get(b.get("layer"), 1), _pos.get(b.get("layer"), len(_pos))))
     live = wlv.resolve(live_specs, tokens=t, base_dir=Path(spec_path).parent, controls=ctl) if live_specs else None
     if live:                                         # pictures under the data (after the relief and rasters), vector layers on top
         findings += live["findings"]
@@ -1998,6 +2072,10 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     bbox = (list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else
             [float(v) for v in _sb] if _sb and iv.get("mode") != "fit_layers" else
             _rb if _rb else [float(v) for v in wgs])
+    if _sb and not (iv.get("mode") == "bbox" and iv.get("bbox")):
+        bbox, _grew = grow_to_data(bbox, plan)
+        if _grew:
+            plan.notes.append(_grew)
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", _policy.default_of("webmap.padding_pct") or 6))    # 5.24.0 (audit PS-12): the page's own room, stated in policy.yaml
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
     mb = [max(-180.0, bbox[0] - w), max(-85.0, bbox[1] - h), min(180.0, bbox[2] + w), min(85.0, bbox[3] + h)]
@@ -2132,6 +2210,14 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     feature_labels = [{"layer": l.id, "field": label_by_layer[l.id]} for l in plan.layers
                       if l.kind == "point" and label_by_layer.get(l.id) and label_by_layer[l.id] in l.gdf.columns]
     label_zoom = max(min_zoom, fit)
+    # 5.24.3 (run day 12, i034.24, i036.54): a phone fits the same box two zoom levels further out, so a page whose labels started at the
+    # desktop's fit zoom opened on a phone with dots and no names; a small labelled layer (the collision check keeps names apart) starts two
+    # levels out
+    if feature_labels and sum(len(l.gdf) for l in plan.layers if l.id in {fl["layer"] for fl in feature_labels}) <= PHONE_LABEL_MAX_FEATURES:
+        label_zoom = max(min_zoom, fit - 2)
+    if feature_labels:
+        # 5.24.3 (run day 12, i034.25): two beacons 80 m apart: one name was hidden by the collision check without a word on the page
+        notes.append("Names that would overlap another are hidden until the map is zoomed in far enough to set them apart; every feature keeps its popup")
 
     # ---- MapLibre: large layers as embedded PMTiles (clusters baked in), clusters, the style and the glyphs it needs
     ml = None
@@ -2229,7 +2315,10 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                                                     {"layer": d["id"], "zoom": z_ + 1, "length_kept": r_["length_kept"]}))
                         if r_.get("area_kept", 1.0) < lod_.KEEP_AREA_MIN:     # MAP-WEB-018 extended: the share of the footprint area each zoom keeps
                             findings.append(finding("MAP-WEB-018", "WARN", f"layer '{d['id']}': at zoom {z_ + 1} its blocks keep {r_['area_kept']:.1%} of the footprint "
-                                                    f"area (under {lod_.KEEP_AREA_MIN:.0%}); raise extrude.merge_gap_m or min_zoom",
+                                                    f"area (under {lod_.KEEP_AREA_MIN:.0%}); "
+                                                    # 5.24.3 (run day 12, i035.75): the 3D key only for an extruded layer
+                                                    + ("raise extrude.merge_gap_m or min_zoom" if d.get("d3") == "extrude" else
+                                                       "set the layer's min_zoom, or draw it coarser (h3.resolution one lower for a grid)"),
                                                     {"layer": d["id"], "zoom": z_ + 1, "area_kept": r_["area_kept"]}))
                     tl["b64"] = wml.b64_file(tl["path"])
                     if int(tl.get("zmin", zmin_ml)) > max(zmin_ml, fit_ml):
@@ -2593,6 +2682,8 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     if not title_on:                                      # no empty heading and no empty title chip left behind
         frame_parts = {k: v.replace('<h1 id="gm-title"></h1>', "").replace('<span class="gm-ct"></span>', "") for k, v in frame_parts.items()}
     extra_ui = ""
+    if fc["panel"]["show"] != "off" and fc["legend"].get("on", True):
+        extra_ui += minikey_html(blocks)                   # 5.24.3 (run day 12, i034.24 / i035.79 / i036.54): the key on a phone's map
     if "measure" in tools:
         extra_ui += '<div id="gm-measure" role="status" aria-live="polite" hidden></div>\n'
     if compare_cfg:

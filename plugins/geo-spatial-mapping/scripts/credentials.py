@@ -1898,11 +1898,30 @@ def check(store: Store, name: str, *, probe: bool = False, probe_host: str = "",
     return out
 
 
-def rotate(store: Store, name: str, *, finish: bool = False, probe: bool = False, probe_host: str = "", http=None) -> dict:
-    """start: an empty private NAME.next.key; finish: check it (probe with consent), switch the registry to it, keep the old file as previous_file."""
+def rotate(store: Store, name: str, *, finish: bool = False, probe: bool = False, probe_host: str = "", http=None, cancel: bool = False) -> dict:
+    """start: an empty private NAME.next.key; finish: check it (probe with consent), switch the registry to it, keep the old file as previous_file.
+    5.24.3 (run day 12, i034.17): cancel: a rotation started and not wanted any more is closed; the key in use is untouched, the waiting file
+    is deleted when it is still empty and otherwise left for the person (it may hold a new key)."""
     e = store.get(name)
     if e is None:
         return {"ok": False, "findings": [not_registered(name, store)]}
+    if cancel:
+        if not e.get("next_file"):
+            return {"ok": True, "name": name, "step": "cancel", "findings": [finding("MAP-CRED-009", "INFO", f"no rotation is under way for '{name}'; nothing to cancel")]}
+        p = store.root / str(e["next_file"])
+        removed, left = False, None
+        try:
+            if p.is_file() and p.stat().st_size == 0:
+                p.unlink()
+                removed = True
+            elif p.is_file():
+                left = _shown(p, store.home)
+        except OSError:
+            left = _shown(p, store.home)
+        store.update(name, next_file=None)
+        return {"ok": True, "name": name, "step": "cancel", "still_using": _shown(store.path_of(e), store.home), "next_file_deleted": removed,
+                "findings": ([finding("MAP-CRED-009", "WARN", f"the waiting file {left} is not empty, so it was left; delete it yourself if it holds nothing you need")] if left else []),
+                "next": [f"'{name}' keeps its key; map-credentials keychain {name} and rotate work again."]}
     if e.get("store") == "keychain":
         return {"ok": False, "findings": [finding("MAP-CRED-001", "BLOCK", f"'{name}' is kept in the OS keychain. To replace it: map-credentials keychain {name} --to-file, "
                                                   f"rotate it as a file, then map-credentials keychain {name} again")]}
@@ -1945,6 +1964,42 @@ def rotate(store: Store, name: str, *, finish: bool = False, probe: bool = False
             "next": [f"Delete the old key file {_shown(oldp, store.home) if oldp else ''} yourself once you are sure the new key works; status reminds you after {OLD_FILE_DAYS} days."]
                     + ([f"The old token's end date ({e['expires']}) was cleared; run map-credentials add {name} --expires DATE with the new token's end date."] if e.get("expires") else []) + [
                      f"If the old key may have leaked, run /{_prefix()}:map-credentials audit to look for it in your working folder."]}
+
+
+def keychain_dry_run(store: Store, name: str) -> dict:
+    """5.24.3 (run day 12, i034.18): every check a keychain move makes, with nothing moved: the registration, an open rotation, the file's
+    own checks, and the keychain itself (a throwaway value is stored, read back and deleted under a test name). The key is never read
+    into the keychain."""
+    e = store.get(name)
+    if e is None:
+        return {"ok": False, "dry_run": True, "findings": [not_registered(name, store)]}
+    fs, steps = [], []
+    why = store.kc.why_not()
+    if why:
+        fs.append(finding("MAP-CRED-012", "BLOCK", f"the OS keychain cannot be used here: {why}"))
+    else:
+        steps.append("the OS keychain is available")
+        test = f"geo-mapping-dry-run@{name}"
+        try:
+            store.kc.set(test, "dry-run")
+            ok_ = store.kc.get(test) == "dry-run"
+            store.kc.delete(test)
+            steps.append("a test value was stored, read back and deleted" if ok_ else "a test value did not read back")
+            if not ok_:
+                fs.append(finding("MAP-CRED-012", "BLOCK", "the keychain did not give a test value back as stored"))
+        except Exception as ex:  # noqa: BLE001 - the keychain refused the test value
+            fs.append(finding("MAP-CRED-012", "BLOCK", f"the keychain refused a test value ({type(ex).__name__})"))
+    if e.get("store") == "keychain":
+        steps.append(f"'{name}' is in the keychain: keychain {name} --to-file would move it back to a file")
+    else:
+        if e.get("next_file"):
+            fs.append(finding("MAP-CRED-001", "BLOCK", f"a rotation of '{name}' is open; finish it (rotate {name} --finish) or cancel it (rotate {name} --cancel)"))
+        path = store.path_of(e)
+        a = store.check_file(path, e.get("kind", "apikey"), e.get("shape"), e.get("host"))
+        fs += store.file_findings(name, path, a, e.get("kind", "apikey"))
+        steps.append(f"the key file {_shown(path, store.home)} was checked (not read into the keychain)")
+    return {"ok": not blocks(fs), "dry_run": True, "name": name, "steps": steps, "findings": fs,
+            "next": [f"map-credentials keychain {name} makes the move" if not blocks(fs) else "fix what is named, then try the dry run again"]}
 
 
 def keychain(store: Store, name: str, *, to_file: bool = False) -> dict:
@@ -2375,12 +2430,14 @@ def main(argv=None) -> int:
     p.add_argument("--finish", action="store_true")
     p.add_argument("--probe", action="store_true")
     p.add_argument("--confirm-probe", default="")
+    p.add_argument("--cancel", action="store_true", help="5.24.3: close a rotation that was started; the key in use is kept")
     p = sub.add_parser("remove")
     p.add_argument("name")
     p.add_argument("--delete-files", action="store_true")
     p = sub.add_parser("keychain", help="1.12.0: move a credential into the OS keychain, or back to a file")
     p.add_argument("name")
     p.add_argument("--to-file", action="store_true")
+    p.add_argument("--dry-run", action="store_true", help="5.24.3: every check of the move, nothing moved")
     p = sub.add_parser("audit")
     p.add_argument("folder", nargs="?")
     p = sub.add_parser("scan")
@@ -2409,11 +2466,11 @@ def main(argv=None) -> int:
             elif a.op == "check":
                 res = check(store, a.name, probe=a.probe, probe_host=a.confirm_probe, fix=a.fix)
             elif a.op == "rotate":
-                res = rotate(store, a.name, finish=a.finish, probe=a.probe, probe_host=a.confirm_probe)
+                res = rotate(store, a.name, finish=a.finish, probe=a.probe, probe_host=a.confirm_probe, cancel=getattr(a, "cancel", False))
             elif a.op == "remove":
                 res = remove(store, a.name, delete_files=a.delete_files)
             elif a.op == "keychain":
-                res = keychain(store, a.name, to_file=a.to_file)
+                res = keychain_dry_run(store, a.name) if getattr(a, "dry_run", False) else keychain(store, a.name, to_file=a.to_file)
             else:
                 res = audit(store, Path(a.folder) if a.folder else None)
         except CredentialError as ex:

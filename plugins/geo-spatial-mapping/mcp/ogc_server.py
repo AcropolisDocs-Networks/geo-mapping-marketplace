@@ -422,18 +422,20 @@ def credentials_check(name: str, probe: bool = False, confirm_probe: str = "", f
 
 @mcp.tool()
 @st.masked
-def credentials_rotate(name: str, finish: bool = False, probe: bool = False, confirm_probe: str = "") -> dict:
+def credentials_rotate(name: str, finish: bool = False, probe: bool = False, confirm_probe: str = "", cancel: bool = False) -> dict:
     """Replace a key. Without finish: create an empty private NAME.next.key for the person to paste the new key into. With finish=true: check it (and,
-    with confirm_probe, test it once), switch the registry to it and keep the old file as previous_file for the person to delete."""
-    return st.credentials_rotate(name, finish, probe, confirm_probe)
+    with confirm_probe, test it once), switch the registry to it and keep the old file as previous_file for the person to delete. cancel=true closes
+    a rotation that was started (the key in use is kept)."""
+    return st.credentials_rotate(name, finish, probe, confirm_probe, cancel=cancel)
 
 @mcp.tool()
 @st.masked
-def credentials_keychain(name: str, to_file: bool = False) -> dict:
+def credentials_keychain(name: str, to_file: bool = False, dry_run: bool = False) -> dict:
     """Keep a registered credential in this computer's own keychain (Windows Credential Manager, macOS Keychain) instead of a file: the file is
     checked, the value stored and read back, then the file is overwritten and deleted. to_file=true moves it back to a private file. Only when
-    the person asks. Needs the optional keyring package; says so plainly when no keychain is available. Never returns the value."""
-    return st.credentials_keychain(name, to_file)
+    the person asks. Needs the optional keyring package; says so plainly when no keychain is available. Never returns the value. dry_run=true makes
+    every check of the move and moves nothing."""
+    return st.credentials_keychain(name, to_file, dry_run=dry_run)
 
 @mcp.tool()
 @st.masked

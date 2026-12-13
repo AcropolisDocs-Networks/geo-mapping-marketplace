@@ -27,7 +27,7 @@ INTER_SCRIPTS = {"Latn", "Grek", "Cyrl", "Zyyy", "Zinh", "Zzzz"}
 INTER = "inter"                                    # the key of the bundled Inter range files (1.5.0): Latin Extended, Greek, Cyrillic, Vietnamese
 INTER_EXTRA = ("latin-ext", "greek", "greek-ext", "cyrillic", "cyrillic-ext", "vietnamese")
 LANG_SCRIPT = {"el": "Grek", "ru": "Cyrl", "uk": "Cyrl", "ja": "Jpan", "zh": "Hani", "zht": "Hani", "ko": "Hang", "ar": "Arab", "fa": "Arab",
-               "ur": "Arab", "he": "Hebr", "hi": "Deva", "bn": "Beng"}
+               "ur": "Arab", "he": "Hebr", "hi": "Deva", "bn": "Beng", "sr": "Cyrl", "bg": "Cyrl", "mk": "Cyrl"}     # 5.24.3: sr, bg, mk
 
 
 @functools.lru_cache(maxsize=1)

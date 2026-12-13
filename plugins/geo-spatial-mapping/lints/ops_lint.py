@@ -198,7 +198,7 @@ def lint_ops_spec(ops) -> list[dict]:
 
 # 5.23.0 (map-types spec T8, T9): the schematic and the space-time cube.
 OP_NAMES = OP_NAMES + ("schematize", "space_time_bins")
-OP_NAMES = OP_NAMES + ("flow_ends",)                 # 5.23.0 (cold reads of the golden flow maps): a flow layer's origin and destinations
+OP_NAMES = OP_NAMES + ("flow_ends", "filter")                 # 5.23.0 (cold reads of the golden flow maps): a flow layer's origin and destinations
 STC_UNITS = ("auto", "hour", "day", "week", "month", "quarter", "year")
 
 

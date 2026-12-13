@@ -113,6 +113,19 @@ def after_classes(plan, l) -> None:
                     if not it.get("nodata") and i < len(pats):
                         its[i] = {**it, "pattern": pats[i]}
                 l.legend_block = {**l.legend_block, "items": its}
+    # ---- 5.24.3 (run 11, item 32.8): a hatch over a single-symbol area layer (flood zones): `symbol.pattern: hatch` (or the
+    # `texture: {pattern: hatch}` a session reached for) was read nowhere, and the zones drew as outlines that read as creeks
+    tex = ly.get("texture") if isinstance(ly.get("texture"), dict) else {}
+    one = (ly.get("symbol") or {}).get("pattern") or tex.get("pattern")
+    if one and l.kind == "polygon" and l.cls is None and str(one) != "none":
+        import patterns as pt
+        try:
+            sym["_one_pattern"] = pt.check(str(one))
+        except pt.PatternError as ex:
+            raise mp.PlanError(f"layer '{l.id}': symbol.pattern: {ex}", 2)
+        if l.legend_block and l.legend_block.get("items"):
+            l.legend_block = {**l.legend_block, "items": [{**it, "pattern": sym["_one_pattern"]} for it in l.legend_block["items"]]}
+        l.notes.append(f"a {one} pattern over the layer's fill (symbol.pattern)")
     l.symbol = sym
 
 
