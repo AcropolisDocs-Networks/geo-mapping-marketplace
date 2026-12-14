@@ -1,8 +1,8 @@
 ---
 name: map-guide
 description: >
-  Open the map plugin's guide and pick a task; names the setup commands to type (map-credentials for API keys, map-services, map-doctor,
-  map-trace, brand). Trigger on: open the map guide, map plugin guide.
+  Open the map plugin's guide and pick a task; names the setup commands (map-credentials, map-services, map-doctor, map-trace, brand).
+  Trigger on: open the map guide, just installed the map plugin, what kinds of maps can you make.
 ---
 
 # map-guide
@@ -56,6 +56,13 @@ python3 "$GMAP_ROOT/scripts/map_guide.py" asks                   # the everyday 
 4. **Hand over.** Say the first line to type, or offer to start it now with their file or place filled in. When they say yes, the named
    skill takes over (`map-create`, `webmap-create`, `geo-convert`, `geo-find-data`, `map-restyle`, `map-export` and the rest). A task whose
    skill is a pipeline starts only through `/geo-spatial-mapping:map-run <pipeline>`, which shows its cost first; say so and stop there.
+
+## Just installed (5.25.0)
+
+When the person has just installed the plugin or asks how to start: nothing needs setting up first. Offer the quickest first map in one
+line: a place and what the map should show ("Map the hospitals in Tempe for a public audience"), their own file, or a shipped sample
+(`python3 "$GMAP_ROOT/scripts/first_map.py" samples`). The first map takes about ten minutes and the brief says when it will be ready.
+The guide's Start tab has the same path under "Your first ten minutes".
 
 ## Rules
 

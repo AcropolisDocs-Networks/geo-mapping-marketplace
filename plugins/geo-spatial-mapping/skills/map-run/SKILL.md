@@ -25,7 +25,7 @@ python3 "$GMAP_ROOT/scripts/pipelines.py" list                # the pipelines, w
 ```
 
 1. Read that pipeline's module and `plan` it with the person's inputs, as the module shows. The plan reads and hashes the inputs and changes nothing.
-2. Show the cost line and what will be written, and wait for a clear yes. The yes is the confirmation token from that plan; a token from an earlier plan does not carry over, because changing an input changes the token.
+2. Show the cost line, the plan's ready-by time (said as a clock time in the person's own time zone) and what will be written, and wait for a clear yes. The yes is the confirmation token from that plan; a token from an earlier plan does not carry over, because changing an input changes the token.
 3. `run` with the token. Report the outcome from `run.json`: status, the folder, the BLOCK/WARN counts, and the reproducibility digest. For `map-qa`, give each file's word and the overall line as the report prints them; the needs-eyes items are the person's or a fresh agent's (the road's cold read), never yours when you built the map, and QA does not replace `gmap.py grade`. For `map-evaluate` the run stops at `awaiting-reads`: follow its module's steps 3 to 5 (fresh agents make the reads, then `record`). For `webmap-build`, say which engine the page uses and why (`page-report.json`), and its size. A run that stops says why in its exit code: 3 for a check that blocks, 4 for a refusal (a licence, a credential, or a customization the person has not acknowledged: name `/geo-spatial-mapping:map-services`).
 
 Never run without the person's yes, never pass a token you made up, and never set `include_confidential`, `allow_restricted_data`, `overwrite` or `apply` unless the person asked for it.

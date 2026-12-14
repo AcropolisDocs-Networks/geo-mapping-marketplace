@@ -1,0 +1,35 @@
+# 5.25.0 (adoption scope GMAP-ADOPT-20261212, programs D1 and D4, decision M-3): how long a map takes on the road, so the brief can say a
+# ready-by time and the review can say how close it came. scripts/road_clock.py reads this file.
+#
+# The step times are the medians the plugin's timing hook measured for each `gmap.py` step in nine traced sessions of the 100 Item Map
+# Build (2026-12-02 to 2026-12-11, v5.19.0 to v5.24.0): machine time per call, not the model's thinking around it. turn_seconds stands in
+# for that thinking (reading the step's output and writing the next call); it is a planning number, not a measurement.
+#
+# A plan is padded (M-3): the sum is rounded UP to whole minutes. Once a computer has recorded min_actuals finished maps of a kind
+# (road-times.jsonl in the person's own folder, written by `gmap.py review`), the median of those actuals, times actual_pad, replaces the
+# plan for that kind, so the estimate corrects itself where the person works.
+version: 1
+measured: "nine map-trace sessions of the 100 Item Map Build, 2026-12-02 to 2026-12-11 (v5.19.0 to v5.24.0), the plugin's timing hook"
+step_seconds:
+  brief: 15
+  sources: 16
+  data: 11
+  compose: 3
+  draft: 36
+  cold: 38
+  build: 41
+  grade: 2
+  review: 2
+read_seconds: 42          # one fresh-agent read: the cold read, or one of the grade's reads (median of 114 measured)
+grade_reads: 3            # the grade takes the median of three reads
+turn_seconds: 20          # the model's own turn around each step (planning number)
+extra_drafts: 1           # 2.6 drafts per build were measured; a plan allows one redraft
+per_need_seconds: 30      # each named need past the first (a source chosen and fetched)
+packages_seconds: 300     # a fresh workspace's map packages, when they are not installed yet (doctor --fix --quick, 10 minutes at most)
+kind_factor:
+  map: 1.0
+  web: 1.3
+  sheet: 1.5
+  atlas: 2.0
+min_actuals: 5
+actual_pad: 1.1

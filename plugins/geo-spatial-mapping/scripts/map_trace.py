@@ -1272,7 +1272,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
     glue = outside_work(calls, events, inv)
     return {**({"map_quality": recorded} if recorded else {}), "outside_plugin": glue, "outputs_missed": miss, "records_looked": looked, "run_ledger": {"files": [Path(f).name for f in led_files], "rows": len(led_rows), "calls_matched": led_matched},
             "evaluation_calls": {"calls": len(evals), "seconds": round(sum(e["seconds"] or 0.0 for e in evals), 1)}, "outputs": outputs,"plugin": pname, "version": _version(), "release": _release_status(), "transcript": path.stem, "found_by": how, "files_read": files, "window": win,
-            "first": first.isoformat() if first else None, "last": last.isoformat() if last else None,
+            "first": first.isoformat() if first else None, "last": last.isoformat() if last else None, "promised": promised_times(first, last),
             "calls": {"total": len(events), "map": len(mapev), "other": len(events) - len(mapev)},
             "status": {s: sum(1 for e in mapev if e["status"] == s) for s in ("ok", "failed", "degraded", "blocked", "orphan", "self")},
             "error_rate": round((len(failed) - len(session_side)) / len(counted), 3) if counted else 0.0, "session_side_failures": len(session_side),
@@ -1871,6 +1871,25 @@ def bar(n: int, top: int, width: int = 18) -> str:
     return "█" * max(1, round(width * n / top)) if top and n else ""
 
 
+def promised_times(first, last) -> dict | None:
+    """5.25.0 (adoption D4): the maps finished in this session's span with the time the brief said and the time they took, from the
+    road-times.jsonl that gmap.py review writes in the person's own folder."""
+    if first is None or last is None:
+        return None
+    try:
+        import road_clock
+        rows = [r for r in road_clock.actuals() if first <= road_clock.parse(r["at"]) <= last]
+    except Exception:  # noqa: BLE001 - the trace stands without it
+        return None
+    if not rows:
+        return None
+    within = sum(1 for r in rows if abs(r["actual_s"] - r["expected_s"]) <= 0.2 * r["expected_s"])
+    return {"maps": len(rows), "within_20pct": within, "moved": sum(1 for r in rows if r.get("moved")),
+            "median_ratio": round(statistics.median(r["actual_s"] / max(1, r["expected_s"]) for r in rows), 2),
+            "drafts_per_build": round(sum(r.get("drafts") or 0 for r in rows) / max(1, sum(r.get("builds") or 0 for r in rows)), 2),
+            "rows": [{k: r.get(k) for k in ("job", "kind", "expected_s", "actual_s", "drafts", "builds", "moved")} for r in rows][:20]}
+
+
 def text_report(o: dict) -> str:
     L = []
     L.append(f"MAP TRACE  {o['plugin']} {o['version'] or ''}".rstrip())
@@ -1898,6 +1917,10 @@ def text_report(o: dict) -> str:
     h = o["hooks"]
     L.append(f"Hooks     timing {h['measured']} of {h['map_calls']} map call(s) measured" + ("" if h["log"] else " (no timing log)")
              + f" · pre-export check stopped {h['stopped']} build(s) · credentials reminder {h['reminders']} time(s)")
+    pr = o.get("promised")
+    if pr:
+        L.append(f"Promised  {pr['maps']} map(s) with a ready-by time · {pr['within_20pct']} within 20% · {pr['moved']} moved before it passed"
+                 f" · actual/expected median {pr['median_ratio']} · drafts per build {pr['drafts_per_build']}")
     if h.get("untimed"):
         L.append("          not measured: " + ", ".join(f"{k} {v}" for k, v in sorted(h["untimed"].items(), key=lambda kv: -kv[1]))
                  + " (their time is bounded from the transcript)")

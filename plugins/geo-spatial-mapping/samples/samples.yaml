@@ -1,0 +1,22 @@
+# The plugin's own sample files (5.25.0, adoption C1): what each holds, the ask that maps it, and the guide tasks it fits.
+# Read by scripts/first_map.py and by tools/build_overview.py. The files are the website's sample pack, the same as examples/. Synthetic.
+grid.gpkg:
+  ask: Shade grid.gpkg by rate, events per 1,000 people, with a class for cells that have no value.
+  tasks:
+  - choropleth
+  - inspect
+  what: 20 grid cells with a rate per 1,000 people; one cell has no value on purpose
+program.csv:
+  ask: Make a map of the venues in program.csv, coloured by status, so it still reads in black and white.
+  tasks:
+  - program
+  - web-map
+  what: 12 venues in Los Angeles, each with a program status (positions approximate)
+sites.csv:
+  ask: Draw the sectors in sites.csv as wedges coloured by band, for an internal audience.
+  tasks:
+  - site-map
+  - coverage
+  - convert
+  - network
+  what: 120 sectors at 40 invented sites around Phoenix, with band, azimuth and beamwidth

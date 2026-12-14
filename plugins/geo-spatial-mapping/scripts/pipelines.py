@@ -2225,8 +2225,19 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
     # cost card: a flythrough's estimate is measured from a warm-up and changed with every plan, so its confirmation could never match.
     mid = hashlib.sha256(canon({k: v for k, v in manifest.items() if k != "cost"}).encode()).hexdigest()
     _remember_cost(mid[:12], cost)
+    rb = ready_by_text(cost)
     return {"ok": True, "pipeline": pipeline, "manifest": manifest, "manifest_id": mid, "confirm_token": mid[:12], "cost": cost, "cost_text": cost_text(cost),
-            "findings": fs, "message": f"{reg['title']}: {reg['purpose']} Cost: {cost_text(cost)}. To go ahead, run again with confirm token {mid[:12]}."}
+            "ready_by": rb, "findings": fs,
+            "message": f"{reg['title']}: {reg['purpose']} Cost: {cost_text(cost)}. If started now: {rb}. To go ahead, run again with confirm token {mid[:12]}."}
+
+
+def ready_by_text(cost: dict) -> str:
+    """5.25.0 (adoption D1): the cost card's minutes as a clock time, padded up (M-3), for the confirmation; the skill says it again in the
+    person's own time zone. Kept out of cost_text, which is compared between a plan and its run."""
+    import datetime as _dt
+    import road_clock
+    m = road_clock.padded_minutes(float(cost.get("est_seconds") or 60))
+    return f"ready around {road_clock.clock(road_clock.utcnow() + _dt.timedelta(minutes=m))} (about {m} minute(s))"
 
 
 def _plans_dir() -> Path:

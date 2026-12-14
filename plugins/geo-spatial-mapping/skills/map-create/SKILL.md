@@ -2,7 +2,7 @@
 name: map-create
 description: >
   Make a branded print map (SVG, PDF, PNG) from a request or geodata: sites, choropleths, transit, terrain. Trigger on: make a map,
-  map these sites, AcropolisDocs map, branded map.
+  map these sites, map the schools in a city, shade areas by a rate, AcropolisDocs map, branded map.
 ---
 
 # map-create
@@ -62,9 +62,9 @@ A MapSpec the person already has comes onto the road after the brief (it needs t
 lists every MapSpec problem with its fix. Videos, slides and other files of the finished map are made on its job (`gmap.py make`, see
 `map-export`); a file made elsewhere joins it with `gmap.py record FILE --kind KIND`.
 
-**A fresh cloud workspace has no map packages**: the build's first line installs them. Elsewhere run `doctor.py --fix --quick` once, first;
-never `pip install -r requirements-dev.txt`. On the person's own computer, ask before installing. In Cowork call `user_settings`
-(`op=bring`, `work_folder=<project>`) once per folder first.
+**Packages and settings.** In a cloud workspace the brief installs the map packages in the background; rerun a step that says they are
+still installing. Elsewhere run `doctor.py --fix --quick` once, asking first on their own computer. When the brief says a Cowork folder
+has no settings, call `user_settings` (`op=bring`) unasked. **Time**: say the brief's ready-by time and show the first picture (`first-map`).
 
 **Other doors.** A site list with azimuth and band columns whose reader should see sector footprints goes to
 `/geo-spatial-mapping:map-run coverage-map`; a tracker with a status per location to `/geo-spatial-mapping:map-run program-map`; a client table to
@@ -84,6 +84,7 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 | Module | Read it |
 |---|---|
 | `map-text` | before writing the title, subtitle, tagline or a legend title |
+| `first-map` | for the ready-by time, the first picture and the review's offer |
 | `message-check` | **before looking at a draft**, and when a build lists Message check findings |
 | `cartography-principles` | when choosing the map type, the classes or what to leave out |
 | `classify-and-color` | for classification methods, class labels, and a count that needs dividing first |
@@ -129,5 +130,5 @@ python3 "$GMAP_ROOT/scripts/modules.py" read map-text        # any module in the
 Lead with the result: the PNG and one sentence on what the map shows. Then the deviations line (what was asked, what the intent set,
 anything put back to its default). Then at most three findings that change what they would do. Then the map text and the message check,
 every callout line as written; these never block. When the build's summary says relief was left out, say that line first. Change supplied
-text only when the person says so. Offer one next step: `map-restyle` for a look or a sheet size, `map-export` for other files. From the cloud
-workspace hand back only the map files. Files are `<brand prefix><id>_<template>_v<YYYYMMDD>.<ext>`, with a `.provenance.json` beside them.
+text only when the person says so. Say the review's time line. Offer one next step: `map-restyle` for a look or a sheet size, `map-export`
+for other files, or the review's one offer. From the cloud workspace hand back only the map files. Files are `<brand prefix><id>_<template>_v<YYYYMMDD>.<ext>`, with a `.provenance.json` beside them.

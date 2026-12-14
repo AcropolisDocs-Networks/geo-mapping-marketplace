@@ -517,7 +517,9 @@ def kept_on_replace(jid: str) -> dict:
     for d in keep:
         if d.get("need") and d.get("door") in ("library fetch", "data tool", "catalog download", "service capture"):
             d["need_before"] = d.pop("need")             # a fetched file's need is taken again on the new sheet; the file stays in hand
-    return {"data": keep, "replaced": {"at": now(), "created": old.get("created"), "data_kept": len(keep)}}
+    tm = old.get("timing") if isinstance(old.get("timing"), dict) and not old["timing"].get("actual_s") else None
+    # 5.25.0 (adoption D1): a brief written again is the same map for the person: the time they were given still runs
+    return {"data": keep, "replaced": {"at": now(), "created": old.get("created"), "data_kept": len(keep)}, **({"timing": tm} if tm else {})}
 
 
 def brief_update(a) -> int:
@@ -572,6 +574,49 @@ def brief_update(a) -> int:
     return gc.EXIT_OK
 
 
+def file_extent(files: list) -> dict:
+    """5.25.0 (adoption C2): the place of a map asked for from a file alone: the file's extent in degrees, read (geo-inspect's reader) before
+    anything is planned, with what is in it in one line."""
+    f = Path(str(files[0])).expanduser()
+    if not f.is_file():
+        raise JobError(f"--file {f} is not there; give the place with --region or --bbox")
+    try:
+        import geopandas as gpd
+        pts = csv_points(f)
+        if f.suffix.lower() in CSV_SUFFIXES:
+            if not pts:
+                raise JobError(f"{f.name} has no latitude and longitude (or WKT) columns; give the place with --region or --bbox")
+            import pandas as pd
+            df = pd.read_csv(f, sep=None, engine="python", encoding="utf-8-sig")
+            if pts.get("wkt"):
+                gdf = gpd.GeoDataFrame(df, geometry=gpd.GeoSeries.from_wkt(df[pts["wkt"]]), crs=pts.get("crs"))
+            else:
+                gdf = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df[pts["x"]], df[pts["y"]]), crs=pts.get("crs") or "EPSG:4326")
+        else:
+            gdf = gpd.read_file(f)
+    except JobError:
+        raise
+    except ImportError:
+        raise JobError("the map packages are not installed here, so the file's extent cannot be read: give the place with --region or --bbox "
+                       "(map-doctor installs them)") from None
+    except Exception as ex:  # noqa: BLE001
+        raise JobError(f"{f.name} could not be read ({type(ex).__name__}): run geo-inspect on it, or give the place with --region or --bbox") from None
+    if gdf.crs is not None and str(gdf.crs).upper() not in ("EPSG:4326", "OGC:CRS84"):
+        gdf = gdf.to_crs(4326)
+    w_, s_, e_, n_ = (float(v) for v in gdf.total_bounds)
+    if gdf.crs is None and max(abs(w_), abs(e_)) > 180:
+        raise JobError(f"{f.name} has projected coordinates and no CRS; give the place with --region or --bbox (geo-inspect says more)")
+    if not all(map(lambda v: v == v, (w_, s_, e_, n_))) or e_ < w_ or n_ < s_:
+        raise JobError(f"{f.name} has no geometry with an extent; give the place with --region or --bbox")
+    pad = max((e_ - w_), (n_ - s_)) * 0.05 or 0.01        # a little room around the data, and a single point gets a small box
+    bb = [round(max(-180.0, w_ - pad), 5), round(max(-90.0, s_ - pad), 5), round(min(180.0, e_ + pad), 5), round(min(90.0, n_ + pad), 5)]
+    geoms = sorted({str(t) for t in gdf.geom_type.dropna().unique()})
+    fields = [c for c in gdf.columns if c != "geometry"]
+    return {"name": f.stem.replace("_", " ").replace("-", " "), "file": str(f), "bbox": bb, "bbox_text": ",".join(str(v) for v in bb),
+            "summary": f"{len(gdf)} {('/'.join(geoms) or 'feature').lower()} feature(s); fields: {', '.join(map(str, fields[:8]))}"
+                       + (" ..." if len(fields) > 8 else "")}
+
+
 def cmd_brief(a) -> int:
     import themes
     if getattr(a, "update", False):
@@ -588,8 +633,12 @@ def cmd_brief(a) -> int:
         raise JobError(f"--intent is one of: {', '.join(d.get('intent') for d in policy.intents())} (gmap.py intents)")
     regions_ = [r for r in (a.region if isinstance(a.region, list) else [a.region] if a.region else []) if str(r).strip()]
     a.region = regions_[0] if regions_ else None
+    from_file = None
+    if not (a.region or a.bbox) and a.file:
+        from_file = file_extent(a.file)                  # 5.25.0 (adoption C2): the person's own file is read first and frames the map
+        a.bbox, a.place = from_file["bbox_text"], a.place or from_file["name"]
     if not (a.region or a.bbox):
-        raise JobError('a brief needs the place: --region "<name or admin codes>" or --bbox W,S,E,N')
+        raise JobError('a brief needs the place: --region "<name or admin codes>", --bbox W,S,E,N, or --file with the data to map')
     brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience, "template": a.template}
     if getattr(a, "kind", None):
         brief["kind"] = a.kind                            # 5.20.0 (run day 2, platform item 2): a page, a sheet or a series is built on the road too
@@ -686,6 +735,16 @@ def cmd_brief(a) -> int:
         job["replaced"] = kept["replaced"]
     if a.keys is not None:
         job["keys_ready"] = sorted({k.strip().lower() for k in a.keys.split(",") if k.strip()})
+    if from_file:
+        job["place_from_file"] = from_file
+    # 5.25.0 (adoption A2, D1): a fresh workspace starts its map packages now, in the background, and the map gets a ready-by time
+    import first_map
+    import road_clock
+    pk = first_map.start_packages()
+    if kept.get("timing"):
+        job["timing"] = kept["timing"]                    # --replace keeps the clock the person was given
+    else:
+        road_clock.start(job, kind=str(brief.get("kind") or "map"), needs=max(1, len(needs)), packages=bool(pk))
     log(job, "brief", "the brief was written")
     _use(job)
     save(job)
@@ -723,11 +782,16 @@ def cmd_brief(a) -> int:
         L.append(f"  not needs here: {', '.join(left)} (the brief names nothing they are for; gmap.py need add <theme> takes one)")
     if unknown:
         L.append("  not a theme of the library: " + ", ".join(unknown) + " (gmap.py sources asks the open data catalogs for them)")
+    if from_file:
+        L.append(f"  place: the extent of {from_file['name']} ({from_file['summary']}); --region names a gazetteer region instead, with its locator")
     L += where_lines(w, a.file or [])
+    L += first_map.package_lines(pk) + first_map.settings_line(w)
+    L += road_clock.brief_lines(job["timing"])
     if job.get("keys_ready") is not None:
         L.append("  keys ready: " + (", ".join(job["keys_ready"]) or "none"))
     elif w["computer"] == "linked":
         L.append("  keys: not said. Call the credentials_status tool once and pass the ready ones (--keys a,b), so the sheet says which keyed sources can be used now")
+    L += first_map.hello_lines(w)
     out(L + next_lines("sources"))
     return gc.EXIT_OK
 
@@ -2829,7 +2893,7 @@ def cmd_compose(a) -> int:
         L.append(f"  comparison sheet written: {sheet_}  ({len(job['brief']['regions'])} panels, one a place). Build it on the road with "
                  f"gmap.py adopt {Path(sheet_).name}, then draft --as sheet; the MapSpec above is its first panel's design")
         save(job)
-    out(L + _once("compose") + next_lines("draft"))
+    out(L + precheck_lines(path.resolve()) + _once("compose") + next_lines("draft"))
     return gc.EXIT_OK
 
 
@@ -3176,7 +3240,7 @@ def cmd_set(a) -> int:
     write_spec(path, spec)
     log(job, "compose", "the MapSpec was changed", keys=[kv.split("=", 1)[0] for kv in a.pairs], asked=bool(a.asked))
     save(job)
-    out(L + [f"  {policy.deviations(spec)['line']}"])
+    out(L + [f"  {policy.deviations(spec)['line']}"] + precheck_lines(path))
     return gc.EXIT_OK
 
 
@@ -3596,6 +3660,22 @@ def check_findings(spec_path: Path) -> list[dict]:
     for ln in policy.deviations(policy._norm_keys(spec))["unexplained_lines"]:
         out.append({"id": "MAP-POL-001", "severity": "WARN", "message": ln, "fix": "drawn at its default; if the person asked for it: gmap.py set KEY=VALUE --asked \"their words\""})
     return out
+
+
+def precheck_lines(spec_path: Path) -> list[str]:
+    """5.25.0 (adoption B3): 2.6 drafts were measured for every build, and a draft that stops on a BLOCK has fetched its data and drawn for
+    nothing (36 s at the median, minutes with the ground). After compose and each set, the BLOCKs `gmap.py check` finds are said with
+    their fixes, so the MapSpec is right before the first draft is drawn. Two seconds; WARNs are left to the draft."""
+    try:
+        fs = [f for f in check_findings(Path(spec_path)) if f.get("severity") == "BLOCK"]
+    except Exception:  # noqa: BLE001 - the draft says it
+        return []
+    if not fs:
+        return ["  checked before the draft: nothing a draft would stop on"]
+    L = [f"  checked before the draft: {len(fs)} BLOCK a draft would stop on; fix them first (each fix below), then draft"]
+    for f in fs[:8]:
+        L.append(f"    {f['id']}: {f['message']}" + (f"  fix: {f['fix']}" if f.get("fix") else ""))
+    return L
 
 
 def cmd_check(a) -> int:
@@ -4063,11 +4143,26 @@ def _fresh_draft_svg(job: dict) -> Path:
     return p
 
 
+def _packages_ready() -> list[str]:
+    """5.25.0 (adoption A2): a background install the brief started is waited for (at most 150 s, inside one shell call); while it still
+    runs the step says so and stops, to be run again. Nothing to say when there was no install."""
+    import first_map
+    st = first_map.wait_for_packages()
+    if st == "still":
+        return ["The map packages this workspace started installing at the brief are still installing (first_map.py packages shows the log).",
+                "  Nothing is wrong: run the same step again in a moment. Tell the person in one line if it has been more than a few minutes."]
+    return []
+
+
 def cmd_draft(a) -> int:
     job = load(a.job)
     if not job.get("spec"):
         raise JobError("there is no MapSpec yet: gmap.py compose writes it")
     kind = build_kind(job, getattr(a, "as_kind", None))
+    pk = _packages_ready()
+    if pk:
+        out(pk)
+        return gc.EXIT_SERVICE
     # 5.22.0 (run day 8 TODO): a sheet or an atlas job drafted the print map; a sheet is drafted as itself (its panels fetch their own layers),
     # an atlas as its first pages, a page as the page
     pl, ok = prepare_data(job, ground=not a.no_ground) if kind in ("map", "web", "atlas") else ([], True)
@@ -4155,6 +4250,12 @@ def cmd_draft(a) -> int:
         rec["picture"] = str(pic_p)
         rec["picture_sha"] = sha = picture_sha(pic_p)
         L += ["", f"Look at: {pic_p}" + (f"  and  {mute}" if mute else "")]
+        if not any(d.get("picture") for d in job.get("drafts") or []):
+            # 5.25.0 (adoption D2): the first picture goes to the person now, not only to the cold reader, with the time still to come
+            import road_clock
+            tm = job.get("timing") or {}
+            L += [f"First picture: show {pic_p.name} to the person now, marked as a draft, and say the finished map is still due"
+                  + (f" around {road_clock.clock(road_clock.parse(tm['ready_by']))} (in their own time zone)" if tm.get("ready_by") else "") + "."]
         # 5.5.0 (E-01): the cold read is made on the draft about to be built. A new picture gets a new packet; a cold read of an
         # earlier picture is marked stale (it used to be made once, on draft 1, and never again).
         prev = last_cold_packet(job)
@@ -4264,6 +4365,10 @@ def cmd_build(a) -> int:
     if not job.get("spec"):
         raise JobError("there is no MapSpec yet: gmap.py compose writes it")
     kind = build_kind(job, getattr(a, "as_kind", None))          # 5.20.0 (run day 2, platform item 2)
+    pk = _packages_ready()
+    if pk:
+        out(pk)
+        return gc.EXIT_SERVICE
     a.formats = getattr(a, "formats", None) or KIND_FORMATS[kind]
     pl, ok = prepare_data(job) if kind != "sheet" else ([], True)      # a sheet's panels fetch their own layers when they are planned
     if not ok:
@@ -5300,7 +5405,13 @@ def cmd_review(a) -> int:
     job["road"] = r
     log(job, "review", "the road was measured")
     save(job)
-    L = found + road_lines(r)
+    import first_map
+    import road_clock
+    L = found + road_lines(r) + road_clock.finish(job)     # 5.25.0 (adoption D4): done in N minutes (expected M), recorded
+    q = job.get("quality") or {}
+    if (q.get("shipped") or {}).get("floor_met"):
+        L += first_map.offer_lines(job)                   # 5.25.0 (adoption A6, M-4): one offer, after a map that met the floor
+    save(job)
     if not job.get("builds"):
         L.append("  no finished build yet: gmap.py build (a file made from the MapSpec by another tool: gmap.py record FILE --kind KIND)")
     # 5.24.0 (spec one-contract W2; audit SK-13): the hand-over rules are the review step's (and the grade step's); said once in the job
@@ -5336,6 +5447,11 @@ def cmd_status(a) -> int:
          f"  data in hand: {', '.join(d['name'] + ' (' + d['door'] + ')' for d in job['data']) or 'none'}", f"  MapSpec: {job.get('spec') or 'not written'}",
          f"  the deliverable: {_a(kind_words(kind))}; drafts {len(job['drafts'])}, builds {len(job['builds']) - len(made)}"
          + ("; made from it: " + ", ".join(f"{b.get('kind')}" for b in made) if made else "")]
+    import road_clock                                     # 5.25.0 (adoption D1): the ready-by time against the clock, and a new one before it passes
+    if getattr(a, "ready_by", None):
+        L += road_clock.move_ready_by(job, a.ready_by)
+        save(job)
+    L += road_clock.status_lines(job)
     out(L + next_lines(nxt, kind=kind))
     return gc.EXIT_OK
 
@@ -5485,7 +5601,8 @@ def parser() -> argparse.ArgumentParser:
                                                                      "slides for a .pptx, a data export for a KMZ or GeoPackage)")
     rc_.add_argument("--tool", help="the tool that made it (atlas, views_anim, events_anim, flythrough, map_export)")
     job_arg(sub.add_parser("review"))
-    job_arg(sub.add_parser("status"))
+    stp = job_arg(sub.add_parser("status"))
+    stp.add_argument("--ready-by", help="5.25.0: the new ready-by time (ISO), after it was said to the person")
     job_arg(sub.add_parser("usage"))
     r = sub.add_parser("rules")
     r.add_argument("step")

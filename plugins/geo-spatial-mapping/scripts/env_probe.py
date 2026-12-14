@@ -356,6 +356,15 @@ def auto_install() -> list[dict]:
         return []
     if not cloud_workspace():                     # on the person's own computer the skill asks before installing; nothing is installed here
         return []
+    try:                                          # 5.25.0 (adoption A2): the install the brief started in the background is waited for, not repeated
+        import first_map
+        if first_map.packages_running():
+            print("map-env-probe: waiting for the map packages the brief started installing", file=sys.stderr, flush=True)
+            first_map.wait_for_packages(limit_s=600)
+            if importlib.util.find_spec("geopandas") is not None:
+                return []
+    except Exception:  # noqa: BLE001 - then the install below runs as before
+        pass
     try:
         import doctor
         print("map-env-probe: the map packages are not installed in this workspace; installing them now (one pip step)", file=sys.stderr, flush=True)

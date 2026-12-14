@@ -124,6 +124,6 @@ a confidential layer unless the person asked for exactly that.
 
 ## Tell the person
 
-Lead with the file and one sentence on what it shows and how to use it (pan, zoom, click a feature, toggle layers, Print). Then at most three findings that change what they
-would do: the background used and why, a key reminder, a confidentiality note; and the grade, or that the page was not graded. Offer one
+Say the ready-by time (`first-map`). Lead with the file and one sentence on what it shows and how to use it (pan, zoom, click a feature, toggle layers, Print). Then at most three findings that change what they
+would do: the background used and why, a key reminder, a confidentiality note; and the grade, or that it was not graded. Offer one
 next step: a print set (`gmap.py build --formats html,svg,pdf,png`) or a different background.
