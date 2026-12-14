@@ -1446,15 +1446,15 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
         return _tool_fail(ex)
 
 
-def osm_history_tool(op: str, filter_: str, bbox: str = "", polygon: str = "", time_: str = "", out: str = "", http=None) -> dict:
-    """3.4.0: OpenStreetMap history through ohsome (osm.py history): counts, born, snapshot, users."""
+def osm_history_tool(op: str, filter_: str, bbox: str = "", polygon: str = "", time_: str = "", out: str = "", http=None, credential: str | None = None) -> dict:
+    """3.4.0: OpenStreetMap history through ohsome (osm.py history): counts, born, snapshot, users. 5.25.1: ohsome v2 with the person's HeiGIT key."""
     import osm
     try:
         ext = ".csv" if op in ("counts", "users") else ".gpkg"
         dest = Path(out) if out else gc.data_dir("osm") / f"ohsome_{op}{ext}"
         if not dest.is_absolute():
             dest = gc.outputs_dir() / dest
-        return osm.history(op, filter_, bbox=bbox or None, polygon=polygon or None, time_=time_, out=dest, http=http)
+        return osm.history(op, filter_, bbox=bbox or None, polygon=polygon or None, time_=time_, out=dest, http=http, credential=credential)
     except osm.OsmError as ex:
         return _tool_fail(ex)
 

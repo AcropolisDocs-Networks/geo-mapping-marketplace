@@ -17,9 +17,10 @@ polygons) with the commonest tags as columns and every tag as JSON in `tags`. Th
 file and into the layer's provenance. Mirrors seen on 2026-11-21: overpass-api.de answered from the person's computer; overpass.kumi.systems
 and overpass.private.coffee were blocked by the account's network allowlist; maps.mail.ru answered 504; the cloud workspace reached none.
 
-History (ohsome, HeiGIT). `counts` per period (elements/count), `born` (contributions/geometry: each feature's creation and deletion time and
-its last shape), `snapshot` (the features as they stood at a time: elements/geometry, or, elementsFullHistory over a one-hour window, last state per feature, the reason recorded), `users`
-(users/count over a polygon, cumulative from the first time). Boxes over 0.1 square degrees are split into tiles and joined. No key.
+History (ohsome API v2, HeiGIT, 5.25.1). `counts` per period (stats/features/count), `born` (extraction/contributions: each feature's
+creation and deletion time and its last shape), `snapshot` (extraction/features: the features as they stood at a time), `users`
+(stats/contributors/count over a polygon). Boxes over 0.1 square degrees are split into tiles and joined. The person's own HeiGIT key
+(cred:ohsome) goes with every request; without one the tool stops with MAP-OSM-008 and the way to register it.
 
 Both are ODbL: "© OpenStreetMap contributors" once on the map, and a derived database keeps the licence (MAP-LIC-004).
 """
@@ -47,8 +48,11 @@ MIRROR_PATH = {"maps.mail.ru": "/osm/tools/overpass/api/interpreter"}
 BACKOFF_S = (2.0, 6.0, 18.0)
 RETRY_STATUS = (429, 502, 503, 504)
 MAX_BYTES = 512_000_000
-OHSOME_HOST = "api.ohsome.org"
-OHSOME_BASE = "/v1"
+OHSOME_HOST = "api.heigit.org"            # 5.25.1 (run 14 item 40): v1 at api.ohsome.org was shut down on 2026-11-30
+OHSOME_BASE = "/ohsome-api/v2"
+OHSOME_CREDENTIAL = "cred:ohsome"          # v2 needs a HeiGIT key with every request, sent raw in the Authorization header
+OHSOME_PATHS = {"counts": "/stats/features/count.json", "users": "/stats/contributors/count.json",
+                "born": "/extraction/contributions.parquet", "snapshot": "/extraction/features.parquet"}
 TILE_DEG2 = 0.1
 TAG = re.compile(r"^\s*([A-Za-z0-9_:\-.]+)\s*(=|!=|~|!~)\s*(.*?)\s*$")
 
@@ -410,9 +414,7 @@ def fetch(tags: list[str] | None, bbox, out, *, own_query: str | None = None, ht
 # ---------------------------------------------------------------------------------------------------------------- history (ohsome)
 def _ohsome_system():
     import declared as dcl
-    ops = ["elements/count", "elements/geometry", "elements/centroid", "elementsFullHistory/geometry", "contributions/geometry",
-           "contributions/count", "users/count"]
-    reqs = [dcl.Declared("POST", f"{OHSOME_BASE}/{o}", body="form", idempotent=True, changes=False, note=f"ohsome {o}") for o in ops]
+    reqs = [dcl.Declared("POST", f"{OHSOME_BASE}{p}", body="json", idempotent=True, changes=False, note=f"ohsome v2 {op}") for op, p in OHSOME_PATHS.items()]
     return dcl.System(HISTORY_ENTRY, OHSOME_HOST, reqs, limits={"sequential": True}, kind="entry")
 
 
@@ -424,16 +426,20 @@ def tiles(bbox, max_deg2: float = TILE_DEG2) -> list[tuple[float, float, float, 
     return [(w + i * dx, s + j * dy, w + (i + 1) * dx, s + (j + 1) * dy) for i in range(k) for j in range(k)]
 
 
-def _ohsome(h, op: str, form: dict, sleep) -> dict:
+def _ohsome(h, op: str, body: dict, sleep):
+    """One v2 request: JSON in; JSON back for the stats ops, GeoParquet bytes for the extraction ops."""
     import ogc_http as oh
-    url = f"https://{OHSOME_HOST}{OHSOME_BASE}/{op}"
+    url = f"https://{OHSOME_HOST}{OHSOME_BASE}{OHSOME_PATHS[op]}"
+    stats = op in ("counts", "users")
     last = None
     for attempt in range(len(BACKOFF_S) + 1):
         try:
-            r = h.request("POST", url, system=_ohsome_system(), data=form, expect="json", max_bytes=MAX_BYTES)
-            return json.loads(r.content)
+            r = h.request("POST", url, system=_ohsome_system(), json=body, expect="json" if stats else "any", max_bytes=MAX_BYTES)
+            return json.loads(r.content) if stats else r.content
         except oh.ServiceError as ex:
             last = ex
+            if ex.status in (401, 403):
+                raise OsmError(f"ohsome refused the key ({ex.status}): check it with map-credentials check ohsome", "MAP-OSM-008") from None
             if ex.status in RETRY_STATUS and attempt < len(BACKOFF_S):
                 sleep(BACKOFF_S[attempt])
                 continue
@@ -441,62 +447,142 @@ def _ohsome(h, op: str, form: dict, sleep) -> dict:
     raise last  # pragma: no cover
 
 
-def _bbox_form(b) -> str:
-    return ",".join(f"{v:.6f}" for v in b)
+def _bbox_aoi(b) -> list[float]:
+    return [round(float(v), 6) for v in b]
 
 
-def history(op: str, osm_filter: str, *, bbox=None, polygon=None, time_: str, out, http=None, sleep=time.sleep) -> dict:
-    """ohsome history as a table or layer. op counts | born | snapshot | users."""
+def time_v2(t: str, interval: bool) -> dict | str:
+    """A v1 time string as v2's time object: 'start/end/P1Y' or 'start,end' -> {start, end[, interval]}; one timestamp stays a string."""
+    t = str(t or "").strip()
+    parts = [x.strip() for x in re.split(r"[/,]", t) if x.strip()]
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) < 2:
+        raise OsmError("history needs a time: one timestamp, or start/end (and /P1M for counts)", "MAP-OSM-002", gc.EXIT_USAGE)
+    out = {"start": parts[0], "end": parts[1]}
+    if interval and len(parts) > 2:
+        out["interval"] = parts[2]
+    return out
+
+
+def counts_rows(doc: dict) -> list[dict]:
+    """v2 answers columns (result.timestamp[], result.value[]); v1's list of {timestamp, value} is read too."""
+    res = (doc or {}).get("result") or {}
+    if isinstance(res, dict):
+        return [{"time": t, "value": v} for t, v in zip(res.get("timestamp") or [], res.get("value") or [])]
+    return [{"time": r.get("timestamp") or r.get("fromTimestamp"), "value": r.get("value")} for r in res]
+
+
+_ID_COLS = ("osm_id", "@osmId", "id", "osm_element_id")
+_TIME_COLS = ("valid_from", "@validFrom", "contrib_timestamp", "timestamp", "@timestamp", "changeset_timestamp")
+_TO_COLS = ("valid_to", "@validTo")
+_TYPE_COLS = ("contrib_type", "contribution_type", "@contributionTypes", "contrib_types")
+
+
+def parquet_features(raw: bytes) -> list[dict]:
+    """v2 extraction answers GeoParquet: its rows as the GeoJSON-like features born_table and _features read (@osmId, @timestamp,
+    @creation/@deletion, tags). The column names are taken from those the answer has."""
+    import io
+    import geopandas as gpd
+    if not raw:
+        return []
+    g = gpd.read_parquet(io.BytesIO(raw))
+    if g.crs is not None and g.crs.to_epsg() != 4326:
+        g = g.to_crs(4326)
+    cols = set(g.columns)
+    pick = lambda opts: next((c for c in opts if c in cols), None)  # noqa: E731
+    cid, ct, cto, cty = pick(_ID_COLS), pick(_TIME_COLS), pick(_TO_COLS), pick(_TYPE_COLS)
+    ctype = "osm_type" if "osm_type" in cols else None
+    feats = []
+    for _, r in g.iterrows():
+        oid = r[cid] if cid else None
+        if ctype and oid is not None and "/" not in str(oid):
+            oid = f"{r[ctype]}/{oid}"
+        pr = {"@osmId": None if oid is None else str(oid)}
+        if ct and r[ct] is not None:
+            pr["@timestamp"] = str(r[ct]).replace(" ", "T")
+        if cto and r[cto] is not None and str(r[cto]) not in ("NaT", "None", "nan"):
+            pr["@validTo"] = str(r[cto]).replace(" ", "T")
+        kind = str(r[cty]).upper() if cty else ""
+        if "CREAT" in kind:
+            pr["@creation"] = True
+        if "DELET" in kind:
+            pr["@deletion"] = True
+        tags = r["tags"] if "tags" in cols else None
+        if isinstance(tags, str):
+            try:
+                tags = json.loads(tags)
+            except ValueError:
+                tags = None
+        if isinstance(tags, dict):
+            pr.update({str(k): v for k, v in tags.items() if v is not None})
+        elif tags is not None and hasattr(tags, "__iter__"):
+            pr.update({str(k): v for k, v in tags if v is not None})
+        geom = r.geometry
+        feats.append({"type": "Feature", "properties": pr, "geometry": None if geom is None or geom.is_empty else geom.__geo_interface__})
+    return feats
+
+
+def _ohsome_http(http, credential: str | None, sleep):
+    """The client: the test's, or SafeHTTP with the person's HeiGIT key (cred:ohsome unless another HeiGIT credential is named)."""
+    if http is not None:
+        return http
+    import credentials as cr
     import ogc_http as oh
+    try:
+        cred = cr.resolve(credential or OHSOME_CREDENTIAL, host=OHSOME_HOST)
+    except cr.CredentialError as ex:
+        raise OsmError("the ohsome API (v2) needs your own HeiGIT key with every request: sign up at https://account.heigit.org/signup, then "
+                       "/geo-spatial-mapping:map-credentials add ohsome (host api.heigit.org, header Authorization) and paste the key in your own "
+                       "editor; never into the chat. " + "; ".join(f.get("message", "") for f in getattr(ex, "findings", []) or [])[:300],
+                       "MAP-OSM-008", gc.EXIT_REFUSED) from None
+    return oh.SafeHTTP(limits={"timeout_s": 300, "max_bytes": MAX_BYTES, "retries": 0}, sleep=sleep, auth=cred)
+
+
+def history(op: str, osm_filter: str, *, bbox=None, polygon=None, time_: str, out, http=None, sleep=time.sleep, credential: str | None = None) -> dict:
+    """ohsome history as a table or layer. op counts | born | snapshot | users. 5.25.1 (run 14 item 40): the ohsome API v2 at api.heigit.org
+    (v1 was shut down on 2026-11-30): JSON POSTs with `aoi` and a time object, the person's HeiGIT key (cred:ohsome) on every request, the
+    extraction ops answering GeoParquet."""
     import pandas as pd
-    h = http or oh.SafeHTTP(limits={"timeout_s": 300, "max_bytes": MAX_BYTES, "retries": 0}, sleep=sleep)
+    if op not in OHSOME_PATHS:
+        raise OsmError(f"history op {op!r} is one of counts, born, snapshot, users", "MAP-OSM-002", gc.EXIT_USAGE)
+    h = _ohsome_http(http, credential, sleep)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     fs: list[dict] = []
-    area = [_bbox_form(t) for t in tiles(bbox)] if bbox is not None else []
+    area = [_bbox_aoi(t) for t in tiles(bbox)] if bbox is not None else []
     if op == "users":
         if polygon is None and bbox is None:
             raise OsmError("users needs --polygon (a GeoJSON file) or --bbox", "MAP-OSM-002", gc.EXIT_USAGE)
-        form = {"filter": osm_filter, "time": time_}
         if polygon is not None:
-            form["bpolys"] = Path(polygon).read_text(encoding="utf-8") if Path(str(polygon)).is_file() else str(polygon)
+            txt = Path(polygon).read_text(encoding="utf-8") if Path(str(polygon)).is_file() else str(polygon)
+            g = json.loads(txt)
+            if g.get("type") == "FeatureCollection":            # v2 takes one Polygon or MultiPolygon geometry, not a collection
+                g = (g.get("features") or [{}])[0].get("geometry") or {}
+            elif g.get("type") == "Feature":
+                g = g.get("geometry") or {}
+            aoi = g
         else:
-            form["bboxes"] = _bbox_form(check_bbox(bbox))
-        doc = _ohsome(h, "users/count", form, sleep)
-        df = pd.DataFrame([{"from": r.get("fromTimestamp"), "to": r.get("toTimestamp"), "users": r.get("value")} for r in doc.get("result") or []])
+            aoi = _bbox_aoi(check_bbox(bbox))
+        doc = _ohsome(h, "users", {"filter": osm_filter, "aoi": aoi, "time": time_v2(time_, True)}, sleep)
+        df = pd.DataFrame([{"time": r["time"], "users": r["value"]} for r in counts_rows(doc)])
         df.to_csv(out, index=False)
         res = {"rows": int(len(df))}
     elif op == "counts":
         rows = []
         for b in area:
-            doc = _ohsome(h, "elements/count", {"bboxes": b, "filter": osm_filter, "time": time_}, sleep)
-            rows += [{"time": r.get("timestamp"), "value": r.get("value")} for r in doc.get("result") or []]
+            rows += counts_rows(_ohsome(h, "counts", {"filter": osm_filter, "aoi": b, "time": time_v2(time_, True)}, sleep))
         df = pd.DataFrame(rows).groupby("time", as_index=False)["value"].sum() if rows else pd.DataFrame(columns=["time", "value"])
         df.to_csv(out, index=False)
         res = {"rows": int(len(df))}
-    elif op in ("born", "snapshot"):
-        feats, why = [], None
+    else:
+        feats = []
         for b in area:
-            if op == "born":
-                doc = _ohsome(h, "contributions/geometry", {"bboxes": b, "filter": osm_filter, "time": time_,
-                                                             "properties": "metadata,tags", "clipGeometry": "false"}, sleep)
-                feats += doc.get("features") or []
-            else:
-                try:
-                    doc = _ohsome(h, "elements/geometry", {"bboxes": b, "filter": osm_filter, "time": time_, "properties": "tags"}, sleep)
-                    feats += doc.get("features") or []
-                except oh.ServiceError as ex:
-                    if ex.status != 403:
-                        raise
-                    why = f"ohsome refused elements/geometry ({ex.status}); read elementsFullHistory over the hour before {time_} instead"
-                    t1 = dt.datetime.fromisoformat(str(time_).replace("Z", "+00:00")[:19])
-                    t0 = t1 - dt.timedelta(hours=1)
-                    doc = _ohsome(h, "elementsFullHistory/geometry", {"bboxes": b, "filter": osm_filter, "properties": "tags",
-                                                                     "time": f"{t0.isoformat()},{t1.isoformat()}"}, sleep)
-                    feats += [f for f in doc.get("features") or [] if (f.get("properties") or {}).get("@validTo", "") >= t1.isoformat()[:19]
-                              or not (f.get("properties") or {}).get("@validTo")]
-        if why:
-            fs.append(finding("MAP-OSM-006", "INFO", why))
+            body = {"filter": osm_filter, "aoi": b, "time": time_v2(time_, False), "clip": False}
+            feats += parquet_features(_ohsome(h, op, body, sleep))
+        if op == "snapshot":
+            t1 = str(time_v2(time_, False)) if not isinstance(time_v2(time_, False), dict) else time_v2(time_, False)["end"]
+            feats = [f for f in feats if not (f.get("properties") or {}).get("@validTo") or f["properties"]["@validTo"][:19] >= t1[:19]]
         gdf = born_table(feats) if op == "born" else _features(feats)
         if out.exists():
             out.unlink()
@@ -505,11 +591,9 @@ def history(op: str, osm_filter: str, *, bbox=None, polygon=None, time_: str, ou
         res = {"features": int(len(gdf))}
         if op == "born":
             res.update(created=int(gdf["created"].notna().sum()) if len(gdf) else 0, deleted=int(gdf["deleted"].notna().sum()) if len(gdf) else 0)
-    else:
-        raise OsmError(f"history op {op!r} is one of counts, born, snapshot, users", "MAP-OSM-002", gc.EXIT_USAGE)
     rec = {"fetch_version": 1, "entry": HISTORY_ENTRY, "op": op, "filter": osm_filter, "time": time_, "bbox": list(check_bbox(bbox)) if bbox is not None else None,
            "tiles": len(area), "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "findings": fs, **res,
-           "provenance": {"source": "OpenStreetMap full history via the ohsome API (HeiGIT)", "license": LICENSE, "attribution": CREDIT,
+           "api": "ohsome v2", "provenance": {"source": "OpenStreetMap full history via the ohsome API v2 (HeiGIT)", "license": LICENSE, "attribution": CREDIT,
                           "library_ref": HISTORY_ENTRY}}
     out.with_suffix(out.suffix + ".json").write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
     gc.ledger_note(outputs=[str(out)])

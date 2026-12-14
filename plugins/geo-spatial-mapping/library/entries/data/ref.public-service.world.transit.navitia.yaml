@@ -1,6 +1,6 @@
 id: ref.public-service.world.transit.navitia
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: Navitia (journey planning on open transit data, France and beyond)
 summary: 'Hove''s Navitia API: journeys, isochrones, stops and lines over the open timetables of France and other coverages, with the person''s own token.'
@@ -40,7 +40,7 @@ tags:
 use_when:
 - Transit journeys or isochrones in a French city from open timetables, with the person's own token (map-credentials add navitia).
 avoid_when:
-- The free quota was not stated in the documentation read on 2026-11-20; check the account before a batch.
+- 'Free (freemium) access ended in December 2026: Navitia now needs a paid plan from Hove. For free transit travel times use the city''s GTFS feed with the plugin''s own transit isochrone.'
 delivery:
   sample:
     params: {}
@@ -58,6 +58,8 @@ delivery:
       - 401
       - 403
     signup_url: https://navitia.io/
+    free: false
+    limits: 'Paid plans only: the freemium access was withdrawn in December 2026 (seen by the person, 2026-12-14).'
     probe: https://api.navitia.io/v1/coverage
     note: 'Navitia''s documentation (read 2026-11-20): the token is the Authorization header''s value (or the Basic username with an empty password); without
       one the API answers 401 ''no token''.'
@@ -86,6 +88,9 @@ maintenance:
     url: https://doc.navitia.io/
     expect: 200
   changelog:
+  - rev: 2
+    date: '2026-12-14'
+    note: 'Paid only: the freemium access was withdrawn (run 14, item 38 follow-up); free is false and avoid_when points to GTFS with the transit isochrone.'
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, a source the 2026-11-07 dive did not reach): the token methods read in the documentation and the 401 without one seen on 2026-11-20.'

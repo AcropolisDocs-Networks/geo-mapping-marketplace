@@ -1,10 +1,10 @@
 id: ref.public-service.world.osm.ohsome
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: ohsome API (OpenStreetMap full history, HeiGIT)
 summary: HeiGIT's ohsome API answers questions about OpenStreetMap's history - counts per period, every contribution with its time, the features as they
-  stood on a date, and how many mappers edited an area - for any box or polygon; no key.
+  stood on a date, and how many mappers edited an area - for any box or polygon. Since 5.25.1 the API is v2 at api.heigit.org and needs the person's own free HeiGIT key.
 tags:
   geography:
   - world
@@ -49,44 +49,53 @@ delivery:
   protocol: ohsome
   tool: osm_history
   api:
-    host: api.ohsome.org
+    host: api.heigit.org
     requests:
     - method: POST
-      path: /v1/elements/count
-      body: form
+      path: /ohsome-api/v2/stats/features/count.json
+      body: json
       idempotent: true
       changes: false
     - method: POST
-      path: /v1/elements/geometry
-      body: form
+      path: /ohsome-api/v2/stats/contributors/count.json
+      body: json
       idempotent: true
       changes: false
     - method: POST
-      path: /v1/elementsFullHistory/geometry
-      body: form
+      path: /ohsome-api/v2/extraction/contributions.parquet
+      body: json
       idempotent: true
       changes: false
     - method: POST
-      path: /v1/contributions/geometry
-      body: form
-      idempotent: true
-      changes: false
-    - method: POST
-      path: /v1/users/count
-      body: form
+      path: /ohsome-api/v2/extraction/features.parquet
+      body: json
       idempotent: true
       changes: false
     limits:
       sequential: true
-  note: '3.4.0: the map server''s osm_history tool (scripts/osm.py history): counts, born (creation and deletion per feature with its last shape),
-    snapshot and users, boxes over 0.1 square degrees tiled. On 2026-11-21 elements/geometry and elements/centroid answered 403 from both the
-    cloud workspace and the person''s computer while count, contributions and elementsFullHistory worked; snapshot then reads elementsFullHistory
-    over the hour before the date and says so (MAP-OSM-006).'
+  requires_credential:
+    name: ohsome
+    kind: apikey
+    class: secret
+    host: api.heigit.org
+    inject:
+      header: Authorization
+    reject:
+      status:
+      - 401
+      - 403
+    probe: https://api.heigit.org/ohsome-api/v2/metadata
+    signup_url: https://account.heigit.org/signup
+    free: true
+    limits: 'Free key from HeiGIT (ohsome API v2 migration guide, read 2026-12-14); no quota is published; stats requests time out at 180 s, extraction at 240 s.'
+  note: '5.25.1: ohsome API v2 (JSON bodies, aoi, a time object; extraction answers GeoParquet), the key sent raw in Authorization. The map server''s
+    osm_history tool (scripts/osm.py history): counts, born (creation and deletion per feature with its last shape), snapshot (features valid at
+    the date) and users, boxes over 0.1 square degrees tiled.'
 source:
-  url: https://api.ohsome.org/v1/metadata
+  url: https://api.heigit.org/ohsome-api/v2/metadata
   publisher: HeiGIT (Heidelberg Institute for Geoinformation Technology)
   product: ohsome API
-url_verified_on: '2026-11-21'
+url_verified_on: '2026-12-14'
 vintage:
   current: OpenStreetMap full history to the date in the API's metadata
   cadence: weekly to monthly
@@ -100,9 +109,12 @@ license:
     service, for reasonable use.'
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-21'
+  reviewed_on: '2026-12-14'
   verify_by: '2027-02-21'
   changelog:
+  - rev: 2
+    date: '2026-12-14'
+    note: 'v1 at api.ohsome.org was shut down on 2026-11-30 (a 301 to the v2 migration guide, run 14 item 40). Moved to v2 at api.heigit.org/ohsome-api/v2 with a HeiGIT key.'
   - rev: 1
     date: '2026-11-21'
     note: 'Active: used live for an Antakya mapping-history video from both machines (ohsome 1.10.4): contributions/geometry, elementsFullHistory/geometry,

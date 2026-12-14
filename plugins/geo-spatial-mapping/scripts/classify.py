@@ -586,6 +586,108 @@ def classify_categorical(values, max_categories: int = MAX_CATEGORIES, order=Non
     return res
 
 
+# 5.25.1 (run 14 item 41): colour names a category carries. STM's lines are 'Ligne 1 - Verte', 'Ligne 2 - Orange', 'Ligne 4 - Jaune' and
+# 'Ligne 5 - Bleue', and GTFS gives each its route_color; the categorical palette handed colours out by frequency, so Verte was drawn navy
+# and Bleue green. Hue angles in OKLCH degrees (no colour values here: the colours drawn stay the brand's).
+COLOUR_WORDS = {
+    "red": 29, "rouge": 29, "rojo": 29, "rot": 29, "rosso": 29, "vermelho": 29,
+    "orange": 55, "naranja": 55, "arancione": 55, "laranja": 55,
+    "yellow": 100, "jaune": 100, "amarillo": 100, "gelb": 100, "giallo": 100, "amarelo": 100, "gold": 90,
+    "green": 145, "verte": 145, "vert": 145, "verde": 145, "gruen": 145, "grün": 145, "groen": 145,
+    "teal": 190, "turquoise": 190, "cyan": 200,
+    "blue": 255, "bleue": 255, "bleu": 255, "azul": 255, "blau": 255, "blu": 255, "navy": 260,
+    "purple": 305, "violet": 305, "mauve": 315, "morado": 305, "lila": 305, "viola": 305,
+    "pink": 350, "rose": 350, "rosa": 350,
+    "brown": -55, "brun": -55, "marron": -55, "marrón": -55, "braun": -55,
+    "grey": None, "gray": None, "gris": None, "grau": None, "silver": None, "argent": None,
+}
+COLOUR_FIELDS = ("route_color", "route_colour", "colour", "color", "line_color", "line_colour")
+
+
+def year_led(values) -> bool:
+    """True when every category starts with a year (1994-2006: first lines, 2013: W Line): such classes read in time order."""
+    import re as _re
+    seen = {str(v).strip() for v in values if v is not None and not (isinstance(v, float) and math.isnan(v)) and str(v).strip()}
+    return len(seen) >= 2 and all(_re.match(r"(1[5-9]|2[0-1])\d\d\b", t) for t in seen)
+
+
+def colour_hints(gdf, field: str, categories: list[str]) -> dict:
+    """{category: (kind, hue_deg)} for the categories whose features carry a colour (a GTFS route_color, a colour column holding #RRGGBB)
+    or whose name holds a colour word. kind is 'hue' (hue_deg set), 'grey' or 'brown'. Data colours are read only to pick among the brand's."""
+    import re as _re
+    import map_look
+    out: dict = {}
+    col = next((c for c in COLOUR_FIELDS if c in getattr(gdf, "columns", [])), None)
+    for cat in categories:
+        hint = None
+        if col is not None:
+            vals = [str(x) for x in gdf.loc[gdf[field].astype(str) == str(cat), col].dropna().tolist()]
+            vals = [("#" + v.lstrip("#")) for v in vals if _re.fullmatch(r"#?[0-9A-Fa-f]{6}", v)]
+            if vals:
+                top = max(set(vals), key=vals.count)
+                try:
+                    L, C, h = map_look._oklch(top)
+                    hint = ("grey", None) if C < 0.03 else ("hue", math.degrees(h) % 360)
+                except Exception:  # noqa: BLE001
+                    hint = None
+        if hint is None:
+            for w in _re.findall(r"[^\W\d_]+", str(cat).lower()):
+                if w in COLOUR_WORDS:
+                    v = COLOUR_WORDS[w]
+                    hint = ("grey", None) if v is None else ("brown", 55.0) if v < 0 else ("hue", float(v))
+                    break
+        if hint is not None:
+            out[cat] = hint
+    return out
+
+
+def match_colour_hints(categories: list[str], colors: list[str], pool: list[str], hints: dict) -> tuple[list[str], list[str]]:
+    """The layer's colours with each hinted category given the pool colour nearest its hue (greedy, closest pair first); the others keep
+    the colours left, in order. Returns (colors, notes)."""
+    import map_look
+    if len(hints) < 2:
+        return colors, []
+
+    def lch(c):
+        try:
+            L, C, h = map_look._oklch(c)
+            return L, C, math.degrees(h) % 360
+        except Exception:  # noqa: BLE001
+            return None
+
+    P = [(c, lch(c)) for c in dict.fromkeys(pool)]
+    P = [(c, v) for c, v in P if v is not None]
+
+    def cost(hint, v):
+        kind, hue = hint
+        L, C, h = v
+        if kind == "grey":
+            return C * 1000
+        d = abs((h - hue + 180) % 360 - 180)
+        pen = 0.0 if C >= 0.04 else 90.0                    # a near-grey brand colour is no green
+        if kind == "brown":
+            pen += 40.0 * max(0.0, L - 0.55)
+        return d + pen
+
+    pairs = sorted(((cost(hints[cat], v), cat, c) for cat in categories if cat in hints for c, v in P), key=lambda t: t[0])
+    got: dict = {}
+    used: set = set()
+    for d, cat, c in pairs:
+        if cat in got or c.upper() in used:
+            continue
+        got[cat] = c
+        used.add(c.upper())
+    rest = [c for c in colors if c.upper() not in used] + [c for c, _ in P if c.upper() not in used and c not in colors]
+    out = []
+    for cat in categories:
+        if cat in got:
+            out.append(got[cat])
+        else:
+            out.append(rest.pop(0) if rest else colors[len(out) % len(colors)])
+    notes = [f"{len(got)} classes take the brand colour nearest the colour their data or name gives (GTFS route_color or a colour word)"]
+    return out, notes
+
+
 def classify(values, method="quantile", classes=5, manual_breaks=None, fmt: NumberFormat | None = None, **kw) -> Classification:
     m = ALIASES.get(method, method)
     if m == "categorical":

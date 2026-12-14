@@ -851,8 +851,10 @@ def layer_provenance(provider: str, own: bool, mode: str, day: str, extra: dict 
     (walk times by Valhalla, FOSSGIS)". A GTFS isochrone is filed under the agency named in the feed."""
     what = MODE_WORDS.get(str(mode).lower(), "travel times")
     if provider == "gtfs":
-        agency = (extra or {}).get("feed_publisher_name") or (extra or {}).get("agency_name") or "the agency"
-        return {"source": f"Transit times from the {agency} GTFS feed", "publisher": {"name": agency, "product": "GTFS"}, "license": "see the feed",
+        agency = (extra or {}).get("feed_publisher_name") or (extra or {}).get("agency_name")
+        # 5.25.1 (run 14, i038.4): a feed with no publisher name read "from the the agency GTFS feed"
+        src = f"Transit times from the {agency} GTFS feed" if agency else "Transit times from the agency's GTFS feed"
+        return {"source": src, "publisher": {"name": agency or "the feed's agency", "product": "GTFS"}, "license": "see the feed",
                 "retrieved_at": day}
     operator = {"valhalla": "Valhalla" if own else "Valhalla, FOSSGIS", "ors": "openrouteservice, HeiGIT"}.get(provider, provider)
     return {"source": f"{what} by {operator} on OpenStreetMap", "publisher": {"name": operator, "product": what}, "derived_from": "osm",

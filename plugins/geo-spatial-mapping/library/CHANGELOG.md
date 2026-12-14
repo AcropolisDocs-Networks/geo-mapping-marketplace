@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-14
+
+- `ref.public-service.world.osm.ohsome` rev 2: v1 at api.ohsome.org was shut down on 2026-11-30 (a 301 to the v2 migration guide, run 14 item 40). Moved to v2 at api.heigit.org/ohsome-api/v2 with a HeiGIT key.
+- `ref.public-service.world.transit.navitia` rev 2: Paid only: the freemium access was withdrawn (run 14, item 38 follow-up); free is false and avoid_when points to GTFS with the transit isochrone.
+
 ## 2026-12-10
 
 - `ref.public-service.us.weather.nws-forecast` rev 2: Run day 10, item 29 (5.23.4): the forecast and hourly requests read one row per period (properties.periods).

@@ -3443,6 +3443,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                                                      + ", ".join(_miss[:6]) + (" ..." if len(_miss) > 6 else "")})
             if order is None and c.get("ordered") is True:        # 5.20.1 (run day 3, item 8): ordered classes in the order of their numbers,
                 order = cf.natural_order(l.gdf[vf].tolist())       # not by feature count ('0-5', '5-10', '10-15 min'; 5, 10, 15)
+            if order is None and c.get("ordered") is None and cf.year_led(l.gdf[vf].tolist()):
+                order = cf.natural_order(l.gdf[vf].tolist())       # 5.25.1 (run 14 item 40): '1994-2006', '2013', '2016-2020' in time order
+                l.notes.append("classes that start with a year are listed in time order")
             order = _categorical_order(l, ly, vf, order, int(c.get("max_categories", cf.MAX_CATEGORIES)))
             # 5.21.2 (run day 6, item 16): at most as many classes as the palette has colours. The classical pack has 6, so OS Open
             # Greenspace's 8 functions stopped the build ("8 categories exceed the 6 distinguishable colors") although the 9th and later
@@ -3522,6 +3525,11 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if neu:
                 colors = list(colors[:-1]) + [neu[len(neu) // 2]]
                 l.notes.append("'Other' is drawn in the brand's neutral grey, apart from the named categories")
+        if res.kind == "categorical" and not c.get("colors") and pk == "categorical" and not c.get("ordered") and vf and vf in l.gdf.columns:
+            _hints = cf.colour_hints(l.gdf, vf, list(res.categories))
+            if len(_hints) >= 2:
+                colors, _hn = cf.match_colour_hints(list(res.categories), list(colors), list(t.get("categorical") or []), _hints)
+                l.notes += _hn
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
         if ordered is not None:
             # 5.12.0 (A3, DEC-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its

@@ -595,6 +595,16 @@ def county_place(text: str, *, need_word: bool = True) -> dict | None:
     independent city as the Census names it: "Baltimore city"); without it ("Maricopa, AZ") it is the fallback after a town of that name was
     not found. A name in several states without its state raises RegionError naming them."""
     t = str(text or "").strip()
+    if not FIPS.match(t):                                # 5.25.1 (run 14): a name that cannot be a US county fetches no US counties
+        parts = [p.strip() for p in t.split(",") if p.strip()]
+        while len(parts) > 1 and _norm(parts[-1]) in COUNTRY_WORDS:
+            parts.pop()
+        if not parts or len(parts) > 2:
+            return None
+        if need_word and not any(_cnorm(parts[0]).endswith(" " + w) for w in COUNTY_WORDS):
+            return None
+        if len(parts) == 2 and us_state_code(parts[1]) is None:
+            return None
     cn, _src = _finer_us_counties()
     if FIPS.match(t):
         hit = cn[cn["GEOID"].astype(str) == t]

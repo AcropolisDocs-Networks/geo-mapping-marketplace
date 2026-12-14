@@ -630,12 +630,13 @@ def osm_fetch(tags: str = "", bbox: str = "", query: str = "", out: str = "", co
 
 @mcp.tool()
 @st.masked
-def osm_history(op: str, filter: str, bbox: str = "", polygon: str = "", time: str = "", out: str = "", work_folder: str = "") -> dict:
-    """OpenStreetMap history through HeiGIT's ohsome API (3.4.0, no key, ODbL). op counts (per period: time START/END/P1D), born (each
-    feature's creation and deletion time and last shape: time START,END), snapshot (as it stood at time T; falls back to the full history of
-    the hour before T when ohsome refuses elements/geometry), users (mappers over polygon, a GeoJSON file or text, or bbox). filter is
-    ohsome's (building=* and geometry:polygon). Boxes over 0.1 square degrees are tiled. Writes CSV (counts, users) or a GeoPackage."""
-    return st.in_work_folder(work_folder, st.osm_history_tool, op, filter, bbox, polygon, time, out)
+def osm_history(op: str, filter: str, bbox: str = "", polygon: str = "", time: str = "", out: str = "", work_folder: str = "", credential: str = "") -> dict:
+    """OpenStreetMap history through HeiGIT's ohsome API v2 (5.25.1; ODbL). It needs the person's own HeiGIT key, registered with
+    map-credentials add ohsome (credential cred:ohsome, or another HeiGIT credential named here). op counts (per period: time START/END/P1D),
+    born (each feature's creation and deletion time and last shape: time START,END), snapshot (as it stood at time T), users (mappers over
+    polygon, a GeoJSON geometry or file, or bbox). filter is ohsome's (building=* and geometry:polygon). Boxes over 0.1 square degrees are
+    tiled. Writes CSV (counts, users) or a GeoPackage."""
+    return st.in_work_folder(work_folder, st.osm_history_tool, op, filter, bbox, polygon, time, out, credential=credential or None)
 
 @mcp.tool()
 @st.masked

@@ -18,6 +18,7 @@ The model is data; `layout.py` draws it. `fit_legend` sizes it against the room 
 """
 from __future__ import annotations
 
+import functools
 import math
 
 import sys
@@ -59,7 +60,28 @@ class LegendError(ValueError):
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
-    return str(lg.get("title") or layer.get("title") or layer.get("name") or _id_words(layer["id"]))
+    return str(lg.get("title") or layer.get("title") or layer.get("name") or _ref_title(layer) or _id_words(layer["id"]))
+
+
+def _ref_title(layer: dict) -> str | None:
+    """5.25.1 (run 14 item 40): a library layer keyed by its need id read "Rail transit railroads"; its key title is the entry's own title
+    ("US railroads (Census TIGER/Line)"), when the layer is the entry's and its id is the need's."""
+    src = layer.get("source") or {}
+    rid = src.get("id") if isinstance(src, dict) and src.get("type") == "ref" else None
+    return _entry_title(str(rid)) if rid else None
+
+
+@functools.lru_cache(maxsize=256)
+def _entry_title(rid: str) -> str | None:
+    import yaml
+    base = Path(__file__).resolve().parent.parent / "library" / "entries"
+    for f in base.glob(f"*/{rid}.yaml"):
+        try:
+            t = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("title")
+        except Exception:  # noqa: BLE001
+            return None
+        return str(t).strip() or None if t else None
+    return None
 
 
 def _id_words(lid: str) -> str:

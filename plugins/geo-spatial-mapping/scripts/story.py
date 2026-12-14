@@ -831,7 +831,9 @@ def main(argv=None) -> int:
     except mp.PlanError as ex:
         print(f"story: {ex}", file=sys.stderr)
         return ex.code
-    recs = [v.get("result_file") for v in (res.get("outputs") or {}).values() if v.get("result_file")]
+    outs = res.get("outputs") or {}
+    outs = outs.values() if isinstance(outs, dict) else outs          # 5.25.1 (run 14): plan lists its outputs, build maps them
+    recs = [v.get("result_file") for v in outs if isinstance(v, dict) and v.get("result_file")]
     if a.op == "build" and a.digest:
         import deliver
         for rp in recs:

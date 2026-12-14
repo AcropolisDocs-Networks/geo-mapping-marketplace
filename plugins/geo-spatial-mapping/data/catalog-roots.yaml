@@ -10,6 +10,8 @@
 #   tested     the day a real request answered from the build workspace (the release check asks each again)
 #
 # Every root here answered with no key on the day shown. A root that stops answering is marked by the check, never removed silently.
+# outage: {since, note} marks another party's outage of a shipped root: it is still searched, and the release gate still asks it, as advisory,
+# saying when the mark can be cleared (5.25.1). A root that is gone for good is retired instead.
 roots_version: 1
 roots:
   datagov:      {platform: datagov, title: "data.gov (US federal catalog)", url: "https://catalog.data.gov/search", coverage: [us], licence: "mostly public domain; stated per dataset", tested: 2026-11-25}
@@ -23,7 +25,8 @@ roots:
                  licence: "varies by dataset (CC BY, CC BY-IGO, ODbL, other): acknowledged per dataset", tested: 2026-11-25}
   open-canada:  {platform: ckan, title: "Open Government Canada", url: "https://open.canada.ca/data/en/api/3/action", site: "https://open.canada.ca/data/en", coverage: [ca],
                  licence: "Open Government Licence - Canada, unless a dataset says otherwise", tested: 2026-11-25}
-  data-gov-au:  {platform: ckan, title: "data.gov.au", url: "https://data.gov.au/data/api/3/action", site: "https://data.gov.au/data", coverage: [au], licence: "stated per dataset (mostly CC BY)", tested: 2026-11-25}
+  data-gov-au:  {platform: ckan, title: "data.gov.au", url: "https://data.gov.au/data/api/3/action", site: "https://data.gov.au/data", coverage: [au], licence: "stated per dataset (mostly CC BY)", tested: 2026-11-25,
+                 outage: {since: 2026-12-14, note: "its search has not answered within 90 s since its maintenance of 2026-12-14"}}
   data-gov-uk:  {platform: ckan, title: "data.gov.uk (Find open data)", url: "https://ckan.publishing.service.gov.uk/api/action", site: "https://www.data.gov.uk", coverage: [uk],
                  licence: "UK Open Government Licence, unless a dataset says otherwise", tested: 2026-11-25}
   europa:       {platform: europa, title: "data.europa.eu (the European data portal; INSPIRE datasets since July 2026)", url: "https://data.europa.eu/api/hub/search/search", site: "https://data.europa.eu/data/datasets",

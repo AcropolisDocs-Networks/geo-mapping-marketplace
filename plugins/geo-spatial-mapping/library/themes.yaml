@@ -77,9 +77,11 @@ themes:
   boundaries-admin:
     says: "Countries, states, counties, towns"
     local_first: true
+    # 5.25.1 (run 14 item 41): "census subdivisions" named no theme though StatCan's CSD entry is in it
     # 5.20.0 (run day 1, item 2): "municipalities" was not a theme of the library though INEGI municipios is an entry
     words: [boundary, boundaries, border, borders, country, countries, state, states, county, counties, province, provinces, municipality, municipalities,
-            municipio, municipios, alcaldia, alcaldias, commune, communes, city limits, admin, admin areas, administrative areas]
+            municipio, municipios, alcaldia, alcaldias, commune, communes, city limits, admin, admin areas, administrative areas,
+            subdivision, subdivisions, census subdivision, census subdivisions, csd, census division, census divisions, municipalite, municipalites]
     entries: ["boundary.us.state.*", "boundary.us.county.*", boundary.us.place.cb500k, boundary.us.cousub.tiger, "boundary.ca.*", "boundary.mx.*", "boundary.fr.*", boundary.uk.lad.ons,
               boundary.uk.admin.os-boundary-line, boundary.europe.nuts.gisco2024, "boundary.world.country.*", "boundary.world.state.*", boundary.world.admin.cod-ab, boundary.world.admin.gadm41,
               boundary.world.division.overture, boundary.world.disputed-lines.ne50, boundary.world.disputed-areas.ne50]
@@ -268,7 +270,8 @@ themes:
     entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors]
   openstreetmap:
     says: "OpenStreetMap, by query, by extract and over time"
-    words: [openstreetmap, osm, overpass, ohsome, mapped over time]
+    words: [openstreetmap, osm, overpass, ohsome, mapped over time, osm history, openstreetmap history, mapping history, edit history, edits over time,
+            when it was mapped, contributions over time]
     entries: [public-service.world.osm.overpass, public-service.world.osm.ohsome, infrastructure.world.osm.geofabrik, basemap-provider.osm-standard]
     note: "Overpass is not reachable from the cloud workspace: it runs through the data tools on the person's computer."
   basemaps:

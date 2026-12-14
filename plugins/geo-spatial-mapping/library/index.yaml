@@ -1586,9 +1586,9 @@ entries:
   file: entries/data/ref.public-service.world.osm.ohsome.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 93badb659e8d
-  entry_digest: 8d23dc1b77e0
+  entry_digest: '994414168980'
 - id: ref.public-service.world.osm.overpass
   file: entries/data/ref.public-service.world.osm.overpass.yaml
   type: public-service
@@ -1628,9 +1628,9 @@ entries:
   file: entries/data/ref.public-service.world.transit.navitia.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 622bd3cf569a
-  entry_digest: 3303487d43ca
+  entry_digest: 6be79768078e
 - id: ref.public-service.world.transit.transitland
   file: entries/data/ref.public-service.world.transit.transitland.yaml
   type: public-service

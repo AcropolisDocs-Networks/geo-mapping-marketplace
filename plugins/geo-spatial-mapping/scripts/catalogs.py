@@ -660,7 +660,7 @@ def check(http=None, with_states: bool = False, only: list | None = None) -> dic
         if only and name not in only:
             continue
         plat = root.get("platform")
-        rec = {"name": name, "platform": plat, "url": root.get("url")}
+        rec = {"name": name, "platform": plat, "url": root.get("url"), "outage": bool(root.get("outage"))}   # 5.25.1: a root marked with an outage is still asked
         try:
             if plat in SEARCHERS:
                 got = SEARCHERS[plat](h, {**root, "name": name}, "roads" if plat != "aws-registry" else "elevation", None, 3)

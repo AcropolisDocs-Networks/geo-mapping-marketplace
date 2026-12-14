@@ -4186,8 +4186,11 @@
               "maximum": 10000
             },
             "start": {
-              "type": "integer",
-              "minimum": 0
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "5.25.1: where the slider opens: first (default), last (a growth story opens on its end state), a period's label or value (2013), or an index from 0"
             },
             "decimals": {
               "type": "integer",

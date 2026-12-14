@@ -1623,9 +1623,27 @@ def _raster_out_of_zip(p: Path) -> Path:
         return p
 
 
+def _gtfs_kind(path: Path, layer: str | None) -> str | None:
+    """5.25.1 (run 14 item 41): a GTFS zip's layer has its own geometry: routes and shapes are lines, stations, stops and entrances points.
+    Before, every layer of the zip was recorded as points and compose drew the métro lines as dots."""
+    if path.suffix.lower() != ".zip":
+        return None
+    try:
+        import gtfs
+        if not gtfs.is_gtfs(path):
+            return None
+        kind, _ = gtfs.parse_layer(layer)
+    except Exception:  # noqa: BLE001
+        return None
+    return "line" if kind in ("routes", "shapes") else "point"
+
+
 def _kind_of_file(path: Path, layer: str | None = None) -> str | None:
     if path.suffix.lower() in (".tif", ".tiff", ".vrt"):
         return "raster"
+    gk = _gtfs_kind(path, layer)
+    if gk:
+        return gk
     pts = csv_points(path)
     if pts:
         return "point" if pts.get("x") else _wkt_kind(path, pts["wkt"])
@@ -1960,6 +1978,29 @@ def cmd_data(a) -> int:
         log(job, "data", f"{it['name']} is kept on the map beside what was made from it")
         save(job)
         out([f"{it['name']}: kept on the map (compose draws it beside the layers made from it)"] + next_lines("compose"))
+        return gc.EXIT_OK
+    if a.op == "drop":
+        # 5.25.1 (run 14 item 41): a layer brought in and not wanted (the whole GTFS zip beside its three layers) had no way off the job:
+        # compose put it back. drop takes the data item off the job and its layer out of the job's MapSpec
+        it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
+        if it is None:
+            raise JobError(f"no data item '{a.name}' (in hand: {', '.join(d['name'] for d in job['data']) or 'none'})")
+        job["data"] = [d for d in job["data"] if d is not it]
+        job.setdefault("dropped", []).append({"name": it["name"], "at": now(), **({"why": a.why} if getattr(a, "why", None) else {})})
+        gone = False
+        sp = Path(job["spec"]) if job.get("spec") else None
+        if sp is not None and sp.is_file():
+            import yaml
+            doc = yaml.safe_load(sp.read_text(encoding="utf-8")) or {}
+            lid = it["name"].replace("-", "_")
+            keep = [ly for ly in doc.get("layers") or [] if str(ly.get("id")) not in (it["name"], lid)]
+            if len(keep) != len(doc.get("layers") or []):
+                doc["layers"] = keep
+                sp.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                gone = True
+        log(job, "data", f"{it['name']} was dropped from the job" + (" and its layer from the MapSpec" if gone else ""))
+        save(job)
+        out([f"{it['name']}: dropped" + (" (its layer is out of the MapSpec too)" if gone else "")] + next_lines("compose"))
         return gc.EXIT_OK
     if a.op == "add":
         n = _need(job, a.name)
@@ -5522,7 +5563,7 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("theme", nargs="+", help="one or more themes; 5.20.0: 'offers' is every 'also available here' line not yet answered")
     n.add_argument("--why")
     d = job_arg(sub.add_parser("data"))
-    d.add_argument("op", choices=["plan", "add", "file", "derive", "step", "keep"], help="5.24.3: keep NAME draws a layer a later op or step read (the whole viewshed beside its clip)")
+    d.add_argument("op", choices=["plan", "add", "file", "derive", "step", "keep", "drop"], help="5.24.3: keep NAME draws a layer a later op or step read (the whole viewshed beside its clip); 5.25.1: drop NAME takes a layer off the job")
     d.add_argument("name", nargs="?")
     d.add_argument("--file")
     d.add_argument("--path")
@@ -5634,7 +5675,7 @@ def main(argv=None) -> int:
             return gc.EXIT_OK
         if a.cmd == "data":
             if a.op != "plan" and not a.name:
-                raise JobError("data add|file|derive|step need a name")
+                raise JobError("data add|file|derive|step|keep|drop need a name")
             a.src = (a.src_many or [None])[0]
             a.out = (a.out_many or [None])[0]
             if a.op == "derive" and not (a.do and a.src and a.out):

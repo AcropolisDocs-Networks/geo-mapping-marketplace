@@ -90,6 +90,33 @@ TIME_STEPS = ("auto", "instant", "second", "minute", "hour", "day", "week", "mon
 
 PERIOD_POINTS_UNCLUSTERED = 1500   # 5.21.7: a slider period with this many points or fewer is drawn as points, not clusters
 
+
+def time_start(v, labels) -> int:
+    """5.25.1 (run 14 item 40): where the time slider opens. `last` (the whole network, what a growth story ends on), `first` (default), a
+    period's label or value (2013), or an index. A value outside the periods opens on the nearest end."""
+    n = len(labels or [])
+    if n == 0 or v is None or v == "" or v == "first":
+        return 0
+    if v == "last":
+        return n - 1
+    sv = str(v)
+    for i, lab in enumerate(labels):
+        if str(lab) == sv:
+            return i
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0
+    if x.is_integer() and 0 <= x < n:
+        return int(x)
+    import re as _re
+    starts = [float(m.group()) if (m := _re.match(r"-?\d+(\.\d+)?", str(lab).strip())) else None for lab in labels]
+    for i, st in enumerate(starts):
+        if st is not None and st >= x:
+            return i
+    return n - 1 if any(st is not None for st in starts) else 0
+
+
 def finding(fid: str, sev: str, message: str, detail=None, layer: str | None = None) -> dict:
     d = {"id": fid, "severity": sev, "message": message, "detail": detail}
     if layer:
@@ -886,7 +913,8 @@ def grow_to_data(box, plan):
         bw, bh = bx[2] - bx[0], bx[3] - bx[1]
         best = None
         for l in plan.layers:
-            if l.role in ("context", "contour") or l.kind not in ("polygon", "line", "point") or l.gdf is None or not len(l.gdf):
+            if l.role in ("context", "contour") or getattr(l, "emphasis", "primary") == "background" or l.kind not in ("polygon", "line", "point") \
+                    or l.gdf is None or not len(l.gdf):      # 5.25.1 (run 14, i038.1): a background layer never widens the opening view
                 continue
             b = [float(v) for v in l.gdf.to_crs("EPSG:4326").total_bounds]
             sides = sum((b[0] < bx[0] - 0.02 * bw, b[1] < bx[1] - 0.02 * bh, b[2] > bx[2] + 0.02 * bw, b[3] > bx[3] + 0.02 * bh))
@@ -2938,7 +2966,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
         if tp["labels"]:
             mode_t = tcfg.get("mode") or "period"
             time_cfg = {"labels": tp["labels"], "layers": sorted(time_layers), "mode": mode_t, "play": bool(tcfg.get("play", True)),
-                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": int(tcfg.get("start", 0) or 0)}
+                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": time_start(tcfg.get("start"), tp["labels"])}
             if tp.get("num"):
                 time_cfg["num"] = {"lo": tp["num"]["lo"], "step": tp["num"]["step"]}
             if tp.get("starts"):
