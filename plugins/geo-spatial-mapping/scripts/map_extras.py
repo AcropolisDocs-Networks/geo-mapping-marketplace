@@ -525,6 +525,12 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
             continue
         gl, grs = placed
         out.append(f'<g class="gm-line-label" data-layer="{sd.esc(l.id)}">')
+        if len(gl) > 1:
+            # 5.25.2 (run 15, item 44.15): a label set on its own line had a halo per letter only, so the line showed through every space
+            # ("Microwavehop(lineofsight)"); one band of the halo runs under the whole name, the line hidden only where the name is
+            band = " L".join(f"{sd.num(x)} {sd.num(y)}" for _, x, y, _, _ in gl)
+            out.append(f'<path d="M{band}" fill="none" stroke="{t["label_halo"]}" stroke-width="{sd.num(size_pt * PT * 0.9)}" '
+                       'stroke-linecap="round" stroke-linejoin="round" data-role="label-band"/>')
         for ch, x, y, ang, w in gl:
             if ch.strip():
                 out.append(_glyph(x, y, ch, size_pt, t["label"], ang, t["label_halo"], halo_w))

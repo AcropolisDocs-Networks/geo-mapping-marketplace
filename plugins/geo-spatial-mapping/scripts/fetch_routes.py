@@ -42,7 +42,7 @@ CALL_BUDGET_S = 140.0
 OS_API = "https://api.os.uk/downloads/v1/products/{product}/downloads"
 WOF_URL = "https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-{cc}-latest.db.bz2"
 OPEN_BUILDINGS_URL = "https://storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/{token}_buildings.csv.gz"
-ROUTES = ("os-downloads", "wof-country", "open-buildings-s2")
+ROUTES = ("os-downloads", "wof-country", "open-buildings-s2", "fcc-uls")
 MAX_DOWNLOAD_MB = 6000
 CC_RE = re.compile(r"^[a-z]{2}$")
 
@@ -382,6 +382,30 @@ def download(entry: dict, *, variant: str | None = None, bbox=None, http=None, t
             res["next"] = f"run the same fetch again: it continues ({', '.join(pending)} still downloading)"
         if len(files) == 1:
             res["path"] = files[0]
+        return res
+    if route == "fcc-uls":                               # 5.25.2 (run 15, item 44.1): the FCC's weekly ULS complete file, then its locations in the box
+        import fcc_uls
+        name = str(d.get("uls_file") or "")
+        if not fcc_uls.FILE_RE.match(name):
+            raise RouteError(f"{eid}: delivery.uls_file '{name}' is not a ULS complete file name (l_micro, r_tower, ...)")
+        dest = downloads_dir("fcc-uls") / f"{name}.zip"
+        have = None if refresh else find_download("fcc-uls", dest.name)
+        if have is None:
+            if refresh and dest.exists():
+                dest.unlink()
+            r = ranged_download(fcc_uls.BASE + f"{name}.zip", dest, http=http, time_budget_s=left())
+            if not r["done"]:
+                return {"id": eid, **r, "file": dest.name, "url_host": fcc_uls.HOST}
+            have = Path(r["path"])
+        res = {"id": eid, "done": True, "path": str(have), "file": have.name, "size": have.stat().st_size,
+               "read_it": f"ref_fetch.py read {eid} --bbox=W,S,E,N"}
+        if bbox:
+            gdf, notes = fcc_uls.locations(have, active=bool(d.get("active", True)), bbox=tuple(float(v) for v in bbox))
+            out = gc.outputs_dir() / "cache" / "library" / f"{eid}__{bbox_key(bbox)}.gpkg"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            gdf.to_file(out, driver="GPKG")
+            res.update({"path": str(out), "zip": str(have), "features": int(len(gdf)), "notes": list(notes or []),
+                        "draw_it": f"source: {{type: file, path: {out}}} with provenance from {eid}"})
         return res
     # open-buildings-s2
     if not bbox:

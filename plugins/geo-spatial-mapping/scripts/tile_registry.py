@@ -298,7 +298,9 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
                 out["findings"].append(finding("MAP-WEB-015", "WARN", f"{e.get('title')}'s key {cname} could not be read here ({unreadable[0]}), so the bundled "
                                                f"basemap is used. Check it with /{cr._prefix()}:map-credentials check {cname}", name))
                 return out
-            if not key and gc.ephemeral_home() and purpose == "web" and os.environ.get("GMAP_KEYS_FROM_SERVER") == "1":
+            # 5.25.2 (run 15, item 41 rebuild): the flag alone asks for the stand-in; a cloud shell whose home lasts (not a Cowork VM)
+            # cannot read the person's keys either, and its page fell back to the bundled basemap with nothing for webmap_keys to fill
+            if not key and purpose == "web" and os.environ.get("GMAP_KEYS_FROM_SERVER") == "1":
                 # 5.24.4 (run 11, item 31.16): a page built in a shell that cannot read the person's keys carries a stand-in in its tile
                 # address; the data server on their computer, which can, writes the browser-class key in its place (webmap_keys) and
                 # refuses a secret-class one. Nothing of the key passes through this shell, the chat or a log.
@@ -321,8 +323,15 @@ def resolve(provider: str, entries: list[dict], *, style: str | None = None, aud
                                                f"/{cr._prefix()}:map-credentials add {cname}" + (" --class browser (a key the provider makes for web pages, restricted to your domain)" if purpose == "web" else "")
                                                + f". On the command line only, {name} in your environment is also read. Never paste a key into the chat", name))
                 return out
-            out["credential"] = {"credential": None, "from": "environment (command-line fallback)", "variable": name}
-            if purpose == "web":
+            if out.get("key_pending"):
+                # 5.25.2 (run 15, item 41 rebuild): the stand-in is not a key read from the environment; say once that the key the data server
+                # writes in is readable in the page (the page said "from GEO_MAPPING_KEY_..." and gave MAP-WEB-003 twice)
+                out["credential"] = {"credential": cname, "from": "the data server on your computer (webmap_keys)"}
+                out["findings"].append(finding("MAP-WEB-003", "WARN", f"the page will carry your {e.get('title')} browser key in its tile address once webmap_keys writes "
+                                               "it in, so anyone with the page can read it. Keep it restricted to the page's domain in the provider's dashboard", e["id"]))
+            else:
+                out["credential"] = {"credential": None, "from": "environment (command-line fallback)", "variable": name}
+            if purpose == "web" and not out.get("key_pending"):
                 out["findings"].append(finding("MAP-WEB-003", "WARN", f"the page carries your {e.get('title')} key (from {name}) in its tile address, so anyone with the page can read it. "
                                                f"Restrict the key to the page's domain in the provider's dashboard, and register it with map-credentials add {cname} --class browser", e["id"]))
     url = tpl.replace("{style}", style or "")

@@ -138,7 +138,7 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.infrastructure.us.structure.nsd` | USGS National Structures Dataset: schools, hospitals, fire and police stations (staged by state) | US Geological Survey, National Geospatial Program, state files published February 2026 (each file names its date) | downloaded on first use | public-domain |  |
 | `ref.infrastructure.us.tower.fcc-asr` | FCC Antenna Structure Registration (towers) | FCC, weekly complete file | you supply the file | public-domain |  |
 | `ref.infrastructure.us.tower.land-mobile` | Land mobile commercial transmission towers (FCC ULS) | FCC Universal Licensing System, weekly ULS complete file | you supply the file | public-domain |  |
-| `ref.infrastructure.us.tower.microwave` | Microwave service towers (FCC ULS microwave licences) | FCC Universal Licensing System, weekly ULS complete file | you supply the file | public-domain |  |
+| `ref.infrastructure.us.tower.microwave` | Microwave service towers (FCC ULS microwave licences) | FCC Universal Licensing System, weekly ULS complete file | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.airport.ne10` | World airports (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.cell.opencellid` | OpenCelliD cell tower database (crowd-sourced) | Unwired Labs (OpenCelliD project), daily export (per-MCC files refreshed daily) | downloaded on first use | share-alike | mcc,mnc,lac,cell (string) |
 | `ref.infrastructure.world.osm.geofabrik` | OpenStreetMap extracts by state or country (Geofabrik) | Geofabrik GmbH (OpenStreetMap data), daily extracts | downloaded on first use | share-alike |  |

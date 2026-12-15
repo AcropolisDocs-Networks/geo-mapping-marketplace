@@ -426,6 +426,10 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
         # 5.22.0 (run days 4 to 7, tour frames): a stop is drawn on the template's sheet scaled to its wider window (layout.scaled_template),
         # so the view in it has the print map's own millimetres: symbols, lines and names at the print size on every hold
         import layout as _lo
+        if spec.get("template") != template:             # 5.25.2 (run 15, item 44.20): a box placed in millimetres on the print sheet (a section, an
+            for _b in (spec.get("elements") or {}).values():  # inset, a chart) fell off the video's shorter sheet (MAP-CART-046 BLOCK); on
+                if isinstance(_b, dict) and _b.get("rect_mm"):  # another sheet it takes the corner the builder chooses
+                    _b.pop("rect_mm", None)
         spec["template"] = _lo.scaled_name(template, sheet_k) if sheet_k else template
         # 5.15.0 (R10): every render has the print map's own projection and a frame that never moves or shrinks, so the overlay, the stops and
         # the wide picture line up whatever the first view is (a centre and height first view moved the full render's map, not the bare one's)
@@ -436,7 +440,9 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
             spec["crs"] = {**(spec.get("crs") or {}), "display": crs}
         els = spec.setdefault("elements", {})
         if furniture:
-            for k in ("scale_bar", "callouts", "detail", "marks", "figures"):
+            # 5.25.2 (run 15, item 44.21): the section box too: its cut line (A to A') is drawn on the map in the overlay, which stays put while
+            # the camera moves, so the cut drifted off the line it measures, and the box sat over the data on the video's sheet
+            for k in ("scale_bar", "callouts", "detail", "marks", "figures", "section"):
                 els[k] = {**(els.get(k) or {}), "on": False}
         else:
             for k in OFF:
@@ -451,6 +457,8 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
         if _KEYS.get("terrain"):                         # 5.22.0 (run day 7, item 21): the tour's one DEM, read once before the renders
             import tour_relief
             tour_relief.apply(spec, _KEYS["terrain"])
+        if _KEYS.get("relief_z") and isinstance(spec.get("terrain"), dict) and spec["terrain"].get("exaggeration") in (None, "auto"):
+            spec["terrain"] = {**spec["terrain"], "exaggeration": _KEYS["relief_z"]}
     return edit
 
 
@@ -1088,6 +1096,14 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     t_wins, t_px = tour_windows(doc, pinned, W / H, W)
     relief_pre = tour_relief.prefetch(plan0, t_wins, t_px)
     _KEYS["terrain"] = relief_pre["terrain"]
+    # 5.25.2 (run 15, item 44.23): one relief strength for every render. A stop and the wide picture fell in different scale tiers, so the
+    # relief was exaggerated differently and the stop's picture showed as a darker box on the wide one where the two met
+    try:
+        import map_raster as mr_
+        _t = plan0.spec.get("terrain") if isinstance(plan0.spec.get("terrain"), dict) else {}
+        _KEYS["relief_z"] = mr_.exaggeration(_t.get("exaggeration"), mp.scale_tier(mp.scale_denominator(plan0))["tier"])
+    except Exception:  # noqa: BLE001 - each render keeps its own
+        _KEYS["relief_z"] = None
     fs += relief_pre["findings"]
     # 1. the overlay: the first view with its furniture, its SVG drawn with the map taken out (the furniture alone), and the same view bare
     v0 = doc["views"][0]
@@ -1740,7 +1756,13 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
     box = [(own[0] - win[0]) * sx, (win[3] - own[3]) * sy, (own[2] - win[0]) * sx, (win[3] - own[1]) * sy]
     mask = Image.new("L", (w, h), int(255 * alpha))
     ImageDraw.Draw(mask).rectangle(box, fill=0)
-    mask = mask.filter(ImageFilter.GaussianBlur(max(2, w // 160)))
+    # 5.25.2 (run 15, item 44.24): a wide feather, so the veil reads as a vignette round the stop; its edge at a 7 px blur read to graders as a
+    # rectangular data seam in the relief ("a square patch in the shaded relief")
+    r = max(2, w // 24)
+    mask = Image.new("L", (w, h), int(255 * alpha))
+    ImageDraw.Draw(mask).rectangle([box[0] - r, box[1] - r, box[2] + r, box[3] + r], fill=0)
+    mask = mask.filter(ImageFilter.GaussianBlur(r))
+    ImageDraw.Draw(mask).rectangle(box, fill=0)        # the feather falls outside the stop's box: inside, the map is untouched
     if grey:
         base = pic.convert("RGB")
         return Image.composite(base.convert("L").convert("RGB"), base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))

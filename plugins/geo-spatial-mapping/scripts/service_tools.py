@@ -174,8 +174,10 @@ def derive_profile(url: str, protocol: str = "") -> dict:
     if re.search(r"/geoserver/?$", low):                    # 4.0.0 (GSC G-1): a bare GeoServer address: its OWS endpoint, WFS first
         prof.update(type="geoserver", base_url=urllib.parse.urlunsplit((u.scheme, u.netloc, path.rstrip("/"), "", "")))
         return {**prof, "hint": {}}
-    m = re.search(r"/(wfs|wms|wmts|ows)/?$", low)
-    proto = (m.group(1) if m else None) or (q.get("service") if q.get("service") in ("wfs", "wms", "wmts") else None)
+    # 5.25.2 (run 15, item 44.3): ArcGIS Server's OGC endpoints (.../ImageServer/WCSServer, .../MapServer/WMSServer, WFSServer) and a WCS
+    # address were refused as an address of no known kind (MAP-SVC-034)
+    m = re.search(r"/(wfs|wms|wmts|wcs|ows)/?$", low) or re.search(r"/(wfs|wms|wcs)server/?$", low)
+    proto = (m.group(1) if m else None) or (q.get("service") if q.get("service") in ("wfs", "wms", "wmts", "wcs") else None)
     if proto:
         svc_path = path.rstrip("/")
         g = low.find("/geoserver")

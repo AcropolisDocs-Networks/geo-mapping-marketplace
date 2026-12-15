@@ -345,6 +345,16 @@ ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine"}
 STYLE_LOOKS = ("auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark")
 
 
+def _bool_keys(o):
+    """5.25.2 (run 15, i044.11): YAML reads the key `on` as a boolean, so `set 'elements.section={on: true, ...}'` wrote a key true: true and the
+    element's switch was lost. A boolean key is the word it was written as: on (True) or off (False)."""
+    if isinstance(o, dict):
+        return {("on" if k is True else "off" if k is False else k): _bool_keys(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_bool_keys(x) for x in o]
+    return o
+
+
 def _value(v: str):
     low = v.lower()
     if low in ("true", "on", "yes"):
@@ -362,7 +372,7 @@ def _value(v: str):
     if v.startswith("[") or v.startswith("{"):
         try:
             import yaml
-            return yaml.safe_load(v)
+            return _bool_keys(yaml.safe_load(v))
         except Exception:  # noqa: BLE001
             return v
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":       # 5.21.1 (item 13): only a value wrapped in one pair of quotes loses them;
@@ -1255,7 +1265,19 @@ def _entry_of_cached(job: dict):
                     table[compose_rules.norm(cp)] = str(n["chosen"])
     except Exception:  # noqa: BLE001
         pass
-    return lambda q: table.get(q)
+    def _rec_entry(q):
+        # 5.25.2 (run 15, i044.6): a window read by raster_fetch (cog_<hash>.tif) has its record beside it naming the library entry; a step that
+        # mosaicked two reads was credited "from cog_31a20de073b2.tif, cog_571e7299f25e.tif"
+        try:
+            rp = Path(str(q)).with_suffix(".json")
+            if rp.is_file():
+                e = json.loads(rp.read_text(encoding="utf-8")).get("entry")
+                if isinstance(e, str) and e.startswith("ref."):
+                    return e
+        except Exception:  # noqa: BLE001 - not a record: the file is credited by its name
+            return None
+        return None
+    return lambda q: table.get(q) or _rec_entry(q)
 
 
 def merged_licence(lics) -> str:
@@ -1985,7 +2007,14 @@ def cmd_data(a) -> int:
         it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
         if it is None:
             raise JobError(f"no data item '{a.name}' (in hand: {', '.join(d['name'] for d in job['data']) or 'none'})")
-        job["data"] = [d for d in job["data"] if d is not it]
+        # 5.25.2 (run 15, i044.10): a dropped item another layer was made from stays on the job as an undrawn record, so the credit of what is
+        # made from it later still names its sources ("Derived (filter) from towers_comm.gpkg" once the towers it filtered were dropped)
+        if it.get("path") and any(it["path"] in [x.get("path") if isinstance(x, dict) else x for x in (d.get("inputs") or [])]
+                                  for d in job["data"] if d is not it):
+            it.update(draw=False, sidecar=True, dropped=True)
+            it.pop("need", None)
+        else:
+            job["data"] = [d for d in job["data"] if d is not it]
         job.setdefault("dropped", []).append({"name": it["name"], "at": now(), **({"why": a.why} if getattr(a, "why", None) else {})})
         gone = False
         sp = Path(job["spec"]) if job.get("spec") else None
@@ -2070,7 +2099,12 @@ def cmd_data(a) -> int:
             if "=" not in kv:
                 raise JobError(f"--param is key=value (got {kv})")
             k, v = kv.split("=", 1)
-            params[k] = _value(v)
+            # 5.25.2 (run 15, i044.5): heights.a_m=30 is the op's heights: {a_m: 30}; it was kept as a key "heights.a_m" and ignored
+            *head, last = k.strip().split(".")
+            tgt = params
+            for h in head:
+                tgt = tgt.setdefault(h, {}) if isinstance(tgt.get(h, {}), dict) else tgt
+            tgt[last] = _value(v)
         # 5.20.0 (run day 1, items 1-3): the second layer is --other for every op; --param layer=FILE (or other=, mask=) naming a file is
         # read as --other, so `clip` takes the same words as the ops that name their second layer by --param
         for k in ("other", "mask", "layer"):
@@ -2232,9 +2266,15 @@ def cmd_data(a) -> int:
                 item.update(sidecar=True, draw=False)
                 said.append(f"  {p.name}: kept as a sidecar, not drawn: {_why_no_geometry(p)}")
             items.append(item)
-        for p in sidecars:
+        for j, p in enumerate(sidecars):
+            # 5.25.2 (run 15, i044.6): --out-source/--out-license name the sidecars too, after the drawn outputs (a step with only a sidecar
+            # took no source of its own, and a terrain op that read it credited the step's input file names)
+            k = len(outs) + j
+            s_src = o_src[k] if k < len(o_src) and o_src[k] else (o_src[0] if not outs and len(o_src) == 1 else src)
+            s_lic = o_lic[k] if k < len(o_lic) and o_lic[k] else (o_lic[0] if not outs and len(o_lic) == 1 else lic)
             items.append({"name": f"{name}-{slug(p.stem, 20)}", **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": None,
-                          "sidecar": True, "draw": False, "provenance": {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat()}, "at": now()})
+                          "sidecar": True, "draw": False, "provenance": {"source": s_src, "license": s_lic, "retrieved_at": dt.date.today().isoformat(),
+                                                                         "ops": [dict(step_op)]}, "at": now()})
         job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}] + items
         said += refresh_derived(job)
         log(job, "data", f"registered step {name}", libraries=libs, outputs=len(outs), sidecars=sum(1 for i in items if i.get("sidecar")))

@@ -123,9 +123,9 @@ entries:
   file: entries/data/ref.basemap-provider.usgs-topo.yaml
   type: basemap-provider
   status: active
-  rev: 4
+  rev: 5
   tags_digest: f3cfccbcfd6f
-  entry_digest: 4f1324883e66
+  entry_digest: dd594b0171b0
 - id: ref.boundary-derived.us.cbrs-pal.fcc
   file: entries/data/ref.boundary-derived.us.cbrs-pal.fcc.yaml
   type: boundary-derived
@@ -998,9 +998,9 @@ entries:
   file: entries/data/ref.infrastructure.us.tower.microwave.yaml
   type: infrastructure
   status: active
-  rev: 2
+  rev: 3
   tags_digest: e2b707830cc4
-  entry_digest: 382268ba48b7
+  entry_digest: ac46631b7593
 - id: ref.infrastructure.world.airport.ne10
   file: entries/data/ref.infrastructure.world.airport.ne10.yaml
   type: infrastructure

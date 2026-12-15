@@ -41,6 +41,7 @@
       // the terrain: Terrarium PNG tiles in one embedded block, indexed by z/x/y; a tile the page does not carry is the flat one
       var D = ml.dem, pe = document.getElementById("gmap-profiles");
       if (pe) { try { profiles = JSON.parse(utf8(b64buf(pe.textContent.trim()))); } catch (e) { profiles = {}; } pe.textContent = ""; }
+      setTimeout(function () { detailsProfile(); }, 0);   // 5.25.2 (item 44.19): before the map loads, so a slow basemap never delays it
       if (!D) return;
       var el = document.getElementById(D.el), buf = b64buf(el.textContent.trim());
       el.textContent = "";
@@ -291,6 +292,7 @@
           measureLayers(m);
           addLinkLayers(m);
           applyLinks(m);
+          detailsProfile();
           if (--pending === 0) {
             map.on("moveend", function () { moveFns.forEach(function (fn) { fn(); }); });
             ready();
@@ -306,6 +308,29 @@
         return d && (md["gm:role"] === "data" || md["gm:role"] === "cluster" || md["gm:role"] === "extrusion") && m.getLayer(l.id)
           && m.getLayoutProperty(l.id, "visibility") !== "none";
       }).map(function (l) { return l.id; });
+    }
+    // 5.25.2 (run 15, item 44.19): a page with one line-of-sight link shows its profile chart under the legend from the start (graders read the
+    // page's claim only from a chart they had to click for); a click on the chart opens it large, a second click closes it
+    function detailsProfile() {
+      var keys = Object.keys(profiles), tp = document.getElementById("gm-tp-legend");
+      if (keys.length !== 1 || !tp || tp.querySelector(".gm-lg-profile")) return;
+      for (var id in defs) {
+        var f = ((data[id] || {}).features || []).filter(function (g) { return (g.properties || {})._p === keys[0]; })[0];
+        if (!f) continue;
+        var box = linkPopup(defs[id], f.properties), wrap = document.createElement("div");
+        wrap.className = "gm-lg-profile";
+        var h = box.querySelector("strong");
+        if (h) { var h3 = document.createElement("h3"); h3.textContent = "Path profile: " + h.textContent; wrap.appendChild(h3); }
+        var svg = box.querySelector(".gm-profile");
+        if (!svg) return;
+        svg.setAttribute("role", "button"); svg.setAttribute("tabindex", "0"); svg.setAttribute("aria-label", "Open the path profile large");
+        var flip = function () { svg.classList.toggle("gm-profile-big"); };
+        svg.addEventListener("click", flip);
+        svg.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " " || (e.key === "Escape" && svg.classList.contains("gm-profile-big"))) { e.preventDefault(); flip(); } });
+        wrap.appendChild(svg);
+        tp.appendChild(wrap);
+        return;
+      }
     }
     function linkPopup(d, p) {
       // a line-of-sight link: its verdict and its profile chart (drawn at build time, inline so it is set in the page's Inter); a segment

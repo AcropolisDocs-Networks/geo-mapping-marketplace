@@ -527,7 +527,14 @@ def slabs_on_masts(fc: dict, dem_path: str, exaggeration: float) -> dict:
 # ---------------------------------------------------------------------------------------------------------------- line of sight
 def los_op(l) -> dict | None:
     ops = [o for o in (l.spec.get("ops") or []) if isinstance(o, dict)]
-    return ops[-1] if ops and str(ops[-1].get("op", "")).lower() == "line_of_sight" else None
+    if ops and str(ops[-1].get("op", "")).lower() == "line_of_sight":
+        return ops[-1]
+    # 5.25.2 (run 15, i044.16): a link layer made on the road (gmap.py data derive --op line_of_sight) is a file whose op is in its
+    # provenance, not in ops:; the page drew it as a flat line with no profile chart. Its recorded op is read the same way
+    rec = [o for o in ((l.spec.get("provenance") or {}).get("ops") or []) if isinstance(o, dict)]
+    if not ops and rec and str(rec[-1].get("op", "")).lower() == "line_of_sight":
+        return {"op": "line_of_sight", **(rec[-1].get("params") or {})}
+    return None
 
 
 def link_dem(plan, l, op: dict, bounds) -> tuple[str, dict]:

@@ -1,6 +1,6 @@
 id: ref.infrastructure.us.tower.microwave
 type: infrastructure
-rev: 2
+rev: 3
 status: active
 title: Microwave service towers (FCC ULS microwave licences)
 summary: 'Licensed microwave locations from the FCC''s weekly ULS complete file (l_micro.zip): one point per licensed location with its call sign, status,
@@ -44,10 +44,13 @@ pairs_with:
 - ref.infrastructure.us.license.fcc-uls
 crs: EPSG:4269
 delivery:
-  mode: user-supplied
+  mode: fetch
+  route: fcc-uls
+  uls_file: l_micro
+  active: true
   format: zip of pipe-delimited ULS tables (LO locations, HD licence header)
   size_mb: 200 MB
-  note: 'fcc_uls.py fetch l_micro downloads the weekly file through the guarded client; fcc_uls.py locations l_micro.zip OUT.gpkg [--state AZ] [--active]
+  note: 'ref_fetch.py fetch ref.infrastructure.us.tower.microwave --bbox=W,S,E,N (and the data server''s ref_fetch) downloads l_micro.zip by byte ranges, continuing across calls, and reads the active locations in the box; fcc_uls.py fetch l_micro downloads the weekly file through the guarded client; fcc_uls.py locations l_micro.zip OUT.gpkg [--state AZ] [--active]
     makes the points (NAD83). A zip downloaded in a browser is read the same way. Table layout: ref.infrastructure.us.license.fcc-uls.'
 source:
   publisher: FCC Universal Licensing System
@@ -78,6 +81,9 @@ maintenance:
     date: '2026-11-15'
     note: 'Active (1.17.0): data.fcc.gov answers (l_micro.zip, 200 MB); its LO and HD tables, 38 MB read by byte ranges and through fcc_uls.locations: 5,601
       active microwave locations in Arizona (CF 1,924, MG 1,853, MW 1,228, PF 201). The HIFLD route is dropped.'
+  - rev: 3
+    date: '2026-12-15'
+    note: 'A fetch route (5.25.2, run 15 item 44.1): the weekly file comes through ref_fetch (route fcc-uls), so the data server fetches it; before this the entry was user-supplied with no MCP route.'
   check:
     kind: http_head
     url: https://data.fcc.gov/download/pub/uls/complete/l_micro.zip

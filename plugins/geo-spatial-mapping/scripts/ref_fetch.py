@@ -505,6 +505,7 @@ def fetch_route(e: dict, *, variant: str | None = None, bbox=None, refresh: bool
     """5.22.0: an entry with `delivery.route` (fetch_routes.py: OS Downloads, Who's On First per country, Google Open Buildings by S2 cell),
     one bounded call; `done` says whether the file is whole, `next` how to continue."""
     import fetch_routes as fr
+    import ogc_http as oh
     if e.get("status") != "active":
         raise FetchError(f"{e['id']} is {e.get('status')}; only active entries are fetched", gc.EXIT_REFUSED)
     try:
@@ -512,6 +513,9 @@ def fetch_route(e: dict, *, variant: str | None = None, bbox=None, refresh: bool
                            time_budget_s=fr.CALL_BUDGET_S if time_budget_s is None else time_budget_s)
     except fr.RouteError as ex:
         raise FetchError(str(ex), ex.code, ex.rule) from None
+    except (oh.Refusal, oh.ServiceError) as ex:        # 5.25.2 (run 15, item 44.26): a host that did not resolve printed a traceback
+        code = gc.EXIT_REFUSED if isinstance(ex, oh.Refusal) else gc.EXIT_SERVICE
+        raise FetchError(f"{e['id']}: {ex} (a part already downloaded is kept; the same command continues it)", code, getattr(ex, "rule", None)) from None
 
 
 def route_file(e: dict, bbox=None, variant: str | None = None) -> Path | None:
@@ -521,6 +525,8 @@ def route_file(e: dict, bbox=None, variant: str | None = None) -> Path | None:
     r = d.get("route")
     if r == "os-downloads":
         return fr.os_kept(str(d.get("os_product") or ""))
+    if r == "fcc-uls":                                    # 5.25.2 (run 15, item 44.1)
+        return fr.find_download("fcc-uls", f"{d.get('uls_file')}.zip")
     if r == "wof-country":
         ccs = [str(variant).lower()] if variant else (fr.countries_of(bbox) if bbox else [])
         for cc in ccs:

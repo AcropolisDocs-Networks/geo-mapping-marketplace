@@ -1,6 +1,6 @@
 id: ref.basemap-provider.usgs-topo
 type: basemap-provider
-rev: 4
+rev: 5
 status: active
 title: USGS National Map topographic tiles
 summary: Topographic and imagery tiles from the USGS National Map, for US terrain context.
@@ -64,6 +64,11 @@ maintenance:
   - rev: 4
     date: '2026-11-09'
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'
+  - rev: 5
+    date: '2026-12-15'
+    note: 'provider.getmap (5.25.2, run 15, i044.8): the no-bulk tile cap (6 tiles) held a print of a Phoenix valley hop to zoom 10, about 41 dpi on paper;
+      the same map is now asked of the service''s own WMS (USGSTopo MapServer WMSServer, layer 0, EPSG:3857) as one picture at the paper''s size. When that
+      request fails the capped tiles are still drawn, with a warning.'
   check:
     kind: http_get
     url: https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/0/0/0
@@ -78,6 +83,11 @@ provider:
   cache_ok: true
   print_ok: true
   production_ok: true
+  getmap:
+    url: https://basemap.nationalmap.gov/arcgis/services/USGSTopo/MapServer/WMSServer
+    layer: '0'
+    format: image/png
+    max_px: 4096
 attribution:
   corner: USGS The National Map
   links:

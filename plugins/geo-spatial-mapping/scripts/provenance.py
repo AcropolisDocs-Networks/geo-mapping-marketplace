@@ -371,6 +371,28 @@ def licence_findings(plan, recs: list[dict]) -> list[dict]:
     return out
 
 
+def inherited_attribution(p: dict) -> str | None:
+    """The credit a layer owes: its own `attribution`, else the wording of the library entry it was made from (`derived_from`) when
+    that entry's licence asks for one. 5.25.2 (run 15, item 44.25): masts filtered from an Overpass fetch by a data step carried
+    "ODbL-1.0" and no wording, so the print footer printed the source and never "(c) OpenStreetMap contributors" (the web page did)."""
+    p = p or {}
+    if p.get("attribution"):
+        return p["attribution"]
+    if not p.get("license"):
+        return None
+    ids = p.get("derived_from") or []
+    for eid in [ids] if isinstance(ids, str) else ids:
+        try:
+            import map_plan as mp
+            el = (mp.library_entry(str(eid)) or {}).get("license") or {}
+        except Exception:  # noqa: BLE001 - an entry that cannot be read gives no wording
+            continue
+        a = el.get("attribution_text")
+        if a and str(el.get("class") or "").strip().lower() not in licences.NO_CREDIT_NEEDED:
+            return str(a)
+    return None
+
+
 # ------------------------------------------------------------------------------------------------------------- source note
 LONG_CREDIT = 300      # 0.24.0 (TODO M12): a credit longer than this (the AWS Terrain Tiles name every source, about 1,100 characters) is shortened
 
@@ -475,7 +497,7 @@ def source_lines(plan) -> list[str]:
         if item and item not in seen:
             seen.add(item)
             srcs.append(item)
-        a = p.get("attribution")
+        a = inherited_attribution(p)
         if a and a not in atts:                 # one that repeats a source already named is dropped below, by its key (2.1.0)
             atts.append(a)
         for t in p.get("tables") or []:         # 5.20.0 (audit A9): the table joined to the layer, whose numbers are what the map shows
@@ -644,14 +666,19 @@ def required_credit_lines(plan, page: bool = False) -> list[str]:
     for l in layers:
         p = l.provenance or {}
         lic = str(p.get("license") or "").strip().lower()
-        a = p.get("attribution")
+        a = inherited_attribution(p)
         if a and lic not in NO_CREDIT_NEEDED and a.rstrip(".") + "." not in out:
             out.append(a.rstrip(".") + ".")
         for t in p.get("tables") or []:                    # 5.20.0 (audit A9): a joined table's credit, when its licence needs one
             ta, tl = t.get("attribution"), str(t.get("license") or "").strip().lower()
             if ta and tl not in NO_CREDIT_NEEDED and ta.rstrip(".") + "." not in out:
                 out.append(ta.rstrip(".") + ".")
+    # 5.25.2 (run 15, item 41 on Stadia): a page over a tile basemap leaves the print map's detailed land and water out (the tiles are the
+    # ground), so their credit is not asked of its corner (MAP-WEB-030 BLOCKed on the Overture ground the page did not draw)
+    over = page and getattr(plan, "_page_over_tiles", False)
     for b in plan.basemap:
+        if over and b.get("kind") in ("land", "lake"):
+            continue
         lic_d = (b.get("entry") or {}).get("license") or {}
         a = lic_d.get("attribution_text")
         if a and str(lic_d.get("class") or "").lower() not in NO_CREDIT_NEEDED and a.rstrip(".") + "." not in out:

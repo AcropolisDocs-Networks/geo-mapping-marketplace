@@ -205,6 +205,13 @@ def main(argv=None) -> int:
     except (ULSError, zipfile.BadZipFile) as ex:
         print(f"fcc_uls: {ex}", file=sys.stderr)
         return gc.EXIT_USAGE
+    except Exception as ex:  # noqa: BLE001 - 5.25.2 (run 15, trace F-1): a host that did not resolve printed a traceback
+        import ogc_http as oh
+        if isinstance(ex, (oh.Refusal, oh.ServiceError)):
+            print(f"fcc_uls: {ex} ({getattr(ex, 'rule', None) or 'MAP-SVC-010'}; ref_fetch.py fetch ref.infrastructure.us.tower.microwave downloads it in parts)",
+                  file=sys.stderr)
+            return gc.EXIT_REFUSED if isinstance(ex, oh.Refusal) else gc.EXIT_SERVICE
+        raise
     return 0
 
 

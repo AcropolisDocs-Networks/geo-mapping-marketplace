@@ -707,8 +707,9 @@ def cog_window(entry_id: str, block: dict, bounds_wgs84, root: Path, http, varia
     tiles = cog_tiles(block, bounds, variant)
     if len(tiles) > max_tiles:
         g = block.get("tiles") or {}
-        raise RasterFetchError(f"the window touches {len(tiles)} tiles of {entry_id} ({g.get('size_deg')} degrees each); at most {max_tiles} are read for one map. "
-                               "Use a smaller window")
+        each = f" ({g['size_deg']} degrees each)" if g.get("size_deg") else ""   # 5.25.2 (run 15, item 44.13): product tiles have no size
+        raise RasterFetchError(f"the window touches {len(tiles)} tiles of {entry_id}{each}; at most {max_tiles} are read for one map. "
+                               "Use a smaller window, or read it in parts and mosaic them in a data step")
     pad = min(WINDOW_PAD_DEG, 0.05 * span)
     parts, recs = [], []
     for name, url in tiles:

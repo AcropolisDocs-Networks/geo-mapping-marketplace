@@ -87,9 +87,9 @@ def subtitle(r: dict, names=("A", "B")) -> str:
     w = r["worst"]
     na = names[0]
     if r["clear"]:
-        s = f"Clear over {km:.2f} km: the ray passes {r['min_clearance_m']:.1f} m above the ground at its closest, {w['distance_m'] / 1000:.2f} km from {na}"
+        s = f"Clear over {km:.2f} km: the ray passes {r['min_clearance_m']:.1f} m above the ground at its closest, {r.get('least', w)['distance_m'] / 1000:.2f} km from {na}"
     else:
-        s = f"Obstructed: the ground rises {r['obstruction_height_m']:.1f} m above the ray {w['distance_m'] / 1000:.2f} km from {na} ({km:.2f} km path)"
+        s = f"Obstructed: the ground rises {r['obstruction_height_m']:.1f} m above the ray {r.get('least', w)['distance_m'] / 1000:.2f} km from {na} ({km:.2f} km path)"
         s += (f"; an antenna of {r['required_h_a_m']:.1f} m at {na} would clear it" if r.get("required_h_a_m") is not None
               else f"; no antenna up to 1,000 m at {na} clears it")
     if r.get("freq_ghz"):
@@ -220,7 +220,7 @@ def draw(r: dict, *, brand: str | None = None, title: str | None = None, names=(
         taken.append((lx0 - 0.8, base - cap - 0.8, lx0 + tw + 0.8, base + 0.8))
         out.append(sd.text(lx0, base, txt, fs["label"], t["label"], weight=600, halo=t["background"], halo_w=0.5, num_cls=True, extra=' data-role="antenna"'))
     # ---- the obstruction (or the least clearance): the marker on the ground, a dashed line from the ray to it, the label in the sky beside it
-    w = r["worst"]
+    w = r.get("least") or r["worst"]                          # 5.25.2 (run 15, i044.4): the marker sits where the ray is closest to the ground
     wx, wz = float(X(w["distance_m"] / 1000)), float(Y(w["terrain_m"]))
     wr = float(np.interp(w["distance_m"] / 1000, d, ray))
     out.append(f'<path d="M{sd.num(wx)} {sd.num(float(Y(wr)))}V{sd.num(wz)}" stroke="{t["status"]["danger"] if not r["clear"] else t["label"]}" '
@@ -229,11 +229,11 @@ def draw(r: dict, *, brand: str | None = None, title: str | None = None, names=(
         c, s_ = t["status"]["danger"], 1.4
         out.append(f'<path d="M{sd.num(wx - s_)} {sd.num(wz - s_)}l{sd.num(2 * s_)} {sd.num(2 * s_)}M{sd.num(wx + s_)} {sd.num(wz - s_)}l{sd.num(-2 * s_)} {sd.num(2 * s_)}" '
                    f'stroke="{c}" stroke-width="0.7" data-role="obstruction"/>')
-        msg = f"Obstruction: the ground is {r['obstruction_height_m']:.1f} m above the ray, {w['distance_m'] / 1000:.2f} km from {na}"
+        msg = f"Obstruction: the ground is {r['obstruction_height_m']:.1f} m above the ray, {r.get('least', w)['distance_m'] / 1000:.2f} km from {na}"
     else:
         c = t["label"]
         out.append(f'<path d="{sd.symbol_path("diamond", wx, wz, 2.4)}" fill="{t["background"]}" stroke="{c}" stroke-width="0.4" data-role="least-clearance"/>')
-        msg = f"Least clearance: {r['min_clearance_m']:.1f} m, {w['distance_m'] / 1000:.2f} km from {na}"
+        msg = f"Least clearance: {r['min_clearance_m']:.1f} m, {r.get('least', w)['distance_m'] / 1000:.2f} km from {na}"
     lw = tm.width_mm(msg, fs["label"], 600, tnum=True)
     top_y = min(wz, float(Y(wr)))
     cands = []

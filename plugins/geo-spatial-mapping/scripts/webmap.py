@@ -1463,7 +1463,7 @@ WORDMARKS = {"ref.basemap-provider.mapbox": {"css": "https://api.mapbox.com/mapb
 
 
 def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: bool, time_on: bool, compare_on: bool, three_d: bool = False,
-                  story: bool = False, live_vector: list[str] | None = None) -> tuple[str, str]:
+                  story: bool = False, live_vector: list[str] | None = None, links: list[str] | None = None) -> tuple[str, str]:
     """(engine, why) for webmap.engine (auto, leaflet, maplibre)."""
     reasons = []
     if live_vector:
@@ -1482,6 +1482,10 @@ def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: b
         reasons.append("the time slider is on")
     if compare_on:
         reasons.append("the swipe compare is on")
+    if links:
+        # 5.25.2 (run 15, i044.17): a small page with a line-of-sight layer was built with Leaflet, which carries no profile charts, so the
+        # link's popup said only its verdict; the flat MapLibre page gives each link its chart (said last, after the page's own reasons)
+        reasons.append(f"line-of-sight layer(s) {', '.join(links)} carry profile charts")
     if asked == "leaflet":
         return "leaflet", "webmap.engine is leaflet"
     if asked == "maplibre":
@@ -1489,6 +1493,26 @@ def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: b
     if reasons:
         return "maplibre", "auto: " + "; ".join(reasons)
     return "leaflet", f"auto: a small page ({features:,} features, no tiles, no time slider or compare)"
+
+
+def _los_links(plan) -> list[str]:
+    """The line layers made by the line_of_sight op that carry link names (a, b): their popups hold profile charts."""
+    import webmap_3d as w3
+    try:
+        return [l.id for l in plan.layers if l.kind == "line" and l.gdf is not None and "a" in l.gdf.columns and w3.los_op(l) is not None]
+    except Exception:  # noqa: BLE001 - an engine is still chosen without it
+        return []
+
+
+def _los_links_spec(spec: dict) -> list[str]:
+    """The preview's reading of _los_links: the layers whose last op, or last recorded op, is line_of_sight."""
+    out = []
+    for l in spec.get("layers") or []:
+        ops = [o for o in (l.get("ops") or []) if isinstance(o, dict)] or \
+              [o for o in ((l.get("provenance") or {}).get("ops") or []) if isinstance(o, dict)]
+        if ops and str(ops[-1].get("op", "")).lower() == "line_of_sight":
+            out.append(str(l.get("id")))
+    return out
 
 
 def page_units(spec_in: dict, wgs, plan=None) -> dict:
@@ -1669,6 +1693,8 @@ body{overflow:hidden}
 .gm-link-popup .maplibregl-popup-content{padding:8px 10px}
 .gm-link-pop strong{display:block;margin:0 26px 4px 0}
 .gm-profile{display:block;width:min(600px,84vw);height:auto}
+.gm-lg-profile{margin:10px 12px 4px}.gm-lg-profile h3{margin:0 0 4px;font-size:13px}.gm-lg-profile .gm-profile{width:100%;cursor:zoom-in}  /* 5.25.2 (run 15, item 44.19): the one link's chart under the legend */
+.gm-profile.gm-profile-big{position:fixed;z-index:60;left:50%;top:50%;transform:translate(-50%,-50%);width:min(960px,96vw);background:@@legend_bg@@;border:1px solid @@legend_frame@@;border-radius:6px;box-shadow:0 2px 16px @@frame@@;cursor:zoom-out}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @page{size:landscape;margin:10mm}@media print{
   html,body{height:auto;overflow:visible}
@@ -1682,7 +1708,8 @@ body{overflow:hidden}
 #gm-root{position:relative;width:100%;height:100vh;height:100dvh;background:@@water@@;font-family:Inter,system-ui,sans-serif}
 .gm-lg ul,#gm-layer-list,#gm-base-list{list-style:none;margin:0;padding:0}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
-.maplibregl-ctrl-bottom-left,.leaflet-bottom.leaflet-left{left:var(--gm-bl,8px)!important;bottom:8px!important}
+.maplibregl-ctrl-bottom-left,.leaflet-bottom.leaflet-left{left:var(--gm-bl,var(--gm-bl0,8px))!important;bottom:8px!important}
+#gm-root:has(#gm-brand){--gm-bl0:40px}  /* 5.25.2 (run 15, item 44.22): before the frame lays out the bottom row, the scale bar sat under the logo */
 .maplibregl-ctrl-bottom-left .maplibregl-ctrl,.leaflet-bottom.leaflet-left .leaflet-control{margin:0!important;float:none}
 #gm-story-print{display:none}
 """
@@ -2042,7 +2069,8 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     vector_base = any(b["mode"] in ("vector", "vector-file") for b in base_defs)
     live_mvt = [d["id"] for d in live_defs if d["live"] == "mvt"]
     engine, engine_why = choose_engine(cfg["engine"], features=payload_features, tiled=tiled_candidates, vector_base=vector_base,
-                                       time_on=bool(time_cfg), compare_on=bool(compare_cfg), three_d=bool(s3), story=bool(cfg["story"]), live_vector=live_mvt)
+                                       time_on=bool(time_cfg), compare_on=bool(compare_cfg), three_d=bool(s3), story=bool(cfg["story"]), live_vector=live_mvt,
+                                       links=_los_links(plan))
     if engine == "maplibre":
         why_not = wml.available()
         if why_not:
@@ -3137,7 +3165,7 @@ def preview(spec_path, env=None) -> dict:
     s3 = w3.settings(spec)
     n_ch = len(((cfg["story"] or {}).get("chapters") or []))
     engine, why = choose_engine(cfg["engine"], features=feats, tiled=big, vector_base=vector_base, time_on=bool(cfg["time"]) and ctl["time_slider"],
-                                compare_on=bool(cfg["compare"]) and ctl["compare"], three_d=bool(s3), story=bool(n_ch))
+                                compare_on=bool(cfg["compare"]) and ctl["compare"], three_d=bool(s3), story=bool(n_ch), links=_los_links_spec(spec))
     per = 70 if (engine == "leaflet" or not big) else 40
     page_mb = (1.6 if engine == "leaflet" else 2.8) + feats * per / 1048576 + (0.4 if feats > 20000 else 0)
     if s3 and engine == "maplibre":                  # M15: terrain tiles (capped), profile charts; a print picture per story chapter

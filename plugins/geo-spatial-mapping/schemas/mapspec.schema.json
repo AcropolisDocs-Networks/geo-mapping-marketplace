@@ -3663,7 +3663,8 @@
             "vertex_names": {},
             "high_point": {},
             "high_name": {},
-            "straight": {}
+            "straight": {},
+            "los": {"description": "5.25.2: the link's ray and first Fresnel zone over the ground: auto (from a line_of_sight link's fields), false, or {h_a_m, h_b_m, freq_ghz, k}"}
           }
         },
         "marks": {

@@ -310,9 +310,91 @@ def cache_root() -> Path:
     return gc.outputs_dir() / "cache" / "tnm"
 
 
+BUCKET = "https://prd-tnm.s3.amazonaws.com/"
+DEM1M_PREFIX = "StagedProducts/Elevation/1m/Projects/"
+_ABBR = {"Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA", "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE",
+         "District of Columbia": "DC", "Florida": "FL", "Georgia": "GA", "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA",
+         "Kansas": "KS", "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD", "Massachusetts": "MA", "Michigan": "MI",
+         "Minnesota": "MN", "Mississippi": "MS", "Missouri": "MO", "Montana": "MT", "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH",
+         "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH", "Oklahoma": "OK",
+         "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX",
+         "Utah": "UT", "Vermont": "VT", "Virginia": "VA", "Washington": "WA", "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY",
+         "Puerto Rico": "PR"}
+
+
+def _bucket_list(prefix: str, http=None, delimiter: str | None = None) -> tuple[list[str], list[tuple[str, str]]]:
+    """The bucket's listing under a prefix: ([sub-prefixes], [(key, last modified)]), every page."""
+    import urllib.parse as up
+    h, prefixes, keys, token = _http(http), [], [], None
+    for _ in range(50):
+        q = {"list-type": "2", "prefix": prefix}
+        if delimiter:
+            q["delimiter"] = delimiter
+        if token:
+            q["continuation-token"] = token
+        r = h.get(BUCKET + "?" + up.urlencode(q), expect="any")
+        t = r.content.decode("utf-8", "replace") if isinstance(r.content, bytes) else str(r.content)
+        prefixes += re.findall(r"<CommonPrefixes><Prefix>([^<]+)</Prefix>", t)
+        keys += re.findall(r"<Key>([^<]+)</Key>.*?<LastModified>([^<]+)</LastModified>", t, flags=re.S)
+        m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", t)
+        if not m:
+            break
+        token = m.group(1)
+    return prefixes, keys
+
+
+def dem1m_tiles_from_bucket(bbox, http=None, states: list[str] | None = None) -> list[dict]:
+    """5.25.2 (run 15, i044.2): the 1 m tiles over the window, found from the public bucket's own listing when the products API does not answer.
+    A tile is named USGS_1M_<zone>_x<E/10 km>y<N/10 km, its top edge>_<project>.tif on a 10 km UTM grid; each project of the window's state(s)
+    is listed for the window's columns, and where two projects hold one tile the later file is read (as pick_raster does)."""
+    from pyproj import Transformer
+    b = _box(bbox)
+    zones = sorted({int((lon + 180) // 6) + 1 for lon in (b[0], b[2])})
+    if len(zones) != 1:
+        raise TNMError("the window crosses two UTM zones; the 1 m tiles are read inside one zone", gc.EXIT_REFUSED)
+    z = zones[0]
+    tr = Transformer.from_crs("EPSG:4326", f"EPSG:{26900 + z}", always_xy=True)
+    xs, ys = zip(*(tr.transform(x, y) for x in (b[0], b[2]) for y in (b[1], b[3])))
+    cols = range(int(min(xs) // 10000), int(max(xs) // 10000) + 1)
+    rows = range(int(min(ys) // 10000) + 1, int(max(ys) // 10000) + 2)          # a tile's name carries its top edge
+    abbr = sorted({_ABBR[n] for n in (states if states is not None else (states_over(b) or [])) if n in _ABBR})
+    if not abbr:
+        raise TNMError("the window's state could not be told, so the bucket's projects could not be listed", gc.EXIT_REFUSED)
+    best: dict = {}
+    for a in abbr:
+        projects, _ = _bucket_list(DEM1M_PREFIX + a + "_", http, delimiter="/")
+        for proj in projects:
+            for c in cols:
+                _, keys = _bucket_list(f"{proj}TIFF/USGS_1M_{z}_x{c}y", http)
+                for key, mod in keys:
+                    m = re.search(rf"USGS_1M_{z}_x(\d+)y(\d+)_", key)
+                    if not m or not key.endswith(".tif") or int(m.group(2)) not in rows:
+                        continue
+                    t = (int(m.group(1)), int(m.group(2)))
+                    if t not in best or mod > best[t]["published"]:
+                        best[t] = {"title": Path(key).stem, "url": BUCKET + key, "bytes": 0, "format": "GeoTIFF", "published": mod[:10],
+                                   "updated": mod[:10], "extent": None, "box": None, "found_by": "bucket listing"}
+    return [best[k] for k in sorted(best)]
+
+
 def tiles_for(block: dict, bbox, http=None) -> list[tuple[str, str]]:
     """For raster_fetch.cog_tiles: [(tile name, url)] of the GeoTIFF tiles over the window."""
-    p = plan(block, bbox, http)
+    s = spec_of(block)
+    if s.get("dataset") == DATASETS["dem-1m"]["dataset"]:
+        try:
+            p = plan(block, bbox, http)
+        except TNMError as ex:                   # 5.25.2 (run 15, i044.2): the products API down or out of reach; the bucket still answers
+            try:
+                take = dem1m_tiles_from_bucket(bbox, http)
+            except TNMError:
+                raise
+            except Exception:  # noqa: BLE001 - the bucket out of reach too: the products API's own refusal is the one to say
+                raise ex from None
+            if not take:
+                raise TNMError(f"{ex}; the bucket's listing holds no 1 m tile over this window either", gc.EXIT_REFUSED) from None
+            return [(Path(i["url"]).stem, i["url"]) for i in take]
+    else:
+        p = plan(block, bbox, http)
     if p["refusal"]:
         raise TNMError(p["refusal"], gc.EXIT_REFUSED)
     for i in p["take"]:

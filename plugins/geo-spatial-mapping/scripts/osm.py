@@ -474,8 +474,8 @@ def counts_rows(doc: dict) -> list[dict]:
 
 
 _ID_COLS = ("osm_id", "@osmId", "id", "osm_element_id")
-_TIME_COLS = ("valid_from", "@validFrom", "contrib_timestamp", "timestamp", "@timestamp", "changeset_timestamp")
-_TO_COLS = ("valid_to", "@validTo")
+_TIME_COLS = ("edit_timestamp", "valid_from", "@validFrom", "contrib_timestamp", "timestamp", "@timestamp", "changeset_timestamp")
+_TO_COLS = ("valid_to_timestamp", "valid_to", "@validTo")
 _TYPE_COLS = ("contrib_type", "contribution_type", "@contributionTypes", "contrib_types")
 
 
@@ -578,7 +578,11 @@ def history(op: str, osm_filter: str, *, bbox=None, polygon=None, time_: str, ou
     else:
         feats = []
         for b in area:
-            body = {"filter": osm_filter, "aoi": b, "time": time_v2(time_, False), "clip": False}
+            # 5.25.2 (item 40 rebuild): v2's contributions extraction takes no `clip` (it never clips; 422 "extra_forbidden"); features
+            # extraction does, and keeps whole shapes as before
+            body = {"filter": osm_filter, "aoi": b, "time": time_v2(time_, False)}
+            if op == "snapshot":
+                body["clip"] = False
             feats += parquet_features(_ohsome(h, op, body, sleep))
         if op == "snapshot":
             t1 = str(time_v2(time_, False)) if not isinstance(time_v2(time_, False), dict) else time_v2(time_, False)["end"]

@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-15
+
+- `ref.basemap-provider.usgs-topo` rev 5: provider.getmap (5.25.2, run 15, i044.8): the no-bulk tile cap (6 tiles) held a print of a Phoenix valley hop to zoom 10, about 41 dpi on paper; the same map is now asked of the service's own WMS (USGSTopo MapServer WMSServer, layer 0, EPSG:3857) as one picture at the paper's size. When that request fails the capped tiles are still drawn, with a warning.
+- `ref.infrastructure.us.tower.microwave` rev 3: A fetch route (5.25.2, run 15 item 44.1): the weekly file comes through ref_fetch (route fcc-uls), so the data server fetches it; before this the entry was user-supplied with no MCP route.
+
 ## 2026-12-14
 
 - `ref.public-service.world.osm.ohsome` rev 2: v1 at api.ohsome.org was shut down on 2026-11-30 (a 301 to the v2 migration guide, run 14 item 40). Moved to v2 at api.heigit.org/ohsome-api/v2 with a HeiGIT key.

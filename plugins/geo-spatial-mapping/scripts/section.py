@@ -219,6 +219,7 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     ok = np.isfinite(z)
     D = prof["length_m"]
     notes: list[str] = []
+    small_pt = max(label_pt - 2, 6.0)      # 5.25.2 (run 15, i044.12): the axis and height figures printed at 5 pt, under the 6 pt floor of a print map
     pad, title_h, sub_h, axis_h = 3.0, label_pt * 1.25 * PT + 1.6, (label_pt - 1) * 1.25 * PT + 1.2, 6.0
     vnames = vertex_names(cfg, prof)
     if vnames:
@@ -226,6 +227,16 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     plot_w = w_mm - 2 * pad - 9.0                      # 9 mm at the left for the height ticks
     k = plot_w / D                                     # mm per metre, both ways at true scale
     zmin, zmax = float(np.nanmin(z)), float(np.nanmax(z))
+    los = prof.get("los")
+    ray_z = f1 = None
+    if los and ok[0] and ok[-1]:
+        import terrain as te_
+        za, zb = z[0] + los["h_a_m"], z[-1] + los["h_b_m"]
+        # the ray drawn over the ground as drawn: the earth's bulge is taken off the ray, so the gap between them is the clearance
+        ray_z = za + (zb - za) * d / D - te_.curvature_drop_m(d, D, los["k"])
+        if los.get("freq_ghz"):
+            f1 = np.array([te_.fresnel_radius_m(x, D - x, float(los["freq_ghz"])) for x in d])
+        zmax = max(zmax, float(np.nanmax(ray_z + (f1 if f1 is not None else 0))))
     if sh is not None:
         zmax = max(zmax, float(np.nanmax(np.where(ok, np.minimum(sh, zmax + (zmax - zmin)), np.nan))))
     step_z = _nice_step(max(zmax - zmin, 1.0), 3)
@@ -241,7 +252,7 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     plot_h = min(MAX_PLOT_H_MM, true_h * ve)
     if true_h * ve > MAX_PLOT_H_MM:
         notes.append(f"section: the box is held to {MAX_PLOT_H_MM:g} mm high; a shorter cut or a wider box (w_mm) shows it at true scale")
-    min_gap = (label_pt - 2) * PT * 1.6                  # 5.5.0: height labels never overprint ("2,000 -2,000 -4,000")
+    min_gap = (small_pt) * PT * 1.6                  # 5.5.0: height labels never overprint ("2,000 -2,000 -4,000")
     while plot_h / max(1.0, (top - base) / step_z) < min_gap and step_z < (top - base):
         step_z *= 2
         base = math.floor(zmin / step_z) * step_z
@@ -323,25 +334,38 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
         prof["shadow_share"] = share
     else:
         out.append(f'<path d="{ground}" fill="{neutral[min(2, len(neutral) - 1)]}" stroke="{seq[-1]}" stroke-width="0.4" stroke-linejoin="round"/>')
+    if ray_z is not None:
+        if f1 is not None:
+            up = " L".join(f"{sd.num(X(d[q]))} {sd.num(Y(ray_z[q] + f1[q]))}" for q in range(len(d)))
+            dn = " L".join(f"{sd.num(X(d[q]))} {sd.num(Y(ray_z[q] - f1[q]))}" for q in range(len(d) - 1, -1, -1))
+            out.append(f'<path d="M{up} L{dn} Z" fill="{seq[0]}" fill-opacity="0.35" stroke="{seq[2] if len(seq) > 2 else ray_c}" stroke-width="0.2" '
+                       f'stroke-dasharray="1.0 0.6" data-role="fresnel"/>')
+        out.append(f'<path d="M{" L".join(f"{sd.num(X(d[q]))} {sd.num(Y(ray_z[q]))}" for q in range(len(d)))}" fill="none" stroke="{ray_c}" '
+                   f'stroke-width="0.45" data-role="ray"/>')
+        for q, hh in ((0, los["h_a_m"]), (len(d) - 1, los["h_b_m"])):
+            out.append(f'<path d="M{sd.num(X(d[q]))} {sd.num(Y(z[q]))} L{sd.num(X(d[q]))} {sd.num(Y(z[q] + hh))}" stroke="{ink}" stroke-width="0.5" data-role="mast"/>')
+        key = "Ray" + (f" and first Fresnel zone at {float(los['freq_ghz']):g} GHz" if f1 is not None else "") + f", masts {los['h_a_m']:g} m and {los['h_b_m']:g} m"
+        out.append(sd.text(X(D) - 1.0, y_top + small_pt * PT + 0.6, key, small_pt, ink, anchor="end", halo=bg, halo_w=0.6, extra=' data-role="los-key"'))
+        notes.append(f"section: the link's ray and {'first Fresnel zone' if f1 is not None else 'masts'} drawn over the ground (k = {los['k']:.3g})")
     # height ticks at the left, distance ticks under the ground
     zt = base
     while zt <= top + 1e-6:
         y = Y(zt)
         out.append(f'<path d="M{sd.num(x0 - 1.0)} {sd.num(y)}h1" stroke="{ink}" stroke-width="0.15"/>')
-        out.append(sd.text(x0 - 1.6, y + (label_pt - 2) * PT * 0.35, f"{zt:,.0f}", label_pt - 2, ink, anchor="end", num_cls=True))
+        out.append(sd.text(x0 - 1.6, y + (small_pt) * PT * 0.35, f"{zt:,.0f}", small_pt, ink, anchor="end", num_cls=True))
         zt += step_z
-    out.append(sd.text(x0 - 1.6, y_top - 1.0, "m", label_pt - 2, ink, anchor="end"))
+    out.append(sd.text(x0 - 1.6, y_top - 1.0, "m", small_pt, ink, anchor="end"))
     step_d = _nice_step(D / 1000.0, 4) * 1000.0
     dd = 0.0
     while dd <= D + 1e-6:
         x = X(dd)
         out.append(f'<path d="M{sd.num(x)} {sd.num(y_base)}v1" stroke="{ink}" stroke-width="0.15"/>')
-        out.append(sd.text(x, y_base + 1.2 + (label_pt - 2) * PT, f"{dd / 1000:g}" + (" km" if dd + step_d > D else ""), label_pt - 2, ink, anchor="middle", num_cls=True))
+        out.append(sd.text(x, y_base + 1.2 + (small_pt) * PT, f"{dd / 1000:g}" + (" km" if dd + step_d > D else ""), small_pt, ink, anchor="middle", num_cls=True))
         dd += step_d
     for va in (prof.get("vertex_at") or [])[1:-1]:      # 5.5.0: where the line bends, a tick on the ground's base
         out.append(f'<path d="M{sd.num(X(va))} {sd.num(y_base)}v-1.6" stroke="{ink}" stroke-width="0.25" stroke-dasharray="0.4 0.3"/>')
     if vnames:                                          # 5.22.0 (run day 8, item 24): the bends and ends named under the distance axis
-        row_y = y_base + 1.2 + (label_pt - 2) * PT + 1.0 + (label_pt - 1) * PT
+        row_y = y_base + 1.2 + (small_pt) * PT + 1.0 + (label_pt - 1) * PT
         svg_v, vnotes = vertex_row(vnames, X, x0, X(D), row_y, label_pt - 1, ink, bg)
         out.append(svg_v)
         notes += vnotes
@@ -477,6 +501,32 @@ def endpoints(cfg: dict, plan) -> tuple[tuple, tuple]:
     return v[0], v[-1]
 
 
+def los_of(plan, cfg: dict) -> dict | None:
+    """5.25.2 (run 15, i044.14): a cut along a link the line_of_sight op made carries the link's ray: {h_a_m, h_b_m, freq_ghz, k}, from
+    elements.section.los (a block, or false) or else from the link's own fields. A cold read of a hop map said the section showed the ground
+    but neither the ray nor the Fresnel zone the title claimed clear."""
+    v = cfg.get("los", "auto")
+    if v is False or v == "off":
+        return None
+    if isinstance(v, dict):
+        return {"h_a_m": float(v.get("h_a_m", 30)), "h_b_m": float(v.get("h_b_m", 30)), "freq_ghz": v.get("freq_ghz"), "k": float(v.get("k", 4 / 3))}
+    line = cfg.get("line")
+    if not (isinstance(line, dict) and line.get("layer")):
+        return None
+    lyr = next((l for l in plan.layers if l.id == line["layer"]), None)
+    if lyr is None or lyr.gdf is None or len(lyr.gdf) != 1 or not {"h_a_m", "h_b_m"} <= set(lyr.gdf.columns):
+        return None
+    r = lyr.gdf.iloc[0]
+    try:
+        f = r.get("freq_ghz")
+        f = float(f) if f is not None and f == f else None
+        kf = r.get("k_factor")
+        kf = float(kf) if kf is not None and kf == kf else 4 / 3
+        return {"h_a_m": float(r["h_a_m"]), "h_b_m": float(r["h_b_m"]), "freq_ghz": f, "k": kf}
+    except (TypeError, ValueError):
+        return None
+
+
 def for_map(plan, cfg: dict, map_w_mm: float | None = None) -> dict:
     """Everything the render needs from elements.section: {figure: a place_figures item, line: (a, b), ends, notes}. The DEM is the section's
     own (cfg.dem, beside the MapSpec) or the hillshade's; the sun the hillshade's one sun (sun: auto), the one given, or none."""
@@ -499,6 +549,7 @@ def for_map(plan, cfg: dict, map_w_mm: float | None = None) -> dict:
         sun = {"azimuth": relief["sun"]["azimuth"], "altitude": relief["sun"]["altitude"]}
     prof = compute(dem, a, b, sun, verts=verts)
     prof["a"], prof["b"], prof["verts"] = a, b, verts
+    prof["los"] = los_of(plan, cfg)
     # 5.24.2 (run 11, item 31.14): the box was 120 mm whatever the page, small and flat on a portrait letter map; with no w_mm it takes most
     # of the map's width (map_w_mm, given by the render)
     w_def = 120.0 if not map_w_mm else max(120.0, min(0.86 * float(map_w_mm), 220.0))

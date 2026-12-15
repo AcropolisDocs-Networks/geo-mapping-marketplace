@@ -1471,7 +1471,8 @@ def op_line_of_sight(gdf, p: dict, ctx: Ctx) -> OpResult:
                      "obstruction_at_m": None if r["obstruction_distance_m"] is None else round(r["obstruction_distance_m"], 0),
                      "required_h_a_m": r["required_h_a_m"], "fresnel_ok": r.get("fresnel_ok"),
                      "fresnel_ratio": None if r.get("fresnel_clearance_ratio") is None else round(r["fresnel_clearance_ratio"], 3),
-                     "verdict": te.verdict_line(r), "geometry": LineString([(pa.x, pa.y), (pb.x, pb.y)])})
+                     "verdict": te.verdict_line(r), "freq_ghz": f, "k_factor": k,      # 5.25.2 (run 15, i044.14): the section draws the ray from these
+                     "geometry": LineString([(pa.x, pa.y), (pb.x, pb.y)])})
     out = gpd.GeoDataFrame(rows, geometry="geometry", crs=WGS84).to_crs(gdf.crs)
     res = te.dem_resolution_m(dem)
     n_clear = int(sum(1 for r in rows if r["clear"]))

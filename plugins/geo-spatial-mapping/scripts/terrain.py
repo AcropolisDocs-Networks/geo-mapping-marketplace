@@ -146,7 +146,8 @@ def _los_eval(d, z, D, h_a, h_b, k_factor, freq_ghz):
     else:
         worst_i = int(np.argmin(clear[inner])) + (1 if len(d) > 2 else 0)
     obstructed = bool(np.any(clear[inner] < 0))
-    return {"z_eff": z_eff, "ray": ray, "clear": clear, "f1": f1, "worst_i": worst_i, "obstructed": obstructed,
+    least_i = int(np.argmin(clear[inner])) + (1 if len(d) > 2 else 0)      # 5.25.2 (run 15, i044.4): where the ray is closest to the ground
+    return {"z_eff": z_eff, "ray": ray, "clear": clear, "f1": f1, "worst_i": worst_i, "least_i": least_i, "obstructed": obstructed,
             "min_clear": float(clear[inner].min()), "min_ratio": float((clear[inner] / f1[inner]).min()) if f1 is not None else None}
 
 
@@ -193,7 +194,10 @@ def line_of_sight(dem_path, a_lonlat, b_lonlat, h_a_m: float = 0.0, h_b_m: float
            "clear": not e["obstructed"], "verdict": "obstructed" if e["obstructed"] else "clear",
            "worst": {"distance_m": float(d[i]), "terrain_m": float(z[i]), "terrain_effective_m": float(e["z_eff"][i]), "ray_m": float(e["ray"][i]),
                      "clearance_m": float(e["clear"][i]), "lon": pts[i][0], "lat": pts[i][1]},
-           "obstruction_distance_m": float(d[i]) if e["obstructed"] else None, "obstruction_height_m": float(-e["min_clear"]) if e["obstructed"] else 0.0,
+           # 5.25.2 (run 15, i044.4): the least clearance and the obstruction are said where they are, not at the tightest Fresnel point
+           "least": {"distance_m": float(d[e["least_i"]]), "clearance_m": float(e["clear"][e["least_i"]]), "terrain_m": float(z[e["least_i"]]),
+                     "lon": pts[e["least_i"]][0], "lat": pts[e["least_i"]][1]},
+           "obstruction_distance_m": float(d[e["least_i"]]) if e["obstructed"] else None, "obstruction_height_m": float(-e["min_clear"]) if e["obstructed"] else 0.0,
            "min_clearance_m": e["min_clear"], "curvature_bulge_mid_m": float(curvature_drop_m(D / 2.0, D, k_factor)),
            "samples": n, "spacing_m": float(D / (n - 1)), "nodata_samples_bridged": nd, "dem": str(dem_path), "dem_resolution_m": res,
            "elevation_a_m": float(z[0]), "elevation_b_m": float(z[-1]),
@@ -213,7 +217,7 @@ def line_of_sight(dem_path, a_lonlat, b_lonlat, h_a_m: float = 0.0, h_b_m: float
 def verdict_line(r: dict) -> str:
     km = r["length_m"] / 1000.0
     if r["clear"]:
-        s = f"CLEAR: {km:.2f} km, minimum clearance {r['min_clearance_m']:.1f} m above the terrain at {r['worst']['distance_m'] / 1000:.2f} km (k = {r['k_factor']:.3g})"
+        s = f"CLEAR: {km:.2f} km, minimum clearance {r['min_clearance_m']:.1f} m above the terrain at {r.get('least', r['worst'])['distance_m'] / 1000:.2f} km (k = {r['k_factor']:.3g})"
     else:
         s = (f"OBSTRUCTED: terrain at {r['worst']['distance_m'] / 1000:.2f} km of {km:.2f} km rises {r['obstruction_height_m']:.1f} m above the ray; "
              f"{'an antenna of ' + format(r['required_h_a_m'], '.1f') + ' m at A clears it' if r['required_h_a_m'] is not None else 'no antenna height up to 1,000 m at A clears it'}"
@@ -641,6 +645,12 @@ def main(argv=None) -> int:
     except rio.RasterError as e:
         print(str(e), file=sys.stderr)
         return gc.EXIT_RUNTIME
+    except BrokenPipeError:                 # 5.25.2 (run 15, trace F-7): the reader closed the pipe (| head); the files are already written
+        try:
+            sys.stdout.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return gc.EXIT_OK
     except Exception as e:  # noqa: BLE001
         import ogc_http as oh
         if isinstance(e, oh.ServiceError):

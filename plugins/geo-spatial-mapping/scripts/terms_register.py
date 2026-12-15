@@ -139,9 +139,17 @@ def _lic_of(rec: dict, entry: dict | None) -> dict:
     cls = str(lic.get("class") or rec.get("license") or "unknown")
     return {"name": rec.get("license") if rec.get("license") not in (None, "", cls) else (lic.get("name") or cls), "class": cls,
             "url": rec.get("license_url") or lic.get("url"), "redistribute_ok": lic.get("redistribute_ok"), "commercial_ok": lic.get("commercial_ok"),
-            "attribution": rec.get("attribution_text") or lic.get("attribution_text"), "note": lic.get("note"),
+            "attribution": rec.get("attribution_text") or lic.get("attribution_text") or _inherited(rec), "note": lic.get("note"),
             "terms_accepted": lic.get("terms_accepted"), "per_feature": rec.get("per_feature_licences") or [],
             "acknowledged": lic.get("acknowledged"), "asks": bool(((entry or {}).get("license") or {}).get("acknowledgment"))}
+
+
+def _inherited(rec: dict) -> str | None:
+    """5.25.2 (run 15, item 44.25): the wording of the entry a record was made from, as the footer prints it (provenance.inherited_attribution)."""
+    if entry_index().get(rec.get("library_ref")):
+        return None
+    import provenance as pv
+    return pv.inherited_attribution({"license": rec.get("license"), "derived_from": rec.get("derived_from")})
 
 
 def _is_sa(lic: dict) -> bool:

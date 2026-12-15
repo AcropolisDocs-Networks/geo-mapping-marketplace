@@ -226,6 +226,12 @@ def spec_extent(spec_path, inset: str | None = None):
             # every layer (a 4 GB structures file) before a tile was counted. One point inside the frame stands in for them.
             s["layers"] = [{"id": "frame_stand_in", "source": {"type": "file", "path": stand_in}, "role": "points"}]
             s.pop("story", None)
+            # 5.25.2 (run 15, i044.7): what names a layer goes with the layers; a map with labels on a layer was refused by the plan
+            # (MAP-SPEC-003 "a label refers to layer 'hop_ends', which does not exist") before a tile was counted
+            s.pop("labels", None)
+            els = s.get("elements") or {}
+            for k in [k for k, v in els.items() if isinstance(v, dict) and _names_layer(v)]:
+                els.pop(k, None)
     plan = mp.prepare(str(spec_path), spec_edit=edit)
     win = mp.plan_visible_pad(plan)
     if own and plan.crs != "EPSG:3857":
@@ -289,6 +295,15 @@ def _key_is_paid(entry: dict | None) -> bool:
         return bool(block) and cr.plan_of(block.get("name")) == "paid"
     except Exception:  # noqa: BLE001 - no credential folder here: no paid key
         return False
+
+
+def _names_layer(block) -> bool:
+    """An element block that refers to a layer ({line: {layer: route}}, {layer: x}): it cannot stand without the map's layers."""
+    if isinstance(block, dict):
+        return "layer" in block or any(_names_layer(v) for v in block.values())
+    if isinstance(block, list):
+        return any(_names_layer(v) for v in block)
+    return False
 
 
 def plan_render(spec_path, provider: str | None = None, *, tier: str = "T1", max_tiles: int | None = None, zoom: int | None = None, source: str | None = None,
@@ -660,10 +675,15 @@ def render(spec_path, provider: str | None = None, *, tier: str = "T1", max_tile
     if not p["ok"]:
         return {"ok": False, "findings": p["findings"]}
     pl, fs = p["plan"], list(p["findings"])
+    img = None
     if pl.get("getmap"):
         img, bb, err = render_getmap(pl, http)
-        if img is None:
+        if img is None and not pl.get("tiles"):
             return {"ok": False, "findings": fs + [finding("MAP-WEB-011", "BLOCK", f"the one-picture request failed ({err}); no composite was written")]}
+        if img is None:
+            # 5.25.2 (run 15, i044.8): the one picture failed, the capped tiles still serve: the map gets its softer background, and says so
+            fs.append(finding("MAP-WEB-011", "WARN", f"the one-picture request failed ({err}); the background was made from the capped tiles instead"))
+    if pl.get("getmap") and img is not None:
         return write_composite(pl, fs, img, tier, outroot, {"tiles": 0, "fetched": 1, "from_cache": 0, "missing": [], "bbox_3857": bb, "requests": 1,
                                                           "getmap": {k: v for k, v in pl["getmap"].items() if k != "params"}})
     if pl["kind"] == "mbtiles":

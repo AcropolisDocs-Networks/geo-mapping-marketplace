@@ -934,11 +934,14 @@ FRAME_CSS = """
   .gm-dot{width:44px;height:44px}.gm-dot::before{left:18px;top:18px}
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
-  .gm-ph .gm-logo,.gm-ph p,#gm-collapse{display:none}
+  .gm-ph .gm-logo,.gm-ph .gm-tagline,#gm-collapse{display:none}
+  .gm-ph #gm-subtitle{font-size:12px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}  /* 5.25.2 (run 15, item 44.18): the subtitle on a phone */
+  #gm-banners{top:auto;bottom:40px;left:12px;transform:none;width:calc(100% - 76px)}  /* 5.25.2 (item 44.18): off the legend chip and the zoom rail */
   .gm-ph h1{font-size:15px;-webkit-line-clamp:2}
   .gm-pfoot .gm-dock .gm-speed{display:none}
   .gm-pfoot #gm-time-label{min-width:0;font-size:12px}
-  .gm-ph-t{display:flex;align-items:center;gap:6px;min-width:0}
+  .gm-ph-t{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:6px;min-width:0}
+  .gm-ph-t h1,.gm-ph-t #gm-subtitle{grid-column:2}  /* 5.25.2 (item 44.18): the subtitle under the title, beside the brand mark */
   .gm-pfoot{flex-wrap:wrap;row-gap:6px;padding:6px 10px}
   .gm-pfoot .gm-dock{order:-1;flex:1 1 100%;height:44px}
   .gm-brand-sheet{display:inline-flex;height:24px;margin-right:4px}
