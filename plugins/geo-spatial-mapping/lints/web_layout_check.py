@@ -207,7 +207,7 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                     if out_dir and screenshots:
                         shot = f"layout_{size}_{state.replace(' ', '-')}.png"
                         pg.screenshot(path=str(out_dir / shot))
-                    states.append({"state": state, "boxes": m["boxes"], "map_share": m.get("map_share"), "screenshot": shot})
+                    states.append({"state": state, "boxes": m["boxes"], "map_share": m.get("map_share"), "targets": m.get("targets") or [], "screenshot": shot})
                 has_panel = pg.evaluate("!!document.getElementById('gm-panel')")
                 if touch:
                     snap("sheet peek")

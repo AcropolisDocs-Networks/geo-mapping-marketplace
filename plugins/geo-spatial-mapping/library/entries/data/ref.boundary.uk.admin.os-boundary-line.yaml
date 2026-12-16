@@ -1,6 +1,6 @@
 id: ref.boundary.uk.admin.os-boundary-line
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: 'Boundary-Line: administrative and electoral boundaries of Great Britain (Ordnance Survey)'
 summary: 'Every administrative and electoral boundary of Great Britain in one GeoPackage: counties, districts and unitary authorities, wards, parishes, Westminster and devolved constituencies, regions, and ceremonial and historic counties.'
@@ -30,13 +30,20 @@ join:
   note: 'The ONS GSS code of the area (E09000001); Name holds its name.'
 crs: EPSG:27700
 delivery:
-  mode: user-supplied
-  format: Zip of the national file (EPSG:27700)
+  mode: fetch
+  route: os-downloads
+  os_product: BoundaryLine
+  os_format: GeoPackage
+  os_area: GB
+  format: Zip of the national GeoPackage (EPSG:27700)
   geometry: polygon
   size_mb: 807.7
   layer: district_borough_unitary
   layers: [district_borough_unitary, district_borough_unitary_ward, county, county_electoral_division, unitary_electoral_division, parish, community_ward, westminster_const, scotland_and_wales_const, scotland_and_wales_region, greater_london_const, english_region, country_region, polling_districts_england, boundary_line_ceremonial_counties, boundary_line_historic_counties, historic_european_region, high_water]
-  note: 'Too large for one fetch (the library takes 400 MB a file). Download the GeoPackage zip once from the address under source.url (the OS Downloads API, no key), keep the zip as it is, and read the map''s box from it: ref_fetch.py read ref.boundary.uk.admin.os-boundary-line <the zip> --bbox W,S,E,N [--layer NAME]. Only the box is read.'
+  note: 'Fetched into the project''s folder by byte ranges from the OS Downloads API (no key): ref_fetch.py fetch ref.boundary.uk.admin.os-boundary-line
+    (or the data server''s ref_fetch) reads a bounded part each call and the next call continues; the publisher''s MD5 is checked at the end. About 800 MB,
+    once. A MapSpec layer (source: {type: ref, id: ref.boundary.uk.admin.os-boundary-line, layer: NAME}) then reads the map''s own window from the kept
+    zip, and ref_fetch.py read ref.boundary.uk.admin.os-boundary-line --bbox=W,S,E,N [--layer NAME] cuts a box to a file.'
 source:
   publisher: Ordnance Survey
   product: Boundary-Line (2026-10)
@@ -65,3 +72,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.6). '
+  - rev: 2
+    date: '2026-12-16'
+    note: 'Fetched by the OS Downloads route (byte ranges, continued across calls) instead of user-supplied; a map layer reads its window (5.25.7, run 16 item 48.1).'

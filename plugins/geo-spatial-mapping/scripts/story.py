@@ -478,7 +478,9 @@ def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, en
                 run += [[round(t, 2), val], [round(t + hold, 2), val]]
         t += hold
         keys.append({"t": round(t, 2), **cam, "chapter": i, "ease": "hold", **({"layers": list(r["layers"])} if r.get("layers") is not None else {})})
-    tl = {"duration": round(t, 2), "story": lines, "keyframes": keys, "end_hold": float(end_hold), "poster": "last", "logo": True}
+    # 5.25.7 (run 16, item 48.24): the video opened on its last keyframe (poster: last) and so told the story's ending first; it opens on the
+    # first beat's view, the one the story starts from
+    tl = {"duration": round(t, 2), "story": lines, "keyframes": keys, "end_hold": float(end_hold), "poster": "first", "logo": True}
     made = [{"text": c["text"], "format": c["format"], "position": c["position"], "keys": run} for c, run in zip(counters or [], runs, strict=True) if run]
     if made:
         tl["counters"] = made

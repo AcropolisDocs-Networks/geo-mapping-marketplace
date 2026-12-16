@@ -110,6 +110,16 @@ themes:
     entries: [boundary.us.congressional.cb500k, boundary.us.state-legislative-upper.cb500k, boundary.us.state-legislative-lower.cb500k, boundary.us.school-unified.cb500k,
               boundary.us.school-elementary.cb500k, boundary.us.school-secondary.cb500k, boundary.us.voting-district.cb2020-500k]
     note: "State legislative, school and voting districts come one file a state; the layer names its state (source.variant, the 2-digit FIPS code). Voting districts are the 2020 snapshot."
+    # 5.25.7 (run 16, issue 47-13): "voting districts" and "legislative districts" were two needs with one list in one order (congressional first)
+    prefer:
+    - words: [voting district, voting districts, precinct, precincts, election precincts, wards, ward]
+      entries: [boundary.us.voting-district.cb2020-500k]
+    - words: [legislative district, legislative districts, state house, state senate, house district, house districts, senate district, senate districts, assembly district]
+      entries: ["boundary.us.state-legislative-*"]
+    - words: [congressional district, congressional districts, congress, us house]
+      entries: [boundary.us.congressional.cb500k]
+    - words: [school district, school districts]
+      entries: ["boundary.us.school-*"]
   boundaries-land:
     says: "Public, tribal, military and protected land"
     words: [tribal, reservation, public land, blm, national forest, park, parks, national park, protected, protected area, protected areas, protected land,
@@ -165,10 +175,16 @@ themes:
     note: "ESA WorldCover (10 m, 11 classes, worldwide, CC BY 4.0) is the land cover map; NLCD is the United States' own (30 m, 16 classes). Overture's ground is the map's background, not a classification."
   land-ground:
     says: "Land, ground and built-up areas"
-    words: [land, ground, urban area, built-up, green space, green spaces,
+    words: [land, ground, urban area, built-up, built-up area, built up area, urban extent, settlement extent, green space, green spaces,
             greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
     entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10,
               context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.uk.basemap.os-open-zoomstack, context.world.glaciers.ne50, context.world.playas.ne50]
+    # 5.25.7 (run 16, issue 48-6): "built-up areas" found no theme (the hyphen) and OS Open Built Up Areas came ninth after the ground layers
+    prefer:
+    - words: [built-up, built up, built-up area, built-up areas, built up areas, urban extent, urban extents, urban areas, settlement extents, towns and cities]
+      entries: [context.uk.built-up.os-open-built-up-areas, context.world.urban.ne10, context.world.ground.overture]
+    - words: [green space, green spaces, greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
+      entries: [context.uk.greenspace.os-open-greenspace]
   reference-lines:
     says: "Time zones, tropics, the equator and the date line"
     words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, date line, graticule]

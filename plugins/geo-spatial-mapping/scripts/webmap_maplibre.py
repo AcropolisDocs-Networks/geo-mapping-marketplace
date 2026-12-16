@@ -586,6 +586,14 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         if s.get("weight", 0) > 0:
             base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
                          "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}})
+        if label_field:
+            # 5.25.7 (run 16, issue 47-17): `labels: [{layer, field}]` on an area layer (district numbers) is drawn on the page as in print;
+            # 5.25.6 labelled point layers only
+            syms.append({"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "label"),
+                         "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
+                         "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter Regular"], "text-size": 12,
+                                    "symbol-placement": "point", "text-padding": 2, "text-optional": True},
+                         "paint": {"text-color": t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5}})
     elif d["kind"] == "line":
         # 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
         lw = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s["weight"])

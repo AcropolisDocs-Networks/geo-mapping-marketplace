@@ -88,6 +88,8 @@ SEARCH_PACKED_MAX = 500_000       # 1.0.0 (TODO M14): above it, packed (texts an
 TIME_STEPS = ("auto", "instant", "second", "minute", "hour", "day", "week", "month", "quarter", "year")   # 1.14.0: auto and the steps under a day
 
 
+WORLD_LON_SPAN = 300.0             # 5.25.7: a page box this wide in longitude is a world page
+WORLD_OPEN_LAT = (-58.0, 76.0)     # 5.25.7: the latitudes a world page opens on (no Antarctica, no Arctic swell)
 PERIOD_POINTS_UNCLUSTERED = 1500   # 5.21.7: a slider period with this many points or fewer is drawn as points, not clusters
 
 
@@ -1194,6 +1196,15 @@ def layer_style(plan, l) -> tuple[dict, dict]:
     return s, px
 
 
+def _layer_credit(l) -> str | None:
+    """A derived layer's own credit with its makers (credits.layer_credit), when its record says it was made from several sources; else None."""
+    import credits
+    src = str(((l.spec or {}).get("provenance") or {}).get("source") or "")
+    if not src.startswith("Derived (") or (l.entry or {}).get("id"):
+        return None
+    return credits.layer_credit(l)
+
+
 def source_note_lines(plan) -> list[str]:
     import credits                       # 5.24.0 (audit PAR-09): the one detailed writer, as the letter footer (map_render.source_lines)
     return credits.detailed(plan)
@@ -2010,7 +2021,8 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
              "searchable": l.role != "context" and bool(search_field and search_field in l.gdf.columns) and bool(cfd.requires(l, "search_index")),
              "downloadable": l.role != "context" and bool(cfd.requires(l, "page_download")) and redistribute, "context": l.role == "context",
              "slider": bool(ctl["opacity"]) and l.role != "context",
-             "credit": (((l.entry or {}).get("license") or {}).get("attribution_text") or (l.spec.get("provenance") or {}).get("attribution")   # 5.24.2 (28.19): a derived layer's inputs' credit
+             "credit": (((l.entry or {}).get("license") or {}).get("attribution_text") or _layer_credit(l)       # 5.25.7 (run 16, item 48.17): its makers too
+                        or (l.spec.get("provenance") or {}).get("attribution")   # 5.24.2 (28.19): a derived layer's inputs' credit
                         or (l.spec.get("provenance") or {}).get("source"))}
         if l.id in time_layers:
             d["time"] = True
@@ -2148,6 +2160,12 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         bbox, _grew = grow_to_data(bbox, plan)
         if _grew:
             plan.notes.append(_grew)
+    if bbox[2] - bbox[0] >= WORLD_LON_SPAN and (bbox[1] < WORLD_OPEN_LAT[0] or bbox[3] > WORLD_OPEN_LAT[1]) and not (iv.get("mode") == "bbox" and iv.get("bbox")):
+        # 5.25.7 (run 16, 46-10): a world page opened on -90..90 and Web Mercator drew Antarctica as large as Asia, the cities in a band
+        # across the middle; it opens on the inhabited latitudes (the reader can still pan south)
+        bbox = [bbox[0], max(bbox[1], WORLD_OPEN_LAT[0]), bbox[2], min(bbox[3], WORLD_OPEN_LAT[1])]
+        plan.notes.append(f"a world page opens on latitudes {WORLD_OPEN_LAT[0]:g} to {WORLD_OPEN_LAT[1]:g} (Web Mercator swells the poles); "
+                          "webmap.initial_view: {mode: bbox} sets another")
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", _policy.default_of("webmap.padding_pct") or 6))    # 5.24.0 (audit PS-12): the page's own room, stated in policy.yaml
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
     mb = [max(-180.0, bbox[0] - w), max(-85.0, bbox[1] - h), min(180.0, bbox[2] + w), min(85.0, bbox[3] + h)]
@@ -2280,7 +2298,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     elif names_stats.get("towns_note"):
         notes.append(names_stats.pop("towns_note"))
     feature_labels = [{"layer": l.id, "field": label_by_layer[l.id]} for l in plan.layers
-                      if l.kind == "point" and label_by_layer.get(l.id) and label_by_layer[l.id] in l.gdf.columns]
+                      if l.kind in ("point", "polygon") and label_by_layer.get(l.id) and label_by_layer[l.id] in l.gdf.columns]
     label_zoom = max(min_zoom, fit)
     # 5.24.3 (run day 12, i034.24, i036.54): a phone fits the same box two zoom levels further out, so a page whose labels started at the
     # desktop's fit zoom opened on a phone with dots and no names; a small labelled layer (the collision check keeps names apart) starts two
@@ -2315,7 +2333,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                 dots_ = any(isinstance(o_, dict) and o_.get("op") == "dot_density" for o_ in ops_) or any(
                     "dot_value" in (f.get("properties") or {}) for f in col["features"][:20])
                 # 5.23.0 (map-types spec T2, T5): charts and arrows are the picture, never clustered (the arrows thin by zoom themselves)
-                cl_ok = bool(ctl["cluster"]) and not (pts and dots_) and not (d.get("style") or {}).get("svgIcons")
+                cl_ok = bool(ctl["cluster"]) and not (pts and dots_) and not (d.get("style") or {}).get("svgIcons") and not _sized_unasked(plan, d, cfg)
                 cluster_on = cl_ok and pts and n > wml.CLUSTER_MIN_POINTS and not d.get("time")
                 periods = None
                 if not pts and d.get("time") and not d["context"]:      # 4.1.0: lines and areas on the slider are tiled a period at a time
@@ -2518,7 +2536,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         for d in vector_defs:
             col = collections[d["id"]]
             if not (bool(ctl["cluster"]) and d["kind"] == "point" and len(col["features"]) > wml.CLUSTER_MIN_POINTS and not d.get("time") and not d["context"]) \
-                    or (d.get("style") or {}).get("svgIcons"):          # 5.23.0: charts and arrows are never clustered
+                    or (d.get("style") or {}).get("svgIcons") or _sized_unasked(plan, d, cfg):     # 5.23.0: charts and arrows are never clustered
                 continue
             has_classes = any("_c" in f["properties"] for f in col["features"][:50])
             cl_fill = t["emphasis"] if has_classes else d["style"]["fill"]
@@ -2627,6 +2645,13 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
         if not pbk["on"]:                                  # no dock: the time is fixed at its first period (time.start)
             findings.append(finding("MAP-WEB-022", "INFO", f"the playback dock is off (webmap.frame.playback); the page shows period {time_cfg['labels'][max(0, min(len(time_cfg['labels']) - 1, time_cfg['start']))]} only"))
     return bd, credit_list, default_tab, fc, findings, pbk, tabs, tdisp, tool_notes, tools, tsearch, wf
+
+
+def _sized_unasked(plan, d: dict, cfg: dict) -> bool:
+    """5.25.7 (run 16, 46-9): a proportional layer's circle sizes are the picture; clustered, 400 million-person cities became count bubbles
+    and the sizes the key named were lost. It is drawn as its circles unless clustering is asked for (webmap.controls cluster)."""
+    role = next((x.role for x in plan.layers if x.id == d.get("id")), None)
+    return role == "proportional" and not (cfg.get("asked_controls") or {}).get("cluster")
 
 
 def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clusters, compare_cfg, conf, credit_list, ctl, default_tab, defs, els, engine, fc, feature_labels, findings, images, label_zoom, max_zoom, mb, min_zoom, names_on, names_stats, notes, notes_lines, p3, pad_pct, panel_cfg, pbk, plan, print_pics, rendered, s3, search_field, search_idx, search_packed, source_counts, spec, spec_in, story_cfg, subtitle, t, tabs, tdisp, tiles, time_cfg, title, title_el, tool_notes, tools, tsearch, w3, wf, wgs):

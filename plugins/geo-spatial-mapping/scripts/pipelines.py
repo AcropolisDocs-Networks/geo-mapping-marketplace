@@ -48,6 +48,20 @@ SHARE_ALIKE_NAMES = {"odbl": ("Open Database License (ODbL) 1.0", "https://opend
 
 
 
+def open_job_line() -> str:
+    """5.25.7 (run 16, issue 47-20): the status line names the job open in this folder; a data package built in the job's own folder was told
+    'no job open' beside an open job."""
+    jid = os.environ.get("GMAP_JOB")
+    if not jid:
+        try:
+            jid = (gc.workdir() / "jobs" / "current.txt").read_text(encoding="utf-8").strip() or None
+        except OSError:
+            jid = None
+    if jid:
+        return f"gmap.py status   (job '{jid}' is open here: record the file to it and grade it)"
+    return 'gmap.py status   (no job open: gmap.py brief --region "<place>" --message "<the map\'s message>")'
+
+
 def _pack_fonts_beside(p) -> list | None:
     """1.4.0: the style pack a map file was built in (its provenance sidecar's `style`), as the font names its PDF may embed."""
     import json as _json
@@ -2363,7 +2377,7 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
     main_file = next((o["path"] for o in outputs if gk and str(o["path"]).lower().endswith(GRADE_EXT[gk])), None)
     if main_file and status == "ok":
         extra["next"] = [f"not graded: the pipeline checked this {gk} in report mode and no fresh agent has read it",
-                         'gmap.py status   (no job open: gmap.py brief --region "<place>" --message "<the map\'s message>")',
+                         open_job_line(),
                          f"gmap.py record {main_file} --kind {gk}", f"gmap.py grade --of {main_file}",
                          "handed over without the grade, say so: checked by the pipeline and not graded"]
     rec = {"run_version": 1, "run_id": run_dir.name, "pipeline": pipeline, "manifest_id": mid, "status": status, "started_at": started, "finished_at": now(), "seconds": round(time.monotonic() - t_all, 2),

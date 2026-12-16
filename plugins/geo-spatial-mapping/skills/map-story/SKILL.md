@@ -20,7 +20,7 @@ GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" 
 python3 "$GMAP_ROOT/scripts/gmap.py" check                                           # every problem of the job's MapSpec and its story: block
 python3 "$GMAP_ROOT/scripts/story.py" plan map.yaml                                  # the beats as resolved, and what each output builds; writes nothing
 python3 "$GMAP_ROOT/scripts/gmap.py" make story.panels                              # the panel sheet from the job's story: block; also story.page, story.carousel
-python3 "$GMAP_ROOT/scripts/gmap.py" make video.story -- --timeline T.yaml           # a story video: its story lines, counters and events over the map
+python3 "$GMAP_ROOT/scripts/gmap.py" make video.story                              # the story video: the job's page flown on the beats' views and captions
 python3 "$GMAP_ROOT/scripts/gmap.py" grade --of story.panels                         # fresh agents read it; one grade for each output handed over
 python3 "$GMAP_ROOT/scripts/gmap.py" review                                          # every deliverable of the job, its checks and its grade
 ```
@@ -76,10 +76,10 @@ python3 "$GMAP_ROOT/scripts/modules.py" read story-beats        # any module in 
    without its caption; if it does not, change its `show`, not its words, and make it again. Then `gmap.py grade --of <kind>` for each
    output: every read is a fresh agent's, never yours. With no way to start one: `gmap.py grade --of <kind> --none`, and say at hand-over
    that the output was not graded.
-7. **The video** is a second step. `gmap.py make video.story -- map.yaml` writes `video/<id>_timeline.yaml` (the camera and the caption
-   times come from the beats; do not type them) with `<id>.srt` and `<id>.vtt`. `gmap.py make video.flythrough -- --keyframes
-   video/<id>_timeline.yaml --timeline video/<id>_timeline.yaml` then flies the job's page: a draft first, `--quality final` after the
-   person has looked; `--audio FILE` lays their own narration under it. A page that has no job is flown by the `flythrough` pipeline of
+7. **The video** is a second step, after the page (`make story.page` or `build --as web`). `gmap.py make video.story` writes
+   `out/story/video/<id>_timeline.yaml` (the camera and the caption times come from the beats; do not type them) with `<id>.srt` and
+   `<id>.vtt`, and flies the job's page on it: a draft first (`-- --quality draft`), final after the person has looked; `-- --audio FILE`
+   lays their own narration under it. (`-- --timeline T.yaml` draws a flat events video over the print map instead.) A page that has no job is flown by the `flythrough` pipeline of
    `/geo-spatial-mapping:map-run`, after its cost is confirmed (there the two files are `--option keyframes=FILE --option timeline=FILE`).
    5.13.0: a zoom tour over the print map (a city's street network, which a web page cannot show below zoom 14) takes a views file
    instead: `gmap.py make video.tour -- views.yaml` (module `export-animation-profile`): stops, holds, captions by view and a chart lit

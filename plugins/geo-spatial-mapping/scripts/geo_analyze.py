@@ -122,6 +122,25 @@ def op_params(a: argparse.Namespace, op: str) -> dict:
     return p
 
 
+HEAVY_VERTICES = 100_000      # 5.25.7 (run 16, item 48.10): a dissolve or difference of 394k-vertex isochrones took minutes
+
+
+def vertex_hint(op: str, frames: list) -> str | None:
+    """The simplify step to run first when an overlay or a dissolve meets very many vertices, said before it runs (None when light)."""
+    if op not in geo_ops.TOPO_OPS:
+        return None
+    try:
+        import shapely
+        import numpy as np
+        n = int(sum(int(shapely.get_num_coordinates(np.asarray(g.geometry.values, dtype=object)).sum()) for g in frames if g is not None and len(g)))
+    except Exception:  # noqa: BLE001
+        return None
+    if n <= HEAVY_VERTICES:
+        return None
+    return (f"{op} works on {n:,} vertices, which can take minutes; travel-time areas and other modelled shapes keep their meaning simplified "
+            "first: gmap.py data derive NAME --op simplify --in FILE --param tolerance=25 --param units=m (then this op on its output) runs in seconds")
+
+
 def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str | None = None, other_layer: str | None = None,
             params: dict | None = None, crs_assume: str | None = None, overwrite: bool = False, strict: bool = True,
             lat_col=None, lon_col=None, wkt_col=None) -> dict:
@@ -164,7 +183,10 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
     if op == "nearest" and other and Path(other).resolve() == Path(src).resolve() and (other_layer or None) == (layer or None):
         p.setdefault("exclusive", True)                                          # a layer against itself: a feature is not its own nearest
     ctx = geo_ops.Ctx(layers=layers, layer_id=Path(src).stem)
+    hint = vertex_hint(op, [r.gdf] + [g for k, g in layers.items() if k == OTHER_ID])
     gdf, notes, op_findings = geo_ops.apply_ops(r.gdf, [p], ctx)
+    if hint:
+        notes = [hint] + list(notes)
     prov = ctx.provenance[0]
     if other:
         prov["other_path"] = str(other)

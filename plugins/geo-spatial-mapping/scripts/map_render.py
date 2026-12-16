@@ -158,6 +158,33 @@ def f(fid, sev, msg, detail=None, layer=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- geometry
+
+def _clear_of_layers_above(plan, l, geoms, pts, frame):
+    """5.25.7 (run 16, item 48.18): a name placed in place of the key ("Within 20 minutes") sat on the layer drawn over its area (the gap),
+    so it named the wrong colour. Each anchor is moved to the part of its area no polygon layer drawn above it covers, when there is one."""
+    import shapely
+    try:
+        ids = [x.id for x in plan.layers]
+        above = [x for x in plan.layers[ids.index(l.id) + 1:] if getattr(x, "kind", None) == "polygon" and x.gdf is not None and len(x.gdf)
+                 and x.role not in ("context", "hillshade", "raster", "contour")]
+        if not above:
+            return pts
+        cover = shapely.union_all([g for x in above for g in to_sheet(x.gdf, frame, True)[0] if g is not None])
+        out = np.array(pts, dtype=object, copy=True)
+        for k, g in enumerate(geoms):
+            if g is None or not shapely.intersects(pts[k], cover):
+                continue
+            rest = shapely.difference(g, cover)
+            if rest is None or rest.is_empty:
+                continue
+            parts = list(shapely.get_parts(rest))
+            big = max(parts, key=lambda p_: p_.area)
+            from shapely.ops import polylabel
+            out[k] = polylabel(big, tolerance=max(big.length / 400.0, 0.05)) if big.geom_type == "Polygon" else shapely.point_on_surface(big)
+        return out
+    except Exception:  # noqa: BLE001 - the plain anchor stands
+        return pts
+
 def to_sheet(gdf_or_geoms, frame: lo.Frame, polygon: bool, pad_frac: float = 0.02, page: dict | None = None):
     """Clip to the visible area (plus a little), simplify to the sheet resolution, and move into sheet millimetres.
 
@@ -1175,6 +1202,15 @@ SMALL_POINTS_MIN_GRAIN = 50      # ... and more than this many
 SMALL_POINTS_MAX_FEATURES = 500     # 4.2.0: a plain polygon layer larger than this is not a set of named places (3,126 line-of-sight patches were)
 
 
+def water_cap(nmax) -> int | None:
+    """5.25.7 (run 16, 46-14): with names.max N, at most a third of N water names (at least one); none set: no cap."""
+    try:
+        n = int(nmax)
+    except (TypeError, ValueError):
+        return None
+    return max(1, n // 3) if n > 0 else 0
+
+
 def small_point_count(l, frame) -> int:
     """5.17.0: how many of a layer's areas the sheet draws as dots (the rule of small_points_markup, predicted from the frame the key is laid
     out against); 0 when none are, or when they are the data's grain and drawn at their true size."""
@@ -1250,6 +1286,8 @@ def small_points_on(l) -> bool:
     if l.role == "choropleth":
         return True                                  # island states at world scale; the share of tiny areas is checked when drawn
     spec = l.spec if isinstance(getattr(l, "spec", None), dict) else {}
+    if str(spec.get("emphasis") or getattr(l, "emphasis", "") or "") == "background":
+        return False                                 # 5.25.7 (run 16, 46-3): a background layer's specks (small lakes) are ground, never dots
     return not spec.get("ops") and len(l.gdf) <= SMALL_POINTS_MAX_FEATURES
 
 
@@ -3736,6 +3774,8 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             pick = top(prio)
             idx, vals, prio, wts = idx[pick], vals[pick], prio[pick], wts[pick]
             pts = shapely.point_on_surface(geoms[idx]) if len(idx) else np.array([], dtype=object)
+            if direct and len(idx):
+                pts = _clear_of_layers_above(plan, l, geoms[idx], pts, frame)
             px_, py_ = (shapely.get_x(pts), shapely.get_y(pts)) if len(idx) else (np.array([]), np.array([]))
             bnds = shapely.bounds(geoms[idx]) if len(idx) else np.zeros((0, 4))
             assigned = np.asarray(l.cls.assigned) if l.cls is not None else None
@@ -4831,6 +4871,13 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         cands, n_ex, n_same = names_said_twice(cands, getattr(plan, "_data_label_texts", None) or [], cfg["exclude"])
         if n_ex or n_same:
             wstats.update({"excluded": n_ex, "same_as_label": n_same})
+        nmax = (plan.spec.get("names") or {}).get("max") if isinstance(plan.spec.get("names"), dict) else None
+        wcap = water_cap(nmax)
+        if cands and wcap is not None and len(cands) > wcap:
+            # 5.25.7 (run 16, 46-14): names.max: 6 kept six place names and every river besides (Ob, Irtysh, Ertis, Nile, Congo on a city
+            # map, more in each zoomed stop of the tour); a map that asks for few names gets few water names too, the largest first
+            cands = sorted(cands, key=lambda c: -c.priority)[:wcap]
+            wstats["cut_by_names_max"] = wcap
         if cands:
             res = le.place(cands, map_rect, taken, wsize, 400, floor)
             wstats.update(res.as_dict() | {"candidates": len(cands)})
@@ -6060,7 +6107,11 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
     # 5.11.0 (J18, eval STYLE-4): over a picture (imagery, a raster) the default halo is the crisp one: the glow read as a haze over the photo
     over_picture = any(getattr(l, "role", None) == "raster" and (getattr(l, "entry", None) or {}).get("id", "").find("imagery") >= 0
                        for l in getattr(plan, "layers", []) or [])
-    halo = str(el.get("halo") or ("thin" if getattr(plan, "look", "auto") == "classic" else "crisp" if over_picture else "glow"))     # 1.13.0: elements.title.halo
+    # 5.25.7 (run 16, issue 47-10): over saturated category fills (districts in seven or nine hues) the wide glow read as a pale smudge
+    # across the data; the crisp halo is the default there too
+    over_categories = any(getattr(l, "kind", None) == "polygon" and getattr(getattr(l, "cls", None), "kind", None) == "categorical"
+                          and getattr(l, "role", None) != "context" for l in getattr(plan, "layers", []) or [])
+    halo = str(el.get("halo") or ("thin" if getattr(plan, "look", "auto") == "classic" else "crisp" if over_picture or over_categories else "glow"))     # 1.13.0: elements.title.halo
     if halo not in TITLE_HALOS:
         findings.append(f("MAP-SPEC-005", "WARN", f"elements.title.halo '{halo}' is not one of {', '.join(TITLE_HALOS)}; glow is used"))
         halo = "glow"

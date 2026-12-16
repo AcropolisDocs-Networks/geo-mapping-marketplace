@@ -200,16 +200,16 @@ entries:
   file: entries/data/ref.boundary.uk.admin.os-boundary-line.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: b962850fc5e7
-  entry_digest: cdc77c9ae5ca
+  entry_digest: b2cd01c0d9b7
 - id: ref.boundary.uk.lad.ons
   file: entries/data/ref.boundary.uk.lad.ons.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: e816596f85dd
-  entry_digest: 5b1950dc75d2
+  entry_digest: b721bb6f2258
 - id: ref.boundary.us.aiannh.cb500k
   file: entries/data/ref.boundary.us.aiannh.cb500k.yaml
   type: boundary

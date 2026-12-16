@@ -1,0 +1,30 @@
+# Shipped service profile (read-only; see service_registry.py). Added 2026-12-16 (5.25.7, run 16 item 48.8) from the library entry's checked layer.
+profile: ons-geoportal
+type: arcgis-rest
+base_url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services
+auth:
+  method: none
+network:
+  route: mcp
+  public: true
+limits:
+  max_features_per_request: 2000
+  server_max_features: 2000
+  max_concurrency: 1
+  timeout_s: 60
+  max_bytes: 50000000
+  max_total_features: 200000
+cors:
+  browser_ok: unknown
+  mixed_content_ok: false
+  checked_on: null
+license:
+  default: open
+  confidential: false
+  attribution: 'Source: Office for National Statistics licensed under the Open Government Licence v.3.0. Contains OS data © Crown copyright and database right 2024.'
+host_visibility: shown
+host_confirmed_on: '2026-11-20'
+verified_on: '2026-11-20'
+notes: 'The ONS Open Geography Portal''s ArcGIS Online organization (orgId ESMARspQHYMw9BZ9): boundary layers such as
+  Local_Authority_Districts_December_2024_Boundaries_UK_BUC/FeatureServer/0 (fields LAD24CD, LAD24NM; 361 districts). maxRecordCount 2000.
+  Shipped with the plugin (5.25.7), read-only: a profile of the same name saved in the working folder overrides it.'

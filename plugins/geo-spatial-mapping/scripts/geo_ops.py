@@ -377,8 +377,19 @@ def op_clip(gdf, p: dict, ctx: Ctx) -> OpResult:
     mask = shapely.union_all(o.geometry.values)
     n = len(gdf)
     out = gpd.clip(gdf, mask, keep_geom_type=True)
-    out = out[~out.geometry.is_empty & ~out.geometry.isna()].reset_index(drop=True)
+    out = out[~out.geometry.is_empty & ~out.geometry.isna()]
+    split = int(out.index.duplicated().sum())
+    if split:
+        # 5.25.7 (run 16, issue 47-11): a feature cut into pieces of mixed kinds came back as several rows with one id (MAP-DATA-005 on
+        # geoid); the pieces of one feature are joined again into one row
+        g = out.geometry.name
+        geoms = out.geometry.groupby(level=0).agg(lambda s_: shapely.union_all(s_.values))
+        out = out[~out.index.duplicated(keep="first")].copy()
+        out[g] = geoms.reindex(out.index).values
+    out = out.reset_index(drop=True)
     note = f"Clipped to the {len(other)} polygon(s) of '{p.get('layer')}'; {n} feature(s) became {len(out)}, cut at the boundary."
+    if split:
+        note += f" {split} piece(s) of features cut in two were joined to their feature, so each keeps one row."
     return OpResult(out, [note], [], _prov("clip", p, n, len(out), None, other_layer=p.get("layer"), other_rows=len(other)))
 
 
@@ -2992,6 +3003,18 @@ def run_op(gdf, spec: dict, ctx: Ctx) -> OpResult:
         g2[_geom_col(g2)] = shapely.make_valid(gdf.geometry.values)
         r = fn(g2, p, ctx)
         pre.append({"id": "MAP-DATA-002", "severity": "INFO", "message": f"{name}: GEOS refused the geometry ({str(ex)[:80]}); the op ran again on repaired geometry"})
+    if name in TOPO_OPS and r.gdf is not None and len(r.gdf) and hasattr(r.gdf, "geometry"):
+        # 5.25.7 (run 16, item 48.11): an overlay's result can be invalid (a difference of 394k-vertex isochrones); it is repaired before it is
+        # written, so the next op or the map's projection does not meet it
+        import shapely
+        gv = np.asarray(r.gdf.geometry.values, dtype=object)
+        bad = np.array([g is not None and not g.is_valid for g in gv])
+        if bad.any():
+            fam = next(iter(_families(r.gdf)), None) if len(_families(r.gdf)) == 1 else None
+            r.gdf = r.gdf.copy()
+            r.gdf.loc[bad, _geom_col(r.gdf)] = shapely.make_valid(gv[bad])
+            r.gdf, _n = _reduce_collections(r.gdf, fam)
+            r.notes = list(r.notes) + [f"{int(bad.sum())} result geometr{'y was' if bad.sum() == 1 else 'ies were'} invalid and repaired (make_valid)"]
     if pre:
         r.findings = pre + list(r.findings)
     r.provenance.setdefault("op", name)
@@ -3292,3 +3315,53 @@ def op_group(gdf, p: dict, ctx: Ctx) -> OpResult:
 OPS["group"] = op_group
 EQUIVALENTS_5230["group"] = ("gdf[out] = gdf[field].map({value: group, ...}).fillna(other)", "CASE WHEN field IN (...) THEN 'group' ... ELSE 'Other' END AS out")
 
+
+def op_append(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """append {layers?: [layer ids], files?: [paths or patterns], tag?}: the rows of other layers (or files: 37 isochrone files) added below this
+    layer's, each reprojected to this layer's CRS, one table out. `tag` names a column that says which layer or file each row came from
+    (default source_layer; tag: none leaves it out). 5.25.7 (run 16, item 48.9): a registered step had to merge 37 files by hand."""
+    import glob
+    import geopandas as gpd
+    import pandas as pd
+    tag = p.get("tag", "source_layer")
+    tag = None if str(tag).lower() in ("none", "false", "") else str(tag)
+    names = _list(p.get("layers") or p.get("layer"))
+    pats = _list(p.get("files"))
+    parts: list[tuple[str, object]] = [(ctx.layer_id or "layer", gdf)]
+    for n in names:
+        parts.append((str(n), ctx.other(n, "append")))
+    base = Path(str(ctx.base)) if ctx.base else Path.cwd()
+    seen: set = set()
+    for pat in pats:
+        pp = Path(str(pat)).expanduser()
+        hits = sorted(glob.glob(str(pp if pp.is_absolute() else base / pp))) if any(c in str(pat) for c in "*?[") else [str(pp if pp.is_absolute() else base / pp)]
+        if not hits:
+            raise OpsError(f"append: no file matches {pat}")
+        for h in hits:
+            if h in seen:
+                continue
+            seen.add(h)
+            if not Path(h).is_file():
+                raise OpsError(f"append: {pat} is not a file")
+            import geo_io
+            parts.append((Path(h).stem, geo_io.read(h).gdf))
+    if len(parts) < 2:
+        raise OpsError("append needs layers: [ids] or files: [paths] to add below this layer")
+    crs = gdf.crs
+    frames = []
+    for nm, g in parts:
+        if crs is not None and g.crs is not None and g.crs != crs:
+            g = g.to_crs(crs)
+        g = g.rename_geometry("geometry") if g.geometry.name != "geometry" else g
+        g = g.copy()
+        if tag:
+            g[tag] = nm
+        frames.append(g)
+    out = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), geometry="geometry", crs=crs)
+    notes = [f"{len(parts)} layer(s) appended into one: {len(gdf)} row(s) of this layer and {len(out) - len(gdf)} from "
+             + ", ".join(nm for nm, _g in parts[1:6]) + (" ..." if len(parts) > 6 else "") + (f"; {tag} says where each row came from" if tag else "")]
+    return OpResult(out, notes, [], _prov("append", p, len(gdf), len(out), None))
+
+
+OPS["append"] = op_append
+EQUIVALENTS_5230["append"] = ("pd.concat([gdf, other.to_crs(gdf.crs), ...], ignore_index=True)", "SELECT * FROM a UNION ALL SELECT * FROM b")

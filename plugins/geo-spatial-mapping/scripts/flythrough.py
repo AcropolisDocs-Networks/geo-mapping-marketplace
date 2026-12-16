@@ -36,6 +36,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -591,6 +592,66 @@ def face_note(style) -> str | None:
             "in Inter there, the map's own words in the pack's face")
 
 
+LEGEND_MAX_ROWS = 6
+
+
+def legend_rows(cfg: dict) -> list[tuple[str, str]]:
+    """5.25.7 (run 16, item 48.24): the page's key as (label, colour) rows for the video, which hides the page's panels when it captures
+    (a flythrough had no key at all). The first LEGEND_MAX_ROWS entries of the page's legend blocks; a ramp gives its two ends."""
+    rows: list[tuple[str, str]] = []
+    for b in (cfg or {}).get("legend") or []:
+        if not isinstance(b, dict):
+            continue
+        if b.get("kind") == "ramp":
+            st = [x for x in b.get("stops") or [] if isinstance(x, str)]
+            if st:
+                rows.append((str(b.get("title") or "low") + " (low)", st[0]))
+                rows.append((str(b.get("title") or "high") + " (high)", st[-1]))
+            continue
+        for it in b.get("items") or []:
+            col = it.get("fill") if it.get("fill") not in (None, "none") else it.get("stroke")
+            lab = it.get("label") or b.get("title")
+            if isinstance(col, str) and col.startswith("#") and lab:
+                rows.append((str(lab), col))
+    out: list[tuple[str, str]] = []
+    for r in rows:
+        if r not in out:
+            out.append(r)
+    return out[:LEGEND_MAX_ROWS]
+
+
+def legend_panel(img, rows: list, tokens: dict, bottom_px: int = 0):
+    """The key drawn bottom right, above the credits band, in the HUD's faces: a swatch and a label a row."""
+    if not rows:
+        return img
+    from PIL import Image, ImageDraw, ImageFont
+    W, H = img.size
+    k = H / 720.0
+    f = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 500)), max(10, int(15 * k)))
+    im = img.convert("RGBA")
+    over = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+
+    def rgb(hx, a=255):
+        hx = str(hx).lstrip("#")
+        return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4)) + (a,)
+    lab_c, bg_c = tokens.get("label") or tokens.get("emphasis"), tokens.get("background") or tokens.get("legend_bg")
+    ink = rgb(lab_c) if lab_c else (34, 34, 34, 255)
+    bg = rgb(bg_c, 215) if bg_c else (255, 255, 255, 215)
+    sw, gap, lh = int(16 * k), int(8 * k), int(f.size * 1.45)
+    wmax = max(d.textlength(lab, font=f) for lab, _c in rows)
+    pw, ph = int(sw + gap + wmax + 24 * k), int(lh * len(rows) + 14 * k)
+    x1, y1 = W - int(18 * k), H - int(bottom_px) - int(12 * k)
+    x0, y0 = x1 - pw, y1 - ph
+    d.rounded_rectangle([x0, y0, x1, y1], radius=int(6 * k), fill=bg)
+    y = y0 + int(7 * k)
+    for lab, col in rows:
+        d.rectangle([x0 + int(12 * k), y + (lh - sw) // 2, x0 + int(12 * k) + sw, y + (lh - sw) // 2 + sw], fill=rgb(col))
+        d.text((x0 + int(12 * k) + sw + gap, y + (lh - f.size) // 2 - int(1 * k)), lab, font=f, fill=ink)
+        y += lh
+    return Image.alpha_composite(im, over).convert(img.mode)
+
+
 def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict, info: dict | None = None, date_text: str | None = None):
     """The overlay drawn on a frame: the title top left, the clock and distance lines under it, the credits along the bottom on a band, and
     (1.19.0) the date at the band's right end in the credits' face, as the print map's footer carries it.
@@ -883,6 +944,8 @@ def _finish(rep: dict, page_html: Path, out: Path, side, style_, kw: dict) -> di
     checks = deliver.Checks()
     slider = kw.get("mode") == "slider"
     kind = "video.timelapse" if slider else "video.flythrough"
+    if not slider and os.environ.get("GMAP_MAKE_KIND") == "video.story":
+        kind = "video.story"                             # 5.25.7 (run 16, item 48.20): a story video flown over the page from the beats' timeline
     got = made.inherit(checks, kind, page_html, what="page")
     fs = list(rep.get("findings") or [])
     checks.ran("sequence", len(fs))                      # the timeline, the credits on every frame, the page's own errors while it was flown
@@ -928,7 +991,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
          marker: str | None = None, hud_on: bool = True, quality: str = "final", resume: bool = False, gl: str = "auto", frames: int | None = None,
          title: str | None = None, warmup_only: bool = False, capture_factory=None, steady_s: float = STEADY_S, max_turn: float = MAX_TURN,
          timeline=None, poster: str | None = None, web_mb: float = WEB_MB, hooks: dict | None = None, audio=None,
-         lookahead_m: float | None = None, smooth_m: float | None = None, rail_m: float | None = None, camera: str | None = None) -> dict:
+         lookahead_m: float | None = None, smooth_m: float | None = None, rail_m: float | None = None, camera: str | None = None,
+         legend: bool = True) -> dict:
     """Capture, composite and encode. `frames` overrides duration x fps (tests). Returns the report: files, frames done and skipped, the seconds
     a frame took, the findings (MAP-OUT-013 from the read-back, MAP-OUT-020 when a credit could not be placed)."""
     import map_brand
@@ -1027,7 +1091,9 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             notes.append(band_note)
             if quality == "draft" or "two lines" in band_note:
                 findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "INFO", "message": band_note})
-        hud_key = hud_hash(title=title, credits=band_credits, date_text=date_text, hud_on=hud_on, logo=logo, tl=tl, wh=wh, tokens=tokens)
+        key_rows = legend_rows(ctx["cfg"]) if (hud_on and legend) else []
+        hud_key = hud_hash(title=title, credits=band_credits + ("|key:" + json.dumps(key_rows) if key_rows else ""), date_text=date_text, hud_on=hud_on,
+                           logo=logo, tl=tl, wh=wh, tokens=tokens)
         from PIL import Image
         import io
         for i in range(upto):
@@ -1065,6 +1131,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                     findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "BLOCK",
                                      "message": f"the provider credits ({credits[:80]}...) could not be placed on the frame at {wh[0]} x {wh[1]}, even as two lines "
                                                 "of organizations; a larger size carries them" + (" (a draft is written anyway)" if quality == "draft" else "")})
+            if key_rows:                                # 5.25.7 (run 16, item 48.24): the page's key, which the capture hides
+                im = legend_panel(im, key_rows, tokens, bottom_px=info["band_px"])
             if hud_on:                                  # 1.16.0: the logo, the story line and the counters
                 im, _pl = tlm.paint(im, i / fps, tl, tokens, font_path=font_tl, logo=logo, bottom_px=info["band_px"], top_px=info["top_px"])
             errs = cap.errors() if hasattr(cap, "errors") else []
@@ -1143,6 +1211,7 @@ def main(argv=None) -> int:
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--marker")
     ap.add_argument("--hud", choices=("on", "off"), default="on")
+    ap.add_argument("--legend", choices=("on", "off"), default="on", help="5.25.7: the page's key, drawn bottom right (the capture hides the page's panels)")
     ap.add_argument("--quality", choices=("draft", "final"), default="draft")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--gl", choices=("auto", *GL_ARGS), default="auto", help="auto: the GPU on Windows and macOS, Mesa llvmpipe on Linux")
@@ -1167,7 +1236,7 @@ def main(argv=None) -> int:
         rep = run(a.page, a.out, mode=mode, layer=a.path, duration=a.duration, fps=a.fps, size=a.size, marker=a.marker, hud_on=a.hud == "on",
                   quality=a.quality, resume=a.resume, gl=a.gl, warmup_only=a.warmup, steady_s=a.steady, max_turn=a.max_turn,
                   timeline=a.timeline or a.keyframes, poster=a.poster, web_mb=a.web_mb, audio=a.audio, camera=a.camera,
-                  lookahead_m=a.lookahead_m, smooth_m=a.smooth_m, rail_m=a.rail_m,
+                  lookahead_m=a.lookahead_m, smooth_m=a.smooth_m, rail_m=a.rail_m, legend=a.legend == "on",
                   hooks={k: Path(v).read_text(encoding="utf-8") for k, v in (("ready", a.on_ready), ("frame", a.on_frame)) if v} or None)
     except FlyError as ex:
         print(f"flythrough: {ex}", file=sys.stderr)

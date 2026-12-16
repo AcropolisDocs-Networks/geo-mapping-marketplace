@@ -54,9 +54,10 @@ their computer, since the key is read there and never comes into the chat.
 
 | Mode | Provider | Ask the person | Limits |
 |---|---|---|---|
-| walk, bike, drive | `valhalla` (default) | Nothing: the default. A free community server for light use; the plugin keeps to its terms (one request a second, the origin cap, the OpenStreetMap credit) | one request a second, at most 25 origins a run, bands up to 120 min |
-| walk, bike, drive | `valhalla` + `--valhalla-url` | Their own Valhalla server's public address | none from the plugin |
-| walk, bike, drive | `ors` | Their own openrouteservice key, registered once: `credentials_add name=ors host=api.openrouteservice.org inject=header:Authorization`, then they paste the key into the file it names. Never ask for the key in chat | free plan: 20 a minute, 500 a day; bands up to 60 min; up to 200 origins a run |
+| walk, bike, drive | `valhalla` (default) | Nothing: the default. A free community server for light use; the plugin keeps to its terms (one request a second, the origin cap, the OpenStreetMap credit) | one request a second, at most 25 origins a run, bands up to 60 min |
+| walk, bike, drive | `valhalla` + `--valhalla-url` | Their own Valhalla server's public address | bands up to 120 min |
+| walk, bike, drive | `ors` | Their own openrouteservice key, registered once: `credentials_add name=ors host=api.heigit.org inject=header:Authorization`, then they paste the key into the file it names. Never ask for the key in chat | free plan: 20 a minute, 500 a day; bands up to 60 min; up to 200 origins a run |
+| walk, bike, drive | `geoapify` | Their own Geoapify key, the one the geocoder uses (`credentials_add name=geoapify host=api.geoapify.com inject=query:apiKey`); credential `cred:geoapify` | one request a band, four a second; bands up to 60 min; 100 origins a run, in runs of 25 |
 | transit | `gtfs` | The agency's GTFS feed (see `map-create`, transit maps), a service date inside the feed's dates, a departure time | computed here; bands up to 120 min |
 
 More than 25 origins on the public server go in runs of 25, one after another at its pace, in one command; a call stops in time and the same

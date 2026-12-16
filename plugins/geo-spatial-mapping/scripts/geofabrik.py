@@ -210,6 +210,9 @@ def plan(bbox=None, region: str | None = None, tags: list[str] | None = None, ht
         if not take:
             raise GeofabrikError("no Geofabrik region was found for this window (open sea, or a place the bundled outlines do not name): name the "
                                  "region yourself (geofabrik.py regions TEXT)", "MAP-OSM-002", gc.EXIT_USAGE)
+    descended: list[str] = []
+    if (not region or str(region).lower() == "auto") and bbox is not None:
+        take, descended = _descend(take, bbox, regions, cap, http)
     files, total, refusal = [], 0, None
     for r in take:
         kept = kept_file(r)
@@ -237,11 +240,102 @@ def plan(bbox=None, region: str | None = None, tags: list[str] | None = None, ht
            "note": "one extract a region a day; a kept file is used again for 30 days (refresh takes today's)"}
     if options:
         out["options"] = options
+    if descended:                                      # 5.25.7 (run 16, item 48.2)
+        out["note"] += "; " + "; ".join(descended)
     if left_out:                                       # 5.4.1: said, never silent: the part of the window in a sliver region stays empty
         out["left_out"] = [{"region": r["id"], "name": r["name"], "share": r["share"]} for r in left_out]
         out["note"] += ("; left out, each under 1% of the window's land: " +
                         ", ".join(f"{r['name']} ({r['share'] * 100:.1f}%)" for r in left_out) + " (name one with extract: <id> to read it)")
     return out
+
+
+def poly_url(region: dict) -> str | None:
+    """The region's outline file (Osmosis .poly) beside its extract: .../scotland-latest.osm.pbf -> .../scotland.poly."""
+    u = str(region.get("pbf") or "")
+    return u[: -len("-latest.osm.pbf")] + ".poly" if u.endswith("-latest.osm.pbf") else None
+
+
+def parse_poly(text: str):
+    """An Osmosis .poly outline as a shapely (Multi)Polygon: sections of 'lon lat' lines ending in END; a section whose name starts with '!'
+    is a hole in the one before it."""
+    import shapely
+    lines = [ln.strip() for ln in str(text).splitlines()]
+    shells: list[list] = []
+    i, cur, hole = 1, None, False
+    while i < len(lines):
+        ln = lines[i]
+        i += 1
+        if not ln:
+            continue
+        if cur is None:
+            if ln == "END":
+                break
+            cur, hole = [], ln.startswith("!")
+            continue
+        if ln == "END":
+            if len(cur) >= 3:
+                if hole and shells:
+                    shells[-1][1].append(cur)
+                elif not hole:
+                    shells.append([cur, []])
+            cur = None
+            continue
+        xy = ln.split()
+        if len(xy) >= 2:
+            cur.append((float(xy[0]), float(xy[1])))
+    polys = [shapely.Polygon(sh, holes) for sh, holes in shells]
+    return shapely.MultiPolygon(polys) if len(polys) > 1 else (polys[0] if polys else None)
+
+
+def _outline(region: dict, http=None):
+    """The region's outline, kept beside the index; None when it cannot be had (the descent then keeps the parent)."""
+    u = poly_url(region)
+    if not u:
+        return None
+    f = cache_root() / "poly" / (_slug(region["id"]) + ".poly")
+    try:
+        if not f.is_file():
+            if os.environ.get("GMAP_OFFLINE") == "1":
+                return None
+            text = _http(http).get(u).content
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(text if isinstance(text, bytes) else str(text).encode("utf-8"))
+        return parse_poly(f.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - no outline: the parent is read (or refused by size) as before
+        return None
+
+
+def _descend(take: list[dict], bbox, regions: list[dict], cap: float, http=None) -> tuple[list[dict], list[str]]:
+    """5.25.7 (run 16, item 48.2): extract: auto picked the United Kingdom (2 GB, over the cap) for a window in Scotland and refused, though
+    Geofabrik publishes Scotland on its own. A picked region over the cap that is published in parts is replaced by the parts whose outline
+    (the region's .poly) meets the window, a level at a time, while that makes the read smaller. -> (regions, notes)."""
+    import shapely
+    box = shapely.box(*osm.check_bbox(bbox))
+    out, notes = [], []
+    queue = list(take)
+    while queue:
+        r = queue.pop(0)
+        kids = children(r["id"], regions)
+        kept = kept_file(r)
+        n = kept[1].get("bytes") if kept else (size_of(r["pbf"], http)[0] if kids else None)
+        if not kids or kept or (n or 0) / 1e6 <= cap:
+            out.append(r)
+            continue
+        meet = []
+        for k in kids:
+            g = _outline(k, http)
+            if g is None:
+                meet = None
+                break
+            if g.intersects(box):
+                meet.append({**k, "share": round(float(r.get("share", 1.0)) * (g.intersection(box).area / (box.area or 1.0)), 4) or 0.0001})
+        if not meet:
+            out.append(r)
+            continue
+        notes.append(f"{r['name']} is {(n or 0) / 1e6:,.0f} MB, over the {cap:g} MB cap; the window is read from its part(s) "
+                     + ", ".join(k["name"] for k in meet) + " instead")
+        queue[:0] = meet
+    return out, notes
 
 
 def _options(files: list[dict], cap: float, bbox) -> list[str]:

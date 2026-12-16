@@ -78,8 +78,20 @@ def drop_specks(geom, share: float = 0.005, reach: float = 0.2):
     W, S, E, N = core.bounds
     far = reach * max(E - W, N - S)
     small = [g for g in parts if g.area < share * total]
+    # 5.25.7 (run 16, item 48.19): Shetland was dropped from Scotland's frame (each island a speck, all of them 80-170 km off the mainland);
+    # a speck near any part already kept is kept, so an island group joined to the rest by its neighbours (Orkney, Fair Isle, Shetland)
+    # stays in the frame, and only a speck alone far out (Rockall) is left out
+    near, rest = [], [g for g in small if g.distance(core) > far]
     near = [g for g in small if g.distance(core) <= far]
-    return geom if len(near) == len(small) else unary_union(keep + near)
+    grew = True
+    while grew and rest:
+        grew = False
+        for g in list(rest):
+            if any(g.distance(k) <= far / 2 for k in near):         # a short hop (Fair Isle to Orkney); St Kilda and Rockall stay out
+                near.append(g)
+                rest.remove(g)
+                grew = True
+    return geom if not rest else unary_union(keep + near)
 
 
 def drop_remote(geom, far_k: float = 2.0, share: float = 0.25):
@@ -281,6 +293,7 @@ FINER_COUNTIES = "ref.boundary.us.county.cb500k"
 
 
 _FALLBACK: list = []          # 3.4.0: why the finer counties were not used, read once per resolve()
+_FETCH_FAILED: list = []      # 5.25.7: the reason the finer counties' download failed, kept for the session
 
 
 def _finer_us_counties():
@@ -290,11 +303,16 @@ def _finer_us_counties():
         import ref_fetch
         e = ref_fetch.find_entry(FINER_COUNTIES)
         p = ref_fetch.cached_path(e)
-        if p is None and os.environ.get("GMAP_OFFLINE") != "1":
+        if p is None and _FETCH_FAILED:
+            # 5.25.7 (run 16, issue 47-9): one failed download is enough for this session; each county in a region tried it again (two
+            # proxy refusals and two warnings for one outline) before the bundled counties stood in
+            _FALLBACK.append(("WARN", _FETCH_FAILED[0]))
+        elif p is None and os.environ.get("GMAP_OFFLINE") != "1":
             try:
                 p = Path(ref_fetch.fetch(e)["path"])
             except Exception as ex:  # noqa: BLE001 - no network: the bundled counties stand in, said loudly
-                _FALLBACK.append(("WARN", f"the 1:500,000 counties could not be fetched ({type(ex).__name__}: {str(ex)[:120]})"))
+                _FETCH_FAILED.append(f"the 1:500,000 counties could not be fetched ({type(ex).__name__}: {str(ex)[:120]})")
+                _FALLBACK.append(("WARN", _FETCH_FAILED[-1]))
                 p = None
         elif p is None:
             _FALLBACK.append(("INFO", "offline (GMAP_OFFLINE=1): the 1:500,000 counties are not cached"))
@@ -1043,7 +1061,7 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     _partitions(reg)
     for sev, why in dict.fromkeys(_FALLBACK):                 # 3.4.0: never a silent coarse outline
         reg.findings.append({"id": "MAP-REG-004", "severity": "WARN" if sev == "WARN" else "INFO", "message": f"region {reg.name}: {why}, so its US outline comes from the bundled "
-                             "coarser counties and an H3 grid completed to it counts cells differently (Washington: 38,409 instead of 37,652); "
+                             "coarser counties (the outline is drawn from them; a hex grid completed to it can count a few cells differently); "
                              f"run ref_fetch.py fetch {FINER_COUNTIES} on a computer with network, then build again"})
     return reg
 

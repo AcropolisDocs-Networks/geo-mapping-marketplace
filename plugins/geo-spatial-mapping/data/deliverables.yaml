@@ -181,7 +181,7 @@ kinds:
   video.story:
     words: story video
     road: make
-    command: "events_anim.py {spec} --out {out} --digest {args}"  # args: --timeline FILE (story lines, counters, feature events); story.py --outputs video writes no video
+    command: "events_anim.py {spec} --out {out} --digest {args}"  # with --timeline FILE: a flat video over the print map; without it (5.25.7) gmap make flies the job's page on the beats' timeline (flythrough.py)
     builder: events_anim.py
     same_as: video.timelapse
 

@@ -249,6 +249,33 @@ def fit_aspect(b, aspect: float) -> tuple:
     return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
 
 
+TALL_CUT_RATIO = 1.6     # 5.25.7: a view this many times wider than a square or tall frame is cut to the frame, not shrunk into it
+TALL_FRAME_MAX = 1.25    # ... a frame at most this wide to 1 high
+TALL_CUT_LON = 120.0     # ... and a view at least this many degrees of longitude wide (a continent or the world)
+
+
+def tall_cut(disp: list, own: list, views: list, aspect: float) -> tuple[list, list[str]]:
+    """5.25.7 (run 16, 46-13): a world view (about 2.6 wide to 1 high) grown to a 4:5 frame drew the world as a band across a third of the
+    picture. On a square or tall frame such a view is cut to the frame at its own height, about the centre of the tour's other stops inside
+    it (the places the tour goes to), else its own centre. -> (windows, notes)."""
+    if aspect > TALL_FRAME_MAX:
+        return disp, []
+    out, notes = list(disp), []
+    for i, (o, v) in enumerate(zip(own, views)):
+        cx, cy, w, h = _cwh(o)
+        bb = v.get("bbox") or [0, 0, 0, 0]
+        if (w / max(h, 1e-9)) / aspect < TALL_CUT_RATIO or float(bb[2]) - float(bb[0]) < TALL_CUT_LON:
+            continue                                       # a regional stop keeps its whole box
+        inside = [_cwh(own[j])[0] for j in range(len(own)) if j != i and own[j][0] >= o[0] and own[j][2] <= o[2] and _cwh(own[j])[2] < w * 0.9]
+        fx = sum(inside) / len(inside) if inside else cx
+        nw = h * aspect
+        x0 = min(max(fx - nw / 2, o[0]), o[2] - nw)
+        out[i] = (x0, cy - h / 2, x0 + nw, cy + h / 2)
+        notes.append(f"view '{v.get('id')}' is {w / h:.1f} times wider than high and the frame is {aspect:.2f}: it is shown at its own height, "
+                     f"cut to the frame ({nw / w:.0%} of its width) about the tour's stops inside it")
+    return out, notes
+
+
 def to_display(b_ll, crs, n: int = 24) -> tuple:
     """A lon/lat view as a box in the display CRS. 5.22.0 (run day 4, item 12; run day 5, items 16 and 17): the box holds the whole view, its
     edges and inside sampled through the projection, as the print builder frames a bbox (map_plan.project_bbox). Its four corners alone cut
@@ -1177,6 +1204,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # 5.24.3 (run day 12, i035.82): and clear of the legend, the locator and the north arrow, which sat over the cells of zoomed stops
     views_disp = [fit_aspect(furniture_room(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
                   for v in doc["views"]]
+    views_disp, notes_cut = tall_cut(views_disp, [to_display(v["bbox"], crs) for v in doc["views"]], doc["views"], aspect)
     views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
@@ -1471,7 +1499,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     note_f = _fl.face_note(style0)
     if note_f:
         rep["notes"] = [note_f]
-    for nt in compass_mismatch(doc["views"]):
+    for nt in compass_mismatch(doc["views"]) + notes_cut:
         rep.setdefault("notes", []).append(nt)
     checks.ran("sequence", len(cfs) + len(chfs) + (1 if poor else 0))      # the stops against each other: captions, chart rows, moves
     if enc is not None:
@@ -2061,11 +2089,15 @@ def main(argv=None) -> int:
     ap.add_argument("--fps", type=float, default=FPS)
     ap.add_argument("--brand")
     ap.add_argument("--draft", action="store_true", help="half size at 12.5 fps, to look at before the final")
+    ap.add_argument("--quality", choices=("draft", "final"), help="5.25.7 (run 16, 46-15): as the flythrough takes it; draft is --draft, "
+                    "final the full size (the default)")
     ap.add_argument("--stem")
     ap.add_argument("--keep-frames", action="store_true")
     import made
     made.add_digest_flag(ap)
     a = ap.parse_args(argv)
+    if a.quality == "draft":
+        a.draft = True
     try:
         rep = run(a.spec, a.views, a.out, size=a.size, fps=a.fps, brand=a.brand, draft=a.draft, stem=a.stem, keep_frames=a.keep_frames)
     except ViewsError as ex:

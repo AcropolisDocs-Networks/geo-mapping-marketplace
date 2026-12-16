@@ -72,6 +72,7 @@ Each row is a MapSpec key: on the job `gmap.py set KEY=VALUE [--asked "..."]`, a
 | dark map, dark mode / back to light | `theme=dark` / `theme=light` |
 | different colors, reverse the colors | `LAYER: palette.name=brand_sequential` (`palette.reverse=true`) |
 | the ramp in another brand color (green, the second brand color) | `LAYER: palette.anchor=@brand.categorical.1` |
+| colour all 9 categories, not 7 and Other / list them in this order | `LAYER: classification.max_categories=9` (past 8, the brand's status and ramp colours are added) / `LAYER: "classification.order=[A, B, C]"` |
 | the old look, exactly as it was before 0.17 / back to the new look | `style.look=classic` / `style.look=auto` |
 | make it bolder for a slide or social post / a dark map / a named look | `style.look=bold` / `dark` / `network` (focus, clean, network, terrain, surface) |
 | make some features stand out (the rest greyed) / no highlight | `LAYER: "highlight={column: band, in: [n41]}"` / `--unset highlight --layer LAYER` |

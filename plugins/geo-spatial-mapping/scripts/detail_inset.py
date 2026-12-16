@@ -116,6 +116,13 @@ def sub_spec(plan, cfg: dict, legend_w: float | None = None):
             els.pop(k, None)
         els["scale_bar"] = {**(els.get("scale_bar") or {}), "on": True}
         sp.pop("story", None)
+        ttl = str(cfg.get("title") or "").strip()
+        if ttl and ttl != "Detail":
+            # 5.25.7 (run 16, issue 47-14): the inset's title names its place (Tucson); the inset's own place names left it out, or Tucson was
+            # written on the map, on the window, over the inset and in the inset (four times in the pen video)
+            nm = sp.setdefault("names", {}) if isinstance(sp.get("names"), dict) or sp.get("names") is None else None
+            if nm is not None:
+                nm["exclude"] = list(dict.fromkeys(list(nm.get("exclude") or []) + [ttl]))
         if cfg.get("layers"):
             ids = [x for x in cfg["layers"] if isinstance(x, str)]
             own = [copy.deepcopy(x) for x in cfg["layers"] if isinstance(x, dict) and x.get("id")]

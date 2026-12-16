@@ -9,6 +9,7 @@
 - {host: basemaps.cartocdn.com,           url: "https://basemaps.cartocdn.com/",                 class: tiles}
 # M13: hosts behind the shipped service profiles (profiles/) and the data hosts the library's fetch entries use; verified 2026-11-04.
 - {host: services.arcgis.com,             url: "https://services.arcgis.com/",                   class: service}
+- {host: services1.arcgis.com,            url: "https://services1.arcgis.com/",                  class: service}
 - {host: services2.arcgis.com,            url: "https://services2.arcgis.com/",                  class: service}
 - {host: services3.arcgis.com,            url: "https://services3.arcgis.com/",                  class: service}
 - {host: services9.arcgis.com,            url: "https://services9.arcgis.com/",                  class: service}

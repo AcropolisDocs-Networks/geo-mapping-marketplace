@@ -51,7 +51,7 @@ import gmap_common as gc  # noqa: E402
 
 WGS84 = "EPSG:4326"
 MODES = ("walk", "bike", "drive", "transit")
-PROVIDERS = ("valhalla", "ors", "gtfs")
+PROVIDERS = ("valhalla", "ors", "geoapify", "gtfs")
 VALHALLA_URL = "https://valhalla1.openstreetmap.de/isochrone"
 VALHALLA_COSTING = {"walk": "pedestrian", "bike": "bicycle", "drive": "auto"}
 VALHALLA_MAX_CONTOURS = 4
@@ -70,12 +70,21 @@ ORS_MAX_MINUTES = 60
 ORS_MAX_RANGES = 10
 ORS_INTERVAL_S = 3.1
 ORS_MAX_ORIGINS = 200
+# 5.25.7 (run 16, item 48.4): Geoapify isolines with the person's own key (the one geocode uses: cred:geoapify, inject query:apiKey)
+GEOAPIFY_URL = "https://api.geoapify.com/v1/isoline"
+GEOAPIFY_HOST = "api.geoapify.com"
+GEOAPIFY_MODE = {"walk": "walk", "bike": "bicycle", "drive": "drive"}
+GEOAPIFY_MAX_MINUTES = 60
+GEOAPIFY_INTERVAL_S = 0.25        # the free plan allows five requests a second; four are sent
+GEOAPIFY_MAX_ORIGINS = 100
+GEOAPIFY_POLLS = 20               # a long isoline is answered "pending" with an id, read again once a second
 POST_ALLOWED = tuple(ORS_URL.format(profile=p) for p in ORS_PROFILE.values())
 LIMITS = {"timeout_s": 90, "max_bytes": 20_000_000}
 OSM_ATTRIBUTION = "Routing data © OpenStreetMap contributors, ODbL"
 ATTRIBUTION = {"valhalla": OSM_ATTRIBUTION + "; travel times by Valhalla (FOSSGIS public server)",
                "valhalla-own": OSM_ATTRIBUTION + "; travel times by Valhalla",
-               "ors": OSM_ATTRIBUTION + "; travel times © openrouteservice by HeiGIT"}   # the wording the HeiGIT terms ask for (1.1.2)
+               "ors": OSM_ATTRIBUTION + "; travel times © openrouteservice by HeiGIT",
+               "geoapify": OSM_ATTRIBUTION + "; travel times Powered by Geoapify"}   # the wording the HeiGIT terms ask for (1.1.2)
 VALHALLA_TERMS = ("FOSSGIS runs valhalla1.openstreetmap.de as a free community server for light use: identify the application, one request a second, "
                   "no bulk or production load, credit OpenStreetMap. For more origins use your own openrouteservice key or your own Valhalla server.")
 WALK_MPS = 1.25          # 4.5 km/h
@@ -86,6 +95,10 @@ MAX_TRANSIT_MINUTES = 120
 
 class IsoError(ValueError):
     """A usage error, safe to show."""
+
+
+class IsoPaused(IsoError):
+    """5.25.7 (run 16, item 48.5): the provider's rate limit held after the waits; what is in is kept and the same command continues later."""
 
 
 class IsoRefused(IsoError):
@@ -117,7 +130,7 @@ def edge_budget_for(provider: str, own_server: bool = False) -> int | None:
     """5.14.0: how many origins `--entry auto` may make of the areas' edges: the provider's cap a run (none for GTFS or your own server)."""
     if provider == "gtfs" or own_server:
         return None
-    return PUBLIC_VALHALLA_MAX_ORIGINS if provider == "valhalla" else ORS_MAX_ORIGINS
+    return {"valhalla": PUBLIC_VALHALLA_MAX_ORIGINS, "geoapify": GEOAPIFY_MAX_ORIGINS}.get(provider, ORS_MAX_ORIGINS)
 
 
 def read_origins(path: str | Path | None = None, *, layer: str | None = None, id_field: str | None = None, points: list | None = None,
@@ -178,6 +191,23 @@ def read_origins(path: str | Path | None = None, *, layer: str | None = None, id
             out.append({"id": nm, "name": nm, "lon": round(geom.x, 7), "lat": round(geom.y, 7)})
     if not out:
         raise IsoError("no origins: give --in FILE (points) or --point lon,lat")
+    # 5.25.7 (run 16, item 48.7): two origins with one name (two Edinburgh hospitals) were joined into one area without a word; each keeps
+    # its own id now ("Name (2)") and the note says which names repeat
+    seen: dict = {}
+    dup: list[str] = []
+    for o in out:
+        if o.get("group"):
+            continue
+        k = o["id"]
+        seen[k] = seen.get(k, 0) + 1
+        if seen[k] > 1:
+            o["id"] = f"{k} ({seen[k]})"
+            dup.append(k)
+    if dup and notes is not None:
+        names_ = sorted(set(dup))
+        notes.append(finding("MAP-ISO-009", "INFO", f"{len(dup)} origin(s) share a name with another ({', '.join(names_[:6])}{' ...' if len(names_) > 6 else ''}); "
+                             "each is asked on its own and keeps its own area, named \"Name (2)\"; give id_column= a unique column to name them",
+                             {"repeated": names_}))
     return out
 
 
@@ -218,6 +248,13 @@ def gate(provider: str, mode: str, minutes: list[int], origins: list[dict], *, t
         if not credential:
             fs.append(finding("MAP-ISO-008", "BLOCK", "openrouteservice needs your own key: register it with map-credentials (add ors --host api.heigit.org "
                               "--inject header:Authorization) and pass credential cred:ors. Never paste the key into the chat"))
+    if provider == "geoapify":
+        if minutes[-1] > GEOAPIFY_MAX_MINUTES:
+            fs.append(finding("MAP-ISO-004", "BLOCK", f"Geoapify isolines are drawn here up to {GEOAPIFY_MAX_MINUTES} minutes; the largest asked is {minutes[-1]}"
+                              + LONGEST_BAND_NOTE))
+        if len(origins) > GEOAPIFY_MAX_ORIGINS:
+            fs.append(finding("MAP-ISO-002", "BLOCK", f"{len(origins)} origins is more than {GEOAPIFY_MAX_ORIGINS} a run with Geoapify (each band of each origin "
+                              "is a request, against the plan's daily credits)", len(origins)))
     if provider == "gtfs":
         if not gtfs_path:
             fs.append(finding("MAP-ISO-004", "BLOCK", "transit travel times need the agency's GTFS feed (--gtfs FEED.zip)"))
@@ -364,6 +401,68 @@ def ors_one(origin: dict, mode: str, minutes: list[int], cred, *, transport=None
         if g is not None and not g.is_empty:
             out[m] = g
     return out
+
+
+def geoapify_credential(credential: str | None = None, store=None):
+    import credentials as cr
+    try:
+        return cr.resolve(credential or "cred:geoapify", store=store, host=GEOAPIFY_HOST)
+    except cr.CredentialError as ex:
+        fs = getattr(ex, "findings", None) or [finding("MAP-ISO-008", "BLOCK", str(ex))]
+        raise IsoRefused([dict(f, message=f["message"] + " (Geoapify: map-credentials add geoapify --host api.geoapify.com --inject query:apiKey; never "
+                                "paste the key into the chat)") for f in fs]) from None
+
+
+def geoapify_one(http, origin: dict, mode: str, minutes: list[int], cred, pace, sleep=time.sleep) -> dict:
+    """{minutes: geometry} for one origin from Geoapify's isoline API, a GET a band (type=time, range in seconds). A long isoline is answered
+    as pending with an id; it is read again by the id, once a second, up to GEOAPIFY_POLLS times."""
+    import ogc_http as oh
+    out = {}
+    for m in minutes:
+        params = {"lat": f"{origin['lat']:.6f}", "lon": f"{origin['lon']:.6f}", "type": "time", "mode": GEOAPIFY_MODE[mode], "range": str(m * 60)}
+        doc = None
+        for _i in range(GEOAPIFY_POLLS + 1):
+            pace.wait()
+            try:
+                r = http.get(GEOAPIFY_URL, params, expect="json", auth=cred)
+            except oh.ServiceError as ex:
+                st = getattr(ex, "status", None)
+                if st in (401, 403):
+                    raise IsoRefused([finding("MAP-ISO-008", "BLOCK", f"Geoapify refused the key ({st}); check it with map-credentials check geoapify")]) from None
+                if st == 429:
+                    raise IsoError(f"Geoapify says the plan's limit is reached (429) at {origin['name']}; run the same command later")
+                raise IsoError(f"Geoapify could not route from {origin['name']} ({m} min): {str(ex)[:200]}")
+            doc = json.loads(r.content) or {}
+            if doc.get("features") or not doc.get("id"):
+                break
+            params = {"id": str(doc["id"])}             # pending: read again by its id
+            sleep(1.0)
+        feats = (doc or {}).get("features") or []
+        if not feats:
+            raise IsoError(f"Geoapify returned no isoline from {origin['name']} for {m} min" + (" (still pending)" if (doc or {}).get("id") else ""))
+        from shapely.ops import unary_union
+        gs = [g for g in (_polygonal(f.get("geometry")) for f in feats if f.get("geometry")) if g is not None and not g.is_empty]
+        if gs:
+            out[m] = unary_union(gs)
+    return out
+
+
+ORS_429_WAITS = (62.0, 62.0)      # 5.25.7 (run 16, item 48.5): the free plan's per-minute limit, waited out twice before the run pauses
+
+
+def _ors_paced(call, sleep=time.sleep):
+    """An openrouteservice request that, on 429 (the plan's per-minute limit), waits a minute and asks again (twice); then IsoPaused."""
+    import ogc_http as oh
+    for wait in (*ORS_429_WAITS, None):
+        try:
+            return call()
+        except oh.ServiceError as ex:
+            if getattr(ex, "status", None) != 429:
+                raise
+            if wait is None:
+                raise IsoPaused("openrouteservice still says the plan's request limit is reached (429) after two one-minute waits; the origins "
+                                "already in are kept: run the same command again later (the daily limit resets at midnight UTC)") from None
+            sleep(wait)
 
 
 ORS_LOCATIONS_PER_REQUEST = 5      # 5.21.5 (run day 3 TODO, item 8): openrouteservice takes up to five locations in one isochrones request
@@ -645,8 +744,11 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
             batch = origins[i0:i0 + ORS_LOCATIONS_PER_REQUEST]
             pace.wait()
             try:
-                results += list(zip(batch, ors_many(batch, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)))
+                results += list(zip(batch, _ors_paced(lambda: ors_many(batch, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin,
+                                                                       audit=audit), sleep)))
                 continue
+            except IsoPaused:
+                raise
             except IsoError as ex:
                 if len(batch) == 1:
                     skipped.append({"origin": batch[0]["id"], "why": str(ex)})
@@ -654,10 +756,25 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
             for o in batch:                              # one origin of the batch cannot be routed: the batch is asked one by one
                 pace.wait()
                 try:
-                    results.append((o, ors_one(o, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit)))
+                    results.append((o, _ors_paced(lambda: ors_one(o, mode, minutes, cred, transport=transport, resolver=resolver, pin=pin, audit=audit),
+                                                  sleep)))
+                except IsoPaused:
+                    raise
                 except IsoError as ex:
                     skipped.append({"origin": o["id"], "why": str(ex)})
         endpoint, attribution = ORS_URL.format(profile=ORS_PROFILE[mode]), ATTRIBUTION["ors"]
+        del cred
+    elif provider == "geoapify":
+        cred = geoapify_credential(credential, store)
+        h = http or make_http(transport=transport, resolver=resolver, sleep=sleep, clock=clock, pin=pin)
+        pace = Pacer(GEOAPIFY_INTERVAL_S, sleep, clock)
+        for o in origins:
+            try:
+                results.append((o, geoapify_one(h, o, mode, minutes, cred, pace, sleep)))
+            except IsoError as ex:
+                skipped.append({"origin": o["id"], "why": str(ex)})
+        audit = list(h.audit.calls)
+        endpoint, attribution = GEOAPIFY_URL, ATTRIBUTION["geoapify"]
         del cred
     else:
         feed, tt, stop_xy, foot, tf, departures, date, tfs = transit_setup(gtfs_path, date, depart, window, step, minutes)
@@ -715,6 +832,8 @@ def batch_cap(provider: str, own_server: bool = False) -> int | None:
     plugin's courtesy to it, unchanged), 200 to openrouteservice; none for the person's own server or a GTFS feed."""
     if provider == "valhalla" and not own_server:
         return PUBLIC_VALHALLA_MAX_ORIGINS
+    if provider == "geoapify":
+        return 25                                       # 5.25.7: a run of 25 origins (one request a band each) fits one call's time
     if provider == "ors":
         # 5.23.4 (run day 10, item 28): 200 origins in one run was 40 requests at the free plan's pace, past the data server's 140 s call (the
         # app restarted the server and the call was lost); a run is now what one call sends in time, and the next call continues
@@ -777,6 +896,7 @@ def run_batched(origins: list[dict], mode: str, minutes, provider: str, out: Pat
     t0 = clock()
     reports = {}
     ran = 0
+    paused = None
     for i, batch in enumerate(runs):
         part = work / f"batch-{i + 1:03d}.parquet"
         if i in state["done"] and part.is_file():
@@ -785,7 +905,11 @@ def run_batched(origins: list[dict], mode: str, minutes, provider: str, out: Pat
             break
         if ran and not own and provider == "valhalla":
             sleep(BATCH_PAUSE_S)
-        g, rep = run(batch, mode, minutes_l, provider, valhalla_url=valhalla_url, nested=True, sleep=sleep, clock=clock, **run_kw)
+        try:
+            g, rep = run(batch, mode, minutes_l, provider, valhalla_url=valhalla_url, nested=True, sleep=sleep, clock=clock, **run_kw)
+        except IsoPaused as ex:                          # 5.25.7 (run 16, item 48.5): a rate limit pauses the runs; it was a BLOCK
+            paused = str(ex)
+            break
         g = g.copy()
         g["batch"] = i + 1
         g.to_parquet(part)
@@ -797,8 +921,8 @@ def run_batched(origins: list[dict], mode: str, minutes, provider: str, out: Pat
     n_done = len([i for i in range(len(runs)) if i in state["done"] and (work / f"batch-{i + 1:03d}.parquet").is_file()])
     base = {"batches": len(runs), "batches_done": n_done, "origins": len(origins), "cap": cap, "batch_folder": str(work)}
     if n_done < len(runs):
-        msg = (f"{n_done} of {len(runs)} runs of at most {cap} origins are in ({len(origins)} origins); run the same command again: it continues "
-               "with the next run and joins the bands when all are in")
+        msg = ((paused + "; " if paused else "") + f"{n_done} of {len(runs)} runs of at most {cap} origins are in ({len(origins)} origins); run the "
+               "same command again: it continues with the next run and joins the bands when all are in")
         return None, {**base, "done": False, "next": msg, "findings": [finding("MAP-ISO-010", "INFO", msg, base)]}
     frames, recs = [], []
     for i in range(len(runs)):
@@ -856,7 +980,7 @@ def layer_provenance(provider: str, own: bool, mode: str, day: str, extra: dict 
         src = f"Transit times from the {agency} GTFS feed" if agency else "Transit times from the agency's GTFS feed"
         return {"source": src, "publisher": {"name": agency or "the feed's agency", "product": "GTFS"}, "license": "see the feed",
                 "retrieved_at": day}
-    operator = {"valhalla": "Valhalla" if own else "Valhalla, FOSSGIS", "ors": "openrouteservice, HeiGIT"}.get(provider, provider)
+    operator = {"valhalla": "Valhalla" if own else "Valhalla, FOSSGIS", "ors": "openrouteservice, HeiGIT", "geoapify": "Geoapify"}.get(provider, provider)
     return {"source": f"{what} by {operator} on OpenStreetMap", "publisher": {"name": operator, "product": what}, "derived_from": "osm",
             "license": "ODbL-1.0", "attribution": "© OpenStreetMap contributors", "retrieved_at": day}
 
@@ -877,6 +1001,9 @@ def providers_info() -> list[dict]:
              "terms": VALHALLA_TERMS, "attribution": ATTRIBUTION["valhalla"]},
             {"provider": "ors", "modes": ["walk", "bike", "drive"], "key": "cred:ors (header Authorization, host api.heigit.org)",
              "max_minutes": ORS_MAX_MINUTES, "limits": "free plan: 20 requests/min, 500/day; up to 10 bands a request", "attribution": ATTRIBUTION["ors"]},
+            {"provider": "geoapify", "modes": ["walk", "bike", "drive"], "key": "cred:geoapify (query apiKey, host api.geoapify.com; the geocoder's key)",
+             "max_minutes": GEOAPIFY_MAX_MINUTES, "limits": f"free plan: 5 requests/s and daily credits; one request a band; {GEOAPIFY_MAX_ORIGINS} origins a run",
+             "attribution": ATTRIBUTION["geoapify"]},
             {"provider": "gtfs", "modes": ["transit"], "key": False, "max_minutes": MAX_TRANSIT_MINUTES,
              "limits": "computed locally from the GTFS feed; walking is straight-line x 1.3 at 4.5 km/h", "attribution": "the agency's GTFS feed"}]
 

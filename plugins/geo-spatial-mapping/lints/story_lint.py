@@ -336,10 +336,22 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
     ls = legend_share(report)
     measures["legend"] = ls
     if ls and (ls["width"] > LEGEND_WIDTH_MAX or ls["area"] > LEGEND_AREA_MAX):
+        # 5.25.7 (run 16, 46-4): the finding named direct: auto when it was already set, and legend: {include: false} for the only data
+        # layer, which the rules then put back (MAP-POL-001); it names only the ways still open
+        lg_el = ((plan.spec.get("elements") or {}).get("legend") or {}) if isinstance(plan.spec.get("elements"), dict) else {}
+        ways = []
+        if str(lg_el.get("direct") or "") not in ("auto", "on", "true", "True"):
+            ways.append("name lines and categories on the map (elements.legend: {direct: auto})")
+        many = [l for l in plan.layers if l.legend_block and len((l.legend_block or {}).get("items") or []) > 1]
+        if many:
+            ways.append(f"key layer '{many[0].id}' as one entry (legend: {{single: true}})")
+        quiet = [l.id for l in plan.layers if l.legend_block and str(getattr(l, "emphasis", "") or "") in ("background", "supporting")]
+        if quiet:
+            ways.append(f"drop the key of layer '{quiet[0]}', which the map does not need to decode (legend: {{include: false}})")
+        ways.append("use a larger sheet, where the same key takes less of the map")
         fs.append(finding("MAP-STORY-003", "WARN", f"the legend takes {ls['width']:.0%} of the map's width and {ls['area']:.0%} of its area: the reader "
-                          "decodes before seeing. Name lines and categories on the map (elements.legend: {direct: auto}), key a layer as one entry "
-                          "(legend: {single: true}), or drop keys the map does not need (legend: {include: false})",
-                          {**ls, "suggest": "elements.legend: {direct: auto}"}))
+                          "decodes before seeing. " + "; or ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(ways)),
+                          {**ls, "suggest": ways[0]}))
     alike = lookalike_keys(plan)
     measures["lookalike_keys"] = alike
     for a in alike:

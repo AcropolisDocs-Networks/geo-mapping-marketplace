@@ -861,6 +861,8 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
                            window=int(window), step=int(step), dissolve=bool(dissolve), nested=bool(nested), http=http, transport=transport, resolver=RESOLVER, store=store)
     except iso.IsoRefused as e:
         return {"ok": False, "error_kind": "lint", "findings": e.findings}
+    except iso.IsoPaused as e:                           # 5.25.7 (run 16, item 48.5): a rate limit, said as one
+        return fail("service", "MAP-SVC-013", str(e))
     except (iso.IsoError, ValueError) as e:
         return fail("usage", "MAP-SVC-001", str(e))
     except oh.ServiceError as e:

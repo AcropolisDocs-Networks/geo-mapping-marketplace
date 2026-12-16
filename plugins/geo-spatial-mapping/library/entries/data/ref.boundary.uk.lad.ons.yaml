@@ -1,6 +1,6 @@
 id: ref.boundary.uk.lad.ons
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: ONS local authority districts, December 2024 (UK, ultra generalised)
 summary: The UK's local authority districts (LAD24CD, LAD24NM) from the ONS Open Geography Portal, ultra generalised (BUC), as a feature service; the Ofcom
@@ -49,6 +49,13 @@ join:
 crs: EPSG:4326
 delivery:
   mode: service
+  profile: ons-geoportal
+  protocol: arcgis
+  layer: Local_Authority_Districts_December_2024_Boundaries_UK_BUC/FeatureServer/0
+  max_record_count: 2000
+  geometry: polygon
+  features: 361
+  columns: [LAD24CD, LAD24NM]
   url_template: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2024_Boundaries_UK_BUC/FeatureServer/0
   format: ArcGIS FeatureServer, queried as GeoJSON in EPSG:4326
 source:
@@ -79,3 +86,6 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0): the layer read on 2026-11-20 (fields LAD24CD, LAD24NM); the ONS licence page''s wording.'
+  - rev: 2
+    date: '2026-12-16'
+    note: 'Read through the shipped profile ons-geoportal (protocol arcgis): ref_fetch and a MapSpec layer route to it (5.25.7, run 16 item 48.8).'

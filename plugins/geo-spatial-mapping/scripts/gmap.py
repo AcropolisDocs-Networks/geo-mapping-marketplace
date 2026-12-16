@@ -669,6 +669,11 @@ def cmd_brief(a) -> int:
     regions_ = [r for r in (a.region if isinstance(a.region, list) else [a.region] if a.region else []) if str(r).strip()]
     a.region = regions_[0] if regions_ else None
     from_file = None
+    if not (a.region or a.bbox or a.file) and (a.place or "").strip():
+        # 5.25.7 (run 16, 48-26): --place alone was accepted and then refused as "a brief needs the place"; a place named on its own is the
+        # region to frame (the gazetteer resolves it, and says so when it cannot)
+        a.region = a.place.strip()
+        regions_ = [a.region]
     if not (a.region or a.bbox) and a.file:
         from_file = file_extent(a.file)                  # 5.25.0 (adoption C2): the person's own file is read first and frames the map
         a.bbox, a.place = from_file["bbox_text"], a.place or from_file["name"]
@@ -695,6 +700,8 @@ def cmd_brief(a) -> int:
         brief["regions"] = list(regions_)
     if a.region:
         import recipe
+        if a.place and a.place.strip() != a.region:
+            brief["place_name"] = a.place.strip()           # 5.25.7 (run 16, 48-26): the person's name for the place is kept beside the region
         brief["region"] = recipe.region_block(a.region)
         try:
             brief["region_resolved"] = resolve_region(brief["region"], a.region)
@@ -768,7 +775,7 @@ def cmd_brief(a) -> int:
                        "--replace starts it again, --id names another")
     kept = kept_on_replace(jid) if a.replace else {}
     w = where(a.computer)
-    job = {"id": jid, "created": now(), "plugin_version": _version(), "step": "brief", "where": w, "brief": brief, "asks": asks, "needs": needs,
+    job = {"id": jid, "id_given": bool(a.id), "created": now(), "plugin_version": _version(), "step": "brief", "where": w, "brief": brief, "asks": asks, "needs": needs,
            "unknown_needs": unknown, "files": [{"path": f} for f in a.file or []], "data": [], "drafts": [], "builds": [], "enrich": [], "log": []}
     job["geography"] = geography_of(brief)
     if kept.get("data"):                                  # 5.20.0: --replace keeps the files and registered steps already made
@@ -1262,6 +1269,7 @@ def derived_source(label: str, sources) -> str:
     """5.21.7 (run day 8, items 22 and 24): "Derived (flow_lines) from Derived (hospitals) from OpenStreetMap" read as a chain of the session's
     own steps; the credit is the first-hand sources, each once: "Derived (flow_lines) from OpenStreetMap"."""
     firsts = []
+    keys: list[str] = []
     for src in sources:
         txt = str(src or "")
         while True:
@@ -1270,8 +1278,18 @@ def derived_source(label: str, sources) -> str:
                 break
             txt = m.group(1)
         for part in re.split(r" and (?=[A-Z0-9©])", txt):
-            if part and part not in firsts:
-                firsts.append(part)
+            # 5.25.7 (run 16, item 48.13): one source said twice, once as its record wrote it and once as the library entry names it
+            # ("Ordnance Survey: OS Open Built Up Areas" and "... (2026-10)"); the same words, case and a trailing note aside, are one source
+            k = re.sub(r"\s*\([^()]*\)\s*$", "", part).strip().lower().rstrip(".")
+            if not part or part in firsts:
+                continue
+            same = next((i for i, k0 in enumerate(keys) if k0 == k), None)
+            if same is not None:
+                if len(part) > len(firsts[same]):
+                    firsts[same] = part                  # the fuller wording is kept
+                continue
+            firsts.append(part)
+            keys.append(k)
     return f"Derived ({label}) from " + " and ".join(firsts) if firsts else f"Derived ({label})"
 
 
@@ -2170,11 +2188,31 @@ def cmd_data(a) -> int:
         # 5.24.3 (run day 12, i034.6): a terrain op's DEM is an input too; "Derived (viewshed) from OpenStreetMap" left out the elevation
         # model the visible ground was worked out on (OpenTopography's Copernicus DEM); the DEM's own record joins the parents
         dem_in = [str(params.get("dem"))] if params.get("dem") and str(params.get("dem")) != "auto" and Path(str(params.get("dem"))).expanduser().is_file() else []
-        parents, ents_ = compose_rules.parents_of(job, [a.src, a.other] + dem_in, entry_of_cached=_entry_of_cached(job))
+        # 5.25.7 (run 16, item 48.9): append's files are inputs too
+        app_in = []
+        if a.do == "append":
+            import glob as _glob
+            for x in (params.get("files") if isinstance(params.get("files"), list) else str(params.get("files") or "").split(",")):
+                x = str(x).strip()
+                if x:
+                    app_in += sorted(_glob.glob(str(Path(x).expanduser()))) if any(c in x for c in "*?[") else [str(Path(x).expanduser())]
+            if app_in:
+                params["files"] = app_in
+        parents, ents_ = compose_rules.parents_of(job, [a.src, a.other] + dem_in + app_in, entry_of_cached=_entry_of_cached(job))
+        # 5.25.7 (run 16, item 48.12): an input not in hand (never added to the job, read from no library entry) was taken without a word, and
+        # the layer was credited to the other input alone; the source note now names it as unrecorded, and the op says how to record it
+        unrec = []
+        if parents or ents_:
+            unknown = [x for x in [a.src, a.other] + app_in if x and not any(compose_rules.parents_of(job, [x], entry_of_cached=_entry_of_cached(job)))]
+            unrec = [f"an unrecorded file ({Path(x).name})" for x in unknown]
+            if unknown:
+                print(f"gmap: {', '.join(Path(x).name for x in unknown)} {'is' if len(unknown) == 1 else 'are'} not in hand (no record of where "
+                      f"{'it' if len(unknown) == 1 else 'they'} came from); the source note says so. Add {'it' if len(unknown) == 1 else 'each'} "
+                      "with gmap.py data add NEED --file FILE (or data file) and derive again to credit its source", file=sys.stderr)
         lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or "as its sources"
         from_ = derived_from(parents, ents_)
         # 5.20.0 (run day 2, item 4): each parent source named once ("from OpenStreetMap ... and OpenStreetMap ..." said one source twice)
-        src = (derived_source(a.do, [d["provenance"]["source"] for d in parents] + [_entry_credit(x)[0] for x in ents_]) if (parents or ents_)
+        src = (derived_source(a.do, [d["provenance"]["source"] for d in parents] + [_entry_credit(x)[0] for x in ents_] + unrec) if (parents or ents_)
                else f"Derived ({a.do}) from {Path(a.src).name}")
         p = Path(a.out)
         # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
@@ -2184,7 +2222,7 @@ def cmd_data(a) -> int:
         # 5.24.0 (spec one-contract W7; audit R-10): the op, its parameters and its inputs stayed in job.json and only a method note reached
         # the layer, so the methods note never said the 200 m of a buffer; the whole step is the layer's record now
         ops_rec.append({"op": a.do, "params": dict(params), "rows_in": rep.get("features_in"), "rows_out": rep.get("features_out"),
-                        "inputs": [Path(x).name for x in (a.src, a.other) if x],
+                        "inputs": [Path(x).name for x in (a.src, a.other, *app_in) if x],
                         **({"note": str((rep.get("notes") or [""])[0])[:300]} if rep.get("notes") else {}),
                         **({"method_note": pr["method_note"]} if pr.get("method_note") else {})})
         prov = {"source": src, "license": lic, "retrieved_at": dt.date.today().isoformat(), "ops": [o for o in ops_rec if o]}
@@ -2245,9 +2283,14 @@ def cmd_data(a) -> int:
                         q.unlink()
                     except OSError:
                         pass
-            print(tail)
             print(STEP_CONTRACT)                            # 5.15.0 (R5): the contract under the script's own error
-            raise JobError(f"the step's script ended with exit {rc.returncode}; nothing was registered", gc.EXIT_RUNTIME)
+            # 5.25.7 (run 16, 48-27): the script's traceback came before the contract and the refusal named only the exit; the error's
+            # last lines now close the output and the refusal names the exception itself
+            err_lines = [x for x in (rc.stderr or "").strip().splitlines() if x.strip()]
+            print("The script said:\n" + (tail.strip() or "(nothing)"), file=sys.stderr)
+            why = err_lines[-1].strip()[:300] if err_lines else ""
+            raise JobError(f"the step's script ended with exit {rc.returncode}" + (f" ({why})" if why else "") + "; nothing was registered",
+                           gc.EXIT_RUNTIME)
         missing = [str(p) for p in outs + sidecars if not p.is_file()]
         if missing:
             raise JobError(f"the step did not write {', '.join(missing)}; nothing was registered")
@@ -2458,11 +2501,22 @@ def sheet_for_box(template: str, bbox, chosen) -> str | None:
     return turned if (gc.plugin_root() / "templates" / f"{turned}.yaml").is_file() else None
 
 
+def spec_id(job: dict) -> str:
+    """5.25.7 (run 16, issue 47-19): the MapSpec's id, which names the map's files and page. When the title changed after the brief (brief
+    --update) the job keeps its folder, and the map is named for the title it carries (5.25.6 named them "...-under-nine" for a map of seven
+    districts). A job named with --id, or made before 5.25.7, keeps its id."""
+    b = job.get("brief") or {}
+    if job.get("id_given") is False and b.get("title") and job_id_for(None, b) != job["id"]:
+        return job_id_for(None, b)
+    return job["id"]
+
+
 def compose_spec(job: dict, spec_dir: Path) -> dict:
     refresh_derived(job)
     b = job["brief"]
     idoc = policy.intent_doc(b["intent"])
-    spec: dict = {"mapspec_version": 1, "id": job["id"], "template": b["template"], "intent": b["intent"], "outcome": b["outcome"], "audience": b["audience"], "message": b["message"]}
+    sid = spec_id(job)
+    spec: dict = {"mapspec_version": 1, "id": sid, "template": b["template"], "intent": b["intent"], "outcome": b["outcome"], "audience": b["audience"], "message": b["message"]}
     if b.get("region"):
         spec["region"] = b["region"]
     if b.get("bbox"):
@@ -4789,6 +4843,9 @@ def _gate_pick(kind: str, files: list, stem: str | None) -> list[str]:
                 return [str(page)]
         elif t in ("mp4", "video"):
             vids = [f for f in fs if f.suffix.lower() in deliver.VIDEO_EXT and "_draft" not in f.stem]
+            # 5.25.7 (run 16, item 48.23): a video made only as a draft could never be graded (every *_draft file was passed over); with no
+            # final cut, the draft is what is graded, and the grade says so
+            vids = vids or [f for f in fs if f.suffix.lower() in deliver.VIDEO_EXT and not f.stem.endswith("_web")]
             vid = next((f for f in vids if f.suffix.lower() == ".mp4"), None) or next(iter(vids), None)
             if vid is not None:
                 return [str(vid)]
@@ -5151,8 +5208,13 @@ def road_of(job: dict) -> dict:
     # person's too: "asked 0" was printed for a job whose template and audience were asked
     brief_asked = sorted(set((job["brief"].get("chosen") or {}).keys()) | {x["set"] for x in job.get("asks") or [] if not policy.counted(x["set"])})
     made = []
+    tried: list[dict] = []
     for b in builds:
         if _is_main(b):
+            continue
+        if not b.get("files") and b.get("exit") not in (0, None):
+            # 5.25.7 (run 16, 46-7): a make that wrote nothing was listed as a deliverable with no files; it is a try that failed
+            tried.append({"kind": str(b.get("kind") or "?"), "exit": b.get("exit")})
             continue
         k = str(b.get("kind") or "video")
         made.append({"kind": k, "files": [str(f) for f in b.get("files") or []], "blocked": b.get("blocked"), "via": b.get("via") or "record",
@@ -5199,8 +5261,17 @@ def road_of(job: dict) -> dict:
     outside = [str(ly.get("id")) for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "file"
                and str(ly.get("id")) not in held
                and not any(str(d.get("path") or "").endswith(str((ly.get("source") or {}).get("path") or "\0")) for d in data)]
+    # 5.25.7 (run 16, 46-8): a library layer the MapSpec draws that no need chose (the lakes compose added under a city map) came through the
+    # door too; "1 of 1" was said of a map of 2 layers
+    spec_refs = sum(1 for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "ref")
+    lib_doors = sum(1 for d_ in doors if "library" in str(d_))
+    if spec_refs > lib_doors:
+        doors += ["library layer"] * (spec_refs - lib_doors)
+        out["through_the_door"] = len(doors)
+        out["by_door"] = {k: doors.count(k) for k in sorted(set(doors))}
     out["layers"] = len(doors) + len(outside)
     out["outside_the_door"] = outside
+    out["tried"] = tried
     return out
 
 
@@ -5244,6 +5315,8 @@ def road_lines(r: dict) -> list[str]:
     else:
         L.append("  quality: not graded yet (gmap.py grade)")
     # 5.24.0 (spec one-contract W2; audit RM-15, REC-04, REC-10): each deliverable made from the map, with its kind, files, checks and grade
+    if r.get("tried"):
+        L.append("  tried and made nothing: " + ", ".join(f"{t['kind']} (exit {t['exit']})" for t in r["tried"]) + " (not deliverables)")
     for m in r.get("made") or []:
         names = ", ".join(Path(f).name for f in m["files"][:3]) + (f" and {len(m['files']) - 3} more" if len(m["files"]) > 3 else "")
         chk = {True: "BLOCKED", False: "built clean of BLOCKs", None: "blocked or not: not known (no result record)"}.get(m.get("blocked"), str(m.get("blocked")))
@@ -5572,6 +5645,24 @@ def cmd_make(a) -> int:
     bf = [Path(str(f)) for b in reversed(mains) for f in b.get("files") or []]
     svg = next((f for f in bf if f.suffix.lower() == ".svg" and f.is_file() and not deliver.is_variant(f)), None)
     page = next((f for f in bf if f.suffix.lower() in (".html", ".htm") and f.is_file()), None)
+    if page is None and "{page}" in cmd:
+        # 5.25.7 (run 16, item 48.22): the story page (make story.page) is a page of the job too; a flythrough refused it and asked for a
+        # second build --as web
+        others = [b for b in job.get("builds") or [] if _usable(b) and str(b.get("kind") or "") in ("story.page", "web", "webmap")]
+        page = next((Path(str(f)) for b in reversed(others) for f in b.get("files") or []
+                     if Path(str(f)).suffix.lower() in (".html", ".htm") and Path(str(f)).is_file()), None)
+    tl_file = None
+    if kind == "video.story" and "--timeline" not in rest:
+        # 5.25.7 (run 16, item 48.20): a story video went to events_anim, which needs a timeline typed by hand, and ignored the beats' views
+        # and highlights. The beats' timeline is written by story.py (camera and caption times from the beats) and the job's page is flown on it
+        so = subprocess.run([sys.executable, str(HERE / "story.py"), "build", str(spec), "--outputs", "video", "--out", str(spec.parent / "out" / "story")],
+                            capture_output=True, text=True, cwd=str(spec.parent))
+        tls = sorted((spec.parent / "out" / "story" / "video").glob("*_timeline.yaml"), key=lambda q: q.stat().st_mtime)
+        if so.returncode != 0 or not tls:
+            raise JobError("gmap.py make video.story writes the timeline from the MapSpec's story: block, and story.py could not: "
+                           + ((so.stderr or so.stdout or "").strip().splitlines() or ["no timeline was written"])[-1][:300], so.returncode or gc.EXIT_USAGE)
+        tl_file = tls[-1]
+        cmd = "flythrough.py {page} --out {out} --digest --keyframes {timeline} --timeline {timeline} {args}"
     out_dir = Path(a.out).expanduser().resolve() if a.out else spec.parent / "out" / kind
     stem = str(last.get("stem") or spec.stem)
     need = [n for n, v in (("svg", svg), ("page", page)) if "{" + n + "}" in cmd and v is None]
@@ -5584,12 +5675,12 @@ def cmd_make(a) -> int:
         # 5.25.6 (run 13 item 39): three snow rasters made a time-lapse through raster_series outside the job (the trace's unmanaged build);
         # a series.yaml beside the MapSpec (frames, labels, layer) makes it on the road
         cmd = "raster_series.py {spec} --series " + str(series_) + " --out {out} --digest"
-    if "{args}" in cmd and not rest and kind in ("video.timelapse", "video.story"):
+    if "{args}" in cmd and not rest and kind == "video.timelapse":
         raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time (or a series.yaml beside the MapSpec: frames, labels, layer)" if kind == "video.timelapse"
                                                                                        else "the timeline file (--timeline FILE)") + " after --")
     out_dir.mkdir(parents=True, exist_ok=True)
-    argv = _make_argv(str(cmd), {"spec": spec, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem}, rest)
-    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_ROAD": "1"}
+    argv = _make_argv(str(cmd), {"spec": spec, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem, "timeline": tl_file or ""}, rest)
+    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_ROAD": "1", "GMAP_MAKE_KIND": kind}
     tok = subprocess.run([sys.executable, str(HERE / "env_probe.py"), "--begin-build", "--spec", str(spec), "--value"], capture_output=True, text=True,
                          env=env, cwd=str(spec.parent))
     if tok.stdout.strip():

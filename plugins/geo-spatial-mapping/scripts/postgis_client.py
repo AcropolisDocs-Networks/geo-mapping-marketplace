@@ -120,10 +120,14 @@ def probe(cred) -> dict:
 def tables(conn) -> list[dict]:
     """The tables with a geometry column, from the database's own geometry_columns view, with an estimated row count."""
     with conn.cursor() as c:
-        c.execute("""SELECT g.f_table_schema, g.f_table_name, g.f_geometry_column, g.srid, g.type, GREATEST(cl.reltuples, -1)::bigint
+        # 5.25.7 (run 16, issue 47-3): a table never ANALYZEd has reltuples -1 (rows_estimate came back null for every freshly loaded
+        # table); the statistics collector's live-row count stands in
+        c.execute("""SELECT g.f_table_schema, g.f_table_name, g.f_geometry_column, g.srid, g.type,
+                            COALESCE(NULLIF(GREATEST(cl.reltuples, -1)::bigint, -1), st.n_live_tup, -1)
                      FROM geometry_columns g
                      LEFT JOIN pg_namespace n ON n.nspname = g.f_table_schema
                      LEFT JOIN pg_class cl ON cl.relnamespace = n.oid AND cl.relname = g.f_table_name
+                     LEFT JOIN pg_stat_user_tables st ON st.relid = cl.oid
                      ORDER BY 1, 2, 3 LIMIT 2000""")
         rows = c.fetchall()
     conn.rollback()
@@ -154,6 +158,16 @@ def columns(conn, t: dict) -> list[dict]:
     return [{"name": n, "type": (u if d == "USER-DEFINED" else d)} for n, d, u in rows]
 
 
+def column_name(name: str, names) -> str:
+    """5.25.7 (run 16, issue 47-2): a column named in another case (COUNTYFP20 for countyfp20) is the column, when only one matches
+    without regard to case; an exact name always wins."""
+    names = list(names)
+    if name in names:
+        return name
+    hits = [n for n in names if n.lower() == str(name).lower()]
+    return hits[0] if len(hits) == 1 else name
+
+
 def _primary_key(conn, t: dict) -> list[str]:
     from psycopg import sql
     with conn.cursor() as c:
@@ -176,6 +190,7 @@ def _where(conn, t: dict, cols: list[dict], conditions, bbox) -> tuple:
     except oc.Refusal as e:
         raise PgRefusal(str(e), "MAP-SVC-038") from None
     for cd in conds:
+        cd["property"] = column_name(cd["property"], names)
         if cd["property"] not in names:
             raise PgRefusal(f"'{cd['property'][:60]}' is not a column of {t['table']}")
         if cd["property"] == t["geometry_column"]:
@@ -223,7 +238,7 @@ def describe(conn, name: str, *, default_schema: str = "public", conditions=None
 
 # ---------------------------------------------------------------------------------------------------------------- the fetch
 def fetch(conn, cred, name: str, out: Path, *, default_schema: str = "public", columns_wanted=None, conditions=None, bbox=None,
-          max_features: int = 0, geometry_column: str = "") -> dict:
+          max_features: int = 0, geometry_column: str = "", source: str = "", license_: str = "") -> dict:
     """Count, then read the rows (in batches, ordered by the primary key) into a GeoPackage, then write the capture record beside it."""
     import geopandas as gpd
     import shapely
@@ -232,7 +247,7 @@ def fetch(conn, cred, name: str, out: Path, *, default_schema: str = "public", c
     t = resolve_table(conn, name, default_schema, geometry_column)
     cols = columns(conn, t)
     names = [c["name"] for c in cols if c["name"] != t["geometry_column"]]
-    want = [c.strip() for c in (columns_wanted.split(",") if isinstance(columns_wanted, str) else columns_wanted or []) if c and c.strip()]
+    want = [column_name(c.strip(), names) for c in (columns_wanted.split(",") if isinstance(columns_wanted, str) else columns_wanted or []) if c and c.strip()]
     bad = [c for c in want if c not in names]
     if bad:
         raise PgRefusal(f"not columns of {t['table']}: {', '.join(b[:40] for b in bad[:5])}")
@@ -279,7 +294,11 @@ def fetch(conn, cred, name: str, out: Path, *, default_schema: str = "public", c
            "hits_expected": n, "received": len(gdf), "truncated": len(gdf) != n, "read_only": True,
            "result": {"path": str(out), "format": "gpkg", "sha256": hashlib.sha256(out.read_bytes()).hexdigest(), "features": int(len(gdf)), "bbox": bb,
                       "crs": f"EPSG:{t['srid']}" if t["srid"] else None, "fields": sel},
-           "license": {"profile_default": "internal", "note": "the person's own database"}, "confidential": True}
+           # 5.25.7 (run 16, issue 47-4): the record names what was read (the table and its database) and, when the person says, where the
+           # data came from and its licence; a `data add` of the file took "localhost" as the source and "internal" as the licence
+           "source": (source.strip() + f" (read from {t['table']} in the PostGIS database {cred.inject['postgres']['database']})") if source.strip()
+           else f"{t['table']} in the PostGIS database {cred.inject['postgres']['database']}",
+           "license": {"profile_default": license_.strip() or "internal", "note": "the person's own database"}, "confidential": True}
     fs = []
     if rec["truncated"]:
         fs.append(finding("MAP-SVC-005", "BLOCK", f"{len(gdf)} rows were read and {n} were counted (the table changed during the read?)"))
@@ -291,7 +310,7 @@ def fetch(conn, cred, name: str, out: Path, *, default_schema: str = "public", c
 
 # ---------------------------------------------------------------------------------------------------------------- one call, opened and closed
 def run(credential: str, action: str, *, table: str = "", out: Path | None = None, columns_wanted=None, conditions=None, bbox=None, max_features: int = 0,
-        geometry_column: str = "", store=None) -> dict:
+        geometry_column: str = "", store=None, source: str = "", license_: str = "") -> dict:
     """Resolve the login, open one read-only connection, do one thing, close it. The result never holds the password."""
     import credentials as cr
     try:
@@ -308,7 +327,7 @@ def run(credential: str, action: str, *, table: str = "", out: Path | None = Non
                 return {"ok": True, **describe(conn, table, default_schema=schema, conditions=conditions, bbox=bbox, geometry_column=geometry_column), "findings": cred.findings}
             if action == "fetch":
                 r = fetch(conn, cred, table, out, default_schema=schema, columns_wanted=columns_wanted, conditions=conditions, bbox=bbox,
-                          max_features=max_features, geometry_column=geometry_column)
+                          max_features=max_features, geometry_column=geometry_column, source=source, license_=license_)
                 r["findings"] = cred.findings + r["findings"]
                 return r
             return {"ok": False, "findings": [finding("MAP-SVC-041", "BLOCK", f"unknown action {action}")]}
@@ -334,10 +353,13 @@ def main(argv=None) -> int:
     ap.add_argument("--bbox", default="")
     ap.add_argument("--max-features", type=int, default=0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--source", default="", help="where the table's data came from (US Census TIGER/Line 2020), for the provenance")
+    ap.add_argument("--license", default="", help="the data's licence (public-domain), for the provenance; default internal")
     a = ap.parse_args(argv)
     bb = [float(v) for v in a.bbox.split(",")] if a.bbox else None
     out = Path(a.out) if a.out else gc.outputs_dir(True) / "captures" / f"postgis-{re.sub(r'[^A-Za-z0-9_.-]', '_', a.table)}.gpkg"
-    r = run(a.credential, a.action, table=a.table, out=out, columns_wanted=a.columns or None, conditions=a.where or None, bbox=bb, max_features=a.max_features)
+    r = run(a.credential, a.action, table=a.table, out=out, columns_wanted=a.columns or None, conditions=a.where or None, bbox=bb, max_features=a.max_features,
+            source=a.source, license_=a.license)
     print(json.dumps(r, indent=2, default=str))
     return 0 if r.get("ok") else gc.EXIT_LINT
 

@@ -41,6 +41,9 @@ NAMES = {w for n in ("Alabama Alaska Arizona Arkansas California Colorado Connec
                      "Monday Tuesday Wednesday Thursday Friday Saturday Sunday",) for w in n.split()}
 
 
+DOUBLED = re.compile(r"\b([a-z][a-z'’-]*(?:\s+[a-z][a-z'’-]*){0,3})\s+\1\b")     # 5.25.7: a phrase said twice in a row (lower case: Walla Walla is a name)
+
+
 def _f(fid: str, sev: str, message: str, text: str, suggest: str, element: str) -> dict:
     return {"id": fid, "severity": sev, "message": message, "detail": {"element": element, "text": text[:200], "suggest": suggest}}
 
@@ -424,6 +427,13 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
                           "keep one of: the key number, the scope, or the measure", "subtitle"))
         elif len(s) > SUB_INFO:
             out.append(_f("MAP-TEXT-005", "INFO", f"the subtitle is {len(s)} characters (target {SUB_INFO} or fewer)", s, "trim it to one line", "subtitle"))
+        # 5.25.7 (run 16, 46-2): "by population by population" and "names names at world scale" were drawn and only the length was
+        # said; a phrase said twice in a row is named, with the text it leaves
+        for el_, txt in (("title", t), ("subtitle", s)):
+            dup = DOUBLED.search(txt)
+            if dup:
+                out.append(_f("MAP-TEXT-006", "WARN", f"the {el_} says {dup.group(1)!r} twice in a row", txt,
+                              f"say it once: \"{DOUBLED.sub(lambda m: m.group(1), txt, count=1)}\"", el_))
         shared = repeated_words(t, s)
         if shared:
             out.append(_f("MAP-TEXT-006", "WARN", f"the subtitle repeats {', '.join(repr(w) for w in shared[:3])} from the title", s,

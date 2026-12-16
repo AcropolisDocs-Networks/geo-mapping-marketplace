@@ -17,7 +17,7 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
 python3 "$GMAP_ROOT/scripts/gmap.py" make export.picture -- --formats pdf,png --dpi 300       # the built map as another file type or DPI
-python3 "$GMAP_ROOT/scripts/gmap.py" make export.picture -- --template 16x9-slide             # a copy on another template: a new picture
+python3 "$GMAP_ROOT/scripts/gmap.py" make export.picture -- --retemplate square-social,16x9-slide  # copies on other templates: new pictures
 python3 "$GMAP_ROOT/scripts/gmap.py" make video.pen [-- --duration 40 --timeline draw.yaml]   # the map drawn by a pen: MP4 + page
 python3 "$GMAP_ROOT/scripts/gmap.py" make slides                                              # an editable one-slide .pptx
 python3 "$GMAP_ROOT/scripts/gmap.py" make export.data --files out/<stem>.kmz [FILE ...]       # data files a pipeline or geo-convert wrote

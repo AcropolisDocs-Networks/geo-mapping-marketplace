@@ -69,7 +69,8 @@ def find(words: str, doc: dict | None = None) -> list[tuple[str, int]]:
     for name, th in (doc.get("themes") or {}).items():
         best = 0
         for w in [name.replace("-", " "), *(th.get("words") or [])]:
-            w_ = " " + str(w).lower().strip() + " "
+            # 5.25.7 (run 16, issue 48-6): a word with a hyphen ("built-up") never matched, since the phrase's hyphens are read as spaces
+            w_ = " " + re.sub(r"[^a-z0-9#]+", " ", str(w).lower()).strip() + " "
             # 5.20.0 (run day 1, item 2): a plural in -ies ("municipalities" for "municipality") is the word too
             if w_ in q or (w_.rstrip() + "s ") in q or (w_.rstrip().endswith("y") and (w_.rstrip()[:-1] + "ies ") in q):
                 best = max(best, len(w_.strip()))
@@ -208,7 +209,7 @@ def prefer_for(name: str, *words, doc: dict | None = None) -> list[str]:
         if not q.strip():
             continue
         for grp in th.get("prefer") or []:
-            if any((" " + str(x).lower().strip() + " ") in q for x in grp.get("words") or []):
+            if any((" " + re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip() + " ") in q for x in grp.get("words") or []):
                 return [str(x) for x in grp.get("entries") or []]
     return []
 
@@ -223,7 +224,7 @@ def apart_for(name: str, *words, doc: dict | None = None) -> list[str]:
         if not q.strip():
             continue
         for grp in groups:
-            if any((" " + str(x).lower().strip() + " ") in q for x in grp.get("words") or []):
+            if any((" " + re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip() + " ") in q for x in grp.get("words") or []):
                 if not grp.get("apart"):
                     return []
                 mine = {str(x) for x in grp.get("entries") or []}

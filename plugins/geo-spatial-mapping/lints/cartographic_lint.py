@@ -250,7 +250,8 @@ def check_017(report: dict) -> list[dict]:
     t1, t1d = p.get("tier1") or 0, p.get("tier1_dropped") or 0
     if t1 >= 3 and t1d / t1 > NAMES_TIER1_DROP_WARN:
         out.append(finding("MAP-CART-017", "WARN", f"{t1d} of {t1} capitals and major cities could not be named without a collision; "
-                           "use a larger sheet, or names.max to keep only the names that matter", {"tier1": t1, "dropped": t1d}))
+                           "use a larger sheet, names.max to keep only the names that matter, or no place names (gmap.py set names.on=false --asked \"WORDS\"; "
+                           "names.on: false written by hand is put back by the rules, MAP-POL-001)", {"tier1": t1, "dropped": t1d}))
     return out
 
 
@@ -603,11 +604,12 @@ def brand_alternative(tokens: dict, against: list[str], floor: float = DISTINCT_
 
 
 def check_016(plan) -> list[dict]:
-    """Two single-symbol data layers share a color or are too close to tell apart. 1.14.0: the message names a brand colour that would not."""
+    """Two single-symbol data layers share a color or are too close to tell apart. 1.14.0: the message names a brand colour that would not.
+    5.25.7 (run 16, item 48.16): the colours were suggested one clash at a time and checked against background lines that are in no key, so
+    each fix met the next clash; every clash is now solved together (each layer to change gets its own colour, distinct from the keyed
+    layers' colours and from each other) and every finding gives the whole set."""
     out = []
     seen: list[tuple[str, str]] = []
-    every = [c for c in (_drawn_color(l, plan.tokens) for l in plan.layers if not label_only(l)) if c]
-    every += [c for l in plan.layers for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]     # 3.4.0: class colours are taken too
     shape = {l.id: _shape_key(l) for l in plan.layers}
     point = {l.id: getattr(l, "kind", None) == "point" for l in plan.layers}
     # 1.16.0: the parts of one structure (stands, wall, roof) share a `group` and are meant to read as one; a layer left out
@@ -615,10 +617,15 @@ def check_016(plan) -> list[dict]:
     grp = {l.id: (l.spec or {}).get("group") for l in plan.layers}
     keyed = {l.id: ((l.spec or {}).get("legend") or {}).get("include", True) is not False if isinstance((l.spec or {}).get("legend"), (dict, type(None)))
              else (l.spec or {}).get("legend") is not False for l in plan.layers}
+    every = [c for c in (_drawn_color(l, plan.tokens) for l in plan.layers if not label_only(l) and keyed.get(l.id, True)) if c]
+    every += [c for l in plan.layers if keyed.get(l.id, True) for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]   # 3.4.0: class colours too
+    clashes: list[tuple[str, str, float]] = []
+    color_of: dict = {}
     for l in plan.layers:
         color = _drawn_color(l, plan.tokens)
         if not color or label_only(l):
             continue
+        color_of[l.id] = color
         for other_id, other in seen:
             if (grp.get(l.id) and grp.get(l.id) == grp.get(other_id)) or not keyed.get(l.id, True) or not keyed.get(other_id, True):
                 continue
@@ -626,12 +633,26 @@ def check_016(plan) -> list[dict]:
                 continue                                  # 3.4.0: a triangle beside a circle, a ring beside a dot, is told apart by its shape
             d = cl.cvd_min_delta_e(color, other)
             if d < DISTINCT_DELTA_E:
-                alt = brand_alternative(plan.tokens, [c for c in every if c.upper() != color.upper()])
-                hint = (f"give '{l.id}' {alt[0]} ({alt[1]}), which stays distinct from the map's other colours" if alt
-                        else "give one of them another palette color")
-                out.append(finding("MAP-CART-016", "WARN", f"layers '{other_id}' and '{l.id}' have colors too close to tell apart (delta E {d:.0f} under colour-vision simulation); "
-                                   + hint, [other_id, l.id]))
+                clashes.append((other_id, l.id, d))
         seen.append((l.id, color))
+    if not clashes:
+        return out
+    change = list(dict.fromkeys(b for _a, b, _d in clashes))
+    keep = [c for lid, c in color_of.items() if lid not in change and keyed.get(lid, True)]
+    keep += [c for l in plan.layers if keyed.get(l.id, True) for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]
+    plan_: dict = {}
+    for lid in change:
+        alt = brand_alternative(plan.tokens, keep + [c for _t, c in plan_.values()])
+        if alt is None:
+            plan_ = {}
+            break
+        plan_[lid] = alt
+    whole = ("; ".join(f"'{lid}' {t} ({c})" for lid, (t, c) in plan_.items()) + (" together, distinct from each other and the other keyed colours"
+             if len(plan_) > 1 else ", which stays distinct from the map's other keyed colours")) if plan_ else ""
+    for a, b, d in clashes:
+        hint = (f"give {whole}" if plan_ else "give one of them another palette color")
+        out.append(finding("MAP-CART-016", "WARN", f"layers '{a}' and '{b}' have colors too close to tell apart (delta E {d:.0f} under colour-vision simulation); "
+                           + hint, [a, b]))
     return out
 
 

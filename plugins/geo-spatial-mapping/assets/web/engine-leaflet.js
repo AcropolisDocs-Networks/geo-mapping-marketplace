@@ -456,10 +456,14 @@
         labelled[fl.layer] = [];
         if (!g) return;
         g.eachLayer(function (lyr) {
-          if (!lyr.getLatLng) return;
           var v = (lyr.feature && lyr.feature.properties || {})[fl.field];
           if (v == null || v === "") return;
-          lyr.bindTooltip(String(v), { permanent: true, direction: "right", offset: [4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
+          if (lyr.getLatLng) {
+            lyr.bindTooltip(String(v), { permanent: true, direction: "right", offset: [4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
+          } else if (lyr.getBounds) {
+            // 5.25.7 (run 16, issue 47-17): an area layer's label (a district's number) sits at the area's centre, as in print
+            lyr.bindTooltip(String(v), { permanent: true, direction: "center", className: "gm-flabel", interactive: false, opacity: 1 });
+          } else { return; }
           labelled[fl.layer].push(lyr);
         });
       });
@@ -563,7 +567,7 @@
         labelled[lid].forEach(function (lyr) {
           var tt = lyr.getTooltip && lyr.getTooltip();
           var el = tt && tt.getElement && tt.getElement();
-          consider(el, null, lyr.getLatLng(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr));
+          consider(el, null, lyr.getLatLng ? lyr.getLatLng() : lyr.getBounds().getCenter(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr));
         });
       });
       if (map.hasLayer(namesLayer)) {

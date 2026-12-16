@@ -664,6 +664,8 @@ def courtesy_names(items: list[dict]) -> list[str]:
         if it.get("required") or not it.get("corner"):
             continue
         nm = str(it["corner"]).strip().rstrip(".")
+        # 5.25.7 (run 16, 46-11): "Made with Natural Earth is in the public domain" read as a broken sentence; the source is named
+        nm = re.sub(r"^(?:made with|data from|data by|contains)\s+", "", nm, flags=re.I).strip()
         if nm and nm not in out:
             out.append(nm)
     return out
@@ -1142,7 +1144,7 @@ def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes
         else:
             where += " and on the printed map"
         out.append(f'<p class="gm-courtesy" id="gm-courtesy">{esc(", ".join(cour))} {"is" if len(cour) == 1 else "are"} in the public domain and '
-                   f"need no credit on the map, so the map's corner leaves them out; {esc(where)}.</p>")
+                   f"{'needs' if len(cour) == 1 else 'need'} no credit on the map, so the map's corner leaves them out; {esc(where)}.</p>")
     if notes_lines:
         out.append('<h2 class="gm-h">Notes</h2><div id="gm-notes">' + "".join(f"<p>{esc(x)}</p>" for x in notes_lines) + "</div>")
     made_line = f"{esc(made)} · map made {esc(date)}"

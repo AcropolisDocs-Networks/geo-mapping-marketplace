@@ -161,6 +161,71 @@ def layer_item(l, kind: str) -> Item | None:
     return it
 
 
+_DERIVED = re.compile(r"^Derived \([^)]*\) from (.+)$")
+
+
+def derived_items(l, kind: str) -> list:
+    """5.25.7 (run 16, item 48.17): a layer an op made from several sources ("Derived (difference) from drive times by Geoapify on
+    OpenStreetMap and Ordnance Survey: OS Open Built Up Areas") was one credit filed under the first publisher its words named: Geoapify,
+    openrouteservice and Ordnance Survey dropped out of the footer. Each first-hand source is credited as its own layer would be, the layer's
+    attribution parts going to the source they name (the rest to the first)."""
+    import types
+    p = l.provenance or {}
+    m = _DERIVED.match(str(p.get("source") or ""))
+    parts = [x.strip() for x in re.split(r" and (?=[A-Z0-9©]|drive |walk |bike |transit )", m.group(1))] if m else []
+    parts = [x for x in parts if x]
+    if len(parts) < 2 or (l.entry or {}).get("id"):
+        it = layer_item(l, kind)
+        return [it] if it else []
+    atts = [a.strip() for a in re.split(r";\s*", str(p.get("attribution") or "")) if a.strip()]
+    owner: dict[int, list[str]] = {}
+    for a in atts:
+        pa = match_publisher(a)
+        hit = next((i for i, x in enumerate(parts) if (pa and match_publisher(x) is pa) or _same_party(a, x) or _norm_credit(a) in _norm_credit(x)), None)
+        if hit is None:                                  # "Contains OS data ..." goes to "Ordnance Survey: OS Open Built Up Areas": the words they share
+            stop = {"the", "and", "data", "of", "on", "by", "contains", "copyright", "database", "right", "open", "licence", "license"}
+            aw = {w for w in re.findall(r"[A-Za-z]{2,}", a) if w.lower() not in stop}
+            score = [len(aw & {w for w in re.findall(r"[A-Za-z]{2,}", x) if w.lower() not in stop}) for x in parts]
+            hit = max(range(len(parts)), key=lambda i: score[i]) if max(score) > 0 else 0
+        owner.setdefault(hit, []).append(a)
+    out = []
+    for i, x in enumerate(parts):
+        sub = {k: v for k, v in p.items() if k not in ("source", "attribution", "derived_from", "publisher")}
+        mm = re.match(r"^(.+?)\s*\((.+)\)$", x)              # "© OpenStreetMap contributors (drive times by Geoapify)": the maker rides along
+        pub_ = match_publisher(mm.group(1)) if mm else None
+        sub["source"] = f"{mm.group(2)} on {mm.group(1)}" if (mm and pub_ and re.search(r"\bby\b", mm.group(2))) else x
+        if owner.get(i):
+            sub["attribution"] = "; ".join(owner[i])
+        ln = types.SimpleNamespace(id=getattr(l, "id", ""), role=getattr(l, "role", "data"), provenance=sub, entry={})
+        it = layer_item(ln, kind)
+        if it:
+            out.append(it)
+    return out
+
+
+def layer_credit(l) -> str | None:
+    """5.25.7 (run 16, item 48.17): one layer's own credit, as the footer gives it (each first-hand source, its makers in brackets), for a
+    web page's attribution: the page credited a derived layer by its inputs' wording alone and Geoapify dropped out. None when none."""
+    try:
+        its = derived_items(l, "data")
+    except Exception:  # noqa: BLE001 - the caller falls back to the layer's own wording
+        return None
+    groups: dict = {}
+    for it in its:                                       # one organization once, its makers together
+        g = groups.setdefault(it.org.lower(), {"it": it, "products": [], "required": [], "vias": []})
+        g["products"] += [x for x in it.products if x not in g["products"]]
+        if it.required and it.required not in g["required"]:
+            g["required"].append(it.required)
+        if it.via and it.via not in g["vias"]:
+            g["vias"].append(it.via)
+    parts = []
+    for g in groups.values():
+        x = _display(g["it"].org, g["it"].pub, g["products"], g["required"], g["vias"])
+        if x and x not in parts:
+            parts.append(x)
+    return "; ".join(parts) or None
+
+
 _JOINS = r"(?:on|from|via|with|using|by|and|over|of|after)"
 
 
@@ -214,13 +279,13 @@ def items(plan) -> list[Item]:
     import provenance as pv
     # 1.2.0: a draw: false helper is a source of the map's numbers, so it is credited too (the skill says so)
     layers = [l for l in pv.all_layers(plan) if pv.credited(l)]      # 2.1.0: provenance.credit: false is the map maker's own annotation
-    out = [layer_item(l, "data") for l in layers if l.role != "context"]
+    out = [it for l in layers if l.role != "context" for it in derived_items(l, "data")]
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") != "hillshade"]
     out += [basemap_item(b) for b in getattr(plan, "detail_basemap", None) or []]       # 5.5.0: the detail inset's own ground
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") == "hillshade"]
     # 2.5.0 (T-03, T-05): a relief mosaicked from several DEMs credits every source the window used
     out += [basemap_item({"entry": e, "kind": "hillshade"}) for b in plan.basemap if b.get("kind") == "hillshade" for e in b.get("extra_entries") or []]
-    out += [layer_item(l, "context") for l in layers if l.role == "context"]
+    out += [it for l in layers if l.role == "context" for it in derived_items(l, "context")]
     out += [basemap_item({"entry": e, "kind": "names"}) for e in getattr(plan, "_name_entries", None) or []]     # 3.1.0: GeoNames towns a message named
     # 5.21.7 (run day 8): names another render of the same map drew (a camera tour's stops) are credited on the one footer the tour shows
     seen_ids = {str(e.get("id")) for e in getattr(plan, "_name_entries", None) or [] if isinstance(e, dict)}
@@ -423,7 +488,12 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
     appended = []
     norm = lambda s: re.sub(r"\s+", " ", s.strip().rstrip(".").lower())
     shorts = short_forms(plan) if _SHORT["on"] else {}
+    reqs = []
     for req in pv.required_credit_lines(plan):
+        # 5.25.7 (run 16, item 48.17): a derived layer's wording joins its sources' ("© OpenStreetMap contributors; Contains OS data ...");
+        # each is checked on its own, or the line said both again at its end
+        reqs += [x for x in re.split(r";\s+", str(req)) if x.strip()] if ";" in str(req) else [req]
+    for req in dict.fromkeys(reqs):
         # 5.18.0: in the short line a required citation is met by its entry's short form (the full GHSL citation was appended after it)
         req = shorts.get(norm(req), req)
         if norm(req).rstrip(")") in norm("; ".join(kept)):     # 4.1.0: "Census (ACS, LODES)" is already said in "Census (ACS, LODES, CBF)"

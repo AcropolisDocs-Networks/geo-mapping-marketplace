@@ -850,9 +850,10 @@ def main(argv=None) -> int:
         return fl.main([argv[i + 1]] + argv[:i] + argv[i + 2:])
     ap.add_argument("--spec", help="5.24.0: the MapSpec (with --retemplate: the map built again at that template; with --svg: the map the "
                                    "SVG was built from, when its record does not say)")
-    ap.add_argument("--retemplate", metavar="TEMPLATE", help="5.24.0: the map built again from --spec at this template (16x9-slide, "
+    ap.add_argument("--retemplate", "--template", dest="retemplate", metavar="TEMPLATE", action="append", help="5.24.0: the map built again from --spec at this template (16x9-slide, "
                     "tabloid-landscape, custom:WxH), into its own folder under --out, never over the build's picture and record; "
-                    "recorded as an export of the graded map when the sheet has the same shape, else as a new picture to grade")
+                    "recorded as an export of the graded map when the sheet has the same shape, else as a new picture to grade. 5.25.7: a comma "
+                    "list (square-social,portrait-social) or the flag again builds each, each in a folder of its name under --out")
     ap.add_argument("--allow-restricted-data", action="store_true", help="5.24.0, with --h3-cells: write the cells although the layer's licence "
                     "does not allow its data to be passed on (only when you hold the right to share it)")
     ap.add_argument("--include-confidential", action="store_true", help="5.24.0, with --h3-cells: write the cells of a layer that is not "
@@ -865,20 +866,30 @@ def main(argv=None) -> int:
         if not a.spec or not a.out:
             print("map_export: --retemplate TEMPLATE needs --spec MAP.yaml and --out DIR", file=sys.stderr)
             return gc.EXIT_USAGE
-        try:
-            res = retemplate(a.spec, a.retemplate, a.out, [f.strip() for f in (a.formats or "svg,pdf,png").split(",") if f.strip()],
-                             brand=a.brand, strict=a.strict, options=option_flags(a))
-        except ExportError as e:
-            print(f"map_export: {e}", file=sys.stderr)
-            return gc.EXIT_USAGE
-        except Exception as ex:  # noqa: BLE001 - a plan error says its own line and keeps its exit code, as build_map.py does
-            import map_plan as mp_
-            if isinstance(ex, mp_.PlanError):
-                print(f"map_export: {ex}", file=sys.stderr)
-                return ex.code
-            raise
-        made.say(res, res, digest=a.digest)
-        return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
+        # 5.25.7 (run 16, 46-5): one picture a call; a square, a portrait and a slide of one map took three runs. --retemplate takes a
+        # comma list (or is given again), each sheet built into its own folder and said in turn; the exit is the worst of them
+        tpls = list(dict.fromkeys(t.strip() for x in a.retemplate for t in str(x).split(",") if t.strip()))
+        worst = gc.EXIT_OK
+        for tpl_ in tpls:
+            out_ = a.out if len(tpls) == 1 else str(Path(a.out) / tpl_)
+            try:
+                res = retemplate(a.spec, tpl_, out_, [f.strip() for f in (a.formats or "svg,pdf,png").split(",") if f.strip()],
+                                 brand=a.brand, strict=a.strict, options=option_flags(a))
+            except ExportError as e:
+                print(f"map_export: {e}", file=sys.stderr)
+                worst = max(worst, gc.EXIT_USAGE)
+                continue
+            except Exception as ex:  # noqa: BLE001 - a plan error says its own line and keeps its exit code, as build_map.py does
+                import map_plan as mp_
+                if isinstance(ex, mp_.PlanError):
+                    print(f"map_export: {ex}", file=sys.stderr)
+                    worst = max(worst, int(ex.code))
+                    continue
+                raise
+            made.say(res, res, digest=a.digest)
+            if res["blocked"]:
+                worst = max(worst, gc.EXIT_LINT)
+        return worst
     if not a.out:
         if a.svg:
             a.out = str(Path(a.svg).resolve().parent)

@@ -811,7 +811,41 @@ def even_steps(ramp: list[str], n: int) -> list[int] | None:
     return best if best_gap > pos_gap + 0.005 else None
 
 
-def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str | None = None) -> dict:
+EXTEND_MIN_DE = 12.0      # 5.25.7: an added categorical colour stands at least this far (CIEDE2000) from every colour already handed out
+
+
+def extended_pool(tokens: dict) -> list[str]:
+    """5.25.7 (run 16, issue 47-6): the brand's other DECLARED colours, in the order they are tried after the categorical palette runs out:
+    the status colours, then the diverging and sequential ramps' ends and middles. Only declared tokens, so MAP-BRAND-001 holds."""
+    out: list[str] = []
+    st = tokens.get("status") or {}
+    out += [str(st[k]) for k in ("warning", "danger", "success") if st.get(k)]
+    for r in ("diverging_ramp", "sequential_ramp"):
+        ramp = [str(x) for x in tokens.get(r) or [] if isinstance(x, str)]
+        if ramp:
+            out += [ramp[0], ramp[-1], ramp[len(ramp) // 2]]
+    seen: set[str] = set()
+    return [c for c in out if not (c.upper() in seen or seen.add(c.upper()))]
+
+
+def extended_categorical(tokens: dict, n: int, partial: bool = False) -> list[str] | None:
+    """n categorical colours when n is more than the categorical palette holds: the palette in hand-out order, then each declared brand
+    colour (extended_pool) that stands EXTEND_MIN_DE from every colour taken and from the land. None when the brand has too few."""
+    import colorlib as cl
+    import map_look
+    cat = list(tokens.get("categorical") or [])
+    cols = map_look.categorical_pick(tokens, len(cat))
+    land = tokens.get("land")
+    for c in extended_pool(tokens):
+        if len(cols) >= n:
+            break
+        if all(cl.delta_e(c, x) >= EXTEND_MIN_DE for x in cols) and (not land or cl.delta_e(c, land) >= 8):
+            cols.append(c)
+    return cols[:n] if len(cols) >= n or partial else None
+
+
+
+def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str | None = None, extend: bool = False) -> dict:
     """Class colors from a mode's tokens. kind: sequential | diverging | categorical | neutral | status.
 
     0.17.0: under the `auto` look (map_look) sequential and diverging classes are generated for exactly n classes from a brand colour (the
@@ -831,9 +865,15 @@ def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str 
         cols = ramp_pick(tokens["neutral_ramp"], n, reverse)
     elif kind == "categorical":
         cat = tokens["categorical"]
-        if n > len(cat):
-            raise ClassifyError(f"{n} categories exceed the {len(cat)} distinguishable colors; group the smallest as Other")
-        cols = map_look.categorical_pick(tokens, n)
+        if n > len(cat) and extend:
+            cols = extended_categorical(tokens, n)
+            if cols is None:
+                raise ClassifyError(f"{n} categories exceed the {len(extended_pool(tokens))} colors the brand can tell apart; group the smallest as Other")
+        elif n > len(cat):
+            raise ClassifyError(f"{n} categories exceed the {len(cat)} distinguishable colors; group the smallest as Other "
+                                "(or raise classification.max_categories to draw more, in the brand's other declared colours)")
+        else:
+            cols = map_look.categorical_pick(tokens, n)
     else:
         raise ClassifyError(f"unknown palette kind '{kind}'")
     return {"kind": kind, "colors": cols, "no_data": tokens.get("no_data"), "reverse": reverse}

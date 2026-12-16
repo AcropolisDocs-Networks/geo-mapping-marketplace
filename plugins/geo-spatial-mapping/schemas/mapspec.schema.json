@@ -741,7 +741,7 @@
         },
         "crop": {
           "type": "boolean",
-          "description": "1.14.0: true cuts the box to the map frame's shape (the longer side trimmed about its centre, no padding), so nothing outside the box is drawn; false (default) grows the box to the frame, which can show land past it (Antarctica under a world map on a 16:9 slide)"
+          "description": "1.14.0: true cuts the box to the map frame's shape (the longer side trimmed about its centre, no padding), so nothing outside the box is drawn; false (default) grows the box to the frame, which can show land past it (Antarctica under a world map on a 16:9 slide). 5.25.7: left unset, a world box on a square or tall sheet is cut to the sheet about the data's centre of weight; false keeps the whole world, letterboxed"
         },
         "fit": {
           "enum": [
@@ -1282,9 +1282,10 @@
                   "geocode",
                   "h3",
                   "adapter",
-                  "osm"
+                  "osm",
+                  "postgis"
                 ],
-                "description": "3.4.0: osm fetches OpenStreetMap features by tag through Overpass (tags, bbox or the map's region; geometry picks points, lines or polygons), cached in data/osm/. 2.6.0: h3 reads a table of H3 cell ids (id_field) from path (a file or a glob), or from an adapter, and draws its cells (the layer's h3: block rolls them up); 3.1.0: adapter reads polygons from a data adapter that publishes by area (ofcom-connected-nations: councils with the share covered)"
+                "description": "3.4.0: osm fetches OpenStreetMap features by tag through Overpass (tags, bbox or the map's region; geometry picks points, lines or polygons), cached in data/osm/. 2.6.0: h3 reads a table of H3 cell ids (id_field) from path (a file or a glob), or from an adapter, and draws its cells (the layer's h3: block rolls them up); 3.1.0: adapter reads polygons from a data adapter that publishes by area (ofcom-connected-nations: councils with the share covered) 5.25.7: postgis reads a table of the person's own PostGIS database at each build (credential: cred:NAME, table: schema.table, columns, where, bbox, max_features), into data/postgis/ beside the MapSpec; offline the last read stands in."
               },
               "id_field": {
                 "type": "string",
@@ -1440,6 +1441,32 @@
               "terms_acknowledged": {
                 "type": "boolean",
                 "description": "older MapSpecs only (before 0.23.0); ignored: the Terrarium credit is printed for you"
+              },
+              "credential": {
+                "type": "string",
+                "description": "5.25.7, type postgis: the registered database login (cred:NAME)"
+              },
+              "table": {
+                "type": "string",
+                "description": "5.25.7, type postgis: the table (schema.table) with a geometry column"
+              },
+              "columns": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ],
+                "description": "5.25.7, type postgis: the columns to read (all when left out)"
+              },
+              "max_features": {
+                "type": "integer",
+                "description": "5.25.7, type postgis: the most rows to read (the bound postgis_fetch has)"
               }
             },
             "allOf": [
@@ -1965,7 +1992,8 @@
                     "space_time_bins",
                     "flow_ends",
                     "filter",
-                    "group"
+                    "group",
+                    "append"
                   ]
                 },
                 "layer": {
@@ -2503,10 +2531,10 @@
                 "description": "one label per class"
               },
               "order": {
-                "description": "categorical: the categories in order"
+                "description": "categorical: the categories in order (numbered names of one pattern, District 1 to District 9, are listed by number when no order is given)"
               },
               "max_categories": {
-                "description": "categorical: the most categories before the rest are one class"
+                "description": "categorical: the most categories before the rest are one class Other (default 8, the categorical palette; more draws the extra categories in the brand's status and ramp colours)"
               },
               "patterns": {
                 "description": "auto | true | false: hatch the classes (auto: when colour alone fails the colour-vision check)"
@@ -3683,7 +3711,9 @@
             "high_point": {},
             "high_name": {},
             "straight": {},
-            "los": {"description": "5.25.2: the link's ray and first Fresnel zone over the ground: auto (from a line_of_sight link's fields), false, or {h_a_m, h_b_m, freq_ghz, k}"}
+            "los": {
+              "description": "5.25.2: the link's ray and first Fresnel zone over the ground: auto (from a line_of_sight link's fields), false, or {h_a_m, h_b_m, freq_ghz, k}"
+            }
           }
         },
         "marks": {

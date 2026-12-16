@@ -479,6 +479,10 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     finally:
         gc.remove_quietly(tmp)                 # 5.21.6 (run day 8, item 23): a folder that does not allow deleting no longer stops the video
     obj = res.pop("_objects")
+    try:                                    # 5.25.7 (run 16, item 48.20): the plan named the base file, deleted above, and a later provenance read of it crashed
+        obj["plan"].spec_path = spec_path
+    except Exception:  # noqa: BLE001
+        pass
     blocks = [f for f in res["findings"] if f["severity"] == "BLOCK"]
     if blocks:
         raise EventsError("the map has blocking findings: " + "; ".join(f["message"] for f in blocks[:3]), gc.EXIT_LINT)

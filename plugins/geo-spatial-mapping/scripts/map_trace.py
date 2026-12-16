@@ -2,6 +2,7 @@
 """map_trace: what this session did with the map plugin, where it failed, and where it repeated itself (0.2.1).
 
     map_trace.py [--transcript FILE | --session ID] [--since 2h] [--until ISO] [--out-dir DIR] [--format text|json] [--no-files] [--strict]
+    map_trace.py --records-only FOLDER                  no transcript (a cloud session): trace the run records of a work folder
     map_trace.py find                                   list the transcripts this report can read
 
 Reads the session transcript (and any `.precompact-N.jsonl` copy beside it) plus this plugin's pipeline run records, and reports only the
@@ -41,6 +42,7 @@ import json
 import os
 import re
 import statistics
+import tempfile
 import sys
 from pathlib import Path
 
@@ -1896,7 +1898,9 @@ def text_report(o: dict) -> str:
     rel = o.get("release") or {}
     if rel.get("newer"):
         L.append(f"Release   this session ran {o['version']}; {rel['latest']} is out. Findings below may already be fixed: update first")
-    warn = " (a guess: the newest transcript; pass --session <id>)" if o["found_by"] == "NEWEST-FALLBACK" else ""
+    warn = " (a guess: the newest transcript; pass --session <id>)" if o["found_by"] == "NEWEST-FALLBACK" else (
+        " (no transcript: each call is a line of the plugin's run records, so model time, calls outside the plugin and the session's own "
+        "failures are not in it)" if o["found_by"] == RECORDS_ONLY else "")
     L.append(f"Transcript: {o['transcript'][:8]}… found by {o['found_by']}{warn}" + (f" · window {o['window']}" if o["window"] else ""))
     if len(o["files_read"]) > 1:
         L.append(f"Read with {len(o['files_read']) - 1} pre-compaction cop{'y' if len(o['files_read']) == 2 else 'ies'}")
@@ -2056,6 +2060,52 @@ def out_dir(arg: str | None) -> Path:
     return d
 
 
+RECORDS_ONLY = "RECORDS-ONLY"
+
+
+def records_transcript(folders: list[str], since: str | None = None, until: str | None = None) -> Path:
+    """5.25.7 (run 16, 48-28): a cloud session has no transcript on disk, but the plugin's run ledger (.geo-mapping/traces/runs under each
+    work folder) holds every script it ran, with its options, times, exit, findings and outputs. Each ledger line becomes one call of a
+    transcript written for this trace, so the report is built the same way; it says it was read from the records only (no model time, no
+    calls outside the plugin, no session-side failures). -> the transcript's path."""
+    rows, seen = [], set()
+    for f in folders:
+        base = Path(f).expanduser()
+        dirs = [base] if base.name == "runs" else [base / gc.WORKDIR_NAME / "traces" / "runs"]
+        for d in dirs:
+            for nd in sorted(d.glob("*.ndjson")) if d.is_dir() else []:
+                for ln in nd.read_text(encoding="utf-8", errors="replace").splitlines():
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    key = (r.get("script"), r.get("start"), r.get("pid"))
+                    if not r.get("script") or not parse_ts(r.get("start")) or key in seen:
+                        continue
+                    seen.add(key)
+                    rows.append(r)
+    if not rows:
+        raise TraceError("no run records under " + "; ".join(folders) + " (.geo-mapping/traces/runs/*.ndjson)")
+    rows.sort(key=lambda r: parse_ts(r["start"]))
+    lo = parse_ts(since) if since and "T" in since else None
+    hi = parse_ts(until) if until else None
+    rows = [r for r in rows if (not lo or parse_ts(r["start"]) >= lo) and (not hi or parse_ts(r["start"]) <= hi)]
+    out = Path(tempfile.mkdtemp(prefix="map-trace-records-")) / f"records-{hashlib.sha1(json.dumps([r.get('start') for r in rows]).encode()).hexdigest()[:12]}.jsonl"
+    with out.open("w", encoding="utf-8") as fh:
+        for i, r in enumerate(rows, 1):
+            cid = f"rec_{i:05d}"
+            cmd = f"cd {r.get('cwd') or '.'} && python3 {PLUGIN_ROOT / 'scripts' / (r['script'] + '.py')} " + " ".join(map(str, r.get("options") or []))
+            res = "\n".join([*(str(x) for x in r.get("outputs") or []),
+                             *(f"{fid} {sev}" for fid, sev in (r.get("findings") or {}).items()),
+                             f"Exit code {int(r.get('exit') or 0)}"])
+            fh.write(json.dumps({"type": "assistant", "timestamp": r["start"], "cwd": r.get("cwd"),
+                                 "message": {"content": [{"type": "tool_use", "id": cid, "name": "Bash", "input": {"command": cmd}}]}}) + "\n")
+            fh.write(json.dumps({"type": "user", "timestamp": r.get("end") or r["start"], "cwd": r.get("cwd"),
+                                 "message": {"content": [{"type": "tool_result", "tool_use_id": cid, "content": res,
+                                                          "is_error": bool(r.get("exit"))}]}}) + "\n")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("op", nargs="?", default="trace", choices=["trace", "find"])
@@ -2076,6 +2126,9 @@ def main(argv=None) -> int:
     ap.add_argument("--evaluate-all", action="store_true", help="4.2.0: grade the tries that were built and set aside too, not only the maps handed over")
     ap.add_argument("--records", action="append", metavar="FOLDER|ZIP", help="5.22.0: where the builds' files, provenance and job records are "
                     "when they were made on another computer: the work folder (staged or copied) or a .zip/.tar of it; repeatable")
+    ap.add_argument("--records-only", action="append", metavar="FOLDER", help="5.25.7: no transcript (a cloud session): trace the plugin's "
+                    "run records under each work FOLDER (.geo-mapping/traces/runs) instead; repeatable. Also used when no transcript is found "
+                    "and --records names a folder")
     ap.add_argument("--evaluate-only", action="store_true", help="2.2.0: offer the map evaluator on the outputs of the newest trace of this session, without tracing again")
     a = ap.parse_args(argv)
     if a.op == "find":
@@ -2091,7 +2144,16 @@ def main(argv=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     try:
-        path, how = locate(a.transcript, a.session)
+        if a.records_only:
+            path, how = records_transcript(a.records_only, a.since, a.until), RECORDS_ONLY
+        else:
+            try:
+                path, how = locate(a.transcript, a.session)
+            except TraceError:
+                folders = [r for r in a.records or [] if Path(r).is_dir()]
+                if a.transcript or a.session or not folders:
+                    raise
+                path, how = records_transcript(folders, a.since, a.until), RECORDS_ONLY
         o = build(path, how, since=a.since, until=a.until, idle_seconds=a.idle_seconds)
         if (o.get("calls") or {}).get("map"):            # 4.2.0: the road rubric, from this summary and the finished maps' own records
             try:

@@ -820,6 +820,26 @@ def _load_ref_layer(entry_id: str, variant: str | None = None):
     return geo_io.read(path).gdf, e
 
 
+def _load_route_layer(e: dict, layer: dict, window):
+    """5.25.7 (run 16, item 48.1): a library entry with a download route (OS Boundary-Line, OS Open Roads, Who's On First) drawn as a MapSpec
+    layer. It was refused as user-supplied or "not in the cache"; the file its route kept is read for the map's window (and source.layer)."""
+    import ref_fetch
+    src = layer.get("source") or {}
+    d = e.get("delivery") or {}
+    wb, why = window() if window is not None else (None, None)
+    path = ref_fetch.route_file(e, list(wb) if wb else None, src.get("variant") if isinstance(src.get("variant"), str) else None)
+    if path is None:
+        raise PlanError(f"MAP-SVC-001: layer '{layer['id']}': library entry '{e['id']}' is downloaded once by its route and has not been yet; run "
+                        f"ref_fetch.py fetch {e['id']} (or the data server's ref_fetch; each call reads a bounded part and the next continues, "
+                        f"about {d.get('size_mb', '?')} MB once), then build again: the map reads its own window from the kept file", gc.EXIT_REFUSED)
+    lay = src.get("layer") or d.get("layer")
+    gdf, rnotes = ref_fetch.read_user_file(e, path, list(wb) if wb else None, layer=lay)
+    note = (f"library entry {e['id']} rev {e.get('rev')}: read from the file its route kept ({path.name}"
+            + (f", layer {lay}" if lay else "") + ")" + (f", inside the box {', '.join(f'{v:g}' for v in wb)} (lon/lat; {why})" if wb else "")
+            + f"; {len(gdf):,} feature(s)" + (f"; {'; '.join(str(n) for n in rnotes)}" if rnotes else ""))
+    return gdf, e, note
+
+
 def clamp_to_globe(gdf):
     """A geographic layer cut to -180..180, -90..90 when its bounds reach past them (5.23.4); empty parts dropped, attributes kept."""
     b = gdf.total_bounds
@@ -1011,6 +1031,8 @@ def load_source(layer: dict, base: Path, window=None):
                    f"{wrec.get('requests', 0)} request(s), {wrec.get('seconds', 0):g} s)")
             wnote = (f"library entry {e['id']} rev {e.get('rev')}: {wrec.get('what')}, inside the box {', '.join(f'{v:g}' for v in wb)} (lon/lat; {why}); {how}; "
                      f"{len(gdf):,} feature(s)")
+        elif ent0 is not None and (ent0.get("delivery") or {}).get("route") and not sid:
+            gdf, e, wnote = _load_route_layer(ent0, layer, window)
         else:
             try:
                 gdf, e = load_ref_layer(sid or src["id"], src.get("variant"))
@@ -1050,11 +1072,16 @@ def load_source(layer: dict, base: Path, window=None):
         if not p.is_file():
             raise PlanError(f"layer '{layer['id']}': file not found: {src['path']}", gc.EXIT_USAGE)
         try:
+            # 5.25.7 (run 16, item 48.15): source.where on a file layer was dropped without a word (a library layer's was read); it is the
+            # same attribute condition here, read at load
             r = geo_io.read(p, layer=src.get("layer"), crs_assume=src.get("crs"), lat_col=src.get("y"), lon_col=src.get("x"),
-                            wkt_col=src.get("wkt"), bbox=src.get("bbox"))       # bbox: a footprint file read for the map's window only (M15)
+                            wkt_col=src.get("wkt"), bbox=src.get("bbox"), where=str(src["where"]) if src.get("where") else None)
         except geo_io.AmbiguousColumns as ex:
             raise PlanError(f"layer '{layer['id']}': {ex}", gc.EXIT_USAGE)
         except geo_io.GeoIOError as ex:
+            if src.get("where"):
+                raise PlanError(f"MAP-SPEC-005: layer '{layer['id']}': source.where could not be read on {p.name} ({ex}); write it as a condition "
+                                "on the file's columns, such as \"band = '20 min'\"", gc.EXIT_USAGE) from None
             raise PlanError(f"layer '{layer['id']}': {ex}", gc.EXIT_RUNTIME)
         # 1.1.3: provenance.library_entry names the library source the file came from (weather fetched from OpenWeather and joined to sites):
         # the layer then carries that source's credit, licence and logo
@@ -1081,7 +1108,50 @@ def load_source(layer: dict, base: Path, window=None):
             raise PlanError(f"{ex.rule}: layer '{layer['id']}': {ex}", ex.code) from None
         return gdf, library_entry(prov.get("library_ref") or osm.ENTRY), False, [{"step": f"OpenStreetMap features ({', '.join(src.get('tags') or ['own query'])}) from "
                                                                f"{prov.get('source', 'Overpass')}, {prov.get('vintage', 'live')}: {len(gdf):,} feature(s)"}], None
-    raise PlanError(f"layer '{layer['id']}': source type '{t}' is not a source this plugin knows (file, ref, service, user-run, h3, adapter, osm)", gc.EXIT_USAGE)
+    if t == "postgis":                       # 5.25.7 (run 16, issue 47-1): a table of the person's own PostGIS database, read at each build
+        return load_postgis(layer, base)
+    raise PlanError(f"layer '{layer['id']}': source type '{t}' is not a source this plugin knows (file, ref, service, user-run, h3, adapter, osm, postgis)", gc.EXIT_USAGE)
+
+
+def load_postgis(layer: dict, base: Path):
+    """`source: {type: postgis, credential: cred:NAME, table: schema.table, columns: [..], where: "col=value; ...", bbox: [w, s, e, n]}`:
+    the rows read live through postgis_client (one read-only connection, the bound and the capture record as postgis_fetch has them) into
+    data/postgis/ beside the MapSpec, so the map is drawn from the database as it stands. Offline (GMAP_OFFLINE=1) the last read stands in.
+    The layer's provenance, when the MapSpec gives none, is the capture record's (the table, its database and the licence it states)."""
+    import hashlib as _hl
+    import geopandas as gpd
+    import postgis_client as pc
+    src = layer["source"]
+    lid = layer["id"]
+    cred, table = str(src.get("credential") or ""), str(src.get("table") or "")
+    if not cred or not table:
+        raise PlanError(f"layer '{lid}': a postgis source names credential (cred:NAME) and table (schema.table)", gc.EXIT_USAGE)
+    cols = src.get("columns")
+    cols = ",".join(cols) if isinstance(cols, list) else (str(cols) if cols else None)
+    key = _hl.sha1(json.dumps([cred, table, cols, src.get("where"), src.get("bbox")], default=str).encode()).hexdigest()[:10]
+    out = Path(base) / "data" / "postgis" / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', table)}-{key}.gpkg"
+    steps = []
+    if os.environ.get("GMAP_OFFLINE") == "1" and out.is_file():
+        steps.append({"step": f"PostGIS {table}: offline, the last read ({out.name}) stands in"})
+    else:
+        r = pc.run(cred, "fetch", table=table, out=out, columns_wanted=cols, conditions=src.get("where") or None,
+                   bbox=src.get("bbox") or None, max_features=int(src.get("max_features") or 0),
+                   source=str((layer.get("provenance") or {}).get("source") or ""), license_=str((layer.get("provenance") or {}).get("license") or ""))
+        if not r.get("ok"):
+            msg = "; ".join(f["message"] for f in r.get("findings") or [] if f.get("severity") == "BLOCK") or "the read failed"
+            if out.is_file():
+                steps.append({"message": f"PostGIS {table} could not be read ({msg[:160]}); the last read ({out.name}) stands in"})
+            else:
+                raise PlanError(f"MAP-SVC-041: layer '{lid}': {msg}", gc.EXIT_USAGE)
+        else:
+            steps.append({"step": f"PostGIS {table}: {r['features']:,} row(s) read live into {out.name}"})
+    gdf = gpd.read_file(out)
+    if not layer.get("provenance"):
+        import fetch_record
+        rec = fetch_record.read(out) or {}
+        layer["provenance"] = {"source": rec.get("source") or f"{table} (PostGIS)", "license": rec.get("license") or "internal",
+                               "retrieved_at": rec.get("retrieved_at") or __import__("datetime").date.today().isoformat()}
+    return gdf, None, False, steps, None
 
 
 # 0.15.0 MAP-LIC-013: a layer the person supplied that looks like people's home addresses (a person's name beside an address, or a column
@@ -2386,6 +2456,18 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             # 90.0002) projected to infinity in Equal Earth and the render crashed (non-finite envelope); it is clamped to the globe first
             l.gdf = clamp_to_globe(l.gdf)
         l.gdf = l.gdf.to_crs(display)
+        if l.kind == "polygon" and len(l.gdf):
+            # 5.25.7 (run 16, item 48.11): a polygon valid in degrees can turn invalid when projected (a difference of isochrones in
+            # EPSG:27700), and a later clip or label raised a TopologyException; an invalid one is repaired once here, and said
+            import shapely as _sh
+            _bad = ~_sh.is_valid(np.asarray(l.gdf.geometry.values, dtype=object))
+            if _bad.any():
+                _gc = l.gdf.geometry.name
+                _fixed = _sh.make_valid(np.asarray(l.gdf.geometry.values[_bad], dtype=object))
+                _fixed = [(_sh.union_all([p for p in _sh.get_parts(g) if p.geom_type in ("Polygon", "MultiPolygon")]) if g.geom_type == "GeometryCollection" else g)
+                          for g in _fixed]
+                l.gdf.loc[_bad, _gc] = _fixed
+                l.transformations.append(f"{int(_bad.sum())} polygon(s) invalid after projection were repaired (make_valid)")
         if l.kind == "line" and len(l.gdf):
             # 4.1.0: touching parts of one feature are joined into one line, so a round cap no longer shows a dot at every
             # join (merged canals, cable systems)
@@ -2460,6 +2542,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.window_override = tuple(float(v) for v in window) if window is not None else None
     if (spec.get("extent") or {}).get("crop"):
         crop_extent(plan)
+    elif (spec.get("extent") or {}).get("crop") is None and mode_e != "bbox":
+        world_crop(plan)                                   # 5.25.7 (run 16, 46-1): a world map on a square or tall sheet
     plan.notes += style_notes
     import treatments as treat_mod
     plan.treatments = treat_mod.merged(style, spec)
@@ -3008,6 +3092,47 @@ CLASS_TWIN_DE = __import__("limits").get("key_delta_e_min")   # 5.24.0 (L-13): d
 CLASS_PAIR_DE = 20.0          # 5.5.0 (Q-08): the two largest classes of a categorical layer, which meet most on the map, keep this far apart
 
 
+def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list) -> tuple[list, str] | None:
+    """5.25.7 (run 16, issue 47-12): the builder's own categorical colours failed its own check (MAP-CART-044: the two largest classes too
+    close under colour-vision simulation; Pima County's districts 16, 20 and 23 in three dark blue-violets). When they do, the second
+    largest class takes, of the palette's unused colours and the other classes' colours (swapped), the one farthest from the largest's
+    under simulation. 'Other' keeps its grey. -> (colours, why) or None when the pair already stands apart or nothing is better."""
+    import colorlib
+    n = min(len(colors), len(counts))
+    if n < 2:
+        return None
+    named = [k for k in range(n) if str(cats[k] if k < len(cats) else "") != "Other"]
+    if len(named) < 2:
+        return None
+    i0, i1 = sorted(named, key=lambda k: -float(counts[k] or 0))[:2]
+    a, b = str(colors[i0]), str(colors[i1])
+    if not (a.startswith("#") and b.startswith("#")):
+        return None
+    now = float(colorlib.cvd_min_delta_e(a, b))
+    if now >= CLASS_PAIR_DE:
+        return None
+    used = {str(x).upper() for x in colors}
+    cands = [(x, None) for x in palette if str(x).upper() not in used] + [(colors[k], k) for k in named if k not in (i0, i1)]
+
+    def ok(col, swap_k):
+        trial = list(colors)
+        trial[i1] = col
+        if swap_k is not None:
+            trial[swap_k] = b
+        hexes = [str(x) for x in trial if str(x).startswith("#")]
+        twins = any(colorlib.delta_e(p_, q_) < CLASS_TWIN_DE for j, p_ in enumerate(hexes) for q_ in hexes[j + 1:])
+        return trial, float(colorlib.cvd_min_delta_e(a, str(col))), twins
+    best = None
+    for col, k in cands:
+        trial, de, twins = ok(col, k)
+        if not twins and de > now and (best is None or de > best[1]):
+            best = (trial, de)
+    if best is None:
+        return None
+    return best[0], (f"its two largest classes ('{cats[i0]}', '{cats[i1]}') were {now:.1f} apart under colour-vision simulation; "
+                     f"'{cats[i1]}' takes another colour ({best[1]:.1f} apart)")
+
+
 def class_colour_twins(lid: str, labels: list, colors: list, counts: list | None = None) -> list[dict]:
     """5.5.0: MAP-CART-044 (WARN) when two classes of one layer resolve to the same colour, or to colours closer than CLASS_TWIN_DE
     (the closed basins and the Colorado drainage were one blue: @brand.accent is @brand.categorical.0 in the acropolisdocs brand)."""
@@ -3422,6 +3547,13 @@ def _distinct_point_fill(plan: Plan, l: LayerPlan, t: dict) -> str:
 
 def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
+    if l.role == "lines" and l.kind == "polygon" and getattr(l, "gdf", None) is not None and len(l.gdf):
+        # 5.25.7 (run 16, issue 47-5): role lines on a polygon layer (precinct boundaries) is a request for the areas' edges. 5.25.6 drew
+        # them unkeyed and stopped the build at MAP-CART-005; the layer is now its boundaries, drawn and keyed as lines
+        g = l.gdf.copy()
+        g[g.geometry.name] = g.geometry.boundary
+        l.gdf, l.kind = g[~g.geometry.is_empty], "line"
+        l.notes.append(f"layer '{l.id}': role lines on polygons draws their boundaries as lines")
     sym = dict(ly.get("symbol") or {})
     l.symbol = sym
     _pop = ly.get("popup") if isinstance(ly.get("popup"), dict) else {}
@@ -3489,12 +3621,28 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if order is None and c.get("ordered") is None and cf.year_led(l.gdf[vf].tolist()):
                 order = cf.natural_order(l.gdf[vf].tolist())       # 5.25.1 (run 14 item 40): '1994-2006', '2013', '2016-2020' in time order
                 l.notes.append("classes that start with a year are listed in time order")
+            if order is None and c.get("ordered") is None and not c.get("labels"):
+                _vals = [str(x) for x in l.gdf[vf].dropna().unique()]
+                _num = re.compile(r"(?:^|\D)(\d+)(?:\D|$)")
+                _prefix = {re.sub(r"\d+", "#", x) for x in _vals}
+                if 2 <= len(_vals) <= max(cf.MAX_CATEGORIES, int(c.get("max_categories") or 0), len(c.get("colors") or [])) and len(_prefix) == 1 and all(_num.search(x) for x in _vals):
+                    # 5.25.7 (run 16, issue 47-8): numbered names of one pattern ("District 2", "District 9", "01", "07") are listed by their
+                    # number, not by how many features each has (the key read District 2, 9, 7, 1 ...)
+                    order = cf.natural_order(l.gdf[vf].tolist())
             order = _categorical_order(l, ly, vf, order, int(c.get("max_categories", cf.MAX_CATEGORIES)))
             # 5.21.2 (run day 6, item 16): at most as many classes as the palette has colours. The classical pack has 6, so OS Open
             # Greenspace's 8 functions stopped the build ("8 categories exceed the 6 distinguishable colors") although the 9th and later
             # are grouped as Other by design; the cap is the palette's (or the colours given), less one for Other when it is needed.
-            _cap = int(c.get("max_categories", cf.MAX_CATEGORIES))
+            _cap = int(c.get("max_categories", len(c["colors"]) if isinstance(c.get("colors"), list) and c["colors"] else cf.MAX_CATEGORIES))
             _ncol = len(c["colors"]) if isinstance(c.get("colors"), list) and c["colors"] else len((plan.tokens or {}).get("categorical") or []) or _cap
+            if not c.get("colors") and c.get("max_categories") is not None and _cap > _ncol and plan.tokens:
+                # 5.25.7 (run 16, issue 47-6): max_categories above the palette's size draws more categories in the brand's other declared
+                # colours (classify.extended_categorical); 5.25.6 still cut Arizona's 9 districts to 7 and Other
+                _avail = len(cf.extended_categorical(plan.tokens, _cap, partial=True) or [])
+                if _avail > _ncol:
+                    _ncol = _avail
+                    l.notes.append(f"layer '{l.id}': max_categories {c['max_categories']} is more than the {len(plan.tokens['categorical'])} "
+                                   f"categorical colours; the rest come from the brand's status and ramp colours ({_avail} in all)")
             _cap = max(1, min(_cap, _ncol))
             res = cf.classify(l.gdf[vf].tolist(), "categorical", order=order, max_categories=_cap,
                               keep_absent=bool(c.get("keep_absent")))
@@ -3539,7 +3687,14 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         try:
             # 5.21.5 (run day 7 TODO, item 19): classification.reverse is read as palette.reverse (the message check told the person
             # to "reverse the ramp", and the key they reached for was not read on a choropleth)
-            colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor)["colors"]
+            if pk == "categorical" and isinstance(c.get("colors"), list) and len(c["colors"]) == res.k and res.k > len(t.get("categorical") or []):
+                # 5.25.7 (run 16, issue 47-6): nine colours named for nine categories are the colours; the palette's own count of 8 no longer
+                # stops the build before they are read (an entry left null or auto takes the extended palette's colour)
+                colors = cf.extended_categorical(t, res.k, partial=True) or []
+                colors = (colors + [t["no_data"]] * res.k)[:res.k]
+            else:
+                colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor,
+                                    extend=res.kind == "categorical" and res.k > len(t.get("categorical") or []))["colors"]
             # 5.23.0 (cold read of the golden space-time cube): raised slabs too (extrude): their palest class read as the page's ground
             if (l.kind == "point" or ly.get("extrude")) and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
                 # 5.21.7 (run day 8, items 22-24): classed points on a light map drew their lowest class in the ramp's palest tint, the colour
@@ -3568,6 +3723,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if neu:
                 colors = list(colors[:-1]) + [neu[len(neu) // 2]]
                 l.notes.append("'Other' is drawn in the brand's neutral grey, apart from the named categories")
+                _all = int(l.gdf[vf].nunique()) if vf and vf in l.gdf.columns else 0
+                if c.get("max_categories") is None and _all <= len(cf.extended_categorical(t, _all, partial=True) or []):
+                    # 5.25.7 (run 16, issue 47-6): say how to colour every category when the brand can
+                    plan.findings.append({"id": "MAP-CART-044", "severity": "INFO", "layer": l.id,
+                                          "message": f"layer '{l.id}': {_all} categories, so the smallest are grouped as 'Other'; "
+                                                     f"classification.max_categories: {_all} colours every one (the brand's status and "
+                                                     "ramp colours are added after its categorical palette)"})
         if res.kind == "categorical" and not c.get("colors") and pk == "categorical" and not c.get("ordered") and vf and vf in l.gdf.columns:
             _hints = cf.colour_hints(l.gdf, vf, list(res.categories))
             if len(_hints) >= 2:
@@ -3604,6 +3766,12 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 raise PlanError(f"layer '{l.id}': classification.colors has {len(cc)} entries but there are {res.k} {what} ({', '.join(res.labels)})", gc.EXIT_USAGE)
             colors = [colors[i] if x in (None, "", "auto") else resolve_color(x, t, f"layer '{l.id}' class color") for i, x in enumerate(cc)]
             pk = "status" if res.kind == "categorical" else pk
+        if res.kind == "categorical" and not c.get("colors") and pk == "categorical" and ordered is None and res.k >= 3:
+            colors = list(colors)
+            _fix = cvd_pair_repair(list(colors), list(getattr(res, "counts", None) or []), list(t.get("categorical") or []), list(res.categories))
+            if _fix:
+                colors, _why = _fix
+                l.notes.append(f"layer '{l.id}': {_why}")
         if res.kind == "categorical":
             plan.findings += class_colour_twins(l.id, list(res.labels), list(colors), counts=list(getattr(res, "counts", None) or []))
         integer_style = bool(getattr(res, "integer_data", False)) and int(getattr(res, "decimals", 0) or 0) == 0 and c.get("label_style") != "continuous"
@@ -3713,7 +3881,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if outline or plain:                          # 1.2.0: an outline's swatch is an outline
                 # 4.0.0 (GSC M-1): so is the swatch of an area layer filled in the land's own colour: what shows on the map is its edge
                 it0.update(fill=l.stroke, stroke=l.stroke, outline=True, width_mm=l.stroke_w_mm)       # drawn unfilled (legend_draw reads outline)
-            if plain and not outline:
+            if (plain or outline) and ly.get("emphasis") == "primary" and l.role == "polygons" and not sym.get("_fill"):
+                # 5.25.7 (run 16, issue 48-14): the layer the map is about, filled in the land's own colour, is invisible but for its edge
+                # (the gap beyond 20 minutes did not show); say so before the build
+                plan.findings.append({"id": "MAP-CART-043", "severity": "WARN", "layer": l.id,
+                                      "message": f"layer '{l.id}' is the primary layer but has no fill, so it is drawn as an outline (or in the "
+                                                 "land's colour) and only its edge shows; give it symbol.fill (a @brand colour) so the area reads"})
+            elif plain and not outline:
                 cat = categorical_candidate(l.gdf)
                 if cat:
                     plan.findings.append({"id": "MAP-CART-043", "severity": "INFO", "layer": l.id, "detail": {"field": cat},
@@ -3920,6 +4094,14 @@ def single_entry_block(plan: Plan, l: LayerPlan, ly: dict) -> dict:
     fill = resolve_color(lgd["color"], t, f"layer '{l.id}' legend.color") if lgd.get("color") else _neutral(t, 2)
     label = str(lgd.get("label") or l.title or l.id)
     sym = l.symbol or {}
+    old = [it for it in ((l.legend_block or {}).get("items") or []) if not it.get("nodata")]
+    _cols = {str(it.get("fill") or it.get("stroke") or "").upper() for it in old}
+    own = None
+    if not lgd.get("color") and old and len(_cols) == 1 and "" not in _cols:
+        # 5.25.7 (run 16, issues 47-15 and 48-14): a layer drawn in ONE colour (a symbol.fill, a stroke, one class) keeps that colour in its
+        # single entry; 5.25.6 keyed it in a mid grey that matched nothing on the map, in print, on the web page and in the video
+        own = old[0]
+        fill = str(own.get("fill") or own.get("stroke"))
     if l.kind == "point":
         item = {"label": label, "shape": "pointer" if sym.get("rotate_field") else str(sym.get("shape", "circle")),
                 "size_mm": float(sym.get("_size_mm") or float(sym.get("size", 3)) * 0.35), "fill": fill, "stroke": l.stroke or t["background"]}
@@ -3932,6 +4114,8 @@ def single_entry_block(plan: Plan, l: LayerPlan, ly: dict) -> dict:
     else:
         item = {"label": label, "fill": fill, "stroke": fill}
         kind = "polygons"
+    if own is not None:
+        item.update({k: own[k] for k in ("opacity", "stroke", "stroke_opacity", "outline", "width_mm", "dash", "ground") if k in own})
     title = lgd.get("title") if lgd.get("title") and str(lgd.get("title")).strip() != label.strip() else None
     plan.notes.append(f"layer '{l.id}': one legend entry (legend.single) in place of {len((l.legend_block or {}).get('items') or [])} classes")
     return {"layer": l.id, "title": title, "kind": kind, "items": [item], **({"note": lgd["note"]} if lgd.get("note") else {})}
@@ -4203,6 +4387,10 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
         labels = [str(x) for x in (getattr(res, "categories", None) or [])]
     # 5.23.4 (run day 10, item 28): two bands are a scale too (0-30 min, 30-60 min); they took the categorical hues
     looks = bool(labels) and len(labels) >= 2 and all(BAND_LABEL.match(x) or BAND_PHRASE.match(x) for x in labels)
+    if looks and all(re.fullmatch(r"\s*\d+\s*", x) for x in labels):
+        # 5.25.7 (run 16, issue 47-7): bare whole numbers ("01" to "09", district and county codes) are names, not bands of a scale; they
+        # drew a light-to-dark ramp under method: categorical, and a categorical palette asked for was put back as "not asked for"
+        looks = False
     if not (o is True or looks):
         return None
     strong = str(c.get("strong") or reach_end(getattr(plan, "spec", None) or {})).lower()
@@ -4995,6 +5183,58 @@ def crop_extent(plan: Plan) -> None:
         cut = f"trimmed at the top and bottom ({1 - nh / h:.0%} of its height)"
     plan.spec.setdefault("extent", {})["padding_pct"] = 0
     plan.notes.append(f"extent.crop: the box is cut to the map's shape, {cut}; nothing outside it is drawn")
+
+
+WORLD_LON_SPAN = 300.0          # 5.25.7: a box at least this wide in longitude is a world map
+WORLD_CROP_RATIO = 1.25         # ... and it is cut when its shape is this many times wider than the map frame's
+WORLD_CROP_SHAPE = 1.1          # ... on a square or tall sheet only (the sheet at most this wide to 1 high: square 1.0, letter landscape 1.29)
+
+
+def world_crop(plan: Plan) -> None:
+    """5.25.7 (run 16, 46-1): a world box (about 2.7 wide to 1 high) on a square or portrait sheet left 45-55% of the frame empty, since the
+    frame cannot grow past the poles. The box is cut to the frame's shape about the data's centre of weight (the value field when the layer
+    sizes or shades by one, else the count of features), so the map fills the frame where the data is; the note names what is left out.
+    `extent.crop: false` keeps the whole world, letterboxed."""
+    import pandas as pd
+    try:
+        lon0, _s, lon1, _n = _wgs84_extent(plan)
+    except Exception:  # noqa: BLE001
+        return
+    if lon1 - lon0 < WORLD_LON_SPAN:
+        return
+    rect = lo.rect_of(plan.tpl["map"])
+    x0, y0, x1, y1 = (float(v) for v in plan.extent)
+    w, h = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
+    want = rect.w / max(rect.h, 1e-9)
+    sw, sh = (float(v) for v in (plan.tpl.get("size_mm") or [rect.w, rect.h]))
+    if sw / max(sh, 1e-9) > WORLD_CROP_SHAPE or (w / h) / max(want, 1e-9) < WORLD_CROP_RATIO:
+        return                                             # a landscape sheet shows the whole world, as it always has
+    xs, ws = [], []
+    for l in plan.layers:
+        if str((l.spec or {}).get("emphasis") or "") == "background" or l.gdf is None or not len(l.gdf):
+            continue
+        try:
+            c = l.gdf.geometry.representative_point()
+        except Exception:  # noqa: BLE001
+            continue
+        vf = (l.spec or {}).get("value_field")
+        wt = pd.to_numeric(l.gdf[vf], errors="coerce").fillna(0).clip(lower=0).to_numpy(float) if vf in l.gdf.columns else np.ones(len(c))
+        ok = np.isfinite(c.x.to_numpy(float))
+        xs.append(c.x.to_numpy(float)[ok])
+        ws.append(wt[ok])
+    if not xs or not np.concatenate(ws).sum():
+        return
+    X, W = np.concatenate(xs), np.concatenate(ws)
+    cx = float((X * W).sum() / W.sum())
+    nw = h * want
+    a = min(max(cx - nw / 2, x0), x1 - nw)
+    plan.extent = (a, y0, a + nw, y1)
+    inside = ((X >= a) & (X <= a + nw))
+    left_out = 1 - float(W[inside].sum() / W.sum())
+    plan.spec.setdefault("extent", {})["padding_pct"] = 0
+    plan.notes.append(f"extent: a world map on a {'tall' if sw < 0.95 * sh else 'square'} sheet is cut to the "
+                      f"sheet's shape about the data's centre of weight ({1 - nw / w:.0%} of the width left out, and with it {left_out:.0%} of the "
+                      "data's weight), so the map fills the frame; extent.crop: false keeps the whole world, letterboxed")
 
 
 def plan_visible_pad(plan: Plan):

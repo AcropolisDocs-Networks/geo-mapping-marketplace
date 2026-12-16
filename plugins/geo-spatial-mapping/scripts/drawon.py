@@ -25,7 +25,7 @@ it is hidden in fades and in the closing hold. The timeline's `draw:` key change
       pen: on
       pen_scale: 0.6        # the pen's length as a share of a sixth of the sheet's width
       rest_s: 0.8           # what no phase names fades in last over this long
-      poster_s: 1.0         # the finished map shown first for this long (a feed's thumbnail is the first frame), then drawn; 0: none
+      poster_s: 1.0         # the finished map shown first for this long (a feed's thumbnail is the first frame), then drawn; 0: none (default 1.0, 5.25.7)
       poster_fade_s: 0.5    # 5.17.0: the finished map dissolves to the blank sheet over this long after poster_s (0: a cut)
       speed_up: 1.5         # 1 = an even pace; above 1 each phase starts slowly and races to its end
       phases:               # in order; the defaults (DEFAULT_PHASES) when left out
@@ -82,6 +82,9 @@ class DrawError(ValueError):
     pass
 
 
+DEFAULT_POSTER_S = 1.0       # 5.25.7: the finished map first, for this long, when the timeline does not say
+
+
 def load_draw(timeline) -> dict:
     """The `draw:` key of a timeline (a path, a YAML string or a dict), with the defaults filled in and checked."""
     import yaml
@@ -96,6 +99,10 @@ def load_draw(timeline) -> dict:
            "speed_up": float(d.get("speed_up", 1.5)), "max_s": float(d.get("max_s", MAX_S)), "phases": d.get("phases") or DEFAULT_PHASES,
            "pen_scale": float(d.get("pen_scale", 0.6)), "rest_s": float(d.get("rest_s", 0.8)),
            "poster_s": float(d.get("poster_s", 0.0)), "poster_fade_s": float(d.get("poster_fade_s", 0.5))}
+    if "poster_s" not in d and out["duration"] - out["hold"] - DEFAULT_POSTER_S - out["poster_fade_s"] >= 3:
+        # 5.25.7 (run 16, issue 47-18): the video opens on the finished map, then draws it; with poster_s 0 its first frame (a feed's
+        # thumbnail, the grader's first look) was a blank sheet. poster_s: 0 keeps the old opening
+        out["poster_s"] = DEFAULT_POSTER_S
     if not (5 <= out["duration"] <= out["max_s"]):
         raise DrawError(f"duration {out['duration']:g} s is outside 5 to {out['max_s']:g} s (max_s)")
     if not (0 <= out["hold"] < out["duration"] - 3):

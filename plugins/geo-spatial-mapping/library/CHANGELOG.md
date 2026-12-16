@@ -4,6 +4,8 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-12-16
 
+- `ref.boundary.uk.admin.os-boundary-line` rev 2: Fetched by the OS Downloads route (byte ranges, continued across calls) instead of user-supplied; a map layer reads its window (5.25.7, run 16 item 48.1).
+- `ref.boundary.uk.lad.ons` rev 2: Read through the shipped profile ons-geoportal (protocol arcgis): ref_fetch and a MapSpec layer route to it (5.25.7, run 16 item 48.8).
 - `ref.infrastructure.uk.road.os-open-roads` rev 2: A fetch route (5.25.6, run 13, item 37): the OS Downloads API's list gives the GeoPackage zip's address, size and MD5; it is read by byte ranges into the project's folder over as many calls as it takes (about 1 GB, once), then read for the box. Was a file you bring.
 
 ## 2026-12-15

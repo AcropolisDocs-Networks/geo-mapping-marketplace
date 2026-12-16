@@ -150,6 +150,13 @@ def assign(plan) -> dict:
         k = OPACITY[tier]
         if lift and l in quiet_lines:
             k = max(k, SUPPORTING_OPACITY)
+        src_ = (l.spec or {}).get("source") or {} if isinstance(getattr(l, "spec", None), dict) else {}
+        if tier == "background" and isinstance(l.legend_block, dict) and str(src_.get("id") or "").startswith("ref.context.") \
+                and "legend" not in (l.spec or {}):
+            # 5.25.7 (run 16, 46-3): a background context layer (the world's lakes under a city map) took a row of the key beside the data;
+            # it is ground, as the bundled ground is, and keeps a row only when its legend: is written
+            l.legend_block = None
+            plan.notes.append(f"layer '{l.id}' is background context ({src_.get('id')}) and is kept out of the key; write its legend: to key it")
         if k < 1:
             l.group_opacity = float(getattr(l, "group_opacity", 1.0) or 1.0) * k
             if isinstance(l.legend_block, dict):
