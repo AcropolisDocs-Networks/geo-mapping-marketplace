@@ -3242,3 +3242,53 @@ def op_filter(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 OPS["filter"] = op_filter
 EQUIVALENTS_5230["filter"] = ("gdf[gdf[field] == value] (or .isin(values), .between(min, max))", "SELECT * FROM layer WHERE field = value")
+
+
+def op_group(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """group {field, groups: {Group name: [value, value*, ...]}, out?, other?, dissolve?}: the values of a text column gathered into the
+    classes the map draws ("Arable and horticulture" and "Improved grassland" into "Fields"). A value with * matches by pattern; the match
+    ignores case. `out` names the new column (default <field>_group); a value no group names takes `other` (default "Other"), or is left
+    out with other: drop. dissolve: true merges the features of each group into one."""
+    import fnmatch
+    fld = p.get("field")
+    groups = p.get("groups")
+    if not fld or not isinstance(groups, dict) or not groups:
+        raise OpsError("group needs field (a text column) and groups: {Group name: [values ...]}")
+    if fld not in gdf.columns:
+        raise OpsError(f"group: field '{fld}' is not in the data (columns: {', '.join(str(c) for c in gdf.columns if c != gdf.geometry.name)[:300]})")
+    out_col = str(p.get("out") or f"{fld}_group")
+    other = p.get("other", "Other")
+    pats = [(str(g), [str(v).strip().lower() for v in _list(vals)]) for g, vals in groups.items()]
+
+    def pick(v):
+        t = str(v).strip().lower()
+        for g, vs in pats:
+            if any((fnmatch.fnmatchcase(t, x) if any(c in x for c in "*?[") else t == x) for x in vs):
+                return g
+        return None
+    vals = gdf[fld].map(pick)
+    import pandas as pd
+    unmatched = sorted({str(v) for v, g in zip(gdf[fld], vals) if pd.isna(g) and v is not None})
+    out = gdf.copy()
+    out[out_col] = vals
+    if str(other).lower() == "drop":
+        out = out[out[out_col].notna()].reset_index(drop=True)
+    else:
+        out[out_col] = out[out_col].fillna(str(other))
+    if len(out) == 0:
+        raise OpsError(f"group: no value of {fld} is in a group (its values include {', '.join(unmatched[:6])})")
+    if _bool(p.get("dissolve")):
+        out = out[[out_col, out.geometry.name]].dissolve(by=out_col, as_index=False)
+    order = [g for g, _v in pats if g in set(out[out_col])] + ([str(other)] if str(other).lower() != "drop" and str(other) in set(out[out_col]) else [])
+    notes = [f"{fld} gathered into {len(order)} group(s) in {out_col}: {', '.join(order)}."]
+    if unmatched:
+        notes.append(f"{len(unmatched)} value(s) no group names went to {'nothing (dropped)' if str(other).lower() == 'drop' else repr(str(other))}: "
+                     + ", ".join(unmatched[:8]) + (" ..." if len(unmatched) > 8 else ""))
+    prov = _prov("group", p, len(gdf), len(out), None)
+    prov["order"] = order
+    return OpResult(out, notes, [], prov)
+
+
+OPS["group"] = op_group
+EQUIVALENTS_5230["group"] = ("gdf[out] = gdf[field].map({value: group, ...}).fillna(other)", "CASE WHEN field IN (...) THEN 'group' ... ELSE 'Other' END AS out")
+

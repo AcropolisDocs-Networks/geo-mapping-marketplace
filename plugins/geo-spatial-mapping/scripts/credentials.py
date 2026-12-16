@@ -34,6 +34,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import time
 import re
 import stat
 import subprocess
@@ -1289,6 +1290,29 @@ class Resolved:
         (Earthdata: a valid token whose profile has not approved that archive's application is sent to the same sign-in page)."""
         return self.reject.get("redirect_marks", True) is not False
 
+    def proven_elsewhere(self, url: str) -> str | None:
+        """5.25.6 (run 13, item 37): the API root (the first two parts of the path) where this key was last proven ready by its test
+        address, when the refused request went to another API on the same host; None otherwise. The OS key answered the Maps API and every
+        NGD Features request answered 401: the key's project did not include NGD, and the key was marked rejected for every API."""
+        if self._store is None or not self.ref.startswith("cred:"):
+            return None
+        try:
+            e = self._store.get(self.name) or {}
+            if e.get("status") != "ready" or not e.get("last_probe"):
+                return None
+            purl = probe_url(self._store, self.name, e)
+        except Exception:  # noqa: BLE001
+            return None
+        if not purl:
+            return None
+
+        def root(u: str) -> tuple[str, str]:
+            sp = urllib.parse.urlsplit(u)
+            parts = [x for x in sp.path.split("/") if x]
+            return (sp.hostname or "").lower(), "/" + "/".join(parts[:2])
+        a, b = root(purl), root(url)
+        return a[1] if a[0] == b[0] and a[1] != b[1] else None
+
     def rejected(self, why: str, url: str | None = None) -> None:
         self.was_rejected = why
         if self._store is not None and self.ref.startswith("cred:") and self.marks_store:
@@ -2325,7 +2349,7 @@ def walk(root: Path, skip: list[Path] | None = None) -> list[str]:
     return sorted(out)
 
 
-def audit(store: Store, folder: Path | None = None, *, with_values: bool = True) -> dict:
+def audit(store: Store, folder: Path | None = None, *, with_values: bool = True, time_budget_s: float | None = None) -> dict:
     """MAP-CRED-006: the working folder (default) scanned for secret patterns and, where the credential folder is here, for the exact value of every
     registered key (current, next and previous files). Hits by file and line, never the value."""
     explicit = folder is not None
@@ -2347,11 +2371,51 @@ def audit(store: Store, folder: Path | None = None, *, with_values: bool = True)
                         values[n if which == "file" else f"{n} ({which.replace('_', ' ')})"] = v
     if not folder.is_dir():
         return {"ok": False, "findings": [finding("MAP-CRED-006", "BLOCK", f"no folder {folder} to audit")]}
-    rels = walk(folder, skip=[store.root, folder / "runtime"])     # 4.0.2: ~/.geo-mapping/runtime holds the Windows environment, not the person's files
-    hits = scan_files(folder, rels, values=values, skip_rules=("working folder",))
+    rels = walk(folder, skip=[store.root, folder / "runtime", gc.workdir() / "audit"])     # 4.0.2: ~/.geo-mapping/runtime holds the Windows environment, not the person's files
+    # 5.25.6 (run 14, item 42): an audit of the whole map-build-100 folder ran past the tool call's time limit and said nothing. It scans
+    # within a time budget, keeps its place (and the hits so far) in the working folder, and the next call over the same folder continues
+    budget = float(time_budget_s if time_budget_s is not None else os.environ.get("GMAP_AUDIT_BUDGET_S") or AUDIT_BUDGET_S)
+    state_p = _audit_state_path(folder)
+    st_ = {}
+    try:
+        st_ = json.loads(state_p.read_text(encoding="utf-8")) if state_p.is_file() else {}
+    except (OSError, ValueError):
+        st_ = {}
+    start = int(st_.get("next_index") or 0) if st_.get("total") == len(rels) else 0
+    prior = list(st_.get("hits") or []) if start else []
+    t0 = time.monotonic()
+    hits, i = [], start
+    while i < len(rels):
+        hits += scan_files(folder, rels[i:i + AUDIT_BATCH], values=values, skip_rules=("working folder",))
+        i += AUDIT_BATCH
+        if budget > 0 and time.monotonic() - t0 > budget and i < len(rels):
+            break
+    hits = prior + hits
+    done = i >= len(rels)
+    try:
+        if done:
+            state_p.unlink(missing_ok=True)
+        else:
+            state_p.parent.mkdir(parents=True, exist_ok=True)
+            state_p.write_text(json.dumps({"folder": str(folder), "total": len(rels), "next_index": i, "hits": hits}), encoding="utf-8")
+    except OSError:
+        pass
     fs = [finding("MAP-CRED-006", "BLOCK", f"{h['file']} line {h['line']}: {h['rule']}", {"file": h["file"], "line": h["line"]}) for h in hits]
-    return {"ok": not hits, "folder": str(folder), "files_scanned": len(rels), "exact_values_checked": sorted(values), "hits": hits, "findings": fs,
-            "next": ["Remove each hit from the file. If a real key was written anywhere, treat it as exposed: revoke it at the service and rotate."] if hits else []}
+    nxt = (["Remove each hit from the file. If a real key was written anywhere, treat it as exposed: revoke it at the service and rotate."] if hits else [])
+    if not done:
+        nxt = [f"Scanned {min(i, len(rels)):,} of {len(rels):,} files in this call's time; run the same audit again: it continues where it stopped "
+               "(the hits so far are kept)."] + nxt
+    return {"ok": not hits and done, "done": done, "folder": str(folder), "files_scanned": min(i, len(rels)), "files_total": len(rels),
+            "exact_values_checked": sorted(values), "hits": hits, "findings": fs, "next": nxt}
+
+
+AUDIT_BUDGET_S = 100.0
+AUDIT_BATCH = 50
+
+
+def _audit_state_path(folder: Path) -> Path:
+    key = hashlib.sha256(str(Path(folder).resolve()).encode("utf-8")).hexdigest()[:16]
+    return gc.workdir() / "audit" / f"{key}.json"
 
 
 # ---------------------------------------------------------------------------------------------------------------- pasted keys (MAP-CRED-007)

@@ -413,7 +413,12 @@ def off_message_layers(plan) -> list[str]:
     never counted, and a map with one data layer has none."""
     import re as _re
     el = (plan.spec.get("elements") or {}).get("title") or {}
-    words = " ".join(str(x or "") for x in (plan.spec.get("message"), el.get("text"), el.get("subtitle"))).lower()
+    import unicodedata as _ud
+
+    def _fold(t: str) -> str:
+        # 5.25.6 (run 14, item 38): "métro" in the message did not name the metro layer
+        return "".join(c for c in _ud.normalize("NFKD", t) if not _ud.combining(c)).lower()
+    words = _fold(" ".join(str(x or "") for x in (plan.spec.get("message"), el.get("text"), el.get("subtitle"))))
     if not words.strip():
         return []
     data = [l for l in plan.layers if l.role in OFF_MESSAGE_ROLES and not getattr(l, "legend_only", False)
@@ -426,7 +431,7 @@ def off_message_layers(plan) -> list[str]:
         if emp in ("supporting", "background"):
             continue
         title = str((l.spec.get("legend") or {}).get("title") or getattr(l, "title", "") or "")
-        terms = {w for w in _re.findall(r"[a-z]{4,}", (l.id.replace("_", " ") + " " + title).lower())}
+        terms = {w for w in _re.findall(r"[a-z]{4,}", _fold(l.id.replace("_", " ") + " " + title))}
         stems = {w[:-1] if w.endswith("s") else w for w in terms}
         if stems and not any(st in words for st in stems) and not names_a_feature(l, words):
             out.append(l.id)

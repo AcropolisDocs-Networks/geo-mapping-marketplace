@@ -125,7 +125,7 @@ Library: 292 entries (285 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.gazetteer.world.place.wof` | Who's On First gazetteer | Who's On First (Geocode Earth), not verified | downloaded on first use | attribution | wof:id (integer) |
 | `ref.infrastructure.ca.license.ised-spectrum` | ISED spectrum licence and site data (Canada) | Innovation, Science and Economic Development Canada, monthly extracts (2026-11-03 files) | you supply the file | attribution |  |
 | `ref.infrastructure.na.road.ne10` | North America roads, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.7 MB) | public-domain |  |
-| `ref.infrastructure.uk.road.os-open-roads` | OS Open Roads: the road network of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | you supply the file | attribution |  |
+| `ref.infrastructure.uk.road.os-open-roads` | OS Open Roads: the road network of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.infrastructure.us-az.road.adot-functional-system` | Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online) | Arizona Department of Transportation (ADOT), 2024 (the 2024 HPMS federal report; the item says so) | web service | open |  |
 | `ref.infrastructure.us.energy.substations` | US electric substations (OpenStreetMap; the HIFLD layer is withdrawn) | OpenStreetMap contributors (via Overpass), not verified | you supply the file | share-alike |  |
 | `ref.infrastructure.us.energy.transmission-lines` | US electric power transmission lines (HIFLD layer re-hosted on GeoPlatform) | DHS HIFLD, re-hosted by the GeoPlatform Federal User Community, 2025-08-26 (data last edited) | web service | public-domain |  |

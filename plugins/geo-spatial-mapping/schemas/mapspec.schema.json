@@ -70,6 +70,20 @@
           "type": "string",
           "description": "the one thing the story shows (default: the message)"
         },
+        "carousel": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "5.25.6: the carousel's options",
+          "properties": {
+            "scale": {
+              "enum": [
+                "shared",
+                "each"
+              ],
+              "description": "shared (default): beats of about one size are drawn at one scale; each: every beat at its own box"
+            }
+          }
+        },
         "outputs": {
           "type": "array",
           "uniqueItems": true,
@@ -720,6 +734,10 @@
           "type": "number",
           "minimum": 0,
           "maximum": 50
+        },
+        "clip": {
+          "type": "boolean",
+          "description": "5.25.6: with mode bbox, a file polygon layer that reaches past the box is cut on it for a straight edge (default true); false keeps its features whole"
         },
         "crop": {
           "type": "boolean",
@@ -1946,7 +1964,8 @@
                     "schematize",
                     "space_time_bins",
                     "flow_ends",
-                    "filter"
+                    "filter",
+                    "group"
                   ]
                 },
                 "layer": {

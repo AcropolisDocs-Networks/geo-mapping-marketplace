@@ -544,6 +544,16 @@ def source_lines(plan) -> list[str]:
            and not (free.get(str(a)) and restates(a, srcs + base))]
     relief = [r for r in relief if not (free.get(str(r)) and restates(r, srcs + base))]
     own = list(dict.fromkeys(own, None).keys()) if own else own
+    if own and srcs:
+        # 5.25.6 (run 14 item 41): "Société de transport de Montréal: STM GTFS" on the Source line and "Source: Société de transport de
+        # Montréal (STM), CC BY 4.0." in the licence's own words below it: the party was credited twice. The required wording stays; the
+        # Source entry it already names goes
+        def _party(x: str) -> str:
+            return re.split(r"[:(]", str(x), maxsplit=1)[0].strip().lower()
+        drop = [x for x in srcs if len(_party(x)) >= 6 and any(not free.get(str(a)) and _party(x) in str(a).lower() for a in own)]
+        if drop:
+            srcs = [x for x in srcs if x not in drop]
+            lines = ["Source: " + "; ".join(srcs) + "."] if srcs else []
     if own:
         lines.append(" ".join(own))
     if base:

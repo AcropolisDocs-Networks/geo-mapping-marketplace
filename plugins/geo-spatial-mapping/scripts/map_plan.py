@@ -1230,6 +1230,45 @@ def _bounds_of(layers: list) -> tuple:
     return (float(a[:, 0].min()), float(a[:, 1].min()), float(a[:, 2].max()), float(a[:, 3].max()))
 
 
+CLEAN_EDGE_OVER = 0.01      # 5.25.6: share of the box's size a polygon layer must reach past it before it is cut on the box
+
+
+def clean_edge(data_layers: list, wgs, display) -> list:
+    """5.25.6 (run 13 item 37): a polygon layer read for a lon/lat box keeps every feature the box touches whole, so its edge frayed past the
+    box in tile-shaped teeth. A file polygon layer that reaches past the box by more than 1% of its size is cut on the box (extent.clip:
+    false keeps it whole). A choropleth's units stay whole: its colour is a rate for the whole unit, and a cut unit reads as a smaller one. -> notes."""
+    import geopandas as _gpd
+    import shapely as _shp
+    from shapely.geometry import box as _box
+    notes = []
+    try:
+        poly = _gpd.GeoSeries([_shp.segmentize(_box(*[float(v) for v in wgs]), 0.01)], crs="EPSG:4326").to_crs(display).iloc[0]
+    except Exception:  # noqa: BLE001
+        return notes
+    bx0, by0, bx1, by1 = poly.bounds
+    w, h = bx1 - bx0, by1 - by0
+    for l in data_layers:
+        if l.kind != "polygon" or not len(l.gdf) or str((l.spec or {}).get("role") or "") in ("context", "mask", "choropleth"):
+            continue
+        if str(((l.spec or {}).get("source") or {}).get("type") or "") != "file":
+            continue
+        x0, y0, x1, y1 = l.gdf.total_bounds
+        over = max(bx0 - x0, x1 - bx1, 0) / max(w, 1e-9), max(by0 - y0, y1 - by1, 0) / max(h, 1e-9)
+        if max(over) <= CLEAN_EDGE_OVER:
+            continue
+        try:
+            cut = l.gdf.clip(poly)
+        except Exception:  # noqa: BLE001
+            continue
+        cut = cut[~cut.geometry.is_empty & cut.geometry.notna()]
+        if not len(cut):
+            continue
+        l.gdf = cut
+        l.transformations.append("cut on the extent's box, so the edge runs straight (extent.clip: false keeps features whole)")
+        notes.append(f"layer '{l.id}' reached past the extent's box by {100 * max(over):.0f}% and was cut on it for a clean edge")
+    return notes
+
+
 FIT_MESSAGE_PADDING_PCT = 14.0       # 1.22.0: the room left round the subject under extent fit_message when the spec names no padding_pct
 SUBJECT_MIN_SHARE = 0.12             # a subject smaller than this share of the data's span (one site, one block) is given a window this wide
 
@@ -2391,8 +2430,12 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             # cut wide and skewed in Equal Earth framed another place, and one past the globe's edge was cropped
             extent = tuple(float(v) for v in ext["display_bbox"])
         elif mode_e == "bbox" and data_layers:
+            if ext.get("clip", True) is not False:
+                pre_notes += clean_edge(data_layers, wgs, display)
             import map_types as _mt                   # 5.23.0 (cold reads of the golden isolines and typographic maps): framed on the data
-            extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(data_layers))
+            _fore = [l for l in data_layers if str((l.spec or {}).get("emphasis") or "") != "background" and len(l.gdf)]
+            extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(_fore or data_layers),
+                                               from_place=bool((spec.get("region") or {}).get("place") if isinstance(spec.get("region"), dict) else False))
             if fit_note:
                 pre_notes.append(fit_note)
     if mode_e != "bbox" and ext.get("reach_named", True) is not False:
@@ -4162,7 +4205,7 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     looks = bool(labels) and len(labels) >= 2 and all(BAND_LABEL.match(x) or BAND_PHRASE.match(x) for x in labels)
     if not (o is True or looks):
         return None
-    strong = str(c.get("strong") or "last").lower()
+    strong = str(c.get("strong") or reach_end(getattr(plan, "spec", None) or {})).lower()
     ex = c.get("exception")
     cats = [str(x) for x in getattr(res, "categories", None) or res.labels]
     ex_i = None
@@ -4171,6 +4214,20 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     elif ex not in (None, False, ""):
         ex_i = cats.index(str(ex)) if str(ex) in cats else None
     return {"strong": "first" if strong == "first" else "last", "exception": ex_i}
+
+
+REACH_WORDS = re.compile(r"\b(within|reach|reaches|reached|reachable|takes you|in under|under \d+|access|accessible)\b", re.I)
+FAR_WORDS = re.compile(r"\b(more than|over \d+|longest|far(?:thest)?|beyond|cut off|isolated|remote|deserts?)\b", re.I)
+
+
+def reach_end(spec: dict) -> str:
+    """5.25.6 (run 14 item 38): which end of a band scale is strongest when the classification does not say. A message about what is in
+    reach ("put most of Paris within 30 minutes") is about the near bands, so they take the darkest ink (the outer 30-45 band had it, and
+    the message's own area read pale); a message about the long trip, or one that says neither, keeps the far end."""
+    msg = str((spec or {}).get("message") or "")
+    t = ((spec or {}).get("elements") or {}).get("title") or {}
+    text = " ".join([msg, str(t.get("text") or "") if isinstance(t, dict) else ""])
+    return "first" if REACH_WORDS.search(text) and not FAR_WORDS.search(text) else "last"
 
 
 ORDERED_AREA_MIN_CONTRAST = 1.15   # 5.24.2: an area class's lightest step keeps this contrast with the ground (it read as no data)

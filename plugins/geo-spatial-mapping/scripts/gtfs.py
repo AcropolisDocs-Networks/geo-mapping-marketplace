@@ -648,6 +648,28 @@ def _stop_layer(f: Feed, kind: str, mode: str | None, notes: list):
         geoms.append(Point(float(s["stop_lon"]), float(s["stop_lat"])))
     if bad:
         notes.append(_note("MAP-GTFS-003", "WARN", f"{bad} {kind} without usable coordinates (missing, out of range or 0,0) were left off"))
+    if kind == "stations" and mode and any(r["location_type"] == 1 for r in rows):
+        # 5.25.6 (run 14, item 41): stations:subway of the STM feed kept loose stops of the mode beside its parent stations, so a station
+        # was drawn more than once. A loose stop within about 200 m of one of the feed's stations (location_type 1) is that station; a
+        # loose stop away from every station is a station of its own (a feed may name some stations and not others)
+        sta = [geoms[i] for i, r in enumerate(rows) if r["location_type"] == 1]
+        keep = [i for i, r in enumerate(rows) if r["location_type"] == 1 or min(geoms[i].distance(g) for g in sta) >= 0.002]
+        dropped = len(rows) - len(keep)
+        rows, geoms = [rows[i] for i in keep], [geoms[i] for i in keep]
+        if dropped:
+            notes.append(_note("IO", "INFO", f"stations:{mode}: {dropped} stop(s) with no parent station beside one of the feed's stations "
+                               "were left out; the station stands for them"))
+    if kind == "stations" and mode:
+        seen: dict = {}
+        keep = []
+        for i, r in enumerate(rows):
+            k = str(r["stop_name"]).strip().lower()
+            j = seen.get(k)
+            if k and j is not None and geoms[j].distance(geoms[i]) < 0.002:      # one station by name, within about 200 m
+                continue
+            seen.setdefault(k, i)
+            keep.append(i)
+        rows, geoms = [rows[i] for i in keep], [geoms[i] for i in keep]
     return rows, geoms
 
 

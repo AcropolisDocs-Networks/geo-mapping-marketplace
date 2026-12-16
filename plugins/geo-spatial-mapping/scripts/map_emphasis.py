@@ -64,8 +64,14 @@ def words(text) -> set[str]:
 def layer_words(l) -> set[str]:
     ly = l.spec or {}
     lg = ly.get("legend") if isinstance(ly.get("legend"), dict) else {}
+    # 5.25.6 (run 13, item 37): a categorical layer's class names count too. The Ely land-cover layer ("Woods and scrub", "Water, fen and
+    # marsh") was drawn at 40 percent as supporting while the message named its fens and woods
+    cl = ly.get("classification") if isinstance(ly.get("classification"), dict) else {}
+    _lb = cl.get("labels") or []
+    _lb = list(_lb.values()) if isinstance(_lb, dict) else list(_lb)       # labels may be a mapping (value -> label)
+    classes = [str(x) for x in list(cl.get("order") or []) + _lb if isinstance(x, (str, int, float))]
     return words(" ".join(str(v) for v in (l.id.replace("_", " ").replace("-", " "), l.title, lg.get("title"), lg.get("label"),
-                                             ly.get("name")) if v))
+                                             ly.get("name"), *classes) if v))
 
 
 def config(spec: dict, look: str) -> str:
@@ -134,10 +140,16 @@ def assign(plan) -> dict:
                 for l in autos:
                     tiers[l.id] = "primary" if l.id in hit or _answers_from(l) else "supporting"
                 why = "the layers the message names are primary"
+    # 5.25.6 (run 14 item 38): two background line layers (Métro, RER) at 30 percent read as one grey in the map and in the key; quiet line
+    # layers that must be told apart are drawn at least at the supporting strength
+    quiet_lines = [l for l in layers if l.kind == "line" and tiers.get(l.id, "primary") == "background"]
+    lift = len(quiet_lines) >= 2 and len({str(getattr(l, "stroke", "") or "").upper() for l in quiet_lines}) >= 2
     for l in layers:
         tier = tiers.get(l.id, "primary")
         l.emphasis = tier
         k = OPACITY[tier]
+        if lift and l in quiet_lines:
+            k = max(k, SUPPORTING_OPACITY)
         if k < 1:
             l.group_opacity = float(getattr(l, "group_opacity", 1.0) or 1.0) * k
             if isinstance(l.legend_block, dict):
@@ -150,6 +162,9 @@ def assign(plan) -> dict:
     plan.emphasis = {l.id: l.emphasis for l in layers}
     quiet = [l for l in layers if l.emphasis != "primary"]
     if quiet:
+        if lift:
+            plan.notes.append("emphasis: " + ", ".join(l.id for l in quiet_lines) + f" are background lines of different colours, so they are drawn at "
+                              f"{SUPPORTING_OPACITY:.0%}, not {BACKGROUND_OPACITY:.0%}, to stay apart in the map and the key")
         plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({OPACITY[l.emphasis]:.0%})" for l in quiet)
                           + f"; primary at full strength: {', '.join(l.id for l in layers if l.emphasis == 'primary') or 'none'}"
                           + (f" ({why})" if why else "") + ". A layer's `emphasis:` sets it by hand.")
@@ -174,6 +189,53 @@ BOOST2_MAX_MM = 2.8
 BOOST2_POINT_K = 1.4
 BOOST2_RASTER = 0.6           # ...a raster that is not the subject at this opacity
 BOOST2_REST_K = 0.75          # ...context and supporting layers at this share of their strength
+
+
+STATION_ON_LINE_SHARE = 0.8     # 5.25.6: share of a point layer's points on a subject line for it to be drawn as stations
+STATION_K = 1.5                 # a station's diameter, in widths of the line it sits on
+
+
+def stations_on_lines(plan, subj) -> list[str]:
+    """5.25.6 (run 14 item 41): Montréal's 68 métro stations, red discs 1.4 times larger than their lines, hid the line colours the map was
+    about. A subject point layer whose points sit on a subject line layer (stations on their lines) is drawn as a transit map draws stations:
+    a page-coloured dot ringed in the label colour, about one and a half line widths across, never enlarged. -> notes."""
+    lines = [l for l in subj if l.kind == "line" and getattr(l, "gdf", None) is not None and len(l.gdf)]
+    if not lines or any(isinstance(o, dict) and o.get("op") == "schematize" for l in lines for o in ((getattr(l, "spec", None) or {}).get("ops") or [])):
+        return []                                      # a schematic draws its own stations and interchange rings
+    out = []
+    t = plan.tokens
+    try:
+        import shapely
+        crs = lines[0].gdf.crs
+        if crs is None or crs.is_geographic:
+            return []
+        wmax = max(float(l.stroke_w_mm or 0.5) for l in lines)
+        net = shapely.union_all(np.concatenate([l.gdf.geometry.to_numpy() for l in lines]))
+    except Exception:  # noqa: BLE001
+        return []
+    for l in subj:
+        sp_ = getattr(l, "spec", None) or {}
+        sym_spec = sp_.get("symbol") if isinstance(sp_.get("symbol"), dict) else {}
+        if l.kind != "point" or getattr(l, "gdf", None) is None or not len(l.gdf) or getattr(l, "symbol", None) is None or "size" in sym_spec or "color" in sym_spec \
+                or getattr(l, "cls", None) is not None:
+            continue
+        try:
+            d = l.gdf.geometry.distance(net).to_numpy()
+        except Exception:  # noqa: BLE001
+            continue
+        if float((d <= 80.0).mean()) < STATION_ON_LINE_SHARE:
+            continue
+        size = round(max(1.2, min(float(l.symbol.get("_size_mm") or 2.0), wmax * STATION_K)), 2)
+        l.symbol["_size_mm"] = size
+        l.symbol["_station"] = True
+        l.symbol["_stroke_mm"] = 0.3
+        l.fill, l.stroke = t["background"], t["label"]
+        l.symbol["_color"] = t["background"]
+        if isinstance(l.legend_block, dict) and l.legend_block.get("kind") == "points":
+            l.legend_block = {**l.legend_block, "items": [{**it, "fill": t["background"], "stroke": t["label"], "size_mm": size}
+                                                          for it in l.legend_block.get("items") or []]}
+        out.append(f"{l.id} drawn as stations ({size:g} mm page-coloured dots ringed in the label colour), so the lines keep their colours")
+    return out
 
 
 def subject_attention(svg_text: str, ids) -> float | None:
@@ -217,6 +279,7 @@ def subject_boost(plan) -> list[str]:
             if r.get("opacity", "auto") in (None, "auto"):          # 5.15.0: auto is the default, so it is not the person's value
                 r["opacity"] = RASTER_STEP_BACK
                 done.append(f"{l.id} stepped back to {RASTER_STEP_BACK:.0%}")
+    done += stations_on_lines(plan, subj)
     plan._quiet_reference = True
     plan._subject_ids = [l.id for l in subj]
     if st.get("subject_boost") == "strong":
@@ -227,7 +290,7 @@ def subject_boost(plan) -> list[str]:
                 l.stroke_w_mm = w
                 l.casing = {"color": t["background"], "extra_mm": BOOST_CASING_MM * 1.4, "opacity": 1.0}
                 done.append(f"{l.id} widened again to {w:g} mm")
-            elif l.kind == "point" and getattr(l, "symbol", None) is not None and "size" not in l.symbol:
+            elif l.kind == "point" and getattr(l, "symbol", None) is not None and "size" not in l.symbol and not l.symbol.get("_station"):
                 l.symbol["_size_mm"] = round(float(l.symbol.get("_size_mm") or 2.0) * BOOST2_POINT_K, 2)
                 done.append(f"{l.id} points drawn {BOOST2_POINT_K:g} times larger")
         for l in plan.layers:

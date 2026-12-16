@@ -37,6 +37,7 @@ import argparse
 import copy
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -123,6 +124,36 @@ def load_views(src, default_bbox=None) -> dict:
                     "transition_s": float(v.get("transition_s", doc.get("transition_s", TRANSITION_S)))})
     return {"views": out, "transition_s": float(doc.get("transition_s", TRANSITION_S)), "chart": doc.get("chart"), "story": doc.get("story") or [],
             "title": doc.get("title")}
+
+
+COMPASS = {"north": 0, "northeast": 45, "east": 90, "southeast": 135, "south": 180, "southwest": 225, "west": 270, "northwest": 315,
+           "nord": 0, "est": 90, "sud": 180, "ouest": 270}
+
+
+def compass_mismatch(views: list) -> list[str]:
+    """5.25.6 (run 14 item 41): a stop named by a compass point ("south") that lies another way from the first stop (east, across the river
+    to Longueuil): the beat and the picture disagree. Judged on true north, from the first view's centre. -> notes."""
+    if len(views) < 2:
+        return []
+    def mid(b):
+        return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    x0, y0 = mid(views[0]["bbox"])
+    out = []
+    for v in views[1:]:
+        words = [w for w in re.split(r"[^a-z]+", str(v.get("id") or "").lower() + " " + str(v.get("label") or "").lower()) if w in COMPASS]
+        if not words:
+            continue
+        x, y = mid(v["bbox"])
+        dx, dy = (x - x0) * math.cos(math.radians(y0)), y - y0
+        if math.hypot(dx, dy) < 1e-6:
+            continue
+        bearing = math.degrees(math.atan2(dx, dy)) % 360
+        want = COMPASS[words[0]]
+        if abs((bearing - want + 180) % 360 - 180) > 67.5:
+            card = min(("north", 0), ("northeast", 45), ("east", 90), ("southeast", 135), ("south", 180), ("southwest", 225), ("west", 270),
+                       ("northwest", 315), ("north", 360), key=lambda c: abs(bearing - c[1]))[0]
+            out.append(f"view '{v['id']}' is named {words[0]}, but it lies {card} of the first view (true north); rename it, so the beat and the picture agree")
+    return out
 
 
 def slug(s: str) -> str:
@@ -1325,6 +1356,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     last_whole, last_bytes = None, b""
     named: dict = {}
     mark_scale = 0.0
+    bar_totals: dict = {}            # 5.25.6: each stop's held bar length, by units
     for f in range(n):
         t = f / fps
         win, seg = camera(views_disp, segs, t)
@@ -1368,8 +1400,13 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             frame.paste(pic, (mx0, my0))
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
             _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
-            _scale_bar(frame, win, mrect, mw, _frame_units(crs, win, units) if units_by_frame else units, tokens, font_r, crs,
-                       after=logo_px, frame_mm=map_mm_w)
+            _u = _frame_units(crs, win, units) if units_by_frame else units
+            if _u not in bar_totals:
+                bar_totals[_u] = {i: (scale_bar_model(v, crs, map_mm_w, _u) or {}).get("total") for i, v in enumerate(views_disp)}
+            _scale_bar(frame, win, mrect, mw, _u, tokens, font_r, crs, after=logo_px, frame_mm=map_mm_w,
+                       keep=tour_bar_total(seg, t, bar_totals[_u]))
+            if veil > 0.005:
+                _veil_key(frame, mrect, tokens, font_r)
             if chart:
                 import heat_anim as _ha
                 frame = _ha.paint_chart(frame, t, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect,
@@ -1434,6 +1471,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     note_f = _fl.face_note(style0)
     if note_f:
         rep["notes"] = [note_f]
+    for nt in compass_mismatch(doc["views"]):
+        rep.setdefault("notes", []).append(nt)
     checks.ran("sequence", len(cfs) + len(chfs) + (1 if poor else 0))      # the stops against each other: captions, chart rows, moves
     if enc is not None:
         fs += made.file_checks(mp4, checks=checks, size_px=(W, H), seconds=n / fps)
@@ -1644,6 +1683,27 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     xs_, ys_ = [p[0] for p in poly], [p[1] for p in poly]
     box = [min(xs_), min(ys_), max(max(xs_), min(xs_) + 3), max(max(ys_), min(ys_) + 3)]
     d.rectangle(box, outline=_hex(t["status"]["danger"]), width=max(2, int(frame.size[0] / 640)))
+    # 5.25.6 (run 13 item 37): the locator showed two boxes and nothing said which was which; the camera's box is named
+    try:
+        f_ = _font(500)(max(10, int(14 * frame.size[0] / 1920)))
+    except Exception:  # noqa: BLE001
+        f_ = None
+    if f_ is not None:
+        right_ = box[2] + 4 + d.textlength("In view", font=f_) < frame.size[0] - 4
+        d.text((box[2] + 4, box[1]) if right_ else (box[0] - 4, box[1]), "In view", font=f_, anchor="lt" if right_ else "rt", fill=_hex(t["status"]["danger"]),
+               stroke_width=max(1, int(frame.size[0] / 960)), stroke_fill=_hex(t.get("label_halo") or t["background"]))
+
+
+VEIL_KEY = "Faded: outside this stop"
+
+
+def _veil_key(frame, mrect: list, t: dict, font) -> None:
+    """5.25.6 (run 14 item 38): the faded land round a stop said in words, above the scale bar, so the paler ground is not read as data."""
+    from PIL import ImageDraw
+    s = frame.size[0] / 1920
+    d = ImageDraw.Draw(frame)
+    d.text((mrect[0] + 26 * s, mrect[3] - 74 * s), VEIL_KEY, font=font(int(17 * s)), fill=_hex(t["label"]), anchor="ls",
+           stroke_width=max(1, int(round(2 * s))), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
 def _frame_units(crs, win, fallback: str) -> str:
@@ -1681,7 +1741,20 @@ def _logo_px(first: dict, sx: float, sy: float) -> list | None:
     return [x * sx, y * sy, (x + w) * sx, (y + h) * sy]
 
 
-def scale_bar_model(win: tuple, crs: str, frame_mm: float, units: str) -> dict | None:
+TOUR_BAR_FRAC = (0.06, 0.40)     # 5.25.6 (run 13 item 37.16): the share of the frame a kept bar may span before it takes a new length
+
+
+def tour_bar_total(seg: dict, t: float, totals: dict) -> float | None:
+    """5.25.6 (run 13 item 37.16; graders: the scale bar changes between stops): on a move the bar keeps the ground length of the stop it
+    leaves for the first half and of the stop it reaches for the second, so it grows or shrinks with the zoom and its number changes once,
+    not every few frames. `totals` maps a stop's index to its held bar's total. -> the total to keep, or None (a hold: its own)."""
+    if not seg or seg.get("kind") == "hold":
+        return None
+    u = (t - seg["t0"]) / max(1e-9, seg["t1"] - seg["t0"])
+    return totals.get(seg["a"] if u < 0.5 else seg["b"])
+
+
+def scale_bar_model(win: tuple, crs: str, frame_mm: float, units: str, keep: float | None = None) -> dict | None:
     """5.24.0 (spec one-contract W6; audit PAR-13): a frame's scale bar is the print map's (scalebar.scale_info and bar_model): its length
     corrected for the projection's local scale at the window's centre, in miles, kilometres, nautical miles or metres, a round total of at
     most 28 percent of the frame, and no bar at all below 1:50M. The tour had a second bar of its own (a grid distance, miles or kilometres
@@ -1692,16 +1765,22 @@ def scale_bar_model(win: tuple, crs: str, frame_mm: float, units: str) -> dict |
         info = sb.scale_info(crs, tuple(win), float(frame_mm), units=units if units in sb.PER_UNIT else "km")
     except Exception:  # noqa: BLE001 - a window the projection cannot measure has no bar
         return None
-    return info.get("bar") or None
+    bar = info.get("bar") or None
+    if bar and keep and bar.get("total") and bar.get("length_mm"):
+        gmpm = bar["total"] * sb.PER_UNIT.get(bar["unit"], 1.0) / bar["length_mm"]
+        kept = sb.bar_model(gmpm, float(frame_mm), bar["unit"], total=keep)
+        if TOUR_BAR_FRAC[0] * float(frame_mm) <= kept["length_mm"] <= TOUR_BAR_FRAC[1] * float(frame_mm):
+            return kept
+    return bar
 
 
 def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, font, crs: str, after: list | None = None,
-               frame_mm: float | None = None) -> None:
+               frame_mm: float | None = None, keep: float | None = None) -> None:
     """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice): the print map's bar
     (scale_bar_model) in the print map's manner, filled and open segments with haloed labels and no box behind them."""
     from PIL import ImageDraw
     import scalebar as sb
-    bar = scale_bar_model(win, crs, frame_mm or 250.0, units)
+    bar = scale_bar_model(win, crs, frame_mm or 250.0, units, keep=keep)
     if not bar or not bar.get("ticks"):
         return
     k = mw / float(frame_mm or 250.0)                   # video pixels to one millimetre of the print-size frame
@@ -1759,10 +1838,14 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
     # 5.25.2 (run 15, item 44.24): a wide feather, so the veil reads as a vignette round the stop; its edge at a 7 px blur read to graders as a
     # rectangular data seam in the relief ("a square patch in the shaded relief")
     r = max(2, w // 24)
+    # 5.25.6 (run 14 item 38): a rectangle read as a soft-edged box laid on the map; the opening is an ellipse round the stop's box, so it
+    # reads as a spotlight on the place
+    cx_, cy_ = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    ex, ey = (box[2] - box[0]) / 2 * 1.3, (box[3] - box[1]) / 2 * 1.3
     mask = Image.new("L", (w, h), int(255 * alpha))
-    ImageDraw.Draw(mask).rectangle([box[0] - r, box[1] - r, box[2] + r, box[3] + r], fill=0)
-    mask = mask.filter(ImageFilter.GaussianBlur(r))
-    ImageDraw.Draw(mask).rectangle(box, fill=0)        # the feather falls outside the stop's box: inside, the map is untouched
+    ImageDraw.Draw(mask).ellipse([cx_ - ex, cy_ - ey, cx_ + ex, cy_ + ey], fill=0)
+    mask = mask.filter(ImageFilter.GaussianBlur(r * 1.5))
+    ImageDraw.Draw(mask).rectangle(box, fill=0)        # the stop's own box is untouched; the feather runs across the oval's rim
     if grey:
         base = pic.convert("RGB")
         return Image.composite(base.convert("L").convert("RGB"), base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))

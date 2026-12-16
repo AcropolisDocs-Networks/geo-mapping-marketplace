@@ -869,10 +869,10 @@ FRAME_CSS = """
 .gm-brand-markonly .gm-brand-logo{border-radius:0}
 .gm-brand-div{width:1px;height:16px;background:@@line@@;margin:0 8px}
 .gm-scale-host{position:absolute;bottom:8px}
-#gm-time.gm-dock-map{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;width:min(720px,calc(100% - 32px));min-width:min(360px,calc(100% - 32px))}
-.gm-dock{display:flex;align-items:center;gap:6px;height:48px;padding:0 10px 0 6px;background:@@panel@@;color:@@label@@;border:1px solid @@line@@;border-radius:var(--gm-r);box-shadow:0 1px 4px @@frame@@}
+#gm-time.gm-dock-map{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;width:min(520px,calc(100% - 32px));min-width:min(320px,calc(100% - 32px))}
+.gm-dock{display:flex;align-items:center;gap:6px;height:40px;padding:0 8px 0 4px;background:@@panel@@;color:@@label@@;border:1px solid @@line@@;border-radius:var(--gm-r);box-shadow:none;opacity:.94}
 .gm-dock-panel{box-shadow:none;border:0;padding:0;width:100%}
-.gm-play{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;border:0;background:@@accent@@;color:@@ink@@;cursor:pointer}
+.gm-play{flex:none;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1.5px solid @@accent@@;background:@@panel@@;color:@@label@@;cursor:pointer}
 .gm-play .gm-i{width:16px;height:16px}
 .gm-track{position:relative;flex:1 1 auto;min-width:80px;display:flex;align-items:center}
 .gm-track input{width:100%;height:32px;margin:0;accent-color:@@accent@@}

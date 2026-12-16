@@ -666,12 +666,14 @@ def fits_its_data(spec: dict) -> bool:
     return any(isinstance(lb, dict) and lb.get("fit") == "area" for lb in (spec or {}).get("labels") or [])
 
 
-def fit_to_data(spec: dict, extent: tuple, data: tuple) -> tuple[tuple, str | None]:
+def fit_to_data(spec: dict, extent: tuple, data: tuple, from_place: bool = False) -> tuple[tuple, str | None]:
     """5.23.0 (cold reads of the golden isolines and typographic maps: "the frame is much larger than the data", "the lots sit left with the
     right third empty"): an isoline or typographic map whose bbox the data fills less than FIT_SHARE of is framed on the data (inside the
     bbox), its padding kept. extent: {fit_data: false} keeps the bbox as given. -> (extent, note or None)."""
     ext = (spec or {}).get("extent") or {}
-    if ext.get("fit_data") is False or not fits_its_data(spec):
+    # 5.25.6 (run 14 item 41): a box taken from a named place (the census area round Montréal) reached far past the island the data covers;
+    # such a box is framed on the data that is not background, as an isoline map is
+    if ext.get("fit_data") is False or not (fits_its_data(spec) or from_place):
         return extent, None
     x0, y0, x1, y1 = (float(v) for v in extent)
     a0, b0, a1, b1 = (float(v) for v in data)
@@ -681,8 +683,8 @@ def fit_to_data(spec: dict, extent: tuple, data: tuple) -> tuple[tuple, str | No
     share = (a1 - a0) * (b1 - b0) / max((x1 - x0) * (y1 - y0), 1e-12)
     if share >= FIT_SHARE:
         return extent, None
-    return (a0, b0, a1, b1), (f"extent: framed on the data, which filled {share:.0%} of the bbox (an isoline or typographic map is read where "
-                              "its data is; extent: {fit_data: false} keeps the bbox)")
+    why = "a box from a named place is framed on what the map shows" if from_place and not fits_its_data(spec) else "an isoline or typographic map is read where its data is"
+    return (a0, b0, a1, b1), (f"extent: framed on the data, which filled {share:.0%} of the bbox ({why}; extent: {{fit_data: false}} keeps the bbox)")
 
 
 def is_smooth(ops) -> bool:

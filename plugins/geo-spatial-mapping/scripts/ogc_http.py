@@ -453,6 +453,13 @@ class SafeHTTP:
                     raise ServiceError(f"the service refused the request (HTTP {status}): {untrusted(body[:1200].decode('utf-8', 'replace'), 240)!r}. The credential "
                                        f"'{cred.name}' was not marked rejected: the answer does not say the key is wrong, so check the address, layer and box",
                                        "MAP-SVC-013", status=status)
+                pe = cred.proven_elsewhere(full) if callable(getattr(cred, "proven_elsewhere", None)) else None
+                if pe:
+                    # 5.25.6 (run 13, item 37): the key works at another API of this host; this one is not in the key's project
+                    raise ServiceError(f"the service refused the request (HTTP {status}) at {urllib.parse.urlsplit(redact_url(full)).path}, but the "
+                                       f"credential '{cred.name}' was accepted by its test address ({pe}): this API is likely not in the key's "
+                                       "project or plan. Add it to the project at the provider (no new key is needed). The credential was not "
+                                       "marked rejected", "MAP-SVC-013", auth=True, status=status)
                 cred.rejected(f"HTTP {status}", url=redact_url(full))
                 hint = cred.rejection_hint() if callable(getattr(cred, "rejection_hint", None)) else f"Get a new key and run map-credentials rotate {cred.name}"
                 raise ServiceError(f"the service rejected the credential '{cred.name}' (HTTP {status}); the run stops here and is not retried. {hint}",

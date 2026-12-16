@@ -1034,6 +1034,13 @@ MINIKEY_ITEMS = 6
 PHONE_LABEL_MAX_FEATURES = 300
 
 
+MINIKEY_LABEL_MAX = 48
+
+
+def _mk_label(t: str) -> str:
+    return t if len(t) <= MINIKEY_LABEL_MAX else t[:MINIKEY_LABEL_MAX - 1].rstrip() + "\u2026"
+
+
 def minikey_html(blocks) -> str:
     """5.24.3 (run day 12, i034.24, i035.79, i036.54): on a phone the panel opens as a peek and the Legend tab is hidden under it, so the
     map showed dots and hexagons with no key at all (MEDIUM-2 = 2 on every read). The first data key is repeated small in the map's corner,
@@ -1045,7 +1052,9 @@ def minikey_html(blocks) -> str:
         if not items:
             continue
         more = len([it for it in b.get("items") or [] if isinstance(it, dict)]) - len(items)
-        rows = "".join(f'<li>{swatch_html(b, it)}<span>{esc(str(it["label"])[:28])}</span></li>' for it in items)
+        # 5.25.6 (run 14 item 40): a label cut at 28 letters read "FasTracks commute" on a phone; it wraps inside the key's width now, and
+        # one past MINIKEY_LABEL_MAX ends with an ellipsis, so a cut is seen as a cut
+        rows = "".join(f'<li>{swatch_html(b, it)}<span>{esc(_mk_label(str(it["label"])))}</span></li>' for it in items)
         if more > 0:
             rows += f'<li class="gm-mk-more"><span>+{more} more in Legend</span></li>'
         ttl = f'<p class="gm-mk-t">{esc(str(b.get("title"))[:40])}</p>' if b.get("title") else ""

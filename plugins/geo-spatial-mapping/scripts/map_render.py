@@ -361,6 +361,52 @@ def _strong_class_lines(plan, frame):
     return lambda r: len(tree.query(shapely.box(r.x0, r.y0, r.x1, r.y1), predicate="intersects")) > 0
 
 
+ORIGIN_MARKS_MAX = 5      # 5.25.6: a travel-time map from up to this many origins rings each
+
+
+def isochrone_origin_marks(plan) -> list[dict]:
+    """Ring marks for the origins of a travel-time layer: a file layer with the isochrone tool's record beside it (<stem>.isochrone.json),
+    from at most ORIGIN_MARKS_MAX origins, each named by the layer's origin column where it has one."""
+    import json
+    items: list[dict] = []
+    for l in getattr(plan, "layers", []) or []:
+        src = (getattr(l, "spec", None) or {}).get("source") or {}
+        if l.kind != "polygon" or str(src.get("type") or "") != "file" or not src.get("path"):
+            continue
+        try:
+            p = Path(src["path"])
+            p = p if p.is_absolute() else Path(plan.spec_path).parent / p
+            rec = p.with_name(p.stem + ".isochrone.json")
+            if not rec.is_file():
+                continue
+            origins = json.loads(rec.read_text(encoding="utf-8")).get("origins") or []
+        except Exception:  # noqa: BLE001
+            continue
+        if not origins or len(origins) > ORIGIN_MARKS_MAX:
+            continue
+        names = {}
+        if "origin" in l.gdf.columns:
+            names = {str(v): str(v) for v in l.gdf["origin"].dropna().astype(str)}
+        for o in origins:
+            try:
+                lon, lat = float(o["lon"]), float(o["lat"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            nm = str(o.get("name") or names.get(str(o.get("id"))) or (next(iter(names)) if len(names) == 1 else "") or "")
+            items.append({"type": "ring", "at": [lon, lat], "radius_mm": 2.5, **({"label": nm} if nm and not nm.startswith("origin ") else {})})
+        if items:
+            break
+    return items
+
+
+def _said_in(name: str, message: str) -> bool:
+    """5.25.6: the message names this place, as a whole word, in any case or accent."""
+    import unicodedata
+    def fold(x):
+        return "".join(ch for ch in unicodedata.normalize("NFKD", str(x)) if not unicodedata.combining(ch)).lower()
+    return bool(name) and re.search(r"\b" + re.escape(fold(name)) + r"\b", fold(message)) is not None
+
+
 def data_line_hit(plan, frame: lo.Frame):
     """A test `r -> bool`: does the label box r cross one of the map's own line layers (not the context pack, not contours)? None when there is
     no such line, or too many vertices to test. Place and state names use it so a town name does not sit on a fibre route or a transit line."""
@@ -370,6 +416,8 @@ def data_line_hit(plan, frame: lo.Frame):
     for l in plan.layers:
         if l.kind != "line" or l.role in ("context", "contour") or getattr(l, "gdf", None) is None or not len(l.gdf):
             continue
+        if str((getattr(l, "spec", None) or {}).get("emphasis") or getattr(l, "emphasis", "") or "") == "background":
+            continue                                      # 5.25.6 (run 14 item 38): background lines are ground; Paris was kept off them
         g = l.gdf.geometry.to_numpy()
         n += int(shapely.get_num_coordinates(g).sum())
         if n > NAME_LINE_VERTICES_MAX:
@@ -1011,7 +1059,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM
             sw = float(l.symbol.get("_stroke_mm", 0.12))            # 0.17.0 auto: a wider light outline (the point's casing)
             halo = picture_halo(plan, l, gdf, vis)                  # 5.15.0 (R11): a point on a picture of its own colour keeps a casing
-            if halo is None:
+            if halo is None and not l.symbol.get("_station"):     # 5.25.6: a station keeps its own ring
                 halo = line_halo(plan, l, gdf, vis, frame, d_mm)    # 5.24.2 (run 11, item 31.15): or on a line as wide as itself
                 if halo is not None:
                     l.stroke, sw = halo
@@ -2483,7 +2531,7 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     visible_counts(plan, rep)                       # 3.4.0: `legend: {counts: visible}` on a point layer
     # 5.24.3 (run day 12, i036.50): the subject's key first (the primary layers, then supporting, then background, each in drawing order):
     # the scripts a names map is about were keyed last, under the disputed outlines; and rows that draw the same swatch are one row
-    blocks = [one_row_per_swatch(l.legend_block) for l in sorted((l for l in plan.layers if l.legend_block), key=lambda l: EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1))]
+    blocks = [one_row_per_swatch(l.legend_block) for l in sorted((l for l in plan.layers if l.legend_block), key=lambda l: (EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1), _legend_rank(l)))]
     for i in range(1, len(blocks)):                 # 5.14.0: a block with the title of the one above it continues it
         tt = str(blocks[i].get("title") or "").strip()      # (Link line: the 1 and 2 Lines, then Future Link), one heading for the group
         if tt and tt == str(blocks[i - 1].get("title") or "").strip() and blocks[i].get("kind") == blocks[i - 1].get("kind"):
@@ -2669,6 +2717,21 @@ def _side_band(plan, map_rect, inmap: bool, els: dict) -> str | None:
     return "left" if title_pos.endswith("right") else "right"
 
 
+REGION_IN_BOX_MIN = 0.7      # 5.25.6: a region with less of its area than this inside a bbox extent is not the fit's focus
+
+
+def region_spills_box(ext_cfg: dict, region_geom) -> bool:
+    """True when the extent is a lon/lat box and the region has less than REGION_IN_BOX_MIN of its area inside it."""
+    try:
+        if str((ext_cfg or {}).get("mode") or "") != "bbox" or not (ext_cfg or {}).get("bbox") or region_geom is None:
+            return False
+        from shapely.geometry import box as _box
+        a = float(region_geom.area)
+        return a > 0 and float(region_geom.intersection(_box(*[float(v) for v in ext_cfg["bbox"][:4]])).area) / a < REGION_IN_BOX_MIN
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, findings, fonts, frame, inmap, inset, inset_cfg, inset_on, inset_try, legend_fit, logo_beside_scale, logo_box, map_rect, na_size, north_wanted, pad_pct, plan, rep, sb_wanted, shapely, spec, t, tbox):
     """render, stage 3 (1.9.0): choose the frame and place the overlays: extent.fit auto (move the map first, shrink only past the cover limit), the slide of one element, the locator dropped where its corner holds data. Split from render() unchanged."""
     # 1.3.0 (R1-FIT): extent.fit auto (move the map first, shrink only past fit_cover_pct of the focus area), overlay (never shrink) or shrink (1.2.0)
@@ -2693,8 +2756,13 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         if (focus_geoms is None or not len(focus_geoms)) and getattr(plan, "region", None) is not None:
             import geopandas as _gpd                           # 2.6.0 (V-05): the cover is measured against the region the map is about
             rg = _gpd.GeoSeries([plan.region.geometry], crs="EPSG:4326").to_crs(plan.crs)
-            focus_geoms = lo.layout_parts(np.asarray([g for g in rg.values if g is not None and not g.is_empty], dtype=object))
-            focus_name = "region"
+            if region_spills_box(ext_cfg, plan.region.geometry):
+                # 5.25.6 (run 14 item 41): the box was Montréal's island and the region Greater Montréal round it; the furniture was kept
+                # off the whole urban area, so the map shrank to 40% and the frame reached Mirabel and Oka. The box's data is the focus
+                rep.setdefault("notes", []).append("fit: the region reaches well past the extent's box, so the furniture is kept off the data, not the region")
+            else:
+                focus_geoms = lo.layout_parts(np.asarray([g for g in rg.values if g is not None and not g.is_empty], dtype=object))
+                focus_name = "region"
         if focus_geoms is None or not len(focus_geoms):
             focus_name, focus_geoms = None, data_geoms
     focus_tree = (data_tree if focus_geoms is data_geoms else (shapely.STRtree(focus_geoms) if focus_geoms is not None and len(focus_geoms) else None))
@@ -3159,6 +3227,11 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
         findings += co_fs
         rep["callouts"] = co_recs
     mk_cfg = els.get("marks") or {}                        # 2.0.0: rings, arrows and brackets: drawn over the data, before the labels
+    if not mk_cfg.get("items") and mk_cfg.get("on", True) is not False:
+        _om = isochrone_origin_marks(plan)                 # 5.25.6 (run 14 item 38): Châtelet was never marked on its own reach map
+        if _om:
+            mk_cfg = {"on": True, "items": _om}
+            rep.setdefault("notes", []).append("marks: the travel times' origin" + ("s are" if len(_om) > 1 else " is") + " ringed (elements.marks: {on: false} leaves it off)")
     if mk_cfg.get("on", bool(mk_cfg.get("items"))) and mk_cfg.get("items"):
         mk_svg, mk_rects, mk_fs = mex.draw_marks(plan, frame, mk_cfg, obstacles, fonts, under={k: v["rect"] for k, v in placed.items()})
         co_svg += mk_svg
@@ -4077,7 +4150,68 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
         hit = hit.assign(pop_max=pop, nameascii=hit.get("asciiname", hit["name"]), scalerank=10, featurecla="Populated place", adm0cap=0)
         hit = hit.sort_values("pop_max", ascending=False).drop_duplicates("name")
         return _gpd.GeoDataFrame(hit[["name", "nameascii", "pop_max", "scalerank", "featurecla", "adm0cap", hit.geometry.name]], geometry=hit.geometry.name, crs=hit.crs), eid
+    if fetch and not map_raster_offline():
+        # 5.25.6 (run 13 item 37): GeoNames could not be read here (its host is blocked from the cloud), so Ely went unlabelled on a fenland
+        # map; OpenStreetMap's place nodes of those names in the window stand in, through Overpass, cached in the working folder
+        got = osm_message_towns(sorted(words), window, crs)
+        if got is not None:
+            return got
     return None, None
+
+
+OSM_PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "island", "locality")
+
+
+def osm_message_towns(words: list, window, crs):
+    """(rows shaped like the gazetteer's, the Overpass entry) for OpenStreetMap place nodes named as in `words` inside the window (lon/lat),
+    or None when none is found or no Overpass instance answers. The answer is cached by query under the working folder's osm-places/."""
+    import hashlib
+    import json
+    import re as _re
+    import geopandas as _gpd
+    import pandas as _pd
+    import gmap_common as _gc
+    import osm
+    try:
+        w, s_, e, n = (float(x) for x in window[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    names = [x for x in words if x and len(x) <= 60][:30]
+    if not names:
+        return None
+    alt = "|".join(_re.escape(x).replace('"', "") for x in names)
+    q = (f'[out:json][timeout:25];\n(\n  node["place"~"^({"|".join(OSM_PLACE_KINDS)})$"]["name"~"^({alt})$"]({s_:g},{w:g},{n:g},{e:g});\n);\nout;')
+    key = hashlib.sha256(q.encode("utf-8")).hexdigest()[:16]
+    cache = _gc.workdir() / "osm-places" / f"{key}.json"
+    doc = None
+    try:
+        if cache.exists():
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+        else:
+            import ogc_http as oh
+            h = oh.SafeHTTP(limits={"timeout_s": 40, "max_bytes": 5_000_000, "retries": 0})
+            doc, _host, _tried = osm._post_overpass(q, h, lambda _s: None, osm.MIRRORS[:2])
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(doc), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - no Overpass instance answers here either: the towns stay unlabelled, as before
+        return None
+    rows = []
+    for el in (doc or {}).get("elements") or []:
+        tg = el.get("tags") or {}
+        if el.get("type") != "node" or "lat" not in el or not tg.get("name"):
+            continue
+        try:
+            pop = float(str(tg.get("population") or "0").replace(",", "").split()[0] or 0)
+        except ValueError:
+            pop = 0.0
+        rank = {"city": 50000, "town": 10000, "village": 1000}.get(tg.get("place"), 100)
+        rows.append({"name": tg["name"], "nameascii": tg.get("name:en") or tg["name"], "pop_max": max(pop, rank), "scalerank": 10,
+                     "featurecla": "Populated place", "adm0cap": 0, "lon": el["lon"], "lat": el["lat"]})
+    if not rows:
+        return None
+    df = _pd.DataFrame(rows).sort_values("pop_max", ascending=False).drop_duplicates("name")
+    g = _gpd.GeoDataFrame(df.drop(columns=["lon", "lat"]), geometry=_gpd.points_from_xy(df["lon"], df["lat"]), crs="EPSG:4326")
+    return (g.to_crs(crs) if crs is not None else g), osm.ENTRY
 
 
 GEOGRAPHY_LABELS = "ne_10m_geography_labels.parquet"     # 5.5.0 (Q-02): Natural Earth's seas, bays, straits, islands and peninsulas (public domain)
@@ -4546,6 +4680,14 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 res = le.place(cands, map_rect, room, size, 400, floor, avoid=on_line)
             else:
                 res = le.place(cands, map_rect, taken, size, 400, floor, avoid=on_line)
+            if res.dropped_lines and cfg.get("_message"):
+                # 5.25.6 (run 14 item 38): a place the message names ("most of Paris") is named over the lines, on its halo
+                said = [c for c in cands if str(c.text) in set(res.dropped_lines) and _said_in(str(c.text), cfg["_message"])]
+                if said:
+                    res2 = le.place(said, map_rect, taken + [p_.rect for p_ in res.placed if getattr(p_, "rect", None) is not None], size, 400, floor)
+                    res.placed = list(res.placed) + list(res2.placed)
+                    got_ = {str(p_.text) for p_ in res2.placed}
+                    res.dropped_lines = [x for x in res.dropped_lines if x not in got_]
             if res.dropped_lines:
                 pstats.setdefault("dropped_for_lines", []).extend(res.dropped_lines)
             pstats["candidates"] += len(cands)
@@ -4618,7 +4760,8 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         shim = types.SimpleNamespace(tokens={**t, "label": admin_label_color(t)[0]})
         lyr = types.SimpleNamespace(gdf=rn, id="context-road-names")
         rsize = max(floor, pt - 1.0)
-        r_svg, r_rects, r_st = mex.line_label_markup(shim, lyr, {"field": "name", "once_per_name": True}, frame, taken, rsize, rgeoms)
+        r_svg, r_rects, r_st = mex.line_label_markup(shim, lyr, {"field": "name", "once_per_name": True}, frame, taken, rsize, rgeoms,
+                                                     avoid=data_line_hit(plan, frame))
         out.append(r_svg)
         taken += r_rects
         stats["roads"] = {"candidates": int(len(rn)), "placed": r_st["placed"], "dropped_collision": r_st["collision"],
@@ -5118,6 +5261,36 @@ def _state_around(states, window_poly, name_col: str = "NAME"):
     return None
 
 
+def locator_main_unit(touch, nm_col: str, wpoly, spec: dict | None) -> int:
+    """5.25.6 (run 14 item 40): the unit the metro locator names. A Denver map whose window held more of Jefferson County than of Denver was
+    labelled Jefferson. A unit the title, the message or the place names comes first; then the one under the window's centre; then the one
+    with the most of the window, as before. -> its row position in `touch`."""
+    import re as _re
+    sp = spec or {}
+    el = ((sp.get("elements") or {}).get("title") or {}) if isinstance(sp.get("elements"), dict) else {}
+    ext = sp.get("extent") if isinstance(sp.get("extent"), dict) else {}
+    reg = sp.get("region") if isinstance(sp.get("region"), dict) else {}
+    text = " ".join(str(x or "") for x in (el.get("text"), el.get("subtitle"), sp.get("message"), ext.get("place"), reg.get("place")))
+    low = text.lower()
+    names = [str(x or "") for x in (touch[nm_col] if nm_col in touch.columns else touch.get("NAME", [""] * len(touch)))]
+    hits = []
+    for i, nm in enumerate(names):
+        core = _re.sub(r"\s+(county|city and county|parish|borough|census area|municipality|district)$", "", nm.strip(), flags=_re.I).strip()
+        core = _re.sub(r"^(city and county of|city of|county of)\s+", "", core, flags=_re.I).strip()
+        if len(core) >= 3 and _re.search(r"\b" + _re.escape(core.lower()) + r"\b", low):
+            hits.append((len(core), i))
+    if hits:
+        return max(hits)[1]
+    try:
+        c = wpoly.centroid
+        inside = [i for i, g in enumerate(touch.geometry) if g is not None and g.contains(c)]
+        if inside:
+            return inside[0]
+    except Exception:  # noqa: BLE001
+        pass
+    return int(np.argmax([g.intersection(wpoly).area for g in touch.geometry]))
+
+
 def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
     """The locator: the context layer around the main map, zoomed out at most `max_zoom_out` (default 5) times from it.
 
@@ -5253,7 +5426,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
             gdfs.append(czl)
             # framed on the counties the window touches, with their neighbours, and at least METRO_MIN_ZOOM times the window across, so the
             # box reads as a place in a metro area (a 13 km Phoenix window in Maricopa County, a 20 km Queens strip with the boroughs round it)
-            main = touch.iloc[int(np.argmax([g.intersection(wpoly).area for g in touch.geometry]))]
+            main = touch.iloc[locator_main_unit(touch, nm_col, wpoly, plan.spec)]
             ug = touch.geometry.union_all()
             ub = list(ug.bounds)
             mx_, my_ = (mbox[0] + mbox[2]) / 2, (mbox[1] + mbox[3]) / 2
@@ -6005,6 +6178,14 @@ def draw_title(plan: mp.Plan, tpl: dict, fonts: dict, findings: list) -> tuple[s
         findings.append(f("MAP-SPEC-005", "WARN", "title and subtitle are taller than the template's title band"))
     out.append("</g>")
     return "".join(out), text
+
+
+def _legend_rank(l) -> float:
+    """5.25.6: a layer's `legend.rank` (lower first), 0 when not given; ties keep the drawing order."""
+    try:
+        return float(((getattr(l, "spec", None) or {}).get("legend") or {}).get("rank") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def source_lines(plan: mp.Plan) -> list[str]:

@@ -459,7 +459,7 @@ def short_street(text: str) -> str:
     return " ".join(words[:-1] + [short]) if short else str(text)
 
 
-def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: float, sheet_geoms) -> tuple[str, list[Rect], dict]:
+def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: float, sheet_geoms, avoid=None) -> tuple[str, list[Rect], dict]:
     """Labels that follow their line (a road, a river, a fibre route): each letter set along the line, upright, at the line's middle (then
     at a third and two thirds), one label per feature, highest priority first. A label is skipped where the line is shorter than the text
     or bends too sharply, or where it would touch another label or an overlay. Returns (svg, glyph rects, stats)."""
@@ -511,13 +511,22 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
             start = line.length * frac - tw / 2
             if start < 0 or start + tw > line.length:
                 continue
-            gl = _glyphs_along(line, txt, size_pt, start)
+            use = line
+            p0_, p1_ = line.interpolate(start), line.interpolate(start + tw)
+            if p1_.x < p0_.x:
+                # 5.25.6 (run 14 item 40): the line's two ends said left to right, but the stretch under the name ran back on itself, so
+                # the name was set upside down; the stretch the name sits on decides
+                use = shapely.LineString(list(line.coords)[::-1])
+                start = use.length - start - tw
+            gl = _glyphs_along(use, txt, size_pt, start)
             if gl is None:
                 bent = True
                 continue
             h = size_pt * PT
             grs = [Rect(x - max(w, h) / 2, y - h * 0.6, x + max(w, h) / 2, y + h * 0.6) for _, x, y, _, w in gl]
             if all(_free(r, frame.rect, taken + rects, 0.3) for r in grs):
+                if avoid is not None and any(avoid(r) for r in grs[1:-1] or grs):
+                    continue                              # 5.25.6 (run 14 item 40): a road's name is not set on the map's own rail line
                 placed = (gl, grs)
                 break
         if placed is None:

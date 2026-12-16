@@ -269,10 +269,29 @@ def fit_findings(spec: dict, sizes: list[str]) -> list[dict]:
     return out
 
 
+def read_series(path, frames=None, labels=None, layer=None) -> tuple:
+    """5.25.6: a series file beside the MapSpec: {frames: [files or a folder], labels: [..] or "a,b", layer: id}; paths relative to the
+    file. What the command line gives wins. -> (frames, labels as one comma string or None, layer)."""
+    import yaml
+    p = Path(path)
+    try:
+        doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as ex:
+        raise SeriesError(f"cannot read {p.name}: {ex}")
+    if not isinstance(doc, dict):
+        raise SeriesError(f"{p.name}: give frames: [files], and labels: and layer: if wanted")
+    fr = frames or [str((p.parent / str(x)).resolve()) if not Path(str(x)).is_absolute() else str(x) for x in (doc.get("frames") or [])]
+    lb = labels or doc.get("labels")
+    if isinstance(lb, list):
+        lb = ",".join(str(x) for x in lb)
+    return fr, lb, layer or doc.get("layer")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("spec")
-    ap.add_argument("--frames", nargs="+", required=True)
+    ap.add_argument("--frames", nargs="+")
+    ap.add_argument("--series", help="5.25.6: a series.yaml (frames: [files], labels: [..], layer: id), paths relative to it")
     ap.add_argument("--out", required=True)
     ap.add_argument("--labels")
     ap.add_argument("--layer")
@@ -288,6 +307,15 @@ def main(argv=None) -> int:
     import made
     made.add_digest_flag(ap)
     a = ap.parse_args(argv)
+    if a.series:
+        try:
+            a.frames, a.labels, a.layer = read_series(a.series, a.frames, a.labels, a.layer)
+        except SeriesError as ex:
+            print(f"raster_series: {ex}", file=sys.stderr)
+            return ex.code
+    if not a.frames:
+        print("raster_series: give --frames FILE ... or --series series.yaml", file=sys.stderr)
+        return gc.EXIT_USAGE
     try:
         s = build(a.spec, a.frames, a.out, labels=[x.strip() for x in a.labels.split(",")] if a.labels else None, layer=a.layer)
     except SeriesError as ex:

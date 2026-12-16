@@ -1,6 +1,6 @@
 id: ref.infrastructure.uk.road.os-open-roads
 type: infrastructure
-rev: 1
+rev: 2
 status: active
 title: 'OS Open Roads: the road network of Great Britain (Ordnance Survey)'
 summary: 'Every road of Great Britain as connected links with class (motorway, A road, B road, minor), number, name and form, with junction nodes: a generalised network for mapping and routing studies.'
@@ -26,13 +26,20 @@ avoid_when:
 - 'Northern Ireland: Great Britain only.'
 crs: EPSG:27700
 delivery:
-  mode: user-supplied
-  format: Zip of the national file (EPSG:27700)
+  mode: fetch
+  route: os-downloads
+  os_product: OpenRoads
+  os_format: GeoPackage
+  os_area: GB
+  format: Zip of the national GeoPackage (EPSG:27700)
   geometry: line
   size_mb: 1010.6
   layer: road_link
   layers: [road_link, road_node, motorway_junction]
-  note: 'Too large for one fetch (the library takes 400 MB a file). Download the GeoPackage zip once from the address under source.url (the OS Downloads API, no key), keep the zip as it is, and read the map''s box from it: ref_fetch.py read ref.infrastructure.uk.road.os-open-roads <the zip> --bbox W,S,E,N [--layer NAME]. Only the box is read.'
+  note: 'Fetched into the project''s folder by byte ranges from the OS Downloads API (no key): ref_fetch.py fetch ref.infrastructure.uk.road.os-open-roads
+    (or the data server''s ref_fetch) reads a bounded part each call and the next call continues; the publisher''s MD5 is checked at the end. About 1 GB,
+    once: every later map reads the kept zip. Then read the map''s box: ref_fetch.py read ref.infrastructure.uk.road.os-open-roads --bbox=W,S,E,N
+    [--layer NAME]. Only the box is read.'
 source:
   publisher: Ordnance Survey
   product: OS Open Roads (2026-10)
@@ -61,3 +68,7 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.6). '
+  - rev: 2
+    date: '2026-12-16'
+    note: 'A fetch route (5.25.6, run 13, item 37): the OS Downloads API''s list gives the GeoPackage zip''s address, size and MD5; it is read by byte
+      ranges into the project''s folder over as many calls as it takes (about 1 GB, once), then read for the box. Was a file you bring.'

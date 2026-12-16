@@ -213,13 +213,39 @@ def prefer_for(name: str, *words, doc: dict | None = None) -> list[str]:
     return []
 
 
+def apart_for(name: str, *words, doc: dict | None = None) -> list[str]:
+    """5.25.6 (run 13, item 37): the entry patterns of the theme's other `prefer` groups when the group the need's words name says `apart:
+    true` (a flood need is not served by earthquakes); [] otherwise. The flood need's first offer was USGS earthquakes."""
+    th = ((doc or load()).get("themes") or {}).get(name) or {}
+    groups = th.get("prefer") or []
+    for w in words:
+        q = " " + re.sub(r"[^a-z0-9]+", " ", str(w or "").lower()).strip() + " "
+        if not q.strip():
+            continue
+        for grp in groups:
+            if any((" " + str(x).lower().strip() + " ") in q for x in grp.get("words") or []):
+                if not grp.get("apart"):
+                    return []
+                mine = {str(x) for x in grp.get("entries") or []}
+                return sorted({str(x) for g in groups if g is not grp for x in g.get("entries") or []} - mine)
+    return []
+
+
+def _paid_only(e: dict) -> bool:
+    """5.25.6: an entry whose credential block (or the entry itself) says `free: false`."""
+    if e.get("free") is False:
+        return True
+    rc = (e.get("delivery") or {}).get("requires_credential")
+    return isinstance(rc, dict) and rc.get("free") is False
+
+
 def _preferred(eid: str, prefer: list[str]) -> bool:
     i = eid[4:] if eid.startswith("ref.") else eid
     return any(fnmatch.fnmatchcase(i, p) for p in prefer)
 
 
 def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | None, keys_ready=None, computer_linked: bool = True,
-         prefer: list[str] | None = None, countries: list[str] | None = None) -> list[dict]:
+         prefer: list[str] | None = None, countries: list[str] | None = None, apart: list[str] | None = None) -> list[dict]:
     """5.20.0 (audit A6): the candidates in the order to take them, best first, each with its `score` and `why`: the source made for this
     place (us-az over us over world), the one drawn at this map's scale (a state map takes 1:500,000 counties, a national map 1:20,000,000;
     a source whose finest scale is coarser than the map's is put back), one that can be fetched here and now (no key missing, no computer
@@ -257,10 +283,15 @@ def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | No
             sc -= 2; why.append("needs the person's computer")
         if c.get("brings_file"):
             sc -= 2; why.append("a file the person brings")
+        if _paid_only(e):
+            # 5.25.6 (run 14, item 38): Navitia, paid only since December 2026, stayed the first rail-transit source for France
+            sc -= 3; why.append("paid plans only")
         if "authoritative" in [str(x).lower() for x in tags.get("quality") or []]:
             sc += 0.5
         if prefer and _preferred(str(c["id"]), prefer):
             sc += 4; why.append("the kind the need names")
+        elif apart and _preferred(str(c["id"]), apart):
+            sc -= 4; why.append("a different kind than the need names")
         if countries and len(countries) > 1 and geos and "world" not in geos:
             # 5.22.0 (run day 4, items 10 and 11): TIGER's primary roads (US only) were the default for a US, Canada and Mexico window
             have = [cc for cc in countries if _covers(e, cc.lower())]

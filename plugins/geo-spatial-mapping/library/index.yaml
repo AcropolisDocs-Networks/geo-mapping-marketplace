@@ -907,9 +907,9 @@ entries:
   file: entries/data/ref.infrastructure.uk.road.os-open-roads.yaml
   type: infrastructure
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 63363daba4fe
-  entry_digest: ce950b0dba63
+  entry_digest: 09bb66cc54ae
 - id: ref.infrastructure.us-az.road.adot-functional-system
   file: entries/data/ref.infrastructure.us-az.road.adot-functional-system.yaml
   type: infrastructure

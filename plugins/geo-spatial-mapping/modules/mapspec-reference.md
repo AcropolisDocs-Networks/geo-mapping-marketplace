@@ -183,7 +183,8 @@ given. Use one of `normalize` and `denominator`, and never a `midpoint` with a c
 (the `geo-analyze` ops: `buffer`, `clip`, `intersect`, `union`, `difference`, `spatial_join`, `nearest`, `dissolve`, `explode`, `dedupe`, `repair`,
 `simplify`, `antimeridian_split`, `convex_hull`, `concave_hull`, `voronoi`, `area`, `length`, `count_in`, `sum_in`, `population_covered`,
 `coverage_share`, `overlap`, `grid`, `hexbin`, `cartogram`, `interpolate`, `vector_field`, `flow_assign`, `flow_tree`, `flow_ends`, `dasymetric`, `schematize`, `space_time_bins`,
-and 5.24.3's `filter`: `{op: filter, field: name, equals: "Akrotiri"}`, or `in:`, `not_in:`, `contains:`, to keep features by a column's value). An op that works
+and 5.24.3's `filter`: `{op: filter, field: name, equals: "Akrotiri"}`, or `in:`, `not_in:`, `contains:`, to keep features by a column's value; and 5.25.6's `group`: `{op: group, field: habitat, groups: {Fields: [Arable*, "Improved grassland"], Water: ["Fen*", "Open water"]}}`
+gathers a text column's values into the classes the map draws, in the column `habitat_group`). An op that works
 against another layer names it with `layer:` (`clip_layer:` for a Voronoi, `network:` for flow_assign, `mask:` for dasymetric);
 that layer is loaded first whatever the order in the spec, and a layer that is only there for the ops gets `draw: false` (loaded, joined, never
 drawn, never in the legend, the extent, the web page or the data package; its source still goes in the source note). Nothing is measured in

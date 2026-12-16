@@ -267,7 +267,7 @@ def job_of(stem: Path, rec: dict | None = None, files: list[Path] | None = None)
             return {"id": j.get("id"), "intent": (j.get("brief") or {}).get("intent"), "needs": len(needs),
                     "sources_seen": sum(len(n.get("candidates") or []) for n in needs), "sources_taken": sorted({n["chosen"] for n in needs if n.get("chosen")}),
                     "offered": len(enrich), "answered": sum(1 for e in enrich if e.get("answer")),
-                    "registered_steps": [d.get("name") for d in data if d.get("door") == "registered step"],
+                    "registered_steps": list(dict.fromkeys(d.get("step") or d.get("name") for d in data if d.get("door") == "registered step")),
                     "cold_read": (j.get("cold_read") or {}).get("made"), "put_back": list(last.get("reverted") or []), "drafts": len(j.get("drafts") or []),
                     "video_deviations": last.get("deviations") if str(last.get("kind") or "").startswith("video") else None,   # 5.24.0: video.tour, video.events, ...
                     "build_deviations": last.get("deviations") if isinstance(last.get("deviations"), dict) else None,

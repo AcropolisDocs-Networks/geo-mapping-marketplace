@@ -213,10 +213,12 @@ def nice_length(max_ground: float) -> float:
     return best
 
 
-def bar_model(ground_m_per_mm: float, frame_mm: float, unit: str, segments: int | None = None, max_frac: float = 0.28) -> dict:
+def bar_model(ground_m_per_mm: float, frame_mm: float, unit: str, segments: int | None = None, max_frac: float = 0.28,
+              total: float | None = None) -> dict:
+    """`total` (5.25.6): a ground length to keep (a tour's bar between two stops), else the largest round length within max_frac."""
     per_unit = PER_UNIT.get(unit, 1.0)
     max_ground = ground_m_per_mm * frame_mm * max_frac / per_unit
-    total = nice_length(max_ground)
+    total = float(total) if total else nice_length(max_ground)
     if total <= 0:
         return {"total": 0, "length_mm": 0, "unit": unit, "segments": []}
     n = segments or _segments(total)

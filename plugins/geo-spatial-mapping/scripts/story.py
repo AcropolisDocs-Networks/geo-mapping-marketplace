@@ -306,6 +306,40 @@ def resolve(spec: dict, plan) -> tuple[list[dict], list[dict]]:
     return out, fs
 
 
+SHARED_SCALE_K = 2.0      # 5.25.6: a beat more than this many times the median beat's size keeps its own scale (an overview)
+
+
+def shared_scale(res: list[dict], cfg: dict) -> tuple[list[dict], str | None]:
+    """5.25.6 (run 14 item 40): the carousel's scale bar jumped from panel to panel, and panel 1 was drawn far wider than the rest. Beats of
+    about one size are drawn at one scale: each beat's box is grown, about its own centre, to the largest of them (a beat over
+    SHARED_SCALE_K times the median is an overview and keeps its own). `story.carousel: {scale: each}` keeps every beat's own box.
+    -> (beats with their boxes, a note or None)."""
+    import math
+    if str((cfg or {}).get("scale") or "shared") == "each" or len(res) < 2:
+        return res, None
+    def size(b):
+        lat = (b[1] + b[3]) / 2
+        return (b[2] - b[0]) * math.cos(math.radians(lat)), b[3] - b[1]
+    dims = [size(r["bbox"]) for r in res]
+    areas = sorted(w * h for w, h in dims)
+    med = areas[len(areas) // 2]
+    keep = [i for i, (w, h) in enumerate(dims) if w * h <= SHARED_SCALE_K ** 2 * med]
+    if len(keep) < 2:
+        return res, None
+    W = max(dims[i][0] for i in keep)
+    H = max(dims[i][1] for i in keep)
+    out = []
+    for i, r in enumerate(res):
+        if i not in keep:
+            out.append(r)
+            continue
+        b = r["bbox"]
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        hw = W / 2 / max(0.05, math.cos(math.radians(cy)))
+        out.append({**r, "bbox": [round(cx - hw, 6), round(cy - H / 2, 6), round(cx + hw, 6), round(cy + H / 2, 6)]})
+    return out, f"carousel: {len(keep)} beats drawn at one scale (story.carousel: {{scale: each}} keeps their own)"
+
+
 # ---------------------------------------------------------------------------------------------------------------- one beat as a map
 def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None, mode: str = "picture"):
     """An edit of the loaded MapSpec that makes it this beat's map (map_plan.prepare's `spec_edit`): the frame, the emphasis, the layers, and
@@ -744,7 +778,8 @@ def _build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | No
                  next="map-run flythrough: the page, with --keyframes and --timeline on the timeline file")
     if "carousel" in outs:
         files, cfs, builds, recs_c, svgs_c = [], [], [], [], []
-        for r in res:
+        shared_res, scale_note = shared_scale(res, (block(spec) or {}).get("carousel") or {})
+        for r in shared_res:
             # each beat's picture is a part of the carousel, recorded once for the whole (record=False); its own findings are said with its number
             br = build_map.build(str(spec_path), str(out / "carousel"), ["png"], brand=brand, template="portrait-social", strict=strict,
                                  spec_edit=beat_edit(spec, r, total=n, template="portrait-social"), record=False, keep=True)
@@ -757,7 +792,8 @@ def _build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | No
             per_beat[r["n"]]["carousel"] = png[0] if png else None
             cfs += made.carry(br["findings"], label=f"[beat {r['n']}]", have=cfs, beat=r["n"])
         rec = finish_output("carousel", kind="story.carousel", stem_=f"{stem}_carousel", out_dir_=out / "carousel", files=files, findings=cfs,
-                            builds=builds, records=recs_c, svg="".join(svgs_c), extra={"brand": (builds[0].get("brand") if builds else None)})
+                            builds=builds, records=recs_c, svg="".join(svgs_c), extra={"brand": (builds[0].get("brand") if builds else None),
+                                                                        **({"scale": scale_note} if scale_note else {})})
         note("carousel", files, cfs, rec)
     if "sheet" in outs:
         (out / "sheet").mkdir(parents=True, exist_ok=True)

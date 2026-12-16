@@ -53,6 +53,11 @@ themes:
     says: "Rail lines and public transit"
     words: [rail, railway, railroad, transit, bus, subway, metro, light rail, train, gtfs, stops, stations, ferry]
     entries: [infrastructure.us.rail.tiger, public-service.world.transit.transitland, public-service.world.transit.navitia, "public-service.*.transit.*", public-service.world.osm.overpass, infrastructure.world.rail.ne10]
+    prefer:
+    - words: [light rail, tram, trams, streetcar, metro, subway, commuter rail, bus, buses, ferry, stops, stations, gtfs, transit, public transport]
+      entries: ["public-service.*.transit.*", public-service.world.transit.transitland, public-service.world.osm.overpass]
+    - words: [railroad, railroads, railway, railways, freight, rail lines, main line, main lines]
+      entries: [infrastructure.us.rail.tiger, infrastructure.world.rail.ne10, public-service.world.osm.overpass]
   buildings:
     says: "Building footprints and heights"
     words: [building, buildings, footprint, footprints, rooftops, roofs, built form, massing]
@@ -184,7 +189,22 @@ themes:
   hazards:
     says: "Floods, fires, earthquakes and storms"
     words: [hazard, hazards, flood, floodplain, fire, wildfire, earthquake, storm, storms, risk, resilience]
-    entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa]
+    entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa,
+              context.world.hazard.ndh-hotspots]
+    prefer:
+    - words: [flood, floods, flooding, floodplain, floodplains, flood zone, flood zones, flood risk, inundation]
+      entries: [context.us.hazard.fema-nfhl, context.world.hazard.ndh-hotspots]
+      apart: true
+    - words: [fire, fires, wildfire, wildfires, burn, burned area, hotspot, hotspots]
+      entries: [public-service.world.hazard.nasa-firms]
+      apart: true
+    - words: [earthquake, earthquakes, quake, quakes, seismic, seismicity]
+      entries: [public-service.world.earthquake.usgs]
+      apart: true
+    - words: [storm, storms, tornado, tornadoes, hail, hurricane, hurricanes, severe weather]
+      entries: [statistic.us.storm-events.noaa]
+      apart: true
+    note: "5.25.6 (run 13, item 37): the hazard the need names comes first and the other hazards go down the sheet. Flood zones are FEMA's in the United States; elsewhere a national flood map (in England the Environment Agency's Flood Map for Planning) is found with geo-find-data."
   weather-climate:
     says: "Weather observations, forecasts and climate records"
     words: [weather, climate, temperature, rain, rainfall, precipitation, wind, forecast, normals, heat]
@@ -266,8 +286,14 @@ themes:
               gazetteer.us.address-range.tiger, gazetteer.uk.postcode.os-code-point-open]
   routing:
     says: "Travel times and routes"
-    words: [route, routing, travel time, isochrone, drive time, walk time, walkshed]
-    entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors]
+    words: [route, routing, travel time, isochrone, drive time, walk time, walkshed, transit time, transit reach]
+    entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors, public-service.world.transit.transitland, "public-service.*.transit.*"]
+    prefer:
+    - words: [transit, public transport, metro, rer, subway, bus, train, rail, by transit, transit time, transit reach, gtfs]
+      entries: ["public-service.*.transit.*", public-service.world.transit.transitland]
+    - words: [drive, driving, drive time, car, walk, walking, walk time, walkshed, bike, cycling, cycle]
+      entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors]
+    note: "5.25.6 (run 14, item 38): by public transport the plugin's own transit isochrone (isochrone.py with --mode transit and a GTFS feed) needs only the agency's GTFS feed, taken from this sheet; on foot, by bike or by car a router answers. Your own sources (user.*) are kept on your computer: from the cloud workspace export one with the data server's source_export and bring it in with user_sources.py import FILE, then it is on this sheet."
   openstreetmap:
     says: "OpenStreetMap, by query, by extract and over time"
     words: [openstreetmap, osm, overpass, ohsome, mapped over time, osm history, openstreetmap history, mapping history, edit history, edits over time,

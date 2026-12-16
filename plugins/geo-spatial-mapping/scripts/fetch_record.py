@@ -300,8 +300,13 @@ def disagreement(rec: dict | None, source: str | None, licence: str | None) -> s
     said = []
     if licence and rec.get("license") and licences.stated(rec["license"]):
         a, b = licences.classify(licence), licences.classify(rec["license"])
+        # 5.25.6 (run 13, item 37): a record whose licence field holds no licence a reader can classify (a WFS service title: "Defra Network
+        # WFS server provided by the Environment Agency") does not disagree with a licence typed by name; and the sentence names the source
+        if b.get("class") == "unknown" and a.get("class") != "unknown":
+            return None
         if not licences.same_terms(a, b):
-            said.append(f"the licence typed is '{licence}' and the file's own record says '{rec['license']}'")
+            who = rec.get("source") or rec.get("entry") or rec.get("tool") or "the fetch"
+            said.append(f"the licence typed is '{licence}' and the file's own record ({who}) says '{rec['license']}'")
     return "; ".join(said) or None
 
 

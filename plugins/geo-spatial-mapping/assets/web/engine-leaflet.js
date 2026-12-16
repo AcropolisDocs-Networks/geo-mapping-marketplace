@@ -43,13 +43,20 @@
 
     // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) the first view fits the data closely: the margin is at most 4%
     // of the map's shorter side, and the fit is taken to a tenth of a zoom (half-zoom steps opened a phone view up to half as wide again)
+    function sheetPeek() {
+      var r = document.querySelector("[data-sheet]");
+      if (!r || r.getAttribute("data-sheet") !== "peek") return 0;
+      return parseFloat(getComputedStyle(r).getPropertyValue("--gm-peek")) || 0;
+    }
     E.resetView = function () {
       var sz = map.getSize(), phone = sz.x < 640, snap = map.options.zoomSnap;
       var pd = phone ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(sz.x, sz.y)))) : cfg.padding;
       // 5.23.3 (run day 9, items 26 and 27): a desktop view snapped to whole zooms opened a box of the Mediterranean as half of Europe; the
       // first fit is taken to a quarter zoom
       map.options.zoomSnap = phone ? 0.1 : 0.25;
-      try { map.fitBounds(bounds, { padding: [pd, pd], animate: false }); } finally { map.options.zoomSnap = snap; }
+      // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
+      var pk = phone ? sheetPeek() : 0;
+      try { map.fitBounds(bounds, { paddingTopLeft: [pd, pd], paddingBottomRight: [pd, pd + pk], animate: false }); } finally { map.options.zoomSnap = snap; }
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
     E.setView = function (z, lat, lng) { map.setView([lat, lng], z, { animate: false }); };

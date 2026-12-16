@@ -408,6 +408,15 @@ def geography_of(brief: dict) -> str | None:
             x0, y0, x1, y1 = brief["bbox"]
             a1 = gl.admin1_at((x0 + x1) / 2, (y0 + y1) / 2) or {}
             code = str(a1.get("iso_3166_2") or "") if (x1 - x0) < 8 else ""      # a box inside one state or province takes its sources too
+            try:
+                # 5.25.6 (run 13, item 39): an Alps window took the country under its centre (Italy) or the world; a box across borders
+                # takes what its countries share (europe)
+                import region as region_mod
+                cs = list(region_mod.resolve({"bbox": [x0, y0, x1, y1]}).countries or [])
+            except Exception:  # noqa: BLE001
+                cs = []
+            if len(cs) > 1 and not _box_mostly_one(region_mod, [x0, y0, x1, y1], cs):
+                return _common_term([_library_term(c) for c in cs])
             return _library_term(code, gl.country_at((x0 + x1) / 2, (y0 + y1) / 2))
     except Exception:  # noqa: BLE001
         pass
@@ -432,6 +441,22 @@ def geography_of(brief: dict) -> str | None:
         return _library_term(*(list(r.admin1 or [])[:1] + list(r.countries or [])[:1]))
     except Exception:  # noqa: BLE001 - the sheet then lists every source of the theme
         return None
+
+
+BOX_ONE_COUNTRY = 0.6       # 5.25.6: a box with this share of its land in one country takes that country (the lower 48 touch Canada and Mexico)
+
+
+def _box_mostly_one(region_mod, box: list, codes: list) -> bool:
+    """True when one country holds BOX_ONE_COUNTRY of the box's land (the US in a box over the lower 48), so the box is not across borders."""
+    try:
+        from shapely.geometry import box as _box
+        cs = region_mod._basemap(region_mod.COUNTRIES)
+        cs = cs[cs["ISO_A2_EH"].isin(codes)]
+        b = _box(*[float(v) for v in box])
+        areas = [float(g.intersection(b).area) for g in cs.geometry.values if g is not None]
+        return bool(areas) and max(areas) >= BOX_ONE_COUNTRY * sum(areas)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _common_term(terms: list) -> str:
@@ -728,6 +753,12 @@ def cmd_brief(a) -> int:
         elif n in (a.need or []) and slug(n, 32) != name and not any(x.get("asked_as") == n for x in needs) \
                 and any(x["theme"] == name and x.get("asked_as") in (a.need or []) for x in needs):
             # 5.24.4 (run 11, item 32.6): --need streams --need watersheds: two of the person's words for one theme are two needs
+            # 5.25.6 (run 14, item 40): ... when the second word names another kind of the theme (its prefer group); "light rail lines" and
+            # "rail lines" are one need, said once
+            first = next(x for x in needs if x["theme"] == name)
+            if themes.prefer_for(name, n, doc=tdoc) == themes.prefer_for(name, first.get("asked_as"), doc=tdoc):
+                first.setdefault("also_asked_as", []).append(n)
+                continue
             key = f"{name}-{slug(n, 24)}"
             if key not in [x["theme"] for x in needs]:
                 needs.append({"theme": key, "of": name, "asked_as": n, "status": "open"})
@@ -857,8 +888,9 @@ def rank_candidates(job: dict, cands: list[dict], need: dict | None = None) -> l
     # 5.22.0 (run day 4, items 10 and 11): the need's own words pick the kind (towns, summits, rivers), and a source that covers only some of
     # the window's countries goes down the sheet
     pref = themes.prefer_for(need.get("of") or need["theme"], need.get("asked_as"), job["brief"].get("message")) if need else []
+    apart = themes.apart_for(need.get("of") or need["theme"], need.get("asked_as"), job["brief"].get("message")) if need and pref else []
     return themes.rank(cands, ents, job.get("geography"), themes.tier_of_span(km), job.get("keys_ready"), linked, prefer=pref,
-                       countries=job_countries(job) if bb else None)
+                       countries=job_countries(job) if bb else None, apart=apart)
 
 
 def job_countries(job: dict) -> list[str]:
@@ -1304,6 +1336,14 @@ def cmd_choose(a) -> int:
     job = load(a.job)
     n = _need(job, a.need)
     cands = n.get("candidates")
+    if cands is None and not n.get("free") and any(x.get("candidates") is not None for x in job["needs"]):
+        # 5.25.6 (run 14, item 40): a need added after the sheet was made had no sheet, and choose asked for `sources` again. Its own
+        # sheet is made here, ranked as the sheet ranks it, and the source is taken from it with the others in view
+        import themes
+        sh = themes.show(n.get("of") or n["theme"], job.get("geography"), job["brief"].get("audience"), themes.load(),
+                         all_places=len(job_countries(job)) > 1)
+        cands = n["candidates"] = rank_candidates(job, sh["candidates"], n)
+        n["compare"] = sh["compare"]
     if cands is None:
         raise JobError("run gmap.py sources first: a source is taken from the sheet, with the others in view")
     c = next((x for x in cands if x["id"] == a.entry or x["id"] == "ref." + a.entry), None)
@@ -2396,6 +2436,28 @@ ROLE_OF = {"point": "points", "line": "lines", "polygon": "polygons", "raster": 
 STEP_ROLES = {"points", "lines", "polygons", "raster", "choropleth", "proportional", "context", "hillshade", "heat"}
 
 
+PORTRAIT_BELOW = 0.95     # 5.25.6: a box narrower than this (width over height, on the ground) goes on the portrait form of the sheet
+
+
+def sheet_for_box(template: str, bbox, chosen) -> str | None:
+    """5.25.6 (run 13 item 37): a square or tall box on the default landscape sheet left wide empty margins either side of the data. When
+    the person named no sheet, the portrait form of the same paper is used. -> the template, or None to keep the one given."""
+    import math
+    if chosen or not str(template or "").endswith("-landscape"):
+        return None
+    try:
+        w, s_, e, n = (float(v) for v in bbox[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if n <= s_ or e <= w:
+        return None
+    aspect = (e - w) * math.cos(math.radians((n + s_) / 2)) / (n - s_)
+    if aspect >= PORTRAIT_BELOW:
+        return None
+    turned = str(template)[: -len("-landscape")] + "-portrait"
+    return turned if (gc.plugin_root() / "templates" / f"{turned}.yaml").is_file() else None
+
+
 def compose_spec(job: dict, spec_dir: Path) -> dict:
     refresh_derived(job)
     b = job["brief"]
@@ -2405,6 +2467,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         spec["region"] = b["region"]
     if b.get("bbox"):
         spec["extent"] = {"mode": "bbox", "bbox": b["bbox"]}
+        turned = sheet_for_box(spec["template"], b["bbox"], (b.get("chosen") or {}).get("template"))
+        if turned:
+            spec["template"] = turned
         if b.get("place_name"):
             spec["extent"]["place"] = b["place_name"]
             spec["extent"].pop("place")                    # the name is for the title; the box frames the map
@@ -2572,6 +2637,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
     no_value_choropleth(job, layers)
+    text_categories(job, layers, spec_dir)
     for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
         log(job, "compose", x)
     # 5.24.2 (run day 10, item 28): a class count, method or palette compose itself wrote for the data (the isochrone bands as ordered
@@ -2611,6 +2677,56 @@ def _message_names(job: dict, n: dict) -> bool:
     import intent_needs
     msg = intent_needs._text(job["brief"].get("message"), job["brief"].get("title"))
     return intent_needs.names(["river", "rivers", "stream", "streams", "creek", "lake", "lakes", "canal", "canals", "reservoir", "estuary", "delta"], msg) is not None
+
+
+TEXT_CLASSES_MAX = 12
+
+
+def text_categories(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """5.25.6 (run 13, item 37): a polygon layer of the person's or a step's file with no value to draw, whose one text column holds a few
+    classes (land cover, zoning, status), is drawn by that column's classes. The Ely habitat polygons needed a registered step to group and
+    classify them. More classes than a key can carry are said, with the group op that gathers them. Only for the map's one data layer."""
+    data_ = [x for x in layers if x.get("role") not in ("context", "hillshade", "contour", "raster") and x.get("draw") is not False]
+    if len(data_) != 1 or str((job.get("brief") or {}).get("intent") or "") == "choropleth":
+        return                                            # a choropleth is drawn by a value the person names, not by a text column
+    for ly in data_:
+        if ly.get("role") not in ("polygons", "choropleth") or ly.get("value_field") or ly.get("join"):
+            continue
+        src = ly.get("source") or {}
+        if src.get("type") != "file" or not src.get("path"):
+            continue
+        p = Path(src["path"])
+        p = p if p.is_absolute() else (spec_dir / p)
+        try:
+            import geopandas as gpd
+            g = gpd.read_file(p, layer=src.get("layer"), rows=20000) if src.get("layer") else gpd.read_file(p, rows=20000)
+        except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+            continue
+        if g.empty:
+            continue
+        cands = []
+        for c in g.columns:
+            if c == g.geometry.name or str(g[c].dtype) not in ("object", "string", "str", "category"):
+                continue
+            if re.search(r"(^|_)(id|fid|uuid|guid|code|name|label|url|source|licen[cs]e|date|time)($|_)", str(c), re.I):
+                continue
+            vals = g[c].dropna().astype(str).str.strip()
+            vals = vals[vals != ""]
+            k = vals.nunique()
+            if len(vals) >= 0.8 * len(g) and 2 <= k and k <= max(2, 0.5 * len(g)):
+                cands.append((c, k))
+        if len(cands) != 1:
+            continue
+        col, k = cands[0]
+        if k > TEXT_CLASSES_MAX:
+            log(job, "compose", f"layer {ly['id']}: its column {col} holds {k} classes, more than a key carries; gather them with the group op "
+                f"(gmap.py data derive ... --op group --param field={col} ...) and draw the groups")
+            continue
+        order = list(g[col].dropna().astype(str).str.strip().value_counts().index)
+        ly.update(role="polygons", value_field=col, classification={"method": "categorical", "order": order},
+                  why=f"compose: the one text column ({col}) of the file holds {k} classes, drawn as categories")
+        ly.setdefault("legend", {}).setdefault("title", col.replace("_", " ").capitalize())
+        log(job, "compose", f"layer {ly['id']}: drawn by its {k} classes of {col} (categorical)")
 
 
 def no_value_choropleth(job: dict, layers: list[dict]) -> None:
@@ -3245,6 +3361,56 @@ def _unset_path(d: dict, key: str) -> bool:
     return False
 
 
+_SQL_TERM = re.compile(r"""^\s*"?([A-Za-z_][\w:.-]*)"?\s*(=|==|!=|<>|>=|<=|>|<|\bin\b|\bnot in\b)\s*(.+?)\s*$""", re.I)
+
+
+def _sql_value(t: str):
+    t = t.strip()
+    if len(t) >= 2 and t[0] == t[-1] and t[0] in "'\"":
+        return t[1:-1]
+    try:
+        f = float(t)
+        return int(f) if f.is_integer() and "." not in t else f
+    except ValueError:
+        return t
+
+
+def sql_filter(text: str) -> list[dict]:
+    """5.25.6 (run 14, item 38): a layer filter typed as a condition ("mode = 'RER'", "type in ('subway', 'tram')", "ele >= 4000",
+    terms joined by AND) as the `filter:` list the MapSpec holds. OR, NOT, LIKE and != are refused with the form to use."""
+    terms = re.split(r"\s+and\s+", text.strip(), flags=re.I)
+    out: list[dict] = []
+    for t in terms:
+        if re.search(r"\s(or|like)\s|^\s*not\s", t, re.I):
+            raise JobError(f"filter '{text}': only conditions joined by AND are read (column = value, column in (...), column >= number); for "
+                           "OR on one column use in (...)")
+        m = _SQL_TERM.match(t)
+        if not m:
+            raise JobError(f"filter '{text}': '{t}' is not a condition the filter reads (column = 'value', column in ('a', 'b'), column >= 4000)")
+        col, op, rhs = m.group(1), m.group(2).lower(), m.group(3)
+        if op in ("!=", "<>", "not in"):
+            raise JobError(f"filter '{text}': a filter keeps rows; name the values to keep with in (...) instead of {op}")
+        if op == "in":
+            inner = rhs.strip()
+            if not (inner.startswith("(") and inner.endswith(")")):
+                raise JobError(f"filter '{text}': in takes a list in brackets: {col} in ('a', 'b')")
+            vals = [_sql_value(x) for x in re.findall(r"""'[^']*'|"[^"]*"|[^,\s()]+""", inner[1:-1])]
+            out.append({"column": col, "in": [str(v) for v in vals]})
+        elif op in ("=", "=="):
+            out.append({"column": col, "in": [str(_sql_value(rhs))]})
+        else:
+            v = _sql_value(rhs)
+            if not isinstance(v, (int, float)):
+                raise JobError(f"filter '{text}': {op} needs a number")
+            key = "min" if op in (">=", ">") else "max"
+            prev = next((f for f in out if f["column"] == col and "in" not in f), None)
+            if prev is None:
+                out.append({"column": col, key: v})
+            else:
+                prev[key] = v
+    return out
+
+
 def cmd_set(a) -> int:
     job = load(a.job)
     if not job.get("spec"):
@@ -3272,6 +3438,10 @@ def cmd_set(a) -> int:
             raise JobError(f"set takes KEY=VALUE (got {kv})")
         key, raw = kv.split("=", 1)
         key, val = key.strip(), _value(raw.strip())
+        if (key == "filter" or key.endswith(".filter")) and isinstance(val, str):
+            # 5.25.6 (run 14, item 38): `set filter="mode = 'RER'"` failed the schema (MAP-SPEC-001); a simple SQL-like condition is
+            # written as the filter list the build reads
+            val = sql_filter(val)
         d = None if a.layer else policy.deviates(key, val, spec)     # 5.24.0 (spec one-contract W4; audits PS-02, PS-07): a page's spellings and the switches too
         # 5.21.2 (run day 6, item 16): `set legend_label=... --layer x` and `set elements.subtitle.text=...` were written and taken without a
         # word, then ignored by the build (MAP-SPEC-011 / MAP-SPEC-004 only at draft); say it here, where the key was typed
@@ -3309,6 +3479,11 @@ def cmd_set(a) -> int:
             L.append(f"{key} = {policy._show(val)}  (asked: \"{a.asked.strip()}\")")
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
+        if a.layer and key == "value_field" and str(target.get("why") or "").startswith("compose: the one text column") \
+                and val != target.get("value_field"):
+            target.pop("classification", None)            # 5.25.6: compose's text classes go with the text column they were read from
+            target.pop("why", None)
+            L.append(f"  {a.layer}: the categories compose read from {target.get('value_field')} were taken out with it")
         policy._set(target, key, val)
         if a.layer:                                       # 5.24.3 (run day 12, i034.7): kept for the next compose
             job.setdefault("layer_sets", {}).setdefault(a.layer, {})[key] = val
@@ -4999,7 +5174,8 @@ def road_of(job: dict) -> dict:
             "by_door": {k: doors.count(k) for k in sorted(set(doors))},
             "asked_in_brief": brief_asked, "needs_added": added, "videos": len([m for m in made if m["kind"] == "video" or m["kind"].startswith("video.")]),
             "made": made,
-            "registered_steps": [{"name": d["name"], "libraries": d.get("libraries") or []} for d in steps],
+            # 5.25.6 (run 13, item 37): one row a step, with its outputs; a step with three outputs was listed three times with its inputs
+            "registered_steps": _steps_once(steps),
             "sources_seen": seen, "sources_taken": used, "needs": len(job["needs"]), "enrichment": {"offered": len(enrich), "accepted": sum(1 for e in enrich if e.get("answer") == "accepted") + len(added),
                                                                                              "declined": sum(1 for e in enrich if e.get("answer") == "declined")},
             "deviations": dev or None, "put_back": printed.get("reverted") or [],
@@ -5116,6 +5292,19 @@ def note_usage(job: dict) -> None:
                        "seen": sorted({c["id"] for n in job["needs"] for c in n.get("candidates") or []}),
                        **({"steps": sorted(steps.values(), key=lambda s: s["name"])} if steps else {})}
     p.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+
+
+def _steps_once(steps: list[dict]) -> list[dict]:
+    by: dict = {}
+    for d in steps:
+        nm = d.get("step") or d["name"]
+        r = by.setdefault(nm, {"name": nm, "libraries": [], "outputs": [], "inputs": []})
+        r["outputs"].append(d["name"])
+        r["libraries"] = sorted(set(r["libraries"]) | set(d.get("libraries") or []))
+        for i in d.get("inputs") or []:
+            if i not in r["inputs"]:
+                r["inputs"].append(i)
+    return list(by.values())
 
 
 PROMOTE_AT = 3          # 5.20.0 (run day 2, item 7): a registered step seen in this many jobs becomes an op
@@ -5390,8 +5579,13 @@ def cmd_make(a) -> int:
         raise JobError(f"gmap.py make {kind} draws from the job's built " + ("map (its SVG): gmap.py build first" if need[0] == "svg" else
                                                                             "page: gmap.py build --as web first"))
     # 5.24.0: a story output reads the story: block of the job's own MapSpec ({spec}); only these two take their input after --
+    series_ = spec.parent / "series.yaml"
+    if kind == "video.timelapse" and not rest and series_.is_file():
+        # 5.25.6 (run 13 item 39): three snow rasters made a time-lapse through raster_series outside the job (the trace's unmanaged build);
+        # a series.yaml beside the MapSpec (frames, labels, layer) makes it on the road
+        cmd = "raster_series.py {spec} --series " + str(series_) + " --out {out} --digest"
     if "{args}" in cmd and not rest and kind in ("video.timelapse", "video.story"):
-        raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time" if kind == "video.timelapse"
+        raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time (or a series.yaml beside the MapSpec: frames, labels, layer)" if kind == "video.timelapse"
                                                                                        else "the timeline file (--timeline FILE)") + " after --")
     out_dir.mkdir(parents=True, exist_ok=True)
     argv = _make_argv(str(cmd), {"spec": spec, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem}, rest)

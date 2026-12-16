@@ -601,6 +601,28 @@ COLOUR_WORDS = {
     "brown": -55, "brun": -55, "marron": -55, "marrón": -55, "braun": -55,
     "grey": None, "gray": None, "gris": None, "grau": None, "silver": None, "argent": None,
 }
+# 5.25.6 (run 13 item 37): what a class is about, when its name names no colour. A land-cover map drew Fen in the brand's orange and
+# Woodland in its blue. A stem matches the start of a word (woodland, rivers). Hues as above; only the brand's colours are drawn.
+MEANING_STEMS = (
+    (("water", "lake", "river", "stream", "sea", "ocean", "fen", "marsh", "wetland", "bog", "swamp", "estuar", "reservoir", "pond",
+      "canal", "lagoon", "eau", "agua", "wasser"), 245),
+    (("wood", "forest", "tree", "scrub", "conifer", "broadleaf", "jungle", "foret", "bosque", "wald"), 145),
+    (("grass", "meadow", "pasture", "heath", "moor", "prairie", "park", "lawn"), 125),
+    (("arable", "crop", "field", "farm", "cultivat", "orchard", "vineyard", "cereal", "agricultur"), 95),
+    (("bare", "sand", "rock", "quarr", "mine", "desert", "dune", "gravel", "scree"), -55),
+    (("urban", "town", "city", "built", "suburb", "industr", "residential", "commercial", "settlement", "pavement", "road"), None),
+)
+
+
+def meaning_hint(text: str):
+    import re as _re
+    for w in _re.findall(r"[^\W\d_]+", str(text).lower()):
+        for stems, v in MEANING_STEMS:
+            if any(w.startswith(st) for st in stems):
+                return ("grey", None) if v is None else ("brown", 55.0) if v < 0 else ("hue", float(v))
+    return None
+
+
 COLOUR_FIELDS = ("route_color", "route_colour", "colour", "color", "line_color", "line_colour")
 
 
@@ -638,6 +660,14 @@ def colour_hints(gdf, field: str, categories: list[str]) -> dict:
                     break
         if hint is not None:
             out[cat] = hint
+    if len(out) < 2:                                       # 5.25.6: no colour given, so the class's meaning picks it
+        out = {}
+        for cat in categories:
+            hint = meaning_hint(cat)
+            if hint is not None:
+                out[cat] = hint
+        if len({h for h in out.values()}) < 2:
+            out = {}
     return out
 
 
@@ -684,7 +714,7 @@ def match_colour_hints(categories: list[str], colors: list[str], pool: list[str]
             out.append(got[cat])
         else:
             out.append(rest.pop(0) if rest else colors[len(out) % len(colors)])
-    notes = [f"{len(got)} classes take the brand colour nearest the colour their data or name gives (GTFS route_color or a colour word)"]
+    notes = [f"{len(got)} classes take the brand colour nearest the colour their data or name gives (GTFS route_color, a colour word, or what the class is: water blue, woods green)"]
     return out, notes
 
 

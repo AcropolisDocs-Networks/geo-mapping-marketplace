@@ -774,6 +774,11 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
                 pl["id"] = f"{ly['id']}-planned"
                 pl["symbol"] = {**sym0, key: "@brand.neutral.4", **({"size": round(max(size * TIME_SIZE["planned"], PLANNED_MIN_SIZE), 2)} if pts else {})}
                 pl["legend"] = {"label": labels["planned"].format(word=tm_["word"], period=lab)}
+                if not pts:
+                    # 5.25.6 (run 14 item 40): the later lines were drawn as heavy as the data and read as open; they are ground
+                    pl["emphasis"] = "background"
+                    if ly.get("role") == "lines":
+                        pl["symbol"]["width"] = round(max(0.25, float(sym0.get("width") or 0.6) * 0.5), 2) if not isinstance(sym0.get("width"), str) else sym0.get("width")
                 if prior:
                     pl["filter"] = prior if len(prior) > 1 else prior[0]
                 parts.append(pl)
@@ -784,7 +789,7 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             nw = with_filter(copy.deepcopy(base), tm_["at"][v])
             nw["id"] = f"{ly['id']}-period"
             nw["symbol"] = {**sym0, key: nxt, **({"size": round(size * TIME_SIZE["period"], 2)} if pts else {})}
-            nw["legend"] = {"label": labels["period"].format(word=tm_["word"], period=lab)}
+            nw["legend"] = {"label": labels["period"].format(word=tm_["word"], period=lab), "rank": -1}     # 5.25.6: the key reads new, earlier, later
             parts.append(nw)
             s["layers"][idx:idx + 1] = parts
         elif not disc.get("picture"):

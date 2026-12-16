@@ -88,10 +88,26 @@ def plugin_name() -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- A1, A5, D5: the first brief
+def _maps_made_here() -> bool:
+    """Whether this working folder holds a job other than the one being started (two or more job folders)."""
+    try:
+        jd = gc.workdir() / "jobs"
+        return jd.is_dir() and sum(1 for p in jd.iterdir() if (p / "job.json").is_file()) >= 2
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def hello_lines(where: dict, mark: bool = True) -> list[str]:
     """The first brief on this computer: the introduction to say once, and the data server's setup where it runs on the person's PC."""
     st = load_state()
     if st.get("hello"):
+        return []
+    # 5.25.6 (run 14, item 40): the hello appeared in a scheduled job, whose cloud workspace starts with no state. A scheduled or unattended
+    # run (GMAP_SCHEDULED=1, or GMAP_NO_OFFERS=1) and a folder where maps were made before say nothing
+    if os.environ.get("GMAP_SCHEDULED") == "1" or os.environ.get("GMAP_NO_OFFERS") == "1" or _maps_made_here():
+        if mark:
+            st["hello"] = _now()
+            save_state(st)
         return []
     name = plugin_name()
     L = ["", "First map on this computer. Before the map, say this once in your own words (never again after this job):",

@@ -1085,6 +1085,33 @@ def is_gtfs_zip(path: Path) -> bool:
     return "stops.txt" in names and bool({"routes.txt", "trips.txt"} & names)
 
 
+def gtfs_layers_beside(feed: Path) -> list[str]:
+    """5.25.6 (run 14, item 41): a GTFS feed fetched from the library came back as its stops only, so the STM's métro lines and stations were
+    read by hand from the zip. Its routes (lines, one row a route with its colour) and its stations are written beside the cache as
+    GeoPackages a job brings in with `gmap.py data add <need> --file <path> --tool ref_fetch`. -> the notes that name them."""
+    out = []
+    try:
+        import gtfs
+    except Exception:  # noqa: BLE001
+        return out
+    for kind in ("routes", "stations"):
+        try:
+            g, _n = gtfs.read_layer(feed, kind)
+        except Exception as ex:  # noqa: BLE001 - one layer that cannot be read leaves the others
+            out.append(f"the feed's {kind} could not be read ({type(ex).__name__}: {str(ex)[:120]})")
+            continue
+        if g is None or g.empty:
+            continue
+        dest = feed.with_name(feed.name.replace(".gtfs.zip", f".gtfs-{kind}.gpkg"))
+        try:
+            g.to_file(dest, driver="GPKG")
+        except Exception as ex:  # noqa: BLE001
+            out.append(f"the feed's {kind} could not be written ({type(ex).__name__})")
+            continue
+        out.append(f"the feed's {kind}: {len(g)} written as {dest.name} beside it (gmap.py data add <need> --file {dest} --tool ref_fetch)")
+    return out
+
+
 def gtfs_stops(path: Path):
     """The stops of a GTFS zip as points in EPSG:4326 (stop_id, stop_name, location_type and the rest of stops.txt as text)."""
     import zipfile
@@ -1227,6 +1254,7 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
                 keep = out.with_name(out.stem + ".gtfs.zip")
                 shutil.copyfile(src, keep)
                 notes.append(f"a GTFS feed: cached as its {len(gdf)} stop(s); the feed itself is kept as {keep.name} for transit travel times")
+                notes += gtfs_layers_beside(keep)
             elif declares_layout(d, suffix, src):                # header-less text, several coordinate pairs, a plain Parquet (M13)
                 gdf, table_only, fmt_read, more = read_declared(d, src, tmp)
                 notes += more

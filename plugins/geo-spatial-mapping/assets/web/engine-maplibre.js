@@ -623,7 +623,10 @@
       // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) at most 4% of the map's shorter side as the margin, so its
       // first view fits the data closely
       var cw = cv.clientWidth || 800, pd = cw < 640 ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(cw, cv.clientHeight || 600)))) : cfg.padding;
-      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pd, animate: false, bearing: 0 });
+      // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
+      var sr = cw < 640 ? document.querySelector("[data-sheet]") : null;
+      var pk = sr && sr.getAttribute("data-sheet") === "peek" ? (parseFloat(getComputedStyle(sr).getPropertyValue("--gm-peek")) || 0) : 0;
+      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd, left: pd, right: pd, bottom: pd + pk }, animate: false, bearing: 0 });
       if (V && mode3d) map.jumpTo(open3d(map));
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };

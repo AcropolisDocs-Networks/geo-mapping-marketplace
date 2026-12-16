@@ -221,8 +221,8 @@
       var cw = credits ? credits.offsetWidth : 0; hR = credits ? credits.offsetHeight : 0;
       if (dock && dock.classList.contains("gm-dock-map")) {
         var side = Math.max(left + scW, cw) + 12, room = W - 2 * side;
-        if (room >= 360) { dock.style.bottom = "8px"; dock.style.width = Math.min(720, room) + "px"; }
-        else { dock.style.bottom = (Math.max(hL, hR) + 12) + "px"; dock.style.width = Math.max(Math.min(360, W - 32), Math.min(720, W - 32)) + "px"; }
+        if (room >= 320) { dock.style.bottom = "8px"; dock.style.width = Math.min(520, room) + "px"; }     // 5.25.6 (run 14 item 40): quieter
+        else { dock.style.bottom = (Math.max(hL, hR) + 12) + "px"; dock.style.width = Math.max(Math.min(320, W - 32), Math.min(520, W - 32)) + "px"; }
       }
     }
     F.layoutBottom = layoutBottom;
