@@ -486,7 +486,16 @@ def parquet_features(raw: bytes) -> list[dict]:
     import geopandas as gpd
     if not raw:
         return []
-    g = gpd.read_parquet(io.BytesIO(raw))
+    try:
+        g = gpd.read_parquet(io.BytesIO(raw))
+    except ValueError:                 # 5.25.4: an answer without GeoParquet metadata: v2's WKB column is `geom` (data model, 2.1.4)
+        import pandas as pd
+        import shapely
+        d = pd.read_parquet(io.BytesIO(raw))
+        wkb = next((c for c in ("geom", "geometry") if c in d.columns), None)
+        if wkb is None:
+            raise
+        g = gpd.GeoDataFrame(d.drop(columns=[wkb]), geometry=shapely.from_wkb([None if v is None else bytes(v) for v in d[wkb]]), crs=4326)
     if g.crs is not None and g.crs.to_epsg() != 4326:
         g = g.to_crs(4326)
     cols = set(g.columns)
@@ -494,6 +503,7 @@ def parquet_features(raw: bytes) -> list[dict]:
     cid, ct, cto, cty = pick(_ID_COLS), pick(_TIME_COLS), pick(_TO_COLS), pick(_TYPE_COLS)
     ctype = "osm_type" if "osm_type" in cols else None
     feats = []
+    gcol = g.geometry.name             # 5.25.4 (item 40 rebuild): v2's contributions answer names its geometry column itself (not `geometry`)
     for _, r in g.iterrows():
         oid = r[cid] if cid else None
         if ctype and oid is not None and "/" not in str(oid):
@@ -518,7 +528,7 @@ def parquet_features(raw: bytes) -> list[dict]:
             pr.update({str(k): v for k, v in tags.items() if v is not None})
         elif tags is not None and hasattr(tags, "__iter__"):
             pr.update({str(k): v for k, v in tags if v is not None})
-        geom = r.geometry
+        geom = r[gcol]
         feats.append({"type": "Feature", "properties": pr, "geometry": None if geom is None or geom.is_empty else geom.__geo_interface__})
     return feats
 
