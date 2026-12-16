@@ -268,8 +268,23 @@ def provider_rules(entry: dict, tier: str, source_kind: str, paid: bool = False,
     lic = entry.get("license") or {}
     cap = CAPS.get(tier, CAPS["T1"])
     if source_kind == "http":
+        ack = None
         if pr.get("print_ok") is False:
-            fs.append(finding("MAP-WEB-011", "BLOCK", f"{entry.get('title')}: its terms do not allow printed or static maps"))
+            # 5.25.8 (100 Item Map Build audit, item 16): a provider whose terms leave print to the person's plan (OS Maps) asks them once
+            # (license.acknowledgment); their answer, kept in their own folder, lets its tiles print, for the uses they named
+            try:
+                import licence_ack as la
+                ack = la.current(str(entry.get("id"))) if la.required(entry) else None
+            except Exception:  # noqa: BLE001 - no answer readable: refused as before
+                ack = None
+            if ack is not None and (audience or "external") != "internal" and "publication" not in (ack.get("uses") or []):
+                ack = None                                     # answered for internal maps only: a map for others stays refused
+        if pr.get("print_ok") is False and ack is None:
+            fs.append(finding("MAP-WEB-011", "BLOCK", f"{entry.get('title')}: its terms do not allow printed or static maps"
+                              + (" unless your plan's terms do: answer once with licence_acknowledge" if (entry.get("license") or {}).get("acknowledgment") else "")))
+        elif pr.get("print_ok") is False:
+            fs.append(finding("MAP-WEB-011", "INFO", f"{entry.get('title')}: printed under your answer of {ack.get('acknowledged_on')} that your plan's terms allow it "
+                                                     f"(uses: {', '.join(ack.get('uses') or [])})"))
         if pr.get("cache_ok") is False:
             fs.append(finding("MAP-WEB-011", "WARN", f"{entry.get('title')}: its terms do not allow caching, so tiles are fetched each time and no cache is kept"))
         if not pr.get("bulk_ok", lic.get("bulk_ok", False)):

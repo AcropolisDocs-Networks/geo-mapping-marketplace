@@ -46,8 +46,10 @@ RUN_IN_MAX_M = 20000.0
 MAX_SAMPLES = 2000
 MAX_SUN_OFF_DEG = 45.0
 MIN_PLOT_H_MM = 14.0
+MIN_LINK_PLOT_H_MM = 24.0        # 5.25.8 (item 44 reader points): a link's section shows its clearance, which needs height to read
 MAX_PLOT_H_MM = 70.0
 NICE_VE = (2, 3, 5, 10, 20)
+NICE_VE_FINE = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50)     # 5.25.8: a box given its height (or a link's) fills it
 PT = 0.3528
 
 
@@ -212,7 +214,7 @@ def compass(az: float) -> str:
     return names[int(((az % 360) + 22.5) // 45) % 8]
 
 
-def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7.0) -> tuple[str, list[float], list[str]]:
+def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7.0, h_mm: float | None = None) -> tuple[str, list[float], list[str]]:
     """The section box as SVG markup in millimetres (its own viewBox): title, subtitle, ground, sunlit and shaded edges, the air in shadow,
     the sun and its grazing rays, names, the low point, the end letters, distance and height ticks. -> (inner markup, viewBox, notes)."""
     d, z, sh = np.asarray(prof["d"], float), np.asarray(prof["z"], float), prof.get("shadow")
@@ -246,7 +248,16 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
     true_h = (top - base) * k
     if ve in (None, "auto"):
         ve = 1
-        if true_h < MIN_PLOT_H_MM:
+        # 5.25.8 (item 44 reader points): a section placed in a box of its own (rect_mm) filled 14 mm of a 60 mm box, the profile small
+        # and the Fresnel zone one line; the plot now takes the box's height, and a link's section at least MIN_LINK_PLOT_H_MM
+        want = MIN_LINK_PLOT_H_MM if ray_z is not None else MIN_PLOT_H_MM
+        if h_mm:
+            room = float(h_mm) - (pad + title_h + sub_h + 2.0) - axis_h - pad
+            want = max(want, min(MAX_PLOT_H_MM, room))
+        if true_h < want and (h_mm or ray_z is not None):
+            fits = [v for v in NICE_VE_FINE if true_h * v <= want + 1e-6]
+            ve = fits[-1] if fits and true_h * fits[-1] >= MIN_PLOT_H_MM else next((v for v in NICE_VE_FINE if true_h * v >= MIN_PLOT_H_MM), NICE_VE_FINE[-1])
+        elif true_h < MIN_PLOT_H_MM:
             ve = next((v for v in NICE_VE if true_h * v >= MIN_PLOT_H_MM), NICE_VE[-1])
     ve = float(ve)
     plot_h = min(MAX_PLOT_H_MM, true_h * ve)
@@ -344,7 +355,22 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
                    f'stroke-width="0.45" data-role="ray"/>')
         for q, hh in ((0, los["h_a_m"]), (len(d) - 1, los["h_b_m"])):
             out.append(f'<path d="M{sd.num(X(d[q]))} {sd.num(Y(z[q]))} L{sd.num(X(d[q]))} {sd.num(Y(z[q] + hh))}" stroke="{ink}" stroke-width="0.5" data-role="mast"/>')
-        key = "Ray" + (f" and first Fresnel zone at {float(los['freq_ghz']):g} GHz" if f1 is not None else "") + f", masts {los['h_a_m']:g} m and {los['h_b_m']:g} m"
+        # 5.25.8 (item 44 reader points): the least clearance between the ray and the ground, marked where it falls, so the verdict is
+        # read off the section even where the Fresnel zone is thinner than the line that draws it
+        clr = np.where(ok, ray_z - z, np.inf)
+        qc = int(np.argmin(clr[1:-1])) + 1 if len(d) > 2 else 0      # as the line_of_sight op reads it: the ends (the masts' feet) left out
+        if np.isfinite(clr[qc]) and 0 < qc < len(d) - 1:
+            xc, yg, yr = X(d[qc]), Y(z[qc]), Y(ray_z[qc])
+            out.append(f'<path d="M{sd.num(xc)} {sd.num(yg)} L{sd.num(xc)} {sd.num(yr)}" stroke="{ink}" stroke-width="0.2" stroke-dasharray="0.5 0.4" data-role="least-clearance"/>')
+            ctxt = f"least clearance {clr[qc]:,.0f} m at {d[qc] / 1000:.1f} km"
+            half_c = tm.width_mm(ctxt, small_pt, 400) / 2 + 0.5
+            out.append(sd.text(min(max(xc, x0 + half_c), X(D) - half_c), max(yr - 1.0, y_top + 2 * small_pt * PT + 1.2), ctxt, small_pt, ink, anchor="middle",
+                               halo=bg, halo_w=0.6, extra=' data-role="least-clearance-label"'))
+            prof["least_clearance_m"] = float(clr[qc])
+            prof["least_clearance_at_m"] = float(d[qc])
+        thin = f1 is not None and float(np.nanmax(f1)) * 2 * kz < 1.0
+        key = "Ray" + (f" and first Fresnel zone at {float(los['freq_ghz']):g} GHz" + (f" (at most {2 * float(np.nanmax(f1)):.0f} m across, too thin to show at this scale)" if thin else "")
+                       if f1 is not None else "") + f", masts {los['h_a_m']:g} m and {los['h_b_m']:g} m"
         out.append(sd.text(X(D) - 1.0, y_top + small_pt * PT + 0.6, key, small_pt, ink, anchor="end", halo=bg, halo_w=0.6, extra=' data-role="los-key"'))
         notes.append(f"section: the link's ray and {'first Fresnel zone' if f1 is not None else 'masts'} drawn over the ground (k = {los['k']:.3g})")
     # height ticks at the left, distance ticks under the ground
@@ -553,7 +579,10 @@ def for_map(plan, cfg: dict, map_w_mm: float | None = None) -> dict:
     # 5.24.2 (run 11, item 31.14): the box was 120 mm whatever the page, small and flat on a portrait letter map; with no w_mm it takes most
     # of the map's width (map_w_mm, given by the render)
     w_def = 120.0 if not map_w_mm else max(120.0, min(0.86 * float(map_w_mm), 220.0))
-    inner, box, notes = svg(prof, cfg, plan.tokens, float(cfg.get("w_mm") or w_def))
+    rect = cfg.get("rect_mm") if isinstance(cfg.get("rect_mm"), (list, tuple)) and len(cfg.get("rect_mm")) == 4 else None
+    # 5.25.8 (item 44 reader points): a box placed by rect_mm is drawn at that box's width and fills its height
+    w_use = float(cfg.get("w_mm") or (rect[2] if rect else w_def))
+    inner, box, notes = svg(prof, cfg, plan.tokens, w_use, h_mm=(float(rect[3]) if rect else None))
     ends = list(cfg.get("ends") or ["A", "A′"])
     item = {"_svg": inner, "_box": box, "title": str(cfg.get("title") or "Section"), "position": cfg.get("position", "lower-left"),
             "w_mm": box[2], "h_mm": box[3]}

@@ -25,8 +25,7 @@ roots:
                  licence: "varies by dataset (CC BY, CC BY-IGO, ODbL, other): acknowledged per dataset", tested: 2026-11-25}
   open-canada:  {platform: ckan, title: "Open Government Canada", url: "https://open.canada.ca/data/en/api/3/action", site: "https://open.canada.ca/data/en", coverage: [ca],
                  licence: "Open Government Licence - Canada, unless a dataset says otherwise", tested: 2026-11-25}
-  data-gov-au:  {platform: ckan, title: "data.gov.au", url: "https://data.gov.au/data/api/3/action", site: "https://data.gov.au/data", coverage: [au], licence: "stated per dataset (mostly CC BY)", tested: 2026-11-25,
-                 outage: {since: 2026-12-14, note: "its search answered once on 2026-12-14 and returns 503 again on 2026-12-15; kept advisory until it answers steadily"}}
+  data-gov-au:  {platform: ckan, title: "data.gov.au", url: "https://data.gov.au/data/api/3/action", site: "https://data.gov.au/data", coverage: [au], licence: "stated per dataset (mostly CC BY)", tested: 2026-11-25}
   data-gov-uk:  {platform: ckan, title: "data.gov.uk (Find open data)", url: "https://ckan.publishing.service.gov.uk/api/action", site: "https://www.data.gov.uk", coverage: [uk],
                  licence: "UK Open Government Licence, unless a dataset says otherwise", tested: 2026-11-25}
   europa:       {platform: europa, title: "data.europa.eu (the European data portal; INSPIRE datasets since July 2026)", url: "https://data.europa.eu/api/hub/search/search", site: "https://data.europa.eu/data/datasets",

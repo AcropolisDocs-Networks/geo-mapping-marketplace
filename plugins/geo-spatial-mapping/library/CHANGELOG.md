@@ -4,6 +4,8 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-12-16
 
+- `ref.basemap-provider.os-maps` rev 5: Browser class allowed and print by acknowledgment (5.25.8, the 100 Item Map Build audit, item 16): OS Data Hub keys are used in web pages (OS's own examples), so a key the owner has restricted serves pages; a printed or static map is drawn once the person answers that their plan's terms allow it (license.acknowledgment), and stays refused without that answer.
+- `ref.basemap-provider.thunderforest` rev 5: Browser class allowed (5.25.8, the 100 Item Map Build audit, items 18 and 21): Thunderforest keys are made to sit in a page's tile address (its own Leaflet and OpenLayers examples put the apikey in the URL), and the owner's key serves pages; a secret-class registration still never goes into a page.
 - `ref.boundary.uk.admin.os-boundary-line` rev 2: Fetched by the OS Downloads route (byte ranges, continued across calls) instead of user-supplied; a map layer reads its window (5.25.7, run 16 item 48.1).
 - `ref.boundary.uk.lad.ons` rev 2: Read through the shipped profile ons-geoportal (protocol arcgis): ref_fetch and a MapSpec layer route to it (5.25.7, run 16 item 48.8).
 - `ref.infrastructure.uk.road.os-open-roads` rev 2: A fetch route (5.25.6, run 13, item 37): the OS Downloads API's list gives the GeoPackage zip's address, size and MD5; it is read by byte ranges into the project's folder over as many calls as it takes (about 1 GB, once), then read for the box. Was a file you bring.

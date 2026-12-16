@@ -1,6 +1,6 @@
 id: ref.basemap-provider.os-maps
 type: basemap-provider
-rev: 4
+rev: 5
 status: active
 title: Ordnance Survey Maps API (OS Data Hub, Great Britain)
 summary: Ordnance Survey basemaps for Great Britain (Light, Road, Outdoor) from the OS Data Hub Maps API; a free OS Data Hub account and a project key are
@@ -30,8 +30,7 @@ use_when:
   os-maps).
 avoid_when:
 - 'The map is outside Great Britain: OS covers England, Scotland and Wales; Northern Ireland is mapped by OSNI.'
-- 'Plan limits and print terms matter: they were not read (the Data Hub site needs JavaScript), so check the plan before a deliverable.'
-- 'A web page: the key is kept secret here until OS key restriction is confirmed, so it is fetched host-side for print only.'
+- 'Plan limits and print terms matter: a printed or static map needs your answer that your OS Data Hub plan''s terms allow it (licence_acknowledge, once).'
 delivery:
   mode: fetch
   requires_credential:
@@ -40,6 +39,7 @@ delivery:
     class: secret
     class_allowed:
     - secret
+    - browser
     host: api.os.uk
     inject:
       query: key
@@ -63,6 +63,15 @@ license:
   class: restricted
   external_ok: true
   attribution_text: Contains OS data © Crown copyright and database rights
+  acknowledgment:
+    provider: Ordnance Survey
+    product: OS Maps API tiles in a printed or static map
+    terms_url: https://www.ordnancesurvey.co.uk/legal/os-data-hub
+    uses:
+    - internal
+    - publication
+    question: 'The OS Maps API is a web tile service; a printed or static map of its tiles depends on your OS Data Hub plan''s terms, which the plugin
+      cannot read. Do your terms allow printed and static maps of these tiles, and for which uses?'
   redistribute_ok: false
   commercial_ok: true
   bulk_ok: false
@@ -91,6 +100,11 @@ maintenance:
     date: '2026-11-15'
     note: 'Active (1.17.0): the rate-limiting policy (600 a minute live, 50 in development), the layers page (OpenData zooms 7 to 16, Premium 17 to 20 in
       EPSG:3857) and the branding statement with its year read from docs.os.uk and OS''s branding repository; the plan page itself still needs JavaScript.'
+  - rev: 5
+    date: '2026-12-16'
+    note: 'Browser class allowed and print by acknowledgment (5.25.8, the 100 Item Map Build audit, item 16): OS Data Hub keys are used in web pages
+      (OS''s own examples), so a key the owner has restricted serves pages; a printed or static map is drawn once the person answers that their plan''s
+      terms allow it (license.acknowledgment), and stays refused without that answer.'
 url_template: https://api.os.uk/maps/raster/v1/zxy/{style}/{z}/{x}/{y}.png?key={key}
 provider:
   attribution_html: Contains OS data © Crown copyright and database rights

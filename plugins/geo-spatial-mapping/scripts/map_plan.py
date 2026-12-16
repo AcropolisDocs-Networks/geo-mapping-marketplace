@@ -4419,6 +4419,8 @@ def reach_end(spec: dict) -> str:
 
 
 ORDERED_AREA_MIN_CONTRAST = 1.15   # 5.24.2: an area class's lightest step keeps this contrast with the ground (it read as no data)
+ORDERED_THIN_MIN_K = 4             # 5.25.8 (run 14, item 40.19): from this many ordered classes a line or point layer takes the thin-mark ramp...
+ORDERED_THIN_DARK_L = 0.22         # ...which runs to this lightness (OKLab L), darker than an area ramp's 0.36
 ORDERED_LINE_MIN_CONTRAST = 1.6     # 5.14.0 (the re-grades: the 0-5 min streets vanished on five maps, HIER-2 and READ-4): a line or point
 #                                    class's lightest step keeps this contrast with the ground
 
@@ -4448,6 +4450,17 @@ def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: s
         if worst >= ORDERED_CVD_MIN:
             break
     worst, cols, ramp = max(tried, key=lambda x: x[0])
+    if kind in ("line", "point") and n >= ORDERED_THIN_MIN_K and g == "light" and not t.get("_ramp"):
+        # 5.25.8 (run 14, item 40.19): five ordered classes on thin lines took five neighbouring steps of the area ramp from its light floor
+        # down, about 13 apart: "the blue shades are close together" on a carousel slide. A thin mark's ramp starts at the lightest step
+        # that holds its contrast and runs darker than an area's (a line on light land still reads near black), so its steps stand apart
+        hi = next((x / 100 for x in range(88, 50, -2) if cl_.contrast(map_look._arm(base, 3, x / 100, ORDERED_THIN_DARK_L, map_look.CHROMA_MAX_BOLD)[0], ground) >= need), 0.6)
+        thin = map_look._arm(base, n, hi, ORDERED_THIN_DARK_L, map_look.CHROMA_MAX_BOLD)
+        de_now = min((cl_.delta_e(a, b) for a, b in zip(cols, cols[1:])), default=99.0)
+        de_thin = min((cl_.delta_e(a, b) for a, b in zip(thin, thin[1:])), default=99.0)
+        cvd_thin = min((cl_.cvd_min_delta_e(a, b) for a, b in zip(thin, thin[1:])), default=99.0)
+        if de_thin > de_now and cvd_thin >= min(worst, ORDERED_CVD_MIN) and cl_.contrast(thin[0], ground) >= need:
+            cols, worst, ramp = thin, cvd_thin, "thin-mark"
     if how["strong"] == "first":
         cols = cols[::-1]
     if ex is not None:

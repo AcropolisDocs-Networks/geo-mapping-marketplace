@@ -4019,6 +4019,7 @@ def select_places(gdf, cfg: dict, tier: dict):
     nm_ = g["name"].astype(str)
     g = g[~(nm_.str.lower().eq(nm_) & nm_.str.upper().ne(nm_))]
     named = message_places(g, cfg.get("_message")) if cfg.get("message_places", True) else set()
+    named |= {x for x in (cfg.get("_named_extra") or ()) if x in set(g["name"].astype(str))}     # 5.25.8: an airport the message says
     rank = tier["places"]
     if rank is not None and "scalerank" in g.columns:
         keep = g["scalerank"].astype(float) <= rank
@@ -4145,6 +4146,9 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
     import geopandas as _gpd
     msg = str(message or "")
     phrases = {w.rstrip("'’s").rstrip("'’") if w.endswith(("'s", "’s")) else w for w in _re.findall(r"\b[A-Z][\w'’.-]{2,}(?:\s+[A-Z][\w'’.-]+)*", msg)}
+    # 5.25.8 (run 14, item 40.19): a town at the end of a sentence kept its full stop ("Thornton."), so GeoNames never matched it and the
+    # carousel slide that said it left it unnamed; a closing full stop goes unless the last word is an abbreviation (D.C.)
+    phrases = {(ph[:-1] if ph.endswith(".") and "." not in ph.split()[-1][:-1] else ph) for ph in phrases}
     skip = {x.lower() for x in (skip or set())}
     words = set()
     for ph in phrases:
@@ -4197,6 +4201,44 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
         if got is not None:
             return got
     return None, None
+
+
+AIRPORT_REF = "ref.infrastructure.world.airport.ne10"
+AIRPORT_WORD = re.compile(r"\bairports?\b", re.I)
+
+
+def airport_label(name: str) -> str:
+    """Natural Earth's airport name as a reader says it: "Denver Int'l" is "Denver International Airport"."""
+    n = re.sub(r"\bInt'?l\.?", "International", str(name or "").strip())
+    return n if re.search(r"\b(airport|aeropuerto|aéroport|flughafen|aeroporto)\b", n, re.I) else f"{n} Airport"
+
+
+def message_airports(message, window, crs, *, fetch: bool = True):
+    """5.25.8 (run 14, item 40.19): "commuter rail reached the airport" named a place no gazetteer of towns holds, so the slide left it
+    unnamed. When the message says airport(s), Natural Earth's major and mid airports inside the window come back as rows shaped like the
+    gazetteer's (at most two, the largest first). -> GeoDataFrame or None."""
+    if not AIRPORT_WORD.search(str(message or "")):
+        return None
+    try:
+        import ref_fetch
+        e = ref_fetch.find_entry(AIRPORT_REF)
+        if ref_fetch.cached_path(e) is None:
+            if not fetch or map_raster_offline():
+                return None
+            ref_fetch.fetch_entry(AIRPORT_REF)
+        g, _e = mp.load_ref_layer(AIRPORT_REF)
+        g = mp.window_reproject(g, window, crs)
+    except Exception:  # noqa: BLE001 - not cached and not fetchable here: the airport stays unnamed, as before
+        return None
+    if g is None or not len(g) or "name" not in g.columns:
+        return None
+    if "type" in g.columns:
+        g = g[g["type"].astype(str).str.contains("major|mid", case=False, regex=True)] if g["type"].astype(str).str.contains("major|mid", case=False).any() else g
+    rank = g["scalerank"].astype(float) if "scalerank" in g.columns else 0
+    g = g.assign(_r=rank).sort_values("_r").head(2)
+    names = [airport_label(x) for x in g["name"].astype(str)]
+    return g.assign(name=names, nameascii=names, pop_max=0, scalerank=10, featurecla="Populated place", adm0cap=0)[
+        ["name", "nameascii", "pop_max", "scalerank", "featurecla", "adm0cap", g.geometry.name]]
 
 
 OSM_PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "island", "locality")
@@ -4618,6 +4660,17 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             # 5.5.0: credited only when one of them is drawn (below); a town looked up and then dropped brought a two-line credit
             msg_town_names = {str(x) for x in towns["name"].astype(str)}
             msg_town_entry = src_eid
+        ports = message_airports(cfg["_message"], window, plan.crs)
+        if ports is not None and len(ports):
+            import pandas as _pd
+            import geopandas as _gpd
+            ports = ports.to_crs(places.crs) if places is not None and len(places) and places.crs is not None else ports
+            if places is not None and len(places) and ports.geometry.name != places.geometry.name:
+                ports = ports.rename_geometry(places.geometry.name)
+            places = ports if places is None or not len(places) else _gpd.GeoDataFrame(_pd.concat([places, ports], ignore_index=True),
+                                                                                       geometry=places.geometry.name, crs=places.crs)
+            cfg["_named_extra"] = sorted(set(cfg.get("_named_extra") or ()) | set(ports["name"].astype(str)))
+            stats["message_airports"] = sorted(ports["name"].astype(str))
     if places is not None and len(places):
         sel = select_places(places, cfg, tier)
         sel_names, sel_alt, sel_left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())

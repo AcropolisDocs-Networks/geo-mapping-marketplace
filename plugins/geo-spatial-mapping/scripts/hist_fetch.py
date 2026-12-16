@@ -349,8 +349,11 @@ def _refusal(ex, query: str | None = None) -> HistError:
     say so, and name the route that works (the person's browser, then --from FILE)."""
     if getattr(ex, "status", None) == 403:
         where = browser_url(query) if query else TURBO + " (the query is in `plan`)"
-        return HistError("OpenHistoricalMap's site protection (Cloudflare) refused this client (403); it needs no key. Run the same query in the "
-                         f"person's browser: {where} ; Export > raw data (Overpass JSON) > download, then: hist_fetch.py fetch --from FILE ... "
+        # 5.25.8 (100 Item Map Build audit, item 26): the route is not the person's choice to make: the same fetch from a cloud session
+        # (where OHM answers) comes first, the browser export second; either file is read with --from
+        return HistError("OpenHistoricalMap's site protection (Cloudflare) refused this computer (403); it needs no key and nothing is yours to "
+                         "decide. Run the same hist_fetch from a cloud session, where OHM answers, and bring its file here; or open the query in a "
+                         f"browser: {where} ; Export > raw data (Overpass JSON) > download. Then: hist_fetch.py fetch --from FILE ... "
                          "(the same as-of, box and features)", "MAP-HIST-004", gc.EXIT_SERVICE)
     return HistError(f"OpenHistoricalMap's Overpass did not answer: {ex}", ex.rule or "MAP-SVC-013")
 

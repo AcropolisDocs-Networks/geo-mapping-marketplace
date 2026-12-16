@@ -1,6 +1,6 @@
 id: ref.basemap-provider.thunderforest
 type: basemap-provider
-rev: 4
+rev: 5
 status: active
 title: Thunderforest basemaps (Transport, Outdoors, Cycle)
 summary: OpenStreetMap raster basemaps from Thunderforest, including the Transport style with transit lines; a key is required and the free Hobby plan allows
@@ -27,7 +27,7 @@ tags:
 use_when:
 - A transit-focused basemap (Transport style) under a printed or static map, with the person's own key (the thunderforest credential).
 avoid_when:
-- 'A web page: the key is secret here, so the tiles are fetched host-side for print and static maps only.'
+- 'A web page with a secret-class key: register the key as browser class (map-credentials add thunderforest --class browser --confirm-restricted) and pages use it too.'
 - 'Offline or bulk tiles: bulk downloading is allowed only on Small Business plans or higher.'
 url_template: https://tile.thunderforest.com/{style}/{z}/{x}/{y}.png?apikey={key}
 provider:
@@ -53,6 +53,7 @@ delivery:
     class: secret
     class_allowed:
     - secret
+    - browser
     host: tile.thunderforest.com
     inject:
       query: apikey
@@ -101,6 +102,11 @@ maintenance:
     date: '2026-11-10'
     note: 'Active: the terms of service read 2026-11-10 - commercial use permitted, map images CC-BY-SA 4.0, printed media credited as Maps © www.thunderforest.com,
       Data © www.osm.org/copyright (now the export wording), no caching proxies or bulk downloads below Small Business; the person holds a key.'
+  - rev: 5
+    date: '2026-12-16'
+    note: 'Browser class allowed (5.25.8, the 100 Item Map Build audit, items 18 and 21): Thunderforest keys are made to sit in a page''s tile address
+      (its own Leaflet and OpenLayers examples put the apikey in the URL), and the owner''s key serves pages; a secret-class registration still never
+      goes into a page.'
 attribution:
   corner: Maps © Thunderforest, Data © OpenStreetMap contributors
   links:

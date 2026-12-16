@@ -932,6 +932,71 @@ def grow_to_data(box, plan):
         return list(box), None
 
 
+COMPARE_WINDOW = 0.5        # 5.25.8: the swipe's opening window, this share of the data box's width and height...
+COMPARE_STEPS = 8           # ...tried at this many offsets a side
+COMPARE_GAIN = 1.25         # ...and taken when it holds this many times the whole box's share of changed pixels
+
+
+def compare_view(plan, compare_cfg: dict, bbox) -> tuple[list | None, str | None]:
+    """5.25.8 (run 13, item 39.8): the box a swipe compare opens on. When each side has a picture (a raster layer) and the two pictures share
+    one grid, the pixels whose colour differs between them are counted in windows half the box's span a side; the page opens on the window
+    with the most change, when it holds clearly more than the box as a whole. -> (lon/lat bbox, note), or (None, None) to keep the view."""
+    import numpy as np
+    try:
+        by_id = {l.id: l for l in plan.layers}
+
+        def pic(ids):
+            for i in ids:
+                l = by_id.get(i)
+                im = ((getattr(l, "raster", None) or {}).get("image") if l is not None and l.kind == "raster" else None)
+                if im and im.get("rgba") is not None:
+                    return im
+            return None
+        a, b = pic(compare_cfg.get("left") or []), pic(compare_cfg.get("right") or [])
+        if a is None or b is None:
+            return None, None
+        ra, rb = np.asarray(a["rgba"]), np.asarray(b["rgba"])
+        if ra.shape != rb.shape or tuple(a["transform"])[:6] != tuple(b["transform"])[:6] or ra.ndim != 3 or ra.shape[0] < 4:
+            return None, None
+        both = (ra[3] > 0) & (rb[3] > 0)
+        diff = both & np.any(ra[:3] != rb[:3], axis=0)
+        n_both = int(both.sum())
+        if n_both == 0 or not diff.any():
+            return None, None
+        share_all = float(diff.sum()) / n_both
+        H, W = diff.shape
+        wh, ww = max(1, int(round(H * COMPARE_WINDOW))), max(1, int(round(W * COMPARE_WINDOW)))
+        ci = np.pad(np.cumsum(np.cumsum(diff, 0), 1), ((1, 0), (1, 0)))
+        cb = np.pad(np.cumsum(np.cumsum(both, 0), 1), ((1, 0), (1, 0)))
+
+        def win(r0, c0, c_):
+            return float(c_[r0 + wh, c0 + ww] - c_[r0, c0 + ww] - c_[r0 + wh, c0] + c_[r0, c0])
+        best = None
+        for r0 in np.linspace(0, H - wh, COMPARE_STEPS).astype(int):
+            for c0 in np.linspace(0, W - ww, COMPARE_STEPS).astype(int):
+                nb = win(r0, c0, cb)
+                if nb < 0.5 * wh * ww:                # a window mostly off the pictures is no opening view
+                    continue
+                sh = win(r0, c0, ci) / nb
+                if best is None or sh > best[0]:
+                    best = (sh, int(r0), int(c0))
+        if best is None or best[0] < COMPARE_GAIN * share_all:
+            return None, None
+        tr = a["transform"]
+        x0, y0 = tr[2] + best[2] * tr[0], tr[5] + best[1] * tr[4]
+        x1, y1 = x0 + ww * tr[0], y0 + wh * tr[4]
+        from pyproj import Transformer
+        tf = Transformer.from_crs(a["crs"], "EPSG:4326", always_xy=True)
+        w_, s_, e_, n_ = tf.transform_bounds(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+        out = [max(w_, float(bbox[0])), max(s_, float(bbox[1])), min(e_, float(bbox[2])), min(n_, float(bbox[3]))]
+        if out[2] <= out[0] or out[3] <= out[1]:
+            return None, None
+        return out, (f"the swipe opens where its two sides differ most ({best[0]:.0%} of the pixels changed there, {share_all:.0%} over the whole "
+                     "map), so the divider crosses one place at two dates; webmap.initial_view: {mode: bbox} sets another")
+    except Exception:  # noqa: BLE001 - the view as planned
+        return None, None
+
+
 def _over(fill: str, a: float, ground: str) -> str:
     """The colour of `fill` at opacity a over `ground` (5.24.3), as two CSS background layers of brand tokens (the fill at its strength over
     the ground colour), so the page carries no colour of its own making (MAP-BRAND-001)."""
@@ -2160,6 +2225,13 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         bbox, _grew = grow_to_data(bbox, plan)
         if _grew:
             plan.notes.append(_grew)
+    if compare_cfg and not (iv.get("mode") == "bbox" and iv.get("bbox")):
+        # 5.25.8 (run 13, item 39.8): a swipe of two dates opened on the whole Alps, so the divider put February's western Alps beside
+        # April's eastern Alps and the reader compared two ranges, not two dates; it opens on the part of the map where the two sides differ most
+        _cv, _cnote = compare_view(plan, compare_cfg, bbox)
+        if _cv is not None:
+            bbox = _cv
+            plan.notes.append(_cnote)
     if bbox[2] - bbox[0] >= WORLD_LON_SPAN and (bbox[1] < WORLD_OPEN_LAT[0] or bbox[3] > WORLD_OPEN_LAT[1]) and not (iv.get("mode") == "bbox" and iv.get("bbox")):
         # 5.25.7 (run 16, 46-10): a world page opened on -90..90 and Web Mercator drew Antarctica as large as Asia, the cities in a band
         # across the middle; it opens on the inhabited latitudes (the reader can still pan south)

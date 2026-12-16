@@ -74,9 +74,9 @@ entries:
   file: entries/data/ref.basemap-provider.os-maps.yaml
   type: basemap-provider
   status: active
-  rev: 4
+  rev: 5
   tags_digest: da03c72f9051
-  entry_digest: 63b186927e6a
+  entry_digest: d269aba8fa05
 - id: ref.basemap-provider.osm-standard
   file: entries/data/ref.basemap-provider.osm-standard.yaml
   type: basemap-provider
@@ -109,9 +109,9 @@ entries:
   file: entries/data/ref.basemap-provider.thunderforest.yaml
   type: basemap-provider
   status: active
-  rev: 4
+  rev: 5
   tags_digest: e988720770c5
-  entry_digest: b48cf56ff82f
+  entry_digest: d5349ad5aad1
 - id: ref.basemap-provider.tomtom
   file: entries/data/ref.basemap-provider.tomtom.yaml
   type: basemap-provider
