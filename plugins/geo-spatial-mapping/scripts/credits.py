@@ -420,16 +420,23 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
                          for j, q in enumerate(parts))
         if not said_again and p not in kept:
             kept.append(p)
-    body = "; ".join(kept)
     appended = []
     norm = lambda s: re.sub(r"\s+", " ", s.strip().rstrip(".").lower())
     shorts = short_forms(plan) if _SHORT["on"] else {}
     for req in pv.required_credit_lines(plan):
         # 5.18.0: in the short line a required citation is met by its entry's short form (the full GHSL citation was appended after it)
         req = shorts.get(norm(req), req)
-        if norm(req).rstrip(")") not in norm(body):            # 4.1.0: "Census (ACS, LODES)" is already said in "Census (ACS, LODES, CBF)"
-            appended.append(req.rstrip("."))
-            body = (body + "; " if body else "") + req.rstrip(".")
+        if norm(req).rstrip(")") in norm("; ".join(kept)):     # 4.1.0: "Census (ACS, LODES)" is already said in "Census (ACS, LODES, CBF)"
+            continue
+        appended.append(req.rstrip("."))
+        # 5.25.5 (item 40 rebuild): a credit the required wording contains is replaced by it, not followed by it: layers made from two
+        # OpenStreetMap entries printed "© OpenStreetMap contributors; ...; © OpenStreetMap contributors, ODbL 1.0"
+        hit = next((i for i, p in enumerate(kept) if norm(p) and norm(p) in norm(req)), None)
+        if hit is not None:
+            kept[hit] = req.rstrip(".")
+        else:
+            kept.append(req.rstrip("."))
+    body = "; ".join(kept)
     for n in pv.api_notice_lines(plan) + pv.as_of_notes(plan) + pv.method_notes(plan):     # 1.3.0: an API notice and an as-of date; 3.4.0: how a modelled measure was made
         if norm(n) not in norm(body):
             body = (body + ". " if body else "") + n.rstrip(".")
