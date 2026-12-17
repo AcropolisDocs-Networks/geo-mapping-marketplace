@@ -152,7 +152,9 @@ def status_lines(job: dict) -> list[str]:
     if tm.get("actual_s"):
         return [f"  time: done in {minutes(padded_minutes(tm['actual_s']))} (expected {tm['expected_min']})"]
     if now_ <= rb:
-        return [f"  time: {int(spent // 60)} of about {tm['expected_min']} minutes gone; on track for {clock(rb)}"]
+        # 5.25.9 (run 17, item 49, issue g): "0 of 11 minutes gone" read as nothing done; under a minute says so
+        gone = "under a minute" if spent < 60 else f"{int(spent // 60)} minute{'s' if int(spent // 60) != 1 else ''}"
+        return [f"  time: {gone} in, of about {tm['expected_min']} expected; on track for {clock(rb)}"]
     new_rb = now_ + dt.timedelta(minutes=padded_minutes(remaining_seconds(job)))
     return [f"  time: past the ready-by time ({clock(rb)}) by {padded_minutes((now_ - rb).total_seconds())} minute(s); "
             f"at the medians the rest takes until about {clock(new_rb)}",

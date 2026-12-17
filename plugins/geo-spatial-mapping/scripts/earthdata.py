@@ -255,6 +255,29 @@ def file_name(url: str) -> str:
     return name
 
 
+def folder_from_urls(urls) -> str:
+    """5.25.9 (run 17, item 50, issue p): files given by URL went to a folder called "files", and the next fetch by URL replaced that
+    folder's record. The folder is the collection the URLs share (NSIDC-0051 in .../PM/NSIDC-0051/2025.01.01/...), else the file names' common
+    start, else "files"."""
+    import os
+    import re as _re
+    paths = [urllib.parse.urlsplit(str(u)).path for u in urls or []]
+    if not paths:
+        return "files"
+    segs = [p_.strip("/").split("/")[:-1] for p_ in paths]
+    common = []
+    for parts in zip(*segs):
+        if len(set(parts)) != 1:
+            break
+        common.append(parts[0])
+    for seg in reversed(common):
+        if _re.search(r"[A-Za-z]{2,}", seg) and not _re.fullmatch(r"v?\d+(\.\d+)*|[A-Za-z]{1,3}|data|files|protected|public", seg, _re.I):
+            return _re.sub(r"[^\w.-]+", "-", seg)[:60]
+    names = [os.path.basename(p_) for p_ in paths]
+    pre = os.path.commonprefix(names).rstrip("_.-")
+    return _re.sub(r"[^\w.-]+", "-", pre)[:60] if len(pre) >= 4 else "files"
+
+
 def plan(*, urls=None, max_files: int = MAX_FILES, http=None, **kw) -> dict:
     """The files a fetch would download (from CMR, or the URLs given), their total size and where they go. Nothing is downloaded."""
     files = []
@@ -264,7 +287,7 @@ def plan(*, urls=None, max_files: int = MAX_FILES, http=None, **kw) -> dict:
             if s.scheme != "https" or not is_earthdata_host(s.hostname or "") or not FILE_RE.search(s.path or ""):
                 raise EarthdataError(f"{_clean(u, 120)} is not an HTTPS file on an Earthdata host; the token is never sent elsewhere", gc.EXIT_REFUSED, "MAP-CRED-005")
             files.append({"url": u, "size_mb": None, "granule": None})
-        short = kw.get("short_name") or "files"
+        short = kw.get("short_name") or folder_from_urls(urls)
     else:
         res = search("granules", http=http, limit=max(1, min(int(max_files), MAX_PAGE)), **kw)
         for g in res["rows"]:

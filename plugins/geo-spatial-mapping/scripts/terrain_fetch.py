@@ -618,8 +618,12 @@ def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", c
 
 
 def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, source_arg, cache_dir, target, http=None, fetcher=None,
-            max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX) -> dict:
-    """One source for the whole window (the 2.4 route), cached by (source, bounds, resolution)."""
+            max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX, tried: tuple = ()) -> dict:
+    """One source for the whole window (the 2.4 route), cached by (source, bounds, resolution).
+
+    5.25.9 (run 17, item 50, issue au): a source that failed handed the window to the next one in the chain, and two polar sources that both
+    failed handed it back and forth until Python's recursion limit ("maximum recursion depth exceeded"); each source is tried once now."""
+    tried = tuple(tried) + (src,)
     if src == "terrarium":                      # 0.23.0: a default outside the US; its credit is printed for you, so there is nothing to acknowledge
         fs.append(finding("MAP-WEB-011", "INFO", "the AWS Terrain Tiles need their sources credited; the credit is in the record and is printed as the map's terrain credit"))
     key = cache_key(src, b, res)
@@ -638,8 +642,10 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         except oh.ServiceError as ex:
             if "limit is" in str(ex) and source_arg in (None, "auto"):          # a wide window: Terrarium chooses its zoom by the tile cap
                 fs.append(finding("MAP-TER-003", "INFO", f"{ex}; the AWS Terrain Tiles are used for this window instead"))
+                if "terrarium" in tried:
+                    raise
                 return _single("terrarium", b, res, root, fs, named=False, source_arg="terrarium", cache_dir=cache_dir, target=target, http=http,
-                               fetcher=fetcher, max_tiles=max_tiles, max_px=max_px)
+                               fetcher=fetcher, max_tiles=max_tiles, max_px=max_px, tried=tried)
             raise
         if rec.get("fallback_glo90"):
             fs.append(finding("MAP-TER-003", "INFO", f"{len(rec['fallback_glo90'])} tile(s) are not in the public GLO-30 release, so GLO-90 was used there: "
@@ -653,10 +659,13 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         try:
             rec = ds_.fetch(src, b, res, out, http=http)
         except ds_.DemSourceError as ex:
-            nxt = next((s for s in chain_for(None, "relief") if s not in (src, "3dep") and coverage_share(s, b) > 0), "terrarium")
+            nxt = next((s for s in chain_for(None, "relief") if s not in (*tried, "3dep") and coverage_share(s, b) > 0),
+                       "terrarium" if "terrarium" not in tried else None)
+            if nxt is None:
+                raise
             fs.append(finding("MAP-TER-003", "INFO", f"{ex}; {nxt} is used for this window instead"))
             return _single(nxt, b, res, root, fs, named=False, source_arg=nxt, cache_dir=cache_dir, target=target, http=http,
-                           fetcher=fetcher, max_tiles=max_tiles, max_px=max_px)
+                           fetcher=fetcher, max_tiles=max_tiles, max_px=max_px, tried=tried)
         if rec.get("missing_share", 0) > 0.05:
             fs.append(finding("MAP-TER-003", "INFO", f"{source_info(src).get('title') or src} has no elevation for {rec['missing_share']:.0%} of the window"))
     elif src == "terrarium":

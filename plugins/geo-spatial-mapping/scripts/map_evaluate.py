@@ -921,8 +921,13 @@ def video_times(p: Path) -> list[tuple[float, str]]:
             items.append((round((m["start"] + m["end"]) / 2, 2), f"transition: {m['label']}"))
         items = sorted(items)
         if len(items) > MAX_VIDEO_FRAMES:
-            step = len(items) / MAX_VIDEO_FRAMES
-            items = [items[int(i * step)] for i in range(MAX_VIDEO_FRAMES)]
+            # 5.25.9 (run 17, item 49, issue y): 36 holds sampled at a fixed step left out the last period, and every reader said the
+            # series ended a year early; the first and the last hold are always in the packet, the rest spread between them
+            last_hold = max((i for i in items if i[1].startswith("hold: ")), key=lambda i: i[0], default=items[-1])
+            first, inner = items[0], [i for i in items[1:] if i != last_hold]
+            room = MAX_VIDEO_FRAMES - 2
+            step = len(inner) / room
+            items = sorted([first, last_hold] + [inner[int(i * step)] for i in range(room)])
         return items
     beats = cue_times(p)
     ts = {0.0: "first frame"}

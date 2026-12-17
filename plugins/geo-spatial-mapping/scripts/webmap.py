@@ -3043,7 +3043,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
         live_specs.extend(wlv.split(sp))
     import page_frame                              # 5.22.0 (run day 7, item 19): rasters read for the page's view, see-through on its basemap
     with page_frame.reading():
-        plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False, direct_labels=False)
+        plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False, direct_labels=False, keep_hidden=True)
     plan.notes += _stc.page_camera(plan, spec_in)     # 5.23.0 (cold read of the golden cube): opens on the densest slice, from its side
     spec = plan.spec
     t = plan.tokens

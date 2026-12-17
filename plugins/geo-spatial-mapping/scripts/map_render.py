@@ -185,6 +185,25 @@ def _clear_of_layers_above(plan, l, geoms, pts, frame):
     except Exception:  # noqa: BLE001 - the plain anchor stands
         return pts
 
+def finite_only(geoms):
+    """5.25.9 (run 17, item 50, issue at): a layer reprojected far outside its projection's zone (Arctic data in UTM 33N) holds infinite
+    coordinates, and the simplifier stopped the build with "Non-finite envelope". Those geometries are empty here: off the sheet, not drawn."""
+    import shapely
+    geoms = np.asarray(geoms, dtype=object)
+    try:
+        coords, idx = shapely.get_coordinates(geoms, return_index=True)
+    except Exception:  # noqa: BLE001 - nothing to read: as given
+        return geoms
+    if not len(coords) or np.isfinite(coords).all():
+        return geoms
+    bad = np.unique(idx[~np.isfinite(coords).all(axis=1)])
+    out = geoms.copy()
+    empty = shapely.from_wkt("GEOMETRYCOLLECTION EMPTY")
+    for i in bad:
+        out[int(i)] = empty
+    return out
+
+
 def to_sheet(gdf_or_geoms, frame: lo.Frame, polygon: bool, pad_frac: float = 0.02, page: dict | None = None):
     """Clip to the visible area (plus a little), simplify to the sheet resolution, and move into sheet millimetres.
 
@@ -195,6 +214,7 @@ def to_sheet(gdf_or_geoms, frame: lo.Frame, polygon: bool, pad_frac: float = 0.0
     geoms = np.asarray(gdf_or_geoms.geometry.values if hasattr(gdf_or_geoms, "geometry") else gdf_or_geoms, dtype=object)
     x0, y0, x1, y1 = frame.visible
     px, py = (x1 - x0) * pad_frac, (y1 - y0) * pad_frac
+    geoms = finite_only(geoms)
     clipped = shapely.clip_by_rect(geoms, x0 - px, y0 - py, x1 + px, y1 + py)
     tol = (max(page["tol_mm"], SIMPLIFY_MM) if page else SIMPLIFY_MM) / frame.scale
     keep = ~shapely.is_empty(clipped)
@@ -1209,6 +1229,12 @@ def water_cap(nmax) -> int | None:
     except (TypeError, ValueError):
         return None
     return max(1, n // 3) if n > 0 else 0
+
+
+def _left_out_of_key(l) -> bool:
+    """5.25.9 (run 17, item 51, issue bj): a layer whose legend.include is false had its entry drawn all the same on a print map."""
+    lg_ = l.spec.get("legend") if isinstance(getattr(l, "spec", None), dict) else None
+    return isinstance(lg_, dict) and lg_.get("include", True) is False
 
 
 def small_point_count(l, frame) -> int:
@@ -2569,7 +2595,7 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     visible_counts(plan, rep)                       # 3.4.0: `legend: {counts: visible}` on a point layer
     # 5.24.3 (run day 12, i036.50): the subject's key first (the primary layers, then supporting, then background, each in drawing order):
     # the scripts a names map is about were keyed last, under the disputed outlines; and rows that draw the same swatch are one row
-    blocks = [one_row_per_swatch(l.legend_block) for l in sorted((l for l in plan.layers if l.legend_block), key=lambda l: (EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1), _legend_rank(l)))]
+    blocks = [one_row_per_swatch(l.legend_block) for l in sorted((l for l in plan.layers if l.legend_block and not _left_out_of_key(l)), key=lambda l: (EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1), _legend_rank(l)))]
     for i in range(1, len(blocks)):                 # 5.14.0: a block with the title of the one above it continues it
         tt = str(blocks[i].get("title") or "").strip()      # (Link line: the 1 and 2 Lines, then Future Link), one heading for the group
         if tt and tt == str(blocks[i - 1].get("title") or "").strip() and blocks[i].get("kind") == blocks[i - 1].get("kind"):

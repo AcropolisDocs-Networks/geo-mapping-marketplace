@@ -257,6 +257,13 @@ def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
     # two-point equidistant map is a plain ellipse; turned into lon/lat it encloses the North Pole and looked like an antimeridian crossing
     if not gdf.crs.is_geographic and display_crs is not None and _same_crs(gdf.crs, display_crs):
         return out
+    if not gdf.crs.is_geographic and display_crs is not None and _polar_aspect(gdf.crs) and _polar_aspect(display_crs):
+        # 5.25.9 (run 17, item 50, issue ac): NSIDC's sea ice in EPSG:3411 (Hughes ellipsoid) under a display of 3413 (WGS 84) BLOCKed:
+        # judged in lon/lat, the rings round the pole span 360 degrees. Both are polar views, so the data goes from one plane to the other
+        # and is drawn whole
+        out.append(finding("MAP-DATA-009", "INFO", f"polar data ({_crs_name(gdf.crs)}) drawn in a polar view ({_crs_name(display_crs)}); "
+                           "rings round the pole are kept"))
+        return out
     g = gdf if gdf.crs.is_geographic else gdf.to_crs("EPSG:4326")
     ok = ~g.geometry.isna().values & ~g.geometry.is_empty.values
     # Judge each part of a multi-part feature: Alaska has parts on both sides of 180 and is fine; one polygon that spans
@@ -312,6 +319,26 @@ def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
         if polar:
             out.append(finding("MAP-DATA-009", "BLOCK", f"{polar} feature edge(s) lie beyond 85.06 degrees latitude, which Web Mercator cannot show", polar))
     return out
+
+
+def _polar_aspect(crs) -> bool:
+    """5.25.9: a projection centred on a pole (polar stereographic or azimuthal: lat_0 or lat_ts at 90 N or S)."""
+    import re as _re
+    try:
+        import warnings
+        from pyproj import CRS
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            s_ = CRS.from_user_input(crs).to_proj4()
+    except Exception:  # noqa: BLE001
+        return False
+    d = dict(_re.findall(r"\+(\w+)=([^\s]+)", s_))
+    if d.get("proj") not in ("stere", "laea", "aeqd", "ups", "ortho"):
+        return False
+    try:
+        return abs(abs(float(d.get("lat_0", 0) or 0)) - 90) < 1e-6
+    except ValueError:
+        return False
 
 
 def _same_crs(a, b) -> bool:

@@ -1722,7 +1722,7 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
                stroke_width=max(1, int(frame.size[0] / 960)), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
-VEIL_KEY = "Faded: outside this stop"
+VEIL_KEY = "Faded: outside the highlighted area"   # 5.25.9 (run 17, item 51, issue bp): "stop" is the builder's word, not the viewer's
 
 
 def _veil_key(frame, mrect: list, t: dict, font) -> None:

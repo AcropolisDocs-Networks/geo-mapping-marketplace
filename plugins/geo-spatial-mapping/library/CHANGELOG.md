@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-17
+
+- `ref.infrastructure.au.facility.national-public-toilet-map` rev 1: Added (5.25.9, run 17 item 51): the CKAN record read on 2026-12-17 (CC BY 3.0 AU, Department of Health, Disability and Ageing); the catalog search had missed it.
+
 ## 2026-12-16
 
 - `ref.basemap-provider.os-maps` rev 5: Browser class allowed and print by acknowledgment (5.25.8, the 100 Item Map Build audit, item 16): OS Data Hub keys are used in web pages (OS's own examples), so a key the owner has restricted serves pages; a printed or static map is drawn once the person answers that their plan's terms allow it (license.acknowledgment), and stays refused without that answer.

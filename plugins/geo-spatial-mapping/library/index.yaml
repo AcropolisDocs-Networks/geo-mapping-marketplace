@@ -889,6 +889,13 @@ entries:
   rev: 3
   tags_digest: 98f2efa00ace
   entry_digest: 8041b5ab2b28
+- id: ref.infrastructure.au.facility.national-public-toilet-map
+  file: entries/data/ref.infrastructure.au.facility.national-public-toilet-map.yaml
+  type: infrastructure
+  status: active
+  rev: 1
+  tags_digest: 43ff724cc424
+  entry_digest: a499bdfc7a90
 - id: ref.infrastructure.ca.license.ised-spectrum
   file: entries/data/ref.infrastructure.ca.license.ised-spectrum.yaml
   type: infrastructure

@@ -1,0 +1,81 @@
+id: ref.infrastructure.au.facility.national-public-toilet-map
+type: infrastructure
+rev: 1
+status: active
+title: National Public Toilet Map (Australia)
+summary: Every public toilet on the Australian Government's National Public Toilet Map (about 25,700 sites), with opening hours, accessibility, baby
+  change, adult change, parking and dump points, as one CSV with latitude and longitude, refreshed by the department.
+tags:
+  geography:
+  - au
+  level:
+  - site
+  domain:
+  - general
+  use_for:
+  - site-map
+  - density-surface
+  avoid_for:
+  - engineering-grade
+  scale:
+  - national
+  - regional
+  - state
+  - metro
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - monthly
+  tier:
+  - T1
+  - T2
+  license_class:
+  - attribution
+  quality:
+  - authoritative
+use_when:
+- Public toilets anywhere in Australia, with their hours, accessibility (Accessible, MLAK, Changing Places) and baby change.
+avoid_when:
+- 'A council asset register for maintenance work: the map lists what the public can use, not every council building.'
+crs: EPSG:4326
+delivery:
+  mode: fetch
+  format: csv
+  x: Longitude
+  y: Latitude
+  features: 25686
+  note: 'One CSV, 47 columns (FacilityID, Name, FacilityType, Address1, Town, State, Latitude, Longitude, OpeningHours, Accessible, BabyChange, ...).
+    The department posts a new export under a new file name (toiletmapexport_YYMMDD_HHMMSS.csv); the dataset page lists the current one (CKAN
+    package_show national-public-toilet-map). The export of 2026-12-01 was read on 2026-12-17: 25,686 rows. Overture places carries about one
+    in a hundred of these toilets (22 against 2,158 in Greater Sydney, run 17).'
+source:
+  publisher: Australian Government Department of Health, Disability and Ageing
+  product: National Public Toilet Map
+  url: https://data.gov.au/data/dataset/553b3049-2b8b-46a2-95e6-640d7986a8c1/resource/34076296-6692-4e30-b627-67b7c4eb1027/download/toiletmapexport_261201_074429.csv
+  terms_url: https://creativecommons.org/licenses/by/3.0/au/
+url_verified_on: '2026-12-17'
+vintage:
+  current: '2026-12-01'
+  cadence: monthly
+license:
+  class: attribution
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+  attribution_text: 'Public toilets: National Public Toilet Map, Australian Government Department of Health, Disability and Ageing, CC BY 3.0 AU.'
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-17'
+  verify_by: '2027-06-17'
+  check:
+    kind: http_get
+    url: https://data.gov.au/data/api/3/action/package_show?id=national-public-toilet-map
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2026-12-17'
+    note: 'Added (5.25.9, run 17 item 51): the CKAN record read on 2026-12-17 (CC BY 3.0 AU, Department of Health, Disability and Ageing); the
+      catalog search had missed it.'

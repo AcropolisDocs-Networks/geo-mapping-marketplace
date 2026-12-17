@@ -505,6 +505,9 @@ def dash(a: str, b: str) -> str:
     """A range in the map-text style (1.13.0): an en dash with no spaces ('5–8'); spaced (' – ') when either end has a space
     or a sign of its own, so '-5 – 0' and '1.2 M – 3 M' still read as two numbers."""
     tight = not any(c in x for x in (a, b) for c in (" ", "-", "−", "+"))
+    if str(b).strip()[:1] in ("-", "−"):
+        # 5.25.9 (run 17, item 49, issue aa): two negative ends ('-4 – -2') read as a subtraction; the second end negative takes 'to'
+        return f"{a} to {b}"
     return f"{a}–{b}" if tight else f"{a} – {b}"
 
 

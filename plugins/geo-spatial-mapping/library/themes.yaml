@@ -223,7 +223,9 @@ themes:
     note: "5.25.6 (run 13, item 37): the hazard the need names comes first and the other hazards go down the sheet. Flood zones are FEMA's in the United States; elsewhere a national flood map (in England the Environment Agency's Flood Map for Planning) is found with geo-find-data."
   weather-climate:
     says: "Weather observations, forecasts and climate records"
-    words: [weather, climate, temperature, rain, rainfall, precipitation, wind, forecast, normals, heat]
+    words: [weather, climate, temperature, rain, rainfall, precipitation, wind, forecast, normals, heat, weather stations, weather station,
+            meteorological stations, climate stations, rain gauges, temperature anomaly]
+    note: "5.25.9 (run 17, item 49): \"weather stations\" once found rail transit (its word \"stations\"). National services: AEMET (Spain) and Meteo-France need the person's own key (map-credentials add aemet / meteo-france); without one, GHCN-Daily through NOAA CDO covers the same stations' daily records."
     entries: ["public-service.us.weather.*", public-service.world.weather.open-meteo, "public-service.world.weather.*", "public-service.*.weather.*",
               public-service.world.climate.copernicus-cds, "statistic.world.climate.*", statistic.us.climate.noaa-normals]
   satellite-imagery:
@@ -237,11 +239,19 @@ themes:
     words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level]
     entries: [statistic.world.night-lights.black-marble, public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, public-service.world.street-imagery.mapillary]
     note: "Black Marble and the other NASA Earthdata products need the person's Earthdata token, which is on their computer, not in the cloud workspace."
+  public-toilets:
+    says: "Public toilets, accessible toilets and changing places"
+    words: [public toilets, public toilet, toilets, toilet, restrooms, restroom, washrooms, accessible toilets, changing places, baby change, public conveniences]
+    entries: [infrastructure.au.facility.national-public-toilet-map, gazetteer.world.place.overture, public-service.world.osm.overpass, gazetteer.world.place.foursquare-os]
+    local_first: true
+    compare: true
+    osm_tags: ["amenity=toilets"]
+    note: "5.25.9 (run 17, item 51): in Australia the National Public Toilet Map lists every public toilet with its hours and accessibility; Overture places held 22 of its 2,158 in Greater Sydney. Elsewhere OpenStreetMap's amenity=toilets is the fullest open list: count each in the window."
   snow-ice:
     says: "Snow cover, glaciers and sea ice"
-    words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice]
+    words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice, sea ice concentration, sea ice extent, arctic ice, ice edge]
     entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs]
-    note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page."
+    note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page. 5.25.9 (run 17, item 50): sea ice concentration is NSIDC-0051 (25 km, daily and monthly since 1978, on the NSIDC polar stereographic grid EPSG:3411 in the north and 3412 in the south) through earthdata_search short_name=NSIDC-0051 and earthdata_fetch; draw it in EPSG:3413 or 3411, never in a lon/lat or Mercator frame."
   energy:
     says: "Power lines, substations and energy statistics"
     words: [power, energy, transmission, substation, substations, grid, electricity, power lines]

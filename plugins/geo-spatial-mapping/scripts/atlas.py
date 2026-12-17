@@ -797,6 +797,10 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             _apply_shared(ly, disc["shared"])
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
             s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 5)}
+        if not (base_spec.get("extent") or {}).get("fit"):
+            # 5.25.9 (run 17, item 50, issues ar and bg): a page whose period had little data (the September minimum) chose another frame to
+            # keep the legend off it, so August and September zoomed out and the scale bar shrank in the video; a time series keeps one frame
+            s.setdefault("extent", {})["fit"] = "fixed"
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=lab, field=disc["field"])
@@ -1355,10 +1359,21 @@ def build(spec_path, out_dir, formats=None, *, options: dict | None = None, bran
 def collapse_put_backs(findings: list[dict], n_pages: int) -> list[dict]:
     """5.24.0 (audits RM-16, PS-21): every page put the same default back and said so, so one key was "put back" once per page (a dark
     theme on a three-page atlas: three lines, counted as three). Each put-back is said once, with the number of pages it was put back on."""
-    out, groups = [], {}
+    out, groups, same = [], {}, {}
     for f in findings:
         if f.get("id") != "MAP-POL-001":
-            out.append(f)
+            # 5.25.9 (run 17, item 49, issue x): a finding every page raised (MAP-CART-009 on each of 35 timelapse frames: 176 WARN lines)
+            # is said once, with the number of pages; the first page's numbers stand for the rest
+            msg = re.sub(r"^\[[^\]]*\]\s*", "", str(f.get("message") or ""))
+            key = (f.get("id"), f.get("severity"), re.sub(r"-?\d+(?:\.\d+)?", "#", msg)) if n_pages > 1 and f.get("id") else None
+            if key is None:
+                out.append(f)
+                continue
+            g = same.get(key)
+            if g is None:
+                g = same[key] = {**f, "message": msg, "_n": 0}
+                out.append(g)
+            g["_n"] += 1
             continue
         d = f.get("detail") if isinstance(f.get("detail"), dict) else {}
         msg = re.sub(r"^\[[^\]]*\]\s*", "", str(f.get("message") or ""))
@@ -1368,6 +1383,11 @@ def collapse_put_backs(findings: list[dict], n_pages: int) -> list[dict]:
             g = groups[key] = {**f, "message": msg, "detail": dict(d), "_n": 0}
             out.append(g)
         g["_n"] += 1
+    for g in same.values():
+        n = g.pop("_n")
+        if n > 1:
+            g["message"] = f"{g['message']} (on {n} of {n_pages} pages; the numbers are the first page's)"
+            g["detail"] = {**(g.get("detail") if isinstance(g.get("detail"), dict) else {}), "pages": n}
     for g in groups.values():
         n = g.pop("_n")
         if n_pages > 1:

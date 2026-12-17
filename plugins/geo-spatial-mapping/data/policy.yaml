@@ -115,12 +115,12 @@ free:
 # (audit RUB-03) A lever that names a block (style, basemap, focus, labels, terrain, webmap, story, brand, layers.legend) takes a repair
 # of the block or of any key under it; the repair recorded for either explains every key under it at the next build.
 levers:
-  map_emphasis: [layers.emphasis, layers.highlight]
+  map_emphasis: [layers.emphasis, layers.highlight, layers.symbol]   # 5.25.9 (run 17, items 50 and 51; issue m): a point's size and a street's weight
   highlight: [layers.highlight]
   map_look: [style, layers.emphasis]
   map_types: [layers.role]
   mapspec_drafting: [elements.title.text, elements.title.subtitle]
-  map_focus: [extent.mode, extent.padding_pct, focus]
+  map_focus: [extent.mode, extent.bbox, extent.padding_pct, focus]
   context_pack: [context.preset, context.on, names.on]          # 5.24.3 (i036.55): the readers' repair for missing place names
   toponymy: [names.on, names.max, names.exclude]
   map_look_tiers: [style, context.preset]
@@ -131,15 +131,15 @@ levers:
   map_text: [elements.title.text, elements.title.subtitle]
   legend_builder: [layers.legend, elements.legend.position]
   label_placer: [labels, names.max, names.on]
-  ramp_generator: [layers.palette, layers.classification.colors, layers.classification.reverse]   # 5.24.3 (i036.55, i035.76): recolour one class; run the ramp the other way
+  ramp_generator: [layers.palette, layers.classification.colors, layers.classification.reverse, layers.raster]   # 5.25.9 (issue m): a raster's ramp   # 5.24.3 (i036.55, i035.76): recolour one class; run the ramp the other way
   categorical_picker: [layers.palette, layers.classification.colors]
-  classification: [layers.classification.method, layers.classification.classes]
+  classification: [layers.classification.method, layers.classification.classes, layers.classification.breaks]
   projection_choice: [crs.display]
   illustrative_note: [layers.certainty, layers.certainty_note, elements.disclaimer.text]
   relief_3d: [terrain]
   locator_inset: [elements.inset_map.on]
   scalebar_north: [elements.scale_bar.on, elements.north_arrow.on]
-  extent_fitting: [extent.mode, extent.padding_pct, template]
+  extent_fitting: [extent.mode, extent.bbox, extent.padding_pct, template]
   element_placement: [elements.legend.position, elements.title.position]
   web_frame: [webmap]
   style_packs: [style]
@@ -147,7 +147,7 @@ levers:
   brand_pack: [brand]
   video_renderer: [elements, labels, names]   # 5.24.0 (TG-08): what the frames take from the MapSpec (the furniture, the names); a video's own size and timing are its builder's arguments, changed by making it again
   story_beats: [story]
-  atlas_classes: [layers.classification.method]
+  atlas_classes: [layers.classification.method, layers.classification.breaks]
   video_timeline: [story]                   # 5.24.0 (TG-08): the beats a story video follows; a tour's views file and an events timeline are the builder's arguments
 
 # 5.24.0 (spec one-contract W4; audits PS-02, PS-09, PS-12, PS-23, BLD-05): the values the code draws with when a MapSpec (or a builder's

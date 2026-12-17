@@ -75,6 +75,11 @@ def check_bbox(bbox) -> tuple[float, float, float, float]:
     return tuple(b)
 
 
+def _unquote(x: str) -> str:
+    x = str(x).strip()
+    return x[1:-1] if len(x) >= 2 and x[0] == x[-1] and x[0] in "\"'" else x
+
+
 def _filter(term: str) -> str:
     t = term.strip()
     if not t:
@@ -85,6 +90,9 @@ def _filter(term: str) -> str:
     if not m:
         raise OsmError(f"'{term}' is not a tag filter (k=v, k=*, k!=v, k~regex)", "MAP-OSM-002", gc.EXIT_USAGE)
     k, op, v = m.groups()
+    # 5.25.9 (run 17, item 51, issue bb): a value quoted as Overpass QL writes it (highway~"^(primary|secondary)$") was sent with its quotes
+    # escaped, so the regex matched nothing and the fetch said only "matched nothing"; the quotes are the person's, not the value's
+    k, v = _unquote(k), _unquote(v)
     if op == "=" and v in ("*", ""):
         return f'["{k}"]'
     if op == "!=" and v in ("*", ""):

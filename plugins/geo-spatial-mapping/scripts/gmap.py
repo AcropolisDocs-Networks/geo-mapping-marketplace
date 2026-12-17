@@ -2446,6 +2446,10 @@ def refresh_derived(job: dict) -> list[str]:
     return said
 
 
+NEED_KIND = {"roads": "line", "rail": "line", "railways": "line", "rivers": "line", "transit-lines": "line", "cycleways": "line",
+             "trails": "line", "power-lines": "line", "pipelines": "line", "coastline": "line"}
+
+
 def split_layers(item: dict) -> list[dict]:
     """5.17.0: a GeoPackage (or another multi-layer file) given with no --layer and holding several layers is one data item per layer,
     each with its own kind and feature count (`<name>-<layer>`); a 3-layer file of points, lines and polygons was recorded as one
@@ -2459,6 +2463,19 @@ def split_layers(item: dict) -> list[dict]:
         return [item]
     if len(found) < 2:
         return [item]
+    kinds = {lyr: _kind_of_file(Path(item["path"]), lyr) for lyr in found}
+    want = NEED_KIND.get(str(item.get("need") or "").lower())
+    if want and sum(1 for k in kinds.values() if k == want) >= 1:
+        # 5.25.9 (run 17, item 51, issue bc): an OpenStreetMap fetch for roads (points, lines, polygons) became three layers, the stray points
+        # first and drawn; a need whose things are lines (or points, or areas) keeps the layers of that kind, and the rest are said
+        kept = [lyr for lyr in found if kinds[lyr] == want]
+        left = [lyr for lyr in found if lyr not in kept]
+        if left:
+            print(f"  {item['name']}: kept the {want} layer(s) {', '.join(kept)} for the need '{item['need']}'; left out {', '.join(left)} "
+                  f"(gmap.py data add {item['need']} --file {item['path']} --layer <name> takes one of them)", file=sys.stderr)
+        found = kept
+        if len(found) == 1:
+            return [dict(item, layer=found[0], kind=want)]
     out = []
     for lyr in found:
         it = dict(item, name=f"{item['name']}-{slug(lyr, 20)}", layer=lyr)
@@ -3000,6 +3017,78 @@ def _schema_has(path: str) -> bool:
     return True
 
 
+def _schema_node(path: str):
+    """5.25.9 (run 17, items 49 and 50): the schema node at a dotted MapSpec path, or None (an open block, a layer key the schema does not
+    list, or no schema here); set reads it to refuse a value the build cannot take before the draft does."""
+    _schema_has("id")
+    node = _SCHEMA_CACHE.get("schema")
+    if not isinstance(node, dict):
+        return None
+    for part in path.split("."):
+        if node.get("type") == "array" and isinstance(node.get("items"), dict):
+            node = node["items"]
+        props = node.get("properties") if isinstance(node, dict) else None
+        if not props or part not in props:
+            return None
+        node = props[part]
+    return node if isinstance(node, dict) else None
+
+
+def _enum_of(node: dict) -> list | None:
+    """The allowed values of a schema node when it is a closed list (enum, or an anyOf of enums with no free pattern), else None."""
+    if not isinstance(node, dict):
+        return None
+    if isinstance(node.get("enum"), list):
+        return list(node["enum"])
+    alts = node.get("anyOf") or node.get("oneOf")
+    if isinstance(alts, list) and alts and all(isinstance(o, dict) and isinstance(o.get("enum"), list) for o in alts):
+        return [v for o in alts for v in o["enum"]]
+    return None
+
+
+ROOT_KEY_HINTS = {"crs": "crs.display", "legend": "elements.legend", "title": "elements.title", "subtitle": "elements.title.subtitle",
+                  "scale_bar": "elements.scale_bar", "north_arrow": "elements.north_arrow", "bbox": "extent.bbox", "projection": "crs.display"}
+
+
+def value_refusal(key: str, val, layer: bool = False) -> str | None:
+    """5.25.9 (run 17, items 49-51; issues l, u, v, ah): what set must refuse before it writes, or None.
+    - a value outside a closed list (extent.mode=data, a legend position the build does not know): the allowed values are named;
+    - a plain value for a block (crs=EPSG:3035 is the block crs, whose display key takes the code): the key that takes it is named;
+    - a top-level key the MapSpec does not have (legend.position, bbox): refused with the key that holds it, where there is one."""
+    path = f"layers.{key}" if layer else key
+    node = _schema_node(path)
+    head = key.split(".")[0]
+    if node is not None:
+        allowed = _enum_of(node)
+        if allowed is not None and not isinstance(val, (dict, list)) and val not in allowed and str(val) not in [str(x) for x in allowed]:
+            return f"{key}={val} is not a value the build takes; {key} is one of: {', '.join(str(x) for x in allowed)}"
+        if node.get("type") == "object" and not isinstance(val, dict):
+            props = list((node.get("properties") or {}).keys())
+            hint = ROOT_KEY_HINTS.get(key) if not layer else None
+            if hint and hint != key:
+                return f"{key} is a block, not a value: write gmap.py set {hint}={val}"
+            return f"{key} is a block, not a value: set one of its keys ({', '.join(props[:8])})"
+        return None
+    if not layer and not _schema_has(key):
+        hint = ROOT_KEY_HINTS.get(key) or (ROOT_KEY_HINTS.get(head) + key[len(head):] if ROOT_KEY_HINTS.get(head) else None)
+        if hint:
+            return f"'{key}' is not a MapSpec field: the build reads {hint} (gmap.py set {hint}={val})"
+    return None
+
+
+def prune_empty(d: dict, key: str) -> None:
+    """5.25.9 (run 17, item 49, issue u): after an unset, take out the blocks the key leaves empty (an empty legend: {} at the top BLOCKed)."""
+    parts = key.split(".")
+    for n in range(len(parts) - 1, 0, -1):
+        cur = d
+        for part in parts[:n - 1]:
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, dict) and cur.get(parts[n - 1]) == {}:
+            del cur[parts[n - 1]]
+        else:
+            break
+
+
 def _is_elevation(entry_id: str) -> bool:
     """5.21.3: whether a library entry is an elevation surface (map_raster.is_dem_entry asks the terrain registry)."""
     try:
@@ -3482,6 +3571,7 @@ def cmd_set(a) -> int:
             # 5.23.2 (run day 9, item 27): a key written by mistake could not be taken out ({"__delete__": true} was written as a value)
             key = kv.split("=", 1)[0].strip()
             if _unset_path(target, key):
+                prune_empty(target, key)
                 L.append(f"{(a.layer + '.') if a.layer else ''}{key}: taken out")
                 if not a.layer:
                     job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key]
@@ -3505,6 +3595,9 @@ def cmd_set(a) -> int:
             hint = (f"; a layer's names are the labels block: gmap.py set 'labels=[{{\"layer\": \"{a.layer}\", \"field\": \"{raw.strip()}\"}}]'"
                     if "label" in key.lower() else "; mapspec-reference names the layer fields")
             raise JobError(f"'{key}' is not a layer setting, so the build would ignore it{hint}")
+        refused = value_refusal(key, val, layer=bool(a.layer))
+        if refused:
+            raise JobError(refused)
         if not _schema_has(key if not a.layer else f"layers.{key}") or (not a.layer and _unknown_element(key)):
             L.append(f"  note: '{key}' is not a {'layer setting' if a.layer else 'MapSpec field'}, so the build ignores it (gmap.py check; "
                      f"mapspec-reference names the fields{': the subtitle is elements.title.subtitle' if 'subtitle' in key else ''})")
@@ -3543,6 +3636,11 @@ def cmd_set(a) -> int:
             job.setdefault("layer_sets", {}).setdefault(a.layer, {})[key] = val
         if not a.layer:                                   # 5.21.5 (run day 6 TODO, items 16, 18): kept when compose runs again
             job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key] + [key]
+        if not a.layer and key == "extent.bbox" and isinstance(spec.get("extent"), dict) and not spec["extent"].get("mode") \
+                and (spec.get("region") or {}):
+            # 5.25.9 (run 17, items 49 and 51; issues h, bi): the region's own outline won over a bbox set here, without a word
+            spec["extent"]["mode"] = "bbox"
+            L.append("  extent.mode = bbox (the box set here frames the map; the region still names the place)")
         if not a.layer and key.startswith("elements.") and key.count(".") >= 2:
             spec["elements"].setdefault(key.split(".")[1], {}).setdefault("on", True)
     for x in compose_rules.carry_join_provenance(job, spec.get("layers") or [], path.resolve().parent):
@@ -4382,12 +4480,28 @@ def spec_message(job: dict) -> str:
 ATLAS_DRAFT_PAGES = 2
 
 
+def _layer_time_field(job: dict, layer: str | None) -> str | None:
+    """The time_field of the atlas's layer (the one named, else the only layer that has one), from the job's MapSpec."""
+    try:
+        spec = gc.load_mapspec(Path(job["spec"]))
+    except Exception:  # noqa: BLE001 - no MapSpec to read: atlas.py says what it needs
+        return None
+    lys = [ly for ly in spec.get("layers") or [] if isinstance(ly, dict) and ly.get("time_field")]
+    pick = [ly for ly in lys if ly.get("id") == layer] if layer else lys
+    return str(pick[0]["time_field"]) if len(pick) == 1 else None
+
+
 def atlas_args_of(job: dict, a) -> list[str]:
     """5.22.0: an atlas's --by, --layer and --field from this command, else the ones the job kept from the last draft or build.
     5.24.0 (spec one-contract W2; audit RM-20): and every atlas.py option after `--` on the gmap.py line (--mode focus, --values, --unit,
     --cumulative, --animate, --no-index, ...), kept the same way, so the road reaches the whole atlas and not three of its options."""
     got = [x for k, v in (("--by", getattr(a, "by", None)), ("--layer", getattr(a, "atlas_layer", None)), ("--field", getattr(a, "field", None)))
            if v for x in (k, v)]
+    if got and getattr(a, "by", None) == "time" and not getattr(a, "field", None):
+        # 5.25.9 (run 17, items 49 and 50; issue t): --by time stopped with MAP-ATL-001 until --field repeated the layer's own time_field
+        tf_ = _layer_time_field(job, getattr(a, "atlas_layer", None))
+        if tf_:
+            got += ["--field", tf_]
     if got and getattr(a, "contact_sheet", False):          # 5.23.4 (run day 10, item 30): the contact sheet from the road, not only the pipeline
         got.append("--contact-sheet")
     if got:

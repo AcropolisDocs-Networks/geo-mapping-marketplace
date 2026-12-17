@@ -1628,7 +1628,9 @@ def located(res: dict, folder: Path) -> dict:
             if loc:
                 places[k] = loc
     if res.get("files") and isinstance(res["files"], list):
-        places["files"] = [one(f if isinstance(f, str) else (f or {}).get("path", "")) for f in res["files"]]
+        # 5.25.9 (run 17, item 49, issue e): a CDS fetch lists its files as {tif, variable, bands}, so every location was null
+        places["files"] = [one(f if isinstance(f, str) else next((str(f[k]) for k in ("path", "tif", "file", "nc") if (f or {}).get(k)), ""))
+                           for f in res["files"]]
     if "path" in places:
         out.update(places["path"])
     if places:

@@ -498,14 +498,15 @@ def source_lines(plan) -> list[str]:
             seen.add(item)
             srcs.append(item)
         a = inherited_attribution(p)
-        if a and a not in atts:                 # one that repeats a source already named is dropped below, by its key (2.1.0)
+        # 5.25.9 (run 17, item 49, issue n): the CDS tool's credit and the library entry's differ by a full stop, and both were printed
+        if a and str(a).strip().rstrip(".") not in [str(x).strip().rstrip(".") for x in atts]:   # one that repeats a source already named is dropped below, by its key (2.1.0)
             atts.append(a)
         for t in p.get("tables") or []:         # 5.20.0 (audit A9): the table joined to the layer, whose numbers are what the map shows
             ti = source_item(withheld(t.get("source")) or "", t.get("vintage"))
             if ti and ti not in seen:
                 seen.add(ti)
                 srcs.append(ti)
-            if t.get("attribution") and t["attribution"] not in atts:
+            if t.get("attribution") and str(t["attribution"]).strip().rstrip(".") not in [str(x).strip().rstrip(".") for x in atts]:
                 atts.append(t["attribution"])
     base = []
     relief = []

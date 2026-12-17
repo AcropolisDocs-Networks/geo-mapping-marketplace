@@ -2084,8 +2084,10 @@ def layer_autos(spec: dict) -> dict:
 
 
 def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, template: str | None = None, spec_edit=None, use_tiles: bool = True, classic_layout: bool = False,
-            window: tuple | None = None, direct_labels: bool = True, rules: bool = True) -> Plan:
-    """1.22.0: `direct_labels=False` keeps every layer in the legend (a web page and a slide draw their own keys from the blocks).
+            window: tuple | None = None, direct_labels: bool = True, rules: bool = True, keep_hidden: bool = False) -> Plan:
+    """5.25.9: `keep_hidden=True` keeps a `visible: false` layer in the plan (a web page lists it switched off; a QGIS project keeps it
+    unchecked); a print map leaves it off.
+    1.22.0: `direct_labels=False` keeps every layer in the legend (a web page and a slide draw their own keys from the blocks).
     `spec_edit(spec)` may adjust the loaded spec in memory (the web page turns the static scale bar off); the file is never changed.
     1.21.0: `window` (display CRS) widens the window rasters and the ground are read for: build_map passes the frame the fit
     chose when it left the first window.
@@ -2202,6 +2204,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             pre_notes.append(f"layer '{lid}': {repair_note.msg}")
         gdf, post = postload(ly, gdf, base, ctx_layers=loaded, measure_crs=measure_crs, spec=spec)
         draw = draw and ly.get("draw", True) is not False   # 5.23.0: a filter allowed to keep nothing turns its layer into a helper
+        if ly.get("visible", True) is False and draw and not keep_hidden:
+            # 5.25.9 (run 17, item 51, issue bj): visible: false (a page's layer that opens switched off) was drawn on the print map and in its key;
+            # paper has no switch, so the layer is left off and said
+            draw = False
+            pre_notes.append(f"layer '{lid}': visible: false, so the print map leaves it off (a web page lists it, switched off)")
         los_defaults(ly, gdf)
         pre_notes += _sch.line_colours(spec, ly, gdf, tokens)     # 5.23.0 (cold read of the golden schematic): the Red line in red
         pre_notes += post["op_notes"]
@@ -3736,6 +3743,11 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 colors, _hn = cf.match_colour_hints(list(res.categories), list(colors), list(t.get("categorical") or []), _hints)
                 l.notes += _hn
         ordered = ordered_classes(c, res, plan) if res.kind == "categorical" and not c.get("colors") else None
+        if ordered is not None and bool(pal.get("reverse") or c.get("reverse")) and not c.get("strong"):
+            # 5.25.9 (run 17, item 50, issue aj): palette.reverse (or classification.reverse) had no effect on ordered classes; it runs the
+            # ramp the other way, as on a numeric layer (classification.strong names the end outright and wins)
+            ordered = {**ordered, "strong": "first" if ordered["strong"] == "last" else "last"}
+            l.notes.append(f"layer '{l.id}': the ordered ramp runs the other way (palette.reverse), strongest at the {ordered['strong']} class")
         if ordered is not None:
             # 5.12.0 (A3, DEC-3, HON-1): ordered categories (walk-time bands) take one ramp of a brand anchor, its
             # lightness stepping evenly, strongest at the end the message is about (the far end of a time-to map); the brand's danger

@@ -58,10 +58,16 @@ def _admin0():
 
 def admin1_at(lon: float, lat: float) -> dict | None:
     """The admin-1 unit under a point (its row as a dict, with the geometry), or the nearest within NEAREST_KM."""
+    import math
     import shapely
+    if not (math.isfinite(float(lon)) and math.isfinite(float(lat))) or abs(float(lon)) > 180 or abs(float(lat)) > 90:
+        return None                    # 5.25.9 (run 17, item 50, issue av): a polar map's centre in its own metres stopped the build (GEOSException)
     g, tree = _admin1()
     p = shapely.Point(float(lon), float(lat))
-    idx = tree.query(p, predicate="intersects")
+    try:
+        idx = tree.query(p, predicate="intersects")
+    except Exception:  # noqa: BLE001 - a point GEOS cannot test is under no unit
+        return None
     if not len(idx):
         near = tree.query_nearest(p, max_distance=NEAREST_KM / 111.0)
         if not len(near):

@@ -413,6 +413,10 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
     return f"{head} ({', '.join(inner)})"
 
 
+def _words(x: str) -> str:
+    return " " + " ".join(re.findall(r"[a-z0-9]+", str(x).lower())) + " "
+
+
 def consolidated(plan, label: str = "Sources", short: bool = False, bare: bool = False) -> tuple[str, dict]:
     """(the one footer line, a report): each organization once, its products together, required wording as written (spec 3.2, 3.3).
     5.11.0 (J11): `short` uses the entries' short forms, for a footer the full line will not fit. 5.21.5: `bare` (with short) also leaves out
@@ -497,6 +501,10 @@ def _consolidated(plan, label: str) -> tuple[str, dict]:
         # 5.18.0: in the short line a required citation is met by its entry's short form (the full GHSL citation was appended after it)
         req = shorts.get(norm(req), req)
         if norm(req).rstrip(")") in norm("; ".join(kept)):     # 4.1.0: "Census (ACS, LODES)" is already said in "Census (ACS, LODES, CBF)"
+            continue
+        # 5.25.9 (run 17, item 51, issue br): "© OpenStreetMap contributors, ODbL 1.0" beside "© OpenStreetMap contributors (ODbL 1.0)" was
+        # printed twice: the same words with other punctuation are the same credit
+        if _words(req) and _words(req) in _words("; ".join(kept)):
             continue
         appended.append(req.rstrip("."))
         # 5.25.5 (item 40 rebuild): a credit the required wording contains is replaced by it, not followed by it: layers made from two
