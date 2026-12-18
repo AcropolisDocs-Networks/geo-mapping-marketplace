@@ -512,6 +512,7 @@
       });
       window.addEventListener("resize", function () { setCompare(cfrac); });
       if (window.ResizeObserver) new ResizeObserver(function () { setCompare(cfrac); }).observe(cstage);
+      setCompare(cfrac);       // 5.25.10 (run day 18, issue 52-12): the divider, its tags and the clip in place before the maps finish loading
     }
 
     // ---- layers by list (a story chapter): the checkboxes, the legend blocks and the map follow

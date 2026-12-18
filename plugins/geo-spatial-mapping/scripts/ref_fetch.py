@@ -104,6 +104,20 @@ def split_variant(entry: dict, variant: str | None) -> tuple[str | None, str | N
     return code, (lvl or str(d.get("default_level") or "adm1"))
 
 
+def normalise_variant(entry: dict, variant: str | None, level: str | None) -> tuple[str | None, str | None]:
+    """5.25.10 (run day 18, 52-4): a country code in capitals (FRA) is the same code as fra, and an entry kept as one file a country with a
+    layer per admin level (GADM) takes the level as --level 4 or adm4 too: it becomes the variant's level (fra-adm4)."""
+    d = entry.get("delivery") or {}
+    v = str(variant).strip() if variant else None
+    if v and (d.get("url_template") or d.get("layer_template")) and not isinstance(d.get("files"), dict):
+        v = v.lower()
+    if v and level and d.get("layer_template") and "-" not in v:
+        n = re.sub(r"\D", "", str(level))
+        if n:
+            return f"{v}-adm{int(n)}", None
+    return v, level
+
+
 def layer_for(entry: dict, variant: str | None) -> str | None:
     d = entry.get("delivery") or {}
     code, lvl = split_variant(entry, variant)
@@ -170,8 +184,29 @@ def download_with_type(url: str, dest: Path, opener=None) -> tuple[str, str | No
     except FetchError:
         raise
     except Exception as ex:   # network, TLS, HTTP errors
+        if opener is None and getattr(ex, "code", None) in (401, 403):
+            # 5.25.10 (run day 18, issues 52-5 and 52-18): IGN's Géoplateforme WFS answered 401 to this plain download on the PC while the
+            # same GetFeature through the OGC client (its headers, its proxy handling) came back; the OGC client is tried once before failing
+            try:
+                return _download_ogc(url, dest)
+            except Exception as ex2:  # noqa: BLE001 - both answers are said
+                raise FetchError(f"could not download {u.netloc}: {ex}; through the OGC client too: {str(ex2)[:200]}", gc.EXIT_SERVICE) from None
         raise FetchError(f"could not download {u.netloc}: {ex}", gc.EXIT_SERVICE)
     return h.hexdigest(), (str(ctype) if ctype else None)
+
+
+def _download_ogc(url: str, dest: Path) -> tuple[str, str | None]:
+    """The download through the plugin's OGC HTTP client: (sha256, content type)."""
+    import ogc_http
+    r = ogc_http.SafeHTTP().download(url, dest, max_mb=MAX_BYTES // (1024 * 1024))
+    if int(getattr(r, "status", 200) or 200) >= 400:
+        raise FetchError(f"the service answered {r.status}", gc.EXIT_SERVICE)
+    h = hashlib.sha256()
+    with open(dest, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    ct = (getattr(r, "headers", None) or {}).get("content-type") if isinstance(getattr(r, "headers", None), dict) else None
+    return h.hexdigest(), (str(ct) if ct else getattr(r, "content_type", None))
 
 
 MOJIBAKE = re.compile("[\u00c2-\u00c5\u00c9\u00ce\u00d0\u00d1][\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]")
@@ -576,6 +611,7 @@ def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = N
     """One library fetch by id, whatever its mode (the host-side MCP tool and the CLI share this)."""
     e = find_entry(entry_id)
     d = e.get("delivery") or {}
+    variant, level = normalise_variant(e, variant, level)
     if d.get("route"):                                   # 5.22.0 (run day 6, items 16, 19; run day 3, item 7): a large open file's own route
         return fetch_route(e, variant=variant, refresh=refresh, http=http)
     svc = service_route(e)

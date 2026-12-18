@@ -268,6 +268,9 @@
         bDiv.setAttribute("aria-hidden", "true");
         var a = document.getElementById("gm-map");
         a.parentNode.insertBefore(bDiv, a.nextSibling);
+        // 5.25.10 (run day 18, issue 52-12): until the page placed the divider (after the maps loaded) the right map covered the whole
+        // stage, so a picture taken early showed the right layer on both sides; it is clipped at the configured position from the start
+        bDiv.style.clipPath = cmpX != null ? "inset(0 0 0 " + Math.round(cmpX) + "px)" : "inset(0 0 0 " + (100 * (cmp.position == null ? 0.5 : cmp.position)).toFixed(2) + "%)";
         mapB = newMap(bDiv, prepStyle("right"));
         maps.push(mapB);
         E.mapB = mapB;

@@ -209,7 +209,11 @@ def license_gate(e: dict, req: dict) -> tuple[list[str], list[str]]:
         prov = la.required(e)["provider"]
         if ack is None:
             reasons.append(f"license_class={lc}; {prov}'s licence is not acknowledged yet: ask the person with the licence pop-up "
-                           f"(licence_acknowledge entry_id={e.get('id')}) whether they hold it and for which uses")
+                           f"(licence_acknowledge entry_id={e.get('id')}) whether they hold it and for which uses. "
+                           # 5.25.10 (run day 18, issue 52-7): an answer given on the person's computer is kept there; a job in another
+                           # workspace reads it from its own folder
+                           f"If it was answered on another computer, copy licences/{e.get('id')}.yaml from its .geo-mapping folder into "
+                           "this project's .geo-mapping/licences/")
             return reasons, cautions
         lic = la.effective(lic, ack)
         cautions.append(f"Licensed by {prov}: you acknowledged on {ack.get('acknowledged_on')} that your licence covers "

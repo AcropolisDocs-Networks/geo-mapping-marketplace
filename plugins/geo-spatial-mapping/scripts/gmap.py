@@ -968,7 +968,8 @@ def cmd_sources(a) -> int:
             L += ["", f"Need: {n['asked_as']}  (not a theme of the library)" + (f"  taken: {n['chosen']}" if n.get("chosen") else "")]
             L += catalog_lines(job, n, {})
             continue
-        s = themes.show(n.get("of") or n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1)
+        s = themes.show(n.get("of") or n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1,
+                        asked=n.get("asked_as"))
         s["candidates"] = rank_candidates(job, s["candidates"], n)  # 5.20.0 (audit A6): best first, the first one the default
         if a.count:                                       # 5.20.0 (run day 2, item 4): every candidate, counted or said why not
             for c in s["candidates"]:
@@ -1010,14 +1011,23 @@ def cmd_sources(a) -> int:
         if a.search:
             L += catalog_lines(job, n, s)
     idoc = policy.intent_doc(job["brief"]["intent"])
-    have = {n["theme"] for n in job["needs"]} | {e["theme"] for e in job.get("enrich") or [] if e.get("answer")}
-    more = [t for t in idoc.get("enrich") or [] if t not in have][:5]
+    have = {n["theme"] for n in job["needs"]}
+    answered_ = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")}
+    # 5.25.10 (run day 18, issue 53-11): the five offers are the intent's first five the job does not need; answered ones are left out after
+    # the cut, not before it, so declining them no longer brought the next offers (places-names) up and blocked compose again
+    more = [t for t in [t for t in idoc.get("enrich") or [] if t not in have][:5] if t not in answered_]
     if more:
         L += ["", "Also available here (accept or decline each; declining is fine, silence is not)"]
         for t in more:
             s = themes.show(t, geo, aud, tdoc)
             if not any(e["theme"] == t for e in job["enrich"]):
                 job["enrich"].append({"theme": t, "answer": None, "sources": len(s["candidates"])})
+                blanket = job.get("offers_answer") or {}
+                if blanket.get("answer") == "declined":
+                    # 5.25.10 (run day 18, issue 53-11): `need decline offers` answers the offers that come up later too, with its reason
+                    job["enrich"][-1].update(answer="declined", why=blanket.get("why"))
+                    L.append(f"  {t}: {s['says']}: declined with the earlier offers ({blanket.get('why')})")
+                    continue
             L.append(f"  {t}: {s['says']} ({len(s['candidates'])} source(s) here)   gmap.py need add {t}  |  gmap.py need decline {t} --why \"...\"")
         if len(more) > 1:
             L.append(f"  (several at once: gmap.py need add {' '.join(more[:2])}  |  gmap.py need decline offers --why \"...\" answers every line here)")
@@ -1359,12 +1369,24 @@ def cmd_choose(a) -> int:
         # sheet is made here, ranked as the sheet ranks it, and the source is taken from it with the others in view
         import themes
         sh = themes.show(n.get("of") or n["theme"], job.get("geography"), job["brief"].get("audience"), themes.load(),
-                         all_places=len(job_countries(job)) > 1)
+                         all_places=len(job_countries(job)) > 1, asked=n.get("asked_as"))
         cands = n["candidates"] = rank_candidates(job, sh["candidates"], n)
         n["compare"] = sh["compare"]
     if cands is None:
         raise JobError("run gmap.py sources first: a source is taken from the sheet, with the others in view")
     c = next((x for x in cands if x["id"] == a.entry or x["id"] == "ref." + a.entry), None)
+    if c is None and n.get("theme"):
+        # 5.25.10 (run day 18, issue 52-3): a worldwide entry that `sources --all` listed was refused when the sheet had been made
+        # without --all; the wider sheet is read here and the entry joins this need's sheet, ranked as the sheet ranks it
+        import themes
+        try:
+            wide = themes.show(n.get("of") or n["theme"], job.get("geography"), job["brief"].get("audience"), themes.load(), all_places=True)
+            extra = [x for x in wide["candidates"] if x["id"] in (a.entry, "ref." + a.entry) and x["id"] not in {y["id"] for y in cands}]
+        except Exception:  # noqa: BLE001 - the plain refusal below says what the sheet holds
+            extra = []
+        if extra:
+            cands = n["candidates"] = rank_candidates(job, list(cands) + extra, n)
+            c = next((x for x in cands if x["id"] == extra[0]["id"]), None)
     if c is None:
         raise JobError(f"'{a.entry}' is not on the sheet for {n['theme']} (the sheet: {', '.join(x['id'] for x in cands) or 'empty'})")
     if not c["audience_ok"]:
@@ -1397,7 +1419,8 @@ def cmd_need(a) -> int:
         answered = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")} | {n["theme"] for n in job["needs"]}
         idoc = policy.intent_doc(job["brief"]["intent"]) or {}
         themes_ = list(dict.fromkeys([e["theme"] for e in job.get("enrich") or [] if not e.get("answer")]
-                                     + [t for t in (idoc.get("enrich") or [])[:5] if t not in answered]))   # before sources, the intent's offers
+                                     + [t for t in [t for t in idoc.get("enrich") or [] if t not in {n["theme"] for n in job["needs"]}][:5]
+                                        if t not in answered]))   # before sources, the intent's offers (the five `sources` shows)
         if not themes_:
             out(["no 'also available here' line is waiting for an answer"])
             return gc.EXIT_OK
@@ -1415,7 +1438,9 @@ def cmd_need(a) -> int:
         left = [e for e in job.get("enrich") or [] if not e.get("answer") and e["theme"] in themes_]
         for e in left:
             e.update(answer="declined" if a.op == "decline" else "accepted", **({"why": a.why.strip()} if a.op == "decline" and a.why else {}))
-        if left:
+        if a.op == "decline" and a.why:
+            job["offers_answer"] = {"answer": "declined", "why": a.why.strip()}
+        if left or a.op == "decline":
             save(job)
     return gc.EXIT_OK
 
@@ -2030,6 +2055,13 @@ def _record_fits(rec: dict, e: dict) -> bool:
     dl = e.get("delivery") or {}
     if rec.get("profile") and dl.get("profile") and str(rec["profile"]) == str(dl["profile"]):
         return True
+    # 5.25.10 (run day 18, 52-10): a capture of the entry's own service layer (IGN ADMIN EXPRESS read with ogc_fetch_features) is the entry's
+    # data: its licence is the entry's (Licence Ouverte 2.0), not the service's access-constraints text
+    url = str((e.get("source") or {}).get("url") or "")
+    if rec.get("host") and rec.get("layer") and url:
+        import urllib.parse as up
+        if (up.urlsplit(url).hostname or "").lower() == str(rec["host"]).lower() and str(rec["layer"]).lower() in url.lower():
+            return True
     return licences.same_terms(licences.classify(rec.get("license")), licences.for_entry(e.get("license")))
 
 
@@ -2154,8 +2186,18 @@ def cmd_data(a) -> int:
         import geo_analyze
         params = {}
         for kv in a.param or []:
+            if kv.strip().startswith("{"):
+                # 5.25.10 (run day 18, issue 52-6): --param '{"by": "GID_2", "agg": {"GID_5": "count"}}' gives the op's parameters at once
+                try:
+                    obj = json.loads(kv)
+                except ValueError as ex:
+                    raise JobError(f"--param holds JSON that does not read: {ex}") from None
+                if not isinstance(obj, dict):
+                    raise JobError("--param JSON is an object of the op's parameters")
+                params.update(obj)
+                continue
             if "=" not in kv:
-                raise JobError(f"--param is key=value (got {kv})")
+                raise JobError(f"--param is key=value or a JSON object (got {kv})")
             k, v = kv.split("=", 1)
             # 5.25.2 (run 15, i044.5): heights.a_m=30 is the op's heights: {a_m: 30}; it was kept as a key "heights.a_m" and ignored
             *head, last = k.strip().split(".")
@@ -3567,7 +3609,10 @@ def cmd_set(a) -> int:
         if target is None:
             raise JobError(f"no layer '{a.layer}' (layers: {', '.join(ly.get('id') for ly in spec.get('layers') or [])})")
     for kv in a.pairs:
-        if getattr(a, "unset", False):
+        # 5.25.10 (run day 18, issues 52-20 and 53-10): `set highlight=null` and `set webmap.compare=null` were refused or written as text;
+        # a null value takes the key out, as --unset does
+        nulled = "=" in kv and kv.split("=", 1)[1].strip().lower() in ("null", "none", "~")
+        if getattr(a, "unset", False) or nulled:
             # 5.23.2 (run day 9, item 27): a key written by mistake could not be taken out ({"__delete__": true} was written as a value)
             key = kv.split("=", 1)[0].strip()
             if _unset_path(target, key):
@@ -5176,6 +5221,12 @@ def cmd_grade(a) -> int:
             run["first_read"] = v["first_read"]
             L.append(f"First graded read: Effectiveness {v['first_read']['effectiveness']}, Craft {v['first_read']['craft']}. {v['why']}.")
         L += ["", f"Reads to make. Each by a NEW agent, given exactly this and nothing else (never answer one yourself, never say what the {words} is about):"]
+        for p in v["pending"]:
+            # 5.25.10 (run day 18, issue 52-15): the static map's reads/ folder was missing, so the reading agent had to make it first
+            try:
+                Path(p["answer"]).parent.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         for p in v["pending"][:3]:
             L.append(f'  {p["read"]}: "Read the file {p["prompt"]} and follow its instructions exactly. Do nothing else."')
             L.append(f'     then: gmap.py grade{ofs} --save {p["read"]} --answer "{p["answer"]}"')
@@ -6011,13 +6062,15 @@ def parser() -> argparse.ArgumentParser:
     d.add_argument("--source")
     d.add_argument("--license")
     d.add_argument("--op", dest="do")
-    d.add_argument("--in", dest="src_many", nargs="+")
+    # 5.25.10 (run day 18, 54-11): a repeated --in/--out/--sidecar adds to the list (a second --out had replaced the first, and the step
+    # script failed on a missing output path)
+    d.add_argument("--in", dest="src_many", nargs="+", action="extend")
     d.add_argument("--other")
     d.add_argument("--other-layer")
-    d.add_argument("--out", dest="out_many", nargs="+", help="FILE[:role] ... (a step's drawn outputs; role: points, lines, polygons, raster, ...)")
-    d.add_argument("--sidecar", nargs="+", help="a step's outputs that are not drawn (stats JSON, CSV)")
-    d.add_argument("--out-source", nargs="+", help="each --out file's own source, in order (else the step's --source)")
-    d.add_argument("--out-license", nargs="+", help="each --out file's own licence, in order")
+    d.add_argument("--out", dest="out_many", nargs="+", action="extend", help="FILE[:role] ... (a step's drawn outputs; role: points, lines, polygons, raster, ...)")
+    d.add_argument("--sidecar", nargs="+", action="extend", help="a step's outputs that are not drawn (stats JSON, CSV)")
+    d.add_argument("--out-source", nargs="+", action="extend", help="each --out file's own source, in order (else the step's --source)")
+    d.add_argument("--out-license", nargs="+", action="extend", help="each --out file's own licence, in order")
     d.add_argument("--param", action="append")
     d.add_argument("--script")
     d.add_argument("--no-strict", action="store_true")

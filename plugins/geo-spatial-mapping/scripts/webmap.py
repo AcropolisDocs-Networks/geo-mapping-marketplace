@@ -788,6 +788,13 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
                         continue
             m = mapping(g)
             feats.append({"type": "Feature", "properties": {}, "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], nd)}})
+        if name == "states":
+            # 5.25.10 (run day 18, issue 54-13): a page of Whistler lies inside the US-shaped box, so the US states and the Census credit
+            # came onto a Canadian page; the states are drawn (and credited) only when one of them reaches the map
+            from shapely.geometry import box as _box
+            view = _box(*wgs)
+            if not any(g is not None and not g.is_empty and g.intersects(view) for g in gdf.geometry):
+                continue
         cid = f"base-{name}"
         defs.append({"id": cid, "style": style})
         cols[cid] = {"type": "FeatureCollection", "features": feats}
@@ -2859,7 +2866,9 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
         pos = max(5.0, min(95.0, 100 * compare_cfg["position"]))
         extra_ui += (f'<div id="gm-compare" role="separator" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pos:.0f}" style="left:{pos:.2f}%">'
                      f'<button type="button" aria-label="Drag, or use the arrow keys, to move the divider. Left: {esc(compare_cfg["leftLabel"])}. Right: {esc(compare_cfg["rightLabel"])}">&#8249;&#8250;</button></div>\n'
-                     f'<p class="gm-cmp-tag" id="gm-cmp-tag-l">{esc(compare_cfg["leftLabel"])}</p><p class="gm-cmp-tag" id="gm-cmp-tag-r">{esc(compare_cfg["rightLabel"])}</p>\n')
+                     # 5.25.10 (run day 18, issue 52-12): the tags start beside the divider where it is, not at the middle of the map
+                     f'<p class="gm-cmp-tag" id="gm-cmp-tag-l" style="right:calc({100 - pos:.2f}% + 8px)">{esc(compare_cfg["leftLabel"])}</p>'
+                     f'<p class="gm-cmp-tag" id="gm-cmp-tag-r" style="left:calc({pos:.2f}% + 8px)">{esc(compare_cfg["rightLabel"])}</p>\n')
     # 5.24.0 (spec one-contract W6; audit PAR-01, PAR-15): the banner's classes, its text and its colour are confidentiality.py's, the
     # same as on the print map (the default text stood here, in map_render and in qgis_layout)
     banner_, need_banner, banner_off = cfd.banner_state(plan, els, t)

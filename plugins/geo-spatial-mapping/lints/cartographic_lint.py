@@ -686,7 +686,8 @@ def check_048(plan) -> list[dict]:
             near = [c for c in cs if cl.cvd_min_delta_e(color, c) < DISTINCT_DELTA_E]
             if len(near) >= max(1, RASTER_HUE_SHARE * len(cs)):
                 alt = brand_alternative(plan.tokens, cs)
-                hint = (f"give '{l.id}' {alt[0]} ({alt[1]}), which stays apart from the raster's colours" if alt
+                # 5.25.10 (run day 18, 54-15): the hint names the key that takes the colour (style: and color: were tried and ignored)
+                hint = (f"give '{l.id}' {alt[0]} ({alt[1]}), which stays apart from the raster's colours: gmap.py set symbol.color={alt[0]} --layer {l.id}" if alt
                         else "give it a colour of another hue, or a dark casing (symbol.stroke)")
                 out.append(finding("MAP-CART-048", "WARN", f"layer '{l.id}' ({color}) is drawn over raster '{r.id}' in colours too close to its own "
                                    f"({len(near)} of {len(cs)} within delta E {DISTINCT_DELTA_E:g}): it is lost on the raster; " + hint, [l.id, r.id]))

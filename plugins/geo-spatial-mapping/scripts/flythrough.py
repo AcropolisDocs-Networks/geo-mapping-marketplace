@@ -598,23 +598,33 @@ LEGEND_MAX_ROWS = 6
 def legend_rows(cfg: dict) -> list[tuple[str, str]]:
     """5.25.7 (run 16, item 48.24): the page's key as (label, colour) rows for the video, which hides the page's panels when it captures
     (a flythrough had no key at all). The first LEGEND_MAX_ROWS entries of the page's legend blocks; a ramp gives its two ends."""
-    rows: list[tuple[str, str]] = []
+    blocks: list[list[tuple[str, str]]] = []
     for b in (cfg or {}).get("legend") or []:
         if not isinstance(b, dict):
             continue
+        rows: list[tuple[str, str]] = []
         if b.get("kind") == "ramp":
             st = [x for x in b.get("stops") or [] if isinstance(x, str)]
             if st:
                 rows.append((str(b.get("title") or "low") + " (low)", st[0]))
                 rows.append((str(b.get("title") or "high") + " (high)", st[-1]))
-            continue
-        for it in b.get("items") or []:
-            col = it.get("fill") if it.get("fill") not in (None, "none") else it.get("stroke")
-            lab = it.get("label") or b.get("title")
-            if isinstance(col, str) and col.startswith("#") and lab:
-                rows.append((str(lab), col))
+        else:
+            for it in b.get("items") or []:
+                col = it.get("fill") if it.get("fill") not in (None, "none") else it.get("stroke")
+                lab = it.get("label") or b.get("title")
+                if isinstance(col, str) and col.startswith("#") and lab:
+                    rows.append((str(lab), col))
+        if rows:
+            blocks.append(rows)
+    # 5.25.10 (run day 18, issue 54-24): five slope classes and the peaks filled the six rows and the lifts were left out of the key; when
+    # the rows do not fit, a block of classes keeps its two ends, so every layer keeps a row
+    while sum(len(r) for r in blocks) > LEGEND_MAX_ROWS:
+        big = max(range(len(blocks)), key=lambda i: len(blocks[i]), default=None)
+        if big is None or len(blocks[big]) <= 2:
+            break
+        blocks[big] = [blocks[big][0], blocks[big][-1]]
     out: list[tuple[str, str]] = []
-    for r in rows:
+    for r in (x for rows in blocks for x in rows):
         if r not in out:
             out.append(r)
     return out[:LEGEND_MAX_ROWS]
@@ -1241,6 +1251,16 @@ def main(argv=None) -> int:
     except FlyError as ex:
         print(f"flythrough: {ex}", file=sys.stderr)
         return ex.code
+    if a.warmup:
+        # 5.25.10 (run day 18, issue 54-25): the warm-up said only "Nothing was made"; it reports the frames and the seconds a frame takes
+        est = rep.get("estimate") or plan(int(rep.get("frames") or 0), rep.get("sec_per_frame"))
+        spf = est.get("sec_per_frame")
+        print(f"warm-up: {int(rep.get('done') or 0)} "
+              f"frame(s) drawn; the video has {est['frames']} frames"
+              + (f", about {spf:.1f} s a frame here: about {max(1, round(est['est_seconds'] / 60))} minute(s) in all" if spf else
+                 ", and the seconds a frame takes could not be measured")
+              + f" ({rep.get('gl') or 'auto'} GL). Nothing was written: run again without --warmup to make the video.")
+        return gc.EXIT_OK if rep.get("ok", True) else gc.EXIT_LINT
     made.say(rep, rep.get("_record"), digest=a.digest)
     return gc.EXIT_OK if rep.get("ok") else gc.EXIT_LINT
 

@@ -168,6 +168,9 @@ def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
         "method_note": _text(pv.get("method_note") or d.get("method_note"), 300),     # 5.24.2 (run 10, item 30.9): a fetch's caveat
         "record": str(record) if record else None,
         "shape": shape,
+        # 5.25.10 (run day 18, 52-10): where a capture read from, so a capture of a library entry's own service is recorded as that entry
+        "host": host if host and host != "withheld" else None,
+        "layer": _text((d.get("request") or {}).get("layer") if isinstance(d.get("request"), dict) else None, 200),
     }
     if out["sha256"] and not re.fullmatch(r"[0-9a-f]{64}", out["sha256"]):
         out["sha256"] = None

@@ -613,9 +613,9 @@ entries:
   file: entries/data/ref.context.world.building.overture.yaml
   type: context
   status: active
-  rev: 3
+  rev: 4
   tags_digest: 93a248390d74
-  entry_digest: 28f99371c8bf
+  entry_digest: 4fe9a972bd17
 - id: ref.context.world.coastline.ne110
   file: entries/data/ref.context.world.coastline.ne110.yaml
   type: context

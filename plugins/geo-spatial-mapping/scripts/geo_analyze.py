@@ -141,11 +141,58 @@ def vertex_hint(op: str, frames: list) -> str | None:
             "first: gmap.py data derive NAME --op simplify --in FILE --param tolerance=25 --param units=m (then this op on its output) runs in seconds")
 
 
+RASTER_OPS = ("slope", "aspect", "hillshade")
+RASTER_SUFFIXES = (".tif", ".tiff", ".vrt")
+
+
+def analyze_raster(op: str, src: str, out: str, *, params: dict | None = None, overwrite: bool = False) -> dict:
+    """5.25.10 (run day 18, issue 54-2): slope, aspect and hillshade of an elevation model, from a GeoTIFF to a GeoTIFF, so slope classes are
+    drawn from a DEM through `gmap.py data derive NAME --op slope --in dem.tif --out slope.tif` (a role: raster layer) and not through a
+    step script of one's own. Parameters: z_factor (1), units (degrees | percent, slope), azimuth (315) and altitude (45), hillshade."""
+    import numpy as np
+    import raster_io
+    rio = raster_io._rasterio()
+    p = dict(params or {})
+    outp = Path(out)
+    if outp.exists() and not overwrite:
+        raise AnalyzeError(f"{outp.name} exists; pass --overwrite to replace it")
+    if Path(src).resolve() == outp.resolve():
+        raise AnalyzeError("the output would overwrite its own source; choose another output path")
+    if outp.suffix.lower() not in (".tif", ".tiff"):
+        raise AnalyzeError(f"the {op} of an elevation model is a raster: give --out a .tif file")
+    with rio.open(src) as ds:
+        dem = ds.read(1, masked=True).astype("float64").filled(np.nan)
+        tr, crs = ds.transform, ds.crs
+        lat = (ds.bounds.top + ds.bounds.bottom) / 2 if raster_io.is_geographic(crs) else raster_io.centre_lat(tr, dem.shape, crs)
+    z = float(p.get("z_factor", 1.0))
+    if op == "slope":
+        units = str(p.get("units", "degrees")).lower()
+        if units not in ("degrees", "percent"):
+            raise AnalyzeError("slope units are degrees or percent")
+        arr = raster_io.slope(dem, tr, z, units, crs=crs, lat=lat)
+        what = f"slope in {units} (Horn)"
+    elif op == "aspect":
+        arr = raster_io.aspect(dem, tr, z, crs=crs, lat=lat)
+        what = "aspect in degrees clockwise from north (flat cells empty)"
+    else:
+        arr = raster_io.hillshade(dem, tr, float(p.get("azimuth", 315.0)), float(p.get("altitude", 45.0)), z, crs=crs, lat=lat)
+        what = "hillshade (0 shadow to 1 lit)"
+    outp.parent.mkdir(parents=True, exist_ok=True)
+    raster_io.write_geotiff(outp, np.ma.masked_invalid(arr).astype("float32"), tr, crs, nodata=-9999.0)
+    ok = np.isfinite(arr)
+    note = (f"{what} of {Path(src).name}: {int(ok.sum()):,} cells"
+            + (f", {float(np.nanmin(arr)):.1f} to {float(np.nanmax(arr)):.1f}" if ok.any() else "") + ".")
+    return {"op": op, "input": str(src), "output": str(outp), "features_in": None, "features_out": None, "notes": [note], "findings": [],
+            "blocked": False, "provenance": {"method_note": f"{what}, worked out from the elevation model cell by cell"}}
+
+
 def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str | None = None, other_layer: str | None = None,
             params: dict | None = None, crs_assume: str | None = None, overwrite: bool = False, strict: bool = True,
             lat_col=None, lon_col=None, wkt_col=None) -> dict:
     """Run one op from files to a file. Returns the report dict (what --report writes)."""
     op = str(op).lower()
+    if op in RASTER_OPS and Path(src).suffix.lower() in RASTER_SUFFIXES:
+        return analyze_raster(op, src, out, params=params, overwrite=overwrite)
     if op not in geo_ops.OPS:
         raise AnalyzeError(f"unknown op '{op}'. Ops: {', '.join(sorted(geo_ops.OPS))}")
     outp = Path(out)

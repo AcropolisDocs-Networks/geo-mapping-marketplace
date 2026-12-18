@@ -1,6 +1,6 @@
 id: ref.context.world.building.overture
 type: context
-rev: 3
+rev: 4
 status: active
 title: Overture Maps buildings (footprints)
 summary: Worldwide building footprints with height and class where known, merged from OpenStreetMap, Microsoft and Google open footprints and other sources,
@@ -50,11 +50,19 @@ distinct_from:
   why: Global South coverage only, CC BY
 crs: EPSG:4326
 delivery:
-  mode: user-supplied
-  format: GeoParquet (S3, read with pyarrow or DuckDB using a bbox filter)
+  mode: fetch
+  format: GeoParquet (S3), read for the map's window by HTTPS range request
+  geometry: polygon
+  window:
+    reader: overture
+    theme: buildings
+    type: building
+    release: 2026-11-18.0
+    cap_mb: 400
+    max_span_deg: 0.6
   note: 'Overture publishes each release as GeoParquet on S3: s3://overturemaps-us-west-2/release/<release>/theme=<theme>/type=<type>/*.parquet (listing
     verified 2026-11-04: releases 2026-09-23.0, 2026-09-23.1, 2026-10-21.0; themes addresses, base, buildings, divisions, places, transportation). Files
-    are 700 to 800 MB each, so read a window, not the files: overture_io.py read --release 2026-10-21.0 --theme buildings --type building --bbox=W,S,E,N
+    are 700 to 800 MB each, so read a window, not the files: overture_io.py read --release 2026-11-18.0 --theme buildings --type building --bbox=W,S,E,N
     --out F.parquet (anonymous HTTPS range requests, no AWS keys; the row groups and features whose bbox MEETS the window, so a long feature that crosses
     its edge is kept). A query of your own must use the overlap test (bbox.xmin <= E AND bbox.xmax >= W AND bbox.ymin <= N AND bbox.ymax >= S): an
     "inside the window" filter dropped 6 of 11 light-rail segments in a Seattle test. Roads are --theme transportation --type segment, piers --theme base --type
@@ -73,11 +81,11 @@ delivery:
   - level
 source:
   publisher: Overture Maps Foundation
-  product: Overture buildings theme, release 2026-10-21.0
-  url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-10-21.0/&delimiter=/
-url_verified_on: '2026-11-04'
+  product: Overture buildings theme, release 2026-11-18.0
+  url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/&delimiter=/
+url_verified_on: '2026-12-18'
 vintage:
-  current: 2026-10-21.0
+  current: 2026-11-18.0
   cadence: monthly
 license:
   class: share-alike
@@ -88,11 +96,11 @@ license:
   note: The buildings theme is ODbL 1.0 because it merges OpenStreetMap buildings (docs.overturemaps.org, read 2026-11-04).
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-04'
-  verify_by: '2027-11-04'
+  reviewed_on: '2026-12-18'
+  verify_by: '2027-12-18'
   check:
     kind: http_get
-    url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-10-21.0/&delimiter=/
+    url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/&delimiter=/
     expect: 200
   changelog:
   - rev: 1
@@ -104,6 +112,10 @@ maintenance:
   - rev: 2
     date: '2026-11-09'
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'
+  - rev: 4
+    date: '2026-12-18'
+    note: 'Run day 18 (53-2): read for the map''s window like the divisions entry (delivery.window, overture_io), not a file the person brings; release
+      2026-11-18.0, which overture_io read for Singapore''s CBD on 2026-12-18 (3,747 footprints).'
 attribution:
   corner: © Overture Maps Foundation
   links:

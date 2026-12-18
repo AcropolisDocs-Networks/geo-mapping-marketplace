@@ -909,7 +909,10 @@ FRAME_CSS = """
 #gm-measure output{font-weight:600;font-variant-numeric:tabular-nums}
 #gm-measure button{height:32px;padding:0 10px;border:1px solid @@line@@;border-radius:var(--gm-r);background:@@panel@@;color:@@label@@;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 #gm-help{position:absolute;z-index:60;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100% - 32px));padding:14px 16px;background:@@panel@@;color:@@label@@;border:1px solid @@line@@;border-radius:8px;box-shadow:0 2px 12px @@frame@@}
-.gm-cmp-tag{top:12px!important}
+/* 5.25.10 (run day 18, issues 52-13 and 52-19): the side tags sat over the basemap notice at the top, and on a phone this top and the phone
+   rule's bottom both held, so each tag stretched into a tall empty panel over the map: they sit under the divider's handle, clear of the
+   notices (top on a desktop, bottom on a phone) */
+.gm-cmp-tag{top:calc(30% + 30px)!important;bottom:auto!important;height:auto}
 .gm-sheet-handle{display:none}
 .gm-brand-sheet{display:none}
 /* tablet: the panel is a drawer over the map */

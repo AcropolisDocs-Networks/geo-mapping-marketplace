@@ -446,6 +446,18 @@ def state_plane_for_extent(minx: float, miny: float, maxx: float, maxy: float) -
     return {"crs": f"EPSG:{hits[0].code}", "epsg": int(hits[0].code), "name": hits[0].name} if hits else None
 
 
+MAX_NATIONAL_TURN_DEG = 5.0
+
+
+def grid_turn_deg(crs: str, lon: float, lat: float) -> float | None:
+    """The angle between grid north and true north (meridian convergence) of a projected CRS at a point, in degrees, or None."""
+    try:
+        from pyproj import Proj
+        return float(Proj(crs).get_factors(lon, lat).meridian_convergence)
+    except Exception:  # noqa: BLE001 - a CRS pyproj cannot measure keeps the old rule
+        return None
+
+
 def _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width):
     """(crs, name, why, equal_area, epsg, alternatives) for the country's preset or Europe's, or None (1.5.0, R3-CRS)."""
     try:
@@ -462,6 +474,11 @@ def _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width):
             return None
         if equal_wanted and not pre["equal_area"] and width > 2 * LOCAL_SPAN_DEG:
             return None                       # a conformal national grid over a whole large country distorts areas: the centred LAEA stays
+        # 5.25.10 (run day 18, 54-1): a whole-country grid far from its central meridian turns a local map (Statistics Canada Lambert drew
+        # Whistler, 31 degrees west of its meridian, turned about 25 degrees); past MAX_NATIONAL_TURN_DEG a local map takes its UTM zone
+        turn = grid_turn_deg(pre["crs"], cx, (miny + maxy) / 2)
+        if not pre["equal_area"] and turn is not None and abs(turn) > MAX_NATIONAL_TURN_DEG and width <= LOCAL_SPAN_DEG:
+            return None
         nm = (gl.country(iso) or {}).get("name", iso)
         why = (f"The window lies inside {nm}, which has a national preset: {pre['name']} ({pre['crs']}), the grid its mapping agency publishes in."
                + (" It is equal-area." if pre["equal_area"] else " It is conformal; over one country the area error stays well under one percent."))

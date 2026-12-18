@@ -86,7 +86,20 @@ themes:
     # 5.20.0 (run day 1, item 2): "municipalities" was not a theme of the library though INEGI municipios is an entry
     words: [boundary, boundaries, border, borders, country, countries, state, states, county, counties, province, provinces, municipality, municipalities,
             municipio, municipios, alcaldia, alcaldias, commune, communes, city limits, admin, admin areas, administrative areas,
-            subdivision, subdivisions, census subdivision, census subdivisions, csd, census division, census divisions, municipalite, municipalites]
+            subdivision, subdivisions, census subdivision, census subdivisions, csd, census division, census divisions, municipalite, municipalites,
+            departement, departements, département, départements, french department, french departments, region, regions, arrondissement,
+            arrondissements, canton, cantons]
+    # 5.25.10 (run day 18, issues 52-1 and 52-2): "departements" and "regions" named no theme (the catalogs offered EPA and FEMA regions), and a
+    # France map's communes were served by nothing on the sheet: GADM was folded away as a worldwide source, and --all made NUTS the first
+    prefer:
+    - words: [commune, communes, municipality, municipalities, municipio, municipios, municipalite, municipalites, arrondissement, arrondissements,
+              canton, cantons, city limits]
+      entries: [boundary.world.admin.gadm41, boundary.world.country.geoboundaries, boundary.world.division.overture, boundary.world.admin.cod-ab,
+                boundary.mx.municipio.*, boundary.ca.csd.*, boundary.us.place.*, boundary.us.cousub.*, boundary.uk.lad.*]
+    - words: [departement, departements, département, départements, french department, french departments]
+      entries: ["boundary.fr.department.*"]
+    - words: [region, regions]
+      entries: ["boundary.fr.region.*", boundary.europe.nuts.gisco2024]
     entries: ["boundary.us.state.*", "boundary.us.county.*", boundary.us.place.cb500k, boundary.us.cousub.tiger, "boundary.ca.*", "boundary.mx.*", "boundary.fr.*", boundary.uk.lad.ons,
               boundary.uk.admin.os-boundary-line, boundary.europe.nuts.gisco2024, "boundary.world.country.*", "boundary.world.state.*", boundary.world.admin.cod-ab, boundary.world.admin.gadm41,
               boundary.world.division.overture, boundary.world.disputed-lines.ne50, boundary.world.disputed-areas.ne50]

@@ -520,7 +520,11 @@ def town_place(text: str, *, fetch: bool = True) -> dict | None:
             if cc and "country_code" in h.columns:
                 h = h[h["country_code"].astype(str).str.upper() == cc]
             if a1 and "admin1_code" in h.columns:
-                h = h[h["admin1_code"].astype(str).str.upper() == a1]
+                h1 = h[h["admin1_code"].astype(str).str.upper() == a1]
+                # 5.25.10 (run day 18, issue 54-3): GeoNames codes a Canadian province by number (British Columbia is 02), so "Whistler,
+                # CA-BC" found no town and fell through to Whistler Mountain, the peak; outside the US a code that matches none is
+                # read as the country alone
+                h = h1 if (len(h1) or cc == "US") else h
             return h
         hit = narrow(g[(names == nm.lower()) | (ascii_ == nm.lower())])
         if not len(hit):

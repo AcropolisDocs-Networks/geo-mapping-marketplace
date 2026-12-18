@@ -411,6 +411,10 @@ def credited(l) -> bool:
     """2.1.0: `provenance: {credit: false}` marks the map maker's own annotation (borough names placed by hand): it keeps its
     record and its methods-page entry, and is left out of the source note. A licence that asks for an attribution still gets it."""
     p = l.provenance or {}
+    # 5.25.10 (run day 18, 52-17): a layer the print leaves off (visible: false) is not on the map, so its source is not on its source line
+    spec = getattr(l, "spec", None) or {}
+    if isinstance(spec, dict) and spec.get("visible", True) is False and getattr(l, "draw", True) is False:
+        return False
     if p.get("credit") is not False:
         return True
     return bool(p.get("attribution")) and str(p.get("license") or "").strip().lower() not in NO_CREDIT_NEEDED

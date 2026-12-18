@@ -3821,6 +3821,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if hit:
                 l.notes.append(f"classification.background: {', '.join(res.labels[i] for i in hit)} drawn in the brand's greys, as ground")
         l.cls, l.colors, l.palette_kind = res, colors, pk
+        if res.nodata and res.kind != "categorical" and colors:
+            _nodata_apart(plan, t, colors, l)
         plan.palette_reports[l.id] = cf.palette_report(colors, t["background"])
         l.notes += res.notes
         if l.class_shapes:
@@ -4435,6 +4437,39 @@ ORDERED_THIN_MIN_K = 4             # 5.25.8 (run 14, item 40.19): from this many
 ORDERED_THIN_DARK_L = 0.22         # ...which runs to this lightness (OKLab L), darker than an area ramp's 0.36
 ORDERED_LINE_MIN_CONTRAST = 1.6     # 5.14.0 (the re-grades: the 0-5 min streets vanished on five maps, HIER-2 and READ-4): a line or point
 #                                    class's lightest step keeps this contrast with the ground
+
+
+NODATA_MIN_DL = 0.06            # 5.25.10: the No data grey at least this far (OKLab lightness) from every class colour and from the ground
+
+
+def _nodata_apart(plan, t: dict, colors: list, l) -> None:
+    """5.25.10 (run day 18, issues 53-4 and 53-14): Singapore's unmeasured buildings were drawn in the brand grey (L 0.80) beside the 'Under 20'
+    class (L 0.82): readers could not tell unmeasured from low, flat or lit in 3D. When the No data grey sits that close to a class, the map's
+    No data takes the neutral tone farthest from every class (and still off the ground), said in the layer's notes."""
+    import colorlib as cl_
+    try:
+        nd = t["no_data"]
+        ls = [cl_.oklab(c)[0] for c in colors if isinstance(c, str)]
+        ground = cl_.oklab(t.get("land") or t["background"])[0]
+        if not ls or min(abs(cl_.oklab(nd)[0] - x) for x in ls) >= NODATA_MIN_DL:
+            return
+        # only the brand's own greys (MAP-BRAND-001: every colour on the map is a token)
+        cands = [x for x in (t.get("neutral_ramp") or []) if isinstance(x, str) and x.startswith("#")]
+        cands += [t[k] for k in ("frame", "legend_frame", "line") if isinstance(t.get(k), str) and str(t.get(k)).startswith("#")]
+        best, score = None, -1.0
+        for c in dict.fromkeys(cands):
+            L = cl_.oklab(c)[0]
+            if abs(L - ground) < NODATA_MIN_DL:
+                continue
+            sc = min(abs(L - x) for x in ls)
+            if sc > score:
+                best, score = c, sc
+        if best is None or score < NODATA_MIN_DL:
+            return
+        t["no_data"] = best
+        l.notes.append(f"No data drawn in the brand grey {best} (the usual {nd} sat beside the class colours)")
+    except Exception:  # noqa: BLE001 - the brand's grey stands
+        return
 
 
 def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: str = "polygon") -> tuple[list[str], str]:
