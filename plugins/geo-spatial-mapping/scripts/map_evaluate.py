@@ -64,6 +64,21 @@ VIDEO_STEP_S = 5.0
 MAX_VIDEO_FRAMES = 24
 MAX_PDF_PAGES = 6
 WEB_SIZES = (("desktop", 1440, 900), ("phone", 390, 844))
+PAGE_SETTLE_MS = 20000      # 5.25.10: the longest a picture of a page waits for the map to finish drawing
+
+
+def page_settle(pg, cap_ms: int = PAGE_SETTLE_MS) -> bool:
+    """5.25.10 (run day 18, issue 54-16): a pitched MapLibre page over terrain was photographed 2.5 s after load, before its point and line
+    layers had drawn: the draft and grade pictures had no peaks, lifts or labels while the flythrough's frames had them. The picture now waits
+    for the page's own idle (every map loaded, still, its tiles in), at most `cap_ms`. True when the page said it was idle."""
+    try:
+        return bool(pg.evaluate(
+"(cap) => new Promise(res => { const t0 = Date.now(); const t = setTimeout(() => res(false), cap);"
+            " const go = () => { const P = window.gmapPage; if (!P || !P.idle) { if (Date.now() - t0 < cap) setTimeout(go, 200); return; }"
+            " try { P.idle(() => { clearTimeout(t); requestAnimationFrame(() => requestAnimationFrame(() => res(true))); }); }"
+            " catch (e) { clearTimeout(t); res(false); } }; go(); })", int(cap_ms)))
+    except Exception:  # noqa: BLE001 - a page that cannot say is photographed as it is
+        return False
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".gif"}
 OUTPUT_EXT = STILL_EXT | VIDEO_EXT | {".svg", ".pdf", ".html", ".htm"}
@@ -1016,12 +1031,14 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
                     pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
                     pg.goto(main.resolve().as_uri(), wait_until="load", timeout=60000)
                     pg.wait_for_timeout(2500)
+                    page_settle(pg)
                     add(Image.open(io.BytesIO(pg.screenshot())), f"{name} {w}x{h}, default view", view=name)
                     btn = pg.query_selector("#gm-collapse") or pg.query_selector("[aria-controls=gm-panel]")
                     if btn:
                         try:
                             btn.click(timeout=3000)
                             pg.wait_for_timeout(800)
+                            page_settle(pg, 8000)
                             add(Image.open(io.BytesIO(pg.screenshot())), f"{name} {w}x{h}, panel toggled", view=name)
                         except Exception:  # noqa: BLE001
                             pass

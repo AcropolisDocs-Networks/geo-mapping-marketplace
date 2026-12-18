@@ -85,7 +85,7 @@ Library: 293 entries (286 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.us.watershed.wbd` | Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map) | US Geological Survey and USDA Natural Resources Conservation Service, each file names its publication date; each read records its own region and date | downloaded on first use | public-domain |  |
 | `ref.context.world.building.google` | Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean) | Google Research, v3 (2023) | downloaded on first use | attribution |  |
 | `ref.context.world.building.microsoft` | Microsoft Global ML Building Footprints | Microsoft, 2026-02-03 | you supply the file | share-alike |  |
-| `ref.context.world.building.overture` | Overture Maps buildings (footprints) | Overture Maps Foundation, 2026-10-21.0 | you supply the file | share-alike |  |
+| `ref.context.world.building.overture` | Overture Maps buildings (footprints) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | share-alike |  |
 | `ref.context.world.coastline.ne110` | World coastline, 110m (Natural Earth) | Natural Earth 4.1.0 | bundled (0.06 MB) | public-domain |  |
 | `ref.context.world.coastline.ne50` | World coastline, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.forest.global-forest-change` | Global Forest Change 2000 to 2024 (Hansen, UMD and GLAD), 30 m | Hansen, Potapov, Moore, Hancher et al., University of Maryland (GLAD), Google, USGS and NASA, 2000 to 2024 (v1.12) | downloaded on first use | attribution |  |

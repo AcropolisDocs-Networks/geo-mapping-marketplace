@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-18
+
+- `ref.context.world.building.overture` rev 4: Run day 18 (53-2): read for the map's window like the divisions entry (delivery.window, overture_io), not a file the person brings; release 2026-11-18.0, which overture_io read for Singapore's CBD on 2026-12-18 (3,747 footprints).
+
 ## 2026-12-17
 
 - `ref.infrastructure.au.facility.national-public-toilet-map` rev 1: Added (5.25.9, run 17 item 51): the CKAN record read on 2026-12-17 (CC BY 3.0 AU, Department of Health, Disability and Ageing); the catalog search had missed it.

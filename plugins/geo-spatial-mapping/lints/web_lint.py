@@ -154,6 +154,10 @@ def external_hosts(text: str) -> set[str]:
     t = re.sub(r"\baccessed (?:\d{4}-\d{2}-\d{2} )?from https?://\S+", " ", t)                                  # user-clicked links (attribution) are navigation, not calls
     t = re.sub(r'"link":\s*"https?://[^"]*"', " ", t)                                  # 0.16.0: a provider logo's link in the config: navigation, not a call
     t = re.sub(r'"href":\s*"https?://[^"]*"', " ", t)                                  # 1.1.0: a credit's links in the config (the corner draws them as <a>)
+    # 5.25.10 (run day 18, 52-9): a licence or source line in the page's config is prose: an address inside it (a WFS's access constraints,
+    # "see https://cartes.gouv.fr/cgu") is words in the About tab, not a host the page calls
+    t = re.sub(r'"(?:license|licence|license_text|source|source_name|attribution|attribution_text|terms|terms_url|note|notes|about|full|corner|citation)"'
+               r':\s*"(?:[^"\\]|\\.)*"', " ", t)
     t = re.sub(r'<script type="application/json" id="gmap-host-manifest">.*?</script>', " ", t, flags=re.S)
     t = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>', " ", t)
     t = re.sub(r'<meta name="[^"]*" content="[^"]*">', " ", t)

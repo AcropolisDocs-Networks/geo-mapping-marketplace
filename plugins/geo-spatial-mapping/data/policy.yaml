@@ -123,7 +123,7 @@ levers:
   map_focus: [extent.mode, extent.bbox, extent.padding_pct, focus]
   context_pack: [context.preset, context.on, names.on]          # 5.24.3 (i036.55): the readers' repair for missing place names
   toponymy: [names.on, names.max, names.exclude]
-  map_look_tiers: [style, context.preset]
+  map_look_tiers: [style, context.preset, layers.raster]   # 5.25.10 (run day 18, 54-23): a raster's opacity over the relief separates data from ground
   tile_treatment: [basemap]
   look_lint: [style]
   label_faces: [labels]

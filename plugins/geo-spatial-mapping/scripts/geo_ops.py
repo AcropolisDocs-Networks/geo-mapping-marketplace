@@ -587,6 +587,17 @@ def op_dissolve(gdf, p: dict, ctx: Ctx) -> OpResult:
         data["features"] = [n]
         out = gpd.GeoDataFrame(data, geometry=[shapely.union_all(gdf.geometry.values)], crs=gdf.crs)
         notes.append(f"All {n} feature(s) merged into one shape" + (f"; {', '.join(f'{c} ({fn})' for c, fn in agg.items())} aggregated" if agg else "") + ".")
+    # 5.25.10 (run day 18, issue 52-6): a counted field kept its own name (GID_5 held the number of communes), so the legend and the popups
+    # named an identifier where a count was meant; a count is named for what it counts
+    counts = [c for c, fn in agg.items() if str(fn).lower() == "count"]
+    ren = {}
+    for c in counts:
+        new = "count" if len(counts) == 1 and "count" not in out.columns else f"{c}_count"
+        if new not in out.columns:
+            ren[c] = new
+    if ren:
+        out = out.rename(columns=ren)
+        notes.append("Counts are named for what they count: " + ", ".join(f"{k} counted is `{v}`" for k, v in ren.items()) + ".")
     return OpResult(out, notes, [], _prov("dissolve", p, n, len(out), None))
 
 

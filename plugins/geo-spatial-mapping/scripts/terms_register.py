@@ -329,6 +329,11 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
             if carried and "redistribution" in acked:
                 ob("no redistribution", "the data may not be passed on without the publisher's licence", "met",
                    note=f"your own licence covers passing the data on (acknowledged on {lic['acknowledged'].get('acknowledged_on')})")
+            elif carried and audience == "internal":
+                # 5.25.10 (run day 18, issue 52-14): an internal page stays inside the organisation, so its data is not passed on;
+                # the term is met, recorded, and raises nothing (as MAP-LIC-016 does for share-alike)
+                ob("no redistribution", "the data may not be passed on outside the organisation", "met",
+                   note="this deliverable carries the data, for an internal audience only; giving it to anyone outside needs the publisher's licence")
             else:
                 ob("no redistribution", "the data may not be passed on", "not met" if carried else "met",
                    note="drawn only, never carried as data" if not carried else "this deliverable carries the data")

@@ -154,7 +154,7 @@ def candidate(e: dict, audience: str | None = None) -> dict:
 
 
 def show(name: str, geography: str | None = None, audience: str | None = None, doc: dict | None = None, entries: list[dict] | None = None,
-         all_places: bool = False) -> dict:
+         all_places: bool = False, asked: str | None = None) -> dict:
     doc = doc or load()
     th = (doc.get("themes") or {}).get(name)
     if th is None:
@@ -169,8 +169,13 @@ def show(name: str, geography: str | None = None, audience: str | None = None, d
         g0 = geography.lower()
         own = [e for e in cov if any(g == g0 or g0.startswith(g + "-") for g in (str(x).lower() for x in ((e.get("tags") or {}).get("geography") or [])))]
         if own:
-            folded = [str(e["id"]) for e in cov if e not in own]
-            cov = own
+            # 5.25.10 (run day 18, issue 52-1): the need's words name a kind the place's own sources do not hold (French communes:
+            # IGN has departments and regions only), so the worldwide sources of that kind stay on the sheet
+            pref = prefer_for(name, asked, doc=doc) if asked else []
+            keep = ([e for e in cov if e not in own and _preferred(str(e["id"]), pref)]
+                    if pref and not any(_preferred(str(e["id"]), pref) for e in own) else [])
+            folded = [str(e["id"]) for e in cov if e not in own and e not in keep]
+            cov = own + keep
     here = [candidate(e, audience) for e in cov]
     return {"theme": name, "says": th.get("says"), "compare": bool(th.get("compare")), "note": th.get("note"), "gap": th.get("gap"),
             "geography": geography, "candidates": here, "elsewhere": len(mem) - len(here) - len(folded), "folded": folded,

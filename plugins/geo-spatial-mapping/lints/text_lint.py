@@ -439,6 +439,9 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             out.append(_f("MAP-TEXT-006", "WARN", f"the subtitle repeats {', '.join(repr(w) for w in shared[:3])} from the title", s,
                           f"drop {shared[0]!r} from the subtitle, or say the next thing instead", "subtitle"))
         nar = [n.strip() for n in NARRATION if n in f" {s.lower()} "]
+        # 5.25.10 (run day 18, 54-19): "over 21°" and "over 150 m" are a quantity, not a layer drawn over another
+        if "over" in nar and not re.search(r"\bover\s+(?![\d\u2212\-~≈])", s.lower()):
+            nar.remove("over")
         if nar:
             out.append(_f("MAP-TEXT-007", "WARN", f"the subtitle narrates the drawing ({', '.join(repr(n) for n in nar[:2])})", s,
                           "say what the colour or size measures, or leave the subtitle off; the legend shows the layers", "subtitle"))

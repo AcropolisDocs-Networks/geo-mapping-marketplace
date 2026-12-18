@@ -50,6 +50,8 @@ the classify-and-color rules apply (round breaks, at most seven classes, the leg
 
 - `hillshade(dem, transform, azimuth=315, altitude=45, z_factor=1, multidirectional=False, crs=...)`: Horn's method, 0 to 1. Pass `crs` so a DEM in degrees or Web Mercator has its cells converted to metres (otherwise a degree grid shades like a cliff). `multidirectional` blends four lights (the GDAL weights) for a softer background.
 - `slope` (degrees or percent) and `aspect` (degrees clockwise from north, nan where flat).
+- On the road (5.25.10): `gmap.py data derive slope --op slope --in dem.tif --out slope.tif` (also `--op aspect`, `--op hillshade`;
+  `--param units=percent`, `z_factor`, `azimuth`, `altitude`) writes the GeoTIFF and records it; draw it as a `role: raster` layer with classes.
 - `contours(dem, transform, crs, interval=50)`: contourpy lines with `elevation`, `index` (every fifth level from zero, drawn heavier) and `length`; they stop at nodata. Over 2,000 levels is refused: pick a larger interval.
 
 ## The terrain and population sources

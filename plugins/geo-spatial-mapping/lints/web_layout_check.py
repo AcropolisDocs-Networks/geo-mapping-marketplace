@@ -198,6 +198,12 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                 pg.goto(page.as_uri())
                 pg.wait_for_selector("#gm-root.gm-ready", timeout=timeout_ms)
                 pg.wait_for_timeout(800)
+                try:                                     # 5.25.10 (run day 18, issue 54-16): the map drawn whole before it is photographed
+                    pg.evaluate("(cap) => new Promise(res => { const P = window.gmapPage; if (!P || !P.idle) return res(false);"
+                                " const t = setTimeout(() => res(false), cap); try { P.idle(() => { clearTimeout(t); res(true); }); }"
+                                " catch (e) { clearTimeout(t); res(false); } })", min(int(timeout_ms), 15000))
+                except Exception:  # noqa: BLE001 - measured as it stands
+                    pass
                 states = []
 
                 def snap(state):

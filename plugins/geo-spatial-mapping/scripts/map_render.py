@@ -3658,7 +3658,9 @@ def name_key(text) -> str:
 
 
 PLACE_SUFFIXES = {"terminal", "ferry", "station", "stop", "dock", "pier", "port", "harbor", "harbour", "landing", "transit", "center", "centre",
-                  "downtown", "city", "town", "wsf", "ferries", "and", "the", "of"}
+                  "downtown", "city", "town", "wsf", "ferries", "and", "the", "of",
+                  # 5.25.10 (run day 18, issue 53-17): a district's own label ("Bayfront Subzone") names the place under it ("Bayfront")
+                  "subzone", "zone", "planning", "area", "district", "ward", "quarter", "neighbourhood", "neighborhood", "borough", "precinct"}
 
 
 def says_place(label_key: str, place_key: str) -> bool:
@@ -5592,7 +5594,13 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
                 cg = mine.geometry.buffer(bf).union_all().buffer(-bf)     # units simplified apart leave slivers between them: closed first
                 import shapely as _shp                  # 1.10.0: unit by unit (a reprojected unit can be invalid, and merging the whole table then fails)
                 land = float(_shp.area(_shp.intersection(_shp.make_valid(np.asarray(a1.geometry.values, dtype=object)), wpoly)).sum())
-                if land > 0 and wpoly.intersection(cg).area / land >= INSET_STATE_IN and wpoly.area / max(cg.area, 1e-9) < INSET_STATE_SHARE:
+                # 5.25.10 (run day 18, issue 53-13): a 3 km window of Singapore's reclaimed waterfront had 91% of its land inside the
+                # simplified country outline, so the locator named nothing; a window whose land lies in no other country is inside this one
+                others = a1[(a1["iso_a2"] != iso) & a1.geometry.intersects(wpoly)] if "iso_a2" in a1.columns else a1.iloc[0:0]
+                foreign = float(_shp.area(_shp.intersection(_shp.make_valid(np.asarray(others.geometry.values, dtype=object)), wpoly)).sum()) if len(others) else 0.0
+                inside = wpoly.intersection(cg).area / land >= INSET_STATE_IN if land > 0 else False
+                inside = inside or (land > 0 and foreign / land < 1 - INSET_STATE_IN and wpoly.intersection(cg).area > 0)
+                if land > 0 and inside and wpoly.area / max(cg.area, 1e-9) < INSET_STATE_SHARE:
                     nm = mp.country_name(iso, mp.names_config(plan.spec))      # 5.22.0: in its own script under names.script: local
                     state = {"name": nm, "geometry": cg, "bounds": tuple(float(v) for v in cg.bounds), "iso": iso, "col": "iso_a2", "value": iso,
                              "country": True}
