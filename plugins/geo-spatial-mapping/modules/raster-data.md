@@ -39,6 +39,8 @@ brand's sequential ramp for a magnitude (elevation tint, population density), th
 (a delta grid), two neutrals for a hillshade. Nothing in the engine knows a colour. Continuous: vmin to vmax (the 2nd and 98th percentile
 when not given, so one outlier cannot flatten the picture) with five legend stops. Classed: ascending break values, one legend row per class;
 the classify-and-color rules apply (round breaks, at most seven classes, the legend states the unit).
+`raster.edge` (5.25.11): `auto` fades the picture where its data ends inside the frame and at a web page picture's own edge; `fade` also
+fades every nodata edge; `hard` keeps the straight cut.
 
 ## Statistics and zonal
 
@@ -52,6 +54,9 @@ the classify-and-color rules apply (round breaks, at most seven classes, the leg
 - `slope` (degrees or percent) and `aspect` (degrees clockwise from north, nan where flat).
 - On the road (5.25.10): `gmap.py data derive slope --op slope --in dem.tif --out slope.tif` (also `--op aspect`, `--op hillshade`;
   `--param units=percent`, `z_factor`, `azimuth`, `altitude`) writes the GeoTIFF and records it; draw it as a `role: raster` layer with classes.
+- Band arithmetic and anomalies (5.25.11): `data derive anom --op anomaly --in era5_dec.tif --out anom.tif --param band=35 --param baseline=1-30`
+  (one band minus the mean of the baseline bands; `--other base.tif` takes a baseline raster instead), and `--op calc --param expr="a - b"`
+  (`a` the first raster's band, `b` the `--other` raster's, `b1`...`bN` every band; abs, sqrt, log, exp, minimum, maximum, where).
 - `contours(dem, transform, crs, interval=50)`: contourpy lines with `elevation`, `index` (every fifth level from zero, drawn heavier) and `length`; they stop at nodata. Over 2,000 levels is refused: pick a larger interval.
 
 ## The terrain and population sources

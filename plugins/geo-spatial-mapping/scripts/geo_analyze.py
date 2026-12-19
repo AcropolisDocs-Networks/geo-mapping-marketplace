@@ -141,11 +141,106 @@ def vertex_hint(op: str, frames: list) -> str | None:
             "first: gmap.py data derive NAME --op simplify --in FILE --param tolerance=25 --param units=m (then this op on its output) runs in seconds")
 
 
-RASTER_OPS = ("slope", "aspect", "hillshade")
+RASTER_OPS = ("slope", "aspect", "hillshade", "calc", "anomaly")
 RASTER_SUFFIXES = (".tif", ".tiff", ".vrt")
 
 
-def analyze_raster(op: str, src: str, out: str, *, params: dict | None = None, overwrite: bool = False) -> dict:
+def _bands(spec, n: int) -> list[int]:
+    """'1-30', '1,3,5', 7 or [1, 2] as 1-based band numbers, each checked against the stack's n bands."""
+    out: list[int] = []
+    items = spec if isinstance(spec, list) else str(spec).replace(" ", "").split(",")
+    for it in items:
+        t = str(it)
+        if "-" in t[1:]:
+            lo, hi = t.split("-", 1)
+            out += list(range(int(lo), int(hi) + 1))
+        elif t:
+            out.append(int(t))
+    bad = [b for b in out if b < 1 or b > n]
+    if not out or bad:
+        raise AnalyzeError(f"bands {spec!r}: the raster has bands 1 to {n}" + (f"; {bad[:3]} are outside" if bad else ""))
+    return out
+
+
+CALC_FUNCS = ("abs", "sqrt", "log", "exp", "minimum", "maximum", "where")
+
+
+def _calc(expr: str, names: dict):
+    """A band expression on whole arrays: names a, b (and b1, b2 ... of the first raster), numbers, + - * / ** and the functions of
+    CALC_FUNCS. Anything else (attributes, calls of other names, subscripts) is refused before it runs."""
+    import ast
+    import numpy as np
+    tree = ast.parse(str(expr), mode="eval")
+    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call, ast.Compare, ast.Add, ast.Sub, ast.Mult,
+          ast.Div, ast.Pow, ast.USub, ast.UAdd, ast.Gt, ast.Lt, ast.GtE, ast.LtE, ast.Eq, ast.NotEq, ast.Mod)
+    for n in ast.walk(tree):
+        if not isinstance(n, ok):
+            raise AnalyzeError(f"calc expression: {type(n).__name__} is not allowed (names, numbers, + - * / ** and {', '.join(CALC_FUNCS)})")
+        if isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in CALC_FUNCS):
+            raise AnalyzeError(f"calc expression: only {', '.join(CALC_FUNCS)} may be called")
+        if isinstance(n, ast.Name) and n.id not in names and n.id not in CALC_FUNCS:
+            raise AnalyzeError(f"calc expression: unknown name '{n.id}' (use {', '.join(sorted(names)[:6])} ...)")
+    env = {f: getattr(np, f) for f in CALC_FUNCS}
+    env.update(names)
+    with np.errstate(all="ignore"):
+        # every node was checked against the list above, and no builtins are reachable
+        return np.asarray(eval(compile(tree, "<calc>", "eval"), {"__builtins__": {}}, env), dtype="float64")  # noqa: S307
+
+
+def analyze_raster_calc(op: str, src: str, out: str, *, other: str | None = None, params: dict | None = None) -> dict:
+    """5.25.11 (run 17, issue d): band arithmetic and anomalies on a raster, so an ERA5 anomaly is a data derive and not a step script.
+    calc: params expr ("a - b", "b2 - b1", "where(a > 0, a, 0)"); a is the first raster's band (param band, 1), b the second raster's
+    (--other, param other_band, 1), b1 ... bN every band of the first raster. anomaly: one band (param band, or the last) minus the mean of
+    the baseline bands (param baseline, e.g. "1-30"), or minus --other when a baseline raster is given; the result is in the data's units."""
+    import numpy as np
+    import raster_io
+    rio = raster_io._rasterio()
+    p = dict(params or {})
+    with rio.open(src) as ds:
+        stack = ds.read(masked=True).astype("float64").filled(np.nan)
+        tr, crs, n = ds.transform, ds.crs, ds.count
+    other_arr = None
+    if other:
+        with rio.open(other) as ds2:
+            if ds2.width != stack.shape[2] or ds2.height != stack.shape[1]:
+                raise AnalyzeError(f"{Path(other).name} is {ds2.width} x {ds2.height} cells and {Path(src).name} is {stack.shape[2]} x {stack.shape[1]}: "
+                                   "the two rasters must share one grid (warp one onto the other first)")
+            other_arr = ds2.read(int(p.get("other_band", 1)), masked=True).astype("float64").filled(np.nan)
+    if op == "calc":
+        if not p.get("expr"):
+            raise AnalyzeError('calc needs params expr, e.g. --param \'{"expr": "a - b"}\'')
+        names = {f"b{i + 1}": stack[i] for i in range(n)}
+        names["a"] = stack[_bands(p.get("band", 1), n)[0] - 1]
+        if other_arr is not None:
+            names["b"] = other_arr
+        arr = _calc(p["expr"], names)
+        if arr.shape != stack.shape[1:]:
+            arr = np.broadcast_to(arr, stack.shape[1:]).astype("float64")
+        what = f"band arithmetic {p['expr']}"
+    else:
+        band = _bands(p.get("band", n), n)[0]
+        if other_arr is not None:
+            base, bdesc = other_arr, Path(other).name
+        else:
+            bl = _bands(p.get("baseline", f"1-{max(1, n - 1)}"), n)
+            if band in bl and len(bl) > 1:
+                bl = [b for b in bl if b != band]
+            with np.errstate(all="ignore"):
+                base = np.nanmean(stack[[b - 1 for b in bl]], axis=0)
+            bdesc = f"the mean of bands {bl[0]} to {bl[-1]}" if bl == list(range(bl[0], bl[-1] + 1)) else f"the mean of bands {bl}"
+        arr = stack[band - 1] - base
+        what = f"anomaly: band {band} minus {bdesc}"
+    outp = Path(out)
+    outp.parent.mkdir(parents=True, exist_ok=True)
+    raster_io.write_geotiff(outp, np.ma.masked_invalid(arr).astype("float32"), tr, crs, nodata=-9999.0)
+    ok = np.isfinite(arr)
+    note = (f"{what} of {Path(src).name}: {int(ok.sum()):,} cells"
+            + (f", {float(np.nanmin(arr)):.2f} to {float(np.nanmax(arr)):.2f}" if ok.any() else "") + ".")
+    return {"op": op, "input": str(src), "output": str(outp), "features_in": None, "features_out": None, "notes": [note], "findings": [],
+            "blocked": False, "provenance": {"method_note": f"{what}, worked out cell by cell"}}
+
+
+def analyze_raster(op: str, src: str, out: str, *, params: dict | None = None, overwrite: bool = False, other: str | None = None) -> dict:
     """5.25.10 (run day 18, issue 54-2): slope, aspect and hillshade of an elevation model, from a GeoTIFF to a GeoTIFF, so slope classes are
     drawn from a DEM through `gmap.py data derive NAME --op slope --in dem.tif --out slope.tif` (a role: raster layer) and not through a
     step script of one's own. Parameters: z_factor (1), units (degrees | percent, slope), azimuth (315) and altitude (45), hillshade."""
@@ -160,6 +255,8 @@ def analyze_raster(op: str, src: str, out: str, *, params: dict | None = None, o
         raise AnalyzeError("the output would overwrite its own source; choose another output path")
     if outp.suffix.lower() not in (".tif", ".tiff"):
         raise AnalyzeError(f"the {op} of an elevation model is a raster: give --out a .tif file")
+    if op in ("calc", "anomaly"):
+        return analyze_raster_calc(op, src, out, other=other, params=p)
     with rio.open(src) as ds:
         dem = ds.read(1, masked=True).astype("float64").filled(np.nan)
         tr, crs = ds.transform, ds.crs
@@ -192,7 +289,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
     """Run one op from files to a file. Returns the report dict (what --report writes)."""
     op = str(op).lower()
     if op in RASTER_OPS and Path(src).suffix.lower() in RASTER_SUFFIXES:
-        return analyze_raster(op, src, out, params=params, overwrite=overwrite)
+        return analyze_raster(op, src, out, params=params, overwrite=overwrite, other=other)
     if op not in geo_ops.OPS:
         raise AnalyzeError(f"unknown op '{op}'. Ops: {', '.join(sorted(geo_ops.OPS))}")
     outp = Path(out)

@@ -2535,6 +2535,7 @@ def split_layers(item: dict) -> list[dict]:
 STEP_CONTRACT = ("the step contract: GMAP_STEP_IN, GMAP_STEP_OUT and GMAP_STEP_SIDECAR are each a JSON list of absolute paths, in the order given: "
                  'ins = json.loads(os.environ["GMAP_STEP_IN"]); outs = json.loads(os.environ["GMAP_STEP_OUT"])')
 ROLE_OF = {"point": "points", "line": "lines", "polygon": "polygons", "raster": "raster"}
+BUILDING_WORDS = re.compile(r"\bbuilding(s)?\b|footprints?\b|\.building\b", re.I)
 STEP_ROLES = {"points", "lines", "polygons", "raster", "choropleth", "proportional", "context", "hillshade", "heat"}
 
 
@@ -2686,6 +2687,10 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         if lid in {x["id"] for x in layers}:
             lid = slug(n["theme"], 24).replace("-", "_")
         role_ = roles.get(kind) or ROLE_OF.get(kind) or "points"
+        if kind == "polygon" and role_ == "polygons" and BUILDING_WORDS.search(" ".join(str(x or "") for x in (n.get("theme"), n.get("chosen"), e.get("title")))):
+            # 5.25.11 (run 18, item 53 issue 3): a buildings need was written as role: polygons with the expansion of role: buildings
+            # beside it; it is written as the person would write it
+            role_ = "buildings"
         if role_ == "hillshade" and kind == "raster" and not _is_elevation(n["chosen"]):
             # 5.21.3 (run day 7, item 19): the terrain intent shades its rasters, but a raster that is not an elevation surface (ESA WorldCover's
             # classes, a forest-loss grid) is drawn as itself, under the relief; it was composed as role: hillshade
@@ -3187,7 +3192,7 @@ def _source_of(d: dict, spec_dir: Path) -> dict:
 
 def write_spec(path: Path, spec: dict) -> None:
     import yaml
-    path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
+    path.write_text(yaml.safe_dump(gc.denormalize_roles(spec), sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
 
 
 def cmd_compose(a) -> int:
@@ -3252,7 +3257,7 @@ def cmd_compose(a) -> int:
     filled = provenance_from_job(job, spec, path.resolve().parent)
     if filled:
         import yaml
-        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        path.write_text(yaml.safe_dump(gc.denormalize_roles(spec), sort_keys=False, allow_unicode=True), encoding="utf-8")
         served = list(served) + [f"the provenance the job recorded written into {len(filled)} file layer(s) that had none: {', '.join(filled[:6])}"]
     job["spec"] = str(path.resolve())
     keep_composed(job, path)
@@ -3514,7 +3519,7 @@ def cmd_adopt(a) -> int:
     filled = provenance_from_job(job, spec, path.resolve().parent)
     if filled:
         import yaml
-        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        path.write_text(yaml.safe_dump(gc.denormalize_roles(spec), sort_keys=False, allow_unicode=True), encoding="utf-8")
         said_served = said_served + [f"the provenance the job recorded written into {len(filled)} file layer(s) that had none: {', '.join(filled[:6])}"]
     job["spec"] = str(path.resolve())
     keep_composed(job, path)
@@ -4164,7 +4169,7 @@ def carry_brief_to_sheet(job: dict, path: Path, spec: dict) -> list[str]:
         wrote.append("message")
     if wrote:
         import yaml
-        path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        path.write_text(yaml.safe_dump(gc.denormalize_roles(spec), sort_keys=False, allow_unicode=True), encoding="utf-8")
     return wrote
 
 
@@ -4852,6 +4857,13 @@ def cmd_build(a) -> int:
     L = pl + ([f"Built as {_a(kind_words(kind))} on the road (the standing rules enforced)"] if kind != "map" else []) + [digest]
     if cold_is_stale(job):           # 5.5.0: said, not refused; the grade step reads the finished map cold before it is handed over
         L += ["", "WARN the cold read is stale: it read an earlier draft. gmap.py draft --cold makes a packet for the latest picture."]
+    elif not (job.get("cold_read") or {}).get("made") and (job.get("cold_read") or {}).get("made") is not False:
+        # 5.25.11 (run 17, item 50 issue ao): an atlas was built with its draft's cold read never answered, and the road said so only after
+        # the build. Said, not refused, at the build
+        asked = any(d.get("cold_asked") for d in job.get("drafts") or [])
+        L += ["", ("WARN the cold read the draft asked for has no answer yet: start the fresh agent with the draft's line, then gmap.py cold --answer "
+                   "(or gmap.py cold --none when no fresh agent can be started)") if asked else
+              "WARN no cold read was asked for: gmap.py draft makes the request on the picture you mean to build"]
     rec = {"at": now(), "exit": code, "formats": a.formats, "kind": kind}
     if res is not None:
         dev = res.get("deviations") or {}

@@ -583,9 +583,18 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                          "paint": {"fill-color": fill["paint"]["fill-color"], "fill-opacity": _num(float(s.get("fillOpacity", 1)) * float(nd))}})
         else:
             base.append(fill)
+        if d.get("poleEdges"):
+            # 5.25.11 (run 17, item 50 issue an): an area round a pole is filled from its plane polygon, cut along 180 and closed on the pole;
+            # its outline is its own rings (the `_pe` line features), so neither cut is drawn
+            for f in base:
+                if f.get("type") == "fill" and f.get("id", "").startswith(f"{lid}--fill"):
+                    f["filter"] = ["all", ["!", ["has", "_pe"]], f["filter"]] if f.get("filter") else ["!", ["has", "_pe"]]
         if s.get("weight", 0) > 0:
-            base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
-                         "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}})
+            ln = {"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
+                  "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}}
+            if d.get("poleEdges"):
+                ln["filter"] = ["!=", ["get", "_pc"], 1]
+            base.append(ln)
         if label_field:
             # 5.25.7 (run 16, issue 47-17): `labels: [{layer, field}]` on an area layer (district numbers) is drawn on the page as in print;
             # 5.25.6 labelled point layers only
@@ -689,8 +698,10 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                "icon-padding": 0}
         paint = {"icon-opacity": 0}
         if label_field:
-            lay.update({"text-field": ["step", ["zoom"], "", ml_zoom(label_zoom), ["to-string", ["get", label_field]]], "text-font": ["Inter Regular"], "text-size": 11, "text-anchor": "left",
-                        "text-offset": [0.7, 0], "text-optional": True, "text-padding": 2})
+            lay.update({"text-field": ["step", ["zoom"], "", ml_zoom(label_zoom), ["to-string", ["get", label_field]]], "text-font": ["Inter Regular"], "text-size": 11,
+                        # 5.25.11 (run 18, issue 54-20): a name that crossed another on its right was dropped; it may sit on any side
+                        "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.7, "text-justify": "auto",
+                        "text-optional": True, "text-padding": 2})
             paint.update({"text-color": t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5})
         sym = {"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "layout": lay, "paint": paint, "metadata": _meta(lid, "label")}
         if pt_filter:

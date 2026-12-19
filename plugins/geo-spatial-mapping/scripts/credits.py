@@ -75,6 +75,23 @@ def match_publisher(text: str, entry_id: str | None = None) -> dict | None:
     return None
 
 
+def match_publishers(text: str) -> list[dict]:
+    """5.25.11 (run 17, issue q): every known publisher a source sentence names, in the order the sentence names them (a step that joined ERA5
+    and NOAA stations named both, and the page's corner kept the first alone)."""
+    t = (text or "").lower()
+    hits = []
+    for pub in publishers():
+        pos = [t.find(m.lower()) for m in pub.get("match") or [] if m and m.lower() in t]
+        if pos:
+            hits.append((min(pos), pub))
+    hits.sort(key=lambda x: x[0])
+    out = []
+    for _p, pub in hits:
+        if pub not in out:
+            out.append(pub)
+    return out
+
+
 def by_key(key: str) -> dict | None:
     return next((p for p in publishers() if p.get("key") == key or p.get("name") == key), None)
 

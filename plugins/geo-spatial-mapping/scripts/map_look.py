@@ -46,7 +46,7 @@ CHROMA_MIN = 0.07               # a near-grey anchor still gives a ramp with a h
 CHROMA_MAX = 0.16               # restrained: never more saturated than this, whatever the anchor
 CHROMA_BOOST = 1.15             # the peak sits a little above the anchor's own chroma (the anchor is usually a mid-dark brand colour)
 CHROMA_ENDS = (0.35, 0.70)      # share of the peak chroma kept at the light end and at the dark end (the dark end keeps the hue, not grey)
-DIV_ARM_L = {"light": (0.88, 0.36), "dark": (0.80, 0.48)}   # each diverging arm, from next to the neutral middle out to its end
+DIV_ARM_L = {"light": (0.88, 0.46), "dark": (0.80, 0.48)}   # each diverging arm, from next to the neutral middle out to its end (5.25.11: a light ground's ends at 0.46, where an olive or navy end keeps its hue)
 
 # What each look sets. `classic` holds the 0.16 constants exactly.
 PARAMS = {
@@ -190,9 +190,27 @@ def diverging(low_anchor: str, high_anchor: str, middle: str, n: int, ground: st
     k = n // 2
     if k == 0:
         return [middle]
-    lo_arm = _arm(low_anchor, k, near, far)[::-1]            # darkest first
-    hi_arm = _arm(high_anchor, k, near, far)
+    lo_arm = _div_arm(low_anchor, k, near, far)[::-1]        # darkest first
+    hi_arm = _div_arm(high_anchor, k, near, far)
     return lo_arm + ([middle] if n % 2 else []) + hi_arm
+
+
+DIV_CHROMA_NEAR = 0.45          # 5.25.11 (run 17, issue w): share of the peak chroma next to the middle; it rises to the full peak at the end
+
+
+def _div_arm(anchor: str, n: int, l_from: float, l_to: float, cmax: float = CHROMA_MAX) -> list[str]:
+    """One arm of a diverging ramp, from next to the neutral middle out to its end. 5.25.11 (run 17, issue w): the extremes are the most
+    saturated classes (a sequential arm's chroma falls off toward its dark end, so both ends of a diverging ramp read as grey-brown and
+    grey-navy: 'both extremes fade to grey'). Chroma rises from DIV_CHROMA_NEAR of the peak to the peak; lightness runs as before."""
+    _L0, C0, H = _oklch(anchor)
+    peak = min(max(C0 * CHROMA_BOOST, CHROMA_MIN), cmax)
+    out = []
+    for i in range(n):
+        t = 1.0 if n == 1 else i / (n - 1)
+        L = l_from + (l_to - l_from) * t
+        C = peak * (DIV_CHROMA_NEAR + (1 - DIV_CHROMA_NEAR) * t ** 0.8)
+        out.append(_lch_hex(L, C, H))
+    return out
 
 
 HYPSO_SEA_L = {"light": (0.93, 0.32), "dark": (0.86, 0.40)}     # 5.15.0 (R7): the sea arm, shelf (light) to the deepest class (dark)
@@ -329,7 +347,74 @@ def derived_colors(tokens: dict) -> set[str]:
         for nl in range(0, 10):
             if ns + nl:
                 out |= {c.upper() for c in hypsometric(sa, la, ns, nl, g)}
+    # 5.25.11 (run 17, issues r, ai, al): a class colour that reads as the water is darkened apart from it (water_apart); its twin is a
+    # colour of the brand's tokens too, for every ramp colour and every declared one
+    out |= water_twins(base, out | {c.upper() for c in _hexes(base)})
     return out
+
+
+WATER_MIN_DE = 10.0        # 5.25.11 (run 17, issue r): a land class at least this far (delta E) from the water colour
+WATER_APART_DL = 0.04      # ...moved by chroma, its OKLCH lightness falling at most this far before it is darkened
+GREY_CHROMA = 0.01         # ...unless it is a grey (OKLCH chroma under this), which is only darkened
+GREY_LIGHT_MAX = 0.985     # ...or, lighter than the water, lightened first up to this OKLCH lightness (short of white)
+
+
+def water_apart(colors, water: str | None, label: str | None, min_de: float = WATER_MIN_DE) -> tuple[list[str], list[str]]:
+    """A class colour that reads as the water (delta E under min_de) darkened and saturated on its own hue, step by step, until it stands
+    apart. -> (the colours, the 1-based numbers of the classes moved). Pure: the brand lint recomputes the same twins (water_twins)."""
+    import colorlib as cl
+    if not water or not label:
+        return list(colors), []
+    out, moved = [], []
+    for i, c in enumerate(colors):
+        c2, k = c, 0
+        L0, C0, H0 = _oklch(c)
+        # 5.25.11 (run 18 check of the France tour): mixed toward the label ink, the lightest class of a blue ramp turned grey and read as
+        # no data; it is darkened and made more saturated on its own hue instead
+        # 5.25.11 (golden isolines): darkened 0.03 a step, the lightest band of a ramp on the water's own hue fell onto the next band (0.94 to
+        # 0.851 beside 0.843: two classes alike); it is moved by chroma first, its lightness falling at most WATER_APART_DL, and darkened
+        # further only when that cannot set it apart
+        grey = C0 < GREY_CHROMA          # a grey has no hue to saturate on: it is only darkened (a monochrome pack stays grey)
+        if grey and cl.delta_e(c2, water) < min_de and L0 >= _oklch(water)[0]:
+            # 5.25.11 (suite, monochrome reference map): darkened, the lightest grey class fell onto the next one (two greys 0.006 apart);
+            # a grey lighter than the water is lightened first, while it stays short of white
+            j = 0
+            while cl.delta_e(c2, water) < min_de and L0 + 0.006 * (j + 1) <= GREY_LIGHT_MAX:
+                j += 1
+                c2 = _lch_hex(L0 + 0.006 * j, C0, H0).upper()
+            if cl.delta_e(c2, water) < min_de:
+                c2 = c
+        while cl.delta_e(c2, water) < min_de and k < 24:
+            k += 1
+            if grey:
+                c2 = _lch_hex(max(0.05, L0 - 0.03 * k), C0, H0).upper()
+                continue
+            L = L0 - min(WATER_APART_DL, 0.006 * k) - (0.03 * (k - 12) if k > 12 else 0.0)
+            c2 = _lch_hex(max(0.05, L), C0 + 0.012 * k, H0).upper()
+        if c2 != c:
+            moved.append(str(i + 1))
+        out.append(c2)
+    return out, moved
+
+
+def water_twins(mode: dict, colors) -> set[str]:
+    """The water-apart twin of every colour given that reads as this mode's water (what MAP-BRAND-001 allows for a moved class)."""
+    import colorlib as cl
+    water, label = mode.get("water"), mode.get("label")
+    if not isinstance(water, str) or not isinstance(label, str):
+        return set()
+    near = [c for c in colors if isinstance(c, str) and c.startswith("#") and len(c) == 7 and cl.delta_e(c, water) < WATER_MIN_DE]
+    return {c.upper() for c in water_apart(near, water, label)[0]}
+
+
+def _hexes(x) -> set[str]:
+    if isinstance(x, str):
+        return {x} if x.startswith("#") and len(x) == 7 else set()
+    if isinstance(x, dict):
+        return set().union(*(_hexes(v) for v in x.values())) if x else set()
+    if isinstance(x, (list, tuple)):
+        return set().union(*(_hexes(v) for v in x)) if x else set()
+    return set()
 
 
 POLYGON_FILL_OPACITY = 0.4      # 0.22.0: an area layer that is not a choropleth (spec 3.1)...

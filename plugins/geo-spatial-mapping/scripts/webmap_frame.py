@@ -443,11 +443,16 @@ def _provenance_text(prov: dict) -> list[dict]:
     if not prov.get("attribution") and (len(full) > 40 or "(" in full or "," in full):
         try:
             import credits as _cr
-            pub = _cr.match_publisher(full)
+            pubs = [p_ for p_ in _cr.match_publishers(full) if p_.get("name")]
         except Exception:  # noqa: BLE001 - without the publisher list the sentence stays
-            pub = None
-        if pub and pub.get("name"):
-            corner = str(pub["name"])
+            pubs = []
+        if len(pubs) > 1:
+            # 5.25.11 (run 17, issue q): a sentence naming two publishers gives each its own credit (the NOAA stations of a step that also
+            # read ERA5 were left out of the corner)
+            return [{"corner": str(p_["name"]), "full": full, "required_on_map": req, "collapse": "after_interaction" if req else "allowed",
+                     "derived": True} for p_ in pubs]
+        if pubs:
+            corner = str(pubs[0]["name"])
     return [{"corner": corner, "full": full, "required_on_map": req, "collapse": "after_interaction" if req else "allowed", "derived": True}]
 
 
@@ -553,7 +558,9 @@ def brand_chip_html(bd: dict, *, where: str = "map") -> str:
         co = '<span class="gm-brand-div" aria-hidden="true"></span>' + (f'<a class="gm-brand-co" href="{esc(c["url"])}" target="_blank" rel="noopener">{ci}</a>'
                                                                          if c["url"] else f'<span class="gm-brand-co">{ci}</span>')
     ident = ' id="gm-brand"' if where == "map" else ' id="gm-brand-sheet"'
-    return f'<div class="gm-brand gm-brand-{where}{" gm-brand-markonly" if bd["show"] == "mark" else ""}"{ident} role="group" aria-label="{esc(bd["name"])}">{inner}{co}</div>'
+    # 5.25.11 (run 18, issue 54-8): a cold reader took the small mark beside the scale bar for a map symbol; it names itself on hover and focus
+    return (f'<div class="gm-brand gm-brand-{where}{" gm-brand-markonly" if bd["show"] == "mark" else ""}"{ident} role="group" aria-label="{esc(bd["name"])}" '
+            f'title="{esc(bd["name"])} logo (the map\'s maker)">{inner}{co}</div>')
 
 
 # ---------------------------------------------------------------------------------------------------------------- names and labels
@@ -847,7 +854,7 @@ FRAME_CSS = """
 .gm-tl{z-index:10;top:12px;left:12px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:min(440px,calc(100% - 100px))}
 .gm-chipbar{display:none;align-items:center;gap:6px;height:36px;max-width:100%;padding:0 12px 0 4px;border-radius:999px}
 .gm-collapsed .gm-chipbar,.gm-nopanel .gm-chipbar{display:inline-flex}
-.gm-chipbar .gm-ct{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.gm-chipbar .gm-ct{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}  /* 5.25.11 (run 18, 53-8): a flex box shows no ellipsis */
 .gm-chipbar .gm-logo{flex:none}
 .gm-caption{display:none;width:min(360px,100%);padding:10px 12px}
 .gm-collapsed .gm-caption.gm-has{display:block}
@@ -896,9 +903,9 @@ FRAME_CSS = """
 .gm-pop{position:absolute;z-index:40;right:8px;bottom:40px;width:min(380px,calc(100% - 16px));max-height:60%;overflow:auto;padding:12px 14px;background:@@panel@@;color:@@label@@;
   border:1px solid @@line@@;border-radius:8px;box-shadow:0 2px 10px @@frame@@;font-size:12.5px;line-height:1.45}
 .gm-pop h2{margin:0 0 6px;font-size:12px;font-weight:600}.gm-pop ul{margin:0 0 10px;padding:0 0 0 16px}.gm-pop a{color:@@accent@@}
-#gm-provider-logo{position:absolute;left:8px;bottom:8px;line-height:0}
-#gm-provider-logo img{display:block}
-#gm-provider-logo .gm-wordmark-text{line-height:1.2;font-weight:700;font-size:13px;color:@@label@@;background:@@panel@@;padding:2px 6px;border-radius:3px}
+#gm-provider-logo,#gm-wordmark{position:absolute;left:8px;bottom:8px;line-height:0;pointer-events:auto}
+#gm-provider-logo img,#gm-wordmark img{display:block}
+#gm-provider-logo .gm-wordmark-text,#gm-wordmark .gm-wordmark-text{line-height:1.2;font-weight:700;font-size:13px;color:@@label@@;background:@@panel@@;padding:2px 6px;border-radius:3px}
 .gm-menu{position:absolute;z-index:40;min-width:200px;padding:4px;background:@@panel@@;color:@@label@@;border:1px solid @@line@@;border-radius:var(--gm-r);box-shadow:0 2px 10px @@frame@@}
 .gm-menu button{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:@@label@@;font:inherit;font-size:13px;text-align:left;cursor:pointer}
 .gm-menu button:hover,.gm-menu button:focus-visible{background:@@bg@@}
@@ -940,7 +947,7 @@ FRAME_CSS = """
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
   .gm-ph .gm-logo,.gm-ph .gm-tagline,#gm-collapse{display:none}
-  .gm-ph #gm-subtitle{font-size:12px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}  /* 5.25.2 (run 15, item 44.18): the subtitle on a phone */
+  .gm-ph #gm-subtitle{font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}  /* 5.25.2 (run 15, item 44.18): the subtitle on a phone; 5.25.11 (run 17, 51 bn): up to three lines, the peek grows to hold them */
   #gm-banners{top:auto;bottom:40px;left:12px;transform:none;width:calc(100% - 76px)}  /* 5.25.2 (item 44.18): off the legend chip and the zoom rail */
   .gm-ph h1{font-size:15px;-webkit-line-clamp:2}
   .gm-pfoot .gm-dock .gm-speed{display:none}
@@ -964,7 +971,10 @@ FRAME_CSS = """
 .gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:500;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
   box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;pointer-events:none}
 .gm-minikey ul{list-style:none;margin:0;padding:0}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
-.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-more{opacity:.75}
+.gm-totals{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid @@line@@}
+.gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.gm-tot-l{font-size:12px;opacity:.85}
+.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey ul+.gm-mk-t,.gm-minikey ul+ul{margin-top:5px}.gm-minikey .gm-mk-more{opacity:.75}
 .gm-minikey .gm-sw,.gm-minikey .gm-pt{flex:none;width:12px;height:12px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}

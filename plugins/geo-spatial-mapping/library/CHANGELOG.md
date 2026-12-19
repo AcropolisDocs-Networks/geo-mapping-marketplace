@@ -2,6 +2,10 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-19
+
+- `ref.public-service.us.weather.noaa-cdo` rev 4: Units and months (5.25.11, run 17 issue f): the daily request sends units=metric (degrees Celsius, millimetres; without it GHCN-Daily answers in tenths), and a monthly request reads the Global Summary of the Month (GSOM). The CDO v2 data endpoint documents units as standard or metric (no scaling without it) and limits monthly and annual data to ten years a request, other data to one year; the host does not resolve from the build session, so the first live answer confirms it.
+
 ## 2026-12-18
 
 - `ref.context.world.building.overture` rev 4: Run day 18 (53-2): read for the map's window like the divisions entry (delivery.window, overture_io), not a file the person brings; release 2026-11-18.0, which overture_io read for Singapore's CBD on 2026-12-18 (3,747 footprints).

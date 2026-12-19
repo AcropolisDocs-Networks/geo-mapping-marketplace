@@ -495,6 +495,138 @@ def _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width):
     return None
 
 
+POLAR_REACH_DEG = 84.0             # 5.25.11: an extent that reaches this close to a pole, and goes far round it, is framed on the pole
+POLAR_EDGE_DEG = 30.0              # ...when its other edge stays poleward of this latitude
+
+
+def pole_encircled(gdf) -> int:
+    """5.25.11 (run 17, item 50 issue ag): +1 when a polygon of the layer goes round the North Pole, -1 the South Pole, 0 neither. In lon/lat a
+    ring round a pole has no box that says so (NSIDC's ice edge read 67 N to 67 N, and fit_layers framed the South Pole)."""
+    import numpy as np
+    import shapely
+    if gdf is None or gdf.empty or gdf.crs is None:
+        return 0
+    try:
+        g = gdf if _crs(gdf.crs).is_geographic else gdf.to_crs("EPSG:4326")
+        parts = shapely.get_parts(g.geometry.values[~g.geometry.isna().values & ~g.geometry.is_empty.values])
+    except Exception:  # noqa: BLE001
+        return 0
+    for p in parts:
+        if getattr(p, "geom_type", "") != "Polygon":
+            continue
+        xy = np.asarray(p.exterior.coords)
+        if len(xy) < 4:
+            continue
+        d = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
+        if abs(abs(float(d.sum())) - 360.0) < 1.0:
+            return 1 if float(np.mean(xy[:, 1])) > 0 else -1
+    return 0
+
+
+def _ring_winds(xy) -> bool:
+    import numpy as np
+    d = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
+    return abs(abs(float(d.sum())) - 360.0) < 1.0
+
+
+def _closed_on_pole(xy):
+    """A lon/lat ring that goes round a pole, as a plane polygon: the longitudes unwrapped, then shut along the pole's own line (lat +-90),
+    cut at 180 degrees and folded back into -180..180."""
+    import numpy as np
+    import shapely
+    from shapely.geometry import box
+    lon = xy[0, 0] + np.concatenate([[0.0], np.cumsum((np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0)])
+    lat = xy[:, 1]
+    pole = 90.0 if float(np.mean(lat)) > 0 else -90.0
+    pts = list(zip(lon.tolist(), lat.tolist())) + [(float(lon[-1]), pole), (float(lon[0]), pole)]
+    poly = shapely.make_valid(shapely.Polygon(pts))
+    out = []
+    for k in (-720.0, -360.0, 0.0, 360.0, 720.0):
+        piece = shapely.intersection(shapely.affinity.translate(poly, xoff=k), box(-180.0, -90.0, 180.0, 90.0))
+        if not piece.is_empty:
+            out.append(piece)
+    return shapely.union_all(out) if out else poly
+
+
+def pole_ring_lines(g):
+    """The rings of a polygon that goes round a pole, as lon/lat lines cut where they cross 180 degrees: what a page draws as its outline
+    once close_pole_rings has made the fill (whose cut edges along 180 and the pole are not the polygon's edge). None for other geometry."""
+    import numpy as np
+    import shapely
+    if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
+        return None
+    rings = [np.asarray(r.coords) for p in shapely.get_parts(g) for r in [p.exterior, *p.interiors]]
+    if not any(len(xy) >= 4 and _ring_winds(xy) for xy in rings):
+        return None
+    lines = []
+    for xy in rings:
+        seg = [tuple(xy[0])]
+        for a, b in zip(xy[:-1], xy[1:]):
+            if abs(b[0] - a[0]) > 180.0:                    # the ring crosses 180: end this line on the meridian, start the next across it
+                edge = 180.0 if a[0] > 0 else -180.0
+                bx = b[0] + (360.0 if a[0] > 0 else -360.0)
+                t = (edge - a[0]) / (bx - a[0]) if bx != a[0] else 0.0
+                y = float(a[1] + t * (b[1] - a[1]))
+                seg.append((edge, y))
+                if len(seg) >= 2:
+                    lines.append(shapely.LineString(seg))
+                seg = [(-edge, y)]
+            seg.append(tuple(b))
+        if len(seg) >= 2:
+            lines.append(shapely.LineString(seg))
+    return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
+
+
+def close_pole_rings(gdf):
+    """5.25.11 (run 17, item 50 issue an): a web page's GeoJSON is lon/lat on a plane, where a ring round a pole (the sea-ice edge) has no
+    inside and the page drew nothing. Each such ring becomes the plane polygon it means: the band up to the pole, minus any hole that also
+    goes round it. Other geometry is returned unchanged; gdf must be EPSG:4326."""
+    import numpy as np
+    import shapely
+    if gdf is None or gdf.empty or "Polygon" not in " ".join(map(str, set(gdf.geometry.geom_type))):
+        return gdf
+
+    def fix(g):
+        if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
+            return g
+        parts, changed = [], False
+        for p in shapely.get_parts(g):
+            ext = np.asarray(p.exterior.coords)
+            if len(ext) < 4 or not _ring_winds(ext):
+                parts.append(p)
+                continue
+            changed = True
+            q = _closed_on_pole(ext)
+            for r in p.interiors:
+                ri = np.asarray(r.coords)
+                q = shapely.difference(q, _closed_on_pole(ri) if len(ri) >= 4 and _ring_winds(ri) else shapely.Polygon(ri))
+            parts.append(q)
+        return shapely.union_all(parts) if changed else g
+
+    geoms = [fix(g) for g in gdf.geometry.values]
+    out = gdf.copy()
+    out["geometry"] = geoms
+    return out
+
+
+def polar_choice(pole: int, equal_wanted: bool, lat_edge: float) -> dict:
+    """A polar azimuthal CRS for a map round a pole: EASE-Grid 2.0 (Lambert azimuthal equal-area on the pole) for values per area,
+    polar stereographic (EPSG:3413 north, 3031 south) for locations."""
+    if pole > 0:
+        if equal_wanted:
+            return {"crs": "EPSG:6931", "epsg": 6931, "name": "WGS 84 / NSIDC EASE-Grid 2.0 North", "equal_area": True,
+                    "rationale": f"The extent goes round the North Pole (to {lat_edge:.0f} N), so it is drawn on the pole; the statistic depends on area, "
+                                 "so Lambert azimuthal equal-area (EASE-Grid 2.0 North)."}
+        return {"crs": "EPSG:3413", "epsg": 3413, "name": "WGS 84 / NSIDC Sea Ice Polar Stereographic North", "equal_area": False,
+                "rationale": f"The extent goes round the North Pole (to {lat_edge:.0f} N), so it is drawn on the pole: polar stereographic (EPSG:3413)."}
+    if equal_wanted:
+        return {"crs": "EPSG:6932", "epsg": 6932, "name": "WGS 84 / NSIDC EASE-Grid 2.0 South", "equal_area": True,
+                "rationale": f"The extent goes round the South Pole (to {abs(lat_edge):.0f} S), so it is drawn on the pole; the statistic depends on area, "
+                             "so Lambert azimuthal equal-area (EASE-Grid 2.0 South)."}
+    return {"crs": "EPSG:3031", "epsg": 3031, "name": "WGS 84 / Antarctic Polar Stereographic", "equal_area": False,
+            "rationale": f"The extent goes round the South Pole (to {abs(lat_edge):.0f} S), so it is drawn on the pole: polar stereographic (EPSG:3031)."}
+
+
 def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, area_stat: bool | None = None, prefer: str | None = None,
                    legacy: bool = False) -> dict:
     """Pick a display CRS for an extent (a GeoDataFrame or a WGS84 bbox minx, miny, maxx, maxy).
@@ -523,6 +655,15 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
         return {"crs": crs, "epsg": epsg, "name": name, "rationale": why, "equal_area": ea,
                 "antimeridian": anti, "alternatives": extra_alts if extra_alts is not None else alts}
 
+    pole = pole_encircled(extent) if hasattr(extent, "total_bounds") else 0
+    if not pole and not anti and width > 180:
+        if maxy >= POLAR_REACH_DEG and miny >= POLAR_EDGE_DEG:
+            pole = 1
+        elif miny <= -POLAR_REACH_DEG and maxy <= -POLAR_EDGE_DEG:
+            pole = -1
+    if pole and not tiles and purpose != "world":
+        pc = polar_choice(pole, equal_wanted, miny if pole > 0 else maxy)
+        return out(pc["crs"], pc["name"], pc["rationale"], pc["equal_area"], pc["epsg"], ["EPSG:3413 or EPSG:3031 polar stereographic", "EPSG:6931 or 6932 equal-area"])
     if tiles:
         return out(WEB_MERCATOR, "WGS 84 / Pseudo-Mercator", "Web Mercator is used because a tile basemap is shown; tiles are only published in it. "
                    "Areas are distorted away from the equator, so it is unsuitable for area-based statistics at regional scale or larger.",

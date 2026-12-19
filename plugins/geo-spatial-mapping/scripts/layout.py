@@ -483,6 +483,35 @@ def covered_fraction(frame: Frame, occ: np.ndarray | None, rects: list[Rect]) ->
     return float((mask & occ).sum() / occ.sum())
 
 
+HIDDEN_PART_SHARE = 0.5     # 5.25.11 (run 18, item 52 issue 16): a part of the data at least this much under a box is hidden by it
+
+
+def hides_a_part(frame: Frame, geoms, rect: Rect, tree=None, share: float = HIDDEN_PART_SHARE) -> bool:
+    """Whether a box on the sheet hides a whole piece of the data: an island, a département or a point (at least `share` of a part's area or
+    length under it, or a point inside it). A locator over 1% of France's cells was within the limit, and it hid Corsica."""
+    import shapely
+    from shapely.geometry import box as _box
+    if geoms is None or not len(geoms):
+        return False
+    x0, y0 = frame.to_display(rect.x0, rect.y1)
+    x1, y1 = frame.to_display(rect.x1, rect.y0)
+    b = _box(float(min(x0, x1)), float(min(y0, y1)), float(max(x0, x1)), float(max(y0, y1)))
+    idx = tree.query(b) if tree is not None else range(len(geoms))
+    for i in idx:
+        g = geoms[int(i)]
+        if g is None or g.is_empty or not g.intersects(b):
+            continue
+        for part in shapely.get_parts(g):
+            if part.is_empty or not part.intersects(b):
+                continue
+            if part.geom_type == "Point":
+                return True
+            whole = part.area if part.area > 0 else part.length
+            if whole > 0 and (part.intersection(b).area if part.area > 0 else part.intersection(b).length) >= share * whole:
+                return True
+    return False
+
+
 def corner_rect(frame_rect: Rect, corner: str, w: float, h: float, inset: float = CORNER_INSET_MM) -> Rect:
     x0 = frame_rect.x0 + inset if corner.endswith("left") else frame_rect.x1 - inset - w
     y0 = frame_rect.y0 + inset if corner.startswith("upper") else frame_rect.y1 - inset - h

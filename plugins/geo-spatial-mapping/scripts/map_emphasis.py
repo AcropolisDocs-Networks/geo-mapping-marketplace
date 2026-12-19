@@ -144,12 +144,19 @@ def assign(plan) -> dict:
     # layers that must be told apart are drawn at least at the supporting strength
     quiet_lines = [l for l in layers if l.kind == "line" and tiers.get(l.id, "primary") == "background"]
     lift = len(quiet_lines) >= 2 and len({str(getattr(l, "stroke", "") or "").upper() for l in quiet_lines}) >= 2
+    # 5.25.11 (run 18, issue 54-18): background points over a raster (peaks over slope classes) faded to a pale pink that the raster's colours
+    # swallowed, in the map and the key; points over a picture are drawn at least at the supporting strength
+    picture = any(getattr(x, "role", None) == "raster" and (x.spec or {}).get("visible", True) is not False for x in plan.layers)
+    lifted_pts = []
     for l in layers:
         tier = tiers.get(l.id, "primary")
         l.emphasis = tier
         k = OPACITY[tier]
         if lift and l in quiet_lines:
             k = max(k, SUPPORTING_OPACITY)
+        if picture and tier == "background" and l.kind == "point" and k < SUPPORTING_OPACITY:
+            k = SUPPORTING_OPACITY
+            lifted_pts.append(l.id)
         src_ = (l.spec or {}).get("source") or {} if isinstance(getattr(l, "spec", None), dict) else {}
         if tier == "background" and isinstance(l.legend_block, dict) and str(src_.get("id") or "").startswith("ref.context.") \
                 and "legend" not in (l.spec or {}):
@@ -172,6 +179,9 @@ def assign(plan) -> dict:
         if lift:
             plan.notes.append("emphasis: " + ", ".join(l.id for l in quiet_lines) + f" are background lines of different colours, so they are drawn at "
                               f"{SUPPORTING_OPACITY:.0%}, not {BACKGROUND_OPACITY:.0%}, to stay apart in the map and the key")
+        if lifted_pts:
+            plan.notes.append("emphasis: " + ", ".join(lifted_pts) + f" are background points over a raster, so they are drawn at {SUPPORTING_OPACITY:.0%}, "
+                              f"not {BACKGROUND_OPACITY:.0%}, to stay visible over its colours")
         plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({OPACITY[l.emphasis]:.0%})" for l in quiet)
                           + f"; primary at full strength: {', '.join(l.id for l in layers if l.emphasis == 'primary') or 'none'}"
                           + (f" ({why})" if why else "") + ". A layer's `emphasis:` sets it by hand.")

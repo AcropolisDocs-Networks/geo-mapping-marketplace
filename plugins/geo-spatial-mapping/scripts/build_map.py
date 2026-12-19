@@ -256,6 +256,9 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
               "blocked": False, "files": [], "report": rendered.report, "stem": rendered.filename_stem, "notes": plan.notes, "dpi": dpi,
               "map_window_lonlat": (rendered.report.get("map_window") or {}).get("lonlat"),        # 3.4.0: the window drawn, W, S, E, N
               "map_window_area_km2": (rendered.report.get("map_window") or {}).get("area_km2")}
+    if web and not static:
+        # 5.25.11 (run 17, item 50 issue ap): a page alone reported the print plan's projection (ESRI:54030); the page is drawn in Web Mercator
+        result["crs"], result["print_crs"] = "EPSG:3857", plan.crs
     try:                                              # 1.16.0: say when a newer plugin release is out (today's answer only)
         import release_check as rc
         rn = rc.check(cache_only=True)["note"]

@@ -160,6 +160,11 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
                 v = v.get("name", d.get("value"))           # 5.24.0 (audit PS-11): `palette: auto` is read as {name: auto}: the default, said by name
             if v is _MISSING or _same(v, d.get("value"), d.get("same") or []):
                 continue
+            if d["key"] == "legend.include" and (str(ly.get("emphasis") or "").lower() == "background" or ly.get("visible") is False):
+                # 5.25.11 (run 17, issue o): a layer drawn as ground under the data (emphasis: background, a coast or a frame of
+                # reference) or not drawn at all is not a data layer the key must name; leaving it out is the map maker's call, and the
+                # build put it back as an unexplained default
+                continue
             cl_ = ly.get("classification") if isinstance(ly.get("classification"), dict) else {}
             # 5.21.5 (run days 6 and 7 TODO, items 16, 19, 21): one rule for classes. Breaks are the map maker's call (policy `free`), so a
             # method and a count that follow given breaks are not deviations; categories say what the field is, not a choice of classes

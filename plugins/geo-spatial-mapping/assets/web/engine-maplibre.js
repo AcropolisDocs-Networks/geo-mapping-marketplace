@@ -173,6 +173,17 @@
     // 1.6.0 (R4-FLY): ?gm-capture=1 opens the page for a flythrough capture: the map fills the window, no controls or panels, the drawing
     // buffer kept so a frame can be read, one device pixel per CSS pixel, no fades; the map is window.__gmMap
     var capture = /[?&]gm-capture=1(&|$)/.test(location.search);
+    // 5.25.11 (run 17, item 50 issue an): the globe view the page was built for holds the data's edge fitPx from the centre; a smaller map
+    // (a phone) zooms out, and below zoom 0 looks down from a lower latitude, where the globe is drawn smaller
+    function globeFit(el) {
+      var g = cfg.globe, w = (el && el.clientWidth) || 1080, h = (el && el.clientHeight) || 900;
+      var room = 0.42 * Math.min(w, h), z = g.zoom + Math.log2(room / (g.fitPx || 340)), lat = g.center[1];
+      if (z < 0) {
+        var c = Math.min(1, Math.cos(lat * Math.PI / 180) / Math.pow(2, z));
+        lat = (lat < 0 ? -1 : 1) * Math.acos(c) * 180 / Math.PI; z = 0;
+      }
+      return { center: [g.center[0], lat], zoom: Math.min(z, 6) };
+    }
     function newMap(container, s) {
       var b = cfg.bounds, mb = cfg.maxBounds;
       // 5.20.0 (run day 1, item 3): limits that span the whole world from -180 to 180 made MapLibre's transform singular ("Cannot read
@@ -194,6 +205,12 @@
         var el = typeof container === "string" ? document.getElementById(container) : container;
         if (el) el.setAttribute("style", "position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483000;margin:0");
         document.documentElement.classList.add("gm-capture");
+      }
+      if (cfg.globe) {                                   // 5.25.11 (run 17, item 50 issue an): a map round a pole opens on the globe
+        delete opts.bounds; delete opts.fitBoundsOptions;
+        var gv = globeFit(typeof container === "string" ? document.getElementById(container) : container);
+        opts.center = gv.center; opts.zoom = gv.zoom; opts.maxBounds = null; opts.minZoom = 0;
+        s.projection = { type: "globe" };
       }
       var m = new maplibregl.Map(opts);
       if (capture && !window.__gmMap) window.__gmMap = m;
@@ -223,10 +240,69 @@
 
     // 5.23.0 (cold read of the golden space-time cube): the opening 3D camera; a page that stands tall (a cube) also says where to centre and how
     // far to step back, so the whole of it is in view once tilted
+    var PHONE_PITCH = 40, TALL = 1.2;
+    function labelRoom() {
+      // 5.25.11 (run 18, issue 54-20): a point's name runs to the right of it; a point near the right edge of the data had its name cut off
+      // at the first view ('Mount Pa'). The fit keeps room on the right for the longest name of a point in the data's right-hand tenth
+      var b = cfg.bounds, x0 = b[2] - 0.1 * (b[2] - b[0]), w = 0;
+      labelled(function (g, v) { if (g.coordinates[0] >= x0) w = Math.max(w, 6.4 * String(v).length + 14); });
+      return Math.min(w, 180);
+    }
+    function labelled(fn) {
+      (cfg.featureLabels || []).forEach(function (fl) {
+        var fc = data[fl.layer];
+        ((fc && fc.features) || []).forEach(function (f) {
+          var g = f.geometry, v = (f.properties || {})[fl.field];
+          if (g && g.type === "Point" && v != null) fn(g, v);
+        });
+      });
+    }
+    function fitBox(base) {
+      // ...and a labelled point just past the data's box (a peak at the window's edge) is brought inside the first view with its name
+      var b = base || cfg.bounds, dw = b[2] - b[0], dh = b[3] - b[1], o = [b[0], b[1], b[2], b[3]];
+      labelled(function (g) {
+        var x = g.coordinates[0], y = g.coordinates[1];
+        if (y < b[1] || y > b[3]) return;
+        if (x > b[2] && x <= b[2] + 0.15 * dw) o[2] = Math.max(o[2], x);
+        if (x < b[0] && x >= b[0] - 0.15 * dw) o[0] = Math.min(o[0], x);
+      });
+      return dh > 0 ? o : b;
+    }
+    function keyRoom(w) {
+      // 5.25.11 (run 18, issue 54-21): on a phone the small key sits in the map's top-left corner; the first view starts below it
+      if (w >= 640) return 0;
+      var k = document.querySelector(".gm-minikey");
+      return k && k.offsetParent !== null ? k.offsetTop + k.offsetHeight + 4 : 0;
+    }
     function open3d(m) {
       var c = { pitch: V.pitch, bearing: V.bearing };
       if (V.center) c.center = V.center;
       if (V.zoomOut) c.zoom = Math.max(0, m.getZoom() - V.zoomOut);
+      // 5.25.11 (run 18, issue 53-8): a tall map (a phone held upright) took the desktop camera: at a pitch of 60 degrees the city was a
+      // thin strip across the middle. There the pitch is lower and the view is fitted at the camera's own bearing
+      var cv = m.getContainer(), w = cv.clientWidth || 800, h = cv.clientHeight || 600;
+      if (V.fit && !V.center && h <= TALL * w) {
+        // 5.25.11 (run 18, issue 54-14): a picture draped on the terrain fills the tilted view; the relief round it stays in the distance
+        var fb = fitBox(V.fit), ff = m.cameraForBounds([[fb[0], fb[1]], [fb[2], fb[3]]], { bearing: c.bearing || 0, padding: Math.round(0.04 * Math.min(w, h)) });
+        // a tilted camera foreshortens the far half: the picture is brought a little nearer, by half the zooms the tilt costs it
+        var lift = 0.5 * Math.log(1 / Math.max(0.3, Math.cos((c.pitch || 0) * Math.PI / 180))) / Math.LN2;
+        if (ff) { c.center = ff.center; c.zoom = Math.max(0, ff.zoom + lift - (V.zoomOut || 0)); }
+      }
+      if (h > TALL * w) {
+        c.pitch = Math.min(c.pitch, PHONE_PITCH);
+        var b = fitBox(V.fit || cfg.bounds), p0 = Math.max(4, Math.round(0.04 * w)), bb = [[b[0], b[1]], [b[2], b[3]]];
+        var pd = { top: p0 + keyRoom(w), left: p0, right: p0, bottom: p0 };
+        var b0 = c.bearing || 0, f = m.cameraForBounds(bb, { bearing: b0, padding: pd });
+        if (!V.center) {
+          // a wide subject on an upright screen is turned a quarter round (the way nearer the page's own bearing), or set north up, when
+          // that fits it larger
+          [b0 + (b0 > 0 ? -90 : 90), 0].forEach(function (b1) {
+            var f1 = m.cameraForBounds(bb, { bearing: b1, padding: pd });
+            if (f1 && f && f1.zoom > f.zoom + 0.25) { f = f1; c.bearing = b1; }
+          });
+          if (f) { c.center = f.center; c.zoom = Math.max(0, f.zoom - (V.zoomOut || 0)); }
+        }
+      }
       return c;
     }
     function rotation(m, on) {
@@ -244,6 +320,16 @@
       btn3d.title = btn3d.getAttribute("aria-label");
     }
 
+    function scaleNote() {
+      // 5.25.11 (run 18, issue 54-22): on a pitched view the bar holds across the middle of the view only, and says so
+      var tilted = !!(map && map.getPitch() > 5);
+      scales.forEach(function (s) {
+        var el = s._container;
+        if (!el) return;
+        el.classList.toggle("gm-scale-mid", tilted);
+        el.title = tilted ? "Scale across the middle of the tilted view" : "";
+      });
+    }
     E.start = function (ready) {
       protocols();
       style = prepStyle(null);
@@ -254,7 +340,9 @@
         scales = [];                                   // 5.24.0 (audit PAR-18): the system or systems the print scale bar shows
         if (cfg.metric !== false) scales.push(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 120 }));
         if (cfg.imperial) scales.push(new maplibregl.ScaleControl({ unit: "imperial", maxWidth: 120 }));
-        if (!mode3d) scales.forEach(function (s) { map.addControl(s, "bottom-left"); });
+        if (!mode3d || cfg.controls.scale_3d) scales.forEach(function (s) { map.addControl(s, "bottom-left"); });
+        scaleNote();
+        map.on("pitchend", scaleNote);
       }
       // 1.1.0: no engine controls. The frame's rail (zoom, compass, 2D/3D, reset, full screen) and its credits corner replace MapLibre's
       // navigation and attribution controls, so both engines look the same; the corner is built from the library's attribution blocks
@@ -622,14 +710,15 @@
     }
 
     E.resetView = function () {
-      var b = cfg.bounds, cv = map.getContainer();
+      var b = fitBox(), cv = map.getContainer();
       // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) at most 4% of the map's shorter side as the margin, so its
       // first view fits the data closely
       var cw = cv.clientWidth || 800, pd = cw < 640 ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(cw, cv.clientHeight || 600)))) : cfg.padding;
       // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
       var sr = cw < 640 ? document.querySelector("[data-sheet]") : null;
       var pk = sr && sr.getAttribute("data-sheet") === "peek" ? (parseFloat(getComputedStyle(sr).getPropertyValue("--gm-peek")) || 0) : 0;
-      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd, left: pd, right: pd, bottom: pd + pk }, animate: false, bearing: 0 });
+      if (cfg.globe) { var gr = globeFit(cv); map.jumpTo({ center: gr.center, zoom: gr.zoom, bearing: 0 }); }
+      else map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd + keyRoom(cw), left: pd, right: pd + labelRoom(), bottom: pd + pk }, animate: false, bearing: 0 });
       if (V && mode3d) map.jumpTo(open3d(map));
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };
@@ -651,7 +740,9 @@
       });
       linkLayers.concat(underLayers).forEach(function (ll) { ll.rebuild(); });          // the links follow the terrain on or off
       // a pitched view has no one scale: the scale bar is shown in 2D only
-      scales.forEach(function (s) { if (mode3d && s._map) map.removeControl(s); else if (!mode3d && !s._map) map.addControl(s, "bottom-left"); });
+      var keep = cfg.controls.scale_3d;
+      scales.forEach(function (s) { if (mode3d && !keep && s._map) map.removeControl(s); else if ((!mode3d || keep) && !s._map) map.addControl(s, "bottom-left"); });
+      scaleNote();
       label3d();
       var cam = mode3d ? { pitch: (opts && opts.pitch != null) ? opts.pitch : V.pitch, bearing: (opts && opts.bearing != null) ? opts.bearing : V.bearing } : { pitch: 0, bearing: 0 };
       if (reduce || (opts && opts.animate === false)) map.jumpTo(cam); else map.easeTo(Object.assign(cam, { duration: 700 }));

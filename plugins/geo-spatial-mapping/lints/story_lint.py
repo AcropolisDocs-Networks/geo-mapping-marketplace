@@ -101,6 +101,12 @@ def weights(plan, subj: list) -> dict | None:
     if k <= 0 or not layers:
         return None
     subj_ids = {l.id: m for l, m in subj}
+    # 5.25.11 (golden isolines): a fill drawn under a subject layer from the same surface (`fill_under`, an isoline map's bands) is read
+    # with its lines, so it weighs with the subject. Once a classed fill was weighed as more than its outlines (52-22), the bands were said
+    # to draw the eye from the lines they fill between
+    for l in layers:
+        if (getattr(l, "spec", None) or {}).get("fill_under") in subj_ids and l.id not in subj_ids:
+            subj_ids[l.id] = None
     per, fig = {}, 0.0
     try:
         for l in layers:

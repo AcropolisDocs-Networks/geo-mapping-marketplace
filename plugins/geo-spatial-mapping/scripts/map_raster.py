@@ -154,10 +154,158 @@ def raster_cfg(ly: dict) -> dict:
             "nodata": r.get("nodata"), "midpoint": r.get("midpoint"), "reverse": bool(r.get("reverse")), "unit": r.get("unit"),
             "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
             "classes_fixed": bool(r.get("classes_fixed")), "groups": r.get("groups"), "stretch": str(r.get("stretch") or "auto").lower(),
-            "ramp_asked": "ramp" in r}
+            "ramp_asked": "ramp" in r, "edge": _edge_of(ly, r)}
+
+
+EDGES = ("auto", "fade", "hard")
+EDGE_FADE_FRAC = 0.025             # 5.25.11: a raster's data edge inside the frame (print) or the picture's own edge (page) fades over this share
+
+
+def _edge_of(ly: dict, r: dict) -> str:
+    e = str(r.get("edge") or "auto").lower()
+    if e not in EDGES:
+        raise RasterLayerError(f"layer '{ly['id']}': raster.edge is auto, fade or hard, not '{e}'")
+    return e
+
+
+def limits_mask(shape, transform, lim: tuple | None) -> np.ndarray:
+    """True inside a raster's footprint box `lim` (x0, y0, x1, y1 in the picture's CRS, None for a side that runs past the picture)."""
+    rows, cols = int(shape[0]), int(shape[1])
+    v = np.ones((rows, cols), bool)
+    if not lim:
+        return v
+    a, c, e, f = float(transform.a), float(transform.c), float(transform.e), float(transform.f)
+    if lim[0] is not None:
+        v[:, :max(0, min(cols, int(np.floor((lim[0] - c) / a))))] = False
+    if lim[2] is not None:
+        v[:, max(0, min(cols, int(np.ceil((lim[2] - c) / a)))):] = False
+    if lim[3] is not None and e:
+        v[:max(0, min(rows, int(np.floor((lim[3] - f) / e)))), :] = False
+    if lim[1] is not None and e:
+        v[max(0, min(rows, int(np.ceil((lim[1] - f) / e)))):, :] = False
+    return v
+
+
+def soften_edge(plan, l, cfg: dict, rgba: np.ndarray, valid: np.ndarray, transform, lim: tuple | None) -> np.ndarray:
+    """5.25.11 (run 18, item 54 issue 6): a raster whose data ends inside the frame stopped in a hard rectangle with the bare relief beyond it.
+    raster.edge auto fades the picture over EDGE_FADE_FRAC where its footprint ends inside the frame; fade does so at every data edge (holes
+    included); hard keeps the cut."""
+    if cfg.get("edge") == "hard":
+        return rgba
+    if cfg.get("edge") == "fade":
+        mask = limits_mask(rgba.shape[1:], transform, lim) & np.asarray(valid, bool) if lim else np.asarray(valid, bool)
+    else:
+        if not lim:
+            return rgba
+        try:
+            vis = first_visible(plan)
+        except Exception:  # noqa: BLE001 - a plan with no template frame keeps the cut
+            return rgba
+        inside = [i for i, x in enumerate(lim) if x is not None and (vis[0] < x < vis[2] if i in (0, 2) else vis[1] < x < vis[3])]
+        if not inside:
+            return rgba
+        mask = limits_mask(rgba.shape[1:], transform, tuple(x if i in inside else None for i, x in enumerate(lim)))
+    out, px = feather_edge(rgba, mask, EDGE_FADE_FRAC)
+    if px:
+        l.transformations.append(f"the picture fades over {px} px where its data ends inside the frame (raster.edge {cfg.get('edge')}; hard keeps the cut)")
+    return out
 
 
 RAMPS = ("sequential", "diverging", "hypsometric", "categorical")
+
+TEMPERATURE_WORDS = ("temperature", "temp", "anomaly", "warming", "heat", "t2m", "tas", "°c", "degc", "deg c", "kelvin", "°f")
+
+
+def _midpoint_of(cfg: dict, a) -> float:
+    data = np.ma.compressed(a) if np.ma.isMaskedArray(a) else np.asarray(a).ravel()
+    data = data[np.isfinite(data)]
+    if cfg.get("midpoint") is not None:
+        return float(cfg["midpoint"])
+    if data.size and data.min() < 0 < data.max():
+        return 0.0
+    return float(np.median(data)) if data.size else 0.0
+
+
+def centred_diverging(t: dict, breaks, mid: float, reverse: bool = False) -> list[str]:
+    """5.25.11 (run 17, issue j): the colours of len(breaks) + 1 classes on the brand's diverging ramp, centred on `mid`: the classes wholly
+    below it take the low arm, those above the high arm, and a class that holds the midpoint inside it takes the neutral. Each arm is cut
+    from a ramp as long as the longer side, so an uneven split (four classes under zero, two over) keeps its zero at the neutral."""
+    import classify as cf
+    b = [float(x) for x in breaks]
+    n = len(b) + 1
+    below = sum(1 for x in b if x <= mid)          # classes wholly at or under the midpoint
+    straddle = 0 if any(abs(x - mid) < 1e-12 for x in b) else 1
+    above = n - below - straddle
+    k = max(below, above)
+    total = 2 * k + straddle
+    try:
+        full = cf.palette(t, "diverging", total, False)["colors"]
+        cols = full[k - below:k] + (full[k:k + 1] if straddle else []) + full[k + straddle:k + straddle + above]
+    except Exception:  # noqa: BLE001 - more classes than a declared (classic) ramp holds: each arm picked on its own
+        ramp = list(t["diverging_ramp"])
+        m = len(ramp) // 2
+        lo_arm, hi_arm, neutral = ramp[:m], ramp[m + 1:], ramp[m]
+
+        def side(arm, cnt, inner_first):
+            if cnt == 0:
+                return []
+            if cnt <= len(arm):
+                got = cf.ramp_pick(arm[::-1] if inner_first else arm, cnt)
+                return got[::-1] if inner_first else got
+            if cnt == len(arm) + 1:                       # the neutral joins the longer side, next to the midpoint
+                return (arm + [neutral]) if not inner_first else ([neutral] + arm)
+            raise ValueError
+        try:
+            cols = side(lo_arm, below, False) + ([neutral] if straddle else []) + side(hi_arm, above, True)
+        except ValueError:
+            return cf.palette(t, "diverging", n, reverse)["colors"]
+    return cols[::-1] if reverse else cols
+
+
+def piecewise_mid(a, lo: float, mid: float, hi: float):
+    """Values to -1 .. 1 with `mid` at 0: below it on (mid - lo), above on (hi - mid)."""
+    x = np.ma.asarray(a, dtype="float64")
+    return np.ma.where(x < mid, (x - mid) / max(mid - lo, 1e-12), (x - mid) / max(hi - mid, 1e-12))
+
+
+def unpiece(v: float, lo: float, mid: float, hi: float) -> float:
+    return mid + v * (mid - lo) if v < 0 else mid + v * (hi - mid)
+
+
+WATER_MIN_DE = 10.0        # 5.25.11 (run 17, issue r): a land class at least this far (delta E) from the water colour
+
+
+def apart_from_water(colors: list[str], t: dict, min_de: float = WATER_MIN_DE) -> tuple[list[str], list[str]]:
+    """5.25.11 (run 17, issue r): a class colour that reads as the water (the -2 to 0 class of a temperature anomaly in the pale arm of the
+    brand's diverging ramp, beside a lavender sea) is darkened on its own hue until it stands apart (map_look.water_apart, whose twins the
+    brand lint allows). Returns the colours and the 1-based numbers of the classes moved."""
+    import map_look
+    return map_look.water_apart(colors, t.get("water"), t.get("label"), min_de)
+
+
+def warm_high_reversed(plan, l, cfg: dict, t: dict) -> bool:
+    """5.25.11 (run 17, issue j): a temperature or its anomaly reads warm-high. When the layer is a temperature (its unit, id, title or legend
+    title) and the brand's diverging ramp runs cool to warm the other way (its low end the warmer hue), the ramp is turned so the warm hue
+    carries the high values, and a note says so. raster.reverse as given, or raster.warm_high: false, is left alone."""
+    if cfg.get("reverse") or (l.spec.get("raster") or {}).get("warm_high") is False:
+        return False
+    words = " ".join(str(x or "") for x in (cfg.get("unit"), l.id, l.spec.get("title"), l.spec.get("name"), (l.spec.get("legend") or {}).get("title"))).lower()
+    if not any(w in words for w in TEMPERATURE_WORDS):
+        return False
+    ramp = list(t.get("diverging_ramp") or [])
+    if len(ramp) < 2:
+        return False
+    import map_look
+    def warmth(hx):
+        _L, C, H = map_look._oklch(hx)
+        return C * math.cos(H - math.radians(60))             # red-orange-yellow warm, blue-violet cool
+    if warmth(ramp[0]) > warmth(ramp[-1]):
+        if not getattr(l, "_warm_noted", False):
+            plan.notes.append(f"layer '{l.id}': a temperature reads warm-high, so the diverging ramp is turned to put its warmer hue on the high "
+                              "values (raster.warm_high: false keeps the brand's order)")
+            l._warm_noted = True
+        return True
+    return False
 
 
 def fixed_or_edges(cfg: dict, a) -> tuple[list[float], tuple[bool, bool]]:
@@ -167,6 +315,19 @@ def fixed_or_edges(cfg: dict, a) -> tuple[list[float], tuple[bool, bool]]:
         return sorted(float(x) for x in cfg["classes"]), (False, False)
     return class_edges(cfg["classes"], a)
 RELIEF_UNDER_OPACITY = 0.8      # 5.15.0 (R8): a data raster over relief, so the shading still reads through it
+
+
+CLASS_EDGE_FACTOR = 6.0        # 5.25.11 (54-10): a continuous classed raster is read at up to this many pixels per source cell
+RASTER_CLASS_MIN_DL = 0.07     # 5.25.11 (54-4): neighbouring raster classes as drawn (over the land) stand at least this far apart in OKLab lightness
+
+
+def drawn_min_step(colors, alphas, opacity: float, ground: str) -> float:
+    """The smallest OKLab lightness step between neighbouring classes as drawn: each colour over the ground at its class alpha and the layer's
+    opacity."""
+    import colorlib as cl
+    eff = [cl.mix(ground, c, float(opacity) * (alphas[i] if alphas else 1.0)) for i, c in enumerate(colors)]
+    L = [cl.oklab(c)[0] for c in eff]
+    return min((abs(b - a) for a, b in zip(L, L[1:])), default=1.0)
 
 
 def auto_opacity(plan, l, cfg: dict, picture: bool) -> float:
@@ -398,7 +559,20 @@ def window_wgs84(plan, win) -> tuple:
     X, Y = np.meshgrid(xs, ys)
     lon, lat = t.transform(X.ravel(), Y.ravel())
     ok = np.isfinite(lon) & np.isfinite(lat)
-    return (max(-180.0, float(lon[ok].min())), max(-89.9, float(lat[ok].min())), min(180.0, float(lon[ok].max())), min(89.9, float(lat[ok].max())))
+    out = [max(-180.0, float(lon[ok].min())), max(-89.9, float(lat[ok].min())), min(180.0, float(lon[ok].max())), min(89.9, float(lat[ok].max()))]
+    # 5.25.11 (run 17, item 50 issue aq): a window round a pole reaches it, whichever of the sampled points fell nearest
+    for plat in (90.0, -90.0):
+        try:
+            px, py = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True).transform(0.0, plat)
+        except Exception:  # noqa: BLE001
+            continue
+        if np.isfinite(px) and np.isfinite(py) and win[0] <= px <= win[2] and win[1] <= py <= win[3]:
+            out[0], out[2] = -180.0, 180.0
+            if plat > 0:
+                out[3] = 89.9
+            else:
+                out[1] = -89.9
+    return tuple(out)
 
 
 def read_window_wgs84(plan, win, entry_id: str | None = None) -> tuple:
@@ -578,9 +752,10 @@ def png_palette_bytes(rgba: np.ndarray, colors: int) -> bytes:
     return out if len(out) < len(full) else full
 
 
-def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colors: int | None = None) -> dict:
+def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colors: int | None = None, fade_border: float = 0.0) -> dict:
     """The picture warped to Web Mercator for a Leaflet imageOverlay: {url (data URI), bounds [[south, west], [north, east]], width, height,
-    downsampled}. The colours are the print picture's own; only the grid changes."""
+    downsampled}. The colours are the print picture's own; only the grid changes. `fade_border` (5.25.11, run 17 issue q: a phone's taller
+    view showed the picture's straight cut) eases the alpha to 0 over that share of the picture's longer side at its outer edge."""
     from rasterio.warp import calculate_default_transform, reproject, Resampling
     from rasterio.transform import array_bounds
     from pyproj import Transformer
@@ -599,6 +774,10 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
     for i in range(4):
         reproject(rgba[i], dst[i], src_transform=transform, src_crs=crs, dst_transform=dst_t, dst_crs="EPSG:3857",
                   resampling=Resampling.bilinear if i < 3 else Resampling.nearest)
+    if fade_border and fade_border > 0:
+        inner = np.zeros((dh, dw), bool)
+        inner[1:-1, 1:-1] = True
+        dst, _px = feather_edge(dst, inner, float(fade_border))
     mb = array_bounds(dh, dw, dst_t)
     tr = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
     w_, s_ = tr.transform(mb[0], mb[1])
@@ -939,7 +1118,10 @@ def raster_layer(plan, l, win, shape) -> None:
     path, fetch_rec, fs = _source_path(plan, l, win, shape)
     plan.findings += [{**f, "layer": l.id} for f in fs]
     info = rio.open_info(path)
-    shp = native_limited(shape, win, info, plan.crs)
+    # 5.25.11 (run 18, issue 54-10): classes of a continuous surface (slope from a 30 m DEM) read at twice the source's cells stood in stair
+    # steps at print size; its values are read finer (bilinear), so the class edges follow the surface smoothly
+    smooth_ = bool(given.get("classes")) and cfg["ramp"] != "categorical" and cfg["resampling"] == "bilinear"
+    shp = native_limited(shape, win, info, plan.crs, factor=CLASS_EDGE_FACTOR if smooth_ else 2.0)
     # 5.3.0: a colour picture (satellite or aerial imagery, a tinted relief) is drawn as it is: three bands as red, green and blue, no ramp and
     # no legend. Asked with raster: {rgb: true} (or [3, 2, 1]); taken for granted for imagery this build fetched and for an entry that says so.
     rgb = given.get("rgb", edef.get("rgb"))
@@ -1062,7 +1244,19 @@ def raster_layer(plan, l, win, shape) -> None:
     elif cfg["classes"]:
         breaks, ends = fixed_or_edges(cfg, a)
         pk = "diverging" if cfg["ramp"] == "diverging" else "sequential"
-        colors = cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
+        if pk == "diverging":
+            # 5.25.11 (run 17, issue j): the classes turn on the midpoint (raster.midpoint, else 0 when the values run both sides of it):
+            # each arm has as many colours as it has classes, so the neutral sits at zero and not at the middle class of the list
+            rev_ = cfg["reverse"] or warm_high_reversed(plan, l, cfg, t)
+            colors = centred_diverging(t, breaks, _midpoint_of(cfg, a), rev_)
+        else:
+            colors = cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
+        # 5.25.11 (suite): only where water lies beside the grid (map_plan.water_near_box), as for area classes
+        import map_plan as _mpw
+        colors, moved_ = apart_from_water(colors, t) if _mpw.water_near_box(plan, g.bounds, plan.crs) else (colors, [])
+        if moved_:
+            plan.notes.append(f"layer '{l.id}': the class{'es' if len(moved_) > 1 else ''} {', '.join(moved_)} came out in the water's colour, so "
+                              f"{'they are' if len(moved_) > 1 else 'it is'} drawn a step darker on {'their' if len(moved_) > 1 else 'its'} own hue")
         labels = list(cfg["labels"]) if isinstance(cfg["labels"], list) and len(cfg["labels"]) == len(breaks) + 1 else None
         if labels is None and isinstance(cfg["labels"], list):
             raise RasterLayerError(f"layer '{l.id}': raster.labels has {len(cfg['labels'])} entries but raster.classes makes {len(breaks) + 1} classes"
@@ -1076,6 +1270,15 @@ def raster_layer(plan, l, win, shape) -> None:
         if getattr(plan, "look", "classic") != "classic" and pk == "sequential":        # 0.20.0: value by alpha, class by class
             import map_look
             cal = map_look.class_alphas(len(breaks) + 1)
+            # 5.25.11 (run 18, issue 54-4): the faded first classes over the land, at 80 percent over relief, drew slope classes 2 and 3 as one
+            # purple; when the classes as drawn stand closer than RASTER_CLASS_MIN_DL, the fade is dropped, then the layer is drawn opaque
+            ground = t.get("land") or t["background"]
+            if cal and drawn_min_step(colors, cal, cfg["opacity"], ground) < RASTER_CLASS_MIN_DL:
+                cal = None
+                plan.notes.append(f"layer '{l.id}': the lower classes are not faded: faded, two classes read as one colour")
+                if drawn_min_step(colors, None, cfg["opacity"], ground) < RASTER_CLASS_MIN_DL and cfg["opacity"] < 1 and cfg.get("opacity_auto"):
+                    cfg["opacity"] = 1.0
+                    plan.notes.append(f"layer '{l.id}': drawn opaque: see-through, two classes read as one colour over the land")
             png = _scale_alpha(png, np.asarray(cal)[np.digitize(np.ma.filled(a, np.nan), breaks)] if cal else None)
         items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"] * (cal[i] if cal else 1.0)}
                  for i, (e, col) in enumerate(zip(entries, colors))]   # the token, not the LUT's rounding
@@ -1098,7 +1301,7 @@ def raster_layer(plan, l, win, shape) -> None:
                                   "choropleth on the sequential ramp beside it (raster.ramp: sequential keeps the sequential ramp)")
         if pk == "sequential" and cfg["from_land"]:
             ramp = [t["land"]] + ramp                     # a continuous surface starts at the land colour, so its low values fade into the ground
-        if cfg["reverse"]:
+        if cfg["reverse"] or (pk == "diverging" and warm_high_reversed(plan, l, cfg, t)):
             ramp = ramp[::-1]
         vmin, vmax = cfg["vmin"], cfg["vmax"]
         data = a.compressed()
@@ -1125,7 +1328,18 @@ def raster_layer(plan, l, win, shape) -> None:
                 hi = nice_round(hi, "nearest")
             if hi <= lo:
                 hi = lo + 1.0
-        png, entries = rio.to_png(a, ramp, vmin=lo, vmax=hi, alpha=alpha, fmt=fmt_)
+        mid_ = mid if pk == "diverging" else None
+        if mid_ is not None and lo < mid_ < hi and abs((lo + hi) / 2 - mid_) > 1e-9 * (hi - lo):
+            # 5.25.11 (run 17, issue q): vmin and vmax set apart from the midpoint put the ramp's neutral at their middle, not at the
+            # midpoint, and the key's middle stop named a value the neutral is not drawn at. Each side is stretched on its own
+            a2 = piecewise_mid(a, lo, mid_, hi)
+            png, entries = rio.to_png(a2, ramp, vmin=-1.0, vmax=1.0, alpha=alpha, fmt=fmt_)
+            for e in entries:
+                e["_pos"] = (float(e["value"]) + 1.0) / 2.0          # where on the ramp, which is no longer even in value
+                e["value"] = unpiece(float(e["value"]), lo, mid_, hi)
+                e["label"] = fmt_(e["value"])
+        else:
+            png, entries = rio.to_png(a, ramp, vmin=lo, vmax=hi, alpha=alpha, fmt=fmt_)
         vba = getattr(plan, "look", "classic") != "classic" and pk == "sequential" and not cfg["reverse"]
         if vba:                                       # 0.20.0: value by alpha: the low end lets the ground show, the high values stand out
             import map_look
@@ -1134,7 +1348,7 @@ def raster_layer(plan, l, win, shape) -> None:
         entries[0]["label"] = fmt_(lo_v) + (" or less" if float(data.min()) < lo_v - 1e-9 else "")
         entries[-1]["label"] = fmt_(hi_v) + (" or more" if float(data.max()) > hi_v + 1e-9 else "")
         stops = [{"label": e["label"], "value": rgp.unlog(float(e["value"])) if stretch == "log" else float(e["value"]),
-                  "pos": (float(e["value"]) - lo_v) / ((hi_v - lo_v) or 1.0)} for e in entries]
+                  "pos": e["_pos"] if "_pos" in e else (float(e["value"]) - lo_v) / ((hi_v - lo_v) or 1.0)} for e in entries]
         if len(stops) == 5:                               # a bar reads best with its two ends and its middle labelled
             stops = [stops[0], stops[2], stops[4]]
         l.legend_block = lg.ramp_block(lspec, stops, ramp, t, opacity=cfg["opacity"], note=(l.spec.get("legend") or {}).get("note"))
@@ -1147,9 +1361,25 @@ def raster_layer(plan, l, win, shape) -> None:
     if (l.spec.get("legend") or {}).get("include") is False:
         l.legend_block = None
     rgba = png_rgba(png)
+    lim_ = drop_empty_sides(file_limits(path, plan.crs, win), ~np.ma.getmaskarray(a), g.transform) if (l.raster or {}).get("src") == "file" else None
+    soft = soften_edge(plan, l, cfg, rgba, ~np.ma.getmaskarray(a), g.transform, lim_)
+    if soft is not rgba:
+        rgba, png = soft, png_bytes(soft)
+    over = str((l.spec or {}).get("_over") or "")
+    if over in ("sea", "land"):
+        # 5.25.11 (run 17, item 50 issue bf): a sea field's coarse cells (NSIDC's 25 km ice) shaded the coasts; the land's pixels are clear
+        import map_plan as _mp
+        from rasterio import features as _feat
+        land = _mp.land_shape(plan, tuple(float(v) for v in g.bounds), plan.crs)
+        if land is not None and not land.is_empty:
+            on_land = _feat.geometry_mask([land], out_shape=(int(rgba.shape[1]), int(rgba.shape[2])), transform=g.transform, invert=True)
+            drop = on_land if over == "sea" else ~on_land
+            if drop.any():
+                rgba = rgba.copy()
+                rgba[3][drop] = 0
+                png = png_bytes(rgba)
     l.raster.update({"image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": g.transform, "crs": plan.crs, "opacity": cfg["opacity"],
-                               "shape": [int(rgba.shape[1]), int(rgba.shape[2])], "limits": drop_empty_sides(file_limits(path, plan.crs, win), ~np.ma.getmaskarray(a), g.transform)
-                               if (l.raster or {}).get("src") == "file" else None},
+                               "shape": [int(rgba.shape[1]), int(rgba.shape[2])], "limits": lim_, "edge": cfg["edge"]},
                      "path": path, "band": cfg["band"], "resampling": cfg["resampling"]})
     src_res = info["res"]
     l.transformations.append(f"band {cfg['band']} of {Path(path).name} ({info['crs']}, cells of {src_res[0]:g} x {src_res[1]:g} units) read through a warped window in "
@@ -1490,8 +1720,14 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
         if faded and hasattr(plan, "notes"):
             plan.notes.append(f"relief: the DEM ends inside the map window ({1 - valid.mean():.0%} of it has no elevation); the shading fades out over "
                               f"{faded} px at its edge rather than stopping in a straight line")
+    pic_t = g.transform
     if native[1] < target[1] * 0.8:                   # then the shading (not the DEM) is enlarged smoothly to the print size
         rgba = _resize_rgba(rgba, target)
+        # 5.25.11 (run 18, issues 53-7 and 54-17): the enlarged picture kept the DEM grid's transform, so a page (which places the picture by
+        # its transform) stretched Singapore's relief over 60 km of sea, and on Whistler's 3D page (590 x 1051 px enlarged to 1150 x 2048)
+        # the relief lay nearly twice its size beside the slope classes: the drape's seam of two pictures at different offsets. The
+        # picture's own grid covers the same bounds at its new size
+        pic_t = grid_transform(g.bounds, (rgba.shape[1], rgba.shape[2]))
     png = png_bytes(rgba)
     attribution = rec.get("attribution")
     src_name = {"3dep": "USGS 3D Elevation Program (3DEP) bare-earth DEM", "terrarium": "Terrain Tiles on AWS (Mapzen Terrarium)",
@@ -1539,7 +1775,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
                     ee = dict(ee, license=dict(ee.get("license") or {}, attribution_text=s["attribution"]))
                 extra.append(ee)
     return {"kind": "hillshade", "gdf": None, "entry": entry_rec, "layer_id": layer_id, "title": title, "extra_entries": extra,
-            "image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": g.transform, "crs": plan.crs, "opacity": opacity, "shape": [int(rgba.shape[1]), int(rgba.shape[2])],
+            "image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": pic_t, "crs": plan.crs, "opacity": opacity, "shape": [int(rgba.shape[1]), int(rgba.shape[2])],
                       "limits": limits, **_kept_mask(valid, g.transform)},
             "record": record, "dem_path": dem_path, "z": z, "sun": sun}
 

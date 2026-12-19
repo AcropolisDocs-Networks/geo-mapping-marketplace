@@ -1595,7 +1595,7 @@ def stage_atlas_assemble(c: Ctx) -> dict:
             pdf_ = mx.stamp_pdf(mx.to_pdf_bytes(svg, f"{d['base_title']}: contact sheet"), props, f"{d['base_title']}: contact sheet", plan.spec["message"])
             sp.write_bytes(pdf_)
             pp = adir / f"{d['base_id']}-contact-sheet.png"
-            pp.write_bytes(mx.stamp_png(mx.rasterize(pdf_, 150, svg), 150, map_brand.props_for(plan.brand, plan.manifest, "png"), f"{d['base_title']}: contact sheet", ""))   # 5.24.0 (BLD-16): stamped as every PNG
+            pp.write_bytes(mx.stamp_png(mx.rasterize(pdf_, atlas.CONTACT_DPI, svg), atlas.CONTACT_DPI, map_brand.props_for(plan.brand, plan.manifest, "png"), f"{d['base_title']}: contact sheet", ""))   # 5.24.0 (BLD-16): stamped as every PNG
             c.results["atlas"]["contact_sheet"] = [str(sp), str(pp)]
     return {"ok": not blocked(fs), "summary": f"{got} page(s): {len(idx_pdfs)} index + {len(map_pdfs)} map(s)", "findings": fs}
 

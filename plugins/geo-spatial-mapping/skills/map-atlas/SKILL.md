@@ -100,6 +100,9 @@ window the pages read; add `--template 16x9-slide,square-social` for the animati
 `{scene_month}` of its main scene; write the placeholders in the MapSpec (a filter can take `in: ['{period}']`). These are `atlas.py`
 options: on the road they follow `--`; the pipeline takes the same as `--option years=...`.
 
+**A band a period (5.25.11).** Your own multi-band GeoTIFF (35 Decembers, a band a year) as a `role: raster` file layer pages a band a period:
+the bands' own descriptions name the periods, or `--years 1991-2025` (one year a band, in order). Every page shares one stretch.
+
 ```bash
 python3 "$GMAP_ROOT/scripts/imagery.py" series --spec MAP.yaml --years 1984-2025 --season 06-01/08-31 --skip 2012 --out series.json
 python3 "$GMAP_ROOT/scripts/atlas.py" plan MAP.yaml --by time --dates-from series.json --table areas.csv --table-key year

@@ -496,14 +496,23 @@ def classic_labels(labels: list[str], integer_style: bool = False) -> list[str]:
             out.append(x)
         elif integer_style or i == len(labels) - 1:
             out.append(f"{parts[0]} – {parts[1]}")
+        elif i == 0:
+            out.append(f"Under {parts[1]}")     # 5.25.11: the lowest class closed at the data's minimum (run 17, issue k) is not the 0.16 wording
         else:
             out.append(f"{parts[0]} to under {parts[1]}")
     return out
 
 
+def _true_minus(x: str) -> str:
+    """A leading hyphen of a number ('-4', '-0.5') as the minus sign U+2212, which typesetting keeps apart from a range dash."""
+    x = str(x)
+    return "\u2212" + x[1:] if len(x) > 1 and x[0] == "-" and (x[1].isdigit() or x[1] == ".") else x
+
+
 def dash(a: str, b: str) -> str:
     """A range in the map-text style (1.13.0): an en dash with no spaces ('5–8'); spaced (' – ') when either end has a space
     or a sign of its own, so '-5 – 0' and '1.2 M – 3 M' still read as two numbers."""
+    a, b = _true_minus(a), _true_minus(b)          # 5.25.11 (run 17, issue aa): a negative end takes the true minus sign ('−4 to −2')
     tight = not any(c in x for x in (a, b) for c in (" ", "-", "−", "+"))
     if str(b).strip()[:1] in ("-", "−"):
         # 5.25.9 (run 17, item 49, issue aa): two negative ends ('-4 – -2') read as a subtraction; the second end negative takes 'to'
@@ -527,13 +536,16 @@ def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bo
             top = hi if last else hi - 1
             out.append(fmt.fmt(lo, 0) if lo == top else dash(fmt.fmt(lo, 0), fmt.fmt(top, 0)))
         else:
-            if last and lo == hi:
+            if fmt.fmt(lo, d) == fmt.fmt(hi, d):
+                # 5.25.11 (run 17, issue q): two ends that print alike ('1–1' at whole numbers) are one value
+                out.append(fmt.fmt(lo, d))
+            elif last and lo == hi:
                 out.append(fmt.fmt(lo, d))
             elif last:
                 out.append(dash(fmt.fmt(lo, d), fmt.fmt(hi, d)))
-            elif i == 0:
-                out.append(f"Under {fmt.fmt(hi, d)}")
             else:
+                # 5.25.11 (run 17, issue k): the lowest class is closed at the data's minimum as the highest is at its maximum ('-6 to -4',
+                # ..., '4–7'); 'Under -4' left the low end open while the high end was closed, and read as if colder values were missing
                 out.append(dash(fmt.fmt(lo, d), fmt.fmt(hi, d)))
     return out
 
