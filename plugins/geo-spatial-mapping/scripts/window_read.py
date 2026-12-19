@@ -291,6 +291,24 @@ def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Pat
 
 
 # ------------------------------------------------------------------------------------------------ the one call
+def elsewhere(entry: dict, bbox, root: Path) -> str:
+    """5.25.11 (run 17, item 51 issue ba): what to do when the source's host cannot be reached from here. In a cloud workspace (whose network
+    allows only some hosts: data.source.coop is not among them) the read is made on the linked computer through the plugin's ref_fetch tool,
+    and the layer it keeps is copied into this folder's window cache, where the build reads it with no request."""
+    try:
+        import env_probe
+        cloud = env_probe.cloud_workspace()
+    except Exception:  # noqa: BLE001 - the advice is the same, said less precisely
+        cloud = False
+    box = ",".join(f"{float(v):g}" for v in bbox)
+    if cloud:
+        return (f". This cloud workspace cannot reach the source's host. Read the window on the linked computer: call the plugin's ref_fetch tool "
+                f"with id={entry['id']} bbox={box}; it keeps the layer as GeoParquet with a .json record beside it. Copy both files into {root} here "
+                "and build again: the build reads the window from there and sends no request (MAP-SVC-020)")
+    return (f". The source's host cannot be reached from this computer; try again later, or read the window where it can be reached "
+            f"(ref_fetch id={entry['id']} bbox={box}) and copy the .parquet and its .json into {root}")
+
+
 def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool = False, plan_only: bool = False, focus=None) -> tuple:
     """(GeoDataFrame, record) of the entry's features in the lon/lat window. Kept; a later window inside a kept one reads nothing."""
     import geopandas as gpd
@@ -356,7 +374,17 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
     except ov.Refused as ex:
         raise WindowError(str(ex), gc.EXIT_REFUSED) from None
     except OSError as ex:
-        raise WindowError(f"the source did not answer: {str(ex)[:200]}", gc.EXIT_SERVICE) from None
+        raise WindowError(f"the source did not answer: {str(ex)[:200]}{elsewhere(entry, bbox, root)}", gc.EXIT_SERVICE) from None
+    except Exception as ex:                             # 5.25.11 (run 17, item 51 issue ba): the HTTP client's own refusals ended in a traceback
+        import ogc_http as oh
+        if isinstance(ex, oh.Refusal):
+            unreachable = getattr(ex, "rule", None) == "MAP-SVC-020"
+            raise WindowError(f"{entry['id']}: {ex}{elsewhere(entry, bbox, root) if unreachable else ''}", gc.EXIT_SERVICE if unreachable else gc.EXIT_REFUSED,
+                              getattr(ex, "rule", None)) from None
+        if isinstance(ex, oh.ServiceError):
+            raise WindowError(f"{entry['id']}: the source did not answer: {str(ex)[:200]}{elsewhere(entry, bbox, root)}", gc.EXIT_SERVICE,
+                              getattr(ex, "rule", None)) from None
+        raise
     secs = round(time.time() - t0, 1)
     if plan_only:
         return None, {"entry": entry["id"], "what": what, "window_wgs84": list(bbox), **cost, "seconds": secs,

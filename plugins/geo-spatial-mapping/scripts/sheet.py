@@ -35,7 +35,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -337,12 +336,36 @@ def shared_classes(plans: list) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the sheet
+def _top_split(line: str) -> list[str]:
+    """5.25.11 (run 17, item 50 issue ak): the sources line cut at its semicolons outside brackets only; a publisher's products in brackets
+    ("NASA (NSIDC-0051 sea ice; ...)") were cut apart and the sheet kept "NASA" alone."""
+    out, depth, cur = [], 0, ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        depth += 1 if ch in "([" else -1 if ch in ")]" and depth else 0
+        if depth == 0 and ch == ";":
+            out.append(cur)
+            cur = ""
+            i += 1
+            continue
+        if depth == 0 and line.startswith(". This product", i):
+            out.append(cur + ".")
+            cur = ""
+            i += 2
+            continue
+        cur += ch
+        i += 1
+    out.append(cur)
+    return out
+
+
 def _sources_line(plans: list) -> str:
     import credits
     parts: list[str] = []
     for plan in plans:
         line, _ = credits.consolidated(plan, "")
-        for p in [x.strip() for x in re.split(r";\s+|(?<=\.)\s+(?=This product)", line.rstrip(".")) if x.strip()]:
+        for p in [x.strip() for x in _top_split(line.rstrip(".")) if x.strip()]:
             if p not in parts:
                 parts.append(p)
     return ("Sources: " + "; ".join(parts) + ".") if parts else ""

@@ -220,6 +220,9 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
     if outputs.get("video"):
         shown["video credits"] = norm(outputs["video"])
     logos = svg_logo_alts(outputs.get("svg") or "") + re.findall(r'alt="([^"]*)"', outputs.get("html") or "")
+    # 5.25.11 (run 18, item 53 on MapTiler): a page draws its basemap provider's logo from the page's own config (page.js showWordmark),
+    # so the alt is in the config's wordmark block, not in an img tag of the page as written
+    logos += re.findall(r'"wordmark":\s*\{[^{}]*?"alt":\s*"([^"]*)"', outputs.get("html") or "")
     carries_data = bool(outputs.get("html") or outputs.get("data"))
     rows, findings, seen = [], [], set()
     idx = entry_index()
@@ -344,6 +347,9 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
         lg = ((ent or {}).get("attribution") or {}).get("logo")
         if lg:
             alt = str(lg.get("alt") or "") if isinstance(lg, dict) else ""
+            # 5.25.11 (run 18, item 53 on MapTiler): an entry's logo with no alt is drawn under the provider's name, the first word of
+            # its title ("MapTiler basemaps", "Mapbox basemaps"), as the page's wordmark names it; the term was never met on a page
+            alt = alt or str((ent or {}).get("title") or "").split(" ")[0]
             ok = bool(alt) and any(norm(alt) == norm(a) for a in logos)
             ob("logo", alt or "the provider's logo", "met" if ok else "not met", note=None if ok else "the logo is not beside the credit (MAP-LIC-015)")
         ta = lic.get("terms_accepted")

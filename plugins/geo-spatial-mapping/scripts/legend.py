@@ -612,6 +612,8 @@ def check_blocks(blocks: list[dict], layers: list[dict], classified: dict) -> li
             continue                                     # 5.3.0: a satellite or aerial picture is shown as it is; the map symbolizes nothing in it
         if ly.get("_named_on_map"):
             continue                                     # 1.22.0: named on the map in place of its key (legend.direct); MAP-STORY-007 if a name found no room
+        if str(ly.get("emphasis") or "").lower() == "background" and ly["id"] not in have:
+            continue                                     # 5.25.11 (run 17, issue af): ground under the data (a coast) keyed or not; the two rules contradicted
         if meaningful and ly["id"] not in have:
             f("MAP-CART-005", "BLOCK", f"layer '{ly['id']}' is symbolized but has no legend entry", ly["id"])
     for b in blocks:

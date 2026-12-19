@@ -250,6 +250,44 @@ def mirror_of(url: str) -> str | None:
     return f"https://{NE_MIRROR}/{m.group(1)}_{m.group(2)}/{m.group(3)}" if m else None
 
 
+NE_GITHUB = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master"
+NE_MEMBERS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
+
+
+def github_members_of(url: str) -> list[str]:
+    """5.25.11 (run 17, item 50 issue ad): the files of a naciscdn.org vector zip in Natural Earth's own GitHub repository (the same release,
+    unzipped: 50m_physical/ne_50m_coastline.shp and its sidecars), when both the CDN and the S3 mirror fail; [] for any other address."""
+    m = re.match(r"https://(?:www\.)?naciscdn\.org/naturalearth/(10m|50m|110m)/(cultural|physical)/([^/?#]+)\.zip$", str(url))
+    return [f"{NE_GITHUB}/{m.group(1)}_{m.group(2)}/{m.group(3)}{ext}" for ext in NE_MEMBERS] if m else []
+
+
+def mirror_worth(ex) -> bool:
+    """A failure another host may not share: the service failed, or the host did not resolve or could not be reached from here (MAP-SVC-020:
+    a cloud workspace whose network does not allow naciscdn.org). A refusal of the request itself (a private address, a cap) is not."""
+    return ex.code == gc.EXIT_SERVICE or getattr(ex, "rule", None) == "MAP-SVC-020"
+
+
+def fetch_github_zip(url: str, dest: Path, http=None, opener=None) -> str:
+    """Natural Earth's GitHub copy of a vector zip's members, zipped into `dest`. -> its sha256 (not the CDN zip's: the entry's hash does not
+    apply, the feature count does). FetchError when the .shp, .shx or .dbf cannot be had."""
+    import zipfile
+    parts = Path(tempfile.mkdtemp(prefix="gmap-negh-"))
+    try:
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            for u in github_members_of(url):
+                f = parts / u.rsplit("/", 1)[1]
+                try:
+                    download_safe(u, f, http, None) if http is not None else download_with_type(u, f, opener)
+                except FetchError:
+                    if f.suffix in (".prj", ".cpg"):
+                        continue
+                    raise
+                z.write(f, f.name)
+    finally:
+        shutil.rmtree(parts, ignore_errors=True)
+    return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
 def download(url: str, dest: Path, opener=None) -> str:
     """Stream a URL to dest and return its sha256 (ref_maint's verify uses this form)."""
     return download_with_type(url, dest, opener)[0]
@@ -1242,23 +1280,34 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
     try:
         raw = tmp / "download.bin"
         notes: list[str] = []
+        from_github = False
         try:
             try:
                 sha, ctype = download_safe(url, raw, http, auth) if http is not None else download_with_type(url, raw, opener)
             except FetchError as ex:
                 alt = mirror_of(url)
-                if alt is None or auth is not None or ex.code != gc.EXIT_SERVICE:
+                if alt is None or auth is not None or not mirror_worth(ex):
                     raise
-                # 5.24.3 (run day 12, i036.34): Natural Earth's CDN failed; the same file from Natural Earth's own S3 mirror
-                sha, ctype = download_safe(alt, raw, http, None) if http is not None else download_with_type(alt, raw, opener)
-                notes.append(f"{urllib.parse.urlsplit(url).hostname} failed ({ex}); the same file came from Natural Earth's mirror {urllib.parse.urlsplit(alt).hostname}")
+                # 5.24.3 (run day 12, i036.34): Natural Earth's CDN failed; the same file from Natural Earth's own S3 mirror. 5.25.11 (run 17,
+                # issue ad): also when the CDN's host does not resolve here (the SafeHTTP route said MAP-SVC-020 and no mirror was tried), and
+                # from Natural Earth's GitHub repository when the S3 mirror fails too
+                try:
+                    sha, ctype = download_safe(alt, raw, http, None) if http is not None else download_with_type(alt, raw, opener)
+                    notes.append(f"{urllib.parse.urlsplit(url).hostname} failed ({ex}); the same file came from Natural Earth's mirror {urllib.parse.urlsplit(alt).hostname}")
+                except FetchError as ex2:
+                    if not github_members_of(url) or not mirror_worth(ex2):
+                        raise ex from None
+                    sha, ctype = fetch_github_zip(url, raw, http, opener), "application/zip"
+                    from_github = True
+                    notes.append(f"{urllib.parse.urlsplit(url).hostname} and Natural Earth's mirror failed ({ex2}); the same release came from Natural "
+                                 "Earth's GitHub repository (raw.githubusercontent.com), checked by its feature count (the entry's hash is the zip's)")
         finally:
             if auth is not None:
                 auth.close()
         d = entry.get("delivery") or {}
         rolling = d.get("rolling") is True
         want = (entry.get("source") or {}).get("file_sha256")
-        if hash_applies and want and sha != want:
+        if hash_applies and want and sha != want and not from_github:
             if not rolling:
                 raise FetchError(f"the downloaded file does not match the hash in {entry['id']} (got {sha[:12]}…, expected {want[:12]}…); the publisher may have replaced it. "
                                  "Not used: run ref-library verify, or ask for the entry to be refreshed", gc.EXIT_LINT)
@@ -1325,7 +1374,7 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             geo_io.write(gdf, out, "geoparquet")
         write_fetch_record(out, entry, url=url, sha256=sha, variant=variant, features=int(len(gdf)))
         return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": False, "url": url, "sha256": sha,
-                "hash_checked": bool(hash_applies and want), "features": int(len(gdf)), "crs": None if table_only else str(gdf.crs), "notes": notes,
+                "hash_checked": bool(hash_applies and want and not from_github), "features": int(len(gdf)), "crs": None if table_only else str(gdf.crs), "notes": notes,
                 "format": fmt_read, "content_type": ctype, "geometry": not table_only}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

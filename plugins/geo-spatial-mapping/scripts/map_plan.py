@@ -171,7 +171,9 @@ def names_config(spec: dict) -> dict:
             "message_places": n.get("message_places", True) is not False,
             # 5.5.0 (Q-02): names kept near a line or point subject, and the seas and land shapes when the subject is at sea
             "near_subject": n.get("near_subject", True) is not False, "near_subject_mm": n.get("near_subject_mm"),
-            "marine": n.get("marine", "auto")}
+            "marine": n.get("marine", "auto"),
+            # 5.25.11 (run 17, item 49 issue z): auto names only the places inside a grid map's data area; frame names the whole frame
+            "within": str(n.get("within") or "auto").lower() if str(n.get("within") or "auto").lower() in ("auto", "frame") else "auto"}
 
 
 PLACE_NAMES = "assets/basemaps/ne_10m_place_names.parquet"     # 1.5.0: the 26 other-language names of the 10m places, by ne_id
@@ -953,6 +955,24 @@ def h3_cells_style(plan, l, ly: dict, res, t: dict) -> None:
         l.legend_block = blk
 
 
+def drop_empty_classes(l, ly: dict, res) -> None:
+    """5.25.11 (run 17, issue k): a numeric class that no feature falls in (manual breaks wider than the data, or edges rounded past it) was
+    keyed all the same, so the legend promised values the map does not hold. It leaves the key, with a note naming it. Classes shared across
+    an atlas or a sheet (fixed edges), and `legend.keep_empty: true`, keep every class so the pages compare."""
+    blk = l.legend_block or {}
+    if res.kind != "numeric" or getattr(res, "fixed", False) or (ly.get("legend") or {}).get("keep_empty") is True:
+        return
+    items = blk.get("items") or []
+    for i, it in enumerate([x for x in items if not x.get("nodata")]):
+        it.setdefault("class_index", i)            # the class each row is, once rows leave the key (a class alpha is read by it)
+    gone = [it["label"] for it in items if not it.get("nodata") and it.get("count") == 0]
+    if not gone or len(gone) >= len([it for it in items if not it.get("nodata")]):
+        return
+    blk["items"] = [it for it in items if it.get("nodata") or it.get("count") != 0]
+    l.notes.append(f"the class{'es' if len(gone) > 1 else ''} {', '.join(gone)} hold{'' if len(gone) > 1 else 's'} no feature and "
+                   f"{'are' if len(gone) > 1 else 'is'} left out of the key (legend.keep_empty: true keeps {'them' if len(gone) > 1 else 'it'})")
+
+
 def mm_per_km(bounds_wgs84, frame_mm) -> float:
     """The page scale a lon/lat box gets in a map frame of (w, h) mm, at a 92 percent fit."""
     import math as _m
@@ -1303,7 +1323,7 @@ def _bounds_of(layers: list) -> tuple:
 CLEAN_EDGE_OVER = 0.01      # 5.25.6: share of the box's size a polygon layer must reach past it before it is cut on the box
 
 
-def clean_edge(data_layers: list, wgs, display) -> list:
+def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, pad_pct: float = 0.0) -> list:
     """5.25.6 (run 13 item 37): a polygon layer read for a lon/lat box keeps every feature the box touches whole, so its edge frayed past the
     box in tile-shaped teeth. A file polygon layer that reaches past the box by more than 1% of its size is cut on the box (extent.clip:
     false keeps it whole). A choropleth's units stay whole: its colour is a rate for the whole unit, and a cut unit reads as a smaller one. -> notes."""
@@ -1317,6 +1337,15 @@ def clean_edge(data_layers: list, wgs, display) -> list:
         return notes
     bx0, by0, bx1, by1 = poly.bounds
     w, h = bx1 - bx0, by1 - by0
+    # 5.25.11 (run 17, item 50 issues as, aw): the frame is the box's projected bounds grown to the sheet's shape, so a layer cut on the box
+    # (a fan on a polar map, a narrower box on a 16:9 sheet) showed its cut edge inside the frame. A layer that covers that frame is cut on
+    # the frame itself, whose edge is the map's edge; one read for the box alone (its edge frays just past it) is still cut on the box
+    frame = None
+    if frame_mm and frame_mm[0] > 0 and frame_mm[1] > 0:
+        import map_render as _mr
+        frame = _box(*_mr.aspect_box((bx0, by0, bx1, by1), float(frame_mm[0]) / float(frame_mm[1]), max(0.0, float(pad_pct)) / 100.0 + 0.02))
+    elif poly.area < 0.97 * _box(bx0, by0, bx1, by1).area:
+        frame = _box(bx0, by0, bx1, by1)
     for l in data_layers:
         if l.kind != "polygon" or not len(l.gdf) or str((l.spec or {}).get("role") or "") in ("context", "mask", "choropleth"):
             continue
@@ -1326,16 +1355,21 @@ def clean_edge(data_layers: list, wgs, display) -> list:
         over = max(bx0 - x0, x1 - bx1, 0) / max(w, 1e-9), max(by0 - y0, y1 - by1, 0) / max(h, 1e-9)
         if max(over) <= CLEAN_EDGE_OVER:
             continue
+        on, what = poly, "the extent's box"
+        if frame is not None:
+            fx0, fy0, fx1, fy1 = frame.bounds
+            if x0 <= fx0 + 0.01 * w and y0 <= fy0 + 0.01 * h and x1 >= fx1 - 0.01 * w and y1 >= fy1 - 0.01 * h:
+                on, what = frame, "the map's frame"
         try:
-            cut = l.gdf.clip(poly)
+            cut = l.gdf.clip(on)
         except Exception:  # noqa: BLE001
             continue
         cut = cut[~cut.geometry.is_empty & cut.geometry.notna()]
         if not len(cut):
             continue
         l.gdf = cut
-        l.transformations.append("cut on the extent's box, so the edge runs straight (extent.clip: false keeps features whole)")
-        notes.append(f"layer '{l.id}' reached past the extent's box by {100 * max(over):.0f}% and was cut on it for a clean edge")
+        l.transformations.append(f"cut on {what}, so the edge runs straight (extent.clip: false keeps features whole)")
+        notes.append(f"layer '{l.id}' reached past the extent's box by {100 * max(over):.0f}% and was cut on {what} for a clean edge")
     return notes
 
 
@@ -2242,7 +2276,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             gdf, time_note = draft_latest_period(gdf, ly, lid)
         if role == "choropleth" and kind != "polygon":
             raise PlanError(f"layer '{lid}': a choropleth needs polygons, but this layer holds {kind}s", gc.EXIT_USAGE)
-        lp = LayerPlan(id=lid, spec=layer_spec, role=role, gdf=gdf, kind=kind, title=lg._layer_title(layer_spec), value_field=layer_spec.get("value_field"),
+        cls_ = layer_spec.get("classification") if isinstance(layer_spec.get("classification"), dict) else {}
+        vf_ = layer_spec.get("value_field") or cls_.get("field")      # 5.25.11 (run 17, issue q): classification.field was read nowhere
+        lp = LayerPlan(id=lid, spec=layer_spec, role=role, gdf=gdf, kind=kind, title=lg._layer_title(layer_spec), value_field=vf_,
                        confidentiality=ly.get("confidentiality") or ("client-confidential" if cap and cap.get("confidential") else "public"), entry=entry, assumed_crs=assumed, capture=cap)
         lp.draw, lp.aggregation, lp.ops_provenance, lp.used_by = draw, agg_info, list(post["ops"]), list(used_by.get(lid, []))
         lp.legend_only = legend_only(ly)
@@ -2298,6 +2334,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
                          for f in dl.check_territories(gdf, name_f, qd.get("density_field"))]
         _dsp = crs_spec.get("display")
         _dsp = _dsp if _dsp not in (None, "", "auto") and not ce.is_web_mercator(_dsp) else None   # 4.1.0: a named projected CRS
+        if _dsp is None and crs_spec.get("display") in (None, "", "auto"):
+            _pole = ce.pole_encircled(gdf)                 # 5.25.11 (run 17, item 50 issue ag): the auto display of data round a pole is polar
+            _dsp = ("EPSG:3413" if _pole > 0 else "EPSG:3031") if _pole else None
         _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
         _win = _ext.get("bbox") if _ext.get("mode") == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
         for f in dl.lint_data(gdf, assumed=assumed, display_crs=_dsp, id_field=ly.get("id_field"), foreign=foreign_keys(spec, ly), window=_win):
@@ -2371,6 +2410,12 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             parts.append((l.gdf if mask is None else l.gdf[mask]).to_crs("EPSG:4326").total_bounds)
         a = np.array(parts)
         wgs = (float(a[:, 0].min()), float(a[:, 1].min()), float(a[:, 2].max()), float(a[:, 3].max()))
+        _poles = {ce.pole_encircled(l.gdf) for l, _m in (subject or [(l, None) for l in data_layers])} - {0}
+        if len(_poles) == 1:
+            # 5.25.11 (run 17, item 50 issue ag): data round a pole has a lon/lat box that misses the pole (NSIDC's ice read 67 N to 67 N, and the
+            # frame went to the South Pole): the box runs all the way round and up to the pole, so the display is polar and the frame holds it
+            wgs = (-180.0, wgs[1], 180.0, 90.0) if _poles == {1} else (-180.0, -90.0, 180.0, wgs[3])
+            pre_notes.append(f"extent: the data goes round the {'North' if _poles == {1} else 'South'} Pole, so the frame is fitted on the pole")
     area_stat = any(l.role in AREA_ROLES for l in layers)
     if tpl_shape:
         asp = aspect_km(wgs)
@@ -2520,7 +2565,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             extent = tuple(float(v) for v in ext["display_bbox"])
         elif mode_e == "bbox" and data_layers:
             if ext.get("clip", True) is not False:
-                pre_notes += clean_edge(data_layers, wgs, display)
+                _fr = tpl.get("map_full") or tpl.get("map") or {}
+                pre_notes += clean_edge(data_layers, wgs, display, (float(_fr["w"]), float(_fr["h"])) if _fr.get("w") and _fr.get("h") else None,
+                                        float(ext.get("padding_pct", default_padding())))
             import map_types as _mt                   # 5.23.0 (cold reads of the golden isolines and typographic maps): framed on the data
             _fore = [l for l in data_layers if str((l.spec or {}).get("emphasis") or "") != "background" and len(l.gdf)]
             extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(_fore or data_layers),
@@ -2567,6 +2614,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes.append(f"brand '{slug}' chosen by rule '{r['rule']}'" + (f", default from {r['from']}" if r.get("from") and r["rule"] == "user_default" else "")
                       + (f" ({r['note']})" if r.get("note") else ""))
     plan.notes += pre_notes
+    plan.notes += over_sea(plan, layers)
+    plan.notes += road_hierarchy(plan, layers)
     assign_palette(plan)
     for l in layers:
         if l.role in RASTER_ROLES:
@@ -2956,6 +3005,24 @@ def _neutral(t: dict, i: int) -> str:
     return ramp[min(i, len(ramp) - 1)]
 
 
+NEUTRAL_ON_LAND_MIN = 3.0       # MAP-A11Y-007's floor: a single-symbol line or point layer against the land
+
+
+def _neutral_on_land(t: dict, i: int = 3, skip=()) -> str:
+    """5.25.11 (examples gate, grid-sites): the mid brand neutral from step `i`, or the first darker step that keeps NEUTRAL_ON_LAND_MIN
+    contrast on the land: a road beside a green grid took step 3 (2.4:1 on the land) and read faint (MAP-A11Y-007)."""
+    import colorlib
+    ramp = t.get("neutral_ramp") or [t["frame"]]
+    land = t.get("land")
+    if not land:
+        return _neutral(t, i)
+    skip = {str(c).upper() for c in skip}
+    for j in range(min(i, len(ramp) - 1), len(ramp)):
+        if colorlib.contrast(ramp[j], land) >= NEUTRAL_ON_LAND_MIN and ramp[j].upper() not in skip:
+            return ramp[j]
+    return max((c for c in ramp if c.upper() not in skip) or ramp, key=lambda c: colorlib.contrast(c, land))
+
+
 OUTLINE_EDGE_MM = 0.4                    # 1.2.0: the edge of an outline polygon layer (role polygons with no fill)
 
 
@@ -3035,6 +3102,17 @@ def _ml_ground(t: dict) -> str:
     return map_look.ground_kind(t)
 
 
+COASTLINE_WORDS = re.compile(r"(?<![a-z])coast(?:line|lines)?(?![a-z])", re.I)
+
+
+def _is_coastline(l) -> bool:
+    """5.25.11 (be): a line layer that is the coast: its id, title or source (a path, a library id) says coastline."""
+    ly = getattr(l, "spec", None) or {}
+    src = ly.get("source") or {}
+    words = " ".join(str(x or "") for x in (getattr(l, "id", ""), ly.get("title"), src.get("path"), src.get("id")))
+    return bool(COASTLINE_WORDS.search(words.replace("_", " ").replace("-", " ").replace(".", " ")))
+
+
 def assign_palette(plan: Plan) -> None:
     """Every line or point layer that names no color gets the next brand palette color no other layer shows, so two layers never share a
     color by accident and the whole categorical palette is used before any color repeats. Layers that name a color keep it; classified,
@@ -3052,6 +3130,11 @@ def assign_palette(plan: Plan) -> None:
         if c and cf.ALIASES.get(c.get("method", default_class_method()), c.get("method")) != "categorical" and plan.look != "classic":
             pal = str((l.spec.get("palette") or {}).get("name") or "")
             near |= {x.upper() for x in (t.get("diverging_ramp") if "diverging" in pal or c.get("midpoint") is not None else t.get("sequential_ramp")) or []}
+    # 5.25.11 (suite): the class colours on the map (ramps, categorical classes, a raster's ramp): a layer falls back to the neutral only
+    # beside these (issue bm); `near` holds every colour in use, so two plain line layers both went grey
+    from types import SimpleNamespace as _NS
+    classed = (near - used) | _colors_taken(_NS(layers=[l for l in plan.layers if l.spec.get("classification") or l.role == "raster"], tokens=t))
+    greys: set = set()
     import colorlib
     import map_look as _ml
 
@@ -3072,14 +3155,25 @@ def assign_palette(plan: Plan) -> None:
             ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
             plan.notes.append(f"layer '{l.id}' takes a mid brand neutral ({nc}) from palette: brand_neutral")
             continue
+        if l.kind == "line" and not outline and plan.look != "classic" and _is_coastline(l):
+            # 5.25.11 (run 17, item 50 issue be): a coastline layer took a palette colour (olive): the key showed a green line while the
+            # map's coast read grey beside the ground's own coast. A coastline is ground, drawn in the ground's coast ink and keyed so
+            ly["symbol"] = dict(ly.get("symbol") or {}, color=t["frame"])
+            plan.notes.append(f"layer '{l.id}' is a coastline and takes the ground's coast colour ({t['frame']}); write symbol.color to change it")
+            continue
         free = [i for i in order if palette[i].upper() not in used]
         far = [i for i in free if apart(palette[i])] if plan.look != "classic" else []
-        if not far and not outline and ly.get("emphasis") == "supporting" and plan.look != "classic":
+        # 5.25.11 (run 17, item 51 issue bm): any layer, not only a supporting one: a comparison layer took a green beside the first
+        # layer's olive class when no free colour stood apart; the neutral reads apart from every class hue
+        if not far and not outline and plan.look != "classic" and (ly.get("emphasis") == "supporting" or bool(classed)):
             # 5.23.3 (run day 9, item 27): a supporting layer (the towns beside the deposits) took a class colour of another layer when no free
-            # colour stood apart; it takes the brand's neutral instead, so the key's colours keep one meaning each
-            nc = _neutral(t, 3)
+            # colour stood apart; it takes the brand's neutral instead, so the key's colours keep one meaning each (5.25.11: one dark enough
+            # to read on the land)
+            nc = _neutral_on_land(t, 3, skip=greys)        # a second such layer takes the next neutral: two layers never share one
+            greys.add(nc.upper())
             ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
-            plan.notes.append(f"layer '{l.id}' (emphasis: supporting) takes a mid brand neutral ({nc}): no free palette colour stands apart from the classes")
+            plan.notes.append(f"layer '{l.id}'" + (" (emphasis: supporting)" if ly.get("emphasis") == "supporting" else "")
+                              + f" takes a mid brand neutral ({nc}): no free palette colour stands apart from the classes")
             continue
         i = far[0] if far else (free[0] if free else order[k % len(order)])
         k += 1
@@ -3262,6 +3356,21 @@ def denominate_layer(plan: Plan, l: LayerPlan, vf: str, den: str, per=None):
     l.transformations.append(note)
     plan.notes.append(f"layer '{l.id}': {note}")
     return vals, new_vf
+
+
+PER_STEPS = (10.0, 100.0, 1000.0, 10000.0, 100000.0)
+
+
+def auto_per(vals) -> float:
+    """The power of ten a density is given per (10, 100, ... 100,000) so its median reads 1 or more; 1 when it already does."""
+    x = np.asarray(vals, dtype="float64")
+    x = x[np.isfinite(x) & (x > 0)]
+    if not len(x):
+        return 1.0
+    med = float(np.median(x))
+    if med >= 1.0:
+        return 1.0
+    return next((k for k in PER_STEPS if med * k >= 1.0), PER_STEPS[-1])
 
 
 def per_layer(plan: Plan, l: LayerPlan, vf: str, per):
@@ -3673,7 +3782,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 vals, vf = normalize_layer(plan, l, vf, str(c["normalize"]))
             elif c.get("denominator"):        # 5.20.2 (run day 4, item 12): the schema's denominator was read as a number and never divided by
                 vals, vf = denominate_layer(plan, l, vf, str(c["denominator"]), c.get("per"))
-            if c.get("per") and c.get("normalize"):   # 5.20.2 (run day 4, item 10): per 100 sq mi, not 0.0025 per sq mi
+            if c.get("normalize") and c.get("per") in (None, "auto"):
+                # 5.25.11 (run 18, item 52 issue 24): 0.045 communes per km² in the legend beside captions that said "per 100 km²"; with no
+                # `per` the density is scaled by the power of ten that brings its middle value to 1 or more (per 100 km²); per: 1 keeps it
+                _k = auto_per(vals)
+                if _k > 1:
+                    vals, vf = per_layer(plan, l, vf, _k)
+            elif c.get("per") and c.get("normalize"):   # 5.20.2 (run day 4, item 10): per 100 sq mi, not 0.0025 per sq mi
                 vals, vf = per_layer(plan, l, vf, c.get("per"))
             if c.get("edges"):                # an atlas hands every map the same edges (MAP-CART-014)
                 try:
@@ -3755,6 +3870,15 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             colors, onote = ordered_colors(t, res.k, ordered, anchor, plan, kind=l.kind)
             pk = "sequential"
             l.notes.append(onote)
+        if l.kind == "polygon" and not c.get("colors") and (ordered is not None or (res.kind != "categorical" and pk == "sequential")):
+            # 5.25.11 (run 17, item 50 issues ai, al): sea ice's lightest class was the sea's own lavender and vanished into the water; a
+            # class that close to the water colour is moved apart from it
+            import map_raster as _mr
+            # 5.25.11 (golden isolines): only where water is in view; a Tempe isoline map with no water in it had its lightest band moved,
+            # and the stronger band drew the eye from the stations (MAP-STORY-002)
+            colors, _moved = _mr.apart_from_water(list(colors), t) if water_near(plan, l) else (list(colors), [])
+            if _moved:
+                l.notes.append(f"layer '{l.id}': class {', '.join(_moved)} moved apart from the water colour (it read as water)")
         upal = _user_palette(pal.get("name"))
         if upal and not c.get("colors") and ordered is None:
             # 5.21.5 (TODO, left by 5.20.0): a palette of the person's own (user_sources, type palette) colours the classes: its brand tokens
@@ -3835,6 +3959,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if (ly.get("source") or {}).get("type") == "h3":
                 swatch = "hexagon"
             l.legend_block = lg.class_block(titled(ly, l), res, colors, t, swatch=swatch)
+            drop_empty_classes(l, ly, res)
         if c.get("groups") and l.legend_block is not None:   # 5.5.0: grouped headings over the classes
             l.notes += lg.apply_groups(l.legend_block, c["groups"])
         if (ly.get("source") or {}).get("type") == "h3":
@@ -3994,7 +4119,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         # 0.20.0: value by alpha: the sparse cells fade toward the ground, the dense ones stand out; the legend swatches fade the same way
         l.class_opacity = map_look.class_alphas(l.cls.k)
         if l.legend_block and l.legend_block.get("items"):
-            for it, a_ in zip(l.legend_block["items"], l.class_opacity, strict=True):
+            # 5.25.11: an empty class may have left the key (drop_empty_classes); each row takes its own class's alpha
+            rows = [it for it in l.legend_block["items"] if not it.get("nodata")]
+            for j, it in enumerate(rows):
+                a_ = l.class_opacity[min(len(l.class_opacity) - 1, int(it.get("class_index", j)))]
                 if a_ < 1:
                     it["opacity"] = a_
     extra = (ly.get("legend") or {}).get("extra") if isinstance(ly.get("legend"), dict) else None
@@ -4063,6 +4191,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             raise PlanError(f"layer '{l.id}': legend.continues names '{cont}', but the legend block above this one is "
                             f"{('layer ' + repr(prev[-1].id)) if prev else 'none'}; list '{l.id}' right after '{cont}'", gc.EXIT_USAGE)
         l.legend_block = {**l.legend_block, "title": None, "continues": cont}
+    l.spec_dir = plan.spec_path.parent             # 5.25.11 (53-12): where a file's own source record is found
     l.provenance = layer_provenance(l)
 
 
@@ -4408,14 +4537,25 @@ def ordered_classes(c: dict, res, plan) -> dict | None:
     if not (o is True or looks):
         return None
     strong = str(c.get("strong") or reach_end(getattr(plan, "spec", None) or {})).lower()
-    ex = c.get("exception")
     cats = [str(x) for x in getattr(res, "categories", None) or res.labels]
+    if not c.get("strong"):
+        # 5.25.11 (run 17, item 50 issue ai): "the far end" is the largest number, wherever the order puts it. Ice concentration given as
+        # 80-100 % first drew the strongest class lightest
+        nums = [_first_number(x) for x in cats]
+        if len(nums) >= 2 and nums[0] is not None and nums[-1] is not None and nums[0] > nums[-1]:
+            strong = "last" if strong == "first" else "first"
+    ex = c.get("exception")
     ex_i = None
     if ex is True:
         ex_i = len(cats) - 1
     elif ex not in (None, False, ""):
         ex_i = cats.index(str(ex)) if str(ex) in cats else None
     return {"strong": "first" if strong == "first" else "last", "exception": ex_i}
+
+
+def _first_number(label: str) -> float | None:
+    m = re.search(r"-?\d+(?:[.,]\d+)?", str(label))
+    return float(m.group(0).replace(",", ".")) if m else None
 
 
 REACH_WORDS = re.compile(r"\b(within|reach|reaches|reached|reachable|takes you|in under|under \d+|access|accessible)\b", re.I)
@@ -4549,6 +4689,21 @@ def raster_grounds(layers, display) -> list[tuple]:
     return out
 
 
+def file_source_record(path, base=None) -> dict:
+    """5.25.11 (53-12): the record a data tool left beside a file it wrote (`<file>.source.json`: tool, release, vintage); {} when none."""
+    if not path:
+        return {}
+    pp = Path(str(path))
+    if not pp.is_absolute() and base:
+        pp = Path(str(base)) / pp
+    side = pp.with_name(pp.name + ".source.json")
+    try:
+        rec = json.loads(side.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
 def layer_provenance(l: LayerPlan) -> dict:
     p = dict(l.spec.get("provenance") or {})
     e = l.entry
@@ -4567,6 +4722,12 @@ def layer_provenance(l: LayerPlan) -> dict:
     if e:
         src = e.get("source") or {}
         p.setdefault("source", f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "))
+        # 5.25.11 (run 18, item 53 issue 12): a file that records the release it was read from (overture_io read --out) is credited
+        # with that release, not the entry's pinned one
+        src_ = l.spec.get("source") or {}
+        rec = file_source_record(src_.get("path") if src_.get("type") == "file" else None, getattr(l, "spec_dir", None))
+        if rec.get("vintage"):
+            p.setdefault("vintage", str(rec["vintage"]))
         p.setdefault("vintage", (e.get("vintage") or {}).get("current"))
         if (e.get("delivery") or {}).get("tool") == "geoboundaries":
             # 5.20.0 (run day 2, item 1): the licence is per country; the fetched record names it (an ODbL country is share-alike, MAP-LIC-016)
@@ -5193,6 +5354,163 @@ def tiles_item(rec: dict, plan: Plan) -> dict:
 
 def _lonlat_window(wgs, pad_deg: float = 25.0):
     return (max(wgs[0] - pad_deg, -180.0), max(wgs[1] - pad_deg, -85.0), min(wgs[2] + pad_deg, 180.0), min(wgs[3] + pad_deg, 85.0))
+
+
+ROAD_GROUPS = (("Motorways and trunk roads", ("motorway", "trunk"), 1.6),
+               ("Main roads", ("primary", "secondary"), 1.1),
+               ("Tertiary roads", ("tertiary",), 0.75),
+               ("Local streets", ("residential", "unclassified", "living_street", "service", "road", "busway"), 0.45),
+               ("Paths and tracks", ("pedestrian", "footway", "cycleway", "path", "track", "steps", "bridleway", "corridor"), 0.3))
+
+
+def road_group(v) -> int | None:
+    h = str(v or "").strip().lower().removesuffix("_link")
+    return next((i for i, (_n, ks, _w) in enumerate(ROAD_GROUPS) if h in ks), None)
+
+
+def road_hierarchy(plan, layers) -> list[str]:
+    """5.25.11 (run 17, item 51 issue bk): an OpenStreetMap street layer was drawn at one weight and in one colour from trunk to lane. A
+    line layer with a `highway` column, no value_field, no classification and no colour or width of its own is classed by road group:
+    motorways and trunk roads widest and darkest, then main roads, tertiary roads, local streets and paths. -> notes."""
+    notes = []
+    if getattr(plan, "look", "classic") == "classic":
+        return notes
+    for l in layers:
+        ly = l.spec or {}
+        sym = ly.get("symbol") or {}
+        if l.kind != "line" or l.role not in ("lines",) or l.value_field or ly.get("classification") or getattr(l, "gdf", None) is None:
+            continue
+        if "highway" not in l.gdf.columns or any(k in sym for k in ("color", "width", "widths_mm")) or (ly.get("road_classes") is False):
+            continue
+        grp = [road_group(v) for v in l.gdf["highway"].tolist()]
+        present = sorted({g for g in grp if g is not None})
+        if len(present) < 2:
+            continue
+        g = l.gdf.copy()
+        g["_road"] = [ROAD_GROUPS[i][0] if i is not None else "Other ways" for i in grp]
+        l.gdf = g
+        order = [ROAD_GROUPS[i][0] for i in present] + (["Other ways"] if any(i is None for i in grp) else [])
+        l.value_field = "_road"
+        ly["value_field"] = "_road"
+        ly["classification"] = {"method": "categorical", "order": order, "ordered": True, "strong": "first"}
+        ly["symbol"] = dict(sym, _road_widths=[ROAD_GROUPS[i][2] for i in present] + ([0.3] if "Other ways" in order else []))
+        notes.append(f"layer '{l.id}': the streets are drawn by road group from OpenStreetMap's highway tag ({', '.join(order)}), the larger "
+                     "roads wider and darker (road_classes: false draws them all alike)")
+    return notes
+
+
+SEA_WORDS = re.compile(r"\b(sea[ -]?ice|ice concentration|ice extent|sea surface|sst|ocean (?:colou?r|temperature|current)s?|chlorophyll|"
+                       r"significant wave|wave height|marine heatwave)\b", re.I)
+
+
+def over_of(l) -> str | None:
+    """5.25.11 (run 17, item 50 issue bf): where a layer's values belong: `over: sea` (sea ice, sea surface temperature), `over: land`, or
+    None. Written in the layer, or read from its id, title, source and library entry when it says a sea field."""
+    ly = getattr(l, "spec", None) or {}
+    o = str(ly.get("over") or "auto").lower()
+    if o in ("sea", "land"):
+        return o
+    if o != "auto":
+        return None
+    src = ly.get("source") or {}
+    words = " ".join(str(x or "") for x in (getattr(l, "id", ""), ly.get("title"), src.get("path"), src.get("id"),
+                                           (getattr(l, "entry", None) or {}).get("title") if isinstance(getattr(l, "entry", None), dict) else ""))
+    return "sea" if SEA_WORDS.search(words.replace("_", " ").replace("-", " ")) else None
+
+
+def land_shape(plan, bounds_crs, crs):
+    """The bundled land (Natural Earth 1:50m countries) near a box of the map's CRS, in that CRS, as one geometry (None when unknown)."""
+    import geopandas as gpd
+    import shapely
+    from pyproj import Transformer
+    try:
+        t = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+        xs = np.linspace(bounds_crs[0], bounds_crs[2], 9)
+        ys = np.linspace(bounds_crs[1], bounds_crs[3], 9)
+        X, Y = np.meshgrid(xs, ys)
+        lon, lat = t.transform(X.ravel(), Y.ravel())
+        ok = np.isfinite(lon) & np.isfinite(lat)
+        w = [max(-180.0, float(lon[ok].min()) - 1), max(-90.0, float(lat[ok].min()) - 1), min(180.0, float(lon[ok].max()) + 1), min(90.0, float(lat[ok].max()) + 1)]
+        try:                                   # a box round a pole reaches it
+            px, py = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(0.0, 90.0 if w[3] > 0 else -90.0)
+            if np.isfinite(px) and bounds_crs[0] <= px <= bounds_crs[2] and bounds_crs[1] <= py <= bounds_crs[3]:
+                w[0], w[2] = -180.0, 180.0
+                w[3 if w[3] > 0 else 1] = 90.0 if w[3] > 0 else -90.0
+        except Exception:  # noqa: BLE001
+            pass
+        g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_50m_countries.parquet")
+        g = window_reproject(g[["geometry"]], tuple(w), crs)
+        if not len(g):
+            return None
+        return shapely.union_all(shapely.make_valid(np.asarray(g.geometry.values, dtype=object)))
+    except Exception:  # noqa: BLE001 - no land known: the layer is drawn as it is
+        return None
+
+
+WATER_NEAR_SHARE = 0.01      # 5.25.11: a layer's box with more than this share off the land has water beside its classes
+
+
+def water_near(plan, l) -> bool:
+    """5.25.11 (golden isolines): whether water lies beside a layer's areas: the map's own water layers, or more than WATER_NEAR_SHARE of
+    the layer's box (grown a twentieth) off the bundled land. True when the land cannot be read, as before."""
+    if any((x.spec or {}).get("water") is True for x in getattr(plan, "layers", None) or []):
+        return True
+    g = getattr(l, "gdf", None)
+    if g is None or not len(g) or g.crs is None:
+        return True
+    return water_near_box(plan, g.total_bounds, g.crs)
+
+
+def water_near_box(plan, bounds, crs) -> bool:
+    """water_near for a box of `crs` (a raster's grid): more than WATER_NEAR_SHARE of it, grown a twentieth, off the bundled land."""
+    import shapely
+    if any((x.spec or {}).get("water") is True for x in getattr(plan, "layers", None) or []):
+        return True
+    try:
+        x0, y0, x1, y1 = (float(v) for v in bounds)
+    except (TypeError, ValueError):
+        return True
+    if not (x1 > x0 and y1 > y0):
+        return True
+    gx, gy = (x1 - x0) / 20, (y1 - y0) / 20
+    b = (x0 - gx, y0 - gy, x1 + gx, y1 + gy)
+    land = land_shape(plan, b, crs)
+    if land is None:
+        return True
+    box_ = shapely.box(*b)
+    return (1.0 - land.intersection(box_).area / box_.area) > WATER_NEAR_SHARE
+
+
+def over_sea(plan, layers) -> list[str]:
+    """5.25.11 (run 17, item 50 issue bf): a sea field drawn from coarse cells (NSIDC's 25 km ice) shaded the land along every coast
+    (Greenland's). Its areas are cut off the bundled land; a raster is masked where it is read (map_raster). `over: land` cuts the sea
+    away instead; `over: none` keeps the layer whole. -> notes."""
+    import shapely
+    notes = []
+    for l in layers:
+        o = over_of(l)
+        if o is None:
+            continue
+        if l.role in RASTER_ROLES:
+            l.spec["_over"] = o
+            notes.append(f"layer '{l.id}' is a {'sea' if o == 'sea' else 'land'} field: its pixels over the {'land' if o == 'sea' else 'sea'} "
+                         "are left out (over: none keeps them)")
+            continue
+        if l.kind != "polygon" or getattr(l, "gdf", None) is None or not len(l.gdf) or l.gdf.crs is None:
+            continue
+        land = land_shape(plan, tuple(float(v) for v in l.gdf.total_bounds), l.gdf.crs)
+        if land is None or land.is_empty:
+            continue
+        geo = np.asarray(l.gdf.geometry.values, dtype=object)
+        cut = shapely.difference(geo, land) if o == "sea" else shapely.intersection(geo, land)
+        keep = ~shapely.is_empty(cut)
+        g = l.gdf.copy()
+        g[g.geometry.name] = cut
+        l.gdf = g[keep]
+        l.transformations.append(f"cut off the {'land' if o == 'sea' else 'sea'} (Natural Earth 1:50m), as a {o} field")
+        notes.append(f"layer '{l.id}' is a {o} field: its areas over the {'land' if o == 'sea' else 'sea'} were cut off "
+                     "(Natural Earth 1:50m land; over: none keeps them whole)")
+    return notes
 
 
 def window_reproject(gdf, window, crs):

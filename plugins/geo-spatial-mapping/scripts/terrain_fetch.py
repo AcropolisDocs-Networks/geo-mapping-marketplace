@@ -640,7 +640,9 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         try:
             rec = fetch_copernicus(b, max(res, 30.0), out, root, http=http)
         except oh.ServiceError as ex:
-            if "limit is" in str(ex) and source_arg in (None, "auto"):          # a wide window: Terrarium chooses its zoom by the tile cap
+            # a wide window: Terrarium chooses its zoom by the tile cap. 5.25.11 (run 17, item 50 issue aq): also when another source handed
+            # the window on (ArcticDEM's tile limit), where a raise left the map with no relief
+            if "limit is" in str(ex) and (source_arg in (None, "auto") or not named):
                 fs.append(finding("MAP-TER-003", "INFO", f"{ex}; the AWS Terrain Tiles are used for this window instead"))
                 if "terrarium" in tried:
                     raise
@@ -661,6 +663,12 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         except ds_.DemSourceError as ex:
             nxt = next((s for s in chain_for(None, "relief") if s not in (*tried, "3dep") and coverage_share(s, b) > 0),
                        "terrarium" if "terrarium" not in tried else None)
+            if "limit is" in str(ex) and "terrarium" not in tried:
+                # 5.25.11 (run 17, item 50 issue aq): a polar source's window too wide for its 100 km tiles went to Copernicus, whose 1 degree
+                # tiles are more again (6,475 for the Arctic); the Terrain Tiles choose their zoom for the window, and carry ArcticDEM in the north
+                nxt = "terrarium"
+                ex = ds_.DemSourceError(f"{ex} (a map this wide is drawn from the AWS Terrain Tiles, which carry ArcticDEM north of 60 N, at a zoom "
+                                        "that fits the window)")
             if nxt is None:
                 raise
             fs.append(finding("MAP-TER-003", "INFO", f"{ex}; {nxt} is used for this window instead"))

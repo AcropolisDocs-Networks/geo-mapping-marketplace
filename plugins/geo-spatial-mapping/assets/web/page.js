@@ -265,10 +265,14 @@
       a.href = wm.link; a.target = "_blank"; a.rel = "noopener"; a.setAttribute("aria-label", wm.alt + " (basemap provider)");
       wmBox.appendChild(a);
       function put(uri) {
+        a.textContent = ""; a.className = "";
         if (uri) { var im = new Image(wm.w, wm.h); im.alt = wm.alt; im.src = uri; a.appendChild(im); }
         else { a.textContent = wm.alt; a.className = "gm-wordmark-text"; }         // the provider's stylesheet did not load: its name, at least
       }
-      if (wm.img) { var im0 = new Image(); if (wm.h) im0.height = wm.h; im0.alt = wm.alt; im0.onload = function () { if (F) F.layoutBottom(); }; im0.src = wm.img; a.appendChild(im0); return; }
+      // 5.25.11 (run 18, item 53 rebuild): the provider's name stands in while its stylesheet is fetched, so the corner is never an empty
+      // box (a slow or refused host left it 0 px wide and the layout check read the logo as covered, MAP-WEB-034)
+      if (!wm.img && !wmCache.hasOwnProperty(wm.css)) put(null);
+      if (wm.img) { var im0 = new Image(); if (wm.h) im0.height = wm.h; im0.alt = wm.alt; im0.onload = function () { if (F) F.layoutBottom(); }; im0.onerror = function () { put(null); if (F) F.layoutBottom(); }; im0.src = wm.img; a.appendChild(im0); return; }
       if (wmCache.hasOwnProperty(wm.css)) { put(wmCache[wm.css]); if (F) F.layoutBottom(); return; }
       fetch(wm.css, { credentials: "omit", mode: "cors" }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
         .then(function (css) {
@@ -298,7 +302,7 @@
       var out = { type: "FeatureCollection", features: [] };
       cfg.layers.forEach(function (def) {
         if (!def.downloadable) return;
-        (data[def.id].features || []).forEach(function (f) { out.features.push(f); });
+        (data[def.id].features || []).forEach(function (f) { if (!(f.properties && f.properties._pe)) out.features.push(f); });   // 5.25.11: not an area's drawn rings
       });
       saveBlob(new Blob([JSON.stringify(out)], { type: "application/geo+json" }), cfg.downloadName);
     });
@@ -496,8 +500,10 @@
       var w = cstage.getBoundingClientRect().width, x = Math.round(cfrac * w);
       cdiv.style.left = x + "px";
       cdiv.setAttribute("aria-valuenow", String(Math.round(cfrac * 100)));
-      if (tagL) tagL.style.right = (w - x + 8) + "px";
-      if (tagR) tagR.style.left = (x + 8) + "px";
+      // 5.25.11 (run 18, item 52 issue 21): a tag never runs past the stage's edge (with the divider near the panel the left tag was
+      // clipped behind it); near an edge it stays whole beside the edge
+      if (tagL) tagL.style.right = Math.min(w - x + 8, Math.max(8, w - (tagL.offsetWidth || 0) - 8)) + "px";
+      if (tagR) tagR.style.left = Math.min(x + 8, Math.max(8, w - (tagR.offsetWidth || 0) - 8)) + "px";
       E.setCompare(x, cstage.getBoundingClientRect().left);   // 5.24.1 (run day 11, item 33): the divider is placed on the stage; the engine clips its map from the same place
     }
     if (C && cdiv) {

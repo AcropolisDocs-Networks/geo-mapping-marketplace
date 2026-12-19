@@ -489,6 +489,46 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
     return out
 
 
+_NUM_UNIT = re.compile(r"(?<![\w.])(-?\d[\d,]*(?:\.\d+)?)\s*(°|%|m\b|km\b|mm\b|cm\b|ft\b|mi\b)")
+_SUMMARY_WORDS = ("median", "average", "mean", "typical", "half", "most")
+
+
+def numbers_inside_classes(subtitle: str | None, classes: list[dict]) -> list[dict]:
+    """5.25.11 (run 18, issue 54-7): MAP-TEXT-016 (INFO): a summary number in the subtitle ('a median slope of 21°') that falls inside a class,
+    not on one of its edges, cannot be found on the map: the reader sees 15 to 25° and nothing at 21. `classes`: [{layer, edges, unit}]."""
+    out = []
+    s = str(subtitle or "")
+    if not s or not classes:
+        return out
+    low = s.lower()
+    for m in _NUM_UNIT.finditer(s):
+        before = low[max(0, m.start() - 30):m.start()]
+        if not any(w in before for w in _SUMMARY_WORDS):
+            continue
+        try:
+            v = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        unit = m.group(2)
+        for c in classes:
+            cu = str(c.get("unit") or "")
+            if cu and unit not in cu and cu not in unit:
+                continue
+            edges = [float(e) for e in c.get("edges") or []]
+            if len(edges) < 3 or not (edges[0] < v < edges[-1]):
+                continue
+            span = edges[-1] - edges[0]
+            if any(abs(v - e) <= 0.005 * span for e in edges):
+                continue
+            lo_ = max(e for e in edges if e < v)
+            hi_ = min(e for e in edges if e > v)
+            out.append(_f("MAP-TEXT-016", "INFO",
+                          f"the subtitle's {m.group(0).strip()} falls inside the class {lo_:g} to {hi_:g}{unit}, not on an edge: the map cannot show where it is",
+                          s, f"name a class edge in the subtitle, or put a break at {v:g} (classification.breaks) so the map shows it", "subtitle"))
+            break
+    return out
+
+
 def summary_lines(findings: list[dict], client: bool = False) -> list[str]:
     """The chat callout (spec §11.1): every WARN (and every INFO on a client deliverable), one line each: code, what was found, one fix."""
     picked = [f for f in findings if f["id"].startswith("MAP-TEXT") and (f["severity"] == "WARN" or (client and f["severity"] == "INFO"))]

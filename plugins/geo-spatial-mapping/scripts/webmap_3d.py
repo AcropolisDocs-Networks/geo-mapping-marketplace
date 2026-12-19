@@ -41,6 +41,11 @@ DEM_MAX_ZOOM = 14                      # the finest terrain tile zoom (about 4 m
 TAPER_SHARE = 0.12                     # beyond the DEM's window the ground eases down over this share of the window's width
 DEFAULT_PITCH = 50.0
 MAX_PITCH = 85.0
+# 5.25.11 (run 18, issue 53-5): the light on the page's extrusions. MapLibre's default (intensity 0.5) lifts a dark roof by up to half again
+# and a light one hardly at all, so five classes 0.12 apart in OKLab lightness read about 0.06 apart on the roofs. At 0.15 the roofs keep the
+# legend's colours within a few per cent and the walls still shade.
+EXTRUDE_LIGHT = {"anchor": "viewport", "position": [1.15, 210, 30], "intensity": 0.15}
+EDGE_BLUR_PX = 12.0       # 5.25.11: past the DEM's edge the ground blends into a blur of this many tile pixels (no streaks)
 EXTRUDE_MAXZOOM = 14      # 1.16.0: an extruded layer's GeoJSON source is cut no finer than this (MapLibre overzooms past it)
 UNDER_MIN_M = 0.5         # 1.16.0 (issue 11): an extrusion raised more than this off the ground gets an underside
 UNDER_MAX_TRIS = 120000   # the undersides' budget on a page (triangles)
@@ -293,6 +298,21 @@ def extrude_heights(lid: str, ex: dict, gdf) -> tuple[list, list, list, dict]:
             bits.append(f"{stats['default']} at the default {float(default if default is not None else 8.0):g} m")
         notes.append(f"layer '{lid}': {n - stats['from_floors'] - stats['default']} of {n} heights from the data; " + ", ".join(bits))
     return hs, bs, notes, stats
+
+
+def height_note(ex: dict, stats: dict, n: int) -> str | None:
+    """5.25.11 (run 18, issue 53-6): the key's sentence when some heights are not in the data: how many were measured, how many stand on
+    their floor count and how many at the default height (a reader saw grey blocks of one height and was told nothing)."""
+    fl, de = int(stats.get("from_floors") or 0), int(stats.get("default") or 0)
+    if not (fl or de) or not n:
+        return None
+    bits = [f"{n - fl - de:,} of {n:,} heights are measured"]
+    if fl:
+        bits.append(f"{fl:,} are worked out from the floor count ({float(ex.get('floor_m', 3.2)):g} m a floor)")
+    if de:
+        dm = ex.get("default_m")
+        bits.append(f"{de:,} have no height in the data and stand {float(dm if dm is not None else 8.0):g} m tall")
+    return "; ".join(bits[:-1]) + (", and " if len(bits) > 2 else "; ") + bits[-1] + "." if len(bits) > 1 else bits[0] + "."
 
 
 def mast_heights(lid: str, m: dict, gdf) -> list[float]:
@@ -676,7 +696,8 @@ def dem_info(dem_path) -> dict:
     return {"bounds": b, "res_m": float(res)}
 
 
-def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoom: int = DEM_MAX_ZOOM, margin: dict | None = None) -> dict:
+def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoom: int = DEM_MAX_ZOOM, margin: dict | None = None,
+              keep_sea_floor: bool = False) -> dict:
     """Terrarium tiles of the DEM for the window (lon/lat). -> {index {"z/x/y": [offset, length]}, blob, zmin, zmax, ideal_zoom, capped,
     bounds (what the tiles cover, lon/lat), res_m (a pixel at zmax), dem_res_m, tiles, bytes, base_m, min_m, max_m, sha256}.
 
@@ -731,6 +752,8 @@ def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoo
         if ds.nodata is not None:
             src[src == ds.nodata] = np.nan
         src[(src < -1000) | (src > 9000)] = np.nan
+        if not keep_sea_floor:                    # 5.25.11 (run 18, issue 53-7): a DEM with the sea floor in it (Terrarium, GEBCO) shaded the
+            src = np.where(src < 0.0, 0.0, src)   # sea; below sea level is the flat sea surface unless the page asks for the sea floor
         for z in range(zlow, ideal + 1):
             n = 1 << z
             cz = cover if (not margin or z <= zmargin) else fine_cover     # finer than the margin's zooms, the window only
@@ -749,6 +772,8 @@ def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoo
                 mdst = np.full((H, W), np.nan)
                 reproject(msrc[0], mdst, src_transform=msrc[1], src_crs=msrc[2], dst_transform=from_bounds(bx0, by0, bx1, by1, W, H), dst_crs="EPSG:3857",
                           resampling=Resampling.bilinear, src_nodata=np.nan, dst_nodata=np.nan)
+                if not keep_sea_floor:
+                    mdst = np.where(mdst < 0.0, 0.0, mdst)
                 dst = np.where(np.isnan(dst), mdst, dst)
             px = bx0 + (np.arange(W) + 0.5) * (bx1 - bx0) / W
             py = by1 - (np.arange(H) + 0.5) * (by1 - by0) / H
@@ -761,8 +786,8 @@ def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoo
                 base = float(np.nanpercentile(dst[valid], 1))
             filled = dst.copy()
             if (~valid).any():
-                idx = ndimage.distance_transform_edt(~valid, return_distances=False, return_indices=True)
-                filled = dst[idx[0], idx[1]]
+                gap, idx = ndimage.distance_transform_edt(~valid, return_distances=True, return_indices=True)
+                filled = smooth_beyond(dst, valid, gap, dst[idx[0], idx[1]])
             dist = np.hypot(np.maximum(np.maximum(x0 - X, X - x1), 0), np.maximum(np.maximum(y0 - Y, Y - y1), 0))
             k = np.clip(1.0 - dist / taper, 0.0, 1.0)
             k = k * k * (3 - 2 * k)                               # smoothstep: the ground leaves the DEM level and arrives flat
@@ -834,6 +859,57 @@ def band_opacity(lo: float, hi: float | None):
     return ["step", ["zoom"], 0, lo, 1, hi, 0]
 
 
+def smooth_beyond(dst, valid, gap, nearest):
+    """5.25.11 (run 18, issues 54-21 and 54-26): the ground past the DEM's edge. The nearest DEM value carried outward drew stripes at right
+    angles to the edge (each edge cell repeated along a line), which the hillshade and a flythrough showed as smeared streaks. Past the edge the
+    ground is the DEM averaged by a normalised Gaussian (only real cells count), narrow beside the edge and wide away from it, so it carries
+    on the slope's general lie without a grain; where even the wide average reaches nothing, the nearest value stays."""
+    from scipy import ndimage
+    v = valid.astype("float64")
+    d0 = np.where(valid, dst, 0.0)
+
+    def nc(s):
+        den = ndimage.gaussian_filter(v, s, mode="constant")
+        num = ndimage.gaussian_filter(d0, s, mode="constant")
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.where(den > 1e-4, num / np.maximum(den, 1e-12), np.nan)
+    near, far = nc(EDGE_BLUR_PX / 2), nc(EDGE_BLUR_PX * 4)
+    w = np.clip(gap / (EDGE_BLUR_PX * 2), 0.0, 1.0)
+    out = np.where(np.isnan(near), far, np.where(np.isnan(far), near, near * (1 - w) + far * w))
+    out = np.where(np.isnan(out), nearest, out)
+    return np.where(valid, dst, out)
+
+
+def drape_fit(defs: list[dict], bbox) -> list[float] | None:
+    """5.25.11 (run 18, issue 54-14): the box a pitched page's first view is fitted to when the subject is a picture draped on the terrain (a
+    slope raster): fitted to the page's whole window, the tilted camera put the grey relief round the picture in the foreground. [w, s, e, n]
+    of the first visible data picture, inside the page's box; None when there is none."""
+    for d in defs:
+        if d.get("kind") != "image" or str(d.get("id", "")).startswith("relief-") or not d.get("visible", True) or not d.get("bounds"):
+            continue
+        (s_, w_), (n_, e_) = d["bounds"]
+        if bbox is not None:
+            try:
+                w_, s_, e_, n_ = max(w_, float(bbox[0])), max(s_, float(bbox[1])), min(e_, float(bbox[2])), min(n_, float(bbox[3]))
+            except (TypeError, ValueError, IndexError):
+                pass
+        if w_ < e_ and s_ < n_:
+            return [round(w_, 6), round(s_, 6), round(e_, 6), round(n_, 6)]
+    return None
+
+
+def lit_roof(color: str, intensity: float = EXTRUDE_LIGHT["intensity"]) -> str:
+    """The colour MapLibre gives an extrusion's roof under a viewport light of this intensity at the default position (its fill-extrusion
+    shader: the roof's factor is max(1 - luminance + intensity, 1), mixed toward 1 - intensity by how far the light stands off the zenith)."""
+    import math
+    h = color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    up = math.cos(math.radians(EXTRUDE_LIGHT["position"][2]))          # the light's height above the ground, as a share of its length
+    k = (1 - intensity) + (max(1 - lum + intensity, 1.0) - (1 - intensity)) * up
+    return "#" + "".join(f"{round(min(1.0, (c + 0.03) * k) * 255):02X}" for c in (r, g, b))
+
+
 def style_3d(st: dict, *, t: dict, s3: dict, defs: list[dict], dem: dict | None, relief_id: str | None, relief_opacity: float,
              masts: dict, tubes: dict, extruded: dict) -> None:
     """Adds the 3D sources and layers to the page's MapLibre style, in place: the raster-DEM sources and the hillshade (above the bundled
@@ -872,6 +948,8 @@ def style_3d(st: dict, *, t: dict, s3: dict, defs: list[dict], dem: dict | None,
         if s and s.get("type") == "geojson":
             s["maxzoom"] = max(EXTRUDE_MAXZOOM, int(dem["zmax"]) if dem else 0)
     by_id = {d["id"]: d for d in defs}
+    if extruded or masts:
+        st["light"] = dict(EXTRUDE_LIGHT)
     for lid, e in extruded.items():
         d = by_id[lid]
         src = {"source": f"data-{lid}"}
@@ -950,7 +1028,8 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
                     out["findings"].append(finding("MAP-WEB-044", "INFO", f"the ground seen at a pitch of {mp_:g} degrees reaches beyond the terrain the page "
                                                    f"carries, so the page tilts to {covered:g} degrees at most", {"max_pitch": covered, "asked": mp_}))
             try:
-                dem = dem_tiles(item["dem_path"], win, max_bytes=int(s3["max_dem_mb"] * 1048576), margin=margin)
+                floor_ = bool(((getattr(plan, "spec", None) or {}).get("terrain") or {}).get("bathymetry"))
+                dem = dem_tiles(item["dem_path"], win, max_bytes=int(s3["max_dem_mb"] * 1048576), margin=margin, keep_sea_floor=floor_)
             except Exception as e:  # noqa: BLE001 - the page is still 3D, on flat ground
                 out["findings"].append(finding("MAP-WEB-023", "WARN", f"the terrain could not be made from {Path(item['dem_path']).name} ({str(e)[:160]}); the page is 3D on flat ground"))
                 dem = None
@@ -1033,6 +1112,9 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
     out["cfg"] = {"pitch": s3["pitch"], "bearing": s3["bearing"], "terrain": bool(dem), "exaggeration": ex, "toggle": s3["toggle"], "start": s3["start"],
                   "maxPitch": s3.get("max_pitch_override") or max(60.0, min(MAX_PITCH, float(s3.get("top_pitch") or s3["pitch"]) + 10.0))}
     s3["maxPitch"] = out["cfg"]["maxPitch"]
+    fit = drape_fit(defs, bbox)
+    if fit:                                                # 5.25.11 (run 18, issue 54-14): the pitched view opens on the draped picture
+        out["cfg"]["fit"] = fit
     import space_time as _stc                               # 5.23.0 (cold read of the golden cube): its footprint, compass and framing
     if _stc.is_cube(plan.spec):
         out["notes"] += _stc.page_ground(plan, s3, st, collections, out["cfg"], plan.tokens)

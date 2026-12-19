@@ -1088,6 +1088,10 @@
             "tms"
           ],
           "description": "row order of a tile folder (source: dir:FOLDER). xyz counts rows from the top, tms from the bottom; found by trying both when unset."
+        },
+        "outline_over_raster": {
+          "type": "boolean",
+          "description": "5.25.11: the coast and the country and state borders are stroked again over an opaque raster layer (default true); false leaves the picture on top"
         }
       }
     },
@@ -2478,7 +2482,7 @@
               "per": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "5.20.2: scales the rate of denominator or the density of normalize: 100 for a percentage, 1000 for per thousand, 100 with normalize: area_mi2 for per 100 sq mi"
+                "description": "5.20.2: scales the rate of denominator or the density of normalize: 100 for a percentage, 1000 for per thousand, 100 with normalize: area_mi2 for per 100 sq mi. 5.25.11: with normalize and no per, a density whose middle value is below 1 is given per 10, 100, 1,000 ... (per: 1 keeps it per unit)"
               },
               "normalize": {
                 "enum": [
@@ -2730,6 +2734,18 @@
                   "log"
                 ],
                 "description": "5.22.0: a continuous raster's stretch between vmin and vmax: linear, or log (log10 of 1 + value, for a skewed count); auto (the default) is log on a web page for a strongly skewed sequential count, else linear"
+              },
+              "warm_high": {
+                "type": "boolean",
+                "description": "5.25.11: a temperature on a diverging ramp puts the brand's warmer hue on the high values (default true); false keeps the brand's order"
+              },
+              "edge": {
+                "enum": [
+                  "auto",
+                  "fade",
+                  "hard"
+                ],
+                "description": "5.25.11: where the picture's data ends. auto (default) fades it where its footprint stops inside the frame and at the page picture's own edge; fade also fades every nodata edge; hard keeps the straight cut"
               }
             }
           },
@@ -2888,6 +2904,21 @@
           },
           "why": {
             "description": "5.20.0 (audit A5): the reason a layer sets a data default"
+          },
+          "over": {
+            "enum": [
+              "auto",
+              "sea",
+              "land",
+              "none"
+            ],
+            "default": "auto",
+            "description": "5.25.11: where the layer's values belong. sea (sea ice, sea surface temperature) cuts its areas, or clears its pixels, over the land; land the opposite; none keeps it whole; auto reads a sea field from the layer's names."
+          },
+          "road_classes": {
+            "type": "boolean",
+            "default": true,
+            "description": "5.25.11: a lines layer with an OpenStreetMap highway column is drawn by road group (wider and darker for larger roads); false draws every way alike."
           }
         },
         "allOf": [
@@ -2991,6 +3022,13 @@
           "type": "boolean",
           "description": "3.0.0 (G-08): places the message names are labelled at any scale tier (default true)"
         },
+        "said": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "5.25.11: lines the reader is told with this map (a tour stop's captions); the places they name are labelled as the message's are. The camera tour sets it on each stop's render"
+        },
         "near_subject": {
           "type": "boolean",
           "description": "5.5.0 (Q-02): when the message names a line or point layer, place names far from it are left out unless the message names them (default true)"
@@ -3010,6 +3048,13 @@
             }
           ],
           "description": "5.5.0 (Q-02): seas, gulfs, straits, islands and peninsulas (Natural Earth): auto (default) when the subject is at sea"
+        },
+        "within": {
+          "enum": [
+            "auto",
+            "frame"
+          ],
+          "description": "5.25.11: auto (default) names only the places inside a grid map's data area when a raster is the map's only data and ends inside the frame; frame names the whole frame"
         },
         "on": {
           "type": "boolean",
@@ -3098,6 +3143,28 @@
         "modern": {
           "type": "boolean",
           "description": "5.24.2: on a historical map (a historical library entry or hist_fetch data), today's place names are left off; true draws them for reference"
+        },
+        "features": {
+          "description": "5.25.11: OpenStreetMap peaks (a triangle and the name), lakes and highway numbers named on a terrain map at 1:250,000 and larger. auto (the default): on terrain maps; off; or a list of peaks, lakes, roads.",
+          "oneOf": [
+            {
+              "enum": [
+                "auto",
+                "off",
+                false
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "peaks",
+                  "lakes",
+                  "roads"
+                ]
+              }
+            }
+          ]
         }
       }
     },
@@ -4045,6 +4112,14 @@
           ],
           "description": "auto (default): MapLibre when the page carries more than 20,000 features, a layer goes in as tiles, the basemap is vector tiles, or the time slider or swipe compare is on; Leaflet otherwise"
         },
+        "projection": {
+          "enum": [
+            "auto",
+            "globe",
+            "mercator"
+          ],
+          "description": "5.25.11: auto (default) opens a page whose data goes round a pole on the globe (MapLibre), centred on the pole; globe always; mercator keeps the flat Web Mercator map"
+        },
         "leaflet": {
           "enum": [
             "1.9",
@@ -4205,9 +4280,12 @@
           }
         },
         "time": {
-          "type": "object",
+          "type": [
+            "object",
+            "boolean"
+          ],
           "additionalProperties": false,
-          "description": "the time slider (M14): the layers with a time_field (or the field named here) are filtered to one period at a time; the legend classes stay fixed",
+          "description": "the time slider (M14; 5.25.11: on by itself when a layer has a time_field, false keeps every period drawn at once): the layers with a time_field (or the field named here) are filtered to one period at a time; the legend classes stay fixed",
           "properties": {
             "field": {
               "type": "string"
@@ -5014,6 +5092,15 @@
               }
             }
           }
+        },
+        "totals": {
+          "enum": [
+            "auto",
+            true,
+            false
+          ],
+          "default": "auto",
+          "description": "5.25.11: each data layer's count, side by side at the head of the Legend tab. auto: when two or more data layers are drawn and the message compares them."
         }
       }
     }

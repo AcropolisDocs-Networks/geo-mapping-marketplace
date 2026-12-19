@@ -537,21 +537,71 @@ NEEDS = {"title": "a short name", "level": "what one feature is (county, site, s
          "use_when": "one concrete sentence on when to pick it", "avoid_when": "one concrete sentence on when not to"}
 
 
+OPEN_LICENCES = ("public-domain", "open", "attribution", "share-alike")
+# 5.25.11 (run 17, item 51 issue az): public toilets were guessed "infrastructure" from their points; the title and columns say more
+TYPE_WORDS = (("public-service", r"toilet|hospital|clinic|school|librar|police|fire station|ambulance|polling|council|park|playground|pharmac|"
+                                 r"post office|shelter|community|public service|amenit"),
+              ("infrastructure", r"tower|mast|antenna|cable|fib(?:re|er)|substation|pipeline|power line|transmission|dam|bridge|road|rail|"
+                                 r"airport|port|station"),
+              ("statistic", r"census|population|income|rate|percent|count|survey"),
+              ("gazetteer", r"place ?names?|gazetteer|toponym"))
+
+
+def guess_type(facts: dict, answers: dict) -> str:
+    words = " ".join(str(x or "") for x in (answers.get("title"), facts.get("name"), " ".join(map(str, facts.get("columns") or []))))
+    for t, rx in TYPE_WORDS:
+        if re.search(rx, words, re.I):
+            return t
+    return INFER_TYPE.get(facts.get("geometry") or "", "context")
+
+
+def _vocab(tags: dict, facet: str) -> list[str]:
+    f = ((tags or {}).get("facets") or {}).get(facet) or {}
+    v = f.get("values", f) if isinstance(f, dict) else f
+    return list(v.keys()) if isinstance(v, dict) else list(v or [])
+
+
 def scaffold(facts: dict, answers: dict, tags: dict, types: dict, shipped: list[dict], today: dt.date, local_entries: list[dict]) -> dict:
     """Build a draft entry from verified facts and the person's answers. Returns {entry, questions, findings}; no entry while a required answer is missing."""
     a = dict(answers or {})
-    etype = a.get("type") or INFER_TYPE.get(facts.get("geometry") or "", "context")
+    etype = a.get("type") or guess_type(facts, a)
     guessed = not a.get("type")
     if etype not in types["types"] or types["types"][etype]["family"] != "data":
         raise MaintError(f"type '{etype}' is not a data type; the choices are {', '.join(t for t, s in types['types'].items() if s['family'] == 'data')}", gc.EXIT_USAGE, "MAP-LIB-103")
     q = {k: v for k, v in NEEDS.items() if k in ("title", "level", "use_for", "license_class") and not a.get(k)}
+    # 5.25.11 (az): the use_for question names the tags it takes; an answer outside them ("explore") is asked again with the list, not
+    # refused later by the lint with none
+    allowed = _vocab(tags, "use_for")
+    if allowed:
+        if "use_for" in q:
+            q["use_for"] = f"{NEEDS['use_for']}: one or more of {', '.join(allowed)}"
+        elif a.get("use_for"):
+            bad = [u for u in _list(a["use_for"]) if u not in allowed]
+            if bad:
+                q["use_for"] = f"{', '.join(map(str, bad))} is not a use_for tag; one or more of {', '.join(allowed)}"
+    if "license_class" in q:
+        q["license_class"] = f"{NEEDS['license_class']}: one of {', '.join(LICENSE_FLAGS)}"
     if q:
         return {"entry": None, "questions": q, "type_guess": etype if guessed else None, "facts": {k: facts.get(k) for k in ("name", "features", "geometry", "crs", "bbox", "columns")}, "findings": []}
     spec = types["types"][etype]
     title = a["title"]
-    eid = a.get("id") or f"ref.{etype}.local.{slug(title)}"
     bbox = facts.get("bbox")
-    conf = a.get("confidentiality") or ("client-confidential" if (facts.get("confidential") or facts.get("origin") == "file") else "public")
+    # 5.25.11 (az): the id's geography slot said "local" for a national file (Australia's toilets); it names where the data is: its
+    # geography tag, or the country at its middle when the vocabulary has no narrower value than world
+    geo_tag = str(_list(a.get("geography") or (_geo_from_bbox(bbox) if bbox else "world"))[0])
+    slot = geo_tag
+    if geo_tag == "world" and bbox:
+        try:
+            import geo_locale as _gl
+            iso = _gl.country_at((float(bbox[0]) + float(bbox[2])) / 2, (float(bbox[1]) + float(bbox[3])) / 2)
+            slot = str(iso).lower() if iso else "world"
+        except Exception:  # noqa: BLE001
+            slot = "world"
+    eid = a.get("id") or f"ref.{etype}.{slug(slot)}.local-{slug(title)}"
+    # 5.25.11 (az): a file under an open licence (CC BY, OGL, public domain) is published data, not a client's: public. A capture marked
+    # confidential, or a file under a restricted or no stated licence, stays client-confidential
+    open_ = str(a.get("license_class") or "") in OPEN_LICENCES
+    conf = a.get("confidentiality") or ("client-confidential" if (facts.get("confidential") or (facts.get("origin") == "file" and not open_)) else "public")
     audience = a.get("audience") or ("any" if conf == "public" else "internal")
     lic_class = a["license_class"]
     red, com, bulk = LICENSE_FLAGS.get(lic_class, (False, False, False))
@@ -585,7 +635,9 @@ def scaffold(facts: dict, answers: dict, tags: dict, types: dict, shipped: list[
         entry["pairs_with"] = _list(a["pairs_with"])
     findings = []
     if guessed:
-        findings.append({"id": "MAP-LIB-104", "severity": "INFO", "message": f"type '{etype}' was guessed from the geometry; confirm it"})
+        choices = ", ".join(t for t, s_ in types["types"].items() if s_["family"] == "data")
+        findings.append({"id": "MAP-LIB-104", "severity": "INFO", "message": f"type '{etype}' was guessed from the title, columns and geometry; "
+                                                                             f"confirm it (the data types: {choices})"})
     if conf != "public":
         findings.append({"id": "MAP-LIB-105", "severity": "INFO", "message": f"confidentiality is '{conf}': maps built on this entry carry the confidentiality banner and are not shared"})
     if facts.get("blocking"):

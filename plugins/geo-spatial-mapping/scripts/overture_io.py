@@ -686,6 +686,18 @@ def write_out(g, out) -> str:
     return fmt
 
 
+def write_source_record(out, release: str, theme: str, typ: str, bbox: str | None) -> Path:
+    """5.25.11 (run 18, item 53 issue 12): the release a file was read from, beside it (`<file>.source.json`): the map's source line named
+    the library entry's pinned release (2026-10-21.0) for buildings read from 2026-11-18.0. map_plan.layer_provenance reads it."""
+    import datetime as dt
+    p = Path(str(out))
+    rec = {"tool": "overture_io", "release": str(release), "vintage": str(release), "theme": theme, "type": typ, "bbox": bbox,
+           "read_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    side = p.with_name(p.name + ".source.json")
+    side.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return side
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=("files", "read"))
@@ -708,6 +720,7 @@ def main(argv=None) -> int:
         g, cost = read_window(a.release, a.type, [float(v) for v in a.bbox.split(",")], theme=a.theme, cap_bytes=int(a.cap_mb * 1e6), footer_dir=foot)
         if a.out:
             write_out(g, a.out)
+            write_source_record(a.out, a.release, a.theme, a.type, a.bbox)
         print(json.dumps({"features": len(g), **cost}, indent=2))
         return gc.EXIT_OK
     except (Refused, CapExceeded) as ex:

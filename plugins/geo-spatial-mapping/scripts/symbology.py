@@ -73,6 +73,13 @@ def after_classes(plan, l) -> None:
         l.legend_block = {"layer": l.id, "title": l.title, "kind": "lines", "items": items, "graduated": True, "note": lgc.get("note")}
         l.notes.append(f"graduated line widths {', '.join(f'{w:g}' for w in widths)} mm for the {l.cls.k} classes of {l.value_field}, in one colour")
         plan.palette_reports.pop(l.id, None)
+    # ---- 5.25.11 (run 17, item 51 issue bk): streets by road group (map_plan.road_hierarchy), each group its own width and shade
+    elif l.kind == "line" and l.cls is not None and sym.get("_road_widths") and len(sym["_road_widths"]) == l.cls.k:
+        sym["_widths"] = [float(w) for w in sym["_road_widths"]]
+        if l.legend_block and l.legend_block.get("kind") in ("classes", "categories"):
+            l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
+                              "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": sym["_widths"][min(i, l.cls.k - 1)],
+                                         **({"nodata": True} if it.get("nodata") else {})} for i, it in enumerate(l.legend_block["items"])]}
     # ---- line swatches for any other classed lines layer
     elif l.kind == "line" and l.legend_block and l.legend_block.get("kind") in ("classes", "categories") and lgc.get("swatch") != "rect":
         w = max(0.5, float(l.stroke_w_mm or 0.5))

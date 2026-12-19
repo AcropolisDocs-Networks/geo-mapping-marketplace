@@ -108,6 +108,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 - the picture is a `role: raster` layer, usually a library entry read for the map's window (`source: {type: ref, id: ...}` for land cover, a satellite or aerial picture, night lights); it is drawn as itself and never shaded as relief
 - land cover: `raster: {ramp: categorical}` keeps the producer's classes, names and colours (`colors: publisher`, the default; `brand` for the brand's); `raster.groups: [{label, classes}]` merges classes into the few the message needs (`classes: rest` for the others)
 - a satellite or aerial picture: `raster.rgb: true` (or three band numbers, `[4, 3, 2]`) draws the bands as colour with no ramp and no legend; `raster.treatment: natural` keeps its own colours (auto mutes a picture that is ground under other layers)
+- an opaque raster hides the ground: the coast and the borders are stroked again over it (5.25.11); `basemap: {outline_over_raster: false}` leaves the picture on top
 - night lights and other counts: `raster: {ramp: sequential, stretch: log}` for a skewed count; `vmin`, `vmax` fix the range
 - the date: a picture is of one time and one sensor; name its date or season and its source in the subtitle or the source line. One picture per period is an atlas by time (`map-atlas`, `imagery.py series`)
 
@@ -524,7 +525,8 @@ is compared as the word too. `extent: {mode: bbox, bbox: [w, s, e, n]}` frames e
 (the legend's "Gulf of California") is brought into the frame when it grows it by less than 30% (`extent: {reach_named: false}` keeps the
 data's frame). `crs: {display: route}` draws a long line subject in a two-point equidistant projection on its ends. `names: {near_subject:
 true, near_subject_mm, marine: auto}`: with a line or point subject the place names far from it are left out unless the message names them, and
-seas, gulfs, islands and peninsulas are named when the subject is at sea (a sea the words name is named at any scale). `style.subject_boost:
+seas, gulfs, islands and peninsulas are named when the subject is at sea (a sea the words name is named at any scale); `names.within: auto`
+(5.25.11) names only the places inside a grid's data area when a raster is the map's only data (`frame` names the whole frame). `style.subject_boost:
 auto` makes a line or point subject the strongest mark (wider, cased, a raster stepped back, reference names a weight lighter; off keeps the
 look's strengths). `elements.scale_bar: {units: nmi}` reads in nautical miles; `true_at: 41.5` (or `centre`) draws the bar true at one latitude
 and labels it so, which keeps a Web Mercator sea chart's bar. An element block with keys and no `on` keeps that element's default.

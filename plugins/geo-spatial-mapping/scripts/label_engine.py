@@ -59,6 +59,7 @@ class Candidate:
     weight: int | None = None       # this label's own weight (a capital is bold where the layer's labels are regular)
     tracking: float = 0.0           # extra letter-spacing in mm (admin names are set loose), counted in the width
     style: dict | None = None       # free-form styling the renderer reads back (tier, slant, colour); carried to Placed untouched
+    keep_off: object = None         # 5.25.11: a test of a label box (mm) this label may not sit on (a neighbour's name off the map's own country)
 
 
 @dataclass
@@ -219,6 +220,8 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
                 continue
             if c.kind != "area" and reads_as_other(r, (c.x, c.y), dots):
                 res.dropped_misread.append(c.text)
+                continue
+            if c.keep_off is not None and c.keep_off(r):
                 continue
             if avoid is not None and avoid(r):          # 1.0.0: a shape the label may not sit on (a data line, for place names)
                 line_blocked = True

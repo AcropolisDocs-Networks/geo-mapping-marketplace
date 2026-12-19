@@ -119,6 +119,10 @@ def style_allowed_colors(slug: str, style) -> set[str]:
         cap = (style.data.get("derive") or {}).get("chroma_cap") if style.palette == "brand-derived" else None
         if cap is not None:                                     # the look's generated ramps, held to the pack's chroma cap (map_style.after_look)
             out |= {_norm(map_style.cap_color(c, cap)) for c in list(out)}
+        # 5.25.11 (suite): a class that reads as the water is moved after the pack's cap is applied (map_look.water_apart), so the twins of
+        # the capped colours are the pack's too (the monochrome pack's counties were refused)
+        for m in modes.values():
+            out |= {_norm(c) for c in map_look.water_twins(m, sorted(out))}
         out |= {_norm(c) for c in map_look.dim_colors(sorted(out))}
         _STYLE_ALLOWED[key] = out
     return _STYLE_ALLOWED[key]

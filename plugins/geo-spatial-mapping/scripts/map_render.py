@@ -298,6 +298,20 @@ def _polygons_overlap(geoms, l, rep) -> bool:
 NAME_LINE_VERTICES_MAX = 250_000   # 1.0.0: above this many line vertices names are not tested against the lines (the test would cost more than it gives)
 
 
+def hoods_drawn(plan, den: float, cfg: dict) -> bool:
+    """Whether neighbourhood names may be drawn on this map (names.neighbourhoods, the scale, and a file kept for the window)."""
+    import hoods
+    want = (plan.spec.get("names") or {}).get("neighbourhoods", "auto")
+    if want is False or str(want).lower() in ("off", "false", "none") or cfg.get("places") == "none":
+        return False
+    if str(want).lower() == "auto" and den > hoods.MAX_DEN:
+        return False
+    try:
+        return hoods.find(mp._wgs84_extent(plan)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: list, map_rect, floor: float, pt: float) -> dict:
     """5.12.0 (B5): names.neighbourhoods auto (the default) at 1:300,000 and larger, from the file hoods.py kept for the window. -> stats."""
     import hoods
@@ -326,7 +340,10 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
     mx, my = frame.to_mm(g.geometry.x.to_numpy(), g.geometry.y.to_numpy())
     t = plan.tokens
     col, _w = admin_label_color(t)
-    size = max(floor, pt - 1.0)
+    # 5.25.11 (run 17, item 51 issue bl): suburb names were 6 pt at about 2.4:1 over the city's tint (READ-1). They are at least HOOD_MIN_PT
+    # and reach 4.5:1 on the darker of the land and the page; the halo keeps them off the streets
+    col = hood_ink(t, col)
+    size = hood_size(floor, pt)
     track = size * PT * 0.08
     strong = _strong_class_lines(plan, frame)
     inside = _subject_area_mm(plan, frame)              # only the neighbourhoods of the place the map is about, not its neighbours'
@@ -334,6 +351,7 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
                           avail_w=1e3, tracking=track, style={"tier": "hood"})
              for n, s, x, y, p in zip(g["name"], g["subtype"], mx, my, g["population"] if "population" in g.columns else [0] * len(g))
              if map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1 and (inside is None or inside(x, y))]
+    cands = one_per_stem(cands)
     # a quiet layer of names: at most one per HOOD_CELL_MM square of the subject, with room round each (a city of names is a texture)
     cap = max(4, int(_area_mm2(plan, frame, map_rect) / (HOOD_CELL_MM ** 2)))
     room = [r.grown(HOOD_GAP_MM) for r in taken]
@@ -357,6 +375,61 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
     return {"on": True, "kept": True, "candidates": len(cands), "placed": len(res.placed), "levels": list(levels)}
 
 
+HOOD_WORDS = {"subzone", "zone", "planning", "area", "district", "ward", "quarter", "neighbourhood", "neighborhood", "precinct", "estate"}
+
+
+def hood_stem(text) -> str:
+    """5.25.11 (run 18, issue 53-17): a neighbourhood's name without the words for its kind: "Bayfront Subzone" and "Bayfront" are one place."""
+    words = name_key(text).split()
+    while len(words) > 1 and words[-1] in HOOD_WORDS:
+        words.pop()
+    return " ".join(words)
+
+
+def one_per_stem(cands: list) -> list:
+    """5.25.11 (run 18, issue 53-17): Overture keeps a city's subzones and its neighbourhoods as rows of their own, so one place came back
+    two or three times ("Bayfront Subzone" over "Bayfront", two "Cecil"). One name a stem: the strongest candidate's place, written
+    with the shortest of the names ("BAYFRONT")."""
+    best: dict = {}
+    short: dict = {}
+    for c in cands:
+        k = hood_stem(c.text)
+        if k not in best or c.priority > best[k].priority:
+            best[k] = c
+        if k not in short or len(c.text) < len(short[k]):
+            short[k] = c.text
+    out = []
+    for k, c in best.items():
+        c.text = short[k]
+        out.append(c)
+    return out
+
+
+def hood_ink(t: dict, start: str) -> str:
+    """5.25.11 (run 17 bl, run 18 54-9): the neighbourhood names' colour: the lightest of the brand's neutrals (from the admin colour toward
+    the label ink) that reads at HOOD_MIN_CONTRAST on the darker of the land and the page. Only declared tokens (MAP-BRAND-001): a colour
+    pushed darker by arithmetic was a colour the brand does not have."""
+    import colorlib as _cl
+    grounds = [c for c in (t.get("land"), t.get("background")) if c]
+    dark = min(grounds, key=_cl.luminance) if grounds else t["background"]
+    cands = [start] + [c for c in (t.get("neutral_ramp") or []) if isinstance(c, str)] + [t["label"]]
+    ok = [c for c in cands if _cl.contrast(c, dark) >= HOOD_MIN_CONTRAST]
+    return max(ok, key=_cl.luminance) if ok else t["label"]
+
+
+def hood_size(floor: float, pt: float) -> float:
+    return max(floor, pt - 1.0, HOOD_MIN_PT)
+
+
+def place_size_over_hoods(size: float, hoods_on: bool) -> float:
+    """5.25.11 (run 18, issue 54-9): a town's or a village's name was drawn smaller than the neighbourhood names inside it (Whistler under
+    Nordic and Whistler Creekside). Where neighbourhood names are drawn, a place name is at least PLACE_OVER_HOOD_PT above them."""
+    return max(size, HOOD_MIN_PT + PLACE_OVER_HOOD_PT) if hoods_on else size
+
+
+HOOD_MIN_PT = 7.0         # 5.25.11 (bl): a neighbourhood name is never smaller than this
+PLACE_OVER_HOOD_PT = 1.0  # 5.25.11 (54-9): a place name stands this much larger than the neighbourhood names
+HOOD_MIN_CONTRAST = 4.5   # ...and reads at this contrast on the ground
 HOOD_CELL_MM = 22.0       # 5.12.0 (B5): at most one neighbourhood name per this square of the subject...
 HOOD_GAP_MM = 2.5         # ...and this much room between a name and anything else on the map
 
@@ -2105,6 +2178,39 @@ def draw_basemap(plan: mp.Plan, frame: lo.Frame, ground_opacity: float = 1.0) ->
     return "".join(out)
 
 
+RASTER_OUTLINE_MIN_OPACITY = 0.6
+
+
+def raster_outline_overlay(plan: mp.Plan, frame: lo.Frame) -> str:
+    """5.25.11 (run 17, issue i): an opaque raster (an ERA5 anomaly grid, a land-cover picture) is drawn over the ground, so the coast and the
+    country and state borders under it vanished and the map located nothing. They are stroked again over the picture, thin and in the frame
+    colour (the land is not filled again). A see-through raster (opacity under RASTER_OUTLINE_MIN_OPACITY), no raster, a ground drawn
+    without lines (basemap.bundled: land) or `basemap.outline_over_raster: false` draws nothing."""
+    rs = [l for l in plan.layers if l.kind == "raster" and (l.raster or {}).get("image") and not getattr(l, "legend_only", False)
+          and float(((l.raster or {}).get("image") or {}).get("opacity", 1.0)) * float(getattr(l, "group_opacity", 1.0) or 1.0) >= RASTER_OUTLINE_MIN_OPACITY]
+    if not rs or not plan.basemap or mp.bundled_mode(plan.spec) == "land":
+        return ""
+    if ((plan.spec or {}).get("basemap") or {}).get("outline_over_raster") is False:
+        return ""
+    t = plan.tokens
+    out = []
+    for b in plan.basemap:
+        if b["kind"] not in ("land", "country", "state", "boundary") or b.get("gdf") is None:
+            continue
+        geoms, keep = to_sheet(b["gdf"], frame, b["kind"] != "boundary")
+        sw = 0.12 if b["kind"] in ("state",) or b.get("class") == "state" else 0.16
+        ds = []
+        for i in np.where(keep)[0]:
+            g = geoms[i]
+            d = sd.line_path(g.boundary if b["kind"] != "boundary" else g)
+            if d:
+                ds.append(f'<path d="{d}"/>')
+        if ds:
+            out.append(f'<g class="gm-base-over gm-base-over-{b["kind"]}" fill="none" stroke="{t["frame"]}" stroke-width="{sw}" '
+                       f'stroke-linejoin="round" stroke-linecap="round">' + "".join(ds) + "</g>")
+    return "".join(out)
+
+
 COAST_FINE_MAX_DENOMINATOR = 2_000_000
 
 
@@ -3100,8 +3206,11 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         # MapSpec moves it. It stays when it covers no more of the data than the elements may (fit_cover_pct, after the map has been moved);
         # past that it is left off and the notes say so. 1.13 moved it to another free corner (0.24.0), which put it upper right in testing.
         inset_cover = lo.covered_fraction(best["frame"], best["occ"], [best["placed"]["inset"]["rect"]])
+        # 5.25.11 (run 18, item 52 issue 16): within the limit, a locator that hides a whole piece of the data (Corsica) is still moved
+        hides = inset_cover > 0 and lo.hides_a_part(best["frame"], data_geoms, best["placed"]["inset"]["rect"], tree=data_tree)
+        too_much = inset_cover > fit_limit or hides
         stacked = None
-        if inset_cover > fit_limit and "legend" in best["placed"]:
+        if too_much and "legend" in best["placed"]:
             # 5.10.0: before the locator is left off, it is tried under the legend (above it in a lower corner), where the
             # elements already are; it stays only where it covers no data and the map keeps its size
             inset_try.update(beside="legend")
@@ -3111,7 +3220,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                 stacked = c
             else:
                 inset_try.pop("beside", None)
-        if stacked is None and inset_cover > fit_limit and fit_mode != "overlay":      # overlay never shrinks the map
+        if stacked is None and too_much and fit_mode != "overlay":      # overlay never shrinks the map
             # 5.22.0 (run day 4, item 11; the Q-11 rule): before the locator is left off, the map is made smaller so the locator has its lower
             # right corner clear of the data: a strip on the right or along the bottom, whichever keeps the map larger (at least 60%)
             ir = best["placed"]["inset"]["rect"]
@@ -3121,25 +3230,31 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             for add in ((0.0, 0.0, ir.x1 - ir.x0 + gap_, 0.0), (0.0, 0.0, 0.0, ir.y1 - ir.y0 + gap_)):
                 c = evaluate(tuple(a + b for a, b in zip(r0, add)), best.get("pan", (0.0, 0.0)))
                 if (not c["err"] and "inset" in c["placed"] and c["frame"].scale >= 0.6 * best["frame"].scale
-                        and lo.covered_fraction(c["frame"], c["occ"], [c["placed"]["inset"]["rect"]]) <= fit_limit):
+                        and lo.covered_fraction(c["frame"], c["occ"], [c["placed"]["inset"]["rect"]]) <= fit_limit
+                        and not lo.hides_a_part(c["frame"], data_geoms, c["placed"]["inset"]["rect"], tree=data_tree)):
                     shrunk.append(c)
             if shrunk:
                 pick_s = max(shrunk, key=lambda c: c["frame"].scale)
-                rep.setdefault("notes", []).append(f"locator: kept in its corner (lower right); the map was reduced to {pick_s['frame'].scale / best['frame'].scale:.0%} "
-                                                   f"so it no longer covers the data (it would have covered {inset_cover:.0%})")
+                k_s = pick_s["frame"].scale / best["frame"].scale
+                # 5.25.11 (examples gate): a frame with room to spare moves the map aside at full size; "reduced to 100%" said nothing
+                how = f"the map was reduced to {k_s:.0%}" if k_s < 0.995 else "the map was moved aside at full size"
+                rep.setdefault("notes", []).append(f"locator: kept in its corner (lower right); {how} so it no longer covers the data "
+                                                   f"(it would have covered {inset_cover:.0%}" + (" and hidden a whole part of it)" if hides else ")"))
                 best = pick_s
                 inset_cover = 0.0
+                too_much = False             # 5.25.11 (suite): the shrunk map clears the corner, so the locator stays (52-16 had left it off)
         if stacked is not None:
             best = stacked
             side = "under" if not best["placed"]["legend"]["corner"].startswith("lower") else "above"
             rep.setdefault("notes", []).append(f"locator: moved {side} the legend, because in its corner (lower right) it would have covered "
                                                f"{inset_cover:.0%} of the data; there it covers none")
-        elif inset_cover > fit_limit:
+        elif too_much:
             inset_try.update(corner=lo.default_corner("inset_map"), drop=True)
             best = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
             inset = None
-            rep.setdefault("notes", []).append(f"locator: left off, because in its corner (lower right) it would have covered {inset_cover:.0%} of the data, "
-                                               "and under the legend it did not fit clear of the data; give elements.inset_map.position to place it elsewhere")
+            rep.setdefault("notes", []).append(f"locator: left off, because in its corner (lower right) it would have covered {inset_cover:.0%} of the data"
+                                               + (" and hidden a whole part of it" if hides else "")
+                                               + ", and under the legend it did not fit clear of the data; give elements.inset_map.position to place it elsewhere")
         elif inset_cover > 0:
             rep.setdefault("notes", []).append(f"locator: kept in its corner (lower right), over {inset_cover:.1%} of the data")
     frame, occ, info, _items, placed = best["frame"], best["occ"], best["info"], best["items"], best["placed"]
@@ -3271,6 +3386,10 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
     plan._overlay_rects = [v["rect"] for v in placed.values()]      # 5.23.0 (fixkeys 6): charts keep off the key and the other overlays
     layer_svgs, point_obstacles = draw_layers(plan, frame, rep)
     body += layer_svgs
+    ov_ = raster_outline_overlay(plan, frame)         # 5.25.11 (run 17 issue i): coast and borders over an opaque picture
+    if ov_:
+        body.append(ov_)
+        rep.setdefault("notes", []).append("the coast and the borders are drawn over the raster picture, which hides the ground under it")
     obstacles += point_obstacles + grat_taken
     for v in placed.values():
         obstacles.append(v["rect"])
@@ -3956,6 +4075,33 @@ NAME_TIER_PRIORITY = {"capital": 3, "city": 2, "town": 1, "village": 0}
 OWN_COUNTRIES: "_cv.ContextVar[tuple | None]" = _cv.ContextVar("gmap_own_countries", default=None)
 
 
+def home_keep_off(own, window, crs, frame):
+    """5.25.11 (run 18, item 52 issue 25): a test that a label box (sheet mm) lies over the map's own countries, so a neighbour's name is set
+    on its own side of the border (BERN was set over France near Geneva). None when the countries cannot be read."""
+    import geopandas as gpd
+    import shapely
+    from shapely.geometry import box as _box
+    from shapely.prepared import prep
+    if not own or not own[0]:
+        return None
+    try:
+        g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_50m_countries.parquet")
+        g = g[g["ISO_A2_EH"].astype(str).str.upper().isin(set(own[0]))]
+        g = mp.window_reproject(g[["geometry"]], tuple(window), crs)
+        if g is None or not len(g):
+            return None
+        mm = shapely.transform(shapely.union_all(np.asarray(g.geometry.values, dtype=object)),
+                               lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1])))
+        pm = prep(shapely.make_valid(mm))
+    except Exception:  # noqa: BLE001 - no countries: the names are placed as before
+        return None
+
+    def off(r) -> bool:
+        b = _box(r.x0, r.y0, r.x1, r.y1)
+        return pm.intersects(b) and mm.intersection(b).area > 0.25 * b.area
+    return off
+
+
 def own_countries(plan) -> tuple | None:
     """5.24.4 (run day 12, i035.27): the map's own countries and how strongly their names are preferred: the region's countries (one tier
     up, as since 5.21.5), else the country under the frame's centre (a camera tour's stop, a box) when the look is not classic. On a
@@ -4086,6 +4232,7 @@ def select_places(gdf, cfg: dict, tier: dict):
         return NAME_TIER_PRIORITY[t_]
     g["_prio"] = [rank_(t, p) * 1e9 + (1e9 if r else 0) - (1e9 if o else 0) + p + (1e12 if n else 0)
                   for t, p, n, r, o in zip(g["_tier"], pop, g["_named"], inreg, outreg, strict=True)]
+    g["_out"] = list(outreg)                          # 5.25.11 (run 18, item 52 issue 25): a neighbour's place, named as reference
     g = g.sort_values("_prio", ascending=False)
     if cfg["max"] is not None:
         g = g.head(int(cfg["max"]))
@@ -4269,6 +4416,252 @@ def message_airports(message, window, crs, *, fetch: bool = True):
         ["name", "nameascii", "pop_max", "scalerank", "featurecla", "adm0cap", g.geometry.name]]
 
 
+SAID_FEATURES = ('["place"]', '["railway"="station"]', '["public_transport"="station"]', '["leisure"~"^(park|garden|stadium)$"]',
+                 '["natural"~"^(bay|beach|peak|cape)$"]', '["landuse"="harbour"]', '["harbour"="yes"]', '["tourism"="attraction"]')
+
+
+SAID_STARTERS = {"from", "to", "past", "at", "in", "on", "by", "the", "then", "here", "this", "these", "and", "after", "before", "across",
+                 "along", "around", "through", "toward", "towards", "near", "beyond", "inside", "outside", "over", "under", "west", "east",
+                 "north", "south", "a", "an", "now", "next", "back", "into", "onto", "via"}
+
+
+def said_phrases(lines) -> list[str]:
+    """The place phrases a tour's captions say: capitalised runs of words ("Darling Harbour", "Central Station", "Moore Park"), each whole,
+    never a country's name or a single generic word ("Central", "Harbour"). A feature's own name is kept whole here, unlike message_towns'
+    town words: a caption names stations, parks and harbours as well as towns."""
+    import re as _re
+    out = []
+    for line in lines or []:
+        for ph in _re.findall(r"\b[A-Z][\w'’.-]{2,}(?:\s+(?:of\s+|the\s+)?[A-Z][\w'’.-]+)*", str(line)):
+            words_ = ph.split()
+            while len(words_) > 1 and words_[0].lower() in SAID_STARTERS:     # "From Darling Harbour" at a sentence's start
+                words_ = words_[1:]
+            ph = " ".join(words_)
+            ph = ph[:-2] if ph.endswith(("'s", "’s")) else ph
+            ph = ph[:-1] if ph.endswith(".") and "." not in ph.split()[-1][:-1] else ph
+            if ph.lower() in GENERIC_GEO or ph in country_names() or len(ph) > 60:
+                continue
+            out.append(ph)
+    return list(dict.fromkeys(out))
+
+
+def said_places(lines, have: set, window, crs, *, fetch: bool = True):
+    """5.25.11 (run 17, item 51 issue bq): the places a tour stop's captions name that the map's gazetteer lacks, as gazetteer rows. The towns
+    come through message_towns with the message (the captions are added to it); a station, a park or a harbour they name (Central Station,
+    Moore Park, Darling Harbour), which no gazetteer of towns holds, from OpenStreetMap's named features of those kinds in the window.
+    -> GeoDataFrame or None."""
+    phrases = [p for p in said_phrases(lines) if p not in have]
+    if not phrases or not fetch or map_raster_offline():
+        return None
+    return osm_said_features(phrases, window, crs)
+
+
+def osm_said_features(names: list, window, crs):
+    """OpenStreetMap features named as in `names` inside the window (lon/lat) of the kinds a caption names (SAID_FEATURES), each at its centre,
+    as gazetteer rows; cached by query under the working folder's osm-places/. None when none is found or no Overpass instance answers."""
+    import hashlib
+    import json
+    import re as _re
+    import geopandas as _gpd
+    import pandas as _pd
+    import gmap_common as _gc
+    import osm
+    try:
+        w, s_, e, n = (float(x) for x in window[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    names = [x for x in names if x][:30]
+    if not names:
+        return None
+    alt = "|".join(_re.escape(x).replace('"', "") for x in names)
+    body = "\n".join(f'  nwr{k}["name"~"^({alt})$"]({s_:g},{w:g},{n:g},{e:g});' for k in SAID_FEATURES)
+    q = f"[out:json][timeout:25];\n(\n{body}\n);\nout center;"
+    key = hashlib.sha256(q.encode("utf-8")).hexdigest()[:16]
+    cache = _gc.workdir() / "osm-places" / f"{key}.json"
+    try:
+        if cache.exists():
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+        else:
+            import ogc_http as oh
+            h = oh.SafeHTTP(limits={"timeout_s": 40, "max_bytes": 5_000_000, "retries": 0})
+            doc, _host, _tried = osm._post_overpass(q, h, lambda _s: None, osm.MIRRORS[:2])
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(doc), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - no Overpass instance answers here: the captions' places stay unnamed, as before (MAP-STORY-032 says so)
+        return None
+    rows = []
+    for el in (doc or {}).get("elements") or []:
+        tg = el.get("tags") or {}
+        at = el if "lat" in el else (el.get("center") or {})
+        if not tg.get("name") or "lat" not in at:
+            continue
+        rows.append({"name": tg["name"], "nameascii": tg.get("name:en") or tg["name"], "pop_max": 0, "scalerank": 10,
+                     "featurecla": "Populated place", "adm0cap": 0, "lon": at["lon"], "lat": at["lat"],
+                     "_o": 0 if el.get("type") == "node" else 1})
+    if not rows:
+        return None
+    df = _pd.DataFrame(rows).sort_values("_o").drop_duplicates("name").drop(columns=["_o"])
+    g = _gpd.GeoDataFrame(df.drop(columns=["lon", "lat"]), geometry=_gpd.points_from_xy(df["lon"], df["lat"]), crs="EPSG:4326")
+    return g.to_crs(crs) if crs is not None else g
+
+
+FEATURE_NAMES_MAX_DEN = 250_000   # 5.25.11 (run 18, issue 54-5): peaks, lakes and highway numbers are named on terrain maps this large or larger
+FEATURE_KINDS = ("peaks", "lakes", "roads")
+FEATURE_MAX = {"peaks": 8, "lakes": 5, "roads": 3}
+PEAK_MM = 1.4                     # the side of a peak's triangle
+
+
+def feature_names_wanted(plan, den: float) -> tuple[str, ...]:
+    """names.features: auto (peaks, lakes and highway numbers on a terrain map at FEATURE_NAMES_MAX_DEN and larger), off, or a list of
+    FEATURE_KINDS."""
+    want = (plan.spec.get("names") or {}).get("features", "auto")
+    if want is False or str(want).lower() in ("off", "false", "none"):
+        return ()
+    if isinstance(want, (list, tuple)):
+        return tuple(k for k in FEATURE_KINDS if k in {str(x).lower() for x in want})
+    import map_raster as _mr
+    spec = plan.spec or {}
+    relief = _mr.terrain_wanted(spec)[0] or any(str(x.get("role")) == "hillshade" for x in spec.get("layers") or [])
+    return FEATURE_KINDS if relief and den <= FEATURE_NAMES_MAX_DEN else ()
+
+
+def osm_features(window, kinds) -> list[dict] | None:
+    """OpenStreetMap's named peaks, lakes and numbered highways inside the window (lon/lat): [{kind, name, lon, lat, size}] (size: a peak's
+    elevation, a lake's box area in square degrees, a road's 0). Cached by query under the working folder's osm-places/; None when no Overpass
+    instance answers and nothing is cached."""
+    import hashlib
+    import json
+    import gmap_common as _gc
+    import osm
+    try:
+        w, s_, e, n = (float(x) for x in window[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    bb = f"({s_:.5f},{w:.5f},{n:.5f},{e:.5f})"
+    parts = []
+    if "peaks" in kinds:
+        parts.append(f'  node["natural"="peak"]["name"]{bb};')
+    if "lakes" in kinds:
+        parts.append(f'  way["natural"="water"]["name"]{bb};\n  relation["natural"="water"]["name"]{bb};')
+    if "roads" in kinds:
+        parts.append(f'  way["highway"~"^(motorway|trunk|primary)$"]["ref"]{bb};')
+    if not parts:
+        return []
+    q = "[out:json][timeout:25];\n(\n" + "\n".join(parts) + "\n);\nout tags center bb;"
+    key = hashlib.sha256(q.encode("utf-8")).hexdigest()[:16]
+    cache = _gc.workdir() / "osm-places" / f"features-{key}.json"
+    try:
+        if cache.exists():
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+        elif map_raster_offline():
+            return None
+        else:
+            import ogc_http as oh
+            h = oh.SafeHTTP(limits={"timeout_s": 40, "max_bytes": 8_000_000, "retries": 0})
+            doc, _host, _tried = osm._post_overpass(q, h, lambda _s: None, osm.MIRRORS[:2])
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(doc), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - no Overpass instance answers here: the map keeps its place names only (the note says so)
+        return None
+    return feature_rows(doc)
+
+
+def feature_rows(doc: dict) -> list[dict]:
+    """The rows of an Overpass answer for osm_features (pure: tests feed it a saved answer)."""
+    rows = []
+    for el in (doc or {}).get("elements") or []:
+        tg = el.get("tags") or {}
+        at = el if "lat" in el else (el.get("center") or {})
+        if "lat" not in at:
+            continue
+        if tg.get("natural") == "peak" and tg.get("name"):
+            try:
+                ele = float(str(tg.get("ele") or "0").replace(",", ".").split()[0])
+            except ValueError:
+                ele = 0.0
+            rows.append({"kind": "peaks", "name": tg["name"], "lon": at["lon"], "lat": at["lat"], "size": ele})
+        elif tg.get("natural") == "water" and tg.get("name"):
+            b = el.get("bounds") or {}
+            area = abs((b.get("maxlon", 0) - b.get("minlon", 0)) * (b.get("maxlat", 0) - b.get("minlat", 0))) if b else 0.0
+            rows.append({"kind": "lakes", "name": tg["name"], "lon": at["lon"], "lat": at["lat"], "size": area})
+        elif tg.get("highway") and tg.get("ref"):
+            ref = str(tg["ref"]).split(";")[0].strip()
+            rows.append({"kind": "roads", "name": road_ref_name(ref), "lon": at["lon"], "lat": at["lat"], "size": 0.0})
+    return rows
+
+
+def road_ref_name(ref: str) -> str:
+    """'99' -> 'Hwy 99'; a ref that already says its network ('US 101', 'I 5', 'A9') stays as it is."""
+    return f"Hwy {ref}" if re.fullmatch(r"\d+[A-Z]?", ref) else ref
+
+
+def feature_names(plan, frame, den: float, taken: list, out: list, map_rect, floor: float, pt: float) -> dict:
+    """5.25.11 (run 18, issue 54-5): a terrain map of Whistler named no peak, lake or highway (Whistler Mountain, Green Lake, Hwy 99): the
+    names block drew only towns. On terrain maps at FEATURE_NAMES_MAX_DEN and larger, OpenStreetMap's peaks (a small triangle and the name),
+    lakes (in the water's ink, slanted) and highway numbers are named after the places, a few of each, the highest and largest first."""
+    kinds = feature_names_wanted(plan, den)
+    if not kinds:
+        return {"on": False}
+    win = mp._wgs84_extent(plan)
+    rows = osm_features(win, kinds)
+    if rows is None:
+        plan.notes.append("names: peaks, lakes and highway numbers were not named: no Overpass instance answered and none are cached for this "
+                          "window (names.features: off leaves them out)")
+        return {"on": True, "fetched": False}
+    own = set()
+    for l in plan.layers:                                 # a peak the map's own layer already names is not named twice
+        g = getattr(l, "gdf", None)
+        if g is not None and "name" in getattr(g, "columns", []):
+            own |= {str(x) for x in g["name"].dropna().tolist()[:5000]}
+    import geopandas as gpd
+    t = plan.tokens
+    ground = t["land"] if plan.basemap else t["background"]
+    size = max(floor, pt - 1.0)
+    placed = {}
+    for kind in kinds:
+        rs = sorted((r for r in rows if r["kind"] == kind and r["name"] not in own), key=lambda r: -r["size"])
+        if kind == "roads":
+            seen, keep = set(), []
+            for r in rs:
+                if r["name"] not in seen:
+                    seen.add(r["name"])
+                    keep.append(r)
+            rs = keep
+        if not rs:
+            continue
+        g = gpd.GeoDataFrame(rs, geometry=gpd.points_from_xy([r["lon"] for r in rs], [r["lat"] for r in rs]), crs="EPSG:4326").to_crs(plan.crs)
+        mx, my = frame.to_mm(g.geometry.x.to_numpy(), g.geometry.y.to_numpy())
+        cands = []
+        for i, r in enumerate(rs):
+            x, y = float(mx[i]), float(my[i])
+            if not (map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1):
+                continue
+            cands.append(le.Candidate(r["name"], "area" if kind == "lakes" else "point", x, y, priority=float(len(rs) - i),
+                                      radius=PEAK_MM / 2 if kind == "peaks" else 0.0, style={"tier": "feature", "kind": kind}))
+        res = le.place(cands, map_rect, list(taken), size, 400, floor)
+        res.placed = res.placed[:FEATURE_MAX[kind]]
+        for p in res.placed:
+            if kind == "peaks":
+                c = next(c for c in cands if c.text == p.text)
+                h = PEAK_MM * 0.87
+                out.append(f'<path d="M{c.x - PEAK_MM / 2:.2f},{c.y + h / 2:.2f} L{c.x + PEAK_MM / 2:.2f},{c.y + h / 2:.2f} L{c.x:.2f},{c.y - h / 2:.2f} Z" '
+                           f'fill="{t["label"]}" stroke="{ground}" stroke-width="0.2" data-name="peak"/>')
+                taken.append(Rect(c.x - PEAK_MM / 2, c.y - h / 2, c.x + PEAK_MM / 2, c.y + h / 2))
+            ink = water_label_color(t) if kind == "lakes" else t["label"]
+            out.append(sd.text(p.x, p.y, p.text, size, ink, weight=400, anchor=p.anchor, halo=ground, halo_w=max(0.3, size * PT * 0.2),
+                               slant=12.0 if kind == "lakes" else 0.0, extra=f' data-name="{kind[:-1]}" data-tier="feature"'))
+            taken.append(p.rect.grown(le.PAD_MM))
+        placed[kind] = len(res.placed)
+    if any(placed.values()):
+        try:
+            import osm
+            plan._name_entries = list(getattr(plan, "_name_entries", None) or []) + [mp.library_entry(osm.ENTRY)]
+        except Exception:  # noqa: BLE001
+            pass
+        plan.notes.append("names: " + ", ".join(f"{v} {k}" for k, v in placed.items() if v) + " named from OpenStreetMap (names.features: off leaves them out)")
+    return {"on": True, "fetched": True, "placed": placed}
+
+
 OSM_PLACE_KINDS = ("city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood", "island", "locality")
 
 
@@ -4325,6 +4718,8 @@ def osm_message_towns(words: list, window, crs):
 
 
 GEOGRAPHY_LABELS = "ne_10m_geography_labels.parquet"     # 5.5.0 (Q-02): Natural Earth's seas, bays, straits, islands and peninsulas (public domain)
+# 5.25.11 (run 17, item 50 issue bd): island groups Natural Earth names only by their islands, named at their middle when the message says them
+GEOGRAPHY_GROUPS = {"Svalbard": ("Spitsbergen", "Nordaustlandet")}
 
 
 def subject_lines_points(plan) -> list:
@@ -4384,7 +4779,7 @@ def subject_at_sea(plan) -> bool:
         return False
 
 
-def geography_label_candidates(plan, frame, window, tier, only_named: str | None = None) -> list:
+def geography_label_candidates(plan, frame, window, tier, only_named: str | None = None, said_only: bool = False) -> list:
     """5.5.0 (Q-02): name candidates for the seas and the land shapes in the window, ranked below lakes and rivers and by Natural Earth's
     scalerank; only those whose point lies in the frame, at the tier's water rank and one finer."""
     import geopandas as gpd
@@ -4418,8 +4813,26 @@ def geography_label_candidates(plan, frame, window, tier, only_named: str | None
             out.append(le.Candidate(str(a["name"].iloc[i]), "area", float(pt.x), float(pt.y), 8e5, avail_w=b[2] - b[0],
                                     style={"tier": "water", "kind": "marine"}))
         return out
+    # 5.25.11 (run 17, item 50 issue bd): the place the message is about is named whatever its rank ("Around Svalbard..." left Svalbard
+    # unnamed while a Greenland park was labelled); a group Natural Earth names only by its islands is put at their middle
+    msg = str((getattr(plan, "spec", None) or {}).get("message") or "")
+    said = np.array([_said_in(n, msg) for n in g["name"].astype(str)], dtype=bool) if msg else np.zeros(len(g), bool)
+    extra = []
+    for grp, members in GEOGRAPHY_GROUPS.items():
+        if msg and _said_in(grp, msg) and not (g["name"].astype(str) == grp).any():
+            m = g[g["name"].astype(str).isin(members)]
+            if len(m):
+                extra.append({"name": grp, "featurecla": "island group", "scalerank": 0, "kind": "region",
+                              "geometry": shapely.Point(float(m.geometry.x.mean()), float(m.geometry.y.mean()))})
+    if extra:
+        import pandas as _pd
+        g = gpd.GeoDataFrame(_pd.concat([g, gpd.GeoDataFrame(extra, crs=g.crs)], ignore_index=True), crs=g.crs)
+        said = np.concatenate([said, np.ones(len(extra), bool)])
+    g = g.assign(_said=said)
+    if said_only:
+        g = g[g["_said"]]
     if lim is not None:
-        g = g[g["scalerank"].astype(float) <= float(lim) + 1]
+        g = g[(g["scalerank"].astype(float) <= float(lim) + 1) | g["_said"]]
     g = mp.window_reproject(g, window, plan.crs)
     if g is None or not len(g):
         return []
@@ -4428,8 +4841,10 @@ def geography_label_candidates(plan, frame, window, tier, only_named: str | None
     for i in np.where(vis)[0]:
         kind = str(g["kind"].iloc[i])
         pr = (3e5 if kind == "marine" else 2e5) - float(g["scalerank"].iloc[i]) * 1e4
+        if bool(g["_said"].iloc[i]):
+            pr = 9e5                                     # the message's own place first, above every other name
         out.append(le.Candidate(str(g["name"].iloc[i]), "area", float(mx[i]), float(my[i]), pr, avail_w=None,
-                                style={"tier": "water", "kind": "marine" if kind == "marine" else "region"}))
+                                style={"tier": "water", "kind": "marine" if kind == "marine" else "region", "cla": str(g["featurecla"].iloc[i])}))
     return out
 
 
@@ -4440,6 +4855,11 @@ def subject_region_said(cands: list, title: str) -> tuple[list, int]:
     words = {w.lower().rstrip("s") for w in _re.findall(r"[A-Za-z\u00C0-\u024F]+", title or "") if len(w) > 3}
     keep, n = [], 0
     for c in cands:
+        # 5.25.11 (run 17, item 50 issue bd): an island or island group is a shape on the map, not the map's whole ground: "Ice near
+        # Svalbard" left Svalbard unnamed. Only a land region (a geoarea, the Balkans) is left to the title
+        if str((c.style or {}).get("cla") or "").startswith("island"):
+            keep.append(c)
+            continue
         if (c.style or {}).get("kind") == "region" and {w.lower().rstrip("s") for w in _re.findall(r"[A-Za-z\u00C0-\u024F]+", c.text) if len(w) > 3} & words:
             n += 1
             continue
@@ -4451,7 +4871,51 @@ COUNTRY_NAME_TIERS = ("regional", "continental", "world")    # 5.24.3 (i036.38):
 COUNTRY_MIN_FRAME_SHARE = 0.02
 
 
-def country_label_candidates(plan, frame, window, cfg: dict) -> list:
+def data_footprint(plan, frame):
+    """5.25.11 (run 17, item 49 issue z): the box (in the map's CRS) a grid map's data covers, when a visible raster data layer is the map's
+    subject and its data ends inside the frame: the names outside it (North Africa's towns under a European grid) labelled a ground the map
+    says nothing about. None when there is no such grid, or when vector data layers are drawn too (their places are named as before)."""
+    import shapely
+    rasters, others = [], 0
+    for l in getattr(plan, "layers", []) or []:
+        if getattr(l, "role", None) in ("context", "contour", "hillshade") or (getattr(l, "spec", {}) or {}).get("visible", True) is False:
+            continue
+        if getattr(l, "kind", None) == "raster":
+            im = (getattr(l, "raster", None) or {}).get("image") or {}
+            if im.get("bbox"):
+                rasters.append(im)
+        elif (getattr(l, "spec", {}) or {}).get("emphasis") != "background":
+            others += 1
+    if not rasters or others:
+        return None
+    vx0, vy0, vx1, vy1 = (float(v) for v in frame.visible)
+    best = None
+    for im in rasters:
+        x0, y0, x1, y1 = (float(v) for v in im["bbox"])
+        lim = im.get("limits") or (None, None, None, None)
+        x0 = max(x0, lim[0]) if lim[0] is not None else x0
+        y0 = max(y0, lim[1]) if lim[1] is not None else y0
+        x1 = min(x1, lim[2]) if lim[2] is not None else x1
+        y1 = min(y1, lim[3]) if lim[3] is not None else y1
+        b = shapely.box(max(x0, vx0), max(y0, vy0), min(x1, vx1), min(y1, vy1))
+        best = b if best is None else best.union(b)
+    vis = shapely.box(vx0, vy0, vx1, vy1)
+    if best is None or best.is_empty or best.area >= 0.97 * vis.area:
+        return None
+    return best
+
+
+def pole_view(plan) -> bool:
+    """Whether the map's CRS is an azimuthal view on a pole (polar stereographic, or Lambert azimuthal with lat_0 at 90 N or S)."""
+    try:
+        from pyproj import CRS
+        d = CRS.from_user_input(plan.crs).to_dict()
+    except Exception:  # noqa: BLE001
+        return False
+    return d.get("proj") in ("stere", "laea", "aeqd", "ortho") and abs(abs(float(d.get("lat_0", 0) or 0)) - 90.0) < 1e-6
+
+
+def country_label_candidates(plan, frame, window, cfg: dict, foot=None) -> list:
     """5.24.3 (i036.38): one name per country with at least COUNTRY_MIN_FRAME_SHARE of the frame, from the bundled 1:50m countries, at its
     Natural Earth label point when that point is on the map, else on the visible part; none when the map shows fewer than two countries."""
     import shapely
@@ -4460,6 +4924,16 @@ def country_label_candidates(plan, frame, window, cfg: dict) -> list:
     except Exception:  # noqa: BLE001 - no bundled countries: no country names, as before
         return []
     g = mp.window_reproject(g, window, plan.crs)
+    if g is not None and len(g):
+        # 5.25.11 (run 17, item 50): Canada cut to a polar window crossed itself; clipped to the frame it covered the whole sheet and its name
+        # went to the pole
+        bad = ~g.geometry.is_valid
+        if bad.any():
+            g = g.copy()
+            g.loc[bad, g.geometry.name] = shapely.make_valid(g.geometry[bad].values)
+    if g is not None and foot is not None and len(g):
+        g = g.assign(geometry=g.geometry.intersection(foot))
+        g = g[~g.geometry.is_empty]
     if g is None or not len(g):
         return []
     geoms, keep = to_sheet(g, frame, True)
@@ -4481,6 +4955,14 @@ def country_label_candidates(plan, frame, window, cfg: dict) -> list:
         name = mp.country_name(iso, cfg) if iso and iso != "-99" else ""
         name = name or str(g[cols.get("NAME", "name")].iloc[i])
         pt = shapely.point_on_surface(inside)
+        if pole_view(plan):
+            # 5.25.11 (run 17, item 50): on a polar map a country's crescent had its inside point on Ellesmere Island, and CANADA sat on the
+            # pole; the name goes to the middle of its largest piece
+            big = max(getattr(inside, "geoms", [inside]), key=lambda q: q.area)
+            try:
+                pt = shapely.polylabel(big, tolerance=max(big.bounds[2] - big.bounds[0], big.bounds[3] - big.bounds[1]) / 200.0)
+            except Exception:  # noqa: BLE001 - the inside point stays
+                pass
         b = inside.bounds
         out.append(le.Candidate(mp.upper_name(name), "area", float(pt.x), float(pt.y), 6e5 + share * 1e5, avail_w=b[2] - b[0],
                                 weight=600, style={"tier": "country"}))
@@ -4500,7 +4982,30 @@ def map_raster_offline() -> bool:
 NAME_FIXES = {"rivers": {"Sane": "Saône", "Pend Orielle": "Pend Oreille",    # 3.4.0: Natural Earth misspells it
                           # 5.22.0 (run day 8, item 24): Natural Earth's 10m line named "Rio Rapel" runs down the Aconcagua valley (Los Andes to
                           # Concón, 32.7-32.9 S); the Rapel meets the sea near 33.9 S. The line is the Aconcagua
-                          "Rio Rapel": "Río Aconcagua"}}
+                          "Rio Rapel": "Río Aconcagua",
+                          # 5.25.11 (run 17, item 49 issue q): the bundled names lost their accented letters ("Zncara" on the Spanish page);
+                          # each is put back as Natural Earth's own name_en spells it
+                          "Mio": "Miño",
+                          "Zncara": "Záncara",
+                          "Skelleftelven": "Skellefteälven",
+                          "Lule lv": "Lule älv",
+                          "Purificacin": "Purificación"},
+              "lakes": {
+                         "Inarijrvi": "Inarijärvi",
+                         "Siletitengiz Kli": "Siletitengiz Köli",
+                         "Qyzylqaq Kli": "Qyzylqaq Köli",
+                         "Shreksor Kli": "Shreksor Köli",
+                         "Qarasor Kli": "Qarasor Köli",
+                         "Qiyakty Kli": "Qiyakty Köli",
+                         "Saryqopa Kli": "Saryqopa Köli",
+                         "Shaghalalytengiz Kli": "Shaghalalytengiz Köli",
+                         "Zharman Kli": "Zharman Köli",
+                         "Qalybek Kli": "Qalybek Köli",
+                         "Kishi Qaraoy Kli": "Kishi Qaraoy Köli",
+                         "Presa Nezahualcyotl": "Presa Nezahualcóyotl",
+                         "Presa Manuel vila Camacho": "Presa Manuel Ávila Camacho",
+                         "Embalse de Entrepeas": "Embalse de Entrepeñas",
+                         "Qypshaq Kli": "Qypshaq Köli"}}
 
 
 def message_places(gdf, message) -> set:
@@ -4576,6 +5081,10 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
     reg = plan.spec.get("region") or {}
     about = " ".join(str(x) for x in (plan.spec.get("message"), el_t.get("subtitle"),
                                       *((reg.get("name"), reg.get("place")) if isinstance(reg, dict) else ())) if x)
+    # 5.25.11 (run 17, item 51 issue bq): a tour stop's captions (names.said, set by the tour on each stop's render) are what the reader is
+    # told at that stop, so the places they name are named on its map as the message's are
+    said_ = [str(x) for x in ((plan.spec.get("names") or {}).get("said") or []) if x]
+    about = " ".join([about, *said_]).strip()
     cfg = {**mp.names_config(plan.spec), "_message": about or plan.spec.get("message")}
     placed_xy: dict = {}                                  # 5.22.0 (run day 3, item 9): where each place name went, for the admin names below
     import geo_locale as _gl
@@ -4645,6 +5154,11 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         return col if in_focus(x, y) else out_col
     counts = {"places": 0, "water": 0, "admin": 0}
 
+    foot = data_footprint(plan, frame) if cfg.get("within", "auto") == "auto" else None
+    if foot is not None:
+        stats["within"] = "the grid's data area"
+        plan.notes.append("names: only places inside the grid's data area are named (names.within: frame names the whole frame)")
+
     def load(key):
         try:
             gdf, _e = mp.load_ref_layer(mp.NAMES_REFS[key])
@@ -4654,6 +5168,11 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         g = mp.window_reproject(gdf, window, plan.crs)
         if g is not None and "name" in g.columns and NAME_FIXES.get(key):
             g = g.assign(name=g["name"].replace(NAME_FIXES[key]))
+        if g is not None and foot is not None and len(g):
+            g = g[g.geometry.intersects(foot)]          # 5.25.11 (run 17, item 49 issue z): a name is placed on the part inside the data
+            if len(g):
+                g = g.assign(geometry=g.geometry.intersection(foot))
+                g = g[~g.geometry.is_empty]
         return g
 
     # ---- places
@@ -4699,6 +5218,19 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                                                                                        geometry=places.geometry.name, crs=places.crs)
             cfg["_named_extra"] = sorted(set(cfg.get("_named_extra") or ()) | set(ports["name"].astype(str)))
             stats["message_airports"] = sorted(ports["name"].astype(str))
+        if said_:
+            have_ = set(places["name"].astype(str)) if places is not None and len(places) else set()
+            spots = said_places(said_, have_, window, plan.crs)
+            if spots is not None and len(spots):
+                import pandas as _pd
+                import geopandas as _gpd
+                spots = spots.to_crs(places.crs) if places is not None and len(places) and places.crs is not None else spots
+                if places is not None and len(places) and spots.geometry.name != places.geometry.name:
+                    spots = spots.rename_geometry(places.geometry.name)
+                places = spots if places is None or not len(places) else _gpd.GeoDataFrame(_pd.concat([places, spots], ignore_index=True),
+                                                                                           geometry=places.geometry.name, crs=places.crs)
+                cfg["_named_extra"] = sorted(set(cfg.get("_named_extra") or ()) | set(spots["name"].astype(str)))
+                stats["said_places"] = sorted(spots["name"].astype(str))
     if places is not None and len(places):
         sel = select_places(places, cfg, tier)
         sel_names, sel_alt, sel_left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())
@@ -4721,8 +5253,11 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         import map_emphasis as _me
         quiet_ref = bool(getattr(plan, "_quiet_reference", False))
         ref_w = _me.REFERENCE_WEIGHT if quiet_ref else 700     # 5.5.0 (Q-07): reference names a tier below the story
-        ref_ink = admin_label_color(t)[0] if quiet_ref else None
+        ref_ink = admin_label_color(t)[0]
         msg_l = str(cfg.get("_message") or "").lower()
+        home_off = None
+        if "_out" in sel.columns and bool(sel["_out"].any()):
+            home_off = home_keep_off(OWN_COUNTRIES.get(), window, plan.crs, frame)
         for i in np.where(vis)[0]:
             x, y = float(mx[i]), float(my[i])
             if corridor is not None:
@@ -4750,7 +5285,10 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             # 5.6.0 (Q-07): with a story subject (a line or point the map is about), a capital the words do not name is a reference name:
             # set in its own case, a weight lighter and in the muted reference ink, one tier below the story's labels; a capital the
             # message names keeps its small capitals
-            quiet_ = quiet_ref and text.lower() not in msg_l
+            # 5.25.11 (run 18, item 52 issue 25): on a map of one country, a neighbour's capital is a reference name too: BERN was set
+            # bold in small capitals over the faded neighbours of a France tour
+            foreign_ = bool(sel["_out"].iloc[i]) if "_out" in sel.columns else False
+            quiet_ = (quiet_ref or foreign_) and text.lower() not in msg_l
             if tr == "capital" and not quiet_:
                 text = caps(text)
             gk = tr
@@ -4760,8 +5298,9 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 pop_ = float(pd_num(sel["pop_max"].iloc[i]) if "pop_max" in sel.columns else 0.0)
                 gk = "city" if (tr == "capital" and pop_ < 1_000_000) else "capital" if (tr == "city" and pop_ >= 5_000_000) else tr
             groups[gk].append(le.Candidate(text, "point", x, y, float(sel["_prio"].iloc[i]), radius=(trm.GLYPH_MM.get(tr, 2.0) / 2 if glyphs else CITY_DOT_MM / 2 + (0.25 if tr == "capital" else 0.0)),
-                                           weight=(ref_w if tr in ("capital", "city") else 400), tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_ else 0.0),
-                                           style={"tier": tr, "cx": x, "cy": y, "alt": sel_alt[i], "quiet": quiet_}))
+                                           weight=((_me.REFERENCE_WEIGHT if quiet_ else ref_w) if tr in ("capital", "city") else 400), tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_ else 0.0),
+                                           style={"tier": tr, "cx": x, "cy": y, "alt": sel_alt[i], "quiet": quiet_},
+                                           keep_off=home_off if foreign_ else None))
         n_said = len({k for k, _x, _y in said})
         if cfg["places"] == "auto" and n_said >= 5 and tier.get("tier") in ("world", "continental"):
             # 5.24.2 (run 10, item 29.14): over a map of labelled data places (twenty cities), the reference names never outnumber them: at
@@ -4777,10 +5316,11 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             for c in cands:
                 taken.append(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))
         passes = []
+        hoods_on = hoods_drawn(plan, den, cfg)
         for tr, cands in groups.items():
             if not cands:
                 continue
-            size = max(floor, pt + TIER_SIZE[tr])
+            size = place_size_over_hoods(max(floor, pt + TIER_SIZE[tr]), hoods_on)
             if len(cands) > MAX_NAME_CANDIDATES:
                 cands = sorted(cands, key=lambda c: -c.priority)[:MAX_NAME_CANDIDATES]
             if getattr(plan, "focus_sheet", None) is not None:
@@ -4790,7 +5330,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 passes += [(tr, ins, size), (tr, outs, max(floor, size - OUTSIDE_NAME_STEP_PT))]
             else:
                 passes.append((tr, cands, size))
-        passes.sort(key=lambda ps_: ps_[2] < max(floor, pt + TIER_SIZE[ps_[0]]))       # every inside pass first, in tier order
+        passes.sort(key=lambda ps_: ps_[2] < place_size_over_hoods(max(floor, pt + TIER_SIZE[ps_[0]]), hoods_on))       # every inside pass first, in tier order
         placed_place_texts: set = set()
         for tr, cands, size in passes:
             if not cands:
@@ -4867,6 +5407,8 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
     # ---- neighbourhoods (5.12.0, B5, DEC-5): Overture's division points at city and local scale, macrohoods first and neighbourhoods from
     #      1:60,000, in loose capitals in the admin colour, after the places; they keep off the class the message names
     stats["neighbourhoods"] = neighbourhood_names(plan, frame, den, cfg, taken, out, map_rect, floor, pt)
+    if cfg.get("places") != "none":
+        stats["features"] = feature_names(plan, frame, den, taken, out, map_rect, floor, pt)
 
     # ---- road names (1.12.0): on a vector-tile ground at 1:150,000 and larger, the names of its larger roads, set along them in a muted
     #      colour after the places (so a road name gives way to a place name), at most 40 of them, the longest roads first
@@ -4933,6 +5475,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             cands += geography_label_candidates(plan, frame, window, tier)
         elif mar is not False:                           # the sea a legend or the message names is named on the map at any scale
             cands += geography_label_candidates(plan, frame, window, {"water": None}, only_named=mp.spec_texts(plan.spec))
+            cands += geography_label_candidates(plan, frame, window, {"water": None}, said_only=True)     # 5.25.11 (bd): an island the message names
         if cands and vgr and not vgr.get("partial"):
             # 1.12.0: on a vector-tile ground a bundled water name is kept only where the file itself draws that water (the bundled lake or
             # river may be generalised away from it at this scale, and its name would sit on land)
@@ -4981,7 +5524,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
     # the classic look keeps the 0.16 picture: country names there only when the MapSpec asks (names.countries: true)
     asked_c = ((getattr(plan, "spec", None) or {}).get("names") or {}).get("countries") is True
     if cfg.get("countries", True) and tier["tier"] in COUNTRY_NAME_TIERS and (getattr(plan, "look", "") != "classic" or asked_c):
-        ccands = country_label_candidates(plan, frame, window, cfg)
+        ccands = country_label_candidates(plan, frame, window, cfg, foot)
         ccands, n_ex, n_same = names_said_twice(ccands, getattr(plan, "_data_label_texts", None) or [], cfg["exclude"])
         if n_ex or n_same:
             cstats.update({"excluded": n_ex, "same_as_label": n_same})
@@ -5966,7 +6509,7 @@ def _on_edges(edges, r: Rect) -> bool:
 ADMIN_SAME_AS_PLACE_SHARE = 0.1       # 5.22.0: an admin area this small in the frame round a town of its own name is not named again
 LOCATOR_TINY_MM = 2.5                 # 5.22.0: a main-map window smaller than this on the locator is ringed so it can be found
 LOCATOR_RING_MM = 2.4
-INSET_HIGHLIGHTS = ("box", "fill", "corners")          # 0.15.0: elements.inset_map.highlight.style
+INSET_HIGHLIGHTS = ("box", "fill", "corners", "none")  # 0.15.0: elements.inset_map.highlight.style; 5.25.11: none (a tour draws its own)
 # 5.23.0 (cold reads of the golden jobs: the locator's names were crossed by its boundary lines on most maps): a name on the locator keeps
 # this clear of every line on it and of its frame, and its halo is wide enough to break a hairline that still meets it
 INSET_LABEL_CLEAR_MM = 0.35
@@ -6011,6 +6554,8 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
             out.append("</g>")
     d = inset_box_path(inset, visible or inset["main_visible"])
     box_rect = None
+    if (highlight or {}).get("style") == "none":
+        d = ""
     if d:
         hl = highlight or {}
         style = hl.get("style", "box") if hl.get("style", "box") in INSET_HIGHLIGHTS else "box"

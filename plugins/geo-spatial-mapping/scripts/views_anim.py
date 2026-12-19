@@ -215,6 +215,61 @@ def caption_room(b, view: dict, mw: float, mh: float, s: float) -> tuple:
     return (x0, y0, x1, y1 + grow) if where.startswith("top") else (x0, y0 - grow, x1, y1)
 
 
+CLEAR_ZOOM_MAX = 3.0         # 5.25.11: a view is zoomed out at most this far to clear the furniture...
+CLEAR_ZOOM_STEP = 1.04       # ...in steps of this factor...
+CLEAR_SHIFTS = (0.0, -0.12, 0.12, -0.24, 0.24)   # ...each tried at these shifts (share of the window's width, then height)
+CLEAR_OVERLAP = 0.015        # ...and the view's box may lie this share of its area under them
+
+
+def caption_box_px(view: dict, mrect: list, s: float) -> list | None:
+    """The band a view's caption takes (video pixels), as caption_room counts it: 62 percent of the map's width, centred, at the bottom or top."""
+    line = str(view.get("caption") or "")
+    mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
+    if not line or mh <= 0:
+        return None
+    per_line = max(20, int(mw * 0.62 / (15 * max(s, 1e-6))))
+    n = max(1, -(-len(line) // per_line))
+    h = (40 * n + 22) * s + 24 * s
+    cx = (mrect[0] + mrect[2]) / 2
+    w = min(mw * 0.62 + 36 * s, len(line) * 15 * s + 36 * s)
+    where = str(view.get("caption_where") or view.get("where") or "bottom")
+    return [cx - w / 2, mrect[1], cx + w / 2, mrect[1] + h] if where.startswith("top") else [cx - w / 2, mrect[3] - h, cx + w / 2, mrect[3]]
+
+
+def clear_window(own, view: dict, boxes: list, mrect: list, aspect: float, s: float):
+    """The window (display units, the frame's shape) that shows a view's own box whole and off the furniture and its caption, at the least
+    zoom-out and the smallest shift; None when none within CLEAR_ZOOM_MAX does."""
+    mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
+    if mw <= 0 or mh <= 0:
+        return None
+    obst = [list(b) for b in boxes or []]
+    cb = caption_box_px(view, mrect, s)
+    if cb is not None:
+        obst.append(cb)
+    base = fit_aspect(own, aspect)
+    cx, cy, w0, h0 = _cwh(base)
+    z = 1.0
+    while z <= CLEAR_ZOOM_MAX + 1e-9:
+        w, h = w0 * z, h0 * z
+        for sx_ in CLEAR_SHIFTS:
+            for sy_ in CLEAR_SHIFTS:
+                wx0 = cx - w / 2 + sx_ * w
+                wy0 = cy - h / 2 + sy_ * h
+                win = (wx0, wy0, wx0 + w, wy0 + h)
+                if own[0] < win[0] or own[2] > win[2] or own[1] < win[1] or own[3] > win[3]:
+                    continue
+                px0 = mrect[0] + (own[0] - win[0]) / w * mw
+                px1 = mrect[0] + (own[2] - win[0]) / w * mw
+                py0 = mrect[1] + (win[3] - own[3]) / h * mh
+                py1 = mrect[1] + (win[3] - own[1]) / h * mh
+                area = max(1e-9, (px1 - px0) * (py1 - py0))
+                hit = sum(max(0.0, min(px1, b[2]) - max(px0, b[0])) * max(0.0, min(py1, b[3]) - max(py0, b[1])) for b in obst)
+                if hit <= CLEAR_OVERLAP * area:
+                    return win
+        z *= CLEAR_ZOOM_STEP
+    return None
+
+
 FURNITURE_ROOM_MAX = 0.3      # 5.24.3: a stop is grown by at most this share of its width (or height) on a side the furniture takes
 
 
@@ -472,8 +527,10 @@ def raster_keys(plan) -> dict:
 
 
 def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, keys: dict | None = None, also_credit: list | None = None,
-          sheet_k: float | None = None, display_bbox=None, also_layers: list | None = None):
+          sheet_k: float | None = None, display_bbox=None, also_layers: list | None = None, said: list | None = None):
     def edit(spec: dict) -> None:
+        if said:                                         # 5.25.11 (run 17, item 51 issue bq): the stop's captions, whose places its map names
+            spec["names"] = {**(spec.get("names") or {}), "said": [str(x) for x in said]}
         if also_credit or also_layers:                   # 5.21.7 (run day 8): the stops' names credited on the overlay's footer
             els_ = spec.setdefault("elements", {})
             els_["source_note"] = {**(els_.get("source_note") or {}), **({"also_entries": list(also_credit)} if also_credit else {}),
@@ -498,6 +555,11 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
             spec["crs"] = {**(spec.get("crs") or {}), "display": crs}
         els = spec.setdefault("elements", {})
         if furniture:
+            # 5.25.11 (run 18, item 52 issue 26): the locator's own box of the first view stayed under the camera's moving box, two boxes
+            # with nothing to tell them apart; the tour draws the camera's box alone
+            _im = els.get("inset_map") if isinstance(els.get("inset_map"), dict) else {}
+            if _im.get("on", "auto") is not False:
+                els["inset_map"] = {**_im, "highlight": {**(_im.get("highlight") or {}), "style": "none"}}
             # 5.25.2 (run 15, item 44.21): the section box too: its cut line (A to A') is drawn on the map in the overlay, which stays put while
             # the camera moves, so the cut drifted off the line it measures, and the box sat over the data on the video's sheet
             for k in ("scale_bar", "callouts", "detail", "marks", "figures", "section"):
@@ -522,13 +584,13 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
 
 def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None, crs: str | None = None,
            svg: bool = False, keys: dict | None = None, names_apart: bool = False, also_credit: list | None = None, sheet_k: float | None = None,
-           display_bbox=None, also_layers: list | None = None) -> dict:
+           display_bbox=None, also_layers: list | None = None, said: list | None = None) -> dict:
     """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report, credited}. 5.20.0:
     `names_apart` builds the SVG alone and draws it twice: the map without its names (the png) and the names alone (`names`, see
     split_names). 5.22.0: `sheet_k` draws it on the template's sheet that many times larger, `display_bbox` frames it on a display-CRS box."""
     import build_map as bm
     edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"),
-                 also_credit=also_credit, sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers)
+                 also_credit=also_credit, sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers, said=said)
 
     def edit2(spec, _e=edit, _dpi=dpi):
         _e(spec)
@@ -539,7 +601,7 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     # where it stopped instead of drawing every stop again (the device shell's 180 s calls never finished a six-stop tour)
     kept, ckey = (None, "") if furniture else _kept_render(spec_path, out_dir, view_ll, dpi, furniture=furniture, template=template, brand=brand, crs=crs, svg=svg,
                               keys=keys if keys is not None else _KEYS.get("keys"), names_apart=names_apart, also_credit=also_credit,
-                              sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers)
+                              sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers, **({"said": list(said)} if said else {}))
     if kept is not None:
         return kept
     import map_plan as _mp
@@ -1185,7 +1247,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         raise ViewsError(f"the furniture covers {cover:.0%} of the map; turn some of it off for the video (elements.*.on: false)", gc.EXIT_RUNTIME)
     # 5.24.0 (spec one-contract W5; audit L-05): the map's own findings are kept as every video tool keeps them, BLOCK and WARN alike
     # (the tour kept BLOCK only, so a text or accessibility warning of the same MapSpec was said for a time-lapse and not for a tour)
-    fs += made.carry(first["findings"], have=fs)
+    # 5.25.11 (run 18, item 53 issue 15): the sheet and the stops' renders are canvases the camera crops from (a stop's is OVERSIZE wider
+    # than its view), so their framing (MAP-CART-009, "the data fills only 16%") measured a picture nobody sees whole; each stop's own
+    # window is measured instead (stop_fill_findings)
+    fs += made.carry([f for f in first["findings"] if f.get("id") not in CANVAS_IDS], have=fs)
     made.take_ledger(checks, first)
     # 5.21.5 (run day 3 TODO, item 8): a sheet whose furniture does not fit (the footer's credits running out of the frame) is not filmed
     sheet_blocks = [f for f in first["findings"] if f["severity"] == "BLOCK" and f.get("id") == "MAP-SPEC-005"]
@@ -1202,7 +1267,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                    r["rect_mm"][2] * first["dpi"] / 25.4 * kx, r["rect_mm"][3] * first["dpi"] / 25.4 * ky]
                   for r in ((first["report"] or {}).get("overlays") or {}).values() if r.get("rect_mm")]
     # 5.24.3 (run day 12, i035.82): and clear of the legend, the locator and the north arrow, which sat over the cells of zoomed stops
-    views_disp = [fit_aspect(furniture_room(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
+    # 5.25.11 (run 18, items 52 issue 27, 53 issue 15): a view is framed at the least zoom-out (and a small shift) that keeps its own box off
+    # the furniture and the caption; growing the box by every side's furniture first made France a quarter of a 16:9 frame
+    views_disp = [clear_window(to_display(v["bbox"], crs), v, furn_boxes, mrect, aspect, W / 1920)
+                  or fit_aspect(furniture_room(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
                   for v in doc["views"]]
     views_disp, notes_cut = tall_cut(views_disp, [to_display(v["bbox"], crs) for v in doc["views"]], doc["views"], aspect)
     views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
@@ -1226,10 +1294,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         r["ppu"] = pw / max(1e-12, vw)
         return r
 
-    def _draw(win_d, nominal_w, name):
+    def _draw(win_d, nominal_w, name, said=None):
         k_ = max(1.0, min(_lo.SCALED_MAX, (win_d[2] - win_d[0]) / max(1e-12, nominal_w)))
         return _meta(render(spec_path, to_lonlat(win_d, crs), work / name, dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
-                            names_apart=True, sheet_k=round(k_, 3), display_bbox=win_d))
+                            names_apart=True, sheet_k=round(k_, 3), display_bbox=win_d, said=said))
     recs = []
     stops = [i for i, v in enumerate(doc["views"]) if v["stop"]]
     pre = prefetch_imagery(spec_path, [to_lonlat(_grown(views_disp[i], OVERSIZE), crs) for i in stops]
@@ -1238,6 +1306,12 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     t_r = _time.time()
     seen_w: dict = {}
     stop_rec: dict = {}                                 # view -> its stop's render
+    # 5.25.11 (run 17, item 51 issue bq): each stop's render names the places its captions say (Darling Harbour, Central Station), gathered
+    # over every stop that shares the render
+    said_w: dict = {}
+    for i in stops:
+        k_w = tuple(round(v, 6) for v in fit_aspect(_grown(views_disp[i], OVERSIZE), aspect_r))
+        said_w.setdefault(k_w, []).extend(c["line"] for c in caps if c.get("view") == doc["views"][i]["id"])
     for i in stops:
         b = views_disp[i]
         wide = fit_aspect(_grown(b, OVERSIZE), aspect_r)
@@ -1246,7 +1320,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             stop_rec[i] = seen_w[key]
             continue
         seen_w[key] = stop_rec[i] = len(recs)
-        recs.append(_draw(wide, b[2] - b[0], f"stop-{doc['views'][i]['id']}"))
+        recs.append(_draw(wide, b[2] - b[0], f"stop-{doc['views'][i]['id']}", said=list(dict.fromkeys(said_w.get(key) or [])) or None))
     union = (min(b[0] for b in views_disp), min(b[1] for b in views_disp), max(b[2] for b in views_disp), max(b[3] for b in views_disp))
     union = fit_aspect((union[0] - (union[2] - union[0]) * 0.05, union[1] - (union[3] - union[1]) * 0.05,
                         union[2] + (union[2] - union[0]) * 0.05, union[3] + (union[3] - union[1]) * 0.05), aspect_r)
@@ -1272,8 +1346,9 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         if r["crs"] != crs:
             raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
                              "report it with the MapSpec", gc.EXIT_RUNTIME)
-        fs += own_blocks(r["findings"], own_ids, fs)
+        fs += own_blocks([f for f in r["findings"] if f.get("id") not in CANVAS_IDS], own_ids, fs)
         made.take_ledger(checks, r)
+    fs += stop_fill_findings(plan0, crs, views_disp, doc["views"], views_own, aspect)
     # 5.21.7 (run day 8, items 22 and 24): the footer is the first view's, so names a stop drew from GeoNames went uncredited; when a stop
     # drew names the first view did not, the overlay is drawn again with those names' sources on its footer
     def _names_of(rec):
@@ -1347,16 +1422,26 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # 5.24.3 (run day 12, i035.84 and i035.81): on a map whose colours run light to dark for less to more, a veil that lightens the land
     # outside the stop reads as less of the thing; there it greys the land instead, keeping its lightness
     veil_grey = any(getattr(l, "palette_kind", None) in ("sequential", "diverging") for l in getattr(plan0, "layers", []) or [])
+    # 5.25.11 (run 18, issues 52-23, 53-16): each stop's veil opens on its own areas, and a stop with no area outside them in view is not veiled
+    f_shapes = focus_shapes(plan0, crs)
+    openings = [stop_opening(f_shapes, views_own[i]) for i in range(len(doc["views"]))]
+    veil_ok: dict = {}
     all_texts = {lb["text"] for sp in sprites for lb in sp}
+    stay = None
     for c in caps:
         win_c, seg_c = camera(views_disp, segs, min(seconds - 1e-6, c["start"] + 1e-3))
         src_c = hold_source(recs, stop_rec, seg_c, win_c)
         c["said"] = said_names(c["line"], all_texts)
         drawn_c = place_names(None, [(sprites[i], wgt) for i, wgt in src_c], win_c, table, dry=True, size=(mw, mh), prefer=c["said"])
+        # 5.25.11 (run 17, item 51 issue bq): a name the caption says weighs as the message's own marks, and the caption keeps the place
+        # the last one had unless that covers clearly more (the Newtown caption jumped to the top left over one name)
+        said_boxes = [(d["box"][0] + mx0, d["box"][1] + my0, d["box"][2] + mx0, d["box"][3] + my0) for d in drawn_c if d["text"] in c["said"]]
         c["where"], c["box"], c["covers"] = caption_place(c["line"], (W, H), mrect, font, keep_clear,
                                                           [(d["box"][0] + mx0, d["box"][1] + my0, d["box"][2] + mx0, d["box"][3] + my0) for d in drawn_c],
                                                           lambda b: _box_hits(table, (b[0] - mx0, b[1] - my0, b[2] - mx0, b[3] - my0)),
-                                                          subject=subject_boxes(subj_pts, win_c, [mx0, my0, mx0 + mw, my0 + mh], W / 1920))
+                                                          subject=subject_boxes(subj_pts, win_c, [mx0, my0, mx0 + mw, my0 + mh], W / 1920) + said_boxes,
+                                                          stay=stay, keep_off=[veil_key_box(mrect, W, font_r)] if f_shapes else None)
+        stay = c["where"]
     t_f = _time.time()
     # 3. the frames, piped to ffmpeg as raw pictures (5.20.0, run day 2, item 4: a 40 s tour took 8 min 47 s writing and reading a PNG a frame);
     # a frame whose window, renders and lit row are the last frame's (every frame of a hold) reuses its map and furniture
@@ -1396,6 +1481,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
         cap_box = cap.get("box") if cap and fade > 0.02 else None
         veil = focus_veil_alpha(doc["views"], views_own, views_disp, seg, t)
+        if veil > 0:
+            vk = (seg["a"], tuple(round(v, 6) for v in win))
+            if vk not in veil_ok:
+                veil_ok[vk] = veil_needed(f_shapes, openings[seg["a"]], win)
+            veil = veil if veil_ok[vk] else 0.0
         key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), current_row(lit) if chart else -1,
                tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2))
         whole = (key, cap["line"] if cap else None, round(fade, 3), round(pin_alpha(seg, t), 3) if pins else 0.0)
@@ -1418,7 +1508,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                 part = crop(imgs[i], recs[i], win, (mw, mh))
                 pic = part if pic is None else Image.blend(pic, part, wgt)
             if veil > 0.005:
-                pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil, grey=veil_grey)
+                pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil, grey=veil_grey, opening=openings[seg["a"]])
             avoid_c = [(cap_box[0] - mx0, cap_box[1] - my0, cap_box[2] - mx0, cap_box[3] - my0)] if cap_box else ()
             for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table, avoid=avoid_c, prefer=(cap or {}).get("said") or ()):
                 named[d_["text"]] = named.get(d_["text"], 0) + 1
@@ -1459,7 +1549,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             break                                       # no ffmpeg: the poster is all there is to write
     timing = {"renders_s": round(t_f - t_r, 1), "frames_s": round(_time.time() - t_f, 1), "frames_reused": reused}
     # 5.24.3 (run day 12, i034.30): a caption that names a place the map has a name for, while that name never shows under it
-    unseen = caption_names_unseen(caps)
+    unseen = caption_names_unseen(caps, locator_names(Path(first["svg"]).read_text(encoding="utf-8")) if first.get("svg") else None)
     if enc is not None:
         fs += unseen
     # 4. the video, its holds record, its captions and its poster
@@ -1688,6 +1778,9 @@ def _hex(c: str, a: int = 255) -> tuple:
     return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), a)
 
 
+LOCATOR_ALL_IN_VIEW = 0.7    # 5.25.11: a camera box over this share of the locator is not drawn
+
+
 def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float, t: dict) -> None:
     """C3: the locator keeps its one extent; the camera's window is a box that moves over it."""
     if not inset.get("frame") or not inset.get("rect_mm"):
@@ -1707,6 +1800,11 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
         y = min(max(float(y), 0.0), r[3] - r[1])
         pts.append((x, y))
     poly = [((r[0] + x) * sx, (r[1] + y) * sy) for x, y in pts]
+    # 5.25.11 (run 18, item 52 issue 26): on a view of the whole place the camera's box was the locator's own frame, larger than the map it
+    # names; when the window holds most of the locator, no box is drawn (the whole locator is in view)
+    bx = [min(p_[0] for p_ in pts), min(p_[1] for p_ in pts), max(p_[0] for p_ in pts), max(p_[1] for p_ in pts)]
+    if (bx[2] - bx[0]) * (bx[3] - bx[1]) >= LOCATOR_ALL_IN_VIEW * max(1e-9, (r[2] - r[0]) * (r[3] - r[1])):
+        return
     d = ImageDraw.Draw(frame)
     xs_, ys_ = [p[0] for p in poly], [p[1] for p in poly]
     box = [min(xs_), min(ys_), max(max(xs_), min(xs_) + 3), max(max(ys_), min(ys_) + 3)]
@@ -1723,6 +1821,18 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
 
 
 VEIL_KEY = "Faded: outside the highlighted area"   # 5.25.9 (run 17, item 51, issue bp): "stop" is the builder's word, not the viewer's
+
+
+def veil_key_box(mrect: list, width: int, font) -> tuple:
+    """The box (video pixels) the Faded note takes above the scale bar (5.25.11, run 18, issue 53-18: a caption sat on it)."""
+    s = width / 1920
+    f = font(int(17 * s))
+    try:
+        w = f.getlength(VEIL_KEY)
+    except Exception:  # noqa: BLE001 - a font without metrics: a generous width
+        w = 9.5 * 17 * s * len(VEIL_KEY) / 1.9
+    x0, base = mrect[0] + 26 * s, mrect[3] - 74 * s
+    return (x0 - 6 * s, base - 22 * s, x0 + w + 6 * s, base + 6 * s)
 
 
 def _veil_key(frame, mrect: list, t: dict, font) -> None:
@@ -1854,12 +1964,148 @@ def focus_veil_alpha(views: list, own: list, disp: list, seg: dict, t: float) ->
     return FOCUS_VEIL                                 # whole for the hold, so its frames stay one picture (held frames are reused)
 
 
-def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool = False):
+FOCUS_SHAPES_MAX = 20000     # 5.25.11 (run 18, issues 52-23, 53-16): the areas a stop's veil follows, at most this many
+FOCUS_GREY_LIFT = 0.45       # ...and the faded areas greyed and lifted this far toward the page colour (dark grey pulled the eye)
+OPENING_GROW = 0.1           # ...counting the areas whose inner point lies within the stop's box grown by this share a side
+FOCUS_EDGE_PX = 2.0          # ...with the highlighted areas' outline this wide at 1920 px
+FOCUS_EDGE_MIN_PX = 16.0     # ...on areas at least this many px across at 1920 px (a smaller one would be all outline)
+
+
+CANVAS_IDS = {"MAP-CART-009"}   # 5.25.11 (53-15): framing findings of a render the camera crops from, not of a frame anyone sees
+STOP_FILL_MIN = 0.6             # a stop's subject should fill this share of its window...
+STOP_FILL_SHAPE = 0.85          # ...or, where the subject's own shape caps it, this share of the most it could fill
+
+
+def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None = None, aspect: float | None = None) -> list[dict]:
+    """5.25.11 (run 18, item 53 issue 15): how much of each stop's own window (display units, the video's shape) the map's data fills.
+    A stop whose data is wider or taller than the frame's shape can fill at most the shapes' ratio of it, less what the window was zoomed
+    out to keep the stop's box off the furniture and the caption (`owns`, the stops' own boxes); it is warned only when it is looser than
+    that (MAP-CART-009, WARN), and an INFO says when the shape and the furniture keep it below STOP_FILL_MIN."""
+    import numpy as np
+    import shapely
+    from shapely.geometry import box as _box
+    shapes = focus_shapes(plan, crs)
+    if not shapes:
+        return []
+    arr = shapely.bounds(np.asarray(shapes, dtype=object))
+    out: list[dict] = []
+    for j, (w, v) in enumerate(zip(windows, views)):
+        if not v.get("stop", True):
+            continue
+        z2 = 1.0                                       # the window's area over the stop's own box fitted to the frame's shape
+        if owns is not None and aspect:
+            fb = fit_aspect(owns[j], aspect)
+            z2 = max(1.0, ((w[2] - w[0]) * (w[3] - w[1])) / max(1e-12, (fb[2] - fb[0]) * (fb[3] - fb[1])))
+        wb = _box(*w)
+        sel = arr[(arr[:, 2] > w[0]) & (arr[:, 0] < w[2]) & (arr[:, 3] > w[1]) & (arr[:, 1] < w[3])]
+        if not len(sel):
+            continue
+        d = _box(sel[:, 0].min(), sel[:, 1].min(), sel[:, 2].max(), sel[:, 3].max()).intersection(wb)
+        fill = d.area / max(1e-12, wb.area)
+        fa = (w[2] - w[0]) / max(1e-12, w[3] - w[1])
+        x0, y0, x1, y1 = d.bounds
+        da = (x1 - x0) / max(1e-12, y1 - y0)
+        cap = min(da / fa, fa / da) / z2               # the most a box of the data's shape fills of the frame's, once clear of the furniture
+        if fill >= STOP_FILL_MIN:
+            continue
+        if fill >= STOP_FILL_SHAPE * cap:
+            room = " and the room the title, key and caption take" if z2 > 1.01 else ""
+            out.append(finding("MAP-CART-009", "INFO", f"stop '{v.get('id')}': the data fills {fill:.0%} of its frame, as much as its shape{room} "
+                                                       f"allow (it is {da:.2f} times as wide as it is tall and the frame {fa:.2f})", round(fill, 3)))
+        else:
+            out.append(finding("MAP-CART-009", "WARN", f"stop '{v.get('id')}': the data fills only {fill:.0%} of its frame (its shape allows "
+                                                       f"{cap:.0%}); give the stop a tighter bbox", round(fill, 3)))
+    return out
+
+
+def focus_shapes(plan, crs) -> list:
+    """5.25.11 (run 18, item 52 issue 23, item 53 issue 16): the areas of the map's primary polygon layers, in the display CRS, that a stop's
+    veil opens on: the départements or buildings of the stop, never a rectangle across its neighbours. [] when there are none or too many."""
+    out: list = []
+    for l in getattr(plan, "layers", []) or []:
+        if getattr(l, "kind", None) != "polygon" or getattr(l, "emphasis", "primary") != "primary" or getattr(l, "context_kind", None):
+            continue
+        if getattr(l, "role", None) in ("context", "hillshade", "raster") or (getattr(l, "spec", None) or {}).get("visible") is False:
+            continue
+        g = getattr(l, "gdf", None)
+        if g is None or not len(g):
+            continue
+        try:
+            gg = g.to_crs(crs) if g.crs is not None and str(g.crs) != str(crs) else g
+        except Exception:  # noqa: BLE001
+            continue
+        out += [x for x in gg.geometry if x is not None and not x.is_empty]
+        if len(out) > FOCUS_SHAPES_MAX:
+            return []
+    return out
+
+
+def stop_opening(shapes: list, own: tuple):
+    """The areas of the stop: those whose inner point lies in its own box, as one shape (display units); None when none do."""
+    import shapely
+    from shapely.geometry import box as _box
+    if not shapes:
+        return None
+    # the box grown by a tenth: a view of France drawn to the brief's box (Corsica just past its east edge) left Corsica faded grey
+    gx, gy = (own[2] - own[0]) * OPENING_GROW, (own[3] - own[1]) * OPENING_GROW
+    b = _box(own[0] - gx, own[1] - gy, own[2] + gx, own[3] + gy)
+    inside = [g for g in shapes if g.intersects(b) and b.contains(g.representative_point())]
+    return shapely.union_all(inside) if inside else None
+
+
+def veil_needed(shapes: list, opening, win: tuple) -> bool:
+    """Whether any of the areas outside the stop's own lies in the window: on a view of the whole country every area is the stop's, so
+    nothing is faded and the frame says nothing about fading (the note stayed on full-country views)."""
+    from shapely.geometry import box as _box
+    if opening is None or not shapes:
+        return True
+    w = _box(*win)
+    rest = [g for g in shapes if g.intersects(w) and not opening.contains(g.representative_point())]
+    return bool(rest)
+
+
+def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool = False, opening=None):
     """The page colour at `alpha` over the map picture outside the stop's own box (display units -> picture pixels), its edge softened.
-    5.24.3 (run day 12, i035.84): `grey` turns the land outside grey at its own lightness instead (a sequential map's light means less)."""
+    5.24.3 (run day 12, i035.84): `grey` turns the land outside grey at its own lightness instead (a sequential map's light means less).
+    5.25.11 (run 18, issues 52-23, 53-16, 52-28): with `opening` (the stop's areas, stop_opening) the veil follows those areas, not a box that
+    tinted half of each neighbour, their outline is drawn, and the grey is lifted toward the page colour so faded dark areas stop pulling
+    the eye."""
     from PIL import Image, ImageDraw, ImageFilter
     w, h = pic.size
     sx, sy = w / max(1e-12, win[2] - win[0]), h / max(1e-12, win[3] - win[1])
+    if opening is not None and not opening.is_empty:
+        import shapely
+
+        def px(ring):
+            return [((x - win[0]) * sx, (win[3] - y) * sy) for x, y in ring.coords]
+        mask = Image.new("L", (w, h), int(255 * alpha))
+        dm = ImageDraw.Draw(mask)
+        polys = [p for p in shapely.get_parts(opening) if p.geom_type == "Polygon"]
+        blur = max(1.0, w / 960)
+        # 5.25.11 (run 18, item 53 tour): the opening is grown by the blur before it is softened; a footprint 2 or 3 px across lost its
+        # fill to the soft edge and showed page-white inside its outline, a swatch the key does not have
+        grow = max(1, int(round(2 * blur)))
+        for p in polys:
+            dm.polygon(px(p.exterior), fill=0, outline=0, width=grow)
+            for hole in p.interiors:
+                dm.polygon(px(hole), fill=int(255 * alpha))
+        mask = mask.filter(ImageFilter.GaussianBlur(blur))
+        base = pic.convert("RGB")
+        bg = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
+        if grey:
+            faded = Image.blend(base.convert("L").convert("RGB"), bg, FOCUS_GREY_LIFT)
+            out = Image.composite(faded, base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))
+        else:
+            out = Image.composite(bg, base, mask)
+        d = ImageDraw.Draw(out)
+        ink = _hex(t["label"])[:3]
+        lw = max(1, int(round(FOCUS_EDGE_PX * w / 1920)))
+        for p in polys:
+            x0, y0, x1, y1 = p.bounds
+            if min((x1 - x0) * sx, (y1 - y0) * sy) < FOCUS_EDGE_MIN_PX * w / 1920:
+                continue                              # a shape this small would be all edge: its fill says it is in the stop
+            d.line(px(p.exterior), fill=ink, width=lw, joint="curve")
+        return out
     box = [(own[0] - win[0]) * sx, (win[3] - own[3]) * sy, (own[2] - win[0]) * sx, (win[3] - own[1]) * sy]
     mask = Image.new("L", (w, h), int(255 * alpha))
     ImageDraw.Draw(mask).rectangle(box, fill=0)
@@ -1874,10 +2120,11 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
     ImageDraw.Draw(mask).ellipse([cx_ - ex, cy_ - ey, cx_ + ex, cy_ + ey], fill=0)
     mask = mask.filter(ImageFilter.GaussianBlur(r * 1.5))
     ImageDraw.Draw(mask).rectangle(box, fill=0)        # the stop's own box is untouched; the feather runs across the oval's rim
+    veil = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
     if grey:
         base = pic.convert("RGB")
-        return Image.composite(base.convert("L").convert("RGB"), base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))
-    veil = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
+        faded = Image.blend(base.convert("L").convert("RGB"), veil, FOCUS_GREY_LIFT)
+        return Image.composite(faded, base, mask.point(lambda v: min(255, int(v / max(alpha, 1e-6)))))
     return Image.composite(veil, pic.convert("RGB"), mask)
 
 
@@ -1929,16 +2176,37 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
     return {"box": (cx - bw / 2, y1 - bh, cx + bw / 2, y1), "lines": lines, "cx": cx, "lh": lh, "font": f, "s": s}
 
 
+CAPTION_STAY = 2             # 5.25.11 (run 17, item 51 issue bq): names more a caption may cover to keep the last caption's place
 SUBJECT_HIT = 5              # 5.24.3 (run day 12, i034.28): a caption over one of the message's own marks counts as covering this many names
 SUBJECT_R_PX = 14            # the half-size (video pixels at 1920 wide) of the box a subject mark keeps clear of a caption
 
 
-def caption_names_unseen(caps: list[dict]) -> list[dict]:
+def locator_names(svg_text: str) -> set:
+    """5.25.11 (run 18, item 53 tour): the names the locator inset shows (casefolded). The inset stays on every frame, so a caption that says
+    "Singapore" while the locator reads SINGAPORE names a place the reader sees."""
+    try:
+        from lxml import etree
+        root = etree.fromstring(svg_text.encode("utf-8"))
+    except Exception:  # noqa: BLE001 - no locator read: no names from it
+        return set()
+    out = set()
+    for g in root.iter("{http://www.w3.org/2000/svg}g", "g"):
+        if "gm-inset" in (g.get("class") or "").split():
+            for el in g.iter("{http://www.w3.org/2000/svg}text", "text"):
+                t = " ".join("".join(el.itertext()).split())
+                if t:
+                    out.add(t.casefold())
+    return out
+
+
+def caption_names_unseen(caps: list[dict], always: set | None = None) -> list[dict]:
     """5.24.3 (run day 12, i034.30): a caption that names a place the map has a name for, while that name never shows on any frame under it
-    (MAP-STORY-032, WARN). Each caption carries `said` (the names it says) and `_shown` (the names drawn while it was on); `_shown` is dropped."""
+    (MAP-STORY-032, WARN). Each caption carries `said` (the names it says) and `_shown` (the names drawn while it was on); `_shown` is dropped.
+    `always` (casefolded): names the furniture shows on every frame (the locator's, 5.25.11)."""
     out = []
+    always = always or set()
     for c in caps:
-        miss = [x for x in c.get("said") or [] if x not in (c.get("_shown") or set())]
+        miss = [x for x in c.get("said") or [] if x not in (c.get("_shown") or set()) and str(x).casefold() not in always]
         c.pop("_shown", None)
         if miss:
             out.append(finding("MAP-STORY-032", "WARN", f"the caption \"{c['line'][:60]}\" names {', '.join(miss)}, but the map never shows that name "
@@ -2001,22 +2269,32 @@ def tour_kbps(w: int, h: int) -> int:
     return max(600, int(round(TOUR_KBPS_1080 * (w * h) / (1920 * 1080))))
 
 
-def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: list, on_furniture=None, subject: list | None = None) -> tuple[str, tuple, int]:
+def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: list, on_furniture=None, subject: list | None = None,
+                  stay: str | None = None, keep_off: list | None = None) -> tuple[str, tuple, int]:
     """5.22.0 (run day 8, items 22 and 23): the place of CAPTION_PLACES where the caption covers the fewest of its view's names (video
     pixels), in that order on a tie, never one over the furniture or out of the map. -> (place, box, names it still covers).
-    5.24.3 (run day 12, i034.28): a mark of the message's own (`subject`, subject_boxes) under the box counts SUBJECT_HIT names."""
+    5.24.3 (run day 12, i034.28): a mark of the message's own (`subject`, subject_boxes) under the box counts SUBJECT_HIT names.
+    5.25.11 (run 17, item 51 issue bq): `stay`, the place the tour's last caption took, is kept while it covers at most CAPTION_STAY names more
+    than the best place (a caption that hops corner to corner from stop to stop is read as a new kind of note)."""
     best = None
     subject = subject or []
+    keep_off = list(keep_off or [])                   # 5.25.11 (run 18, 53-18): boxes a caption never covers (the Faded note)
+    seen: dict = {}
     for i, where in enumerate(CAPTION_PLACES):
         b = caption_layout(size, line, mrect, font, avoid, where)["box"]
         if b[1] < mrect[1] or b[3] > mrect[3] or _mid_map(b, mrect) or (where != "bottom" and on_furniture is not None and on_furniture(b)):
             continue
+        if any(k[0] < b[2] and b[0] < k[2] and k[1] < b[3] and b[1] < k[3] for k in keep_off):
+            continue
         hits = sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
         hits += SUBJECT_HIT * sum(1 for n in subject if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
+        seen[where] = (where, b, hits)
         if best is None or hits < best[2]:
             best = (where, b, hits)
-        if hits == 0:
+        if hits == 0 and (stay is None or where == stay):
             break
+    if best is not None and stay in seen and seen[stay][2] <= best[2] + CAPTION_STAY:
+        best = seen[stay]
     if best is None:                                  # every place is off the map or over its middle: the one nearest an edge
         cands = []
         for where in CAPTION_PLACES:

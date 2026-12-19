@@ -540,6 +540,33 @@ def normalize_roles(spec):
     return spec
 
 
+def denormalize_roles(spec):
+    """5.25.11 (run 18, item 53 issue 3): the MapSpec as the person writes it. normalize_roles expands `role: buildings` when a spec is
+    read; a step that wrote the spec back (compose, set) wrote the expansion (role: polygons, an extrude block, the private _role_asked).
+    A layer that was `buildings` is written as `role: buildings` again, its defaults left out."""
+    import copy
+    if not isinstance(spec, dict):
+        return spec
+    out = copy.deepcopy(spec)
+    for ly in out.get("layers") or []:
+        if not isinstance(ly, dict):
+            continue
+        if ly.pop("_role_asked", None) == "buildings":
+            ly["role"] = "buildings"
+            if ly.get("extrude") == BUILDING_EXTRUDE:
+                ly.pop("extrude")
+            if ly.get("legend") == {"title": "Buildings"}:
+                ly.pop("legend")
+            sym = ly.get("symbol")
+            if isinstance(sym, dict) and sym.get("fill") == BUILDING_FILL:
+                sym = {k: v for k, v in sym.items() if k != "fill"}
+                if sym:
+                    ly["symbol"] = sym
+                else:
+                    ly.pop("symbol")
+    return out
+
+
 def load_mapspec(path: Path):
     return load_mapspec_text(Path(path).read_text(encoding="utf-8"))
 

@@ -64,6 +64,10 @@ def is_input_of(job: dict, d: dict, derives_new: set) -> bool:
     for x in job.get("data") or []:
         if x is d or norm(x.get("path") or "") == rp:
             continue
+        if x.get("sidecar") or x.get("draw") is False:
+            # 5.25.11 (run 18, item 52 issue 8): a step that read the dissolved départements and wrote a table (a sidecar, never drawn)
+            # replaced nothing on the map, yet compose left the départements out until `data keep`
+            continue
         if rp in replaced_inputs(x, derives_new):
             return True
         if x.get("path") and rp in lineage.ancestors(x["path"], table):

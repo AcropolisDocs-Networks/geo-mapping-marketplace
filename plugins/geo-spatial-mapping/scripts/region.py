@@ -825,8 +825,26 @@ def _country_of(qual: str) -> str | None:
     try:
         code = admin_by_name(q)
     except RegionError:
+        code = None
+    return code.split("-")[0] if code else country_by_name(q)
+
+
+def country_by_name(q: str) -> str | None:
+    """5.25.11 (run 18, item 53 issue 1): a country by its name ("Singapore", a city state no admin-1 name matches), from Natural Earth's
+    countries; None when none is called that."""
+    try:
+        import pandas as pd
+        g = pd.read_parquet(Path(__file__).resolve().parent.parent / "assets" / "basemaps" / "ne_50m_countries.parquet",
+                            columns=["NAME", "ADMIN", "SOVEREIGNT", "ISO_A2_EH"])
+    except Exception:  # noqa: BLE001 - no country table: no country
         return None
-    return code.split("-")[0] if code else None
+    n = _norm(q)
+    for col in ("NAME", "ADMIN", "SOVEREIGNT"):
+        hit = g[g[col].astype(str).map(_norm) == n]
+        if len(hit):
+            code = str(hit["ISO_A2_EH"].iloc[0])
+            return code if re.fullmatch(r"[A-Z]{2}", code) else None
+    return None
 
 
 def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None:
@@ -843,6 +861,53 @@ def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None
         return landform.find(parts[0], cc, fetch=fetch and os.environ.get("GMAP_OFFLINE") != "1" or opener is not None, opener=opener)
     except Exception:  # noqa: BLE001 - no GeoNames here: the error below asks for another form
         return None
+
+
+DISTRICT_KINDS = "suburb|quarter|neighbourhood|borough|city_block|district|locality"
+
+
+def district_place(text: str, *, fetch: bool = True, http=None) -> dict | None:
+    """5.25.11 (run 18, item 53 issue 1): a district of a city by name and country ("Downtown Core, Singapore", a planning area no gazetteer
+    of towns holds), from OpenStreetMap: a boundary or place area of that name inside the country, framed by its bounds. The answer is cached
+    under the working folder's osm-places/. None when the name has no country, nothing matches, or Overpass does not answer."""
+    import hashlib
+    import json
+    parts = [p.strip() for p in str(text).split(",") if p.strip()]
+    if len(parts) != 2:
+        return None
+    cc = _country_of(parts[1])
+    if not cc:
+        return None
+    nm = parts[0].replace('"', "")
+    q = (f'[out:json][timeout:25];\narea["ISO3166-1"="{cc}"][admin_level=2]->.c;\n(\n  relation["name"="{nm}"]["boundary"](area.c);\n'
+         f'  relation["name"="{nm}"]["place"~"^({DISTRICT_KINDS})$"](area.c);\n  way["name"="{nm}"]["place"~"^({DISTRICT_KINDS})$"](area.c);\n);\nout bb tags;')
+    try:
+        import gmap_common as _gc
+        cache = _gc.workdir() / "osm-places" / f"district-{hashlib.sha256(q.encode('utf-8')).hexdigest()[:16]}.json"
+        if cache.exists():
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+        else:
+            if not fetch or os.environ.get("GMAP_OFFLINE") == "1":
+                return None
+            import ogc_http as oh
+            import osm
+            h = http or oh.SafeHTTP(limits={"timeout_s": 40, "max_bytes": 5_000_000, "retries": 0})
+            doc, _host, _tried = osm._post_overpass(q, h, lambda _s: None, osm.MIRRORS[:2])
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(doc), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - no Overpass here: the error below asks for another form (a bbox)
+        return None
+    els = [e for e in (doc or {}).get("elements") or [] if e.get("bounds")]
+    if not els:
+        return None
+    els.sort(key=lambda e: (0 if e.get("type") == "relation" else 1, 0 if (e.get("tags") or {}).get("boundary") else 1))
+    b = els[0]["bounds"]
+    from shapely.geometry import box as _box
+    geom = _box(float(b["minlon"]), float(b["minlat"]), float(b["maxlon"]), float(b["maxlat"]))
+    tg = els[0].get("tags") or {}
+    kind = tg.get("place") or (f"admin level {tg.get('admin_level')}" if tg.get("admin_level") else tg.get("boundary") or "area")
+    return {"name": tg.get("name:en") or tg.get("name") or nm, "outline": geom, "where": cc, "district": True, "kind": kind,
+            "lon": geom.centroid.x, "lat": geom.centroid.y, "source": "OpenStreetMap contributors (ODbL)"}
 
 
 MARINE_FILE = Path(__file__).resolve().parent.parent / "assets" / "basemaps" / "ne_10m_marine_areas.parquet"
@@ -934,6 +999,8 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
             sea = marine_place(str(block["place"]))        # 5.23.3 (run day 9, item 26): "Mediterranean Sea" was MAP-REG-001
             if sea is not None:
                 town = {**sea, "marine": True}
+        if r is None and county is None and town is None:
+            town = district_place(str(block["place"]))     # 5.25.11 (run 18, item 53 issue 1): "Downtown Core, Singapore"
         if county is not None:
             name, definition = county["label"], f"{county['names'][0]} ({county['in']}, US Census counties)"
             block = {**{k: v for k, v in block.items() if k != "place"}, "admin2": {"in": county["in"], "names": county["names"]}}
@@ -942,7 +1009,8 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
             raise RegionError(f"no named region '{block['place']}' in the gazetteer, and no single town of that name in GeoNames"
                               + (f" (did you mean {', '.join(near)}?)" if near else "")
                               + "; add it to .geo-mapping/regions.yaml, give admin: codes, name the town with its state or country "
-                                "(\"Bellevue, US-WA\"), name a peak or another landform with its country (\"Mount Fuji, Japan\"), or name a US "
+                                "(\"Bellevue, US-WA\"), name a peak or another landform with its country (\"Mount Fuji, Japan\"), a district with its "
+                                "country (\"Downtown Core, Singapore\", read from OpenStreetMap where Overpass answers), or name a US "
                                 "county with its state (\"Maricopa County, AZ\")")
     outline = None
     if "place" in block and town is not None and str(town.get("where") or "").startswith("US-"):
@@ -953,6 +1021,13 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         sources.append("US Census Bureau, cartographic boundary places (1:500,000)")
         name = town["name"]
         definition = f"the town of {town['name']} ({town['where']}, US Census place outline)"
+        members.append(town["name"])
+        notes.append(f"region '{name}': {definition}")
+    elif "place" in block and town is not None and town.get("district"):
+        geoms.append(town["outline"])
+        sources.append(town["source"])
+        name = town["name"]
+        definition = f"{town['name']} ({town['where']}, the bounds of OpenStreetMap's {town['kind']} of that name)"
         members.append(town["name"])
         notes.append(f"region '{name}': {definition}")
     elif "place" in block and town is not None and town.get("outline") is not None:

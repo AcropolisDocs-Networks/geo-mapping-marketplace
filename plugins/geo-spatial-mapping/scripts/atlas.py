@@ -218,6 +218,9 @@ def _discover(spec_path, opt: dict) -> dict:
         rl = _picture_layer(raw, o)
         if rl is not None:
             return _discover_picture_time(Path(spec_path), raw, rl, o)
+        sl = _stack_layer(Path(spec_path), raw, o)
+        if sl is not None:
+            return _discover_stack_time(Path(spec_path), raw, sl, o)
     try:
         plan = mp.prepare(spec_path)
     except mp.PlanError as ex:
@@ -447,6 +450,8 @@ def _picture_layer(spec: dict, o: dict) -> dict | None:
     if o.get("layer"):
         return next((ly for ly in pics if ly.get("id") == o["layer"]), None)
     if o.get("dates") or o.get("years") or o.get("dates_from"):
+        if not pics and any(ly.get("role") == "raster" and str((ly.get("source") or {}).get("type") or "file") == "file" for ly in spec.get("layers") or []):
+            return None                                   # 5.25.11: years: then names a band stack's bands
         if not pics:
             raise AtlasError("the periods' dates are given, but the MapSpec has no library imagery layer (role: raster, source type ref) to give them to")
         return pics[0]
@@ -540,6 +545,116 @@ def _discover_picture_time(spec_path: Path, spec: dict, ly: dict, o: dict) -> di
     return {"options": o, "layer": ly["id"], "role": "raster", "kind": "raster", "field": "dates", "values": values, "counts": {v: 1 for v in values},
             "shared": None, "findings": fs, "tiles": tiles, "base_title": text_lint.title_text(spec), "base_id": str(spec["id"]), "gdf": None,
             "picture": {"dates": {v: dates[v] for v in values}, "vars": tvars, "entry": (ly.get("source") or {}).get("id")},
+            "time": {"unit": unit, "word": unit, "labels": {v: v for v in values}, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
+                     "bbox": None, "cumulative_counts": {v: i + 1 for i, v in enumerate(values)}}}
+
+
+# ---------------------------------------------------------------------------------------------------------------- by time over a band stack (5.25.11)
+# Run 17, item 49 issue s: 35 Decembers of ERA5 sat in one GeoTIFF, a band a year, and an atlas by time could page only library imagery; the
+# run had to grid each year into points first. A role: raster layer read from the person's own multi-band file is now paged a band a period.
+def _stack_file(spec_path: Path, ly: dict) -> Path | None:
+    src = ly.get("source") or {}
+    if ly.get("role") != "raster" or str(src.get("type") or "file") != "file" or not src.get("path"):
+        return None
+    p = Path(str(src["path"]))
+    return p if p.is_absolute() else spec_path.parent / p
+
+
+def _stack_layer(spec_path: Path, spec: dict, o: dict) -> dict | None:
+    """The raster layer an atlas by time pages band by band: the layer named, or the MapSpec's only file raster, when its file has more than
+    one band."""
+    import raster_io
+    rasters = [ly for ly in spec.get("layers") or [] if _stack_file(spec_path, ly) is not None]
+    if o.get("layer"):
+        rasters = [ly for ly in rasters if ly.get("id") == o["layer"]]
+    elif len(rasters) != 1 or any(ly.get("role") in ("choropleth", "points", "polygons", "proportional", "lines") and ly.get("time_field")
+                                  for ly in spec.get("layers") or []):
+        return None
+    if not rasters:
+        return None
+    try:
+        info = raster_io.open_info(_stack_file(spec_path, rasters[0]))
+    except Exception:  # noqa: BLE001 - a file that cannot be read is the build's to report
+        return None
+    return rasters[0] if int(info.get("bands") or 1) > 1 else None
+
+
+def stack_periods(info: dict, o: dict) -> list[tuple[str, int]]:
+    """(period, band) for each band: the bands' own descriptions when every band has one (1991, 1992-12), else o["years"] (1991-2025, one year a
+    band in order), else Band 1, Band 2..."""
+    n = int(info.get("bands") or 1)
+    desc = [str(d or "").strip() for d in (info.get("descriptions") or [])][:n]
+    if len(desc) == n and all(desc) and len(set(desc)) == n:
+        return [(d, i + 1) for i, d in enumerate(desc)]
+    yrs = o.get("years")
+    if yrs:
+        m = re.fullmatch(r"\s*(\d{4})\s*[-:]\s*(\d{4})\s*", str(yrs))
+        if not m:
+            raise AtlasError(f"years: '{yrs}' is a range such as 1991-2025, one year a band")
+        a, b = int(m.group(1)), int(m.group(2))
+        if b - a + 1 != n:
+            raise AtlasError(f"years: {a}-{b} is {b - a + 1} years but the file has {n} bands (one year a band)")
+        return [(str(a + i), i + 1) for i in range(n)]
+    return [(f"Band {i + 1}", i + 1) for i in range(n)]
+
+
+def stack_range(path: Path, bands: list[int], vmin=None, vmax=None) -> tuple[float, float]:
+    """One stretch for every page: the 2nd and 98th percentiles over all the bands paged (each page stretched on its own made the same colour
+    mean another value from page to page)."""
+    import numpy as np
+    import raster_io
+    rio = raster_io._rasterio()
+    vals = []
+    with rio.open(path) as ds:
+        step = max(1, int(max(ds.width, ds.height) / 512))
+        for b in bands:
+            a = ds.read(b, out_shape=(max(1, ds.height // step), max(1, ds.width // step)), masked=True)
+            v = np.asarray(a.compressed() if hasattr(a, "compressed") else a, float).ravel()
+            vals.append(v[np.isfinite(v)])
+    allv = np.concatenate(vals) if vals else np.array([0.0])
+    lo = float(vmin) if vmin is not None else float(np.percentile(allv, 2)) if allv.size else 0.0
+    hi = float(vmax) if vmax is not None else float(np.percentile(allv, 98)) if allv.size else 1.0
+    return lo, hi
+
+
+def _discover_stack_time(spec_path: Path, spec: dict, ly: dict, o: dict) -> dict:
+    import raster_io
+    if o["cumulative"]:
+        raise AtlasError("cumulative pages stack features; a band is one picture per period, so an atlas by time over a band stack is not cumulative")
+    path = _stack_file(spec_path, ly)
+    info = raster_io.open_info(path)
+    periods = stack_periods(info, o)
+    values = [p for p, _b in periods]
+    band_of = dict(periods)
+    if o["values"]:
+        want = [str(v) for v in o["values"]]
+        values = [v for v in values if v in want]
+        if not values:
+            raise AtlasError(f"none of the periods asked for are among {', '.join([p for p, _ in periods][:6])}")
+    if len(values) > o["max_maps"]:
+        raise AtlasError(f"{len(values)} bands would make {len(values)} maps, more than max_maps={o['max_maps']}; name the periods with values= or raise max_maps", "MAP-ATL-002")
+    r = ly.get("raster") or {}
+    fs = []
+    rng = None
+    if not r.get("classes"):
+        rng = stack_range(path, [band_of[v] for v in values], r.get("vmin"), r.get("vmax"))
+        import map_raster
+        if str(r.get("ramp") or "").lower() == "diverging" and r.get("vmin") is None and r.get("vmax") is None:
+            mid = float(r.get("midpoint") or 0.0)
+            half = map_raster.nice_round(max(abs(rng[0] - mid), abs(rng[1] - mid), 1e-9), "up")
+            rng = (mid - half, mid + half)
+        else:
+            rng = (rng[0] if r.get("vmin") is not None else map_raster.nice_round(rng[0], "down"),
+                   rng[1] if r.get("vmax") is not None else map_raster.nice_round(rng[1], "nearest"))
+        fs.append(finding("MAP-ATL-009", "INFO", f"every page of {path.name} is coloured on one stretch, {rng[0]:.4g} to {rng[1]:.4g} (the bands' 2nd to 98th "
+                                                 "percentile; raster.vmin and vmax set it)"))
+    unit = "year" if all(re.fullmatch(r"\d{4}", v) for v in values) else "period"
+    tiles = (spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
+    return {"options": o, "layer": ly["id"], "role": "raster", "kind": "raster", "field": "band", "values": values, "counts": {v: 1 for v in values},
+            "shared": None, "findings": fs, "tiles": tiles, "base_id": str(spec["id"]), "gdf": None,
+            # the page adds its period under the title; a {period} the title holds is not left in it as written
+            "base_title": re.sub(r"\s*\{(period|band)(:[^}]*)?\}", "", text_lint.title_text(spec)).strip(),
+            "stack": {"bands": {v: band_of[v] for v in values}, "range": rng, "file": path.name},
             "time": {"unit": unit, "word": unit, "labels": {v: v for v in values}, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
                      "bbox": None, "cumulative_counts": {v: i + 1 for i, v in enumerate(values)}}}
 
@@ -753,6 +868,15 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             ly["source"] = {**(ly.get("source") or {}), "dates": disc["picture"]["dates"][v]}
             s = fill_text(s, disc["picture"]["vars"][v])
             ly = s["layers"][idx]
+        if disc.get("stack"):                             # 5.25.11: the period's own band, on the stretch every page shares
+            st = disc["stack"]
+            rr = dict(ly.get("raster") or {})
+            rr["band"] = int(st["bands"][v])
+            if st.get("range"):
+                rr["vmin"], rr["vmax"] = float(st["range"][0]), float(st["range"][1])
+            ly["raster"] = rr
+            s = fill_text(s, {"period": v, "band": rr["band"]})
+            ly = s["layers"][idx]
         prior = ly.get("filter")
         prior = [prior] if isinstance(prior, dict) else list(prior or [])
 
@@ -792,7 +916,7 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             nw["legend"] = {"label": labels["period"].format(word=tm_["word"], period=lab), "rank": -1}     # 5.25.6: the key reads new, earlier, later
             parts.append(nw)
             s["layers"][idx:idx + 1] = parts
-        elif not disc.get("picture"):
+        elif not disc.get("picture") and not disc.get("stack"):
             with_filter(ly, tm_["at"][v])
             _apply_shared(ly, disc["shared"])
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
@@ -859,13 +983,21 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
     import svg_draw as sd
     import textmeasure as tm
     W, H = pv.PAGE_MM
+    try:
+        # 5.25.11 (run 17, item 50 issue am): the index takes the maps' own sheet, so a landscape atlas has no portrait page in it
+        W, H = (float(v) for v in (getattr(plan, "tpl", None) or {})["size_mm"])
+    except (KeyError, TypeError, ValueError):
+        pass
     t = plan.tokens
     mx_, my_ = 18.0, 18.0
     cw = W - 2 * mx_
     pages = []
-    n_pages = max(1, -(-len(rows) // ROWS_PER_PAGE))
+    per_page = max(8, int(ROWS_PER_PAGE * (H - 60.0) / (pv.PAGE_MM[1] - 60.0)))
+    # a count that is the same on every map says nothing (Features 3 on every row of a time atlas over one picture a period)
+    show_n = len({r.get("features") for r in rows}) > 1
+    n_pages = max(1, -(-len(rows) // per_page))
     for pi in range(n_pages):
-        chunk = rows[pi * ROWS_PER_PAGE:(pi + 1) * ROWS_PER_PAGE]
+        chunk = rows[pi * per_page:(pi + 1) * per_page]
         out = [sd.rect(0, 0, W, H, t["background"])]
         y = my_
         y = pv._para(out, mx_, y, title, cw, 20, t["label"], 700, 1.0)
@@ -875,7 +1007,8 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
         out.append(f'<line x1="{sd.num(mx_)}" y1="{sd.num(y)}" x2="{sd.num(mx_ + cw)}" y2="{sd.num(y)}" stroke="{t["frame"]}" stroke-width="0.25"/>')
         y += 3.0
         out.append(sd.text(mx_, y + 9 * pv.PT * 0.85, "Map", 9, t["label"], weight=700))
-        out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, "Features", 9, t["label"], weight=700, anchor="end"))
+        if show_n:
+            out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, "Features", 9, t["label"], weight=700, anchor="end"))
         out.append(sd.text(mx_ + cw, y + 9 * pv.PT * 0.85, "Page", 9, t["label"], weight=700, anchor="end"))
         y += tm.line_height_mm(9) + 1.5
         for r in chunk:
@@ -885,7 +1018,8 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
             if label != r["title"]:
                 label = label.rstrip() + "…"
             out.append(sd.text(mx_, y + 9 * pv.PT * 0.85, label, 9, t["label"], weight=400))
-            out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, f"{r['features']:,}", 9, t["label"], weight=400, anchor="end", num_cls=True))
+            if show_n:
+                out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, f"{r['features']:,}", 9, t["label"], weight=400, anchor="end", num_cls=True))
             out.append(sd.text(mx_ + cw, y + 9 * pv.PT * 0.85, str(r["page"]), 9, t["label"], weight=400, anchor="end", num_cls=True))
             y += tm.line_height_mm(9) + 0.6
         if n_pages > 1:
@@ -996,7 +1130,7 @@ def contact_sheet(results: list[dict], disc: dict) -> tuple[str | None, list[dic
     import sheet as sh
     fs = []
     ok = [r for r in results if r.get("objects") and r["ok"]]
-    if not disc.get("shared"):
+    if not disc.get("shared") and not disc.get("stack") and disc.get("kind") != "raster":
         return None, [finding("MAP-ATL-010", "INFO", "no contact sheet: the maps do not share their classes (shared_classes is off), so one legend cannot stand for them")]
     if len(ok) > SHEET_MAX:
         return None, [finding("MAP-ATL-010", "INFO", f"no contact sheet: {len(ok)} maps is more than one sheet holds legibly ({SHEET_MAX}); filter the values or split the atlas")]
@@ -1110,6 +1244,8 @@ def package_time(d: dict, results: list[dict], dest: Path, meta: dict, add_file)
                              for r in results]})
     if d.get("picture"):
         meta.update({"picture_layer": d["layer"], "picture_entry": d["picture"]["entry"]})
+    if d.get("stack"):
+        meta.update({"stack_layer": d["layer"], "stack_file": d["stack"]["file"], "stack_bands": d["stack"]["bands"]})
 
 
 def stage_animate(c) -> dict:
@@ -1476,7 +1612,10 @@ def _png_stamped(path) -> bool:
         return True
 
 
-def stamp_contact_png(png: Path, plan, contact: dict | None, dest: Path, dpi: float = 150.0) -> list[dict]:
+CONTACT_DPI = 300                  # 5.25.11 (run 17, item 50 issue ak): the sheet was written at 150 dpi (1650 px), half a page's resolution
+
+
+def stamp_contact_png(png: Path, plan, contact: dict | None, dest: Path, dpi: float = CONTACT_DPI) -> list[dict]:
     """5.24.0 (audit BLD-16): the contact sheet's PNG was written straight from the rasteriser, with no dpi, no accreditation and no brand
     properties (every other PNG of the plugin carries them, MAP-OUT-001 and MAP-BRAND-004 read them). It is stamped as a map's PNG is, and the
     deliverable's manifest is told its new hash. A PNG already stamped is left as it is."""
@@ -1572,7 +1711,7 @@ def finish(spec_path, out_dir, r: dict, *, strict: bool = False, draft: bool = F
         if combined.is_file():
             add(_named(_file_checks(combined, plan0, checks=checks, pages=None), "the combined PDF"))
         for c in contact:
-            add(_named(_file_checks(c, plan0, checks=checks, dpi=150.0 if c.suffix == ".png" else None), f"the contact sheet {c.suffix[1:].upper()}"))
+            add(_named(_file_checks(c, plan0, checks=checks, dpi=float(CONTACT_DPI) if c.suffix == ".png" else None), f"the contact sheet {c.suffix[1:].upper()}"))
         iplan = run.get("index_plan") or plan0
         for k, svg in enumerate(run.get("index_svgs") or [], 1):
             add(_named(checks.run("brand", lambda svg=svg: lint_run.guard_findings(svg, iplan))

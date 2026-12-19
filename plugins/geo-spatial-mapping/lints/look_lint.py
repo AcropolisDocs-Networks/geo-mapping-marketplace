@@ -236,7 +236,9 @@ def weight(l, plan, k: float) -> float:
 def _no_fill(l) -> bool:
     f = getattr(l, "fill", None)
     sym = getattr(l, "symbol", None) or {}
-    return (f is None and not getattr(l, "colors", None)) or str(f).lower() == "none" or str(sym.get("fill", "")).lower() == "none" or float(getattr(l, "fill_opacity", None) if getattr(l, "fill_opacity", None) is not None else 1.0) == 0.0
+    # 5.25.11 (run 18, item 52 issue 22): a classed layer has no single fill (None) and its class colours: str(None) read as "none", so a
+    # choropleth was weighed as its outlines and its region lines were said to carry 92 percent of the ink
+    return (f is None and not getattr(l, "colors", None)) or (isinstance(f, str) and f.lower() == "none") or str(sym.get("fill", "")).lower() == "none" or float(getattr(l, "fill_opacity", None) if getattr(l, "fill_opacity", None) is not None else 1.0) == 0.0
 
 
 def _label_chars(l, plan) -> int:

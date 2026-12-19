@@ -67,6 +67,10 @@ publishers:
     match: ["NOAA", "National Weather Service", "National Oceanic"]
     products:
       - {match: "National Weather Service", product: "National Weather Service"}
+  - name: Copernicus Climate Change Service
+    match: ["Climate Change Service", "ERA5", "C3S", "ECMWF"]        # 5.25.11 (run 17, issue q): ERA5 beside NOAA stations named one publisher
+    products:
+      - {match: "ERA5", product: "ERA5"}
   - name: NASA
     match: ["NASA", "GIBS", "Earthdata"]
     products:

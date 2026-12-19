@@ -56,7 +56,9 @@
       map.options.zoomSnap = phone ? 0.1 : 0.25;
       // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
       var pk = phone ? sheetPeek() : 0;
-      try { map.fitBounds(bounds, { paddingTopLeft: [pd, pd], paddingBottomRight: [pd, pd + pk], animate: false }); } finally { map.options.zoomSnap = snap; }
+      // 5.25.11 (run 18, issue 54-21): the phone's small key sits in the top-left corner; the first view starts below it
+      var k = phone ? document.querySelector(".gm-minikey") : null, kr = k && k.offsetParent !== null ? k.offsetTop + k.offsetHeight + 4 : 0;
+      try { map.fitBounds(bounds, { paddingTopLeft: [pd, pd + kr], paddingBottomRight: [pd, pd + pk], animate: false }); } finally { map.options.zoomSnap = snap; }
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
     E.setView = function (z, lat, lng) { map.setView([lat, lng], z, { animate: false }); };
@@ -191,6 +193,8 @@
       if (s.highlight && hv === 1) hs = s.highlight.size;
       var op = (s.opacity == null ? 1 : s.opacity) * k;
       // 5.24.0 (audit PAR-06): a no-data area recedes as on print: the feature carries its own strength (`_o`)
+      if (def.kind === "polygon" && p._pe) return { fill: false, color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
+      if (def.kind === "polygon" && p._pc) return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o), stroke: false };
       if (def.kind === "polygon") return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o), color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
       if (def.kind === "line") {
         var heavy = def.contour && p._i === 1;                          // index contours heavier and darker
@@ -199,7 +203,7 @@
                  dashArray: s.dash || null, lineCap: "round" };
       }
       // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
-      return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: s.pointWeight || 1, opacity: op };
+      return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone

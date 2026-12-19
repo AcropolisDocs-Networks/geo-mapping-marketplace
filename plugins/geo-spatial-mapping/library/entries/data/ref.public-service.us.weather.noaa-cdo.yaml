@@ -1,6 +1,6 @@
 id: ref.public-service.us.weather.noaa-cdo
 type: public-service
-rev: 3
+rev: 4
 status: active
 title: NOAA Climate Data Online (CDO) web services v2
 summary: Historical weather and climate records for the United States and worldwide stations from NOAA NCEI - stations, daily summaries, normals -
@@ -66,10 +66,13 @@ delivery:
   requests:
     stations: https://www.ncei.noaa.gov/cdo-web/api/v2/stations?extent={south},{west},{north},{east}&limit=1000
     datasets: https://www.ncei.noaa.gov/cdo-web/api/v2/datasets
-    daily: https://www.ncei.noaa.gov/cdo-web/api/v2/data?datasetid=GHCND&stationid={stationid}&startdate={start}&enddate={end}&limit=1000
+    daily: https://www.ncei.noaa.gov/cdo-web/api/v2/data?datasetid=GHCND&stationid={stationid}&startdate={start}&enddate={end}&units=metric&limit=1000
+    monthly: https://www.ncei.noaa.gov/cdo-web/api/v2/data?datasetid=GSOM&stationid={stationid}&startdate={start}&enddate={end}&units=metric&limit=1000
   note: 'Endpoints datasets, datacategories, datatypes, locationcategories, locations, stations and data under /cdo-web/api/v2/. Without a token
     the API answers HTTP 400 with "Token parameter is required." (checked 2026-11-07), so 400 is a reject status. A data request spans at most a
-    year; results page at 1,000.'
+    year; results page at 1,000. Values come in degrees Celsius and millimetres with units=metric (the daily and monthly requests send it);
+    without it GHCN-Daily answers in tenths of a degree and tenths of a millimetre. monthly is the Global Summary of the Month (GSOM): one
+    value a month a station (TAVG, PRCP), a span of up to ten years in one request.'
 source:
   publisher: NOAA, National Centers for Environmental Information
   product: Climate Data Online web services v2
@@ -105,3 +108,6 @@ maintenance:
   - rev: 3
     date: '2026-11-14'
     note: 'Live check (1.15.0): a wrong token answers HTTP 400 with {"status" : "400", "message" : "The token parameter provided is not valid."}, and no token answers 400 "Token parameter is required."; both mention the token, so both are rejections by reject.body as declared. Read from the build session on 2026-11-14.'
+  - rev: 4
+    date: '2026-12-19'
+    note: 'Units and months (5.25.11, run 17 issue f): the daily request sends units=metric (degrees Celsius, millimetres; without it GHCN-Daily answers in tenths), and a monthly request reads the Global Summary of the Month (GSOM). The CDO v2 data endpoint documents units as standard or metric (no scaling without it) and limits monthly and annual data to ten years a request, other data to one year; the host does not resolve from the build session, so the first live answer confirms it.'

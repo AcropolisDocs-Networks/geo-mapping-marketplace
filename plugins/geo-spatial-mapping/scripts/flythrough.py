@@ -731,6 +731,45 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     return Image.alpha_composite(im, over).convert("RGB"), placed
 
 
+def relief_line(cfg: dict) -> str | None:
+    """5.25.11 (run 18, issue 54-26): a frame of exaggerated terrain says so (the page says it in its notes; the video had no word of it)."""
+    v = (cfg or {}).get("view3d") or {}
+    try:
+        ex = float(v.get("exaggeration") or 1.0)
+    except (TypeError, ValueError):
+        return None
+    return f"Relief exaggerated {ex:g}\u00d7" if v.get("terrain") and abs(ex - 1.0) > 0.01 else None
+
+
+def north_arrow(img, bearing: float, tokens: dict):
+    """5.25.11 (run 18, issue 54-24): an orbit turns the map under the camera, so the frame carries a north arrow, top right, turned with it
+    (a bearing of 90 looks east: north points left)."""
+    import math
+    from PIL import Image, ImageDraw, ImageFont
+    W, H = img.size
+    k = H / 720.0
+    r = 18 * k
+    cx, cy = W - 40 * k, 52 * k
+
+    def rgb(hx, a=255):
+        hx = hx.lstrip("#")
+        return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4)) + (a,)
+    ink, bg = rgb(tokens.get("label") or tokens.get("emphasis")), rgb(tokens.get("background") or tokens.get("legend_bg"), 215)
+    im = img.convert("RGBA")
+    over = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    d.ellipse([cx - r - 6 * k, cy - r - 6 * k, cx + r + 6 * k, cy + r + 6 * k], fill=bg)
+    a = math.radians(-bearing)                      # screen angle of north, clockwise from up
+
+    def pt(ang, rad):
+        return (cx + rad * math.sin(ang), cy - rad * math.cos(ang))
+    d.polygon([pt(a, r), pt(a + math.radians(140), r * 0.7), pt(a, r * 0.25), pt(a - math.radians(140), r * 0.7)], fill=ink)
+    f = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 700)), max(9, int(12 * k)))
+    nx, ny = pt(a, r + 1 * k)
+    d.text((nx, ny), "N", font=f, fill=ink, anchor="mb")
+    return Image.alpha_composite(im, over).convert("RGB")
+
+
 def date_line(tl: dict, locale: str | None = None) -> str | None:
     """The timeline's date: auto (today, or GMAP_FIXED_DATE), a text of its own, or off. 3.7.0 (B12): written by geo_locale.date_text in the
     page's locale, the way the print map writes it ("November 22, 2026" in en-US); with no locale given, "16 November 2026" as before."""
@@ -1133,6 +1172,9 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                 labs = ((ctx["cfg"].get("time") or {}).get("labels") or [])
                 if labs:
                     lines.append(str(labs[cams[i]["time"]]))
+            ex_line = relief_line(ctx["cfg"])
+            if ex_line:
+                lines.append(ex_line)
             info = {"band_px": 0, "top_px": 0}
             if hud_on or credits:
                 im, placed = hud(im, title=title if hud_on else None, lines=lines if hud_on else [], credits=band_credits, tokens=tokens, info=info,
@@ -1141,6 +1183,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                     findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "BLOCK",
                                      "message": f"the provider credits ({credits[:80]}...) could not be placed on the frame at {wh[0]} x {wh[1]}, even as two lines "
                                                 "of organizations; a larger size carries them" + (" (a draft is written anyway)" if quality == "draft" else "")})
+            if hud_on and abs(float(cams[i].get("bearing") or 0.0)) > 0.5 or (hud_on and mode == "orbit"):
+                im = north_arrow(im, float(cams[i].get("bearing") or 0.0), tokens)   # 5.25.11 (run 18, issue 54-24)
             if key_rows:                                # 5.25.7 (run 16, item 48.24): the page's key, which the capture hides
                 im = legend_panel(im, key_rows, tokens, bottom_px=info["band_px"])
             if hud_on:                                  # 1.16.0: the logo, the story line and the counters
