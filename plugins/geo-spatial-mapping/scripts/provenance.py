@@ -605,6 +605,15 @@ def source_lines(plan) -> list[str]:
         if drop:
             srcs = [x for x in srcs if x not in drop]
             lines = ["Source: " + "; ".join(srcs) + "."] if srcs else []
+    if own and srcs and any(str(a).strip().lower().startswith("source:") for a in own):
+        # 5.25.13 (item 55 rebuild, issue 55-44): a licence's own wording that begins "Source:" (ISED's OGL credit with Statistics Canada's
+        # endorsement line) printed under a Source line naming the same two publishers: two Source lines for one layer. A source entry whose
+        # words the wording already holds goes; the required wording stays as written
+        said_ = " ".join(str(a) for a in own if str(a).strip().lower().startswith("source:"))
+        left = [x for x in srcs if not _restated_in(x, said_)]
+        if left != srcs:
+            srcs = left
+            lines = ["Source: " + "; ".join(srcs) + "."] if srcs else []
     if own:
         lines.append(" ".join(own))
     if base:
@@ -619,6 +628,20 @@ def source_lines(plan) -> list[str]:
     lines += [n for n in api_notice_lines(plan) if n.lower().rstrip(".") not in shown]
     lines += [n for n in as_of_notes(plan) if n.lower().rstrip(".") not in shown]
     return lines
+
+
+RESTATED_SHARE = 0.75      # 55-44: a source entry is restated by a credit holding this share of its words
+
+
+def _restated_in(item: str, text: str) -> bool:
+    """Whether a Source entry is said again by a credit: RESTATED_SHARE of its words of four letters or more (the "Derived (op) from" lead
+    and dates aside) are words of the credit."""
+    body = re.sub(r"^\s*derived\s*\([^)]*\)\s*from\s+", "", str(item), flags=re.I)
+    ws = [w for w in re.findall(r"[a-z]{4,}", body.lower()) if w not in ("from", "with", "data", "file", "files")]
+    if not ws:
+        return False
+    have = set(re.findall(r"[a-z]{4,}", text.lower()))
+    return sum(w in have for w in ws) / len(ws) >= RESTATED_SHARE
 
 
 OSM_COUNT_NOTE = "OpenStreetMap counts show what contributors have mapped: a pale area may be unmapped rather than empty."
@@ -677,10 +700,23 @@ def certainty_note(l) -> str | None:
     known) and `modelled` (worked out from other data: where rain would pool, not where it was seen). `certainty_note:` gives the words."""
     spec = getattr(l, "spec", None) or {}
     c = str(spec.get("certainty") or "").lower()
-    if c not in ("modelled", "reconstructed"):
-        return None
     if spec.get("certainty_note"):
+        # 5.25.13 (run 20, issue 60-28): a certainty_note written without certainty: was taken by set and drawn nowhere
         return str(spec["certainty_note"]).rstrip(".") + "."
+    if c not in ("modelled", "reconstructed"):
+        pv = getattr(l, "provenance", None) or {}
+        src = spec.get("source") or {}
+        # 5.25.13 (run 20, issue 60-35): realms appended from OHM files carry the entry only in derived_from
+        ids = " ".join(str(x) for x in (pv.get("library_entry"), src.get("id") if isinstance(src, dict) else None, pv.get("tool"),
+                                        *list(pv.get("derived_from") or [])) if x)
+        if c != "observed" and getattr(l, "role", None) != "context" and (".historical." in ids or "hist_fetch" in ids) and \
+                getattr(l, "kind", None) == "polygon":
+            # 5.25.13 (run 20, issue 60-28): realms of 100 CE drawn as exact lines; HON-4 at 2 in six graded reads. A boundary of the past
+            # says it is approximate (certainty: observed leaves the line out)
+            src_ = re.sub(r"^Derived \([^)]*\) from ", "", str(pv.get("source") or "the source"))
+            src_ = src_.split(":", 1)[0].strip() if ":" in src_ else src_     # 5.25.13 (60-37): the publisher, not the whole derived source line
+            return f"Borders of the past are approximate, as recorded in {src_}."
+        return None
     title = str((spec.get("legend") or {}).get("title") or getattr(l, "title", "") or l.id).strip()
     if c == "reconstructed":
         return f"{title} is reconstructed from what is known; its true path is not."

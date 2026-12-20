@@ -371,6 +371,35 @@ def _sources_line(plans: list) -> str:
     return ("Sources: " + "; ".join(parts) + ".") if parts else ""
 
 
+def band_chart(bc: dict, width: float, t: dict, fonts: dict) -> tuple[str, float]:
+    """5.25.13 (run 20, issue 59-9): a small bar chart, one bar a period, for a contact sheet's band. bc: {"title", "bars": [[label, value]],
+    "unit"}. Bars in the brand's accent, labels in the label colour. -> (SVG in a box from 0,0, its height in mm)."""
+    import svg_draw as sd
+    import textmeasure as tm
+    pt = float(fonts.get("legend_label", 7))
+    tpt = float(fonts.get("legend_title", 8))
+    bars = [(str(k), float(v)) for k, v in bc["bars"]]
+    title_ls = tm.wrap(str(bc.get("title") or ""), max(width, 10.0), tpt, 600) if bc.get("title") else []
+    lh = tm.line_height_mm(pt)
+    top = len(title_ls) * tm.line_height_mm(tpt) + 1.0
+    plot_h = max(18.0, min(32.0, width * 0.5))
+    vmax = max([v for _k, v in bars] + [1e-9])
+    n = len(bars)
+    slot = width / max(n, 1)
+    bw = slot * 0.66
+    out = [sd.text(0, (i + 1) * tm.line_height_mm(tpt) * 0.85, ln, tpt, t["label"], weight=600) for i, ln in enumerate(title_ls)]
+    base = top + lh + plot_h
+    out.append(f'<line x1="0" y1="{sd.num(base)}" x2="{sd.num(width)}" y2="{sd.num(base)}" stroke="{t["frame"]}" stroke-width="0.25"/>')
+    for i, (k, v) in enumerate(bars):
+        h = plot_h * max(v, 0.0) / vmax
+        x = i * slot + (slot - bw) / 2
+        out.append(sd.rect(x, base - h, bw, h, t.get("accent") or t["label"]))
+        val = f"{v:.0f}" if abs(v) >= 10 else f"{v:.1f}"
+        out.append(sd.text(x + bw / 2, base - h - 0.8, val, pt, t["label"], anchor="middle"))
+        out.append(sd.text(x + bw / 2, base + lh, k, pt, t["label"], anchor="middle"))
+    return "".join(out), base + lh + 1.0
+
+
 def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False, panel_findings: bool = True) -> dict:
     """The sheet from prepared panel plans ([{plan, caption}]): -> {svg, report, findings, rendered: [Rendered], frames}. `tpl` is the sheet's
     template (classic layout: the title band above the map area). `panel_findings=False` leaves each panel's render findings on its own
@@ -516,6 +545,9 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         for k in band_items:
             name = {"legend": "legend", "locator": "inset", "north_arrow": "north", "scale_bar": "scale"}[k]
             if name not in ov:
+                if k == "legend" and any(l.legend_block for l in plans[0].layers):
+                    # 5.25.13 (run 20, issue 59-8): the contact sheet said "one legend" and drew none, without a word
+                    fs.append(finding("MAP-PNL-006", "WARN", "the shared legend did not fit the first panel's legend room and is left out"))
                 continue
             R = ov[name]["rect_mm"]
             w, h = R[2] - R[0], R[3] - R[1]
@@ -530,6 +562,17 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                 by += h + 2 + BAND_GAP_MM
             else:
                 bx += w + 2 + BAND_GAP_MM
+        # 5.25.13 (run 20, issue 59-9): a contact sheet over a band stack carries the stack's mean per period as a small bar chart under the key,
+        # so the sheet says how much as well as where (a month's total rain over South Asia read from six colour maps only)
+        bc = sheet.get("band_chart") or {}
+        if bc.get("bars"):
+            svg_c, ch_h = band_chart(bc, (grid.band.w - 2) if grid.band_side == "right" else min(70.0, grid.band.x1 - bx), t, fonts)
+            room = (grid.band.y1 - by) if grid.band_side == "right" else grid.band.y1 - grid.band.y0
+            if ch_h <= room + 0.5 and (grid.band_side == "right" or bx + 70.0 <= grid.band.x1 + 0.5):
+                out.append(f'<g class="gm-sheet-chart" transform="translate({sd.num(bx + 1)} {sd.num(by + 1)})">{svg_c}</g>')
+                placed_band.append("chart")
+            else:
+                fs.append(finding("MAP-PNL-006", "WARN", "the chart of each period's mean does not fit in the sheet's band and is left out"))
     # ---- footer: one Sources line for the sheet, the date stamp and the logo
     ft = tpl["footer"]
     npt = float(fonts["note"])

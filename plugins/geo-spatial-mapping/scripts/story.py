@@ -81,7 +81,7 @@ def block(spec: dict) -> dict | None:
 
 
 def slug(text: str, n: int) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")[:24].strip("-")
+    s = re.sub(r"[^a-z0-9]+", "-", gc.ascii_fold(str(text or ""))).strip("-")[:24].strip("-")
     return s or f"beat-{n}"
 
 
@@ -203,7 +203,14 @@ def _wgs_box(plan, b) -> list[float]:
     xs = [b[0], b[2], b[0], b[2], (b[0] + b[2]) / 2, (b[0] + b[2]) / 2, b[0], b[2]]
     ys = [b[1], b[1], b[3], b[3], b[1], b[3], (b[1] + b[3]) / 2, (b[1] + b[3]) / 2]
     lon, lat = tr.transform(xs, ys)
-    return [round(min(lon), 6), round(min(lat), 6), round(max(lon), 6), round(max(lat), 6)]
+    # 5.25.13 (run 20, issue 60-21): a box past the projection's edge came back as Infinity and the page's JSON did not parse (a blank map);
+    # points off the globe are left out and the box is held to the world
+    import math
+    pts = [(x, y) for x, y in zip(lon, lat) if math.isfinite(x) and math.isfinite(y)]
+    if not pts:
+        return [-180.0, -85.0, 180.0, 85.0]
+    return [round(max(-180.0, min(p[0] for p in pts)), 6), round(max(-85.0, min(p[1] for p in pts)), 6),
+            round(min(180.0, max(p[0] for p in pts)), 6), round(min(85.0, max(p[1] for p in pts)), 6)]
 
 
 def _padded(b, all_b, pad: float = VIEW_PAD) -> tuple:
@@ -228,6 +235,10 @@ def resolve(spec: dict, plan) -> tuple[list[dict], list[dict]]:
     data = story_lint.data_layers(plan)
     by_id = {l.id: l for l in plan.layers}
     all_b = mp._bounds_of(data) if data else tuple(plan.extent)
+    if str((spec.get("extent") or {}).get("mode") or "") in ("bbox", "place", "region") and plan.extent is not None:
+        # 5.25.13 (run 20, issue 60-21): a beat at view: fit framed every layer's data, a world layer of salt flats included, though the map's
+        # extent names its window; the story's whole is the map's own frame
+        all_b = tuple(float(x) for x in plan.extent)
     out = []
     prev = None
     ctrs = counters(spec)

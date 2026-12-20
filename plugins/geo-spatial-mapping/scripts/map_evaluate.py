@@ -83,7 +83,8 @@ STILL_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".gif"}
 OUTPUT_EXT = STILL_EXT | VIDEO_EXT | {".svg", ".pdf", ".html", ".htm"}
 SKIP_NAME = re.compile(r"(_mute|_draft|_preview|\.provenance|\.terms|_thumb)(\.|_|$)|^preview\.|^mute\.", re.I)
-SKIP_PARTS = {".geo-mapping", "runs", "qa-build", "frames", "__MACOSX", EVAL_DIRNAME, "node_modules"}
+# 5.25.13 (run 20, issue 58-15): "runs" is skipped only as the evaluation's own run folder (_skip), not as any folder of that name
+SKIP_PARTS = {".geo-mapping", "qa-build", "frames", "__MACOSX", EVAL_DIRNAME, "node_modules"}
 SEQ_STEM = re.compile(r"^(.*?)[_-](\d{1,3})$")
 from attention import CONTEXT, FURNITURE  # noqa: E402,F401  5.6.0: one list of the map's groups (kept here for its readers; svg_groups uses it)
 DATA_TEXT = ("gm-labels",)
@@ -303,7 +304,8 @@ VIDEO_BASE = re.compile(r"^(?:gm-events-|gm-story-|gm-fly-|gm-anim-|gm-heat-|gm-
 def _skip(p: Path) -> bool:
     # 5.5.0 (E-02, T-01): a video's base maps (a temporary work folder) are steps of the video, never outputs to grade
     return (bool(SKIP_NAME.search(p.name)) or bool(SKIP_PARTS & set(p.parts[:-1])) or p.suffix.lower() not in OUTPUT_EXT
-            or any(VIDEO_BASE.match(part) for part in p.parts[:-1]))
+            or any(VIDEO_BASE.match(part) for part in p.parts[:-1])
+            or any(a in (".geo-mapping", EVAL_DIRNAME) and b == "runs" for a, b in zip(p.parts[:-2], p.parts[1:-1])))
 
 
 def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[dict], list[dict]]:

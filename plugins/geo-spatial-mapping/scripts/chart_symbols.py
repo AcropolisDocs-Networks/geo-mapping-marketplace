@@ -20,6 +20,7 @@ MAP-WEB-048 above it) and the event video (a pie or a coxcomb grown with its tot
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -348,6 +349,7 @@ def style(plan, l, lg) -> None:
     l.chart_sizes, l.chart_scale = sizes_mm(v, cfg), scale_of(v, cfg)
     l.fill = cols[0]
     l.stroke = l.chart_edge = t["background"]
+    l.chart_ink = t["label"]
     lgd = l.spec.get("legend") or {}
     total = str(lgd.get("size_title") or "the total")
     note = lgd.get("note") or {"pie": f"Circle area shows {total}", "donut": f"Ring area shows {total}",
@@ -369,7 +371,7 @@ def style(plan, l, lg) -> None:
         note = f"Petals at equal angles, {names[0]} at the top, then clockwise; a petal's area shows its value"
     l.legend_block = {"layer": l.id, "title": title, "kind": kind, "items": items, "note": note}
     if not (l.spec.get("popup") or {}).get("fields"):          # the page's popup is the chart's table: the place, then each part
-        name = next((c for c in ("name", "NAME", "Name", "site_name", "title", "label") if c in l.gdf.columns), None)
+        name = name_column(l.gdf)
         l.spec["popup"] = {**(l.spec.get("popup") or {}), "fields": ([name] if name else []) + list(cfg["fields"]),
                            "labels": {**{f: n for f, n in zip(cfg["fields"], [cfg["labels"].get(f, rw.label(f)) for f in cfg["fields"]], strict=True)},
                                       **((l.spec.get("popup") or {}).get("labels") or {})}}
@@ -408,8 +410,24 @@ def size_block(l, tokens: dict, lg) -> dict | None:
 PX_PER_MM = 3.78
 
 
-def web_svg(kind: str, vals, size_mm: float, scale: float, colors: list[str], edge: str) -> str:
-    """One chart as a standalone SVG in CSS pixels (a Leaflet icon, a MapLibre image)."""
+def name_column(gdf) -> str | None:
+    """The column that names each place: name, title, label, or one ending in _name (adm1_name, site_name). 5.25.13 (run 20, issue 59-14):
+    a COD-AB division's adm1_name was not found, so the charts' popups and captions named no division."""
+    cols = [str(c) for c in gdf.columns if c != getattr(gdf.geometry, "name", "geometry")]
+    for c in ("name", "NAME", "Name", "site_name", "title", "label"):
+        if c in cols:
+            return c
+    ends = [c for c in cols if c.lower().endswith("_name") and not c.lower().startswith(("adm0", "country"))]
+    ends.sort(key=lambda c: (-int(re.search(r"(\d+)", c).group(1)) if re.search(r"(\d+)", c) else 0))
+    return ends[0] if ends else None
+
+
+CAPTION_PX = 11.0
+
+
+def web_svg(kind: str, vals, size_mm: float, scale: float, colors: list[str], edge: str, caption: str | None = None, ink: str | None = None) -> str:
+    """One chart as a standalone SVG in CSS pixels (a Leaflet icon, a MapLibre image). 5.25.13 (run 20, issue 59-14): a bar, stacked or spark
+    chart carries its place's name under the plate (the page's divisions were named nowhere, and a label beside the plate collided with it)."""
     s = max(8.0, size_mm * PX_PER_MM)
     hw, hh = extent(kind, s)
     w, h = math.ceil(2 * hw + 2), math.ceil(2 * hh + 2)
@@ -419,7 +437,19 @@ def web_svg(kind: str, vals, size_mm: float, scale: float, colors: list[str], ed
     for k, d in shapes(kind, vals, w / 2, h / 2, s, scale):
         parts.append(f'<path fill="none" stroke="{colors[0]}" stroke-width="1.6" d="{d}"/>' if k < 0 else f'<path fill="{colors[k]}" d="{d}"/>')
     import svg_draw as sd
-    return sd.svg_doc(w, h, f'<g stroke="{edge}" stroke-width="0.6">' + "".join(parts) + "</g>")
+    body = f'<g stroke="{edge}" stroke-width="0.6">' + "".join(parts) + "</g>"
+    if caption and ink and kind in ("bar", "stacked", "spark"):
+        import html as _h
+        import textmeasure as tm
+        tw = tm.width_mm(str(caption), CAPTION_PX / PX_PER_MM * 2.835, 600) * PX_PER_MM + 6 if hasattr(tm, "width_mm") else len(str(caption)) * 6.5 + 6
+        W = max(w, math.ceil(tw))
+        dx = (W - w) / 2
+        body = (f'<g transform="translate({sd.num(dx)} 0)">{body}</g>'
+                f'<rect x="{sd.num(W / 2 - tw / 2)}" y="{sd.num(h)}" width="{sd.num(tw)}" height="{sd.num(CAPTION_PX + 4)}" fill="{edge}" fill-opacity="0.8"/>'
+                f'<text x="{sd.num(W / 2)}" y="{sd.num(h + CAPTION_PX + 0.5)}" text-anchor="middle" font-size="{sd.num(CAPTION_PX)}" font-weight="600" '
+                f'font-family="sans-serif" fill="{ink}">{_h.escape(str(caption))}</text>')
+        w, h = W, h + CAPTION_PX + 4
+    return sd.svg_doc(w, h, body)
 
 
 def web_icons(l) -> tuple[list[str | None], dict | None]:
@@ -428,8 +458,11 @@ def web_icons(l) -> tuple[list[str | None], dict | None]:
     order = np.argsort(-sizes, kind="stable")
     keep = set(order[:WEB_CAP].tolist())
     edge = getattr(l, "chart_edge", None) or l.stroke or "white"
-    out = [web_svg(l.chart["kind"], l.chart_values[i], float(sizes[i]), l.chart_scale, l.chart_colors, edge) if (i in keep and sizes[i] > 0) else None
-           for i in range(len(sizes))]
+    g = getattr(l, "gdf", None)
+    nc = name_column(g) if g is not None and l.chart.get("captions", True) else None
+    names = [None if nc is None or g[nc].iloc[i] is None else str(g[nc].iloc[i]) for i in range(len(sizes))]
+    out = [web_svg(l.chart["kind"], l.chart_values[i], float(sizes[i]), l.chart_scale, l.chart_colors, edge, names[i], getattr(l, "chart_ink", None))
+           if (i in keep and sizes[i] > 0) else None for i in range(len(sizes))]
     f = None
     n = int((sizes > 0).sum())
     if n > WEB_CAP:

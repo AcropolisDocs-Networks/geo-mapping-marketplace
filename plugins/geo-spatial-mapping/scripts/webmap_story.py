@@ -385,6 +385,10 @@ def picture_edit(base_edit, ch: dict, time_cfg: dict | None, time_values: dict, 
                 elif ly["id"] in needed:
                     out.append(dict(ly, draw=False))
             spec["layers"] = out
+            # 5.25.13 (run 20, issue 60-25): the picture of a chapter that shows three of four layers kept the story block, whose fourth beat
+            # names the layer left out; the story check BLOCKed the picture and two chapters printed without one. A chapter's picture is a
+            # single map: the story is the page's
+            spec.pop("story", None)
         if ch.get("time") is not None and time_cfg:
             for ly in spec.get("layers") or []:
                 if ly["id"] in (time_cfg.get("layers") or []) and ly["id"] in time_values:
@@ -423,7 +427,9 @@ def pictures(spec_path, chapters: list[dict], *, brand, template, mode: str, bas
             out.append(uri(r, ch["title"], notes))
         except Exception as ex:  # noqa: BLE001 - a chapter without a picture still prints its words
             out.append(None)
-            notes.append(f"story: chapter {i + 1} has no print picture ({str(ex).splitlines()[0][:160]})")
+            # 5.25.13 (run 20, issue 60-25): the reason, past the first line ("the MapSpec has blocking problems:"), is what can be acted on
+            why = " ".join(x.strip() for x in str(ex).splitlines() if x.strip())
+            notes.append(f"story: chapter {i + 1} has no print picture ({why[:300]})")
     return out, notes
 
 

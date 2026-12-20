@@ -448,6 +448,10 @@ def off_message_layers(plan) -> list[str]:
         emp = str(getattr(l, "emphasis", None) or l.spec.get("emphasis") or "auto")
         if emp in ("supporting", "background"):
             continue
+        if str(l.spec.get("emphasis") or "") == "primary":
+            # 5.25.13 (run 20, issue 60-18): a layer marked emphasis: primary is what the map is about by the person's own word; the realms of a
+            # Silk Road map ("Parthia held the ground", the data in Persian) were told to step back after the check had asked for primary
+            continue
         title = str((l.spec.get("legend") or {}).get("title") or getattr(l, "title", "") or "")
         terms = {w for w in _re.findall(r"[a-z]{4,}", _fold(l.id.replace("_", " ") + " " + title))}
         stems = {w[:-1] if w.endswith("s") else w for w in terms}

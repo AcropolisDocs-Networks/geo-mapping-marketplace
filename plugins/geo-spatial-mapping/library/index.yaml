@@ -1050,6 +1050,13 @@ entries:
   rev: 1
   tags_digest: a7c28ea05016
   entry_digest: d0f939f18c3e
+- id: ref.infrastructure.world.road.overture
+  file: entries/data/ref.infrastructure.world.road.overture.yaml
+  type: infrastructure
+  status: active
+  rev: 1
+  tags_digest: 5317dbd05dae
+  entry_digest: e9bd81c5a604
 - id: ref.infrastructure.world.submarine-cable.telegeography
   file: entries/data/ref.infrastructure.world.submarine-cable.telegeography.yaml
   type: infrastructure
@@ -1322,7 +1329,7 @@ entries:
   status: active
   rev: 2
   tags_digest: 79b6fd6ad4dd
-  entry_digest: 5e7dc13e14bc
+  entry_digest: 113ed5e72cc6
 - id: ref.public-service.cz.weather.chmi
   file: entries/data/ref.public-service.cz.weather.chmi.yaml
   type: public-service

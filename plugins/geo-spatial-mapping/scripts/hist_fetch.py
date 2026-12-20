@@ -160,7 +160,9 @@ def query(bbox, admin_level: int | str, tags: list[str] | None = None, as_of: st
     # again here after reading, so a looser server filter costs bytes, never a wrong boundary)
     when = ""
     y = str(as_of or "")[:10]
-    if re.fullmatch(r"[1-9]\d{3}(-\d{2}(-\d{2})?)?", y):
+    # 5.25.13 (run 20, item 60): years before 1000 were sent unfiltered, so a Silk Road box as of 0100-01-01 asked for every era (over the
+    # 200 MB cap); any four-digit year from 0001 is filtered (OHM writes ancient dates zero-padded, BCE with a leading minus, which sorts first)
+    if re.fullmatch(r"(?!0000)\d{4}(-\d{2}(-\d{2})?)?", y):
         when = f'(if: (!is_tag("start_date") || t["start_date"] <= "{y}") && (!is_tag("end_date") || t["end_date"] >= "{y[:4]}"))'
     return f'[out:json][timeout:120];rel{flt}["admin_level"="{lvl}"]({s:g},{w:g},{n:g},{e:g}){when};out geom;'
 
@@ -215,11 +217,12 @@ def features_to_layers(doc: dict, keys) -> dict:
     import geopandas as gpd
     import shapely
     from shapely.geometry import LineString, Point, Polygon
-    cols = ["ohm_id", "osm_type", "name", *keys, "start_date", "end_date", "license", "source"]
+    cols = ["ohm_id", "osm_type", "name", "name_en", *keys, "start_date", "end_date", "license", "source"]
     rows = {"points": [], "lines": [], "polygons": []}
 
     def row(el, tags, geom):
-        r = {"ohm_id": int(el.get("id") or 0), "osm_type": el.get("type"), "name": tags.get("name")}
+        # 5.25.13 (run 20, issue 60-12): name:en is kept beside the historical name, for a key or caption a reader asks to have in English
+        r = {"ohm_id": int(el.get("id") or 0), "osm_type": el.get("type"), "name": tags.get("name"), "name_en": tags.get("name:en")}
         r.update({k: tags.get(k) for k in keys})
         r.update({"start_date": tags.get("start_date"), "end_date": tags.get("end_date"), "license": tags.get("license"),
                   "source": tags.get("source"), "geometry": geom})
@@ -399,7 +402,15 @@ def fetch(as_of: str, bbox, admin_level, out: str | Path, tags=None, *, http=Non
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     if len(gdf):
-        gdf.to_file(out, layer=out.stem, driver="GPKG")
+        # 5.25.13 (run 20, issue 60-5): --out x.geojson was written as a GeoPackage under a .geojson name; the boundaries (one layer) are
+        # written as the name says (GeoJSON or FlatGeobuf), a GeoPackage otherwise
+        drv = {".geojson": "GeoJSON", ".fgb": "FlatGeobuf"}.get(out.suffix.lower())
+        if drv:
+            if out.exists():
+                out.unlink()
+            gdf.to_file(out, driver=drv)
+        else:
+            gdf.to_file(out, layer=out.stem, driver="GPKG")
     rec = {"fetch_version": 1, "entry": ENTRY, "as_of": as_of, "bbox": list(check_bbox(bbox)), "admin_level": str(admin_level), "query": p["query"],
            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "relations": total, "kept": int(len(gdf)),
            "calls": h.audit.calls, "per_feature_licences": lic, "findings": fs, "file": str(out) if len(gdf) else None,
@@ -468,11 +479,11 @@ def relations_to_gdf(doc: dict):
             holes = [g for g in shapely.get_parts(shapely.polygonize(inner))]
             if holes:
                 geom = geom.difference(shapely.union_all(holes))
-        rows.append({"ohm_id": int(el.get("id") or 0), "name": tags.get("name"), "admin_level": tags.get("admin_level"),
+        rows.append({"ohm_id": int(el.get("id") or 0), "name": tags.get("name"), "name_en": tags.get("name:en"), "admin_level": tags.get("admin_level"),
                      "start_date": tags.get("start_date"), "end_date": tags.get("end_date"), "license": tags.get("license"), "source": tags.get("source"),
                      "geometry": shapely.make_valid(geom)})
     gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326") if rows else gpd.GeoDataFrame(
-        {"ohm_id": [], "name": [], "admin_level": [], "start_date": [], "end_date": [], "license": [], "source": []}, geometry=[], crs="EPSG:4326")
+        {"ohm_id": [], "name": [], "name_en": [], "admin_level": [], "start_date": [], "end_date": [], "license": [], "source": []}, geometry=[], crs="EPSG:4326")
     return gdf, {"unclosed": unclosed, "unclosed_ids": ids}
 
 

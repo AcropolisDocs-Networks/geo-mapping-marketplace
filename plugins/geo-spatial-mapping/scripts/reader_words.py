@@ -44,6 +44,19 @@ UNIT_HINTS: tuple[tuple[str, str], ...] = (
 HOUR = re.compile(r"^(?:h|hr|hour|hour_)_?(\d{1,2})(?:00)?$", re.I)
 MONTH_NUM = re.compile(r"^(?:m|mon|month)_?(\d{1,2})$", re.I)
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+# 5.25.13 (run 20, issue 59-13): month columns named by the month ("jun_mm", "july") keyed "jun"; they key as the month
+MONTH_WORD = re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:_[a-z0-9]+)?$", re.I)
+_MON3 = [m[:3].lower() for m in MONTHS]
+
+
+def month_of(field: str) -> str | None:
+    """The month a column is named by ("jun_mm", "July", "sep_total") or None. The word must be the month's start, three letters or the whole name."""
+    m = MONTH_WORD.match(str(field or "").strip())
+    if not m:
+        return None
+    head = re.split(r"_", str(field).strip())[0].lower()
+    i = _MON3.index(m.group(1)[:3].lower())
+    return MONTHS[i] if head in (MONTHS[i].lower(), MONTHS[i][:3].lower(), "sept" if i == 8 else MONTHS[i][:3].lower()) else None
 NUMBER_UNIT = re.compile(r"^(?:(mhz|ghz|mbps|mm|km|m|pct)_?(\d+(?:[._]\d+)?)|(\d+(?:[._]\d+)?)_?(mhz|ghz|mbps|mm|km|m|pct))$", re.I)
 UNIT_WORDS = {"mhz": "MHz", "ghz": "GHz", "mbps": "Mbps", "mm": "mm", "km": "km", "m": "m", "pct": "%"}
 # a unit suffix dropped from a label when the unit is said elsewhere (the key's title, the note)
@@ -83,6 +96,9 @@ def label(field: str | None) -> str:
     m = MONTH_NUM.match(f)
     if m and 1 <= int(m.group(1)) <= 12:
         return MONTHS[int(m.group(1)) - 1]
+    mo = month_of(f)
+    if mo:
+        return mo
     m = NUMBER_UNIT.match(f)
     if m:
         unit, num = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
@@ -112,8 +128,9 @@ def family_title(fields) -> str | None:
         return None
     if all(HOUR.match(f) for f in fs):
         return "Hour of day"
-    if all(MONTH_NUM.match(f) for f in fs):
-        return "Month"
+    if all(MONTH_NUM.match(f) or month_of(f) for f in fs):
+        u = common_unit(fs) if all(month_of(f) for f in fs) else None
+        return f"Month ({u})" if u else "Month"
     if all(NUMBER_UNIT.match(f) for f in fs):
         u = common_unit(fs) or ""
         if u in ("MHz", "GHz"):

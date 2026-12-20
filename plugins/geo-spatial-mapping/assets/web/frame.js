@@ -101,6 +101,7 @@
         if (pane) pane.hidden = !sel;
       });
       if (focus) t.focus();
+      if (fl && cfg.story && (fr.legend || {}).float) legendFloat(true);
       if (mqPhone.matches && sheet === "peek" && !quiet) setSheet("half");
       if (x.hashWrite && !quiet) x.hashWrite();
     }
@@ -202,7 +203,8 @@
           fl.appendChild(c);
         });
       }
-      fl.hidden = !(show && (!F.open || !hasPanel) && !mqPhone.matches);
+      // 5.25.13 (run 20, issue 60-26): on a story page the panel holds the chapters, so the key floats while any tab but the Legend is open
+      fl.hidden = !(show && (!F.open || !hasPanel || (cfg.story && F.tab !== "legend")) && !mqPhone.matches);
       if (flBtn) flBtn.setAttribute("aria-expanded", fl.hidden ? "false" : "true");
     }
     if (flBtn) flBtn.addEventListener("click", function () { legendFloat(fl.hidden); });

@@ -492,7 +492,11 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
             props["_hl"] = int(hl[i])
             # 5.25.11 (run 18, item 53 issues 5 and 10): `rest: fade` fades the rest and keeps its class colours, as the print does; the
             # page desaturated them too, and five greyed classes of towers could not be told apart on the 3D page
-            if not hl[i] and hl_dim:
+            if not hl[i] and (getattr(l, "highlight_rest", None) or {}).get("neutral"):
+                # 5.25.13 (run 20, issue 60-23): rest: neutral drew the other realms in their category colours on the page (teal Rome) while
+                # the print and the key had them in the brand's greys
+                props["_c"] = mp.neutral_rest_color(plan.tokens, max(int(np.asarray(l.cls.assigned)[i]), 0) if getattr(l, "cls", None) is not None else 0)
+            elif not hl[i] and hl_dim:
                 c0 = props.get("_c") or base_c
                 if isinstance(c0, str) and c0.startswith("#"):
                     props["_c"] = map_look.dim(c0)
@@ -551,6 +555,14 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     import geo_locale as _gl
     cfg["_home"] = _gl.plan_country(plan)        # 5.22.0: the page's own country, for names.language auto (one script beside Latin)
     stats = {"on": cfg["on"], "places": 0, "water": 0, "admin": 0}
+    import map_render as _mr
+    if cfg["on"] and _mr.historical_map(plan) and not ((plan.spec.get("names") or {}).get("modern") is True):
+        # 5.25.13 (run 20, issue 60-22): the Silk Road page of 100 CE named Tehran, Kuwait City and Baghdad; the print had left today's names
+        # off a historical map since 5.24.2 (the owner's decision), the page had not
+        plan.notes.append("names: a historical map names its places from its own data; today's place names are left off the page "
+                          "(names: {modern: true} adds them for reference)")
+        stats.update(on=False, why="a historical map: modern names only on request")
+        return {"type": "FeatureCollection", "features": []}, stats
     if not cfg["on"]:
         return {"type": "FeatureCollection", "features": []}, stats
     lat = (bbox[1] + bbox[3]) / 2
@@ -813,8 +825,12 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
         # 5.21.0 (map-types spec T1): a cartogram's areas do not lie on true ground; the page has no ground under them (as the print map)
         plan.notes.append("background on the page: none under the cartogram (its areas no longer lie where true ground is)")
         return [], {}, []
-    todo = [("countries", cref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["frame"], "weight": 0.8, "opacity": 1}, nd)]
-    if in_us:
+    import map_render as _mr
+    past = _mr.historical_map(plan) and mp.bundled_mode(plan.spec) in ("auto", "land")
+    # 5.25.13 (run 20, issue 60-22): today's borders under the realms of 100 CE on the page; the print draws land without them on a
+    # historical map (5.25.13, issue 60-7), and so does the page now
+    todo = [("countries", cref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["land"] if past else t["frame"], "weight": 0.8, "opacity": 1}, nd)]
+    if in_us and not past:
         todo.append(("states", sref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["frame"], "weight": 0.6, "opacity": 1}, nd))
     todo.append(("lakes", lref, {"fillColor": t["water"], "fillOpacity": 1, "color": t["water"], "weight": 0.5, "opacity": 1}, nd))
     cut = None
@@ -1908,6 +1924,28 @@ def export_legend(blocks: list[dict]) -> list[dict]:
     return out
 
 
+def label_point_collection(col: dict, field: str) -> dict:
+    """One point a feature that has a label: inside the feature's largest part (5.25.13, issue 60-27)."""
+    import shapely
+    from shapely.geometry import shape
+    out = []
+    for f in col.get("features") or []:
+        v = (f.get("properties") or {}).get(field)
+        if v is None or str(v).strip() == "":
+            continue
+        try:
+            g = shape(f["geometry"])
+        except Exception:  # noqa: BLE001 - a feature that does not read is not labelled
+            continue
+        if g.is_empty:
+            continue
+        parts = list(getattr(g, "geoms", [g]))
+        big = max(parts, key=lambda x: x.area)
+        p = shapely.point_on_surface(big)
+        out.append({"type": "Feature", "properties": {field: v}, "geometry": {"type": "Point", "coordinates": [round(p.x, 5), round(p.y, 5)]}})
+    return {"type": "FeatureCollection", "features": out}
+
+
 def search_index(col: dict, field: str) -> dict:
     """A compact search index for a tiled layer: the field's text and a point on each feature."""
     import shapely
@@ -2479,7 +2517,10 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
     _sb = _ext.get("bbox") if _ext.get("mode", mp.extent_default_mode(_ext, True)) == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
     _rb = None
-    if not _sb and getattr(plan, "region", None) is not None and iv.get("mode") != "fit_layers":
+    # 5.25.13 (run 20, issues 58-17 and 58-18): a spec whose extent is {mode: fit_layers} still opened on the brief's whole region, the
+    # areas in the middle third; the spec's own fit_layers frames the page as webmap.initial_view's does
+    _fit = iv.get("mode") == "fit_layers" or (_ext.get("mode") == "fit_layers" and iv.get("mode") != "bbox")
+    if not _sb and getattr(plan, "region", None) is not None and not _fit:
         try:
             _rb = [float(v) for v in plan.region.frame_bounds]           # the region without its remote specks (region.frame_geometry)
         except Exception:  # noqa: BLE001
@@ -2834,6 +2875,13 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
             import shutil
             shutil.rmtree(scratch, ignore_errors=True)
         bundled_attr = "; ".join(a for a in ((((r or {}).get("license") or {}).get("attribution_text") or "").rstrip(".") for r in brecs) if a)
+        for fl in feature_labels:
+            # 5.25.13 (run 20, issue 60-27): an area layer's label was placed on every part of a multipolygon in every tile ('Roman Empire' a
+            # dozen times on the Silk Road page); the page labels one point a feature, inside its largest part, as the print does
+            d_ = next((x for x in defs if x.get("id") == fl["layer"]), None)
+            col_ = collections.get(fl["layer"])
+            if d_ is not None and d_.get("kind") == "polygon" and fl["layer"] not in tiles and col_ is not None:
+                collections[f"{fl['layer']}--lpt"] = label_point_collection(col_, fl["field"])
         st = wml.style(t=t, bdefs=bdefs, bundled_attr=bundled_attr, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
                        admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=bundled_detail_zoom(plan))
@@ -3459,6 +3507,9 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     title = text_lint.title_text(spec)
     subtitle = title_el.get("subtitle") or ""
     rendered = mr.render(plan)          # the static map: the fallback image, and the same checks the print build makes
+    import build_map as _bm
+    if _bm._fetch_script_fonts(rendered):   # 5.25.13 (run 20, issue 60-24): the page's pictures fetch the Noto faces as the print build does
+        rendered = mr.render(plan)
     findings += [f for f in rendered.findings if f["id"].startswith(("MAP-DATA", "MAP-CART", "MAP-LIC", "MAP-CRS")) and f["id"] not in PRINT_ONLY]
     import dem_coverage                  # 5.22.0 (run day 8, item 24): the relief's DEM against the page's own view, not the print frame
     import page_frame

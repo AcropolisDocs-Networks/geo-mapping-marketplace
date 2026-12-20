@@ -146,6 +146,35 @@ def ls(repo: str, folder: str = "", *, ref: str = "master", http=None, clone_ok:
     raise GitHubError(f"the files of {repo}/{folder}@{ref} could not be listed (" + "; ".join(tried) + ")")
 
 
+def library_entry_for(repo: str) -> str | None:
+    """The library entry whose source or delivery names this repository (AWMC/geodata -> ref.boundary.world.historical.awmc), or None."""
+    want = f"github.com/{repo}".lower().rstrip("/")
+    root = HERE.parent / "library" / "entries"
+    for f in sorted(root.rglob("*.yaml")) if root.is_dir() else []:
+        try:
+            text = f.read_text(encoding="utf-8").lower()
+        except OSError:
+            continue
+        if want in text:
+            return f.stem
+    return None
+
+
+def write_record(out: Path, data: bytes, rec: dict) -> Path:
+    """5.25.13 (run 20, issue 60-10): the file's fetch record beside it (FILE.fetch.json), naming the library entry the repository belongs to.
+    Without it `gmap.py data add` credited an AWMC file to the need's chosen entry (OpenHistoricalMap, public domain): the wrong source and licence."""
+    import datetime as dt
+    import hashlib
+    import os
+    body = {"fetch_version": 1, "tool": "github_fetch", "entry": library_entry_for(str(rec.get("repo") or "")),
+            "source_url": rec.get("url") or f"https://github.com/{rec.get('repo')}/blob/{rec.get('ref')}/{rec.get('path')}",
+            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "sha256": hashlib.sha256(data).hexdigest(),
+            "repo": rec.get("repo"), "path": rec.get("path"), "ref": rec.get("ref"), "route": rec.get("route")}
+    q = out.with_name(out.name + ".fetch.json")
+    q.write_text(json.dumps(body, indent=2), encoding="utf-8")
+    return q
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -166,7 +195,8 @@ def main(argv=None) -> int:
             data, rec = get(a.repo, a.path, ref=a.ref, clone_ok=not a.no_clone)
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_bytes(data)
-            print(json.dumps({**rec, "out": a.out, "bytes": len(data)}, indent=2))
+            rec_path = write_record(Path(a.out), data, rec)
+            print(json.dumps({**rec, "out": a.out, "bytes": len(data), "record": str(rec_path)}, indent=2))
         else:
             files, rec = ls(a.repo, a.folder, ref=a.ref, clone_ok=not a.no_clone)
             print(json.dumps({"files": files, **rec}, indent=2))

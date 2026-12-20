@@ -202,12 +202,32 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
                 raise TimeError(f"the time field holds values that are not dates ({', '.join(sorted(set(texts))[:4])}); use unit auto for named periods")
             kind = "period"
             keys = [None if _isnull(v) else str(v).strip() for v in vals]
+    if order and kind != "period":
+        # 5.25.13 (run 20, issue 58-19): a service day from 05:00 to 00:30 the next night sorted 00:30 first; a time_order the layer gives
+        # is kept for times as it is for named periods, and the pages are named by their times
+        raw = {}
+        for v, k in zip(vals, keys):
+            if k is not None and not _isnull(v):
+                raw.setdefault(str(v).strip(), k)
+        lab_of = {k: re.sub(r"^(\d{1,2}:\d{2}):00$", r"\1", _label(k, kind)) for k in set(raw.values())}
+        seq = []
+        for g in [str(x).strip() for x in order]:
+            k = raw.get(g) or next((k_ for k_, lb in lab_of.items() if lb == g), None)
+            if k is not None and k not in seq:
+                seq.append(k)
+        seq += sorted(k for k in lab_of if k not in seq)
+        rank = {k: f"{i:05d}" for i, k in enumerate(seq)}
+        return Periods(keys=[None if k is None else rank[k] for k in keys], unit="period", order=[rank[k] for k in seq],
+                       labels={rank[k]: lab_of[k] for k in seq}, unreadable=sum(1 for k in keys if k is None) - (len(vals) - len(present)))
     distinct = sorted({k for k in keys if k is not None}, key=(_clock_minutes if (kind == "period" and clock) else _tod_minutes if (kind == "period" and tod) else (lambda s: _natural(s)) if kind == "period" else None))
     if order and kind == "period":
-        given = [str(x) for x in order]
+        # 5.25.13 (run 20, issue 58-19): times of day read as datetime.time ('05:00:00') matched no time_order entry written '05:00'
+        def _hm(x: str) -> str:
+            return re.sub(r"^(\d{1,2}:\d{2}):00$", r"\1", str(x).strip())
+        given = [next((d for d in distinct if d == str(x) or _hm(d) == _hm(str(x))), str(x)) for x in order]
         distinct = [g for g in given if g in distinct] + [d for d in distinct if d not in given]
         rank = {k: f"{i:05d}" for i, k in enumerate(distinct)}       # named periods sort by the given order
-        labels = {rank[k]: k for k in distinct}
+        labels = {rank[k]: _hm(k) for k in distinct}
         keys = [None if k is None else rank[k] for k in keys]
         distinct = [rank[k] for k in distinct]
         return Periods(keys=keys, unit=kind, order=distinct, labels=labels, unreadable=sum(1 for k in keys if k is None) - (len(vals) - len(present)))

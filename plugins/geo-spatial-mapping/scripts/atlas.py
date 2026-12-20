@@ -71,7 +71,7 @@ def finding(fid: str, sev: str, message: str, detail=None) -> dict:
 
 
 def slug(v) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", str(v).strip().lower()).strip("-")
+    s = re.sub(r"[^a-z0-9]+", "-", gc.ascii_fold(str(v).strip())).strip("-")
     if len(s) > 40 and s[40] != "-" and "-" in s[20:40]:
         return s[:40].rsplit("-", 1)[0]                   # 5.23.3: cut at a word, never inside one
     return s[:40].rstrip("-") or "map"
@@ -374,7 +374,8 @@ def _shared(o: dict, lay, fs: list):
                 "edges": b["x"]["edges"] + b["y"]["edges"], "decimals": max(b["x"]["decimals"], b["y"]["decimals"])}
     elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "categorical" and cls.categories:
         # 0.24.0 (TODO M7): a categorical layer shares its categories: one order and one colour each on every page, absent ones included
-        cats = [c for c in cls.categories if c != "Other"] if "Other" in cls.categories and len(cls.categories) > 1 else list(cls.categories)
+        # 5.25.13 (run 20, issue 60-31): an 'Other' the whole data needed is shared too, so every page puts the same leftovers in it
+        cats = list(cls.categories)
         return {"layer": lay.id, "categorical": {"order": cats}}
     elif o["shared_classes"]:
         fs.append(finding("MAP-ATL-006", "INFO", "no numeric classified layer, so there are no class edges to share; each map keeps the colors and legend of the MapSpec"))
@@ -574,12 +575,15 @@ def _discover_picture_time(spec_path: Path, spec: dict, ly: dict, o: dict) -> di
             d0 = _dt.date.fromisoformat(when[:10])
             extra = {"scene_date": d0.isoformat(), "scene_month": d0.strftime("%B"), "scene_year": d0.year}
         tvars[v] = {**table.get(v, {}), **extra, "period": v, "dates": dates[v]}
-    unit = "year" if all(re.fullmatch(r"\d{4}", v) for v in values) else "period"
+    unit = "year" if all(re.fullmatch(r"\d{4}", v) for v in values) else "month" if all(re.fullmatch(r"\d{4}-\d{2}", v) for v in values) else "period"
+    import timekeys as tk_
+    # 5.25.13 (run 20, issue 59-6): a band a month was titled "2025-05"; its pages are named as months are elsewhere ("May 2025")
+    labels = {v: (tk_._label(v, "month") if unit == "month" else v) for v in values}
     tiles = (spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
     return {"options": o, "layer": ly["id"], "role": "raster", "kind": "raster", "field": "dates", "values": values, "counts": {v: 1 for v in values},
             "shared": None, "findings": fs, "tiles": tiles, "base_title": text_lint.title_text(spec), "base_id": str(spec["id"]), "gdf": None,
             "picture": {"dates": {v: dates[v] for v in values}, "vars": tvars, "entry": (ly.get("source") or {}).get("id")},
-            "time": {"unit": unit, "word": unit, "labels": {v: v for v in values}, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
+            "time": {"unit": unit, "word": unit, "labels": labels, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
                      "bbox": None, "cumulative_counts": {v: i + 1 for i, v in enumerate(values)}}}
 
 
@@ -678,18 +682,23 @@ def _discover_stack_time(spec_path: Path, spec: dict, ly: dict, o: dict) -> dict
             half = map_raster.nice_round(max(abs(rng[0] - mid), abs(rng[1] - mid), 1e-9), "up")
             rng = (mid - half, mid + half)
         else:
+            if r.get("vmin") is None and 0.0 <= rng[0] < 0.01 * (rng[1] - rng[0]):
+                rng = (0.0, rng[1])               # 5.25.13 (run 20, issue 59-7): the key read "0.038 or less" for a rain stretch from 0 to 630
             rng = (rng[0] if r.get("vmin") is not None else map_raster.nice_round(rng[0], "down"),
                    rng[1] if r.get("vmax") is not None else map_raster.nice_round(rng[1], "nearest"))
         fs.append(finding("MAP-ATL-009", "INFO", f"every page of {path.name} is coloured on one stretch, {rng[0]:.4g} to {rng[1]:.4g} (the bands' 2nd to 98th "
                                                  "percentile; raster.vmin and vmax set it)"))
-    unit = "year" if all(re.fullmatch(r"\d{4}", v) for v in values) else "period"
+    unit = "year" if all(re.fullmatch(r"\d{4}", v) for v in values) else "month" if all(re.fullmatch(r"\d{4}-\d{2}", v) for v in values) else "period"
+    import timekeys as tk_
+    # 5.25.13 (run 20, issue 59-6): a band a month was titled "2025-05"; its pages are named as months are elsewhere ("May 2025")
+    labels = {v: (tk_._label(v, "month") if unit == "month" else v) for v in values}
     tiles = (spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
     return {"options": o, "layer": ly["id"], "role": "raster", "kind": "raster", "field": "band", "values": values, "counts": {v: 1 for v in values},
             "shared": None, "findings": fs, "tiles": tiles, "base_id": str(spec["id"]), "gdf": None,
             # the page adds its period under the title; a {period} the title holds is not left in it as written
             "base_title": re.sub(r"\s*\{(period|band)(:[^}]*)?\}", "", text_lint.title_text(spec)).strip(),
-            "stack": {"bands": {v: band_of[v] for v in values}, "range": rng, "file": path.name},
-            "time": {"unit": unit, "word": unit, "labels": {v: v for v in values}, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
+            "stack": {"bands": {v: band_of[v] for v in values}, "range": rng, "file": path.name, "path": str(path)},
+            "time": {"unit": unit, "word": unit, "labels": labels, "at": {v: [v] for v in values}, "upto": {v: values[:i + 1] for i, v in enumerate(values)},
                      "bbox": None, "cumulative_counts": {v: i + 1 for i, v in enumerate(values)}}}
 
 
@@ -957,7 +966,9 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             with_filter(ly, tm_["at"][v])
             _apply_shared(ly, disc["shared"])
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
-            s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 5)}
+            # 5.25.13 (run 20, issue 58-25): fit_data off, or a map whose region is a named place was framed again on each period's own data
+            # (the 00:30 page of a reach-by-hour atlas zoomed to a 2 km circle while the others showed 40 km)
+            s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 5), "fit_data": False}
         if tm_.get("crs"):
             # 5.25.12 (run 19, issue 55-42): the projection was chosen again for each period's data; when 2015's coverage reached Alaska the
             # national projection gave way to a centred one and the camera jumped. Every period keeps the whole job's projection
@@ -1206,6 +1217,12 @@ def contact_sheet(results: list[dict], disc: dict) -> tuple[str | None, list[dic
         if size > best[2]:
             best = (c, r_, size)
     sheet_d["arrangement"].update(columns=best[0], rows=best[1])
+    if disc.get("stack"):
+        bars = stack_means(ok, disc)
+        if bars:
+            lt = next((str((ly.get("legend") or {}).get("title") or "") for ly in p0.spec.get("layers") or [] if ly.get("id") == disc.get("layer")), "")
+            um = re.search(r"\(([^()]+)\)\s*$", lt)
+            sheet_d["band_chart"] = {"title": "Average over the cells with data" + (f" ({um.group(1)})" if um else ""), "bars": bars}
     try:
         comp = sh.compose(sheet_d, [{"plan": p, "caption": str(r["value"])} for p, r in zip(plans, ok)], tpl, contact=True)
     except sh.SheetError as ex:
@@ -1216,6 +1233,40 @@ def contact_sheet(results: list[dict], disc: dict) -> tuple[str | None, list[dic
     _LAST_RUN["contact"] = {"svg": comp["svg"], "plan": p0, "title": f"{disc.get('base_title') or ''}: contact sheet",
                             "alt": sh.sheet_alt([str(r["value"]) for r in ok]) if hasattr(sh, "sheet_alt") else ""}
     return comp["svg"], fs
+
+
+def stack_means(ok: list[dict], disc: dict) -> list[list] | None:
+    """5.25.13 (run 20, issue 59-9): each page's band averaged over its cells with data, for the contact sheet's chart; month pages are named
+    by the month's short name (May), others by their page name. None when the file cannot be read."""
+    import numpy as np
+    import raster_io
+    st = disc["stack"]
+    path = st.get("path")
+    if not path or not Path(path).exists():
+        return None
+    rio = raster_io._rasterio()
+    out = []
+    try:
+        with rio.open(path) as ds:
+            for r in ok:
+                v = str(r["value"])
+                if v not in st["bands"]:          # a page's value can come back as its label (May 2025)
+                    v = next((k for k, lab in ((disc.get("time") or {}).get("labels") or {}).items() if lab == v), v)
+                b = st["bands"].get(v)
+                if b is None:
+                    continue
+                a = ds.read(int(b), masked=True)
+                arr = np.asarray(a.compressed() if hasattr(a, "compressed") else a, float)
+                arr = arr[np.isfinite(arr)]
+                if not arr.size:
+                    continue
+                lab = (disc.get("time") or {}).get("labels", {}).get(v, v)
+                if (disc.get("time") or {}).get("unit") == "month":
+                    lab = str(lab).split()[0][:3]
+                out.append([lab, round(float(arr.mean()), 1)])
+    except Exception:  # noqa: BLE001 - the chart is an addition; a file that cannot be read leaves it out
+        return None
+    return out or None
 
 
 def lo_apply(plan):
@@ -1444,10 +1495,11 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
             fs.append(g)
         ok = not res["blocked"]
         results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit"),
-                        **page_record(res)})
+                        "legend_place": (res.get("report") or {}).get("legend_place"), **page_record(res)})
     if pre and results:
         results[0]["findings"] = pre + results[0]["findings"]
     out = share_fit(results, work, fmts, brand=brand, template=template)
+    out = share_legend(out, work, fmts, brand=brand, template=template)
     nodata_note(out, disc)
     # 5.24.0 (spec one-contract W1; audits RM-01, RM-16, PS-21): the pages of this run, for the atlas's own record (atlas.build reads them
     # after the pipeline returns; the pipeline's stages call this module, so the run is kept here and not in the pipeline's context)
@@ -1516,6 +1568,59 @@ def share_fit(results: list[dict], work: Path, fmts: list[str], *, brand=None, t
         out.append({**r, "ok": not res["blocked"], "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"],
                     "fit": (res.get("report") or {}).get("fit"), **page_record(res)})
     return out
+
+
+def _rebuild_page(r: dict, work: Path, fmts: list[str], edit, *, brand=None, template=None) -> dict | None:
+    """One page built again after `edit(spec)` changed its MapSpec. -> the page's new result, or None when its plan failed."""
+    import build_map as bm
+    import map_plan as mp
+    import yaml
+    spec = gc.load_mapspec(Path(r["spec"]))
+    edit(spec)
+    Path(r["spec"]).write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    try:
+        res = bm.build(r["spec"], str(work / "maps" / r["slug"]), fmts, brand=brand, template=template, strict=False, keep=True)
+    except mp.PlanError:
+        return None
+    obj = res.pop("_objects", None)
+    fs = [dict(f, message=f"[{r['value']}] {f['message']}") for f in res["findings"]]
+    return {**r, "ok": not res["blocked"], "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"],
+            "fit": (res.get("report") or {}).get("fit"), "legend_place": (res.get("report") or {}).get("legend_place"), **page_record(res)}
+
+
+def share_legend(results: list[dict], work: Path, fmts: list[str], *, brand=None, template=None) -> list[dict]:
+    """5.25.13 (run 20, issue 60-39): a page whose legend would hide a whole part of its data moves the legend to a free corner, so the key of
+    a realms atlas sat in three corners on six pages and jumped about in its timelapse. When the pages' corners differ, every page takes one
+    corner: the corner a moved page chose, tried in order of use, kept when it hides no part of any page; otherwise each page keeps its own."""
+    places = [(r, r.get("legend_place")) for r in results if r.get("ok") and r.get("legend_place")]
+    corners = {p["corner"] for _, p in places}
+    if len(places) < 2 or len(corners) < 2:
+        return results
+    moved = [p["corner"] for _, p in places if p.get("moved")]
+    order = sorted(set(moved), key=lambda c: (-moved.count(c), moved.index(c)))
+    for cand in order:
+        trial, bad = [], False
+        for r in results:
+            lp = r.get("legend_place")
+            if not r.get("ok") or not lp or lp["corner"] == cand:
+                trial.append(r)
+                continue
+
+            def _set(spec, c=cand):
+                spec.setdefault("extent", {})["fit_legend_corner"] = c
+            nr = _rebuild_page(r, work, fmts, _set, brand=brand, template=template)
+            if nr is None or not nr.get("legend_place") or nr["legend_place"].get("hides") or nr["legend_place"]["corner"] != cand:
+                bad = True
+                break
+            trial.append(nr)
+        if not bad:
+            return trial
+    for r in results:                                  # no one corner suits every page: each page keeps its own, written back as built
+        def _unset(spec):
+            (spec.get("extent") or {}).pop("fit_legend_corner", None)
+        if (gc.load_mapspec(Path(r["spec"])).get("extent") or {}).get("fit_legend_corner"):
+            _rebuild_page(r, work, fmts, _unset, brand=brand, template=template)
+    return results
 
 
 # ---------------------------------------------------------------------------------------------------------------- the atlas as one deliverable (5.24.0)

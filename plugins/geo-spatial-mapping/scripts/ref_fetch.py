@@ -1479,8 +1479,12 @@ def main(argv=None) -> int:
     with cr.value_scope() as vs:
         try:
             if a.op == "status":
-                tag = "-".join(x for x in (a.level, a.variant) if x) or None
-                p = cached_path(e, tag)
+                # 5.25.13 (run 20, issue 59-11): status joined level then variant as typed ("adm1-BGD") while fetch keeps the file as
+                # "bgd-adm1", so a fetched file was reported as not cached; the variant is put the way fetch puts it
+                v_, l_ = normalise_variant(e, a.variant, a.level)
+                tags = [t for t in dict.fromkeys(("-".join(x for x in (str(v_).lower() if v_ else None, l_) if x) or None, str(v_).lower() if v_ else None,
+                                                  v_, "-".join(x for x in (a.level, a.variant) if x) or None)) if t] or [None]
+                p = next((q for q in (cached_path(e, t) for t in tags) if q), None)
                 print(json.dumps({"id": a.id, "cached": bool(p), "path": str(p) if p else None}, indent=2))
                 return gc.EXIT_OK
             if a.op == "read":
@@ -1496,8 +1500,11 @@ def main(argv=None) -> int:
                 return gc.EXIT_OK
             unused = [f"--{k}" for k in ("bbox", "out", "layer", "placetype") if getattr(a, k, None)]
             if a.op == "fetch" and unused:
+                # 5.25.13 (run 20, issue 59-11): the hint left out read's FILE, so following it failed ("read needs the file you supplied")
                 print(f"ref_fetch: {', '.join(unused)} {'is' if len(unused) == 1 else 'are'} for read; fetch puts the whole file in the cache. "
-                      f"Then cut it: ref_fetch.py read {a.id} {' '.join(u + '=...' for u in unused)}", file=sys.stderr)
+                      f"Then cut it: ref_fetch.py read {a.id} <the cached file, from ref_fetch.py status {a.id}"
+                      f"{' --variant ' + a.variant if a.variant else ''}{' --level ' + a.level if a.level else ''}> "
+                      f"{' '.join(u + '=...' for u in unused)}", file=sys.stderr)
             print(json.dumps(vs.clean(fetch_entry(a.id, a.variant, a.level, a.refresh, store=store)), indent=2, default=str))
             return gc.EXIT_OK
         except FetchError as ex:

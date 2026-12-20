@@ -1,0 +1,118 @@
+id: ref.infrastructure.world.road.overture
+type: infrastructure
+rev: 1
+status: active
+title: Overture Maps transportation segments (roads and rail)
+summary: Worldwide road, path and rail centrelines with their class (motorway to footway, standard gauge, tram) and names, from the Overture
+  transportation theme (GeoParquet on S3), read for the map's window; the cloud workspace reaches it when Overpass does not answer.
+tags:
+  geography:
+  - world
+  level:
+  - line
+  domain:
+  - transport
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - engineering-grade
+  - site-precision
+  - legal-boundary
+  scale:
+  - local
+  - site
+  detail:
+  - detailed
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - monthly
+  tier:
+  - T2
+  license_class:
+  - share-alike
+  quality:
+  - community
+use_when:
+- Streets and roads by class under a city or site map (arterials, local streets, paths), read for the map's bbox only; filter subtype road (or rail).
+- A city-scale road network from the cloud workspace when Overpass and Geofabrik cannot be reached (run 20, item 58).
+avoid_when:
+- 'A national or larger extent: a window wider than 0.6 degrees is refused; use the Natural Earth roads (ref.infrastructure.world.road.ne10) there.'
+- 'The derived database is redistributed without the ODbL terms: the transportation theme carries ODbL because it includes OpenStreetMap.'
+distinct_from:
+- id: ref.infrastructure.world.road.ne10
+  why: major roads only, for small scales
+- id: ref.public-service.world.osm.overpass
+  why: OpenStreetMap queried live by tag; not reachable from every workspace
+crs: EPSG:4326
+delivery:
+  mode: fetch
+  format: GeoParquet (S3), read for the map's window by HTTPS range request
+  geometry: line
+  window:
+    reader: overture
+    theme: transportation
+    type: segment
+    release: 2026-11-18.0
+    cap_mb: 400
+    max_span_deg: 0.6
+  note: 'Overture publishes each release as GeoParquet on S3: s3://overturemaps-us-west-2/release/<release>/theme=transportation/type=segment/*.parquet
+    (128 files). overture_io.py read --release 2026-11-18.0 --theme transportation --type segment --bbox=W,S,E,N --out F.parquet read central Zürich
+    (8.53,47.37 to 8.55,47.385) on 2026-12-20: 4,323 segments (3,973 road, 346 rail, 4 water), classes footway, steps, service, residential, tertiary,
+    standard_gauge, tram. Filter subtype for roads or rail; class orders them.'
+  columns:
+  - id
+  - geometry
+  - subtype
+  - class
+  - name
+source:
+  publisher: Overture Maps Foundation
+  product: Overture transportation theme (segment), release 2026-11-18.0
+  url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/&delimiter=/
+url_verified_on: '2026-12-20'
+vintage:
+  current: 2026-11-18.0
+  cadence: monthly
+license:
+  class: share-alike
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+  attribution_text: © Overture Maps Foundation; © OpenStreetMap contributors (ODbL 1.0).
+  note: The transportation theme is ODbL 1.0 because it is built from OpenStreetMap (docs.overturemaps.org attribution page, as recorded for the buildings
+    theme on 2026-11-04).
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-20'
+  verify_by: '2027-06-20'
+  check:
+    kind: http_get
+    url: https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/&delimiter=/
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2026-12-20'
+    note: 'Run 20 (issue 58-8): added so the roads need has a source a cloud workspace reads at city scale; window read verified for central Zürich.'
+attribution:
+  corner: © Overture Maps Foundation
+  links:
+  - text: © Overture Maps Foundation
+    href: https://docs.overturemaps.org/attribution/
+  full: © Overture Maps Foundation; © OpenStreetMap contributors (ODbL 1.0).
+  required_on_map: true
+  collapse: after_interaction
+  extra:
+  - corner: © OpenStreetMap contributors
+    links:
+    - text: © OpenStreetMap contributors
+      href: https://www.openstreetmap.org/copyright
+    required_on_map: true
+    collapse: after_interaction
+    short: © OSM
+    export:
+      text: © OpenStreetMap contributors (openstreetmap.org/copyright)
+  terms_read: '2026-11-09'

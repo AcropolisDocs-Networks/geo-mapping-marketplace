@@ -71,7 +71,7 @@ def now() -> str:
 
 
 def slug(text: str, n: int = 48) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+    s = re.sub(r"[^a-z0-9]+", "-", gc.ascii_fold(text)).strip("-")
     if len(s) > n and s[n] != "-" and "-" in s[n // 2:n]:
         # 5.23.3 (run day 9, item 26): cut at a word, never inside one ("the-ottoman-tide-across-the-mediterranea")
         return s[:n].rsplit("-", 1)[0] or "map"
@@ -294,7 +294,14 @@ def where(computer: str | None = None) -> dict:
     cloud = pl in CLOUD_PLACES
     cannot = []
     if cloud:
-        cannot = ["OpenStreetMap by query (Overpass, ohsome)", "any source that needs one of the person's keys (NASA Earthdata, OpenCelliD, openrouteservice, a tile provider)",
+        # 5.25.13 (run 20, issue 58-2): Overpass was listed as out of reach without asking; overpass-api.de answered from this workspace.
+        # The host is tried once (a few seconds, never under tests) and the clause is kept only when it does not answer
+        try:
+            import themes
+            osm_off = themes.cloud_unreachable("overpass-api.de", untried=True)
+        except Exception:  # noqa: BLE001
+            osm_off = True
+        cannot = (["OpenStreetMap by query (Overpass, ohsome)"] if osm_off else []) + ["any source that needs one of the person's keys (NASA Earthdata, OpenCelliD, openrouteservice, a tile provider)",
                   "the person's own files, until they are attached or their folder is connected"]
     line = {"cloud": "the cloud workspace", "cowork-vm": "the session's own machine beside the connected folders"}.get(pl, "the person's own computer" if pl.startswith("host") else pl)
     return {"place": pl, "says": line, "computer": computer, "cloud": cloud, "cannot_reach": cannot}
@@ -1293,13 +1300,19 @@ def derived_source(label: str, sources) -> str:
             k = re.sub(r"\s*\([^()]*\)\s*$", "", part).strip().lower().rstrip(".")
             if not part or part in firsts:
                 continue
-            same = next((i for i, k0 in enumerate(keys) if k0 == k), None)
+            # 5.25.13 (run 20, issue 60-30): "OpenHistoricalMap" and "OpenHistoricalMap: OpenHistoricalMap administrative boundaries as of a
+            # date" (the record's publisher and the library entry's credit) are one source too: a part that is the other's publisher before ':'
+            same = next((i for i, k0 in enumerate(keys) if k0 == k or k.split(":", 1)[0].strip() == k0 or k0.split(":", 1)[0].strip() == k), None)
             if same is not None:
                 if len(part) > len(firsts[same]):
                     firsts[same] = part                  # the fuller wording is kept
                 continue
             firsts.append(part)
             keys.append(k)
+    if label == "append" and len(firsts) == 1:
+        # 5.25.13 (run 20, issue 58-21): files of one source put together are that source; "Derived (append) from Transit times from the
+        # agency's GTFS feed" kept the feed's own credit beside it, so the note named the feed twice
+        return firsts[0]
     return f"Derived ({label}) from " + " and ".join(firsts) if firsts else f"Derived ({label})"
 
 
@@ -2032,6 +2045,8 @@ def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, so
         # 5.23.2 (run day 9, item 26): the entry's own credit goes with the file, so the terms register finds the wording it asks
         # for ("attribution: person to confirm" on historical-basemaps although the entry states it)
         att = terms.get("attribution") or rec.get("attribution")
+        if str(rec.get("attribution") or "").lower().startswith("contains modified"):
+            att = rec["attribution"]          # 5.25.13 (run 20, issue 59-5): a modified product says so, as its licence asks
         if att:
             prov["attribution"] = str(att)
     if ent is not None:
@@ -2299,7 +2314,8 @@ def cmd_data(a) -> int:
         att_ = parent_attributions(parents, ents_)
         if att_:
             prov["attribution"] = att_
-        item = {"name": name, "door": "op", "op": a.do, "params": params, "inputs": [str(Path(a.src).resolve())] + ([str(Path(a.other).resolve())] if a.other else []),
+        item = {"name": name, "door": "op", "op": a.do, "params": params, "inputs": [str(Path(a.src).resolve())] + ([str(Path(a.other).resolve())] if a.other else [])
+                + [str(Path(x).resolve()) for x in app_in],     # 5.25.13 (run 20, issue 58-20): append's files are replaced too
                 "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size if p.is_file() else 0, "kind": _kind_of_file(p),
                 "provenance": prov, "report": {k: rep.get(k) for k in ("features_in", "features_out", "notes") if k in rep},
                 "at": now()}
@@ -2426,7 +2442,11 @@ def cmd_data(a) -> int:
             items.append({"name": f"{name}-{slug(p.stem, 20)}", **common, "path": str(p.resolve()), "sha256": sha256(p), "bytes": p.stat().st_size, "kind": None,
                           "sidecar": True, "draw": False, "provenance": {"source": s_src, "license": s_lic, "retrieved_at": dt.date.today().isoformat(),
                                                                          "ops": [dict(step_op)]}, "at": now()})
-        job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}] + items
+        # 5.25.13 (run 20, issue 59-12): a step run again with one more output was named differently (division-rain, then
+        # division-rain-division-rain) and its first file was drawn twice; an earlier run of the same step that wrote a file it writes again is replaced
+        new_paths = {i["path"] for i in items}
+        job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}
+                       and not (d.get("door") == "registered step" and (d.get("step_name") or d.get("step")) == name and d.get("path") in new_paths)] + items
         said += refresh_derived(job)
         log(job, "data", f"registered step {name}", libraries=libs, outputs=len(outs), sidecars=sum(1 for i in items if i.get("sidecar")))
         save(job)
@@ -2786,6 +2806,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
     no_value_choropleth(job, layers)
+    isochrone_layers(job, layers, spec_dir)
+    holder_categories(job, layers, spec_dir)
     text_categories(job, layers, spec_dir)
     for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
         log(job, "compose", x)
@@ -2829,6 +2851,152 @@ def _message_names(job: dict, n: dict) -> bool:
 
 
 TEXT_CLASSES_MAX = 12
+
+
+HOLDER_TOOLS = ("hist_fetch",)
+
+
+ISO_MODE_WORDS = {"walk": "Walk", "foot": "Walk", "pedestrian": "Walk", "bike": "Bike", "bicycle": "Bike", "cycle": "Bike",
+                  "transit": "Public transport", "public_transport": "Public transport", "car": "Car", "drive": "Car", "auto": "Car"}
+ISO_OPACITY = 0.4            # 5.25.13 (run 20, 58-10): each mode's reach, see-through so the others show under it
+ISO_OPACITY_STEPS = (0.4, 0.45, 0.5, 0.55, 0.6)
+ISO_MODES_APART_DE = 16.0    # two modes' see-through fills at least this far apart (MAP-CART-016 asks 15)
+
+
+def _iso_file(ly: dict, spec_dir: Path):
+    src = ly.get("source") or {}
+    if ly.get("role") not in ("polygons", None) or src.get("type") != "file" or not src.get("path"):
+        return None
+    p = Path(src["path"])
+    p = p if p.is_absolute() else (spec_dir / p)
+    try:
+        import geopandas as gpd
+        g = gpd.read_file(p, layer=src.get("layer")) if src.get("layer") else gpd.read_file(p)
+    except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+        return None
+    if not {"minutes", "band"} <= set(g.columns) or not len(g) or g.crs is None:
+        return None
+    return g
+
+
+def _iso_fills(n: int) -> tuple[list[str], float]:
+    """The brand's categorical and status tokens for n modes, and the see-through opacity they are drawn at: the set whose mixes over the
+    land stand furthest from each other under colour-vision simulation (MAP-CART-016's test) and from the water (58-14), at the lowest
+    opacity from ISO_OPACITY up that keeps them ISO_MODES_APART_DE apart. Token names; with no edition tokens, the first n at ISO_OPACITY."""
+    import itertools
+    try:
+        import colorlib as cl
+        import style_dict as sd
+        t = sd.brand_tokens() or {}
+        land, water = t.get("land"), t.get("water")
+        cand = [(f"@brand.categorical.{i}", c) for i, c in enumerate(t.get("categorical") or [])]
+        cand += [(f"@brand.status.{k}", c) for k, c in (t.get("status") or {}).items() if isinstance(c, str)]
+        if not (len(cand) >= n and land and water) or n > 5:
+            raise ValueError("no tokens")
+        best: tuple = (-1.0, [], ISO_OPACITY)
+        for op in ISO_OPACITY_STEPS:
+            for combo in itertools.combinations(cand, n):
+                mixed = [cl.mix(land, c, op) for _n, c in combo]
+                apart = min([cl.cvd_min_delta_e(x, y) for x, y in itertools.combinations(mixed, 2)] + [cl.delta_e(x, water) for x in mixed])
+                if apart > best[0]:
+                    best = (apart, [nm for nm, _c in combo], op)
+            if best[0] >= ISO_MODES_APART_DE:
+                break
+        return best[1], best[2]
+    except Exception:  # noqa: BLE001
+        return [f"@brand.categorical.{i}" for i in range(n)], ISO_OPACITY
+
+
+def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """5.25.13 (run 20, issues 58-10, 58-11, 58-16): an access map of three modes' isochrones (walk, bike and public transport, each in
+    10, 20 and 30 minute bands) was composed as unfilled outlines, one key row per layer, the walk drawn under the larger areas; it took hand
+    set symbols. Layers of isochrone.py's bands (columns minutes and band) are now drawn largest reach first (smaller areas on top). One such
+    layer is classed by its bands in order. Several are compared: each mode filled in its own brand colour, see-through, its band edges
+    drawn in the same colour, and the key says how the overlaps read. A layer the person styled (classification, value_field or a fill)
+    keeps its own drawing; only the order is set."""
+    iso = []
+    for i, ly in enumerate(layers):
+        g = _iso_file(ly, spec_dir)
+        if g is not None:
+            try:
+                area = float(g.to_crs(6933).geometry.area.sum())
+            except Exception:  # noqa: BLE001
+                area = 0.0
+            iso.append((i, ly, g, area))
+    if not iso:
+        return
+    slots = [i for i, *_ in iso]
+    by_area = sorted(iso, key=lambda x: -x[3])
+    if [x[1]["id"] for x in by_area] != [x[1]["id"] for x in iso]:
+        for slot, x in zip(slots, by_area, strict=True):
+            layers[slot] = x[1]
+        log(job, "compose", "isochrone layers drawn largest reach first, so the smaller areas lie on top: " + ", ".join(x[1]["id"] for x in by_area))
+    styled = lambda ly: ly.get("classification") or ly.get("value_field") or (ly.get("symbol") or {}).get("fill")  # noqa: E731
+    step = lambda g: (sorted({float(m) for m in g["minutes"]}) or [0.0])  # noqa: E731
+    if len(by_area) == 1:
+        _, ly, g, _a = by_area[0]
+        if styled(ly) or g["band"].nunique() < 2:
+            return
+        order = list(dict.fromkeys(g.sort_values("band_index")["band"] if "band_index" in g.columns else g.sort_values("minutes")["band"]))
+        ly.update(value_field="band", classification={"method": "categorical", "order": [str(x) for x in order], "ordered": True},
+                  why="compose: travel-time bands are ordered classes, nearest to farthest")
+        mode = ISO_MODE_WORDS.get(str(g["mode"].iloc[0]).lower(), "") if "mode" in g.columns else ""
+        ly.setdefault("legend", {}).setdefault("title", f"{mode + ' time' if mode else 'Travel time'} (min)")
+        log(job, "compose", f"layer {ly['id']}: travel-time bands as ordered classes ({len(order)})")
+        return
+    fills, op = _iso_fills(len(by_area))
+    keyed = []
+    for (_, ly, g, _a), fill in zip(by_area, fills, strict=True):
+        if styled(ly):
+            continue
+        mins = step(g)
+        mode = ISO_MODE_WORDS.get(str(g["mode"].iloc[0]).lower(), str(g["mode"].iloc[0]).replace("_", " ").capitalize()) if "mode" in g.columns else str(ly["id"])
+        ly["symbol"] = {"fill": fill, "opacity": op, "stroke": fill, "stroke_width": 0.6}
+        ly.setdefault("legend", {}).setdefault("title", f"{mode}, within {mins[-1]:g} min")
+        ly["emphasis"] = "primary"
+        ly["why"] = "compose: modes compared as equals, each its own brand colour, see-through over the others"
+        keyed.append((ly, mins))
+    if keyed:
+        top, mins = keyed[-1]
+        gap = mins[1] - mins[0] if len(mins) > 1 else None
+        top["legend"].setdefault("note", "Smaller areas are drawn over larger ones; where they overlap, their colours mix"
+                                 + (f"; lines inside an area mark each {gap:g} minutes" if gap else ""))
+        log(job, "compose", f"{len(keyed)} isochrone layers compared: one brand colour each at {op:g}, band edges as lines, "
+                            "a key note on the overlaps")
+
+
+def holder_categories(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """5.25.13 (run 20, issue 60-8): a map of who held which ground (the reference intent's 'one colour per holder') drew the realms
+    hist_fetch brought as unfilled outlines with one key row; a historical realms layer with no value of its own is drawn by its holder's
+    name (name_en when the file has it, else name), one colour per realm, beside any other layer."""
+    if str((job.get("brief") or {}).get("intent") or "") not in ("reference", "explore", "story"):
+        return
+    tool_of = {str(d.get("name") or "").replace("-", "_"): str(d.get("tool") or "") for d in job.get("data") or []}
+    for ly in layers:
+        if ly.get("role") not in ("polygons", "choropleth") or ly.get("value_field") or ly.get("join") or ly.get("classification"):
+            continue
+        if tool_of.get(str(ly.get("id"))) not in HOLDER_TOOLS:
+            continue
+        src = ly.get("source") or {}
+        if src.get("type") != "file" or not src.get("path"):
+            continue
+        p = Path(src["path"])
+        p = p if p.is_absolute() else (spec_dir / p)
+        try:
+            import geopandas as gpd
+            g = gpd.read_file(p, layer=src.get("layer")) if src.get("layer") else gpd.read_file(p)
+        except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+            continue
+        col = next((c for c in ("name_en", "name") if c in g.columns and g[c].notna().any()), None)
+        if col is None:
+            continue
+        k = g[col].dropna().astype(str).str.strip().nunique()
+        if not 2 <= k <= TEXT_CLASSES_MAX:
+            continue
+        order = list(g[col].dropna().astype(str).str.strip().value_counts().index)
+        ly.update(value_field=col, classification={"method": "categorical", "order": order},
+                  why=f"compose: one colour per holder, from {col} ({k} realms)")
+        log(job, "compose", f"layer {ly['id']}: one colour per holder, by {col} ({k} realms)")
 
 
 def text_categories(job: dict, layers: list[dict], spec_dir: Path) -> None:
@@ -3786,7 +3954,11 @@ def cmd_set(a) -> int:
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
         if a.layer and key == "value_field" and str(target.get("why") or "").startswith("compose: the one text column") \
-                and val != target.get("value_field"):
+                and val != target.get("value_field") \
+                and "classification" not in ((job.get("layer_sets") or {}).get(a.layer) or {}) \
+                and (target.get("classification") or {}).get("field") in (None, target.get("value_field")):
+            # 5.25.13 (run 20, issue 60-32): a classification set by hand on another field was dropped with compose's, and the atlas pages
+            # drew the realms as bare outlines; only compose's own classes of the old column go
             target.pop("classification", None)            # 5.25.6: compose's text classes go with the text column they were read from
             target.pop("why", None)
             L.append(f"  {a.layer}: the categories compose read from {target.get('value_field')} were taken out with it")
@@ -5106,6 +5278,15 @@ def _graded_build(job: dict, of: str | None = None) -> tuple[int | None, dict | 
     return None, None, f"--of takes a kind ({', '.join(MADE_KINDS[:4])}, ...) or a file of the job; '{of}' is neither"
 
 
+def _of_picture(of: str | None) -> Path | None:
+    """5.25.13 (run 20, issue 59-10): `--of FILE` naming a picture of a build (an atlas's contact sheet) graded the build's main file (the
+    atlas's pages) instead; the picture named is what is graded. None when `of` is a kind or not a picture."""
+    if not of or of in MADE_KINDS or of in BUILD_KINDS:
+        return None
+    p = Path(of).expanduser()
+    return p.resolve() if p.is_file() and p.suffix.lower() in (".png", ".svg", ".pdf") else None
+
+
 def _gate_files(job: dict, of: str | None = None) -> tuple[list[str], str | None, int | None]:
     """The files the gate is handed for the build being graded, their hash and the build's index (a gate run belongs to one picture and one
     build). 5.21.7: a page (.html) is graded from its default views. 5.24.0 (spec one-contract W2; audit RUB-01, RM-13, REC-03, REC-05): by kind,
@@ -5114,8 +5295,15 @@ def _gate_files(job: dict, of: str | None = None) -> tuple[list[str], str | None
     idx, b, _why = _graded_build(job, of)
     if b is None:
         return [], None, None
-    fs = _gate_pick(str(b.get("kind") or "map"), b.get("files") or [], b.get("stem"))
+    pic = _of_picture(of)
+    fs = _picture_files(pic) if pic else _gate_pick(str(b.get("kind") or "map"), b.get("files") or [], b.get("stem"))
     return fs, _files_sha(fs), idx
+
+
+def _picture_files(pic: Path) -> list[str]:
+    """The picture named by --of, with its SVG beside it when it is a PNG (the readings measure the SVG)."""
+    svg = pic.with_suffix(".svg")
+    return [str(pic)] + ([str(svg)] if pic.suffix.lower() == ".png" and svg.is_file() else [])
 
 
 def _gate_pick(kind: str, files: list, stem: str | None) -> list[str]:
@@ -5149,6 +5337,9 @@ def _gate_pick(kind: str, files: list, stem: str | None) -> list[str]:
             # 5.25.7 (run 16, item 48.23): a video made only as a draft could never be graded (every *_draft file was passed over); with no
             # final cut, the draft is what is graded, and the grade says so
             vids = vids or [f for f in fs if f.suffix.lower() in deliver.VIDEO_EXT and not f.stem.endswith("_web")]
+            # 5.25.13 (run 20, issue 58-24): a time-lapse made in two shapes was graded from its square cut (the first file found); the
+            # landscape cut (the brief's slide) is the deliverable, the square one its social copy
+            vids = sorted(vids, key=lambda f: (0 if re.search(r"_(slide|landscape|16x9)_", f.stem) else 1 if "square" not in f.stem else 2, f.name))
             vid = next((f for f in vids if f.suffix.lower() == ".mp4"), None) or next(iter(vids), None)
             if vid is not None:
                 return [str(vid)]
@@ -5294,8 +5485,9 @@ def cmd_grade(a) -> int:
     of = getattr(a, "of", None)
     idx, b, why_none = _graded_build(job, of)
     kind = str((b or {}).get("kind") or (of if of in MADE_KINDS or of in BUILD_KINDS else None) or build_kind(job))
-    main = b is None and not of or (b is not None and _is_main(b))
-    key = None if main else (_q_key(b) or f"{kind}:")
+    pic = _of_picture(of)
+    main = (b is None and not of or (b is not None and _is_main(b))) and pic is None
+    key = None if main else (f"{kind}:{pic.stem}" if pic is not None else (_q_key(b) or f"{kind}:"))
     q = _q(job, key)
     if key:
         q.update(kind=kind, stem=(b or {}).get("stem"))
@@ -5319,7 +5511,7 @@ def cmd_grade(a) -> int:
     gs = _stage(kind, "grade")
     if isinstance(gs, dict) and "na" in gs:
         raise JobError(f"{_a(kind_words(kind))} is not graded ({gs['na']}); gmap.py grade --of {of or kind} --none --why agent records that it was not")
-    files = _gate_pick(kind, b.get("files") or [], b.get("stem"))
+    files = _picture_files(pic) if pic is not None else _gate_pick(kind, b.get("files") or [], b.get("stem"))
     if not files:
         fr = ", ".join(str(x) for x in (gs or {}).get("from") or []) if isinstance(gs, dict) else "pictures"
         raise JobError(f"the gate cannot read any file of this {kind_words(kind)} ({', '.join(Path(str(f)).name for f in (b.get('files') or [])[:4])}; it "
@@ -5339,7 +5531,7 @@ def cmd_grade(a) -> int:
         except (TypeError, ValueError):
             kw = {}
         try:
-            g = me.gate_start(job["id"] if main else f"{job['id']}-{kind}", files, len(q["runs"]) + 1, **kw)
+            g = me.gate_start(job["id"] if main else f"{job['id']}-{kind}" + (f"-{pic.stem}" if pic is not None else ""), files, len(q["runs"]) + 1, **kw)
         except Exception as ex:  # noqa: BLE001 - the evaluator's own refusal (MAP-EVAL-009: no Chromium) is the answer; anything else is raised
             if getattr(ex, "fid", None) != "MAP-EVAL-009":
                 raise
@@ -5560,7 +5752,10 @@ def road_of(job: dict) -> dict:
             "readings_partial": (printed.get("readings") or {}).get("partial"),
             "changed_since_compose": len(printed.get("changed_since_compose") or []),
             # 5.20.0 (the quality contract): first-run and shipped numbers, the repairs and why the loop stopped
-            "quality": quality}
+            "quality": quality,
+            # 5.25.13 (run 20, issue 59-15): a job whose atlas was handed over as its contact sheet or its time-lapse read "not graded yet"
+            # though that deliverable was graded; the other graded deliverables are named on the quality line
+            "graded_other": {k: v["shipped"] for k, v in (job.get("quality_of") or {}).items() if isinstance(v, dict) and v.get("shipped")}}
     # 5.24.0 (audit RUB-13): a file layer the MapSpec names by hand, with no data record, came in outside the door: "N of N" counts it
     try:
         spec_ = gc.load_mapspec(Path(job["spec"])) if job.get("spec") and Path(job["spec"]).is_file() else {}
@@ -5622,6 +5817,9 @@ def road_lines(r: dict) -> list[str]:
             L.append("  note: that grade was of an earlier build; this one is not graded yet (gmap.py grade)")
     elif q.get("stop"):
         L.append(f"  quality: {q['stop']}")
+    elif r.get("graded_other"):
+        L.append("  quality: the main build is not graded itself; graded from it: " + "; ".join(
+            f"{k.rstrip(':')} {v.get('effectiveness')} / {v.get('craft')}" for k, v in r["graded_other"].items()))
     else:
         L.append("  quality: not graded yet (gmap.py grade)")
     # 5.24.0 (spec one-contract W2; audit RM-15, REC-04, REC-10): each deliverable made from the map, with its kind, files, checks and grade

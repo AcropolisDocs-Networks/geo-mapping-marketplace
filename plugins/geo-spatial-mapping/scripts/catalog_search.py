@@ -189,9 +189,22 @@ def license_class_of(text: str | None) -> tuple[str, str]:
 def _score_words(q: list[str], *fields) -> float:
     if not q:
         return 1.0
-    hay = " ".join(str(f or "") for f in fields).lower()
-    hits = sum(1 for w in q if w in hay)
+    # 5.25.13 (run 20, issue 60-2): a word counted when it sat anywhere inside the text, so "salt flats" matched basalt and mudflats and the
+    # sheet listed rivers and lakes as salt flats. A word now counts when a whole word of the text is it, its plural or singular, or starts with it
+    toks = set(re.findall(r"[a-z0-9]+", " ".join(str(f or "") for f in fields).lower()))
+    hits = sum(1 for w in q if _word_in(w, toks))
     return round(hits / len(q), 3)
+
+
+def _stem(w: str) -> str:
+    return w[:-2] if len(w) > 4 and w.endswith("es") else w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def _word_in(w: str, toks: set[str]) -> bool:
+    if w in toks:
+        return True
+    st = _stem(w)
+    return any(t == st or _stem(t) == st or (len(st) >= 4 and t.startswith(st)) for t in toks)
 
 
 def plain(text) -> str | None:

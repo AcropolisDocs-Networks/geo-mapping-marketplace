@@ -65,7 +65,7 @@ delivery:
   requests:
     stops: https://api.opentransportdata.swiss/ojp20
     trips: https://api.opentransportdata.swiss/ojp20
-    gtfs: https://data.opentransportdata.swiss/en/dataset/timetable-2026-gtfs2020/permalink
+    gtfs: https://data.opentransportdata.swiss/en/dataset/timetable-2027-gtfs2020/permalink
   api:
     host: api.opentransportdata.swiss
     requests:
@@ -87,13 +87,14 @@ delivery:
         suffix: .zip
         max_mb: 900
         keyless: true
-  gtfs: https://data.opentransportdata.swiss/en/dataset/timetable-2026-gtfs2020/permalink
-  note: The GTFS permalink redirects to the current file (gtfs_fp2026_20261118.zip on 2026-11-20), keyless.
+  gtfs: https://data.opentransportdata.swiss/en/dataset/timetable-2027-gtfs2020/permalink
+  note: The GTFS permalink redirects to the current file (gtfs_fp2027_20261215.zip on 2026-12-20), keyless. Each timetable year has its own dataset
+    (timetable-<year>-gtfs2020); the year changes on the timetable change in mid-December, when this address moves to the next year.
 source:
   publisher: SKI+ (Systemaufgaben Kundeninformation, on behalf of the Federal Office of Transport)
   product: opentransportdata.swiss
   url: https://opentransportdata.swiss/
-url_verified_on: '2026-11-20'
+url_verified_on: '2026-12-20'
 vintage:
   current: live
   cadence: live
@@ -120,3 +121,7 @@ maintenance:
   - rev: 2
     date: '2026-11-21'
     note: '3.3.0: OJP 2.0 stops (LocationInformationRequest by name or box) and trips (TripRequest with leg tracks) through library_request, the XML built and read by ojp.py and sent as a declared POST; the GTFS permalink fetched as a file (request=gtfs). OJP answered 403 without a token; checked with a token on the person''s computer.'
+  - rev: 3
+    date: '2026-12-20'
+    note: '5.25.13 (run 20, item 58): the GTFS permalink moved to the 2027 timetable (timetable-2027-gtfs2020): the 2026 feed''s service ended
+      2026-12-17, so travel times after the December timetable change found no trips.'

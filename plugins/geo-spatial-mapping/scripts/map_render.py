@@ -1359,6 +1359,19 @@ def small_point_blocks(plan, tpl: dict, t: dict, blocks: list | None = None) -> 
         col = (l.colors[0] if getattr(l, "colors", None) else None) or l.fill or t["emphasis"]
         classed = getattr(l, "cls", None) is not None and len({str(c) for c in (getattr(l, "colors", None) or [])}) > 1
         bi = by_layer.get(l.id)
+        try:
+            every_ = not classed and n_ >= len(l.gdf)
+        except Exception:  # noqa: BLE001
+            every_ = False
+        if bi is not None and every_:
+            # 5.25.13 (run 20, issue 60-16): every area of the layer was too small and drawn as a dot (ancient towns at Eurasia scale), yet the key
+            # kept the layer's outline row (a teal line nothing on the map matched) and a second dot row; the dot is the layer's one row
+            b = dict(blocks[bi])
+            b["items"] = [{"label": str(l.title or l.id), "dot": True, "shape": "circle", "size_mm": SMALL_POINT_MM, "fill": col,
+                           "stroke": t["background"], "solid": True}]
+            b["kind"] = "points" if b.get("kind") not in ("classes", "categories") else b["kind"]
+            blocks[bi] = b
+            continue
         if bi is not None and blocks[bi].get("kind") in ("classes", "categories", "polygons"):
             b = dict(blocks[bi])
             if classed:
@@ -2148,7 +2161,9 @@ def draw_tiles(plan: mp.Plan, frame: lo.Frame, b: dict) -> str:
 def draw_basemap(plan: mp.Plan, frame: lo.Frame, ground_opacity: float = 1.0) -> str:
     t = plan.tokens
     out = []
-    lines_off = mp.bundled_mode(plan.spec) == "land"
+    # 5.25.13 (run 20, issue 60-7): a map of a past period (historical_map) drew today's country lines under the realms of 100 CE; on such a
+    # map the bundled ground draws land and water only unless basemap.bundled says full
+    lines_off = mp.bundled_mode(plan.spec) == "land" or (mp.bundled_mode(plan.spec) == "auto" and historical_map(plan))
     for b in plan.basemap:
         if b["kind"] == "tiles":
             out.append(draw_tiles(plan, frame, b))
@@ -2480,6 +2495,10 @@ def draw_legend(blocks: list[dict], fit: dict, x: float, y: float, t: dict, head
                         if op < 1:                          # the swatch shows the fill as the map draws it: see-through, over the land color
                             # 5.24.3 (i034.20, i033.11): or over what it is drawn over (the sea, the layer under it)
                             out.append(sd.rect(cx, mid - lg.SWATCH_H_MM / 2, lg.SWATCH_W_MM, lg.SWATCH_H_MM, it.get("ground") or t["land"]))
+                            go = it.get("ground_over")
+                            if isinstance(go, dict) and go.get("fill"):   # 5.25.13 (58-13): the see-through layer under it, as drawn
+                                out.append(sd.rect(cx, mid - lg.SWATCH_H_MM / 2, lg.SWATCH_W_MM, lg.SWATCH_H_MM, go["fill"], "none", 0.0,
+                                                   f'fill-opacity="{float(go.get("opacity", 1.0)):g}"'))
                             if it.get("relief"):            # 3.4.0: over a hillshade the swatch shows the lit and the shaded side
                                 y0_, y1_ = mid - lg.SWATCH_H_MM / 2, mid + lg.SWATCH_H_MM / 2
                                 out.append(f'<path d="M{sd.num(cx + lg.SWATCH_W_MM)} {sd.num(y0_)}L{sd.num(cx + lg.SWATCH_W_MM)} {sd.num(y1_)}L{sd.num(cx)} {sd.num(y1_)}Z" '
@@ -2541,7 +2560,7 @@ def draw_legend_special(out: list, b: dict, cx: float, cy: float, lpt: float, t:
         items = b["items"]
         first = tm.width_mm(items[0]["label"], lpt, 400, tnum=True) if items else 0.0
         x0 = cx + first / 2
-        w, h = lg.RAMP_W_MM, lg.RAMP_H_MM
+        w, h = float(b.get("w_mm") or lg.RAMP_W_MM), lg.RAMP_H_MM
         gid = f"gm-ramp-{re.sub(r'[^A-Za-z0-9_-]', '-', str(b['layer']))}"
         stops = b["stops"]
         full_at = b.get("alpha_full_at")               # 0.20.0: value by alpha; the bar fades in the same way the surface does
@@ -2968,6 +2987,10 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
     data_lim = getattr(plan, "raster_limits", None) if frame is None else None     # 1.21.0: stay on the rasters' data
 
     title_try: dict = {"corner": None}           # 5.24.3 (run day 12, i036.40): the title's other corner, tried before MAP-CART-045
+    legend_try: dict = {"corner": None}          # 5.25.13 (run 20, issue 60-36): a legend that would hide a whole realm (Buyeo) goes to a free corner
+    forced_legend = ext_cfg.get("fit_legend_corner")           # 5.25.13 (60-39): an atlas gives every page one legend corner
+    if forced_legend and not (els.get("legend") or {}).get("position"):
+        legend_try["corner"] = str(forced_legend)
 
     def evaluate(reserve: tuple, pan: tuple = (0.0, 0.0)) -> dict:
         """Fit the data with `reserve` mm kept free (moved `pan` mm on the sheet), then place the overlays; report how much data they would cover."""
@@ -2978,6 +3001,12 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         inf = sb.scale_info(plan.crs, fr.visible, map_rect.w, units=sb_cfg.get("units", "auto"),
                             rotation=float((els.get("north_arrow") or {}).get("rotation", 0)),
                             segments=int(sb_cfg["segments"]) if sb_cfg.get("segments") else None, true_at=sb_cfg.get("true_at"))
+        if inf["distortion"]["severity"] == "block" and sb_cfg.get("true_at") is None and inf.get("bar") is not None:
+            # 5.25.13 (run 20, issue 60-17): a continent-wide frame (Rome to Central Asia) BLOCKed on the default bar's 38% variation and left
+            # the person to write true_at; the default bar is drawn true at the centre and labelled so, as a world map's already is (5.20.0)
+            inf = sb.scale_info(plan.crs, fr.visible, map_rect.w, units=sb_cfg.get("units", "auto"),
+                                rotation=float((els.get("north_arrow") or {}).get("rotation", 0)),
+                                segments=int(sb_cfg["segments"]) if sb_cfg.get("segments") else None, true_at="centre")
         its = []
 
         def pos(cfg: dict, default: str) -> tuple[str, bool]:
@@ -2996,6 +3025,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             corner, locked = lo.corner("legend", els, inmap)
             if side_band and not (els.get("legend") or {}).get("position"):
                 corner = f"upper-{side_band}"                # 5.11.0 (J17): a tall subject in a wide frame: the key goes in the empty band
+            corner = legend_try["corner"] or corner
             its.append({"name": "legend", "w": legend_fit["size"]["width"], "h": legend_fit["size"]["height"], "prefer": corner, "locked": locked})
         if inset and not inset_try.get("drop"):
             corner, locked = pos(inset_cfg, inset_try["corner"])
@@ -3204,6 +3234,26 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                 findings.append(f("MAP-CART-045", "WARN", f"the title block sits over {t_cov:.0%} of the data and the map cannot be moved below it without "
                                                           f"losing more than {1 - TITLE_SHRINK_MIN:.0%} of its size; shorten the title or subtitle, or move the "
                                                           "title (elements.title.position)"))
+    if (inmap and "legend" in best["placed"] and not best["err"] and not (els.get("legend") or {}).get("position") and not forced_legend
+            and lo.hides_a_part(best["frame"], data_geoms, best["placed"]["legend"]["rect"], tree=data_tree)):
+        # 5.25.13 (run 20, issue 60-36): the legend in its default corner hid a whole piece of the data (Buyeo in north-east Asia, on every
+        # page of a realms atlas). It moves to the first other corner where it hides nothing, covers no more data and the map keeps its size;
+        # a legend the MapSpec placed stays where it was put
+        own = best["placed"]["legend"].get("corner") or lo.corner("legend", els, inmap)[0]
+        t_corner = title_try["corner"] or lo.corner("title", els)[0]
+        for alt in [c_ for c_ in ("lower-right", "lower-left", "upper-left", "upper-right") if c_ not in (own, t_corner)]:
+            legend_try["corner"] = alt
+            c_l = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
+            if (not c_l["err"] and "legend" in c_l["placed"] and c_l["cover"] <= best["cover"] + 0.02
+                    and c_l["frame"].scale >= 0.98 * best["frame"].scale
+                    and not lo.hides_a_part(c_l["frame"], data_geoms, c_l["placed"]["legend"]["rect"], tree=data_tree)):
+                rep.setdefault("notes", []).append(f"the legend was set in the {alt.replace('-', ' ')} corner: in its own corner it hid a whole part of the data")
+                best = c_l
+                break
+            legend_try["corner"] = None
+    if inmap and "legend" in best["placed"] and not best["err"]:
+        rep["legend_place"] = {"corner": best["placed"]["legend"].get("corner"), "moved": bool(legend_try["corner"]) and not forced_legend,
+                               "hides": bool(lo.hides_a_part(best["frame"], data_geoms, best["placed"]["legend"]["rect"], tree=data_tree))}
     if (inset is not None and inset_on == "auto" and inset_cfg.get("position") == "auto" and "inset" in best["placed"] and best["occ"] is not None
             and not best["err"] and lo.covered_fraction(best["frame"], best["occ"], [best["placed"]["inset"]["rect"]]) > 0):
         # 1.14.0: `elements.inset_map.position: auto` asks for 0.24.0's rule: a locator that would sit on data moves to a free corner, or is
@@ -3803,7 +3853,11 @@ def name_key(text) -> str:
 PLACE_SUFFIXES = {"terminal", "ferry", "station", "stop", "dock", "pier", "port", "harbor", "harbour", "landing", "transit", "center", "centre",
                   "downtown", "city", "town", "wsf", "ferries", "and", "the", "of",
                   # 5.25.10 (run day 18, issue 53-17): a district's own label ("Bayfront Subzone") names the place under it ("Bayfront")
-                  "subzone", "zone", "planning", "area", "district", "ward", "quarter", "neighbourhood", "neighborhood", "borough", "precinct"}
+                  "subzone", "zone", "planning", "area", "district", "ward", "quarter", "neighbourhood", "neighborhood", "borough", "precinct",
+                  # 5.25.13 (run 20, issue 58-12): a main station's own words ("Zürich HB", "Wien Hbf", "Milano Centrale", "Lyon Part-Dieu"
+                  # is a venue): the city's place point was drawn beside the origin "Zürich HB"
+                  "hb", "hbf", "bf", "bahnhof", "hauptbahnhof", "gare", "centrale", "centraal", "central", "termini", "stazione", "estacion",
+                  "sbb", "main", "union", "railway", "rail"}
 
 
 def says_place(label_key: str, place_key: str) -> bool:
@@ -3957,6 +4011,15 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                     fill = t["no_data"] if ci < 0 else l.colors[ci]
                 elif l.fill:
                     fill = l.fill
+                how_ = getattr(l, "highlight_rest", None) or {}
+                if fill and hl_rows is not None and not hl_rows[i] and not how_.get("keep"):
+                    # 5.25.13 (run 20, issue 60-19): a rest area drawn in the brand's greys was named in its category's own colour (Imperium
+                    # Romanum on a teal halo over a grey Rome); the name takes the colour the area is drawn in
+                    if how_.get("neutral"):
+                        fill = mp.neutral_rest_color(t, max(int(assigned[i]), 0) if assigned is not None else 0)
+                    elif how_.get("dim", True) and str(fill).startswith("#") and len(str(fill)) == 7:
+                        import map_look as _ml
+                        fill = _ml.dim(fill)
                 cands.append(le.Candidate(str(vals[j]), "area", float(px_[j]), float(py_[j]), float(prio[j]), avail_w=float(bnds[j, 2] - bnds[j, 0]), fill=fill,
                                           weight=int(wts[j]) or None))
         elif l.kind == "point":
@@ -4287,6 +4350,9 @@ def select_places(gdf, cfg: dict, tier: dict):
     g["_prio"] = [rank_(t, p) * 1e9 + (1e9 if r else 0) - (1e9 if o else 0) + p + (1e12 if n else 0)
                   for t, p, n, r, o in zip(g["_tier"], pop, g["_named"], inreg, outreg, strict=True)]
     g["_out"] = list(outreg)                          # 5.25.11 (run 18, item 52 issue 25): a neighbour's place, named as reference
+    # 5.25.13 (55-45): on a national map (continental tier, one or two countries) a place is drawn by its own country, not by the study area
+    national = own_map and tier.get("tier") in ("world", "continental") and len(reg) <= FOREIGN_FEW_COUNTRIES
+    g["_home"] = list(inreg) if national else [None] * len(g)
     g = g.sort_values("_prio", ascending=False)
     if cfg["max"] is not None:
         g = g.head(int(cfg["max"]))
@@ -4294,6 +4360,42 @@ def select_places(gdf, cfg: dict, tier: dict):
 
 
 OWN_ADMIN_SHARE_K = 0.25          # 5.25.12 (55-17): the map's own provinces are named down to a quarter of the usual frame share
+
+
+SOLID_FILL_OPACITY = 0.8     # 5.25.13 (55-46): a data area this solid hides the context rivers drawn under it
+
+
+def _solid_data_tree(plan, frame):
+    """An STRtree of the data's own solid areas on the sheet (choropleths and filled polygons at SOLID_FILL_OPACITY or more), or None."""
+    import shapely
+    parts = []
+    for l in plan.layers:
+        if l.role == "context" or getattr(l, "kind", None) != "polygon" or getattr(l, "gdf", None) is None or not len(l.gdf):
+            continue
+        if float(getattr(l, "fill_opacity", 1.0) or 0.0) * float(getattr(l, "group_opacity", 1.0) or 1.0) < SOLID_FILL_OPACITY:
+            continue
+        if l.role not in ("choropleth", "grid", "hexbin") and not (getattr(l, "symbol", None) or {}).get("_fill"):
+            continue
+        try:
+            parts += [g_ for g_ in to_sheet(l.gdf, frame, True)[0] if g_ is not None and not g_.is_empty]
+        except Exception:  # noqa: BLE001
+            continue
+    return shapely.STRtree(shapely.make_valid(np.asarray(parts, dtype=object))) if parts else None
+
+
+LAKE_NAME_ON_WATER = 0.5     # 5.25.13 (55-46): at least this share of a lake name's box lies on its lake
+
+
+def _on_water(shape, rect) -> bool:
+    """Whether a lake's name, set in `rect`, lies on the lake: its centre on the water (grown a millimetre) and LAKE_NAME_ON_WATER of its box."""
+    import shapely
+    try:
+        box = shapely.box(rect.x0, rect.y0, rect.x1, rect.y1)
+        if not shape.buffer(1.0).contains(box.centroid):
+            return False
+        return box.area <= 0 or shape.buffer(1.0).intersection(box).area / box.area >= LAKE_NAME_ON_WATER
+    except Exception:  # noqa: BLE001 - a shape GEOS cannot read keeps its name, as before
+        return True
 
 
 def main_part(geom):
@@ -5153,7 +5255,7 @@ def names_asked(spec: dict) -> bool:
 def historical_map(plan) -> bool:
     """5.24.2: whether the map's subject is a past period: a data layer from a historical library entry (historical-basemaps, AWMC, OpenHistoricalMap)
     or read with hist_fetch."""
-    for l in plan.layers:
+    for l in getattr(plan, "layers", None) or []:
         if l.role == "context":
             continue
         pv = getattr(l, "provenance", None) or {}
@@ -5233,25 +5335,30 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
 
     _halo_k = [1.0]
 
-    def paint(col: str, x: float, y: float) -> tuple[str, str]:
+    def paint(col: str, x: float, y: float, home: bool | None = None) -> tuple[str, str]:
         """(text colour, halo colour) for a name at (x, y). On a class fill (0.18.0): the brand's dark or light label colour, whichever reads
         better on that fill, with a halo in the fill's own colour, so the halo still breaks the boundaries under the letters but no white
         sticker sits on a dark class. Elsewhere: the colour asked for (or the outside-the-study-area neutral) on the usual ground halo."""
         f_ = fill_at(x, y)
         _halo_k[0] = 1.0
         if f_ is None:
-            return fc(col, x, y), ground
+            return fc(col, x, y, home), ground
         if cfg.get("ink", "uniform") == "uniform":
             # 2.6.0 (V-06): one ink over every class, dark on a page-colour halo; over a class the dark ink would not
             # read on, the halo widens instead of the ink switching to white
             if cf.cl.contrast(t["label"], f_) < 4.5:
                 _halo_k[0] = UNIFORM_HALO_WIDEN
-            return fc(col, x, y), t["background"]
+            return fc(col, x, y, home), t["background"]
         return cf.text_on(f_, t["label"], t["background"]), f_
 
-    def fc(col: str, x: float, y: float) -> str:
+    def fc(col: str, x: float, y: float, home: bool | None = None) -> str:
         # 0.18.0: a name outside the study area steps back with the land it names: the brand's darkest neutral (still 3:1 on the land),
         # not a see-through group (WeasyPrint clips centred and end-anchored text inside a group with opacity)
+        # 5.25.13 (item 55 rebuild, issue 55-45): on a map of its own country a place goes by its country, not by where its point falls:
+        # Victoria and Halifax, just off the generalized coast, were grey beside black hamlets, and Detroit and Buffalo, inside the border
+        # areas' outline, were black
+        if home is not None:
+            return col if home else out_col
         return col if in_focus(x, y) else out_col
     counts = {"places": 0, "water": 0, "admin": 0}
 
@@ -5400,7 +5507,8 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 gk = "city" if (tr == "capital" and pop_ < 1_000_000) else "capital" if (tr == "city" and pop_ >= 5_000_000) else tr
             groups[gk].append(le.Candidate(text, "point", x, y, float(sel["_prio"].iloc[i]), radius=(trm.GLYPH_MM.get(tr, 2.0) / 2 if glyphs else CITY_DOT_MM / 2 + (0.25 if tr == "capital" else 0.0)),
                                            weight=((_me.REFERENCE_WEIGHT if quiet_ else ref_w) if tr in ("capital", "city") else 400), tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_ else 0.0),
-                                           style={"tier": tr, "cx": x, "cy": y, "alt": sel_alt[i], "quiet": quiet_},
+                                           style={"tier": tr, "cx": x, "cy": y, "alt": sel_alt[i], "quiet": quiet_,
+                                                  "home": (None if "_home" not in sel.columns or sel["_home"].iloc[i] is None else bool(sel["_home"].iloc[i]))},
                                            keep_off=home_off if foreign_ else None))
         n_said = len({k for k, _x, _y in said})
         if cfg["places"] == "auto" and n_said >= 5 and tier.get("tier") in ("world", "continental"):
@@ -5475,9 +5583,9 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                     out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2 + 0.25)}" fill="{t["background"]}" stroke="{t["label"]}" stroke-width="0.18"/>')
                     out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2 - 0.1)}" fill="{t["label"]}"/>')
                 else:
-                    out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2)}" fill="{paint(t["label"], cx, cy)[0]}"/>')
+                    out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2)}" fill="{paint(t["label"], cx, cy, (p.style or {}).get("home"))[0]}"/>')
                 quiet_p = bool((p.style or {}).get("quiet"))
-                tc_, hc_ = paint(ref_ink if (quiet_p and ref_ink) else t["label"], p.x, p.y)
+                tc_, hc_ = paint(ref_ink if (quiet_p and ref_ink) else t["label"], p.x, p.y, (p.style or {}).get("home"))
                 out.append(sd.text(p.x, p.y, p.text, size, tc_, weight=p.weight or 400, anchor=p.anchor, halo=hc_, halo_w=max(0.3, size * PT * 0.2) * _halo_k[0],
                                    tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_p else 0.0),
                                    extra=f' data-name="place" data-tier="{tr}"' + (' data-quiet="1"' if quiet_p else "")))
@@ -5561,8 +5669,18 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                     p = shapely.point_on_surface(g)
                     minx, _, maxx, _ = g.bounds
                     cands.append(le.Candidate(str(lakes["name"].iloc[i]), "area", float(p.x), float(p.y), 1e6 - float(lakes["scalerank"].iloc[i]) * 1e4 + g.area,
-                                              avail_w=maxx - minx, style={"tier": "water", "kind": "lake"}))
+                                              avail_w=maxx - minx, style={"tier": "water", "kind": "lake", "shape": g}))
         rivers = load("rivers")
+        # 5.25.13 (item 55 rebuild, issue 55-46): the Peace, the North Saskatchewan and the Mackenzie were named on a map that draws no
+        # rivers (READ-3); a river is named only where the map draws rivers (the context pack's, the vector ground's or a tile basemap's)
+        # rivers (the context pack's, the vector ground's or a tile basemap's) and they are not under the data's own solid areas: the context
+        # pack's rivers there ran under a choropleth that covered them
+        rivers_drawn = (any(str(getattr(x, "id", "")).startswith("context-rivers") for x in plan.layers)
+                        or bool(vgr and vgr.get("rivers") is not None) or any(b.get("kind") == "tiles" for b in plan.basemap))
+        covered = _solid_data_tree(plan, frame) if rivers_drawn else None
+        if rivers is not None and len(rivers) and not rivers_drawn:
+            wstats["rivers_not_drawn"] = int(len(rivers))
+            rivers = None
         if rivers is not None and len(rivers):
             if tier["water"] is not None:
                 rivers = rivers[rivers["scalerank"].astype(float) <= tier["water"]]
@@ -5591,6 +5709,9 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                     if ln.length < 18.0:                                   # a river shorter than its likely name on the sheet is left unnamed
                         continue
                     p = ln.interpolate(0.5, normalized=True)
+                    if covered is not None and len(covered.query(p, predicate="intersects")):
+                        wstats["river_under_data"] = wstats.get("river_under_data", 0) + 1
+                        continue
                     cands.append(le.Candidate(str(rivers["name"].iloc[i]), "area", float(p.x), float(p.y), 5e5 - float(rivers["scalerank"].iloc[i]) * 1e4 + ln.length,
                                               avail_w=ln.length * 0.9, style={"tier": "water", "kind": "river"}))
         mar = cfg.get("marine", "auto")
@@ -5639,6 +5760,13 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                     continue
                 # 5.25.12 (run 19, issue 57-21): a water name over a raster picture (a temperature field drawn over the sea) was set in the
                 # water ink, chosen to read on the water token (2.3:1 on the picture); there it takes the reference ink on the page halo
+                shape_ = (p.style or {}).get("shape")
+                if shape_ is not None and getattr(p, "rect", None) is not None and not _on_water(shape_, p.rect):
+                    # 5.25.13 (item 55 rebuild, issue 55-46): "Lake Ontario" was set on the land north of the lake when no place on the lake
+                    # held it; a lake's name sits on its lake or is left off
+                    wstats["off_its_water"] = wstats.get("off_its_water", 0) + 1
+                    wstats["placed"] = max(0, int(wstats.get("placed", 0)) - 1)
+                    continue
                 over_pic = on_picture is not None and on_picture(p.x, p.y)
                 tc_, hc_ = paint(t["label"] if over_pic else wcol, p.x, p.y)
                 if over_pic:
@@ -5647,7 +5775,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 out.append(sd.text(p.x, p.y, p.text, wsize, tc_, anchor=p.anchor, halo=hc_, halo_w=0.3 * _halo_k[0], slant=WATER_SLANT_DEG,
                                    extra=' data-name="water" data-tier="water"'))
                 taken.append(p.rect.grown(le.PAD_MM))
-            counts["water"] = len(res.placed)
+            counts["water"] = int(wstats.get("placed", len(res.placed)))
     stats["water"] = wstats
 
     # ---- countries (5.24.3, i036.38): a map of several countries names them, above the state names

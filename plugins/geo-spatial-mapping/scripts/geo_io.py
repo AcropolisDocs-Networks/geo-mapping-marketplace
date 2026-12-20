@@ -204,14 +204,16 @@ class WriteResult:
 
 # --------------------------------------------------------------------------- archives
 
-def _safe_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+def _safe_members(zf: zipfile.ZipFile, max_bytes: int = ARCHIVE_MAX_BYTES) -> list[zipfile.ZipInfo]:
+    """The zip-slip, entry-count, size and ratio guards. `max_bytes` (5.25.13, run 20 issue 58-5) is raised only by a reader that streams
+    members and never extracts them (a national GTFS feed: Switzerland's expands to about 5 GB of text)."""
     infos = zf.infolist()
     if len(infos) > ARCHIVE_MAX_ENTRIES:
         raise GeoIOError(f"archive has {len(infos)} entries; the limit is {ARCHIVE_MAX_ENTRIES}")
     total = sum(i.file_size for i in infos)
     packed = max(1, sum(i.compress_size for i in infos))
-    if total > ARCHIVE_MAX_BYTES:
-        raise GeoIOError(f"archive expands to {total / 1024 ** 2:.0f} MB; the limit is {ARCHIVE_MAX_BYTES // 1024 ** 2} MB")
+    if total > max_bytes:
+        raise GeoIOError(f"archive expands to {total / 1024 ** 2:.0f} MB; the limit is {max_bytes // 1024 ** 2} MB")
     if total / packed > ARCHIVE_MAX_RATIO and total > 10 * 1024 * 1024:
         raise GeoIOError("archive compression ratio is implausible (possible zip bomb); refusing to extract")
     out = []

@@ -46,7 +46,7 @@ themes:
     compare: true
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
               infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*",
-              infrastructure.us-az.road.adot-functional-system]
+              infrastructure.us-az.road.adot-functional-system, infrastructure.world.road.overture]
     note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only. In Arizona, ADOT's functional system (5.23.1) gives the state's own classes, interstate to local."
     gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active since 5.23.1)."
   rail-transit:
@@ -189,7 +189,9 @@ themes:
   land-ground:
     says: "Land, ground and built-up areas"
     words: [land, ground, urban area, built-up, built-up area, built up area, urban extent, settlement extent, green space, green spaces,
-            greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
+            greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments,
+            playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds]
+    # 5.25.13 (run 20, issue 60-1): "salt flats" found no theme, though Natural Earth's playas and salt flats are an entry of this theme
     entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10,
               context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.uk.basemap.os-open-zoomstack, context.world.glaciers.ne50, context.world.playas.ne50]
     # 5.25.7 (run 16, issue 48-6): "built-up areas" found no theme (the hyphen) and OS Open Built Up Areas came ninth after the ground layers
@@ -198,6 +200,8 @@ themes:
       entries: [context.uk.built-up.os-open-built-up-areas, context.world.urban.ne10, context.world.ground.overture]
     - words: [green space, green spaces, greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
       entries: [context.uk.greenspace.os-open-greenspace]
+    - words: [playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds]
+      entries: [context.world.playas.ne50]
   reference-lines:
     says: "Time zones, tropics, the equator and the date line"
     words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, date line, graticule]

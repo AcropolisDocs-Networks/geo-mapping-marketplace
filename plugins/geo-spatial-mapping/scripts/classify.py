@@ -587,7 +587,12 @@ def classify_categorical(values, max_categories: int = MAX_CATEGORIES, order=Non
     for v in present:
         freq[v] = freq.get(v, 0) + 1
     ranked = [c for c in (order or []) if c in freq or keep_absent] + sorted((c for c in freq if c not in (order or [])), key=lambda c: (-freq[c], c))
-    if len(ranked) > max_categories:
+    if keep_absent and order and other_label in order:
+        # 5.25.13 (run 20, issue 60-31): an atlas's shared categories with an 'Other' (ten realms over five centuries, eight colours): each page
+        # ranked its own leftovers and coloured them apart, and MAP-CART-014 stopped the time-lapse; a page takes the shared list as it is and
+        # puts every category outside it in 'Other'
+        res.categories = [str(c) for c in order]
+    elif len(ranked) > max_categories:
         keep = ranked[:max_categories - 1]
         res.notes.append(f"{len(ranked)} categories; the {len(ranked) - len(keep)} smallest are grouped as '{other_label}'")
         res.categories = keep + [other_label]

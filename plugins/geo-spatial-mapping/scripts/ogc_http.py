@@ -505,7 +505,7 @@ class SafeHTTP:
     def _follow(self, url: str, method: str, headers: dict, cap: int, cred=None, *, body: bytes | None = None, sink=None):
         for hop in range(MAX_REDIRECTS + 1):
             try:
-                addrs = ssrf.public_addresses(url, self._resolver)
+                addrs = ssrf.public_addresses(url, self._resolver, proxied=bool(proxy_for(url, self._env)))
             except ssrf.Refused as ex:
                 raise Refusal(f"{ex}", "MAP-SVC-020")
             u = httpx.URL(url)

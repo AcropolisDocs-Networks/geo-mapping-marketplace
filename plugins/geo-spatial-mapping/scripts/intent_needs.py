@@ -39,7 +39,8 @@ def needs_for(idoc: dict, *words) -> tuple[list[str], list[dict]]:
         else:
             said.append({"theme": str(theme), "taken": False, "why": "the brief names nothing it is for"})
     for theme, before in (idoc.get("needs_if_year_before") or {}).items():     # 5.23.3 (run day 9, item 26): "in 1500", "323 BC"
-        yr = next((int(m.group(1)) for m in re.finditer(r" (?:in|by|from|to|until|till|before|after|since|circa|c|around|about|year) (\d{3,4})(?= (?!m |km |mi |ft |people |sites |homes |towns ))", text)
+        yr = next((int(m.group(1)) for m in re.finditer(r" (?:in|by|from|to|until|till|before|after|since|circa|c|around|about|year) (\d{3,4})(?= (?!(?:m|mm|cm|km|km2|mi|ft|in|kg|t|tons|percent|per|times|days|hours|minutes|min|mph|kph|kmh|degrees|c|f|mb|gb|kw|mw|"
+                                                         r"years|people|sites|homes|towns|stations|stops) ))", text)  # 5.25.13 (59-3): "about 215 mm" read as the year 215
                    if int(m.group(1)) < int(before)), None)
         bc = re.search(r" \d{1,4} (bc|bce) ", text)
         if (yr is not None or bc) and theme not in out:

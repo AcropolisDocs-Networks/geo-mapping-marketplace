@@ -597,8 +597,9 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             base.append(ln)
         if label_field:
             # 5.25.7 (run 16, issue 47-17): `labels: [{layer, field}]` on an area layer (district numbers) is drawn on the page as in print;
-            # 5.25.6 labelled point layers only
-            syms.append({"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "label"),
+            # 5.25.6 labelled point layers only. 5.25.13 (run 20, issue 60-27): from one point a feature (the page's `<id>--lpt` source)
+            lsrc, lsl = (f"{src}--lpt", {}) if not source_layer else (src, sl)
+            syms.append({"id": f"{lid}--sym", "type": "symbol", "source": lsrc, **lsl, "metadata": _meta(lid, "label"),
                          "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
                          "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter Regular"], "text-size": 12,
                                     "symbol-placement": "point", "text-padding": 2, "text-optional": True},
@@ -1060,6 +1061,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
                     src["clusterProperties"] = cluster_properties(c["classes"])
             sources[sid] = src
             sl = None
+        if d.get("kind") == "polygon" and label_fields.get(d["id"]) and not sl:
+            sources[f"{sid}--lpt"] = {"type": "geojson", "data": {"gm": f"{d['id']}--lpt"}, "attribution": ""}
         b, s = data_layers(d, sid, sl, t, visible=d["visible"], cluster=clusters.get(d["id"]), label_field=label_fields.get(d["id"]), label_zoom=label_zoom, tiled=tl)
         layers += b
         syms += s

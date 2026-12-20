@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 293 entries (286 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 24, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 294 entries (287 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -146,6 +146,7 @@ Library: 293 entries (286 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.infrastructure.world.port.ne10` | World sea ports (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.rail.ne10` | World railways (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.road.ne10` | Roads worldwide, 1:10,000,000 (Natural Earth) | Natural Earth, 5.1.x (naciscdn.org current file, downloaded 2026-11-04) | downloaded on first use | public-domain |  |
+| `ref.infrastructure.world.road.overture` | Overture Maps transportation segments (roads and rail) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | share-alike |  |
 | `ref.infrastructure.world.submarine-cable.telegeography` | Submarine cable systems and landing points (TeleGeography Submarine Cable Map) | TeleGeography | downloaded on first use | licensed |  |
 | `ref.public-service.ca-bc.transit.translink` | TransLink (Metro Vancouver) GTFS and GTFS-realtime | TransLink, current GTFS | web service, your own key needed (/geo-spatial-mapping:map-credentials) | restricted |  |
 | `ref.public-service.ca-on.transit.octranspo` | OC Transpo (Ottawa) GTFS and GTFS-realtime | City of Ottawa, OC Transpo, current GTFS | web service, your own key needed (/geo-spatial-mapping:map-credentials) | restricted |  |

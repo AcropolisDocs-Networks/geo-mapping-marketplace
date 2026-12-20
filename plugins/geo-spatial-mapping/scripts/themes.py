@@ -120,10 +120,17 @@ _REACH: dict[str, bool] = {}
 
 
 def entry_host(e: dict) -> str:
-    """The host an entry's data comes from: its download address, or its service profile's address."""
+    """The host an entry's data comes from: its declared API host, its download address, or its service profile's address.
+
+    5.25.13 (run 20, issue 60-3): the source address is often the publisher's home or terms page (OpenHistoricalMap's copyright page on
+    openhistoricalmap.org), not the host the data comes from (overpass-api.openhistoricalmap.org), so the delivery's own host is read first."""
     import urllib.parse
     dl = e.get("delivery") or {}
-    url = str((e.get("source") or {}).get("url") or "")
+    api = dl.get("api")
+    api_host = str((api.get("host") if isinstance(api, dict) else "") or "").strip().lower()      # some entries write api: as a word
+    if api_host:
+        return api_host
+    url = str(dl.get("url") or (e.get("source") or {}).get("url") or "")
     if dl.get("mode") == "service" and dl.get("profile"):
         try:
             import service_registry as sr
@@ -134,12 +141,29 @@ def entry_host(e: dict) -> str:
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
-def cloud_unreachable(host: str) -> bool:
+def keyless_requests(e: dict) -> list[str]:
+    """5.25.13 (run 20, issue 58-3): the requests of a keyed entry that need no key (opentransportdata's GTFS file beside its OJP API)."""
+    reqs = (((e.get("delivery") or {}).get("read") or {}).get("requests") or {})
+    return sorted(k for k, v in reqs.items() if isinstance(v, dict) and v.get("keyless"))
+
+
+def _keyless_host(e: dict, name: str) -> str:
+    import urllib.parse
+    dl = e.get("delivery") or {}
+    url = str((dl.get("requests") or {}).get(name) or dl.get(name) or "")
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+def cloud_unreachable(host: str, untried: bool = False) -> bool:
     """5.25.12 (55-21): True when this is a cloud workspace and an HTTPS request to the host is refused or does not connect within a few seconds.
     Never probed on the person's computer, offline, under tests, or with GMAP_NO_REACH_PROBE=1; each host is tried once a session."""
     import os
-    if not host or os.environ.get("GMAP_OFFLINE") == "1" or os.environ.get("GMAP_NO_REACH_PROBE") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+    # 5.25.13: `untried` is the answer when no probe is made (offline, under tests, GMAP_NO_REACH_PROBE=1): a host on the usually-blocked
+    # list stays out of reach then, as before 5.25.13; any other host is taken as reachable
+    if not host:
         return False
+    if os.environ.get("GMAP_OFFLINE") == "1" or os.environ.get("GMAP_NO_REACH_PROBE") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return untried
     try:
         import env_probe
         if not env_probe.cloud_workspace():
@@ -175,9 +199,16 @@ def candidate(e: dict, audience: str | None = None) -> dict:
     mode = str(dl.get("mode") or "-")
     eid = str(e.get("id"))
     where = HOST_MODES.get(mode, "-")
-    if cred:
+    keyless = keyless_requests(e) if cred else []
+    if cred and keyless:
+        # 5.25.13 (run 20, issue 58-3): a keyed entry with a keyless request is not the computer's alone: that request comes from here too
+        kh = _keyless_host(e, keyless[0])
+        where = ("the person's computer (it holds the key; its keyless " + ", ".join(keyless) + " request cannot be reached from the cloud workspace today)"
+                 if kh and cloud_unreachable(kh) else "cloud or computer (" + ", ".join(keyless) + " needs no key; the rest needs the person's key)")
+    elif cred:
         where = "the person's computer (it holds the key)"
-    elif any(h in eid for h in CLOUD_BLOCKED):
+    elif any(h in eid for h in CLOUD_BLOCKED) and (not entry_host(e) or cloud_unreachable(entry_host(e), untried=True)):
+        # 5.25.13 (run 20, issue 58-2): the list names hosts that usually do not answer the cloud workspace; one that does answer today is offered
         where = "the person's computer (the cloud workspace cannot reach it)"
     elif mode in ("service", "fetch") and cloud_unreachable(entry_host(e)):
         # 5.25.12 (run 19, issue 55-21): StatCan's and NRCan's services were offered 'from: cloud or computer' in a cloud workspace whose

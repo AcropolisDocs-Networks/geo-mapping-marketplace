@@ -287,7 +287,7 @@ def oneshot_profile(url: str, confirm_host: str = "", protocol: str = "") -> dic
     if sr.literal_private(host):
         raise oh.Refusal("the host is a private or local address; the bundled server reaches public hosts only", "MAP-SVC-020")
     try:
-        ssrf.public_addresses(url, RESOLVER)
+        ssrf.public_addresses(url, RESOLVER, proxied=bool(oh.proxy_for(url)))
     except ssrf.Refused as ex:
         raise oh.Refusal(str(ex), "MAP-SVC-020")
     shipped = shipped_profile_for(url)

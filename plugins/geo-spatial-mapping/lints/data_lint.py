@@ -567,7 +567,10 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
 # --------------------------------------------------------------------------- MAP-CRS-004 / 006 per layer, MAP-CRS-007 across layers
 
 HELMERT_KNOWN = ("ordnance survey of great britain 1936", "osgb 1936", "osgb36", "ireland 1965", "tm65", "amersfoort",
-                 "reseau national belge 1972", "nouvelle triangulation francaise", "deutsches hauptdreiecksnetz", "european datum 1950")
+                 "reseau national belge 1972", "nouvelle triangulation francaise", "deutsches hauptdreiecksnetz", "european datum 1950",
+                 # 5.25.13 (run 20, issue 58-9): Swiss CH1903 and CH1903+ (LV03, LV95) have a published Helmert to WGS 84 too; a Zürich
+                 # map in LV95 over WGS 84 data warned "about 100 m" on every page and frame
+                 "ch1903")
 HELMERT_ERROR_M = 5.0             # 5.21.2: the published Helmert shifts are good to a few metres
 BALLPARK_ERROR_M = 100.0          # a ballpark datum offset leaves the whole shift in place: NAD27 to NAD83 is 10 to 100 m in the US, more in Alaska
 VISIBLE_SHIFT_MM = 0.25           # a shift smaller than this on the page cannot be seen

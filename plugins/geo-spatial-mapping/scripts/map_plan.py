@@ -1861,6 +1861,10 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         # applied to what the ops made, after them
         after_ops = [f_ for f_ in flts if isinstance(f_, dict) and f_.get("column") and f_.get("column") not in gdf.columns]
         flts = [f_ for f_ in flts if f_ not in after_ops]
+    if flts and {"name", "name_en"} <= set(gdf.columns):
+        # 5.25.13 (run 20, issue 60-34): an atlas page keeps the English names of the whole data, so a realm absent from this page is
+        # keyed in English too (gloss_categories)
+        gdf.attrs["name_gloss"] = {str(o): str(e).strip() for o, e in zip(gdf["name"], gdf["name_en"]) if isinstance(e, str) and e.strip()}
     gdf = _filter_rows(gdf, flts, layer, lid, out)
     if layer.get("join"):
         import table_join as tj
@@ -2365,6 +2369,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             raise PlanError(f"layer '{lid}': a choropleth needs polygons, but this layer holds {kind}s", gc.EXIT_USAGE)
         cls_ = layer_spec.get("classification") if isinstance(layer_spec.get("classification"), dict) else {}
         vf_ = layer_spec.get("value_field") or cls_.get("field")      # 5.25.11 (run 17, issue q): classification.field was read nowhere
+        if cls_.get("field") and layer_spec.get("value_field") and str(cls_["field"]) != str(layer_spec["value_field"]) and str(cls_["field"]) in gdf.columns:
+            # 5.25.13 (run 20, issue 60-29): compose wrote value_field: period, the person set classification.field: name, and the realms
+            # were coloured by period with no word; the classification's own field is the later choice and wins, and the plan says so
+            vf_ = str(cls_["field"])
+            pre_notes.append(f"layer '{lid}': classified by classification.field '{vf_}', not value_field '{layer_spec['value_field']}'")
         lp = LayerPlan(id=lid, spec=layer_spec, role=role, gdf=gdf, kind=kind, title=lg._layer_title(layer_spec), value_field=vf_,
                        confidentiality=ly.get("confidentiality") or ("client-confidential" if cap and cap.get("confidential") else "public"), entry=entry, assumed_crs=assumed, capture=cap)
         lp.draw, lp.aggregation, lp.ops_provenance, lp.used_by = draw, agg_info, list(post["ops"]), list(used_by.get(lid, []))
@@ -2741,7 +2750,6 @@ def swatch_grounds(plan) -> None:
     over the 1989 water, and a viewshed at 45 percent over the sea, were keyed over white (the page) or the land colour, so key and map did
     not match. Each key item of a see-through area layer gets `ground`: the fill of an area layer drawn under it that covers most of it,
     else the water colour when most of it lies at sea, else the land colour."""
-    import colorlib as cl
     t = plan.tokens
     try:
         import shapely
@@ -2761,6 +2769,7 @@ def swatch_grounds(plan) -> None:
         see = [it for it in items if isinstance(it, dict) and it.get("fill") and float(it.get("opacity", 1.0) or 1.0) < 1 and not it.get("outline")]
         if l.kind == "polygon" and see and l.gdf is not None and len(l.gdf) <= 20000:
             ground = None
+            over = None
             try:
                 import shapely
                 mine = shapely.union_all(l.gdf.geometry.values)
@@ -2768,7 +2777,9 @@ def swatch_grounds(plan) -> None:
                 for u, u_geom in reversed(drawn):
                     if area and float(mine.intersection(u_geom).area) / area >= SWATCH_OVER_SHARE:
                         under_op = float(u.fill_opacity or 1.0)
-                        ground = cl.mix(t["land"], u.fill, under_op) if under_op < 1 else u.fill
+                        # 5.25.13 (run 20, issue 58-13): a see-through layer underneath was keyed as a mixed colour, which no brand
+                        # declares (MAP-BRAND-001 BLOCK); the swatch now lays the layer's own fill at its opacity over the land
+                        ground, over = (t["land"], {"fill": u.fill, "opacity": under_op}) if under_op < 1 else (u.fill, None)
                         break
                 if ground is None and land_u is not None and area and float(mine.intersection(land_u).area) / area < SWATCH_OVER_SHARE:
                     ground = t["water"]
@@ -2776,6 +2787,8 @@ def swatch_grounds(plan) -> None:
                 ground = None
             for it in see:
                 it["ground"] = ground or t["land"]
+                if over:
+                    it["ground_over"] = over
         if l.kind == "polygon" and l.role not in ("context",) and isinstance(l.fill, str) and l.fill.startswith("#") and l.gdf is not None and len(l.gdf) <= 20000:
             try:
                 import shapely
@@ -3812,6 +3825,42 @@ def _distinct_point_fill(plan: Plan, l: LayerPlan, t: dict) -> str:
     return first
 
 
+SEE_THROUGH_MAX_OPACITY = 0.85      # 5.25.13 (run 20, 58-14): the most a see-through area is made solid to keep it apart from the water
+
+
+def see_through_apart(plan: Plan, l: LayerPlan, sym: dict) -> None:
+    """5.25.13 (run 20, issue 58-14): an indigo area at opacity 0.35 over the land mixed to the water's colour, and transit's reach beside
+    Lake Zurich read as more lakes. A see-through polygon fill whose mix with the land lies within FIELD_WATER_MIN_DE (delta E) of the
+    water is made more solid in steps of 0.05 until it stands apart (at most SEE_THROUGH_MAX_OPACITY); the colour
+    stays the brand token. When no opacity sets it apart, the plan says so."""
+    t = plan.tokens or {}
+    fill, land, water = sym.get("_fill"), t.get("land"), t.get("water")
+    if l.kind != "polygon" or l.role == "context" or not all(isinstance(c, str) and c.startswith("#") for c in (fill, land, water)):
+        return
+    try:
+        op = float(sym.get("opacity", 1.0))
+    except (TypeError, ValueError):
+        return
+    if op >= SEE_THROUGH_MAX_OPACITY:
+        return
+    import colorlib as cl
+    import map_look
+    # a see-through area is read by its hue over the land: at WATER_MIN_DE (12.8 here) transit's reach still read as lakes beside Lake
+    # Zurich, whose water the bundled-land test (water_near) did not see; it is held as far as a field's classes, wherever water is drawn
+    near = lambda o: cl.delta_e(cl.mix(land, fill, o), water) < map_look.FIELD_WATER_MIN_DE  # noqa: E731
+    if not near(op):
+        return
+    o = op
+    while near(o) and o + 0.05 <= SEE_THROUGH_MAX_OPACITY + 1e-9:
+        o = round(o + 0.05, 2)
+    if near(o):
+        plan.notes.append(f"layer '{l.id}': its see-through fill over the land reads close to the water's colour at any opacity up to "
+                          f"{SEE_THROUGH_MAX_OPACITY:.0%}; give it another fill (symbol.fill) where water lies beside it")
+        return
+    sym["opacity"] = o
+    plan.notes.append(f"layer '{l.id}': opacity {op:g} over the land read as the water's colour; drawn at {o:g} so the areas stand apart from the water")
+
+
 def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
     if l.role == "lines" and l.kind == "polygon" and getattr(l, "gdf", None) is not None and len(l.gdf):
@@ -3837,6 +3886,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         sym["_color"] = resolve_color(sym["color"], t, f"layer '{l.id}' symbol color")
     if "fill" in sym and str(sym["fill"]).lower() != "none":
         sym["_fill"] = resolve_color(sym["fill"], t, f"layer '{l.id}' fill")
+        see_through_apart(plan, l, sym)
     if "stroke" in sym and str(sym["stroke"]).lower() == "none":    # 3.4.0: stroke: none is no edge, as stroke_width: 0 is
         sym.pop("stroke")
         sym["stroke_width"] = 0
@@ -3884,7 +3934,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         fmt = cf.number_format(c.get("format") or ly.get("legend", {}).get("format"))
         if method == "categorical":
             order = c.get("order")
-            if isinstance(order, list) and order:                # 5.23.3 (run day 9): an order value the data never holds is a typo or a
+            if isinstance(order, list) and order and not c.get("keep_absent"):   # 5.25.13 (60-41): an atlas's shared order is absent on purpose
+                # 5.23.3 (run day 9): an order value the data never holds is a typo or a
                 _have = set(map(str, l.gdf[vf].dropna().unique()))  # stale spec; it used to drop silently from the legend
                 _miss = [str(x) for x in order if str(x) not in _have]
                 if _miss:
@@ -4067,7 +4118,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 raise PlanError(f"layer '{l.id}': classification.colors has {len(cc)} entries but there are {res.k} {what} ({', '.join(res.labels)})", gc.EXIT_USAGE)
             colors = [colors[i] if x in (None, "", "auto") else resolve_color(x, t, f"layer '{l.id}' class color") for i, x in enumerate(cc)]
             pk = "status" if res.kind == "categorical" else pk
-        if res.kind == "categorical" and not c.get("colors") and pk == "categorical" and ordered is None and res.k >= 3:
+        if res.kind == "categorical" and not c.get("colors") and pk == "categorical" and ordered is None and res.k >= 3 \
+                and not c.get("keep_absent"):
+            # 5.25.13 (run 20, issue 60-33): an atlas's shared categories (keep_absent) keep the palette order; the repair read each page's
+            # own counts and swapped two colours on some pages (MAP-CART-014)
             colors = list(colors)
             _fix = cvd_pair_repair(list(colors), list(getattr(res, "counts", None) or []), list(t.get("categorical") or []), list(res.categories))
             if _fix:
@@ -4125,6 +4179,14 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 swatch = "hexagon"
             l.legend_block = lg.class_block(titled(ly, l), res, colors, t, swatch=swatch)
             drop_empty_classes(l, ly, res)
+            if res.kind == "categorical" and not c.get("labels"):
+                gloss_categories(l, c)
+            if res.kind == "categorical" and c.get("keep_absent") and isinstance(l.legend_block, dict):
+                # 5.25.13 (run 20, issue 60-42): an atlas page's key is as wide as on a page where every category is absent, so the key
+                # keeps one size through a time-lapse
+                for it in l.legend_block.get("items") or []:
+                    lab = str(it.get("label") or "")
+                    it["reserve"] = lab if lab.endswith(" (none)") else f"{lab} (none)"
         if c.get("groups") and l.legend_block is not None:   # 5.5.0: grouped headings over the classes
             l.notes += lg.apply_groups(l.legend_block, c["groups"])
         if (ly.get("source") or {}).get("type") == "h3":
@@ -4177,7 +4239,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                     it["opacity"] = map_look.POLYGON_FILL_OPACITY
                     it["stroke"] = it.get("fill") or it.get("stroke")
         if (getattr(l, "edge_in_fill", False) and l.cls is not None and getattr(l.cls, "kind", "") == "categorical"
-                and "opacity" not in (ly.get("symbol") or {}) and (inner := nested_categories(l)) is not None):
+                and "opacity" not in (ly.get("symbol") or {}) and not (ly.get("classification") or {}).get("keep_absent")
+                and (inner := nested_categories(l)) is not None):
+            # 5.25.13 (run 20, issue 60-38): not on an atlas page with shared categories (keep_absent), where one page drew its realms solid
+            # and the next at 40%
             # 5.25.12 (run 19, issues 55-39 / 55-43): 5G areas inside LTE areas drawn at 40% over each other read muddy and speckled, unlike
             # either swatch, and every piece's full-strength edge out-shouted the fills. Nested categories are drawn nearly solid, the
             # inner one on top, with a thin edge
@@ -4495,6 +4560,28 @@ def highlight_mask(l: LayerPlan, hl: dict):
     return m, " and ".join(parts)
 
 
+def gloss_categories(l: LayerPlan, c: dict) -> None:
+    """5.25.13 (run 20, issue 60-12): realms keyed by their own names in Persian, Ge'ez and Chinese could not be matched by a reader of the
+    message ("Parthia"). When the data carries an English name beside the classified name (OpenHistoricalMap name:en, kept by hist_fetch
+    as name_en), a category not written in Latin letters is keyed "<English> (<own name>)"; the own name stays first on the map itself."""
+    blk = l.legend_block
+    field_ = str(c.get("field") or c.get("column") or "")
+    if not isinstance(blk, dict) or field_ != "name" or l.gdf is None or "name_en" not in l.gdf.columns:
+        return
+    en = dict(l.gdf.attrs.get("name_gloss") or {})
+    for own, e in zip(l.gdf["name"].astype(str), l.gdf["name_en"]):
+        if isinstance(e, str) and e.strip() and own not in en:
+            en[own] = e.strip()
+    items = []
+    for it in blk.get("items") or []:
+        lab = str(it.get("label") or "")
+        own, tail = (lab[:-7], " (none)") if lab.endswith(" (none)") else (lab, "")
+        if own in en and not all(ord(ch) < 0x0530 for ch in own) and en[own] != own:
+            it = {**it, "label": f"{en[own]} ({own}){tail}"}
+        items.append(it)
+    l.legend_block = {**blk, "items": items}
+
+
 def dim_legend_keys(l: LayerPlan, m, tokens: dict | None = None) -> None:
     """1.22.0: the key agrees with the map. A class or category with no highlighted feature is drawn in the legend at the strength the
     rest of the layer is drawn on the map (1.21 kept every key at full colour beside a map that had greyed two of the three)."""
@@ -4526,6 +4613,15 @@ def dim_legend_keys(l: LayerPlan, m, tokens: dict | None = None) -> None:
                 if isinstance(rest.get(key), str) and rest[key].startswith("#") and len(rest[key]) == 7:
                     rest[key] = map_look.dim(rest[key])
         items.append(rest)
+    rests = [x for x in items if x.get("rest") and not x.get("nodata")]
+    if (l.highlight_rest or {}).get("neutral") and blk.get("kind") == "categories" and len(rests) > 1:
+        # 5.25.13 (run 20, issue 60-15): the rest of a categorical layer in the brand's greys was keyed one grey row a category (four realms
+        # in four near-alike greys, MAP-STORY-004); the greys only keep neighbours apart, so the rest is keyed as one row
+        hl = (l.spec or {}).get("highlight") if isinstance((l.spec or {}).get("highlight"), dict) else {}
+        title = str(l.title or l.id)
+        other = {**rests[0], "label": str(hl.get("rest_label") or ("Other " + (title[:1].lower() + title[1:] if not title.isupper() else title))),
+                 "rest_of": [str(x.get("label")) for x in rests]}
+        items = [x for x in items if not (x.get("rest") and not x.get("nodata"))] + [other]
     l.legend_block = {**blk, "items": items}
 
 

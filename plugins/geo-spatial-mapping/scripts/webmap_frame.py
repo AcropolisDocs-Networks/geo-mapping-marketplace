@@ -58,7 +58,9 @@ DEFAULTS = {
 # what a preset fills in; a key set in webmap.frame wins (spec 9.2)
 PRESET_FILL = {
     "standard": {"panel": {"show": "on", "start": "open"}, "legend": {"float": False}},
-    "story": {"panel": {"show": "on", "start": "open"}, "legend": {"float": False}},
+    # 5.25.13 (run 20, issue 60-26): the story page opens on its Story tab, so a key in the Legend tab was never seen (three graded reads gave
+    # READ-2 a 2); the key floats on the map beside the chapters
+    "story": {"panel": {"show": "on", "start": "open"}, "legend": {"float": True}},
     "minimal": {"panel": {"show": "off"}, "legend": {"float": True}},
     "presentation": {"panel": {"show": "on", "start": "collapsed"}, "legend": {"float": False}, "playback": {"autoplay": True}, "fade_rail": True},
     "embed": {"panel": {"show": "on", "start": "collapsed"}, "legend": {"float": False}, "controls": {"fullscreen": "on"}, "drop_tools": ["copy_link"]},
@@ -211,7 +213,7 @@ def resolve(wm: dict, *, story: bool, time_on: bool, three_d: bool, delivery: li
     pb["speeds"] = speeds
 
     lg = fc["legend"]
-    lg["float"] = _onoff(lg.get("float"), preset == "minimal")
+    lg["float"] = _onoff(lg.get("float"), preset in ("minimal", "story"))
 
     c = fc["controls"]
     c["zoom"] = c.get("zoom", "auto") if c.get("zoom") in ("auto", "on", "off", True, False) else "auto"

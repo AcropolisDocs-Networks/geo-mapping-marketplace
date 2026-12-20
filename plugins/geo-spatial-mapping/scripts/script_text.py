@@ -36,7 +36,12 @@ def registry() -> dict:
 
 
 def font_dir() -> Path:
-    return gc.outputs_dir() / "fonts" / "noto"
+    # 5.25.13 (run 20, issue 60-24): the faces were fetched into one job's folder, so the next job on the same names (the story page beside
+    # the print map) fell back again; a face is no place's data, and goes to the cache every job shares
+    try:
+        return gc.shared_cache_root(create=True) / "fonts" / "noto"
+    except OSError:
+        return gc.outputs_dir() / "fonts" / "noto"
 
 
 _LANG: list = [None]
@@ -205,13 +210,61 @@ def _inter_runs(s: str, weight: int) -> list:
 
 
 def width_mm(s: str, size_mm: float, key: str, weight: int = 400) -> float:
+    if key != INTER:
+        runs = split_runs(s)
+        if len(runs) > 1:
+            return sum(width_mm(t, size_mm, key if x_ else INTER, weight) for t, x_ in runs)
     if key == INTER:
         return sum(a * size_mm / face[4] for face, _g, a in _inter_runs(s, weight))
     lay, upm = _layout(s, key)
     return sum(a for _g, a, _dx, _dy in lay) * size_mm / upm
 
 
+def split_runs(s: str) -> list[tuple[str, bool]]:
+    """5.25.13 (run 20, issue 60-20): [(text, needs the script face)] in logical order. 'Parthian Empire (شاهنشاهی اشکانی)' was set whole
+    in Noto Sans Arabic, which has no Latin letters (boxes), and HarfBuzz shaped it as one right-to-left run. Letters Inter covers go to Inter;
+    spaces and punctuation stay inside a script run only between two of its letters (the closing bracket after an Arabic name is Inter's)."""
+    from fontTools import unicodedata as ud
+    s = str(s)
+    kind = []
+    for ch in s:
+        sc = ud.script(ch)
+        kind.append("i" if sc == "Zinh" else "c" if sc in ("Zyyy", "Zzzz") else "l" if sc in INTER_SCRIPTS else "x")
+    for i, k in enumerate(kind):
+        if k == "i":
+            kind[i] = kind[i - 1] if i else "l"
+    strong = [k if k in ("l", "x") else None for k in kind]
+    for i, k in enumerate(kind):
+        if k == "c":
+            prev = next((strong[j] for j in range(i - 1, -1, -1) if strong[j]), None)
+            nxt = next((strong[j] for j in range(i + 1, len(s)) if strong[j]), None)
+            kind[i] = "x" if prev == "x" and nxt == "x" else "l"
+    out: list[tuple[str, bool]] = []
+    for ch, k in zip(s, kind):
+        if out and out[-1][1] == (k == "x"):
+            out[-1] = (out[-1][0] + ch, out[-1][1])
+        else:
+            out.append((ch, k == "x"))
+    return out
+
+
 def path_d(s: str, x: float, y: float, size_mm: float, key: str, anchor: str = "start", weight: int = 400, tracking: float = 0.0) -> tuple[str, float]:
+    runs = split_runs(s) if key != INTER else []
+    if len(runs) > 1:
+        # mixed: each run in its own face, laid left to right in logical order (a left-to-right line holding a right-to-left name)
+        widths = [width_mm(t, size_mm, key if x_ else INTER, weight) for t, x_ in runs]
+        total = sum(widths)
+        cx = x - (total / 2 if anchor == "middle" else total if anchor == "end" else 0.0)
+        parts = []
+        for (t, x_), w in zip(runs, widths):
+            d, _w = _path_d_one(t, cx, y, size_mm, key if x_ else INTER, "start", weight, 0.0)
+            parts.append(d)
+            cx += w
+        return "".join(parts), total
+    return _path_d_one(s, x, y, size_mm, key, anchor, weight, tracking)
+
+
+def _path_d_one(s: str, x: float, y: float, size_mm: float, key: str, anchor: str = "start", weight: int = 400, tracking: float = 0.0) -> tuple[str, float]:
     from fontTools.pens.svgPathPen import SVGPathPen
     from fontTools.pens.transformPen import TransformPen
     if key == INTER:

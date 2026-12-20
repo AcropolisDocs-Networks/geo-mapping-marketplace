@@ -85,6 +85,9 @@ def _note(code, sev, msg, data=None):
 
 
 # --------------------------------------------------------------------------------------------------------------- the feed
+STREAM_MAX_BYTES = 16 * 1024 ** 3      # 5.25.13: a streamed feed's expanded size (Switzerland 2026: 5.1 GB)
+
+
 class Feed:
     """A GTFS feed in a zip or a folder. Tables are read on demand, streamed, and kept for the life of the object."""
 
@@ -98,7 +101,8 @@ class Feed:
         elif self.path.is_file() and zipfile.is_zipfile(self.path):
             import geo_io
             self._zip = zipfile.ZipFile(self.path)
-            infos = geo_io._safe_members(self._zip)              # the zip-slip, entry-count and size guards
+            # 5.25.13 (run 20, item 58): tables are streamed, never extracted, so the cap is the streamed one (a national feed is several GB)
+            infos = geo_io._safe_members(self._zip, STREAM_MAX_BYTES)   # the zip-slip, entry-count, size and ratio guards
             stops = sorted((i.filename for i in infos if Path(i.filename).name == "stops.txt"), key=lambda n: n.count("/"))
             self._prefix = stops[0][: -len("stops.txt")] if stops else ""
             names = {i.filename[len(self._prefix):] for i in infos if i.filename.startswith(self._prefix) and "/" not in i.filename[len(self._prefix):]}

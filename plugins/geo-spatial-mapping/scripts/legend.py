@@ -73,6 +73,10 @@ def short_ref_title(layer: dict) -> str | None:
         return None
     t = re.sub(r"\s*\([^)]*\)", "", str(t)).strip()
     t = re.sub(r",\s*(generalized|generalised|simplified|cartographic|[0-9:,]+)\b.*$", "", t, flags=re.I).strip(" ,")
+    # 5.25.13 (run 20, issue 60-9): 'World playas and salt flats, 50m' kept its scale ('50m' is no word boundary) and its 'World'
+    t = re.sub(r",\s*1?[0-9]+\s*m\b.*$", "", t, flags=re.I).strip(" ,")
+    t = re.sub(r"^(world|global)\s+(?=[a-z])", "", t, flags=re.I)
+    t = t[:1].upper() + t[1:] if t else t
     return t or None
 
 
@@ -239,6 +243,7 @@ def polygons_block(layer: dict, tokens: dict) -> dict:
 
 
 RAMP_W_MM = 42.0              # a continuous bar's length
+RAMP_MIN_W_MM = 24.0          # 5.25.13: the shortest a bar is drawn to fit a narrow legend room
 RAMP_H_MM = 3.6
 IMAGE_MAX_W_MM = 48.0         # a service legend picture is scaled to at most this width and height
 IMAGE_MAX_H_MM = 60.0
@@ -450,7 +455,8 @@ def label_column_width(block: dict, label_pt: float = LABEL_PT, wrap: bool = Fal
     """The width of a block's swatches and labels: where its counts column starts."""
     w = 0.0
     for it in block.get("items") or []:
-        lw = max(tm.width_mm(x, label_pt, 400, tnum=True) for x in item_lines(it["label"], label_pt, wrap or bool(it.get("wrap"))))
+        lw = max([tm.width_mm(x, label_pt, 400, tnum=True) for x in item_lines(it["label"], label_pt, wrap or bool(it.get("wrap")))]
+                 + ([tm.width_mm(str(it["reserve"]), label_pt, 400, tnum=True)] if it.get("reserve") else []))   # 5.25.13 (60-42)
         w = max(w, max(SWATCH_W_MM, it.get("size_mm", 0) + 1.5) + 2.0 + lw)
     return w
 
@@ -475,7 +481,7 @@ def _content_size(block: dict, label_pt: float = LABEL_PT, wrap: bool = False) -
     if block["kind"] == "ramp":                              # the bar, then its labels under it (the end labels may overhang half their width)
         labs = [it["label"] for it in block["items"]]
         overhang = (tm.width_mm(labs[0], label_pt, 400, tnum=True) + tm.width_mm(labs[-1], label_pt, 400, tnum=True)) / 2 if labs else 0.0
-        w = max(w, RAMP_W_MM + overhang)
+        w = max(w, float(block.get("w_mm") or RAMP_W_MM) + overhang)
         h += RAMP_H_MM + 0.8 + tm.line_height_mm(label_pt)
         nw, nh = note_size(block, label_pt)
         return max(w, nw), h + nh
@@ -490,7 +496,8 @@ def _content_size(block: dict, label_pt: float = LABEL_PT, wrap: bool = False) -
         if i_ in heads:                                     # 5.5.0: a group's heading above its classes
             w = max(w, tm.width_mm(heads[i_], label_pt, 600))
             h += tm.line_height_mm(label_pt) + ROW_GAP_MM
-        lw = max(tm.width_mm(x, label_pt, 400, tnum=True) for x in item_lines(it["label"], label_pt, wrap or bool(it.get("wrap"))))
+        lw = max([tm.width_mm(x, label_pt, 400, tnum=True) for x in item_lines(it["label"], label_pt, wrap or bool(it.get("wrap")))]
+                 + ([tm.width_mm(str(it["reserve"]), label_pt, 400, tnum=True)] if it.get("reserve") else []))   # 5.25.13 (60-42)
         icon = max(SWATCH_W_MM, it.get("size_mm", 0) + 1.5) if block["kind"] != "proportional" else max(SWATCH_W_MM, it.get("size_mm", 0))
         w = max(w, icon + 2.0 + lw)
         h += item_height(it, label_pt, wrap) + ROW_GAP_MM
@@ -589,6 +596,21 @@ def fit_legend(blocks: list[dict], max_w_mm: float, max_h_mm: float, *, columns:
                         notes.append(f"legend text reduced to {pt:g} pt to fit")
                     return {"fits": True, "size": m, "columns": cols, "label_pt": pt, "notes": notes, "wrap": wrap}
                 pt = round(pt - 0.5, 2)
+    # 5.25.13 (run 20, issue 59-8): a contact sheet's band was 50 mm wide and the rain ramp's 42 mm bar with its end labels needed 55, so the
+    # sheet drew no key at all; a ramp's bar is shortened (down to RAMP_MIN_W_MM) before the legend is given up on
+    ramps = [b for b in blocks if b.get("kind") == "ramp" and not b.get("w_mm")]
+    if ramps:
+        m = measure(blocks, max(1, columns), floor, floor + 1.0, header, True)
+        cut = m["width"] - max_w_mm
+        if 0 < cut and RAMP_W_MM - cut >= RAMP_MIN_W_MM and m["height"] <= max_h_mm:
+            for b in ramps:
+                b["w_mm"] = round(RAMP_W_MM - cut - 0.5, 1)
+            got = fit_legend(blocks, max_w_mm, max_h_mm, columns=columns, template_kind=template_kind, header=header, start_pt=start_pt)
+            if got["fits"]:
+                got["notes"] = got["notes"] + [f"the colour bar shortened to {ramps[0]['w_mm']:g} mm to fit"]
+                return got
+            for b in ramps:
+                b.pop("w_mm", None)
     # 1.16.0: the size reported is the nearest miss (the column count that overflows least), not the four-column
     # attempt, which said 280 x 62 mm for a one-column legend that was only too tall
     best = None

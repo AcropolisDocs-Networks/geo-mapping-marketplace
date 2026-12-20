@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-20
+
+- `ref.infrastructure.world.road.overture` rev 1: Run 20 (issue 58-8): added so the roads need has a source a cloud workspace reads at city scale; window read verified for central Zürich.
+- `ref.public-service.ch.transit.opentransportdata` rev 3: 5.25.13 (run 20, item 58): the GTFS permalink moved to the 2027 timetable (timetable-2027-gtfs2020): the 2026 feed's service ended 2026-12-17, so travel times after the December timetable change found no trips.
+
 ## 2026-12-19
 
 - `ref.infrastructure.ca.license.ised-spectrum` rev 4: Fetched by ref_fetch (5.25.12, run 19 item 55): the site data extract zip is the download; the monthly file is rewritten in place, so no hash is pinned (delivery.rolling).

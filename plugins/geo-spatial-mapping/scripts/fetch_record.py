@@ -125,7 +125,15 @@ def _tool_of(d: dict, shape: str) -> str | None:
     if "iso3" in d and "level" in d:
         return "hdx_cod" if "dataset" in d else "geoboundaries"
     if d.get("fetch_version"):
+        # 5.25.13 (run 20, issues 60-6, 60-10): a record that names its own tool (hist_fetch, github_fetch) is that tool's, not ref_fetch's
+        own = _text(d.get("tool"), 60) if isinstance(d.get("tool"), str) else None
+        if own:
+            return own
+        if "as_of" in d and "admin_level" in d:
+            return "hist_fetch"
         return "ref_fetch"
+    if isinstance(d.get("tool"), str) and d["tool"].strip():
+        return _text(d["tool"], 60)           # 5.25.13 (run 20, issue 59-4): climate_read's sidecar names its own tool
     return None
 
 

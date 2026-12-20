@@ -700,8 +700,8 @@ def cds_status(job: str, wait_min: float = 0.0) -> dict:
 @st.masked
 def cds_fetch(job: str, transform: str = "", out: str = "", work_folder: str = "") -> dict:
     """Download a successful CDS job's results (only from the hosts the library entry lists; the token is never sent there) and read them into one
-    GeoTIFF per variable (bands = times, CF scaling applied, longitudes wrapped to -180..180). transform kelvin_to_celsius, m_to_mm or
-    per_second_to_per_day. Returns the files, band dates and the credit the map must carry."""
+    GeoTIFF per variable (bands = times, CF scaling applied, longitudes wrapped to -180..180). transform kelvin_to_celsius, m_to_mm,
+    per_second_to_per_day or monthly_mean_m_to_mm_total (ERA5 monthly means of precipitation as each month's total in mm). Returns the files, band dates and the credit the map must carry."""
     return st.in_work_folder(work_folder, st.cds_tool, "fetch", job, None, "", False, out, transform)
 
 

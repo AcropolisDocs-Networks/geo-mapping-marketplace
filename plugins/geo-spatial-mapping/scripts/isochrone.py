@@ -718,7 +718,7 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
     if any(f["severity"] == "BLOCK" for f in fs):
         raise IsoRefused([f for f in fs if f["severity"] == "BLOCK"])
     results, skipped, audit = [], [], []
-    endpoint, attribution, extra, summary = None, None, {}, {}
+    endpoint, attribution, extra, summary, feed_pub = None, None, {}, {}, None
     if provider == "valhalla":
         url = valhalla_url or VALHALLA_URL
         if own and not url.rstrip("/").endswith("/isochrone"):
@@ -789,7 +789,10 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
                                   "the area is walking only (no service nearby, or none at that time)", o["id"]))
         endpoint = str(Path(gtfs_path).name)
         attribution = f"Transit times from {fi.get('feed_publisher_name') or 'the agency'} GTFS" + (f" ({fi.get('feed_version')})" if fi.get("feed_version") else "")
+        # 5.25.13 (run 20, issue 58-22): the layer's source named "the agency's GTFS feed" beside a credit naming SBB, so the note said
+        # the feed twice; the feed's publisher names the source too
         extra = {"date": date.isoformat(), "depart": depart}
+        feed_pub = fi.get("feed_publisher_name")
     for s in skipped:
         fs.append(finding("MAP-ISO-007", "WARN", s["why"], s["origin"]))
     if not results:
@@ -815,10 +818,31 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
               "method": {"walk_kmh": WALK_MPS * 3.6, "detour": DETOUR, "transfer_m": TRANSFER_M} if provider == "gtfs" else {"network": "OpenStreetMap streets"},
               "transit": summary or None, **({"date": extra.get("date"), "depart": depart, "window_min": window, "step_min": step} if provider == "gtfs" else {}),
               "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "audit": audit, "findings": fs}
-    report["provenance"] = layer_provenance(provider, own, mode, report["retrieved_at"][:10], extra)
+    report["provenance"] = layer_provenance(provider, own, mode, report["retrieved_at"][:10],
+                                            {**(extra or {}), **({"feed_publisher_name": feed_pub} if feed_pub else {})})
     # 5.11.0 (B3, eval HON-4): how the bands were made, said once in the small print below the map
     report["provenance"]["ops"] = [{"op": "isochrone", "method_note": method_note(provider, mode, minutes)}]
+    if provider == "gtfs" and gtfs_path:
+        # 5.25.13 (run 20, issue 58-23): a feed fetched through a library entry (opentransportdata) left its bands under "see the feed", so
+        # adding them to the job warned MAP-SRC-015 fourteen times; the entry the feed came from goes with the bands, its licence with it
+        ent = feed_entry(gtfs_path)
+        if ent:
+            report["library_ref"] = ent["entry"]
+            report["provenance"]["library_ref"] = ent["entry"]
+            report["provenance"]["derived_from"] = ent["entry"]
+            if ent.get("attribution"):
+                report["provenance"]["feed_attribution"] = ent["attribution"]
     return gdf, report
+
+
+def feed_entry(gtfs_path) -> dict | None:
+    """The library entry a GTFS file was fetched for, from the request record the library writes beside it (NAME.json with an `entry`)."""
+    try:
+        rq = Path(gtfs_path).with_suffix(".json")
+        d = json.loads(rq.read_text(encoding="utf-8")) if rq.is_file() else {}
+    except (OSError, ValueError):
+        return None
+    return {"entry": str(d["entry"]), "attribution": d.get("attribution")} if isinstance(d, dict) and d.get("entry") else None
 
 
 # ---------------------------------------------------------------------------------------------------------------- batches (5.22.0)

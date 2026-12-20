@@ -1013,3 +1013,14 @@ def trim_ordinates(features: list) -> list:
         return {**gm, "coordinates": cut(gm.get("coordinates"))} if "coordinates" in gm else gm
 
     return [{**f, "geometry": geom(f.get("geometry"))} if isinstance(f, dict) else f for f in features or []]
+
+
+_FOLD = str.maketrans({"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})
+
+
+def ascii_fold(text: str) -> str:
+    """5.25.13 (run 20, issue 58-1): letters with marks keep their base letter in an id or a file name ("Zürich" -> "zurich"); slugs dropped
+    them ("thirty-minutes-from-z-rich-hb")."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(text).lower().translate(_FOLD))
+    return "".join(ch for ch in t if not unicodedata.combining(ch))

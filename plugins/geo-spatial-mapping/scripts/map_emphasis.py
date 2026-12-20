@@ -185,7 +185,9 @@ def assign(plan) -> dict:
         plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({OPACITY[l.emphasis]:.0%})" for l in quiet)
                           + f"; primary at full strength: {', '.join(l.id for l in layers if l.emphasis == 'primary') or 'none'}"
                           + (f" ({why})" if why else "") + ". A layer's `emphasis:` sets it by hand.")
-    elif len(layers) >= FULL_STRENGTH_WARN and mode != "off":
+    elif len(layers) >= FULL_STRENGTH_WARN and mode != "off" and autos:
+        # 5.25.13 (run 20, issue 58-10): layers each marked primary by hand or by compose (three modes' reach, compared as equals) are not
+        # a hierarchy left undone
         plan.findings.append({"id": "MAP-CART-038", "severity": "WARN", "detail": {"layers": [l.id for l in layers]},
                               "message": f"all {len(layers)} data layers are drawn at full strength, so nothing stands out "
                                          f"({why or 'every layer is marked primary'}); give the layers that only support the point "

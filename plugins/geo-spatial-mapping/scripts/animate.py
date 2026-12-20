@@ -822,6 +822,10 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     if auto_hold:                                       # 5.24.2 (run 11, item 33.14): 8 periods ran 10 s at a 1-second hold; with no --hold
         hold = max(1.0, min(4.0, (TIMELAPSE_TARGET_S - last_hold) / max(1, len(specs) - 1)))      # each period holds so the run is about 30 s
         last_hold = max(last_hold, hold)
+        if (len(specs) - 1) * hold + last_hold < TIMELAPSE_TARGET_S:
+            # 5.25.13 (run 20, issue 60-40): six periods at the 4-second cap ran 24 s, under the 30 s a video takes; few periods hold longer
+            hold = min(10.0, TIMELAPSE_TARGET_S / len(specs))
+            last_hold = max(last_hold, hold)
     if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):
         raise AnimateError("hold is 0.2 to 10 seconds and last_hold at least hold and at most 20")
     import raster_series as rs_                         # 5.22.0 (run day 3, item 9): --sizes auto, and a frame that leaves the map a strip said
@@ -856,8 +860,11 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     seen: dict = {}
     fbase = Path(frames_dir) if frames_dir else out_dir / FRAMES_DIR
     rep["frames"] = {}
+    frame_fs: list[dict] = []
+    n_frames = 0
     for size in sizes:
         frames, infos, counts = kept_frames(specs, size, fbase / size, brand=brand, jobs=jobs, fresh=fresh, progress=progress)
+        n_frames += len(infos)
         rep["frames"][size] = counts
         if counts.get("note"):
             rep["notes"].append(f"[{size}] {counts['note']}")
@@ -867,7 +874,7 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
         for i in infos:
             seen.setdefault("records", []).extend(i.get("records") or [])
             seen.setdefault("shown", []).append(i.get("shown") or "")
-            rep["findings"] += i.get("findings") or []
+            frame_fs += i.get("findings") or []
             made.take_ledger(checks, i)
             seen.setdefault("brand", i.get("brand"))
         style_ = _style_of(next((i.get("style") for i in infos if i.get("style")), None))
@@ -921,6 +928,11 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
         said += [str(chart.get("title") or "")] + [str(r_.get("label") or "") for r_ in chart.get("rows") or []]
     if tl_over:
         said += [str(r_.get("line") or "") for r_ in tl_over.get("story") or []] + [str(c_.get("text") or "") for c_ in tl_over.get("counters") or []]
+    # 5.25.13 (run 20, issue 58-26): each frame's map findings were listed once per frame and size (85 WARN lines on a 14-hour time-lapse:
+    # the same datum note 28 times); each is said once with the number of frames, as an atlas says its pages'
+    import atlas as _atlas
+    rep["findings"] += [dict(f_, message=str(f_["message"]).replace(" pages", " frames").replace("first page's", "first frame's")) if "pages" in str(f_.get("message")) and f_.get("id") != "MAP-POL-001" else f_
+                        for f_ in _atlas.collapse_put_backs(frame_fs, n_frames)]
     rep["findings"] += made.words({"captions": [x for x in said if x.strip()]}, seen.get("brand") or brand or spec0.get("brand"), checks=checks)
     aud = None
     for sp_ in specs[:1]:                               # 5.21.5 (TODO, left by 5.20.0): the frames' audience, so an internal video says so

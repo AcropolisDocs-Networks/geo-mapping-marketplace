@@ -78,6 +78,29 @@ def summary_line(res: dict) -> str:
     return head + "".join(f"; {d}" for d in res.get("degraded") or [])
 
 
+
+def _fetch_script_fonts(rendered) -> bool:
+    """Fetch the pinned Noto faces a render fell back from (MAP-LOC-003 names the scripts); True when any was fetched. Offline, under
+    pytest, or when the fetch fails, nothing changes and the WARN stays with its doctor command."""
+    if os.environ.get("GMAP_OFFLINE") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    miss = set()
+    for x in rendered.findings or []:
+        if x.get("id") == "MAP-LOC-003":
+            miss.update(s_ for s_ in ((x.get("detail") or x.get("data") or {}).get("scripts") or []) if s_ != "unknown")
+    if not miss:
+        return False
+    import script_text as st
+    keys = sorted({k for k in (st.key_for(s_) for s_ in miss) if k and st.font_path(k) is None})
+    if not keys:
+        return False
+    try:
+        got = st.fetch(keys)
+    except Exception:  # noqa: BLE001 -- no network here: the WARN keeps its doctor command
+        return False
+    return any(r.get("ok") and not r.get("cached") for r in got)
+
+
 def build(spec_path: str, out_dir: str, formats: list[str] | None = None, **kw) -> dict:
     """One map (see _build). 5.8.0: a build runs inside a frame session, so a second pass (the fit moved the frame, a name found no room, or
     the subject's attention was under the floor) reads its library layers and ground from the first pass instead of from disk. A caller's own
@@ -163,6 +186,13 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         # the file is never changed, and its folder still resolves the data paths
         plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=spec_edit)
         rendered = mr.render(plan)
+        if _fetch_script_fonts(rendered):
+            # 5.25.13 (run 20, issue 60-14): a key in Persian, Ge'ez and Chinese (OpenHistoricalMap realm names) was drawn in the renderer's
+            # fallback faces and the PDF stopped on MAP-OUT-002 with a doctor command left for the person; the pinned Noto faces (SHA-256 and
+            # OFL checked) are fetched here and the map drawn once more
+            plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=spec_edit)
+            rendered = mr.render(plan)
+            plan.notes.append("script fonts fetched for text the plugin's own faces do not cover; the map was drawn again with them")
         wider = outside_raster_window(rendered.report)
         if wider is not None:
             # 1.21.0: the fit moved or shrank the frame past the window the rasters, the relief and the ground were read
@@ -588,3 +618,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

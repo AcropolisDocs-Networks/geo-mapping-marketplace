@@ -2089,7 +2089,7 @@ REGISTRY = {
     "climate-fetch": {
         "title": "Climate fetch (Copernicus CDS)", "purpose": "One CDS job: checked, submitted one at a time, polled, downloaded and read into GeoTIFFs with the credit.",
         "inputs": {"dataset": "CDS dataset id (with a library entry)", "request": "path to the request YAML"},
-        "options": {"area": "N,W,S,E (the map window)", "transform": "kelvin_to_celsius|m_to_mm|per_second_to_per_day", "queue": "bool", "wait_min": "minutes (30)", "out": "folder"},
+        "options": {"area": "N,W,S,E (the map window)", "transform": "kelvin_to_celsius|m_to_mm|per_second_to_per_day|monthly_mean_m_to_mm_total", "queue": "bool", "wait_min": "minutes (30)", "out": "folder"},
         "plan": plan_climate, "stages": [("cds", "Check, submit, poll and fetch the CDS job", stage_climate)], "delivers": False,
     },
     "flythrough": {
