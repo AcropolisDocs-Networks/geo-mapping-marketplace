@@ -18,6 +18,8 @@ The model is data; `layout.py` draws it. `fit_legend` sizes it against the room 
 """
 from __future__ import annotations
 
+import re
+
 import functools
 import math
 
@@ -61,6 +63,17 @@ def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
     return str(lg.get("title") or layer.get("title") or layer.get("name") or _ref_title(layer) or _id_words(layer["id"]))
+
+
+def short_ref_title(layer: dict) -> str | None:
+    """5.25.12 (run 19, issue 56-11): a library boundary keyed by a short name: 'US counties, generalized (Census cartographic boundary)'
+    is 'US counties'; the publisher and the product stay in the credits."""
+    t = _ref_title(layer)
+    if not t:
+        return None
+    t = re.sub(r"\s*\([^)]*\)", "", str(t)).strip()
+    t = re.sub(r",\s*(generalized|generalised|simplified|cartographic|[0-9:,]+)\b.*$", "", t, flags=re.I).strip(" ,")
+    return t or None
 
 
 def _ref_title(layer: dict) -> str | None:

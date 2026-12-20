@@ -116,6 +116,58 @@ def _audience_reasons(e: dict, audience) -> list[str]:
         return ["license_class: external_ok is false"] if (audience != "internal" and lic.get("external_ok") is False) else []
 
 
+_REACH: dict[str, bool] = {}
+
+
+def entry_host(e: dict) -> str:
+    """The host an entry's data comes from: its download address, or its service profile's address."""
+    import urllib.parse
+    dl = e.get("delivery") or {}
+    url = str((e.get("source") or {}).get("url") or "")
+    if dl.get("mode") == "service" and dl.get("profile"):
+        try:
+            import service_registry as sr
+            prof = sr.load(dl["profile"]) if hasattr(sr, "load") else None
+            url = str((prof or {}).get("base_url") or url)
+        except Exception:  # noqa: BLE001 - no profile: the source address stands
+            pass
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+def cloud_unreachable(host: str) -> bool:
+    """5.25.12 (55-21): True when this is a cloud workspace and an HTTPS request to the host is refused or does not connect within a few seconds.
+    Never probed on the person's computer, offline, under tests, or with GMAP_NO_REACH_PROBE=1; each host is tried once a session."""
+    import os
+    if not host or os.environ.get("GMAP_OFFLINE") == "1" or os.environ.get("GMAP_NO_REACH_PROBE") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    try:
+        import env_probe
+        if not env_probe.cloud_workspace():
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    if host not in _REACH:
+        import urllib.error
+        import urllib.request
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"https://{host}/", method="HEAD", headers={"User-Agent": "geo-spatial-mapping reach probe"}),
+                                   timeout=REACH_TIMEOUT_S).close()
+            _REACH[host] = True
+        except urllib.error.HTTPError as ex:              # the host answered (404, 405): reachable; a proxy's refusal is a 403 naming the allowlist
+            body = b""
+            try:
+                body = ex.read(400) or b""
+            except Exception:  # noqa: BLE001
+                pass
+            _REACH[host] = not (ex.code in (403, 407) and (b"allowlist" in body.lower() or "proxy" in str(ex.headers.get("Server", "")).lower()))
+        except Exception:  # noqa: BLE001 - refused, unresolved or timed out
+            _REACH[host] = False
+    return not _REACH[host]
+
+
+REACH_TIMEOUT_S = 4
+
+
 def candidate(e: dict, audience: str | None = None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
@@ -127,6 +179,10 @@ def candidate(e: dict, audience: str | None = None) -> dict:
         where = "the person's computer (it holds the key)"
     elif any(h in eid for h in CLOUD_BLOCKED):
         where = "the person's computer (the cloud workspace cannot reach it)"
+    elif mode in ("service", "fetch") and cloud_unreachable(entry_host(e)):
+        # 5.25.12 (run 19, issue 55-21): StatCan's and NRCan's services were offered 'from: cloud or computer' in a cloud workspace whose
+        # network does not reach them; the host is tried once (a few seconds) and the sheet says where it can come from
+        where = "the person's computer (the cloud workspace cannot reach it today)"
     ok = True
     why = None
     asks = False

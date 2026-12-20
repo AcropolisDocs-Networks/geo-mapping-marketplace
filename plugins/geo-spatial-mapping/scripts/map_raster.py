@@ -204,7 +204,17 @@ def soften_edge(plan, l, cfg: dict, rgba: np.ndarray, valid: np.ndarray, transfo
         inside = [i for i, x in enumerate(lim) if x is not None and (vis[0] < x < vis[2] if i in (0, 2) else vis[1] < x < vis[3])]
         if not inside:
             return rgba
-        mask = limits_mask(rgba.shape[1:], transform, tuple(x if i in inside else None for i, x in enumerate(lim)))
+        # 5.25.12 (run 19, 57-13): the footprint box is the inner axis-aligned box of the file's bounds as projected; a wide lat/lon grid
+        # in a conic projection is a fan whose inner box is far smaller (RDPS over Canada drew as a band between 49 and 61 N), so the fade
+        # follows the data itself where it is a curved footprint, and the box only where the footprint is a box
+        box_mask = limits_mask(rgba.shape[1:], transform, tuple(x if i in inside else None for i, x in enumerate(lim)))
+        v = np.asarray(valid, bool)
+        if v.any() and (v & ~box_mask).sum() > 0.02 * v.sum():
+            # 5.25.12 (run 19, issues 57-22, 57-31, 57-50): faded along a model domain's own curved edge, the picture's pale rim read as
+            # cold data and the subtitle's 'colour ends where the model domain ends' was false; a curved footprint keeps its own edge
+            l.transformations.append("the picture keeps its own edge where its data ends (a model domain); raster.edge fade softens it")
+            return rgba
+        mask = box_mask
     out, px = feather_edge(rgba, mask, EDGE_FADE_FRAC)
     if px:
         l.transformations.append(f"the picture fades over {px} px where its data ends inside the frame (raster.edge {cfg.get('edge')}; hard keeps the cut)")
@@ -240,9 +250,14 @@ def centred_diverging(t: dict, breaks, mid: float, reverse: bool = False) -> lis
     total = 2 * k + straddle
     try:
         full = cf.palette(t, "diverging", total, False)["colors"]
+        if reverse:
+            # 5.25.12 (run 19, 57-19): the ramp is turned before it is cut, so the midpoint stays at the neutral; turning the cut colours
+            # afterwards put the hue change of an uneven split (five classes under 0 C, three over) at -10 C
+            full = full[::-1]
         cols = full[k - below:k] + (full[k:k + 1] if straddle else []) + full[k + straddle:k + straddle + above]
+        return cols
     except Exception:  # noqa: BLE001 - more classes than a declared (classic) ramp holds: each arm picked on its own
-        ramp = list(t["diverging_ramp"])
+        ramp = list(t["diverging_ramp"])[::-1] if reverse else list(t["diverging_ramp"])
         m = len(ramp) // 2
         lo_arm, hi_arm, neutral = ramp[:m], ramp[m + 1:], ramp[m]
 
@@ -259,7 +274,7 @@ def centred_diverging(t: dict, breaks, mid: float, reverse: bool = False) -> lis
             cols = side(lo_arm, below, False) + ([neutral] if straddle else []) + side(hi_arm, above, True)
         except ValueError:
             return cf.palette(t, "diverging", n, reverse)["colors"]
-    return cols[::-1] if reverse else cols
+    return cols
 
 
 def piecewise_mid(a, lo: float, mid: float, hi: float):
@@ -308,6 +323,24 @@ def warm_high_reversed(plan, l, cfg: dict, t: dict) -> bool:
     return False
 
 
+def temperature_ramp(plan, l, cfg: dict, t: dict) -> dict | None:
+    """The tokens of a temperature's cool-to-warm ramp (map_look.temperature_tokens), or None: not a temperature, raster.warm_high: false, a
+    palette named for the layer, or the classic look."""
+    rs = l.spec.get("raster") or {}
+    if rs.get("warm_high") is False or rs.get("palette"):
+        return None
+    words = " ".join(str(x or "") for x in (cfg.get("unit"), l.id, l.spec.get("title"), l.spec.get("name"), (l.spec.get("legend") or {}).get("title"))).lower()
+    if not any(w in words for w in TEMPERATURE_WORDS) or "anomaly" in words:
+        return None
+    import map_look
+    tt = map_look.temperature_tokens(t)
+    if tt is not None and not getattr(l, "_temp_noted", False):
+        plan.notes.append(f"layer '{l.id}': a temperature is drawn cool to warm, from the ramp's cool end to the brand's warm colour "
+                          "(raster.warm_high: false keeps the brand's diverging ramp)")
+        l._temp_noted = True
+    return tt
+
+
 def fixed_or_edges(cfg: dict, a) -> tuple[list[float], tuple[bool, bool]]:
     """The class breaks: as given when raster.classes_fixed (5.15.0: a video's renders keep the print map's classes over any window), else
     class_edges, which drops a first or last value at the data's own ends."""
@@ -315,6 +348,36 @@ def fixed_or_edges(cfg: dict, a) -> tuple[list[float], tuple[bool, bool]]:
         return sorted(float(x) for x in cfg["classes"]), (False, False)
     return class_edges(cfg["classes"], a)
 RELIEF_UNDER_OPACITY = 0.8      # 5.15.0 (R8): a data raster over relief, so the shading still reads through it
+
+
+FIELD_SMOOTH_CELLS = 0.5      # 5.25.12 (run 19, issue 57-23): a continuous field's values are smoothed this much before classing
+
+
+def px_per_cell(shp, win, info, crs) -> float:
+    """Pixels of the read picture per source cell, roughly (the read is at most CLASS_EDGE_FACTOR finer than the source)."""
+    try:
+        nat = native_limited(shp, win, info, crs, factor=1.0)
+        return max(1.0, float(shp[1]) / max(1.0, float(nat[1])))
+    except Exception:  # noqa: BLE001
+        return CLASS_EDGE_FACTOR
+
+
+def smooth_field(a, sigma_px: float):
+    """5.25.12 (57-23): a masked array smoothed by a Gaussian of sigma_px pixels over its valid cells only (normalised convolution), the mask kept."""
+    from scipy import ndimage
+    m = np.ma.getmaskarray(a)
+    x = np.ma.filled(np.ma.asarray(a, dtype="float64"), 0.0)
+    w = (~m).astype("float64")
+    if x.ndim == 3:
+        x, w, m3 = x[0], w[0], m
+    else:
+        m3 = m
+    num = ndimage.gaussian_filter(x * w, sigma_px)
+    den = ndimage.gaussian_filter(w, sigma_px)
+    out = np.where(den > 1e-6, num / np.maximum(den, 1e-6), 0.0)
+    if np.ma.asarray(a).ndim == 3:
+        out = out[None, ...]
+    return np.ma.array(out.astype("float32"), mask=m3)
 
 
 CLASS_EDGE_FACTOR = 6.0        # 5.25.11 (54-10): a continuous classed raster is read at up to this many pixels per source cell
@@ -752,6 +815,9 @@ def png_palette_bytes(rgba: np.ndarray, colors: int) -> bytes:
     return out if len(out) < len(full) else full
 
 
+MERC_EDGE = 20037508.342789244   # Web Mercator's square, in metres
+
+
 def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colors: int | None = None, fade_border: float = 0.0) -> dict:
     """The picture warped to Web Mercator for a Leaflet imageOverlay: {url (data URI), bounds [[south, west], [north, east]], width, height,
     downsampled}. The colours are the print picture's own; only the grid changes. `fade_border` (5.25.11, run 17 issue q: a phone's taller
@@ -763,6 +829,15 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
     bands, H, W = rgba.shape
     left, bottom, right, top = array_bounds(H, W, transform)
     dst_t, dw, dh = calculate_default_transform(crs, "EPSG:3857", W, H, left, bottom, right, top)
+    # 5.25.12 (run 19, 57-28): a print window round a pole warps past Web Mercator's edge (85.05 degrees); the page placed the picture's top at
+    # 89.6 N, which Leaflet and MapLibre clamp, so the data was drawn squeezed and out of place. Keep the picture inside Mercator's square.
+    b0 = array_bounds(dh, dw, dst_t)
+    ys0, ys1 = max(b0[1], -MERC_EDGE), min(b0[3], MERC_EDGE)
+    xs0, xs1 = max(b0[0], -MERC_EDGE), min(b0[2], MERC_EDGE)
+    if (ys0, ys1, xs0, xs1) != (b0[1], b0[3], b0[0], b0[2]) and ys1 > ys0 and xs1 > xs0:
+        res = abs(dst_t.a)
+        dw, dh = max(8, int(round((xs1 - xs0) / res))), max(8, int(round((ys1 - ys0) / abs(dst_t.e))))
+        dst_t = from_bounds(xs0, ys0, xs1, ys1, dw, dh)
     down = False
     k = max(dw, dh) / float(max_px)
     if k > 1:
@@ -1135,6 +1210,15 @@ def raster_layer(plan, l, win, shape) -> None:
                             resampling=str(given.get("resampling") or "bilinear") if picture else cfg["resampling"], nodata=cfg["nodata"])
     except rio.RasterError as ex:
         raise RasterLayerError(f"layer '{l.id}': {ex}", gc.EXIT_RUNTIME)
+    if smooth_ and not picture:
+        sm = given.get("smooth")
+        if sm is None and str((plan.spec or {}).get("intent") or "") == "field":
+            sm = FIELD_SMOOTH_CELLS
+        sm = FIELD_SMOOTH_CELLS if sm is True else (float(sm) if isinstance(sm, (int, float)) and not isinstance(sm, bool) else 0.0)
+        if sm > 0:
+            g.array = smooth_field(g.array, sm * px_per_cell(shp, win, info, plan.crs))
+            l.transformations.append(f"the values are smoothed over {sm:g} source cell(s) before classing (raster.smooth), so class edges "
+                                     "follow the field and do not stair-step")
     pic = None
     if picture:
         pm = np.ma.asarray(g.array)
@@ -1247,13 +1331,20 @@ def raster_layer(plan, l, win, shape) -> None:
         if pk == "diverging":
             # 5.25.11 (run 17, issue j): the classes turn on the midpoint (raster.midpoint, else 0 when the values run both sides of it):
             # each arm has as many colours as it has classes, so the neutral sits at zero and not at the middle class of the list
-            rev_ = cfg["reverse"] or warm_high_reversed(plan, l, cfg, t)
-            colors = centred_diverging(t, breaks, _midpoint_of(cfg, a), rev_)
+            tt = temperature_ramp(plan, l, cfg, t)
+            if tt is not None:                                   # 5.25.12 (run 19, 57-17): cool to the brand's warm colour, low values cool
+                colors = centred_diverging(tt, breaks, _midpoint_of(cfg, a), bool(cfg["reverse"]))
+            else:
+                rev_ = cfg["reverse"] or warm_high_reversed(plan, l, cfg, t)
+                colors = centred_diverging(t, breaks, _midpoint_of(cfg, a), rev_)
         else:
             colors = cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
         # 5.25.11 (suite): only where water lies beside the grid (map_plan.water_near_box), as for area classes
         import map_plan as _mpw
-        colors, moved_ = apart_from_water(colors, t) if _mpw.water_near_box(plan, g.bounds, plan.crs) else (colors, [])
+        import map_look as _ml
+        field_ = pk == "diverging" and temperature_ramp(plan, l, cfg, t) is not None
+        colors, moved_ = (apart_from_water(colors, t, _ml.FIELD_WATER_MIN_DE if field_ else WATER_MIN_DE)
+                          if _mpw.water_near_box(plan, g.bounds, plan.crs) else (colors, []))
         if moved_:
             plan.notes.append(f"layer '{l.id}': the class{'es' if len(moved_) > 1 else ''} {', '.join(moved_)} came out in the water's colour, so "
                               f"{'they are' if len(moved_) > 1 else 'it is'} drawn a step darker on {'their' if len(moved_) > 1 else 'its'} own hue")

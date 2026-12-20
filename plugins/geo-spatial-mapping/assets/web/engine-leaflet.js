@@ -58,8 +58,29 @@
       var pk = phone ? sheetPeek() : 0;
       // 5.25.11 (run 18, issue 54-21): the phone's small key sits in the top-left corner; the first view starts below it
       var k = phone ? document.querySelector(".gm-minikey") : null, kr = k && k.offsetParent !== null ? k.offsetTop + k.offsetHeight + 4 : 0;
-      try { map.fitBounds(bounds, { paddingTopLeft: [pd, pd + kr], paddingBottomRight: [pd, pd + pk], animate: false }); } finally { map.options.zoomSnap = snap; }
+      // 5.25.12 (run 19, issue 55-25): the credit bar lies over the map's foot on the right; the first view keeps the data above it
+      var cb = phone ? 0 : creditRoom();
+      try {
+        map.fitBounds(bounds, { paddingTopLeft: [pd, pd + kr], paddingBottomRight: [pd, pd + Math.max(pk, cb)], animate: false });
+        // 5.25.12 (run 19, issues 55-25 / 57-40): a box far wider than a phone's map opened as a thin strip across its middle; the phone
+        // zooms in (at most two steps) until the data fills about 60% of the map's height, on the box's centre; the reader pans for the rest
+        if (phone) {
+          var a = map.latLngToContainerPoint(bounds.getNorthWest()), b = map.latLngToContainerPoint(bounds.getSouthEast());
+          var room = sz.y - kr - pk - 2 * pd, dh = Math.abs(b.y - a.y);
+          if (dh > 0 && room > 0 && dh < 0.45 * room) {
+            var c = map.getCenter();
+            map.setView(bounds.getCenter ? bounds.getCenter() : c, map.getZoom() + Math.min(2, Math.log2(0.6 * room / dh)), { animate: false });
+          }
+        }
+      } finally { map.options.zoomSnap = snap; }
     };
+    function creditRoom() {
+      var c = document.getElementById("gm-credits"), m = map.getContainer();
+      if (!c || c.offsetParent === null || !m) return 0;
+      var r = c.getBoundingClientRect(), mr = m.getBoundingClientRect();
+      // only a bar that runs across a good part of the map's foot takes room: a small corner credit does not
+      return r.width > 0.3 * mr.width && r.bottom >= mr.bottom - 2 ? Math.round(r.height) + 4 : 0;
+    }
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
     E.setView = function (z, lat, lng) { map.setView([lat, lng], z, { animate: false }); };
     E.zoom = function () { return map.getZoom(); };
@@ -319,11 +340,12 @@
       return clusterGroups[id] ? out : null;
     };
     // ---- live service layers (0.15.0): a WMS or a tile template as pictures (no CORS needed), a WFS read once as GeoJSON for the page's area
+    function liveFail(def, text) { if (ctx.liveFailed) ctx.liveFailed(def.id, text); else ctx.banner("live-" + def.id, text); }
     function liveErrors(def, lyr) {
       var n = 0;
       lyr.on("tileerror", function () {
         n += 1;
-        if (n === 4) ctx.banner("live-" + def.id, "The live layer " + def.title + " is not loading from " + def.host + ". The rest of the map is not affected.");
+        if (n === 4) liveFail(def, "The live layer " + def.title + " is not loading from " + def.host + ". The rest of the map is not affected.");
       });
     }
     function buildLive(def) {
@@ -402,7 +424,7 @@
       if (liveWfs) {
         fetch(def.url, { credentials: "omit", mode: "cors" }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
           .then(function (j) { if (j && j.features) { g.addData(j); thinLabels(); } })
-          .catch(function () { ctx.banner("live-" + def.id, "The live layer " + def.title + " could not be read from " + def.host + " (it may not allow requests from web pages)."); });
+          .catch(function () { liveFail(def, "The live layer " + def.title + " could not be read from " + def.host + " (it may not allow requests from web pages)."); });
       }
     }
     E.setLayerVisible = function (id, on) {
@@ -557,12 +579,15 @@
         var r = el.getBoundingClientRect();
         if (r.width && r.height && el.offsetParent !== null) taken.push({ left: r.left - view.left - 4, top: r.top - view.top - 4, right: r.right - view.left + 4, bottom: r.bottom - view.top + 4 });
       });
-      function consider(el, measureEl, ll, show) {
+      function consider(el, measureEl, ll, show, whole) {
         if (!el) return;
         if (!show) { el.classList.add("gm-hidden"); return; }
         el.classList.remove("gm-hidden");
         var b = boxOf(measureEl || el, ll, view);
         if (!b || b.right < 0 || b.left > size.x || b.bottom < 0 || b.top > size.y) return;
+        // 5.25.12 (run 19, issue 56-14): a place name cut by the map's edge read as a stray fragment ('end' of Gila Bend on a phone); a
+        // name is shown whole or not at all
+        if (whole && (b.left < 0 || b.top < 0 || b.right > size.x || b.bottom > size.y)) { el.classList.add("gm-hidden"); return; }
         var pad = 2, box = { left: b.left - pad, top: b.top - pad, right: b.right + pad, bottom: b.bottom + pad };
         for (var i = 0; i < taken.length; i++) { if (overlaps(box, taken[i])) { el.classList.add("gm-hidden"); return; } }
         taken.push(box);
@@ -577,7 +602,7 @@
       if (map.hasLayer(namesLayer)) {
         names.forEach(function (n) {
           var big = n.fit ? fitSize(n, z) : true;
-          consider(n.marker.getElement() ? n.box : null, n.text, n.ll, big && z >= n.minZoom && z <= n.maxZoom);
+          consider(n.marker.getElement() ? n.box : null, n.text, n.ll, big && z >= n.minZoom && z <= n.maxZoom, true);
         });
       }
     }

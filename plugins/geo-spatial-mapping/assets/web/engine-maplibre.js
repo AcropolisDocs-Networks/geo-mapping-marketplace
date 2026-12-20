@@ -230,7 +230,8 @@
         if (sid && /^base-/.test(sid)) ctx.banner("tiles-" + sid, "Basemap tiles are not loading. The bundled background is shown; data layers are not affected.");
         else if (sid && /^live-/.test(sid)) {
           var ld = defs[sid.slice(5)] || {};
-          ctx.banner("src-" + sid, "The live layer " + (ld.title || sid.slice(5)) + " is not loading from " + (ld.host || "its service") + " (it may not allow requests from web pages). The rest of the map is not affected.");
+          var lt = "The live layer " + (ld.title || sid.slice(5)) + " is not loading from " + (ld.host || "its service") + " (it may not allow requests from web pages). The rest of the map is not affected.";
+          if (ctx.liveFailed) ctx.liveFailed(sid.slice(5), lt); else ctx.banner("src-" + sid, lt);
         }
         else if (sid) ctx.banner("src-" + sid, "Part of the map could not be drawn (" + sid.replace(/^(data|tiles|img)-/, "") + ").");
       });
@@ -267,6 +268,12 @@
         if (x < b[0] && x >= b[0] - 0.15 * dw) o[0] = Math.min(o[0], x);
       });
       return dh > 0 ? o : b;
+    }
+    function creditRoom(m) {
+      var c = document.getElementById("gm-credits");
+      if (!c || c.offsetParent === null || !m) return 0;
+      var r = c.getBoundingClientRect(), mr = m.getBoundingClientRect();
+      return r.width > 0.3 * mr.width && r.bottom >= mr.bottom - 2 ? Math.round(r.height) + 4 : 0;
     }
     function keyRoom(w) {
       // 5.25.11 (run 18, issue 54-21): on a phone the small key sits in the map's top-left corner; the first view starts below it
@@ -718,7 +725,18 @@
       var sr = cw < 640 ? document.querySelector("[data-sheet]") : null;
       var pk = sr && sr.getAttribute("data-sheet") === "peek" ? (parseFloat(getComputedStyle(sr).getPropertyValue("--gm-peek")) || 0) : 0;
       if (cfg.globe) { var gr = globeFit(cv); map.jumpTo({ center: gr.center, zoom: gr.zoom, bearing: 0 }); }
-      else map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd + keyRoom(cw), left: pd, right: pd + labelRoom(), bottom: pd + pk }, animate: false, bearing: 0 });
+      else {
+        // 5.25.12 (run 19, issue 55-25): the credit bar lies over the map's foot on the right; the first view keeps the data above it
+        var kr = keyRoom(cw), cb = cw < 640 ? 0 : creditRoom(cv);
+        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd + kr, left: pd, right: pd + labelRoom(), bottom: pd + Math.max(pk, cb) }, animate: false, bearing: 0 });
+        // 5.25.12 (run 19, issues 55-25 / 57-40): a box far wider than a phone's map opened as a thin strip; the phone zooms in (at most
+        // two steps) until the data fills about 60% of the map's height, on the box's centre
+        if (cw < 640) {
+          var p0 = map.project([b[0], b[3]]), p1 = map.project([b[2], b[1]]), room = (cv.clientHeight || 600) - kr - pk - 2 * pd, dh = Math.abs(p1.y - p0.y);
+          if (dh > 0 && room > 0 && dh < 0.45 * room)
+            map.jumpTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: map.getZoom() + Math.min(2, Math.log2(0.6 * room / dh)) });
+        }
+      }
       if (V && mode3d) map.jumpTo(open3d(map));
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };

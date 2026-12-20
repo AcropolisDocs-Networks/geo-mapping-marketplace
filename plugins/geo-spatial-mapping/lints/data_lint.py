@@ -77,6 +77,29 @@ def _area(geoms, crs) -> float:
     return float(s.area.sum())
 
 
+def _make_valid_each(geoms):
+    """make_valid that cannot fail on one bad shape (5.25.12, run 19 item 55): GEOS's linework method stops a whole layer with
+    'Overlay input is mixed-dimension' on a polygon whose simplified ring collapsed; such a shape is mended with the structure method,
+    then buffer(0), and only a shape all three refuse is left as it was."""
+    import numpy as np
+    import shapely
+    try:
+        return shapely.make_valid(geoms)
+    except shapely.errors.GEOSException:
+        pass
+    out = np.array(geoms, dtype=object).copy()
+    for i, g in enumerate(out):
+        if g is None:
+            continue
+        for fix in (lambda x: shapely.make_valid(x), lambda x: shapely.make_valid(x, method="structure", keep_collapsed=False), lambda x: x.buffer(0)):
+            try:
+                out[i] = fix(g)
+                break
+            except (shapely.errors.GEOSException, ValueError):
+                continue
+    return out
+
+
 def repair_geometry(gdf):
     """Repair invalid geometries with make_valid. Returns (gdf, findings). A repair that changes area by > 1 percent blocks."""
     import shapely
@@ -86,7 +109,7 @@ def repair_geometry(gdf):
     if not n:
         return out, []
     # an invalid polygon's own area is unreliable (a bowtie's lobes cancel), so the change is measured against the repaired area
-    fixed = shapely.make_valid(out.geometry.values[mask])
+    fixed = _make_valid_each(out.geometry.values[mask])
     geoms = out.geometry.values.copy()
     geoms[mask] = fixed
     out[_geom_col(out)] = geoms
@@ -834,7 +857,6 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
     (loosely for formats that do not keep them), values of numeric fields, and geometry within a tolerance.
     """
     import numpy as np
-    import shapely
     out = []
     field_map = field_map or {}
     if len(before) != len(after):
@@ -901,10 +923,33 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
         for g1, g2 in zip(tb.geometry, after.geometry, strict=True):
             if g1 is None or g2 is None:
                 continue
-            worst_d = max(worst_d, float(shapely.hausdorff_distance(g1, g2)))
+            worst_d = max(worst_d, _moved_by(g1, g2, tol))
         if worst_d > tol:
             out.append(finding("MAP-OUT-005", "BLOCK", f"{fmt}: geometry moved by up to {worst_d:.3g} (tolerance {tol:.3g})"))
     return out
+
+
+def _moved_by(g1, g2, tol: float = 0.0) -> float:
+    """How far a shape moved in a round trip. 5.25.12 (run 19, item 55): the exact Hausdorff distance is quadratic in the vertices, so
+    a national census-division layer took over five minutes per write; a write keeps the vertices in order, so when the counts match
+    the largest move of any vertex is the answer, and Hausdorff is kept for a shape whose vertices changed. A format that rewinds rings
+    or starts them at another vertex (GeoJSON's right-hand rule, KML) keeps the shape, so the vertices are also compared in shapely's
+    normal form. A vertex-wise move bounds the true one from above, so it is the answer only when it is within tol; a larger one takes
+    the exact distance."""
+    import numpy as np
+    import shapely
+
+    def vertexwise(a, b):
+        c1, c2 = shapely.get_coordinates(a), shapely.get_coordinates(b)
+        if len(c1) != len(c2):
+            return None
+        return float(np.max(np.hypot(*(c1 - c2).T))) if len(c1) else 0.0
+
+    for a, b in ((g1, g2), (shapely.normalize(g1), shapely.normalize(g2))):
+        d = vertexwise(a, b)
+        if d is not None and d <= tol:
+            return d
+    return float(shapely.hausdorff_distance(g1, g2))
 
 
 def check_geojson_rfc7946(path) -> list[dict]:

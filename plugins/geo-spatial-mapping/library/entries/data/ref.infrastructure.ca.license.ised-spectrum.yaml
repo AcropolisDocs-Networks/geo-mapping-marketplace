@@ -1,10 +1,10 @@
 id: ref.infrastructure.ca.license.ised-spectrum
 type: infrastructure
-rev: 2
+rev: 4
 status: active
 title: ISED spectrum licence and site data (Canada)
 summary: Spectrum licence site data and radio authorizations for Canadian operators from ISED's Spectrum Management System, as monthly ZIP extracts
-  (CSV with latitude and longitude) under the Open Government Licence - Canada; the person downloads the extract.
+  (CSV with latitude and longitude) under the Open Government Licence - Canada; ref_fetch downloads the site extract (5.25.12).
 tags:
   geography:
   - ca
@@ -38,14 +38,16 @@ tags:
 use_when:
 - A Canadian market map of licensed sites or licence areas (Tier 1 to Tier 5 service areas) for one operator, once the SMS extract is supplied.
 avoid_when:
-- 'A quick map from the files alone: the site extract is about 71 MB zipped and the plugin does not fetch it; the person downloads it and supplies the CSV.'
+- 'A quick map in a hurry: the site extract is about 71 MB zipped (several hundred MB of CSV), so the first fetch takes minutes; later maps read the cache.'
 - 'Positions must be exact: licensed coordinates are as filed.'
 pairs_with:
 - ref.boundary.ca.province.statcan2021
 crs: EPSG:4326
 delivery:
-  mode: user-supplied
-  format: ZIP of CSV (points from LATITUDE and LONGITUDE, EPSG:4326)
+  mode: fetch
+  format: zip
+  rolling: true
+  page: https://ised-isde.canada.ca/site/spectrum-management-system/en/download-sms-data
   columns:
   - LICENSEE
   - SERVICE
@@ -67,11 +69,12 @@ delivery:
     description PDFs are listed on the download page (ised-isde.canada.ca/site/spectrum-management-system/en/download-sms-data). Column names are
     as in the hosted copy below and the field descriptions; the tier service-area boundaries are a separate download. An ArcGIS feature service
     "Spectrum_Licences_Site_Data" on services.arcgis.com (843,979 points, credited to ISED, maxRecordCount 1000) carries the same site extract,
-    but its owning organization was not confirmed as ISED, so it is not the recorded route.'
+    but its owning organization was not confirmed as ISED, so it is not the recorded route. 5.25.12 (run 19, item 55): ref_fetch downloads the
+    site extract (a monthly file rewritten in place, so no hash is pinned; points from LATITUDE and LONGITUDE, EPSG:4326).'
 source:
   publisher: Innovation, Science and Economic Development Canada
   product: Spectrum Management System data extracts
-  url: https://ised-isde.canada.ca/site/spectrum-management-system/en/download-sms-data
+  url: https://www.ic.gc.ca/engineering/SMS_TAFL_Files/Site_Data_Extract_FX.zip
 url_verified_on: '2026-11-07'
 vintage:
   current: monthly extracts (2026-11-03 files)
@@ -97,7 +100,11 @@ maintenance:
     date: '2026-11-04'
     note: 'Draft: the SMS data page answered (HTTP 200, 2026-11-04; the old sms-sgs.ic.gc.ca address redirects there) but no extract file or its layout
       was verified.'
-  - rev: 2
+  - rev: 3
     date: '2026-11-07'
     note: 'Active (reference library additions, section 7): the site data and authorization extracts answered from the user''s computer on
       2026-11-07 with sizes and dates recorded; the Open Government Licence - Canada read on the open.canada.ca dataset page. Still user-supplied.'
+  - rev: 4
+    date: '2026-12-19'
+    note: 'Fetched by ref_fetch (5.25.12, run 19 item 55): the site data extract zip is the download; the monthly file is rewritten in place, so
+      no hash is pinned (delivery.rolling).'

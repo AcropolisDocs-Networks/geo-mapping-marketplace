@@ -344,6 +344,8 @@ def data_dir(kind: str) -> Path:
     data/<kind>/ (two levels, beside the maps), not five levels down in .geo-mapping/cache/library/<kind>/. Otherwise the library cache."""
     o = _OUTPUTS.get()
     if o is not None:
+        if o.parent.name.lower() == "data":       # 5.25.12 (55-9): a work folder that is already data/ is not nested again
+            return o.parent / kind
         return o.parent / "data" / kind
     return outputs_dir() / "cache" / "library" / kind
 

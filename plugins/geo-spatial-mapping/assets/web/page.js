@@ -24,6 +24,35 @@
     el.textContent = text;
   }
 
+  // 5.25.12 (run 19, issues 57-30 / 57-39): a live layer that does not load dims its own key with a note (the reader saw a legend for
+  // nothing) and says so in a small note in the map's lower-left corner, not a banner across the middle of the map
+  function toast(id, text) {
+    if (!cfg.controls.error_banners) return;
+    var box = document.getElementById("gm-toasts");
+    if (!box) {
+      var st = document.getElementById("gm-stage") || root;
+      if (!st) return banner(id, text);
+      box = document.createElement("div");
+      box.id = "gm-toasts";
+      box.setAttribute("role", "status");
+      st.appendChild(box);
+    }
+    var el = document.getElementById("gm-banner-" + id);
+    if (!el) { el = document.createElement("p"); el.id = "gm-banner-" + id; el.className = "gm-banner"; box.appendChild(el); }
+    el.textContent = text;
+  }
+  function liveFailed(id, text) {
+    [].forEach.call(document.querySelectorAll('[data-legend-for="' + id + '"]'), function (sec) {
+      if (sec.classList.contains("gm-lg-failed")) return;
+      sec.classList.add("gm-lg-failed");
+      var p = document.createElement("p");
+      p.className = "gm-note gm-lg-failnote";
+      p.textContent = "This layer is not loading at the moment, so nothing on the map matches this key.";
+      sec.appendChild(p);
+    });
+    toast("live-" + id, text);
+  }
+
   function showFallback(reason) {
     var f = document.getElementById("gm-fallback");
     var m = document.getElementById("gm-map");
@@ -39,7 +68,7 @@
   if (why) { showFallback(why); return; }
   var E, F = null, hooks = {};
   try {
-    E = engine.create({ cfg: cfg, data: data, root: root, banner: banner, reduce: reduce, popupContent: popupContent, fail: showFallback,
+    E = engine.create({ cfg: cfg, data: data, root: root, banner: banner, liveFailed: liveFailed, reduce: reduce, popupContent: popupContent, fail: showFallback,
                         onFeature: function (d, p) { if (hooks.feature) hooks.feature(d, p); },
                         claimFeature: function (d, p) { return F && F.claimFeature ? F.claimFeature(d, p) : false; },
                         creditsText: function () { return F && F.creditsText ? F.creditsText() : ""; },

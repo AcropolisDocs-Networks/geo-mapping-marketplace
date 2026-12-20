@@ -598,6 +598,10 @@ def classify_categorical(values, max_categories: int = MAX_CATEGORIES, order=Non
     res.assigned = np.array([-1 if v == "" else idx.get(v, other if other is not None else -1) for v in s], dtype=int)
     res.labels = list(res.categories)
     res.counts = [int((res.assigned == i).sum()) for i in range(len(res.categories))]
+    if keep_absent:
+        # 5.25.12 (run 19, issue 55-36): a time-lapse keyed 5G from 2013 on, though no 5G feature exists before 2020; a category kept in
+        # the key for its place and colour, with no feature on this page, says so
+        res.labels = [f"{lab} (none)" if n == 0 else lab for lab, n in zip(res.labels, res.counts, strict=True)]
     return res
 
 

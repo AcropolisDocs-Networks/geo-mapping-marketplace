@@ -124,7 +124,7 @@ Library: 293 entries (286 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.gazetteer.world.place.overture` | Overture Maps places (points of interest) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | attribution | id (string) |
 | `ref.gazetteer.world.place.wof` | Who's On First gazetteer | Who's On First (Geocode Earth), not verified | downloaded on first use | attribution | wof:id (integer) |
 | `ref.infrastructure.au.facility.national-public-toilet-map` | National Public Toilet Map (Australia) | Australian Government Department of Health, Disability and Ageing, 2026-12-01 | downloaded on first use | attribution |  |
-| `ref.infrastructure.ca.license.ised-spectrum` | ISED spectrum licence and site data (Canada) | Innovation, Science and Economic Development Canada, monthly extracts (2026-11-03 files) | you supply the file | attribution |  |
+| `ref.infrastructure.ca.license.ised-spectrum` | ISED spectrum licence and site data (Canada) | Innovation, Science and Economic Development Canada, monthly extracts (2026-11-03 files) | downloaded on first use | attribution |  |
 | `ref.infrastructure.na.road.ne10` | North America roads, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (0.7 MB) | public-domain |  |
 | `ref.infrastructure.uk.road.os-open-roads` | OS Open Roads: the road network of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.infrastructure.us-az.road.adot-functional-system` | Arizona roads by functional class (ADOT Functional System 2024, ArcGIS Online) | Arizona Department of Transportation (ADOT), 2024 (the 2024 HPMS federal report; the item says so) | web service | open |  |

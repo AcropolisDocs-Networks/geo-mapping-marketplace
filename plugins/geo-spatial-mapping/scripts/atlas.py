@@ -381,6 +381,39 @@ def _shared(o: dict, lay, fs: list):
     return None
 
 
+def _unchanged_periods(disc: dict) -> dict:
+    """{period: the period before it} for each period whose features are the same shapes as the one before (a coverage map that did not change
+    between two years)."""
+    import hashlib
+    g, fld, tm_ = disc.get("gdf"), disc.get("field"), disc["time"]
+    if g is None or fld not in getattr(g, "columns", []):
+        return {}
+    raw = g[fld].astype(str)
+    out, prev_v, prev_h = {}, None, None
+    for v in disc["values"]:
+        try:
+            sub = g[raw.isin(tm_["at"][v])]
+            h = hashlib.sha256(b"".join(sorted(x.wkb for x in sub.geometry if x is not None))).hexdigest() if len(sub) else None
+        except Exception:  # noqa: BLE001
+            h = None
+        if h is not None and h == prev_h:
+            out[v] = prev_v
+        prev_v, prev_h = v, h
+    return out
+
+
+def _plan_crs_text(plan) -> str | None:
+    """The base plan's display CRS as a MapSpec crs.display, when the spec left it to the builder (None when it named one)."""
+    if str((plan.spec.get("crs") or {}).get("display") or "auto") != "auto":
+        return None
+    try:
+        c = plan.crs
+        auth = c.to_authority() if hasattr(c, "to_authority") else None
+        return f"{auth[0]}:{auth[1]}" if auth else (c.to_proj4() if hasattr(c, "to_proj4") else str(c))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _discover_time(plan, lay, o: dict) -> dict:
     """by: time (M15). The pages are the periods of the layer's `time_field` (or `field=`), first to last; the classes come from the whole range
     (every period at once), so a colour means the same in every month; the frame is the whole data's, so the maps do not move between pages."""
@@ -437,6 +470,7 @@ def _discover_time(plan, lay, o: dict) -> dict:
     return {"options": o, "layer": lay.id, "role": lay.role, "kind": lay.kind, "field": fld, "values": values, "counts": counts, "shared": shared, "findings": fs,
             "tiles": tiles, "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g,
             "time": {"unit": per.unit, "word": per.word, "labels": {v: per.label(v) for v in values}, "at": at, "upto": upto, "bbox": bbox,
+                     "crs": _plan_crs_text(plan),
                      "cumulative_counts": {v: sum(1 for k in per.keys if k is not None and k <= v) for v in values}}}
 
 
@@ -684,6 +718,8 @@ def _abs_paths(spec: dict, base: Path) -> None:
         j = ly.get("join") or {}
         if j.get("table") and isinstance(j["table"], str) and not Path(j["table"]).is_absolute():
             j["table"] = str((base / j["table"]).resolve())
+        elif isinstance(j.get("table"), dict) and j["table"].get("path") and not Path(j["table"]["path"]).is_absolute():
+            j["table"] = dict(j["table"], path=str((base / j["table"]["path"]).resolve()))      # 5.25.12: {path, derive}
     for k in ("logo", "image"):
         el = (spec.get("elements") or {}).get(k)
         if isinstance(el, dict) and el.get("path") and not Path(el["path"]).is_absolute():
@@ -855,6 +891,7 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
     if "planned" not in (o.get("labels") or {}):
         labels["planned"] = later_label(o, tm_["unit"], disc["values"])
     longest = max(tm_["labels"].values(), key=len)
+    same = _unchanged_periods(disc) if not o["cumulative"] and not disc.get("picture") and not disc.get("stack") else {}
     maps = []
     for n, v in enumerate(disc["values"]):
         s = copy.deepcopy(base_spec)
@@ -921,6 +958,10 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             _apply_shared(ly, disc["shared"])
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
             s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 5)}
+        if tm_.get("crs"):
+            # 5.25.12 (run 19, issue 55-42): the projection was chosen again for each period's data; when 2015's coverage reached Alaska the
+            # national projection gave way to a centred one and the camera jumped. Every period keeps the whole job's projection
+            s["crs"] = {**(s.get("crs") or {}), "display": tm_["crs"]}
         if not (base_spec.get("extent") or {}).get("fit"):
             # 5.25.9 (run 17, item 50, issues ar and bg): a page whose period had little data (the September minimum) chose another frame to
             # keep the legend off it, so August and September zoomed out and the scale bar shrank in the video; a time series keeps one frame
@@ -932,6 +973,13 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         title["frame_label"] = lab
         title["frame_label_reserve"] = longest
         s.setdefault("elements", {})["title"] = title
+        if v in same:
+            # 5.25.12 (run 19, issue 55-37): 2019's map was 2018's to the pixel and the time-lapse read as stalled; the subtitle says so
+            sub = dict(s["elements"].get("subtitle") or {})
+            prev = tm_["labels"][same[v]]
+            sub["text"] = (str(sub.get("text") or "").rstrip(" .") + (". " if sub.get("text") else "") + f"No change from {prev}").strip()
+            sub["on"] = True
+            s["elements"]["subtitle"] = sub
         if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
             pass
         elif disc["tiles"] and not o.get("tiles"):

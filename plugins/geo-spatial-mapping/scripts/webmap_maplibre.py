@@ -822,7 +822,7 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> 
     zoom plus one), thinned by MapLibre's own collision pass, the higher tiers placed first."""
     vis = "visible" if visible else "none"
     zf = ["all", [">=", ["+", ["zoom"], 1], ["get", "min_zoom"]], ["<=", ["+", ["zoom"], 1], ["coalesce", ["get", "max_zoom"], 99]]]
-    halo = {"text-halo-color": t["land"], "text-halo-width": 1.6, "text-halo-blur": 0.5}
+    halo = {"text-halo-color": t["land"], "text-halo-width": 2.0, "text-halo-blur": 0.4}     # 5.25.12 (56-17): reads on dark class fills
     tiers = {
         "capital": {"font": "Inter SemiBold", "size": 12, "upper": True, "spacing": 0.06, "icon": "gm-dot-capital", "color": t["label"]},
         "city": {"font": "Inter SemiBold", "size": 12, "icon": "gm-dot", "color": t["label"]},

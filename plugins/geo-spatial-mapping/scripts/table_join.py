@@ -309,6 +309,30 @@ def library_table(t: dict, layer_id: str) -> Path:
     return Path(res["path"])
 
 
+def derive_columns(table, derive: dict, layer_id: str):
+    """5.25.12 (run 19, 56-4): columns computed from a table's own columns ({no_broadband_pct: "(B28002_001E - B28002_004E) / B28002_001E * 100"}),
+    with the arithmetic only (+ - * / and brackets); a name the table does not hold is a JoinError."""
+    import re as _re
+
+    import numpy as np
+    import pandas as pd
+    out = table.copy()
+    for name, expr in (derive or {}).items():
+        if name in out.columns:
+            continue
+        if not _re.fullmatch(r"[\w\s+\-*/().]+", str(expr)):
+            raise JoinError(f"layer '{layer_id}': derive {name}: only + - * / and brackets are allowed ({expr})")
+        names = [n for n in _re.findall(r"[A-Za-z_]\w*", str(expr))]
+        missing = [n for n in names if n not in out.columns]
+        if missing:
+            raise JoinError(f"layer '{layer_id}': derive {name} needs {', '.join(missing)}, which the table does not hold")
+        env = {n: pd.to_numeric(out[n], errors="coerce").astype(float) for n in names}
+        with np.errstate(divide="ignore", invalid="ignore"):
+            v = eval(compile(str(expr), "<derive>", "eval"), {"__builtins__": {}}, env)  # noqa: S307 - names checked above, arithmetic only
+        out[name] = v.replace([np.inf, -np.inf], np.nan) if hasattr(v, "replace") else v
+    return out
+
+
 def apply_spec(gdf, join_spec: dict, base: Path, layer_id: str, numeric: list[str] | None = None, engine: str | None = None):
     """Run a layer's `join:` block. Returns (gdf, steps, notes, findings, report, table_sha256); raises JoinError.
     `numeric` (or the block's own `numeric:` list) names the columns to read as numbers: the layer's value and denominator fields.
@@ -318,13 +342,19 @@ def apply_spec(gdf, join_spec: dict, base: Path, layer_id: str, numeric: list[st
     for k in ("left", "right"):
         if not join_spec.get(k):
             raise JoinError(f"layer '{layer_id}': join needs '{k}'")
-    if isinstance(join_spec["table"], dict):         # 1.3.0: {library: ID, params: {...}, derive: {...}}, fetched (or read from the cache) by the entry's tool
-        p = library_table(join_spec["table"], layer_id)
+    t = join_spec["table"]
+    if isinstance(t, dict) and t.get("path") and not t.get("library"):     # 5.25.12 (run 19, 56-4): {path: FILE, derive: {...}}
+        p = Path(t["path"])
+        p = p if p.is_absolute() else Path(base) / p
+    elif isinstance(t, dict):         # 1.3.0: {library: ID, params: {...}, derive: {...}}, fetched (or read from the cache) by the entry's tool
+        p = library_table(t, layer_id)
     else:
-        p = Path(join_spec["table"])
+        p = Path(t)
         p = p if p.is_absolute() else Path(base) / p
     eng: dict = {}
     table = read_table(p, join_spec.get("sheet"), engine=join_spec.get("engine") or engine, record=eng)
+    if isinstance(t, dict) and t.get("path") and t.get("derive"):
+        table = derive_columns(table, t["derive"], layer_id)
     cols = _list(join_spec.get("columns"))
     num = _list(join_spec.get("numeric"))
     if numeric:

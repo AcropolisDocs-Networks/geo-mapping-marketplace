@@ -129,6 +129,20 @@ def _tool_of(d: dict, shape: str) -> str | None:
     return None
 
 
+def _time_note(d: dict) -> str | None:
+    """5.25.12 (run 19, issue 57-41): a coverage captured with a time (WCS subset=time) or with the server's default time says which time it
+    shows; the page and the print notes carry it, so a forecast hour or a radar scan is never shown without its time."""
+    if not isinstance(d, dict) or not any(k in d for k in ("time_asked", "time_note", "time_tags")):
+        return None
+    if d.get("time_asked"):
+        return f"Valid time {_text(d['time_asked'], 40)} (the time asked of the service)"
+    tags = d.get("time_tags") if isinstance(d.get("time_tags"), dict) else {}
+    for k, v in tags.items():
+        if v and re.search(r"valid|forecast|time", str(k), re.I):
+            return f"Valid time {_text(v, 40)} (as the service stamped the file)"
+    return "Shown at the service's default time when it was captured; the exact hour was not recorded"
+
+
 def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
     """One record of any shape as the keys of KEYS (plus vintage, record, shape). Keys the record does not state are None."""
     pv = d.get("provenance") if isinstance(d.get("provenance"), dict) else {}
@@ -155,6 +169,7 @@ def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
         "source_url": _text(pv.get("url") or d.get("source_url") or (d.get("url") if isinstance(d.get("url"), str) else None) or d.get("page"), 500),
         "license": _text(pv.get("license") or pv.get("licence")) or (_licence_of_capture(lic) if cap_like else _text(lic)) or _text(d.get("licence_id") if not lic else None),
         "attribution": _text(pv.get("attribution") or pv.get("attribution_text") or d.get("attribution") or d.get("attribution_text") or d.get("credit")
+                             or (lic.get("attribution") if isinstance(lic, dict) else None)
                              or (lic.get("copyright") if isinstance(lic, dict) else None), 1200),
         "retrieved_at": (_day(d.get("retrieved_at")) or _day(pv.get("retrieved_at")) or _day(d.get("fetched_on")) or _day(d.get("captured_at"))
                          or _day(d.get("finished_at")) or _day((d.get("run") or {}).get("finished_at") if isinstance(d.get("run"), dict) else None)),
@@ -165,7 +180,7 @@ def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
         "catalog_page": _text((from_cat.get("page") if isinstance(from_cat, dict) else None) or (cat.get("page") if isinstance(cat, dict) else None), 500),
         "vintage": _text(pv.get("vintage") or d.get("vintage") or d.get("as_of") or d.get("year"), 80),
         "license_url": _text(pv.get("license_url") or d.get("license_url"), 300),
-        "method_note": _text(pv.get("method_note") or d.get("method_note"), 300),     # 5.24.2 (run 10, item 30.9): a fetch's caveat
+        "method_note": _text(pv.get("method_note") or d.get("method_note") or _time_note(d), 300),     # 5.24.2 (run 10, item 30.9): a fetch's caveat
         "record": str(record) if record else None,
         "shape": shape,
         # 5.25.10 (run day 18, 52-10): where a capture read from, so a capture of a library entry's own service is recorded as that entry
@@ -174,12 +189,15 @@ def normalise(d: dict, shape: str, record: Path | None = None) -> dict:
     }
     if out["sha256"] and not re.fullmatch(r"[0-9a-f]{64}", out["sha256"]):
         out["sha256"] = None
+    if isinstance(lic, dict) and lic.get("copyright") and out.get("attribution") == _text(lic.get("copyright"), 1200):
+        out["_att_from_service"] = True                    # 5.25.12 (run 19, 55-23): the service's own copyright text, not a credit line
     return _with_entry(out)
 
 
 def _with_entry(out: dict) -> dict:
     """A record that names a library entry and leaves the licence or the credit unsaid takes them from the entry's own fields."""
-    if not out.get("entry") or (out.get("license") and out.get("attribution") and out.get("tool")):
+    if not out.get("entry") or (out.get("license") and out.get("attribution") and out.get("tool") and not out.get("_att_from_service")):
+        out.pop("_att_from_service", None)
         return out
     try:
         import licences
@@ -188,9 +206,14 @@ def _with_entry(out: dict) -> dict:
     except Exception:  # noqa: BLE001 - without the library the record stands as it is
         e = None
     if not e:
+        out.pop("_att_from_service", None)
         return out
     t = licences.entry_terms(e)
     out["license"] = out.get("license") or t.get("license")
+    if out.pop("_att_from_service", False) and t.get("attribution"):
+        # 5.25.12 (run 19, issue 55-23): a page's credit corner carried the service's long bilingual copyright text, cut off with "...";
+        # a capture of a library entry's own service is credited in the entry's short attribution
+        out["attribution"] = t["attribution"]
     out["attribution"] = out.get("attribution") or t.get("attribution")
     out["tool"] = out.get("tool") or (e.get("delivery") or {}).get("tool")
     if not out.get("source"):

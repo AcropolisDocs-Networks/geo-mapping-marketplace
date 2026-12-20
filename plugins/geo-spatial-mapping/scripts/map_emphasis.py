@@ -489,6 +489,27 @@ def gradient(l) -> dict | None:
     return {"r2": round(r2, 2), "toward": toward}
 
 
+CLAUSE_SPLIT = re.compile(r"[,;:.!?]|\b(?:while|whereas|where|but|and|although|though)\b", re.I)
+SOFT_WORDS = {"also", "the", "their", "there", "these", "those", "with", "which", "where", "values", "value", "areas", "area", "places",
+              "most", "least", "very", "much", "more", "less", "than", "that", "this", "they", "them", "from", "into", "over", "under", "each"}
+
+
+def _end_word_about(msg: str, word: str, l) -> bool:
+    """5.25.12 (run 19, issue 56-10): "incomes are also lowest" was read as the drawn layer's lowest values (its value is the share with no
+    broadband, high is the point). When the message names the layer's measure in one clause, an end word in another clause that does not
+    name it is about something else."""
+    lay = " ".join(str(x or "") for x in (getattr(l, "title", None), getattr(l, "value_field", None),
+                                           ((getattr(l, "spec", None) or {}).get("legend") or {}).get("title"))).lower()
+    stems = {w[:5] for w in re.findall(r"[a-z]{4,}", lay) if w not in SOFT_WORDS}
+
+    def names_layer(cl: str) -> bool:
+        return any(w[:5] in stems for w in re.findall(r"[a-z]{4,}", cl.lower()) if w not in SOFT_WORDS and w not in LOW_WORDS | HIGH_WORDS)
+    clauses = [c for c in CLAUSE_SPLIT.split(msg) if c and c.strip()]
+    if not stems or not any(names_layer(c) for c in clauses):
+        return True
+    return any(names_layer(c) for c in clauses if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", c, re.I))
+
+
 def suggest_highlight(message: str, l, region: str | None = None) -> dict | None:
     """The `highlight:` block the message asks of this layer, with the reason in words: {"highlight": {...}, "why": "..."}; None when the
     message singles nothing out in it. Order: named values, then "top N", then one end of a classed number."""
@@ -515,6 +536,8 @@ def suggest_highlight(message: str, l, region: str | None = None) -> dict | None
     if gradient(l):                     # 2.3.0: the ramp already says where the highest (or lowest) values are; a highlight would hide it
         return None
     low, high = raw & LOW_WORDS, raw & HIGH_WORDS
+    low = {w for w in low if _end_word_about(msg, w, l)}
+    high = {w for w in high if _end_word_about(msg, w, l)}
     if low and not high:
         return {"highlight": {"column": vf, "max": edges[1], "rest": "fade"}, "why": f"the message speaks of the {sorted(low)[0]} values"}
     if high and not low:

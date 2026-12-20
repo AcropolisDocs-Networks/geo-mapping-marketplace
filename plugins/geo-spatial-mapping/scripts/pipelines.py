@@ -2192,8 +2192,10 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
             spec = _spec(inp["spec"])
             for l in spec.get("layers", []):
                 s = l.get("source") or {}
-                if isinstance((l.get("join") or {}).get("table"), str):     # a joined client table is an input too (a library table is in the cache)
-                    hashes.setdefault("layer_tables", {})[l["id"]] = hash_path(Path(inp["spec"]).parent / l["join"]["table"], budget)
+                _t = (l.get("join") or {}).get("table")
+                _t = _t.get("path") if isinstance(_t, dict) and _t.get("path") else _t
+                if isinstance(_t, str):     # a joined client table is an input too (a library table is in the cache); 5.25.12: {path, derive}
+                    hashes.setdefault("layer_tables", {})[l["id"]] = hash_path(Path(inp["spec"]).parent / _t, budget)
                 if s.get("type") == "file" and s.get("path"):
                     hashes.setdefault("layer_files", {})[l["id"]] = hash_path(Path(inp["spec"]).parent / s["path"], budget)
                 elif s.get("type") in ("service", "user-run") and s.get("capture"):

@@ -221,6 +221,17 @@ def _system(host: str):
                                limits={"sequential": True})
 
 
+def overpass_stopped(text: str) -> str:
+    """5.25.12 (55-6): Overpass answers a query it stopped (its time or memory limit) with an OSM3S error document or a JSON remark
+    ('runtime error: Query timed out'). Said as what it is, with what to do; empty when the text is not such a stop."""
+    t = text.lower()
+    if "runtime error" in t or "osm3s" in t or ("query timed out" in t) or ("out of memory" in t and "overpass" in t):
+        why = "its memory limit" if "memory" in t else "its time limit"
+        return (f"Overpass stopped the query at {why}, so the answer would be incomplete: make the box smaller, split it, or read the day's "
+                "regional extract instead (extract=auto)")
+    return ""
+
+
 def _post_overpass(q: str, http, sleep, mirrors=MIRRORS) -> tuple[dict, str, list[dict]]:
     import ogc_http as oh
     tried: list[dict] = []
@@ -229,8 +240,15 @@ def _post_overpass(q: str, http, sleep, mirrors=MIRRORS) -> tuple[dict, str, lis
         for attempt in range(len(BACKOFF_S) + 1):
             try:
                 r = http.request("POST", url, system=_system(host), data={"data": q}, expect="json", max_bytes=MAX_BYTES)
-                return json.loads(r.content), host, tried
+                doc = json.loads(r.content)
+                stop = overpass_stopped(str(doc.get("remark") or ""))
+                if stop:
+                    raise OsmError(stop, "MAP-OSM-001")
+                return doc, host, tried
             except oh.ServiceError as ex:
+                stop = overpass_stopped(str(ex))
+                if stop:                                      # 5.25.12 (55-6): Overpass's own error document is not 'a web page'
+                    raise OsmError(stop, "MAP-OSM-001") from None
                 tried.append({"host": host, "status": ex.status, "error": str(ex)[:160]})
                 if ex.status in RETRY_STATUS and attempt < len(BACKOFF_S):
                     sleep(BACKOFF_S[attempt])

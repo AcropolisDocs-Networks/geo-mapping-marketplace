@@ -130,6 +130,11 @@ def job_choices(plan) -> dict:
     return out
 
 
+def is_file_layer(l) -> bool:
+    """The layer was read from a file (a capture of a live service among them), not drawn live."""
+    return ((getattr(l, "spec", None) or {}).get("source") or {}).get("type") == "file"
+
+
 def record_for(l, plan) -> dict:
     p = l.provenance or {}
     e = l.entry
@@ -160,6 +165,10 @@ def record_for(l, plan) -> dict:
     # 5.24.0 (audit R-09): the vintage and the day the entry was last reviewed are their own keys, never a stand-in for the fetch day
     vint = p.get("vintage") or ((e or {}).get("vintage") or {}).get("current") or (p.get("date") if not _ISO_DAY.match(str(p.get("date") or "")) else None) \
         or (p.get("retrieved_at") if p.get("retrieved_at") and not _ISO_DAY.match(str(p["retrieved_at"])) else None)
+    # 5.25.12 (run 19, 57-15): an entry whose vintage is "live" (a live service) read once into a file is not live on the map: the file's
+    # day is its vintage, and the source line stopped saying "(live)" for a captured grid
+    if str(vint or "").lower() == "live" and is_file_layer(l):
+        vint = p.get("retrieved_at") if _ISO_DAY.match(str(p.get("retrieved_at") or "")) else None
     if vint:
         rec["vintage"] = str(vint)
     if e and (e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on")):
@@ -460,11 +469,46 @@ def restates(a: str, said) -> bool:
 _YEAR = re.compile(r"(?<!\d)(1[89]|20)\d{2}(?!\d)")
 
 
+TOOL_IN_PARENS = re.compile(r"\s*\((?:via\s+)?[a-z]+(?:_[a-z0-9]+)+\)")
+LEAD_SOURCE = re.compile(r"^(?:data\s+)?sources?\s*:\s*", re.I)
+
+
+def plain_source(s) -> str:
+    """5.25.12 (run 19): a source as a reader reads it. A chain of derivations is said once ("Derived (area, repair) from StatCan", not
+    "Derived (area) from Derived (repair) from StatCan", 55-14); a tool's name in brackets ("(osm_fetch)") is not a source (55-17); a
+    provider's own "Data Source:" lead is not printed after "Source:" (57-49)."""
+    s = LEAD_SOURCE.sub("", str(s or "").strip())
+    s = TOOL_IN_PARENS.sub("", s)
+    ops: list[str] = []
+    while True:
+        m = re.match(r"^Derived \(([^)]*)\) from (.+)$", s)
+        if not m:
+            break
+        ops += [x.strip() for x in m.group(1).split(",") if x.strip()]
+        rest = m.group(2)
+        # parents of the chain: each may itself be "Derived (...) from X"; their ops join the list and X stays
+        parents = [x.strip() for x in rest.split(" and ")]
+        flat = []
+        for x in parents:
+            mm = re.match(r"^Derived \(([^)]*)\) from (.+)$", x)
+            if mm:
+                ops += [y.strip() for y in mm.group(1).split(",") if y.strip()]
+                flat += [y.strip() for y in mm.group(2).split(" and ")]
+            else:
+                flat.append(x)
+        s = " and ".join(dict.fromkeys(flat))
+        if not re.match(r"^Derived \(", s):
+            break
+    if ops:
+        s = f"Derived ({', '.join(dict.fromkeys(ops))}) from {s}"
+    return s
+
+
 def source_item(s, v) -> str:
     """5.20.0 (run day 2, items 4 to 6): a source with its vintage, said once. "Derived (summits) from OpenStreetMap ... and OpenStreetMap ..."
     names each parent once; a vintage the source already says is not added again ("Natural Earth 5.1.2 (5.1.2)", "(Natural Earth 5.1.2)
     (Natural Earth 5.1.2)"), nor a year after a source that names its own period ("ACS 2019-2023 ... (2025)")."""
-    s = str(s or "").strip()
+    s = plain_source(s)
     m = re.match(r"^(Derived \([^)]*\) from )(.+)$", s)
     if m:
         s = m.group(1) + " and ".join(dict.fromkeys(x.strip() for x in m.group(2).split(" and ")))
@@ -497,6 +541,8 @@ def source_lines(plan) -> list[str]:
         p = l.provenance
         s = withheld(p.get("source"))
         v = p.get("vintage")
+        if str(v or "").lower() == "live" and is_file_layer(l):      # 5.25.12 (run 19, 57-15): a capture read into a file is not live
+            v = None
         item = source_item(s, v)
         if item and item not in seen:
             seen.add(item)
@@ -575,6 +621,23 @@ def source_lines(plan) -> list[str]:
     return lines
 
 
+OSM_COUNT_NOTE = "OpenStreetMap counts show what contributors have mapped: a pale area may be unmapped rather than empty."
+
+
+def osm_count_note(plan) -> str | None:
+    """5.25.12 (run 19, issue 55-20): a map shading areas by a count or density made from OpenStreetMap says, beside its sources, that a pale
+    area may be unmapped rather than empty (HON-4). Not on the classic look."""
+    if getattr(plan, "look", "classic") == "classic":
+        return None
+    for l in all_layers(plan):
+        if getattr(l, "role", None) not in ("choropleth", "grid", "hexbin"):
+            continue
+        src = str((l.provenance or {}).get("source") or "")
+        if "openstreetmap" in src.lower() and src.lower().startswith("derived"):
+            return OSM_COUNT_NOTE
+    return None
+
+
 def _free_credit(plan, text) -> bool:
     """Whether a credit's wording is a courtesy, not required: every layer or basemap piece that carries this text is public domain or CC0."""
     key = str(text).rstrip(".")
@@ -647,7 +710,26 @@ def method_notes(plan) -> list[str]:
             n = "Counts are what OpenStreetMap contributors have mapped."
             if n not in out:
                 out.append(n)
+    for n in (osm_count_note(plan), acs_estimate_note(plan)):
+        if n and n not in out:
+            out.append(n)
     return out
+
+
+ACS_NOTE = "American Community Survey figures are survey estimates with margins of error; small areas carry wide ones."
+
+
+def acs_estimate_note(plan) -> str | None:
+    """5.25.12 (run 19, issue 56-18): a map of American Community Survey estimates says they are estimates with margins of error, on the
+    page's About tab as in the print note (MAP-ACS-004 was only a build finding). Not on the classic look."""
+    if getattr(plan, "look", "classic") == "classic":
+        return None
+    for l in all_layers(plan):
+        p = l.provenance or {}
+        texts = [str(p.get("source") or "")] + [str((t or {}).get("source") or "") for t in p.get("tables") or [] if isinstance(t, dict)]
+        if any("american community survey" in x.lower() or re.search(r"\bACS\b", x) for x in texts):
+            return ACS_NOTE
+    return None
 
 
 def api_notice_lines(plan) -> list[str]:

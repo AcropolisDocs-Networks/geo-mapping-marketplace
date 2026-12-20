@@ -1004,7 +1004,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                 sel = np.where(keep & (assigned == ci))[0]
                 if not len(sel):
                     continue
-                fill = t["no_data"] if ci == -1 else l.colors[ci]
+                fill = (getattr(l, "nodata_fill", None) or t["no_data"]) if ci == -1 else l.colors[ci]
                 if empty_ci is not None and ci == empty_ci and empty_mode in ("outline", "none"):
                     if empty_mode == "outline":           # 2.6.0 (H-08): the zero class of a complete grid is an outline only
                         # 5.24.3 (run day 12, i035.71): with a faint tint of the frame colour inside, so a covered-by-none interior (Australia's)
@@ -1703,6 +1703,30 @@ def line_halo(plan, l, gdf, vis, frame, d_mm: float) -> tuple[str, float] | None
     except Exception:  # noqa: BLE001 - not judged: drawn as before
         return None
     return None
+
+
+def picture_at(plan, frame):
+    """5.25.12 (run 19, issue 57-21): a test (x, y in sheet mm) -> True where a raster picture of the map is drawn (alpha above half); None
+    when the map draws no picture."""
+    from rasterio.transform import rowcol
+    pics = [x["image"] for x in (getattr(l, "raster", None) or {} for l in plan.layers if getattr(l, "role", None) == "raster")
+            if (x.get("image") or {}).get("rgba") is not None and (x.get("image") or {}).get("transform") is not None]
+    if not pics:
+        return None
+
+    def at(x: float, y: float) -> bool:
+        dx, dy = frame.to_display(x, y)
+        for im in pics:
+            try:
+                r, c = rowcol(im["transform"], [float(dx)], [float(dy)])
+            except Exception:  # noqa: BLE001
+                continue
+            r, c = int(np.asarray(r)[0]), int(np.asarray(c)[0])
+            a = im["rgba"]
+            if 0 <= r < a.shape[1] and 0 <= c < a.shape[2] and a[3, r, c] > 127:
+                return True
+        return False
+    return at
 
 
 def picture_halo(plan, l, gdf, vis) -> tuple[str, float] | None:
@@ -4075,13 +4099,10 @@ NAME_TIER_PRIORITY = {"capital": 3, "city": 2, "town": 1, "village": 0}
 OWN_COUNTRIES: "_cv.ContextVar[tuple | None]" = _cv.ContextVar("gmap_own_countries", default=None)
 
 
-def home_keep_off(own, window, crs, frame):
-    """5.25.11 (run 18, item 52 issue 25): a test that a label box (sheet mm) lies over the map's own countries, so a neighbour's name is set
-    on its own side of the border (BERN was set over France near Geneva). None when the countries cannot be read."""
+def home_shape_mm(own, window, crs, frame):
+    """The map's own countries on the sheet (mm), from the bundled 1:50m countries; None when there are none or they cannot be read."""
     import geopandas as gpd
     import shapely
-    from shapely.geometry import box as _box
-    from shapely.prepared import prep
     if not own or not own[0]:
         return None
     try:
@@ -4092,9 +4113,20 @@ def home_keep_off(own, window, crs, frame):
             return None
         mm = shapely.transform(shapely.union_all(np.asarray(g.geometry.values, dtype=object)),
                                lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1])))
-        pm = prep(shapely.make_valid(mm))
-    except Exception:  # noqa: BLE001 - no countries: the names are placed as before
+        return shapely.make_valid(mm)
+    except Exception:  # noqa: BLE001 - no countries
         return None
+
+
+def home_keep_off(own, window, crs, frame):
+    """5.25.11 (run 18, item 52 issue 25): a test that a label box (sheet mm) lies over the map's own countries, so a neighbour's name is set
+    on its own side of the border (BERN was set over France near Geneva). None when the countries cannot be read."""
+    from shapely.geometry import box as _box
+    from shapely.prepared import prep
+    mm = home_shape_mm(own, window, crs, frame)
+    if mm is None:
+        return None
+    pm = prep(mm)
 
     def off(r) -> bool:
         b = _box(r.x0, r.y0, r.x1, r.y1)
@@ -4119,7 +4151,7 @@ def own_countries(plan) -> tuple | None:
 MAX_NAME_CANDIDATES = 1500
 
 
-def water_label_color(t: dict) -> str:
+def water_label_color(t: dict, quiet: bool = False) -> str:
     """The colour water names are set in: the brand's `water_label` token when a pack declares one; otherwise the declared colour nearest the
     water's hue that reads at 3:1 on the water (the sequential ramp, the accent, the first class colour, then the label colour). Every colour on
     a map must be a declared token (MAP-BRAND-001), so the colour is chosen among them rather than derived from the water."""
@@ -4127,6 +4159,14 @@ def water_label_color(t: dict) -> str:
     if t.get("water_label"):
         return t["water_label"]
     water = t["water"]
+    if quiet:
+        # 5.25.12 (run 19, issue 55-24): on a page the lake names were set in the strong accent and competed with the data; there the
+        # darkest neutral step that reads at 3:1 on the water names it (else the label colour)
+        import colorlib as cl_
+        for c in reversed(list(t.get("neutral_ramp") or [])):
+            if cl_.contrast(c, water) >= 3.0:
+                return c
+        return t["label"]
     hw = cl.hls(water)[0]
     cands = list(t.get("sequential_ramp") or []) + [t["emphasis"]] + list((t.get("categorical") or [])[:1]) + [t["label"]]
     ok = [c for c in cands if cl.contrast(c, water) >= 3.0]
@@ -4179,6 +4219,11 @@ def pd_num(v) -> float:
     return f if f == f else 0.0
 
 
+NAMED_PRIORITY = 1e12            # select_places: a place the words name carries this much priority
+FOREIGN_FEW_COUNTRIES = 2         # 5.25.12: a map of one or two countries keeps a neighbour's places to its great cities on a wide tier
+FOREIGN_MIN_POP = 1_000_000
+
+
 def select_places(gdf, cfg: dict, tier: dict):
     """The places a map may name, from the gazetteer frame (any CRS): rows kept, each with its tier and priority. The scale decides the deepest
     scalerank (SCALE_TIERS); `names.places` narrows it to capitals or major cities; `names.min_pop` applies on the local tier; `names.exclude`
@@ -4217,8 +4262,17 @@ def select_places(gdf, cfg: dict, tier: dict):
     own = OWN_COUNTRIES.get()
     reg = set(own[0]) if own else None
     inreg = (g["iso_a2"].astype(str).str.upper().isin(reg) if reg and "iso_a2" in g.columns and len(reg) < 8 else pd.Series(False, index=g.index))
-    outreg = (~inreg if reg and own[1] and "iso_a2" in g.columns and len(reg) < 8 and tier.get("tier") not in ("world", "continental")
+    own_map = bool(reg and own[1] and "iso_a2" in g.columns and len(reg) < 8)
+    outreg = (~inreg if own_map and (tier.get("tier") not in ("world", "continental") or len(reg) <= FOREIGN_FEW_COUNTRIES)
               else pd.Series(False, index=g.index))
+    if own_map and (tier.get("tier") in ("world", "continental") or cfg.get("_foreign_strict")) and len(reg) <= FOREIGN_FEW_COUNTRIES:
+        # 5.25.12 (run 19, issues 55-15, 55-18, 55-35, 55-38): a national map of Canada named US and Greenland towns, a second Vancouver and
+        # Hamilton (Bermuda) set as a capital in the Atlantic, while Canadian cities went unnamed. On a continental map of one or two
+        # countries a neighbour's place is named only when it is a great city (FOREIGN_MIN_POP) or the words name it
+        big_ = pd.to_numeric(g["pop_max"], errors="coerce").fillna(0) >= FOREIGN_MIN_POP
+        g = g[~outreg | big_ | g["_named"]].copy()
+        pop = pd.to_numeric(g["pop_max"], errors="coerce").fillna(0)
+        inreg, outreg = inreg.loc[g.index], outreg.loc[g.index]
     # 5.22.0 (run day 4, items 10, 12): on a world or continental map a small country's capital no longer outranks a great city: Caribbean
     # capitals were named while Mexico City, Toronto and Chicago were dropped. A capital under a million ranks with the cities, a city of
     # five million or more with the capitals (each still drawn in its own style)
@@ -4237,6 +4291,19 @@ def select_places(gdf, cfg: dict, tier: dict):
     if cfg["max"] is not None:
         g = g.head(int(cfg["max"]))
     return g
+
+
+OWN_ADMIN_SHARE_K = 0.25          # 5.25.12 (55-17): the map's own provinces are named down to a quarter of the usual frame share
+
+
+def main_part(geom):
+    """5.25.12 (run 19, issue 57-29): the largest part of a shape, where its name goes: a territory of many islands (Nunavut, whose islands in
+    Hudson Bay sit off Quebec's coast) is named on its main body, not on whichever part point_on_surface picks."""
+    parts = list(getattr(geom, "geoms", []) or [])
+    if len(parts) < 2:
+        return geom
+    polys = [q for q in parts if q.geom_type in ("Polygon", "MultiPolygon")]
+    return max(polys, key=lambda q: q.area) if polys else geom
 
 
 def admin_names_layer(load):
@@ -4898,11 +4965,45 @@ def data_footprint(plan, frame):
         x1 = min(x1, lim[2]) if lim[2] is not None else x1
         y1 = min(y1, lim[3]) if lim[3] is not None else y1
         b = shapely.box(max(x0, vx0), max(y0, vy0), min(x1, vx1), min(y1, vy1))
+        # 5.25.12 (run 19, item 57 issues 57-16, 57-20): a lat/lon grid in a conic display bends, and the inner box of its bounds left out the
+        # south of the data (Toronto, Winnipeg, Calgary unnamed under an RDPS temperature grid); the picture's own drawn cells say where it is
+        shape = drawn_footprint(im)
+        if shape is not None:
+            b = shape.intersection(shapely.box(vx0, vy0, vx1, vy1))
         best = b if best is None else best.union(b)
     vis = shapely.box(vx0, vy0, vx1, vy1)
     if best is None or best.is_empty or best.area >= 0.97 * vis.area:
         return None
     return best
+
+
+FOOTPRINT_STRIDE = 8          # the drawn picture's cells are read every this many pixels for its footprint
+
+
+def drawn_footprint(im: dict):
+    """The outline (map CRS) of the cells a raster picture draws (alpha above 0), read at 1/FOOTPRINT_STRIDE; None when the picture or its
+    transform is not at hand."""
+    try:
+        import numpy as _np
+        import shapely
+        from rasterio import features
+        from rasterio.transform import Affine
+        rgba, tr = im.get("rgba"), im.get("transform")
+        if rgba is None or tr is None:
+            return None
+        a = _np.asarray(rgba)
+        mask = (a[3] > 0) if a.ndim == 3 and a.shape[0] == 4 else None
+        if mask is None or not mask.any():
+            return None
+        k = FOOTPRINT_STRIDE
+        small = mask[::k, ::k].astype("uint8")
+        t2 = tr * Affine.scale(k, k)
+        polys = [shapely.geometry.shape(g) for g, v in features.shapes(small, mask=small > 0, transform=t2) if v]
+        if not polys:
+            return None
+        return shapely.union_all(polys).buffer(0)
+    except Exception:  # noqa: BLE001 - the box of the bounds stays
+        return None
 
 
 def pole_view(plan) -> bool:
@@ -5331,6 +5432,15 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             else:
                 passes.append((tr, cands, size))
         passes.sort(key=lambda ps_: ps_[2] < place_size_over_hoods(max(floor, pt + TIER_SIZE[ps_[0]]), hoods_on))       # every inside pass first, in tier order
+        # 5.25.12 (run 19, issues 56-22, 57-43): the places a tour stop's caption or the message names (Chandler and Gilbert) lost their room
+        # to a larger tier's name (Mesa) and went unnamed at the very stop that spoke of them; they are placed first, each at its own size
+        named_passes = []
+        for i_, (tr_, cs_, size_) in enumerate(passes if getattr(plan, "look", "classic") != "classic" else []):
+            nm_ = [c for c in cs_ if c.priority >= NAMED_PRIORITY]
+            if nm_:
+                named_passes.append((tr_, nm_, size_))
+                passes[i_] = (tr_, [c for c in cs_ if c.priority < NAMED_PRIORITY], size_)
+        passes = named_passes + passes
         placed_place_texts: set = set()
         for tr, cands, size in passes:
             if not cands:
@@ -5434,6 +5544,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
     wstats = {"candidates": 0, "placed": 0, "dropped_collision": 0, "dropped_size": 0, "dropped_outside": 0}
     if cfg["water"]:
         wcol = water_label_color(t)
+        on_picture = picture_at(plan, frame) if getattr(plan, "look", "classic") != "classic" else None
         wsize = max(floor, pt - 0.5)
         cands: list[le.Candidate] = []
         lakes = load("lakes")
@@ -5458,10 +5569,24 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             rivers = rivers[rivers["name"].notna() & (rivers["featurecla"].astype(str) != "Lake Centerline")]
             if len(rivers):
                 geoms, keep = to_sheet(rivers, frame, False)
+                own_ = OWN_COUNTRIES.get()
+                home_mm = (home_shape_mm(own_, window, plan.crs, frame) if own_ and own_[1] and len(own_[0]) <= FOREIGN_FEW_COUNTRIES
+                           and tier["tier"] in ("world", "continental") else None)
                 for i in np.where(keep)[0]:
                     g = geoms[i]
                     if g is None or g.is_empty:
                         continue
+                    if home_mm is not None:
+                        # 5.25.12 (run 19, issue 55-18): a national map of Canada named the Yukon in Alaska; a river is named on its
+                        # stretch inside the map's own countries, or not at all
+                        g = _valid_op(lambda a, b: a.intersection(b), g, home_mm)
+                        if g is None or g.is_empty or g.geom_type not in ("LineString", "MultiLineString"):
+                            if g is not None and not g.is_empty and hasattr(g, "geoms"):
+                                lines_ = [q for q in g.geoms if q.geom_type == "LineString"]
+                                g = max(lines_, key=lambda q: q.length) if lines_ else None
+                            if g is None or g.is_empty:
+                                wstats["foreign"] = wstats.get("foreign", 0) + 1
+                                continue
                     ln = max(g.geoms, key=lambda q: q.length) if g.geom_type == "MultiLineString" else g
                     if ln.length < 18.0:                                   # a river shorter than its likely name on the sheet is left unnamed
                         continue
@@ -5512,7 +5637,13 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                                        extra=' data-name="region" data-tier="region"'))
                     taken.append(p.rect.grown(le.PAD_MM))
                     continue
-                tc_, hc_ = paint(wcol, p.x, p.y)
+                # 5.25.12 (run 19, issue 57-21): a water name over a raster picture (a temperature field drawn over the sea) was set in the
+                # water ink, chosen to read on the water token (2.3:1 on the picture); there it takes the reference ink on the page halo
+                over_pic = on_picture is not None and on_picture(p.x, p.y)
+                tc_, hc_ = paint(t["label"] if over_pic else wcol, p.x, p.y)
+                if over_pic:
+                    hc_ = t["background"]
+                    wstats["over_picture"] = wstats.get("over_picture", 0) + 1
                 out.append(sd.text(p.x, p.y, p.text, wsize, tc_, anchor=p.anchor, halo=hc_, halo_w=0.3 * _halo_k[0], slant=WATER_SLANT_DEG,
                                    extra=' data-name="water" data-tier="water"'))
                 taken.append(p.rect.grown(le.PAD_MM))
@@ -5574,8 +5705,19 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                     astats["dropped_invalid"] = astats.get("dropped_invalid", 0) + 1
                     continue
                 share = inside.area / farea if farea else 0.0
-                if share < ADMIN_MIN_FRAME_SHARE or share > ADMIN_WHOLE_FRAME_SHARE:
+                iso_ = str(adm["iso_a2"].iloc[i]).upper() if "iso_a2" in adm.columns else ""
+                own_c = OWN_COUNTRIES.get()
+                own_unit = bool(own_c and own_c[1] and len(own_c[0]) <= FOREIGN_FEW_COUNTRIES and iso_ in own_c[0])
+                if own_c and own_c[1] and len(own_c[0]) <= FOREIGN_FEW_COUNTRIES and iso_ and not own_unit and tier["tier"] == "continental":
+                    # 5.25.12 (run 19, issues 55-17, 55-32): a national map of Canada named US states and left most provinces unnamed; on a
+                    # continental map of one or two countries the neighbours' states are not named
+                    astats["foreign"] = astats.get("foreign", 0) + 1
                     continue
+                min_share = ADMIN_MIN_FRAME_SHARE * (OWN_ADMIN_SHARE_K if own_unit else 1.0)
+                if share < min_share or share > ADMIN_WHOLE_FRAME_SHARE:
+                    continue
+                if getattr(plan, "look", "classic") != "classic":
+                    inside = main_part(inside)                 # 5.25.12 (57-29): NUNAVUT was set on its islands off Quebec
                 if data_poly is not None:                      # the name goes on the state's land that the data does not fill, when there is enough of it
                     free = _valid_op(lambda a, b: a.difference(b), inside, data_poly)
                     if free is not None and not free.is_empty and free.area / farea >= ADMIN_MIN_FRAME_SHARE / 2:

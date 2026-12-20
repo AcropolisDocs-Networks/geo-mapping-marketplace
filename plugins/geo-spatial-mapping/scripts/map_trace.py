@@ -1434,9 +1434,14 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
             try:
                 jdoc = _job_doc(base) or {}
                 for b_ in jdoc.get("builds") or []:
+                    # 5.25.12 (run 19, issue 55-41): a time-lapse's build lists its atlas (frames and PDF) and GIF previews beside the videos;
+                    # those are working files, and the trace planned 32 reads of them. With a video in the build, only the videos are outputs
+                    vids = {Path(str(f_)).stem for f_ in b_.get("files") or [] if Path(str(f_)).suffix.lower() in (".mp4", ".webm", ".mov")}
                     for f_ in b_.get("files") or []:
                         fp = Path(f_)
                         fp = fp if fp.is_absolute() else _resolve(str(fp), base)
+                        if vids and (fp.is_dir() or fp.suffix.lower() == ".pdf" or (fp.suffix.lower() == ".gif" and fp.stem in vids)):
+                            continue
                         # 5.24.0 (spec one-contract W8; audit REC-11): an atlas's build names its folder, and a recorded .webm or .mov was
                         # not read, so an atlas and those videos were "0 outputs"; the folder's PDFs and every recorded type are taken
                         for q_ in (sorted(fp.glob("*.pdf")) if fp.is_dir() else [fp]):

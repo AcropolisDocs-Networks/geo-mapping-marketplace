@@ -667,6 +667,38 @@ def _raster_colors(l) -> list[str]:
     return [it.get("fill") for it in b.get("items") or [] if isinstance(it.get("fill"), str) and it.get("fill", "").startswith("#")]
 
 
+AREA_INK_FEW = 0.1        # 5.25.12: the largest tenth of a choropleth's areas...
+AREA_INK_SHARE = 0.5      # ...holding this share of its drawn area in the top class is said (MAP-CART-009 INFO)
+
+
+def check_area_ink(plan) -> list[dict]:
+    """5.25.12 (run 19, issues 56-8 / 56-15): Maricopa's tracts drawn to the county: a few large, thinly settled rural tracts in the darkest
+    class took most of the ink, and the metro core, where the households are, was small. Says so, with the levers that answer it (a box on
+    the core, or a count drawn as dots). Not under the classic look."""
+    out = []
+    if getattr(plan, "look", "classic") == "classic":
+        return out
+    for l in plan.layers:
+        c = l.cls
+        if l.role != "choropleth" or c is None or getattr(c, "kind", "") != "numeric" or len(l.gdf) < 40:
+            continue
+        a = _areas(l, plan.crs)
+        asg = np.asarray(getattr(c, "assigned", []))
+        if a is None or len(asg) != len(a) or not np.isfinite(a).all() or a.sum() <= 0:
+            continue
+        top = asg == (c.k - 1)
+        if not top.any():
+            continue
+        cut = np.quantile(a, 1 - AREA_INK_FEW)
+        big = a >= cut
+        share = float(a[top & big].sum() / max(1e-12, a[top].sum()))
+        if share >= AREA_INK_SHARE and (top & big).sum() < top.sum() / 2:
+            out.append(finding("MAP-CART-009", "INFO", f"layer '{l.id}': {int((top & big).sum())} of its largest areas hold {share:.0%} of the top class's "
+                               f"ink, though they are {int((top & big).sum())} of {int(top.sum())} areas in that class; the eye goes to the empty "
+                               "land. Frame the dense part (extent.bbox) or draw a count as dots", round(share, 3)))
+    return out
+
+
 def check_048(plan) -> list[dict]:
     """5.20.0 (run day 1, item 2): a point or line layer of one colour drawn over a raster in the same hue (Metro stations in @brand.accent on
     the GHSL sequential ramp) vanishes into it, and nothing said so. WARN when the colour is within DISTINCT_DELTA_E (worst colour-vision
@@ -773,7 +805,7 @@ def check_047(plan) -> list[dict]:
 def lint_plan(plan, report: dict | None = None, svg: str | None = None) -> list[dict]:
     """`svg` is the rendered map, for the rules that read the output back (MAP-CART-019)."""
     out: list[dict] = []
-    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018, check_047, check_048):
+    for fn in (check_001, check_001_bivariate, check_002, check_003, check_004, check_008, check_010, check_013, check_015, check_016, check_018, check_047, check_048, check_area_ink):
         out += fn(plan)
     for fn in (check_009, check_011, check_012, check_024, check_025):
         out += fn(plan, report)

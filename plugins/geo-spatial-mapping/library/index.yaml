@@ -900,9 +900,9 @@ entries:
   file: entries/data/ref.infrastructure.ca.license.ised-spectrum.yaml
   type: infrastructure
   status: active
-  rev: 2
+  rev: 4
   tags_digest: 49d3c1c245ed
-  entry_digest: e4d6c226c40c
+  entry_digest: 0a5978efd2e7
 - id: ref.infrastructure.na.road.ne10
   file: entries/data/ref.infrastructure.na.road.ne10.yaml
   type: infrastructure

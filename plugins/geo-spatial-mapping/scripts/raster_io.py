@@ -266,12 +266,16 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
         p = decimated[1]
     with rasterio.open(p) as src:
         t = from_bounds(x0, y0, x1, y1, w, h)
-        if nd is None:                                                      # no nodata value: an alpha band marks what lies outside the source
+        # 5.25.12 (run 19, 57-36): an RGBA picture (a WMS GetMap placed on its box) has its own alpha band; GDAL refuses a second one, so its
+        # alpha marks what is empty or outside the source
+        from rasterio.enums import ColorInterp
+        own_alpha = next((i + 1 for i, ci in enumerate(src.colorinterp) if ci == ColorInterp.alpha), None)
+        if nd is None and not own_alpha:                                    # no nodata value: an alpha band marks what lies outside the source
             kw["add_alpha"] = True
         with WarpedVRT(src, transform=t, width=w, height=h, **kw) as vrt:   # the VRT's grid is the window itself; outside the source is nodata
             if nd is None:
                 raw = vrt.read(bands)
-                outside = vrt.read(vrt.count) == 0
+                outside = vrt.read(own_alpha or vrt.count) == 0
                 data = np.ma.masked_array(raw, mask=np.broadcast_to(outside, raw.shape).copy())
             else:
                 data = vrt.read(bands, masked=True)

@@ -55,6 +55,7 @@ steps:
       network: [telecom-geo]
       terrain: [raster-data]
       imagery: [raster-data]
+      field: [raster-data]
       when: "geo-io when a file will not read, crs-engine when it has no CRS, raster-data for a GeoTIFF"
   compose:
     says: "The MapSpec, written from the defaults, the intent, the brief, the asks and the data. Then the design choices that are yours."
@@ -84,6 +85,7 @@ steps:
       reference: [classify-and-color, label-engine]
       schematic: [cartography-principles, transit-maps]
       space-time-cube: [cartography-principles, webmap-3d-story]
+      field: [raster-data, classify-and-color, color-accessibility]
       when: "mapspec-reference --for <intent> when you write a key compose did not (modules.py read mapspec-reference --for choropleth); h3-grids for a hex grid, map-ground-global for a world or ocean map"
     kinds:
       web: [map-text, webmap-block-reference, webmap-controls]

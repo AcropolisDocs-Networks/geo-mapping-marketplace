@@ -2040,6 +2040,7 @@ def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, so
                      ("method_note", "method_note")):      # 5.24.2 (run 10, item 30.9): a fetch's caveat goes with the layer
         if rec.get(k_rec) and k not in prov:
             prov[k] = rec[k_rec]
+    _vintage_credit(prov)
     if tool and rec.get("tool") and str(tool).split()[0].replace("-", "_") not in str(rec["tool"]) and str(rec["tool"]) not in str(tool):
         said.append(f"{p.name}: --tool says {tool} and its own record was written by {rec['tool']}; the record's tool is kept")
     if n and n.get("why") and ent is not None and ent.get("id") == n.get("chosen"):
@@ -2085,7 +2086,30 @@ def cmd_data(a) -> int:
         # 5.24.3 (run day 12, i034.7): an input a later op or step read is drawn beside what was made from it
         it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
         if it is None:
-            raise JobError(f"no data item '{a.name}' (in hand: {', '.join(d['name'] for d in job['data']) or 'none'})")
+            # 5.25.12 (run 19, issue 55-11): a library layer compose wrote for a need with no data in hand could not be dropped; the need is
+            # declined (compose leaves it out from now on) and its layer taken out of the MapSpec
+            n_ = next((n for n in job["needs"] if a.name in (n["theme"], slug(n["theme"], 24).replace("-", "_"), n.get("chosen"))), None)
+            if n_ is None:
+                raise JobError(f"no data item or need '{a.name}' (in hand: {', '.join(d['name'] for d in job['data']) or 'none'}; needs: "
+                               f"{', '.join(n['theme'] for n in job['needs']) or 'none'})")
+            n_["status"], n_["why"] = "declined", (getattr(a, "why", None) or "dropped from the map")
+            job.setdefault("dropped", []).append({"name": n_["theme"], "at": now(), "need": True})
+            gone = False
+            sp = Path(job["spec"]) if job.get("spec") else None
+            if sp is not None and sp.is_file():
+                import yaml
+                doc = yaml.safe_load(sp.read_text(encoding="utf-8")) or {}
+                ids = {n_["theme"], slug(n_["theme"], 24).replace("-", "_")}
+                keep = [ly for ly in doc.get("layers") or [] if str(ly.get("id")) not in ids
+                        and (ly.get("source") or {}).get("id") != n_.get("chosen")]
+                if len(keep) != len(doc.get("layers") or []):
+                    doc["layers"] = keep
+                    sp.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                    gone = True
+            log(job, "data", f"need {n_['theme']} was declined (data drop)" + (" and its layer taken out of the MapSpec" if gone else ""))
+            save(job)
+            out([f"{n_['theme']}: declined, no data was in hand" + (" (its layer is out of the MapSpec too)" if gone else "")] + next_lines("compose"))
+            return gc.EXIT_OK
         it["draw"] = True
         log(job, "data", f"{it['name']} is kept on the map beside what was made from it")
         save(job)
@@ -2145,7 +2169,9 @@ def cmd_data(a) -> int:
         # recorded as the entry ("OpenAddresses ... Public domain") and the page credited the wrong source and licence. Its own words win.
         prov, ref_id, said = add_provenance(n, p, e, rec, a.source if own_words else None, a.license if own_words else None, a.tool)
         tool = a.tool or (rec or {}).get("tool")
-        item = {"name": add_name(a, n, p), "need": n["theme"], "door": ("the person's file" if own_words else
+        # 5.25.12 (run 19, issue 57-25): a capture a data tool wrote (its .capture.json beside it) came in through the door even when its
+        # source and licence were typed; it was counted 'outside the door'
+        item = {"name": add_name(a, n, p), "need": n["theme"], "door": ("the person's file" if own_words and not (rec or {}).get("tool") else
                 ("data tool" if tool or n.get("needs_computer") else "library fetch")), "tool": tool, "ref": ref_id,
                 "path": str(p.resolve()), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer) or (_kind_of_entry(e) if e else None), "provenance": prov, "at": now()}
@@ -2651,6 +2677,11 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             continue
         if d is None and n.get("needs_computer"):
             continue
+        if d is None and str(((_entry(n["chosen"]) or {}).get("delivery") or {}).get("mode")) == "user-supplied":
+            # 5.25.12 (run 19, issue 55-11): a source the person brings, with no file brought, was written as a points layer the build could
+            # not read; it waits for its file (gmap.py data add NEED --file)
+            log(job, "compose", f"{n['theme']}: {n['chosen']} is a file the person brings and none is in hand; no layer is written for it")
+            continue
         if d is None and _replaced_by_step(job, n):
             continue                                        # 5.20.0 (run day 1, item 1): a step's result is the need's layer, not the raw entry
         if d is None and _is_service_tool(n["chosen"]):
@@ -2899,6 +2930,51 @@ STAT_LEVELS = (("block-group", "block group"), ("tract", "tract"), ("county", "c
 STAT_TOOLS = ("census_query", "fcc_bdc")
 
 
+def _vintage_credit(prov: dict) -> None:
+    """5.25.12 (run 19, 56-5): an entry's credit names its default vintage ("5-Year Estimates 2020-2024"); a table fetched for another year
+    (vintage 2023) is credited with its own span, so the source line and the subtitle agree."""
+    v, att = str(prov.get("vintage") or ""), prov.get("attribution")
+    if not (v.isdigit() and len(v) == 4 and isinstance(att, str)):
+        return
+
+    def fix(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        return m.group(0) if b == int(v) or not 0 < b - a < 10 else f"{int(v) - (b - a)}-{v}"
+    prov["attribution"] = re.sub(r"\b((?:19|20)\d\d)\s*-\s*((?:19|20)\d\d)\b", fix, att)
+
+
+GEOID_LEVEL = {2: "state", 5: "county", 11: "tract", 12: "block group"}
+
+
+def _table_level(path) -> str | None:
+    """5.25.12 (run 19, 56-3): the level a table in hand is at, from its GEOID width (2 state, 5 county, 11 tract, 12 block group)."""
+    try:
+        import table_join as tj
+        t = tj.read_table(Path(path))
+    except Exception:  # noqa: BLE001
+        return None
+    col = next((c for c in t.columns if str(c).upper() in ("GEOID", "GEO_ID")), None)
+    if col is None:
+        return None
+    w = {len(str(x).split("US")[-1]) for x in t[col].dropna().head(200)}
+    return GEOID_LEVEL.get(w.pop()) if len(w) == 1 else None
+
+
+def _table_columns(path) -> list[str]:
+    try:
+        import table_join as tj
+        return [str(c) for c in tj.read_table(Path(path)).columns]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _boundary_level(x: dict) -> str | None:
+    """A layer's boundary level: a library boundary by its id, a file brought for one by its provenance's library entry."""
+    src = x.get("source") or {}
+    eid = str(src.get("id")) if src.get("type") == "ref" else str((x.get("provenance") or {}).get("library_entry") or "")
+    return _level_of(eid) if eid.startswith("ref.boundary.") else None
+
+
 def _level_of(eid: str) -> str | None:
     return next((lv for k, lv in STAT_LEVELS if f".{k}." in f"{eid}."), None)
 
@@ -2926,15 +3002,21 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
         if e.get("type") != "statistic" or not m or tool not in STAT_TOOLS:
             continue
         pairs = [str(x) for x in e.get("pairs_with") or []]
-        bnd = next((x for x in out if x is not ly and (x.get("source") or {}).get("type") == "ref"
-                    and _level_of(str((x.get("source") or {}).get("id"))) and (str(x["source"]["id"]) in pairs or str(x["source"]["id"]).startswith("ref.boundary.us."))), None)
+        # 5.25.12 (run 19, 56-3): a table in hand is joined to the boundary at its own level (tract GEOIDs to the tracts the job brought as a
+        # file), not to the first library boundary (the county outline): the join matched nothing and the map drew counties
+        want = _table_level(ly["_table_file"]) if ly.get("_table_file") else None
+        cands = [x for x in out if x is not ly and _boundary_level(x)
+                 and ((x.get("source") or {}).get("type") != "ref" or str(x["source"]["id"]) in pairs or str(x["source"]["id"]).startswith("ref.boundary.us."))]
+        bnd = next((x for x in cands if want and _boundary_level(x) == want), None)
+        if bnd is None:
+            bnd = next((x for x in cands if (x.get("source") or {}).get("type") == "ref"), None)
         if bnd is None:
             pid = next((x for x in pairs if ".county." in x), pairs[0] if pairs else None)
             if not pid:
                 continue
             bnd = {"id": "areas", "source": {"type": "ref", "id": pid}}
             out.insert(out.index(ly), bnd)
-        level = _level_of(str(bnd["source"]["id"])) or "county"
+        level = _boundary_level(bnd) or "county"
         st = _job_state(job)
         if tool == "census_query":
             import census_query as cq
@@ -2944,7 +3026,11 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
         table = ly["_table_file"] if ly.get("_table_file") else {"library": e["id"], "params": params}
         if m.get("derive") and isinstance(table, dict):
             table["derive"] = dict(m["derive"])
-        if st and "where" not in bnd["source"]:
+        elif m.get("derive") and m["field"] not in _table_columns(table):
+            # 5.25.12 (run 19, 56-4): the table in hand lacks the measure; it is derived from the table's own columns when the join reads
+            # it (table_join.apply_spec), never named as a column the file does not hold
+            table = {"path": table, "derive": dict(m["derive"])}
+        if st and "where" not in bnd["source"] and bnd["source"].get("type") == "ref":
             import census_query as cq
             bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"                # the state's own areas, not the country's
         unit = str(m.get("unit") or "")
@@ -2955,7 +3041,7 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
         if ly.get("_table_file") and ly.get("provenance"):
             bnd["join"]["provenance"] = ly["provenance"]     # 5.20.0: the table in hand is credited as it came in
         out.remove(ly)
-        log(job, "compose", f"{e['id']} joined to {bnd['source']['id']} at {level} level: {m['field']} drawn as a choropleth, classes auto")
+        log(job, "compose", f"{e['id']} joined to {bnd['source'].get('id') or bnd['id']} at {level} level: {m['field']} drawn as a choropleth, classes auto")
     return out
 
 
@@ -3601,6 +3687,19 @@ def sql_filter(text: str) -> list[dict]:
     return out
 
 
+def _tool_record_beside(base: Path, path) -> bool:
+    """5.25.12 (run 19, issue 57-25): a file a data tool wrote, with its record beside it (a coverage's .capture.json), came through the door."""
+    if not path:
+        return False
+    p = Path(str(path))
+    p = p if p.is_absolute() else base / p
+    try:
+        import fetch_record
+        return bool((fetch_record.read(p) or {}).get("tool"))
+    except Exception:  # noqa: BLE001 - no record: not the tool's
+        return False
+
+
 def cmd_set(a) -> int:
     job = load(a.job)
     if not job.get("spec"):
@@ -3625,8 +3724,16 @@ def cmd_set(a) -> int:
                 L.append(f"{(a.layer + '.') if a.layer else ''}{key}: taken out")
                 if not a.layer:
                     job["set_keys"] = [k for k in job.get("set_keys") or [] if k != key]
+            elif _schema_has(key if not a.layer else f"layers.{key}"):
+                # 5.25.12 (run 19, issue 55-28): a grade lever at its default (context.preset) read as a key the MapSpec does not take
+                try:
+                    dflt = policy.default_of(key) if not a.layer else None
+                except Exception:  # noqa: BLE001
+                    dflt = None
+                L.append(f"  note: {(a.layer + '.') if a.layer else ''}{key} is not set in this MapSpec, so it is already at its default"
+                         + (f" ({dflt})" if dflt not in (None, "") else "") + "; set it to a value to change it")
             else:
-                L.append(f"  note: {(a.layer + '.') if a.layer else ''}{key} is not in the MapSpec")
+                L.append(f"  note: {(a.layer + '.') if a.layer else ''}{key} is not a MapSpec field")
             continue
         if "=" not in kv:
             raise JobError(f"set takes KEY=VALUE (got {kv})")
@@ -3649,8 +3756,10 @@ def cmd_set(a) -> int:
         if refused:
             raise JobError(refused)
         if not _schema_has(key if not a.layer else f"layers.{key}") or (not a.layer and _unknown_element(key)):
-            L.append(f"  note: '{key}' is not a {'layer setting' if a.layer else 'MapSpec field'}, so the build ignores it (gmap.py check; "
-                     f"mapspec-reference names the fields{': the subtitle is elements.title.subtitle' if 'subtitle' in key else ''})")
+            # 5.25.12 (run 19, issue 55-11): `set elements.subtitle.text=...` was written with a note and then ignored by the build; a key the
+            # MapSpec does not take is refused here, as a layer key is
+            raise JobError(f"'{key}' is not a {'layer setting' if a.layer else 'MapSpec field'}, so the build would ignore it; nothing was written "
+                           f"(mapspec-reference names the fields{': the subtitle is elements.title.subtitle' if 'subtitle' in key else ''})")
         if getattr(a, "repair", None):                    # 5.20.0 (the quality contract): a repair of a map below the floor
             full = f"layers.{a.layer}.{key}" if a.layer else key
             lever = f"layers.{key}" if a.layer else key
@@ -4105,6 +4214,7 @@ def check_findings(spec_path: Path) -> list[dict]:
             out.append({"id": "MAP-LIC-001", "severity": "BLOCK", "message": f"layer '{lid}': a file layer with no provenance",
                         "fix": "gmap.py data file NAME --path F --source ... --license ... (ask the person; never invent)"})
         tbl = (ly.get("join") or {}).get("table")
+        tbl = tbl.get("path") if isinstance(tbl, dict) and tbl.get("path") else tbl
         if isinstance(tbl, str) and not (base / tbl).exists():
             out.append({"id": "MAP-JOIN-001", "severity": "BLOCK", "message": f"layer '{lid}': join table {tbl} is not there", "fix": "the table's right path"})
         if ly.get("role") == "choropleth" and not ly.get("value_field"):
@@ -4269,6 +4379,27 @@ def reading_lines_for(spec_path, kind: str | None = None) -> dict:
         return reading_limits(_limits.medium_of(tk, kind), "categorical" if cats else None, (spec.get("extent") or {}).get("fit_cover_pct"))
     except Exception:  # noqa: BLE001 - a MapSpec that cannot be read is held to print's lines
         return reading_limits("print")
+
+
+READING_DO = {
+    "key_min_contrast": ("the key's text or its lightest swatches read under the line: give the lightest class more weight "
+                         "(gmap.py set classification.classes=<one fewer> --layer <id>), or name darker brand colours for the low classes "
+                         "(classification.colors), then draft again"),
+    "min_pt": "text is below the smallest size: fewer labels (labels: one field, or names.max) or a larger sheet (template), then draft again",
+    "furniture_cover": "the legend, title or inset covers the data: move it (elements.legend.position) or let the fit make room (extent.padding_pct)",
+    "legend_de_deutan": "two legend colours look alike to a red-green colour-blind reader: fewer classes, or a palette that varies in lightness",
+}
+
+
+def reading_actions(flags: list[str]) -> list[str]:
+    """5.25.12 (run 19, issue 55-13): what moves each flagged reading (the draft said the key's lightest classes were under 3:1 and nothing
+    acted on it). One line per flagged reading, in the order flagged."""
+    out = []
+    for fl in flags or []:
+        k = str(fl).split(" ", 1)[0]
+        if k in READING_DO and READING_DO[k] not in out:
+            out.append(READING_DO[k])
+    return out
 
 
 def reading_flags(v: dict, off=None, limits: dict | None = None) -> list[str]:
@@ -4713,6 +4844,7 @@ def cmd_draft(a) -> int:
             rec["readings"] = rdg
             if rdg["flags"]:
                 rl.append("  past its line: " + "; ".join(rdg["flags"]))
+                rl += [f"  do: {d}" for d in reading_actions(rdg["flags"])]     # 5.25.12 (run 19, issue 55-13): a flag says what moves it
             if rdg.get("partial"):
                 rl.append(f"  partial: {rdg['partial']}")
             if rec.get("result"):
@@ -5437,7 +5569,8 @@ def road_of(job: dict) -> dict:
     held = {str(d.get("layer") or d.get("name")) for d in data}
     outside = [str(ly.get("id")) for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "file"
                and str(ly.get("id")) not in held
-               and not any(str(d.get("path") or "").endswith(str((ly.get("source") or {}).get("path") or "\0")) for d in data)]
+               and not any(str(d.get("path") or "").endswith(str((ly.get("source") or {}).get("path") or "\0")) for d in data)
+               and not _tool_record_beside(Path(job["spec"]).parent, (ly.get("source") or {}).get("path"))]
     # 5.25.7 (run 16, 46-8): a library layer the MapSpec draws that no need chose (the lakes compose added under a city map) came through the
     # door too; "1 of 1" was said of a map of 2 layers
     spec_refs = sum(1 for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "ref")
@@ -5788,6 +5921,36 @@ def _files_said(stdout: str, doc, base: Path, exts: tuple, since: float, out_dir
     return fs
 
 
+def _video_spec(spec: Path, kind: str) -> tuple[Path, str | None]:
+    """5.25.12 (run 19, issue 56-19): a job's subtitle written for its web page ('click a tract for income') was carried into its video. For a
+    video, the title's and subtitle's clauses that speak of the page are left out, in a copy of the MapSpec beside it (relative paths hold).
+    -> (the MapSpec the maker reads, a note or None)."""
+    if not str(kind).startswith("video."):
+        return spec, None
+    try:
+        import text_lint
+        import yaml
+        doc = gc.load_mapspec(spec)
+        el = ((doc.get("elements") or {}).get("title") or {})
+        gone = []
+        for k_ in ("text", "subtitle"):
+            if isinstance(el.get(k_), str):
+                new, cut = text_lint.strip_page_words(el[k_])
+                if cut:
+                    gone += cut
+                    if new:
+                        el[k_] = new
+                    else:
+                        el.pop(k_, None)
+        if not gone:
+            return spec, None
+        cp = spec.with_name(f".{spec.stem}.video{spec.suffix}")
+        cp.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return cp, f"  the video leaves out the page's words ({'; '.join(repr(g) for g in gone)}): a video cannot be clicked"
+    except Exception:  # noqa: BLE001 - the MapSpec as it is; MAP-TEXT-015 still names the words
+        return spec, None
+
+
 def cmd_make(a) -> int:
     """5.24.0 (spec one-contract W2; audit RM-06, RM-07, RM-19, BLD-06, BLD-15, REC-10): a deliverable made FROM the job's map (a video, slides,
     a story output, an export) by its builder from the registry, with the job's rules enforced (GMAP_POLICY=enforce, GMAP_JOB, GMAP_ROAD=1),
@@ -5856,7 +6019,8 @@ def cmd_make(a) -> int:
         raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time (or a series.yaml beside the MapSpec: frames, labels, layer)" if kind == "video.timelapse"
                                                                                        else "the timeline file (--timeline FILE)") + " after --")
     out_dir.mkdir(parents=True, exist_ok=True)
-    argv = _make_argv(str(cmd), {"spec": spec, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem, "timeline": tl_file or ""}, rest)
+    spec_for, page_note = _video_spec(spec, kind)
+    argv = _make_argv(str(cmd), {"spec": spec_for, "svg": svg or "", "page": page or "", "out": out_dir, "stem": stem, "timeline": tl_file or ""}, rest)
     env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_ROAD": "1", "GMAP_MAKE_KIND": kind}
     tok = subprocess.run([sys.executable, str(HERE / "env_probe.py"), "--begin-build", "--spec", str(spec), "--value"], capture_output=True, text=True,
                          env=env, cwd=str(spec.parent))
@@ -5877,6 +6041,8 @@ def cmd_make(a) -> int:
         files = _files_said(rc.stdout, doc, spec.parent, exts, t0, out_dir)
         rp = next((r for r in (own_record(f) for f in files) if r is not None), None)
     L = [f"Made {_a(kind_words(kind))} from the job's map, the standing rules enforced: {Path(argv[1]).name} " + " ".join(rel(x) for x in argv[2:])]
+    if page_note:
+        L.append(page_note)
     if rec_doc is not None:
         L += deliver.digest_lines(rec_doc, rp)
     elif isinstance(doc, dict):                         # the builder's JSON answer: what it found, not the whole answer

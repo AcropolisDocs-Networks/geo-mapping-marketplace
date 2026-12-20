@@ -56,6 +56,17 @@ def _on_host(url: str, host: str) -> bool:
     return u.scheme == "https" and (u.hostname or "").lower() == host.lower()
 
 
+def _endpoint_host(prof: dict, ep: str, host: str) -> str:
+    """The host a live layer calls: the profile's own host, or the host of an endpoint the profile itself lists (a shipped or saved profile names
+    its WMS and WFS addresses, which were confirmed with it). Any other address keeps the profile's host, so the on-host check refuses it."""
+    listed = [str(v) for v in (prof.get("endpoints") or {}).values() if isinstance(v, str)]
+    if ep in listed:
+        h = (urllib.parse.urlsplit(ep).hostname or "").lower()
+        if h:
+            return h
+    return host
+
+
 def _tile_template(t: str) -> str:
     for a, b in TILE_SLOTS:
         t = t.replace(a, b)
@@ -137,6 +148,8 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
                 refuse("a live WMS layer names its WMS layers (source.layers)")
                 continue
             ep = oc.endpoint(prof, "wms")
+            host = _endpoint_host(prof, ep, host)          # 5.25.12 (run 19, 57-26): a profile's own WMS endpoint may sit on another host
+            d["host"] = host
             if not _on_host(ep, host):
                 refuse("the WMS address is not https on the profile's host", "MAP-SVC-001")
                 continue
@@ -164,12 +177,14 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
             leg = src.get("legend")
             if leg is not False:
                 uri, where = _legend_picture(leg if isinstance(leg, str) else None, base_dir, names)
+                # 5.25.12 (run 19, issue 57-41): a WMS with a time axis (radar, forecasts) shows one time; the key says which
+                when = f"; time shown: {tm}" if tm else "; time shown: the service's latest when the page opens"
                 if uri:
-                    out["blocks"].append({"kind": "image", "layer": lid, "title": title, "items": [{"href": uri}], "note": f"Legend from {host}"})
+                    out["blocks"].append({"kind": "image", "layer": lid, "title": title, "items": [{"href": uri}], "note": f"Legend from {host}{when}"})
                 else:
                     lq = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetLegendGraphic", "LAYER": names.split(",")[0], "FORMAT": "image/png"}
                     out["blocks"].append({"kind": "image", "layer": lid, "title": title, "items": [{"href": ep + sep + urllib.parse.urlencode(lq)}],
-                                          "note": f"Legend drawn by {host} when the page opens", "live": True})
+                                          "note": f"Legend drawn by {host} when the page opens{when}", "live": True})
                     d["legend_live"] = True
         elif proto in ("wmts", "xyz", "mvt"):
             tpl = _tile_template(str(src.get("url_template") or ""))
@@ -194,6 +209,8 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
                 refuse("a live WFS layer names its feature type (source.layer) and its geometry (polygon, line or point)")
                 continue
             ep = oc.endpoint(prof, "wfs")
+            host = _endpoint_host(prof, ep, host)
+            d["host"] = host
             if not _on_host(ep, host):
                 refuse("the WFS address is not https on the profile's host", "MAP-SVC-001")
                 continue

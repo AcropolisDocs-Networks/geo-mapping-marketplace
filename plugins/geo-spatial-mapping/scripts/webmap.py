@@ -25,6 +25,7 @@ import html
 import json
 import math
 import re
+import warnings
 import sys
 import urllib.parse
 from dataclasses import dataclass, field
@@ -332,6 +333,20 @@ def column_labels_of(l) -> dict:
     return {str(k): str(v) for k, v in cl.items()} if isinstance(cl, dict) else {}
 
 
+def _one_family(g, kind: str):
+    """5.25.12 (run 19, item 55): a shape cut to the page's window can come back a GeometryCollection (polygon parts with a stray line
+    where it touches the box), which has no coordinates and stopped the build with KeyError; the parts of the layer's own family are kept."""
+    if g is None or getattr(g, "geom_type", "") != "GeometryCollection":
+        return g
+    from shapely.geometry import MultiLineString, MultiPoint, MultiPolygon
+    want = {"polygon": ("Polygon", "MultiPolygon"), "line": ("LineString", "MultiLineString"), "point": ("Point", "MultiPoint")}.get(kind)
+    parts = [p for q in g.geoms for p in getattr(q, "geoms", [q]) if want is None or q.geom_type in want]
+    if not parts:
+        return MultiPolygon() if kind == "polygon" else MultiLineString() if kind == "line" else MultiPoint()
+    t = parts[0].geom_type
+    return (MultiPolygon if t == "Polygon" else MultiLineString if t == "LineString" else MultiPoint)([p for p in parts if p.geom_type == t])
+
+
 def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str | None = None, extra: dict | None = None,
                      extra_fields: list | None = None) -> tuple[dict, dict]:
     """(GeoJSON FeatureCollection in lon/lat with only the fields the page uses, popup definition). A time field's value travels as `_tv`
@@ -433,7 +448,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
             ci = int(assigned[i])
             if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "none":
                 continue                                    # 5.24.3 (run day 12, i035.74): the empty class drawn as nothing, as on print
-            props["_c"] = plan.tokens["no_data"] if ci < 0 else l.colors[ci]
+            props["_c"] = (getattr(l, "nodata_fill", None) or plan.tokens["no_data"]) if ci < 0 else l.colors[ci]
             if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "outline":
                 # 5.24.3 (run day 12, i035.74): the zero class of a complete grid is an outline swatch named None in the key; on the page it
                 # was the ramp's palest tint, white specks that read as texture. It is the print map's frame-colour tint over the land
@@ -486,7 +501,9 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
             me = mapping(pole_edges[i])
             feats.append({"type": "Feature", "properties": {**props, "_pe": 1, "_pc": 0},
                           "geometry": {"type": me["type"], "coordinates": round_coords(me["coordinates"])}})
-        m = mapping(g)
+        m = mapping(_one_family(g, l.kind))
+        if not m.get("coordinates"):
+            continue
         feats.append({"type": "Feature", "properties": props, "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"])}})
     if window is not None and skipped:
         plan.notes.append(f"layer '{l.id}': the page carries the {len(feats):,} of {len(geoms):,} features near the map window"
@@ -529,7 +546,6 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     """The place, water and admin names a page may show, as GeoJSON points in lon/lat (the same selection as the print map at the page's
     first zoom, extended to what its deepest zoom can carry). Each feature carries `tier`, `min_zoom` (Natural Earth's own, so zooming in
     reveals the next tier), `max_zoom` for admin names, `prio` for the page's collision pass and `kind`. Returns (collection, stats)."""
-    import shapely
     from shapely.geometry import box as sbox
     cfg = mp.names_config(plan.spec)
     import geo_locale as _gl
@@ -566,6 +582,20 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
         return {"type": "Feature", "properties": p, "geometry": {"type": "Point", "coordinates": [round(float(x), COORD_DECIMALS), round(float(y), COORD_DECIMALS)]}}
 
     import map_render as mr
+    own = mr.own_countries(plan)                  # 5.25.12 (run 19, 55-31, 55-32): the page's own countries, as on the print map
+    own_tok = mr.OWN_COUNTRIES.set(own)
+    own_map = bool(own and own[1] and len(own[0]) <= mr.FOREIGN_FEW_COUNTRIES)
+    if own_map and tier_first["tier"] in ("world", "continental"):
+        cfg["_foreign_strict"] = True                # the page opens wide: a neighbour's places are its great cities only, at every zoom
+    try:
+        return _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_deep, win, wbox, load, feat, feats, mr, own, own_map)
+    finally:
+        mr.OWN_COUNTRIES.reset(own_tok)
+
+
+def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_deep, win, wbox, load, feat, feats, mr, own, own_map):
+    import shapely
+    from shapely.geometry import box as sbox
     places = load("places") if cfg["places"] != "none" else None
     if places is not None and len(places):
         sel = mr.select_places(places, cfg, tier_deep)
@@ -641,14 +671,22 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
                 feats.append(feat(p.x, p.y, str(rivers["name"].iloc[i]), "water", rivers["min_zoom"].iloc[i], 5e5 - float(rivers["scalerank"].iloc[i]) * 1e4, "river"))
                 stats["water"] += 1
     if cfg["admin"] and tier_first["tier"] != "world":
-        in_us = -180 <= bbox[0] and bbox[2] <= -60 and 15 <= bbox[1] and bbox[3] <= 72
+        in_us = -180 <= bbox[0] and bbox[2] <= -60 and 15 <= bbox[1] and bbox[3] <= 72 and (not own or set(own[0]) <= {"US"})
         adm = load("states" if in_us else "admin1")
         name_col = "NAME" if in_us else "name"
         if adm is not None and len(adm) and name_col in adm.columns:
             vbox = sbox(*bbox)
             for i in range(len(adm)):
+                iso_ = "US" if in_us else (str(adm["iso_a2"].iloc[i]).upper() if "iso_a2" in adm.columns else "")
+                if own_map and iso_ and iso_ not in own[0] and tier_first["tier"] in ("world", "continental"):
+                    stats["admin_foreign"] = stats.get("admin_foreign", 0) + 1       # 5.25.12 (55-32, 55-33): no US states on a Canada page
+                    continue
+                if cfg["exclude"] and mp.name_excluded(str(adm[name_col].iloc[i]), cfg["exclude"]):
+                    stats["admin_excluded"] = stats.get("admin_excluded", 0) + 1    # 5.25.12 (57-37): names.exclude takes admin names off too
+                    continue
                 g = adm.geometry.iloc[i].intersection(vbox)
                 g = g if not g.is_empty else adm.geometry.iloc[i]
+                g = mr.main_part(g)                       # 5.25.12 (57-29, 55-33): on the main body, not an outlying island
                 p = shapely.point_on_surface(g)
                 feats.append(feat(p.x, p.y, str(adm[name_col].iloc[i]).upper(), "admin", ADMIN_NAME_ZOOM[0], 2e6 + g.area, "admin", ADMIN_NAME_ZOOM[1]))
                 stats["admin"] += 1
@@ -949,6 +987,29 @@ POINTER_D = _pointer_d()
 
 
 VIEW_GROW_MAX = 3.0
+VIEW_GROW_MAX_PARTS = 20                      # 5.25.12: more parts than this inside the box: the box is a zoom, not a cut
+
+
+MERCATOR_NOTE_LAT = 60.0          # 5.25.12: a page reaching this far from the equator says what Web Mercator does to its areas...
+MERCATOR_NOTE_SPAN = 15.0         # ...when it spans this many degrees of latitude (a city page far north does not need it)
+
+
+def mercator_note(bbox) -> str | None:
+    """5.25.12 (run 19, issue 55-26): a national page of Canada drew the Arctic islands as large as the provinces and nothing said why. A page
+    whose opening box reaches 60 degrees north or south and spans 15 degrees of latitude says in its notes how much Web Mercator enlarges
+    its far edge against its near one. -> the line, or None."""
+    import math
+    try:
+        s_, n_ = float(bbox[1]), float(bbox[3])
+    except Exception:  # noqa: BLE001
+        return None
+    far = max(abs(s_), abs(n_))
+    if far < MERCATOR_NOTE_LAT or n_ - s_ < MERCATOR_NOTE_SPAN:
+        return None
+    near = 0.0 if s_ <= 0 <= n_ else min(abs(s_), abs(n_))
+    k = (math.cos(math.radians(near)) / math.cos(math.radians(min(far, 85.0)))) ** 2
+    return (f"The web map uses Web Mercator, which enlarges areas away from the equator: land at {far:.0f}\u00b0 appears about {k:.0f} times "
+            f"as large as the same area at {near:.0f}\u00b0.") if k >= 2 else None
 
 
 def grow_to_data(box, plan):
@@ -969,6 +1030,14 @@ def grow_to_data(box, plan):
             parts = l.gdf.to_crs("EPSG:4326").geometry.explode(index_parts=False)
             parts = parts[parts.intersects(_bx(*bx))]
             if not len(parts):
+                continue
+            _box = _bx(*bx)
+            with warnings.catch_warnings():                 # degrees are fine for a share of the box
+                warnings.simplefilter("ignore")
+                _cover = float(parts.intersection(_box).area.max())
+            if len(parts) > VIEW_GROW_MAX_PARTS or _cover >= 0.8 * _box.area:
+                # 5.25.12 (run 19, 56-12): a box over a few of many areas (Phoenix's tracts in Maricopa County) is a zoom the brief chose;
+                # only a few large features cut by the box (viewsheds) grow it; an area covering most of the box (the county outline) does not
                 continue
             b = [float(v) for v in parts.total_bounds]
             sides = sum((b[0] < bx[0] - 0.02 * bw, b[1] < bx[1] - 0.02 * bh, b[2] > bx[2] + 0.02 * bw, b[3] > bx[3] + 0.02 * bh))
@@ -1154,10 +1223,16 @@ PHONE_LABEL_MAX_FEATURES = 300
 
 
 MINIKEY_LABEL_MAX = 48
+MINIKEY_TITLE_MAX = 56          # 5.25.12: the key's title wraps in two lines of the key's width
 
 
-def _mk_label(t: str) -> str:
-    return t if len(t) <= MINIKEY_LABEL_MAX else t[:MINIKEY_LABEL_MAX - 1].rstrip() + "\u2026"
+def _mk_label(t: str, most: int = MINIKEY_LABEL_MAX) -> str:
+    """5.25.12 (run 19, issue 56-14): a cut ends at a word ('Households without a broadband subscript' read as a whole, wrong title)."""
+    if len(t) <= most:
+        return t
+    cut = t[:most - 1]
+    sp = cut.rfind(" ")
+    return (cut[:sp] if sp > most // 2 else cut).rstrip(" ,;:-") + "\u2026"
 
 
 def minikey_html(blocks, totals: dict | None = None) -> str:
@@ -1179,7 +1254,8 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
     parts, left = [], budget
     for k_, (b, items) in enumerate(keyed):
         share = max(1, left - (len(keyed) - k_ - 1))        # every later block keeps at least one row
-        show = items[:share]
+        # 5.25.12 (run 19, issues 56-14 / 57-32): '+1 more in Legend' took the row the hidden class would have; one more is shown instead
+        show = items if len(items) == share + 1 else items[:share]
         left -= len(show)
         more = len(items) - len(show)
         # 5.25.6 (run 14 item 40): a label cut at 28 letters read "FasTracks commute" on a phone; it wraps inside the key's width now, and
@@ -1192,7 +1268,7 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
         cnt = f' <span class="gm-mk-n">{n_:,}</span>' if n_ is not None else ""
         if one and cnt:
             rows = rows.replace("</span></li>", f"</span>{cnt}</li>", 1)
-        ttl = f'<p class="gm-mk-t">{esc(str(b.get("title"))[:40])}{cnt}</p>' if b.get("title") and not one else ""
+        ttl = f'<p class="gm-mk-t">{esc(_mk_label(str(b.get("title")), MINIKEY_TITLE_MAX))}{cnt}</p>' if b.get("title") and not one else ""
         parts.append(f"{ttl}<ul>{rows}</ul>")
     return f'<div class="gm-minikey" aria-hidden="true">{"".join(parts)}</div>\n'
 
@@ -1215,7 +1291,10 @@ def totals_html(plan, defs, counts: dict, spec) -> str:
     asked = (spec.get("webmap") or {}).get("totals", "auto")
     if asked is False:
         return ""
-    data = [d for d in defs if isinstance(d, dict) and not d.get("context") and d.get("kind") in ("point", "polygon", "line")
+    # 5.25.12 (run 19, issues 55-22 / 55-32): on auto only point and line layers are totalled. A count of coverage polygons ("2 LTE and
+    # 5G") or of the areas a choropleth shades ("290 census divisions") is a number that means nothing to the reader; true keeps them.
+    kinds = ("point", "polygon", "line") if asked is True else ("point", "line")
+    data = [d for d in defs if isinstance(d, dict) and not d.get("context") and d.get("kind") in kinds
             and d.get("id") in counts and d.get("role") not in ("hillshade", "contour", "raster")]
     if not data or (len(data) < 2 and asked is not True):
         return ""
@@ -1892,15 +1971,15 @@ body{overflow:hidden}
 .gm-kdim{display:inline-flex;flex:none;align-items:center}
 .gm-ramp{width:220px;max-width:100%;margin:2px 8px 4px}.gm-ramp-bar{height:12px;border:1px solid @@legend_frame@@}
 .gm-ramp-lbs{position:relative;height:16px;font-size:11px;font-variant-numeric:tabular-nums}.gm-ramp-lb{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
-.gm-lg-img{display:block;max-width:220px;max-height:240px}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
+.gm-lg-img{display:block;max-width:200px;max-height:150px;object-fit:contain;object-position:left top}.gm-lg-failed .gm-lg-img,.gm-lg-failed ul,.gm-lg-failed .gm-ramp{opacity:.35}.gm-lg-failnote{font-size:11px;margin:4px 0 0}#gm-toasts{position:absolute;z-index:50;left:12px;bottom:36px;width:min(360px,calc(100% - 80px));display:flex;flex-direction:column;gap:4px;pointer-events:none}@media (max-width:639px){.gm-lg-img{max-height:110px}}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
 .gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@status_danger@@;color:@@conf_ink@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
 .gm-popup{font-family:Inter,system-ui,sans-serif;font-size:13px}
 .gm-faint path.gm-bundled{stroke-opacity:.45}
 .gm-name-icon{background:none;border:0;pointer-events:none}
 .gm-ptr{background:none;border:0}
-.gm-name{position:absolute;white-space:nowrap;font-family:Inter,system-ui,sans-serif;font-size:11px;line-height:1;color:@@admin_label@@;pointer-events:none;
-  text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@}
+.gm-name{position:absolute;white-space:nowrap;font-family:Inter,system-ui,sans-serif;font-size:11px;line-height:1;color:@@label@@;pointer-events:none;
+  text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@,0 0 4px @@land@@}
 .gm-name-dot{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:@@admin_label@@}
 .gm-name-capital .gm-name-dot{left:-3.5px;top:-3.5px;width:5px;height:5px;background:@@legend_bg@@;border:1.5px solid @@label@@}
 .gm-name-text{position:absolute;left:6px;top:-6px}
@@ -1949,7 +2028,7 @@ body{overflow:hidden}
 @page{size:landscape;margin:10mm}@media print{
   html,body{height:auto;overflow:visible}
   #gm-root{height:auto;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  #gm-banners,#gm-measure,#gm-compare button{display:none!important}
+  #gm-banners,#gm-toasts,#gm-measure,#gm-compare button{display:none!important}
   #gm-root.gm-story-page{display:none!important}
   #gm-story-print{display:block!important;font-size:11pt}#gm-story-print h1{font-size:20pt;margin:0 0 4mm}
   .gm-pch{break-inside:avoid;page-break-inside:avoid;margin:0 0 8mm}.gm-pch h2{font-size:14pt;margin:0 0 3mm}
@@ -1973,7 +2052,7 @@ def build_css(t: dict) -> str:
     vals = {"background": t["background"], "label": t["label"], "legend_bg": t["legend_bg"], "legend_frame": t["legend_frame"], "frame": t["frame"],
             "emphasis": t["emphasis"], "water": t["water"], "land": t["land"], "status_warning": t["status"]["warning"],
             "status_danger": danger, "conf_ink": cf.text_on(danger, t["label"], t["background"]),
-            "water_label": mr.water_label_color(t), "admin_label": mr.admin_label_color(t)[0]}
+            "water_label": mr.water_label_color(t, quiet=True), "admin_label": mr.admin_label_color(t)[0]}
     for k, v in vals.items():
         css = css.replace(f"@@{k}@@", v)
     assert "@@" not in css
@@ -2398,7 +2477,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     # 5.23.3 (run day 9, items 26 and 27): the page opened on the print plan's extent, grown to the sheet's shape (and, with no extent, the
     # data's); the brief's own box frames the page when the spec gives one
     _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
-    _sb = _ext.get("bbox") if _ext.get("mode") == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
+    _sb = _ext.get("bbox") if _ext.get("mode", mp.extent_default_mode(_ext, True)) == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
     _rb = None
     if not _sb and getattr(plan, "region", None) is not None and iv.get("mode") != "fit_layers":
         try:
@@ -2757,7 +2836,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         bundled_attr = "; ".join(a for a in ((((r or {}).get("license") or {}).get("attribution_text") or "").rstrip(".") for r in brecs) if a)
         st = wml.style(t=t, bdefs=bdefs, bundled_attr=bundled_attr, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
-                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t), detail_zoom=bundled_detail_zoom(plan))
+                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=bundled_detail_zoom(plan))
         for b in base_defs:                          # a basemap file is read through the same in-memory PMTiles source as the layers
             if b["mode"] == "vector-file":
                 fpath = Path(b["file"])
@@ -3406,6 +3485,9 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     # disclaimer and the projection note were print-only lines read nowhere in the page code. The small print is one list
     # (map_render.small_print), in the print footer's order; the projection note says the page's own projection beside the print map's
     notes_lines += mr.small_print(plan, els, medium="page")
+    _mn = mercator_note(bbox)
+    if _mn:
+        notes_lines.append(_mn)
     date_line = mr.date_stamp_text(plan, els)
     if date_line:
         notes_lines.append(date_line)

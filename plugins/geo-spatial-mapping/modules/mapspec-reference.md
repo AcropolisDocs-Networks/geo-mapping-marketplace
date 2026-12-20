@@ -112,6 +112,15 @@ Each note says what a key does. The version that added it is in the plugin's cha
 - night lights and other counts: `raster: {ramp: sequential, stretch: log}` for a skewed count; `vmin`, `vmax` fix the range
 - the date: a picture is of one time and one sensor; name its date or season and its source in the subtitle or the source line. One picture per period is an atlas by time (`map-atlas`, `imagery.py series`)
 
+<!-- for: field -->
+### Measured and modelled fields (field)
+
+- the field is a `role: raster` layer (a model or analysis grid: temperature, precipitation, wind, snow depth, air quality), drawn in classes on a
+  ramp that suits its measure: `raster: {ramp: sequential}` for an amount, `raster: {ramp: diverging, midpoint: 0}` about a value that means
+  something (0 °C for freezing); `classes: [breaks]` gives a classed legend, `unit` names the measure in it
+- a field is of one time: name the model run and the valid hour (or the period of an analysis) in the subtitle or the source line, and the grid
+  and its spacing in the method note; say where the grid ends when it stops inside the frame
+
 <!-- for: reference -->
 ### Reference maps (reference)
 
@@ -432,7 +441,7 @@ on a polygon layer of service territories checks they tile the ground (`qa: {ter
 overlaps, gaps such as a city no territory covers, and a territory far sparser than the others (MAP-DATA-012). A layer with `time_field: on_air` (dates,
 years, months, quarters or named periods) can be made into one map per period with `map-atlas` (`by: time`); a single map of one period takes `time: {at: 2026-06}` on the layer (`cumulative: true` for everything up to it).
 
-<!-- for: terrain, art, site-map, coverage, imagery -->
+<!-- for: terrain, art, site-map, coverage, imagery, field -->
 **Rasters, relief and service pictures go on the map as layers too.** All four are read for the map's own window once its extent is known (the
 frame plus a margin, in the map's projection, at the export's pixel size, at most 4,096 px a side) and drawn as embedded pictures placed by their
 box; the build reads the network only for a DEM, a service picture or a population raster, caches each, and a second build is offline.

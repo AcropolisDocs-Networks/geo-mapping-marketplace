@@ -439,6 +439,61 @@ def _context_roads_tiger(plan, cfg: dict):
     return g, e
 
 
+NESTED_FILL_OPACITY = 0.9      # 5.25.12: a categorical area layer whose categories nest (5G inside LTE) is drawn this solid...
+NESTED_EDGE_MM = 0.1           # ...with an edge this thin
+NESTED_SHARE = 0.5             # a category counts as nested when this share of its area lies inside another category's
+NESTED_MAX_FEATURES = 5000     # past this many features the test is not run
+
+
+def nested_categories(l) -> int | None:
+    """The category (its class index) most of whose area lies inside another category's areas (coverage by technology: 5G within LTE), or
+    None."""
+    try:
+        import numpy as np
+        import shapely
+        g, asg = l.gdf, np.asarray(getattr(l.cls, "assigned", []))
+        if g is None or not len(g) or len(g) > NESTED_MAX_FEATURES or len(asg) != len(g):
+            return None
+        geoms = np.asarray(g.geometry.values, dtype=object)
+        parts = {}
+        for k in sorted(set(int(a) for a in asg if a >= 0)):
+            sel = [x for x in geoms[asg == k] if x is not None and not x.is_empty]
+            if sel:
+                parts[k] = shapely.make_valid(shapely.union_all(sel))
+        ks = list(parts)
+        for i in ks:
+            for j in ks:
+                if i != j and parts[i].area > 0 and parts[i].intersection(parts[j]).area >= NESTED_SHARE * parts[i].area:
+                    return i
+    except Exception:  # noqa: BLE001 - drawn as before
+        return None
+    return None
+
+
+OUTSIDE_REGION_MIN = 0.02     # 5.25.12: a choropleth with more than this share of its areas outside the map's region loses them
+
+
+def _drop_outside_region(plan, l) -> None:
+    """5.25.12 (run 19, issue 56-9): a county's tract map drew the tracts of the neighbouring counties past the county's edge, classed with
+    the rest and with no outline to say where the county ends. A choropleth's areas whose inner point lies outside the map's region are left
+    out (`keep_outside: true` on the layer keeps them), with a note."""
+    reg = getattr(plan, "region", None)
+    if reg is None or getattr(reg, "geometry", None) is None or l.gdf is None or len(l.gdf) < 10:
+        return
+    try:
+        import geopandas as _gpd
+        g4 = l.gdf.to_crs("EPSG:4326") if l.gdf.crs is not None else l.gdf
+        rg = reg.geometry.buffer(0.002)
+        inside = _gpd.GeoSeries(g4.geometry.representative_point(), crs="EPSG:4326").within(rg).to_numpy()
+    except Exception:  # noqa: BLE001 - drawn as given
+        return
+    n_out = int((~inside).sum())
+    if not inside.any() or n_out <= OUTSIDE_REGION_MIN * len(inside):
+        return
+    l.gdf = l.gdf[inside].reset_index(drop=True)
+    plan.notes.append(f"layer '{l.id}': {n_out} area(s) outside {getattr(reg, 'name', 'the region')} left out (layers[].keep_outside: true keeps them)")
+
+
 def context_preset_auto(roles, has_tiles: bool) -> str:
     """The context preset a map gets when it names none: `none` under a tile composite (the tiles carry their own roads and water), `water`
     when a choropleth, polygon or raster layer is present (roads under fills make them hard to read), `full` for point, line and proportional maps.
@@ -861,7 +916,7 @@ def known_window(spec: dict, tpl: dict | None) -> tuple | None:
     import map_sources as ms
     ext = spec.get("extent") or {}
     pad = float(ext.get("padding_pct", default_padding()))
-    mode = ext.get("mode", "region" if _BUILD.get("region") is not None else "fit_layers")
+    mode = ext.get("mode", extent_default_mode(ext, _BUILD.get("region") is not None))
     try:
         if mode == "region" and _BUILD.get("region") is not None:
             return ms.frame_window(_BUILD["region"].frame_bounds, tpl, pad)
@@ -1530,6 +1585,38 @@ def project_bbox(bbox, crs: str, n: int = 12) -> tuple:
     px, py = t.transform(X.ravel(), Y.ravel())
     ok = np.isfinite(px) & np.isfinite(py)
     return (float(px[ok].min()), float(py[ok].min()), float(px[ok].max()), float(py[ok].max()))
+
+
+CURVED_BOX_RATIO = 1.5      # the enclosing rectangle of a projected lon/lat box this many times the box's own area: the box bends
+
+
+def curved_bbox_core(bbox, crs: str):
+    """5.25.12 (run 19, item 57 issue 57-14): a wide lon/lat box in a conic display bends into a fan, and its enclosing rectangle (what the frame
+    was fitted to) drew 395% of the box asked. When the rectangle is over CURVED_BOX_RATIO times the projected box's own area, the frame is
+    fitted to the box's middle: x from its west and east edges at the middle latitude, y from its south and north edges at the middle
+    longitude, then halfway back to the rectangle so the corners are not cut hard. None when the box does not bend that much."""
+    try:
+        from pyproj import Transformer
+        from shapely.geometry import Polygon
+        t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+        w, s_, e, n = (float(v) for v in bbox)
+        k = 33
+        ring = ([(x, s_) for x in np.linspace(w, e, k)] + [(e, y) for y in np.linspace(s_, n, k)] + [(x, n) for x in np.linspace(e, w, k)]
+                + [(w, y) for y in np.linspace(n, s_, k)])
+        px, py = t.transform([c[0] for c in ring], [c[1] for c in ring])
+        if not (np.isfinite(px).all() and np.isfinite(py).all()):
+            return None
+        own = Polygon(zip(px, py)).area
+        env = (min(px), min(py), max(px), max(py))
+        if own <= 0 or (env[2] - env[0]) * (env[3] - env[1]) / own < CURVED_BOX_RATIO:
+            return None
+        cx, cy = (w + e) / 2, (s_ + n) / 2
+        (xw, xe), _ = t.transform([w, e], [cy, cy])
+        _, (ys, yn) = t.transform([cx, cx], [s_, n])
+        core = (min(xw, xe), min(ys, yn), max(xw, xe), max(ys, yn))
+        return tuple((a + b) / 2 for a, b in zip(core, env))
+    except Exception:  # noqa: BLE001 - the enclosing rectangle stays
+        return None
 
 
 def source_file_hash(layer_spec: dict, entry: dict | None, base: Path) -> tuple[str | None, str | None]:
@@ -2338,7 +2425,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             _pole = ce.pole_encircled(gdf)                 # 5.25.11 (run 17, item 50 issue ag): the auto display of data round a pole is polar
             _dsp = ("EPSG:3413" if _pole > 0 else "EPSG:3031") if _pole else None
         _ext = spec.get("extent") if isinstance(spec.get("extent"), dict) else {}
-        _win = _ext.get("bbox") if _ext.get("mode") == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
+        _win = _ext.get("bbox") if _ext.get("mode", extent_default_mode(_ext, True)) == "bbox" and isinstance(_ext.get("bbox"), (list, tuple)) and len(_ext["bbox"]) == 4 else None
         for f in dl.lint_data(gdf, assumed=assumed, display_crs=_dsp, id_field=ly.get("id_field"), foreign=foreign_keys(spec, ly), window=_win):
             if f["id"] in fixed:
                 continue                      # the op that fixes it ran; its own finding replaces the input's (geo_ops.FIXES)
@@ -2366,7 +2453,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
 
     # ---- extent in WGS84 first, to choose the display CRS
     ext = spec.get("extent") or {}
-    mode_e = ext.get("mode", "region" if _BUILD.get("region") is not None else "fit_layers")      # 3.0.0 (G-01): a region frames its map
+    mode_e = ext.get("mode", extent_default_mode(ext, _BUILD.get("region") is not None))      # 3.0.0 (G-01): a region frames its map
     findings += _BUILD.get("findings") or []
     # 2.1.0: a legend-only layer with features (the events a video draws over the map) is part of what the map shows,
     # so the frame fits it too; the square video zoomed in on the other layers until a bbox was written
@@ -2559,6 +2646,12 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             extent = project_bbox(_seam.span_world(display, *(_BUILD["region"].frame_bounds[1::2])), display, n=73)
     else:
         extent = project_bbox(wgs, display)
+        if mode_e == "bbox" and not ext.get("display_bbox"):
+            tight = curved_bbox_core(wgs, display)
+            if tight is not None:
+                extent = tight
+                pre_notes.append("extent bbox: the box bends in this projection, so the frame holds the box's middle lines and corners are let go "
+                                 "rather than drawing the enclosing rectangle (extent.fit: overlay keeps every corner)")
         if mode_e == "bbox" and isinstance(ext.get("display_bbox"), (list, tuple)) and len(ext["display_bbox"]) == 4:
             # 5.22.0 (run day 4, item 12): a camera tour's render framed exactly on its window in the display CRS; the lon/lat box of a window
             # cut wide and skewed in Equal Earth framed another place, and one past the globe's edge was cropped
@@ -3293,6 +3386,14 @@ def titled(ly: dict, l: LayerPlan) -> dict:
     return out
 
 
+def extent_default_mode(ext: dict, has_region: bool) -> str:
+    """The extent's mode when the MapSpec names none. 5.25.12 (run 19, item 55): an `extent.bbox` written with no mode (a grade's repair of
+    LAYOUT-2 sets only the box) was ignored and the map opened on the region; a box given is the frame."""
+    if isinstance(ext, dict) and isinstance(ext.get("bbox"), (list, tuple)) and len(ext["bbox"]) == 4:
+        return "bbox"
+    return "region" if has_region else "fit_layers"
+
+
 def normalize_layer(plan: Plan, l: LayerPlan, vf: str, unit: str):
     """`classification.normalize: area_km2` (area_mi2, area_m2, area_ha, area_acre): the value field divided by each feature's geodesic area, in
     place of a denominator column. The quotient becomes a column of its own (`<field>_per_<unit>`) that the classes, the renderer, the web page
@@ -3309,7 +3410,10 @@ def normalize_layer(plan: Plan, l: LayerPlan, vf: str, unit: str):
     l.gdf[new_vf] = vals
     l.value_field = new_vf
     suffix = info["suffix"]
-    if suffix.lower() not in l.title.lower():
+    # 5.25.12 (run 19, item 55): a title that already names the area unit ("Masts per 1,000 km²") was given a second one
+    # ("..., per km²"); the unit word after the "per" is enough
+    unit_word = suffix.split(" ", 1)[-1].lower()
+    if suffix.lower() not in l.title.lower() and not re.search(r"\bper\b.*" + re.escape(unit_word), l.title.lower()):
         l.title = f"{l.title}, {suffix}"
     note = f"{info['note']} ({new_vf}); the legend reads {suffix}"
     l.notes.append(note)
@@ -3373,6 +3477,20 @@ def auto_per(vals) -> float:
     return next((k for k in PER_STEPS if med * k >= 1.0), PER_STEPS[-1])
 
 
+TITLE_PER = re.compile(r"\bper\s+(\d{1,3}(?:,\d{3})+|\d+)\s+(?:km|sq\b|square|mi\b|mi²|ha\b|hectare|acre|m²|m2\b)", re.I)
+
+
+def title_per(title) -> float | None:
+    """5.25.12 (run 19, item 55 rebuild): the scale a legend title already states for an area ("Licensed sites per 1,000 km²"): the density
+    is given per that many, so the auto scale (per 100) does not go in beside it ("per 100 1,000 km²"). None when the title states none, or
+    states a scale of something else ("Events per 1,000 people")."""
+    m = TITLE_PER.search(str(title or ""))
+    if not m:
+        return None
+    k = float(m.group(1).replace(",", ""))
+    return k if k > 1 else None
+
+
 def per_layer(plan: Plan, l: LayerPlan, vf: str, per):
     """5.20.2: `per` with `normalize`: the density scaled (per 100 sq mi), so the classes read in whole numbers."""
     import pandas as pd
@@ -3380,7 +3498,8 @@ def per_layer(plan: Plan, l: LayerPlan, vf: str, per):
     vals = pd.to_numeric(l.gdf[vf], errors="coerce").to_numpy(dtype="float64") * k
     l.gdf = l.gdf.copy()
     l.gdf[vf] = vals
-    if l.title and " per " in l.title and f"per {k:g}" not in l.title:
+    # 5.25.12 (run 19, item 55): "per 1,000" in the title was not seen as "per 1000", so the scale went in twice ("per 1,000 1,000 km²")
+    if l.title and " per " in l.title and f"per {k:g}" not in l.title and f"per {k:,.0f}" not in l.title:
         l.title = l.title.replace(" per ", f" per {k:,.0f} ", 1)
     l.notes.append(f"the density times {k:g}")
     return vals, vf
@@ -3557,7 +3676,33 @@ def _palette(ly: dict) -> dict:
     return {}
 
 
-def auto_classes(series, explicit: dict | None = None) -> dict:
+TAIL_Q = 0.95                   # 5.25.12 (56-16): the top tail's own class starts here
+TAIL_SPLIT_MIN_AREAS = 40
+
+
+def tail_split_breaks(v, k: int):
+    """5.25.12 (56-16): the breaks of a long-tailed spread: quantiles, and the top TAIL_Q of the areas in a class of their own; None when the
+    spread has no long top tail or there are too few areas. (breaks, why)."""
+    v = np.asarray(v, dtype="float64")
+    v = v[np.isfinite(v)]
+    if k < 4 or v.size < TAIL_SPLIT_MIN_AREAS:
+        return None
+    med, top = float(np.median(v)), float(v.max())
+    qk = float(np.quantile(v, (k - 1) / k))
+    if top - qk <= qk - float(v.min()):
+        return None
+    qs = [float(np.quantile(v, i / k)) for i in range(1, k - 1)] + [float(np.quantile(v, TAIL_Q))]
+    # two significant figures read as the key's own numbers (3.7, 9.2, 27, 380); three where two would merge two breaks
+    br = sorted({float(f"{b:.2g}") for b in qs})
+    if len(br) != k - 1:
+        br = sorted({float(f"{b:.3g}") for b in qs})
+    if len(br) != k - 1:
+        return None
+    return br, (f"a skewed spread with a long top tail (median {med:,.3g}, top {top:,.3g}): quantiles, the top "
+                f"{(1 - TAIL_Q):.0%} of areas a class of their own")
+
+
+def auto_classes(series, explicit: dict | None = None, tail_split: bool = False) -> dict:
     """5.20.0 (audit A4, A5): the classes a choropleth gets when none are written, by one fixed rule, so the same data always gets the same map:
     whole numbers with seven values or fewer, one class each (discrete); fewer than 8 areas, equal interval in 3; a skewed spread (the mean
     more than 1.5 times the median, or the top value more than 4 times the median), quantile; else natural breaks (Jenks). 5 classes from 15
@@ -3584,6 +3729,12 @@ def auto_classes(series, explicit: dict | None = None) -> dict:
     mean, top = float(v.mean()), float(v.max())
     skew = med > 0 and (mean > 1.5 * med or top > 4 * med)
     if skew:
+        if tail_split:
+            # 5.25.12 (run 19, issue 56-16): quantiles of a long-tailed spread made one top class of 12.5 to 57.2 (wider than the four below it
+            # together); the top TAIL_Q of the areas get a class of their own, the rest quantiles
+            tb = tail_split_breaks(v, k)
+            if tb:
+                return {"method": "manual", "breaks": tb[0], "classes": k, "_why": tb[1]}
         return {"method": "quantile", "classes": k, "_why": f"a skewed spread (mean {mean:,.3g}, median {med:,.3g}, top {top:,.3g})"}
     return {"method": "jenks", "classes": k, "_why": f"{n} areas without a strong skew: natural breaks"}
 
@@ -3700,6 +3851,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         import bivariate
         bivariate.style(plan, l)
         vf = None
+    if l.role == "choropleth" and getattr(plan, "look", "classic") != "classic" and ly.get("keep_outside") is not True:
+        _drop_outside_region(plan, l)
     if l.role == "choropleth" and vf and not ly.get("classification") and not ly.get("bivariate"):
         ly["classification"] = {"method": "auto"}           # 5.20.0 (audit A4): a choropleth with a value and no classes was drawn grey and BLOCKed
     if l.role in (*AREA_ROLES, "points", "polygons", "lines") and vf and ly.get("classification"):
@@ -3710,7 +3863,13 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             # no method is left on the path it had
             c = ly["classification"] = {**c, "method": "auto"}
         if str(c.get("method") or "").lower() == "auto" and vf in l.gdf.columns:
-            c = ly["classification"] = {**c, **auto_classes(l.gdf[vf], explicit=c)}
+            # 5.25.12 (run 19, item 55 rebuild): the tail split's breaks are values, so a field that normalize or a denominator divides
+            # later takes them from the divided values below (they were the counts: 35 to 538 sites against densities with a median of 15)
+            _divided = bool(c.get("normalize") or c.get("denominator"))
+            _tail = getattr(plan, "look", "classic") != "classic"
+            c = ly["classification"] = {**c, **auto_classes(l.gdf[vf], explicit=c, tail_split=_tail and not _divided)}
+            if _tail and _divided and c.get("method") == "quantile":
+                c["_tail_after"] = True
             plan.notes.append(f"layer '{l.id}': classification auto chose {c['method']}, {c.get('classes', default_classes())} classes ({c.pop('_why', '')})")
         method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))      # no method here means breaks or edges were written
         if "method" not in c and not c.get("breaks") and not c.get("edges") and not c.get("classes") and vf in l.gdf.columns:
@@ -3785,11 +3944,17 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if c.get("normalize") and c.get("per") in (None, "auto"):
                 # 5.25.11 (run 18, item 52 issue 24): 0.045 communes per km² in the legend beside captions that said "per 100 km²"; with no
                 # `per` the density is scaled by the power of ten that brings its middle value to 1 or more (per 100 km²); per: 1 keeps it
-                _k = auto_per(vals)
+                _k = title_per(l.title) or auto_per(vals)
                 if _k > 1:
                     vals, vf = per_layer(plan, l, vf, _k)
             elif c.get("per") and c.get("normalize"):   # 5.20.2 (run day 4, item 10): per 100 sq mi, not 0.0025 per sq mi
                 vals, vf = per_layer(plan, l, vf, c.get("per"))
+            if c.pop("_tail_after", False) and method == "quantile":
+                tb = tail_split_breaks(vals, int(c.get("classes", default_classes())))
+                if tb:
+                    method = "manual"
+                    c = ly["classification"] = {**c, "method": "manual", "breaks": tb[0]}
+                    plan.notes.append(f"layer '{l.id}': the divided values have {tb[1]}")
             if c.get("edges"):                # an atlas hands every map the same edges (MAP-CART-014)
                 try:
                     res = cf.classify_fixed(vals, c["edges"], int(c.get("decimals", 0)), fmt, bool(c.get("integer_data")), method=f"{method.replace('_', ' ')}, edges shared across the atlas")
@@ -4011,6 +4176,26 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 for it in l.legend_block["items"]:
                     it["opacity"] = map_look.POLYGON_FILL_OPACITY
                     it["stroke"] = it.get("fill") or it.get("stroke")
+        if (getattr(l, "edge_in_fill", False) and l.cls is not None and getattr(l.cls, "kind", "") == "categorical"
+                and "opacity" not in (ly.get("symbol") or {}) and (inner := nested_categories(l)) is not None):
+            # 5.25.12 (run 19, issues 55-39 / 55-43): 5G areas inside LTE areas drawn at 40% over each other read muddy and speckled, unlike
+            # either swatch, and every piece's full-strength edge out-shouted the fills. Nested categories are drawn nearly solid, the
+            # inner one on top, with a thin edge
+            l.fill_opacity = NESTED_FILL_OPACITY
+            l.stroke_w_mm = min(float(l.stroke_w_mm or NESTED_EDGE_MM), NESTED_EDGE_MM)
+            sym["opacity"] = NESTED_FILL_OPACITY
+            for it in (l.legend_block or {}).get("items") or []:
+                it["opacity"] = NESTED_FILL_OPACITY
+            import numpy as _np
+            _a = _np.asarray(l.cls.assigned)
+            _o = _np.argsort(_a == inner, kind="stable")              # the inner category last, so it is drawn on top
+            l.gdf = l.gdf.iloc[_o].reset_index(drop=True)
+            l.cls.assigned = _a[_o]
+            if l.legend_block is not None and not l.legend_block.get("note"):
+                _lab = str((l.cls.labels or [None] * (inner + 1))[inner] or "")
+                if _lab:                                           # 55-27: the key says that one class is inside the other
+                    l.legend_block["note"] = f"{_lab} areas lie within the others and are drawn on top"
+            l.notes.append("its categories lie one inside another, so they are drawn nearly solid with a thin edge (not see-through), the inner on top")
         if l.role == "polygons" and l.cls is None:
             l.legend_block = lg.polygons_block(ly | {"title": l.title, "symbol": sym}, t)
             if getattr(l, "edge_in_fill", False):
@@ -4020,6 +4205,15 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if outline or plain:                          # 1.2.0: an outline's swatch is an outline
                 # 4.0.0 (GSC M-1): so is the swatch of an area layer filled in the land's own colour: what shows on the map is its edge
                 it0.update(fill=l.stroke, stroke=l.stroke, outline=True, width_mm=l.stroke_w_mm)       # drawn unfilled (legend_draw reads outline)
+                if outline and l.role == "polygons" and not (ly.get("symbol") or {}).get("dash"):     # a dashed edge keeps its dashed box
+                    # 5.25.12 (run 19, issues 55-19, 56-11, 56-23): a boundary drawn as a line (county or province outlines) was keyed as an
+                    # empty box under the library entry's long title; it is keyed as the line it is, in its drawn colour, under a short name
+                    l.legend_block["kind"] = "lines"
+                    it0.pop("outline", None)
+                    it0.pop("fill", None)
+                    it0.update(stroke=l.stroke, width_mm=max(float(l.stroke_w_mm or 0.3), 0.45))
+                    if not ((ly.get("legend") or {}).get("label") or (ly.get("legend") or {}).get("title") or ly.get("title") or ly.get("name")):
+                        it0["label"] = lg.short_ref_title(ly) or it0["label"]
             if (plain or outline) and ly.get("emphasis") == "primary" and l.role == "polygons" and not sym.get("_fill"):
                 # 5.25.7 (run 16, issue 48-14): the layer the map is about, filled in the land's own colour, is invisible but for its edge
                 # (the gap beyond 20 minutes did not show); say so before the build

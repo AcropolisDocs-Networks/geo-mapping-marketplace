@@ -364,6 +364,25 @@ def which_how_many(title: str, said: str) -> str | None:
 PAGE_WORDS = re.compile(r"\b(swipe|slider|click|clicks|tap|taps|toggle|toggles|hover|drag|pop-?ups?|zoom in|zoom out|scroll)\b", re.I)
 
 
+def strip_page_words(text: str | None) -> tuple[str | None, list[str]]:
+    """5.25.12 (run 19, issue 56-19): the clauses of a title or subtitle that speak of the web page ('click a tract for income'), taken out
+    for a video or a print map. Clauses split at ';', ',', ' - ' and sentence ends. -> (the text without them, the clauses taken out)."""
+    if not text or not PAGE_WORDS.search(str(text)):
+        return text, []
+    parts = re.split(r"(\s*;\s*|,\s*|\s+[-\u2013\u2014]\s+|(?<=[.!?])\s+)", str(text))
+    keep, gone, seps = [], [], []
+    for i in range(0, len(parts), 2):
+        cl = parts[i]
+        sep = parts[i + 1] if i + 1 < len(parts) else ""
+        if PAGE_WORDS.search(cl):
+            gone.append(cl.strip(" .;,"))
+        else:
+            keep.append(cl)
+            seps.append(sep)
+    out = "".join(k + (seps[j] if j < len(keep) - 1 else "") for j, k in enumerate(keep)).strip(" ;,-\u2013\u2014")
+    return (out or None), gone
+
+
 def page_words(title: str | None, subtitle: str | None) -> list[dict]:
     """5.24.4 (run 11, item 33.14): a video made from a web job's MapSpec carried the page's subtitle ("... under a swipe"), which a video
     never shows. MAP-TEXT-015 (WARN) names the words a video or a print map cannot do."""

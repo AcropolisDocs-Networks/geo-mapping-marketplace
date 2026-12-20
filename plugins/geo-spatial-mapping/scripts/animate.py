@@ -828,6 +828,13 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     spec0 = gc.load_mapspec(specs[0])
     sizes, size_notes = rs_.resolve_sizes(list(sizes), spec0)
     sizes = check_sizes(sizes)
+    try:                                                # 5.25.12 (run 19, issue 55-40): the size that fits the map's box leads (and is graded):
+        best = rs_.best_size(spec0)                     # a subject 1.9 times as wide as tall led with the square, the data 28% of its frame
+    except Exception:  # noqa: BLE001
+        best = None
+    if best in sizes and sizes[0] != best:
+        sizes = [best] + [x for x in sizes if x != best]
+        size_notes.append(f"the {best} frame leads: it is the nearest to the map box's shape")
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = stem or str(meta.get("base_id") or atlas_dir.name.replace("-atlas", ""))
     # 5.24.0 (audit PS-23): the rules on the MapSpec the frames are drawn from (the atlas's base MapSpec when it is known, else the first

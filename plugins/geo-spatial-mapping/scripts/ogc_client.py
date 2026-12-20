@@ -157,7 +157,8 @@ def wcs_describe(http, profile: dict, coverage: str) -> dict:
     return {"coverage": coverage, "crs": f"EPSG:{m.group(1)}" if m else srs, "axis_labels": labels, "lower": lo_, "upper": hi_, "grid": grid}
 
 
-def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, *, fmt: str = "image/tiff", max_side: int = WCS_MAX_SIDE) -> dict:
+def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, *, fmt: str = "image/tiff", max_side: int = WCS_MAX_SIDE,
+                     time: str | None = None) -> dict:
     """GetCoverage (WCS 2.0.1) for a lon/lat box: the box moved into the coverage's own CRS and sent as one SUBSET per axis label, the size held
     to `max_side` cells a side with SCALESIZE, the answer written as a GeoTIFF and read back to check it is one. Returns the file record."""
     from pyproj import Transformer
@@ -175,6 +176,11 @@ def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, 
     params = [("service", "WCS"), ("version", "2.0.1"), ("request", "GetCoverage"), ("coverageId", coverage), ("format", fmt),
               ("subset", f"{ax_x}({bx[0]:.10g},{bx[2]:.10g})"), ("subset", f"{ax_y}({bx[1]:.10g},{bx[3]:.10g})"),
               ("scalesize", f"{ax_x}({int(max_side)}),{ax_y}({int(max_side)})")]
+    # 5.25.12 (run 19, 57-6): a forecast or radar grid has a time axis; time= asks for one instant (SUBSET=time("...")); without it the server
+    # answers its own default time, which the record then says it does not know
+    tm = check_time(time)
+    if tm and tm != "current":
+        params.append(("subset", f'time("{tm}")'))
     url = endpoint(profile, "wcs") + "?" + urllib.parse.urlencode(params)
     r = http.get(url, None, expect="any")
     if not r.content.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
@@ -184,8 +190,13 @@ def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, 
     with rasterio.open(out) as ds:
         info = {"width": ds.width, "height": ds.height, "bands": ds.count, "crs": ds.crs.to_string() if ds.crs else None, "dtype": ds.dtypes[0],
                 "bounds": [round(v, 6) for v in ds.bounds], "nodata": ds.nodata}
+        tags = {**ds.tags(), **(ds.tags(1) if ds.count else {})}
+    stamp = {k: untrusted(str(v), 60) for k, v in tags.items() if re.search(r"time|date|valid|forecast|reference", str(k), re.I)}
+    when = {"time_asked": tm} if tm else {"time_asked": None, "time_note": "no time= was sent: the server answered its own default time"}
+    if stamp:
+        when["time_tags"] = dict(list(stamp.items())[:8])
     return {"path": str(out), "bytes": len(r.content), "sha256": r.sha256, "url": oh.redact_url(r.url), "coverage": coverage, "native_crs": crs,
-            "axis_labels": lab, "raster": info}
+            "axis_labels": lab, "raster": info, **when}
 
 
 def _keywords(e) -> list[str]:
@@ -745,17 +756,56 @@ def ogcapi_params(plan: FetchPlan, *, limit: int, offset: int = 0) -> dict:
         p["offset"] = int(offset)
     if plan.bbox:
         p["bbox"] = ",".join(str(v) for v in plan.bbox)
-    if plan.cql_filter:
+    plain = plan.extra.get("plain_filter")
+    if plain:                                   # 5.25.12 (run 19, 57-7): equality conditions sent as queryable parameters
+        p.update(plain)
+    elif plan.cql_filter:
         p["filter"] = plan.cql_filter
-        p["filter-lang"] = "cql2-text"
+        p["filter-lang"] = plan.extra.get("filter_lang") or "cql2-text"
     if plan.properties:
         p["properties"] = ",".join(plan.properties)
     return p
 
 
+_EQ = re.compile(r"^\s*\"?([A-Za-z_][A-Za-z0-9_]{0,63})\"?\s*=\s*(?:'([^']{0,200})'|(-?\d+(?:\.\d+)?))\s*$")
+
+
+def plain_equalities(cql: str | None) -> dict | None:
+    """`A = 'x' AND B = 3` as {A: 'x', B: '3'}, or None when the filter is anything else."""
+    if not cql:
+        return None
+    out = {}
+    for part in re.split(r"\s+AND\s+", cql.strip(), flags=re.I):
+        m = _EQ.match(part)
+        if not m:
+            return None
+        out[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3)
+    return out or None
+
+
+def ogcapi_get(http, url: str, plan: FetchPlan, **kw):
+    """5.25.12 (run 19, 57-7): GET an OGC API items page; a server that answers 400 'Invalid filter language' to cql2-text (pygeoapi at
+    api.weather.gc.ca) is asked again in cql-text, then, for plain equalities, with the queryables as parameters."""
+    tries = [None, ("filter_lang", "cql-text"), ("plain_filter", plain_equalities(plan.cql_filter))]
+    last = None
+    for t in tries:
+        if t is not None:
+            if not t[1] or not plan.cql_filter:
+                continue
+            plan.extra[t[0]] = t[1]
+        try:
+            return http.get(url, ogcapi_params(plan, **kw), expect="json")
+        except ServiceError as e:
+            body = (getattr(e, "body", None) or str(e)).lower()
+            if getattr(e, "status", None) != 400 or "filter" not in body:
+                raise
+            last = e
+    raise last
+
+
 def ogcapi_hits(http, profile: dict, plan: FetchPlan) -> int | None:
     base = endpoint(profile, "ogcapi").rstrip("/")
-    r = http.get(f"{base}/collections/{urllib.parse.quote(plan.layer, safe='')}/items", ogcapi_params(plan, limit=1), expect="json")
+    r = ogcapi_get(http, f"{base}/collections/{urllib.parse.quote(plan.layer, safe='')}/items", plan, limit=1)
     d = json.loads(r.content)
     n = d.get("numberMatched")
     return int(n) if isinstance(n, int) else None
@@ -817,7 +867,7 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
                     r = type(r)(r.url, r.status, r.headers, page_to_geojson(r.content, kind), r.elapsed_ms, r.sha256, "application/geo+json")
             else:
                 items = next_url or f"{base}/collections/{urllib.parse.quote(plan.layer, safe='')}/items"
-                r = http.get(items, None if next_url else ogcapi_params(plan, limit=want, offset=start), expect="json")
+                r = http.get(items, None, expect="json") if next_url else ogcapi_get(http, items, plan, limit=want, offset=start)
             content, url = r.content, oh.redact_url(r.url)
             ppath.write_bytes(content)
         feats, doc = _features_of(content)
@@ -906,7 +956,18 @@ def wms_legend(http, profile: dict, layer: str, out: Path, *, fmt: str = "image/
                 entries.append({"label": untrusted(rule.get("title") or rule.get("name"), 80)})
     except (ServiceError, ValueError):
         pass
-    return {"path": str(out), "bytes": len(r.content), "sha256": r.sha256, "entries": entries[:50]}
+    out_d = {"path": str(out), "bytes": len(r.content), "sha256": r.sha256, "entries": entries[:50]}
+    try:                                         # 5.25.12 (run 19, 57-9): say what the picture is when the server gives no entries
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(r.content)) as im:
+            out_d["size_px"] = [int(im.width), int(im.height)]
+    except Exception:  # noqa: BLE001 - not a picture the plugin reads: the bytes are still written
+        pass
+    if not entries:
+        out_d["entries_note"] = ("the service gives this legend as a picture only (no JSON legend): a web page embeds the picture as the layer's "
+                                 "legend (source.legend: <this path>); a print map keys the layer from its own classes")
+    return out_d
 
 
 def wms_feature_info(http, profile: dict, layers: list[str], lon: float, lat: float, *, version: str | None = None, info_format: str = "application/json") -> dict:
@@ -922,10 +983,25 @@ def wms_feature_info(http, profile: dict, layers: list[str], lon: float, lat: fl
     props: list = []
     try:
         for f in json.loads(r.content).get("features", [])[:5]:
-            props.append({k: (untrusted(v, 120) if isinstance(v, str) else v) for k, v in list((f.get("properties") or {}).items())[:40]})
+            one = {k: (untrusted(v, 120) if isinstance(v, str) else v) for k, v in list((f.get("properties") or {}).items())[:40]}
+            if one not in props:                 # 5.25.12 (run 19, 57-3): a raster layer answers the same cell for each of 5 features
+                props.append(one)
     except ValueError:
+        # 5.25.12 (run 19, 57-2): a ServiceException (Layer not available) is an error, not an empty answer
+        exc = service_exception_text(r.content)
+        if exc:
+            raise oh.ServiceError(f"the service answered an exception: {untrusted(exc, 200)}", "MAP-SVC-013", status=getattr(r, "status_code", None))
         return {"features": [], "raw_text": untrusted(r.text, 400), "url": oh.redact_url(r.url)}
     return {"features": props, "url": oh.redact_url(r.url)}
+
+
+def service_exception_text(content: bytes) -> str | None:
+    """The message of an OGC ServiceException / ExceptionReport document, or None when the body is not one."""
+    head = (content or b"")[:4000].decode("utf-8", "replace")
+    if not re.search(r"<(\w+:)?(ServiceException|ExceptionReport|ExceptionText)\b", head):
+        return None
+    m = re.search(r"<(?:\w+:)?(?:ServiceException|ExceptionText)[^>]*>(.*?)</", head, re.S)
+    return re.sub(r"\s+", " ", m.group(1)).strip() if m else "ServiceException"
 
 
 def _varint(b: bytes, i: int) -> tuple[int, int]:
@@ -1050,8 +1126,18 @@ def geoserver_rest(http, profile: dict, what: str, workspace: str | None = None,
     return {"what": what, "workspace": workspace, "names": names[:2000], "count": len(names), "url": oh.redact_url(r.url)}
 
 
+def tile_bbox_3857(z: int, x: int, y: int) -> str:
+    """The Web Mercator box of tile z/x/y (XYZ order), as WMS BBOX text."""
+    world = 20037508.342789244
+    size = 2 * world / (1 << z)
+    x0, y1 = -world + x * size, world - y * size
+    return f"{x0:.3f},{y1 - size:.3f},{x0 + size:.3f},{y1:.3f}"
+
+
 def tile_probe(http, url_template: str, *, z: int = 4, x: int = 3, y: int = 6) -> dict:
-    url = url_template.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{-y}", str((1 << z) - 1 - y))
+    # 5.25.12 (run 19, 57-8): a WMS GetMap template with {bbox-epsg-3857} (the form a page's live WMS layer uses) is probed as tile z/x/y
+    url = url_template.replace("{bbox-epsg-3857}", tile_bbox_3857(z, x, y))
+    url = url.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{-y}", str((1 << z) - 1 - y))
     r = http.get(url, None, expect="tile")
     h = r.headers
     out = {"url": oh.redact_url(r.url), "status": r.status, "bytes": len(r.content), "content_type": r.content_type, "sha256": r.sha256,

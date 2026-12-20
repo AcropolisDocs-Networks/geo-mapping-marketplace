@@ -292,11 +292,35 @@ def basemap_item(b: dict) -> Item | None:
                 required=_short_req(lic, _required(lic.get("class"), lic.get("attribution_text"))), kind="relief" if b.get("kind") == "hillshade" else "basemap")
 
 
+def table_items(layers) -> list:
+    """5.25.12 (run 19, 56-20): a table joined to a layer (an ACS table on the tracts) is a source of the numbers drawn; the consolidated line
+    (a slide, a video's footer) credited the boundary only, so the Census API notice the table's terms ask for went missing."""
+    import types
+    out = []
+    for l in layers:
+        for t in ((getattr(l, "provenance", None) or {}).get("tables") or []):
+            if not isinstance(t, dict) or not (t.get("source") or t.get("attribution")):
+                continue
+            entry = {}
+            if t.get("library_entry"):
+                try:
+                    import map_plan as mp
+                    entry = mp.library_entry(str(t["library_entry"])) or {}
+                except Exception:  # noqa: BLE001 - the table's own record names it
+                    entry = {}
+            ln = types.SimpleNamespace(id=f"{getattr(l, 'id', 'layer')}:table", role="data", provenance=dict(t), entry=entry)
+            it = layer_item(ln, "data")
+            if it:
+                out.append(it)
+    return out
+
+
 def items(plan) -> list[Item]:
     import provenance as pv
     # 1.2.0: a draw: false helper is a source of the map's numbers, so it is credited too (the skill says so)
     layers = [l for l in pv.all_layers(plan) if pv.credited(l)]      # 2.1.0: provenance.credit: false is the map maker's own annotation
     out = [it for l in layers if l.role != "context" for it in derived_items(l, "data")]
+    out += table_items(layers)
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") != "hillshade"]
     out += [basemap_item(b) for b in getattr(plan, "detail_basemap", None) or []]       # 5.5.0: the detail inset's own ground
     out += [basemap_item(b) for b in plan.basemap if b.get("kind") == "hillshade"]

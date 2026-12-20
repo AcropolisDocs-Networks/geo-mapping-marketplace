@@ -5,6 +5,7 @@ base_url: https://api.weather.gc.ca
 endpoints:
   ogcapi: https://api.weather.gc.ca
   wms: https://geo.weather.gc.ca/geomet
+  wcs: https://geo.weather.gc.ca/geomet
 auth:
   method: none
 network:
@@ -18,9 +19,9 @@ limits:
   max_bytes: 50000000
   max_total_features: 100000
 cors:
-  browser_ok: unknown
+  browser_ok: true
   mixed_content_ok: false
-  checked_on: null
+  checked_on: '2026-12-19'
 license:
   default: attribution
   confidential: false
@@ -31,6 +32,6 @@ verified_on: '2026-11-07'
 notes: 'Environment and Climate Change Canada, Meteorological Service of Canada GeoMet. OGC API (pygeoapi) at api.weather.gc.ca with 104 collections
   at the 2026-11-07 read, among them climate-stations (8,435), climate-daily, climate-hourly, climate-normals, hydrometric-stations (8,057),
   hydrometric-realtime, citypageweather-realtime, swob-realtime, aqhi-observations-realtime, weather-alerts and the hurricanes-* layers. The OpenAPI
-  definition declares no security scheme. WMS for gridded model layers at geo.weather.gc.ca/geomet. Licence: ECCC Data Servers End-use Licence
+  definition declares no security scheme. WMS and WCS 2.0.1 for gridded model and radar layers at geo.weather.gc.ca/geomet (5.25.12, run 19: WCS GetCoverage of RDPS_10km_AirTemp_2m checked; GetMap and GetFeatureInfo answer with Access-Control-Allow-Origin *; there is no WMTS). Licence: ECCC Data Servers End-use Licence
   2.1.1 (commercial use permitted with attribution; alerts must not be altered). Shipped with the plugin (reference library additions, phase 4),
   read-only: a profile of the same name saved in the working folder overrides it.'

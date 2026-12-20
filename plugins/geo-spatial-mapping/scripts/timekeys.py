@@ -7,7 +7,8 @@ reader-facing name ("March 2026", "Q1 2026", "2026", "March 15, 2026", or the va
 order (2026-03, 2026-Q1, 2026), so "up to this period" is `key <= period`.
 
     unit auto     whole numbers 1800 to 2200 are years; YYYY-MM is a month; YYYY-Qn (or Qn YYYY) a quarter; YYYY a year; anything else
-                  pandas reads as a date is a date, grouped by month when the dates span more than one month, else by day; what is left
+                  pandas reads as a date is a date, grouped by year when every one is January 1 at midnight (years stored as dates), by
+                  month when the dates span more than one month, else by day; what is left
                   are named periods ("Phase 1", "Wave 2"), in natural order (or the order the spec gives)
     unit year | quarter | month | day   group dates (or months, quarters) into that unit
     unit hour | minute | instant        1.14.0: times of day (08:15:30) and timestamps within a day; auto picks instant (each
@@ -190,6 +191,8 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
             if u == "auto":
                 good = ts[ok]
                 u = "month" if (good.dt.year * 12 + good.dt.month).nunique() > 1 else "day"
+                if u == "month" and good.dt.year.nunique() > 1 and ((good.dt.month == 1) & (good.dt.day == 1) & (good == good.dt.normalize())).all():
+                    u = "year"                                       # 5.25.12 (run 19, 55-34): years stored as Jan 1 dates
                 if u == "day" and good.dt.normalize().nunique() == 1 and (good != good.dt.normalize()).any():
                     u = "instant"                                    # 1.14.0: one day of timestamps or times of day
             kind = u

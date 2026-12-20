@@ -287,6 +287,30 @@ def diverging_parts(tokens: dict) -> tuple[str, str, str]:
     return d[0], d[-1], d[len(d) // 2]
 
 
+def warmth(hx: str) -> float:
+    """How warm a colour reads: its OKLCH chroma towards red-orange (positive) or blue-violet (negative)."""
+    _L, C, H = _oklch(hx)
+    return C * math.cos(H - math.radians(60))
+
+
+def temperature_tokens(tokens: dict) -> dict | None:
+    """5.25.12 (run 19, item 57 issue 57-17): a temperature drawn on a brand diverging ramp whose ends are lavender and olive read its warm side as
+    vegetation. Under an `auto` look the ramp for a temperature runs from the ramp's cooler end through the neutral to the brand's danger colour
+    (its warm status colour), low values cool; the colours are among the generated ones the brand lint allows. None under classic or with no
+    warm status colour."""
+    if tokens.get("_look", "classic") == "classic":
+        return None
+    warm = (tokens.get("status") or {}).get("danger")
+    if not warm:
+        return None
+    lo, hi, mid = diverging_parts(tokens)
+    cool = lo if warmth(lo) < warmth(hi) else hi
+    t = dict(tokens)
+    t["diverging_ramp"] = diverging(cool, warm, mid, RAMP_STEPS, ground_kind(tokens))
+    t["_brand_diverging_ramp"] = [cool, mid, warm]
+    return t
+
+
 def class_colors(tokens: dict, kind: str, n: int, anchor: str | None = None) -> list[str] | None:
     """The generated class colours for an `auto` look (None under classic, where the brand ramps are used as they are)."""
     if tokens.get("_look", "classic") == "classic":
@@ -324,7 +348,19 @@ def categorical_pick(tokens: dict, n: int) -> list[str]:
     """The first n categorical colours in hand-out order (the brand's order under classic)."""
     cats = list(tokens.get("categorical") or [])
     order = tokens.get("categorical_order") or list(range(len(cats)))
-    return [cats[i] for i in order[:n]]
+    out = [cats[i] for i in order[:n]]
+    if n == 2 and tokens.get("_look", "classic") != "classic" and len(order) > 2:
+        # 5.25.12 (run 19, issue 55-27): two classes (5G and LTE) took two dark colours close in lightness (navy and olive) that read as
+        # one in grey and on a phone; the second is the first colour in hand-out order that stands PAIR_MIN_DL apart in lightness
+        L0 = _oklch(out[0])[0]
+        if abs(_oklch(out[1])[0] - L0) < PAIR_MIN_DL:
+            far = next((cats[i] for i in order[2:] if abs(_oklch(cats[i])[0] - L0) >= PAIR_MIN_DL), None)
+            if far:
+                out[1] = far
+    return out
+
+
+PAIR_MIN_DL = 0.15
 
 
 def derived_colors(tokens: dict) -> set[str]:
@@ -342,6 +378,8 @@ def derived_colors(tokens: dict) -> set[str]:
     for h in [hi] + anchors(base):
         for n in list(CLASS_COUNTS) + [RAMP_STEPS] + list(SMOOTH_COUNTS):
             out |= {c.upper() for c in diverging(lo, h, mid, n, g)}
+            # 5.25.12 (run 19, 57-17): a temperature keeps the ramp's cool end and takes a warm anchor (the brand's danger colour) at the other
+            out |= {c.upper() for c in diverging(hi, h, mid, n, g)}
     sa, la = hypsometric_parts(base)                       # 5.15.0 (R7): every land-and-sea split up to nine classes an arm
     for ns in range(0, 10):
         for nl in range(0, 10):
@@ -354,6 +392,7 @@ def derived_colors(tokens: dict) -> set[str]:
 
 
 WATER_MIN_DE = 10.0        # 5.25.11 (run 17, issue r): a land class at least this far (delta E) from the water colour
+FIELD_WATER_MIN_DE = 15.0  # 5.25.12 (run 19, issue 57-18): a temperature field's near-zero cool class beside a lavender sea read as water at 11
 WATER_APART_DL = 0.04      # ...moved by chroma, its OKLCH lightness falling at most this far before it is darkened
 GREY_CHROMA = 0.01         # ...unless it is a grey (OKLCH chroma under this), which is only darkened
 GREY_LIGHT_MAX = 0.985     # ...or, lighter than the water, lightened first up to this OKLCH lightness (short of white)
@@ -403,8 +442,11 @@ def water_twins(mode: dict, colors) -> set[str]:
     water, label = mode.get("water"), mode.get("label")
     if not isinstance(water, str) or not isinstance(label, str):
         return set()
-    near = [c for c in colors if isinstance(c, str) and c.startswith("#") and len(c) == 7 and cl.delta_e(c, water) < WATER_MIN_DE]
-    return {c.upper() for c in water_apart(near, water, label)[0]}
+    out: set[str] = set()
+    for de in (WATER_MIN_DE, FIELD_WATER_MIN_DE):           # 5.25.12 (57-18): a temperature field is held further from the water
+        near = [c for c in colors if isinstance(c, str) and c.startswith("#") and len(c) == 7 and cl.delta_e(c, water) < de]
+        out |= {c.upper() for c in water_apart(near, water, label, de)[0]}
+    return out
 
 
 def _hexes(x) -> set[str]:

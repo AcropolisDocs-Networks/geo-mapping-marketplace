@@ -178,6 +178,11 @@ def derive_profile(url: str, protocol: str = "") -> dict:
     # address were refused as an address of no known kind (MAP-SVC-034)
     m = re.search(r"/(wfs|wms|wmts|wcs|ows)/?$", low) or re.search(r"/(wfs|wms|wcs)server/?$", low)
     proto = (m.group(1) if m else None) or (q.get("service") if q.get("service") in ("wfs", "wms", "wmts", "wcs") else None)
+    # 5.25.12 (run 19, 57-5): an OGC address with no telling ending (https://geo.weather.gc.ca/geomet, a MapServer) takes the protocol the
+    # caller names, as an OGC API landing page does
+    said = str(protocol or "").lower()
+    if not proto and said in ("wfs", "wms", "wmts", "wcs"):
+        proto = said
     if proto:
         svc_path = path.rstrip("/")
         g = low.find("/geoserver")
@@ -242,10 +247,14 @@ def shipped_profile_for(url: str) -> str | None:
             continue
         if not sr._shipped_ok(y) or not y.get("base_url") or sr.credential_ref(y):     # 1.0.2: a pasted address never borrows a credentialed profile
             continue
-        b = urllib.parse.urlsplit(str(y["base_url"]))
-        bpath = (b.path or "/").rstrip("/").lower()
-        if (b.hostname or "").lower() == host and (path == bpath or path.startswith(bpath + "/")) and len(bpath) > best_len:
-            best, best_len = y.get("profile") or p.stem, len(bpath)
+        # 5.25.12 (run 19, 57-11): the profile's own endpoints count too (eccc-geomet's WMS and WCS are on geo.weather.gc.ca, its base on
+        # api.weather.gc.ca), so a pasted endpoint address takes the shipped profile's licence and attribution
+        addrs = [str(y["base_url"])] + [str(v) for v in (y.get("endpoints") or {}).values() if isinstance(v, str)]
+        for a in addrs:
+            b = urllib.parse.urlsplit(a)
+            bpath = (b.path or "/").rstrip("/").lower()
+            if (b.hostname or "").lower() == host and (path == bpath or path.startswith(bpath + "/")) and len(bpath) > best_len:
+                best, best_len = y.get("profile") or p.stem, len(bpath)
     return best
 
 
@@ -392,8 +401,9 @@ def catalogue_report(layers: list[dict]) -> dict:
 
 @guarded
 def capabilities(profile: str = "", protocol: str = "", path: str = "", max_layers: int = 200, url: str = "", confirm_host: str = "", http=None,
-                 workspace: str = "", offset: int = 0) -> dict:
-    """GetCapabilities, OGC API collections or ArcGIS service info, parsed. 4.0.0 (GSC G-3): a count of layers per workspace (the part of a
+                 workspace: str = "", offset: int = 0, search: str = "") -> dict:
+    """GetCapabilities, OGC API collections or ArcGIS service info, parsed. 5.25.12 (run 19, 57-1): search= keeps the layers whose name or
+    title matches (a word, or a pattern with *, case ignored), for a flat WMS of thousands of layers with no workspaces (GeoMet: 7,755). 4.0.0 (GSC G-3): a count of layers per workspace (the part of a
     name before ':') first, then the layers of `workspace` (or all) in pages of max_layers from `offset`, with the next offset; G-2: a damaged
     document read in part says so (MAP-SVC-013 as a WARN); G-5: write operations the service advertises are named (an INFO; never tried)."""
     prof, h = _setup(profile, http, url, confirm_host, protocol=protocol)
@@ -405,6 +415,11 @@ def capabilities(profile: str = "", protocol: str = "", path: str = "", max_laye
         counts[ws or "(none)"] = counts.get(ws or "(none)", 0) + 1
     if workspace:
         layers = [lyr for lyr in layers if str(lyr.get("name") or "").split(":", 1)[0] == workspace]
+    if search:
+        import fnmatch
+        pat = search.strip().lower()
+        pat = pat if "*" in pat or "?" in pat else f"*{pat}*"
+        layers = [lyr for lyr in layers if fnmatch.fnmatch(str(lyr.get("name") or "").lower(), pat) or fnmatch.fnmatch(str(lyr.get("title") or "").lower(), pat)]
     total = len(layers)
     size = max(1, min(int(max_layers), 500))
     start = max(0, int(offset or 0))
@@ -413,6 +428,10 @@ def capabilities(profile: str = "", protocol: str = "", path: str = "", max_laye
          "workspaces": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))), "catalogue": catalogue_report(c.get("layers", []))}
     if workspace:
         c["workspace"] = workspace
+        if list(counts) == ["(none)"]:
+            c["workspace_note"] = "this service's layer names have no workspace prefix (name before ':'); use search= to find layers by name"
+    if search:
+        c["search"] = search
     c["response"] = c.pop("_response", None)
     findings = []
     if c.get("damaged"):
@@ -507,20 +526,23 @@ def get_legend(profile: str = "", layer: str = "", protocol: str = "wms", url: s
 
 
 @guarded
-def fetch_coverage(profile: str = "", coverage: str = "", bbox: str = "", max_side: int = 0, url: str = "", confirm_host: str = "", http=None) -> dict:
+def fetch_coverage(profile: str = "", coverage: str = "", bbox: str = "", max_side: int = 0, url: str = "", confirm_host: str = "", http=None,
+                   time: str = "") -> dict:
     """WCS 2.0.1 GetCoverage (0.15.0): the cells of a coverage (an elevation model, a land-cover grid) inside a lon/lat box, as a GeoTIFF the
     map's raster layers read, with a capture record beside it. The size is held to max_side cells a side (default and ceiling 4096)."""
-    prof, h = _setup(profile, http, url, confirm_host)
+    prof, h = _setup(profile, http, url, confirm_host, protocol="wcs")
     coverage = _need_layer(prof, coverage)
     bb = _bbox(bbox)
     if not bb:
         return fail("usage", "MAP-SVC-004", "a coverage needs a box: minx,miny,maxx,maxy in lon/lat")
     side = max(16, min(int(max_side or oc.WCS_MAX_SIDE), oc.WCS_MAX_SIDE))
     name = sq.slug(coverage)
-    d = oc.wcs_get_coverage(h, prof, coverage, bb, outdir("coverages") / f"{name}.tif", max_side=side)
-    rec = {"kind": "wcs-coverage", "profile": prof.get("name"), "coverage": coverage, "bbox_lonlat": bb, "url": d["url"], "sha256": d["sha256"],
-           "captured_at": sq.now(), "raster": d["raster"], "attribution": prof.get("attribution"),
-           "license": prof.get("license")}
+    d = oc.wcs_get_coverage(h, prof, coverage, bb, outdir("coverages") / f"{name}.tif", max_side=side, time=time or None)
+    lic = prof.get("license") or {}
+    rec = {"kind": "wcs-coverage", "profile": prof.get("profile") or prof.get("name"), "coverage": coverage, "bbox_lonlat": bb, "url": d["url"], "sha256": d["sha256"],
+           "captured_at": sq.now(), "raster": d["raster"], "attribution": prof.get("attribution") or (lic.get("attribution") if isinstance(lic, dict) else None),
+           "license": lic, "time_asked": d.get("time_asked"), **({"time_note": d["time_note"]} if d.get("time_note") else {}),
+           **({"time_tags": d["time_tags"]} if d.get("time_tags") else {})}
     cap = outdir("coverages") / f"{name}.capture.json"
     cap.write_text(json.dumps(rec, indent=2), encoding="utf-8")
     return {"ok": True, **d, "capture": str(cap), "notice": NOTICE, **_oneshot_note(prof)}
@@ -572,7 +594,11 @@ def feature_info(profile: str = "", layers: str = "", lon: float = 0.0, lat: flo
 
 
 def _same_host(prof: dict, url: str) -> bool:
-    return (urllib.parse.urlsplit(re_template(url)).hostname or "").lower() == (sr.host_of(prof) or "").lower()
+    """The address is on the profile's host, or (5.25.12, run 19, 57-10) on the host of an endpoint the profile itself lists."""
+    h = (urllib.parse.urlsplit(re_template(url)).hostname or "").lower()
+    hosts = {(sr.host_of(prof) or "").lower()}
+    hosts |= {(urllib.parse.urlsplit(str(v)).hostname or "").lower() for v in (prof.get("endpoints") or {}).values() if isinstance(v, str)}
+    return bool(h) and h in hosts
 
 
 def re_template(url: str) -> str:
@@ -654,6 +680,9 @@ def tile_probe(profile: str = "", url_template: str = "", url: str = "", confirm
         return fail("refused", "MAP-SVC-001", "the TileJSON address is not on the profile's host; save a profile for that host first")
     out = {"ok": True}
     if url_template:
+        if not any(k in url_template for k in ("{z}", "{TileMatrix}", "{bbox-epsg-3857}")):
+            return fail("usage", "MAP-SVC-004", "a tile template holds {z}, {x} and {y} (XYZ or WMTS), or {bbox-epsg-3857} for a WMS GetMap probed "
+                                                "as one 256 px tile (WIDTH=256&HEIGHT=256&CRS=EPSG:3857&BBOX={bbox-epsg-3857})")
         out.update(oc.tile_probe(h, url_template))
     if tilejson:
         out["tilejson"] = oc.tilejson_layers(h, tilejson)
@@ -1368,6 +1397,38 @@ def hist_fetch_tool(op: str, as_of: str, bbox: str, admin_level: str = "4", tags
         return _tool_fail(ex)
 
 
+def osm_fetch_tool_prior_note() -> str:
+    return ("fetched earlier today by the same query (a call the client stopped waiting for finished on its own); the file is used as it is. "
+            "Delete it to fetch again")
+
+
+def osm_fetched_today(tl, bbox, query, dest) -> dict | None:
+    """5.25.12 (55-5): the answer of an earlier fetch of the same query today, from its record beside the file; None when there is none."""
+    import datetime as _dt
+    import hashlib
+    import osm
+    try:
+        b = [float(v) for v in str(bbox).split(",")] if bbox else None
+        q = query or osm.query(tl, b)
+    except (ValueError, osm.OsmError):
+        return None
+    for f in (dest, Path(dest).parent / f"osm_{hashlib.sha256(q.encode()).hexdigest()[:12]}.gpkg"):
+        rec = Path(f).with_suffix(".json")
+        if not (Path(f).is_file() and rec.is_file()):
+            continue
+        try:
+            d = json.loads(rec.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        today = os.environ.get("GMAP_FIXED_DATE") or _dt.date.today().isoformat()
+        if d.get("query") == q and str(d.get("retrieved_at")) == today:
+            src = ({"type": "osm", "query": query, **({"bbox": b} if b else {})} if query else {"type": "osm", "tags": tl, "bbox": b})
+            return {"ok": True, "file": str(f), "record": str(rec), "layers": d.get("counts"), "osm_base": d.get("osm_base"), "host": d.get("host"),
+                    "findings": d.get("findings") or [], "credit": (d.get("provenance") or {}).get("attribution"), "path": str(f), "source": src,
+                    "file_source": {"type": "file", "path": str(f)}, "note": osm_fetch_tool_prior_note()}
+    return None
+
+
 def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "", confirm: bool = False, http=None, extract: str = "") -> dict:
     """3.4.0: OpenStreetMap features by tag through Overpass (osm.py fetch). Without confirm: the query and the hosts (the plan).
     5.4.0: `extract` (a Geofabrik region, or auto) reads the tags from the day's regional extract instead (geofabrik.py)."""
@@ -1425,6 +1486,9 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
             if len(parts) > 2 and [x.lower() for x in parts[:2]] == ["data", "osm"]:
                 dest = Path(*parts[2:])
             dest = gc.data_dir("osm") / dest
+        prior = osm_fetched_today(tl, bbox, query, dest)
+        if prior is not None:                            # 5.25.12 (55-5): a call the client gave up on may have finished; the second call says so
+            return prior
         r = osm.fetch(tl, bbox or None, dest, own_query=query or None, http=http)
         try:
             import hashlib

@@ -59,6 +59,28 @@ def folder_for(src: dict, base: Path, kind: str) -> Path:
     return f if f.is_absolute() else Path(base) / f
 
 
+MAGIC = {".gz": b"\x1f\x8b", ".zip": b"PK", ".tif": (b"II*\x00", b"MM\x00*"), ".tiff": (b"II*\x00", b"MM\x00*"), ".parquet": b"PAR1",
+         ".gpkg": b"SQLite format 3"}
+
+
+def content_mismatch(path: Path, name: str) -> str:
+    """5.25.12 (55-4): what a downloaded file holds when it is not what its name says: a web page (an HTML sign-in or home page saved as
+    302.csv.gz) or another kind of file. Empty when it looks right."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(512)
+    except OSError:
+        return ""
+    low = head.lstrip().lower()
+    if low.startswith((b"<!doctype html", b"<html", b"<head", b"<?xml")) and not name.lower().endswith((".xml", ".kml", ".gml", ".html")):
+        return "a web page"
+    for ext, magic in MAGIC.items():
+        if name.lower().endswith(ext):
+            ok = head.startswith(magic) if isinstance(magic, bytes) else head.startswith(magic)
+            return "" if ok or not head else f"a file that is not {ext[1:]}"
+    return ""
+
+
 def download(url: str, dest: Path, *, max_bytes: int = MAX_DOWNLOAD, auth=None, opener=None) -> dict:
     """Stream an HTTPS file to disk (a .part file renamed when complete). A credential, when given, is added at send time and never recorded."""
     u = urllib.parse.urlparse(url)
@@ -89,6 +111,10 @@ def download(url: str, dest: Path, *, max_bytes: int = MAX_DOWNLOAD, auth=None, 
     except Exception as ex:  # noqa: BLE001 - network, TLS and HTTP errors, said without the address's query (a key may be in it)
         part.unlink(missing_ok=True)
         raise AdapterError(f"could not download {dest.name} from {u.netloc}: {str(ex)[:200]}", 5) from None
+    bad = content_mismatch(part, dest.name)
+    if bad:
+        part.unlink(missing_ok=True)
+        raise AdapterError(f"{u.netloc} sent {bad} instead of {dest.name}: its download route may have changed; nothing was saved", 5, "MAP-SVC-013")
     part.replace(dest)
     return {"path": str(dest), "bytes": total, "sha256": h.hexdigest(), "url": urllib.parse.urlunparse(u._replace(query=""))}
 
@@ -568,6 +594,9 @@ def kml_polygons(path: Path, src: str, bbox=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- Canada
+CANADA_PAGE = 4                 # features a page (5.25.12, 55-2)
+CANADA_OFFSET_DEG = 0.001       # server-side generalization, about 100 m (5.25.12, 55-2)
+CANADA_TIMEOUT_S = 120        # the SafeHTTP ceiling
 CANADA_LAYER = "https://maps-cartes.services.geo.ca/server_serveur/rest/services/NRCan/Wireless_Data_Network_Reseau_donnees_sans_fil/MapServer/0"
 
 
@@ -589,18 +618,29 @@ class CanadaWireless(FileAdapter):
                 "folder": str(folder), "licence": self.licence_class}
         if not confirm:
             return {"ok": True, "confirm_needed": True, "card": card}
-        http = http or oh.SafeHTTP()
+        # 5.25.12 (55-2): the layer holds a few national multipolygons of full detail; 1,000-record pages timed out for Canada. Pages of
+        # CANADA_PAGE features, generalized on the server (maxAllowableOffset, degrees; options offset=0 keeps full detail), longer timeout.
+        http = http or oh.SafeHTTP(limits={"timeout_s": CANADA_TIMEOUT_S, "retries": 1})
         W, S, E, N = region.bounds
+        page = max(1, int(opts.get("page") or CANADA_PAGE))
+        off_deg = opts.get("offset")
+        off_deg = CANADA_OFFSET_DEG if off_deg in (None, "") else float(off_deg)
         feats, offset = [], 0
-        for _ in range(100):
+        for _ in range(1000):
             q = {"where": "1=1", "geometry": f"{W},{S},{E},{N}", "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects",
-                 "outFields": "Speed,Year", "outSR": "4326", "f": "geojson", "resultOffset": str(offset), "resultRecordCount": "1000"}
+                 "outFields": "Speed,Year", "outSR": "4326", "f": "geojson", "resultOffset": str(offset), "resultRecordCount": str(page),
+                 "orderByFields": "OBJECTID"}
+            if off_deg > 0:
+                q.update(maxAllowableOffset=str(off_deg), geometryPrecision="5")
             d = json.loads(http.get(CANADA_LAYER + "/query", params=q, expect="any", max_bytes=400_000_000).text)
             got = d.get("features") or []
             feats += got
-            if len(got) < 1000 and not d.get("exceededTransferLimit"):
+            if len(got) < page and not d.get("exceededTransferLimit"):
+                break
+            if not got:
                 break
             offset += len(got)
+        card["generalized_deg"] = off_deg or None
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / self.listing(region)[0]["name"]
         dest.write_text(json.dumps({"type": "FeatureCollection", "features": feats}), encoding="utf-8")
@@ -732,7 +772,7 @@ def ofcom_postcodes(postcodes: list[str], *, auth=None, http=None, limit: int = 
 
 
 # ---------------------------------------------------------------------------------------------------------------- world
-OCID_URL = "https://opencellid.org/downloads.php?type=mcc&file={mcc}.csv.gz"
+OCID_URL = "https://opencellid.org/ocid/downloads?type=mcc&file={mcc}.csv.gz"   # 5.25.12 (55-4): the route moved from downloads.php
 
 
 OCID_DAILY_QUOTA = 2          # 4.1.0: downloads a free OpenCelliD token is allowed a day

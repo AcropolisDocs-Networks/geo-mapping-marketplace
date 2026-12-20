@@ -4,6 +4,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 ## 2026-12-19
 
+- `ref.infrastructure.ca.license.ised-spectrum` rev 4: Fetched by ref_fetch (5.25.12, run 19 item 55): the site data extract zip is the download; the monthly file is rewritten in place, so no hash is pinned (delivery.rolling).
 - `ref.public-service.us.weather.noaa-cdo` rev 4: Units and months (5.25.11, run 17 issue f): the daily request sends units=metric (degrees Celsius, millimetres; without it GHCN-Daily answers in tenths), and a monthly request reads the Global Summary of the Month (GSOM). The CDO v2 data endpoint documents units as standard or metric (no scaling without it) and limits monthly and annual data to ten years a request, other data to one year; the host does not resolve from the build session, so the first live answer confirms it.
 
 ## 2026-12-18
@@ -431,7 +432,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.basemap-provider.stadia` rev 2: Note only (0.14.0): the header form with the Stadia-Auth prefix is now sendable; the entry keeps the query form for its browser-class tile key (rule R6 names both).
 - `ref.basemap-provider.thunderforest` rev 1: Draft (reference library additions, P2): pricing read on 2026-11-07 (150,000 tiles a month, no bulk below Small Business, attribution kept); terms not read.
 - `ref.boundary.europe.nuts.gisco2024` rev 1: Seed (reference library additions): the 2024 all-levels 1:20 million file downloaded on 2026-11-07 (2,962,338 bytes, 1,798 regions, SHA-256 recorded); the statistical units page and its copyright conditions read.
-- `ref.infrastructure.ca.license.ised-spectrum` rev 2: Active (reference library additions, section 7): the site data and authorization extracts answered from the user's computer on 2026-11-07 with sizes and dates recorded; the Open Government Licence - Canada read on the open.canada.ca dataset page. Still user-supplied.
+- `ref.infrastructure.ca.license.ised-spectrum` rev 3: Active (reference library additions, section 7): the site data and authorization extracts answered from the user's computer on 2026-11-07 with sizes and dates recorded; the Open Government Licence - Canada read on the open.canada.ca dataset page. Still user-supplied.
 - `ref.infrastructure.world.osm.geofabrik` rev 2: Active: download.geofabrik.de answered from the user's computer on 2026-11-07 (index-v1.json, 554 regions; the Arizona extract redirects to the current file). Still user-supplied: the plugin reads the converted GeoPackage, not the PBF.
 - `ref.public-service.ca-bc.transit.translink` rev 1: Draft (reference library additions, P2): the developer resources page read on 2026-11-07 (key by registration, RTTI deprecated, terms linked); the static URL and key delivery not stated.
 - `ref.public-service.ca-on.transit.octranspo` rev 1: Draft (reference library additions, P2): the developers page read on 2026-11-07 (commercial use allowed for registered developers); feed addresses and key delivery not stated.

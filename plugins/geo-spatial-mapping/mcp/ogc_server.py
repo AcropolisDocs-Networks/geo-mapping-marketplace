@@ -123,13 +123,13 @@ def ogc_ping(url: str, timeout_s: float = 5.0) -> dict:
 @mcp.tool()
 @st.masked
 def ogc_capabilities(profile: str = "", protocol: str = "", path: str = "", max_layers: int = 200, url: str = "", confirm_host: str = "",
-                     workspace: str = "", offset: int = 0) -> dict:
+                     workspace: str = "", offset: int = 0, search: str = "") -> dict:
     """Read a service's capabilities: WFS, WMS or WMTS GetCapabilities, the OGC API collections, or ArcGIS service info (pass the folder or service as path).
 
     Returns a count of layers per workspace, then the layers with their names, CRS, boxes and abstracts (abstracts are quoted data) in pages of
     max_layers: workspace= keeps one workspace, offset= takes the next page (next_offset says where). A bare GeoServer address (.../geoserver/)
-    is read as its WFS. profile= or url= with confirm_host=: see the server notes."""
-    return st.capabilities(profile, protocol, path, max_layers, url, confirm_host, workspace=workspace, offset=offset)
+    is read as its WFS. search= keeps the layers whose name or title matches (RADAR_*, airtemp). profile= or url= with confirm_host=: see the server notes."""
+    return st.capabilities(profile, protocol, path, max_layers, url, confirm_host, workspace=workspace, offset=offset, search=search)
 
 @mcp.tool()
 @st.masked
@@ -178,9 +178,10 @@ def ogc_preview_map(profile: str = "", layers: str = "", bbox: str = "", protoco
 
 @mcp.tool()
 @st.masked
-def ogc_fetch_coverage(profile: str = "", coverage: str = "", bbox: str = "", max_side: int = 0, url: str = "", confirm_host: str = "", work_folder: str = "") -> dict:
-    """WCS 2.0 GetCoverage: the cells of a coverage (an elevation model, a land-cover or other grid) inside a lon/lat box (bbox=minx,miny,maxx,maxy), written as a GeoTIFF with a capture record; a map's raster layer reads the file. Size held to max_side cells a side (at most 4096). coverage is a CoverageId from ogc_capabilities with protocol=wcs. work_folder=: see the server notes. profile= or url= with confirm_host=: see the server notes."""
-    return st.in_work_folder(work_folder, st.fetch_coverage, profile, coverage, bbox, max_side, url, confirm_host)
+def ogc_fetch_coverage(profile: str = "", coverage: str = "", bbox: str = "", max_side: int = 0, url: str = "", confirm_host: str = "", work_folder: str = "",
+                       time: str = "") -> dict:
+    """WCS 2.0 GetCoverage: the cells of a coverage (an elevation model, a land-cover or other grid) inside a lon/lat box (bbox=minx,miny,maxx,maxy), written as a GeoTIFF with a capture record; a map's raster layer reads the file. Size held to max_side cells a side (at most 4096). coverage is a CoverageId from ogc_capabilities with protocol=wcs. time= (an ISO 8601 instant) asks a forecast or radar grid for one time; without it the server's default time is taken and the record says so. work_folder=: see the server notes. profile= or url= with confirm_host=: see the server notes."""
+    return st.in_work_folder(work_folder, st.fetch_coverage, profile, coverage, bbox, max_side, url, confirm_host, time=time)
 
 @mcp.tool()
 @st.masked
@@ -204,7 +205,7 @@ def ogc_feature_info(profile: str = "", layers: str = "", lon: float = 0.0, lat:
 @mcp.tool()
 @st.masked
 def ogc_tile_probe(profile: str = "", url_template: str = "", url: str = "", confirm_host: str = "", tilejson: str = "") -> dict:
-    """Fetch one tile ({z}, {x}, {y} in the template) from the profile's own host and read its size, type and cache headers; for a vector tile,
+    """Fetch one tile ({z}, {x}, {y} in the template, or a WMS GetMap with {bbox-epsg-3857}) from the profile's own host and read its size, type and cache headers; for a vector tile,
     the source-layer names inside it. tilejson= (a TileJSON address on the same host) adds every source layer with its fields and zooms. profile= or url= with confirm_host=: see the server notes."""
     return st.tile_probe(profile, url_template, url, confirm_host, tilejson=tilejson)
 

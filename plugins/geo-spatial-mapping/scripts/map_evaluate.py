@@ -359,12 +359,20 @@ def discover(paths: list[str | Path], specs: dict | None = None) -> tuple[list[d
     return _name_outputs(outputs, specs), fs
 
 
+OUTPUT_ID_MAX = 60          # an output id's longest length...
+OUTPUT_ID_TAIL = 24         # ...of which the stem's end (template and version date) is kept whole
+
+
 def _name_outputs(outputs: list[dict], specs: dict | None = None) -> list[dict]:
     """Each output's id, MapSpec and file list (shared by discover and the gate's own grouping)."""
     seen: dict[str, int] = {}
     for o in outputs:
         stem = o.get("stem") or Path(o["main"]).stem
-        oid = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")[:60] or "output"
+        oid = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-") or "output"
+        if len(oid) > OUTPUT_ID_MAX:
+            # 5.25.12 (run 19, issue 56-13): a long stem was cut at 60 characters, through its version date ('web-v2026'); the id keeps
+            # the stem's end (template and date) and shortens its middle
+            oid = oid[:OUTPUT_ID_MAX - OUTPUT_ID_TAIL - 1].rstrip("-") + "-" + oid[-OUTPUT_ID_TAIL:].lstrip("-")
         if o["kind"] in ("web", "video"):
             oid += "-" + o["kind"]
         n = seen.get(oid, 0)
@@ -1032,7 +1040,20 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
                     pg.goto(main.resolve().as_uri(), wait_until="load", timeout=60000)
                     pg.wait_for_timeout(2500)
                     page_settle(pg)
-                    add(Image.open(io.BytesIO(pg.screenshot())), f"{name} {w}x{h}, default view", view=name)
+                    # 5.25.12 (run 19, issue 57-33): where a live layer's host cannot be reached (the cloud's allowlist), the views show the page
+                    # with its failure note and the reads score that; the view's label and a finding say so, once
+                    try:
+                        dead = pg.eval_on_selector_all("#gm-banners .gm-banner, #gm-toasts .gm-banner",
+                                                       "els => els.map(e => e.textContent).filter(t => /live layer/i.test(t))")
+                    except Exception:  # noqa: BLE001
+                        dead = []
+                    tag = ", a live layer not loading here" if dead else ""
+                    if dead and not any("live layer did not load" in str(f_.get("message")) for f_ in fs):
+                        fs.append(finding("MAP-EVAL-009", "WARN", f"{main.name}: a live layer did not load where these views were taken "
+                                                                  f"({dead[0][:140]}); the reads judge the page without it. Take the views where "
+                                                                  f"its host answers (map_evaluate.py views {main.name} on that computer) "
+                                                                  "before scoring the page as delivered"))
+                    add(Image.open(io.BytesIO(pg.screenshot())), f"{name} {w}x{h}, default view" + tag, view=name)
                     btn = pg.query_selector("#gm-collapse") or pg.query_selector("[aria-controls=gm-panel]")
                     if btn:
                         try:

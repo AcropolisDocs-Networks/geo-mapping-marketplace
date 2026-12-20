@@ -143,10 +143,23 @@ def classify_axis(gdf, ax: dict, n: int, which: str):
     return res, vals, fmt
 
 
-def edge_labels(res, fmt) -> list[str]:
-    """The class edges as the axis ticks show them: n + 1 numbers, at the precision the class labels use."""
+SHARE_WORDS = ("share", "pct", "percent", "rate", "prop", "ratio", "frac")
+TOP_CODES = (250_001.0, 2_000_001.0, 1_000_001.0)     # the Census Bureau's top-codes (median income, home value)
+
+
+def edge_labels(res, fmt, field: str | None = None, fmt_given: bool = False) -> list[str]:
+    """The class edges as the axis ticks show them: n + 1 numbers, at the precision the class labels use. 5.25.12 (run 19, issue 56-7): a
+    share held as 0 to 1 (bb_share) is shown in percent (43%, not 0.43) unless the axis names its own format, and a Census top-code (250,001)
+    as the value it stands for ('250,000+')."""
     d = 0 if (res.integer_data and res.decimals == 0) else res.decimals
-    return [fmt.fmt(float(e), d) for e in res.edges]
+    edges = [float(e) for e in res.edges]
+    if (not fmt_given and field and any(w in field.lower() for w in SHARE_WORDS) and edges
+            and min(edges) >= 0.0 and max(edges) <= 1.0):
+        return [f"{e * 100:.0f}%" for e in edges]
+    out = [fmt.fmt(e, d) for e in edges]
+    if field and edges and edges[-1] in TOP_CODES:
+        out[-1] = fmt.fmt(edges[-1] - 1, 0) + "+"
+    return out
 
 
 def style(plan, l) -> None:
@@ -192,21 +205,40 @@ def style(plan, l) -> None:
                                     "decimals": int(yr.decimals), "integer_data": bool(yr.integer_data), "labels": list(yr.labels)},
                               "values": {"x": xv, "y": yv}, "swap": cfg["swap"]}
     lg_cfg = ly.get("legend") or {}
+    classic = t.get("_look", "classic") == "classic"
     block = {"layer": l.id, "title": lg_cfg.get("title"), "kind": "bivariate", "n": n,
              "cells": [[{"fill": cells[j][i], "pattern": (row_pats[j] if row_pats else None), "count": res.counts[j * n + i]} for i in range(n)] for j in range(n)],
-             "x": {"title": xt, "ticks": edge_labels(xr, xf)}, "y": {"title": yt, "ticks": edge_labels(yr, yf)},
+             "x": {"title": xt, "ticks": edge_labels(xr, xf, cfg["x"]["field"] if not classic else None, bool(cfg["x"].get("format")))},
+             "y": {"title": yt, "ticks": edge_labels(yr, yf, cfg["y"]["field"] if not classic else None, bool(cfg["y"].get("format")))},
              "stroke": t["background"], "note": lg_cfg.get("note"),
              # the same classes as a plain list, for a reader that does not draw the grid (the web page, the .pptx adapter)
              "items": [{"label": labels[k], "fill": colors[k], "stroke": t["legend_frame"], "count": res.counts[k]} for k in range(n * n)]}
     if res.nodata:
-        block["nodata"] = {"label": lg.NO_DATA_LABEL, "fill": t["no_data"], "count": res.nodata}
-        block["items"].append({"label": lg.NO_DATA_LABEL, "fill": t["no_data"], "stroke": t["legend_frame"], "count": res.nodata, "nodata": True})
+        nd = nodata_fill(t, colors) if t.get("_look", "classic") != "classic" else t["no_data"]
+        if nd != t["no_data"]:
+            l.nodata_fill = nd
+            l.notes.append("No data is drawn in a darker neutral: the grid's low-low cell is a light grey too close to the usual No data colour")
+        block["nodata"] = {"label": lg.NO_DATA_LABEL, "fill": nd, "count": res.nodata}
+        block["items"].append({"label": lg.NO_DATA_LABEL, "fill": nd, "stroke": t["legend_frame"], "count": res.nodata, "nodata": True})
     l.legend_block = block
     msg = (f"bivariate {n} x {n}: x = {cfg['x']['field']} ({xr.method.replace('_', ' ')}: {', '.join(edge_labels(xr, xf))}), "
            f"y = {cfg['y']['field']} ({yr.method.replace('_', ' ')}: {', '.join(edge_labels(yr, yf))}); colours from the brand's diverging ramp, blended in Oklab")
     l.notes.append(msg)
     l.transformations.append(msg)
     plan.palette_reports[l.id] = cf.palette_report(colors, t["background"])
+
+
+NODATA_MIN_DE = 15.0
+
+
+def nodata_fill(t: dict, colors: list[str]) -> str:
+    """5.25.12 (run 19, issue 56-6): the No data colour of a bivariate map: the usual one, unless a grid cell (the light grey low-low cell)
+    is within NODATA_MIN_DE of it; then the declared neutral step that stands farthest from every cell (a declared token, MAP-BRAND-001)."""
+    nd = t["no_data"]
+    if min(cl.delta_e(nd, c) for c in colors) >= NODATA_MIN_DE:
+        return nd
+    cands = [nd] + [str(x) for x in (t.get("neutral_ramp") or []) if isinstance(x, str)]
+    return max(cands, key=lambda c: min(cl.delta_e(c, k) for k in colors))
 
 
 def summary(l) -> str:

@@ -397,6 +397,61 @@ def _stable_again(http, profile: dict, plan, mp: dict, outdir: Path, hits, first
     return first, f"pages repeated {first.duplicates} feature(s); a second try ({how}) did no better"
 
 
+def entry_for_layer(profile: dict, plan) -> dict | None:
+    """5.25.12 (55-3): the shipped library entry that is this very service layer (its delivery names the profile and the layer, or its source
+    address ends with the layer)."""
+    try:
+        import ref_library as rl
+        entries = rl.all_entries("shipped")
+    except Exception:  # noqa: BLE001 - no library is no entry
+        return None
+    lay = str(plan.layer or "").strip("/")
+    for e in entries:
+        d = e.get("delivery") or {}
+        url = str((e.get("source") or {}).get("url") or "").rstrip("/")
+        if d.get("profile") == profile.get("profile") and lay and (str(d.get("layer") or "").strip("/") == lay or url.endswith("/" + lay)):
+            return e
+    return None
+
+
+def with_entry_licence(lic: dict, profile: dict, plan) -> dict:
+    """5.25.12 (55-3): a capture of a library entry's own service layer carries the entry's licence, not 'the service declares no licence'."""
+    import service_lint as sl
+    if sl.license_known({"license": lic}):
+        return lic
+    e = entry_for_layer(profile, plan)
+    if not e or not isinstance(e.get("license"), dict):
+        return lic
+    el = e["license"]
+    out = dict(lic)
+    out["profile_default"] = str(el.get("class") or "stated in the library")
+    out["access_constraints"] = out.get("access_constraints") or el.get("note") or el.get("attribution_text")
+    out["attribution"] = el.get("attribution_text")
+    out["library_entry"] = e.get("id")
+    return out
+
+
+def mend_generalized(g):
+    """5.25.12 (55-7): the polygons a server simplified (maxAllowableOffset) are often invalid (152 of 293 census divisions): mend each with
+    make_valid and keep its polygon parts, so a later repair, count or overlay does not meet them. -> (frame, how many were mended)."""
+    import shapely
+    from shapely.geometry import MultiPolygon
+    geoms = g.geometry.values
+    bad = [i for i, x in enumerate(geoms) if x is not None and x.geom_type in ("Polygon", "MultiPolygon") and not x.is_valid]
+    if not bad:
+        return g, 0
+    import data_lint as dl
+    fixed = dl._make_valid_each([geoms[i] for i in bad])
+    out = g.copy()
+    col = out.geometry.name
+    for i, f in zip(bad, fixed):
+        parts = [q for q in shapely.get_parts(f) if q.geom_type in ("Polygon", "MultiPolygon") and not q.is_empty] if f is not None else []
+        polys = [pp for q in parts for pp in getattr(q, "geoms", [q])]
+        if polys:
+            out.iat[i, out.columns.get_loc(col)] = polys[0] if len(polys) == 1 else MultiPolygon(polys)
+    return out, len(bad)
+
+
 def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt: str = "gpkg", resume: bool = True, route: str = "mcp", confidential: bool | None = None) -> dict:
     """Run a request end to end. Returns {ok, record_path, result_path, record, findings}. Writes under <workdir>/captures/<id>/."""
     import service_lint as sl
@@ -418,6 +473,17 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
             fs.append(finding("MAP-SVC-006", "INFO", note))
     fs += res.findings
     result_path, g = merge(res, outdir, plan.layer.split(":")[-1], fmt, srs=plan.srs or "EPSG:4326")
+    if plan.generalize_m and g is not None and not g.empty:
+        g2, mended = mend_generalized(g)                  # 5.25.12 (55-7): a server-simplified ring can cross itself
+        if mended:
+            g = g2
+            Path(result_path).unlink(missing_ok=True)
+            if fmt == "gpkg":
+                geo_io.gpkg_write(g, result_path, layer=slug(plan.layer.split(":")[-1]))
+            else:
+                (g if _is_geographic(plan.srs or "EPSG:4326") else g.to_crs("EPSG:4326")).to_file(result_path, driver="GeoJSON")
+            res.notes.append(f"{mended} shape(s) the server's generalization ({plan.generalize_m:g} m) left invalid were mended (make_valid, "
+                             "polygon parts kept)")
     if plan.protocol == "arcgis" and plan.cql_filter and g is not None:
         g2, left, _terms = where_check(g, plan.cql_filter)     # 5.20.0 (run day 2, item 1): what the server sent past the where clause
         if left:
@@ -439,6 +505,7 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
     caps = mp["caps"] or {}
     lic = {"service_title": caps.get("title"), "abstract": caps.get("abstract"), "fees": caps.get("fees"), "access_constraints": caps.get("access_constraints"),
            "copyright": mp["schema"].get("copyright") if plan.protocol == "arcgis" else None, "profile_default": (profile.get("license") or {}).get("default")}
+    lic = with_entry_licence(lic, profile, plan)
     record = {
         "capture_version": 1, "id": cid, "route": route,
         "asked": {k: req.get(k) for k in ("protocol", "layer", "version", "cql_filter", "conditions", "bbox", "srs", "properties", "sort_by", "page_size", "max_features", "generalize_m")}, "attested": None, "verification": "plugin", "started_at": started, "finished_at": now(),

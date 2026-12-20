@@ -437,7 +437,16 @@ def caption_plan(doc: dict, segs: list[dict]) -> tuple[list[dict], list[dict]]:
             end = leave.get(v["id"])
         start = arrive.get(v["id"], 0.0)
         if end is not None and end > start:
-            rows.append({"start": round(start, 3), "end": round(end, 3), "line": str(line), "view": v["id"]})
+            rows.append({"start": round(start, 3), "end": round(end, 3), "line": str(line), "view": v["id"], "_leaves": until == "leaves"})
+    # 5.25.12 (run 19, issue 56-25): between two captioned stops the screen went blank for the whole move; a caption that ends as the camera
+    # leaves is carried through a move of up to CAPTION_BRIDGE_S, fading out as the next one fades in
+    rows.sort(key=lambda r: r["start"])
+    for a, b in zip(rows, rows[1:]):
+        gap = (b["start"] - CAPTION_LEAD_S) - a["end"]
+        if a.get("_leaves") and 0 < gap <= CAPTION_BRIDGE_S:
+            a["end"] = round(b["start"] - CAPTION_LEAD_S, 3)
+    for r in rows:
+        r.pop("_leaves", None)
     unknown = [str(x.get("at")) for x in story if isinstance(x, dict) and slug(str(x.get("at"))) not in ids]
     for u in unknown:
         fs.append(finding("MAP-STORY-030", "WARN", f"a story line is keyed to '{u}', which is not one of the views ({', '.join(ids)})"))
@@ -1421,7 +1430,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     subj_pts = subject_points(plan0, crs)
     # 5.24.3 (run day 12, i035.84 and i035.81): on a map whose colours run light to dark for less to more, a veil that lightens the land
     # outside the stop reads as less of the thing; there it greys the land instead, keeping its lightness
-    veil_grey = any(getattr(l, "palette_kind", None) in ("sequential", "diverging") for l in getattr(plan0, "layers", []) or [])
+    # 5.25.12 (run 19, issue 56-21): the greyed land outside a stop read as the map's No data grey; a map that keys No data fades toward the
+    # page colour instead
+    _nd = any(int(getattr(getattr(l, "cls", None), "nodata", 0) or 0) > 0 for l in getattr(plan0, "layers", []) or [])
+    veil_grey = not _nd and any(getattr(l, "palette_kind", None) in ("sequential", "diverging") for l in getattr(plan0, "layers", []) or [])
     # 5.25.11 (run 18, issues 52-23, 53-16): each stop's veil opens on its own areas, and a stop with no area outside them in view is not veiled
     f_shapes = focus_shapes(plan0, crs)
     openings = [stop_opening(f_shapes, views_own[i]) for i in range(len(doc["views"]))]
@@ -1645,6 +1657,7 @@ def _ts(s: float) -> str:
 
 
 _KEYS: dict = {}             # the print map's raster classes for this run's renders (raster_keys)
+CAPTION_BRIDGE_S = 4.0       # 5.25.12: a move between two captioned stops this short keeps the first caption until the next fades in
 CAPTION_LEAD_S = 0.4         # 5.15.0: a caption starts to fade in this long before the camera arrives, so a stop never opens uncaptioned
 
 
@@ -1820,7 +1833,10 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
                stroke_width=max(1, int(frame.size[0] / 960)), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
-VEIL_KEY = "Faded: outside the highlighted area"   # 5.25.9 (run 17, item 51, issue bp): "stop" is the builder's word, not the viewer's
+# 5.25.9 (run 17, item 51, issue bp): "stop" is the builder's word, not the viewer's. 5.25.12 (run 19, issues 56-21 / 57-42): "Faded" and
+# "highlighted area" were unclear (nothing looked highlighted); the note names what the paler ground is, beside a swatch of it
+VEIL_KEY = "Paler: outside the area this view is about"
+VEIL_REST_MIN = 0.08     # 5.25.12 (56-24): areas outside the stop must cover this share of the frame before it is faded at all
 
 
 def veil_key_box(mrect: list, width: int, font) -> tuple:
@@ -1832,7 +1848,10 @@ def veil_key_box(mrect: list, width: int, font) -> tuple:
     except Exception:  # noqa: BLE001 - a font without metrics: a generous width
         w = 9.5 * 17 * s * len(VEIL_KEY) / 1.9
     x0, base = mrect[0] + 26 * s, mrect[3] - 74 * s
-    return (x0 - 6 * s, base - 22 * s, x0 + w + 6 * s, base + 6 * s)
+    return (x0 - 6 * s, base - 22 * s, x0 + w + VEIL_SWATCH_PX * s + 6 * s, base + 6 * s)
+
+
+VEIL_SWATCH_PX = 30      # the swatch before the note, at 1920 px
 
 
 def _veil_key(frame, mrect: list, t: dict, font) -> None:
@@ -1840,7 +1859,16 @@ def _veil_key(frame, mrect: list, t: dict, font) -> None:
     from PIL import ImageDraw
     s = frame.size[0] / 1920
     d = ImageDraw.Draw(frame)
-    d.text((mrect[0] + 26 * s, mrect[3] - 74 * s), VEIL_KEY, font=font(int(17 * s)), fill=_hex(t["label"]), anchor="ls",
+    x0, base = mrect[0] + 26 * s, mrect[3] - 74 * s
+    try:                                               # the swatch: the land as the veil leaves it
+        la, bg = _hex(t.get("land") or t["background"]), _hex(t["background"])
+        la = la[:3] if isinstance(la, tuple) else la
+        bg = bg[:3] if isinstance(bg, tuple) else bg
+        sw = tuple(int(round(a + (b - a) * FOCUS_GREY_LIFT)) for a, b in zip(la, bg, strict=False))
+        d.rectangle([x0, base - 15 * s, x0 + 22 * s, base - 1 * s], fill=sw, outline=_hex(t.get("legend_frame") or t["label"]), width=max(1, int(s)))
+    except Exception:  # noqa: BLE001 - the words alone
+        pass
+    d.text((x0 + VEIL_SWATCH_PX * s, base), VEIL_KEY, font=font(int(17 * s)), fill=_hex(t["label"]), anchor="ls",
            stroke_width=max(1, int(round(2 * s))), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
@@ -1972,6 +2000,7 @@ FOCUS_EDGE_MIN_PX = 16.0     # ...on areas at least this many px across at 1920 
 
 
 CANVAS_IDS = {"MAP-CART-009"}   # 5.25.11 (53-15): framing findings of a render the camera crops from, not of a frame anyone sees
+STOP_ONE_AREA = 0.35            # 5.25.12: one area over this share of a stop's frame is warned
 STOP_FILL_MIN = 0.6             # a stop's subject should fill this share of its window...
 STOP_FILL_SHAPE = 0.85          # ...or, where the subject's own shape caps it, this share of the most it could fill
 
@@ -2002,6 +2031,17 @@ def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None 
             continue
         d = _box(sel[:, 0].min(), sel[:, 1].min(), sel[:, 2].max(), sel[:, 3].max()).intersection(wb)
         fill = d.area / max(1e-12, wb.area)
+        # 5.25.12 (run 19, issue 56-26): the Scottsdale stop was centred on one large tract of the top class, which set the view's colour
+        # against its caption; a stop where one area takes much of the frame says so
+        try:
+            hit = [g for g, b_ in zip(shapes, arr) if b_[2] > w[0] and b_[0] < w[2] and b_[3] > w[1] and b_[1] < w[3]]
+            if len(hit) > 3:
+                big = max(g.intersection(wb).area for g in hit) / max(1e-12, wb.area)
+                if big >= STOP_ONE_AREA:
+                    out.append(finding("MAP-CART-009", "WARN", f"stop '{v.get('id')}': one area takes {big:.0%} of its frame and sets the colour the "
+                                                               "viewer reads there; frame the stop on the places its caption names (bbox)", round(big, 3)))
+        except Exception:  # noqa: BLE001
+            pass
         fa = (w[2] - w[0]) / max(1e-12, w[3] - w[1])
         x0, y0, x1, y1 = d.bounds
         da = (x1 - x0) / max(1e-12, y1 - y0)
@@ -2061,7 +2101,15 @@ def veil_needed(shapes: list, opening, win: tuple) -> bool:
         return True
     w = _box(*win)
     rest = [g for g in shapes if g.intersects(w) and not opening.contains(g.representative_point())]
-    return bool(rest)
+    if not rest:
+        return False
+    # 5.25.12 (run 19, issue 56-24): an overview of the whole county faded a few slivers of neighbouring tracts at its edge and said so on
+    # frames where nothing was highlighted; a frame whose outside areas cover little of it is drawn as it is
+    try:
+        import shapely
+        return shapely.union_all([g.intersection(w) for g in rest]).area >= VEIL_REST_MIN * w.area
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool = False, opening=None):
@@ -2144,15 +2192,28 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
     f = font(int(30 * s))
     d = ImageDraw.Draw(Image.new("L", (4, 4)))
     maxw = (mrect[2] - mrect[0]) * 0.62
-    words, lines, cur = str(line).split(), [], ""
-    for w in words:
-        nxt = (cur + " " + w).strip()
-        if d.textlength(nxt, font=f) > maxw and cur:
-            lines.append(cur)
-            cur = w
-        else:
-            cur = nxt
-    lines.append(cur)
+    words = str(line).split()
+
+    def wrap(width):
+        out, cur = [], ""
+        for w in words:
+            nxt = (cur + " " + w).strip()
+            if d.textlength(nxt, font=f) > width and cur:
+                out.append(cur)
+                cur = w
+            else:
+                cur = nxt
+        out.append(cur)
+        return out
+    lines = wrap(maxw)
+    if len(lines) > 1:
+        # 5.25.12 (run 19, issue 57-48): a greedy wrap left one word alone on the last line ('zero', '°C'); the lines are balanced to the
+        # same count at an even width
+        even = d.textlength(" ".join(words), font=f) / len(lines) * CAPTION_BALANCE
+        longest = max(d.textlength(w, font=f) for w in words)
+        trial = wrap(max(even, longest))
+        if len(trial) == len(lines):
+            lines = trial
     lh = 40 * s
     bw = max(d.textlength(x, font=f) for x in lines) + 36 * s
     bh = lh * len(lines) + 22 * s
@@ -2176,6 +2237,7 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
     return {"box": (cx - bw / 2, y1 - bh, cx + bw / 2, y1), "lines": lines, "cx": cx, "lh": lh, "font": f, "s": s}
 
 
+CAPTION_BALANCE = 1.08       # 5.25.12: a wrapped caption's lines are aimed at this share over an even split of its width
 CAPTION_STAY = 2             # 5.25.11 (run 17, item 51 issue bq): names more a caption may cover to keep the last caption's place
 SUBJECT_HIT = 5              # 5.24.3 (run day 12, i034.28): a caption over one of the message's own marks counts as covering this many names
 SUBJECT_R_PX = 14            # the half-size (video pixels at 1920 wide) of the box a subject mark keeps clear of a caption

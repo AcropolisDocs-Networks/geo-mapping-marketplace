@@ -1,0 +1,23 @@
+# 5.25.12 (run 19, item 57 issue 57-12): a continuous field as the subject: a model or analysis grid of temperature, precipitation, wind speed,
+# pressure, snow depth, air quality. No intent fitted one: imagery is a picture of the ground, terrain adds relief, choropleth shades areas.
+# A field is drawn as a raster with classes on a ramp that suits its measure (a diverging ramp about a meaningful value such as 0 °C), and the
+# map names its time (the run and the valid hour of a forecast, or the period of an analysis) and the grid it came from.
+intent: field
+says: 'A continuous measured or modelled field as the subject: a temperature, precipitation, wind or air-quality grid drawn as classes on a ramp.'
+outcome: explain
+sets: {}
+needs: []
+needs_if:
+  weather-climate: [temperature, precipitation, rainfall, snowfall, snow depth, wind, pressure, humidity, forecast, model, reanalysis, era5, rdps, gdps, hrrr, gfs, radar, air temperature]
+needs_default: [weather-climate]
+enrich:
+- boundaries-admin
+- places-names
+- water
+roles:
+  raster: raster
+  polygon: polygons
+  line: lines
+  point: points
+checks_off: []
+note: 'A field is of one time: name the model run and the valid time (or the period), the grid and its spacing; put a diverging ramp''s midpoint on a value that means something (0 °C for freezing), and say where the grid ends.'

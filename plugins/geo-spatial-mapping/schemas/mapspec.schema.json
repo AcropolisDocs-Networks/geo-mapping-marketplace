@@ -581,7 +581,8 @@
         "flow",
         "schematic",
         "space-time-cube",
-        "reference"
+        "reference",
+        "field"
       ],
       "description": "5.0.0: the kind of map (data/intents/): one word that sets the switches that belong together, names the data themes the map usually needs and says which checks do not apply. art is a map with its references taken away on purpose (no names, context, ground, legend, scale bar, north arrow or locator; the title and the logo stay). A default an intent sets is an explained deviation."
     },
@@ -1439,8 +1440,11 @@
                 "description": "3.1.0, a LAS or LAZ file: dtm (ground and water points, the lowest a cell; the default) or dsm (every point but noise, the highest)"
               },
               "legend": {
-                "type": "boolean",
-                "description": "mode image: false leaves the service's legend out of the map legend"
+                "type": [
+                  "boolean",
+                  "string"
+                ],
+                "description": "mode image: false leaves the service's legend out of the map legend. mode live (5.25.12): false, or the path of the legend picture ogc_get_legend saved"
               },
               "terms_acknowledged": {
                 "type": "boolean",
@@ -2133,7 +2137,7 @@
                   "string",
                   "object"
                 ],
-                "description": "a table file, or (1.3.0) {library: ENTRY_ID, params: {level, state, ...}, derive: {name: expression}}: a library values entry (an ACS table, the FCC BDC summary) fetched by its tool and cached"
+                "description": "a table file, or (1.3.0) {library: ENTRY_ID, params: {level, state, ...}, derive: {name: expression}}: a library values entry (an ACS table, the FCC BDC summary) fetched by its tool and cached; or (5.25.12) {path: FILE, derive: {name: expression}}: a table file with columns computed from its own"
               },
               "sheet": {
                 "type": "string"
@@ -2745,7 +2749,16 @@
                   "fade",
                   "hard"
                 ],
-                "description": "5.25.11: where the picture's data ends. auto (default) fades it where its footprint stops inside the frame and at the page picture's own edge; fade also fades every nodata edge; hard keeps the straight cut"
+                "description": "5.25.11: where the picture's data ends. auto (default) fades it where its footprint stops inside the frame and at the page picture's own edge; fade also fades every nodata edge; hard keeps the straight cut. 5.25.12: a curved footprint (a model domain) keeps its own edge under auto"
+              },
+              "smooth": {
+                "type": [
+                  "boolean",
+                  "number"
+                ],
+                "minimum": 0,
+                "maximum": 4,
+                "description": "5.25.12: the classed values of a continuous field are smoothed before classing (a Gaussian of this many source cells; true is 0.5), so class edges do not stair-step or speckle at print size. Default: on (0.5) for a map of intent field, off otherwise"
               }
             }
           },
@@ -2919,6 +2932,10 @@
             "type": "boolean",
             "default": true,
             "description": "5.25.11: a lines layer with an OpenStreetMap highway column is drawn by road group (wider and darker for larger roads); false draws every way alike."
+          },
+          "keep_outside": {
+            "type": "boolean",
+            "description": "5.25.12: a choropleth keeps its areas outside the map's region (by default, with a region, those areas are left out)"
           }
         },
         "allOf": [
