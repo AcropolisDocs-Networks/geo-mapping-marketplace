@@ -520,7 +520,7 @@ def capture(html_path: Path, frames_dir: Path, size: tuple[int, int], duration: 
     t0 = time.time()
     with sync_playwright() as pw:
         try:
-            b = pw.chromium.launch()
+            b = gc.launch_chromium(pw)
         except Exception as ex:  # noqa: BLE001 - 5.21.5 (run day 5 TODO, item 14): no browser here, said in one line
             raise DrawError("the drawn video needs Chromium (Playwright's browser) and none is installed where this runs; run it where "
                             "Playwright's browser is installed, or run `python -m playwright install chromium` there "

@@ -189,3 +189,16 @@
   credit: OpenTopography and the dataset's source
   credential: opentopography
   fetch: one Global DEM API GetCoverage-style request (GeoTIFF) for the box with the person's key
+# 5.25.15 (run 22, item 64): OS Terrain 50, by name only (terrain.source: os-terrain-50): the first use downloads 162 MB.
+- id: os-terrain-50
+  title: OS Terrain 50 (Ordnance Survey, Great Britain)
+  entry: ref.terrain.uk.dem.os-terrain-50
+  status: named
+  partial: true
+  coverage: "country:GB"
+  buffer_deg: 0.05
+  native_m: 50
+  surface: bare earth (DTM)
+  licence: Open Government Licence v3.0
+  credit: Ordnance Survey
+  fetch: one zip of ASCII grid tiles from the OS Downloads API (keyless, 162 MB, once), built into a national GeoTIFF in the terrain cache by os_terrain.py; windows are read from that; Northern Ireland and open sea come from the next source

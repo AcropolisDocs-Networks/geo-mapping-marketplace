@@ -13,7 +13,7 @@
 - name: Contiguous United States
   aliases: [Lower 48, lower 48 states, the Lower 48, CONUS, Conterminous United States, contiguous US, contiguous U.S., continental United States]
   members: [US-AL, US-AZ, US-AR, US-CA, US-CO, US-CT, US-DE, US-DC, US-FL, US-GA, US-ID, US-IL, US-IN, US-IA, US-KS, US-KY, US-LA, US-ME, US-MD, US-MA, US-MI, US-MN, US-MS, US-MO, US-MT, US-NE, US-NV, US-NH, US-NJ, US-NM, US-NY, US-NC, US-ND, US-OH, US-OK, US-OR, US-PA, US-RI, US-SC, US-SD, US-TN, US-TX, US-UT, US-VT, US-VA, US-WA, US-WV, US-WI, US-WY]
-  note: "the 48 adjoining states and the District of Columbia, without Alaska, Hawaii and the territories (5.20.2, run day 4, item 10: a national roads map needed a bbox)"
+  note: "the 48 adjoining states and the District of Columbia, without Alaska, Hawaii and the territories"
 - {name: Pacific Northwest, aliases: [PNW], members: [US-WA, US-OR, US-ID]}
 - {name: Cascadia, members: [US-WA, US-OR, US-ID, CA-BC], note: "the cross-border bioregion as three states and a province"}
 - {name: New England, members: [US-CT, US-ME, US-MA, US-NH, US-RI, US-VT]}
@@ -35,16 +35,44 @@
   members: [GB-ABD, GB-ABE, GB-AGB, GB-ANS, GB-CLK, GB-DGY, GB-DND, GB-EAY, GB-EDH, GB-EDU, GB-ELN, GB-ELS, GB-ERW, GB-FAL, GB-FIF, GB-GLG,
             GB-HLD, GB-IVC, GB-MLN, GB-MRY, GB-NAY, GB-NLK, GB-ORK, GB-PKN, GB-RFW, GB-SAY, GB-SCB, GB-SLK, GB-STG, GB-WDU, GB-WLN, GB-ZET]
   note: the 32 council areas
+# 5.25.15 (run 22, item 64): "Great Britain" and "Wales" were not regions, and "England" was the town in Arkansas
+- name: England
+  codes: [GB-ENG]
+  members: [GB-BAS, GB-BBD, GB-BDF, GB-BDG, GB-BEN, GB-BEX, GB-BIR, GB-BKM, GB-BMH, GB-BNE, GB-BNH, GB-BNS, GB-BOL, GB-BPL, GB-BRC, GB-BRD, GB-BRY, GB-BST, GB-BUR, GB-CAM, GB-CBF, GB-CHE, GB-CHW, GB-CLD, GB-CMA, GB-CMD, GB-CON, GB-COV, GB-CRY, GB-DAL, GB-DBY, GB-DER, GB-DEV, GB-DNC, GB-DOR,
+            GB-DUD, GB-DUR, GB-EAL, GB-ENF, GB-ERY, GB-ESS, GB-ESX, GB-GAT, GB-GLS, GB-GRE, GB-HAL, GB-HAM, GB-HAV, GB-HCK, GB-HEF, GB-HIL, GB-HMF, GB-HNS, GB-HPL, GB-HRT, GB-HRW, GB-HRY, GB-IOS, GB-IOW, GB-ISL, GB-KEC, GB-KEN, GB-KHL, GB-KIR, GB-KTT, GB-KWL, GB-LAN, GB-LBH, GB-LCE, GB-LDS,
+            GB-LEC, GB-LEW, GB-LIN, GB-LIV, GB-LND, GB-LUT, GB-MAN, GB-MDB, GB-MDW, GB-MIK, GB-MRT, GB-NBL, GB-NEL, GB-NET, GB-NFK, GB-NGM, GB-NLN, GB-NSM, GB-NTH, GB-NTT, GB-NTY, GB-NWM, GB-NYK, GB-OLD, GB-OXF, GB-PLY, GB-POL, GB-POR, GB-PTE, GB-RCC, GB-RCH, GB-RDB, GB-RDG, GB-RIC, GB-ROT,
+            GB-RUT, GB-SAW, GB-SFK, GB-SFT, GB-SGC, GB-SHF, GB-SHN, GB-SHR, GB-SKP, GB-SLF, GB-SLG, GB-SND, GB-SOL, GB-SOM, GB-SOS, GB-SRY, GB-STE, GB-STH, GB-STN, GB-STS, GB-STT, GB-STY, GB-SWD, GB-SWK, GB-TAM, GB-TFW, GB-THR, GB-TOB, GB-TRF, GB-TWH, GB-WAR, GB-WBK, GB-WFT, GB-WGN, GB-WIL,
+            GB-WKF, GB-WLL, GB-WLV, GB-WND, GB-WNM, GB-WOK, GB-WOR, GB-WRL, GB-WRT, GB-WSM, GB-WSX, GB-YOR]
+  note: the counties, unitary authorities and London boroughs of England
+- name: Wales
+  codes: [GB-WLS]
+  aliases: [Cymru]
+  members: [GB-AGY, GB-BGE, GB-BGW, GB-CAY, GB-CRF, GB-CMN, GB-CGN, GB-CWY, GB-DEN, GB-FLN, GB-GWN, GB-MTY, GB-MON, GB-NTL, GB-NWP, GB-PEM, GB-POW, GB-RCT, GB-SWA, GB-TOF, GB-VGL, GB-WRX]
+  note: the 22 principal areas
+- name: Northern Ireland
+  codes: [GB-NIR]
+  members: [GB-ANT, GB-ARD, GB-ARM, GB-BFS, GB-BLA, GB-BLY, GB-BNB, GB-CGV, GB-CKF, GB-CKT, GB-CLR, GB-CSR, GB-DGN, GB-DOW, GB-DRY, GB-FER, GB-LMV, GB-LRN, GB-LSB, GB-MFT, GB-MYL, GB-NDN, GB-NTA, GB-NYM, GB-OMH, GB-STB]
+  note: the 26 districts before 2015 (Natural Earth)
+- name: Great Britain
+  codes: [GB-GBN]
+  aliases: [Britain, "Great Britain (island)"]
+  members: [GB-ABD, GB-ABE, GB-AGB, GB-AGY, GB-ANS, GB-BAS, GB-BBD, GB-BDF, GB-BDG, GB-BEN, GB-BEX, GB-BGE, GB-BGW, GB-BIR, GB-BKM, GB-BMH, GB-BNE, GB-BNH, GB-BNS, GB-BOL, GB-BPL, GB-BRC, GB-BRD, GB-BRY, GB-BST, GB-BUR, GB-CAM, GB-CAY, GB-CBF, GB-CGN, GB-CHE, GB-CHW, GB-CLD, GB-CLK, GB-CMA,
+            GB-CMD, GB-CMN, GB-CON, GB-COV, GB-CRF, GB-CRY, GB-CWY, GB-DAL, GB-DBY, GB-DEN, GB-DER, GB-DEV, GB-DGY, GB-DNC, GB-DND, GB-DOR, GB-DUD, GB-DUR, GB-EAL, GB-EAY, GB-EDH, GB-EDU, GB-ELN, GB-ELS, GB-ENF, GB-ERW, GB-ERY, GB-ESS, GB-ESX, GB-FAL, GB-FIF, GB-FLN, GB-GAT, GB-GLG, GB-GLS,
+            GB-GRE, GB-GWN, GB-HAL, GB-HAM, GB-HAV, GB-HCK, GB-HEF, GB-HIL, GB-HLD, GB-HMF, GB-HNS, GB-HPL, GB-HRT, GB-HRW, GB-HRY, GB-IOS, GB-IOW, GB-ISL, GB-IVC, GB-KEC, GB-KEN, GB-KHL, GB-KIR, GB-KTT, GB-KWL, GB-LAN, GB-LBH, GB-LCE, GB-LDS, GB-LEC, GB-LEW, GB-LIN, GB-LIV, GB-LND, GB-LUT,
+            GB-MAN, GB-MDB, GB-MDW, GB-MIK, GB-MLN, GB-MON, GB-MRT, GB-MRY, GB-MTY, GB-NAY, GB-NBL, GB-NEL, GB-NET, GB-NFK, GB-NGM, GB-NLK, GB-NLN, GB-NSM, GB-NTH, GB-NTL, GB-NTT, GB-NTY, GB-NWM, GB-NWP, GB-NYK, GB-OLD, GB-ORK, GB-OXF, GB-PEM, GB-PKN, GB-PLY, GB-POL, GB-POR, GB-POW, GB-PTE,
+            GB-RCC, GB-RCH, GB-RCT, GB-RDB, GB-RDG, GB-RFW, GB-RIC, GB-ROT, GB-RUT, GB-SAW, GB-SAY, GB-SCB, GB-SFK, GB-SFT, GB-SGC, GB-SHF, GB-SHN, GB-SHR, GB-SKP, GB-SLF, GB-SLG, GB-SLK, GB-SND, GB-SOL, GB-SOM, GB-SOS, GB-SRY, GB-STE, GB-STG, GB-STH, GB-STN, GB-STS, GB-STT, GB-STY, GB-SWA,
+            GB-SWD, GB-SWK, GB-TAM, GB-TFW, GB-THR, GB-TOB, GB-TOF, GB-TRF, GB-TWH, GB-VGL, GB-WAR, GB-WBK, GB-WDU, GB-WFT, GB-WGN, GB-WIL, GB-WKF, GB-WLL, GB-WLN, GB-WLV, GB-WND, GB-WNM, GB-WOK, GB-WOR, GB-WRL, GB-WRT, GB-WRX, GB-WSM, GB-WSX, GB-YOR, GB-ZET]
+  note: England, Scotland and Wales, without Northern Ireland
 - name: Greater London
   aliases: [London, Greater London, London (Greater London)]
   members: [GB-LND, GB-BDG, GB-BNE, GB-BEX, GB-BEN, GB-BRY, GB-CMD, GB-CRY, GB-EAL, GB-ENF, GB-GRE, GB-HCK, GB-HMF, GB-HRY, GB-HRW, GB-HAV, GB-HIL,
             GB-HNS, GB-ISL, GB-KEC, GB-KTT, GB-LBH, GB-LEW, GB-MRT, GB-NWM, GB-RDB, GB-RIC, GB-SWK, GB-STN, GB-TWH, GB-WFT, GB-WND, GB-WSM]
-  note: "the 32 London boroughs and the City of London (5.20.1, run day 3, item 7: 'London' had resolved to the City alone, GB-LND, one square mile); the City alone is admin: GB-LND"
+  note: "the 32 London boroughs and the City of London; the City alone is admin: GB-LND"
 - {name: British Isles, members: [GB, IE]}
 - name: Nile Delta
   aliases: [the Nile Delta, Delta (Egypt)]
   members: [EG-BH, EG-KFS, EG-DT, EG-DK, EG-SHR, EG-GH, EG-MNF, EG-KB]
-  note: "the eight delta governorates, whole (5.20.1, run day 3, item 9); Beheira and Sharqia reach into the desert, so frame a lights or land map with a bbox"
+  note: "the eight delta governorates, whole; Beheira and Sharqia reach into the desert, so frame a lights or land map with a bbox"
 - {name: Benelux, members: [BE, NL, LU]}
 - {name: Nordic countries, aliases: [Nordics, Norden], members: [DK, FI, IS, "NO", SE]}
 - {name: Scandinavia, members: [DK, "NO", SE]}
@@ -60,11 +88,11 @@
 - name: Balkans
   aliases: [Balkan Peninsula, the Balkans, Balkan states]
   members: [AL, BA, BG, HR, XK, ME, MK, RO, RS, SI, GR]
-  note: "the usual political list of the Balkan states (5.24.3, run day 12, i036.32); without Turkey's Thrace. Western Balkans is the six"
+  note: "the usual political list of the Balkan states; without Turkey's Thrace. Western Balkans is the six"
 - name: Metropolitan France
   aliases: [France métropolitaine, France metropolitaine, mainland France, metropolitan France, France (metropolitan), l'Hexagone]
   members: [FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, FR-18, FR-19, FR-21, FR-22, FR-23, FR-24, FR-25, FR-26, FR-27, FR-28, FR-29, FR-30, FR-31, FR-32, FR-33, FR-34, FR-35, FR-36, FR-37, FR-38, FR-39, FR-40, FR-41, FR-42, FR-43, FR-44, FR-45, FR-46, FR-47, FR-48, FR-49, FR-50, FR-51, FR-52, FR-53, FR-54, FR-55, FR-56, FR-57, FR-58, FR-59, FR-60, FR-61, FR-62, FR-63, FR-64, FR-65, FR-66, FR-67, FR-68, FR-69, FR-70, FR-71, FR-72, FR-73, FR-74, FR-75, FR-76, FR-77, FR-78, FR-79, FR-80, FR-81, FR-82, FR-83, FR-84, FR-85, FR-86, FR-87, FR-88, FR-89, FR-90, FR-91, FR-92, FR-93, FR-94, FR-95, FR-2A, FR-2B]
-  note: "the 96 departments of mainland France and Corsica, without the overseas departments (5.24.3, run day 12, i035.65: France framed from the Caribbean to Strasbourg)"
+  note: "the 96 departments of mainland France and Corsica, without the overseas departments"
 - {name: Caucasus, aliases: [South Caucasus, Transcaucasia], members: [AM, AZ, GE]}
 - {name: Central Asia, members: [KZ, KG, TJ, TM, UZ]}
 - {name: Maghreb, members: [DZ, LY, MA, MR, TN]}

@@ -2,6 +2,12 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-22
+
+- `ref.boundary-derived.us.cbrs-pal.fcc` rev 3: The join note says how Connecticut joins: the auction's eight counties, not the nine planning regions of Census files from 2022 on.
+- `ref.public-service.us.telecom.fcc-ecfs` rev 2: Paging (5.25.15, run 22 item 65): both requests take limit (25 unless given) and offset, so a whole docket can be read a page at a time. The text no longer says filings carry an address: none of the 820 filings of docket 17-258 does.
+- `ref.terrain.uk.dem.os-terrain-50` rev 2: Active (5.25.15, run 22 item 64): the ASCII grid is read by os_terrain.py and is an elevation source by name.
+
 ## 2026-12-21
 
 - `ref.context.world.building.microsoft` rev 2: A fetch route (5.25.14, run 21 item 61): the entry said "a file you bring" although the index and tiles are public; ref_fetch now reads the tiles for a box by quadkey.

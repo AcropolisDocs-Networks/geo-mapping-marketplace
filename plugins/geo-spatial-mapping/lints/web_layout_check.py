@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import gmap_common as gc  # noqa: E402
 import limits  # noqa: E402
 
 SIZES = [(1440, 900, "desktop"), (1024, 768, "desktop-small"), (390, 844, "phone")]
@@ -189,7 +190,7 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                 fs.append(f)
     try:
         with sync_playwright() as pw:
-            br = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            br = gc.launch_chromium(pw, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
             for w, h, size in SIZES:
                 touch = size == "phone"
                 ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, has_touch=touch, is_mobile=touch)

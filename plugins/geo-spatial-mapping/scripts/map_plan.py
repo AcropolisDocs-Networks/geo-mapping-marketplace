@@ -2583,7 +2583,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         tiles_rec = None
         pre_notes.append("basemap: no tile ground under the schematic: its lines are not drawn where they run")
     choice = ce.choose_display(wgs, "thematic" if area_stat else "reference", area_stat=area_stat or None, tiles=bool(tiles_rec), prefer=crs_spec.get("prefer"),
-                              legacy=map_look.look_of(spec) == "classic")
+                              legacy=map_look.look_of(spec) == "classic",
+                              country=(_reg.countries[0] if mode_e == "region" and (_reg := _BUILD.get("region")) is not None
+                                       and len(getattr(_reg, "countries", None) or []) == 1 else None))
     tiles_own_crs = bool(tiles_rec) and crs_spec.get("display") not in (None, "auto", "EPSG:3857")     # 1.11.0: the composite is warped to it
     route_crs = route_projection(layers, spec) if str(crs_spec.get("display") or "").lower() == "route" else None
     if route_crs:                                       # 5.5.0 (Q-12): distances true along a long route, the far north not enlarged
@@ -3909,6 +3911,30 @@ def see_through_apart(plan: Plan, l: LayerPlan, sym: dict) -> None:
     plan.notes.append(f"layer '{l.id}': opacity {op:g} over the land read as the water's colour; drawn at {o:g} so the areas stand apart from the water")
 
 
+def plain_popup(pop: dict) -> dict:
+    """5.25.15 (run 22, item 64): a popup written as fields: [{field, label}] with title "{name}" (the form other web map tools take) stopped the
+    page in a traceback; it is read as fields and labels, and a title that is one column in braces is that column."""
+    import re as _re
+    out = dict(pop)
+    if isinstance(out.get("fields"), list) and any(isinstance(f, dict) for f in out["fields"]):
+        labels = dict(out.get("labels") or {})
+        names = []
+        for f in out["fields"]:
+            name = str((f.get("field") or f.get("name") or "") if isinstance(f, dict) else f)
+            if not name:
+                continue
+            names.append(name)
+            if isinstance(f, dict) and f.get("label") and name not in labels:
+                labels[name] = str(f["label"])
+        out["fields"] = names
+        if labels:
+            out["labels"] = labels
+    m = _re.fullmatch(r"\{([^{}]+)\}", str(out.get("title") or "").strip())
+    if m:
+        out["title"] = m.group(1).strip()
+    return out
+
+
 def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
     if l.role == "lines" and l.kind == "polygon" and getattr(l, "gdf", None) is not None and len(l.gdf):
@@ -3920,6 +3946,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         l.notes.append(f"layer '{l.id}': role lines on polygons draws their boundaries as lines")
     sym = dict(ly.get("symbol") or {})
     l.symbol = sym
+    if isinstance(ly.get("popup"), dict):
+        ly["popup"] = plain_popup(ly["popup"])
     _pop = ly.get("popup") if isinstance(ly.get("popup"), dict) else {}
     if _pop.get("fields") and getattr(l, "gdf", None) is not None:     # 5.23.3 (run day 9): a popup field the layer does not have
         _miss = [str(f) for f in _pop["fields"] if f not in l.gdf.columns]  # dropped silently from the popup
@@ -4667,9 +4695,10 @@ def dim_legend_keys(l: LayerPlan, m, tokens: dict | None = None) -> None:
     if (l.highlight_rest or {}).get("neutral") and blk.get("kind") == "categories" and len(rests) > 1:
         # 5.25.13 (run 20, issue 60-15): the rest of a categorical layer in the brand's greys was keyed one grey row a category (four realms
         # in four near-alike greys, MAP-STORY-004); the greys only keep neighbours apart, so the rest is keyed as one row
+        import symbology
         hl = (l.spec or {}).get("highlight") if isinstance((l.spec or {}).get("highlight"), dict) else {}
         title = str(l.title or l.id)
-        other = {**rests[0], "label": str(hl.get("rest_label") or ("Other " + (title[:1].lower() + title[1:] if not title.isupper() else title))),
+        other = {**rests[0], "label": str(hl.get("rest_label") or symbology.other_label(title)),
                  "rest_of": [str(x.get("label")) for x in rests]}
         items = [x for x in items if not (x.get("rest") and not x.get("nodata"))] + [other]
     l.legend_block = {**blk, "items": items}
@@ -5542,9 +5571,13 @@ def choose_ground(plan: Plan, land_ne_ll):
         return None
     if got.get("land_ll") is None:
         return None
+    import ground_clean
+    got["land_ll"], isl = ground_clean.restore_islands(got["land_ll"], land_ne_ll, win)
+    if isl:
+        plan.notes.append(f"ground: {len(isl)} island(s) missing from the {pid} land drawn from Natural Earth: "
+                          + ", ".join(f"{km:,} km² at {y:g}, {x:g}" for x, y, km in isl[:5]))
     if pid == "global-overture":
         # 5.22.0 (run day 3, item 8): a stray tile-cut piece dropped, and the inland core of the coarse land kept as land (ground_clean)
-        import ground_clean
         got["land_ll"], mend = ground_clean.mend_land(got["land_ll"], land_ne_ll, win)
         if mend["dropped"] or mend["filled_km2"] >= 0.1:
             plan.notes.append(f"ground: Overture land mended: {mend['dropped']} stray piece(s) off the coast left out, "

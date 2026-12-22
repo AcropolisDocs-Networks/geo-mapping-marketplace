@@ -170,7 +170,7 @@ CHAINS = {"relief": ("3dep",) + NATIONAL + POLAR_SOURCES + ("copernicus", "terra
 # registered (cred:earthdata); without it the chain passes it over with an INFO and goes on to Terrarium. A relief picture names it with
 # terrain.source: nasadem.  # profiles, line of sight: bare earth first, a surface model last
 SOURCE_NAMES = ("auto", "3dep", "terrarium", "copernicus", "canada-mrdem", "gsi-japan", "ga-lidar-5m", "ign-rge-alti", "flanders-dhmv", "flanders-lidar",
-                "lantmateriet", "arcticdem", "rema", "gebco", "nasadem", "opentopography", "usgs-lidar")     # 5.20.0: the 3DEP point clouds, named only
+                "lantmateriet", "arcticdem", "rema", "gebco", "nasadem", "opentopography", "usgs-lidar", "os-terrain-50")     # 5.20.0: the 3DEP point clouds, named only
 FULL_SHARE = 0.995
 SEAM_PX = 2
 
@@ -299,6 +299,23 @@ def plan_sources(bounds_wgs84, source: str | None, purpose: str, skipped: list |
         if sh >= FULL_SHARE and not info.get("partial"):        # 3.1.0: a partial source (GA's LiDAR) is always followed by one that fills its gaps
             break
     return out
+
+
+NATIONAL_FILL_RES_M = 90.0           # 5.25.15 (run 22, item 64): at this cell size or coarser a national grid adds nothing over the world's
+NATIONAL_FILL_SHARE = 0.25
+
+
+def is_national(source: str) -> bool:
+    return str(source_info(source).get("coverage") or "").startswith("country:")
+
+
+def coarse_plan(plan: list[tuple[str, float]], named: str | None, res_m: float) -> list[tuple[str, float]]:
+    """The plan without the national grids that would only fill a corner of a coarse window: a map of Great Britain at 235 m a cell asked
+    France, Flanders and the Netherlands for their corners before the one world grid that covers all of them alike. The named source stays."""
+    if res_m < NATIONAL_FILL_RES_M or len(plan) < 2:
+        return plan
+    out = [(s, sh) for s, sh in plan if s == str(named or "").lower() or not is_national(s) or sh >= NATIONAL_FILL_SHARE]
+    return out or plan
 
 
 def in_us(bounds_wgs84) -> bool:
@@ -556,7 +573,7 @@ def fetch_3dep(bounds, target_m_per_px: float, out: Path, *, http=None, max_px: 
 
 def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", cache_dir=None, *, terms_acknowledged: bool = False, dem_path=None,
             http=None, fetcher: TileFetcher | None = None, max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX,
-            surface_ok: bool = False, purpose: str | None = None, lidar_crs: str | None = None) -> dict:
+            surface_ok: bool = False, purpose: str | None = None, lidar_crs: str | None = None, only: bool = False) -> dict:
     """A local DEM for the window. -> {ok, findings, path, record}.
 
     2.5.0 (T-01, T-03, T-09): the sources come from the purpose's chain (relief: 3DEP, Copernicus, Terrarium; analysis: 3DEP, Terrarium,
@@ -586,7 +603,9 @@ def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", c
 
     purpose = purpose or ("relief" if surface_ok else "analysis")
     skipped: list = []
-    plan = plan_sources(b, src, purpose, skipped)
+    plan = coarse_plan(plan_sources(b, src, purpose, skipped), src, res)
+    if only and src != "auto" and coverage_share(src, b) > 0:      # 5.25.15: a layer that is one country's grid is that grid, nothing filled in
+        plan = [(src, coverage_share(src, b))]
     kw = dict(http=http, fetcher=fetcher, max_tiles=max_tiles, max_px=max_px)
     if src != "auto" and (not plan or plan[0][0] != src):
         fs.append(finding("MAP-TER-001", "INFO", f"{source_info(src).get('title') or src} has no data for this window (its coverage does not reach it); "
@@ -660,7 +679,7 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         import dem_sources as ds_
         try:
             rec = ds_.fetch(src, b, res, out, http=http)
-        except ds_.DemSourceError as ex:
+        except (ds_.DemSourceError, oh.ServiceError) as ex:      # 5.25.15 (run 22, item 64): a refused host stopped the build in a traceback
             nxt = next((s for s in chain_for(None, "relief") if s not in (*tried, "3dep") and coverage_share(s, b) > 0),
                        "terrarium" if "terrarium" not in tried else None)
             if "limit is" in str(ex) and "terrarium" not in tried:
@@ -723,10 +742,24 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
             return {"ok": True, "findings": fs, "path": str(out), "record": rec}
     parts = []
     for s, share in plan:
+        if any(p[0] == s for p in parts):                  # an earlier source already handed its part on to this one
+            continue
         sub: list = []
-        r = _single(s, b, res, root, sub, named=False, source_arg=s, cache_dir=cache_dir, target=target, **kw)
+        try:
+            r = _single(s, b, res, root, sub, named=False, source_arg=s, cache_dir=cache_dir, target=target, **kw)
+        except (rio.RasterError, oh.ServiceError) as ex:
+            # 5.25.15 (run 22, item 64): France's IGN, wanted for the corner of Normandy in a map of Great Britain, did not answer and took the
+            # whole relief with it; a source that only fills the rest of the window is left out, and said
+            if not parts:
+                raise
+            fs.append(finding("MAP-TER-003", "INFO", f"{source_info(s).get('title') or s} could not be read ({str(ex)[:140]}); its part of the "
+                              f"window ({share:.0%}) is drawn without it"))
+            continue
         fs += [f for f in sub if f["id"] != "MAP-TER-001" or "surface model" in f["message"]]
-        parts.append((s, share, r))
+        if any(p[0] == (r.get("record") or {}).get("source") for p in parts):
+            continue
+        parts.append((str((r.get("record") or {}).get("source") or s), share, r))      # 5.25.15: what was read, not what was asked: Flanders
+        # was named for 88% of Great Britain's window when it had handed it on to another source
     with rasterio.open(parts[0][2]["path"]) as ds:
         base = ds.read(1).astype("float64")
         tr, crs = ds.transform, ds.crs

@@ -348,7 +348,9 @@ def parse_ask(text: str) -> dict:
     return {"set": key, "value": value, "words": words}
 
 
-ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine"}
+# 5.25.15 (run 22, item 64): "sheet=arch-d-portrait" is the template; it was kept as words and the map stayed on letter-landscape
+ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine", "sheet": "template", "sheet_size": "template", "paper": "template",
+               "page": "template", "size": "template"}
 STYLE_LOOKS = ("auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark")
 
 
@@ -408,8 +410,11 @@ def geography_of(brief: dict) -> str | None:
     reg = brief.get("region") if isinstance(brief.get("region"), dict) else {}
     try:
         if reg.get("admin"):
-            code = str(reg["admin"][0] if isinstance(reg["admin"], list) else reg["admin"])
-            return _library_term(code, code.split("-")[0])
+            codes = [str(c) for c in (reg["admin"] if isinstance(reg["admin"], list) else [reg["admin"]])]
+            lands = list(dict.fromkeys(c.split("-")[0] for c in codes))
+            if len(lands) > 1:
+                return _common_term([_library_term(c) for c in lands])
+            return _library_term(codes[0], lands[0]) if len(codes) == 1 else _library_term(lands[0])
         if brief.get("bbox"):
             import geo_locale as gl
             x0, y0, x1, y1 = brief["bbox"]
@@ -445,7 +450,10 @@ def geography_of(brief: dict) -> str | None:
         r = region_mod.resolve(reg)
         if len(r.countries or []) > 1:                    # 5.20.0: a region across borders takes what its countries share, not the first
             return _common_term([_library_term(c) for c in r.countries])
-        return _library_term(*(list(r.admin1 or [])[:1] + list(r.countries or [])[:1]))
+        # 5.25.15 (run 22, item 64): a region of several states or districts takes its country's sources; Great Britain took Aberdeen's
+        # (gb-abd, its first district), so no national source of the United Kingdom was on the sheet
+        a1 = list(r.admin1 or [])
+        return _library_term(*((a1 if len(a1) == 1 else []) + list(r.countries or [])[:1]))
     except Exception:  # noqa: BLE001 - the sheet then lists every source of the theme
         return None
 
@@ -824,6 +832,11 @@ def cmd_brief(a) -> int:
     if idoc.get("note") and not (web_ and "SheetSpec" in str(idoc["note"])):
         L.append(f"  note: {idoc['note']}")
     L += [f"  asked: {x['set']}={policy._show(x['value'])}  (\"{x['words']}\")" for x in asks] or ([] if chosen else ["  asked: nothing that departs from a default"])
+    # 5.25.15 (run 22, item 64): an ask on a word the MapSpec has no field for looked taken; the brief now says nothing is set by it
+    words_only = [x["set"] for x in asks if x["set"] != "note" and not str(x["set"]).startswith(("source.", "walk_")) and not _schema_has(x["set"])]
+    if words_only:
+        L.append(f"  kept as words only: {', '.join(words_only)} (not a MapSpec field, so it sets nothing; the sheet is template=, "
+                 "mapspec-reference names the rest)")
     if chosen:
         L.append("  chosen in the brief: " + ", ".join(f"{k}={v}" for k, v in chosen.items()))
     if brief.get("region_note"):
@@ -2357,7 +2370,7 @@ def cmd_data(a) -> int:
                 except OSError:
                     pass
         rc = subprocess.run([sys.executable, str(sp), *(a.rest or [])], capture_output=True, text=True, env=env)
-        tail = (rc.stdout or "")[-1200:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
+        tail = (rc.stdout or "")[-STEP_SAID_CHARS:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
         if rc.returncode != 0:
             for p in outs + sidecars:
                 if str(p.resolve()) in {str(i.resolve()) for i in ins}:
@@ -2460,7 +2473,8 @@ def cmd_data(a) -> int:
             pass
         out([f"registered step '{name}':{sp.name} ({', '.join(libs) or 'no geodata library'}) wrote {len(drawn)} layer file(s) and "
              f"{len(items) - len(drawn)} sidecar(s); listed as a candidate op", *said,
-             "  " + (tail.strip().splitlines()[-1][:200] if tail.strip() else "")] + next_lines("compose"))
+             # 5.25.15 (run 22, item 64): all the script printed, to STEP_SAID_LINES lines; its last line alone hid the counts it checked
+             *step_said(tail)] + next_lines("compose"))
         return gc.EXIT_OK
     else:
         raise JobError("data: plan | add | file | derive | step")
@@ -2578,6 +2592,16 @@ def split_layers(item: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- compose and set
+STEP_SAID_LINES, STEP_SAID_CHARS = 12, 3000      # 5.25.15: how much of a registered step's own words are printed back
+
+
+def step_said(tail: str) -> list[str]:
+    """What a registered step printed, as lines for the report: its last STEP_SAID_LINES, each at most 200 characters."""
+    ls = [x.rstrip()[:200] for x in str(tail or "").splitlines() if x.strip()]
+    more = [f"  ({len(ls) - STEP_SAID_LINES} earlier line(s) not shown)"] if len(ls) > STEP_SAID_LINES else []
+    return more + ["  " + x for x in ls[-STEP_SAID_LINES:]]
+
+
 STEP_CONTRACT = ("the step contract: GMAP_STEP_IN, GMAP_STEP_OUT and GMAP_STEP_SIDECAR are each a JSON list of absolute paths, in the order given: "
                  'ins = json.loads(os.environ["GMAP_STEP_IN"]); outs = json.loads(os.environ["GMAP_STEP_OUT"])')
 ROLE_OF = {"point": "points", "line": "lines", "polygon": "polygons", "raster": "raster"}
@@ -2818,14 +2842,18 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         ly = next((x for x in layers if x.get("id") == d.get("layer")), None)
         if ly is not None and d["box"] == "unexplained" and not str(ly.get("why") or "").strip():
             ly["why"] = f"compose: chosen for this data by the plugin's compose rules ({d['key'].split('.', 2)[-1]})"
-    if not layers and terrain_only:
+    # 5.25.15 (run 22, item 64): named summits added to a map of the ground took the ground's place: the elevation it was asked for was no longer
+    # drawn, only a grey relief under twelve dots. Points beside a lone elevation need, on a terrain map, are notes on it
+    notes_only = (bool(layers) and str(spec.get("intent") or "") == "terrain" and all(x.get("role") == "points" for x in layers)
+                  and [n["theme"] for n in job["needs"] if n.get("status") == "chosen"] == ["elevation"])
+    if terrain_only and (not layers or notes_only):
         # 5.24.2 (run 10, item 30.11): a map of the ground alone (Hobart under the mountain) had nothing to compose ("no data yet") once its
         # elevation model became the relief; the model is drawn as the map's subject too, its heights tinted over the relief
         t0 = terrain_only[0]
-        layers.append({"id": "elevation", "title": "Elevation", "role": "raster", "source": dict(t0["source"]),
+        layers.insert(0, {"id": "elevation", "title": "Elevation", "role": "raster", "source": dict(t0["source"]),
                        "raster": {"ramp": "hypsometric"}, **({"provenance": t0["provenance"]} if t0.get("provenance") else {}),
                        "why": "compose: a map of the ground alone draws its elevation model as the subject, over the relief"})
-        log(job, "compose", "no data layer: the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
+        log(job, "compose", ("points beside" if notes_only else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
     # 5.24.2 (run 11, item 33.4): a swipe asked in the brief ("under a swipe") was recorded and compose wrote no webmap.compare, so the page
     # drew both layers stacked; with two data layers the first listed goes on the left and the second on the right
@@ -3094,7 +3122,9 @@ def _replaced_by_step(job: dict, n: dict) -> bool:
     return False
 
 
-STAT_LEVELS = (("block-group", "block group"), ("tract", "tract"), ("county", "county"), ("state", "state"))
+STAT_LEVELS = (("block-group", "block group"), ("tract", "tract"), ("county", "county"), ("state", "state"),
+               ("school-unified", "school district (unified)"), ("school-elementary", "school district (elementary)"),
+               ("school-secondary", "school district (secondary)"), ("cousub", "county subdivision"), ("puma", "puma"), ("zcta", "zcta"), ("cbsa", "cbsa"))
 STAT_TOOLS = ("census_query", "fcc_bdc")
 
 
@@ -3377,6 +3407,8 @@ def value_refusal(key: str, val, layer: bool = False) -> str | None:
         return None
     if not layer and not _schema_has(key):
         hint = ROOT_KEY_HINTS.get(key) or (ROOT_KEY_HINTS.get(head) + key[len(head):] if ROOT_KEY_HINTS.get(head) else None)
+        if not hint and _schema_has("elements." + key):        # 5.25.15 (run 22, item 64): inset_map.relief was refused with no word of
+            hint = "elements." + key                           # where it goes; a key of the elements block is named in full
         if hint and head in ("subtitle",):                 # 5.25.14 (run 21, item 63): a leaf takes the words, so subtitle.text is the subtitle
             hint = ROOT_KEY_HINTS[head]
         if hint:

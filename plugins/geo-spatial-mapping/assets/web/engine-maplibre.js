@@ -189,6 +189,9 @@
       // 5.20.0 (run day 1, item 3): limits that span the whole world from -180 to 180 made MapLibre's transform singular ("Cannot read
       // properties of null (reading '0')" as the map was built), so a world page of 1,248 points never started; the east edge stays a hair inside
       if (mb[1][1] - mb[0][1] >= 360) mb = [[mb[0][0], mb[0][1]], [mb[1][0], mb[0][1] + 359.9999]];
+      // 5.25.15 (run 22, item 65): a west limit of exactly -180 made MapLibre hold the centre against that edge, so a page of the 48 states
+      // opened on the Pacific; an edge on the antimeridian stays a hair inside too
+      mb = [[mb[0][0], mb[0][1] === -180 ? -179.999 : mb[0][1]], [mb[1][0], mb[1][1] === 180 ? 179.999 : mb[1][1]]];
       var opts = {
         container: container, style: s, bounds: [[b[0], b[1]], [b[2], b[3]]], fitBoundsOptions: { padding: cfg.padding },
         minZoom: Math.max(0, cfg.minZoom - 1), maxZoom: cfg.maxZoom - 1, maxBounds: [[mb[0][1], mb[0][0]], [mb[1][1], mb[1][0]]],
@@ -733,8 +736,9 @@
         // two steps) until the data fills about 60% of the map's height, on the box's centre
         if (cw < 640) {
           var p0 = map.project([b[0], b[3]]), p1 = map.project([b[2], b[1]]), room = (cv.clientHeight || 600) - kr - pk - 2 * pd, dh = Math.abs(p1.y - p0.y);
-          if (dh > 0 && room > 0 && dh < 0.45 * room)
-            map.jumpTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: map.getZoom() + Math.min(2, Math.log2(0.6 * room / dh)) });
+          var most = Math.log2(1.2 * cw / Math.max(1, Math.abs(p1.x - p0.x)));       // 5.25.15: at most a sixth of the width leaves the view
+          if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0)
+            map.jumpTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)) });
         }
       }
       if (V && mode3d) map.jumpTo(open3d(map));

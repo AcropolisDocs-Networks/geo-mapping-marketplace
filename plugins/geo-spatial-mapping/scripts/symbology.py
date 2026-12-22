@@ -182,6 +182,18 @@ def point_keys(l, sym: dict) -> None:
     l.legend_block = {**blk, "items": items, "point_keys": True}
 
 
+TRAILING_PREPOSITION = (" by", " of", " in", " for", " with", " from", " to", " at", " on")
+
+
+def other_label(label: str) -> str:
+    """The key of what a highlight holds back: "Other cell sites". 5.25.15 (run 22, item 65): a title that ends in a preposition ("Most
+    licenses won by") read "Other most licenses won by"; there the row is "All others"."""
+    s = str(label).strip()
+    if s.lower().endswith(TRAILING_PREPOSITION):
+        return "All others"
+    return "Other " + (s if s.isupper() else s[:1].lower() + s[1:])
+
+
 def rest_key(l, m, tokens: dict, hl: dict | None = None) -> bool:
     """5.22.0 (run day 8, item 22): a one-symbol layer drawn in two strengths by a `highlight:` (the nearest hospitals at full colour, the
     rest dimmed) is keyed in both: the layer's row for the highlighted features and a second row, in the dimmed colour, for the rest
@@ -202,7 +214,7 @@ def rest_key(l, m, tokens: dict, hl: dict | None = None) -> bool:
         it["label"] = str(hl["label"])
     label = str(items[0].get("label") or l.title or l.id)
     other = dict(items[0])
-    other["label"] = str(hl.get("rest_label") or ("Other " + (label[:1].lower() + label[1:] if not label.isupper() else label)))
+    other["label"] = str(hl.get("rest_label") or other_label(label))
     other["rest"] = True
     other["opacity"] = round(float(other.get("opacity", 1.0)) * float(rest.get("opacity", map_look.HIGHLIGHT_REST_OPACITY)), 3)
     if rest.get("neutral"):

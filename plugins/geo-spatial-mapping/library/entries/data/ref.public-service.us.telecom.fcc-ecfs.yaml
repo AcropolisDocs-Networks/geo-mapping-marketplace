@@ -1,10 +1,10 @@
 id: ref.public-service.us.telecom.fcc-ecfs
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: FCC Electronic Comment Filing System (ECFS) public API
-summary: 'Comments and filings in FCC proceedings (dockets) from the ECFS public API, with the person''s own API key: filer, proceeding, date and document
-  links, for a table or a map joined by filer address.'
+summary: 'Comments and filings in FCC proceedings (dockets) from the ECFS public API, with the person''s own API key: filer, proceeding, date, filing type and
+  document links, for a table or a count over time. The answer holds no filer address, city or state, so it cannot be mapped by itself.'
 tags:
   geography:
   - us
@@ -37,7 +37,8 @@ tags:
 use_when:
 - Who filed in an FCC proceeding and when (a docket such as 17-108), with the person's own key (map-credentials add fcc-ecfs).
 avoid_when:
-- 'Filer addresses are as typed by the filer: geocode them (geocode-addresses) and expect misses.'
+- 'A map of filings by state or by filer: no filing of docket 17-258 (820 filings, read 2026-12-22) carries an address, city or state in the answer.
+  Match filer names to a list of places of your own.'
 - 'Bulk history: page through with limit and offset at the API''s rate, not one large pull.'
 delivery:
   sample:
@@ -62,8 +63,9 @@ delivery:
     free: true
     limits: A free key; the FCC developer page states no quota (read 2026-11-22).
   requests:
-    recent: https://publicapi.fcc.gov/ecfs/filings?sort=date_disseminated,DESC&limit=25
-    proceeding: https://publicapi.fcc.gov/ecfs/filings?proceedings.name={proceeding}&sort=date_disseminated,DESC&limit=25
+    recent: https://publicapi.fcc.gov/ecfs/filings?sort=date_disseminated,DESC&limit={limit}&offset={offset}
+    proceeding: https://publicapi.fcc.gov/ecfs/filings?proceedings.name={proceeding}&sort=date_disseminated,DESC&limit={limit}&offset={offset}
+  defaults: {limit: 25, offset: 0}
   read:
     records: filing
   note: Without a key the API answered 403 API_KEY_MISSING and with a made-up key 403 API_KEY_INVALID on 2026-11-22; the key goes as the query parameter
@@ -92,3 +94,7 @@ maintenance:
     date: '2026-11-22'
     note: 'Added (3.5.0): the key the owner registered by hand as fcc-ecfs (host publicapi.fcc.gov) now has its entry; 403 API_KEY_MISSING without a key and
       API_KEY_INVALID with a made-up one on 2026-11-22.'
+  - rev: 2
+    date: '2026-12-22'
+    note: 'Paging (5.25.15, run 22 item 65): both requests take limit (25 unless given) and offset, so a whole docket can be read a page at a time.
+      The text no longer says filings carry an address: none of the 820 filings of docket 17-258 does.'

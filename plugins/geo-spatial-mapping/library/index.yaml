@@ -130,9 +130,9 @@ entries:
   file: entries/data/ref.boundary-derived.us.cbrs-pal.fcc.yaml
   type: boundary-derived
   status: active
-  rev: 2
+  rev: 3
   tags_digest: ca9c52b4c12d
-  entry_digest: 40b81b8c2cdb
+  entry_digest: 2641c27d9f7a
 - id: ref.boundary-derived.us.license-area.fcc
   file: entries/data/ref.boundary-derived.us.license-area.fcc.yaml
   type: boundary-derived
@@ -1530,9 +1530,9 @@ entries:
   file: entries/data/ref.public-service.us.telecom.fcc-ecfs.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: af3aaa340a30
-  entry_digest: 651e91f826af
+  entry_digest: 35251326d66e
 - id: ref.public-service.us.weather.noaa-cdo
   file: entries/data/ref.public-service.us.weather.noaa-cdo.yaml
   type: public-service
@@ -1998,10 +1998,10 @@ entries:
 - id: ref.terrain.uk.dem.os-terrain-50
   file: entries/data/ref.terrain.uk.dem.os-terrain-50.yaml
   type: terrain
-  status: draft
-  rev: 1
-  tags_digest: 6749aef713ee
-  entry_digest: 41792a746e65
+  status: active
+  rev: 2
+  tags_digest: c3668e166ed4
+  entry_digest: 875d4f5cbb10
 - id: ref.terrain.us.dem.3dep
   file: entries/data/ref.terrain.us.dem.3dep.yaml
   type: terrain

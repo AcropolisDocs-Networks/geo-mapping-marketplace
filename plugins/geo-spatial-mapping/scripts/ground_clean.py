@@ -4,8 +4,8 @@ The detailed ground replaces the Natural Earth land inside the map's window with
 Two faults showed on the Barcelona page: a stray land piece (a white wedge over Collserola) and, around it, inland ground drawn in the water
 colour where the tiles' land did not reach. Both come from pieces of the tile cut, not from the coast. This module:
 
-  mend_land(land, ne_land, window)   keeps Overture's coast, but fills the inland core of the Natural Earth land (more than CORE_KM inside
-                                     its coast) with land, so a gap in the tiles never reads as water; and drops detached land parts with a
+  mend_land(land, ne_land, window)   keeps Overture's coast, but fills a gap a tile cut left in the inland core of the Natural Earth land (more than
+                                     CORE_KM inside its coast) with land, so a gap in the tiles never reads as water; and drops detached land parts with a
                                      handful of straight edges (MAX_STRAY_VERTICES) that lie off the Natural Earth land, the cut's artefacts.
                                      Real islands have many vertices and are kept.
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 CORE_KM = 2.0                 # Natural Earth 10m's coast is within about this of the true one at the scales detailed ground is drawn
 MAX_STRAY_VERTICES = 6        # a detached part with this many corners or fewer is a cut artefact, not an island
 KM_PER_DEG = 111.32
+CUT_SHARE_MIN = 0.5           # a gap whose edge on the land is at least half straight north-south or east-west lines is a tile's, not a firth's
 
 
 def _parts(g):
@@ -24,6 +25,53 @@ def _parts(g):
     if g.geom_type == "Polygon":
         return [g]
     return [p for q in getattr(g, "geoms", []) for p in _parts(q)]
+
+
+def _cut_share(piece, core_edge) -> float:
+    """The share of a gap's edge on the land that runs due north or east (a tile's cut), 1 when it has no such edge. The rest of the gap's
+    edge lies on `core_edge`, the inland core's own outline, and is left out."""
+    import numpy as np
+    import shapely
+    straight = total = 0.0
+    for ring in shapely.get_rings(piece):
+        xy = shapely.get_coordinates(ring)
+        d = np.abs(np.diff(xy, axis=0))
+        on_core = shapely.dwithin(shapely.points((xy[1:] + xy[:-1]) / 2), core_edge, 1e-7)
+        n = np.where(on_core, 0.0, np.hypot(d[:, 0], d[:, 1]))
+        total += float(n.sum())
+        straight += float(n[(d.min(axis=1) < 1e-7) & (n > 1e-5)].sum())
+    return straight / total if total else 1.0
+
+
+ISLAND_MIN_KM2 = 5.0             # a missing island smaller than this is left out
+ISLAND_COVER_MAX = 0.1           # an island the land covers less than this share of is missing
+
+
+def restore_islands(land, ne_land, window) -> tuple:
+    """(land with its missing islands, [(lon, lat, km2), ...]). 5.25.15 (run 22, item 64): OpenStreetMap's land polygons of 2026-12-22 had no
+    Anglesey (a broken coastline drops the whole island from the day's file), so 720 km2 of Wales was drawn as sea with its heights over it.
+    An island of the Natural Earth land that lies in the window and that `land` hardly covers is taken from Natural Earth."""
+    import math
+
+    import shapely
+    from shapely.geometry import box
+    if land is None or ne_land is None or ne_land.is_empty:
+        return land, []
+    wbox = box(*window)
+    k = max(math.cos(math.radians((window[1] + window[3]) / 2)), 0.2)
+    shapely.prepare(land)
+    add, said = [], []
+    for p in _parts(ne_land):
+        if not p.intersects(wbox):
+            continue
+        q = shapely.intersection(p, wbox)
+        km2 = float(q.area) * KM_PER_DEG * KM_PER_DEG * k
+        if km2 < ISLAND_MIN_KM2 or (land.intersects(q) and float(shapely.intersection(land, q).area) > ISLAND_COVER_MAX * float(q.area)):
+            continue
+        add.append(q)
+        c = q.representative_point()
+        said.append((round(c.x, 2), round(c.y, 2), round(km2)))
+    return (shapely.make_valid(shapely.union_all([land, *add])) if add else land), said
 
 
 def mend_land(land, ne_land, window) -> tuple:
@@ -54,9 +102,16 @@ def mend_land(land, ne_land, window) -> tuple:
     land2 = MultiPolygon(keep) if keep else shapely.Polygon()
     core = shapely.intersection(ne_here.buffer(-deg / k), wbox)
     if not core.is_empty:
-        gap = shapely.difference(core, land2)
-        if not gap.is_empty:
-            rep["filled_km2"] = round(float(gap.area) * KM_PER_DEG * KM_PER_DEG * k, 1)
-            land2 = shapely.union(land2, core)
+        gap = [p for p in _parts(shapely.difference(core, land2)) if p.area > 0]
+        # 5.25.15 (run 22, item 64): the Beauly Firth and Loch Alsh, narrower than Natural Earth's coast shows, were filled as land. A gap a
+        # tile cut leaves meets the land along straight lines of longitude and latitude; a firth meets it along its shore and stays water
+        edge = core.boundary
+        shapely.prepare(edge)
+        fill = [p for p in gap if _cut_share(p, edge) >= CUT_SHARE_MIN]
+        rep["inlets_kept"] = len(gap) - len(fill)
+        if fill:
+            filled = shapely.union_all(fill)
+            rep["filled_km2"] = round(float(filled.area) * KM_PER_DEG * KM_PER_DEG * k, 1)
+            land2 = shapely.union(land2, filled)
     rep["dropped"] = dropped
     return shapely.make_valid(land2), rep

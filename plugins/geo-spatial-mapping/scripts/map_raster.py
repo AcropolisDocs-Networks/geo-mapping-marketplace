@@ -39,6 +39,7 @@ import gmap_common as gc  # noqa: E402
 RASTER_ROLES = ("raster", "hillshade", "contour")
 IMAGE_KIND = "raster"                     # LayerPlan.kind of a layer drawn as a picture
 PRINT_MAX_PX = 4096                       # the longer side of a print raster window
+LARGE_SHEET_IN, LARGE_SHEET_DPI, LARGE_SHEET_MAX_PX = 20.0, 150, 8192      # 5.25.15: sheet_cap
 RELIEF_MAX_PX = 2048                      # relief is soft by nature: 2,048 px over a letter frame is about 200 dpi
 CONTOUR_MAX_PX = 1024                     # contours are traced on a coarser grid so they are smooth on the sheet
 WEB_MAX_PX = 2048                         # the page carries at most this many pixels a side per overlay
@@ -152,6 +153,7 @@ def raster_cfg(ly: dict) -> dict:
     return {"band": int(r.get("band", 1)), "ramp": ramp, "vmin": r.get("vmin"), "vmax": r.get("vmax"), "classes": r.get("classes"),
             "labels": r.get("labels"), "opacity": max(0.0, min(1.0, op)), "resampling": str(r.get("resampling") or ("nearest" if ramp == "categorical" else "bilinear")),
             "nodata": r.get("nodata"), "midpoint": r.get("midpoint"), "reverse": bool(r.get("reverse")), "unit": r.get("unit"),
+            "sea": r.get("sea", True) is not False,
             "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
             "classes_fixed": bool(r.get("classes_fixed")), "groups": r.get("groups"), "stretch": str(r.get("stretch") or "auto").lower(),
             "ramp_asked": "ramp" in r, "edge": _edge_of(ly, r)}
@@ -600,9 +602,25 @@ def window(plan) -> tuple:
     return win
 
 
-def window_shape(plan, win, max_px: int = PRINT_MAX_PX) -> tuple[int, int]:
-    """(rows, cols) of the window at the export's dots per inch, the longer side capped at max_px."""
+def sheet_cap(plan, base: int) -> int:
+    """5.25.15 (run 22, item 64): the pixels a raster or a relief may have along a large sheet. `base` holds up to LARGE_SHEET_IN of map; past
+    it the picture keeps LARGE_SHEET_DPI (a 36 in sheet's relief was 57 dpi, its elevation 940 m a cell from a 50 m grid), never over MAX."""
     import layout as lo
+    try:
+        r = lo.rect_of(plan.tpl["map"])
+        long_in = max(r.w, r.h) / 25.4
+    except Exception:  # noqa: BLE001 - a plan without a map region (a tool's own window)
+        return base
+    if getattr(plan, "mode", "print") == "screen" and long_in <= LARGE_SHEET_IN:
+        return base
+    return base if long_in <= LARGE_SHEET_IN else max(base, min(LARGE_SHEET_MAX_PX, int(round(long_in * LARGE_SHEET_DPI))))
+
+
+def window_shape(plan, win, max_px: int | None = None) -> tuple[int, int]:
+    """(rows, cols) of the window at the export's dots per inch, the longer side capped at max_px (PRINT_MAX_PX, more on a large sheet)."""
+    import layout as lo
+    if max_px is None:
+        max_px = sheet_cap(plan, PRINT_MAX_PX)
     rect = lo.rect_of(plan.tpl["map"])
     fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
     dpi = export_dpi(plan)
@@ -1147,7 +1165,7 @@ def _source_path(plan, l, win, shape=(512, 512)) -> tuple[str, dict | None, list
         cfg = terrain_config(plan.spec)
         source = tf.source_for_entry(info["entry_id"]) or "terrarium"          # 5.15.0 (R1): GEBCO is GEBCO, not Terrarium
         r = fetch_dem(plan, win, shape, source, cfg["terms_acknowledged"] or bool((l.spec.get("source") or {}).get("terms_acknowledged")), cfg.get("resolution_m"),
-                      max_px=PRINT_MAX_PX // 2)
+                      max_px=sheet_cap(plan, PRINT_MAX_PX // 2), only=tf.is_national(source))
         if not r["ok"]:
             raise RasterLayerError(f"layer '{l.id}': " + "; ".join(f["message"] for f in r["findings"] if f["severity"] == "BLOCK"), gc.EXIT_REFUSED)
         return r["path"], r["record"], r["findings"]
@@ -1457,11 +1475,15 @@ def raster_layer(plan, l, win, shape) -> None:
     if soft is not rgba:
         rgba, png = soft, png_bytes(soft)
     over = str((l.spec or {}).get("_over") or "")
+    import page_frame as _pf
+    own_land = drawn_land(plan) if not over and cfg["sea"] is False and not _pf.on() else None
+    if own_land is not None:                               # 5.25.15 (run 22, item 64): a land model's tide flats and square tile ends lay over the sea
+        over = "land"
     if over in ("sea", "land"):
         # 5.25.11 (run 17, item 50 issue bf): a sea field's coarse cells (NSIDC's 25 km ice) shaded the coasts; the land's pixels are clear
         import map_plan as _mp
         from rasterio import features as _feat
-        land = _mp.land_shape(plan, tuple(float(v) for v in g.bounds), plan.crs)
+        land = own_land if own_land is not None else _mp.land_shape(plan, tuple(float(v) for v in g.bounds), plan.crs)
         if land is not None and not land.is_empty:
             on_land = _feat.geometry_mask([land], out_shape=(int(rgba.shape[1]), int(rgba.shape[2])), transform=g.transform, invert=True)
             drop = on_land if over == "sea" else ~on_land
@@ -1574,28 +1596,29 @@ def _sha(path) -> str:
 
 
 # --------------------------------------------------------------------------------------------------------------- DEM and relief
-def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max_px: int = RELIEF_MAX_PX) -> dict:
+def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max_px: int | None = None, only: bool = False) -> dict:
     """terrain_fetch.dem_for for the map's window at the ground size of a relief pixel (the print shape capped at max_px; never finer than 10 m).
     Terrarium without the terms acknowledged falls back to 3DEP inside the United States. -> dem_for's result."""
     import terrain_fetch as tf
     wgs = window_wgs84(plan, win)
+    max_px = max_px or sheet_cap(plan, RELIEF_MAX_PX)
     res = float(resolution_m) if resolution_m else max(MIN_DEM_M, ground_m_per_px(plan, win, _cap(shape, max_px)))
     max_px = int(max_px * 1.25)                       # the lon/lat box is a little wider than the window: room for it, so the cap is not hit
     fs: list[dict] = []
     src = source                                     # 0.23.0: Terrarium needs no acknowledgment; its credit is printed with the map
     if offline():
-        cache = _dem_cached(wgs, res, src)
+        cache = _dem_cached(wgs, res, src, only)
         if cache:
             return cache
         return {"ok": False, "findings": fs + [finding("MAP-TER-004", "INFO", "offline (GMAP_OFFLINE=1): no DEM is fetched and none is cached for this window")], "offline": True}
-    r = tf.dem_for(wgs, res, src, gc.workdir(create=True), terms_acknowledged=terms, max_px=max_px, purpose="relief")   # 2.5.0: the relief chain, a mosaic where needed
+    r = tf.dem_for(wgs, res, src, gc.workdir(create=True), terms_acknowledged=terms, max_px=max_px, purpose="relief", only=only)   # 2.5.0: the relief chain, a mosaic where needed
     r["findings"] = fs + list(r.get("findings") or [])
     return r
 
 
-def _dem_cached(wgs, res, src):
+def _dem_cached(wgs, res, src, only: bool = False):
     import terrain_fetch as tf
-    plan_ = tf.plan_sources(wgs, src, "relief")                # 2.5.0: the same chain the fetch would use, a mosaic included
+    plan_ = [(src, 1.0)] if only else tf.coarse_plan(tf.plan_sources(wgs, src, "relief"), src, res)                # 2.5.0: the same chain the fetch would use, a mosaic included
     cands = ([("mosaic", tf.cache_key("mosaic-" + "+".join(s for s, _ in plan_), wgs, res))] if len(plan_) > 1 else []) + \
             [(s, tf.cache_key(s, wgs, res)) for s, _ in plan_]
     for s, key in cands:
@@ -1699,7 +1722,8 @@ def sun_config(hs: dict | None) -> dict:
     multi = bool(hs.get("multidirectional", not one))
     return {"azimuth": float(hs.get("azimuth", 315.0)), "altitude": float(hs.get("altitude", 45.0)), "multidirectional": multi,
             "cast_shadows": bool(hs.get("cast_shadows", False)) and not multi, "bathymetry": bathy_mode(hs.get("bathymetry", False)),
-            "max_px": int(min(RELIEF_MAX_PX_LIMIT, max(256, int(hs.get("max_px", RELIEF_MAX_PX))))), "custom": one or "multidirectional" in hs}
+            "max_px": int(min(RELIEF_MAX_PX_LIMIT, max(256, int(hs.get("max_px", RELIEF_MAX_PX))))), "custom": one or "multidirectional" in hs,
+            **({"max_px_given": True} if "max_px" in hs else {})}
 
 
 def bathy_mode(v):
@@ -1736,6 +1760,17 @@ def gebco_floor(plan, dem, g, rec: dict):
     return np.ma.masked_invalid(arr), r["record"]
 
 
+def drawn_land(plan):
+    """The land the map itself draws, in its CRS, when it is finer than the bundled 1:50m ground; None otherwise."""
+    import map_plan as mp
+    if ((getattr(plan, "crs_info", None) or {}).get("ground_resolution") or {}).get("land") in (None, mp.NE50, mp.NE110):
+        return None
+    geoms = [geom for b in getattr(plan, "basemap", []) or [] if b.get("kind") == "land" and b.get("gdf") is not None and len(b["gdf"])
+             for geom in b["gdf"].to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
+    import shapely
+    return shapely.union_all(geoms) if geoms else None
+
+
 def water_mask(plan, dem, g):
     """Cells of the relief grid that are water: inside the map's own ocean and lake layers, or flat at sea level (a DSM's sea is 0 m, a
     bathymetric DEM's sea is below it and flat at the surface). None when nothing can be said."""
@@ -1748,6 +1783,15 @@ def water_mask(plan, dem, g):
             geoms = [geom for gd in polys for geom in gd.to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
             if geoms:
                 mask |= ~geometry_mask(geoms, out_shape=arr.shape, transform=g.transform)
+        base = getattr(plan, "basemap", []) or []
+        land = [b["gdf"] for b in base if b.get("kind") == "land" and b.get("gdf") is not None and len(b["gdf"])]
+        if land and not any(b.get("kind") == "ocean" for b in base):
+            # 5.25.15 (run 22, item 64): a ground drawn as land on a sea-coloured sheet (the OSM land polygons) has no ocean layer, so the sea
+            # floor of the DEM was shaded all round Great Britain; outside the land is water there
+            from rasterio.features import geometry_mask
+            geoms = [geom for gd in land for geom in gd.to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
+            if geoms:
+                mask |= geometry_mask(geoms, out_shape=arr.shape, transform=g.transform)
         flat = np.zeros(arr.shape, dtype=bool)
         if arr.shape[0] > 2 and arr.shape[1] > 2:
             pad = np.pad(arr, 1, mode="edge")
@@ -1765,7 +1809,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
     import terrain_fetch as tf
     rio = _rio()
     sun = sun or sun_config(None)
-    max_px = sun["max_px"]
+    max_px = sun["max_px"] if sun.get("max_px_given") else sheet_cap(plan, sun["max_px"])
     target = window_shape(plan, win, max_px) if shape is None else _cap(shape, max_px)
     native = native_limited(target, win, rio.open_info(dem_path), plan.crs, factor=1.0)
     g = rio.read_window(dem_path, win, plan.crs, out_shape=native, resampling="bilinear")      # shaded on the DEM's own cells: no interpolation facets
@@ -2416,14 +2460,21 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], li
     mid = float(cfg["midpoint"]) if cfg["midpoint"] is not None else 0.0
     data = np.ma.compressed(a)
     lo, hi = float(data.min()), float(data.max())
+    dry = cfg.get("sea") is False                          # 5.25.15 (run 22, item 64): a land elevation model: ground under sea level (the Fens)
+    if dry:                                                # was drawn in the sea's blue and keyed "0 to 200 m deep"
+        lo = max(lo, mid)
     if cfg["classes"]:
         breaks, ends = fixed_or_edges(cfg, a)
-        if not any(abs(b - mid) < 1e-9 for b in breaks) and lo < mid < hi:
+        if dry:
+            breaks = [b for b in breaks if b > mid + 1e-9]
+        elif not any(abs(b - mid) < 1e-9 for b in breaks) and lo < mid < hi:
             raise RasterLayerError(f"layer '{l.id}': raster.ramp hypsometric splits the classes at {_fmt(mid)} (raster.midpoint); "
                                    f"give {_fmt(mid)} as one of raster.classes")
         lab = list(cfg["labels"]) if isinstance(cfg["labels"], list) and len(cfg["labels"]) == len(breaks) + 1 else None
         if lab is None:
             lab = [_depth_words(x, mid, str(cfg.get("unit") or "m")) for x in _edge_labels(breaks, lo, hi, _fmt)]
+            if dry and breaks:
+                lab = _dry_ends(lab, breaks, str(cfg.get("unit") or "m"))
     else:
         sea, land = [], []
         if lo < mid:
@@ -2436,6 +2487,8 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], li
         lab = _edge_labels(breaks, lo, hi, _fmt)          # closed at the data's own ends
         unit = str(cfg.get("unit") or "m")
         lab = [_depth_words(x, mid, unit) for x in lab]
+        if dry and breaks:
+            lab = _dry_ends(lab, breaks, unit)
     n_sea = sum(1 for b in breaks if b <= mid + 1e-9) if lo < mid else 0
     n_land = len(breaks) + 1 - n_sea
     sa, la = map_look.hypsometric_parts(t)
@@ -2445,6 +2498,12 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], li
     how = (f"{len(breaks) + 1} land-and-sea classes split at {_fmt(mid)} ({n_sea} sea, {n_land} land), each arm stretched over its own "
            f"classes from the brand's diverging ends")
     return breaks, lab, colors, how
+
+
+def _dry_ends(lab: list[str], breaks: list[float], unit: str) -> list[str]:
+    """The end classes of a land elevation model, open: the window's grid averages the summits (Ben Nevis, 1,345 m, read 1,250 m on a sheet of
+    all Great Britain), so its own highest cell is not the highest ground."""
+    return [f"Under {_fmt(breaks[0])} {unit}", *lab[1:-1], f"{_fmt(breaks[-1])} {unit} and higher"]
 
 
 def _depth_words(label: str, mid: float, unit: str) -> str:

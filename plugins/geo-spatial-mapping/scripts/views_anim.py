@@ -51,6 +51,7 @@ import gmap_common as gc  # noqa: E402
 SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
 OVERSIZE = 1.6               # a stop is rendered this much wider than its view, so the camera can pull back from it
 HOLD_S, TRANSITION_S, FPS = 3.0, 1.5, 25
+FOOTER_SPARE_LINES, FOOTER_NOTE_PT = 1, 10.0      # 5.25.15: the room a tour's footer keeps for a credit its stops add
 OVERLAY_MAX = 0.45           # the furniture never covers more of the map than this; more means the two renders did not line up
 FADE_FROM = 0.72             # the finer render starts to give way to the coarser when the view is this share of its window
 OFF = ("title", "legend", "inset_map", "north_arrow", "scale_bar", "logo", "callouts", "detail", "data_table", "figures", "marks", "section",
@@ -559,6 +560,9 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
     def edit(spec: dict) -> None:
         if said:                                         # 5.25.11 (run 17, item 51 issue bq): the stop's captions, whose places its map names
             spec["names"] = {**(spec.get("names") or {}), "said": [str(x) for x in said]}
+        if _KEYS.get("footer_mm"):                       # 5.25.15 (run 22, item 66): one footer height in every render of the tour
+            els_ = spec.setdefault("elements", {})
+            els_["source_note"] = {**(els_.get("source_note") or {}), "room_mm": _KEYS["footer_mm"]}
         if also_credit or also_layers:                   # 5.21.7 (run day 8): the stops' names credited on the overlay's footer
             els_ = spec.setdefault("elements", {})
             els_["source_note"] = {**(els_.get("source_note") or {}), **({"also_entries": list(also_credit)} if also_credit else {}),
@@ -686,7 +690,7 @@ def _render_key(spec_path: Path, view_ll, dpi, **kw) -> str:
             if q.is_file():
                 st = q.stat()
                 h.update(f"{q}:{st.st_size}:{st.st_mtime_ns}".encode())
-    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
+    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "footer_mm": _KEYS.get("footer_mm"), "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
     return h.hexdigest()
 
 
@@ -1284,11 +1288,21 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     fs += relief_pre["findings"]
     # 1. the overlay: the first view with its furniture, its SVG drawn with the map taken out (the furniture alone), and the same view bare
     v0 = doc["views"][0]
+    _KEYS["footer_mm"] = None
     first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand, crs=pinned)
+    # 5.25.15 (run 22, item 66): the stops' names (GeoNames) brought a third credit line after the map was filmed; the frame of the redrawn
+    # sheet was shorter than the map under it, which ran over the credits. The footer keeps a line for them from the start
+    import textmeasure as _tm
+    need_ = float(((first.get("report") or {}).get("footer") or {}).get("need_mm") or 0.0)
+    _KEYS["footer_mm"] = round(need_ + FOOTER_SPARE_LINES * _tm.line_height_mm(FOOTER_NOTE_PT), 2) if need_ else None
     tpl_w_px = Image.open(first["png"]).size[0]
     dpi_out = 96.0 * W / tpl_w_px                                    # the dpi at which the sheet is exactly the video's width
     first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True)
-    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned)
+    # 5.25.15 (run 22, item 64): a credit only the furniture brings (the relief in the locator) made the full sheet's footer a line taller
+    # than the bare one's, so the two map frames differed and the video stopped; the bare sheet carries the same credits
+    first_n = list(((first.get("report") or {}).get("footer") or {}).get("name_entries") or [])
+    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
+                  also_credit=first_n or None)
     crs = first["crs"]
     if any(abs(a_ - b_) > 1.5 for a_, b_ in zip(first["rect_px"], bare["rect_px"])):
         raise ViewsError("the bare render's map frame is not where the full render's is; the frame is fixed for a video, so this is a defect: "
@@ -1422,7 +1436,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         # 5.24.2 (run 10, item 28.25): the bare sheet keeps its footer (OFF), so it is drawn again with the same credits; the first view's
         # shorter source line stayed under the overlay's longer one and the two printed over each other
         bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
-                      also_credit=more_n, also_layers=more_l)
+                      also_credit=[*first_n, *more_n], also_layers=more_l)
         sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
         overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
             Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
@@ -1486,6 +1500,9 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     f_shapes = focus_shapes(plan0, crs)
     openings = [stop_opening(f_shapes, views_own[i]) for i in range(len(doc["views"]))]
     veil_ok: dict = {}
+    # 5.25.15 (run 22, item 64): over a surface with no areas to open on, the veil cut a hard rectangle through the terrain, so one height
+    # showed in two colours; such a map is veiled only at a view that asks for it (focus: true)
+    veil_off = not f_shapes and any(getattr(l, "role", None) in ("raster", "contour") for l in getattr(plan0, "layers", []) or [])
     all_texts = {lb["text"] for sp in sprites for lb in sp}
     stay = None
     for c in caps:
@@ -1541,6 +1558,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
         cap_box = cap.get("box") if cap and fade > 0.02 else None
         veil = focus_veil_alpha(doc["views"], views_own, views_disp, seg, t)
+        if veil_off and doc["views"][seg["a"]].get("focus") is not True:
+            veil = 0.0
         if veil > 0:
             vk = (seg["a"], tuple(round(v, 6) for v in win))
             if vk not in veil_ok:

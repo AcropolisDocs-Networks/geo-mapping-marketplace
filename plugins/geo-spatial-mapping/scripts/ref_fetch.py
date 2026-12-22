@@ -1245,6 +1245,11 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             raise FetchError(f"your source {entry['id']} is a draft ({entry.get('_src_changed') or 'not tested yet'}): test it first with map-sources test "
                              f"{entry['id']}", gc.EXIT_REFUSED, "MAP-SRC-010")
         raise FetchError(f"{entry['id']} is {entry.get('status')}; only active entries are fetched", gc.EXIT_REFUSED)
+    if (entry.get("delivery") or {}).get("mode") == "bundled":      # 5.25.15 (run 22, item 65): "delivered as bundled, not by fetch" left the
+        f = str((entry.get("delivery") or {}).get("path") or (entry.get("delivery") or {}).get("file") or "")      # reader with no way on
+        at = gc.plugin_root() / f if f and (gc.plugin_root() / f).is_file() else None
+        raise FetchError(f"{entry['id']} ships with the plugin, so there is nothing to fetch: use it in a MapSpec as source: {{type: ref, id: "
+                         f"{entry['id']}}}" + (f", or read the file at {at}" if at else ""), gc.EXIT_USAGE)
     if (entry.get("delivery") or {}).get("mode") != "fetch":
         raise FetchError(f"{entry['id']} is delivered as {(entry.get('delivery') or {}).get('mode')}, not by fetch", gc.EXIT_USAGE)
     if (entry.get("delivery") or {}).get("route"):       # 5.22.0: a large open file's own route (fetch_routes.py)

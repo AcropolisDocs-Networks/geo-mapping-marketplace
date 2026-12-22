@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 294 entries (287 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 294 entries (288 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -237,6 +237,7 @@ Library: 294 entries (287 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.terrain.fr.dem.rge-alti` | IGN RGE ALTI, France's 1 m elevation model (bare earth) | Institut national de l'information géographique et forestière (IGN), RGE ALTI 1 m (Geoplateforme) | downloaded on first use | open |  |
 | `ref.terrain.jp.dem.gsi` | GSI Japan elevation tiles (dem_png, about 10 m) | Geospatial Information Authority of Japan, dem_png (DEM10B) | downloaded on first use | attribution |  |
 | `ref.terrain.se.dem.lantmateriet-mhm` | Lantmäteriet Markhöjdmodell, 1 m (Sweden, bare earth) | Lantmäteriet, Markhöjdmodell (updated continuously) | downloaded on first use | attribution |  |
+| `ref.terrain.uk.dem.os-terrain-50` | OS Terrain 50: a 50 m elevation model of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-07 | downloaded on first use | attribution |  |
 | `ref.terrain.us.dem.3dep` | USGS 3DEP bare-earth elevation (ImageServer) | US Geological Survey, National Geospatial Program, all 3DEP DEM data published as of October 26, 2026 (the service description states its date) | web service | public-domain |  |
 | `ref.terrain.us.dem.3dep-1m` | USGS 3DEP 1 m elevation tiles (staged products of The National Map) | US Geological Survey, National Geospatial Program, by lidar project; each tile names its project and publication date | downloaded on first use | public-domain |  |
 | `ref.terrain.us.lidar.3dep-ept` | USGS 3DEP lidar point clouds (Entwine Point Tiles, usgs-lidar-public) | U.S. Geological Survey, 3D Elevation Program (hosted by AWS Open Data), per resource (the survey's year is in its name) | downloaded on first use | public-domain |  |
@@ -258,7 +259,6 @@ These are in the library so that a request can be answered honestly, but a map c
 | `ref.context.world.urban.grump-extents` | GRUMP v1 urban extents grid, 1995 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GRUMPv1_EXT, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GRUMPv1_EXT/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.public-service.uk.mapping.os-ngd-features` | OS NGD API - Features: the National Geographic Database of Great Britain by collection (Ordnance Survey) | draft | The collections list (https://api.os.uk/features/ngd/ofa/v1/collections) answers with no key; items need the key, and the key works only if the NGD API - Features is added to its project in the OS Data Hub. Draft until an items request has been made with a real key (see the changelog). |
 | `ref.statistic.world.population.gpw-v4-count` | Gridded Population of the World v4.11: population count, 2000 to 2020 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GPWv4_POPCOUNT_R11, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GPWv4_POPCOUNT_R11/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
-| `ref.terrain.uk.dem.os-terrain-50` | OS Terrain 50: a 50 m elevation model of Great Britain (Ordnance Survey) | draft | New (5.2.0, open data portals P2.6). Draft: the Downloads API lists the ASCII grid (161.7 MB) on 2026-11-25; it was not read, so it is not offered. |
 
 ## Sources by country (3.0.0)
 

@@ -640,7 +640,9 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                          "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
                          "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter Regular"], "text-size": 12,
                                     "symbol-placement": "point", "text-padding": 2, "text-optional": True},
-                         "paint": {"text-color": t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5}})
+                         # 5.25.15 (run 22, item 66): the light ink on a dark class (`_ink`, webmap.label_inks)
+                         "paint": {"text-color": ["case", ["has", "_ink"], t["background"], t["label"]],
+                                   "text-halo-color": ["case", ["has", "_ink"], t["label"], t["land"]], "text-halo-width": 1.5}})
     elif d["kind"] == "line":
         # 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
         lw = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s["weight"])
@@ -869,7 +871,7 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> 
         # 5.25.14 (run 21, item 61): neighbourhood names, as the print draws them (spaced capitals, no dot)
         "hood": {"font": "Inter Regular", "size": 10, "upper": True, "spacing": 0.1, "color": t["label"]},
         "water": {"font": "Inter Regular", "size": 11, "color": water_color},
-        "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": admin_color},
+        "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": ["case", ["==", ["get", "on"], 1], t["label"], admin_color]},
     }
     out = []
     for tier in NAME_TIERS:

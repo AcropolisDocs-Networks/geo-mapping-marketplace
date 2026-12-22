@@ -808,9 +808,9 @@ class Capture:
         gl = gl_auto(gl)
         args = GL_ARGS.get(gl, GL_ARGS["llvmpipe"])
         try:
-            self.browser = self._pw.chromium.launch(args=args)
+            self.browser = gc.launch_chromium(self._pw, args=args)
         except Exception:  # noqa: BLE001 - SwiftShader when the EGL route is not there
-            self.browser = self._pw.chromium.launch(args=GL_ARGS["swiftshader"])
+            self.browser = gc.launch_chromium(self._pw, args=GL_ARGS["swiftshader"])
             gl = "swiftshader"
         self.gl = gl
         self.renderer = None

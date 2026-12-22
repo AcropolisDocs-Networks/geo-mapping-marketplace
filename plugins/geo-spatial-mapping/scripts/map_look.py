@@ -215,6 +215,7 @@ def _div_arm(anchor: str, n: int, l_from: float, l_to: float, cmax: float = CHRO
 
 HYPSO_SEA_L = {"light": (0.93, 0.32), "dark": (0.86, 0.40)}     # 5.15.0 (R7): the sea arm, shelf (light) to the deepest class (dark)
 HYPSO_LAND_L = {"light": (0.84, 0.40), "dark": (0.78, 0.46)}    # the land arm, the lowest class to the highest
+HYPSO_LAND_MANY, HYPSO_LAND_DEEP = 5, 0.27    # 5.25.15: from this many land classes the darkest one is this light (OKLab L)
 HYPSO_SPLIT_DE = 12.0           # the shelf and the lowest land at least this far apart (delta E), so the coast reads at a glance
 
 
@@ -241,6 +242,10 @@ def hypsometric(sea_anchor: str, land_anchor: str, n_sea: int, n_land: int, grou
     s_hi, s_lo = HYPSO_SEA_L.get(ground, HYPSO_SEA_L["light"])
     l_hi, l_lo = HYPSO_LAND_L.get(ground, HYPSO_LAND_L["light"])
     sea = _arm(sea_anchor, max(1, n_sea), s_hi, s_lo)[::-1] if n_sea else []
+    if n_land >= HYPSO_LAND_MANY and ground != "dark":
+        # 5.25.15 (run 22, item 64): six and seven land classes were steps of 0.07 in lightness, and readers could not tell the upper ones
+        # apart; from five classes the arm runs deeper
+        l_lo = min(l_lo, HYPSO_LAND_DEEP)
     land = []
     if n_land:
         for _k in range(8):

@@ -22,6 +22,7 @@ Antenna Structure Registration".
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import io
 import json
 import re
@@ -174,8 +175,34 @@ def fetch(name: str, out: Path | None = None, *, http=None) -> dict:
         raise ULSError("the answer is not a zip file")
     p = out / f"{name}.zip"
     p.write_bytes(r.content)
+    p.with_name(p.name + ".provenance.json").write_text(json.dumps(
+        {"file": p.name, "source_url": BASE + p.name, "sha256": hashlib.sha256(r.content).hexdigest(),
+         "retrieved_at": dt.date.today().isoformat()}, indent=2), encoding="utf-8")
     return {"path": str(p), "bytes": len(r.content), "sha256": hashlib.sha256(r.content).hexdigest(), "url": BASE + f"{name}.zip",
-            "retrieved_at": gc.today_iso() if hasattr(gc, "today_iso") else __import__("datetime").date.today().isoformat()}
+            "retrieved_at": gc.today_iso() if hasattr(gc, "today_iso") else dt.date.today().isoformat()}
+
+
+def write_record(out: Path, src: Path, command: str) -> Path:
+    """5.25.15 (run 22, item 65): the layer's own record beside it (OUT.provenance.json): the FCC file it was read from, its hash and the day."""
+    import hashlib
+
+    def sha(p: Path) -> str:
+        h = hashlib.sha256()
+        with open(p, "rb") as fh:
+            for part in iter(lambda: fh.read(1 << 20), b""):
+                h.update(part)
+        return h.hexdigest()
+    got = src.with_name(src.name + ".provenance.json")
+    day = None
+    if got.is_file():
+        day = json.loads(got.read_text(encoding="utf-8")).get("retrieved_at")
+    reg = "Antenna Structure Registration" if src.stem.lower().startswith(("r_", "a_tower", "d_tower")) else "Universal Licensing System"
+    rec = {"file": out.name, "sha256": sha(out), "source": f"FCC {reg}, {src.name}", "source_url": BASE + src.name, "source_sha256": sha(src),
+           "retrieved_at": day or dt.date.fromtimestamp(src.stat().st_mtime).isoformat(), "license": "public domain (US government work)",
+           "attribution": f"Source: FCC {reg}.", "tool": f"fcc_uls.py {command}", "crs": CRS}
+    p = out.with_name(out.name + ".provenance.json")
+    p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return p
 
 
 def _bbox(s: str | None):
@@ -201,7 +228,8 @@ def main(argv=None) -> int:
             g, notes = locations(a.zip, state=a.state, active=a.active, bbox=_bbox(a.bbox))
         out = Path(a.out)
         g.to_file(out, driver="GPKG" if out.suffix.lower() == ".gpkg" else None)
-        print(json.dumps({"out": str(out), "features": len(g), "crs": CRS, "notes": notes, "fields": [c for c in g.columns if c != "geometry"]}, indent=2))
+        rec = write_record(out, Path(a.zip), a.cmd)
+        print(json.dumps({"out": str(out), "record": str(rec), "features": len(g), "crs": CRS, "notes": notes, "fields": [c for c in g.columns if c != "geometry"]}, indent=2))
     except (ULSError, zipfile.BadZipFile) as ex:
         print(f"fcc_uls: {ex}", file=sys.stderr)
         return gc.EXIT_USAGE

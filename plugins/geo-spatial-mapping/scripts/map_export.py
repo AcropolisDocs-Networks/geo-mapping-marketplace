@@ -675,7 +675,7 @@ def _chromium_png(svg: str, dpi: float, alpha: bool = False) -> bytes:
     if wpx * hpx * scale * scale > MAX_PIXELS:
         raise ExportError("the requested size is too large for the fallback rasterizer")
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        b = gc.launch_chromium(p)
         pg = b.new_page(viewport={"width": round(wpx), "height": round(hpx)}, device_scale_factor=scale)
         pg.set_content(f'<html><body style="margin:0{";background:transparent" if alpha else ""}">{svg}</body></html>')
         pg.wait_for_timeout(200)

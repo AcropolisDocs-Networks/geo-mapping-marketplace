@@ -67,9 +67,11 @@
         if (phone) {
           var a = map.latLngToContainerPoint(bounds.getNorthWest()), b = map.latLngToContainerPoint(bounds.getSouthEast());
           var room = sz.y - kr - pk - 2 * pd, dh = Math.abs(b.y - a.y);
-          if (dh > 0 && room > 0 && dh < 0.45 * room) {
+          // 5.25.15 (run 22, item 65): never so far that more than a sixth of the data's width leaves the view (both coasts were cut)
+          var most = Math.log2(1.2 * sz.x / Math.max(1, Math.abs(b.x - a.x)));
+          if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0) {
             var c = map.getCenter();
-            map.setView(bounds.getCenter ? bounds.getCenter() : c, map.getZoom() + Math.min(2, Math.log2(0.6 * room / dh)), { animate: false });
+            map.setView(bounds.getCenter ? bounds.getCenter() : c, map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)), { animate: false });
           }
         }
       } finally { map.options.zoomSnap = snap; }
@@ -487,8 +489,11 @@
           if (lyr.getLatLng) {
             lyr.bindTooltip(String(v), { permanent: true, direction: "right", offset: [4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
           } else if (lyr.getBounds) {
-            // 5.25.7 (run 16, issue 47-17): an area layer's label (a district's number) sits at the area's centre, as in print
-            lyr.bindTooltip(String(v), { permanent: true, direction: "center", className: "gm-flabel", interactive: false, opacity: 1 });
+            // 5.25.7 (run 16, issue 47-17): an area layer's label (a district's number) sits at the area's centre, as in print;
+            // 5.25.15 (run 22, item 66): at its inner point (`_lp`) where it has one: a bent area's centre lay in the next district
+            var lp = lyr.feature.properties._lp;
+            if (lp) lyr.getCenter = function () { return L.latLng(lp[1], lp[0]); };
+            lyr.bindTooltip(String(v), { permanent: true, direction: "center", className: "gm-flabel" + (lyr.feature.properties._ink ? " gm-flabel-lt" : ""), interactive: false, opacity: 1 });
           } else { return; }
           labelled[fl.layer].push(lyr);
         });
@@ -530,7 +535,7 @@
     }
     function nameIcon(p) {
       var box = document.createElement("div");
-      box.className = "gm-name gm-name-" + p.tier;
+      box.className = "gm-name gm-name-" + p.tier + (p.on ? " gm-name-on" : "");
       box.setAttribute("data-min-zoom", String(p.min_zoom || 0));
       if (p.kind === "place") { var dot = document.createElement("span"); dot.className = "gm-name-dot"; box.appendChild(dot); }
       var txt = document.createElement("span"); txt.className = "gm-name-text"; txt.textContent = String(p.name); box.appendChild(txt);
@@ -579,11 +584,34 @@
         var r = el.getBoundingClientRect();
         if (r.width && r.height && el.offsetParent !== null) taken.push({ left: r.left - view.left - 4, top: r.top - view.top - 4, right: r.right - view.left + 4, bottom: r.bottom - view.top + 4 });
       });
-      function consider(el, measureEl, ll, show, whole) {
+      // 5.25.15 (run 22, item 64): a summit's name lay over the next summit's triangle; a point's label that would cover another point of its
+      // layer goes to the left of its point, above it or below it, where it covers none
+      function clearSide(el, ll, b, pts) {
+        var p = map.latLngToContainerPoint(ll), w = b.right - b.left, h = b.bottom - b.top, gap = Math.max(4, b.left - p.x);
+        var at = [[0, 0], [p.x - gap - w - b.left, 0], [p.x - w / 2 - b.left, p.y - gap - h - b.top], [p.x - w / 2 - b.left, p.y + gap - b.top]];
+        function shifted(o) { return { left: b.left + o[0], top: b.top + o[1], right: b.right + o[0], bottom: b.bottom + o[1] }; }
+        for (var i = 0; i < at.length; i++) {
+          var q = shifted(at[i]);
+          var hit = pts.some(function (m) { return (Math.abs(m.x - p.x) > 1 || Math.abs(m.y - p.y) > 1) && m.x > q.left - 4 && m.x < q.right + 4 && m.y > q.top - 3 && m.y < q.bottom + 3; });
+          if (!hit && !taken.some(function (t) { return overlaps(q, t); })) {
+            var m0 = el._gmM || [0, 0];
+            el.style.margin = i ? (m0[1] + at[i][1]).toFixed(0) + "px 0 0 " + (m0[0] + at[i][0]).toFixed(0) + "px" : "";
+            return q;
+          }
+        }
+        el.style.margin = "";
+        return b;
+      }
+      function consider(el, measureEl, ll, show, whole, pts) {
         if (!el) return;
         if (!show) { el.classList.add("gm-hidden"); return; }
         el.classList.remove("gm-hidden");
+        if (pts && !(boxes && boxes.get(el))) {
+          el.style.margin = "";
+          var cs = getComputedStyle(el); el._gmM = [parseFloat(cs.marginLeft) || 0, parseFloat(cs.marginTop) || 0];     // Leaflet's own margin of a side label
+        }
         var b = boxOf(measureEl || el, ll, view);
+        if (b && pts) b = clearSide(el, ll, b, pts);
         if (!b || b.right < 0 || b.left > size.x || b.bottom < 0 || b.top > size.y) return;
         // 5.25.12 (run 19, issue 56-14): a place name cut by the map's edge read as a stray fragment ('end' of Gila Bend on a phone); a
         // name is shown whole or not at all
@@ -593,10 +621,13 @@
         taken.push(box);
       }
       Object.keys(labelled).forEach(function (lid) {
+        var all = labelled[lid].filter(function (l) { return l.getLatLng && map.hasLayer(l); });
+        var pts = all.length > 1 && all.length <= 400 ? all.map(function (l) { return map.latLngToContainerPoint(l.getLatLng()); }) : null;
         labelled[lid].forEach(function (lyr) {
           var tt = lyr.getTooltip && lyr.getTooltip();
           var el = tt && tt.getElement && tt.getElement();
-          consider(el, null, lyr.getLatLng ? lyr.getLatLng() : lyr.getBounds().getCenter(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr));
+          consider(el, null, lyr.getLatLng ? lyr.getLatLng() : lyr.getBounds().getCenter(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null);
+          // 5.25.15 (run 22, item 64): 'Loch' of Lochnagar at a phone's edge: a feature's name is shown whole or not at all, as a place's is
         });
       });
       if (map.hasLayer(namesLayer)) {

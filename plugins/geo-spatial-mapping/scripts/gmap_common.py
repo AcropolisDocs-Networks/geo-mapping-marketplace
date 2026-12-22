@@ -11,7 +11,12 @@ import contextvars
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
+
+# 5.25.15 (run 22, item 64): a video of a map on the British National Grid printed pyproj's PROJ-string warning once a frame, over the one
+# line that said why nothing was made; the PROJ string is only read for the projection's family
+warnings.filterwarnings("ignore", message="You will likely lose important projection information")
 
 def remove_quietly(path) -> bool:
     """5.21.6 (run day 8, items 22-23): delete a file the plugin wrote, where the folder may not allow deleting (a connected folder whose
@@ -94,6 +99,17 @@ def system_folder(p, *, nt: bool | None = None, env: dict | None = None) -> bool
     return s == "/" or any(s == r or s.startswith(r + "/") for r in _POSIX_SYSTEM)
 
 
+def plugin_source_tree(p: Path) -> bool:
+    """5.25.15 (run 22): True inside the plugin's own source or its marketplace: a call made there left a .geo-mapping/ folder (traces) that
+    the next commit or build could pick up."""
+    for d in (Path(p), *Path(p).parents):
+        if (d / "tools" / "build_edition.py").is_file() and (d / "src" / "scripts" / "gmap_common.py").is_file():
+            return True
+        if (d / ".claude-plugin" / "marketplace.json").is_file():
+            return True
+    return False
+
+
 def default_workdir() -> Path:
     """.geo-mapping/ in the current folder, or the person's own ~/.geo-mapping/ (%USERPROFILE%\\.geo-mapping) when the process was started in a
     system folder or a folder it cannot write (0.9.4). A session started in the home folder lands in the same place either way."""
@@ -101,7 +117,7 @@ def default_workdir() -> Path:
         cwd = Path.cwd()
     except OSError:                       # the folder was removed under the process
         return Path.home() / WORKDIR_NAME
-    if system_folder(cwd) or not os.access(cwd, os.W_OK):
+    if system_folder(cwd) or not os.access(cwd, os.W_OK) or plugin_source_tree(cwd):
         return Path.home() / WORKDIR_NAME
     return cwd / WORKDIR_NAME
 
@@ -298,6 +314,40 @@ def use_plugin_browsers(nt: bool | None = None, env: dict | None = None) -> str 
         return None
     e["PLAYWRIGHT_BROWSERS_PATH"] = str(p)
     return str(p)
+
+
+def launch_chromium(pw, **kw):
+    """5.25.15 (run 22, item 64): Playwright's Chromium, or, when this Playwright's own build of it is not on the machine, the newest one
+    that is. A workspace whose browser and Playwright differed by one version said no browser was installed while one lay beside it."""
+    try:
+        return pw.chromium.launch(**kw)
+    except Exception as ex:  # noqa: BLE001 - only the missing-file case is met here
+        if "Executable doesn't exist" not in str(ex) or kw.get("executable_path"):
+            raise
+        exe = installed_chromium()
+        if exe is None:
+            raise
+        return pw.chromium.launch(**kw, executable_path=str(exe))
+
+
+def installed_chromium(env: dict | None = None) -> Path | None:
+    """The newest Chromium in Playwright's browser folder, whatever version of Playwright put it there."""
+    e = os.environ if env is None else env
+    home = Path(e.get("HOME") or e.get("USERPROFILE") or Path.home())
+    roots = [e.get("PLAYWRIGHT_BROWSERS_PATH"), playwright_browsers_dir(env=e), home / ".cache" / "ms-playwright",
+             home / "Library" / "Caches" / "ms-playwright", home / "AppData" / "Local" / "ms-playwright"]
+    found = []
+    for r in roots:
+        if not r or not Path(r).is_dir():
+            continue
+        for d in Path(r).glob("chromium*-*"):
+            num = d.name.rsplit("-", 1)[-1]
+            exe = next((x for pat in ("chrome-*/chrome", "chrome-*/headless_shell", "chrome-*/chrome-headless-shell", "chrome-*/chrome.exe",
+                                      "chrome-*/headless_shell.exe", "chrome-*/chrome-headless-shell.exe", "chrome-*/Chromium.app/Contents/MacOS/Chromium")
+                        for x in d.glob(pat) if x.is_file()), None)
+            if num.isdigit() and exe is not None:
+                found.append((int(num), "headless" in d.name, exe))
+    return max(found, key=lambda x: (x[0], x[1]))[2] if found else None
 
 
 def user_brands_dir(create: bool = False) -> Path:

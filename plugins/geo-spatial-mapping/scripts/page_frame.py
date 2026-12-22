@@ -13,6 +13,7 @@ import contextlib
 import math
 
 PAGE_ASPECT = 16.0 / 9.0         # the browser window a page is planned for (width / height)
+PHONE_ASPECT = 0.52             # 5.25.15: a phone held upright, the map under its key and over its sheet
 PAGE_RASTER_OPACITY = 0.8        # a data raster over a page's basemap: the streets and names under it still read
 _STATE: dict = {"on": False, "aspect": PAGE_ASPECT}
 
@@ -76,6 +77,10 @@ def widen_window(win, crs: str, aspect: float | None = None) -> tuple:
             return tuple(win)
         ll = [float(np.min(lon[ok])), float(np.min(lat[ok])), float(np.max(lon[ok])), float(np.max(lat[ok]))]
         v = view_lonlat(ll, aspect)
+        if aspect is None:                       # 5.25.15 (run 22, item 64): the phone's upright view too, never taller than the picture is wide
+            p = view_lonlat(ll, PHONE_ASPECT)    # (so the picture keeps its detail): a phone saw the terrain end in straight edges
+            sq = view_lonlat([v[0], (v[1] + v[3]) / 2 - 1e-6, v[2], (v[1] + v[3]) / 2 + 1e-6], 1.0)
+            v = [v[0], min(v[1], max(p[1], sq[1])), v[2], max(v[3], min(p[3], sq[3]))]
         gx, gy = np.meshgrid(np.linspace(v[0], v[2], 9), np.linspace(v[1], v[3], 9))
         px, py = to_xy.transform(gx.ravel(), gy.ravel())
         ok2 = np.isfinite(px) & np.isfinite(py)

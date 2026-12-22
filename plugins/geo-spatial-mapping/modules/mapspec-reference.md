@@ -557,7 +557,8 @@ names the places the message names at any scale; `names.min_pop` keeps only plac
 width an inset's basemap prints at. A layer's `centroids: true` draws each area as a point inside it (symbols sized by value);
 `class_shapes` gives each class of a point layer its own shape; `keep_order: true` keeps a point layer at its place in the list (points
 are otherwise drawn last); `classification.keep_absent: true` keeps every category of `order` in the legend where no feature has it (an
-atlas's shared categories); `raster.classes_fixed: true` keeps the classes as given in every window (a camera tour); `raster.from_land:
+atlas's shared categories); `raster.classes_fixed: true` keeps the classes as given in every window (a camera tour); `raster.sea: false`
+(5.25.15) keeps ground under sea level in the lowest land class of a hypsometric ramp (the Fens; a national land model sets it itself); `raster.from_land:
 false` starts a sequential ramp at its own first colour, not the land's; `bivariate.swap_colors: true` puts the y hue on the x axis;
 `source.group_field` (an h3 source) is the column `h3.by` groups come from; `extrude: {floors_field, floor_m}` raises a block from its
 floor count, `extrude: {at_m, slab_m}` draws a slab at a height, and `extrude.lod_height` (`max`, the default, or `mean`) and `extrude.min_zoom`
@@ -594,6 +595,8 @@ once. The title and subtitle never sit over the data: the map is set below them 
 says so (`extent.fit: overlay` or `fixed` keeps the frame). A metro locator (a town with the counties round it) names its state in a corner and the one or
 two largest cities outside the box (`inset_map: {names: false}` leaves them off). 5.16.0: `inset_map: {place: "Seattle, WA"}` frames
 the locator on that US place's Census outline (today's limits), outlined and named, for a neighbourhood or an old-town map.
+5.25.15: `inset_map: {relief: shaded}` (or `hypsometric`) draws the locator on Natural Earth's 50m relief, for a terrain map whose locator
+should show the ground too; it is credited on the source line.
 Under the sketch and ink packs an area layer's fill is hatched; `symbol: {hatch: false}` keeps it solid (a wharf's deck over the water) (5.16.0).
 Units (5.17.0): a line layer's `symbol.width` is in mm; an area layer's edge `symbol.stroke_width` is in points (1 pt = 0.353 mm), so 1.4 is a
 0.5 mm pen line (MAP-SPEC-015 says when a value reads as mm written in points). A point layer's `symbol.size` (5.21.4) is the symbol's

@@ -243,19 +243,27 @@ def check_template(t: dict, name: str) -> dict:
 
 
 FOOTER_FIT_PAD_MM = 1.0          # room kept under the last footer line when the footer is fitted to its notes
+MAX_FOOTER_LOSS = 0.08           # 5.25.15: the most of its height the map gives a footer whose notes do not fit
 MAX_FOOTER_GROWTH = 0.18         # the map region grows by at most this share of its height: the plan's raster and context windows are padded
                                  # by a tenth of the window on each side (map_plan.plan_visible_pad), so the grown frame stays inside them
 
 
-def fit_footer(tpl: dict, need_mm: float) -> float:
+def fit_footer(tpl: dict, need_mm: float, room_mm: float | None = None) -> float:
     """`footer_fit: true` templates (M16): the footer band shrinks to what its notes need (at least `footer_min_mm`), and the map region,
-    with `map_full`, grows down into the room it frees. Changes `tpl` in place; returns the millimetres the map grew (0 when nothing moved)."""
+    with `map_full`, grows down into the room it frees. Changes `tpl` in place; returns the millimetres the map grew (0 when nothing moved,
+    negative when the map gave the notes room). `room_mm` is a height the notes are given whatever they need (a video, whose map frame may
+    not move when a stop adds a credit)."""
     if not tpl.get("footer_fit"):
         return 0.0
     ft, mp_ = tpl["footer"], tpl["map"]
+    need_mm = max(float(need_mm), float(room_mm or 0.0))
     want = max(float(tpl.get("footer_min_mm", 0.0)), float(need_mm) + FOOTER_FIT_PAD_MM)
     grow = min(float(ft["h"]) - want, float(mp_["h"]) * MAX_FOOTER_GROWTH)
-    if grow <= 0.5:
+    if float(need_mm) > float(ft["h"]) + 0.2:
+        # 5.25.15 (run 22, item 64): five required credits needed 26 mm on a slide whose footer holds 21 mm, and the video stopped; the map
+        # gives up to MAX_FOOTER_LOSS of its height before the notes are refused
+        grow = max(grow, -float(mp_["h"]) * MAX_FOOTER_LOSS)
+    elif grow <= 0.5:
         return 0.0
     grow = round(grow, 2)
     tpl["footer"] = {**ft, "y": float(ft["y"]) + grow, "h": float(ft["h"]) - grow}

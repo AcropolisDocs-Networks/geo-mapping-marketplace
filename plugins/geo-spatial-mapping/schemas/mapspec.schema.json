@@ -2679,6 +2679,10 @@
                 "type": "string",
                 "description": "the unit added to the legend title (people per km², dBm)"
               },
+              "sea": {
+                "type": "boolean",
+                "description": "5.25.15: ramp hypsometric: false says the grid is a land elevation model: ground under sea level is drawn as the lowest land class, never as sea (default true)"
+              },
               "from_land": {
                 "type": "boolean",
                 "description": "ramp sequential: the continuous ramp starts at the land colour so low values fade into the ground (default true)"
@@ -2907,7 +2911,7 @@
             "description": "{name: brand_sequential | brand_diverging | brand_categorical | brand_neutral, anchor, reverse} or one of the names"
           },
           "popup": {
-            "description": "a web page's popup for the layer"
+            "description": "a web page's popup for the layer: false for none, or {title: a column, fields: [columns, or {field, label}], labels: {column: words}}"
           },
           "popup_fields": {
             "description": "the fields a web page's popup shows"
@@ -3288,7 +3292,7 @@
         },
         "source": {
           "type": "string",
-          "description": "auto (by coverage: USGS 3DEP in the United States, the national bare-earth model in Canada (canada-mrdem), France (ign-rge-alti), Flanders (flanders-dhmv), Sweden (lantmateriet, with your free Geotorget login), Australia (ga-lidar-5m) and Japan (gsi-japan), ArcticDEM and REMA at the poles, the Copernicus DEM GLO-30 elsewhere, Terrarium last), any of those names, flanders-lidar (the DHMV II point cloud gridded at 1 m, named only), usgs-lidar (5.20.0: a USGS 3DEP point cloud from the public EPT bucket, gridded to bare earth, named only), or the path of a DEM GeoTIFF or a LAS or LAZ point cloud (gridded to bare earth; nothing is fetched)"
+          "description": "auto (by coverage: USGS 3DEP in the United States, the national bare-earth model in Canada (canada-mrdem), France (ign-rge-alti), Flanders (flanders-dhmv), Sweden (lantmateriet, with your free Geotorget login), Australia (ga-lidar-5m) and Japan (gsi-japan), ArcticDEM and REMA at the poles, the Copernicus DEM GLO-30 elsewhere, Terrarium last), any of those names, flanders-lidar (the DHMV II point cloud gridded at 1 m, named only), usgs-lidar (5.20.0: a USGS 3DEP point cloud from the public EPT bucket, gridded to bare earth, named only), os-terrain-50 (5.25.15: Ordnance Survey's 50 m model of Great Britain, a 162 MB download on first use, named only), or the path of a DEM GeoTIFF or a LAS or LAZ point cloud (gridded to bare earth; nothing is fetched)"
         },
         "crs": {
           "type": "string",
@@ -3592,7 +3596,16 @@
             "highlight": {},
             "max_zoom_out": {},
             "names": {},
-            "place": {}
+            "place": {},
+            "relief": {
+              "description": "5.25.15: Natural Earth's 50m relief picture under the locator's outlines, cut to the land: shaded (tinted with the brand's land colour; true is shaded) or hypsometric (Natural Earth's own colours)",
+              "enum": [
+                true,
+                false,
+                "shaded",
+                "hypsometric"
+              ]
+            }
           }
         },
         "logo": {
@@ -3636,6 +3649,7 @@
             "reason": {},
             "also_layers": {},
             "also_entries": {},
+            "room_mm": {},
             "label": {}
           }
         },

@@ -1,6 +1,6 @@
 id: ref.boundary-derived.us.cbrs-pal.fcc
 type: boundary-derived
-rev: 2
+rev: 3
 status: active
 title: FCC CBRS Priority Access Licenses (Auction 105) by county
 summary: Winning bidders and PAL block counts per county from Auction 105 (3.5 GHz CBRS), as a table to join to county polygons for a licence-holding map.
@@ -51,7 +51,9 @@ join:
   type: string
   width: 5
   note: 'Derived at fetch from the licence id (PL-D01001-P1: county FIPS 01001, characters 5 to 9), since the file''s own county column is the auction''s
-    code (AL-001). Up to 7 PAL blocks per county; join to ref.boundary.us.county.cb on GEOID.'
+    code (AL-001). Up to 7 PAL blocks per county; join to ref.boundary.us.county.cb on GEOID.
+    Connecticut: the auction used its eight counties (FIPS 09001 to 09015); Census county files from 2022 on hold its nine planning regions instead
+    (09110 to 09190), so join Connecticut to a 2021 or earlier county file.'
 crs: EPSG:4269
 delivery:
   mode: fetch
@@ -107,3 +109,6 @@ maintenance:
     date: '2026-11-15'
     note: 'Active (1.17.0): the static file answers at its /download address (results_by_license.zip, 153 KB, SHA-256 recorded): 20,625 licences, 3,220
       counties, 228 bidders. The join note corrected: the file has no FIPS column; county_fips is derived from the licence id (delivery.derive, new).'
+  - rev: 3
+    date: '2026-12-22'
+    note: 'The join note says how Connecticut joins: the auction''s eight counties, not the nine planning regions of Census files from 2022 on.'

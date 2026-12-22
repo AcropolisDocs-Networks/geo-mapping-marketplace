@@ -99,6 +99,9 @@ INFO = {
                    "attribution": "Elevation: USGS 3D Elevation Program (3DEP) lidar point cloud, public domain, read from the usgs-lidar-public EPT bucket."},
     "lantmateriet": {"entry": "ref.terrain.se.dem.lantmateriet-mhm", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
                      "attribution": "Elevation: Markhöjdmodell, © Lantmäteriet, CC BY 4.0."},
+    # 5.25.15 (run 22, item 64): OS Terrain 50, one national GeoTIFF built once from the OS Downloads zip (os_terrain.py); named only
+    "os-terrain-50": {"entry": "ref.terrain.uk.dem.os-terrain-50", "native_m": 50, "surface": "bare earth (DTM)", "license": "attribution",
+                      "attribution": "Contains OS data © Crown copyright and database right 2026 (Open Government Licence v3.0)."},
     "opentopography": {"entry": "ref.terrain.world.dem.opentopography", "native_m": 30, "surface": "per dataset (COP30: surface model; SRTMGL1, NASADEM: radar ground)",
                        "license": "attribution", "attribution": "Elevation data via OpenTopography; dataset credit per the source (SRTM: NASA/USGS; Copernicus DEM: ESA)."},
     "nasadem": {"entry": "ref.terrain.world.dem.nasadem", "native_m": 30, "surface": "radar ground (SRTM; tall canopy and dense buildings partly in it)", "license": "public-domain",
@@ -505,6 +508,9 @@ def fetch(src: str, bounds, res_m: float, out: Path, *, http=None, opener=None) 
         return fetch_usgs_lidar(bounds, res_m, out, http=http)
     if src == "lantmateriet":
         return fetch_lantmateriet(bounds, res_m, out, http=http)
+    if src == "os-terrain-50":
+        import os_terrain
+        return os_terrain.fetch(bounds, res_m, out, http=http)
     if src == "nasadem":
         return fetch_nasadem(bounds, res_m, out, http=http)
     if src == "opentopography":

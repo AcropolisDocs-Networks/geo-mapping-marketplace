@@ -609,6 +609,10 @@ def main(argv=None) -> int:
         if type(ex).__name__ in ("Refused", "PlanError"):      # 5.0.1: a plan that cannot be made is said in one line, never a traceback
             print(f"ground_detail: {ex}", file=sys.stderr)
             return getattr(ex, "code", None) or gc.EXIT_REFUSED
+        if type(ex).__name__ in ("FetchError", "ServiceError", "Refusal"):     # 5.25.15 (run 22): a host that refuses or does not answer, said in one line
+            print(f"ground_detail: {ex}", file=sys.stderr)
+            code = getattr(ex, "code", None)
+            return code if isinstance(code, int) and 0 < code < 10 else gc.EXIT_SERVICE
         raise
 
 

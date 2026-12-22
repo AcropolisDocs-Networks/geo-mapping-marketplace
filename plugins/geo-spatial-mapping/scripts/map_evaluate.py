@@ -1036,7 +1036,7 @@ def frames_for(o: dict, dest: Path) -> tuple[list[dict], list[dict]]:
                                                         f"{main.stem}.views folder back beside the page")]
         try:
             with sync_playwright() as pw:
-                b = pw.chromium.launch()
+                b = gc.launch_chromium(pw)
                 for name, w, h in WEB_SIZES:
                     pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
                     pg.goto(main.resolve().as_uri(), wait_until="load", timeout=60000)

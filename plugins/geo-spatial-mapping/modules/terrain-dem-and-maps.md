@@ -29,6 +29,9 @@ python3 "$GMAP_ROOT/scripts/terrain.py" los --dem dem.tif --a=-71.627,-33.045 --
   free Geotorget login: `/geo-spatial-mapping:map-credentials add lantmateriet --kind basic --host dl1.lantmateriet.se`; without it the map says what the login
   would add and uses the next source), Australia `ga-lidar-5m` (the populated coast; the rest from the next source), Japan `gsi-japan`
   (10 m tiles). At the poles `arcticdem` and `rema` (32 m surface models). Each is credited for you; `auto` picks them by coverage.
+- **Great Britain by name**: `os-terrain-50` (OS Terrain 50, bare earth, 50 m). Its first use downloads one 162 MB zip from the OS Downloads
+  API (keyless) and builds a national GeoTIFF in the cache, so `auto` never picks it. The cloud workspace may not reach api.os.uk: run
+  `os_terrain.py build ZIP OUT.tif` on a computer that can and name the file.
 - **Bathymetry**: `terrain: {bathymetry: gebco}` fills the water cells from the GEBCO 2026 grid (450 m) so the sea floor is shaded; GEBCO is
   never used for land.
 - **The person's own DEM** (a GeoTIFF from a propagation tool, a lidar tile): pass it as `--dem` and skip `fetch`. Any CRS works; `raster_io.open_info` says what it is. Nothing is fetched and the record says so.

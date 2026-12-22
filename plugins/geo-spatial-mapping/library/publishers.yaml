@@ -63,6 +63,7 @@ publishers:
       - {match: "BDC", product: "Broadband Data Collection"}
       - {match: "ULS", product: "ULS"}
       - {match: "ASR", product: "Antenna Structure Registration"}
+      - {match: "Auction 105", product: "Auction 105"}          # 5.25.15: the CBRS priority access licenses
   - name: NOAA
     match: ["NOAA", "National Weather Service", "National Oceanic"]
     products:

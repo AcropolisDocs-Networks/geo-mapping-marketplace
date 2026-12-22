@@ -458,11 +458,16 @@ def grid_turn_deg(crs: str, lon: float, lat: float) -> float | None:
         return None
 
 
-def _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width):
+def _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width, country=None):
     """(crs, name, why, equal_area, epsg, alternatives) for the country's preset or Europe's, or None (1.5.0, R3-CRS)."""
     try:
         import geo_locale as gl
         isos = gl.countries_in((minx, miny, maxx, maxy))
+        if country and len(isos) > 1:
+            pre0 = gl.national_crs(country, "thematic" if equal_wanted else "reference", cx)
+            turn0 = grid_turn_deg(pre0["crs"], cx, (miny + maxy) / 2) if pre0 else None
+            if turn0 is not None and abs(turn0) <= MAX_NATIONAL_TURN_DEG:
+                isos = [str(country).upper()]
     except Exception:  # noqa: BLE001 - without the bundled table the generic rules apply
         return None
     if not isos:
@@ -628,10 +633,12 @@ def polar_choice(pole: int, equal_wanted: bool, lat_edge: float) -> dict:
 
 
 def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, area_stat: bool | None = None, prefer: str | None = None,
-                   legacy: bool = False) -> dict:
+                   legacy: bool = False, country: str | None = None) -> dict:
     """Pick a display CRS for an extent (a GeoDataFrame or a WGS84 bbox minx, miny, maxx, maxy).
 
     legacy=True (the classic look, which draws what 0.16 drew) keeps the 2.3.0 rule: a UTM zone up to LOCAL_SPAN_DEG wide.
+    country (5.25.15): the ISO code when the map's region lies in one country: its national grid is chosen though the frame's corners reach
+    its neighbours (a map of Great Britain drew on Europe's LAEA for the corners of France and Ireland).
     purpose: 'thematic' (values per area; equal-area), 'reference' (locations; conformal is fine), 'world', 'engineering' (0.15.0: a local US
     map in the State Plane zone that holds it). prefer='state_plane' (MapSpec crs.prefer) asks for the same on any purpose.
     Returns {'crs', 'epsg', 'name', 'rationale', 'equal_area', 'antimeridian', 'alternatives'}.
@@ -719,7 +726,7 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
     pref = (prefer or "").strip()
     # 1.5.0: national presets (data/national-crs.yaml) when the window is inside one country that has one; ETRS89-LAEA across Europe
     if not anti and pref.replace("-", "_") in ("", "national") and abs(cy) <= POLAR_LAT:
-        nat = _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width)
+        nat = _national_choice(minx, miny, maxx, maxy, cx, purpose, equal_wanted, width, None if legacy else country)
         if nat:
             return out(*nat)
     # 3.0.0 (G-06): a thematic subject larger than street-to-metro scale gets a centred equal-area projection anywhere, not a UTM zone

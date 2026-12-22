@@ -63,6 +63,7 @@ OVERZOOM_LEVELS = 2             # past a provider's last zoom the page enlarges 
 LARGE_LAYER_FEATURES = 2000     # above this many line or polygon features, the page carries only those within the map window plus a margin
 LARGE_LAYER_VERTICES = 100_000  # 5.20.0: above this many vertices a line or area layer is windowed, cut to the window and simplified too
 # 5.20.0: point shapes the page draws as the print does (circle is the default dot). 5.24.0 (audit PAR-20): from the legend's own list
+KEY_SHAPE_D = {"triangle": "M0-5L5 4H-5Z", "cross": "M-1.6-5H1.6V-1.6H5V1.6H1.6V5H-1.6V1.6H-5V-1.6H-1.6Z"}      # 5.25.15: the key's own shapes
 WEB_SHAPES = tuple(x for x in lg.SHAPES if x != "circle")
 SIMPLIFY_DIV = 1500             # large layers are simplified to a tolerance of this fraction of the map's width
 WINDOW_PAD = 0.5                # the margin, as a fraction of the map's width and height on each side
@@ -531,6 +532,11 @@ SAME_NAME_DEG = 0.12            # a place name is left out of the page when a da
 
 def data_label_points(plan) -> list:
     """(name key, lon, lat) of every feature the MapSpec's labels name, so the page's place names leave out a name the data already says."""
+    return [(k, p.x, p.y) for k, p, _g in _data_label_places(plan)]
+
+
+def _data_label_places(plan) -> list:
+    """(name key, a point of the feature, its shape when it is an area)."""
     import map_render as mr
     out = []
     for lb in plan.spec.get("labels") or []:
@@ -540,10 +546,26 @@ def data_label_points(plan) -> list:
             continue
         g = to_wgs84(l.gdf)
         pts = g.geometry.representative_point()
-        for v, p in zip(g[fld].tolist(), pts):
+        for v, p, shp in zip(g[fld].tolist(), pts, g.geometry):
             if v is not None and v == v and p is not None and not p.is_empty:
-                out.append((mr.name_key(v), p.x, p.y))
+                out.append((mr.name_key(v), p, shp if shp.geom_type in ("Polygon", "MultiPolygon") else None))
     return out
+
+
+def _said_by_data(places: list, name: str, x: float, y: float) -> bool:
+    """A data label close by, or of the area the place lies in, already says this name."""
+    import map_render as mr
+    import shapely
+    key = mr.name_key(name)
+    near = any(mr.says_place(k, key) and abs(p.x - x) < SAME_NAME_DEG and abs(p.y - y) < SAME_NAME_DEG for k, p, _g in places)
+    return near or named_by_its_area(places, key, shapely.Point(x, y))
+
+
+def named_by_its_area(places: list, key: str, pt) -> bool:
+    """5.25.15 (run 22, item 66): a town inside a labelled area of its own name is said by that label. Mesa's dot lay further than
+    SAME_NAME_DEG from the point of the Mesa district, so the page read Mesa twice."""
+    import map_render as mr
+    return any(shp is not None and mr.says_place(k, key) and shp.intersects(pt) for k, _p, shp in places)
 
 
 def _hood_names(plan, win, fit: int, max_zoom: int, feats: list, feat) -> dict:
@@ -657,8 +679,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             web_names, _alt, _left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())
         except Exception:  # noqa: BLE001 - the plain names
             web_names = list(sel["name"].astype(str))
-        said = data_label_points(plan)
-        import map_render as mr_
+        said_at = _data_label_places(plan)
         for i in range(len(sel)):
             g = sel.geometry.iloc[i]
             tr = str(sel["_tier"].iloc[i])
@@ -675,8 +696,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             if not nm.isascii():                             # which Inter range files the page carries beside Latin
                 from fontTools import unicodedata as ud2_
                 plan.web_name_scripts = set(getattr(plan, "web_name_scripts", ())) | ({ud2_.script(ch) for ch in nm} & set(INTER_SCRIPT_FACES))
-            pk = mr_.name_key(nm)
-            if any(mr_.says_place(k, pk) and abs(lx - g.x) < SAME_NAME_DEG and abs(ly - g.y) < SAME_NAME_DEG for k, lx, ly in said):
+            if _said_by_data(said_at, nm, g.x, g.y):
                 stats["same_as_label"] = stats.get("same_as_label", 0) + 1       # 1.14.0: a data label already says it
                 continue
             feats.append(feat(g.x, g.y, nm, tr, mz, sel["_prio"].iloc[i], "place"))
@@ -686,6 +706,11 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
         # Earth's places stop at the larger towns): GeoNames' towns in the window, when its file is here, each from a zoom by its population
         have = {mr.name_key(f["properties"]["name"]) for f in feats if f["properties"]["kind"] == "place"}
         towns, tentry, why = local_towns(win, have)
+        said_at = _data_label_places(plan)                # 5.25.15 (run 22, item 66): GeoNames' towns too leave out a name the data says
+        n_t = len(towns)
+        towns = [w_ for w_ in towns if not _said_by_data(said_at, w_[2], w_[0], w_[1])]
+        if n_t > len(towns):
+            stats["same_as_label"] = stats.get("same_as_label", 0) + n_t - len(towns)
         for x, y, nm, pop in towns:
             mz = min(max_zoom, fit + (0 if pop >= 100_000 else 1 if pop >= 20_000 else 2 if pop >= 5_000 else 3))
             feats.append(feat(x, y, nm, "town" if pop >= 10_000 else "village", mz, min(pop, 5e5) / 10.0, "place"))
@@ -891,6 +916,17 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
         gdf, e = mp.load_ref_layer(ref)
         gdf = to_wgs84(gdf)
         feats = []
+        if name == "countries":
+            coast = gdf
+        elif name == "states" and res == "50m":
+            # 5.25.15 (run 22, item 65): the Census 1:20m states hold Pamlico Sound and the Atchafalaya's bay as land, so white patches stood
+            # beside the shaded markets; the states end at the countries' coast
+            try:
+                import shapely as _sh
+                land_ = _sh.union_all(_sh.make_valid(coast[coast.intersects(_sh.box(-180, 15, -60, 72))].geometry.values))
+                gdf = gdf.assign(geometry=[_areas(_sh.intersection(_sh.make_valid(g), land_)) if g is not None else None for g in gdf.geometry])
+            except Exception:  # noqa: BLE001 - the states as they come
+                pass
         for g in gdf.geometry:
             if g is None or g.is_empty:
                 continue
@@ -918,7 +954,7 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
         # 1.14.0: the print map's detailed land and water on the page too, at full strength past the zoom where the
         # bundled outlines fade, and their sources in the credits; 1.13 drew only the 1:10m background, so a sound read as land and
         # (where it faded) land as water
-        for name, geom, colour in (("ground-land", ground["land"], t["land"]), ("ground-water", ground["water"], t["water"])):
+        for name, geom, colour in (("ground-sea", ground.get("sea"), t["water"]), ("ground-land", ground["land"], t["land"]), ("ground-water", ground["water"], t["water"])):
             if geom is None:
                 continue
             m = mapping(geom)
@@ -984,7 +1020,13 @@ def detailed_ground(plan) -> dict | None:
         kb = round(sum(len(json.dumps(round_coords(mapping_of(g)["coordinates"], 5))) for g in (ls, ws) if g is not None) / 1024)
         if kb <= GROUND_PAGE_MAX_KB:
             import math
-            return {"land": ls, "water": ws, "provider": prov or "detailed", "kb": kb, "tol_m": tol * 111_320 * math.cos(math.radians(lat)),
+            sea = None
+            if ls is not None and str(prov or "").startswith("global-"):
+                # 5.25.15 (run 22, item 64): the background's coarse land showed through where the detailed coast has a firth narrower than it
+                # draws (the Beauly Firth, Loch Alsh): inside the detailed window what is not land is sea
+                here = shapely.intersection(clip, box(*mp.detail_window(plan)))
+                sea = _areas(shapely.make_valid(shapely.difference(here, shapely.make_valid(ls))))
+            return {"land": ls, "water": ws, "sea": sea, "provider": prov or "detailed", "kb": kb, "tol_m": tol * 111_320 * math.cos(math.radians(lat)),
                     "entries": [land.get("entry"), (water or {}).get("entry")]}
         tol *= 2
     plan.notes.append("ground on the page: the detailed land and water are too large to carry even simplified; the page draws the bundled ground")
@@ -1238,6 +1280,10 @@ def swatch_html(block: dict, item: dict) -> str:
         w_ = max(16, round(float(item.get("size_mm", 6)) * PX_PER_MM))
         return (f'<svg class="gm-pt-svg" width="{w_}" height="10" viewBox="0 0 {w_} 10" aria-hidden="true"><path d="'
                 f'{vector_field.arrow_path(w_ / 2, 5, w_ - 2, 90.0, width=2.0)}" fill="{item["fill"]}"/></svg>')
+    if shape in ("triangle", "cross"):           # 5.25.15 (run 22, item 64): summits drawn as triangles were keyed by a square
+        return (f'<svg class="gm-pt-svg" width="{max(14, d + 2)}" height="{max(14, d + 2)}" viewBox="-6 -6 12 12" aria-hidden="true">'
+                f'<path paint-order="stroke" d="{KEY_SHAPE_D[shape]}" fill="{item["fill"]}" stroke="{item.get("stroke", item["fill"])}" '
+                f'stroke-width="0.8" stroke-linejoin="round" opacity="{float(item.get("opacity", 1.0)):g}"/></svg>')
     rad = "50%" if shape == "circle" else "0"
     rot = "transform:rotate(45deg);" if shape == "diamond" else ""
     op = f"opacity:{float(item['opacity']):g};" if float(item.get("opacity", 1.0)) < 1 else ""      # 5.22.0: a highlight's dimmed rest
@@ -1277,10 +1323,13 @@ def key_swatch_html(block: dict, item: dict) -> str:
     label, is dimmed, as print does."""
     sw = swatch_html(block, item)
     kop = float(block.get("key_opacity", 1.0) or 1.0)
+    if item.get("shape") in KEY_SHAPE_D:         # 5.25.15 (run 22, item 64): the page draws these shapes solid, so their key is solid too
+        kop = 1.0
     return f'<span class="gm-kdim" style="opacity:{kop:g}">{sw}</span>' if kop < 1 else sw
 
 
 MINIKEY_ITEMS = 6
+MINIKEY_CLASSES = 9              # 5.25.15: a classed key of up to this many classes is shown whole
 PHONE_LABEL_MAX_FEATURES = 300
 
 
@@ -1302,7 +1351,8 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
     map showed dots and hexagons with no key at all (MEDIUM-2 = 2 on every read). The data keys are repeated small in the map's corner,
     shown only on a phone while the sheet is at its peek; it goes when the sheet is raised (the full legend is then in view).
     5.25.11 (run 17, item 51 issue bn): every data layer's key, not the first one's alone (the comparison layer had no key on the phone);
-    at most MINIKEY_ITEMS rows in all, the rest counted as more in the Legend."""
+    at most MINIKEY_ITEMS rows in all, the rest counted as more in the Legend. 5.25.15 (run 22, item 64): the first block's classes are never
+    cut (up to MINIKEY_CLASSES): the two highest elevation classes, the map's subject, were the ones left out."""
     keyed = []
     for b in blocks or []:
         if not isinstance(b, dict) or b.get("kind") not in ("classes", "categories", "polygons", "points", "lines"):
@@ -1313,6 +1363,8 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
     if not keyed:
         return ""
     budget = max(MINIKEY_ITEMS, len(keyed))
+    if keyed[0][0].get("kind") == "classes" and len(keyed[0][1]) <= MINIKEY_CLASSES:
+        budget = max(budget, len(keyed[0][1]) + len(keyed) - 1)
     parts, left = [], budget
     for k_, (b, items) in enumerate(keyed):
         share = max(1, left - (len(keyed) - k_ - 1))        # every later block keeps at least one row
@@ -1331,10 +1383,13 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
         if one and cnt:
             rows = rows.replace("</span></li>", f"</span>{cnt}</li>", 1)
         ttl = f'<p class="gm-mk-t">{esc(_mk_label(str(b.get("title")), MINIKEY_TITLE_MAX))}{cnt}</p>' if b.get("title") and not one else ""
+        if str(b.get("note") or "").startswith(ZOOM_NOTE) and one:      # 5.25.15: the phone's small key says it too
+            rows = rows.replace("</span></li>", " (zoom in)</span></li>", 1)
         parts.append(f"{ttl}<ul>{rows}</ul>")
     return f'<div class="gm-minikey" aria-hidden="true">{"".join(parts)}</div>\n'
 
 
+ZOOM_NOTE = "Shown when you zoom in."
 COMPARE_WORDS = re.compile(r"\b(while|whereas|than|compared?|comparison|versus|vs\.?|against|outnumber\w*|twice|half as)\b", re.I)
 
 
@@ -1455,7 +1510,11 @@ def layer_style(plan, l) -> tuple[dict, dict]:
     elif l.role == "proportional":
         fill_op = lg.PROPORTIONAL_OPACITY * grp      # audit PAR-04: sized symbols at the print map's strength (the page drew them stronger)
     else:
+        # 5.25.15 (run 22, item 64): a triangle or a cross is read by its form and colour, so it is drawn solid: over dark relief the
+        # see-through fill went slate and no longer matched the key
         fill_op = min(POINT_OPACITY, grp)
+        if (l.symbol or {}).get("shape") in KEY_SHAPE_D and "opacity" not in (l.symbol or {}):
+            fill_op = 1.0
     s = {"fill": l.fill or t["land"], "fillOpacity": round(fill_op, 2),
          "stroke": (l.fill or t["land"]) if no_stroke else (l.stroke or t["frame"]), "weight": 0 if no_stroke else px_w,
          "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * PX_PER_PT * 0.9, 1)),
@@ -1522,6 +1581,38 @@ def _layer_credit(l) -> str | None:
 def source_note_lines(plan) -> list[str]:
     import credits                       # 5.24.0 (audit PAR-09): the one detailed writer, as the letter footer (map_render.source_lines)
     return credits.detailed(plan)
+
+
+DATA_SOURCE_MAX = 180
+
+
+def data_source_line(plan) -> str:
+    """5.25.15 (run 22, items 65 and 66): "Data: U.S. Census Bureau, ACS 2020-2024 ..." under the page's keys for the data layers whose licence
+    asks for no credit on the map. The corner holds the required credits alone, so a page of Census figures showed GeoNames there and
+    readers found no source or year for the figures without opening About."""
+    import credits
+    import provenance as pv
+    told = []
+    for l in plan.layers:
+        p = l.provenance or {}
+        lic = str(p.get("license") or ((l.entry or {}).get("license") or {}).get("class") or "").strip().lower().replace(" ", "-")
+        if l.role == "context" or not pv.credited(l) or not (lic.startswith("public-domain") or lic.startswith("cc0")):
+            continue
+        s = str(pv.withheld(p.get("source")) or "").strip().rstrip(".")
+        s = pv.source_item(s, p.get("vintage")) if s else ((credits.layer_item(l, "data") or credits.Item(org="")).org)
+        if s and s not in told and not any(_is_said(s, x) for x in told):
+            told.append(s)
+    if not told:
+        return ""
+    line = "Data: " + "; ".join(told)
+    if len(line) > DATA_SOURCE_MAX:
+        cut = line[:DATA_SOURCE_MAX]
+        line = cut[:max(cut.rfind(";"), cut.rfind(","), 60)] + ", and others in About"
+    return line + "." + (" Survey estimates with margins of error." if pv.acs_estimate_note(plan) else "")
+
+
+def _is_said(a: str, b: str) -> bool:
+    return a.lower() in b.lower()
 
 
 def missing_credit_lines(defs: list[dict], lines: list[str]) -> list[str]:
@@ -1970,9 +2061,22 @@ def export_legend(blocks: list[dict]) -> list[dict]:
     return out
 
 
+def area_label_point(g):
+    """Where an area's one label sits: the centre of its largest part when that lies well inside it, else the part's most inner point."""
+    from shapely.ops import polylabel
+    big = max(getattr(g, "geoms", [g]), key=lambda x: x.area)
+    c = big.centroid
+    r = (big.area / 3.1416) ** 0.5
+    if big.contains(c) and big.boundary.distance(c) >= 0.35 * r:
+        return c
+    try:
+        return polylabel(big, tolerance=max(r / 50, 1e-9))
+    except Exception:  # noqa: BLE001 - a part that polylabel cannot read keeps a point on it
+        return big.point_on_surface()
+
+
 def label_point_collection(col: dict, field: str) -> dict:
     """One point a feature that has a label: inside the feature's largest part (5.25.13, issue 60-27)."""
-    import shapely
     from shapely.geometry import shape
     out = []
     for f in col.get("features") or []:
@@ -1985,10 +2089,9 @@ def label_point_collection(col: dict, field: str) -> dict:
             continue
         if g.is_empty:
             continue
-        parts = list(getattr(g, "geoms", [g]))
-        big = max(parts, key=lambda x: x.area)
-        p = shapely.point_on_surface(big)
-        out.append({"type": "Feature", "properties": {field: v}, "geometry": {"type": "Point", "coordinates": [round(p.x, 5), round(p.y, 5)]}})
+        p = area_label_point(g)
+        out.append({"type": "Feature", "properties": {field: v, **({"_c": c} if (c := f["properties"].get("_c")) else {})},
+                    "geometry": {"type": "Point", "coordinates": [round(p.x, 5), round(p.y, 5)]}})
     return {"type": "FeatureCollection", "features": out}
 
 
@@ -2074,12 +2177,14 @@ body{overflow:hidden}
 .gm-name-water .gm-name-text,.gm-name-admin .gm-name-text{left:auto;top:auto;transform:translate(-50%,-50%)}
 .gm-name-water .gm-name-text{color:@@water_label@@;font-style:oblique 12deg}
 .gm-name-admin .gm-name-text{color:@@admin_label@@;font-weight:500;text-transform:uppercase;letter-spacing:.16em}
+.gm-name-on .gm-name-text{color:@@label@@}
 .gm-hidden{visibility:hidden!important}
 .leaflet-tooltip.gm-elev{background:none;border:0;box-shadow:none;padding:0;font-family:Inter,system-ui,sans-serif;font-size:10px;color:@@label@@;text-shadow:0 0 2px @@land@@,0 0 2px @@land@@}
 .leaflet-tooltip.gm-elev::before{display:none}
 .leaflet-tooltip.gm-flabel{background:none;border:0;box-shadow:none;padding:0 0 0 2px;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:600;color:@@label@@;
   text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@;pointer-events:none}
 .leaflet-tooltip.gm-flabel::before{display:none}
+.leaflet-tooltip.gm-flabel-lt{color:@@background@@;text-shadow:0 0 2px @@label@@,0 0 3px @@label@@}
 .gm-popup dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
 .gm-popup dt{font-weight:600}.gm-live-info dt{text-transform:capitalize}.gm-popup dd{margin:0;font-variant-numeric:tabular-nums}
 .leaflet-container{background:@@water@@;color:@@label@@;font-family:Inter,system-ui,sans-serif}
@@ -2722,7 +2827,8 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         findings.append({"id": "MAP-LOC-003", "severity": "WARN", "message": f"place names in {', '.join(sc_)} are given in English on the web page: "
                          "its label glyphs cover Latin, Greek and Cyrillic (the print map outlines the others in their Noto face)", "detail": {"scripts": sc_}})
     if names_on:
-        collections[NAMES_ID] = names_col
+        collections[NAMES_ID] = names_on_fills(names_col, [collections.get(l.id) for l in plan.layers if l.kind == "polygon"],
+                                               mr.admin_label_color(plan.tokens)[0], plan.tokens)
         notes.append(f"{names_stats['places']} place names, {names_stats['water']} water names, {names_stats['admin']} admin names on the page, shown by zoom"
                      + (f" (capped at {names_stats['capped']})" if names_stats.get("capped") else ""))
     if names_on and names_stats.get("towns_entry"):    # 5.20.0: GeoNames' towns on a local page, credited with the background
@@ -2734,6 +2840,10 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         notes.append(names_stats.pop("towns_note"))
     feature_labels = [{"layer": l.id, "field": label_by_layer[l.id]} for l in plan.layers
                       if l.kind in ("point", "polygon") and label_by_layer.get(l.id) and label_by_layer[l.id] in l.gdf.columns]
+    if engine != "maplibre":                              # 5.25.15 (run 22, item 66): the Leaflet page reads the ink on the area itself
+        for fl in feature_labels:
+            if any(l.id == fl["layer"] and l.kind == "polygon" for l in plan.layers) and collections.get(fl["layer"]):
+                label_inks(collections[fl["layer"]], plan.tokens, fl["field"])
     if engine == "maplibre" and feature_labels:
         # 5.25.11 (run 18, issue 54-20): two peaks were shown with no name and nothing said why; the key says how names give way
         fl_ids = {fl["layer"] for fl in feature_labels}
@@ -2937,7 +3047,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
             d_ = next((x for x in defs if x.get("id") == fl["layer"]), None)
             col_ = collections.get(fl["layer"])
             if d_ is not None and d_.get("kind") == "polygon" and fl["layer"] not in tiles and col_ is not None:
-                collections[f"{fl['layer']}--lpt"] = label_point_collection(col_, fl["field"])
+                collections[f"{fl['layer']}--lpt"] = label_inks(label_point_collection(col_, fl["field"]), t)
         st = wml.style(t=t, bdefs=bdefs, bundled_attr=bundled_attr, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
                        admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=bundled_detail_zoom(plan))
@@ -3007,6 +3117,49 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                                  + "A circle with a number is a group of nearby points; zoom in or click it to see them." + mix}
             notes.append(f"layer '{d['id']}': its {len(col['features']):,} points are clustered on the page (Leaflet.markercluster)")
     return clusters, feature_labels, findings, flat_profiles, label_zoom, ml, names_on, names_stats, notes, p3, search_idx, search_packed, tiles
+
+
+def label_inks(col: dict, t: dict, place: str | None = None) -> dict:
+    """5.25.15 (run 22, item 66): an area's label on the page takes the ink that reads on its own class, as in print (`_ink` 1: the light
+    ink); dark names on the darkest districts read only by their halo. `place`: the label field of areas whose features also carry the
+    point their label sits at (`_lp`, for the Leaflet page)."""
+    import classify as cf
+    from shapely.geometry import shape
+    for f in col.get("features") or []:
+        c = (f.get("properties") or {}).get("_c")
+        if c and cf.text_on(c, t["label"], t["background"]) != t["label"]:
+            f["properties"]["_ink"] = 1
+        if place and str((f.get("properties") or {}).get(place) or "").strip() and "Polygon" in str((f.get("geometry") or {}).get("type")):
+            q = area_label_point(shape(f["geometry"]))
+            f["properties"]["_lp"] = [round(q.x, 5), round(q.y, 5)]
+    return col
+
+
+def names_on_fills(names: dict, cols: list, muted: str, t: dict) -> dict:
+    """5.25.15 (run 22, item 65): a state's name in its muted grey could not be read over the darker classes of a page's areas; a name whose
+    point falls on a class that grey does not stand out from (under 3:1) is marked `on`, and is drawn in the towns' label ink, as in print."""
+    from shapely.geometry import Point, shape
+    from shapely.strtree import STRtree
+    adm = [f for f in (names or {}).get("features") or [] if (f.get("properties") or {}).get("tier") == "admin"]
+    if not adm:
+        return names
+    dark = [shape(f["geometry"]) for c in cols for f in (c or {}).get("features") or []
+            if (f.get("properties") or {}).get("_c") and "Polygon" in str((f.get("geometry") or {}).get("type"))
+            and contrast(muted, f["properties"]["_c"]) < 3.0]
+    if not dark:
+        return names
+    tree = STRtree(dark)
+    for f in adm:
+        if len(tree.query(Point(f["geometry"]["coordinates"][:2]), predicate="intersects")):
+            f["properties"]["on"] = 1
+    return names
+
+
+def zoom_note(blocks: list, defs: list, fit: float) -> list:
+    """5.25.15 (run 22, item 65): the key of a layer that is drawn only once the page is zoomed in (zoom_range.min past the opening zoom) says
+    so: readers looked for the site dots the key listed and found none."""
+    late = {d["id"] for d in defs if float((d.get("zoomRange") or {}).get("min") or 0) > float(fit)}
+    return [{**b, "note": ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
 
 
 CLUSTER_PEER_MIN = 30          # 5.25.11 (bm): a point layer this large is clustered when another point layer on the page is
@@ -3215,6 +3368,9 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     if tot:
         legend_inner = tot + legend_inner
         notes.append("the Legend tab opens with each data layer's total, side by side (webmap.totals: false leaves them out)")
+    src_line = data_source_line(plan) if blocks else ""
+    if src_line:
+        legend_inner += f'<p class="gm-note gm-lg-src">{esc(src_line)}</p>'
     legend_title = str((els.get("legend") or {}).get("title") or "").strip()   # 5.24.0 (PS-02, PAR-08): the legend's own title heads the tab, as on print
     if legend_title and blocks:
         legend_inner = f'<h2 class="gm-h gm-lg-title">{esc(legend_title)}</h2>' + legend_inner
@@ -3549,6 +3705,8 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     bbox, bundled_max, engine, engine_why, fit, h, hosts, max_zoom, mb, min_zoom, pad_pct, s3, vector_base, wgs = _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findings, live, live_defs, notes, payload_features, plan, s3, spec, time_cfg, vector_defs, w3, wlv, wml)
 
     clusters, feature_labels, findings, flat_profiles, label_zoom, ml, names_on, names_stats, notes, p3, search_idx, search_packed, tiles = _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, ctl, defs, engine, findings, fit, flat_links, label_by_layer, max_zoom, min_zoom, mr, notes, pfields, plan, s3, search_field, t, tempfile, vector_base, vector_defs, w3, wml)
+
+    blocks[:] = zoom_note(blocks, defs, fit)
 
     # ---- story and KPI panel (M15): the chapters checked against the page's layers, periods and features
     story_cfg, sfs, snotes = ws.plan(cfg["story"], defs, collections, time_cfg, bbox)

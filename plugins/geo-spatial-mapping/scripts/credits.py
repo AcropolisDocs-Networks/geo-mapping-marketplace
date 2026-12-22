@@ -191,6 +191,12 @@ def derived_items(l, kind: str) -> list:
     m = _DERIVED.match(str(p.get("source") or ""))
     parts = [x.strip() for x in re.split(r" and (?=[A-Z0-9©]|drive |walk |bike |transit )", m.group(1))] if m else []
     parts = [x for x in parts if x]
+    if not m and ";" in str(p.get("source") or "") and not p.get("publisher"):
+        # 5.25.15 (run 22, item 65): a step's layer named its sources in one sentence ("FCC Auction 105 results by license; U.S. Census Bureau
+        # counties; Natural Earth") and the footer kept the Census alone; each part is a credit when at least two name a known publisher
+        told = [x.strip() for x in str(p["source"]).split(";") if x.strip()]
+        if len({id(q) for q in (match_publisher(x) for x in told) if q}) >= 2:
+            parts = told
     if len(parts) < 2 or (l.entry or {}).get("id"):
         it = layer_item(l, kind)
         return [it] if it else []
@@ -382,6 +388,15 @@ def context_sources(plan) -> list[str]:
 
 
 def detailed(plan) -> list[str]:
+    """The detailed source lines, with the note that American Community Survey figures are estimates. 5.25.15 (run 22, item 66): the video and
+    the page said it; the letter print's own lines, which never carried the consolidated line's method notes, did not."""
+    import provenance as pv
+    lines = _detailed(plan)
+    n = pv.acs_estimate_note(plan)
+    return lines + [n] if n and not any(n.rstrip(".") in ln for ln in lines) else lines
+
+
+def _detailed(plan) -> list[str]:
     """The detailed source lines (Source / attribution / Basemap / relief / Context, then notices), with every context layer credited as
     the consolidated line credits it: a context layer's source joins the Context line unless a line already says it. 5.24.0 (audit
     PAR-09): the writer the letter footer, the page's Notes and the QGIS layout call, in place of provenance.source_lines."""

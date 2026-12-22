@@ -1,7 +1,7 @@
 id: ref.terrain.uk.dem.os-terrain-50
 type: terrain
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'OS Terrain 50: a 50 m elevation model of Great Britain (Ordnance Survey)'
 summary: 'Heights of Great Britain on a 50 m grid, published as ASCII grid tiles (one a 10 km square) in a zip of zips, with contours as a separate vector product.'
 tags:
@@ -10,7 +10,7 @@ tags:
   domain: [general]
   use_for: [context-basemap]
   avoid_for: [engineering-grade, site-precision]
-  scale: [national, regional]
+  scale: [national, regional, state, metro]
   detail: [detailed]
   audience: [any]
   confidentiality: [public]
@@ -19,15 +19,21 @@ tags:
   license_class: [attribution]
   quality: [authoritative]
 use_when:
-- 'Relief of Great Britain from the national source under the Open Government Licence.'
+- 'Relief of Great Britain from the national source under the Open Government Licence: name it (terrain.source: os-terrain-50).'
 avoid_when:
-- 'Not usable yet: the tiles are not read by the plugin''s relief (draft). Copernicus GLO-30 (ref.terrain.world.dem.copernicus-glo30) covers Great Britain at 30 m and is fetched.'
+- 'Northern Ireland, the Isle of Man or open sea is wanted: the product has no tiles there (the next elevation source fills them).'
+- 'One small window is enough: the first use downloads the whole 162 MB grid; Copernicus GLO-30 (ref.terrain.world.dem.copernicus-glo30) reads a window alone.'
 crs: EPSG:27700
 delivery:
-  mode: user-supplied
-  format: ASCII grid tiles in a zip of zips
+  mode: fetch
+  url_template: https://api.os.uk/downloads/v1/products/Terrain50/downloads?area=GB&format=ASCII+Grid+and+GML+%28Grid%29&redirect
+  format: ASCII grid tiles in a zip of zips (one zip a 10 km square, 200 x 200 cells of 50 m), EPSG:27700
   geometry: raster
   size_mb: 161.7
+  note: 'Read by os_terrain.py: downloaded once into the terrain cache, built into one GeoTIFF of Great Britain, and each map reads its window from that. Named only (terrain.source: os-terrain-50); a zip downloaded in a browser is read the same way (os_terrain.py build ZIP OUT.tif).'
+style:
+  title: Elevation
+  raster: {ramp: hypsometric, sea: false}
 source:
   publisher: Ordnance Survey
   product: OS Terrain 50 (2026-07)
@@ -56,3 +62,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.6). Draft: the Downloads API lists the ASCII grid (161.7 MB) on 2026-11-25; it was not read, so it is not offered.'
+  - rev: 2
+    date: '2026-12-22'
+    note: 'Active (5.25.15, run 22 item 64): the ASCII grid is read by os_terrain.py and is an elevation source by name.'

@@ -156,7 +156,8 @@ def terrain_window(entry_id: str, source: str, bounds_wgs84, *, cache_dir=None, 
     import terrain_fetch as tf
     e = library_entry(entry_id)
     res = window_res_m(bounds_wgs84, max_px or COG_MAX_PX)
-    r = tf.dem_for(bounds_wgs84, res, source, cache_dir if cache_dir is not None else gc.workdir(create=True), http=http, purpose="analysis")
+    r = tf.dem_for(bounds_wgs84, res, source, cache_dir if cache_dir is not None else gc.workdir(create=True), http=http, purpose="analysis",
+                   only=tf.is_national(source))
     if not r.get("ok"):
         raise RasterFetchError("; ".join(f["message"] for f in r.get("findings") or [] if f.get("severity") == "BLOCK") or f"'{entry_id}' could not be read")
     rec = dict(tf.public_record(r["record"]))

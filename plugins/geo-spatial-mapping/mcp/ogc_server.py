@@ -496,7 +496,7 @@ def ref_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool =
 def census_query(op: str = "plan", dataset: str = "acs/acs5", year: int = 2024, group: str = "", variables: str = "", level: str = "tract", within: str = "",
                  moe: bool = False, route: str = "auto", derive: str = "", refresh: bool = False, work_folder: str = "", region: str = "") -> dict:
     """American Community Survey tables by variable. op variables (a group's names and labels), plan (the requests, key=***), or fetch (the table cached as
-    Parquet with a GEOID column). group B28002 or variables=B28002_001E,B28002_004E; level state, county, tract or block group; within state:04.
+    Parquet with a GEOID column). group B28002 or variables=B28002_001E,B28002_004E; level state, county, tract, block group, place, county subdivision, puma, zcta, cbsa, school-unified, school-elementary or school-secondary; within state:04.
     route auto uses the Census API with the person's census key when one is registered, else the keyless table-based Summary File. derive is
     NAME=EXPRESSION;... (variables, numbers, + - * / and brackets) with margins of error carried by the ACS handbook formulas. Returns paths, counts
     and findings, never rows. region= (3.1.0, instead of within): a place or admin codes; one table per US state of the region, the parts outside
@@ -768,7 +768,7 @@ def brand_copy(slug: str, work_folder: str, direction: str = "to_project", repla
         m = gc.build_manifest()
         res = bp.install(src / slug, dest, bl.house_accreditation(m), reserved=tuple(m["brands_bundled"]), replace=bool(replace))
     except bp.PackError as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": str(e).replace("add it again with --replace to update it", "call this again with replace=true to update it")}
     return {"ok": True, "copied": res["slug"], "name": res["name"], "to": res["dir"], "direction": direction}
 
 

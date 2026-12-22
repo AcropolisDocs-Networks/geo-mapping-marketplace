@@ -158,6 +158,29 @@ def fill(tpl: str, values: dict, defaults: dict | None = None, free=()) -> tuple
     return "".join(out), []
 
 
+def one_type(df):
+    """5.25.15 (run 22, item 65): the FCC's comment system sends some ids as numbers and some as text, and the second page of a docket stopped
+    in a pyarrow traceback. A column of mixed kinds is written as text; the missing stay missing, a column of one kind is untouched."""
+    for c in [c for c in df.columns if df[c].dtype == object]:
+        kinds = {("number" if isinstance(v, (int, float)) and not isinstance(v, bool) else type(v).__name__)
+                 for v in df[c] if v is not None and not (isinstance(v, float) and v != v)}
+        if len(kinds) > 1:
+            df[c] = [None if v is None or (isinstance(v, float) and v != v) else (v if isinstance(v, str) else json.dumps(v, default=str)) for v in df[c]]
+    return df
+
+
+def unused_params(entry: dict, r: dict, params: dict | None) -> list[str]:
+    """5.25.15 (run 22, item 65): the parameters given that the request has no place for. ECFS's `limit=100,offset=0` were dropped without a
+    word and the answer said ok with 25 filings."""
+    d = entry.get("delivery") or {}
+    read = dict(d.get("read") or {})
+    read.update((read.get("requests") or {}).get(r["name"]) or {})
+    known = set(slots(r["template"])) | {"query", "bbox"} | set(read.get("free_params") or ()) | set(slots(str(read.get("query") or "")))
+    if read.get("ojp") or r["method"] == "POST" or d.get("protocol") == "graphql":
+        return []
+    return [str(k) for k, v in (params or {}).items() if v not in (None, "") and str(k) not in known]
+
+
 def build(entry: dict, request: str | None, params: dict | None, bbox=None, file: str | None = None) -> dict:
     """The request to send: {name, url, missing, method}. Nothing is sent."""
     d = entry.get("delivery") or {}
@@ -573,6 +596,10 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
     d = e.get("delivery") or {}
     read = dict(d.get("read") or {})
     read.update((read.get("requests") or {}).get(r["name"]) or {})
+    extra = unused_params(e, r, params)
+    if extra:
+        raise RequestError(f"{e['id']} ({r['name']}) has no place for {', '.join(extra)}, so the answer would not follow it; it takes "
+                           + (", ".join(s_ for s_ in slots(r["template"]) if s_ != "key") or "no parameters"), gc.EXIT_USAGE, "MAP-SVC-001")
     folder, stem = out_paths(e, r["name"] + ("-" + re.sub(r"[^A-Za-z0-9]+", "_", file)[:40] if file else ""), r["url"])
     rec_path = folder / f"{stem}.json"
     if rec_path.is_file() and not refresh:
@@ -672,7 +699,7 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
             df, geo, rows, units = read_netcdf_stations(path)
             cols = [str(c) for c in df.columns]
             tpath = folder / f"{stem}.parquet"
-            df.to_parquet(tpath, index=False)
+            one_type(df).to_parquet(tpath, index=False)
             (folder / f"{stem}.units.json").write_text(json.dumps(units, indent=1), encoding="utf-8")
             path = tpath
             k = "netcdf-stations"
@@ -701,12 +728,12 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
         rows, cols = int(len(df)), [str(c) for c in df.columns]
         if geo and hasattr(df, "geometry"):
             path = folder / f"{stem}.parquet"
-            df.to_parquet(path, index=False)
+            one_type(df).to_parquet(path, index=False)
         else:
             import pandas as pd
             df = pd.DataFrame(df.drop(columns=["geometry"]) if "geometry" in getattr(df, "columns", []) else df)
             path = folder / f"{stem}.parquet"
-            df.to_parquet(path, index=False)
+            one_type(df).to_parquet(path, index=False)
     b = cr.entry_block(e)
     rec = {"request_version": 1, "entry": e["id"], "rev": e.get("rev"), "request": r["name"], "send": shown(e, r["url"], keyed=auth is not None), "method": r["method"],
            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "credential": f"cred:{b['name']}" if b else None,

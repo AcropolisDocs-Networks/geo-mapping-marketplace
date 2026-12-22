@@ -49,9 +49,31 @@ VAR = re.compile(r"^[A-Z]\d{5}[A-Z]?_\d{3}[EM]$")
 GROUP = re.compile(r"^[A-Z]\d{5}[A-Z]?$")
 DATASET = re.compile(r"^acs/acs[15](?:/subject|/profile)?$")
 LEVELS = {"state": "0400000US", "county": "0500000US", "tract": "1400000US", "block group": "1500000US", "place": "1600000US",
-          "cbsa": "310M700US", "zcta": "860Z200US"}
+          "cbsa": "310M700US", "zcta": "860Z200US", "county subdivision": "0600000US", "puma": "795P200US",
+          "school district (unified)": "9700000US", "school district (elementary)": "9500000US", "school district (secondary)": "9600000US"}
 GEO_COLS = {"state": ["state"], "county": ["state", "county"], "tract": ["state", "county", "tract"],
-            "block group": ["state", "county", "tract", "block group"], "place": ["state", "place"]}
+            "block group": ["state", "county", "tract", "block group"], "place": ["state", "place"],
+            "county subdivision": ["state", "county", "county subdivision"],
+            # 5.25.15 (run 22, item 66): school districts, PUMAs, ZCTAs and metro areas; the boundaries were in the library, their tables were refused
+            "school district (unified)": ["state", "school district (unified)"], "school district (elementary)": ["state", "school district (elementary)"],
+            "school district (secondary)": ["state", "school district (secondary)"], "puma": ["state", "public use microdata area"],
+            "zcta": ["zip code tabulation area"], "cbsa": ["metropolitan statistical area/micropolitan statistical area"]}
+LEVEL_ALIASES = {"block-group": "block group", "bg": "block group", "cousub": "county subdivision", "county-subdivision": "county subdivision",
+                 **{a: f"school district ({k})" for k in ("unified", "elementary", "secondary")
+                    for a in (f"school-{k}", f"school district {k}", f"school-district-{k}", f"school {k}", f"{k} school district")},
+                 "school-district": "school district (unified)", "school district": "school district (unified)",
+                 "public use microdata area": "puma", "zip code tabulation area": "zcta", "zip": "zcta",
+                 "metropolitan statistical area/micropolitan statistical area": "cbsa"}
+NATIONAL_LEVELS = ("zcta", "cbsa")             # the API answers these for the whole country only; a state is not a part of them
+
+
+def level_name(level: str) -> str:
+    """The level under the one name used here, from the API's name, an alias or the library's own word (block-group, school-unified)."""
+    v = " ".join(str(level or "").strip().lower().replace("_", " ").split())
+    v = LEVEL_ALIASES.get(v, LEVEL_ALIASES.get(v.replace(" ", "-"), v))
+    if v not in GEO_COLS:
+        raise QueryError(f"level '{level}' is not one of {', '.join(GEO_COLS)}", "MAP-ACS-001")
+    return v
 # The API's notes on its special values (read from the Census Data API's ACS notes; kept here as the plugin's table of their meanings)
 JAM = {-666666666: "the estimate could not be computed: too few sample observations",
        -999999999: "the estimate or its margin cannot be displayed: too few sample observations",
@@ -152,9 +174,9 @@ def resolve_variables(dataset, year, group=None, names=None, moe=False, *, http=
 
 def geography(level: str, within: str | None) -> tuple[str, list[str]]:
     """(for=, [in=...]) for a level: block groups need in=county:* and in=tract:* (the B01003 entry's pattern)."""
-    level = level.replace("_", " ").replace("block-group", "block group")
-    if level not in GEO_COLS:
-        raise QueryError(f"level '{level}' is not one of {', '.join(GEO_COLS)}", "MAP-ACS-001")
+    level = level_name(level)
+    if level in NATIONAL_LEVELS:
+        return f"{GEO_COLS[level][-1]}:*", []
     st = None
     if within:
         m = re.fullmatch(r"state:(\d{2})", str(within).strip())
@@ -169,7 +191,9 @@ def geography(level: str, within: str | None) -> tuple[str, list[str]]:
         return "block group:*", [f"state:{st}", "county:*", "tract:*"]
     if level == "tract":
         return "tract:*", [f"state:{st}", "county:*"]
-    return f"{level}:*", [f"state:{st}"]
+    if level == "county subdivision":
+        return "county subdivision:*", [f"state:{st}", "county:*"]
+    return f"{GEO_COLS[level][-1]}:*", [f"state:{st}"]
 
 
 def requests_for(dataset, year, names, level, within) -> list[str]:
@@ -274,7 +298,7 @@ def _jam(df, fs: list) -> None:
 
 
 def _geoid(df, level: str) -> None:
-    cols = [c for c in GEO_COLS.get(level, []) if c in df.columns]
+    cols = [c for c in GEO_COLS.get(level_name(level), []) if c in df.columns]
     if cols:
         df["GEOID"] = df[cols].astype(str).agg("".join, axis=1)
 
@@ -301,7 +325,7 @@ def via_api(dataset, year, names, level, within, *, http=None, store=None, fs: l
     finally:
         if auth is not None:
             auth.close()
-    geo = [c for c in GEO_COLS[level.replace("_", " ")] if c in frames[0].columns]
+    geo = [c for c in GEO_COLS[level_name(level)] if c in frames[0].columns]
     df = frames[0]
     for f_ in frames[1:]:
         df = df.merge(f_[[c for c in f_.columns if c not in df.columns or c in geo]], on=geo, how="outer")
@@ -319,7 +343,7 @@ def via_summary_file(dataset, year, names, level, within, *, http=None, fs: list
     if dataset != "acs/acs5":
         raise QueryError("the keyless Summary File route serves acs/acs5 only; register a census key for other datasets", "MAP-ACS-001")
     tables = sorted({n.split("_")[0] for n in names})
-    level = level.replace("_", " ")
+    level = level_name(level)
     # 5.14.0: `--in "state:53 county:033"` as the API takes it, not only a state (it raised AttributeError)
     w = str(within or "")
     m_st, m_co = re.search(r"state:(\d{2})", w), re.search(r"county:(\d{3})", w)
@@ -327,8 +351,8 @@ def via_summary_file(dataset, year, names, level, within, *, http=None, fs: list
         raise QueryError(f"--in for the Summary File names a state (state:NN), with a county (county:NNN) where the level is inside one; not '{w}'",
                          "MAP-ACS-001")
     st = m_st.group(1) if m_st else None
-    co = m_co.group(1) if (m_co and level in ("county", "tract", "block group")) else ""
-    prefix = LEVELS[level] + (st or "") + (co if st else "")
+    co = m_co.group(1) if (m_co and level in ("county", "tract", "block group", "county subdivision")) else ""
+    prefix = LEVELS[level] + ((st or "") if level not in NATIONAL_LEVELS else "") + (co if st else "")
     h = _http(http)
     frames = []
     for t in tables:
@@ -397,11 +421,15 @@ def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract"
     import numpy as np
     import pandas as pd
     fs: list = []
+    level = level_name(level)
+    if level in NATIONAL_LEVELS and within:
+        fs.append(finding("MAP-ACS-001", "INFO", f"{level} tables come for the whole country; '{within}' was not applied (clip the joined areas to the state)"))
+        within = None
     p = plan(dataset, year, group=group, variables_=variables_, level=level, within=within, moe=moe or bool(derive), route=route, derive=derive, store=store, http=http)
     names = p["variables"]
     fs.append(finding("MAP-ACS-005", "INFO", f"route: {p['route']} ({p['why']})"))
     key = hashlib.sha256(json.dumps([dataset, year, names, level, within, p["route"], derive], sort_keys=True).encode()).hexdigest()[:16]
-    out = cache_dir() / f"acs-{year}-{(group or names[0].split('_')[0])}-{level.replace(' ', '-')}-{(within or 'us').replace(':', '')}-{key}.parquet"
+    out = cache_dir() / f"acs-{year}-{(group or names[0].split('_')[0])}-{re.sub(r'[^a-z]+', '-', level).strip('-')}-{(within or 'us').replace(':', '')}-{key}.parquet"
     if out.is_file() and not refresh:
         rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
         return {"ok": True, "path": str(out), "record": str(out.with_suffix(".json")), "cached": True, "rows": rec["rows"], "columns": rec["columns"],
@@ -412,7 +440,7 @@ def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract"
         df, calls, auth_rec = via_summary_file(dataset, year, names, level, within, http=http, fs=fs)
     _jam(df, fs)
     if "GEOID" not in df.columns:
-        _geoid(df, level.replace("_", " "))
+        _geoid(df, level)
     for n in names:
         df[n] = pd.to_numeric(df[n], errors="coerce")
     for name, expr in (derive or {}).items():
