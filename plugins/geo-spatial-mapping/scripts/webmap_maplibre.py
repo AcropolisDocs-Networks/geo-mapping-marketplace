@@ -47,7 +47,7 @@ FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the
 # overlap, at this strength; print draws them solid on a fixed sheet. It stood as a literal in seven places; webmap and webmap_live read it
 # from here, the module the others import without a cycle.
 POINT_OPACITY = 0.85
-NAME_TIERS = ("village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
+NAME_TIERS = ("hood", "village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
 
 
 class StyleError(Exception):
@@ -316,6 +316,7 @@ def collection_gdf(col: dict):
 
 
 LOD_MVT_LIMITS = {"MAX_SIZE": 2_000_000, "MAX_FEATURES": 500_000}     # 1.6.0: per tile, for a layer with a level-of-detail pyramid
+LOD_BLOCK_SHARE = 0.25          # 5.25.14: a block zoom with more blocks than this share of the footprints is left out (the zoom below stands in)
 LOD_BUDGET_BYTES = 8 * 1024 * 1024                                       # the archive of such a layer; over it the pyramid starts a zoom higher
 
 
@@ -332,22 +333,38 @@ def lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, 
     blocks, report = lod.pyramid(gdf, zs, merge_gap_m=float(cfg["merge_gap_m"]), height_band_m=float(cfg["height_band_m"]),
                                  lod_height=str(cfg["lod_height"]))
     notes = []
+    # 5.25.14 (run 21, item 61): a zoom whose blocks are nearly as many as the footprints (246,161 blocks of 393,562 at zoom 15) weighs as
+    # much as the footprints and adds little; it is left out, and the zoom below it is drawn up to the next one kept. Over the budget, the
+    # finest block zoom goes next, never the coarse ones: the budget used to drop the coarse zooms first (a few hundred blocks each) and, with
+    # the footprints alone over it, all of them, so 393,562 Lusaka footprints showed nothing below page zoom 16
+    zs = [z for i, z in enumerate(zs) if i == 0 or int(report[z]["blocks"]) <= LOD_BLOCK_SHARE * max(1, len(gdf))]
+    base_bytes = None
     while True:
         layers = {name: gdf}
         zooms = {name: (top, max(top, zmax))}
-        for z in zs:
-            if len(blocks[z]):
-                layers[f"{name}_lod{z}"] = blocks[z]
-                zooms[f"{name}_lod{z}"] = (z, z)
+        kept = [z for z in zs if len(blocks[z])]
+        ranges = {z: (z, (kept[i + 1] - 1) if i + 1 < len(kept) else top - 1) for i, z in enumerate(kept)}
+        for z in kept:
+            layers[f"{name}_lod{z}"] = blocks[z]
+            zooms[f"{name}_lod{z}"] = ranges[z]
         path = scratch / f"{name}.pmtiles"
         rep = to.write_pmtiles(layers, path, minzoom=min(v[0] for v in zooms.values()), maxzoom=max(v[1] for v in zooms.values()), simplify=True,
                                attribution=attribution, name=lid, description=f"layer {lid} of a web map page", layer_zooms=zooms, check=False,
                                mvt_limits=LOD_MVT_LIMITS, fixed_zooms=True)
-        if rep["bytes"] <= budget or not zs:
+        if rep["bytes"] > budget and base_bytes is None:
+            # 5.25.14 (run 21, item 61): the budget is for the blocks; the footprints themselves are on the page whatever it holds (393,562
+            # Lusaka footprints are 8 MB alone, so every block zoom down to page 13 was dropped and zoom 16 to 13 drew zoom 12's blocks)
+            base = to.write_pmtiles({name: gdf}, scratch / f"{name}--base.pmtiles", minzoom=top, maxzoom=max(top, zmax), simplify=True,
+                                    attribution=attribution, name=lid, description=f"layer {lid} of a web map page", layer_zooms={name: (top, max(top, zmax))},
+                                    check=False, mvt_limits=LOD_MVT_LIMITS, fixed_zooms=True)
+            base_bytes = int(base["bytes"])
+            budget = budget + base_bytes
+        if rep["bytes"] <= budget or len(zs) <= 1:
             break
-        notes.append(f"layer '{lid}': the level of detail starts at zoom {zs[0] + 2} (page numbering), not {zs[0] + 1}, to keep the tiles under "
-                     f"{budget / 1048576:.0f} MB")
-        zs = zs[1:]
+        notes.append(f"layer '{lid}': the blocks of zoom {zs[-1] + 1} (page numbering) are left out, the zoom below drawn in their place, to keep "
+                     f"the blocks near {LOD_BUDGET_BYTES / 1048576:.0f} MB beside the footprints")
+        zs = zs[:-1]
+    zs = [z for z in zs if len(blocks[z])]
     if len(rep["paths"]) != 1:
         raise StyleError(f"layer '{lid}': GDAL's tiling call is not reachable here, so the layer cannot go into one PMTiles archive")
     info = {k: {"features": int(v["features"]), "minzoom": int(v["minzoom"]), "maxzoom": int(v["maxzoom"]), "kind": v["kind"], "cluster": False,
@@ -357,7 +374,7 @@ def lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, 
                      + ", ".join(f"{report[z]['area_kept']:.1%} of the area at {z + 1}" for z in zs))
     return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": None, "source_layer": name,
             "zmin": min(i["minzoom"] for i in info.values()), "zmax": max(i["maxzoom"] for i in info.values()), "notes": notes,
-            "lod": {"top": top, "zooms": zs, "report": {z: report[z] for z in zs}}}
+            "lod": {"top": top, "zooms": zs, "ranges": {z: list(ranges[z]) for z in zs}, "report": {z: report[z] for z in zs}}}
 
 
 LINE_LOD_BUDGET_BYTES = 16 * 1024 * 1024            # 5.14.0 (C8): a line network's archive; over it the lines are simplified harder, then start higher
@@ -424,7 +441,11 @@ def lod_style(layers: list[dict], source_layer: str, lod_info: dict) -> list[dic
             c = copy.deepcopy(L)
             c["id"] = f"{L['id']}--lod{z}"
             c["source-layer"] = f"{source_layer}_lod{z}"
-            c["minzoom"], c["maxzoom"] = z, z + 1
+            lo_, hi_ = (lod_info.get("ranges") or {}).get(z) or (z, z)      # 5.25.14: a block zoom drawn up to the next one kept
+            # 5.25.14 (run 21, item 61): inside the layer's own zooms (zoom_range): the blocks drew below the zoom the footprints were given
+            c["minzoom"], c["maxzoom"] = max(lo_, float(L.get("minzoom", 0))), min(hi_ + 1, float(L.get("maxzoom", 24)))
+            if c["minzoom"] >= c["maxzoom"]:
+                continue
             c.setdefault("metadata", {})["gm:lod"] = z
             out.append(c)
         top = copy.deepcopy(L)
@@ -556,6 +577,22 @@ def highlight_passes(layers: list[dict], hl: dict) -> list[dict]:
         rest.append(r)
         top.append(t)
     return rest + top
+
+def zoom_ranged(layers: list[dict], zr: dict | None) -> list[dict]:
+    """5.25.14 (run 21, item 61): a layer's `zoom_range` (page zooms) on each of its style layers, inside any zooms they already have: the
+    hexagons that hand over to their footprints as the reader zooms in. MapLibre zooms are page zooms less one."""
+    if not zr:
+        return layers
+    out = []
+    for L in layers:
+        L = dict(L)
+        if zr.get("min") is not None:
+            L["minzoom"] = max(float(L.get("minzoom", 0)), ml_zoom(zr["min"]))
+        if zr.get("max") is not None:
+            L["maxzoom"] = min(float(L.get("maxzoom", 24)), ml_zoom(zr["max"]))
+        out.append(L)
+    return out
+
 
 POINTER_MIN_PX = 12          # 1.14.0: a direction pointer's body is at least this wide, so its nose reads
 
@@ -829,6 +866,8 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> 
         "city": {"font": "Inter SemiBold", "size": 12, "icon": "gm-dot", "color": t["label"]},
         "town": {"font": "Inter Regular", "size": 11, "icon": "gm-dot", "color": t["label"]},
         "village": {"font": "Inter Regular", "size": 10, "icon": "gm-dot", "color": t["label"]},
+        # 5.25.14 (run 21, item 61): neighbourhood names, as the print draws them (spaced capitals, no dot)
+        "hood": {"font": "Inter Regular", "size": 10, "upper": True, "spacing": 0.1, "color": t["label"]},
         "water": {"font": "Inter Regular", "size": 11, "color": water_color},
         "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": admin_color},
     }
@@ -1054,8 +1093,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
                         sources[f"{sid}--k{i}"] = k_src
                         b, s = data_layers(d, f"{sid}--k{i}", None, t, visible=d["visible"], cluster=k_c, label_field=label_fields.get(d["id"]),
                                            label_zoom=label_zoom, tiled=None)
-                        layers += [{**x, "id": f"{x['id']}--k{i}"} for x in b]
-                        syms += [{**x, "id": f"{x['id']}--k{i}"} for x in s]
+                        layers += [{**x, "id": f"{x['id']}--k{i}"} for x in zoom_ranged(b, d.get("zoomRange"))]
+                        syms += [{**x, "id": f"{x['id']}--k{i}"} for x in zoom_ranged(s, d.get("zoomRange"))]
                     continue
                 if c.get("classes"):                  # 5.20.0: each class counted in every cluster, so a cluster takes its points' colour
                     src["clusterProperties"] = cluster_properties(c["classes"])
@@ -1064,8 +1103,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
         if d.get("kind") == "polygon" and label_fields.get(d["id"]) and not sl:
             sources[f"{sid}--lpt"] = {"type": "geojson", "data": {"gm": f"{d['id']}--lpt"}, "attribution": ""}
         b, s = data_layers(d, sid, sl, t, visible=d["visible"], cluster=clusters.get(d["id"]), label_field=label_fields.get(d["id"]), label_zoom=label_zoom, tiled=tl)
-        layers += b
-        syms += s
+        layers += zoom_ranged(b, d.get("zoomRange"))
+        syms += zoom_ranged(s, d.get("zoomRange"))
     if names_on:
         sources["gm-names"] = {"type": "geojson", "data": {"gm": "gm-names"}, "attribution": ""}
         layers += names_layers(t, admin_color, water_color, True)

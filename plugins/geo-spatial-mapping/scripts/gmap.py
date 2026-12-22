@@ -3357,8 +3357,13 @@ def value_refusal(key: str, val, layer: bool = False) -> str | None:
     - a plain value for a block (crs=EPSG:3035 is the block crs, whose display key takes the code): the key that takes it is named;
     - a top-level key the MapSpec does not have (legend.position, bbox): refused with the key that holds it, where there is one."""
     path = f"layers.{key}" if layer else key
-    node = _schema_node(path)
     head = key.split(".")[0]
+    # 5.25.14 (run 21, item 63): `subtitle.text=...` was pointed at elements.title.subtitle.text, which the schema let through (the subtitle
+    # takes any value) and the renderer then failed on (a dict where words go); the subtitle and tagline take the words themselves
+    for parent in ("elements.title.subtitle", "elements.title.tagline"):
+        if not layer and key.startswith(parent + "."):
+            return f"{parent} takes the words themselves, not a block: gmap.py set {parent}=\"{val}\""
+    node = _schema_node(path)
     if node is not None:
         allowed = _enum_of(node)
         if allowed is not None and not isinstance(val, (dict, list)) and val not in allowed and str(val) not in [str(x) for x in allowed]:
@@ -3372,6 +3377,8 @@ def value_refusal(key: str, val, layer: bool = False) -> str | None:
         return None
     if not layer and not _schema_has(key):
         hint = ROOT_KEY_HINTS.get(key) or (ROOT_KEY_HINTS.get(head) + key[len(head):] if ROOT_KEY_HINTS.get(head) else None)
+        if hint and head in ("subtitle",):                 # 5.25.14 (run 21, item 63): a leaf takes the words, so subtitle.text is the subtitle
+            hint = ROOT_KEY_HINTS[head]
         if hint:
             return f"'{key}' is not a MapSpec field: the build reads {hint} (gmap.py set {hint}={val})"
     return None
@@ -3951,6 +3958,16 @@ def cmd_set(a) -> int:
                 asks[:] = [x for x in asks if not (isinstance(x, dict) and x.get("set") == key)] + [{"set": key, "words": a.asked.strip()}]
             job["asks"] = [x for x in job.get("asks") or [] if x["set"] != key] + [{"set": key, "value": val, "words": a.asked.strip()}]
             L.append(f"{key} = {policy._show(val)}  (asked: \"{a.asked.strip()}\")")
+        elif a.asked and a.layer:
+            # 5.25.14 (run 21, item 61): `set --layer L classification.method=quantile --asked "..."` dropped the person's words (a layer
+            # key is never a standing default here), so the build put the layer's default back as unexplained (MAP-POL-001); the words are
+            # kept under layers.<id>.<key>, the name policy.layer_deviations reads
+            full = f"layers.{a.layer}.{key}"
+            asks = spec.setdefault("asks", [])
+            if isinstance(asks, list):
+                asks[:] = [x for x in asks if not (isinstance(x, dict) and x.get("set") == full)] + [{"set": full, "words": a.asked.strip()}]
+            job["asks"] = [x for x in job.get("asks") or [] if x["set"] != full] + [{"set": full, "value": val, "words": a.asked.strip()}]
+            L.append(f"{a.layer}.{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}  (asked: \"{a.asked.strip()}\")")
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
         if a.layer and key == "value_field" and str(target.get("why") or "").startswith("compose: the one text column") \

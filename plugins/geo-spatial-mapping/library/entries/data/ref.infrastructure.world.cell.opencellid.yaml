@@ -1,6 +1,6 @@
 id: ref.infrastructure.world.cell.opencellid
 type: infrastructure
-rev: 4
+rev: 5
 status: active
 title: OpenCelliD cell tower database (crowd-sourced)
 summary: Crowd-sourced cell identities (MCC, MNC, LAC/TAC, cell id) with estimated positions and ranges, worldwide, downloaded with a free API key under
@@ -73,7 +73,7 @@ delivery:
   - created
   - updated
   - averageSignal
-  url_template: https://opencellid.org/downloads.php?type=mcc&file={mcc}.csv.gz
+  url_template: https://opencellid.org/ocid/downloads?type=mcc&file={mcc}.csv.gz
   requires_credential:
     name: opencellid
     kind: apikey
@@ -134,3 +134,6 @@ maintenance:
     date: '2026-11-24'
     note: '4.1.0: delivery.geometry_columns names the lon and lat columns, so a downloaded MCC file reads as points without
       the person naming them.'
+  - rev: 5
+    date: '2026-12-21'
+    note: 'The downloads page now takes the token in a form (POST; opencellid.org/downloads.php and docs.opencellid.org read 2026-12-21) and the file addresses answer with that page. The opencellid adapter (coverage_fetch) refuses a page saved as data and reads the region from the cell API instead (getInAreaSize, then getInArea 50 cells a request; 1,000 credits a day). ref_fetch sends this entry to coverage_fetch (5.25.14, run 21 item 62).'

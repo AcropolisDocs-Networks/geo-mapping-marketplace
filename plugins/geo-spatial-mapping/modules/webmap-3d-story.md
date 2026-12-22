@@ -40,6 +40,10 @@ What to ask for, in the person's words:
   buildings stay on wider views; each zoom keeps 98 percent of the area or MAP-WEB-018 says so. `extrude: {lod: off}` keeps the 1.5.0 tiling;
   `lod:` with the same keys does it for any large polygon layer. 5.14.0: a dense line layer (a street network) has one by default: the
   lines of each class joined and simplified for each zoom below the one where every line fits a tile; `lod: {lod: off}` turns it off.
+- "Hexagons for the city, footprints up close": `zoom_range: {max: 15}` on the aggregate layer and `zoom_range: {min: 13}` on the
+  footprints (page zooms; min shown, max not): each layer shows only between them, so one hands over to the other as the reader zooms in.
+  5.25.14: a very large footprint layer keeps its coarse block zooms within the page budget (the finest go first, the zoom below drawn in
+  their place), and its blocks are made on a grid of half a page pixel (393,562 footprints in about five minutes).
 - "See-through roof", "glass": `extrude: {opacity: 0.4}` (default 0.92). A block raised off the ground (`base_m`, `base_field`: a roof
   canopy, a deck) gets an underside drawn by the page (MapLibre's extrusions have none, so from below a canopy read as slivers); `extrude:
   {underside: false}` leaves it off. Extruded layers are cut no finer than page zoom 14, so a close, steep camera keeps every block (1.16.0).

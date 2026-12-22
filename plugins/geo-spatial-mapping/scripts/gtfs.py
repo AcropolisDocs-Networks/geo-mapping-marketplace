@@ -166,6 +166,56 @@ class Feed:
                                       for r in self.rows("trips.txt", ("trip_id", "route_id", "shape_id", "direction_id"))}
         return self._tables["_trips"]
 
+    def trip_services(self) -> dict:
+        """trip_id -> service_id (5.25.14)."""
+        if "_trip_services" not in self._tables:
+            self._tables["_trip_services"] = {r["trip_id"]: r.get("service_id", "") for r in self.rows("trips.txt", ("trip_id", "service_id"))}
+        return self._tables["_trip_services"]
+
+    def services_on(self, day: str) -> set:
+        """The service_ids that run on DAY (YYYYMMDD): calendar.txt's weekday flags inside its dates, then calendar_dates.txt's added (1) and
+        removed (2) days (5.25.14, run 21 item 63)."""
+        import datetime as _dt
+        d = _dt.date(int(day[:4]), int(day[4:6]), int(day[6:8]))
+        wd = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[d.weekday()]
+        on = {r.get("service_id", "") for r in self.table("calendar.txt")
+              if r.get(wd) == "1" and (r.get("start_date") or "0") <= day <= (r.get("end_date") or "99999999")}
+        for r in self.table("calendar_dates.txt"):
+            if r.get("date") == day:
+                if r.get("exception_type") == "1":
+                    on.add(r.get("service_id", ""))
+                elif r.get("exception_type") == "2":
+                    on.discard(r.get("service_id", ""))
+        return on
+
+    def typical_weekday(self) -> str | None:
+        """5.25.14 (run 21, item 63): the weekday the routes layer counts trips on: of the Tuesdays to Thursdays the feed covers, the first
+        whose timetable (its set of running services) is the one most of them share, so a holiday or a one-off night (New Year's Eve's
+        extra trips) is not taken. YYYYMMDD, or None when the feed has no dates or no service runs on those days."""
+        import datetime as _dt
+        start, end, _ = self.validity()
+        if not start or not end:
+            return None
+        a = _dt.date(int(start[:4]), int(start[4:6]), int(start[6:8]))
+        b = _dt.date(int(end[:4]), int(end[4:6]), int(end[6:8]))
+        if (b - a).days > 400:
+            b = a + _dt.timedelta(days=400)
+        seen: dict = {}
+        count: dict = defaultdict(int)
+        d = a
+        while d <= b:
+            if d.weekday() in (1, 2, 3):
+                k = d.strftime("%Y%m%d")
+                on = frozenset(self.services_on(k))
+                if on:
+                    count[on] += 1
+                    seen.setdefault(on, k)
+            d += _dt.timedelta(days=1)
+        if not count:
+            return None
+        top = max(count.values())
+        return min(seen[on] for on, n in count.items() if n == top)
+
     def stops(self) -> dict:
         if "_stops" not in self._tables:
             self._tables["_stops"] = {r["stop_id"]: r for r in self.table("stops.txt")}
@@ -356,6 +406,18 @@ def _routes_layer(f: Feed, mode: str | None, notes: list):
     no_shape = {rid for rid in sel if not any(s in shapes for s in shape_ids.get(rid, ()))}
     fallback = f.longest_trip_stops(no_shape) if no_shape else {}
     stops = f.stops()
+    # 5.25.14 (run 21, item 63): `trips` counts every trip in the feed (every day type and timetable it holds), so it was no measure of how
+    # often a route runs; `trips_day` counts the trips on one typical weekday (`service_day`, Gtfs.typical_weekday).
+    day = f.typical_weekday() if (f.has("calendar.txt") or f.has("calendar_dates.txt")) else None
+    nday = defaultdict(int)
+    if day:
+        on, svc = f.services_on(day), f.trip_services()
+        for tid, (rid, _sid, _dir) in trips.items():
+            if rid in sel and svc.get(tid) in on:
+                nday[rid] += 1
+        notes.append(_note("MAP-GTFS-012", "INFO", f"trips_day counts each route's trips on {day[:4]}-{day[4:6]}-{day[6:]}, a Tuesday to "
+                                                   "Thursday on the timetable most of the feed's midweek days share (trips counts every day "
+                                                   "type the feed holds)", day))
     rows, geoms, unmapped = [], [], []
     for rid, r in sel.items():
         lines, src = [], "shapes"
@@ -381,7 +443,9 @@ def _routes_layer(f: Feed, mode: str | None, notes: list):
                      "mode": r["mode"], "agency_id": r.get("agency_id", ""), "agency_name": r.get("agency_name", ""),
                      "route_color": _hex(r.get("route_color")), "route_text_color": _hex(r.get("route_text_color")),
                      "route_url": r.get("route_url", ""), "route_sort_order": r.get("route_sort_order", ""),
-                     "trips": ntrips.get(rid, 0), "shapes": len(shape_ids.get(rid, ())), "geometry_source": src})
+                     "trips": ntrips.get(rid, 0), "trips_day": nday.get(rid, 0) if day else None,
+                     "service_day": f"{day[:4]}-{day[4:6]}-{day[6:]}" if day else None,
+                     "shapes": len(shape_ids.get(rid, ())), "geometry_source": src})
         geoms.append(merged)
     _terminal_pairs(f, rows, notes)
     _operating_routes(f, rows, notes)

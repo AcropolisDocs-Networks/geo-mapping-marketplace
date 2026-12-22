@@ -1417,7 +1417,7 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
             if px < 30 or (y1 - y0) < min_h:
                 continue
             reg = lum[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]
-            hi, lo = float(np.quantile(reg, 0.9)), float(np.quantile(reg, 0.1))
+            hi, lo = float(np.quantile(reg, 0.9)), _ink_low(reg, tmask[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1])
             ratios.append((hi + 0.05) / (lo + 0.05))
             heights.append((y1 - y0) / TEXT_DPI * 25.4)
         if ratios:
@@ -1440,13 +1440,25 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
                 if px < 30 or (y1 - y0) < 0.9 * TEXT_DPI / 25.4:
                     continue
                 reg = lum[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]
-                kr.append((float(np.quantile(reg, 0.9)) + 0.05) / (float(np.quantile(reg, 0.1)) + 0.05))
+                kr.append((float(np.quantile(reg, 0.9)) + 0.05) / (_ink_low(reg, kmask[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]) + 0.05))
             if kr:
                 out["M-06"].update(key_text_items=len(kr), key_min_ratio=round(min(kr), 2),
                                    key_share_below_3=round(sum(1 for x in kr if x < 3) / len(kr), 3))
     except Exception:  # noqa: BLE001 - the key-text split is a refinement; M-06 stands without it
         pass
     return out, fs
+
+
+def _ink_low(reg, mask) -> float:
+    """5.25.14 (run 21, item 63): the dark end of a text item's contrast. The tenth percentile of its box is the glyph's ink for a word,
+    but a lone thin digit (the scale bar's "0") inks less than a tenth of its box, so the percentile fell on the halo and the reading
+    said 2.4 for dark text on white; the tenth percentile of the text's own pixels (ink and halo) is taken when it is darker."""
+    np = _np()
+    lo = float(np.quantile(reg, 0.1))
+    m = mask[:reg.shape[0], :reg.shape[1]] if mask is not None else None
+    if m is not None and m.shape == reg.shape and m.any():
+        lo = min(lo, float(np.quantile(reg[m], 0.1)))
+    return lo
 
 
 def _dilate(mask, r: int):

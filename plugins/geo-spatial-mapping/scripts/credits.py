@@ -387,7 +387,15 @@ def detailed(plan) -> list[str]:
     PAR-09): the writer the letter footer, the page's Notes and the QGIS layout call, in place of provenance.source_lines."""
     import provenance as pv
     lines = list(pv.source_lines(plan))
-    more = [n for n in context_sources(plan)
+    # 5.25.14 (run 21, item 63): the gazetteer that named the message's towns (Burnaby and Richmond from GeoNames, CC BY 4.0) was credited
+    # on the consolidated line only; the letter footer's detailed lines left it out. Its licence wording joins the Context line
+    names_ = []
+    for e in getattr(plan, "_name_entries", None) or []:
+        lic = (e.get("license") or {}) if isinstance(e, dict) else {}
+        w_ = str(lic.get("attribution_text") or "").strip().rstrip(".")
+        if w_ and w_ not in names_:
+            names_.append(w_)
+    more = [n for n in context_sources(plan) + names_
             if not any(_norm_credit(n) in _norm_credit(x) for x in lines) and not pv.restates(n, lines)]
     if not more:
         return lines
@@ -445,7 +453,9 @@ def _display(org: str, pub: dict | None, products: list, required: list, vias: l
             inner.append(x)
     if not inner:
         return head
-    if _SHORT.get("bare") and not required:      # 5.21.5 (run day 3 TODO, item 8): the barest line, each organization's name alone
+    if _SHORT.get("bare"):                       # 5.21.5 (run day 3 TODO, item 8): the barest line, each organization's name alone
+        # 5.25.14 (run 21, item 63): a required wording is kept word for word, but the products after it are not required: TransLink's
+        # notice "(Open API (GTFS static and real-time))" and GeoNames' "(GeoNames dump, cities1000)" pushed a tour's footer to 13 mm of 10
         return head
     if head.endswith(")"):           # 4.1.0: required wording stays word for word (MAP-LIC-017); "Census (ACS) (Boundary Files)" is not read twice
         return f"{head}, {', '.join(inner)}"

@@ -36,7 +36,8 @@ labels: [{layer: stations, field: stop_name}]
 
 - Layers: `routes`, `shapes`, `stations`, `stops`, `entrances`, each optionally `:mode` (`light_rail`, `subway`, `rail`, `bus`, `ferry`,
   ...). `stations` holds `routes`, `route_ids`, `modes`, `n_routes`; `routes` holds `route_name`, `route_long_name`, `mode`,
-  `route_color` and `trips`. `gtfs.py info FEED` says what the feed holds before the MapSpec is written.
+  `route_color`, `trips` (every trip in the feed, all day types) and `trips_day` (5.25.14: the trips on one typical midweek day,
+  `service_day`, MAP-GTFS-012): map how often a route runs with `trips_day`. `gtfs.py info FEED` says what the feed holds before the MapSpec is written.
 - **Shared track:** `symbol: {parallel: true}` on the categorical lines layer sets lines that share a path side by side, one line width apart,
   stacked in the category order on every trunk (Seattle's 1 and 2 Lines; nine services on a New York trunk). `parallel_gap` (points) adds a
   gap; `parallel_tolerance` (page mm) says how close counts as sharing. Print, PNG and slides only: the web map keeps the true paths.

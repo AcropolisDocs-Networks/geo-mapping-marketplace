@@ -546,6 +546,45 @@ def data_label_points(plan) -> list:
     return out
 
 
+def _hood_names(plan, win, fit: int, max_zoom: int, feats: list, feat) -> dict:
+    """5.25.14 (run 21, item 61): the neighbourhood names the print draws (names.neighbourhoods, kept by hoods.py for the window) on a local
+    page too: the districts from the opening zoom, the smaller neighbourhoods from the next. A Lusaka page named only LUSAKA,
+    so its dense compounds could not be told apart. -> stats."""
+    want = (plan.spec.get("names") or {}).get("neighbourhoods", "auto")
+    if want is False or str(want).lower() in ("off", "false", "none"):
+        return {}
+    try:
+        import hoods
+        # 5.25.14 (run 21, item 61): the page's padded name window is wider than the print's, so the file kept for the print map's window
+        # was never found and the page named no neighbourhood; the print's own window is tried next (the names are cut to the page below)
+        kept = hoods.find(win) or hoods.find(mp._wgs84_extent(plan))
+    except Exception:  # noqa: BLE001
+        kept = None
+    if kept is None:
+        return {"hoods_note": "no neighbourhood names are kept for this window (ground_detail.py prepare --spec reads them)"}
+    import geopandas as gpd
+    import map_render as mr_
+    g = gpd.read_parquet(kept)
+    g = g[g["subtype"].isin(("macrohood", "neighborhood"))]
+    have = {mr_.name_key(f["properties"]["name"]) for f in feats if f["properties"]["kind"] == "place"}
+    n = 0
+    for nm, sub, pt in zip(g["name"], g["subtype"], g.geometry):
+        if pt is None or pt.is_empty or not (win[0] <= pt.x <= win[2] and win[1] <= pt.y <= win[3]):
+            continue
+        if mr_.name_key(str(nm)) in have:
+            continue                                   # a town of the same name is already said
+        mz = min(max_zoom, fit + (0 if sub == "macrohood" else 1))     # the print names both at its scale; the opening view names the districts
+        feats.append(feat(pt.x, pt.y, str(nm), "hood", mz, 10.0 if sub == "macrohood" else 1.0, "hood"))
+        n += 1
+    if n:
+        try:
+            ent = mp.library_entry(hoods.ENTRY)
+            plan._name_entries = list(getattr(plan, "_name_entries", None) or []) + [ent]
+        except Exception:  # noqa: BLE001
+            pass
+    return {"hoods": n}
+
+
 def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     """The place, water and admin names a page may show, as GeoJSON points in lon/lat (the same selection as the print map at the page's
     first zoom, extended to what its deepest zoom can carry). Each feature carries `tier`, `min_zoom` (Natural Earth's own, so zooming in
@@ -656,6 +695,8 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             stats["towns_entry"] = tentry
         elif why:
             stats["towns_note"] = why
+    if cfg["places"] != "none" and (bbox[2] - bbox[0]) <= LOCAL_TOWNS_MAX_DEG:
+        stats.update(_hood_names(plan, win, fit, max_zoom, feats, feat))
     if cfg["water"]:
         lakes = load("lakes")
         if lakes is not None and len(lakes):
@@ -1181,7 +1222,12 @@ def swatch_html(block: dict, item: dict) -> str:
         return f'<span class="gm-sw" style="background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
     if kind == "lines":
         dash = "dashed" if item.get("dash") else "solid"
-        return f'<span class="gm-ln" style="border-top-color:{item["stroke"]};border-top-style:{dash}"></span>'
+        # 5.25.14 (run 21, item 63): the swatch at its class's own width, as print draws it (graded and graduated classes read alike
+        # on the page, every swatch one CSS width: "the legend swatches are short and thin and barely differ")
+        ws_ = {it.get("width_mm") for it in block.get("items") or [] if not it.get("nodata")}
+        wpx = (f";border-top-width:{max(1.5, round(float(item['width_mm']) * PX_PER_MM, 1)):g}px"
+               if item.get("width_mm") and len(ws_) > 1 else "")
+        return f'<span class="gm-ln" style="border-top-color:{item["stroke"]};border-top-style:{dash}{wpx}"></span>'
     d = max(8, round(float(item.get("size_mm", 2.5)) * PX_PER_MM))
     shape = item.get("shape", "circle")
     if shape == "pointer":                       # 1.14.0: the direction-of-travel key, as on paper (a dot with a nose, pointing up)
@@ -2024,6 +2070,7 @@ body{overflow:hidden}
 .gm-name-capital .gm-name-text{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:12px}
 .gm-name-city .gm-name-text{font-weight:700;font-size:12px}
 .gm-name-village .gm-name-text{font-size:10px}
+.gm-name-hood .gm-name-text{left:auto;top:auto;transform:translate(-50%,-50%);font-size:10px;text-transform:uppercase;letter-spacing:.1em}
 .gm-name-water .gm-name-text,.gm-name-admin .gm-name-text{left:auto;top:auto;transform:translate(-50%,-50%)}
 .gm-name-water .gm-name-text{color:@@water_label@@;font-style:oblique 12deg}
 .gm-name-admin .gm-name-text{color:@@admin_label@@;font-weight:500;text-transform:uppercase;letter-spacing:.16em}
@@ -2380,6 +2427,8 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
              "credit": (((l.entry or {}).get("license") or {}).get("attribution_text") or _layer_credit(l)       # 5.25.7 (run 16, item 48.17): its makers too
                         or (l.spec.get("provenance") or {}).get("attribution")   # 5.24.2 (28.19): a derived layer's inputs' credit
                         or (l.spec.get("provenance") or {}).get("source"))}
+        if isinstance(l.spec.get("zoom_range"), dict) and l.spec["zoom_range"]:
+            d["zoomRange"] = {k: float(v) for k, v in l.spec["zoom_range"].items() if k in ("min", "max") and v is not None}   # 5.25.14 (run 21, item 61)
         if any(f["properties"].get("_pe") for f in col["features"]):
             d["poleEdges"] = True               # 5.25.11 (an): the fill and the outline of an area round a pole are separate features
         if l.id in time_layers:
@@ -2525,6 +2574,13 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
             _rb = [float(v) for v in plan.region.frame_bounds]           # the region without its remote specks (region.frame_geometry)
         except Exception:  # noqa: BLE001
             _rb = None
+    if _rb and getattr(plan, "reach_top_box", None):
+        # 5.25.14 (run 21, issue 63-9): the print's frame took in the busiest lines past the region's edge; the page opens on them too
+        from pyproj import Transformer
+        _t = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
+        _x0, _y0, _x1, _y1 = plan.reach_top_box
+        _xs, _ys = _t.transform([_x0, _x1, _x0, _x1], [_y0, _y0, _y1, _y1])
+        _rb = [min(_rb[0], min(_xs)), min(_rb[1], min(_ys)), max(_rb[2], max(_xs)), max(_rb[3], max(_ys))]
     bbox = (list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else
             [float(v) for v in _sb] if _sb and iv.get("mode") != "fit_layers" else
             _rb if _rb else [float(v) for v in wgs])

@@ -2,6 +2,13 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-21
+
+- `ref.context.world.building.microsoft` rev 2: A fetch route (5.25.14, run 21 item 61): the entry said "a file you bring" although the index and tiles are public; ref_fetch now reads the tiles for a box by quadkey.
+- `ref.context.world.ground.overture` rev 2: Release 2026-11-18.0 pinned (5.25.14, run 21 item 63): the bucket no longer lists 2026-10-21.0 (it holds 2026-11-18.0 and 2026-12-16.0, read 2026-12-21), so every ground read was refused; 2026-11-18.0 is the release the other Overture entries pin, and its base theme lists land (64 files), water, land_cover, land_use, infrastructure and bathymetry.
+- `ref.infrastructure.world.cell.opencellid` rev 5: The downloads page now takes the token in a form (POST; opencellid.org/downloads.php and docs.opencellid.org read 2026-12-21) and the file addresses answer with that page. The opencellid adapter (coverage_fetch) refuses a page saved as data and reads the region from the cell API instead (getInAreaSize, then getInArea 50 cells a request; 1,000 credits a day). ref_fetch sends this entry to coverage_fetch (5.25.14, run 21 item 62).
+- `ref.statistic.world.population.worldpop` rev 3: Two folders (5.25.14, run 21 item 62): Kenya's file is in maxar_v1, not BSGM (the hub's directory listing read 2026-12-21: KEN/ken_ppp_2020_constrained.tif, 33 MB), so the BSGM address answered 404. delivery.folders lists both and the fetch tries them in turn.
+
 ## 2026-12-20
 
 - `ref.infrastructure.world.road.overture` rev 1: Run 20 (issue 58-8): added so the roads need has a source a cloud workspace reads at city scale; window read verified for central Zürich.

@@ -24,6 +24,17 @@ GRAD_MIN_STEP_MM = 0.25                                      # MAP-CART-019: nei
 GRAD_THINNEST_MM = 0.2
 
 
+SEQ_LINE_LOW, SEQ_LINE_HIGH = 0.7, 2.2      # 5.25.14: a sequential classed line layer's widths, as multiples of its own width (fallback)
+SEQ_LINE_SHARE = 0.75                        # 5.25.14: ... else the look's graduated widths at this share (a width of 0.9 pt gave 0.2 to 0.7 mm)
+
+
+def seq_line_steps(k: int) -> list[float]:
+    """k rising width factors from SEQ_LINE_LOW to SEQ_LINE_HIGH times the layer's width (one class: its own width)."""
+    if k <= 1:
+        return [1.0]
+    return [SEQ_LINE_LOW + (SEQ_LINE_HIGH - SEQ_LINE_LOW) * i / (k - 1) for i in range(k)]
+
+
 def graduated_widths(k: int, given=None, look: str = "classic") -> list[float]:
     """k increasing widths in mm: symbol.widths_mm as given, else the look's range (map_look: classic 0.3 to 1.8 mm, auto 0.5 to 2.2 mm)."""
     if given:
@@ -80,6 +91,22 @@ def after_classes(plan, l) -> None:
             l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
                               "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": sym["_widths"][min(i, l.cls.k - 1)],
                                          **({"nodata": True} if it.get("nodata") else {})} for i, it in enumerate(l.legend_block["items"])]}
+    # ---- 5.25.14 (run 21, item 63): a classed numeric line layer in a sequential ramp also rises in width, class by class (graders on
+    # every read: "four shades of one blue-violet at the same width read as two levels"); colour and width tell the classes apart
+    # together. symbol.graduated: false keeps one width; the classic look keeps its single width
+    elif (l.kind == "line" and l.cls is not None and getattr(l.cls, "kind", "") == "numeric" and sym.get("graduated") is None
+          and str(getattr(l, "palette_kind", "") or "") == "sequential" and getattr(plan, "look", "classic") != "classic"
+          and l.role != "context" and l.legend_block and l.legend_block.get("kind") == "classes" and lgc.get("swatch") != "rect"):
+        try:                                  # the look's graduated range, three quarters as heavy, since the colours step as well
+            widths = [round(w_ * SEQ_LINE_SHARE, 2) for w_ in graduated_widths(l.cls.k, None, getattr(plan, "look", "classic"))]
+        except ValueError:
+            base = max(0.3, float(l.stroke_w_mm or 0.5))
+            widths = [round(base * f, 2) for f in seq_line_steps(l.cls.k)]
+        sym["_widths"] = widths
+        l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
+                          "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": widths[min(i, l.cls.k - 1)] if not it.get("nodata") else widths[0],
+                                     **({"nodata": True} if it.get("nodata") else {})} for i, it in enumerate(l.legend_block["items"])]}
+        l.notes.append(f"line widths {', '.join(f'{w:g}' for w in widths)} mm rise with the {l.cls.k} classes of {l.value_field}, with the colours")
     # ---- line swatches for any other classed lines layer
     elif l.kind == "line" and l.legend_block and l.legend_block.get("kind") in ("classes", "categories") and lgc.get("swatch") != "rect":
         w = max(0.5, float(l.stroke_w_mm or 0.5))

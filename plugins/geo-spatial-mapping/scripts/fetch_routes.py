@@ -17,6 +17,10 @@ A library entry names its route in `delivery.route`:
   open-buildings-s2   Google Open Buildings v3 (polygons_s2_level_4_gzip/<token>_buildings.csv.gz): the S2 level-4 cells over the box are
                       computed here (s2_cells), each cell's file downloaded the same way, then read in chunks keeping the footprints whose
                       centre is in the box, as GeoParquet.
+  ms-buildings-quadkey  Microsoft Global ML Building Footprints (5.25.14, run 21 item 61; was "a file you bring"): the index
+                      dataset-links.csv (Location, QuadKey, Url) is read once, the zoom-9 quadkeys over the box are computed here
+                      (quadkeys), each matching tile's .csv.gz of GeoJSON lines is downloaded the same way, then read keeping the footprints
+                      whose centre is in the box, as GeoParquet.
 
 Every byte goes through the plugin's guarded client (ogc_http.SafeHTTP: public addresses, byte and time caps, the audit). The files are kept
 where every job reads them (gmap_common.shared_cache_root; or WORK_FOLDER/data/<kind>/ when a tool call names one), so a second map of the
@@ -42,7 +46,8 @@ CALL_BUDGET_S = 140.0
 OS_API = "https://api.os.uk/downloads/v1/products/{product}/downloads"
 WOF_URL = "https://data.geocode.earth/wof/dist/sqlite/whosonfirst-data-admin-{cc}-latest.db.bz2"
 OPEN_BUILDINGS_URL = "https://storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_4_gzip/{token}_buildings.csv.gz"
-ROUTES = ("os-downloads", "wof-country", "open-buildings-s2", "fcc-uls")
+MS_BUILDINGS_INDEX = "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv"
+ROUTES = ("os-downloads", "wof-country", "open-buildings-s2", "fcc-uls", "ms-buildings-quadkey")
 MAX_DOWNLOAD_MB = 6000
 CC_RE = re.compile(r"^[a-z]{2}$")
 
@@ -298,6 +303,82 @@ def open_buildings_read(paths: list[Path], bbox, out: Path, *, min_confidence: f
     return {"path": str(out), "features": int(len(g)), "rows_read": int(rows_read)}
 
 
+# ------------------------------------------------------------------------------------------------------------------ Microsoft footprints
+def quadkey(lon: float, lat: float, zoom: int) -> str:
+    """The Bing Maps quadkey of the web-mercator tile holding (lon, lat) at ZOOM."""
+    lat = max(-85.05112878, min(85.05112878, float(lat)))
+    n = 1 << zoom
+    x = min(n - 1, max(0, int((float(lon) + 180.0) / 360.0 * n)))
+    s = math.sin(math.radians(lat))
+    y = min(n - 1, max(0, int((0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n)))
+    out = []
+    for i in range(zoom, 0, -1):
+        m, d = 1 << (i - 1), 0
+        if x & m:
+            d += 1
+        if y & m:
+            d += 2
+        out.append(str(d))
+    return "".join(out)
+
+
+def quadkeys(bbox, zoom: int = 9) -> list[str]:
+    """Every zoom-ZOOM quadkey a box touches (corners and a grid finer than a tile, so no tile in between is missed)."""
+    W, S, E, N = (float(v) for v in bbox)
+    step = 360.0 / (1 << zoom) / 2
+    nx, ny = max(2, int((E - W) / step) + 2), max(2, int((N - S) / step) + 2)
+    out: list[str] = []
+    for a in range(nx):
+        for b in range(ny):
+            q = quadkey(W + (E - W) * a / (nx - 1), S + (N - S) * b / (ny - 1), zoom)
+            if q not in out:
+                out.append(q)
+    return out
+
+
+def ms_index_rows(index: Path, keys: list[str]) -> list[dict]:
+    """The index rows (Location, QuadKey, Url, Size) for the quadkeys; a quadkey listed under two locations (a border) gives both files."""
+    import csv
+    want = {str(int(k)) if k.isdigit() else k for k in keys} | set(keys)
+    with open(index, encoding="utf-8", newline="") as f:
+        return [r for r in csv.DictReader(f) if str(r.get("QuadKey") or "").strip() in want]
+
+
+def ms_buildings_read(paths: list[Path], bbox, out: Path) -> dict:
+    """The footprints of the tiles' GeoJSON lines whose centre is in the box, with height and confidence where given, as GeoParquet at OUT."""
+    import gzip
+    import geopandas as gpd
+    import shapely
+    W, S, E, N = (float(v) for v in bbox)
+    geoms, height, conf, read = [], [], [], 0
+    for p in paths:
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                read += 1
+                try:
+                    ft = json.loads(line)
+                except ValueError:
+                    continue
+                g = shapely.geometry.shape(ft.get("geometry") or {}) if ft.get("geometry") else None
+                if g is None or g.is_empty:
+                    continue
+                c = g.centroid
+                if not (W <= c.x <= E and S <= c.y <= N):
+                    continue
+                pr = ft.get("properties") or {}
+                geoms.append(g)
+                height.append(pr.get("height") if pr.get("height") not in (None, -1, -1.0) else None)
+                conf.append(pr.get("confidence") if pr.get("confidence") not in (None, -1, -1.0) else None)
+    g = gpd.GeoDataFrame({"height": height, "confidence": conf}, geometry=geoms, crs="EPSG:4326")
+    g["dataset"] = "Microsoft Global ML Building Footprints"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    g.to_parquet(out)
+    return {"path": str(out), "features": int(len(g)), "rows_read": int(read)}
+
+
 # ------------------------------------------------------------------------------------------------------------------ the routes
 def bbox_key(bbox) -> str:
     return hashlib.sha256(",".join(f"{float(v):.4f}" for v in bbox).encode()).hexdigest()[:10]
@@ -406,6 +487,46 @@ def download(entry: dict, *, variant: str | None = None, bbox=None, http=None, t
             gdf.to_file(out, driver="GPKG")
             res.update({"path": str(out), "zip": str(have), "features": int(len(gdf)), "notes": list(notes or []),
                         "draw_it": f"source: {{type: file, path: {out}}} with provenance from {eid}"})
+        return res
+    if route == "ms-buildings-quadkey":                  # 5.25.14 (run 21, item 61): Microsoft's footprints by zoom-9 quadkey
+        if not bbox:
+            raise RouteError(f"{eid} is read for a box: give --bbox=W,S,E,N (the map's window)")
+        index = downloads_dir("ms-buildings") / "dataset-links.csv"
+        have = None if refresh else find_download("ms-buildings", index.name)
+        if have is None:
+            r = ranged_download(str(d.get("index_url") or MS_BUILDINGS_INDEX), index, http=http, time_budget_s=left())
+            if not r["done"]:
+                return {"id": eid, **r, "file": index.name, "next": "run the same fetch again: it continues (the tile index)"}
+            have = index
+        keys = quadkeys(bbox, int(d.get("quadkey_zoom") or 9))
+        rows = ms_index_rows(have, keys)
+        if not rows:
+            raise RouteError(f"{eid}: Microsoft's index lists no footprint tile for this box (quadkeys {', '.join(keys[:6])}"
+                             + (" ..." if len(keys) > 6 else "") + ")")
+        paths, pending, notes = [], [], []
+        for row in rows:
+            name = f"{row['Location']}_{row['QuadKey']}.csv.gz".replace(" ", "")
+            hv = None if refresh else find_download("ms-buildings", name)
+            if hv is not None:
+                paths.append(hv)
+                continue
+            if pending or (left() is not None and left() <= 1.0 and paths):
+                pending.append(name)
+                continue
+            r = ranged_download(str(row["Url"]).strip(), downloads_dir("ms-buildings") / name, http=http, time_budget_s=left())
+            if r["done"]:
+                paths.append(Path(r["path"]))
+            else:
+                pending.append(name)
+                notes.append(f"{name}: {r.get('next')}")
+        res = {"id": eid, "quadkeys": keys, "tiles": [f"{r_['Location']}/{r_['QuadKey']}" for r_ in rows], "notes": notes, "done": not pending}
+        if pending:
+            res["next"] = f"run the same fetch again: it continues ({len(rows) - len(pending)} of {len(rows)} tile file(s) in)"
+            return res
+        out = gc.outputs_dir() / "cache" / "library" / f"{eid}__{bbox_key(bbox)}.parquet"
+        rd = ms_buildings_read(paths, bbox, out)
+        res.update({"path": rd["path"], "features": rd["features"], "rows_read": rd["rows_read"],
+                    "draw_it": f"source: {{type: file, path: {out}}} with provenance from {eid}"})
         return res
     # open-buildings-s2
     if not bbox:

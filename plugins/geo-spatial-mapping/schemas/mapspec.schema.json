@@ -782,6 +782,10 @@
           "type": "boolean",
           "description": "5.5.0 (Q-03): a sea or place the map's words name is brought into the frame when that grows it by less than 30% (default true); false keeps the data's frame. 5.24.0: the build note that recommends it was refused here until then"
         },
+        "reach_top": {
+          "type": "boolean",
+          "description": "5.25.14 (run 21, issue 63-9): on a region's frame, the top 5% of each layer's value field is shown whole when that grows the frame by at most 60% (default true); false keeps the region's frame"
+        },
         "fit_data": {
           "type": "boolean",
           "description": "5.25.13 (run 20, issue 58-25): false keeps a bbox as given; by default an isoline or typographic map, or a box from a named place, is framed on its data inside the bbox. An atlas by time writes false on every page so the frame stays the same."
@@ -2950,6 +2954,23 @@
           "keep_outside": {
             "type": "boolean",
             "description": "5.25.12: a choropleth keeps its areas outside the map's region (by default, with a region, those areas are left out)"
+          },
+          "zoom_range": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "min": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 22
+              },
+              "max": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 22
+              }
+            },
+            "description": "5.25.14: a web page's layer shows only between these page zooms (min inclusive, max exclusive): an aggregate that hands over to its features as the reader zooms in (hexagons to footprints). Print ignores it"
           }
         },
         "allOf": [

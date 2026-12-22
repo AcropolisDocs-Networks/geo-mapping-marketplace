@@ -642,6 +642,7 @@ class Plan:
     raster_limits: tuple | None = None               # 1.21.0: where frame-filling rasters' data ends: (x0, y0, x1, y1), None on an open side
     direct_labels: list = field(default_factory=list)  # 1.22.0: the label entries of directly labelled layers ({layer, field, direct: True}); drawn before the spec's own labels
     region: object = None                            # 3.0.0 (G-01): the resolved region (region.Region) when the MapSpec names one
+    reach_top_box: tuple | None = None               # 5.25.14 (run 21, 63-9): the region's frame widened to the busiest features (display CRS)
     degraded: list = field(default_factory=list)     # 2.4.0 (T-06, X-04): what the spec asked for and the build could not draw ("relief missing: <reason>")
     subject: list = field(default_factory=list)      # 1.22.0: [(layer id, mask or None)]: what `extent: {mode: fit_message}` framed (the layers the message names, or their highlighted features)
     policy: dict | None = None                       # 5.24.0: the standing rules' record for this plan (policy.on_build): intent, dev, applies, reverted; None with rules=False
@@ -1491,6 +1492,8 @@ def route_projection(layers, spec: dict, hint_only: bool = False) -> dict | None
 
 REACH_GROWTH_MAX = 0.30      # 5.5.0 (Q-03): a named place outside the data is brought into the frame when it grows the frame's area by less
 REACH_MIN_SHARE = 0.03       # and when less than this share of the frame shows it (a corner sliver of the gulf is not the gulf in the frame)
+TOP_REACH_SHARE = 0.05       # 5.25.14 (run 21, issue 63-9): the top 5% of a layer's values (at least one feature) is what the map is about
+TOP_REACH_GROWTH_MAX = 0.60  # and a region's frame grows by up to this share of its area to show them whole
 
 
 def spec_texts(spec: dict) -> str:
@@ -1547,6 +1550,44 @@ def reach_named_places(spec: dict, extent: tuple, display) -> tuple[tuple, str |
     if not names:
         return extent, None
     return tuple(grown), f"extent: widened to take in {', '.join(names)}, which the map's words name (extent: {{reach_named: false}} keeps the data's frame)"
+
+
+def reach_top_features(spec: dict, extent: tuple, data_layers: list) -> tuple[tuple, str | None]:
+    """5.25.14 (run 21, issue 63-9): a region frames its map, but a layer's highest values can run past the region's edge. Vancouver's two
+    busiest bus corridors end at the university, west of the city's box, so the static map and the web page cut both lines short and the
+    reads scored LAYOUT-2 low. The features in the top TOP_REACH_SHARE of each layer's value field are brought into the frame whole when that
+    grows the frame's area by at most TOP_REACH_GROWTH_MAX. `extent: {reach_top: false}` keeps the region's frame. -> (extent, note or None)"""
+    import pandas as pd
+    x0, y0, x1, y1 = extent
+    a0 = max((x1 - x0) * (y1 - y0), 1e-9)
+    grown, ids = list(extent), []
+    for l in data_layers:
+        vf = (l.spec or {}).get("value_field")
+        if not vf or l.gdf is None or not len(l.gdf) or vf not in l.gdf.columns:
+            continue
+        v = np.asarray(pd.to_numeric(l.gdf[vf], errors="coerce"), dtype=float)
+        ok = np.isfinite(v)
+        if not ok.any():
+            continue
+        cut = np.quantile(v[ok], 1.0 - TOP_REACH_SHARE)
+        idx = [i for i in np.argsort(-np.where(ok, v, -np.inf)) if ok[i] and v[i] >= cut]
+        pad_x, pad_y = 0.03 * (x1 - x0), 0.03 * (y1 - y0)
+        took = 0
+        for i in idx:                       # the highest first; each one cut by the frame is taken whole while the growth allows it
+            b = l.gdf.geometry.iloc[i].bounds if l.gdf.geometry.iloc[i] is not None else None
+            if b is None or b[2] < x0 or b[0] > x1 or b[3] < y0 or b[1] > y1:
+                continue                    # wholly outside the region: not this map's subject
+            if b[0] >= grown[0] and b[1] >= grown[1] and b[2] <= grown[2] and b[3] <= grown[3]:
+                continue
+            c = [min(grown[0], b[0] - pad_x), min(grown[1], b[1] - pad_y), max(grown[2], b[2] + pad_x), max(grown[3], b[3] + pad_y)]
+            if (c[2] - c[0]) * (c[3] - c[1]) / a0 - 1 <= TOP_REACH_GROWTH_MAX:
+                grown, took = c, took + 1
+        if took:
+            ids.append(f"'{l.id}' ({took} feature(s) with {vf} of {cut:g} or more)")
+    if not ids:
+        return extent, None
+    return tuple(grown), ("extent: widened past the region to show whole the highest values of " + ", ".join(ids)
+                          + " (extent: {reach_top: false} keeps the region's frame)")
 
 
 def subject_extent(subject: list, all_bounds: tuple) -> tuple:
@@ -2676,6 +2717,12 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
                                                from_place=bool((spec.get("region") or {}).get("place") if isinstance(spec.get("region"), dict) else False))
             if fit_note:
                 pre_notes.append(fit_note)
+    top_box = None
+    if mode_e == "region" and ext.get("reach_top", True) is not False:
+        extent, top_note = reach_top_features(spec, extent, data_layers)        # 5.25.14 (run 21, issue 63-9): the busiest lines whole
+        if top_note:
+            pre_notes.append(top_note)
+            top_box = extent
     if mode_e != "bbox" and ext.get("reach_named", True) is not False:
         extent, reach_note = reach_named_places(spec, extent, display)       # 5.5.0 (Q-03): the Gulf the legend names is in the frame
         if reach_note:
@@ -2694,6 +2741,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.policy = pol                                     # 5.24.0: what the rules did to this plan's MapSpec, for a builder that plans without build_map
     plan.look_asked = map_look.look_of(spec)
     plan.region = _BUILD.get("region")
+    plan.reach_top_box = top_box
     plan.subject = [(l.id, m) for l, m in (subject if mode_e == "fit_message" else [])]
     plan.window_override = tuple(float(v) for v in window) if window is not None else None
     if (spec.get("extent") or {}).get("crop"):
@@ -4034,7 +4082,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
                 colors = cf.palette(t, pk, res.k, bool(pal.get("reverse") or c.get("reverse")), anchor=anchor,
                                     extend=res.kind == "categorical" and res.k > len(t.get("categorical") or []))["colors"]
             # 5.23.0 (cold read of the golden space-time cube): raised slabs too (extrude): their palest class read as the page's ground
-            if (l.kind == "point" or ly.get("extrude")) and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
+            # 5.25.14 (run 21, item 63): classed lines too: Vancouver's bus routes drew the 0-74 trips class in the palest tint, a line the
+            # land swallowed and a key swatch that read at 2.37:1
+            if (l.kind in ("point", "line") or ly.get("extrude")) and pk == "sequential" and res.k >= 2 and not c.get("colors") and _ml_ground(t) == "light":
                 # 5.21.7 (run day 8, items 22-24): classed points on a light map drew their lowest class in the ramp's palest tint, the colour
                 # of the land and the sea under them (key contrast 2.26, "Under 5" unseen); points take the ramp one step short of its palest
                 rev = bool(pal.get("reverse") or c.get("reverse"))
@@ -5123,6 +5173,12 @@ def _wgs84_of_box(plan: Plan, b):
     return (float(lon[ok].min()), float(lat[ok].min()), float(lon[ok].max()), float(lat[ok].max()))
 
 
+# 1.12.0: an extract under this share of the map window is not drawn (not worth a seam on a print map). 5.25.14 (run 21, item 61): the
+# camera tour sets 0 while it renders: its wide picture is 1.6 times every stop, so a city extract that covers every stop fell under a fifth
+# of it and the tour's opening drew the bundled ground, then the extract's at the stops (MAP-CART-037)
+VECTOR_GROUND_MIN_SHARE = 0.2
+
+
 def load_vector_ground(plan: Plan, path: Path) -> bool:
     """1.10.0: the ground from the person's own vector tile file (vector_ground): land, water and border lines into plan.basemap, and the
     file's roads, rivers and built-up land kept for the context pack (add_context), so one file is the whole ground at one resolution. The
@@ -5147,7 +5203,7 @@ def load_vector_ground(plan: Plan, path: Path) -> bool:
             # Under a fifth of the window it is not worth a seam; the bundled ground is drawn alone.
             ix = (max(b[0], seen[0]), max(b[1], seen[1]), min(b[2], seen[2]), min(b[3], seen[3]))
             share = (max(0.0, ix[2] - ix[0]) * max(0.0, ix[3] - ix[1])) / max(1e-12, (seen[2] - seen[0]) * (seen[3] - seen[1]))
-            if share < 0.2:
+            if share < VECTOR_GROUND_MIN_SHARE:
                 raise vg.VectorGroundError(f"{name} covers {b[0]:.2f},{b[1]:.2f} to {b[2]:.2f},{b[3]:.2f} (lon/lat), which is not the whole map window "
                                            f"({seen[0]:.2f},{seen[1]:.2f} to {seen[2]:.2f},{seen[3]:.2f}) nor a fifth of it; use a larger extract or a narrower map")
             partial = {"share": share, "box": [float(v) for v in b]}

@@ -275,6 +275,46 @@ def worldpop_url(entry: dict, iso3: str) -> str:
     return tpl.replace("{ISO3}", iso3.upper()).replace("{iso3}", iso3.lower())
 
 
+def worldpop_urls(entry: dict, iso3: str) -> list[str]:
+    """5.25.14 (run 21, 62-2): the country file's address in each modelling folder the entry lists (delivery.folders: BSGM first, then
+    maxar_v1). WorldPop keeps a country in one of them only (Kenya is in maxar_v1), so the template's own folder answered 404 for those."""
+    first = worldpop_url(entry, iso3)
+    folders = [str(f) for f in ((entry.get("delivery") or {}).get("folders") or [])]
+    out = [first]
+    here = next((f for f in folders if f"/{f}/" in first), None)
+    for f in folders:
+        if here and f != here:
+            out.append(first.replace(f"/{here}/", f"/{f}/"))
+    return out
+
+
+def _status(url: str, http) -> int | None:
+    """The status a one-byte range request gets (None: no answer, or offline)."""
+    if offline():
+        return None
+    try:
+        return int(http.get(url, None, expect="any", headers={"Range": "bytes=0-0"}, max_bytes=4096).status)
+    except oh.ServiceError as e:
+        return getattr(e, "status", None)
+
+
+def worldpop_pick(entry: dict, iso3: str, http) -> tuple[str, int | None]:
+    """The first of worldpop_urls that does not answer 404 (5.25.14, 62-2), with its size when the same one-byte probe gave it, so a
+    country in the first folder costs no request more than before; with every folder 404, the refusal names them all."""
+    urls = worldpop_urls(entry, iso3)
+    if len(urls) == 1:
+        return urls[0], None
+    tried = []
+    for u in urls:
+        size = remote_size(u, http)
+        if size is not None:
+            return u, size
+        if _status(u, http) != 404:
+            return u, None
+        tried.append(u)
+    raise RasterFetchError(f"WorldPop has no constrained 2020 file for {iso3} in any of its folders (404 at {', '.join(tried)})")
+
+
 # --------------------------------------------------------------------------------------------------------------- download
 def _http(http=None):
     return http or oh.SafeHTTP(limits={"timeout_s": 120, "max_bytes": MAX_BYTES})
@@ -655,12 +695,17 @@ def raster_for(entry_id: str, bounds_wgs84, *, cache_dir=None, http=None, varian
             findings.append({"id": "MAP-TER-005", "severity": "INFO", "detail": touch,
                              "message": f"the window touches {', '.join(touch)}; WorldPop is one file per country, so {iso3} (the country at the window's centre) is used. "
                                         f"GHSL ({GHSL}) is one grid across borders"})
-        url = worldpop_url(e, iso3)
-        if variant == "unadj" or variant == "UNadj":
+        url, size0 = worldpop_url(e, iso3), None
+        unadj = variant in ("unadj", "UNadj")
+        if unadj:
             url = url.replace("_ppp_2020_constrained", "_ppp_2020_UNadj_constrained")
         path = root / Path(url).name
         win = None if _cached(path) else _window_cached(root, Path(url).stem, bounds_wgs84)
-        size = None if (win or _cached(path)) else remote_size(url, h)
+        if not (win or _cached(path)):
+            url, size0 = worldpop_pick(e, iso3, h)
+            if unadj:
+                url, size0 = url.replace("_ppp_2020_constrained", "_ppp_2020_UNadj_constrained"), None
+        size = None if (win or _cached(path)) else (size0 if size0 is not None else remote_size(url, h))
         if win:                                            # 1.11.0: a window of a large country file, read by byte range earlier
             path, r, cached = win[0], win[1], True
         elif size is not None and size > MAX_BYTES:

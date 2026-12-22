@@ -84,14 +84,14 @@ Library: 294 entries (287 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.us.water-linear.tiger` | US linear water by county (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.context.us.watershed.wbd` | Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map) | US Geological Survey and USDA Natural Resources Conservation Service, each file names its publication date; each read records its own region and date | downloaded on first use | public-domain |  |
 | `ref.context.world.building.google` | Google Open Buildings (Africa, South and Southeast Asia, Latin America and the Caribbean) | Google Research, v3 (2023) | downloaded on first use | attribution |  |
-| `ref.context.world.building.microsoft` | Microsoft Global ML Building Footprints | Microsoft, 2026-02-03 | you supply the file | share-alike |  |
+| `ref.context.world.building.microsoft` | Microsoft Global ML Building Footprints | Microsoft, 2026-02-03 | downloaded on first use | share-alike |  |
 | `ref.context.world.building.overture` | Overture Maps buildings (footprints) | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | share-alike |  |
 | `ref.context.world.coastline.ne110` | World coastline, 110m (Natural Earth) | Natural Earth 4.1.0 | bundled (0.06 MB) | public-domain |  |
 | `ref.context.world.coastline.ne50` | World coastline, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.forest.global-forest-change` | Global Forest Change 2000 to 2024 (Hansen, UMD and GLAD), 30 m | Hansen, Potapov, Moore, Hancher et al., University of Maryland (GLAD), Google, USGS and NASA, 2000 to 2024 (v1.12) | downloaded on first use | attribution |  |
 | `ref.context.world.geographic-lines.ne50` | Equator, tropics, polar circles and the date line (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.glaciers.ne50` | World glaciers and ice caps, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
-| `ref.context.world.ground.overture` | Overture Maps land and water (base theme), for detailed ground anywhere | Overture Maps Foundation, 2026-10-21.0 | downloaded on first use | share-alike |  |
+| `ref.context.world.ground.overture` | Overture Maps land and water (base theme), for detailed ground anywhere | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | share-alike |  |
 | `ref.context.world.historical.ohm-features` | OpenHistoricalMap streets, buildings, shores and piers as of a date | OpenHistoricalMap, live, edited daily | web service | public-domain | ohm_id (integer) |
 | `ref.context.world.imagery.landsat-c2-l2` | Landsat imagery (Collection 2 Level-2 surface reflectance), 30 m, the whole world since 1982 | US Geological Survey and NASA, through Microsoft Planetary Computer, 1982 to now | downloaded on first use | public-domain |  |
 | `ref.context.world.imagery.sentinel-2-l2a` | Sentinel-2 imagery (Level-2A surface reflectance), 10 m, the whole world since 2017 | European Space Agency and the European Commission (Copernicus), through Element 84 Earth Search and Microsoft Planetary Computer, 2017 to now, a new scene every five days | downloaded on first use | attribution |  |

@@ -1,6 +1,6 @@
 id: ref.statistic.world.population.worldpop
 type: statistic
-rev: 2
+rev: 3
 status: active
 title: WorldPop constrained population 2020, 100 m, by country
 summary: 'People per 100 m cell for 2020, one GeoTIFF per country in EPSG:4326, constrained to built settlement so rural cells are empty rather than smeared; a UN-adjusted variant matches national totals. The country-file alternative to GHSL.'
@@ -35,6 +35,9 @@ delivery:
   mode: fetch
   url_template: https://data.worldpop.org/GIS/Population/Global_2000_2020_Constrained/2020/BSGM/{ISO3}/{iso3}_ppp_2020_constrained.tif
   alt_template: https://data.worldpop.org/GIS/Population/Global_2000_2020_Constrained/2020/BSGM/{ISO3}/{iso3}_ppp_2020_UNadj_constrained.tif
+  folders:
+  - BSGM
+  - maxar_v1
   format: GeoTIFF float32, EPSG:4326, 3 arc-second (about 100 m) cells, nodata -99999
   note: '{ISO3} is the upper-case ISO 3166-1 alpha-3 code in the folder and lower-case in the file name (USA/usa_ppp_2020_constrained.tif, MEX/mex_ppp_2020_constrained.tif). The BSGM folder holds the countries modelled with the built-settlement growth model; the hub lists a maxar_v1 folder for the rest. Not bundled: fetched per country, sha256 recorded, kept under .geo-mapping/fetch/.'
 source:
@@ -68,3 +71,6 @@ maintenance:
   - rev: 2
     date: '2026-11-14'
     note: 'Byte ranges (1.15.0, the 1.11.0 open question): data.worldpop.org advertises Accept-Ranges: bytes but answers a Range request with HTTP 200 and the whole file, from the build session and from the owner''s own network alike (2026-11-14), while the Copernicus bucket on S3 answered 206 to the same request from both. It is the server, not a proxy: the window read cannot engage for country files over 200 MB, and GHSL stays the route for them.'
+  - rev: 3
+    date: '2026-12-21'
+    note: 'Two folders (5.25.14, run 21 item 62): Kenya''s file is in maxar_v1, not BSGM (the hub''s directory listing read 2026-12-21: KEN/ken_ppp_2020_constrained.tif, 33 MB), so the BSGM address answered 404. delivery.folders lists both and the fetch tries them in turn.'

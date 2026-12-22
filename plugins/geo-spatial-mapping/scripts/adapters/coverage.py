@@ -31,6 +31,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -776,6 +777,14 @@ OCID_URL = "https://opencellid.org/ocid/downloads?type=mcc&file={mcc}.csv.gz"   
 
 
 OCID_DAILY_QUOTA = 2          # 4.1.0: downloads a free OpenCelliD token is allowed a day
+# 5.25.14 (run 21, item 62): OpenCelliD's downloads page now takes the token in a form (POST, read 2026-12-21) and both file addresses answer
+# with that page, so a region is read from the cell API instead: getInArea lists the cells of boxes under 4 sq km, 50 at a time (limit
+# and offset). A token has 1,000 API request credits a day (docs.opencellid.org, cells-in-area, read 2026-12-21).
+OCID_AREA_URL = "https://opencellid.org/cell/getInArea"
+OCID_MAX_M2 = 4_000_000       # the cell API refuses a BBOX over 4,000,000 sq m (code 3, docs.opencellid.org errors, read 2026-12-21)
+OCID_PAGE = 50
+OCID_API_BUDGET = 900         # credits a day's fetches may spend (a key has 1,000 a day; the rest is left for the person's own use)
+OCID_COLUMNS = ["radio", "mcc", "net", "area", "cell", "unit", "lon", "lat", "range", "samples", "changeable", "created", "updated", "averageSignal"]
 
 
 def mcc_table() -> list[dict]:
@@ -822,7 +831,179 @@ class OpenCellId(FileAdapter):
         return [{"name": f"{m}.csv.gz", "url": OCID_URL.format(mcc=m), "bytes": None, "mcc": m} for m in self.mccs(region, **opts)]
 
     def local(self, folder: Path, region, **opts) -> list[Path]:
-        return [folder / f"{m}.csv.gz" for m in self.mccs(region, **opts) if (folder / f"{m}.csv.gz").is_file()]
+        """The MCC files in the folder that hold data (5.25.14: a web page an older version saved as 639.csv.gz is skipped), then the cell API
+        reads (api_<window>.csv.gz) whose window covers the region's."""
+        out = [folder / f"{m}.csv.gz" for m in self.mccs(region, **opts)
+               if (folder / f"{m}.csv.gz").is_file() and not content_mismatch(folder / f"{m}.csv.gz", f"{m}.csv.gz")]
+        if out:
+            return out
+        W, S, E, N = region.bounds
+        for p in sorted(folder.glob("api_*.csv.gz")):
+            try:
+                w = json.loads(p.with_name(p.name[:-len(".csv.gz")] + ".json").read_text(encoding="utf-8"))["bbox"]
+            except (OSError, ValueError, KeyError):
+                continue
+            if w[0] <= W + 1e-9 and w[1] <= S + 1e-9 and w[2] >= E - 1e-9 and w[3] >= N - 1e-9:
+                return [p]
+        return []
+
+    def _api_auth(self):
+        """The same token sent as key= (the cell API's name for it; the downloads took token=)."""
+        import copy
+        a = copy.copy(self.auth())
+        a.inject = {"query": "key"}
+        return a
+
+    def _api_json(self, url: str, params: dict, auth, opener=None) -> dict:
+        q = urllib.parse.urlencode({**params, "format": "json"})
+        send, headers = auth.apply(f"{url}?{q}", {"User-Agent": UA})
+        try:
+            with (opener or urllib.request.urlopen)(urllib.request.Request(send, headers=headers), timeout=60) as r:
+                body = r.read(5_000_000)
+        except urllib.error.HTTPError as ex:              # the cell API says why in a JSON body (code 3: BBOX too big; 7: daily limit)
+            try:
+                d = json.loads(ex.read(4096).decode("utf-8", "replace"))
+                why = f"{d.get('error')} (code {d.get('code')})"
+            except Exception:  # noqa: BLE001
+                why = f"HTTP {ex.code}"
+            raise AdapterError(f"the OpenCelliD cell API refused the request: {why}", 5, "MAP-SVC-013") from None
+        except Exception as ex:  # noqa: BLE001 - said without the query (the key is in it)
+            raise AdapterError(f"the OpenCelliD cell API did not answer: {str(ex)[:160]}", 5) from None
+        try:
+            d = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            raise AdapterError("the OpenCelliD cell API answered with something that is not JSON (an error page?)", 5, "MAP-SVC-013") from None
+        if isinstance(d, dict) and d.get("error") and d.get("code") not in (1,):
+            raise AdapterError(f"the OpenCelliD cell API refused the request: {str(d.get('error'))[:160]}", 5, "MAP-SVC-013")
+        return d if isinstance(d, dict) else {}
+
+    @staticmethod
+    def api_tiles(bounds, max_m2: float = OCID_MAX_M2) -> list[tuple[float, float, float, float]]:
+        """The region's window cut into boxes under the cell API's area limit (BBOX too big above 4,000,000 sq m), each a little under it."""
+        import math
+        W, S, E, N = (float(v) for v in bounds)
+        side = math.sqrt(max_m2) * 0.95
+        dlat = side / 111_320.0
+        dlon = side / (111_320.0 * max(0.1, math.cos(math.radians((S + N) / 2))))
+        nx, ny = max(1, math.ceil((E - W) / dlon)), max(1, math.ceil((N - S) / dlat))
+        sx, sy = (E - W) / nx, (N - S) / ny
+        return [(W + i * sx, S + j * sy, W + (i + 1) * sx, S + (j + 1) * sy) for j in range(ny) for i in range(nx)]
+
+    @staticmethod
+    def centre_first(tiles: list) -> list[int]:
+        """5.25.14 (run 21, issue 62-5): the order the boxes are read in, nearest the window's centre first. Read row by row from the
+        south-west, a day's credits covered a strip along Nairobi's southern edge (21 of 110 boxes); centre first, a fetch the day's
+        credits stop holds the city's middle whole."""
+        if not tiles:
+            return []
+        cx = (min(t[0] for t in tiles) + max(t[2] for t in tiles)) / 2
+        cy = (min(t[1] for t in tiles) + max(t[3] for t in tiles)) / 2
+        return sorted(range(len(tiles)), key=lambda i: ((tiles[i][0] + tiles[i][2]) / 2 - cx) ** 2 + ((tiles[i][1] + tiles[i][3]) / 2 - cy) ** 2)
+
+    def area_fetch(self, region, folder: Path, *, opener=None, budget: int = OCID_API_BUDGET, mcc=None, **opts) -> dict:
+        """5.25.14 (run 21, 62-4): the cells in the region's window from the cell API, written as api_<window>.csv.gz in the download's own
+        columns (table() reads both), with a record beside it. The window is cut into boxes under the API's 4 sq km limit; each box is
+        listed 50 cells a request (limit, offset) until a page comes back short. Every finished box is kept in api_<window>.part.json, so
+        a fetch the day's credits stop (code 7), or the budget, continues where it stopped on the next run instead of starting again;
+        the credits spent are logged by day (opencellid.api.json) and a day's run stops at the budget."""
+        import datetime as _dt
+        import gzip
+        W, S, E, N = (float(v) for v in region.bounds)
+        tiles = self.api_tiles((W, S, E, N))
+        folder.mkdir(parents=True, exist_ok=True)
+        key = f"{W:.3f}_{S:.3f}_{E:.3f}_{N:.3f}".replace("-", "m")
+        out = folder / f"api_{key}.csv.gz"
+        part = folder / f"api_{key}.part.json"
+        try:
+            st = json.loads(part.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {"done": [], "rows": [], "order": "centre"}
+        order = self.centre_first(tiles) if st.get("order") == "centre" else list(range(len(tiles)))   # a part begun row by row goes on so
+        today = _dt.date.today().isoformat()
+        logp = folder / "opencellid.api.json"
+        try:
+            spent = json.loads(logp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            spent = {}
+        left_today = max(0, int(budget) - int(spent.get(today, 0)))
+        done = set(int(i) for i in st.get("done") or [])
+        rows = [list(r) for r in st.get("rows") or []]
+        seen = {(r[1], r[2], r[3], r[4], r[0]) for r in rows}
+        auth = self._api_auth()
+        used, stopped = 0, None
+
+        def save():
+            part.write_text(json.dumps({"bbox": [W, S, E, N], "boxes": len(tiles), "order": st.get("order", "rows"), "done": sorted(done), "rows": rows}),
+                            encoding="utf-8")
+            spent[today] = int(spent.get(today, 0)) + used
+            logp.write_text(json.dumps(dict(sorted(spent.items())[-60:]), indent=1), encoding="utf-8")
+
+        for i in order:
+            w, s_, e, n = tiles[i]
+            if i in done:
+                continue
+            got_box, off = [], 0
+            try:
+                while True:
+                    if used >= left_today:
+                        raise AdapterError("budget", 4, "MAP-SVC-013")
+                    q = {"BBOX": f"{s_:.6f},{w:.6f},{n:.6f},{e:.6f}", "limit": OCID_PAGE, "offset": off}
+                    if mcc not in (None, ""):
+                        q["mcc"] = str(mcc)
+                    page = self._api_json(OCID_AREA_URL, q, auth, opener).get("cells") or []
+                    used += 1
+                    got_box.extend(page)
+                    if len(page) < OCID_PAGE:
+                        break
+                    off += OCID_PAGE
+            except AdapterError as ex:
+                stopped = "the day's budget" if str(ex) == "budget" else ("OpenCelliD's daily limit for the key" if "code 7" in str(ex) else None)
+                if stopped is None:
+                    save()
+                    raise
+                break
+            for c in got_box:
+                k = (c.get("mcc"), c.get("mnc"), c.get("lac"), c.get("cellid"), c.get("radio"))
+                if k in seen:
+                    continue
+                seen.add(k)
+                rows.append([c.get("radio"), c.get("mcc"), c.get("mnc"), c.get("lac"), c.get("cellid"), "", c.get("lon"), c.get("lat"),
+                             c.get("range"), c.get("samples"), c.get("changeable"), "", "", c.get("averageSignalStrength")])
+            done.add(i)
+        save()
+        if stopped and done:
+            self._write_partial(folder, key, region, tiles, done, rows, today)
+        if stopped:
+            raise AdapterError(f"{stopped} stopped the cell API read of {region.name} after {len(done):,} of {len(tiles):,} boxes ({len(rows):,} cells "
+                               f"kept in {part.name}, and the boxes read so far in api_{key}.partial.csv.gz with the window they cover); run the same fetch again on a "
+                               f"later day: it continues with the boxes not yet read", 4, "MAP-SVC-013")
+        with gzip.open(out, "wt", encoding="utf-8", newline="") as f:
+            w_ = csv.writer(f)
+            w_.writerow(OCID_COLUMNS)
+            w_.writerows(rows)
+        part.unlink(missing_ok=True)
+        for x in (folder / f"api_{key}.partial.csv.gz", folder / f"api_{key}.partial.json"):
+            x.unlink(missing_ok=True)
+        rec = {"adapter": self.name, "route": "cell-api", "region": region.name, "bbox": [W, S, E, N], "boxes": len(tiles), "cells": len(rows),
+               "requests_last_run": used, "fetched": today, "request": f"{OCID_AREA_URL}?BBOX=...&limit={OCID_PAGE}&offset=...&key=***"}
+        out.with_name(out.name[:-len(".csv.gz")] + ".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        return {"path": str(out), "bytes": out.stat().st_size, "cells": len(rows), "requests": used, "boxes": len(tiles), "route": "cell-api"}
+
+    @staticmethod
+    def _write_partial(folder: Path, key: str, region, tiles: list, done: set, rows: list, today: str) -> None:
+        """5.25.14 (run 21, issue 62-6): the cells of the boxes read so far, with the boxes they cover, so a map can be made of the part of
+        the region already read (and say so) while the rest waits for the next day's credits. Replaced by the whole file when the fetch ends."""
+        import gzip
+        out = folder / f"api_{key}.partial.csv.gz"
+        with gzip.open(out, "wt", encoding="utf-8", newline="") as f:
+            w_ = csv.writer(f)
+            w_.writerow(OCID_COLUMNS)
+            w_.writerows(rows)
+        got = [tiles[i] for i in sorted(done)]
+        rec = {"adapter": "opencellid", "route": "cell-api", "region": getattr(region, "name", ""), "partial": True, "boxes": len(tiles),
+               "boxes_read": len(got), "cells": len(rows), "covered_boxes": [list(t) for t in got],
+               "covered_bbox": [min(t[0] for t in got), min(t[1] for t in got), max(t[2] for t in got), max(t[3] for t in got)], "fetched": today}
+        out.with_name(out.name[:-len(".csv.gz")] + ".json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
 
     def downloads_today(self, folder: Path) -> int:
         import datetime as _dt
@@ -857,10 +1038,24 @@ class OpenCellId(FileAdapter):
             log = json.loads(logp.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             log = []
-        for f in today:
-            got.append(download(f["url"], folder / f["name"], auth=self.auth(), opener=opener))
+        api = str(opts.get("route") or "") == "api"
+        for f in ([] if api else today):
+            bad = folder / f["name"]
+            if bad.is_file() and content_mismatch(bad, f["name"]):
+                bad.unlink()                            # 5.25.14: a web page an older version saved under the file's name
+            try:
+                got.append(download(f["url"], folder / f["name"], auth=self.auth(), opener=opener))
+            except AdapterError as ex:
+                if ex.rule != "MAP-SVC-013":
+                    raise
+                api = True                              # 5.25.14 (62-4): the file address answered with a web page: not a download, not counted
+                card["note"] = (card.get("note", "") + " " if card.get("note") else "") + (
+                    f"OpenCelliD answered the file address with a web page ({ex}); the region was read from the cell API instead")
+                break
             log.append({"date": _dt.date.today().isoformat(), "mcc": f["mcc"]})
             logp.write_text(json.dumps(log[-200:], indent=1), encoding="utf-8")
+        if api and not self.local(folder, region, **opts):
+            got.append(self.area_fetch(region, folder, opener=opener, mcc=opts.get("mcc")))
         (folder / f"{self.name}.fetch.json").write_text(json.dumps({"adapter": self.name, "region": region.name, "files": got,
                                                                      "fetched": _dt.date.today().isoformat()}, indent=2), encoding="utf-8")
         return {"ok": True, "card": card, "files": got, "later": [f["name"] for f in later]}

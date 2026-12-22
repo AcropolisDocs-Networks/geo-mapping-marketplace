@@ -606,9 +606,9 @@ entries:
   file: entries/data/ref.context.world.building.microsoft.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 299aeac70643
-  entry_digest: 114a7717333b
+  entry_digest: 1268e2add483
 - id: ref.context.world.building.overture
   file: entries/data/ref.context.world.building.overture.yaml
   type: context
@@ -655,9 +655,9 @@ entries:
   file: entries/data/ref.context.world.ground.overture.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: fdfe07632dcd
-  entry_digest: 3c262d0fd597
+  entry_digest: 4266b706afe5
 - id: ref.context.world.hazard.ndh-hotspots
   file: entries/data/ref.context.world.hazard.ndh-hotspots.yaml
   type: context
@@ -1019,9 +1019,9 @@ entries:
   file: entries/data/ref.infrastructure.world.cell.opencellid.yaml
   type: infrastructure
   status: active
-  rev: 4
+  rev: 5
   tags_digest: 5c277a95f485
-  entry_digest: b311267f6d59
+  entry_digest: 420794b4acd1
 - id: ref.infrastructure.world.osm.geofabrik
   file: entries/data/ref.infrastructure.world.osm.geofabrik.yaml
   type: infrastructure
@@ -1873,9 +1873,9 @@ entries:
   file: entries/data/ref.statistic.world.population.worldpop.yaml
   type: statistic
   status: active
-  rev: 2
+  rev: 3
   tags_digest: a20e6275aa2c
-  entry_digest: 0204de4ebe41
+  entry_digest: 685708150d62
 - id: ref.statistic.world.speed.ookla
   file: entries/data/ref.statistic.world.speed.ookla.yaml
   type: statistic

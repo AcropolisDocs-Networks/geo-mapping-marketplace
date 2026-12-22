@@ -1246,6 +1246,32 @@ def service_region_route(entry_id: str, region: str = "") -> dict | None:
     return fail("usage", "MAP-SVC-001", msg, **({"bbox": [round(v, 4) for v in bbox]} if bbox else {}))
 
 
+def adapter_route(entry_id: str, region: str = "", bbox: str = "") -> dict | None:
+    """5.25.14 (run 21, 62-1 and 62-3): ref_fetch on an entry a coverage adapter reads (OpenCelliD) split a world region by US state ("Kenya has
+    no part this source covers") and, with bbox=, sent the entry's old download address (a redirect the credential never follows). The
+    adapter is the route: the answer names coverage_fetch with the region. None for an entry no adapter reads."""
+    import adapters
+    name = next((n for n in adapters.REGISTRY if getattr(adapters.get(n), "entry_id", None) == entry_id), None)
+    if not name or adapters.get(name).fetch.__qualname__.startswith("Adapter."):
+        return None
+    where = f"region={region}" if region else (f"region= a place or admin codes covering {bbox}" if bbox else "region= a place or admin codes")
+    return fail("usage", "MAP-SVC-001", f"{entry_id} is fetched by its coverage adapter: call coverage_fetch with adapter={name} and {where} "
+                                        "(a cost card first, then confirm=true)", tool="coverage_fetch", adapter=name)
+
+
+def region_kind(entry_id: str) -> str:
+    """5.25.14 (run 21, 62-2): how ref_fetch splits a region for an entry: per country (iso3) for geoBoundaries and any entry whose address
+    names the country (WorldPop's {ISO3}), else per US state (us_fips)."""
+    import ref_fetch as rf
+    if "geoboundaries" in entry_id:
+        return "iso3"
+    try:
+        tpl = str(((rf.find_entry(entry_id) or {}).get("delivery") or {}).get("url_template") or "")
+    except rf.FetchError:
+        tpl = ""
+    return "iso3" if ("{ISO3}" in tpl or "{iso3}" in tpl) else "us_fips"
+
+
 def per_region(region: str, kind: str, call) -> dict:
     """Run a per-partition tool once per part of the region (3.1.0): -> {ok, region, parts: [{part, result}], outside}."""
     import region as region_mod

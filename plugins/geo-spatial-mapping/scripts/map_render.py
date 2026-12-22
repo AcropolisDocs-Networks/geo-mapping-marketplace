@@ -352,6 +352,12 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
              for n, s, x, y, p in zip(g["name"], g["subtype"], mx, my, g["population"] if "population" in g.columns else [0] * len(g))
              if map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1 and (inside is None or inside(x, y))]
     cands = one_per_stem(cands)
+    # 5.25.14 (run 21, item 61): a neighbourhood the place names already name ("Kanyama" the village, "KANYAMA" the area, 16 mm apart) is
+    # named once, by the place name drawn first
+    import html as _html
+    import re as _re
+    said = {_html.unescape(m_).casefold() for o in out if 'data-name="place"' in o for m_ in _re.findall(r">([^<>]+)</text>", o)}
+    cands = [c for c in cands if str(c.text).casefold() not in said]
     # a quiet layer of names: at most one per HOOD_CELL_MM square of the subject, with room round each (a city of names is a texture)
     cap = max(4, int(_area_mm2(plan, frame, map_rect) / (HOOD_CELL_MM ** 2)))
     room = [r.grown(HOOD_GAP_MM) for r in taken]
@@ -466,12 +472,20 @@ def _area_mm2(plan, frame, map_rect) -> float:
 
 
 def _strong_class_lines(plan, frame):
-    """5.12.0 (B5): a test `r -> bool` for the class the message names (map_plan.named_class_emphasis), so a neighbourhood name keeps off it."""
+    """5.12.0 (B5): a test `r -> bool` for the class the message names (map_plan.named_class_emphasis), so a neighbourhood name keeps off it.
+    5.25.14 (run 21, issue 63-10): with no class named, the top class of a classed line layer (Mount Pleasant and Oakridge were written over
+    Vancouver's two busiest corridors, READ-3 2)."""
     import shapely
     geoms = []
+    named = any((getattr(l, "symbol", None) or {}).get("_named_class") is not None for l in plan.layers)
     for l in plan.layers:
+        if l.kind != "line" or l.cls is None or len(l.cls.assigned) != len(l.gdf) or not len(l.gdf):
+            continue
         ci = (getattr(l, "symbol", None) or {}).get("_named_class")
-        if ci is None or l.kind != "line" or l.cls is None or len(l.cls.assigned) != len(l.gdf):
+        if ci is None and not named:
+            a = np.asarray(l.cls.assigned)
+            ci = int(a[a >= 0].max()) if (a >= 0).any() else None
+        if ci is None:
             continue
         sel = l.gdf.geometry.to_numpy()[np.asarray(l.cls.assigned) == ci]
         geoms.extend(shapely.transform(sel, lambda xy: np.column_stack(frame.to_mm(xy[:, 0], xy[:, 1]))))
@@ -2622,6 +2636,15 @@ def scale_lead_mm(pt: float) -> float:
     return tm.width_mm("0", pt, 400, tnum=True) / 2 + 0.8
 
 
+def quiet_scale_bar(plan) -> bool:
+    """5.25.14: True when the look is not classic and every data layer is a line layer (a network drawn in strokes), so the scale bar is
+    drawn as a ticked line, not filled segments that outweigh the data."""
+    if getattr(plan, "look", "classic") == "classic":
+        return False
+    data = [l for l in (getattr(plan, "layers", None) or []) if getattr(l, "role", "") not in ("context", "basemap", "reference")]
+    return bool(data) and all(getattr(l, "kind", "") == "line" for l in data)
+
+
 def draw_scale_bar(info: dict, x: float, y: float, t: dict, pt: float, show_ratio: bool, style: str = "alternating", lead_mm: float = 0.0) -> tuple[str, float, float]:
     """The scale bar. `alternating` (the default): filled and open segments. `line`: one line with an end tick at each end. `ticks`: one line
     with a tick at every segment boundary. All three keep the same height and labels, so the layout does not change with the style.
@@ -2862,6 +2885,10 @@ def _render_overlays(els, findings, fonts, map_rect, on, plan, rep, t, tpl):
     na_style = na_cfg0.get("style", "needle") if na_cfg0.get("style", "needle") in sd.NORTH_STYLES else "needle"
     sb_style = (els.get("scale_bar") or {}).get("style", "alternating")
     sb_style = sb_style if sb_style in SCALE_STYLES else "alternating"
+    if "style" not in (els.get("scale_bar") or {}) and quiet_scale_bar(plan):
+        # 5.25.14 (run 21, item 63): over a map drawn only in thin lines (a bus network) the filled black and white bar was the loudest
+        # mark on the sheet: 51 to 64 percent of first attention fell on it (graders HIER-1 2 on every read); the bar is a ticked line there
+        sb_style = "ticks"
     sb_wanted = bool(on("scale_bar"))
     # the default layout: title, logo and the other elements sit inside the map frame. 4.2.0: `overlays` says where the logo and
     # the other elements go, `layout` only where the title goes, so a title above the map (title.placement: outside) moves nothing else
@@ -4326,7 +4353,11 @@ def select_places(gdf, cfg: dict, tier: dict):
     reg = set(own[0]) if own else None
     inreg = (g["iso_a2"].astype(str).str.upper().isin(reg) if reg and "iso_a2" in g.columns and len(reg) < 8 else pd.Series(False, index=g.index))
     own_map = bool(reg and own[1] and "iso_a2" in g.columns and len(reg) < 8)
-    outreg = (~inreg if own_map and (tier.get("tier") not in ("world", "continental") or len(reg) <= FOREIGN_FEW_COUNTRIES)
+    # 5.25.14 (run 21, item 63): a place with no country of its own (a town the message names, looked up in GeoNames or OpenStreetMap)
+    # is not a neighbour's: Burnaby and Richmond were kept off Canada as foreign names and went unlabelled on a Vancouver map
+    known_ = (g["iso_a2"].notna() & ~g["iso_a2"].astype(str).str.strip().str.upper().isin(["", "NAN", "NONE", "-99"])
+              if "iso_a2" in g.columns else pd.Series(False, index=g.index))
+    outreg = (~inreg & known_ if own_map and (tier.get("tier") not in ("world", "continental") or len(reg) <= FOREIGN_FEW_COUNTRIES)
               else pd.Series(False, index=g.index))
     if own_map and (tier.get("tier") in ("world", "continental") or cfg.get("_foreign_strict")) and len(reg) <= FOREIGN_FEW_COUNTRIES:
         # 5.25.12 (run 19, issues 55-15, 55-18, 55-35, 55-38): a national map of Canada named US and Greenland towns, a second Vancouver and
@@ -4535,9 +4566,11 @@ def message_towns(message, have: set, window, crs, *, fetch: bool = True, skip: 
             return None, eid
         import pandas as _pd
         pop = _pd.to_numeric(hit.get("population", 0), errors="coerce").fillna(0)
-        hit = hit.assign(pop_max=pop, nameascii=hit.get("asciiname", hit["name"]), scalerank=10, featurecla="Populated place", adm0cap=0)
+        cc_ = hit["country_code"].astype(str).str.upper() if "country_code" in hit.columns else None
+        hit = hit.assign(pop_max=pop, nameascii=hit.get("asciiname", hit["name"]), scalerank=10, featurecla="Populated place", adm0cap=0,
+                         iso_a2=(cc_ if cc_ is not None else None))
         hit = hit.sort_values("pop_max", ascending=False).drop_duplicates("name")
-        return _gpd.GeoDataFrame(hit[["name", "nameascii", "pop_max", "scalerank", "featurecla", "adm0cap", hit.geometry.name]], geometry=hit.geometry.name, crs=hit.crs), eid
+        return _gpd.GeoDataFrame(hit[["name", "nameascii", "pop_max", "scalerank", "featurecla", "adm0cap", "iso_a2", hit.geometry.name]], geometry=hit.geometry.name, crs=hit.crs), eid
     if fetch and not map_raster_offline():
         # 5.25.6 (run 13 item 37): GeoNames could not be read here (its host is blocked from the cloud), so Ely went unlabelled on a fenland
         # map; OpenStreetMap's place nodes of those names in the window stand in, through Overpass, cached in the working folder
@@ -6959,6 +6992,8 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
         return None
     text = text_lint.title_text(plan.spec)                # 0.21.0: supplied text as written, else the message's first sentence tidied (map text §10)
     sub = el.get("subtitle")
+    if isinstance(sub, dict):                       # 5.25.14 (run 21, item 63): {text: ...} written for the subtitle is read as its words
+        sub = sub.get("text") or ""
     frac = TITLE_MAX_FRAC
     if map_rect.w / max(map_rect.h, 1e-6) >= WIDE_ASPECT:  # 3.4.0: on a wide sheet half the width wrapped a 44-character title
         frac = TITLE_MAX_FRAC_WIDE

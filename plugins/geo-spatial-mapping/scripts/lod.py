@@ -33,6 +33,64 @@ def px_3857(z: int) -> float:
     return 2 * math.pi * R / (512 * 2 ** z)
 
 
+RASTER_MIN = 50000      # 5.25.14: a class of this many footprints is closed on a grid of half a page pixel, not by polygon unions
+
+
+def _raster_closing(geoms, px: float, gap: float, cell_share: float = 0.5):
+    """5.25.14 (run 21, item 61): the blocks of a very large class (393,562 Lusaka footprints) at one zoom: the footprints burnt into a grid
+    of half a page pixel, closed over the merge gap (a disc), and traced back to polygons. A block is drawn at page resolution anyway, so the
+    grid loses nothing a reader sees; the polygon unions took over 30 minutes for 14 zooms. None when the grid would be too large or
+    rasterio and scipy are missing (the polygon route is used)."""
+    import numpy as np
+    import shapely
+    try:
+        from rasterio import features
+        from rasterio.transform import from_origin
+        from scipy import ndimage
+    except ImportError:
+        return None
+    cell = px * cell_share
+    x0, y0, x1, y1 = shapely.total_bounds(geoms)
+    r = max(1, int(math.ceil(gap / 2 / cell)))
+    pad = (r + 2) * cell
+    w, h = int(math.ceil((x1 - x0 + 2 * pad) / cell)), int(math.ceil((y1 - y0 + 2 * pad) / cell))
+    if w * h > 64_000_000:
+        return None
+    tf = from_origin(x0 - pad, y1 + pad, cell, cell)
+    grid = features.rasterize(((gm, 1) for gm in geoms), out_shape=(h, w), transform=tf, fill=0, dtype="uint8", all_touched=True)
+    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+    grid = ndimage.binary_closing(grid.astype(bool), structure=(xx * xx + yy * yy) <= r * r).astype("uint8")
+    polys = [shapely.geometry.shape(gj) for gj, v in features.shapes(grid, mask=grid.astype(bool), transform=tf, connectivity=8) if v == 1]
+    if not polys:
+        return np.array([], dtype=object)
+    return shapely.get_parts(shapely.simplify(np.array(polys, dtype=object), cell / 2))
+
+
+def _dissolve(geoms):
+    """5.25.14 (run 21, item 61): the union of many polygons, made one touching group at a time (an STRtree finds the pairs that touch, the
+    groups are the graph's connected parts) instead of one union of all of them, which took minutes per zoom for 393,562 footprints. The
+    result is the same set of parts."""
+    import numpy as np
+    import shapely
+    geoms = np.asarray(geoms, dtype=object)
+    if len(geoms) < 2000:
+        return shapely.union_all(geoms)
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+    except ImportError:                                        # scipy is optional here: the one union is slower, not different
+        return shapely.union_all(geoms)
+    a, b = shapely.STRtree(geoms).query(geoms, predicate="intersects")
+    n = len(geoms)
+    _k, lab = connected_components(coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(n, n)), directed=False)
+    order = np.argsort(lab, kind="stable")
+    cuts = np.flatnonzero(np.diff(lab[order])) + 1
+    out = []
+    for idx in np.split(order, cuts):
+        out.append(geoms[idx[0]] if len(idx) == 1 else shapely.union_all(geoms[idx]))
+    return shapely.multipolygons(shapely.get_parts(np.array(out, dtype=object)))
+
+
 def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0, lod_height: str = "max") -> tuple[dict, dict]:
     """Blocks for each zoom. `gdf`: the layer in lon/lat with `_h` (height), optionally `_b` (base) and `_c` (class colour).
     -> ({z: GeoDataFrame in lon/lat with _h, _b, _c, _n}, {z: {"blocks", "footprints", "area_kept"}})."""
@@ -53,16 +111,25 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
     total = float(area.sum()) or 1.0
     rp = shapely.point_on_surface(geoms)
     out, report = {}, {}
-    for z in zooms:
+    # 5.25.14 (run 21, item 61): the zooms are made finest first, and each coarser zoom merges the finer zoom's blocks (a closing of a closing
+    # with a wider gap is the closing with the wider gap), not every footprint again: 393,562 Lusaka footprints took over 30 minutes, each of
+    # 14 zooms buffering and dissolving all of them
+    finer: dict = {}
+    for z in sorted(zooms, reverse=True):
         px = px_3857(z)
         gap = max(float(merge_gap_m) * m_to_3857, px / 2)
         pieces, _owners = [], []                                   # each block before the size rule, and the footprints it holds
         for key in sorted(set(zip(band.tolist(), c.tolist(), strict=True))):
             sel = np.where((band == key[0]) & (c == key[1]))[0]
-            merged = shapely.union_all(shapely.buffer(geoms[sel], gap / 2, quad_segs=2))
-            merged = shapely.buffer(merged, -gap / 2, quad_segs=2)
-            parts = shapely.get_parts(merged)
+            src = finer.get(key)
+            parts = _raster_closing(geoms[sel], px, gap) if len(sel) >= RASTER_MIN else None
+            if parts is None:
+                merged = _dissolve(shapely.buffer(geoms[sel] if src is None else src, gap / 2, quad_segs=2))
+                # the closing's inward step is taken part by part: one inward buffer of the whole dissolved layer (tens of thousands of
+                # parts in one MultiPolygon) ran for over 20 minutes at one zoom; the parts are disjoint, so each shrinks on its own
+                parts = shapely.get_parts(shapely.buffer(shapely.get_parts(merged), -gap / 2, quad_segs=2))
             parts = parts[~shapely.is_empty(parts)]
+            finer[key] = parts if len(parts) else src
             if not len(parts):
                 continue
             tree = shapely.STRtree(parts)
@@ -133,7 +200,7 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
             gz = gz.drop(columns=["_c"])
         out[z] = gz
         report[z] = {"blocks": len(gz), "footprints": int(len(g)), "area_kept": round(kept_area / total, 4)}
-    return out, report
+    return dict(sorted(out.items())), dict(sorted(report.items()))
 
 
 def zooms_for(top: int, page_min: int, asked_min) -> list[int]:

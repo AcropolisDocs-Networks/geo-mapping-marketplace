@@ -101,6 +101,22 @@ def _fetch_script_fonts(rendered) -> bool:
     return any(r.get("ok") and not r.get("cached") for r in got)
 
 
+
+# 5.25.14 (run 21, item 61): MAP-DATA-008 (the print renderer's guard) and MAP-OUT-011 (shapes SVG and PDF viewers open slowly) on a web
+# page only build are about a drawing nobody is handed; a layer the MapLibre page tiles (PMTiles, levels of detail) is drawn by tile, so they
+# are notes there. The page's own size is still checked (MAP-WEB-020).
+TILED_GUARDS = ("MAP-DATA-008", "MAP-OUT-011")
+
+
+def tiled_guards(findings: list, tiled: set) -> list:
+    out = []
+    for f in findings:
+        lid = f.get("layer") or ((f.get("detail") or {}).get("layer") if isinstance(f.get("detail"), dict) else None)
+        if f.get("id") in TILED_GUARDS and f.get("severity") == "WARN" and lid in tiled:
+            f = {**f, "severity": "INFO", "message": f["message"] + " (the web page draws this layer by tile, so this is about the print drawing only)"}
+        out.append(f)
+    return out
+
 def build(spec_path: str, out_dir: str, formats: list[str] | None = None, **kw) -> dict:
     """One map (see _build). 5.8.0: a build runs inside a frame session, so a second pass (the fit moved the frame, a name found no room, or
     the subject's attention was under the floor) reads its library layers and ground from the first pass instead of from disk. A caller's own
@@ -474,6 +490,8 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         layout_rep: dict = {}
         findings += lint_run.page_checks(hpath, checks=checks, layout=layout, report=layout_rep)
         result["web"]["layout"] = layout_rep                # the sizes and states measured, or why the page was not opened
+        if not static:
+            findings[:] = tiled_guards(findings, set((web.report.get("tiled") or {}).keys()))
     # 1.3.0 (R1-TERMS): the terms register beside the outputs, from the records and what the outputs show
     import terms_register as tr
     embedded = None

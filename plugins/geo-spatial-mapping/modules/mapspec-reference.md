@@ -532,7 +532,8 @@ reconstructed` says how it was made: a reconstructed line is drawn dashed, and b
 gives its words); a title that states a modelled layer as fact is MAP-STORY-029. A filter value YAML reads as a boolean (`in: [false]`)
 is compared as the word too. `extent: {mode: bbox, bbox: [w, s, e, n]}` frames exactly that box; otherwise a sea the map's words name
 (the legend's "Gulf of California") is brought into the frame when it grows it by less than 30% (`extent: {reach_named: false}` keeps the
-data's frame). `crs: {display: route}` draws a long line subject in a two-point equidistant projection on its ends. `names: {near_subject:
+data's frame). On a region's frame the top 5% of a layer's values (the busiest bus corridors) are shown whole when that grows the frame by at
+most 60% (`extent: {reach_top: false}` keeps the region's frame). `crs: {display: route}` draws a long line subject in a two-point equidistant projection on its ends. `names: {near_subject:
 true, near_subject_mm, marine: auto}`: with a line or point subject the place names far from it are left out unless the message names them, and
 seas, gulfs, islands and peninsulas are named when the subject is at sea (a sea the words name is named at any scale); `names.within: auto`
 (5.25.11) names only the places inside a grid's data area when a raster is the map's only data (`frame` names the whole frame). `style.subject_boost:

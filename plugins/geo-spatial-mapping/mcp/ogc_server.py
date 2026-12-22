@@ -474,6 +474,10 @@ def ref_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool =
     (its stations as a point layer). 5.22.0: an entry with a fetch route (OS Open Names and Open Zoomstack from the OS Downloads API, Who's
     On First for any country (variant= its two-letter code, or bbox=), Google Open Buildings for bbox=W,S,E,N) is read by byte ranges a
     bounded part each call: the answer says done, or next (call again with the same arguments: it continues)."""
+    if (region or bbox) and not variant:
+        ad = st.adapter_route(entry_id, region, bbox)                # 5.25.14 (62-1, 62-3): OpenCelliD is fetched by its coverage adapter
+        if ad:
+            return ad
     if bbox and not region:
         return st.in_work_folder(work_folder, st.library_fetch, entry_id, variant, level, refresh, bbox=bbox)
     svc = st.service_region_route(entry_id, region)                # 5.20.0: a data service (WDPA) is read for a window: its request line
@@ -482,7 +486,7 @@ def ref_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool =
     if region and not variant and "noaa-normals" in entry_id:      # 3.1.0: the stations of the region, one call
         return st.in_work_folder(work_folder, st.library_tool_fetch, entry_id, {"region": region}, refresh)
     if region and not variant:
-        kind = "iso3" if "geoboundaries" in entry_id else "us_fips"
+        kind = st.region_kind(entry_id)
         return st.in_work_folder(work_folder, st.per_region, region, kind, lambda v: st.library_fetch(entry_id, v, level, refresh))
     return st.in_work_folder(work_folder, st.library_fetch, entry_id, variant, level, refresh)
 

@@ -1,6 +1,6 @@
 id: ref.context.world.building.microsoft
 type: context
-rev: 1
+rev: 2
 status: active
 title: Microsoft Global ML Building Footprints
 summary: Machine-extracted building footprints worldwide (release 2026-02-03), published as gzipped GeoJSON-lines per region and Bing quadkey, with a dataset-links.csv
@@ -53,11 +53,16 @@ distinct_from:
   why: Global South only
 crs: EPSG:4326
 delivery:
-  mode: user-supplied
+  mode: fetch
+  route: ms-buildings-quadkey
+  quadkey_zoom: 9
   format: CSV of per-tile links (dataset-links.csv), each a .csv.gz of GeoJSON lines
-  note: 'Download https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv (7.2 MB, verified 2026-11-04: columns Location, QuadKey,
-    Url, Size, UploadDate; 2,415 tiles for UnitedStates, 2,055 for Canada, Mexico listed too), pick the rows whose quadkey covers the map bbox, download
-    those Url files, gunzip and read each as GeoJSON lines (one feature per line), merge and supply the GeoPackage.'
+  note: 'Read for a box (5.25.14): ref_fetch.py fetch ref.context.world.building.microsoft --bbox=W,S,E,N (the data server''s ref_fetch takes bbox=).
+    The index https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv (7.2 MB, columns Location, QuadKey, Url, Size,
+    UploadDate) is read once into the shared cache, the zoom-9 quadkeys over the box are worked out here, each listed tile''s .csv.gz is read by byte
+    ranges (a bounded part each call; the next call continues), then the footprints whose centre is in the box are kept as GeoParquet (height and
+    confidence where given, -1 left empty; column dataset). Microsoft''s footprints inside Overture''s buildings are picked out with overture_io''s
+    `dataset` column (Microsoft ML Buildings) instead.'
   columns:
   - geometry
   - properties.height
@@ -92,3 +97,6 @@ maintenance:
   - rev: 1
     date: '2026-11-04'
     note: Verified the dataset-links.csv index (7,171,802 bytes; release path 2026-02-03; 2,415 United States tiles) on 2026-11-04.
+  - rev: 2
+    date: '2026-12-21'
+    note: 'A fetch route (5.25.14, run 21 item 61): the entry said "a file you bring" although the index and tiles are public; ref_fetch now reads the tiles for a box by quadkey.'

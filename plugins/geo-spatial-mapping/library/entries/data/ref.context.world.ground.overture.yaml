@@ -1,6 +1,6 @@
 id: ref.context.world.ground.overture
 type: context
-rev: 1
+rev: 2
 status: active
 title: Overture Maps land and water (base theme), for detailed ground anywhere
 summary: Land (OSM coastline-derived land, islands and islets) and water areas (sea inlets, lakes, reservoirs, rivers and canals as polygons) from
@@ -29,7 +29,7 @@ crs: EPSG:4326
 delivery:
   mode: fetch
   tool: overture_io
-  release: 2026-10-21.0
+  release: 2026-11-18.0
   format: GeoParquet (S3, read by HTTPS range requests through SafeHTTP; row groups chosen by the bbox column statistics)
   url_template: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/{release}/theme=base/type={type}/
   cap_mb: 300
@@ -41,11 +41,11 @@ delivery:
   columns: [kind, class, geometry]
 source:
   publisher: Overture Maps Foundation
-  product: Overture base theme (land, water), release 2026-10-21.0
-  url: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/?list-type=2&prefix=release/2026-10-21.0/theme=base/&delimiter=/
-url_verified_on: '2026-11-10'
+  product: Overture base theme (land, water), release 2026-11-18.0
+  url: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/theme=base/&delimiter=/
+url_verified_on: '2026-12-21'
 vintage:
-  current: 2026-10-21.0
+  current: 2026-11-18.0
   cadence: monthly
 license:
   class: share-alike
@@ -57,17 +57,22 @@ license:
     map is a Produced Work (the credit is required); a web page or data export that carries the ground gets the share-alike notice.
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-10'
-  verify_by: '2027-02-10'
+  reviewed_on: '2026-12-21'
+  verify_by: '2027-03-21'
   check:
     kind: http_get
-    url: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/?list-type=2&prefix=release/2026-10-21.0/theme=base/&delimiter=/
+    url: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/?list-type=2&prefix=release/2026-11-18.0/theme=base/&delimiter=/
     expect: 200
   changelog:
   - rev: 1
     date: '2026-11-10'
     note: 'Release 2026-10-21.0 pinned; the base theme listing (land, water, land_cover, land_use, infrastructure, bathymetry) read 2026-11-10;
       an Athens window read live through overture_io (1.5.0, R3-GND). verify_by is three months on: Overture keeps recent releases only.'
+  - rev: 2
+    date: '2026-12-21'
+    note: 'Release 2026-11-18.0 pinned (5.25.14, run 21 item 63): the bucket no longer lists 2026-10-21.0 (it holds 2026-11-18.0 and 2026-12-16.0,
+      read 2026-12-21), so every ground read was refused; 2026-11-18.0 is the release the other Overture entries pin, and its base theme lists
+      land (64 files), water, land_cover, land_use, infrastructure and bathymetry.'
 attribution:
   corner: © Overture Maps Foundation
   links:
