@@ -192,10 +192,16 @@
       // 5.25.15 (run 22, item 65): a west limit of exactly -180 made MapLibre hold the centre against that edge, so a page of the 48 states
       // opened on the Pacific; an edge on the antimeridian stays a hair inside too
       mb = [[mb[0][0], mb[0][1] === -180 ? -179.999 : mb[0][1]], [mb[1][0], mb[1][1] === 180 ? 179.999 : mb[1][1]]];
+      // 5.25.16 (run 23, item 69): a box beside the antimeridian (the western Pacific, 112 to 180 E) in a wide window has to show ground past
+      // 180; held inside -180..180 the page slid west and opened with the data in its right-hand third. There the world goes on round
+      var my = function (la) { la = Math.max(-85, Math.min(85, la)) * Math.PI / 180; return Math.log(Math.tan(Math.PI / 4 + la / 2)) * 180 / Math.PI; };
+      var need = Math.max(b[2] - b[0], (my(b[3]) - my(b[1])) * 1.8), mid = (b[0] + b[2]) / 2;
+      var round = need < 300 && (mid + need / 2 > 180 || mid - need / 2 < -180);
+      if (round) { var hw = Math.min(179.9, 1.5 * need); mb = [[mb[0][0], mid - hw], [mb[1][0], mid + hw]]; }
       var opts = {
         container: container, style: s, bounds: [[b[0], b[1]], [b[2], b[3]]], fitBoundsOptions: { padding: cfg.padding },
         minZoom: Math.max(0, cfg.minZoom - 1), maxZoom: cfg.maxZoom - 1, maxBounds: [[mb[0][1], mb[0][0]], [mb[1][1], mb[1][0]]],
-        attributionControl: false, dragRotate: !!V, pitchWithRotate: !!V, touchPitch: !!V, renderWorldCopies: false,
+        attributionControl: false, dragRotate: !!V, pitchWithRotate: !!V, touchPitch: !!V, renderWorldCopies: round,
         maxPitch: V ? V.maxPitch : 60, fadeDuration: (reduce || capture) ? 0 : 300, cooperativeGestures: false
       };
       if (capture) {

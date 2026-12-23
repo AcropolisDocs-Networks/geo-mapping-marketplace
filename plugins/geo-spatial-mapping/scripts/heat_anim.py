@@ -17,6 +17,7 @@ the low end, so the base map shows through where there is little.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -335,7 +336,25 @@ def panel_size(ch: dict, W: int, H: int) -> tuple[int, int]:
     return (int(W * w) if w <= 1 else int(w * f)), (int(H * h) if h <= 1 else int(h * f))
 
 
-def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None) -> tuple[int, int]:
+PANEL_ALPHA = 255                    # 5.25.16 (run 23, item 68): solid; a place name under the panel read as a grey ghost on the bars (was 225)
+MINUS = "\u2212"
+
+
+BUSY_CELL = 8                        # 5.25.16: the frame is read for busy ground in cells of this many pixels
+
+
+def busy_ground(frames):
+    """Where the map changes from one frame to the next, as counts of changing cells summed from the top left corner (an integral image), or
+    None. 5.25.16 (run 23, item 68): the chart of a time-lapse stood on the western half of the area the video was about."""
+    if len(frames) < 2:
+        return None
+    W, H = frames[0].size
+    small = np.stack([np.asarray(f.convert("L").resize((max(1, W // BUSY_CELL), max(1, H // BUSY_CELL))), dtype="int16") for f in frames])
+    moved = (small.max(axis=0) - small.min(axis=0)) > 12
+    return np.pad(moved.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+
+
+def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None, busy=None) -> tuple[int, int]:
     """Where a w x h panel goes: the asked corner, else the free place (corners, then the middle of each side) with the least overlap with
     the overlays in `avoid` (pixel rectangles). 5.5.0: `frame` ([x0, y0, x1, y1] pixels, the map frame) keeps the panel inside the
     map, so the credits band under it is never covered, whatever corner is asked."""
@@ -350,9 +369,21 @@ def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, 
 
     def overlap(x, y):
         return sum(max(0, min(x + w, a[2]) - max(x, a[0])) * max(0, min(y + h, a[3]) - max(y, a[1])) for a in avoid or [])
+
+    def moving(x, y):                                     # 5.25.16 (run 23, item 68): the changing cells the panel would cover (busy_ground)
+        if busy is None:
+            return 0
+        cx0, cy0, cx1, cy1 = (min(int(v) // BUSY_CELL, n - 1) for v, n in zip((x, y, x + w, y + h), busy.shape[::-1] * 2))
+        return int(busy[cy1, cx1] - busy[cy0, cx1] - busy[cy1, cx0] + busy[cy0, cx0])
     order = ["bottom-left", "top-left", "bottom-right", "top-right", "left", "right"]
-    best = min(order, key=lambda k: (overlap(*spots[k]), order.index(k)))
-    return spots[best]
+    best = min(order, key=lambda k: (overlap(*spots[k]), moving(*spots[k]), order.index(k)))
+    if overlap(*spots[best]) <= 0 and moving(*spots[best]) <= 0:
+        return spots[best]
+    # 5.25.16 (run 23, item 69): no named place is free: the panel slides along the map's edges, bottom first, and takes the first free place
+    x_lo, x_hi, y_lo, y_hi = fx0 + pad, max(fx0 + pad, fx1 - w - pad), fy0 + pad, max(fy0 + pad, fy1 - h - pad)
+    step = max(2, pad // 4)
+    slid = [(x, y) for y in (y_hi, y_lo) for x in range(x_lo, x_hi + 1, step)] + [(x, y) for x in (x_lo, x_hi) for y in range(y_lo, y_hi + 1, step)]
+    return min([spots[best]] + slid, key=lambda p: (overlap(*p), moving(*p)))
 
 
 def _fonts(font_path: str, H: int, ch: dict):
@@ -379,9 +410,20 @@ def _ticks(lo: float, hi: float, n: int = 3) -> list[float]:
     return out[:3] if len(out) > 3 else out
 
 
+EVEN_TICKS_FROM = 12           # 5.25.16: an axis of more labels than this drops them at an even step
+
+
 def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> list[int]:
     """5.5.0: which of the tick labels (x0, x1 each) are drawn: the current one always, then the others from left to right when they
-    keep `gap` pixels from every one already kept. -> indices."""
+    keep `gap` pixels from every one already kept. 5.25.16 (run 23, item 68): a long axis takes an even step (every second hour), where it read
+    "06, 08, 10, 11, 12, 13"; the current label stands in for a neighbour it would overprint. -> indices."""
+    n = len(boxes)
+    if n > EVEN_TICKS_FROM:
+        for step in range(1, n):
+            at = list(range(0, n, step))
+            if all(boxes[a][1] + gap <= boxes[b][0] for a, b in zip(at, at[1:])):
+                clear = [i for i in at if not 0 <= cur < n or i == cur or boxes[i][1] + gap <= boxes[cur][0] or boxes[i][0] >= boxes[cur][1] + gap]
+                return sorted(set(clear) | ({cur} if 0 <= cur < n else set()))
     keep = [cur] if 0 <= cur < len(boxes) else []
     for i, (a0, a1) in enumerate(boxes):
         if i == cur:
@@ -400,7 +442,10 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     W, H = img.size
     k, f_s, f_t = _fonts(font_path, H, ch)
     pw, ph = panel_size(ch, W, H)
-    x0, y0 = place_panel((W, H), pw, ph, avoid, ch["position"], pad=int(16 * k), frame=frame)
+    key = (W, H, pw, ph, tuple(frame) if frame else None, tuple(tuple(a) for a in avoid or []))
+    if ch.get("_placed", (None,))[0] != key:              # one place for the whole video, found once
+        ch["_placed"] = (key, place_panel((W, H), pw, ph, avoid, ch["position"], pad=int(16 * k), frame=frame, busy=ch.get("_busy")))
+    x0, y0 = ch["_placed"][1]
     if frame:
         pw, ph = min(pw, int(frame[2] - frame[0] - 32 * k)), min(ph, int(frame[3] - frame[1] - 32 * k))
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -410,7 +455,13 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     emph = _hex(tokens["emphasis"])
     danger = _hex(((tokens.get("status") or {}).get("danger")) or tokens["emphasis"])
     soft = tuple(int(bg[i] + (emph[i] - bg[i]) * 0.38) for i in range(3))
-    d.rounded_rectangle([x0, y0, x0 + pw, y0 + ph], radius=int(6 * k), fill=(*bg, 225))
+    d.rounded_rectangle([x0, y0, x0 + pw, y0 + ph], radius=int(6 * k), fill=(*bg, PANEL_ALPHA))
+    # 5.25.16 (run 23, item 69): the panel is laid on the frame first and the chart on a sheet of its own; drawn on one sheet, a see-through
+    # fill or grid line replaced the panel under it and the map showed inside the chart
+    img = img.convert("RGBA")
+    img.alpha_composite(over)
+    over = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
     pad = int(10 * k)
     top = y0 + pad
     if ch["title"]:
@@ -469,6 +520,8 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
             d.text((left - 4 * k - d.textlength(lab, font=f_s), yv - f_s.size * 0.6), lab, font=f_s, fill=(*ink, 170))
             d.line([(left - 2 * k, yv), (x0 + pw - pad, yv)], fill=(*ink, 40), width=1)
     labs = [r["label"][:3] if n > 6 and not r["label"].strip().replace(".", "").isdigit() else r["label"] for r in rows]   # 5.8.0: a year stays whole
+    if all(re.fullmatch(r"\d{1,2}:00", r["label"].strip()) for r in rows) and n > 6:
+        labs = [r["label"].strip()[:-3] for r in rows]       # 5.25.16 (run 23, item 68): hours of the day read "00:", "02:"
     wid = [d.textlength(lb, font=f_s) for lb in labs]
     boxes = [(c - w_ / 2, c + w_ / 2) for c, w_ in zip(centers, wid)]
     ly = (top if inv else base_y + int(2 * k))
@@ -621,7 +674,7 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
         d.line(pts, fill=(*emph, 255), width=max(2, int(2 * k)))
     for v in ticks:
         yv = sy(v)
-        lab = ch["value_format"].format(v)
+        lab = ch["value_format"].format(v).replace("-", MINUS)
         d.text((cx0 - 4 * k - d.textlength(lab, font=f_s), yv - f_s.size * 0.6), lab, font=f_s, fill=(*ink, 170))
         d.line([(cx0, yv), (cx1, yv)], fill=(*ink, 40), width=1)
     mx = cx0 + u * (cx1 - cx0)
@@ -631,7 +684,7 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
         my = sy(v_now)
         rr = max(4, int(4.5 * k))
         d.ellipse([mx - rr, my - rr, mx + rr, my + rr], fill=(*danger, 255), outline=(*bg, 255), width=max(1, int(1.5 * k)))
-        txt = (f"{ch['y_label']}: " if ch.get("y_label") else (f"{ch['value_label']}: " if ch.get("value_label") else "")) + ch["value_format"].format(v_now)
+        txt = (f"{ch['y_label']}: " if ch.get("y_label") else (f"{ch['value_label']}: " if ch.get("value_label") else "")) + ch["value_format"].format(v_now).replace("-", MINUS)
         tw = d.textlength(txt, font=f_s)
         d.text((x0 + pw - pad - tw, y0 + pad), txt, font=f_s, fill=(*ink, 255))
     if bottom_lab:
@@ -639,7 +692,11 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
         b = x_text(ch, 1.0) if ch.get("x_map") else ""
         now = x_text(ch, u) if ch.get("x_map") else ch.get("x_label", "")
         yb = cy1 + int(2 * k)
-        boxes = [(cx0, cx0 + d.textlength(a, font=f_s)), (mx - d.textlength(now, font=f_s) / 2, mx + d.textlength(now, font=f_s) / 2),
+        # 5.25.16 (run 23, item 69): the axis's name stands under the middle of the axis (it ran with the marker, off the panel at both ends),
+        # and a value that moves with the marker stays inside the panel
+        half = d.textlength(now, font=f_s) / 2
+        mid = min(max(mx, x0 + pad + half), x0 + pw - pad - half) if ch.get("x_map") else (cx0 + cx1) / 2
+        boxes = [(cx0, cx0 + d.textlength(a, font=f_s)), (mid - half, mid + half),
                  (cx1 - d.textlength(b, font=f_s), cx1)]
         texts = [a, now, b]
         for i in tick_labels_kept(boxes, 1, gap=4 * k):

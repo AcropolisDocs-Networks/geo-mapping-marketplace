@@ -4264,6 +4264,16 @@ def own_countries(plan) -> tuple | None:
 MAX_NAME_CANDIDATES = 1500
 
 
+COAST_SLACK_MM = 0.4             # a large city's point this far off its area's generalized coast still lies in it
+
+
+def place_in_focus(in_focus, x: float, y: float, tier: str) -> bool:
+    """Whether a place's own point lies in the study area; a city's or a capital's may stand just off its generalized coast."""
+    if in_focus(x, y):
+        return True
+    return tier in ("capital", "city") and any(in_focus(x + dx * COAST_SLACK_MM, y + dy * COAST_SLACK_MM) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+
 def water_label_color(t: dict, quiet: bool = False) -> str:
     """The colour water names are set in: the brand's `water_label` token when a pack declares one; otherwise the declared colour nearest the
     water's hue that reads at 3:1 on the water (the sequential ramp, the accent, the first class colour, then the label colour). Every colour on
@@ -4476,7 +4486,8 @@ def admin_names_layer(load):
         u = u.assign(iso_a2="US")
         parts.append(u[["name", "iso_a2", u.geometry.name]].rename_geometry("geometry") if u.geometry.name != "geometry" else u[["name", "iso_a2", "geometry"]])
     if world is not None and len(world):
-        w = world[world["iso_a2"] != "US"] if "iso_a2" in world.columns else world
+        import admin1_now
+        w = admin1_now.current(world[world["iso_a2"] != "US"] if "iso_a2" in world.columns else world)
         if "name" in w.columns:
             parts.append(w)                                 # the language columns stay: admin_unit_name chooses the name by names.language
     if not parts:
@@ -4980,6 +4991,8 @@ def subject_corridor(plan, frame, cfg: dict) -> dict | None:
 def subject_at_sea(plan) -> bool:
     """5.5.0 (Q-02): True when most of the subject's line or points lie off the map's land (a crossing, a sea route, a fleet)."""
     import shapely
+    if any(float((getattr(l, "raster", None) or {}).get("sea_share") or 0) >= 0.5 for l in plan.layers):
+        return True                                      # 5.25.16 (run 23, item 69): a sea floor drawn as the subject: its seas are named
     subj = subject_lines_points(plan)
     land = [g for b in plan.basemap or [] if b.get("kind") in ("land", "country", "state") and b.get("gdf") is not None
             for g in b["gdf"].geometry.values if g is not None and not g.is_empty]
@@ -5002,6 +5015,32 @@ def subject_at_sea(plan) -> bool:
         return float(np.mean(on_land)) < 0.5
     except Exception:  # noqa: BLE001
         return False
+
+
+OPEN_SEA_SHARE = 0.12            # 5.25.16: a sea that covers this share of the frame is named on the part of it the map shows
+
+
+def open_sea_candidates(plan, frame, window, have: set) -> list:
+    """The seas and oceans that fill the frame and whose own label point lies off it. 5.25.16 (run 23, item 69): a map of the Mariana Trench
+    named neither the Philippine Sea nor the Pacific, whose points are far to the west and east."""
+    import geopandas as gpd
+    import shapely
+    try:
+        a = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_10m_marine_areas.parquet")
+        a = mp.window_reproject(a[~a["name"].astype(str).isin(have)], window, plan.crs)
+        geoms, keep = to_sheet(a, frame, True) if a is not None and len(a) else ([], [])
+    except Exception:  # noqa: BLE001 - no such file, or no part in the window: no name
+        return []
+    r, out = frame.rect, []
+    for i in np.where(keep)[0]:
+        g = shapely.clip_by_rect(geoms[i], r.x0, r.y0, r.x1, r.y1) if geoms[i] is not None else None
+        if g is None or g.is_empty or g.area < OPEN_SEA_SHARE * r.w * r.h:
+            continue
+        part = max(shapely.get_parts(g), key=lambda p: p.area)
+        pt = shapely.maximum_inscribed_circle(part, tolerance=2.0).coords[0]        # the middle of its widest open water
+        out.append(le.Candidate(str(a["name"].iloc[i]), "area", float(pt[0]), float(pt[1]), 2.9e5, avail_w=part.bounds[2] - part.bounds[0],
+                                style={"tier": "water", "kind": "marine"}))
+    return out
 
 
 def geography_label_candidates(plan, frame, window, tier, only_named: str | None = None, said_only: bool = False) -> list:
@@ -5267,6 +5306,25 @@ def map_raster_offline() -> bool:
         return False
 
 
+# 5.25.16 (run 23, item 68): places Natural Earth puts in the wrong spot, as (name, country): (lon, lat). Bærum lies west of Oslo (its centre is
+# Sandvika); the file has it 45 km east, past Lillestrøm
+PLACE_MOVES = {("Bærum", "NO"): (10.5277, 59.8907)}
+
+
+def moved_places(gdf):
+    """The populated places (lon/lat) with those of PLACE_MOVES where they are."""
+    if gdf is None or not {"name", "iso_a2"} <= set(gdf.columns):
+        return gdf
+    out = gdf
+    for (name, iso), (lon, lat) in PLACE_MOVES.items():
+        hit = (gdf["name"] == name) & (gdf["iso_a2"] == iso)
+        if hit.any():
+            from shapely.geometry import Point
+            out = gdf.copy() if out is gdf else out
+            out.loc[hit, out.geometry.name] = Point(lon, lat)
+    return out
+
+
 # 3.1.0: names the bundled Natural Earth layers carry wrong (a letter lost in the source), corrected where they are drawn; the files keep
 # their published hash
 NAME_FIXES = {"rivers": {"Sane": "Saône", "Pend Orielle": "Pend Oreille",    # 3.4.0: Natural Earth misspells it
@@ -5470,7 +5528,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
         except mp.PlanError as ex:
             plan.notes.append(f"names: {key} not drawn ({ex})")
             return None
-        g = mp.window_reproject(gdf, window, plan.crs)
+        g = mp.window_reproject(moved_places(gdf) if key == "places" else gdf, window, plan.crs)
         if g is not None and "name" in g.columns and NAME_FIXES.get(key):
             g = g.assign(name=g["name"].replace(NAME_FIXES[key]))
         if g is not None and foot is not None and len(g):
@@ -5692,7 +5750,12 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
                 else:
                     out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2)}" fill="{paint(t["label"], cx, cy, (p.style or {}).get("home"))[0]}"/>')
                 quiet_p = bool((p.style or {}).get("quiet"))
-                tc_, hc_ = paint(ref_ink if (quiet_p and ref_ink) else t["label"], p.x, p.y, (p.style or {}).get("home"))
+                home_ = (p.style or {}).get("home")
+                if home_ is None and getattr(plan, "look", "classic") != "classic":
+                    # 5.25.16 (run 23, item 67): a place belongs where its point lies, not where its name fell: Los Angeles, New York City and
+                    # Houston, named over the sea beside their own shaded metros, were as grey as Toronto
+                    home_ = place_in_focus(in_focus, cx, cy, tr)
+                tc_, hc_ = paint(ref_ink if (quiet_p and ref_ink) else t["label"], p.x, p.y, home_)
                 out.append(sd.text(p.x, p.y, p.text, size, tc_, weight=p.weight or 400, anchor=p.anchor, halo=hc_, halo_w=max(0.3, size * PT * 0.2) * _halo_k[0],
                                    tracking=(pt * PT * 0.06 if tr == "capital" and not quiet_p else 0.0),
                                    extra=f' data-name="place" data-tier="{tr}"' + (' data-quiet="1"' if quiet_p else "")))
@@ -5826,6 +5889,7 @@ def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacle
             # 5.5.0 (Q-02): seas, gulfs, bays and straits, and the islands, peninsulas and coasts beside them (Natural Earth's geography
             # labels, bundled): a map of a crossing names the Gulf of Maine and Nova Scotia, not only the inland towns
             cands += geography_label_candidates(plan, frame, window, tier)
+            cands += open_sea_candidates(plan, frame, window, {c.text for c in cands})
         elif mar is not False:                           # the sea a legend or the message names is named on the map at any scale
             cands += geography_label_candidates(plan, frame, window, {"water": None}, only_named=mp.spec_texts(plan.spec))
             cands += geography_label_candidates(plan, frame, window, {"water": None}, said_only=True)     # 5.25.11 (bd): an island the message names

@@ -263,9 +263,9 @@ entries:
   file: entries/data/ref.boundary.us.cousub.tiger.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: b1b34c08c631
-  entry_digest: 2b9c2f418338
+  entry_digest: be9a69e87496
 - id: ref.boundary.us.dma.nielsen
   file: entries/data/ref.boundary.us.dma.nielsen.yaml
   type: boundary
@@ -389,9 +389,9 @@ entries:
   file: entries/data/ref.boundary.us.zcta.cb2020-500k.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: e9e7127c5581
-  entry_digest: c04c835ef670
+  entry_digest: 0364f1003466
 - id: ref.boundary.world.admin.cod-ab
   file: entries/data/ref.boundary.world.admin.cod-ab.yaml
   type: boundary
@@ -977,9 +977,9 @@ entries:
   file: entries/data/ref.infrastructure.us.road.tiger-prisec.yaml
   type: infrastructure
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 3d59856d0559
-  entry_digest: fc9f0acc3334
+  entry_digest: da6dbe33cdf3
 - id: ref.infrastructure.us.structure.nsd
   file: entries/data/ref.infrastructure.us.structure.nsd.yaml
   type: infrastructure
@@ -1761,9 +1761,9 @@ entries:
   file: entries/data/ref.statistic.us.acs5.table.yaml
   type: statistic
   status: active
-  rev: 1
-  tags_digest: e757160d7692
-  entry_digest: 4b846d6de40d
+  rev: 2
+  tags_digest: 184c2336a1e4
+  entry_digest: ca8e665b9f72
 - id: ref.statistic.us.broadband.bead-ntia
   file: entries/data/ref.statistic.us.broadband.bead-ntia.yaml
   type: statistic

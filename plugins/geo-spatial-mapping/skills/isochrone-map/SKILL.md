@@ -69,7 +69,9 @@ Transit areas are computed from the timetable: walk to the stops within reach, r
 250 m and those in transfers.txt), walk on from each stop reached in the time left. Walking there is straight-line distance times 1.3 at 4.5 km/h,
 not the street network, so say "about". One departure depends on luck with the timetable; for a fair picture use `--window 60 --step 10` (the
 median over departures every 10 minutes for an hour) and say which on the map (the MAP-ISO-006 note has the words). A feed with only rail shows
-rail reach; for buses too, use the agency's bus feed (some regions publish one combined feed).
+rail reach; for buses too, use the agency's bus feed (some regions publish one combined feed). For day against night give several times in one
+run (`--depart 08:00,23:00`, or `00:00-23:00` for every hour; trips past midnight are read from both service days): each time's bands carry it
+in `depart`. A brief of kind sheet draws 2 to 6 of them side by side; an atlas by `depart` plays as a time-lapse.
 
 ## Mapping the bands
 

@@ -2,6 +2,13 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-23
+
+- `ref.boundary.us.cousub.tiger` rev 2: A state map takes its own state (5.25.16, run 23 item 67): variant_key names the state code, so a Massachusetts map no longer reads the Washington file of the main address.
+- `ref.boundary.us.zcta.cb2020-500k` rev 2: Address corrected (5.25.16, run 23 item 67): the file is in the GENZ2020 folder; the GENZ2025 address answered 404.
+- `ref.infrastructure.us.road.tiger-prisec` rev 2: A state map takes its own state (5.25.16, run 23 item 67): variant_key names the state code, so a map no longer reads the state of the main address.
+- `ref.statistic.us.acs5.table` rev 2: Levels said in full (5.25.16, run 23 item 67): county subdivisions (towns), places, PUMAs and ZCTAs are fetched too, and each is paired with its boundary file.
+
 ## 2026-12-22
 
 - `ref.boundary-derived.us.cbrs-pal.fcc` rev 3: The join note says how Connecticut joins: the auction's eight counties, not the nine planning regions of Census files from 2022 on.

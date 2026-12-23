@@ -221,8 +221,18 @@ class Feed:
             self._tables["_stops"] = {r["stop_id"]: r for r in self.table("stops.txt")}
         return self._tables["_stops"]
 
-    def shapes(self) -> dict:
-        """shape_id -> [(lon, lat), ...] in sequence order."""
+    def shapes(self, only=None) -> dict:
+        """shape_id -> [(lon, lat), ...] in sequence order. 5.25.16 (run 23, item 68): `only` reads the named shapes and no others; the national
+        feed of Norway held 20 million shape points and a metro-only layer sorted every one of them."""
+        if only is not None and "_shapes" not in self._tables:
+            want, pts = set(only), defaultdict(list)
+            for r in self.rows("shapes.txt", ("shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence")):
+                if r["shape_id"] in want:
+                    try:
+                        pts[r["shape_id"]].append((int(float(r["shape_pt_sequence"])), float(r["shape_pt_lon"]), float(r["shape_pt_lat"])))
+                    except (KeyError, ValueError):
+                        continue
+            return {k: [(x, y) for _, x, y in sorted(v)] for k, v in pts.items()}
         if "_shapes" not in self._tables:
             pts = defaultdict(list)
             for r in self.rows("shapes.txt", ("shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence")):
@@ -402,7 +412,7 @@ def _routes_layer(f: Feed, mode: str | None, notes: list):
             ntrips[rid] += 1
             if sid:
                 shape_ids[rid].add(sid)
-    shapes = f.shapes() if f.has("shapes.txt") else {}
+    shapes = f.shapes({s for x in shape_ids.values() for s in x}) if f.has("shapes.txt") else {}
     no_shape = {rid for rid in sel if not any(s in shapes for s in shape_ids.get(rid, ()))}
     fallback = f.longest_trip_stops(no_shape) if no_shape else {}
     stops = f.stops()
@@ -649,7 +659,7 @@ def _shapes_layer(f: Feed, mode: str | None, notes: list):
         if sid and rid in routes and (mode is None or routes[rid]["mode"] == mode):
             by_shape[sid].add(rid)
     rows, geoms = [], []
-    for sid, pts in sorted(f.shapes().items()):
+    for sid, pts in sorted((f.shapes(by_shape) if f.has("shapes.txt") else {}).items()):
         if sid not in by_shape or len(pts) < 2:
             continue
         rids = sorted(by_shape[sid])

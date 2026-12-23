@@ -25,7 +25,7 @@ Providers:
 
 Output: polygons in EPSG:4326, one per origin and band (or one per band with --dissolve: the area within N minutes of any origin), as rings that do
 not overlap (0-5, 5-10, 10-15 min; --nested keeps each band whole), with origin, mode, minutes, band (a label such as "5-10 min"), band_index
-(0 = nearest), provider and, for transit, date and departure. Beside it, `<out>.isochrone.json`: provider, endpoint, parameters, origins, the audit of
+(0 = nearest), provider and, for transit, date and departure (5.25.16: `--depart 08:00,23:00` or `00:00-23:00` writes each time's bands). Beside it, `<out>.isochrone.json`: provider, endpoint, parameters, origins, the audit of
 every request (URLs redacted, SHA-256 of each body), the attribution the map must carry and the method. A capture: a map build reads the file and never
 calls a provider.
 
@@ -34,7 +34,9 @@ Nothing here fetches at map-build time; the person's key is read only for the re
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
+import itertools
 import json
 import math
 import socket
@@ -90,6 +92,9 @@ VALHALLA_TERMS = ("FOSSGIS runs valhalla1.openstreetmap.de as a free community s
 WALK_MPS = 1.25          # 4.5 km/h
 DETOUR = 1.3             # street distance / straight-line distance, a common urban average
 TRANSFER_M = 250         # stops this close are a walking transfer (plus every pair transfers.txt names)
+DAY_S = 86400
+NIGHT_END_S = 6 * 3600     # the hour by which the last trips of the evening before (24:30, 27:10) have finished
+MAX_DEPARTS = 48         # departure times of one run (every half hour of a day)
 MAX_TRANSIT_MINUTES = 120
 
 
@@ -529,8 +534,19 @@ class Timetable:
     def __init__(self, feed, date: dt.date, t_from: int, t_to: int):
         self.feed = feed
         services = active_services(feed, date)
-        trips = {r["trip_id"]: r.get("route_id", "") for r in feed.rows("trips.txt", ("trip_id", "service_id", "route_id")) if r.get("service_id") in services}
-        self.trips_in_service = len(trips)
+        # 5.25.16 (run 23, item 68): a service day runs past midnight. A trip leaving at 00:30 on Wednesday is written 24:30 on Tuesday's
+        # service, and one after midnight of a 23:30 start is on Thursday's: only the day itself was read, so night reach came out as walking.
+        near = {0: services}
+        if t_from < NIGHT_END_S:
+            near[-DAY_S] = active_services(feed, date - dt.timedelta(days=1))
+        if t_to > DAY_S:
+            near[DAY_S] = active_services(feed, date + dt.timedelta(days=1))
+        trips: dict = {}
+        for r in feed.rows("trips.txt", ("trip_id", "service_id", "route_id")):
+            offs = [o for o, on in near.items() if r.get("service_id") in on]
+            if offs:
+                trips[r["trip_id"]] = offs
+        self.trips_in_service = sum(1 for offs in trips.values() if 0 in offs)
         freq = defaultdict(list)
         for r in feed.rows("frequencies.txt", ("trip_id", "start_time", "end_time", "headway_secs")):
             a, b = _secs(r.get("start_time", "")), _secs(r.get("end_time", ""))
@@ -556,13 +572,14 @@ class Timetable:
             if tid in freq:                                    # frequency-based trip: one run per headway, the stop times as offsets
                 base = s[0][2]
                 runs = [(start - base + k * h, f"{tid}@{start + k * h}") for (start, end, h) in freq[tid] for k in range(max(0, (end - start) // h) + 1)]
-            for off, rid in runs:
+            for off, rid in [(off + day, f"{rid}~{day}" if day else rid) for off, rid in runs for day in trips[tid]]:
                 for (_, _, dep, frm), (_, arr, _, to) in zip(s, s[1:]):
                     d0, a0 = dep + off, arr + off
                     if t_from <= d0 and a0 <= t_to and a0 >= d0:
                         conns.append((d0, a0, frm, to, rid))
         conns.sort()
         self.connections = conns
+        self.departs = [c[0] for c in conns]
         self.stops_used = {c[2] for c in conns} | {c[3] for c in conns}
 
 
@@ -598,9 +615,7 @@ def scan(tt: Timetable, access: dict, foot: dict, t0: int, budget: int) -> dict:
             arr[f] = min(arr[f], a + w)
     on_trip = set()
     limit = t0 + budget
-    for dep, a, frm, to, trip in tt.connections:
-        if dep < t0:
-            continue
+    for dep, a, frm, to, trip in itertools.islice(tt.connections, bisect.bisect_left(tt.departs, t0), None):
         if dep > limit:
             break
         if trip in on_trip or arr[frm] <= dep:
@@ -650,6 +665,20 @@ def transit_one(feed, tt: Timetable, stop_xy: dict, foot: dict, tf, origin: dict
     return out, {"stops_reached": len(travel), "stops_by_vehicle": rode}
 
 
+def depart_times(depart) -> list[int]:
+    """5.25.16 (run 23, item 68): the departure times asked for, in seconds: one (08:00), several (08:00,23:00) or a run of hours (00:00-23:00)."""
+    out: list = []
+    for part in str(depart).split(","):
+        ends = [_secs(x.strip() + (":00" if x.count(":") == 1 else "")) for x in part.split("-")]
+        if None in ends or len(ends) > 2 or max(ends) >= NIGHT_END_S + DAY_S:
+            raise IsoError("--depart takes HH:MM (24-hour), e.g. 08:00; several as 08:00,23:00; every hour of a run as 05:00-23:00")
+        out += [ends[0]] if len(ends) == 1 else range(ends[0], ends[1] + 1, 3600)
+    out = list(dict.fromkeys(out))
+    if not out or len(out) > MAX_DEPARTS:
+        raise IsoError(f"--depart takes 1 to {MAX_DEPARTS} departure times a run, not {len(out)}")
+    return out
+
+
 def transit_setup(gtfs_path, date: dt.date | None, depart: str, window: int, step: int, minutes: list[int]):
     import gtfs
     feed = gtfs.open_feed(gtfs_path)
@@ -660,11 +689,9 @@ def transit_setup(gtfs_path, date: dt.date | None, depart: str, window: int, ste
     day = date.strftime("%Y%m%d")
     if (start and day < start) or (end and day > end):
         raise IsoRefused([finding("MAP-ISO-005", "BLOCK", f"{date.isoformat()} is outside the feed's service dates ({start} to {end}); pick a date inside them")])
-    t0 = _secs(depart + (":00" if depart.count(":") == 1 else ""))
-    if t0 is None:
-        raise IsoError("--depart takes HH:MM (24-hour), e.g. 08:00")
-    departures = list(range(t0, t0 + window * 60 + 1, max(step, 1) * 60)) if window > 0 else [t0]
-    tt = Timetable(feed, date, t0, departures[-1] + minutes[-1] * 60)
+    starts = depart_times(depart)
+    departures = [list(range(t0, t0 + window * 60 + 1, max(step, 1) * 60)) if window > 0 else [t0] for t0 in starts]
+    tt = Timetable(feed, date, min(starts), max(d[-1] for d in departures) + minutes[-1] * 60)
     if not tt.connections:
         raise IsoRefused([finding("MAP-ISO-005", "BLOCK", f"no trips run on {date.isoformat()} ({date.strftime('%A')}) between {depart} and "
                                   f"{minutes[-1]} minutes later in this feed; pick a service day and time")])
@@ -672,9 +699,13 @@ def transit_setup(gtfs_path, date: dt.date | None, depart: str, window: int, ste
     lonlat = {s: (float(stops[s]["stop_lon"]), float(stops[s]["stop_lat"])) for s in tt.stops_used if s in stops and gtfs._coord_ok(stops[s])}
     stop_xy, tf = _metric_points(lonlat)
     foot = footpaths(feed, stop_xy)
-    how = (f"median of {len(departures)} departures every {step} min from {depart} to {_hhmm(departures[-1])}" if len(departures) > 1 else f"one departure at {depart}")
+    d0 = departures[0]
+    how = f"median of {len(d0)} departures every {step} min from {_hhmm(d0[0])} to {_hhmm(d0[-1])}" if len(d0) > 1 else f"one departure at {_hhmm(d0[0])}"
+    if len(departures) > 1:
+        how = (f"{len(departures)} times of day ({', '.join(_hhmm(d[0]) for d in departures)}), each "
+               + (f"the median of {len(d0)} departures every {step} min over {window} min" if len(d0) > 1 else "one departure"))
     fs.append(finding("MAP-ISO-006", "INFO", f"transit travel times from the timetable on {date.isoformat()}, {how}; walking at {WALK_MPS * 3.6:.1f} km/h over straight-line "
-                      f"distance x {DETOUR} (not the street network); transfers within {TRANSFER_M} m", {"date": date.isoformat(), "departures": [_hhmm(d) for d in departures]}))
+                      f"distance x {DETOUR} (not the street network); transfers within {TRANSFER_M} m", {"date": date.isoformat(), "departures": [_hhmm(d) for ds in departures for d in ds]}))
     return feed, tt, stop_xy, foot, tf, departures, date, fs
 
 
@@ -719,6 +750,7 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
         raise IsoRefused([f for f in fs if f["severity"] == "BLOCK"])
     results, skipped, audit = [], [], []
     endpoint, attribution, extra, summary, feed_pub = None, None, {}, {}, None
+    by_depart: list = []
     if provider == "valhalla":
         url = valhalla_url or VALHALLA_URL
         if own and not url.rstrip("/").endswith("/isochrone"):
@@ -780,24 +812,32 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
         feed, tt, stop_xy, foot, tf, departures, date, tfs = transit_setup(gtfs_path, date, depart, window, step, minutes)
         fs += tfs
         fi = (feed.table("feed_info.txt") or [{}])[0]
-        for o in origins:
-            bands, s = transit_one(feed, tt, stop_xy, foot, tf, o, minutes, departures)
-            results.append((o, bands))
-            summary[o["id"]] = s
-            if s["stops_by_vehicle"] == 0:
-                fs.append(finding("MAP-ISO-003", "WARN", f"from {o['name']} no stop is reached by vehicle within {minutes[-1]} min on {date.isoformat()} at {depart}; "
-                                  "the area is walking only (no service nearby, or none at that time)", o["id"]))
+        by_depart = []
+        for deps in departures:
+            at, here = _hhmm(deps[0]), []
+            for o in origins:
+                bands, s = transit_one(feed, tt, stop_xy, foot, tf, o, minutes, deps)
+                here.append((o, bands))
+                summary[o["id"] if len(departures) == 1 else f"{o['id']} {at}"] = s
+                if s["stops_by_vehicle"] == 0:
+                    fs.append(finding("MAP-ISO-003", "WARN", f"from {o['name']} no stop is reached by vehicle within {minutes[-1]} min on {date.isoformat()} at {at}; "
+                                      "the area is walking only (no service nearby, or none at that time)", o["id"]))
+            by_depart.append((at, here))
+        results = [x for _, here in by_depart for x in here]
         endpoint = str(Path(gtfs_path).name)
         attribution = f"Transit times from {fi.get('feed_publisher_name') or 'the agency'} GTFS" + (f" ({fi.get('feed_version')})" if fi.get("feed_version") else "")
         # 5.25.13 (run 20, issue 58-22): the layer's source named "the agency's GTFS feed" beside a credit naming SBB, so the note said
         # the feed twice; the feed's publisher names the source too
-        extra = {"date": date.isoformat(), "depart": depart}
+        depart = ", ".join(at for at, _ in by_depart)
+        extra = {"date": date.isoformat(), "depart": by_depart[0][0]}
         feed_pub = fi.get("feed_publisher_name")
     for s in skipped:
         fs.append(finding("MAP-ISO-007", "WARN", s["why"], s["origin"]))
     if not results:
         raise IsoRefused([finding("MAP-ISO-003", "BLOCK", "no origin gave a travel-time area: " + "; ".join(s["why"] for s in skipped)[:400])])
-    if any(o.get("group") for o, _ in results):        # 5.11.0 (B2): an area's edge points joined back into one area per band
+    def grouped(results):                              # 5.11.0 (B2): an area's edge points joined back into one area per band
+        if not any(o.get("group") for o, _ in results):
+            return results
         from shapely.ops import unary_union
         merged, order = {}, []
         for o, bands_ in results:
@@ -807,8 +847,18 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
                 order.append(key)
             for m_, gm_ in bands_.items():
                 merged[key][1].setdefault(m_, []).append(gm_)
-        results = [(merged[k][0], {m_: unary_union(v) for m_, v in merged[k][1].items()}) for k in order]
-    gdf = to_frame(results, minutes, mode, provider if provider != "valhalla" or not own else "valhalla (own server)", dissolve=dissolve, nested=nested, extra=extra)
+        return [(merged[k][0], {m_: unary_union(v) for m_, v in merged[k][1].items()}) for k in order]
+
+    label = provider if provider != "valhalla" or not own else "valhalla (own server)"
+    if by_depart and len(by_depart) > 1:               # 5.25.16: one set of bands a time of day, told apart by `depart`
+        import geopandas as gpd
+        import pandas as pd
+        gdf = gpd.GeoDataFrame(pd.concat([to_frame(grouped(here), minutes, mode, label, dissolve=dissolve, nested=nested, extra={**extra, "depart": at})
+                                          for at, here in by_depart], ignore_index=True), crs=WGS84)
+        results = [x for _, here in by_depart for x in grouped(here)]
+    else:
+        results = grouped(results)
+        gdf = to_frame(results, minutes, mode, label, dissolve=dissolve, nested=nested, extra=extra)
     missing = [(o["id"], m) for o, r in results for m in minutes if m not in r or r[m].is_empty]
     if missing:
         fs.append(finding("MAP-ISO-003", "WARN", f"{len(missing)} band(s) came back empty: " + ", ".join(f"{a} {m} min" for a, m in missing[:8]), missing))
@@ -1052,7 +1102,8 @@ def main(argv=None, http=None, transport=None, resolver=socket.getaddrinfo, slee
     ap.add_argument("--credential")
     ap.add_argument("--gtfs")
     ap.add_argument("--date")
-    ap.add_argument("--depart", default="08:00")
+    ap.add_argument("--depart", default="08:00", help="transit: HH:MM; several (08:00,23:00) or a run of hours (00:00-23:00) make one file, "
+                                                     "each time's bands under its own `depart` value")
     ap.add_argument("--window", type=int, default=0)
     ap.add_argument("--step", type=int, default=10)
     ap.add_argument("--dissolve", action="store_true")

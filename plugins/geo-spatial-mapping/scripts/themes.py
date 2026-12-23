@@ -192,6 +192,19 @@ def cloud_unreachable(host: str, untried: bool = False) -> bool:
 REACH_TIMEOUT_S = 4
 
 
+def already_here(e: dict) -> bool:
+    """5.25.16 (run 23, item 67): the source's file or table is in the cache already (fetched on the computer and brought over, or read in an
+    earlier session). The sheet stopped the job with "ask the person to link the computer" for files that lay beside it."""
+    import gmap_common as gc
+    eid, tool = str(e.get("id")), (e.get("delivery") or {}).get("tool")
+    try:
+        if tool == "census_query":
+            return any((gc.outputs_dir() / "cache" / "census").glob("acs-*.parquet"))
+        return any(p.stem == eid or p.stem.startswith(eid + "__") for p in (gc.outputs_dir() / "cache" / "library").glob("ref.*.parquet"))
+    except OSError:
+        return False
+
+
 def candidate(e: dict, audience: str | None = None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
@@ -214,6 +227,8 @@ def candidate(e: dict, audience: str | None = None) -> dict:
         # 5.25.12 (run 19, issue 55-21): StatCan's and NRCan's services were offered 'from: cloud or computer' in a cloud workspace whose
         # network does not reach them; the host is tried once (a few seconds) and the sheet says where it can come from
         where = "the person's computer (the cloud workspace cannot reach it today)"
+    if where.startswith("the person's computer") and already_here(e):
+        where = "here (read before and kept in this folder's cache)"
     ok = True
     why = None
     asks = False

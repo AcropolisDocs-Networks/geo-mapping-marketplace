@@ -1,9 +1,9 @@
 id: ref.statistic.us.acs5.table
 type: statistic
-rev: 1
+rev: 2
 status: active
 title: ACS 5-year estimates, any table by variable (Census Data API or Summary File)
-summary: 'Any ACS 5-year table or variable list by state, county, tract or block group: give params {group | variables, level, in}; margins of error and
+summary: 'Any ACS 5-year table or variable list by state, county, county subdivision (town), place, PUMA, ZCTA, metro area, tract or block group: give params {group | variables, level, in}; margins of error and
   derived measures with propagated MOEs.'
 tags:
   geography:
@@ -11,6 +11,9 @@ tags:
   level:
   - state
   - county
+  - county-subdivision
+  - place
+  - puma
   - cbsa
   - tract
   - block-group
@@ -49,6 +52,12 @@ avoid_when:
 pairs_with:
 - ref.boundary.us.county.cb
 - ref.boundary.us.tract.cb500k
+- ref.boundary.us.block-group.cb500k
+- ref.boundary.us.cousub.tiger
+- ref.boundary.us.place.cb500k
+- ref.boundary.us.puma.tiger2025
+- ref.boundary.us.zcta.cb2020-500k
+- ref.boundary.us.cbsa.cb500k
 join:
   key: GEO_ID parts
   type: string
@@ -114,3 +123,6 @@ maintenance:
   - rev: 1
     date: '2026-11-10'
     note: 'New (1.3.0, R1-ACS): fetched by variable with census_query (API with a key, else the table-based Summary File); MOEs and CVs carried.'
+  - rev: 2
+    date: '2026-12-23'
+    note: 'Levels said in full (5.25.16, run 23 item 67): county subdivisions (towns), places, PUMAs and ZCTAs are fetched too, and each is paired with its boundary file.'

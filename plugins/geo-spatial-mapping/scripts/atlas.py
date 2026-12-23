@@ -81,7 +81,8 @@ def norm_options(opt: dict) -> dict:
     o = dict(opt or {})
     vals = o.get("values")
     if isinstance(vals, str):
-        vals = [v.strip() for v in vals.split(",") if v.strip()]
+        # 5.25.16 (run 23, item 67): values that hold a comma ("Boston-Cambridge-Newton, MA-NH") are parted by semicolons
+        vals = [v.strip() for v in vals.split(";" if ";" in vals else ",") if v.strip()]
     mode = str(o.get("mode") or "filter")
     if mode not in ("filter", "focus"):
         raise AtlasError("mode is filter or focus")
@@ -360,6 +361,19 @@ def _unit_block(level: str, code: str, names: dict) -> dict:
     return {"admin2": {"in": parent or str(code)[:2], "names": [names.get(code, code)]}}
 
 
+def _apart_from_water(lay) -> bool | None:
+    """5.25.16 (run 23, item 67): whether the map of all the values moved a class apart from the water's colour; every page then does, or none
+    (an inland page kept the brand's tint, a coastal one the darker twin: MAP-CART-014 stopped the atlas). None on a layer it does not hold for."""
+    if getattr(lay, "kind", None) != "polygon":
+        return None
+    return any("apart from the water colour" in str(n) for n in getattr(lay, "notes", None) or [])
+
+
+def _water_answer(lay) -> dict:
+    ans = _apart_from_water(lay)
+    return {} if ans is None else {"apart_from_water": ans}
+
+
 def _shared(o: dict, lay, fs: list):
     """The class edges every map takes (MAP-CART-014), or None with a finding saying why not. A bivariate layer shares both axes' edges (M15)."""
     cls = lay.cls
@@ -367,7 +381,7 @@ def _shared(o: dict, lay, fs: list):
         fs.append(finding("MAP-ATL-006", "WARN", "the classes include a class of one value, which cannot be reused on a subset; choose another classification method to share classes"))
     elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "numeric" and cls.edges:
         return {"layer": lay.id, "field": lay.value_field, "edges": [float(e) for e in cls.edges], "decimals": int(cls.decimals), "integer_data": bool(cls.integer_data),
-                "method": cls.method}
+                "method": cls.method, **_water_answer(lay)}
     elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "bivariate":
         b = (lay.symbol or {}).get("_bivariate") or {}
         return {"layer": lay.id, "bivariate": {ax: {"edges": b[ax]["edges"], "decimals": b[ax]["decimals"], "integer_data": b[ax]["integer_data"]} for ax in ("x", "y")},
@@ -376,7 +390,7 @@ def _shared(o: dict, lay, fs: list):
         # 0.24.0 (TODO M7): a categorical layer shares its categories: one order and one colour each on every page, absent ones included
         # 5.25.13 (run 20, issue 60-31): an 'Other' the whole data needed is shared too, so every page puts the same leftovers in it
         cats = list(cls.categories)
-        return {"layer": lay.id, "categorical": {"order": cats}}
+        return {"layer": lay.id, "categorical": {"order": cats}, **_water_answer(lay)}
     elif o["shared_classes"]:
         fs.append(finding("MAP-ATL-006", "INFO", "no numeric classified layer, so there are no class edges to share; each map keeps the colors and legend of the MapSpec"))
     return None
@@ -785,7 +799,12 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         _apply_shared(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
-        title["text"] = o["title"].format(title=disc["base_title"], value=title_value(v, disc["base_title"]), field=o["field"])
+        if "{value}" in str(title.get("subtitle") or "") or "{value}" in str(disc["base_title"]):
+            # 5.25.16 (run 23, item 68): the person's own words with a place for the value ("leaving at {value}") printed the braces
+            title["text"] = str(disc["base_title"]).replace("{value}", title_value(v, disc["base_title"]))
+            title["subtitle"] = str(title.get("subtitle") or "").replace("{value}", str(v))
+        else:
+            title["text"] = o["title"].format(title=disc["base_title"], value=title_value(v, disc["base_title"]), field=o["field"])
         _value_in_subtitle(title, o, v)
         s.setdefault("elements", {})["title"] = title
         if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
@@ -848,6 +867,8 @@ def _apply_shared(ly: dict, sh: dict | None) -> None:
     if sh.get("categorical"):
         c = dict(ly.get("classification") or {"method": "categorical"})
         c.update({"order": list(sh["categorical"]["order"]), "keep_absent": True})
+        if sh.get("apart_from_water") is not None:
+            c["apart_from_water"] = sh["apart_from_water"]
         ly["classification"] = c
         return
     if sh.get("bivariate"):
@@ -863,6 +884,8 @@ def _apply_shared(ly: dict, sh: dict | None) -> None:
     c = dict(ly.get("classification") or {})
     c.update({"edges": sh["edges"], "decimals": sh["decimals"], "integer_data": sh["integer_data"]})
     c.pop("breaks", None)
+    if sh.get("apart_from_water") is not None:
+        c["apart_from_water"] = sh["apart_from_water"]
     ly["classification"] = c
 
 
@@ -1090,9 +1113,24 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
     return pages
 
 
+def index_rows(results: list[dict], first_page: int) -> list[dict]:
+    """The index page's rows. 5.25.16 (run 23, item 67): with the value kept off the pages' titles, seven rows read "Median Age by ZIP Code"
+    and none said which metro; a page whose title does not name its value is listed by the value."""
+    rows = []
+    for i, r in enumerate(results):
+        name, val = str(r.get("title") or ""), str(r.get("value") or "")
+        if val and title_value(val, "").casefold() not in name.casefold() and val.casefold() not in name.casefold():
+            name = val
+        rows.append({"title": name, "features": r["features"], "page": first_page + i})
+    return rows
+
+
 def shared_note(disc: dict) -> str:
     o = disc["options"]
-    how = "Each map shows the features where " + f"{o['field']} equals the value." if o["mode"] == "filter" else f"Each map is framed on the features where {o['field']} equals the value; the others stay as context."
+    # 5.25.16 (run 23, item 67): "features where metro equals the value" was the program's wording, not a reader's
+    what = re.sub(r"[_\s]+", " ", str(o["field"])).strip()
+    what = what.lower() if what.isupper() or "_" in str(o["field"]) else what
+    how = f"One map for each {what}." if o["mode"] == "filter" else f"One map for each {what}, framed on it; the others stay as context."
     if o.get("by") == "time":
         w = disc["time"]["word"]
         how = (f"One page per {w} of {disc['field']}, in time order, all on the same frame. "
@@ -1326,13 +1364,34 @@ def plan_extra(d: dict) -> dict:
     return an.cost(len(d["values"]), an.check_sizes(o["animate_sizes"]), o["animate"])
 
 
+_CLOCK_OR_DATE = re.compile(r"\d{1,2}:\d{2}|\d{4}|\d{4}-\d{2}(-\d{2})?|\d{4}[- ]?Q[1-4]")
+
+
+def values_are_periods(d: dict) -> bool:
+    """5.25.16 (run 23, item 68): an atlas by a field of clock times or dates (a transit reach at 24 departure times) is a run in time order
+    like an atlas made with by: time, so it can be played too. True when its pages filter one frame and every value is a time in order."""
+    vals = [str(v) for v in d.get("values") or []]
+    return bool(len(vals) >= 2 and d["options"].get("by") == "field" and d["options"].get("mode") == "filter"
+                and all(_CLOCK_OR_DATE.fullmatch(v) for v in vals) and vals == sorted(vals, key=lambda v: v.zfill(5)))
+
+
 def package_time(d: dict, results: list[dict], dest: Path, meta: dict, add_file) -> None:
     """A by-time atlas also keeps each period's MapSpec in time order (specs/, what the animation draws from) and its periods in atlas.json."""
     import shutil
-    if d["options"].get("by") != "time":
+    clock = values_are_periods(d)
+    if d["options"].get("by") != "time" and not clock:
         return
     sd_ = dest / "specs"
     sd_.mkdir(parents=True, exist_ok=True)
+    if clock:
+        rows = []
+        for i, r in enumerate(results, 1):
+            name = f"{i:03d}-{Path(r['spec']).name}"
+            shutil.copy2(r["spec"], sd_ / name)
+            add_file(sd_ / name, "spec")
+            rows.append({"period": str(r["value"]), "label": str(r["value"]), "features": r["features"], "spec": f"specs/{name}"})
+        meta.update({"by": "field", "time_field": d["field"], "base_id": d["base_id"], "title": d["base_title"], "periods": rows})
+        return
     for r in results:
         shutil.copy2(r["spec"], sd_ / Path(r["spec"]).name)
         add_file(sd_ / Path(r["spec"]).name, "spec")
@@ -1920,7 +1979,7 @@ def main(argv=None) -> int:
     ap.add_argument("--layer")
     ap.add_argument("--field")
     ap.add_argument("--mode", default="filter")
-    ap.add_argument("--values")
+    ap.add_argument("--values", help="the values to map, parted by commas; by semicolons when a value holds a comma")
     ap.add_argument("--max-maps", type=int, default=DEFAULT_MAX)
     ap.add_argument("--out")
     ap.add_argument("--formats", default="pdf")

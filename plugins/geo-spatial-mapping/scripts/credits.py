@@ -158,6 +158,12 @@ def layer_item(l, kind: str) -> Item | None:
     if own and elic.get("attribution_text") and _norm_credit(own) == _norm_credit(elic["attribution_text"]):
         own = _short_req(elic, own)                 # the entry's own wording, carried into the layer by the fetch: its short form applies
     req = own or _short_req(elic, _required(elic.get("class"), elic.get("attribution_text")))
+    if pub is None and prod and req:
+        # 5.25.16 (run 23, item 68): "Public transport data: Entur, Norwegian Licence ..., Entur JourneyPlanner v3 and national GTFS": a product
+        # that opens with the party the licence's own words already name says it twice
+        lead = str(prod).split()[0]
+        if len(lead) >= 4 and re.search(r"(?<!\w)" + re.escape(lead) + r"(?!\w)", req) and lead.lower() == str(name).split()[0].lower():
+            prod = None
     it = Item(org=pub["name"] if pub else str(name), products=[prod] if prod else [], required=req, pub=pub, kind=kind)
     # 5.22.0 (run day 3, items 7, 8): a source that names OpenStreetMap only after its own words ("Walk times: Valhalla (FOSSGIS) on
     # OpenStreetMap", "Wikidata venues geocoded by Nominatim (© OpenStreetMap contributors) and Geoapify") was folded into the ground's OSM
@@ -350,6 +356,13 @@ def items(plan) -> list[Item]:
     # render whose footer the tour shows did not: the footer kept only the ground's credit and left out the data's own source
     have = {str(getattr(l, "id", "")) for l in layers}
     for rec in (((plan.spec or {}).get("elements") or {}).get("source_note") or {}).get("also_layers") or []:
+        if isinstance(rec, dict) and rec.get("ground"):      # 5.25.16: a piece of the ground another stop drew (its closer coast)
+            try:
+                import map_plan as mp
+                out.append(basemap_item({"entry": mp.library_entry(str(rec["ground"])), "kind": str(rec.get("kind") or "land")}))
+            except Exception:  # noqa: BLE001 - the terms register says what the footer does not show
+                pass
+            continue
         if not isinstance(rec, dict) or str(rec.get("id")) in have or not isinstance(rec.get("provenance"), dict):
             continue
         entry = {}

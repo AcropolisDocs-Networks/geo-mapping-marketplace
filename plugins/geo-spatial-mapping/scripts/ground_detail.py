@@ -502,6 +502,21 @@ def window_of_spec(spec: str):
     return mp.detail_window(plan), mp.scale_denominator(plan)
 
 
+def windows_of_spec(spec: str) -> list[tuple]:
+    """Every (window, scale) the spec draws: one for a map, a sheet's own for its panels (5.25.16)."""
+    import sheet
+    return sheet.ground_windows(spec) if sheet.is_sheet(spec) else [window_of_spec(spec)]
+
+
+def panel_files(spec_path: str) -> list[str]:
+    """The MapSpecs a spec is made of: itself, or a sheet's panels."""
+    import sheet
+    if not sheet.is_sheet(spec_path):
+        return [str(spec_path)]
+    base = Path(spec_path).parent
+    return list(dict.fromkeys(str(base / str(p.get("spec") or p.get("base"))) for p in sheet.load(Path(spec_path))["panels"]))
+
+
 def fetch_spec_layers(spec_path: str, refresh: bool = False) -> list[dict]:
     """2.1.0: the library layers a MapSpec uses that are fetched on demand, fetched in the same step as the ground, so the
     build does not stop once per uncached layer. -> one record per file: {layer, entry, variant, status, error?}."""
@@ -559,12 +574,13 @@ def main(argv=None) -> int:
         if a.spec and a.cmd == "prepare":
             # 5.0.1: the MapSpec's own library layers first. The window is asked from the plan, and the plan stops at a layer that is not
             # in the cache yet, so prepare never reached the step that fetches it (a MapSpec framed by its region, 5.0.0's road).
-            pre = fetch_spec_layers(a.spec, refresh=a.refresh)
+            pre = [x for f in panel_files(a.spec) for x in fetch_spec_layers(f, refresh=a.refresh)]
             if a.layers_only:
                 print(json.dumps({"library_layers": pre}, indent=2, default=str))
                 return gc.EXIT_OK if not any(x["status"] == "failed" for x in pre) else gc.EXIT_SERVICE
         if a.spec:
-            win, den = window_of_spec(a.spec)
+            wins = windows_of_spec(a.spec)
+            win, den = wins[0]
         elif a.bbox:
             win, den = tuple(float(v) for v in a.bbox.split(",")), a.scale
         else:
@@ -573,8 +589,13 @@ def main(argv=None) -> int:
         if a.spec and a.cmd == "prepare" and not os.environ.get("GEO_MAPPING_HOME"):
             # 1.14.0: the ground for a MapSpec is kept beside it, so its build finds it from any folder
             with gc.outputs_in(Path(a.spec).resolve().parent) as od:
-                res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None,
-                                     time_budget_s=a.time_budget_s)
+                res = {}
+                for win, den in reversed(wins):           # a sheet whose panels have their own frames: each is read, the first one's record kept
+                    was = res
+                    res = prepare_window(win, den, refresh=a.refresh, provider=a.provider, cap_bytes=int(a.cap_mb * 1e6) if a.cap_mb else None,
+                                         time_budget_s=a.time_budget_s)
+                    if was.get("done") is False:
+                        res["done"] = False
                 res.setdefault("cache", str(od / "cache"))
                 res["library_layers"] = pre if pre is not None else fetch_spec_layers(a.spec, refresh=a.refresh)
                 res["neighbourhoods"] = prepare_hoods(win, den, refresh=a.refresh)

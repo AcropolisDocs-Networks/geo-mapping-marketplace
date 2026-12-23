@@ -1369,6 +1369,9 @@ def is_draft_path(p) -> bool:
     return any(str(x).lower().startswith("draft-") for x in Path(str(p)).parts[:-1])
 
 
+GMAP_NO_WORD = re.compile(r"\bgmap\.py['\"]?\s*(?:-|$)")       # a call with no step after the script's name: a run record's
+
+
 def session_outputs(calls: list[dict], events: list[dict], records: list[dict], why: bool = False):
     """The finished maps this session wrote through the plugin (2.2.0, widened in 2.4.0). Routes, in order, for every map-writing call that ran
     ok: (1) the outputs the plugin's run ledger recorded for it (X-02, X-03); (2) the paths its printed result names, absolute or relative to
@@ -1379,10 +1382,20 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
     default_base = Path(cwds[-1]) if cwds else Path.cwd()
     found: dict[str, dict] = {}
     builds, reasons, folders = 0, [], []
+    films: dict[str, tuple[dict, int]] = {}
     for c, e in zip(calls, events, strict=False):
         if e.get("status") not in ("ok", "degraded") or e.get("evaluation") or not (set(e.get("scripts") or []) & OUTPUT_SCRIPTS):
             continue
         cmd = _command(c)
+        if "gmap" in (e.get("scripts") or []) and c.get("cwd") and GMAP_NO_WORD.search(cmd or ""):
+            # 5.25.16 (run 23): a run record keeps no words, so a records-only trace cannot tell `gmap.py make video.tour`: the tour and the
+            # time-lapse were not listed. The job's own record names them
+            jd_ = _job_doc(Path(c["cwd"])) or {}
+            for b_ in jd_.get("builds") or []:
+                for f_ in b_.get("files") or []:
+                    fp = Path(str(f_)) if Path(str(f_)).is_absolute() else Path(c["cwd"]) / str(f_)
+                    if fp.suffix.lower() in (".mp4", ".webm", ".mov") and fp.is_file() and not is_draft_path(fp) and "_draft" not in fp.name:
+                        films[str(fp)] = (jd_, e["n"])
         if "gmap" in (e.get("scripts") or []) and not (set(e.get("scripts") or []) & (OUTPUT_SCRIPTS - {"gmap"})) and not GMAP_BUILD.search(cmd or ""):
             continue
         builds += 1
@@ -1410,6 +1423,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
                 return
             if REPORT_NAME.search(p.stem) or (p.suffix.lower() in (".html", ".htm") and p.is_file() and is_report_page(p)):
                 return                                       # 5.24.0 (audit REC-12): the trace's own pages (HTML, PDF) are never its outputs
+            if p.parent.parent.name == "maps" and (p.parent.parent.parent / "atlas.json").is_file():
+                return                                       # 5.25.16 (run 23): an atlas is its book, not each page again (24 pages, 26 outputs)
             if not p.is_file():                              # 5.22.0: made on another computer: looked for in the records (--records)
                 q = _records().locate(p)
                 if q is None:
@@ -1466,6 +1481,8 @@ def session_outputs(calls: list[dict], events: list[dict], records: list[dict], 
                 reasons.append("the output folder is gone")
             else:
                 reasons.append("no map with a provenance sidecar was written in the call's window")
+    for k, (jd_, n) in films.items():
+        found.setdefault(k, {"path": k, "spec": jd_.get("spec"), "call": n, "how": "job-record"})
     stems = {Path(k).stem for k in found}                     # 3.4.0 (F-4): what the person was sent, when the working copy is not found
     for f, n in delivered_files(calls, events):
         if Path(f).stem not in stems and str(f) not in found:

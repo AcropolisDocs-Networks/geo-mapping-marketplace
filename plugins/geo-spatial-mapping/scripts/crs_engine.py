@@ -522,14 +522,18 @@ def pole_encircled(gdf) -> int:
         xy = np.asarray(p.exterior.coords)
         if len(xy) < 4:
             continue
-        d = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
-        if abs(abs(float(d.sum())) - 360.0) < 1.0:
+        if _ring_winds(xy):
             return 1 if float(np.mean(xy[:, 1])) > 0 else -1
     return 0
 
 
 def _ring_winds(xy) -> bool:
+    """Whether a lon/lat ring goes round a pole. 5.25.16 (run 23, item 69): a ring already closed along the pole's own line (the world ocean: one
+    step from 180 to -180 at 90 N) is a plane polygon, not such a ring; it was closed a second time and its 1,600 islands cut out one by one."""
     import numpy as np
+    big = np.abs(np.diff(xy[:, 0])) > 180.0
+    if big.any() and (np.minimum(np.abs(xy[:-1, 1]), np.abs(xy[1:, 1]))[big] > 89.5).any():
+        return False
     d = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
     return abs(abs(float(d.sum())) - 360.0) < 1.0
 
@@ -582,6 +586,41 @@ def pole_ring_lines(g):
     return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
 
 
+def seam_ring_lines(g):
+    """The outline of a lon/lat area cut along the antimeridian or closed on a pole's line, without those cuts: they are the sheet's edge, not the
+    area's (the world ocean and Russia drew a line down 180 degrees). None when the area has no such edge. 5.25.16 (run 23, item 69)."""
+    import numpy as np
+    import shapely
+    if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
+        return None
+    b = g.bounds
+    if b[0] > -179.999 and b[2] < 179.999 and b[1] > -89.99 and b[3] < 89.99:
+        return None
+    lines, cut = [], False
+    for r in (r for p in shapely.get_parts(g) for r in [p.exterior, *p.interiors]):
+        xy = np.asarray(r.coords)[:, :2]
+        a, z = xy[:-1], xy[1:]
+        on = ((np.abs(a[:, 0]) >= 179.999) & (np.abs(z[:, 0]) >= 179.999)) | ((np.abs(a[:, 1]) >= 89.99) & (np.abs(z[:, 1]) >= 89.99))
+        if not on.any():
+            lines.append(shapely.LineString(xy))
+            continue
+        cut = True
+        k = int(np.flatnonzero(on)[0])                    # start on a cut, so no line is broken where the ring happens to begin
+        xy, on = np.vstack([xy[k:-1], xy[:k + 1]]), np.roll(on, -k)
+        start = None
+        for i, seam in enumerate(on):
+            if seam and start is not None:
+                lines.append(shapely.LineString(xy[start:i + 1]))
+                start = None
+            elif not seam and start is None:
+                start = i
+        if start is not None:
+            lines.append(shapely.LineString(xy[start:]))
+    if not cut or not lines:
+        return None
+    return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
+
+
 def close_pole_rings(gdf):
     """5.25.11 (run 17, item 50 issue an): a web page's GeoJSON is lon/lat on a plane, where a ring round a pole (the sea-ice edge) has no
     inside and the page drew nothing. Each such ring becomes the plane polygon it means: the band up to the pole, minus any hole that also
@@ -602,9 +641,12 @@ def close_pole_rings(gdf):
                 continue
             changed = True
             q = _closed_on_pole(ext)
+            holes = []
             for r in p.interiors:
                 ri = np.asarray(r.coords)
-                q = shapely.difference(q, _closed_on_pole(ri) if len(ri) >= 4 and _ring_winds(ri) else shapely.Polygon(ri))
+                holes.append(_closed_on_pole(ri) if len(ri) >= 4 and _ring_winds(ri) else shapely.Polygon(ri))
+            if holes:                                       # all at once: one difference per island took minutes on a world layer
+                q = shapely.difference(q, shapely.union_all([h if h.is_valid else shapely.make_valid(h) for h in holes]))
             parts.append(q)
         return shapely.union_all(parts) if changed else g
 

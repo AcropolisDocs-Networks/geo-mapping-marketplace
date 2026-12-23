@@ -365,6 +365,18 @@ class Flow:
         """5.5.0: how far along the flow is at t, 0 to 1 (a chart's marker and a day counter read it, so they cannot drift)."""
         return float(min(1.0, self.front_m(t) / max(self.max_m, 1e-9)))
 
+    def boxes_px(self, pad: float) -> list:
+        """5.25.16: the flow's course as small rectangles in frame pixels, `pad` around it, for a chart's panel to keep off."""
+        out = []
+        for _, P, dist in self.parts:
+            pts = np.asarray(P, dtype=float)[np.isfinite(dist)] / SS
+            if len(pts) < 2:
+                continue
+            along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+            at = np.linspace(0.0, along[-1], max(2, int(along[-1] // max(2 * pad, 1.0)) + 2))        # one box per box width, however dense the line
+            out += [[x - pad, y - pad, x + pad, y + pad] for x, y in zip(np.interp(at, along, pts[:, 0]), np.interp(at, along, pts[:, 1]))]
+        return out
+
     def time_at_m(self, m: float) -> float:
         """The video second the front reaches m metres along (a story beat tied to a distance)."""
         return float(self.cfg["start"] + max(0.0, m) / max(self.speed, 1e-9))
@@ -483,14 +495,28 @@ class Flow:
                     h_ = R + max(SS, int(R * 0.45))
                     d.ellipse([X - h_, Y - h_, X + h_, Y + h_], fill=_rgb_page(self) + (255,))
                 d.ellipse([X - R, Y - R, X + R, Y + R], fill=self.marker_col + (255,))
-        ov = ov.resize((W, H), Image.LANCZOS)
-        gl = gl.resize((W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(max(2, self.w // 2)))
         out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         if self.dry_img is not None:
             out.alpha_composite(self.dry_img)
-        out.alpha_composite(gl)
-        out.alpha_composite(ov)
+        for im, blur in ((gl, max(2, self.w // 2)), (ov, 0)):
+            part, at = _shrunk(im, (W, H), 4 * blur)
+            if part is not None:
+                out.alpha_composite(part.filter(ImageFilter.GaussianBlur(blur)) if blur else part, at)
         return out
+
+
+def _shrunk(im, size, margin: int = 0, ss: int = SS):
+    """The drawn part of a supersampled picture at its final size, and where it goes: (picture, (x, y)), (None, None) when nothing is drawn.
+    5.25.16 (run 23, item 69): the whole frame was shrunk twice for one thin line, about a second a frame, half of a flow video's time."""
+    from PIL import Image
+    box = im.getbbox()
+    if box is None:
+        return None, None
+    W, H = size
+    m = margin + 4
+    x0, y0 = max(0, box[0] // ss - m), max(0, box[1] // ss - m)
+    x1, y1 = min(W, -(-box[2] // ss) + m), min(H, -(-box[3] // ss) + m)
+    return im.crop((x0 * ss, y0 * ss, x1 * ss, y1 * ss)).resize((x1 - x0, y1 - y0), Image.LANCZOS), (x0, y0)
 
 
 # --------------------------------------------------------------------------------------------------------------------------- sparkline

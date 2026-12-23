@@ -14,6 +14,7 @@ element's box is measured, and:
   MAP-WEB-038 WARN   the active story card is more than 40 percent empty
   MAP-WEB-039 WARN   the map is under 75 percent of a 1440 x 900 window with the panel open, or under 60 percent of a phone at the sheet's peek
   MAP-WEB-040 WARN   a frame control is under 32 px on a desktop or 44 px on the touch screen
+  MAP-WEB-051 BLOCK  the page never becomes ready: its script stopped, so a reader sees no map (WARN: ready, but its script raised an error)
 
 It writes layout_report.json and one screenshot per size and state into --out. Without Playwright and Chromium the check is skipped with a
 note (a SOFT dependency, like the fallback picture). It never fetches: a page's tile requests are answered empty.
@@ -169,6 +170,21 @@ def available() -> str | None:
     return None
 
 
+def wait_ready(pg, errs: list, timeout_ms: int, *, grace_ms: int = 4000) -> bool:
+    """True once the page says it is ready; False when it has not by `timeout_ms`, or by `grace_ms` after its script raised an error."""
+    left, since = int(timeout_ms), None
+    while left > 0:
+        if pg.query_selector("#gm-root.gm-ready"):
+            return True
+        if errs:
+            since = left if since is None else since
+            if since - left >= grace_ms:
+                return False
+        pg.wait_for_timeout(250)
+        left -= 250
+    return False
+
+
 def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, timeout_ms: int = 90_000) -> dict:
     """-> {"findings": [...], "report": {...}, "skipped": reason or None}"""
     why = available()
@@ -196,8 +212,17 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                 ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, has_touch=touch, is_mobile=touch)
                 ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:")) else r.fulfill(status=204, body=b""))
                 pg = ctx.new_page()
+                errs: list[str] = []
+                pg.on("pageerror", lambda e, errs=errs: errs.append(str(e).splitlines()[0][:200] if str(e) else "an error with no message"))
                 pg.goto(page.as_uri())
-                pg.wait_for_selector("#gm-root.gm-ready", timeout=timeout_ms)
+                if not wait_ready(pg, errs, timeout_ms):
+                    # 5.25.16 (run 23, item 69): a page whose script stopped never becomes ready. The check waited the full 90 s, then filed an
+                    # INFO "could not run", and a blank map went out as 0 BLOCK
+                    said = f"its script stopped: {errs[0]}" if errs else f"it was not ready after {timeout_ms / 1000:.0f} s"
+                    add([finding("MAP-WEB-051", "BLOCK", f"the page does not work in a browser ({said}); a reader sees no map")])
+                    ctx.close()
+                    rep["sizes"].append({"size": size, "width": w, "height": h, "states": []})
+                    break
                 pg.wait_for_timeout(800)
                 try:                                     # 5.25.10 (run day 18, issue 54-16): the map drawn whole before it is photographed
                     pg.evaluate("(cap) => new Promise(res => { const P = window.gmapPage; if (!P || !P.idle) return res(false);"
@@ -241,6 +266,8 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                         pg.keyboard.press("[")
                         pg.wait_for_timeout(600)
                         snap("panel collapsed")
+                if errs:
+                    add([finding("MAP-WEB-051", "WARN", f"the page's script raised an error in a browser: {errs[0]}")])
                 rep["sizes"].append({"size": size, "width": w, "height": h, "states": states})
                 ctx.close()
             br.close()

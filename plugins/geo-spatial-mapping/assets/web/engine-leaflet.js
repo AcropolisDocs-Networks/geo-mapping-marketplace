@@ -28,6 +28,8 @@
       buildBundled();
       buildPanes();
       cfg.layers.forEach(buildLayer);
+      zoomLayers();
+      map.on("zoomend", zoomLayers);
       buildLabels();
       buildNames();
       map.on("zoomend moveend", thinLabels);
@@ -429,18 +431,45 @@
           .catch(function () { liveFail(def, "The live layer " + def.title + " could not be read from " + def.host + " (it may not allow requests from web pages)."); });
       }
     }
+    // 5.25.16 (run 23, item 67): a layer's zoomRange on a Leaflet page as on MapLibre (PUMAs, then ZIP code areas, then block groups were all
+    // drawn at once). `want` is what the reader switched on; the layer is on the map only while the page's zoom is in its range too.
+    var want = {};
+    function inZoom(id) {
+      var r = (defs[id] || {}).zoomRange, z = map.getZoom();
+      return !r || ((r.min == null || z >= r.min) && (r.max == null || z < r.max));
+    }
+    function restack(id) {                          // a layer put back on the map was drawn over the layers listed after it
+      var past = false;
+      cfg.layers.forEach(function (d) {
+        if (past) [glows[d.id], casings[d.id], layers[d.id]].forEach(function (g) { if (g && map.hasLayer(g) && g.bringToFront) g.bringToFront(); });
+        if (d.id === id) past = true;
+      });
+    }
     E.setLayerVisible = function (id, on) {
+      want[id] = !!on;
+      put(id, on && inZoom(id));
+    };
+    function put(id, on) {
       var g = shown(id), c = casings[id], gw = glows[id];
       if (!g) return;
+      var had = map.hasLayer(g);
       if (gw && on && !map.hasLayer(gw)) { gw.addTo(map); if (map.hasLayer(g)) { map.removeLayer(g); } }    // 5.23.0: the glow goes under
       if (gw && !on && map.hasLayer(gw)) map.removeLayer(gw);
       if (c && on && !map.hasLayer(c)) { c.addTo(map); if (map.hasLayer(g)) { map.removeLayer(g); } }      // the casing goes under
       if (c && !on && map.hasLayer(c)) map.removeLayer(c);
       if (on && !map.hasLayer(g)) g.addTo(map);
       if (!on && map.hasLayer(g)) map.removeLayer(g);
+      if (on && !had) restack(id);
       thinLabels();
-    };
-    E.isLayerVisible = function (id) { return !!shown(id) && map.hasLayer(shown(id)); };
+    }
+    E.isLayerVisible = function (id) { return !!shown(id) && ((defs[id] || {}).zoomRange && want[id] != null ? want[id] : map.hasLayer(shown(id))); };
+    function zoomLayers() {
+      cfg.layers.forEach(function (d) {
+        if (!d.zoomRange || !shown(d.id)) return;
+        if (want[d.id] == null) want[d.id] = !!d.visible;
+        if ((want[d.id] && inZoom(d.id)) !== map.hasLayer(shown(d.id))) put(d.id, want[d.id] && inZoom(d.id));
+      });
+    }
     // 2.3.0: a story chapter's highlight on a Leaflet page, as MapLibre draws it: on the chapter's layer the features whose chapter list (_hc)
     // holds this chapter are drawn at full strength and the rest faded; every other layer gets the map's own highlight (_hl) back.
     E.storyHighlight = function (i, lid, all) {
@@ -571,7 +600,10 @@
       if (!c) {
         var r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return null;
-        c = { dx: r.left - view.left - pt.x, dy: r.top - view.top - pt.y, w: r.width, h: r.height };
+        // 5.25.16 (run 23, item 67): measured from the name's own marker (a point, no size), not from where the map says it is: a name measured
+        // while a phone's first view was still moving kept a wrong box, and "South Boston" was written over "Boston"
+        var host = el.closest && el.closest(".gm-name-icon"), o = host ? host.getBoundingClientRect() : null;
+        c = { dx: r.left - (o ? o.left : view.left + pt.x), dy: r.top - (o ? o.top : view.top + pt.y), w: r.width, h: r.height };
         if (boxes) boxes.set(el, c);
       }
       return { left: pt.x + c.dx, top: pt.y + c.dy, right: pt.x + c.dx + c.w, bottom: pt.y + c.dy + c.h };

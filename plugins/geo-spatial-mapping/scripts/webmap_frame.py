@@ -970,7 +970,7 @@ FRAME_CSS = """
   .gm-tl{display:none}
   #gm-root[data-sheet=peek] .gm-minikey{display:block}
 }
-.gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:500;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
+.gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:792;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
   box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;pointer-events:none}
 .gm-minikey ul{list-style:none;margin:0;padding:0}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
 .gm-totals{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid @@line@@}
@@ -1004,7 +1004,7 @@ def legend_block(b: dict, *, toggles: bool, legend_html: str, name: str | None =
     lid = esc(b["layer"])
     eye = (f'<button type="button" class="gm-ib gm-eye" data-eye="{lid}" aria-pressed="true" aria-label="Show or hide {esc(name or b.get("title") or _words(b["layer"]))}" '
            f'title="Show or hide">{icon("eye")}</button>')
-    m = re.match(r'(<section class="gm-lg" data-legend-for="[^"]*"[^>]*>)(<h3>.*?</h3>)?', legend_html, re.S)
+    m = re.match(r'(<section class="gm-lg(?: gm-turns)?" data-legend-for="[^"]*"[^>]*>)(<h3>.*?</h3>)?', legend_html, re.S)
     if not m:
         return legend_html
     if not m.group(2):

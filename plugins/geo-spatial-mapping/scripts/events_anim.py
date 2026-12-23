@@ -56,6 +56,10 @@ RESUME_FILE = "resume.json"  # 5.22.0: beside the frames, what they were drawn f
 ENCODE_S_PER_FRAME = 0.02    # a generous guess of the encode's time per frame, so a budgeted run leaves the encode to the next call
 
 
+FLOW_CLEAR = 0.012                   # 5.25.16: the room a chart's panel leaves each side of the flow it describes, of the frame's height
+LEGEND_EDGE_MM = 0.4                 # 5.25.16: how far past the legend's rect its edge line reaches
+
+
 class EventsError(RuntimeError):
     def __init__(self, msg: str, code: int = gc.EXIT_USAGE):
         super().__init__(msg)
@@ -249,12 +253,17 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
         if rr > 0:
             d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(*col, int(235 * fade)), outline=(*colours["edge"], int(255 * fade)),
                       width=max(1, round(SS * 0.6)))
-    over = over.resize((w, h), Image.LANCZOS)
     im = base.copy().convert("RGBA")
-    im.alpha_composite(over)
+    import motion
+    part, at_ = motion._shrunk(over, (w, h), ss=SS)          # 5.25.16: only the drawn part; a frame with no events shrank an empty picture
+    if part is not None:
+        im.alpha_composite(part, at_)
     if names is not None and n:
         top = names.copy()
-        top.putalpha(ImageChops.multiply(names.getchannel("A"), over.getchannel("A").point(lambda v: 255 if v > 8 else 0)))
+        drawn = Image.new("L", (w, h), 0)                    # the dots' own alpha at the frame's size
+        if part is not None:
+            drawn.paste(part.getchannel("A"), at_)
+        top.putalpha(ImageChops.multiply(names.getchannel("A"), drawn.point(lambda v: 255 if v > 8 else 0)))
         im.alpha_composite(top)
     if counter:
         text = counter.format(**{"n": f"{n:,}", "hl": f"{hl:,}", "date": date_text(reached) if reached is not None else "", "period": "",
@@ -668,7 +677,10 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         # the small key on it
         lg_r = [round(v * ppm) for v in report["overlays"]["legend"]["rect_mm"]]
         top_s = mo["top"].copy()
-        top_s.paste((0, 0, 0, 0), (max(0, lg_r[0]), max(0, lg_r[1]), min(base.size[0], lg_r[2]), min(base.size[1], lg_r[3])))
+        # 5.25.16 (run 23, item 69): the key's edge line is drawn on its rect, half outside it: a hairline of the whole key stayed on every
+        # frame after it stepped back
+        e_ = max(2, math.ceil(ppm * LEGEND_EDGE_MM))
+        top_s.paste((0, 0, 0, 0), (max(0, lg_r[0] - e_), max(0, lg_r[1] - e_), min(base.size[0], lg_r[2] + e_), min(base.size[1], lg_r[3] + e_)))
         top_s.paste(small_base.crop(tuple(small_key)).convert("RGBA"), tuple(small_key[:2]))
         mo_small = {**mo, "top": top_s}
     findings += [f for f in tl.get("findings") or [] if f not in findings]
@@ -688,6 +700,10 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     chart_rect = None
     frame_px = [v * ppm for v in win["rect_mm"]]
     chart_avoid = frame_avoid(report, ppm, base.size, tl)
+    if tl["story"] and mo and mo.get("flow") is not None:
+        tl["story_course"] = mo["flow"].boxes_px(base.size[1] * FLOW_CLEAR)
+    if chart and mo and mo.get("flow") is not None:        # 5.25.16 (run 23, item 69): the profile's panel hid the section where it crossed the trench
+        chart_avoid = chart_avoid + mo["flow"].boxes_px(base.size[1] * FLOW_CLEAR)
     if chart and chart.get("kind") == "profile" and not chart.get("_profile"):
         raise EventsError("a profile chart needs the timeline's flow: (it is drawn along it)")
     if (not tl.get("poster_set")) and not poster and fcfg:
@@ -881,7 +897,7 @@ def _save_whole(im, path: Path) -> None:
     """A frame written whole: to a temporary name first, then renamed, so a run cut off mid-write leaves no half frame to keep."""
     import os
     tmp = path.with_name("." + path.stem + ".tmp.png")
-    im.save(tmp, format="PNG")
+    im.save(tmp, format="PNG", compress_level=1)           # 5.25.16: a frame is read once, by the encoder; the default took 0.7 s of each
     os.replace(tmp, path)
 
 
@@ -899,7 +915,11 @@ def _preview_poster(base, mo, plan, fdir: Path, tl: dict, font_path: str, report
         im = base.convert("RGBA")
         fl_ = (mo or {}).get("flow")
         if fl_ is not None:
-            full = fl_.overlay(fl_.cfg["start"] + fl_.arrive * 1.01)
+            was, fl_.marker = fl_.marker, False             # 5.25.16 (run 23, item 69): the point stood at the far end before the run began
+            try:
+                full = fl_.overlay(fl_.cfg["start"] + fl_.arrive * 1.01)
+            finally:
+                fl_.marker = was
             a = np.asarray(full.getchannel("A")).astype(float) * 0.42
             from PIL import Image
             full.putalpha(Image.fromarray(a.astype("uint8"), "L"))
@@ -920,13 +940,19 @@ def beat_contradictions(tl: dict, ch: dict) -> list[dict]:
         return out
     import heat_anim as ha
     xs, ys = ch["_profile"]
-    vals = np.abs(ys) if ch.get("invert") and np.nanmax(ys) <= 0 else ys
+    vals = np.abs(ys) if np.nanmax(ys) <= 0 else ys        # 5.25.16 (run 23, item 69): "about 4,800 m down" is the chart's -4,788, drawn either way up
     unit_m = {"km": 1000.0, "m": 1.0, "metres": 1.0, "meters": 1.0, "ft": 0.3048, "feet": 0.3048, "mi": 1609.344, "miles": 1609.344}
     for r in tl.get("story") or []:
         if r.get("pending") or not math.isfinite(r.get("end", math.inf)):
             continue
         for num, unit in _re.findall(r"(\d+(?:[.,]\d+)?)\s*(km|m|metres|meters|ft|feet|mi|miles)\b", r["line"]):
             said_m = float(num.replace(",", "")) * unit_m[unit]
+            # 5.25.16 (run 23, item 69): "then it falls to almost 11,000 m" comes true while the line is up: a value the chart reaches after the
+            # line's start is what the line tells, not a contradiction
+            at = [ha.profile_value_at({"_profile": (xs, vals)}, ch["_progress"](float(q))) for q in np.linspace(r["start"], r["end"] - 0.05, 25)]
+            off = [said_m > 0 and math.isfinite(v) and abs(v - said_m) / said_m > 0.25 for v in at]
+            if off[0] and not all(off):
+                continue
             for t_ in (r["start"], r["end"] - 0.05):
                 now = ha.profile_value_at({"_profile": (xs, vals)}, ch["_progress"](t_))
                 if math.isfinite(now) and said_m > 0 and abs(now - said_m) / said_m > 0.25:

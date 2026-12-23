@@ -738,7 +738,8 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                "icon-padding": 0}
         paint = {"icon-opacity": 0}
         if label_field:
-            lay.update({"text-field": ["step", ["zoom"], "", ml_zoom(label_zoom), ["to-string", ["get", label_field]]], "text-font": ["Inter Regular"], "text-size": 11,
+            lay.update({"text-field": ["step", ["zoom"], "", ml_zoom(label_zoom), ["to-string", ["get", label_field]]],
+                        "text-font": ["Inter SemiBold" if d.get("labelStrong") else "Inter Regular"], "text-size": 11,
                         # 5.25.11 (run 18, issue 54-20): a name that crossed another on its right was dropped; it may sit on any side
                         "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.7, "text-justify": "auto",
                         "text-optional": True, "text-padding": 2})
@@ -857,9 +858,14 @@ def majority_color(classes: list[dict], fallback: str) -> list:
     return expr + [fallback]
 
 
-def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> list[dict]:
+CITY_VIEW_ZOOM = 9.0             # MapLibre zoom from which a capital or a city fills the view: its name is drawn over the dots of the data
+
+
+def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, over_points: bool = False) -> list[dict]:
     """Place, water and admin names as symbol layers, one per tier, shown by Natural Earth's own zoom (the page's numbers, so MapLibre's
-    zoom plus one), thinned by MapLibre's own collision pass, the higher tiers placed first."""
+    zoom plus one), thinned by MapLibre's own collision pass, the higher tiers placed first. 5.25.16 (run 23, item 68): `over_points` (no data layer has labels of its
+    own) draws a capital's or city's name over the data's dots once the view is a city's: 863 stops left no free place for "Oslo", so the
+    page of Oslo never said where Oslo was."""
     vis = "visible" if visible else "none"
     zf = ["all", [">=", ["+", ["zoom"], 1], ["get", "min_zoom"]], ["<=", ["+", ["zoom"], 1], ["coalesce", ["get", "max_zoom"], 99]]]
     halo = {"text-halo-color": t["land"], "text-halo-width": 2.0, "text-halo-blur": 0.4}     # 5.25.12 (56-17): reads on dark class fills
@@ -885,6 +891,8 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool) -> 
         if c.get("icon"):
             lay.update({"icon-image": c["icon"], "icon-size": 1, "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.45,
                         "text-justify": "auto"})
+        if over_points and tier in ("capital", "city"):
+            lay.update({k: ["step", ["zoom"], False, CITY_VIEW_ZOOM + (tier == "city"), True] for k in ("text-allow-overlap", "icon-allow-overlap")})
         out.append({"id": f"gm-names-{tier}", "type": "symbol", "source": "gm-names", "filter": ["all", ["==", ["get", "tier"], tier], zf],
                     "layout": lay, "paint": {"text-color": c["color"], **halo}, "metadata": _meta("gm-names", "names", tier=tier)})
     # 5.23.0 (map-types spec T10): names that fill their area: each its own size at the opening zoom (`fs` px at page zoom `fz`), doubled at
@@ -1109,7 +1117,8 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
         syms += zoom_ranged(s, d.get("zoomRange"))
     if names_on:
         sources["gm-names"] = {"type": "geojson", "data": {"gm": "gm-names"}, "attribution": ""}
-        layers += names_layers(t, admin_color, water_color, True)
+        layers += names_layers(t, admin_color, water_color, True,
+                               over_points=bool(syms) and not any("text-field" in (x.get("layout") or {}) for x in syms))
     layers += syms
     return {"version": 8, "name": "gmap", "glyphs": "gmglyph://{fontstack}/{range}.pbf", "sources": sources, "layers": layers,
             "metadata": {"gm:engine": "maplibre", "gm:zoom": "MapLibre zoom = page zoom - 1"}}

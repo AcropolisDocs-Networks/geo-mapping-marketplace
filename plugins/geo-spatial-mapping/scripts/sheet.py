@@ -254,6 +254,35 @@ def panel_grid(area, cols: int, rows: int, n: int, *, gap: float, caption: bool,
     return Grid(panels=rects, captions=caps, band=band, band_side=side, pw=pw, ph=ph)
 
 
+BAND_MIN_MM = 46.0             # 5.25.16: the shared band is never narrower than its locator, nor (at the bottom) lower than BAND_MIN_H_MM
+BAND_MIN_H_MM = 32.0
+
+
+def room_for_band(tpl: dict) -> tuple[float, float]:
+    """The most the shared band may take: its width on the right, its height at the bottom."""
+    W, H = (float(v) for v in tpl["size_mm"])
+    return min(float(tpl["legend_max"]["w"]), W * 0.24), min(float(tpl["legend_max"]["h"]) * 0.45, H * 0.22)
+
+
+def fitted_band(p0, tpl: dict, sh: dict, items: list, band_w: float, band_h: float, fonts: dict) -> tuple[float, float]:
+    """The shared band's width and height from the legend it will hold, at most what they were. 5.25.16 (run 23, item 68): the band took the
+    template's largest legend (24% of a tabloid sheet) for a key half as wide, and the panels stood small beside an empty strip."""
+    if "legend" not in items:
+        return band_w, band_h
+    import legend as lg
+    blocks = [l.legend_block for l in p0.layers if l.legend_block]
+    if not blocks:
+        return band_w, band_h
+    try:
+        fit = lg.fit_legend(blocks, band_w - 2, lo.rect_of(tpl["map"]).h, template_kind=tpl.get("kind", "print"), start_pt=float(fonts.get("legend") or 0) or None)
+        w, h = float(fit["size"]["width"]), float(fit["size"]["height"])
+    except Exception:  # noqa: BLE001 - a legend that cannot be measured keeps the template's room
+        return band_w, band_h
+    if not fit.get("fits"):
+        return band_w, band_h
+    return min(band_w, max(w + 4.0, BAND_MIN_MM)), min(band_h, max(h + 4.0, BAND_MIN_H_MM))
+
+
 def template_for_aspect(aspect: float) -> str:
     """A custom template whose map region (the in-map layout's map_full) has `aspect` (w / h), for a panel's plan: the plan-time windows (basemap,
     rasters, names) are computed for that shape, so they cover the panel."""
@@ -428,8 +457,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     if cols * rows < n:
         raise SheetError(f"the arrangement {cols} x {rows} has room for {cols * rows} panels, not {n}", "MAP-PNL-002")
     band_items = [k for k in ("legend", "locator", "north_arrow", "scale_bar") if sh.get(k) in ("one", "shared")]
-    band_w = min(float(tpl["legend_max"]["w"]), W * 0.24) if band_items else 0.0
-    band_h = min(float(tpl["legend_max"]["h"]) * 0.45, H * 0.22) if band_items else 0.0
+    band_w, band_h = room_for_band(tpl) if band_items else (0.0, 0.0)
+    band_w, band_h = fitted_band(p0, tpl, sh, band_items, band_w, band_h, fonts)
     grid = panel_grid(area, cols, rows, n, gap=float(arr.get("gap_mm", 6)), caption=arr.get("caption", "below") != "none" or contact,
                       band_w=band_w, band_h=band_h)
     # 2.0.0: a caption is kept inside its own panel's width. 1.3 drew it on one line however long it was, so a story beat's line ran into the
@@ -490,6 +519,13 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         off.remove("scale_bar")                         # 5.24.3 (run day 12, i035.66): never over shared.scale_bar: none
     if sh.get("legend") in ("one", "shared") and len(plans) > 1:
         merge_panel_notes(plans, [p.get("caption") for p in panels])
+    if sh.get("locator") in ("one", "shared") and grid.band is not None:
+        # 5.25.16 (run 23, item 68): the sheet's locator stands in the band, off every map, so the rule that leaves out one which would
+        # cover the data does not hold for it: a sheet of two city panels had none, without a word
+        els_ = dict(p0.spec.get("elements") or {})
+        im_ = dict(els_.get("inset_map") or {})
+        if im_.get("on", "auto") == "auto":
+            p0.spec["elements"] = {**els_, "inset_map": {**im_, "on": True}}
     rend = []
     for k, (plan, fr) in enumerate(zip(plans, frames, strict=True)):
         shared_legend = k == 0 and sh.get("legend") in ("one", "shared") and grid.band is not None
@@ -554,14 +590,16 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
             if grid.band_side == "right" and by + h > grid.band.y1 + 0.5 or grid.band_side == "bottom" and bx + w > grid.band.x1 + 0.5:
                 fs.append(finding("MAP-PNL-006", "WARN", f"the shared {k.replace('_', ' ')} does not fit in the sheet's band and is left out"))
                 continue
+            # 5.25.16 (run 23, item 68): the locator, sized for the sheet, ran off the page beside a narrow band; it is drawn at the band's width
+            fit_ = min(1.0, (grid.band.w if grid.band_side == "right" else grid.band.h) / ((w if grid.band_side == "right" else h) + 2)) if k == "locator" else 1.0
             vb = f"{sd.num(R[0] - 1)} {sd.num(R[1] - 1)} {sd.num(w + 2)} {sd.num(h + 2)}"
-            out.append(f'<svg x="{sd.num(bx)}" y="{sd.num(by)}" width="{sd.num(w + 2)}" height="{sd.num(h + 2)}" viewBox="{vb}" class="gm-sheet-{k.replace("_", "-")}">'
+            out.append(f'<svg x="{sd.num(bx)}" y="{sd.num(by)}" width="{sd.num((w + 2) * fit_)}" height="{sd.num((h + 2) * fit_)}" viewBox="{vb}" class="gm-sheet-{k.replace("_", "-")}">'
                        f'{_tile(rend[0].svg, R, f"b{k}-", keep_only=GROUP_OF[k])}</svg>')
             placed_band.append(k)
             if grid.band_side == "right":
-                by += h + 2 + BAND_GAP_MM
+                by += (h + 2) * fit_ + BAND_GAP_MM
             else:
-                bx += w + 2 + BAND_GAP_MM
+                bx += (w + 2) * fit_ + BAND_GAP_MM
         # 5.25.13 (run 20, issue 59-9): a contact sheet over a band stack carries the stack's mean per period as a small bar chart under the key,
         # so the sheet says how much as well as where (a month's total rain over South Asia read from six colour maps only)
         bc = sheet.get("band_chart") or {}
@@ -733,6 +771,87 @@ def _file_checks(path, plan, *, checks, size_mm=None, dpi=None) -> list[dict]:
     return []
 
 
+def shared_frame(sheet: dict, first: list, tpl: dict) -> tuple[list, list, str]:
+    """What the second planning pass needs: the extent the panels share (display CRS), the same as a lon/lat box, and a template of the panels'
+    own shape. Writes the grid chosen from the panels' shapes to sheet["_grid"]. `first`: the panels planned as written."""
+    from pyproj import Transformer
+    sh, crs0, n = sheet["shared"], first[0].crs, len(first)
+    tx = Transformer.from_crs(crs0, "EPSG:4326", always_xy=True)
+    exts = [[float(v) for v in p.extent] for p in first]
+    ext = exts[0] if sh.get("extent") == "first" else [min(e[0] for e in exts), min(e[1] for e in exts), max(e[2] for e in exts), max(e[3] for e in exts)]
+    import numpy as np
+    X, Y = np.meshgrid(np.linspace(ext[0], ext[2], 9), np.linspace(ext[1], ext[3], 9))
+    lon, lat = tx.transform(X.ravel(), Y.ravel())
+    bbox = [float(np.nanmin(lon)), float(np.nanmin(lat)), float(np.nanmax(lon)), float(np.nanmax(lat))]
+    arr = sheet["arrangement"]
+    cols, rows = int(arr.get("columns") or 0), int(arr.get("rows") or 0)
+    area = lo.rect_of(tpl["map"])
+    if not cols and not rows:
+        # 5.24.3 (run day 12, i035.73): the grid from the panels' shapes: three wide countries side by side left Australia small in a tall
+        # panel; the arrangement whose panels hold the most of their maps wins
+        shp = exts if sh.get("extent") == "each" else [ext] * n
+        aspects = [max(1e-6, (e[2] - e[0])) / max(1e-6, (e[3] - e[1])) for e in shp]
+        cols, rows = grid_for_shapes(area, n, aspects, gap=float(arr.get("gap_mm", 6)))
+        sheet["_grid"] = [cols, rows]
+    elif not cols or not rows:
+        cols = cols or max(1, round((n * area.w / max(area.h, 1)) ** 0.5))
+        rows = -(-n // cols)
+    # 5.25.16 (run 23, item 68): the panels' plans are made for the shape compose will draw them in (it was estimated, and the ground and the
+    # data stopped short of the wider panel)
+    items_ = [k for k in ("legend", "locator", "north_arrow", "scale_bar") if sh.get(k) in ("one", "shared")]
+    bw_, bh_ = fitted_band(first[0], tpl, sh, items_, *(room_for_band(tpl) if items_ else (0.0, 0.0)), dict(tpl["fonts"]))
+    g_ = panel_grid(area, cols, rows, n, gap=float(arr.get("gap_mm", 6)), caption=arr.get("caption", "below") != "none", band_w=bw_, band_h=bh_)
+    aspect = g_.pw / max(1.0, g_.ph)
+    ptpl = template_for_aspect(max(0.3, min(3.0, aspect)))
+    return ext, bbox, ptpl
+
+
+def ground_windows(sheet_path: str) -> list[tuple]:
+    """The lon/lat window and the scale of each frame the sheet draws, for ground_detail.py prepare: one for panels that share a frame.
+    5.25.16 (run 23, item 68): the road read the detailed ground for a map only, so a sheet of Oslo was drawn on the world's coarse coast."""
+    import tempfile
+
+    import map_plan as mp
+    import yaml
+    sheet_path = Path(sheet_path)
+    sheet = load(sheet_path)
+    tname = sheet.get("template") or "tabloid-landscape"
+    tpl = snug_footer(lo.apply_layout(lo.load_template(tname), {"elements": {"title": {"placement": "outside"}}}, classic=True))
+    with tempfile.TemporaryDirectory() as td:
+        ps = panel_specs(sheet, sheet_path, Path(td))
+        first = [mp.prepare(p["spec"], template=tname, rules=False) for p in ps]
+        ext, bbox, ptpl = shared_frame(sheet, first, tpl)
+        one = (sheet.get("shared") or {}).get("extent") in ("union", "first")
+        out = []
+        for k, p in enumerate(ps[:1] if one else ps):
+            d = copy.deepcopy(p["data"])
+            if one:
+                d.setdefault("crs", {})["display"] = first[0].crs
+                d["extent"] = {**{a: b for a, b in (d.get("extent") or {}).items() if a not in ("place", "preset")}, "mode": "bbox", "bbox": bbox}
+            Path(p["spec"]).write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
+            plan = mp.prepare(p["spec"], template=ptpl, rules=False)
+            out.append((mp.detail_window(plan), mp.scale_denominator(first[k])))
+    return out
+
+
+def snug_footer(tpl: dict) -> dict:
+    """The template with its footer no taller than a sheet's small print and logo, the maps given the rest. 5.25.16 (run 23, item 68): the
+    footer kept 30 mm for 15 mm of text and logo, a tenth of the sheet left bare."""
+    ft = dict(tpl["footer"])
+    line = float(tpl["fonts"]["note"]) * 0.3528 * 1.35
+    need = max(float(tpl.get("logo_height_mm", 10)) + 2.0, FOOTER_LINES * line)
+    spare = float(ft["h"]) - need
+    if spare < 3.0:
+        return tpl
+    ft.update(y=round(float(ft["y"]) + spare, 2), h=round(need, 2))
+    m = dict(tpl["map"])
+    m["h"] = round(float(m["h"]) + spare, 2)
+    return {**tpl, "footer": ft, "map": m}
+
+
+FOOTER_LINES = 4               # 5.25.16: the lines of small print a sheet's footer always has room for
+
+
 def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, brand: str | None = None, template: str | None = None,
           strict: bool = False, export_options: dict | None = None, draft: bool = False) -> dict:
     """A sheet from its SheetSpec: plan every panel (two passes: the first finds the shared CRS, extent and classes, the second plans with them),
@@ -858,6 +977,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     except lo.LayoutError as ex:
         fs.append(finding("MAP-PNL-001", "BLOCK", str(ex)))
         return done(True)
+    tpl = snug_footer(tpl)
     tpl["name"] = lo.template_label(tname)
     extra["template"] = tpl["name"]
     # pass 1: each panel as written
@@ -893,30 +1013,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if any(x["severity"] == "BLOCK" for x in fs):
         return done(True)
     # pass 2: the first panel's CRS, the shared classes and, for union or first, an extent every panel's plan covers
-    from pyproj import Transformer
-    tx = Transformer.from_crs(crs0, "EPSG:4326", always_xy=True)
-    exts = [[float(v) for v in p.extent] for p in first]
-    ext = exts[0] if sh.get("extent") == "first" else [min(e[0] for e in exts), min(e[1] for e in exts), max(e[2] for e in exts), max(e[3] for e in exts)]
-    import numpy as np
-    X, Y = np.meshgrid(np.linspace(ext[0], ext[2], 9), np.linspace(ext[1], ext[3], 9))
-    lon, lat = tx.transform(X.ravel(), Y.ravel())
-    bbox = [float(np.nanmin(lon)), float(np.nanmin(lat)), float(np.nanmax(lon)), float(np.nanmax(lat))]
-    arr = sheet["arrangement"]
-    n = len(pspecs)
-    cols, rows = int(arr.get("columns") or 0), int(arr.get("rows") or 0)
-    area = lo.rect_of(tpl["map"])
-    if not cols and not rows:
-        # 5.24.3 (run day 12, i035.73): the grid from the panels' shapes: three wide countries side by side left Australia small in a tall
-        # panel; the arrangement whose panels hold the most of their maps wins
-        shp = exts if sh.get("extent") == "each" else [ext] * n
-        aspects = [max(1e-6, (e[2] - e[0])) / max(1e-6, (e[3] - e[1])) for e in shp]
-        cols, rows = grid_for_shapes(area, n, aspects, gap=float(arr.get("gap_mm", 6)))
-        sheet["_grid"] = [cols, rows]
-    elif not cols or not rows:
-        cols = cols or max(1, round((n * area.w / max(area.h, 1)) ** 0.5))
-        rows = -(-n // cols)
-    aspect = ((area.w * 0.8 - (cols - 1) * 6) / cols) / max(1.0, (area.h - (rows - 1) * 6) / rows - CAPTION_MM)
-    ptpl = template_for_aspect(max(0.3, min(3.0, aspect)))
+    ext, bbox, ptpl = shared_frame(sheet, first, tpl)
     plans = []
     for ps in pspecs:
         d = copy.deepcopy(ps["data"])

@@ -13,6 +13,7 @@ is left is drawn on nothing.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -23,12 +24,13 @@ from attention import CONTEXT, FURNITURE  # noqa: E402
 
 DATA_TEXT = ("gm-labels",)
 PAGE = ("gm-page", "gm-frame-bg")
+PANEL_ID = re.compile(r"^p\d+-(?=gm-)")                 # 5.25.16: a sheet's panel writes its ids as p1-gm-layer-..., the same kinds as a single map's
 
 
 def kind_of(el) -> str | None:
     """'furniture', 'context', 'data' or None for one element of the sheet, by its class and id."""
     cls = (el.get("class") or "").split()
-    gid = el.get("id") or ""
+    gid = PANEL_ID.sub("", el.get("id") or "")
     if any(c.startswith(FURNITURE) for c in cls):
         return "furniture"
     if any(c.startswith(CONTEXT) for c in cls) or (gid.startswith("gm-layer-") and el.get("data-role") in ("context", "contour")):

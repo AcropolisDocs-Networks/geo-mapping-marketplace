@@ -64,6 +64,28 @@ LEVEL_ALIASES = {"block-group": "block group", "bg": "block group", "cousub": "c
                  "school-district": "school district (unified)", "school district": "school district (unified)",
                  "public use microdata area": "puma", "zip code tabulation area": "zcta", "zip": "zcta",
                  "metropolitan statistical area/micropolitan statistical area": "cbsa"}
+# 5.25.16 (run 23, item 67): the measures a map asks the any-table entry for in plain words, with the detailed table that answers each
+_OLDER = "+".join(f"B01001_{i:03d}E" for i in (*range(20, 26), *range(44, 50)))
+_YOUNG = "+".join(f"B01001_{i:03d}E" for i in (*range(3, 7), *range(27, 31)))
+MEASURES = (
+    (("median age",), {"variables": ["B01002_001E"], "field": "B01002_001E", "label": "Median Age", "unit": "years"}),
+    (("65 and over", "aged 65", "older people", "older residents", "seniors", "elderly"),
+     {"variables": ["B01001_001E", *_OLDER.split("+")], "derive": {"older_pct": f"({_OLDER})/B01001_001E*100"}, "field": "older_pct",
+      "label": "People Aged 65 and Over", "unit": "%"}),
+    (("under 18", "children"),
+     {"variables": ["B01001_001E", *_YOUNG.split("+")], "derive": {"under18_pct": f"({_YOUNG})/B01001_001E*100"}, "field": "under18_pct",
+      "label": "People Under 18", "unit": "%"}),
+    (("poverty",), {"variables": ["B17001_001E", "B17001_002E"], "derive": {"poverty_pct": "B17001_002E/B17001_001E*100"}, "field": "poverty_pct",
+                    "label": "People Below the Poverty Line", "unit": "%"}),
+)
+
+
+def measure_named(words: str | None) -> dict | None:
+    """The measure a need's words name (MEASURES), or None."""
+    w = f" {' '.join(re.findall(r'[a-z0-9]+', str(words or '').lower()))} "
+    return next((dict(m) for keys, m in MEASURES if any(f" {k} " in w for k in keys)), None)
+
+
 NATIONAL_LEVELS = ("zcta", "cbsa")             # the API answers these for the whole country only; a state is not a part of them
 
 
@@ -185,6 +207,8 @@ def geography(level: str, within: str | None) -> tuple[str, list[str]]:
         st = m.group(1)
     if level == "state":
         return f"state:{st or '*'}", []
+    if level == "county" and not st:             # 5.25.16 (run 23, item 67): the API answers every county in one call; it was refused here
+        return "county:*", []
     if not st:
         raise QueryError(f"a {level} query needs --in state:NN", "MAP-ACS-001")
     if level == "block group":
@@ -428,12 +452,20 @@ def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract"
     p = plan(dataset, year, group=group, variables_=variables_, level=level, within=within, moe=moe or bool(derive), route=route, derive=derive, store=store, http=http)
     names = p["variables"]
     fs.append(finding("MAP-ACS-005", "INFO", f"route: {p['route']} ({p['why']})"))
-    key = hashlib.sha256(json.dumps([dataset, year, names, level, within, p["route"], derive], sort_keys=True).encode()).hexdigest()[:16]
-    out = cache_dir() / f"acs-{year}-{(group or names[0].split('_')[0])}-{re.sub(r'[^a-z]+', '-', level).strip('-')}-{(within or 'us').replace(':', '')}-{key}.parquet"
+
+    def kept(by: str) -> Path:
+        key = hashlib.sha256(json.dumps([dataset, year, names, level, within, by, derive], sort_keys=True).encode()).hexdigest()[:16]
+        return cache_dir() / (f"acs-{year}-{(group or names[0].split('_')[0])}-{re.sub(r'[^a-z]+', '-', level).strip('-')}-"
+                              f"{(within or 'us').replace(':', '')}-{key}.parquet")
+    out = kept(p["route"])
+    if not out.is_file() and route == "auto" and not refresh:
+        # 5.25.16 (run 23, item 67): the same table read by the other route (with a key on one computer, without one here) is the same table
+        other = kept("summary-file" if p["route"] == "api" else "api")
+        out = other if other.is_file() else out
     if out.is_file() and not refresh:
         rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
         return {"ok": True, "path": str(out), "record": str(out.with_suffix(".json")), "cached": True, "rows": rec["rows"], "columns": rec["columns"],
-                "route": p["route"], "findings": rec.get("findings", fs)}
+                "route": rec.get("route") or p["route"], "findings": rec.get("findings", fs)}
     if p["route"] == "api":
         df, calls, auth_rec = via_api(dataset, year, names, level, within, http=http, store=store, fs=fs)
     else:

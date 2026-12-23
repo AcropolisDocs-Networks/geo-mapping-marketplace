@@ -751,6 +751,20 @@
       var p = st.v.split("/");
       if ((p.length === 3 || p.length === 5) && p.every(function (x) { return isFinite(+x); })) E.setView(+p[0], +p[1], +p[2], p.length === 5 ? +p[3] : null, p.length === 5 ? +p[4] : null);
     }
+    // 5.25.16 (run 23, item 67): the key of a layer the page's zoom leaves out is folded to its title and says which way to zoom
+    var ranged = cfg.layers.filter(function (d) { return d.zoomRange; });
+    function zoomKeys() {
+      var z = E.zoom();
+      ranged.forEach(function (d) {
+        var r = d.zoomRange, below = r.min != null && z < r.min, off = below || (r.max != null && z >= r.max);
+        [].forEach.call(document.querySelectorAll('[data-legend-for="' + d.id + '"],[data-minikey-for="' + d.id + '"]'), function (sec) {
+          sec.classList.toggle("gm-offzoom", off);
+          var n = sec.querySelector(".gm-zoomnote");
+          if (n) n.textContent = below ? "Shown when you zoom in." : "Shown when you zoom out.";
+        });
+      });
+    }
+    if (ranged.length) { E.onMove(zoomKeys); zoomKeys(); }
     E.onMove(hashWrite);
     hashWrite();                                                        // the address now says what the page shows, before anything moves
     root.classList.add("gm-ready");

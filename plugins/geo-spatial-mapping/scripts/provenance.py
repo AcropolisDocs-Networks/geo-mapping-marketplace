@@ -515,7 +515,7 @@ def source_item(s, v) -> str:
     if not v:
         return s
     vs = str(v).strip()
-    norm = lambda x: re.sub(r"\s+", " ", x.lower())
+    norm = lambda x: re.sub(r"[\s_]+", " ", x.lower())     # GEBCO_2026 is said by "GEBCO 2026 Grid" (5.25.16)
     if not vs or norm(vs) in norm(s) or (_YEAR.fullmatch(vs) and _YEAR.search(s)):
         return s
     return f"{s} ({vs})"

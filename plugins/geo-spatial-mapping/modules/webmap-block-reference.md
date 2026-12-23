@@ -38,7 +38,8 @@ What to ask for, in the person's words:
 
 - "Show it by year" or "animate the rollout": a `time_field` on the layer and `webmap.time`. The legend keeps the classes of the whole layer,
   so colours mean the same in every period. Features with no time value are hidden while the slider is on (the notes count them).
-- "Before and after", "compare 2020 with now": `webmap.compare` with the layers for each side.
+- "Before and after", "compare 2020 with now": `webmap.compare` with the layers for each side. Two sides of one measure (the same legend title,
+  units or breaks) share one set of classes, and up to 5,000 points a side are drawn as points, not clusters (5.25.16).
 - "100,000 sites" or "every tower in the region": nothing to set. The page goes to MapLibre, the sites go in as tiles with clusters, and the
   page stays under 16 MB for that many points with a few short fields. Keep only the fields the popup needs.
 - "A street background without a tile account": the person's own PMTiles basemap (`basemap: {provider: pmtiles, source: pmtiles:FILE}`),

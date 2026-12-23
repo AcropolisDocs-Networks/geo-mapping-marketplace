@@ -1,6 +1,6 @@
 id: ref.boundary.us.cousub.tiger
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: US county subdivisions by state (Census TIGER/Line), the land base for detailed ground
 summary: County subdivisions at full TIGER/Line resolution, one file per state, covering each state's land and its coastal and inland water; with TIGER area water cut out they give land whose shoreline matches the TIGER water exactly.
@@ -69,6 +69,7 @@ delivery:
   - ALAND
   - AWATER
   url_template: https://www2.census.gov/geo/tiger/TIGER2025/COUSUB/tl_2025_{statefp}_cousub.zip
+  variant_key: statefp
   note: The main URL is the Washington file (53), verified with its hash and count; every other state uses url_template with the two-digit state
     FIPS as the variant (ref_fetch.py fetch ID --variant 04). Per-variant files carry no hash and their counts differ.
 source:
@@ -98,3 +99,6 @@ maintenance:
   - rev: 1
     date: '2026-11-06'
     note: Verified the 2025 Washington file (242 features, SHA-256 recorded); other states follow the same URL pattern and are fetched by variant. The land base for detailed ground (0.12.0).
+  - rev: 2
+    date: '2026-12-23'
+    note: 'A state map takes its own state (5.25.16, run 23 item 67): variant_key names the state code, so a Massachusetts map no longer reads the Washington file of the main address.'

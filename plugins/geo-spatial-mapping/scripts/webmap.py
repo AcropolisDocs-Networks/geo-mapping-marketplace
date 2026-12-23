@@ -93,6 +93,7 @@ TIME_STEPS = ("auto", "instant", "second", "minute", "hour", "day", "week", "mon
 
 WORLD_LON_SPAN = 300.0             # 5.25.7: a page box this wide in longitude is a world page
 WORLD_OPEN_LAT = (-58.0, 76.0)     # 5.25.7: the latitudes a world page opens on (no Antarctica, no Arctic swell)
+COMPARE_POINTS_UNCLUSTERED = 5000   # 5.25.16: a side of a swipe compare with this many points or fewer is drawn as points, not clusters
 PERIOD_POINTS_UNCLUSTERED = 1500   # 5.21.7: a slider period with this many points or fewer is drawn as points, not clusters
 
 
@@ -228,8 +229,47 @@ def round_coords(obj, nd: int = COORD_DECIMALS):
     return obj
 
 
+def finite_wgs84(gdf):
+    """`gdf` in lon/lat with every vertex finite. 5.25.16 (run 23, item 69): a world outline drawn in Robinson lies on the projection's own edge
+    (180 degrees), and a hair past it there is no way back: PROJ answers infinity, which was written into the page. Such a vertex is read
+    again a hair inside the edge; one that still has no place takes its neighbour's."""
+    import numpy as np
+    import shapely
+    g = gdf.to_crs(4326)
+    geoms = np.asarray(g.geometry.values, dtype=object)
+    bad = ~np.isfinite(shapely.get_coordinates(geoms)).all(axis=1)
+    if not bad.any():
+        return g
+    from pyproj import Transformer
+    xy = shapely.get_coordinates(np.asarray(gdf.geometry.values, dtype=object))
+    ll = shapely.get_coordinates(geoms)
+    tr = Transformer.from_crs(gdf.crs, 4326, always_xy=True)
+    for pull in (1e-9, 1e-7, 1e-5, 1e-3):
+        i = np.flatnonzero(bad)
+        if not len(i):
+            break
+        lon, lat = tr.transform(xy[i, 0] * (1 - pull), xy[i, 1] * (1 - pull))
+        ok = np.isfinite(lon) & np.isfinite(lat)
+        ll[i[ok]] = np.column_stack([lon[ok], lat[ok]])
+        bad[i[ok]] = False
+    out, at = [], 0
+    for geom in geoms:                                      # neighbours only within one feature
+        n = shapely_count(geom)
+        c, b = ll[at:at + n], bad[at:at + n]
+        at += n
+        if b.any():
+            good = np.flatnonzero(~b)
+            if not len(good):
+                out.append(None)
+                continue
+            c = c[good[np.clip(np.searchsorted(good, np.arange(n)), 0, len(good) - 1)]]
+        out.append(shapely.set_coordinates(shapely.force_2d(geom), c) if n else geom)
+    g = g.set_geometry(gdf.geometry.__class__(out, index=g.index, crs=4326))
+    return g
+
+
 def to_wgs84(gdf):
-    g = gdf if gdf.crs is None or gdf.crs.to_epsg() == 4326 else gdf.to_crs(4326)
+    g = gdf if gdf.crs is None or gdf.crs.to_epsg() == 4326 else finite_wgs84(gdf)
     if g is not None and g.crs is not None and _crs_engine.pole_encircled(g):
         g = _crs_engine.close_pole_rings(g)                  # 5.25.11 (an): a ring round a pole has no inside on the page's plane
     return g
@@ -252,7 +292,7 @@ def jsonable(v):
     if isinstance(v, (np.integer,)):
         return int(v)
     if isinstance(v, (np.floating, float)):
-        return None if v != v else (int(v) if float(v).is_integer() and abs(v) < 1e15 else round(float(v), 6))
+        return None if not math.isfinite(float(v)) else (int(v) if float(v).is_integer() and abs(v) < 1e15 else round(float(v), 6))
     if isinstance(v, (np.bool_, bool)):
         return bool(v)
     if hasattr(v, "isoformat"):
@@ -360,9 +400,12 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     # the page draws no line along 180 degrees or up to the pole. Each such feature carries `_pc`; its rings follow as a line feature `_pe`
     pole_edges = None
     if l.kind == "polygon" and l.gdf is not None and l.gdf.crs is not None:
-        raw = l.gdf if l.gdf.crs.to_epsg() == 4326 else l.gdf.to_crs(4326)
+        raw = l.gdf if l.gdf.crs.to_epsg() == 4326 else finite_wgs84(l.gdf)
         if _crs_engine.pole_encircled(raw):
             pole_edges = [_crs_engine.pole_ring_lines(g) for g in raw.geometry.values]
+        else:
+            seams = [_crs_engine.seam_ring_lines(g) for g in gdf.geometry.values]
+            pole_edges = seams if any(x is not None for x in seams) else None
     pop = popup_fields(l, label_field)
     keep = list(dict.fromkeys(pop["fields"] + ([pop["title"]] if pop["title"] else []) + ([l.value_field] if l.value_field else [])
                               + ([label_field] if label_field else []) + [c for c in (extra_fields or []) if c in gdf.columns]))
@@ -641,9 +684,10 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
             gdf, _e = mp.load_ref_layer(mp.NAMES_REFS[key])
         except mp.PlanError:
             return None
-        g = to_wgs84(gdf)
+        import map_render as _mr
+        g = to_wgs84(_mr.moved_places(gdf) if key == "places" else gdf)
         g = g[g.geometry.intersects(wbox)]
-        import map_render as _mr                  # 5.22.0 (run day 8, item 24): Natural Earth's wrong names are corrected on pages too
+        #                # 5.22.0 (run day 8, item 24): Natural Earth's wrong names are corrected on pages too
         if "name" in g.columns and _mr.NAME_FIXES.get(key):
             g = g.assign(name=g["name"].replace(_mr.NAME_FIXES[key]))
         return g
@@ -1043,9 +1087,28 @@ def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
 
+def _non_finite_at(obj, path: str = "", depth: int = 0) -> str:
+    """' (at layers.0.data)' for the first number in `obj` that is not finite; '' when none is found."""
+    if isinstance(obj, float):
+        return f" (at {path or 'the top'})" if not math.isfinite(obj) else ""
+    if depth > 24:
+        return ""
+    items = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, (list, tuple)) else ()
+    for k, v in items:
+        hit = _non_finite_at(v, f"{path}.{k}".lstrip("."), depth + 1)
+        if hit:
+            return hit
+    return ""
+
+
 def script_json(obj) -> str:
-    """JSON safe to place inside a <script> element."""
-    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    """JSON safe to place inside a <script> element. 5.25.16 (run 23, item 69): never Infinity or NaN, which a browser refuses to parse, so
+    one such number left the whole page blank; the build stops and says so instead."""
+    try:
+        s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except ValueError as ex:
+        raise ValueError(f"the page's data holds a number that is not finite{_non_finite_at(obj)}: a browser cannot read it, and the page would "
+                          "stay blank. Look for a coordinate past the projection's limits, or an empty value in a style") from ex
     return s.replace("</", "<\\/").replace("<!--", "<\\!--").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
@@ -1086,6 +1149,7 @@ POINTER_D = _pointer_d()
 
 
 VIEW_GROW_MAX = 3.0
+VIEW_TILED_SHARE = 0.5         # 5.25.16: a choropleth whose areas cover this share of the box tiles it
 VIEW_GROW_MAX_PARTS = 20                      # 5.25.12: more parts than this inside the box: the box is a zoom, not a cut
 
 
@@ -1111,6 +1175,9 @@ def mercator_note(bbox) -> str | None:
             f"as large as the same area at {near:.0f}\u00b0.") if k >= 2 else None
 
 
+WORLD_LAYER_DEG = 300.0        # 5.25.16: a layer this wide goes round the world
+
+
 def grow_to_data(box, plan):
     """5.24.3 (run day 12, i034.21): a page opened on the brief's box cut its largest data layer on every side (four lights' 30 km viewsheds
     round a 25 km box). When a data layer runs past the box on three or more sides, the page opens on the box grown to hold it, at most three
@@ -1121,7 +1188,8 @@ def grow_to_data(box, plan):
         best = None
         for l in plan.layers:
             if l.role in ("context", "contour") or getattr(l, "emphasis", "primary") == "background" or l.kind not in ("polygon", "line", "point") \
-                    or l.gdf is None or not len(l.gdf):      # 5.25.1 (run 14, i038.1): a background layer never widens the opening view
+                    or l.gdf is None or not len(l.gdf) or (getattr(l, "spec", None) or {}).get("visible") is False:
+                # 5.25.1 (run 14, i038.1): a background layer never widens the opening view; nor (5.25.16) one the page opens with switched off
                 continue
             # 5.25.11 (run 18, item 52 issue 11): only the parts that reach into the box grow it; France's overseas départements
             # (Réunion, Guyane) pulled the page out to Europe and North Africa, France small in its middle
@@ -1134,11 +1202,16 @@ def grow_to_data(box, plan):
             with warnings.catch_warnings():                 # degrees are fine for a share of the box
                 warnings.simplefilter("ignore")
                 _cover = float(parts.intersection(_box).area.max())
-            if len(parts) > VIEW_GROW_MAX_PARTS or _cover >= 0.8 * _box.area:
+                # 5.25.16 (run 23, item 67): the few large areas of a choropleth that tile the box (15 PUMAs over Greater Boston, the bay left
+                # out) are such a zoom too; the page opened on the whole of eastern Massachusetts
+                _tiled = float(parts.intersection(_box).area.sum()) if l.role == "choropleth" else 0.0
+            if len(parts) > VIEW_GROW_MAX_PARTS or _cover >= 0.8 * _box.area or _tiled >= VIEW_TILED_SHARE * _box.area:
                 # 5.25.12 (run 19, 56-12): a box over a few of many areas (Phoenix's tracts in Maricopa County) is a zoom the brief chose;
                 # only a few large features cut by the box (viewsheds) grow it; an area covering most of the box (the county outline) does not
                 continue
             b = [float(v) for v in parts.total_bounds]
+            if b[2] - b[0] >= WORLD_LAYER_DEG and bw < WORLD_LAYER_DEG:
+                continue                      # 5.25.16 (run 23, item 69): a world layer (the ocean's outline) says nothing about the window asked for
             sides = sum((b[0] < bx[0] - 0.02 * bw, b[1] < bx[1] - 0.02 * bh, b[2] > bx[2] + 0.02 * bw, b[3] > bx[3] + 0.02 * bh))
             if sides >= 3:
                 best = b if best is None else [min(best[0], b[0]), min(best[1], b[1]), max(best[2], b[2]), max(best[3], b[3])]
@@ -1362,6 +1435,30 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
             keyed.append((b, items))
     if not keyed:
         return ""
+    # 5.25.16 (run 23, item 67): layers that take turns by zoom are never on the map together, so their keys share one block's room
+    turns = [b for b, its in keyed if b.get("zoomed") and len(its) > 1]
+    if len(turns) > 1:
+        rest = [k for k in keyed if k[0] not in turns]
+        parts_ = [_minikey_rows([k, *rest], totals) for k in keyed if k[0] in turns]
+        return ('<div class="gm-minikey" aria-hidden="true">' + "".join(p[0] for p in parts_) + "".join(parts_[0][1:]) + "</div>\n")
+    return f'<div class="gm-minikey" aria-hidden="true">{"".join(_minikey_rows(keyed, totals))}</div>\n'
+
+
+def _minikey_rows(keyed: list, totals: dict | None) -> list[str]:
+    """The phone key's blocks as HTML, one string each, at most MINIKEY_ITEMS rows in all (a first block of classes whole)."""
+    # 5.25.16 (run 23, item 68): two layers with the same classes and colours (a swipe's day and night) have one set of rows under both names;
+    # the second key was cut to its first row and "+4 more in Legend"
+    joined: list = []
+    for b, items in keyed:
+        sig = json.dumps([{k: v for k, v in it.items() if k not in ("count", "n")} for it in items], sort_keys=True, default=str)
+        same = next((j for j in joined if j[2] == sig and len(items) > 1 and b.get("title") and j[0].get("title") and not b.get("zoomed")
+                     and b.get("kind") == j[0].get("kind")), None)
+        if same:
+            same[3].append(b)
+        else:
+            joined.append((b, items, sig, []))
+    also = {id(j[0]): j[3] for j in joined}
+    keyed = [(j[0], j[1]) for j in joined]
     budget = max(MINIKEY_ITEMS, len(keyed))
     if keyed[0][0].get("kind") == "classes" and len(keyed[0][1]) <= MINIKEY_CLASSES:
         budget = max(budget, len(keyed[0][1]) + len(keyed) - 1)
@@ -1374,7 +1471,7 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
         more = len(items) - len(show)
         # 5.25.6 (run 14 item 40): a label cut at 28 letters read "FasTracks commute" on a phone; it wraps inside the key's width now, and
         # one past MINIKEY_LABEL_MAX ends with an ellipsis, so a cut is seen as a cut
-        rows = "".join(f'<li>{swatch_html(b, it)}<span>{esc(_mk_label(str(it["label"])))}</span></li>' for it in show)
+        rows = "".join(f'<li>{key_swatch_html(b, it)}<span>{esc(_mk_label(str(it["label"])))}</span></li>' for it in show)
         if more > 0:
             rows += f'<li class="gm-mk-more"><span>+{more} more in Legend</span></li>'
         one = len(items) == 1 and (not b.get("title") or str(items[0].get("label")) == str(b.get("title")))
@@ -1383,12 +1480,16 @@ def minikey_html(blocks, totals: dict | None = None) -> str:
         if one and cnt:
             rows = rows.replace("</span></li>", f"</span>{cnt}</li>", 1)
         ttl = f'<p class="gm-mk-t">{esc(_mk_label(str(b.get("title")), MINIKEY_TITLE_MAX))}{cnt}</p>' if b.get("title") and not one else ""
+        for b2 in also.get(id(b)) or []:
+            n2 = (totals or {}).get(b2.get("layer"))
+            ttl += f'<p class="gm-mk-t">{esc(_mk_label(str(b2["title"]), MINIKEY_TITLE_MAX))}' + (f' <span class="gm-mk-n">{n2:,}</span>' if n2 is not None else "") + "</p>"
         if str(b.get("note") or "").startswith(ZOOM_NOTE) and one:      # 5.25.15: the phone's small key says it too
             rows = rows.replace("</span></li>", " (zoom in)</span></li>", 1)
-        parts.append(f"{ttl}<ul>{rows}</ul>")
-    return f'<div class="gm-minikey" aria-hidden="true">{"".join(parts)}</div>\n'
+        parts.append(f'<div data-minikey-for="{esc(str(b.get("layer")))}">{ttl}<ul>{rows}</ul></div>' if b.get("zoomed") and not one else f"{ttl}<ul>{rows}</ul>")
+    return parts
 
 
+STRONG_LABEL_MAX = 40            # up to this many labelled features, the data's names are set in the weight of the city names
 ZOOM_NOTE = "Shown when you zoom in."
 COMPARE_WORDS = re.compile(r"\b(while|whereas|than|compared?|comparison|versus|vs\.?|against|outnumber\w*|twice|half as)\b", re.I)
 
@@ -1417,6 +1518,10 @@ def totals_html(plan, defs, counts: dict, spec) -> str:
         return ""
     if asked is not True and not COMPARE_WORDS.search(str(spec.get("message") or "")):
         return ""
+    if asked is not True and len({int(counts[d["id"]]) for d in data}) == 1:
+        # 5.25.16 (run 23, item 68): the same places twice, coloured by two fields: "863 Departures, 8 to 9 am | 863 Departures, 11 pm to
+        # midnight" was the number of stops under the name of what was counted at them
+        return ""
     cells = []
     for d in data:
         nm = d.get("name") or d.get("title") or d["id"]
@@ -1426,9 +1531,15 @@ def totals_html(plan, defs, counts: dict, spec) -> str:
 
 def legend_block_html(block: dict, hidden: bool = False) -> str:
     title = f'<h3>{esc(block["title"])}</h3>' if block.get("title") else ""
-    note = f'<p class="gm-note">{esc(block["note"])}</p>' if block.get("note") else ""
+    said = str(block.get("note") or "")
+    if block.get("zoomed"):                          # 5.25.16: page.js writes the line that fits the zoom; it shows only while the layer is out of range
+        said = said[len(ZOOM_NOTE):].strip() if said.startswith(ZOOM_NOTE) else said
+    note = f'<p class="gm-note">{esc(said)}</p>' if said else ""
+    if block.get("zoomed"):
+        note = f'<p class="gm-note gm-zoomnote">{ZOOM_NOTE}</p>{note}'
     cont = ' data-continues="1"' if block.get("continues") else ""      # 1.14.0: drawn close under the block it continues
-    head = f'<section class="gm-lg" data-legend-for="{esc(block["layer"])}"{cont}{" hidden" if hidden else ""}>{title}'
+    turns = " gm-turns" if block.get("zoomed") and title else ""      # 5.25.16: folded to its title while the page's zoom leaves the layer out
+    head = f'<section class="gm-lg{turns}" data-legend-for="{esc(block["layer"])}"{cont}{" hidden" if hidden else ""}>{title}'
     if block["kind"] == "ramp":                      # a continuous bar through the brand ramp's tokens, the values under it (M12)
         stops = block["stops"]
         grad = ",".join(f"{c} {100 * i / (len(stops) - 1):.1f}%" for i, c in enumerate(stops))
@@ -1453,6 +1564,8 @@ def legend_block_html(block: dict, hidden: bool = False) -> str:
             return ""
         bar = f'<span class="gm-ct-bar" style="width:{round(36 * int(it["count"]) / top)}px"></span>' if cm == "bars" else ""
         return f'<span class="gm-ct">{bar}{esc(lg.count_text(it))}</span>'
+    if block.get("same_as"):                         # 5.25.16 (run 23, item 68): a swipe's two layers printed one key twice; the second keeps its eye
+        return f'{head}<p class="gm-note">Same colors as {esc(block["same_as"])}.</p>{note}</section>'
     rows = "".join(f'<li>{key_swatch_html(block, it)}<span class="gm-lb">{esc(it["label"])}</span>{_ct(it)}</li>' for it in block["items"])
     return f'{head}<ul>{rows}</ul>{note}</section>'
 
@@ -1887,8 +2000,26 @@ WORDMARKS = {"ref.basemap-provider.mapbox": {"css": "https://api.mapbox.com/mapb
              "ref.basemap-provider.maptiler": {"img": "https://api.maptiler.com/resources/logo.svg", "link": "https://www.maptiler.com", "alt": "MapTiler", "w": 0, "h": 24}}
 
 
+def beside_antimeridian(box) -> bool:
+    """Whether a wide window opened on this box needs ground past 180 degrees (the page's engine makes the same sum). 5.25.16 (run 23, item 69)."""
+    if not box:
+        return False
+    my = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(-85.0, min(85.0, la))) / 2)))      # noqa: E731
+    need, mid = max(box[2] - box[0], (my(box[3]) - my(box[1])) * 1.8), (box[0] + box[2]) / 2
+    return need < 300 and (mid + need / 2 > 180 or mid - need / 2 < -180)
+
+
+def _first_box(plan, spec: dict, cfg: dict):
+    """The lon/lat box the page is asked to open on: webmap.initial_view's, else the extent's own; None when the data frames it."""
+    for v in (cfg.get("view"), spec.get("extent")):
+        if isinstance(v, dict) and isinstance(v.get("bbox"), (list, tuple)) and len(v["bbox"]) == 4 and v.get("mode", "bbox") == "bbox":
+            return [float(x) for x in v["bbox"]]
+    return None
+
+
 def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: bool, time_on: bool, compare_on: bool, three_d: bool = False,
-                  story: bool = False, live_vector: list[str] | None = None, links: list[str] | None = None, globe: bool = False) -> tuple[str, str]:
+                  story: bool = False, live_vector: list[str] | None = None, links: list[str] | None = None, globe: bool = False,
+                  round_world: bool = False) -> tuple[str, str]:
     """(engine, why) for webmap.engine (auto, leaflet, maplibre)."""
     reasons = []
     if live_vector:
@@ -1909,6 +2040,8 @@ def choose_engine(asked: str, *, features: int, tiled: list[str], vector_base: b
         reasons.append("the swipe compare is on")
     if globe:
         reasons.append("the page opens on the globe")
+    if round_world:
+        reasons.append("the map lies beside the antimeridian, and the ground past 180 degrees shows")
     if links:
         # 5.25.2 (run 15, i044.17): a small page with a line-of-sight layer was built with Leaflet, which carries no profile charts, so the
         # link's popup said only its verdict; the flat MapLibre page gives each link its chart (said last, after the page's own reasons)
@@ -1935,6 +2068,13 @@ def globe_view(plan, asked: str = "auto") -> dict | None:
     import crs_engine as ce
     if asked in ("mercator", "web-mercator", "flat"):
         return None
+    if asked != "globe":
+        # 5.25.16 (run 23, item 69): the MapSpec's own box says where the page looks. A map of the western Pacific with the world ocean's outline
+        # on it opened over the North Pole, Greenland in the middle
+        ext = plan.spec.get("extent") if isinstance(getattr(plan, "spec", None), dict) else None
+        box = ext.get("bbox") if isinstance(ext, dict) and ext.get("mode", mp.extent_default_mode(ext, True)) == "bbox" else None
+        if isinstance(box, (list, tuple)) and len(box) == 4 and max(abs(float(box[1])), abs(float(box[3]))) < GLOBE_REACH_DEG:
+            return None
     pole = 0
     lo_lat = hi_lat = None
     for l in getattr(plan, "layers", []) or []:
@@ -2158,6 +2298,7 @@ body{overflow:hidden}
 .gm-kdim{display:inline-flex;flex:none;align-items:center}
 .gm-ramp{width:220px;max-width:100%;margin:2px 8px 4px}.gm-ramp-bar{height:12px;border:1px solid @@legend_frame@@}
 .gm-ramp-lbs{position:relative;height:16px;font-size:11px;font-variant-numeric:tabular-nums}.gm-ramp-lb{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
+.gm-zoomnote{display:none}.gm-offzoom .gm-zoomnote{display:block}.gm-turns.gm-offzoom ul,.gm-turns.gm-offzoom .gm-ramp,[data-minikey-for].gm-offzoom{display:none}
 .gm-lg-img{display:block;max-width:200px;max-height:150px;object-fit:contain;object-position:left top}.gm-lg-failed .gm-lg-img,.gm-lg-failed ul,.gm-lg-failed .gm-ramp{opacity:.35}.gm-lg-failnote{font-size:11px;margin:4px 0 0}#gm-toasts{position:absolute;z-index:50;left:12px;bottom:36px;width:min(360px,calc(100% - 80px));display:flex;flex-direction:column;gap:4px;pointer-events:none}@media (max-width:639px){.gm-lg-img{max-height:110px}}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
 .gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@status_danger@@;color:@@conf_ink@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
@@ -2608,7 +2749,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     globe = globe_view(plan, cfg.get("projection", "auto"))
     engine, engine_why = choose_engine(cfg["engine"], features=payload_features, tiled=tiled_candidates, vector_base=vector_base,
                                        time_on=bool(time_cfg), compare_on=bool(compare_cfg), three_d=bool(s3), story=bool(cfg["story"]), live_vector=live_mvt,
-                                       links=_los_links(plan), globe=bool(globe))
+                                       links=_los_links(plan), globe=bool(globe), round_world=beside_antimeridian(_first_box(plan, spec, cfg)))
     if globe and engine == "maplibre":
         plan._web_globe = globe
         notes.append(globe["note"])
@@ -2856,6 +2997,10 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     # levels out
     if feature_labels and sum(len(l.gdf) for l in plan.layers if l.id in {fl["layer"] for fl in feature_labels}) <= PHONE_LABEL_MAX_FEATURES:
         label_zoom = max(min_zoom, fit - 2)
+    few_ = {l.id for l in plan.layers if len(l.gdf if l.gdf is not None else []) <= STRONG_LABEL_MAX}
+    for d in defs:                                   # 5.25.16 (run 23, item 69): ten trench names in thin type lost to the bold city names around them
+        if isinstance(d, dict) and d.get("id") in few_ and d["id"] in {fl["layer"] for fl in feature_labels}:
+            d["labelStrong"] = True
     if feature_labels:
         # 5.24.3 (run day 12, i034.25): two beacons 80 m apart: one name was hidden by the collision check without a word on the page
         notes.append("Names that would overlap another are hidden until the map is zoomed in far enough to set them apart; every feature keeps its popup")
@@ -3159,6 +3304,8 @@ def zoom_note(blocks: list, defs: list, fit: float) -> list:
     """5.25.15 (run 22, item 65): the key of a layer that is drawn only once the page is zoomed in (zoom_range.min past the opening zoom) says
     so: readers looked for the site dots the key listed and found none."""
     late = {d["id"] for d in defs if float((d.get("zoomRange") or {}).get("min") or 0) > float(fit)}
+    ranged = {d["id"] for d in defs if d.get("zoomRange")}               # 5.25.16: their keys fold away at the zooms that leave them out
+    blocks = [{**b, "zoomed": True} if b.get("layer") in ranged else b for b in blocks]
     return [{**b, "note": ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
 
 
@@ -3169,7 +3316,7 @@ def _cluster_peers(vector_defs, collections, wml) -> set:
     """5.25.11 (run 17, item 51 issue bm): the comparison layer's points were drawn one by one beside the first layer's clusters, so the two
     counts could not be compared at the opening view. When one data point layer is clustered, every other one of CLUSTER_PEER_MIN points or
     more is clustered too. -> the ids clustered for that reason."""
-    pts = [d for d in vector_defs if d["kind"] == "point" and not d["context"] and not d.get("time")]
+    pts = [d for d in vector_defs if d["kind"] == "point" and not d["context"] and not d.get("time") and not d.get("side")]
     big = [d for d in pts if len(collections[d["id"]]["features"]) > wml.CLUSTER_MIN_POINTS]
     if not big:
         return set()
@@ -3278,8 +3425,13 @@ def _page_frame(base_defs, blocks, brecs, cfg, collections, ctl, defs, engine, f
 def _sized_unasked(plan, d: dict, cfg: dict) -> bool:
     """5.25.7 (run 16, 46-9): a proportional layer's circle sizes are the picture; clustered, 400 million-person cities became count bubbles
     and the sizes the key named were lost. It is drawn as its circles unless clustering is asked for (webmap.controls cluster)."""
-    role = next((x.role for x in plan.layers if x.id == d.get("id")), None)
-    return role == "proportional" and not (cfg.get("asked_controls") or {}).get("cluster")
+    if (cfg.get("asked_controls") or {}).get("cluster"):
+        return False
+    lp = next((x for x in plan.layers if x.id == d.get("id")), None)
+    if d.get("side") and lp is not None and len(lp.gdf) <= COMPARE_POINTS_UNCLUSTERED:
+        # 5.25.16 (run 23, item 68): 863 stops under a swipe became the same count bubbles on both sides; the change is in each point's colour
+        return True
+    return lp is not None and lp.role == "proportional"
 
 
 def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clusters, compare_cfg, conf, credit_list, ctl, default_tab, defs, els, engine, fc, feature_labels, findings, images, label_zoom, max_zoom, mb, min_zoom, names_on, names_stats, notes, notes_lines, p3, pad_pct, panel_cfg, pbk, plan, print_pics, rendered, s3, search_field, search_idx, search_packed, source_counts, spec, spec_in, story_cfg, subtitle, t, tabs, tdisp, tiles, time_cfg, title, title_el, tool_notes, tools, tsearch, w3, wf, wgs):
@@ -3353,6 +3505,14 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
             b["counts"] = own
         elif counts_default and "counts" not in b:
             b["counts"] = counts_default
+    seen_keys: dict = {}
+    for b in blocks:
+        if b.get("kind") == "ramp" or b.get("counts") or b.get("zoomed") or not b.get("title") or len(b.get("items") or []) < 3:
+            continue
+        sig_ = (b["kind"], json.dumps([{k: v for k, v in it.items() if k not in ("count", "n")} for it in b["items"] if isinstance(it, dict)], sort_keys=True, default=str))
+        if sig_ in seen_keys and seen_keys[sig_] != b["title"]:
+            b["same_as"] = seen_keys[sig_]
+        seen_keys.setdefault(sig_, b["title"])
     legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b),
                                            name=lyr_names.get(b.get("layer"))) for b in blocks)
     if bool(fc["legend"].get("toggles", True)):
@@ -3416,7 +3576,8 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
         frame_parts = {k: v.replace('<h1 id="gm-title"></h1>', "").replace('<span class="gm-ct"></span>', "") for k, v in frame_parts.items()}
     extra_ui = ""
     if fc["panel"]["show"] != "off" and fc["legend"].get("on", True):
-        extra_ui += minikey_html(blocks, totals_of(plan, defs, source_counts, spec))     # 5.24.3 (run day 12, i034.24 / i035.79 / i036.54): the key on a phone's map
+        hid_ = {d["id"] for d in defs if d.get("visible") is False}      # 5.25.16: a layer the page opens without is not in the phone's small key
+        extra_ui += minikey_html([b for b in blocks if b.get("layer") not in hid_], totals_of(plan, defs, source_counts, spec))     # 5.24.3 (run day 12, i034.24 / i035.79 / i036.54): the key on a phone's map
     if "measure" in tools:
         extra_ui += '<div id="gm-measure" role="status" aria-live="polite" hidden></div>\n'
     if compare_cfg:

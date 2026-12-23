@@ -15,7 +15,7 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/pipelines.py" plan map-atlas-run --spec MAP.yaml --option layer=ID --option field=COL --option out=./atlas [--option mode=filter|focus] [--option values=a,b,c] [--option formats=pdf,png,svg]
+python3 "$GMAP_ROOT/scripts/pipelines.py" plan map-atlas-run --spec MAP.yaml --option layer=ID --option field=COL --option out=./atlas [--option mode=filter|focus] [--option values=a,b,c or "x, y; z"] [--option formats=pdf,png,svg]
 python3 "$GMAP_ROOT/scripts/pipelines.py" run  map-atlas-run --spec MAP.yaml --option layer=ID --option field=COL --option out=./atlas [...] --confirm TOKEN
 ```
 
@@ -28,6 +28,8 @@ python3 "$GMAP_ROOT/scripts/pipelines.py" run  map-atlas-run --spec MAP.yaml --o
 
 **By area** (3.1.0): `--option by=admin1|admin2|regions|h3 [--option region=...] [--option resolution=4]` makes one page per area of the
 region (each page clipped and framed to its area, the classes shared) instead of one per value of a field.
+**The value in the words** (5.25.16): `{value}` in the MapSpec's title or subtitle stands for the page's value ("leaving at {value}"), with
+`--option title_value=none`. An atlas by a field of clock times or dates plays as a time-lapse too (`make video.timelapse`).
 
 ## Package layout
 

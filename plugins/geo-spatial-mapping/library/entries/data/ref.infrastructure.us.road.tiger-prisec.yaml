@@ -1,6 +1,6 @@
 id: ref.infrastructure.us.road.tiger-prisec
 type: infrastructure
-rev: 1
+rev: 2
 status: active
 title: US primary and secondary roads by state (Census TIGER/Line)
 summary: 'Primary and secondary roads for one state (Arizona checked: 1,320 line features), for state and metro context.'
@@ -54,6 +54,7 @@ delivery:
   - RTTYP
   - MTFCC
   url_template: https://www2.census.gov/geo/tiger/TIGER2025/PRISECROADS/tl_2025_{statefp}_prisecroads.zip
+  variant_key: statefp
 source:
   publisher: US Census Bureau
   product: US primary and secondary roads by state, TIGER/Line Shapefile 2025
@@ -81,3 +82,6 @@ maintenance:
   - rev: 1
     date: '2026-11-02'
     note: Verified the Arizona file; other states use the same file pattern.
+  - rev: 2
+    date: '2026-12-23'
+    note: 'A state map takes its own state (5.25.16, run 23 item 67): variant_key names the state code, so a map no longer reads the state of the main address.'

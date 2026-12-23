@@ -133,6 +133,7 @@ tested once with their key. Say plainly which finds are the plugin's library ent
 - **Census tables by variable:** `ref.statistic.us.acs5.table`, `.broadband` (B28002), `.computers` (B28001), `.median-income` (B19013):
   `census_query` (API with the person's census key, else the keyless Summary File), with MOEs and derived measures; or a MapSpec
   `join: {table: {library: ID, params: {level: tract, state: AZ}, derive: {...}}, left: GEOID, right: GEOID}`.
+  Counties to metro areas: `table: {library: ref.crosswalk.us.county-cbsa.omb2023}` on a county layer brings each county's metro area.
 - **FCC broadband availability:** `ref.statistic.us.broadband.fcc-bdc-summary` with the person's fcc-bdc key: `fcc_bdc_list`, then
   `fcc_bdc_fetch summary=true` for one filing, geography, state, technology and speed tier.
 - **Climate (Copernicus CDS):** the ERA5 entries with the person's copernicus-cds token: `cds_plan` (show the card), `cds_submit`,

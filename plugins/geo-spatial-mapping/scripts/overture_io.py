@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import sys
 import threading
@@ -422,10 +423,15 @@ def _keep(path: Path, table) -> None:
     """5.22.0: one file's rows for a window, kept whole or not at all (an empty table when the file had none)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".part")
-    pq.write_table(table if table is not None else pa.table({"_none": pa.array([], type=pa.int8())}), tmp)
-    tmp.replace(path)
+    # 5.25.16 (run 23): two builds of one place share this folder: each writes its own part, and when the other finished first and cleared the
+    # folder, the file is no longer wanted (a build stopped with "No such file or directory")
+    tmp = path.with_suffix(f".{os.getpid()}-{threading.get_ident()}.part")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table if table is not None else pa.table({"_none": pa.array([], type=pa.int8())}), tmp)
+        tmp.replace(path)
+    except FileNotFoundError:
+        pass
 
 
 def first_dataset(sources) -> tuple[str | None, str | None]:
@@ -649,7 +655,7 @@ def fetch_tile(qk: str, release: str, *, http=None, refresh: bool = False, cap_b
         g["geometry"] = shapely.make_valid(shapely.clip_by_rect(g.geometry.values, *bb))
         g = g[~g.geometry.is_empty & g.geometry.geom_type.isin(["Polygon", "MultiPolygon", "GeometryCollection"])]
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".part")
+    tmp = out.with_suffix(f".{os.getpid()}.part")
     g.to_parquet(tmp)
     rec = {"provider": GROUND_PROVIDER, "release": release, "quadkey": qk, "bounds": [round(v, 6) for v in bb], "bytes_read": used,
            "land": int((g["kind"] == "land").sum()) if len(g) else 0, "water": int((g["kind"] == "water").sum()) if len(g) else 0,

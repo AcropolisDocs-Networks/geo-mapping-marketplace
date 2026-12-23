@@ -169,6 +169,9 @@ def _basemap(name: str):
     if name not in _CACHE:
         import geopandas as gpd
         _CACHE[name] = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / name)
+        if name == ADMIN1:
+            import admin1_now
+            _CACHE[name] = admin1_now.current(_CACHE[name])
     return _CACHE[name]
 
 
@@ -1082,7 +1085,9 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
             sources.append(s)
         notes.append(f"region '{name}': {definition}")
     if "admin" in block:
-        codes = block["admin"] if isinstance(block["admin"], (list, tuple)) else [block["admin"]]
+        import admin1_now                                  # 5.25.16: a code whose unit has merged since names the unit it is in now
+        codes = [admin1_now.now_code(c) if isinstance(c, str) else c
+                 for c in (block["admin"] if isinstance(block["admin"], (list, tuple)) else [block["admin"]])]
         nm = []
         for c in codes:
             g, s, n = admin_shape(str(c), base)

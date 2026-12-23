@@ -192,6 +192,18 @@ def _inside_composite(spec: dict, template: str) -> None:
     spec["extent"] = {"mode": "bbox", "bbox": [lo0, la0, lo1, la1], "padding_pct": 0}
 
 
+def _prepare_ground(spec: Path) -> None:
+    """5.25.16 (run 23, item 68): on the road, the detailed ground of the video's own frame, once. The frame of a slide is wider than the
+    atlas's page, so the ground read for the pages did not cover it and Oslo's fjord was drawn as three straight strokes."""
+    import os
+    import subprocess
+    if os.environ.get("GMAP_ROAD") != "1" or os.environ.get("GMAP_OFFLINE") == "1":
+        return
+    env = {**os.environ, "GEO_MAPPING_CALL_BUDGET_S": os.environ.get("GEO_MAPPING_CALL_BUDGET_S") or "150"}
+    subprocess.run([sys.executable, str(HERE / "ground_detail.py"), "prepare", "--spec", str(spec)], capture_output=True, text=True,
+                   cwd=str(spec.parent), env=env)          # a ground that cannot be read is the build's own finding (MAP-GND-002)
+
+
 def _render_one(k: int, sp: Path, size: str, work: Path, brand: str | None) -> tuple[object, dict]:
     """One frame: build the period's map at the size into `work`. -> (the frame as an RGB image, what the video needs from its build)."""
     import build_map as bm
@@ -202,6 +214,8 @@ def _render_one(k: int, sp: Path, size: str, work: Path, brand: str | None) -> t
     work.mkdir(parents=True, exist_ok=True)
     tmp = work / f"{size}-{k:03d}.yaml"
     tmp.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    if k == 0:
+        _prepare_ground(tmp)
     try:
         res = bm.build(str(tmp), str(work / f"{size}-{k:03d}"), ["png"], brand=brand or spec.get("brand"), keep=True)
     except mp.PlanError as ex:
@@ -578,7 +592,7 @@ def specs_of(atlas_dir: Path) -> tuple[list[Path], dict]:
     if not meta_p.is_file():
         raise AnimateError(f"{atlas_dir} has no atlas.json; give the folder the map-atlas-run pipeline wrote (by: time)")
     meta = json.loads(meta_p.read_text(encoding="utf-8"))
-    if meta.get("by") != "time":
+    if meta.get("by") != "time" and not (meta.get("time_field") and meta.get("periods")):      # 5.25.16: or by a field of clock times or dates
         raise AnimateError("this atlas is one map per value, not per period; an animation needs an atlas made with by: time")
     specs = sorted((atlas_dir / "specs").glob("*.yaml"))
     if len(specs) < 2:
@@ -775,6 +789,8 @@ def paint_chart_frames(frames, chart: dict, cur: list[int], tokens: dict, fr: di
     avoid = ev.frame_avoid(fr.get("report"), fr.get("ppm") or 1.0, frames[0].size, {})
     out, findings, outside = [], [], None
     boxes = []
+    if chart.get("position", "auto") == "auto":
+        chart["_busy"] = ha.busy_ground(frames)
     for i, f in enumerate(frames):
         im, box = ha.paint_chart(f, float(cur[i]), chart, tokens, font_path=font, avoid=avoid, frame=rect)
         if rect and not ev.inside_frame(box, rect) and outside is None:

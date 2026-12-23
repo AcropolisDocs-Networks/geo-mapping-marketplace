@@ -473,6 +473,104 @@ def nested_categories(l) -> int | None:
 OUTSIDE_REGION_MIN = 0.02     # 5.25.12: a choropleth with more than this share of its areas outside the map's region loses them
 
 
+def _land_water_cols(gdf) -> tuple[str, str] | None:
+    """The Census files' own land and water areas (ALAND, AWATER; ALAND20 and AWATER20 in the 2020 files), or None."""
+    la = next((c for c in gdf.columns if re.fullmatch(r"ALAND\d*", str(c))), None)
+    wa = next((c for c in gdf.columns if re.fullmatch(r"AWATER\d*", str(c))), None)
+    return (la, wa) if la and wa else None
+
+
+def _drop_water_units(plan, l) -> None:
+    """5.25.16 (run 23, item 67): the Census files hold units of open water ("County subdivisions not defined", no land at all); nobody lives
+    there and no table has them, so a towns map shaded the sea off Cape Cod as "No data". A choropleth leaves them out."""
+    cols = _land_water_cols(l.gdf) if l.gdf is not None else None
+    if not cols:
+        return
+    dry = l.gdf[cols[0]].to_numpy(dtype="float64", na_value=np.nan) == 0
+    if dry.any() and not dry.all():
+        l.gdf = l.gdf[~dry].reset_index(drop=True)
+        l.notes.append(f"layer '{l.id}': {int(dry.sum())} unit(s) with no land (open water) left out")
+
+
+LEGAL_WATER_SHARE = 0.15      # 5.25.16: a unit with more water than this in its legal area is cut to the land
+
+
+def clip_units_to_land(plan) -> None:
+    """5.25.16 (run 23, item 67): the TIGER files give a town its legal area, which runs miles out to sea: the island town of Gosnold was a
+    dark slab ten times its land. Units of a choropleth that carry their water area, and whose shape holds it, are cut to the land the map
+    draws. The cartographic files (cb) end at the coast already and are left as they are."""
+    land = next((b["gdf"] for b in plan.basemap or [] if b.get("kind") == "land" and b.get("gdf") is not None and len(b["gdf"])), None)
+    if land is None:
+        return
+    import shapely
+    for l in plan.layers:
+        cols = _land_water_cols(l.gdf) if l.role == "choropleth" and l.kind == "polygon" and l.gdf is not None and len(l.gdf) else None
+        if not cols:
+            continue
+        la, wa = (l.gdf[c].to_numpy(dtype="float64", na_value=np.nan) for c in cols)
+        shape = np.asarray(l.gdf.geometry.to_crs("+proj=cea +lat_ts=40").area, dtype=float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            wet = (wa / (la + wa) > LEGAL_WATER_SHARE) & (shape > la + 0.5 * wa)
+        if not wet.any():
+            continue
+        ground = shapely.make_valid(shapely.union_all(land.to_crs(l.gdf.crs).geometry.values))
+        geom = l.gdf.geometry.values.copy()
+        cut = shapely.make_valid(shapely.intersection(shapely.make_valid(np.asarray(geom[wet])), ground))
+        parts = [shapely.union_all([p for p in shapely.get_parts(g) if p.geom_type in ("Polygon", "MultiPolygon")]) for g in cut]
+        new = np.asarray(geom, dtype=object)
+        n = 0
+        for i, g in zip(np.flatnonzero(wet), parts):
+            if g is not None and not g.is_empty:              # an islet the drawn land does not hold keeps its legal area
+                new[i], n = g, n + 1
+        l.gdf = l.gdf.set_geometry(type(l.gdf.geometry)(new, index=l.gdf.index, crs=l.gdf.crs))
+        l.notes.append(f"layer '{l.id}': {n} unit(s) whose legal area runs over water are drawn on their land only")
+
+
+INNER_EDGE_DEG = 0.012        # 5.25.16: how far inside the region a boundary line stops, so the coast and the region's own border are not drawn twice
+
+
+def _boundaries_in_region(plan, l) -> None:
+    """5.25.16 (run 23, item 67): metro areas outlined on a map of one state were drawn over its neighbours and along every shore, heavier than
+    the data. Boundary outlines beside a choropleth are kept inside the map's region (`keep_outside: true` on the layer keeps them all)."""
+    reg = getattr(getattr(plan, "region", None), "geometry", None)
+    if reg is None or l.spec.get("keep_outside") is True or not any(x.role == "choropleth" for x in plan.layers):
+        return
+    import geopandas as gpd
+    inner = gpd.GeoSeries([reg.buffer(-INNER_EDGE_DEG)], crs="EPSG:4326").to_crs(l.gdf.crs).iloc[0]
+    if inner.is_empty:
+        return
+    g = l.gdf.copy()
+    g[g.geometry.name] = g.geometry.intersection(inner)
+    g = g[~g.geometry.is_empty & g.geometry.notna()]
+    if len(g):
+        l.gdf = g.reset_index(drop=True)
+        l.notes.append(f"layer '{l.id}': boundary lines kept inside {getattr(plan.region, 'name', 'the region')} (layers[].keep_outside: true keeps them all)")
+
+
+def _mostly_in_region(g4, region, check) -> np.ndarray:
+    """5.25.16 (run 23, item 67): Boston, Hull and the island towns were left out of a Massachusetts map: a town's legal area runs out to sea,
+    so its inner point can fall in the harbour, outside the state's land. An area whose land lies in the region is the region's: the part of it
+    inside is half its land or more (the ALAND the Census files carry), or a third of the whole where no land area is given."""
+    out = np.zeros(len(g4), dtype=bool)
+    idx = np.flatnonzero(check)
+    if not len(idx):
+        return out
+    part = g4.iloc[idx]
+    if not part.geometry.intersects(region).any():
+        return out
+    ea = "+proj=cea +lat_ts=40"
+    cut = part.geometry.intersection(region)
+    got = np.asarray(cut.to_crs(ea).area, dtype=float)
+    col = next((c for c in part.columns if re.fullmatch(r"ALAND\d*", str(c))), None)
+    if col is not None:
+        whole, need = part[col].to_numpy(dtype="float64", na_value=np.nan), 0.5
+    else:
+        whole, need = np.asarray(part.geometry.to_crs(ea).area, dtype=float), 1 / 3
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out[idx] = np.where(whole > 0, got / whole >= need, False)
+    return out
+
+
 def _drop_outside_region(plan, l) -> None:
     """5.25.12 (run 19, issue 56-9): a county's tract map drew the tracts of the neighbouring counties past the county's edge, classed with
     the rest and with no outline to say where the county ends. A choropleth's areas whose inner point lies outside the map's region are left
@@ -485,6 +583,7 @@ def _drop_outside_region(plan, l) -> None:
         g4 = l.gdf.to_crs("EPSG:4326") if l.gdf.crs is not None else l.gdf
         rg = reg.geometry.buffer(0.002)
         inside = _gpd.GeoSeries(g4.geometry.representative_point(), crs="EPSG:4326").within(rg).to_numpy()
+        inside = inside | _mostly_in_region(g4, reg.geometry, ~inside)
     except Exception:  # noqa: BLE001 - drawn as given
         return
     n_out = int((~inside).sum())
@@ -1379,6 +1478,9 @@ def _bounds_of(layers: list) -> tuple:
 CLEAN_EDGE_OVER = 0.01      # 5.25.6: share of the box's size a polygon layer must reach past it before it is cut on the box
 
 
+CLEAN_EDGE_MANY = 60       # 5.25.16: a layer of this many polygons that meets the frame on some sides only is taken as units read for the box
+
+
 def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, pad_pct: float = 0.0) -> list:
     """5.25.6 (run 13 item 37): a polygon layer read for a lon/lat box keeps every feature the box touches whole, so its edge frayed past the
     box in tile-shaped teeth. A file polygon layer that reaches past the box by more than 1% of its size is cut on the box (extent.clip:
@@ -1414,7 +1516,10 @@ def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, p
         on, what = poly, "the extent's box"
         if frame is not None:
             fx0, fy0, fx1, fy1 = frame.bounds
-            if x0 <= fx0 + 0.01 * w and y0 <= fy0 + 0.01 * h and x1 >= fx1 - 0.01 * w and y1 >= fy1 - 0.01 * h:
+            meets = (x0 <= fx0 + 0.01 * w, y0 <= fy0 + 0.01 * h, x1 >= fx1 - 0.01 * w, y1 >= fy1 - 0.01 * h)
+            # 5.25.16 (run 23, item 68): a layer that runs past the frame on some sides and ends by itself on the others (an hour's travel round
+            # Oslo) was not read for the box, and cut on it the area stopped on a straight line inside the frame
+            if all(meets) or (any(meets) and len(l.gdf) < CLEAN_EDGE_MANY):
                 on, what = frame, "the map's frame"
         try:
             cut = l.gdf.clip(on)
@@ -2769,6 +2874,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes += over_sea(plan, layers)
     plan.notes += road_hierarchy(plan, layers)
     assign_palette(plan)
+    share_compare_classes(plan)
     for l in layers:
         if l.role in RASTER_ROLES:
             continue                          # coloured from the brand when it is read for the window (map_raster.prepare)
@@ -2782,6 +2888,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         apply_direct_labels(plan)             # 1.22.0: lines and categories named on the map leave the legend (legend.direct)
     plan.notes += tiles_notes
     load_basemap(plan, tiles_rec, explained=bool(tiles_notes), vector_file=vector_source(spec, base) if use_tiles else None)
+    clip_units_to_land(plan)
     add_context(plan)
     swatch_grounds(plan)                      # 5.24.3: a see-through area's key shows the ground it is drawn over
     import map_raster
@@ -3004,6 +3111,11 @@ def add_context(plan: Plan) -> None:
         # shoreline beside the ground's, so the ground's own water stands for it (TIGER holds the lakes and wide rivers; 1:110m maps are national)
         kinds = [k for k in kinds if k not in ("lakes", "rivers")]
         plan.notes.append(f"context pack: lakes and rivers left out; the ground's {gres} water is drawn instead (land and water at one resolution)")
+    if "urban" in kinds and cfg.get("urban") is None and cfg["preset"] == "auto" and gres and NE10 not in gres and NE50 not in gres and tier["tier"] == "local":
+        # 5.25.16 (run 23, item 68): the pack's built-up areas are 1:10m outlines; on a city's detailed ground they were grey triangles that
+        # ran out over the fjord
+        kinds = [k for k in kinds if k != "urban"]
+        plan.notes.append(f"context pack: urban areas left out; their 1:10m outlines do not fit the {gres} ground of a city map (context: {{urban: true}} draws them)")
     for kind in kinds:
         rank = tier[kind]
         if rank == -1:
@@ -3390,6 +3502,22 @@ def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list) -> tu
                      f"'{cats[i1]}' takes another colour ({best[1]:.1f} apart)")
 
 
+def is_ramp(colors: list) -> bool:
+    """Three or more colours that only get darker, or only lighter: classes in an order (minutes, ages), where neighbours are meant to be close
+    and "another hue" would break the reading. The default travel-time bands were warned about on every hour of a time-lapse (run 23)."""
+    import colorlib
+    hexes = [str(x) for x in colors if str(x).startswith("#")]
+    if len(hexes) < 3 or len(hexes) != len(colors):
+        return False
+    lab = [colorlib.lab(x) for x in hexes]
+    steps = [q[0] - p_[0] for p_, q in zip(lab, lab[1:], strict=False)]
+    if not (all(s > 4 for s in steps) or all(s < -4 for s in steps)):
+        return False
+    import math
+    hues = [math.degrees(math.atan2(v[2], v[1])) for v in lab if math.hypot(v[1], v[2]) > 6]
+    return all(abs((h - hues[0] + 180) % 360 - 180) <= 40 for h in hues)
+
+
 def class_colour_twins(lid: str, labels: list, colors: list, counts: list | None = None) -> list[dict]:
     """5.5.0: MAP-CART-044 (WARN) when two classes of one layer resolve to the same colour, or to colours closer than CLASS_TWIN_DE
     (the closed basins and the Colorado drainage were one blue: @brand.accent is @brand.categorical.0 in the acropolisdocs brand)."""
@@ -3412,7 +3540,7 @@ def class_colour_twins(lid: str, labels: list, colors: list, counts: list | None
         a, b = str(colors[order[0]]), str(colors[order[1]])
         if a.startswith("#") and b.startswith("#"):
             de = float(colorlib.cvd_min_delta_e(a, b))
-            if de < CLASS_PAIR_DE:
+            if de < CLASS_PAIR_DE and not (abs(order[0] - order[1]) == 1 and is_ramp(colors)):     # 5.25.16: neighbours on a light-to-dark ramp
                 out.append({"id": "MAP-CART-044", "severity": "WARN", "layer": lid, "detail": {"classes": [str(labels[order[0]]), str(labels[order[1]])], "delta_e": round(de, 1)},
                             "message": f"layer '{lid}': its two largest classes '{labels[order[0]]}' and '{labels[order[1]]}' are {de:.1f} apart under colour-vision "
                                        f"simulation; they meet most on the map and need {CLASS_PAIR_DE:g}: give one of them a colour of another hue"})
@@ -3935,6 +4063,59 @@ def plain_popup(pop: dict) -> dict:
     return out
 
 
+def _compare_measure(l: LayerPlan) -> tuple | None:
+    """What a side of a swipe compare measures, for telling whether two sides show the same thing: the unit or legend title written on it."""
+    ly = l.spec
+    c = ly.get("classification") or {}
+    if not l.value_field or l.gdf is None or l.value_field not in l.gdf.columns or l.gdf[l.value_field].dtype.kind not in "iuf":
+        return None
+    if any(c.get(k) for k in ("edges", "normalize", "denominator")) or str(c.get("method") or "") == "categorical":
+        return None
+    units = ly.get("units") if isinstance(ly.get("units"), dict) else {}
+    said = c.get("breaks") or units.get(l.value_field) or (ly.get("legend") or {}).get("title")
+    return (l.role, l.kind, str(said).strip().lower()) if said else None
+
+
+def share_compare_classes(plan: Plan) -> None:
+    """5.25.16 (run 23, item 68): departures at 8 am and at 11 pm under a swipe were classed each by its own values, so one shade meant 28 on
+    the left and 13 on the right and the swipe hid the change it was made for. Two sides that show the same measure (the same breaks, units or legend
+    title) are classed together, on the values of both; classes written with their edges are left as they are."""
+    cmp_ = (plan.spec.get("webmap") or {}).get("compare")
+    if not isinstance(cmp_, dict):
+        return
+    by_id = {l.id: l for l in plan.layers}
+    left, right = ([by_id[x] for x in cmp_.get(side) or [] if x in by_id] for side in ("left", "right"))
+    for a in left:
+        b = next((x for x in right if _compare_measure(x) and _compare_measure(x) == _compare_measure(a)), None)
+        if b is None:
+            continue
+        ca, cb = a.spec.get("classification") or {}, b.spec.get("classification") or {}
+        if ca and cb and ca != cb:                       # two different schemes, both written: the person's choice
+            continue
+        c = dict(ca or cb)
+        vals = np.concatenate([x.gdf[x.value_field].to_numpy(dtype="float64", na_value=np.nan) for x in (a, b)])
+        vals = vals[np.isfinite(vals)]
+        if vals.size < 2 or np.unique(vals).size < 2:
+            continue
+        if not c.get("breaks") and str(c.get("method") or "auto").lower() == "auto":
+            c = {**c, **auto_classes(vals, explicit=c, tail_split=True)}
+        method = str(c.get("method") or "manual")
+        try:
+            res = cf.classify(vals, cf.ALIASES.get(method, method), int(c.get("classes") or default_classes()), c.get("breaks"),
+                              cf.number_format(c.get("format")), rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
+        except cf.ClassifyError as ex:
+            plan.notes.append(f"layers '{a.id}' and '{b.id}': the two sides of the swipe keep their own classes ({ex})")
+            continue
+        if res.kind == "categorical" or not len(getattr(res, "edges", None) or []):
+            continue
+        shared = {**{k: v for k, v in c.items() if k not in ("breaks", "classes", "_why")}, "method": method, "edges": [float(e) for e in res.edges],
+                  "integer_data": bool(np.all(vals == np.round(vals))),
+                  "decimals": int(res.decimals)}
+        for x in (a, b):
+            x.spec["classification"] = dict(shared)
+        plan.notes.append(f"layers '{a.id}' and '{b.id}': one set of classes for both sides of the swipe, from the values of both")
+
+
 def style_layer(plan: Plan, l: LayerPlan) -> None:
     t, ly = plan.tokens, l.spec
     if l.role == "lines" and l.kind == "polygon" and getattr(l, "gdf", None) is not None and len(l.gdf):
@@ -3944,6 +4125,7 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         g[g.geometry.name] = g.geometry.boundary
         l.gdf, l.kind = g[~g.geometry.is_empty], "line"
         l.notes.append(f"layer '{l.id}': role lines on polygons draws their boundaries as lines")
+        _boundaries_in_region(plan, l)
     sym = dict(ly.get("symbol") or {})
     l.symbol = sym
     if isinstance(ly.get("popup"), dict):
@@ -3977,6 +4159,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
         import bivariate
         bivariate.style(plan, l)
         vf = None
+    if l.role == "choropleth":
+        _drop_water_units(plan, l)
     if l.role == "choropleth" and getattr(plan, "look", "classic") != "classic" and ly.get("keep_outside") is not True:
         _drop_outside_region(plan, l)
     if l.role == "choropleth" and vf and not ly.get("classification") and not ly.get("bivariate"):
@@ -3997,7 +4181,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if _tail and _divided and c.get("method") == "quantile":
                 c["_tail_after"] = True
             plan.notes.append(f"layer '{l.id}': classification auto chose {c['method']}, {c.get('classes', default_classes())} classes ({c.pop('_why', '')})")
-        method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))      # no method here means breaks or edges were written
+        if c.get("breaks") and not c.get("method"):       # 5.25.16 (run 23, item 68): breaks with no method were read past and quantiles drawn
+            c = ly["classification"] = {**c, "method": "manual"}
+        method = cf.ALIASES.get(c.get("method", "quantile"), c.get("method", "quantile"))      # no method here means edges were written
         if "method" not in c and not c.get("breaks") and not c.get("edges") and not c.get("classes") and vf in l.gdf.columns:
             try:                                  # 2.4.0 (V-01): a field of a few whole numbers (carriers 0 to 3) classes one class per value
                 _v = l.gdf[vf].to_numpy(dtype="float64", na_value=np.nan)
@@ -4170,7 +4356,10 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             import map_raster as _mr
             # 5.25.11 (golden isolines): only where water is in view; a Tempe isoline map with no water in it had its lightest band moved,
             # and the stronger band drew the eye from the stations (MAP-STORY-002)
-            colors, _moved = _mr.apart_from_water(list(colors), t) if water_near(plan, l) else (list(colors), [])
+            # 5.25.16 (run 23, item 67): the pages of an atlas take the whole map's answer (apart_from_water), or an inland metro area and a
+            # coastal one drew one class in two colours
+            _wet = c["apart_from_water"] if isinstance(c.get("apart_from_water"), bool) else water_near(plan, l)
+            colors, _moved = _mr.apart_from_water(list(colors), t) if _wet else (list(colors), [])
             if _moved:
                 l.notes.append(f"layer '{l.id}': class {', '.join(_moved)} moved apart from the water colour (it read as water)")
         upal = _user_palette(pal.get("name"))

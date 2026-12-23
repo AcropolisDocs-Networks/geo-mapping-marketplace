@@ -429,7 +429,10 @@ def geography_of(brief: dict) -> str | None:
                 cs = []
             if len(cs) > 1 and not _box_mostly_one(region_mod, [x0, y0, x1, y1], cs):
                 return _common_term([_library_term(c) for c in cs])
-            return _library_term(code, gl.country_at((x0 + x1) / 2, (y0 + y1) / 2))
+            here = _library_term(code, gl.country_at((x0 + x1) / 2, (y0 + y1) / 2))
+            if here is None:                              # 5.25.16 (run 23, item 69): the box's middle is open sea: the land it holds, else the world
+                return _library_term(cs[0]) or "world" if len(cs) == 1 else "world"
+            return here
     except Exception:  # noqa: BLE001
         pass
     text = str(reg.get("place") or "")
@@ -667,6 +670,22 @@ def file_extent(files: list) -> dict:
                        + (" ..." if len(fields) > 8 else "")}
 
 
+TEMPLATE_WORDS = {"slide": "16x9-slide", "16x9": "16x9-slide", "letter": "letter-landscape", "tabloid": "tabloid-landscape", "a4": "a4-landscape",
+                  "a3": "a3-landscape", "square": "square-social", "portrait": "letter-portrait", "landscape": "letter-landscape"}
+
+
+def known_template(name: str | None) -> str | None:
+    """5.25.16 (run 23, item 69): `--template slide` was kept as written and the draft stopped on a sheet that does not exist; the plain word
+    takes its template, and a name that is none is refused here with the list."""
+    if not name:
+        return name
+    have = sorted(p.stem for p in (gc.plugin_root() / "templates").glob("*.yaml"))
+    n = TEMPLATE_WORDS.get(str(name).strip().lower(), str(name).strip())
+    if have and n not in have and not Path(n).suffix:
+        raise JobError(f"no template '{name}'; the templates are {', '.join(have)}")
+    return n
+
+
 def cmd_brief(a) -> int:
     import themes
     if getattr(a, "update", False):
@@ -694,6 +713,7 @@ def cmd_brief(a) -> int:
         a.bbox, a.place = from_file["bbox_text"], a.place or from_file["name"]
     if not (a.region or a.bbox):
         raise JobError('a brief needs the place: --region "<name or admin codes>", --bbox W,S,E,N, or --file with the data to map')
+    a.template = known_template(a.template)
     brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience, "template": a.template}
     if getattr(a, "kind", None):
         brief["kind"] = a.kind                            # 5.20.0 (run day 2, platform item 2): a page, a sheet or a series is built on the road too
@@ -1440,6 +1460,13 @@ def cmd_choose(a) -> int:
 def cmd_need(a) -> int:
     """5.20.0 (audit): several themes in one call, or 'offers' for every unanswered 'also available here' line; one --why covers them."""
     themes_ = list(a.theme) if isinstance(a.theme, list) else [a.theme]
+    if "offers" in themes_ and len(themes_) > 1:          # 5.25.16: `need decline roads offers` read 'offers' as a theme's name
+        named = [t for t in themes_ if t != "offers"]
+        for part in (named, ["offers"]):
+            rc = cmd_need(argparse.Namespace(**{**vars(a), "theme": part}))
+            if rc != gc.EXIT_OK:
+                return rc
+        return gc.EXIT_OK
     if themes_ == ["offers"]:
         job = load(a.job)
         answered = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")} | {n["theme"] for n in job["needs"]}
@@ -1604,6 +1631,9 @@ def variant_for(e: dict, brief: dict) -> str | None:
     if not key:
         return None
     try:
+        if key == "statefp" and re.fullmatch(r"us-[a-z]{2}", str(brief.get("region") or "").strip().lower()):
+            import census_query as cq
+            return cq.fips(str(brief["region"]).strip()[-2:])      # 5.25.16: the state the brief names, not the one under its box's middle
         bb = brief.get("bbox")
         if not bb:
             import region as region_mod
@@ -1975,6 +2005,17 @@ def parent_attributions(parents: list, ents) -> str | None:
     return "; ".join(out) or None
 
 
+def _tool_source(name, entry: dict | None) -> str | None:
+    """A fetch tool's own word for its source ("gebco") as its publisher's name and product, from the library entry it read. 5.25.16 (run 23,
+    item 69): the map's Source line said "gebco (GEBCO_2026)" beside the publisher's own credit."""
+    s = (entry or {}).get("source") or {}
+    if not name or not s.get("product") or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", str(name)):
+        return name
+    pub = str(s.get("publisher") or "").strip()
+    first = pub.split(" ")[0].lower()                     # "GEBCO 2026 Grid" says GEBCO already
+    return f"{pub}: {s['product']}" if first and first not in str(s["product"]).lower() else str(s["product"])
+
+
 def derived_from(parents: list, ents) -> list[str]:
     """5.24.0 (audit R-01): the library entries an op's or a step's inputs came from, so a layer derived from a restricted source is
     still checked against the audience at build (provenance.validate), as the source itself is."""
@@ -2053,7 +2094,7 @@ def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, so
         terms = licences.entry_terms(ent) if ent else {}
         own = licences.for_entry((ent or {}).get("license")) if ent else None
         lic_ = rec.get("license") if (rec.get("license") and (own is None or licences.same_terms(licences.classify(rec["license"]), own))) else terms.get("license")
-        src_ = rec.get("source") or (f"{((ent or {}).get('source') or {}).get('publisher') or ''}: {(ent or {}).get('title')}".strip(": ") if ent else None)
+        src_ = _tool_source(rec.get("source"), ent) or (f"{((ent or {}).get('source') or {}).get('publisher') or ''}: {(ent or {}).get('title')}".strip(": ") if ent else None)
         prov = {"source": src_, "license": lic_ or "unknown", "retrieved_at": day}
         # 5.23.2 (run day 9, item 26): the entry's own credit goes with the file, so the terms register finds the wording it asks
         # for ("attribution: person to confirm" on historical-basemaps although the entry states it)
@@ -2693,6 +2734,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         spec["asks"] = asks
     layers = []
     terrain_only: list[dict] = []
+    sea_floor: list[dict] = []
     roles = idoc.get("roles") or {}
     used = set()
     for n in job["needs"]:
@@ -2718,6 +2760,15 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
                     policy._set(spec, "terrain.entry", d["ref"])
                 if d.get("provenance") and d.get("door") != "library fetch":
                     policy._set(spec, "terrain.provenance", d["provenance"])
+            if n["theme"] == "bathymetry":
+                # 5.25.16 (run 23, item 69): a map of the sea floor was composed as grey relief with the water laid over it: the depth it was
+                # asked for was nowhere on the map. The depth grid is a layer, and the relief takes in the sea floor
+                policy._set(spec, "terrain.bathymetry", True)
+                sea_floor.append({"id": "depth", "name": "Depth and height", "role": "raster", "source": dict(terrain_only[-1]["source"]),
+                                  "raster": {"ramp": "hypsometric", "unit": "m"}, "legend": {"title": "Depth and Height"},
+                                  **({"provenance": d["provenance"]} if d and d.get("provenance") else {}),
+                                  "why": "compose: a map of the sea floor draws its depths, over the relief"})
+                log(job, "compose", "bathymetry: the depth grid is drawn as a layer (role raster, hypsometric) over the sea floor's relief")
             continue
         if d is None and n.get("needs_computer"):
             continue
@@ -2846,7 +2897,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     # drawn, only a grey relief under twelve dots. Points beside a lone elevation need, on a terrain map, are notes on it
     notes_only = (bool(layers) and str(spec.get("intent") or "") == "terrain" and all(x.get("role") == "points" for x in layers)
                   and [n["theme"] for n in job["needs"] if n.get("status") == "chosen"] == ["elevation"])
-    if terrain_only and (not layers or notes_only):
+    layers[:0] = sea_floor[:1]
+    if terrain_only and not sea_floor and (not layers or notes_only):
         # 5.24.2 (run 10, item 30.11): a map of the ground alone (Hobart under the mountain) had nothing to compose ("no data yet") once its
         # elevation model became the relief; the model is drawn as the map's subject too, its heights tinted over the relief
         t0 = terrain_only[0]
@@ -2935,6 +2987,9 @@ def _iso_fills(n: int) -> tuple[list[str], float]:
         return [f"@brand.categorical.{i}" for i in range(n)], ISO_OPACITY
 
 
+ISO_BANDS_OPACITY = 0.8      # 5.25.16: one travel-time layer over the ground, its bands told apart
+
+
 def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
     """5.25.13 (run 20, issues 58-10, 58-11, 58-16): an access map of three modes' isochrones (walk, bike and public transport, each in
     10, 20 and 30 minute bands) was composed as unfilled outlines, one key row per layer, the walk drawn under the larger areas; it took hand
@@ -2959,6 +3014,17 @@ def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
         for slot, x in zip(slots, by_area, strict=True):
             layers[slot] = x[1]
         log(job, "compose", "isochrone layers drawn largest reach first, so the smaller areas lie on top: " + ", ".join(x[1]["id"] for x in by_area))
+    # 5.25.16 (run 23, item 68): a file of several departure times (isochrone.py --depart 08:00,23:00) was drawn with every time on top of the
+    # others; one map shows one time, and compose_sheet makes the other panels
+    job.pop("departs", None)
+    for _, ly, g, _a in by_area:
+        times = sorted({str(x) for x in g["depart"].dropna()}) if "depart" in g.columns else []
+        if len(times) < 2 or ly.get("filter"):
+            continue
+        ly["filter"] = {"column": "depart", "in": [times[0]]}
+        job["departs"] = {"layer": ly["id"], "times": times}
+        log(job, "compose", f"layer {ly['id']}: {len(times)} departure times in one file; this map shows {times[0]}" +
+            ("" if 2 <= len(times) <= 6 else f" (more than a sheet's 6 panels: gmap.py make video.timelapse on an atlas by depart shows all {len(times)})"))
     styled = lambda ly: ly.get("classification") or ly.get("value_field") or (ly.get("symbol") or {}).get("fill")  # noqa: E731
     step = lambda g: (sorted({float(m) for m in g["minutes"]}) or [0.0])  # noqa: E731
     if len(by_area) == 1:
@@ -2966,7 +3032,9 @@ def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
         if styled(ly) or g["band"].nunique() < 2:
             return
         order = list(dict.fromkeys(g.sort_values("band_index")["band"] if "band_index" in g.columns else g.sort_values("minutes")["band"]))
-        ly.update(value_field="band", classification={"method": "categorical", "order": [str(x) for x in order], "ordered": True},
+        # 5.25.16 (run 23, item 68): at the look's 40% the four bands were four pale tints of one another; the nearest band is the strongest
+        ly["symbol"] = {"opacity": ISO_BANDS_OPACITY, "stroke": "@brand.background", "stroke_width": 0.4, **(ly.get("symbol") or {})}
+        ly.update(value_field="band", classification={"method": "categorical", "order": [str(x) for x in order], "ordered": True, "strong": "first"},
                   why="compose: travel-time bands are ordered classes, nearest to farthest")
         mode = ISO_MODE_WORDS.get(str(g["mode"].iloc[0]).lower(), "") if "mode" in g.columns else ""
         ly.setdefault("legend", {}).setdefault("title", f"{mode + ' time' if mode else 'Travel time'} (min)")
@@ -3110,7 +3178,10 @@ def _replaced_by_step(job: dict, n: dict) -> bool:
             return True
         for i in x.get("inputs") or []:
             ip = str(i.get("path") if isinstance(i, dict) else i)
-            if (cached and str(Path(ip).resolve()) == cached) or (len(tail) >= 4 and tail in Path(ip).stem.lower()):
+            stem = Path(ip).stem.lower()
+            # 5.25.16 (run 23, item 67): a cached library file names its own entry; "cb500k" in the metro areas' file stood for the block groups
+            named = stem.split("__")[0] == eid.lower() if stem.startswith("ref.") else (len(tail) >= 4 and tail in stem)
+            if (cached and str(Path(ip).resolve()) == cached) or named:
                 return True
     # 5.22.0 (run day 8, item 22; run day 4, items 10 and 11): a result made from the entry through a converted file, or credited to its
     # publisher (the towns derived from GeoNames are the places), stands for it; the library places were drawn beside the derived towns
@@ -3177,6 +3248,19 @@ def _level_of(eid: str) -> str | None:
     return next((lv for k, lv in STAT_LEVELS if f".{k}." in f"{eid}."), None)
 
 
+GEOID20_LEVELS = ("puma", "zcta")           # 5.25.16: the boundary files of these levels name their code GEOID20
+LEVEL_ORDER = ("block group", "tract", "zcta", "county subdivision", "puma", "place", "county", "cbsa", "state")     # finest first
+
+
+def asked_measure(job: dict, e: dict) -> dict | None:
+    """5.25.16 (run 23, item 67): the any-table ACS entry names no measure, so a "median age" need was written as a points layer with no table,
+    beside the towns with no value. The need's own words name the measure (census_query.MEASURES), or nothing does."""
+    import census_query as cq
+    n = next((x for x in job.get("needs") or [] if x.get("chosen") == e.get("id")), None)
+    words = " ".join(str(x) for x in ((n or {}).get("asked_as"), *((n or {}).get("also_asked_as") or [])) if x)
+    return cq.measure_named(words) or cq.measure_named(str((job.get("brief") or {}).get("title") or ""))
+
+
 def _job_state(job: dict) -> str | None:
     """The two-letter US state the map is in (us-az), from the job's library geography; None for a national or non-US map."""
     g = str(job.get("geography") or "").lower()
@@ -3197,6 +3281,14 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
         e = _entry(src.get("id")) or {}
         m = e.get("measure") if isinstance(e.get("measure"), dict) else None
         tool = (e.get("delivery") or {}).get("tool")
+        if e.get("type") == "statistic" and tool == "census_query" and not m:
+            m = asked_measure(job, e)
+            if m is None and not ly.get("_table_file"):
+                out.remove(ly)
+                log(job, "compose", f"{e['id']}: any ACS table, and the need names no measure compose knows; no layer is written for it. Write the join on "
+                                    "the boundary layer: join: {table: {library: " + e["id"] + ", params: {variables: B01002_001E, level: ..., in: state:NN}}, "
+                                    "left: GEOID, right: GEOID, columns: [...]} and its value_field")
+                continue
         if e.get("type") != "statistic" or not m or tool not in STAT_TOOLS:
             continue
         pairs = [str(x) for x in e.get("pairs_with") or []]
@@ -3207,7 +3299,9 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
                  and ((x.get("source") or {}).get("type") != "ref" or str(x["source"]["id"]) in pairs or str(x["source"]["id"]).startswith("ref.boundary.us."))]
         bnd = next((x for x in cands if want and _boundary_level(x) == want), None)
         if bnd is None:
-            bnd = next((x for x in cands if (x.get("source") or {}).get("type") == "ref"), None)
+            # 5.25.16 (run 23, item 67): with towns and metro areas both chosen the first one took the table; the finer areas are the picture
+            refs = [x for x in cands if (x.get("source") or {}).get("type") == "ref"]
+            bnd = min(refs, key=lambda x: LEVEL_ORDER.index(_boundary_level(x)) if _boundary_level(x) in LEVEL_ORDER else len(LEVEL_ORDER), default=None)
         if bnd is None:
             pid = next((x for x in pairs if ".county." in x), pairs[0] if pairs else None)
             if not pid:
@@ -3218,7 +3312,8 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
         st = _job_state(job)
         if tool == "census_query":
             import census_query as cq
-            params = {"level": level, **({"in": f"state:{cq.fips(st)}"} if st else {})}
+            params = {"level": level, **({"in": f"state:{cq.fips(st)}"} if st and level not in cq.NATIONAL_LEVELS else {}),
+                      **({"variables": list(m["variables"])} if m.get("variables") else {})}
         else:
             params = {"geography": level, **({"state": st} if st else {})}
         table = ly["_table_file"] if ly.get("_table_file") else {"library": e["id"], "params": params}
@@ -3230,15 +3325,25 @@ def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict
             table = {"path": table, "derive": dict(m["derive"])}
         if st and "where" not in bnd["source"] and bnd["source"].get("type") == "ref":
             import census_query as cq
-            bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"                # the state's own areas, not the country's
+            if level == "puma":
+                bnd["source"]["where"] = f"STATEFP20 = '{cq.fips(st)}'"
+            elif level not in cq.NATIONAL_LEVELS:
+                bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"            # the state's own areas, not the country's
         unit = str(m.get("unit") or "")
         bnd.update({"name": m["label"], "role": "choropleth", "value_field": m["field"],
-                    "join": {"table": table, "left": "GEOID", "right": str(m.get("key") or "GEOID"), "columns": [m["field"]]},
+                    "join": {"table": table, "left": "GEOID20" if level in GEOID20_LEVELS else "GEOID", "right": str(m.get("key") or "GEOID"), "columns": [m["field"]]},
                     "classification": {"method": "auto"},
                     "legend": {"title": m["label"] + (f" ({unit})" if unit and unit not in ("share",) else "")}})
         if ly.get("_table_file") and ly.get("provenance"):
             bnd["join"]["provenance"] = ly["provenance"]     # 5.20.0: the table in hand is credited as it came in
         out.remove(ly)
+        at = LEVEL_ORDER.index(level) if level in LEVEL_ORDER else -1
+        for x in [y for y in out if y is not bnd and not y.get("value_field") and not y.get("join") and _boundary_level(y) in LEVEL_ORDER[at + 1:]]:
+            # 5.25.16 (run 23, item 67): the metro areas chosen beside the towns were drawn under the towns' fills, where nothing of them showed
+            out.remove(x)
+            out.insert(out.index(bnd) + 1, x)
+            words = {"cbsa": "Metro or Micro Area", "county": "County", "state": "State", "puma": "PUMA", "place": "Place"}.get(str(_boundary_level(x)), "Boundary")
+            x.update({"role": "lines", "name": words, "symbol": {"color": "@brand.categorical.5", "width": 0.7}, "legend": {"title": "Boundaries", "label": words}})
         log(job, "compose", f"{e['id']} joined to {bnd['source'].get('id') or bnd['id']} at {level} level: {m['field']} drawn as a choropleth, classes auto")
     return out
 
@@ -3618,9 +3723,17 @@ def compose_sheet(job: dict, spec: dict, path: Path) -> str | None:
     -> the SheetSpec's path, or None for a brief of one place."""
     b = job.get("brief") or {}
     regs = list(b.get("regions") or [])
-    if len(regs) < 2:
+    dep = job.get("departs") or {}
+    by_time = len(regs) < 2 and 2 <= len(dep.get("times") or []) <= 6 and (b.get("kind") == "sheet" or b.get("outcome") == "compare")
+    if len(regs) < 2 and not by_time:
         return None
     import yaml
+    if by_time:                                       # 5.25.16 (run 23, item 68): one panel a departure time, one frame, scale and legend
+        panels = [{"base": path.name, "caption": f"Leaving at {t}",
+                   "override": {"layers": [{"id": dep["layer"], "filter": {"column": "depart", "in": [t]}}]}}
+                  for t in dep["times"]]
+        return _write_sheet(job, spec, path, panels, {"extent": "union", "scale": "same", "legend": "shared", "locator": "one", "north_arrow": "one",
+                                                      "scale_bar": "one", "sources": "one"})
     import recipe
     cells = any(_cells_entry(_entry(str((ly.get("source") or {}).get("id"))) or {}) for ly in spec.get("layers") or []
                 if (ly.get("source") or {}).get("type") == "ref") or any((ly.get("source") or {}).get("type") == "h3" for ly in spec.get("layers") or [])
@@ -3638,13 +3751,20 @@ def compose_sheet(job: dict, spec: dict, path: Path) -> str | None:
             panels.append({"spec": pf.name, "caption": str(r)})
         else:
             panels.append({"base": path.name, "override": {"region": recipe.region_block(str(r))}, "caption": str(r)})
+    return _write_sheet(job, spec, path, panels, {"extent": "each", "scale": "each", "legend": "shared" if cells else "each", "locator": "none",
+                                                  "north_arrow": "one", "scale_bar": "each", "sources": "one"})
+
+
+def _write_sheet(job: dict, spec: dict, path: Path, panels: list[dict], shared: dict) -> str:
+    """The SheetSpec of these panels beside the MapSpec; -> its path, also kept on the job."""
+    import yaml
+    b = job.get("brief") or {}
     title = ((spec.get("elements") or {}).get("title") or {}).get("text") or b.get("title") or b.get("message")
     sheet_ = {"sheet_version": 1, "id": slug(str(spec.get("id") or job["id"]) + "-sheet", 40),
               "template": b.get("template") if str(b.get("template") or "").endswith("landscape") else "tabloid-landscape",
               "title": {"text": str(title)[:120]}, "audience": b.get("audience") or "external", "message": b.get("message"),
               "arrangement": {"gap_mm": 6, "caption": "below"},
-              "shared": {"extent": "each", "scale": "each", "legend": "shared" if cells else "each", "locator": "none",
-                         "north_arrow": "one", "scale_bar": "each", "sources": "one"},
+              "shared": shared,
               "panels": panels}
     sp = path.with_name(f"{path.stem}-sheet.yaml")
     sp.write_text(yaml.safe_dump(sheet_, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -4991,7 +5111,7 @@ def cmd_draft(a) -> int:
         return gc.EXIT_SERVICE
     # 5.22.0 (run day 8 TODO): a sheet or an atlas job drafted the print map; a sheet is drafted as itself (its panels fetch their own layers),
     # an atlas as its first pages, a page as the page
-    pl, ok = prepare_data(job, ground=not a.no_ground) if kind in ("map", "web", "atlas") else ([], True)
+    pl, ok = prepare_data(job, ground=not a.no_ground) if kind in ("map", "web", "atlas", "sheet") else ([], True)
     if not ok:
         save(job)
         out(pl)
@@ -5197,7 +5317,7 @@ def cmd_build(a) -> int:
         out(pk)
         return gc.EXIT_SERVICE
     a.formats = getattr(a, "formats", None) or KIND_FORMATS[kind]
-    pl, ok = prepare_data(job) if kind != "sheet" else ([], True)      # a sheet's panels fetch their own layers when they are planned
+    pl, ok = prepare_data(job)
     if not ok:
         save(job)
         out(pl)

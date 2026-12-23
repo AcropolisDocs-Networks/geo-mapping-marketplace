@@ -763,6 +763,12 @@ def credited_layers(plan) -> list[dict]:
             prov = {k: v for k, v in l.provenance.items() if isinstance(v, (str, int, float, bool, list, dict, type(None)))}
             out.append({"id": str(l.id), "role": str(getattr(l, "role", "") or "data"), "provenance": json.loads(json.dumps(prov, default=str)),
                         "entry": str((getattr(l, "entry", None) or {}).get("id") or "") or None})
+        # 5.25.16 (run 23, item 67): the pieces of the ground too. A close stop drew OpenStreetMap's coast where the first view, a whole
+        # country, drew Natural Earth's; the footer never named OpenStreetMap and the finished video was stopped (MAP-LIC-017)
+        for b in getattr(plan, "basemap", None) or []:
+            eid = str((b.get("entry") or {}).get("id") or "")
+            if eid and not b.get("image"):
+                out.append({"id": f"ground:{eid}", "role": "ground", "ground": eid, "kind": str(b.get("kind") or "land")})
         return out
     except Exception:  # noqa: BLE001 - a render whose plan cannot be read credits what its own footer says
         return []
@@ -1444,7 +1450,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             fs.append(finding("MAP-LIC-014", "INFO", f"the tour's footer credits the names the stops drew ({', '.join(more_n)})"))
         if more_l:
             fs.append(finding("MAP-LIC-014", "INFO", "the tour's footer credits the data the stops drew that its first view does not show "
-                                                     f"({', '.join(r['id'] for r in more_l)})"))
+                                                     f"({', '.join(r.get('ground') or r['id'] for r in more_l)})"))
     imgs = RenderCache([r["png"] for r in recs])       # 5.24.4 (run 11, item 32.12): at most RENDERS_HELD decoded at once
     style0 = getattr(plan0, "style", None)
     font = _font(600, style0, "title")                # the captions and the pins' figures: the video's headline words, in the title's face

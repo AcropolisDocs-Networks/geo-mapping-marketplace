@@ -1563,7 +1563,7 @@ def stage_atlas_assemble(c: Ctx) -> dict:
     plan = first["objects"]["plan"]
     d = a["disc"]
     n_idx = max(1, -(-len(results) // atlas.ROWS_PER_PAGE)) if c.options.get("index_page") is not False else 0
-    rows = [{"title": r["title"], "features": r["features"], "page": n_idx + i + 1} for i, r in enumerate(results)]
+    rows = atlas.index_rows(results, n_idx + 1)
     adir = c.run_dir / "assembled"
     shutil.rmtree(adir, ignore_errors=True)
     adir.mkdir(parents=True)
@@ -2143,7 +2143,8 @@ def normalize(pipeline: str, inputs: dict, options: dict) -> tuple[dict, dict]:
     opt = {k: v for k, v in options.items() if v is not None}
     for k in ("formats", "properties", "bbox", "clip_bbox", "states", "extra_columns", "values", "ids", "data_formats"):
         if isinstance(opt.get(k), str):
-            opt[k] = [x.strip() for x in opt[k].split(",") if x.strip()]
+            # 5.25.16 (run 23, item 67): values that hold a comma ("Worcester, MA") are parted by semicolons
+            opt[k] = [x.strip() for x in opt[k].split(";" if k == "values" and ";" in opt[k] else ",") if x.strip()]
     if isinstance(inp.get("layers"), str):
         inp["layers"] = [x.strip() for x in inp["layers"].split(",") if x.strip()]
     for k in ("out", "coverage", "library", "anchors", "trace"):
@@ -2417,7 +2418,7 @@ def kv(items: list[str] | None) -> dict:
         elif v.isdigit():
             val = int(v)
         elif k in ("formats", "layers", "properties", "bbox", "clip_bbox", "states", "extra_columns", "values", "ids", "data_formats"):
-            val = [float(x) if k in ("bbox", "clip_bbox") else x for x in v.split(",") if x]
+            val = [float(x) if k in ("bbox", "clip_bbox") else x.strip() for x in v.split(";" if k == "values" and ";" in v else ",") if x.strip()]
         else:
             val = v
         out[k] = val

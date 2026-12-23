@@ -226,10 +226,19 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
     carries_data = bool(outputs.get("html") or outputs.get("data"))
     rows, findings, seen = [], [], set()
     idx = entry_index()
+    # 5.25.16 (run 23, item 68): the start point drawn from the same feed as the travel times had no wording of its own and was left for the
+    # person to confirm, beside a row of the same source whose credit is on the map: one source has one wording
+    wording: dict[str, str] = {}
+    for rec in records:
+        w_ = _lic_of(rec, idx.get(rec.get("library_ref")) if rec.get("library_ref") else None)["attribution"]
+        if w_ and rec.get("source_name"):
+            wording.setdefault(str(rec["source_name"]), w_)
     for rec in records:
         ent = idx.get(rec.get("library_ref")) if rec.get("library_ref") else None
         kind = _kind_of(rec)
         lic = _lic_of(rec, ent)
+        if not lic["attribution"] and lic["class"] not in NO_CREDIT_NEEDED:
+            lic = {**lic, "attribution": wording.get(str(rec.get("source_name")))}
         key = (rec.get("source_name"), rec.get("library_ref"), lic["class"], lic["attribution"])
         if key in seen:                                          # one row per source (panels, atlas pages, a page's two tile layers)
             for r in rows:

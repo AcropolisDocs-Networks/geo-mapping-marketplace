@@ -300,6 +300,11 @@ def library_table(t: dict, layer_id: str) -> Path:
         raise JoinError(f"layer '{layer_id}': join.table as a mapping needs `library: ENTRY_ID`")
     try:
         e = rf.find_entry(eid)
+        d = e.get("delivery") or {}
+        if d.get("mode") == "bundled" and str(d.get("path") or "").endswith(".csv"):
+            # 5.25.16 (run 23, item 67): a table shipped with the plugin (the county to metro area crosswalk) is read where it lies
+            import gmap_common as gc
+            return gc.plugin_root() / str(d["path"])
         params = dict(t.get("params") or {})
         if t.get("derive"):
             params["derive"] = dict(t["derive"])

@@ -338,7 +338,7 @@ def isochrone(mode: str, minutes: str, provider: str = "", points: str = "", nam
     at most 25 origins a run; 5.22.0: more origins are sent in runs of 25 and joined, the same call repeated continues until done=true; valhalla_url= for the person's own server) or ors (openrouteservice with the person's own key, credential=cred:ors, registered with
     credentials_add name=ors host=api.heigit.org inject=header:Authorization) or geoapify (Geoapify isolines with the person's own key, the geocoder's
     cred:geoapify, host api.geoapify.com inject=query:apiKey; up to 60 min, 100 origins a run). mode transit is computed here from a GTFS feed (gtfs_feed= path, date=
-    YYYY-MM-DD, depart=HH:MM, window= minutes for the median over departures every step= minutes). minutes is a list such as 5,10,15. Origins: points=
+    YYYY-MM-DD, depart=HH:MM, or several as 08:00,23:00 or 05:00-23:00, each in the `depart` column, window= minutes for the median over departures every step= minutes). minutes is a list such as 5,10,15. Origins: points=
     "lon,lat;lon,lat" with names="A;B", or file= a point layer with id_column=. dissolve=true merges the origins (within N minutes of any of them).
     Returns the file paths, band labels, counts, the attribution the map must carry and the findings, never the geometry.
     work_folder= (optional) is the absolute path of the person's project folder on this computer; the files then go to its .geo-mapping folder."""

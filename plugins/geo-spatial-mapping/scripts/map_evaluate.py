@@ -515,7 +515,7 @@ def svg_facts(svg_text: str) -> dict:
     out["has_legend"] = 'class="gm-legend' in svg_text
     out["branded"] = 'class="gm-logo' in svg_text or 'data-map-brand="' in svg_text
     out["focus_fill"] = 'data-focus="mask"' in svg_text          # the focus mask is drawn only under a classed area fill (map_focus.FOCUS_ROLES)
-    out["layers"] = re.findall(r'<g id="gm-layer-([^"]+)" data-layer="[^"]*"(?: data-role="([a-z]+)")?', svg_text)
+    out["layers"] = re.findall(r'<g id="(?:p\d+-)?gm-layer-([^"]+)" data-layer="[^"]*"(?: data-role="([a-z]+)")?', svg_text)
     m = re.search(r'<svg\b[^>]*viewBox="([\d.\s-]+)"[^>]*width="([\d.]+)mm"', svg_text)
     if m:
         vb = [float(v) for v in m.group(1).split()]
@@ -1332,7 +1332,7 @@ def text_sizes(svg_text: str) -> dict:
 
 
 def legend_colours(svg_text: str) -> list[str]:
-    m = re.search(r'<g class="gm-legend".*?(?=<g class="gm-(?!legend)|\Z)', svg_text, re.S)
+    m = re.search(r'<g (?:xmlns="[^"]*" )?class="gm-legend".*?(?=<g (?:xmlns="[^"]*" )?class="gm-(?!legend)|\Z)', svg_text, re.S)
     if not m:
         return []
     block = m.group(0)

@@ -869,7 +869,11 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
                   resampling=Resampling.bilinear if i < 3 else Resampling.nearest)
     if fade_border and fade_border > 0:
         inner = np.zeros((dh, dw), bool)
-        inner[1:-1, 1:-1] = True
+        # 5.25.16 (run 23, item 69): the edge of what the picture shows, not of its canvas: data that began a little inside the canvas was
+        # faded in the empty margin only and stopped in a straight cut on three sides
+        ys_, xs_ = np.flatnonzero((dst[3] > 0).any(axis=1)), np.flatnonzero((dst[3] > 0).any(axis=0))
+        if len(ys_) and len(xs_):
+            inner[max(1, ys_[0]):min(dh - 1, ys_[-1] + 1), max(1, xs_[0]):min(dw - 1, xs_[-1] + 1)] = True
         dst, _px = feather_edge(dst, inner, float(fade_border))
     mb = array_bounds(dh, dw, dst_t)
     tr = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
@@ -1293,7 +1297,7 @@ def raster_layer(plan, l, win, shape) -> None:
         what = {"true-color": "true colour (red, green, blue)", "false-color": "false colour (near infrared, red, green)"}.get(str((fetch_rec or {}).get("product")), "three bands as red, green and blue")
         how = f"as a picture in {what}, as its publisher's values give it; nothing is coloured by the map"
     elif cfg["ramp"] == "hypsometric":                 # 5.15.0 (R7): land and sea, each arm stretched over its own classes
-        breaks, labels, colors, how = hypsometric_classes(l, cfg, a, t, plan)
+        breaks, labels, colors, how = hypsometric_classes(l, cfg, a, t, plan, None if cfg["sea"] is False else window_extremes(path, win, plan.crs, cfg["band"], cfg["nodata"]))
         png, entries = rio.to_png(a, colors, classes=breaks, class_labels=labels, alpha=alpha, fmt=_fmt)
         items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"]} for e, col in zip(entries, colors)]
         l.legend_block = {"layer": l.id, "title": legend_title, "kind": "classes", "items": items, "note": (l.spec.get("legend") or {}).get("note"),
@@ -2451,7 +2455,48 @@ def _nice_steps(lo: float, hi: float, n: int) -> list[float]:
     return out
 
 
-def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], list[str], list[str], str]:
+EXTREMES_MAX_CELLS = 60_000_000      # 5.25.16: a window of more source cells than this keeps the picture's own extremes
+
+
+def window_extremes(path, win, crs, band=1, nodata=None) -> tuple[float, float] | None:
+    """(lowest, highest) of the source's own cells inside the map window, None when they cannot be read or are too many."""
+    import rasterio
+    from pyproj import Transformer
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import Window, from_bounds
+    try:
+        with rasterio.open(str(path)) as src:
+            b = transform_bounds(crs, src.crs, *[float(v) for v in win], densify_pts=41)
+            if b[0] > b[2]:                               # a window over 180 degrees
+                return None
+            w = from_bounds(*b, transform=src.transform).round_offsets().round_lengths().intersection(Window(0, 0, src.width, src.height))
+            if w.width < 1 or w.height < 1 or w.width * w.height > EXTREMES_MAX_CELLS:
+                return None
+            a = np.ma.masked_invalid(src.read(int(band or 1), window=w, masked=True).astype("float32"))
+            if nodata is not None:
+                a = np.ma.masked_equal(a, float(nodata))
+            tr = Transformer.from_crs(src.crs, crs, always_xy=True)
+            tf = src.window_transform(w)
+        out = []
+        for low in (True, False):                         # the box read is wider than a turned window: the extreme must lie in the window itself
+            v = np.ma.filled(a, np.inf if low else -np.inf)
+            order = np.argsort(v if low else -v, axis=None)[:2000] if v.size <= 4_000_000 else np.argpartition(v if low else -v, 2000, axis=None)[:2000]
+            r, c = np.unravel_index(order, v.shape)
+            x, y = tr.transform(tf.c + (c + 0.5) * tf.a, tf.f + (r + 0.5) * tf.e)
+            inside = (x >= win[0]) & (x <= win[2]) & (y >= win[1]) & (y <= win[3]) & np.isfinite(v[r, c])
+            if not inside.any():
+                return None
+            got = v[r, c][inside]
+            out.append(float(got.min() if low else got.max()))
+        return out[0], out[1]
+    except Exception:  # noqa: BLE001 - the picture's own extremes are close, and the map is drawn
+        return None
+
+
+LAND_AS_GROUND = 0.1                 # 5.25.16: land in one class that covers more than this share of the drawn cells is ground, not a mark
+
+
+def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = None) -> tuple[list[float], list[str], list[str], str]:
     """5.15.0 (R7): (breaks, labels, colours, how) for raster.ramp: hypsometric. The midpoint (default 0, sea level) splits the classes into
     the sea's and the land's; each arm takes the brand's anchor (map_look.hypsometric) over its own classes. Given classes must have the
     midpoint as an edge. With none, HYPSO_SEA_CLASSES and HYPSO_LAND_CLASSES are cut at nice values, the shelf's 200 m kept as the first
@@ -2460,6 +2505,9 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], li
     mid = float(cfg["midpoint"]) if cfg["midpoint"] is not None else 0.0
     data = np.ma.compressed(a)
     lo, hi = float(data.min()), float(data.max())
+    if ends:                                              # 5.25.16 (run 23, item 69): the source's own cells in the window, not the picture's:
+        lo, hi = min(lo, ends[0]), max(hi, ends[1])       # drawn at 1,400 px, a trench 10,798 m deep was keyed "9,000 to 10,575 m deep"
+    l.raster["sea_share"] = round(float((data < mid).mean()), 3) if data.size and cfg.get("sea") is not False else 0.0
     dry = cfg.get("sea") is False                          # 5.25.15 (run 22, item 64): a land elevation model: ground under sea level (the Fens)
     if dry:                                                # was drawn in the sea's blue and keyed "0 to 200 m deep"
         lo = max(lo, mid)
@@ -2493,6 +2541,13 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan) -> tuple[list[float], li
     n_land = len(breaks) + 1 - n_sea
     sa, la = map_look.hypsometric_parts(t)
     colors = map_look.hypsometric(sa, la, n_sea, n_land, map_look.ground_kind(t))
+    if n_land == 1 and n_sea >= 3 and l.raster["sea_share"] < 1 - LAND_AS_GROUND:
+        # 5.25.16 (run 23, item 69): a map of the sea floor with its land in one class drew all of Australia in the ramp's strongest land
+        # colour, louder than the trenches; land that is only the ground takes the ramp's palest tint (small islands keep the strong one)
+        arm = map_look.hypsometric(sa, la, n_sea, 4, map_look.ground_kind(t))
+        colors = arm[:n_sea] + [arm[n_sea]]
+    if n_land == 1 and n_sea and not isinstance(cfg.get("labels"), list) and _re_range(lab[-1]):
+        lab[-1] = f"Land, {lab[-1]}"                       # 5.25.16: "0 to 793 m" under six classes of depth did not say it was land
     if cfg["reverse"]:
         colors = colors[::-1]
     how = (f"{len(breaks) + 1} land-and-sea classes split at {_fmt(mid)} ({n_sea} sea, {n_land} land), each arm stretched over its own "
@@ -2504,6 +2559,11 @@ def _dry_ends(lab: list[str], breaks: list[float], unit: str) -> list[str]:
     """The end classes of a land elevation model, open: the window's grid averages the summits (Ben Nevis, 1,345 m, read 1,250 m on a sheet of
     all Great Britain), so its own highest cell is not the highest ground."""
     return [f"Under {_fmt(breaks[0])} {unit}", *lab[1:-1], f"{_fmt(breaks[-1])} {unit} and higher"]
+
+
+def _re_range(label: str) -> bool:
+    import re as _re
+    return bool(_re.match(r"^-?[\d,.]+ to -?[\d,.]+", str(label)))
 
 
 def _depth_words(label: str, mid: float, unit: str) -> str:

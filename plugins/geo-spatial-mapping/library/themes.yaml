@@ -51,7 +51,7 @@ themes:
     gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active since 5.23.1)."
   rail-transit:
     says: "Rail lines and public transit"
-    words: [rail, railway, railroad, transit, bus, subway, metro, light rail, train, gtfs, stops, stations, ferry]
+    words: [rail, railway, railroad, transit, bus, subway, metro, tram, trams, light rail, public transport, public transit, train, gtfs, stops, stations, ferry]
     entries: [infrastructure.us.rail.tiger, public-service.world.transit.transitland, public-service.world.transit.navitia, "public-service.*.transit.*", public-service.world.osm.overpass, infrastructure.world.rail.ne10]
     prefer:
     - words: [light rail, tram, trams, streetcar, metro, subway, commuter rail, bus, buses, ferry, stops, stations, gtfs, transit, public transport]
@@ -113,7 +113,7 @@ themes:
     note: "Natural Earth's disputed areas (polygons) and boundary lines (lines) show what is claimed, not who is right: draw them neutrally (a dashed grey line), and say in the notes whose de facto view the country layer takes."
   boundaries-statistical:
     says: "Census and market areas"
-    words: [tract, tracts, block group, zip, zcta, cbsa, metro area, urban area, market, dma, crosswalk, puma, microdata]
+    words: [tract, tracts, block group, zip, zcta, cbsa, metro area, statistical area, statistical areas, urban area, market, dma, crosswalk, puma, microdata]
     entries: [boundary.us.tract.cb500k, boundary.us.block-group.cb500k, boundary.us.zcta.cb2020-500k, boundary.us.cbsa.cb500k, boundary.us.urban-area.cb2020-500k,
               boundary.us.puma.tiger2025, crosswalk.us.county-cbsa.omb2023, boundary.us.dma.nielsen]
   boundaries-political:
@@ -160,16 +160,19 @@ themes:
               statistic.world.population.kontur, statistic.world.population.hrsl, statistic.world.population.gpw-v4-density]
   income-demographics:
     says: "Income and household characteristics"
-    words: [income, demographics, poverty, age, households with, computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer]
+    words: [income, demographics, poverty, age, median age, older people, older residents, seniors, elderly, households with, computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer]
     entries: [statistic.us.acs5.median-income, statistic.us.acs5.table, statistic.us.acs5.computers, statistic.us.acs5.broadband]
     prefer:                                                # 5.25.15 (run 22, item 66): "computer ownership" was no theme, then led with income
     - words: [computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer]
       entries: [statistic.us.acs5.computers]
+    # 5.25.16 (run 23, item 67): "median age" led with median household income
+    - words: [age, median age, ages, older people, older residents, seniors, children, elderly, poverty, demographics, population by age, aged 65]
+      entries: [statistic.us.acs5.table]
   water:
     says: "Rivers, lakes, coasts and canals"
     # 5.23.2 (run day 9, item 26): "seas" was no theme though Natural Earth's seas, gulfs and bays (marine-areas.ne50) is an entry here
     words: [water, river, rivers, lake, lakes, stream, streams, canal, canals, coast, coastline, ocean, hydrography, watershed, basin,
-            sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas]
+            sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas, reef, reefs, coral reef, coral reefs]
     entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.watershed.wbd, context.us.water-area.tiger, context.us.water-linear.tiger, "context.world.rivers.*", "context.world.lakes.*",
               "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
     # 5.22.0 (run days 4 and 5, items 13 and 15): a 'rivers' need took WBD's watersheds (polygons) first; river words lead with the river lines,
@@ -183,6 +186,9 @@ themes:
       entries: [context.us.water-area.tiger, "context.world.lakes.*"]
     - words: [sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas]
       entries: [context.world.marine-areas.ne50, "context.world.ocean.*"]
+    # 5.25.16 (run 23, item 69): "coral reefs" named no theme though the library holds the world's reefs
+    - words: [reef, reefs, coral reef, coral reefs]
+      entries: [context.world.reefs.ne10]
   land-cover:
     # 5.21.5 (run day 7 TODO, item 19): "land cover" chose Overture's ground (the map's background) over ESA WorldCover's classes
     says: "Land cover classes (forest, cropland, built-up, water) as a raster"

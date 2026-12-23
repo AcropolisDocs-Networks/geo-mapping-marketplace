@@ -834,6 +834,11 @@ def wrap_two(d, text, font_path, size, min_size, width):
     return None
 
 
+def _meets(box, avoid) -> bool:
+    """Whether the box touches any rectangle of `avoid` (pixels)."""
+    return any(a[0] < box[2] and a[2] > box[0] and a[1] < box[3] and a[3] > box[1] for a in avoid or [])
+
+
 def _clear(box, avoid, down: bool):
     """Move box (x0, y0, x1, y1) down (or up) past every rectangle of `avoid` it meets."""
     x0, y0, x1, y1 = box
@@ -895,18 +900,28 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
         # caption does not jump between heights from beat to beat
         key_ = (W, H, bottom_px, logo_w, round(fx0), round(fx1), tuple(tuple(round(v) for v in a) for a in (avoid or [])))
         if tl.get("_slot_key") != key_:
-            ys_ = []
-            for r_ in tl.get("story") or []:
-                tx_ = str(r_.get("line") or "")
-                if tx_:
-                    ys_.append(story_room(d, tx_, font_path, max(11, int(22 * k)), max(9, int(14 * k)), y, avoid, pad, W, H, fx0 + pad + logo_w,
-                                          fx1 - pad - right, k, centre=(fx0 + fx1) / 2)[1])
-            tl["_slot_key"], tl["_slot_y"] = key_, (min(ys_) if ys_ else None)
+            def rooms(avoid_, least):
+                return [story_room(d, tx_, font_path, max(11, int(22 * k)), least, y, avoid_, pad, W, H, fx0 + pad + logo_w,
+                                   fx1 - pad - right, k, centre=(fx0 + fx1) / 2)
+                        for tx_ in (str(r_.get("line") or "") for r_ in tl.get("story") or []) if tx_]
+            # 5.25.16 (run 23, item 69): the line keeps off the course of the thing it tells about too (it hid the moving point at "the Pacific
+            # floor beyond"), when every line of the story finds such a place at a readable size
+            clear, ys_ = None, None
+            if tl.get("story_course"):
+                wide = list(avoid or []) + list(tl["story_course"])
+                got = rooms(wide, max(9, int(18 * k)))                # rather two lines at a readable size than one small one
+                if got and all(not _meets((x_ - 14 * k, y_ - 8 * k, x_ + w_ + 14 * k, y_ + s_ * 1.3 * len(ls_) + 6 * k), wide)
+                               for x_, y_, s_, _f, w_, ls_ in got):
+                    clear, ys_ = wide, [g[1] for g in got]
+            if clear is None:
+                ys_ = [g[1] for g in rooms(avoid, max(9, int(14 * k)))]
+            tl["_slot_key"], tl["_slot_y"], tl["_slot_avoid"] = key_, (min(ys_) if ys_ else None), clear
+        avoid_line, least_ = (tl["_slot_avoid"], max(9, int(18 * k))) if tl.get("_slot_avoid") else (avoid, max(9, int(14 * k)))
         if tl.get("_slot_y") is not None:
             y = min(y, tl["_slot_y"])
         # 2.1.0: the line keeps clear of the map's overlays (the locator inset bottom right, the legend) as the
         # counters do: it is centred in the room left between them on its row, made smaller to fit, or moved up past them
-        x, y, size, f, tw, lines = story_room(d, text, font_path, size, max(9, int(14 * k)), y, avoid, pad, W, H, fx0 + pad + logo_w, fx1 - pad - right, k,
+        x, y, size, f, tw, lines = story_room(d, text, font_path, size, least_, y, avoid_line, pad, W, H, fx0 + pad + logo_w, fx1 - pad - right, k,
                                               centre=(fx0 + fx1) / 2)
         lh = size * 1.3
         bx = [x - 14 * k, y - 8 * k, x + tw + 14 * k, y + lh * len(lines) + 6 * k]

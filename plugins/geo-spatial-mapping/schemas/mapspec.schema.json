@@ -2497,6 +2497,10 @@
                 "type": "boolean",
                 "description": "categorical with order: every category of the order keeps its place, colour and legend line even where no feature has it (an atlas shares its categories this way, 0.24.0)"
               },
+              "apart_from_water": {
+                "type": "boolean",
+                "description": "5.25.16: whether a class whose colour reads as the water is moved apart from it (default: where water is in view); an atlas hands every page the same answer"
+              },
               "denominator": {
                 "type": "string",
                 "description": "a column the value_field is divided by (a rate), feature by feature (5.20.2: applied; before, only read as a number); a missing or zero denominator is no data"
@@ -2957,7 +2961,7 @@
           },
           "keep_outside": {
             "type": "boolean",
-            "description": "5.25.12: a choropleth keeps its areas outside the map's region (by default, with a region, those areas are left out)"
+            "description": "5.25.12: a choropleth keeps its areas outside the map's region (by default, with a region, those areas are left out); 5.25.16: boundary lines beside a choropleth likewise"
           },
           "zoom_range": {
             "type": "object",

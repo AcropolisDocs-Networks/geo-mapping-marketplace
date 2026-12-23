@@ -45,6 +45,8 @@ def _admin1():
     import geopandas as gpd
     import shapely
     g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_10m_admin1_loc.parquet")
+    import admin1_now
+    g = admin1_now.current(g)
     return g, shapely.STRtree(g.geometry.values)
 
 
