@@ -1,7 +1,7 @@
 id: ref.context.world.urban.grump-extents
 type: context
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'GRUMP v1 urban extents grid, 1995 (SEDAC, frozen)'
 summary: 'Urban against rural for the whole world at 30 arc-seconds as of about 1995, from night lights and settlement points: a historical baseline of where cities were.'
 tags:
@@ -28,11 +28,11 @@ delivery:
   tool: earthdata
   short_name: CIESIN_SEDAC_GRUMPv1_EXT
   concept_id: C3540930317-ESDIS
-  format: GeoTIFF in a zip, EPSG:4326
-  files: 'one zip a country or continent in the collection (<iso3>_grumpv1_urextent_ascii_30.zip and others)'
+  format: ESRI ASCII grid (.asc) in a zip, EPSG:4326; 1 is rural, 2 is urban
+  files: 'one zip a country (<iso3>_grumpv1_urextent_ascii_30); the United States file holds Alaska, Hawaii and the lower 48 as three grids'
   note: 'Fetched with the Earthdata tools and the person''s one token: earthdata_search (short_name=CIESIN_SEDAC_GRUMPv1_EXT, kind=granules) lists the files, earthdata_fetch (urls=<one file>)
-    shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GRUMPv1_EXT/. The GeoTIFF inside the zip is then a file layer (role: raster) with
-    this entry named in its provenance. Draft until one download has been made with a real token (see the changelog).'
+    shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GRUMPv1_EXT/. Unzipped, the grid is a file layer (role: raster) with
+    this entry named in its provenance.'
 source:
   publisher: 'NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University'
   product: CIESIN_SEDAC_GRUMPv1_EXT
@@ -49,7 +49,7 @@ license:
   attribution_text: 'Source: CIESIN, Columbia University, GRUMP v1 urban extents grid, 1995, NASA SEDAC (CC BY 4.0).'
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-25'
+  reviewed_on: '2026-12-24'
   verify_by: '2027-11-25'
   check:
     kind: http_get
@@ -62,3 +62,7 @@ maintenance:
       from the person''s computer the fetch plan for one file named data.earthdata.nasa.gov as the only host the token goes to. No file was downloaded: a
       download needs the person''s agreement to the plan, and an Earthdata forum thread reports access-denied answers for GPW files, so the entry is not
       offered until one download has succeeded. The copy on Harvard Dataverse asks for a guestbook form before each download, so it is not a route.'
+  - rev: 2
+    date: '2026-12-24'
+    note: 'Active (5.25.17, map build run 24, item 70). One file (usa, 0.6 MB) was downloaded with the person''s token and read: it is an ESRI ASCII grid, not a
+      GeoTIFF, with the values 1 and 2. The granule links carry no extension, which the search now accepts.'

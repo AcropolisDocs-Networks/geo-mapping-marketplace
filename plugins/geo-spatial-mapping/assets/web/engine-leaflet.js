@@ -69,8 +69,8 @@
         if (phone) {
           var a = map.latLngToContainerPoint(bounds.getNorthWest()), b = map.latLngToContainerPoint(bounds.getSouthEast());
           var room = sz.y - kr - pk - 2 * pd, dh = Math.abs(b.y - a.y);
-          // 5.25.15 (run 22, item 65): never so far that more than a sixth of the data's width leaves the view (both coasts were cut)
-          var most = Math.log2(1.2 * sz.x / Math.max(1, Math.abs(b.x - a.x)));
+          // 5.25.15 (run 22, item 65): never so far that the data's sides leave the view (both coasts were cut); 5.25.17 (item 72): not at all (Tulsa was)
+          var most = Math.log2(0.98 * sz.x / Math.max(1, Math.abs(b.x - a.x)));
           if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0) {
             var c = map.getCenter();
             map.setView(bounds.getCenter ? bounds.getCenter() : c, map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)), { animate: false });

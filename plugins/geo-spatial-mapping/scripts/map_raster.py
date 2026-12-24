@@ -593,6 +593,12 @@ def window(plan) -> tuple:
     """The display-CRS window every raster of the map is read for: the frame the map will show, plus a tenth on each side."""
     import map_plan as mp
     win = tuple(float(v) for v in mp.plan_visible_pad(plan))
+    cap = getattr(plan, "polar_cap", None)
+    if cap:
+        # 5.25.17 (run 24, item 71): nothing is drawn past the cap's parallel, so nothing is read there. The page's wider view of a polar map
+        # reached 80 N, and the elevation read asked for every tile of a grid without end and ran out of memory
+        (cx, cy), r = cap["centre"], cap["radius_m"] * 1.02
+        return (max(win[0], cx - r), max(win[1], cy - r), min(win[2], cx + r), min(win[3], cy + r))
     import page_frame
     if page_frame.on():                  # 5.22.0 (run day 7, item 19): a page's rasters are read for the page's view, wider than the print frame
         wide = page_frame.widen_window(win, plan.crs)
@@ -882,6 +888,45 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
     data = png_palette_bytes(dst, colors) if colors else png_bytes(dst)
     return {"url": data_uri(data), "bounds": [[round(s_, 6), round(w_, 6)], [round(n_, 6), round(e_, 6)]], "width": int(dw), "height": int(dh), "downsampled": down,
             "bytes": len(data), **({"colors": int(colors)} if colors else {})}
+
+
+POLE_CAP_DEG = 5.0                 # Web Mercator ends at 85.05 degrees; past here a globe page lays this disc over the sphere (engine-maplibre.js CAP_DEG)
+POLE_CAP_PX = 512
+
+
+def pole_cap(rgba: np.ndarray, transform, crs) -> str | None:
+    """5.25.17 (run 24, item 71): the part of a picture round a pole that Web Mercator cannot hold, as a square PNG (a data URI) whose middle is the
+    pole and whose distance from it is the degrees of latitude; x is the sine of the longitude and y (down) its cosine, the same for both poles.
+    On the globe an elevation of Antarctica had a white disc 1,100 km across at the pole. None away from a pole or where the picture is empty there."""
+    import seam
+    if not seam.polar_view(crs):
+        return None
+    from pyproj import CRS, Transformer
+    pole = 1.0 if float(CRS.from_user_input(crs).to_dict().get("lat_0", 0) or 0) > 0 else -1.0
+    k = (np.arange(POLE_CAP_PX) + 0.5) / POLE_CAP_PX * 2 - 1
+    u, v = np.meshgrid(k, k)
+    lon, lat = np.degrees(np.arctan2(u, v)), pole * (90.0 - np.hypot(u, v) * POLE_CAP_DEG)
+    x, y = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(lon, lat)
+    inv = ~transform
+    col, row = np.floor(inv.a * x + inv.b * y + inv.c).astype(int), np.floor(inv.d * x + inv.e * y + inv.f).astype(int)
+    ok = (row >= 0) & (row < rgba.shape[1]) & (col >= 0) & (col < rgba.shape[2])
+    out = np.zeros((4, POLE_CAP_PX, POLE_CAP_PX), np.uint8)
+    out[:, ok] = np.asarray(rgba)[:, row[ok], col[ok]]
+    return data_uri(png_bytes(out)) if (out[3] > 0).any() else None
+
+
+def cap_mask(plan, rgba: np.ndarray, transform) -> np.ndarray:
+    """5.25.17: a round polar map's picture is clear outside its parallel (the sheet covers it with a mat; a page has none)."""
+    cap = getattr(plan, "polar_cap", None)
+    if not cap:
+        return rgba
+    h, w = rgba.shape[1:]
+    yy, xx = np.mgrid[0:h, 0:w]
+    x, y = transform.a * (xx + 0.5) + transform.c, transform.e * (yy + 0.5) + transform.f
+    out = np.hypot(x - cap["centre"][0], y - cap["centre"][1]) > cap["radius_m"]
+    rgba = rgba.copy()
+    rgba[3][out] = 0
+    return rgba
 
 
 def grid_transform(win, shape):
@@ -1600,7 +1645,7 @@ def _sha(path) -> str:
 
 
 # --------------------------------------------------------------------------------------------------------------- DEM and relief
-def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max_px: int | None = None, only: bool = False) -> dict:
+def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max_px: int | None = None, only: bool | str = False) -> dict:
     """terrain_fetch.dem_for for the map's window at the ground size of a relief pixel (the print shape capped at max_px; never finer than 10 m).
     Terrarium without the terms acknowledged falls back to 3DEP inside the United States. -> dem_for's result."""
     import terrain_fetch as tf
@@ -1610,6 +1655,10 @@ def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max
     max_px = int(max_px * 1.25)                       # the lon/lat box is a little wider than the window: room for it, so the cap is not hit
     fs: list[dict] = []
     src = source                                     # 0.23.0: Terrarium needs no acknowledgment; its credit is printed with the map
+    # 5.25.17 (run 24, item 71): on a round polar map the polar source holds all the land there is; the world grids filled in only the sea, were
+    # credited in five more lines, and left the video's footer no room
+    # ("polar": REMA alone, but for the disc round the pole it has no data for, which Copernicus fills and is credited for)
+    only = only or ("polar" if getattr(plan, "polar_cap", None) and str(src).lower() in tf.POLAR_SOURCES else False)
     if offline():
         cache = _dem_cached(wgs, res, src, only)
         if cache:
@@ -1620,10 +1669,10 @@ def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max
     return r
 
 
-def _dem_cached(wgs, res, src, only: bool = False):
+def _dem_cached(wgs, res, src, only: bool | str = False):
     import terrain_fetch as tf
     plan_ = [(src, 1.0)] if only else tf.coarse_plan(tf.plan_sources(wgs, src, "relief"), src, res)                # 2.5.0: the same chain the fetch would use, a mosaic included
-    cands = ([("mosaic", tf.cache_key("mosaic-" + "+".join(s for s, _ in plan_), wgs, res))] if len(plan_) > 1 else []) + \
+    cands = ([("mosaic", tf.mosaic_key([s for s, _ in plan_], wgs, res))] if len(plan_) > 1 or only == "polar" else []) + \
             [(s, tf.cache_key(s, wgs, res)) for s, _ in plan_]
     for s, key in cands:
         out = tf.cache_root(gc.workdir()) / s / f"{key}.tif"
@@ -1764,11 +1813,20 @@ def gebco_floor(plan, dem, g, rec: dict):
     return np.ma.masked_invalid(arr), r["record"]
 
 
+CONTINENT_DENOMINATOR = 15_000_000   # from this scale out, Natural Earth's 1:50m coast cuts a land raster cleanly
+
+
 def drawn_land(plan):
-    """The land the map itself draws, in its CRS, when it is finer than the bundled 1:50m ground; None otherwise."""
+    """The land the map itself draws, in its CRS, when it is finer than the bundled 1:50m ground or the map is of a continent; None otherwise."""
     import map_plan as mp
     if ((getattr(plan, "crs_info", None) or {}).get("ground_resolution") or {}).get("land") in (None, mp.NE50, mp.NE110):
-        return None
+        # 5.25.17 (run 24, item 71): on a map of a continent the bundled ground is fine enough, and without it the sea floor round Antarctica
+        # was keyed "Under 1,000 m"
+        try:
+            if mp.scale_denominator(plan) < CONTINENT_DENOMINATOR:
+                return None
+        except Exception:  # noqa: BLE001 - no scale: the ground stays as it was
+            return None
     geoms = [geom for b in getattr(plan, "basemap", []) or [] if b.get("kind") == "land" and b.get("gdf") is not None and len(b["gdf"])
              for geom in b["gdf"].to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
     import shapely
@@ -1800,7 +1858,8 @@ def water_mask(plan, dem, g):
         if arr.shape[0] > 2 and arr.shape[1] > 2:
             pad = np.pad(arr, 1, mode="edge")
             win = np.stack([pad[i:i + arr.shape[0], j:j + arr.shape[1]] for i in range(3) for j in range(3)])
-            flat = (np.nanmax(win, axis=0) - np.nanmin(win, axis=0)) < 0.5
+            hi, lo_ = np.where(np.isnan(win), -np.inf, win).max(axis=0), np.where(np.isnan(win), np.inf, win).min(axis=0)
+            flat = np.isfinite(hi) & (hi - lo_ < 0.5)                          # a cell with no reading round it is not flat (5.25.17: nanmax warned at every one)
         mask |= flat & (arr <= 0.5)
         return mask
     except Exception:  # noqa: BLE001 - a mask that cannot be made leaves the relief as it was
@@ -1874,7 +1933,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
                     rec.get("source"), (entry or {}).get("title") or f"DEM supplied by the person ({Path(dem_path).name})")
     if rec.get("source") == "mosaic":                                  # 2.5.0 (T-03): every source the window used, by its share
         nm = {"3dep": "USGS 3DEP", "copernicus": "Copernicus DEM GLO-30", "terrarium": "Terrain Tiles on AWS", **{k: tf.source_info(k).get("credit") or k for k in DEM_FETCHED}}
-        src_name = "DEM mosaic of " + " and ".join(f"{nm.get(x['source'], x['source'])} ({x['share']:.0%})" for x in rec.get("sources") or [])
+        src_name = "DEM mosaic of " + " and ".join(f"{nm.get(x['source'], x['source'])} ({'under 1%' if x['share'] < 0.005 else format(x['share'], '.0%')})" for x in rec.get("sources") or [])
     how = ("multidirectional hillshade (225, 270, 315 and 360 degrees, Horn method)" if sun["multidirectional"] else
            f"hillshade with one sun at azimuth {sun['azimuth']:g} and {sun['altitude']:g} degrees above the horizon (Horn method, relative to flat ground)"
            + (", with cast shadows marched toward the sun" if sun["cast_shadows"] else ""))

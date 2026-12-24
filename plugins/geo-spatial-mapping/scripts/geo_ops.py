@@ -1977,12 +1977,12 @@ def _location_weights(x, y, cap: int) -> tuple[np.ndarray, dict]:
 
 
 def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """density_surface {bandwidth, cell, classes, weight, floor, cap, scale, peak, within, outside, by}: many points become a kernel density
+    """density_surface {bandwidth, cell, classes, weight, floor, cap, scale, peak, within, outside, by, per}: many points become a kernel density
     surface cut into `classes` bands (1.17.0, map type density surface): polygons with `band` (1 lowest), `density_min` and `density_max`
     (per km2) and `band_label`. 2.1.0: `cap` counts each location at most N times; `scale` spaces the bands (linear, sqrt, log,
     quantile); `peak` fixes the top of the scale (per km2) so separate maps share it; `within` keeps the bands inside another layer (the land)
     and `outside` cuts another layer out (the water); `by` makes one surface per value of a column (a month, a year) on one shared set of
-    band edges, each row carrying that value. 2.3.0: `smooth: true` draws it as a smooth heat map: classes x SMOOTH_STEPS_PER_CLASS fine bands
+    band edges, each row carrying that value. 5.25.17: `per: 1000 mi2` puts the bands on round numbers and labels them with values. 2.3.0: `smooth: true` draws it as a smooth heat map: classes x SMOOTH_STEPS_PER_CLASS fine bands
     (`band_fine`, `tone` 0..1), each the whole area at or above its level so the bands stack with no seam, every row keeping its coarse
     `band` and `band_label`; the map draws them in a continuous ramp with a ramp legend (map_plan)."""
     import geopandas as gpd
@@ -2075,6 +2075,10 @@ def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
         raise OpsError("density_surface: the points carry no weight")
     levels = density_levels(np.concatenate([z.ravel() for _v, z in surfaces]), peak, floor, k, scale)
     names = _band_names(k)
+    if p.get("per"):
+        # 5.25.17 (run 24, item 72): the key said Lowest to Highest and a reader could not tell how many: bands on round numbers, per an area
+        levels, names = value_bands(levels, p["per"])
+        extra.update(per=str(p["per"]), labels=list(names))
     rows, geoms = [], []
     smooth = bool(p.get("smooth"))
     if smooth:
@@ -2122,6 +2126,33 @@ def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
                     _prov("density_surface", p, len(gdf), len(out), crs, bandwidth_m=round(bw, 1), cell_m=round(cell, 1), peak=round(peak, 4),
                           method_note=f"Density smoothed from {len(gdf):,} points with a {_fmt(bw)} m kernel on a {_fmt(cell)} m grid; a surface, not a count",
                           levels=[round(float(v), 6) for v in levels], scale=scale, **({"periods": [v.item() if hasattr(v, "item") else v for v, _z in surfaces]} if by is not None else {}), **extra))
+
+
+PER_UNITS = {"km2": 1.0, "mi2": 2.589988, "sq km": 1.0, "sq mi": 2.589988}
+
+
+def value_bands(levels, per: str):
+    """5.25.17: (band edges per km2 moved to round numbers of `per`, their labels). `per` is "1000 mi2", "100 km2" or "km2": the points counted on
+    that much ground."""
+    m = re.match(r"^\s*([\d,.]*)\s*(km2|mi2|sq km|sq mi)\s*$", str(per).lower().replace("²", "2"))
+    size = float((m[1] or "1").replace(",", "")) if m else 0.0
+    if not m or size <= 0:
+        raise OpsError(f"density_surface per is an area such as 1000 mi2 or 100 km2, not '{per}'")
+    f = size * PER_UNITS[m[2]]
+    v = np.asarray(levels, dtype=float) * f
+    gap = float(np.min(np.diff(v)))
+    ten = 10.0 ** np.floor(np.log10(gap / 4))
+    step = next(x * ten for x in (5, 2, 1) if x * ten <= gap / 4)          # bands 20 wide are cut on fives, 0.8 wide on fifths
+    r = np.round(v / step) * step
+    if np.ptp(np.diff(v)) < 1e-3 * gap:                                     # even bands stay even: 20, 20, 20, not 20, 25, 20
+        r = r[0] + np.arange(len(v)) * max(step, np.floor(gap / step + 1e-9) * step)
+    r[0] = r[0] if r[0] > 0 else v[0]
+    if np.any(np.diff(r) <= 0):
+        r = v
+    d = max(0, int(-np.floor(np.log10(step)))) if step < 1 else 0
+    t = [f"{x:,.{d}f}" for x in r]
+    labels = [f"{t[i]} to {t[i + 1]}" for i in range(len(t) - 2)] + [f"{t[-2]} or more"]
+    return r / f, labels
 
 
 def _clean_area(g, cell: float):

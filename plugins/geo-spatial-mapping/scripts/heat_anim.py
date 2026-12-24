@@ -155,6 +155,32 @@ def land_mask(plan, win: dict, ppm: float, size) -> np.ndarray | None:
     return m if m.any() else None
 
 
+def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None:
+    """5.25.17 (run 24, item 72): the map's own region in frame pixels, when nearly every event lies in it: the reports of one state spread a glow over
+    its neighbours, whose reports the map does not hold. `xy`: the events in the map's CRS. None when the map has no region or the events pass it."""
+    import geopandas as gpd
+    import shapely
+    from PIL import Image, ImageDraw
+
+    import events_anim as ea
+    reg = getattr(getattr(plan, "region", None), "geometry", None)
+    if reg is None or reg.is_empty or "Polygon" not in reg.geom_type or getattr(plan, "crs", None) is None:
+        return None
+    g = shapely.make_valid(gpd.GeoSeries([reg], crs="EPSG:4326").to_crs(plan.crs).iloc[0])
+    if xy is not None and len(xy) and float(shapely.contains_xy(g.buffer(max(g.area, 0) ** 0.5 * 0.02), np.asarray(xy)).mean()) < 0.98:
+        return None
+    im = Image.new("L", (int(size[0]), int(size[1])), 0)
+    d = ImageDraw.Draw(im)
+    for p in shapely.get_parts(g):
+        for j, r in enumerate([p.exterior, *p.interiors] if p.geom_type == "Polygon" else []):
+            c = np.asarray(r.coords)
+            xs, ys = ea.to_px(c[:, 0], c[:, 1], win, ppm)
+            if len(c) >= 3:
+                d.polygon(list(zip(np.asarray(xs).tolist(), np.asarray(ys).tolist(), strict=True)), fill=255 if j == 0 else 0)
+    m = np.asarray(im, dtype=float) / 255.0
+    return m if m.any() else None
+
+
 def sigma_px(bandwidth_m: float, win: dict, ppm: float, crs_is_geographic: bool) -> float:
     """A kernel in metres as frame pixels, through the map window (the extent in the map's CRS over the rectangle it fills)."""
     ex0, _ey0, ex1, _ey1 = win["extent"]
@@ -165,11 +191,26 @@ def sigma_px(bandwidth_m: float, win: dict, ppm: float, crs_is_geographic: bool)
 
 
 # ---------------------------------------------------------------------------------------------------------------- periods
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+MONTH_WORDS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "sept")
+DAY_WORDS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "tues", "thur", "thurs")
+
+
+def calendar_rank(v) -> int | None:
+    """5.25.17 (run 24, item 72): the place of a month's or a weekday's name in the calendar ("April" 4, "Tue" 2), None for anything else. The storm
+    database names its months, and a video by month ran April, August, December."""
+    w = str(v).strip().lower().rstrip(".") if isinstance(v, str) else ""
+    if w in MONTHS or w in MONTH_WORDS:
+        return MONTHS.index(w[:3]) + 1
+    return DAYS.index(w[:3]) + 1 if w in DAYS or w in DAY_WORDS else None
+
+
 def period_plan(values, *, hold_s: float, fade_s: float, intro_s: float = 0.0) -> list[dict]:
     """The periods in order, each held `hold_s` after a cross-fade of `fade_s` from the one before: [{value, start, end}] in seconds."""
     keys = [v for v in dict.fromkeys(list(values)) if v is not None and not (isinstance(v, float) and math.isnan(v))]
     try:
-        keys = sorted(keys)
+        keys = sorted(keys, key=calendar_rank) if keys and all(calendar_rank(k) is not None for k in keys) else sorted(keys)
     except TypeError:
         pass
     if not 1 <= len(keys) <= 120:
@@ -354,6 +395,16 @@ def busy_ground(frames):
     return np.pad(moved.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
 
 
+def busy_heat(grids, size, peak: float):
+    """5.25.17 (run 24, item 72): the ground the heat of any period covers, as busy_ground gives it: the chart lay over the west of Oklahoma."""
+    W, H = int(size[0]), int(size[1])
+    top = np.max(np.stack([np.asarray(g) for g in grids]), axis=0)
+    ys, xs = np.nonzero(top > LOW_CLEAR * max(peak, 1e-12))
+    m = np.zeros((H // BUSY_CELL + 2, W // BUSY_CELL + 2))
+    m[np.clip((ys * H / top.shape[0]).astype(int) // BUSY_CELL + 1, 0, m.shape[0] - 1), np.clip((xs * W / top.shape[1]).astype(int) // BUSY_CELL + 1, 0, m.shape[1] - 1)] = 1
+    return m.cumsum(axis=0).cumsum(axis=1)
+
+
 def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None, busy=None) -> tuple[int, int]:
     """Where a w x h panel goes: the asked corner, else the free place (corners, then the middle of each side) with the least overlap with
     the overlays in `avoid` (pixel rectangles). 5.5.0: `frame` ([x0, y0, x1, y1] pixels, the map frame) keeps the panel inside the
@@ -410,7 +461,7 @@ def _ticks(lo: float, hi: float, n: int = 3) -> list[float]:
     return out[:3] if len(out) > 3 else out
 
 
-EVEN_TICKS_FROM = 12           # 5.25.16: an axis of more labels than this drops them at an even step
+EVEN_TICKS_FROM = 11           # 5.25.16, 5.25.17 (twelve months read Jan, Mar, May, Jul, Aug): an axis of more labels than this drops them at an even step
 
 
 def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> list[int]:
@@ -473,7 +524,8 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     if names:
         d.text((x0 + pad, top), names, font=f_s, fill=(*ink, 200))
         top += int(f_s.size * 1.35)
-    key_h = int(f_s.size * 1.6) if ramp is not None and ch.get("key") else 0
+    key_title = str(ch.get("_key_title") or "")             # 5.25.17 (run 24, item 72): five readers took the untitled ramp for the bars' own
+    key_h = int(f_s.size * (3.0 if key_title else 1.6)) if ramp is not None and ch.get("key") else 0
     if ch.get("baseline") is not None:
         _paint_diverging(d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, emph, danger, bg, key_h)
         im = img.convert("RGBA")
@@ -541,10 +593,13 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
         d.text((x0 + pw - pad - tw, y0 + pad), vals, font=f_s, fill=(*ink, 255))
     if key_h:
         ky = y0 + ph - pad - int(f_s.size * 1.1)
-        lw = d.textlength("Fewer", font=f_s)
-        kx0, kx1 = x0 + pad + lw + int(6 * k), x0 + pw - pad - d.textlength("More", font=f_s) - int(6 * k)
-        d.text((x0 + pad, ky - int(f_s.size * 0.15)), "Fewer", font=f_s, fill=(*ink, 255))
-        d.text((kx1 + int(6 * k), ky - int(f_s.size * 0.15)), "More", font=f_s, fill=(*ink, 255))
+        if key_title:
+            d.text((x0 + pad, ky - int(f_s.size * 1.5)), key_title, font=f_s, fill=(*ink, 255))
+        less, more = ch.get("_key_ends") or ("Fewer", "More")           # 5.25.17 (run 24, item 72): the scale's own numbers where they are known
+        lw = d.textlength(less, font=f_s)
+        kx0, kx1 = x0 + pad + lw + int(6 * k), x0 + pw - pad - d.textlength(more, font=f_s) - int(6 * k)
+        d.text((x0 + pad, ky - int(f_s.size * 0.15)), less, font=f_s, fill=(*ink, 255))
+        d.text((kx1 + int(6 * k), ky - int(f_s.size * 0.15)), more, font=f_s, fill=(*ink, 255))
         for i in range(int(kx1 - kx0)):
             c = ramp[int(i / max(1, kx1 - kx0 - 1) * (len(ramp) - 1))]
             a = int(255 * (0.25 + 0.75 * i / max(1, kx1 - kx0 - 1)))

@@ -2,6 +2,13 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-24
+
+- `ref.context.antarctica.ice-shelves.ne10` rev 1: New (5.25.17, run 24 item 71). Fetched and read from the build workspace on 2026-12-24: 159 features, 163,651 bytes.
+- `ref.context.world.historical.ohm-features` rev 2: Product named OpenHistoricalMap features (5.25.17, run 24 item 70); a street plan was credited as boundaries. Checked on Charleston as of 1900.
+- `ref.context.world.urban.grump-extents` rev 2: Active (5.25.17, map build run 24, item 70). One file (usa, 0.6 MB) was downloaded with the person's token and read: it is an ESRI ASCII grid, not a GeoTIFF, with the values 1 and 2. The granule links carry no extension, which the search now accepts.
+- `ref.statistic.us.storm-events.noaa` rev 3: Many years in one fetch (delivery.years, 5.25.17): the directory listing gives each year's file, rows are filtered as they are read, and a revised 2025 file is found by its year. Checked on 2026-12-24: 30 files, 1996 to 2025, 14,103 tornado rows in seven states.
+
 ## 2026-12-23
 
 - `ref.boundary.us.cousub.tiger` rev 2: A state map takes its own state (5.25.16, run 23 item 67): variant_key names the state code, so a Massachusetts map no longer reads the Washington file of the main address.

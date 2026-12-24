@@ -478,6 +478,7 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
     out, rects = [], []
     stats = {"placed": 0, "too_short": 0, "too_bent": 0, "collision": 0}
     seen: set = set()
+    missed: list = []
     halo_w = max(0.3, size_pt * PT * 0.22)
     for i in order[:400]:
         v = vals[i]
@@ -500,7 +501,7 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
                 txt, tw = short, tm.width_mm(short, size_pt, 500)
                 stats["shortened"] = stats.get("shortened", 0) + 1
         if line.length < tw * LINE_LABEL_SPACING:
-            stats["too_short"] += 1
+            missed.append((str(v), "too_short"))
             continue
         a, b = line.coords[0], line.coords[-1]
         if b[0] < a[0]:                                   # read left to right
@@ -530,7 +531,7 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
                 placed = (gl, grs)
                 break
         if placed is None:
-            stats["too_bent" if bent else "collision"] += 1
+            missed.append((str(v), "too_bent" if bent else "collision"))
             continue
         gl, grs = placed
         out.append(f'<g class="gm-line-label" data-layer="{sd.esc(l.id)}">')
@@ -549,6 +550,16 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
         if full_:
             seen.add(full_)
         stats["placed"] += 1
+    # 5.25.17 (run 24, item 70): with one label a name, a street in eight pieces that is named once has no name missing (118 of 169 "could not be
+    # placed" on a plan that names 51 streets); a name is missing once, for the reason its longest piece gave
+    if lb.get("once_per_name", True):
+        first: dict = {}
+        for name_, why in missed:
+            if name_ not in seen:
+                first.setdefault(name_, why)
+        missed = list(first.items())
+    for _n, why in missed:
+        stats[why] += 1
     stats["texts"] = sorted(seen)                         # 1.22.0: which names found room (a direct label that did not goes back to the key)
     return "".join(out), rects, stats
 

@@ -740,6 +740,10 @@
           "type": "boolean",
           "description": "5.25.6: with mode bbox, a file polygon layer that reaches past the box is cut on it for a straight edge (default true); false keeps its features whole"
         },
+        "polar_cap": {
+          "type": ["boolean", "number"],
+          "description": "5.25.17: a box of every longitude that ends at a pole ([-180, -90, 180, -60]) on a polar projection is framed on its parallel and drawn as a round map, with nothing outside the parallel (default true); false fills the sheet past it; a latitude (-60) cuts the map there whatever its window is (a camera tour writes it)"
+        },
         "crop": {
           "type": "boolean",
           "description": "1.14.0: true cuts the box to the map frame's shape (the longer side trimmed about its centre, no padding), so nothing outside the box is drawn; false (default) grows the box to the frame, which can show land past it (Antarctica under a world map on a 16:9 slide). 5.25.7: left unset, a world box on a square or tall sheet is cut to the sheet about the data's centre of weight; false keeps the whole world, letterboxed"
@@ -2352,6 +2356,11 @@
                   },
                   {
                     "required": [
+                      "not_in"
+                    ]
+                  },
+                  {
+                    "required": [
                       "min"
                     ]
                   },
@@ -2368,6 +2377,11 @@
                   "in": {
                     "type": "array",
                     "minItems": 1
+                  },
+                  "not_in": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "5.25.17: keep the features whose column holds any other value (every building but the churches); rows with no value are left out"
                   },
                   "min": {
                     "type": "number",
@@ -2399,6 +2413,11 @@
                     },
                     {
                       "required": [
+                        "not_in"
+                      ]
+                    },
+                    {
+                      "required": [
                         "min"
                       ]
                     },
@@ -2415,6 +2434,11 @@
                     "in": {
                       "type": "array",
                       "minItems": 1
+                    },
+                    "not_in": {
+                      "type": "array",
+                      "minItems": 1,
+                      "description": "5.25.17: keep the features whose column holds any other value (every building but the churches); rows with no value are left out"
                     },
                     "min": {
                       "type": "number",
@@ -3155,6 +3179,38 @@
           "minimum": 0,
           "description": "on a local map (larger than 1:2,000,000) only places with at least this population; default 0"
         },
+        "add": {
+          "type": "array",
+          "description": "5.25.17: names the bundled gazetteer lacks, each at its place: {text: Cooper River, at: [-79.922, 32.780], kind: water} (kind area: a district or an island, upright). Drawn on a historical map too",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "at"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "kind": {
+                "enum": [
+                  "water",
+                  "area"
+                ]
+              }
+            }
+          }
+        },
         "exclude": {
           "type": "array",
           "description": "names never drawn (a client site that must not be named, a town the data layer already labels)",
@@ -3735,6 +3791,12 @@
             },
             "text": {}
           }
+        },
+        "keep_clear": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "5.25.17: boxes on the sheet, in millimetres [left, top, right, bottom], where the base map places no name (a video writes the boxes of its counter and captions here)",
+          "properties": {"rects_mm": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}
         },
         "confidentiality_banner": {
           "type": "object",

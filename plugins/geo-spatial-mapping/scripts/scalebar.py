@@ -29,6 +29,9 @@ BLOCK_VARIATION = 0.25                   # more than 25%: a bar would mislead
 NORTH_UPRIGHT_TOLERANCE = 0.5            # degrees of grid convergence ignored
 
 
+POLE_LAT = 88.0                  # a bar drawn true this near a pole says "at the pole"
+
+
 def _proj(crs):
     from pyproj import CRS, Proj
     c = CRS.from_user_input(crs)
@@ -134,7 +137,7 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
             hemi = "N" if out_lat >= 0 else "S"
             for b in (out["bar"], out["bar2"]):
                 if b and b.get("ticks"):
-                    b["ticks"][-1]["label"] += f" at {abs(out_lat):g}°{hemi}"
+                    b["ticks"][-1]["label"] += " at the pole" if abs(out_lat) > POLE_LAT else f" at {abs(out_lat):g}°{hemi}"      # 5.25.17: a reader met "at 89.4°S"
             out["true_at_lat"] = out_lat
         if out["bar2"] is not None and not out["bar2"].get("ticks"):
             out["bar2"] = None

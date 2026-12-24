@@ -65,6 +65,12 @@ POLAR = {"arcticdem": {"crs": "EPSG:3413", "origin": -4_000_000.0, "path": "arct
          "rema": {"crs": "EPSG:3031", "origin": -3_000_000.0, "path": "rema/mosaics/v2.0/32m/{t}/{t}_32m_v2.0_dem.tif"}}
 POLAR_TILE_M = 100_000.0
 POLAR_MAX_TILES = 64
+# 5.25.17 (run 24, item 71): a whole ice sheet is 1,500 tiles, but each is a COG whose smallest overview is 256 m a cell (about 200 KB), so a
+# window that wide is read from the overviews, in the mosaic's own grid
+POLAR_INDEX = {"arcticdem": "arcticdem/mosaics/v4.1/32m.json", "rema": "rema/mosaics/v2.0/32m.json"}
+POLAR_WIDE_TILES = 4000
+POLAR_WIDE_RES_M = 500.0
+POLAR_WORKERS = 16
 GEBCO_URL = "https://data.source.coop/ausantarctic/gebco/GEBCO_2026.tif"
 FLANDERS_WCS = "https://geo.api.vlaanderen.be/el-dtm/wcs"
 FLANDERS_COVERAGE = "EL.GridCoverage.DTM"
@@ -195,6 +201,9 @@ def fetch_cog(src: str, url: str, bounds, res_m: float, out: Path, *, opener=Non
     return _finish(src, arr, tr, "EPSG:4326", out, got_m, [{"url": url, "bytes": 0, "range_reads": True}])
 
 
+POLAR_GRID_MAX = 99               # the mosaics' names hold two digits; a window past the grid asks for no tile that cannot be
+
+
 def polar_tiles(src: str, bounds) -> list[str]:
     """The 100 km mosaic tiles (row_col, 1-based from the grid origin) a lon/lat window touches, in the source's polar stereographic grid."""
     from pyproj import Transformer
@@ -210,13 +219,130 @@ def polar_tiles(src: str, bounds) -> list[str]:
     o = p["origin"]
     c0, c1 = int((min(xs) - o) // POLAR_TILE_M) + 1, int((max(xs) - o) // POLAR_TILE_M) + 1
     r0, r1 = int((min(ys) - o) // POLAR_TILE_M) + 1, int((max(ys) - o) // POLAR_TILE_M) + 1
-    return [f"{r:02d}_{c:02d}" for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)]
+    return [f"{r:02d}_{c:02d}" for r in range(max(1, r0), min(POLAR_GRID_MAX, r1) + 1) for c in range(max(1, c0), min(POLAR_GRID_MAX, c1) + 1)]
 
 
-def fetch_polar(src: str, bounds, res_m: float, out: Path, *, opener=None) -> dict:
+def polar_index(src: str, opener=None) -> set[str]:
+    """The names of the tiles the mosaic holds, from its STAC collection (one 300 KB file): a tile of open sea is never asked for."""
+    import json
+    import re
+    if opener is not None:
+        text = opener(PGC + POLAR_INDEX[src])
+    else:
+        import ogc_http as oh
+        text = oh.SafeHTTP().get(PGC + POLAR_INDEX[src], expect="any", max_bytes=8 * 1024 * 1024).content.decode("utf-8")
+    return {m[1] for m in (re.fullmatch(r"Tile (\d{2}_\d{2})", str(ln.get("title") or "")) for ln in json.loads(text).get("links") or []) if m}
+
+
+def fetch_polar_wide(src: str, tiles: list[str], res_m: float, out: Path, *, opener=None, index=None) -> dict:
+    """5.25.17: a window of more than POLAR_MAX_TILES tiles, or one that holds the pole, read from the tiles' overviews into the mosaic's own
+    polar grid. In longitude and latitude a pole is a whole row of cells, and the Terrain Tiles that stood in before end at 85 degrees, so a map
+    of Antarctica had a flat disc at its centre and no REMA in it."""
+    from concurrent.futures import ThreadPoolExecutor
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_origin
+    p = POLAR[src]
+    have = index if index is not None else polar_index(src)
+    tiles = [t for t in tiles if t in have]
+    if not tiles:
+        raise DemSourceError(f"{src}: none of the mosaic's tiles lie in this window (open sea, or outside the coverage)")
+    if len(tiles) > POLAR_WIDE_TILES:
+        raise DemSourceError(f"{src}: the window needs {len(tiles)} mosaic tiles; the limit is {POLAR_WIDE_TILES}")
+    rc = [tuple(int(v) for v in t.split("_")) for t in tiles]
+    r0, r1, c0, c1 = min(r for r, _ in rc), max(r for r, _ in rc), min(c for _, c in rc), max(c for _, c in rc)
+    span = max(r1 - r0, c1 - c0) + 1
+    n = max(1, min(int(POLAR_TILE_M // max(res_m, POLAR_WIDE_RES_M)), MAX_PX // span))        # whole cells a tile, so no tile needs a warp
+    cell = POLAR_TILE_M / n
+    west, north = p["origin"] + (c0 - 1) * POLAR_TILE_M, p["origin"] + r1 * POLAR_TILE_M
+    tr = from_origin(west, north, cell, cell)
+    arr = np.full(((r1 - r0 + 1) * n, (c1 - c0 + 1) * n), np.nan)
+    op = opener or cog_open
+
+    def one(k):
+        (r, c), t = rc[k], tiles[k]
+        x0, y1 = p["origin"] + (c - 1) * POLAR_TILE_M, p["origin"] + r * POLAR_TILE_M
+        url = PGC + p["path"].format(t=t)
+        try:
+            with rasterio.Env(**_gdal_env()):
+                with op(url) as ds:
+                    w = ds.window(x0, y1 - POLAR_TILE_M, x0 + POLAR_TILE_M, y1)
+                    a = ds.read(1, window=w, out_shape=(n, n), masked=True, boundless=False, resampling=Resampling.average)
+        except (rasterio.errors.RasterioIOError, rasterio.errors.WindowError):
+            return url, False
+        i, j = (r1 - r) * n, (c - c0) * n
+        arr[i:i + n, j:j + n] = np.ma.filled(a.astype("float64"), np.nan)
+        return url, True
+
+    with ThreadPoolExecutor(POLAR_WORKERS) as ex:
+        got = list(ex.map(one, range(len(tiles))))
+    found = sum(ok for _, ok in got)
+    if found < 0.98 * len(tiles):
+        raise DemSourceError(f"{src}: {len(tiles) - found} of {len(tiles)} mosaic tiles could not be read")
+    return _finish(src, arr, tr, p["crs"], out, cell, [{"url": u, "bytes": 0, "range_reads": True, "found": ok} for u, ok in got],
+                   {"tiles": tiles, "route": "cog-overviews"})
+
+
+POLE_FILL_LAT = -84.0                  # south of here everything is ice, so a cell without data is a gap in the mosaic, never sea
+
+
+def fill_south_pole(arr, transform, res_m: float, out: Path, *, opener=None) -> dict | None:
+    """5.25.17 (run 24, item 71): REMA has no data in a disc round the South Pole (the satellites' orbits do not reach it) and in a few strips
+    beside it. Those cells are read from the Copernicus GLO-90 tiles they lie in, by overviews, onto the same polar grid, and the Copernicus
+    notice is printed with REMA's. None when there is no gap. -> a record like the other fetchers'."""
+    from concurrent.futures import ThreadPoolExecutor
+    import rasterio
+    from pyproj import Transformer
+    import terrain_fetch as tf
+    void = ~np.isfinite(arr) | (np.nan_to_num(arr, nan=NODATA) <= NODATA + 1)
+    j, i = np.nonzero(void)
+    if not len(i):
+        return None
+    x, y = transform.c + (i + 0.5) * transform.a, transform.f + (j + 0.5) * transform.e
+    lon, lat = Transformer.from_crs("EPSG:3031", "EPSG:4326", always_xy=True).transform(x, y)
+    keep = lat < POLE_FILL_LAT
+    i, j, lon, lat = i[keep], j[keep], lon[keep], lat[keep]
+    if not len(i):
+        return None
+    la, lo = np.floor(lat).astype(int), np.clip(np.floor(lon), -180, 179).astype(int)
+    got = np.full(arr.shape, np.nan)
+    op = opener or cog_open
+
+    def one(t):
+        name = tf.cop_tile_name(int(t[0]), int(t[1]), 90)
+        m = (la == t[0]) & (lo == t[1])
+        try:
+            with rasterio.Env(**_gdal_env()):
+                with op(f"{tf.COP_BUCKETS[90]}{name}/{name}.tif") as ds:
+                    ny = max(4, min(ds.height, int(111_000.0 / max(res_m / 2, 90.0))))
+                    a = ds.read(1, out_shape=(ny, max(2, min(ds.width, ny))), resampling=rasterio.enums.Resampling.average)
+                    b = ds.bounds
+        except rasterio.errors.RasterioIOError:
+            return name, False
+        c = np.clip(((lon[m] - b.left) / (b.right - b.left) * a.shape[1]).astype(int), 0, a.shape[1] - 1)
+        r = np.clip(((b.top - lat[m]) / (b.top - b.bottom) * a.shape[0]).astype(int), 0, a.shape[0] - 1)
+        got[j[m], i[m]] = a[r, c]
+        return name, True
+
+    with ThreadPoolExecutor(POLAR_WORKERS) as ex:
+        read = list(ex.map(one, sorted(set(zip(la.tolist(), lo.tolist())))))
+    if not any(ok for _, ok in read):
+        return None
+    a = np.where(np.isfinite(got), got, NODATA).astype("float32")
+    w = rio.write_geotiff(out, np.ma.masked_equal(a, NODATA), transform, "EPSG:3031", nodata=NODATA)
+    return {"source": "copernicus", "entry": tf.COP_ENTRY, "crs": "EPSG:3031", "res_m": float(res_m), "bytes": w["bytes"], "sha256": w["sha256"], "path": str(out),
+            "requests": [{"url": f"{tf.COP_BUCKETS[90]}{n}/{n}.tif", "bytes": 0, "range_reads": True, "found": ok} for n, ok in read],
+            "pixels": [int(a.shape[1]), int(a.shape[0])], "nodata": NODATA, "surface": "DSM", "license": "attribution", "route": "pole-fill",
+            "attribution": f"Elevation: {tf.COP_NOTICE[90]}. Copernicus DEM accessed {tf.today()} from {tf.COP_REGISTRY}."}
+
+
+def fetch_polar(src: str, bounds, res_m: float, out: Path, *, opener=None, index=None) -> dict:
     tiles = polar_tiles(src, bounds)
-    if len(tiles) > POLAR_MAX_TILES:
-        raise DemSourceError(f"{src}: the window needs {len(tiles)} mosaic tiles; the limit is {POLAR_MAX_TILES}")
+    W, S, E, N = bounds
+    if len(tiles) > POLAR_MAX_TILES or max(abs(S), abs(N)) > 89.0 or (E - W) > 120.0:
+        if res_m < POLAR_WIDE_RES_M / 2 and len(tiles) > POLAR_MAX_TILES:
+            raise DemSourceError(f"{src}: the window needs {len(tiles)} mosaic tiles; the limit is {POLAR_MAX_TILES} at {res_m:g} m a cell")
+        return fetch_polar_wide(src, tiles, res_m, out, opener=opener, index=index)
     tr, shape, got_m = grid_4326(bounds, max(res_m, 32.0))
     arr = np.full(shape, np.nan)
     reqs, found = [], 0
@@ -230,7 +356,6 @@ def fetch_polar(src: str, bounds, res_m: float, out: Path, *, opener=None) -> di
     return _finish(src, arr, tr, "EPSG:4326", out, got_m, reqs, {"tiles": tiles})
 
 
-# ---------------------------------------------------------------------------------------------------------------- tiles and services
 def decode_gsi(png: bytes) -> np.ndarray:
     """GSI dem_png: x = R * 2^16 + G * 2^8 + B; x < 2^23 -> x * 0.01 m; x > 2^23 -> (x - 2^24) * 0.01 m; x = 2^23 is no data."""
     from PIL import Image

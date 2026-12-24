@@ -28,6 +28,7 @@ import svg_draw as sd
 PAPER_DPI = 150
 SMALL_MARK_MM = 4.0          # 5.23.0: a closed mark smaller than this is jittered less (jitter_d), so an arrowhead stays an arrowhead
 COAST_CAP = 2_000_000
+COAST_VERTS = 100_000          # 5.25.17: a coast of more vertices than this is drawn by the light road (coast_for_rings)
 GLYPH_MM = {"capital": 3.2, "city": 2.6, "town": 2.0, "village": 1.6}
 DEFAULTS = {
     "water_lining": {"rings": 5, "first_mm": 0.6, "step_mm": 0.7, "width_mm": [0.25, 0.10], "lakes": True},
@@ -149,12 +150,32 @@ def _land_and_water(plan, frame, lakes: bool):
     return land, water
 
 
+def coast_for_rings(land, tol: float, small: float):
+    """5.25.17 (run 24, item 70): a coast of salt marsh (70 km of Charleston's, every creek of it) took the rings 10 GB and never ended. Past the cap
+    the coast is simplified, and islands and creeks smaller than `small` across, which no ring could be read round, are left out."""
+    import shapely
+    g = shapely.make_valid(land.simplify(tol, preserve_topology=False))
+    keep = []
+    for p in shapely.get_parts(shapely.make_valid(g)):
+        if p.geom_type == "Polygon" and p.area >= small * small:
+            keep.append(shapely.Polygon(p.exterior, [r for r in p.interiors if shapely.Polygon(r).area >= small * small]))
+        elif p.geom_type == "MultiPolygon":
+            keep += [q for q in p.geoms if q.area >= small * small]
+    return shapely.union_all(keep) if keep else g
+
+
 def water_lining(plan, frame, cfg: dict, t: dict) -> tuple[str, list[dict], list[str]]:
     """Rings in the water parallel to the coast, thinner and fainter outwards. -> (svg, findings, notes)."""
     import shapely
     from shapely import affinity
     fs, notes = [], []
-    land, water = _land_and_water(plan, frame, bool(cfg.get("lakes", True)))
+    key = (tuple(round(float(v), 3) for v in frame.visible), bool(cfg.get("lakes", True)), id(plan.basemap))
+    memo = getattr(plan, "_lining_coast", None)             # 5.25.17: a sheet is drawn several times while it is fitted; its coast is read once
+    land, water = memo[1] if memo and memo[0] == key else _land_and_water(plan, frame, key[1])
+    try:
+        plan._lining_coast = (key, (land, water))
+    except AttributeError:
+        pass
     if land is None or water is None or water.is_empty:
         return "", fs, ["water-lining: no coast in the window"]
     rings = int(cfg.get("rings", 5))
@@ -163,16 +184,24 @@ def water_lining(plan, frame, cfg: dict, t: dict) -> tuple[str, list[dict], list
     s = frame.scale
     verts = int(shapely.get_num_coordinates(land))
     tol = min(w0, w1) / 2 / s                          # simplified at half the line width
-    if rings * verts > COAST_CAP:
+    heavy = rings * verts > COAST_CAP or verts > COAST_VERTS
+    if heavy:
         tol = max(tol, 0.25 / s)
-        land = land.simplify(tol, preserve_topology=True)
+        land = coast_for_rings(land, tol, 0.4 / s)
         fs.append({"id": "MAP-STYLE-006", "severity": "INFO", "message": f"water-lining: the coast has {verts:,} vertices, so it was simplified to "
-                   f"{tol * s:.2f} mm before the {rings} rings were drawn (the cap is {COAST_CAP:,} ring vertices)"})
+                   f"{tol * s:.2f} mm before the {rings} rings were drawn (the cap is {COAST_VERTS:,} vertices)"})
     ink = t.get(cfg.get("token") or "water_line") or t["frame"]
     out = ['<g class="gm-water-lining" fill="none" stroke-linejoin="round" stroke-linecap="round">']
+    grown = land
+    if heavy:
+        water = water.simplify(tol, preserve_topology=False).buffer(0)
     for k in range(rings):
         d_mm = first + k * step
-        ring = land.buffer(d_mm / s, quad_segs=4).boundary.intersection(water)
+        if heavy:                                      # each ring from the one before it, which is already smooth
+            grown = grown.buffer((d_mm if k == 0 else step) / s, quad_segs=4).simplify(tol / 2, preserve_topology=False).buffer(0)
+        else:
+            grown = land.buffer(d_mm / s, quad_segs=4)
+        ring = grown.boundary.intersection(water)
         if ring.is_empty:
             continue
         ring = ring.simplify(tol, preserve_topology=False)

@@ -345,7 +345,27 @@ def parse_ask(text: str) -> dict:
     # string where the MapSpec takes an object (MAP-SPEC-001 BLOCK on the first draft)
     if key == "style" and isinstance(value, str):
         key = "style.look" if value.strip().lower() in STYLE_LOOKS else "style.pack"
+    if key in ("extent", "clip", "extent.bbox") and isinstance(value, str):
+        # 5.25.17 (run 24, item 71): "extent=60S | clipped at 60°S" was kept as words the MapSpec cannot hold, and the draft was the first to say so
+        box = parallel_box(value)
+        if box is None:
+            raise JobError(f"extent={value}: write the box as extent.bbox=[W,S,E,N], or the parallel a polar map stops at (extent=60S, extent=66.5N)")
+        key, value = "extent.bbox", box
+    if key == "template" and isinstance(value, str) and not value.lower().startswith("custom:"):
+        value = known_template(value)                      # 5.25.17 (run 24, issue 72-10): refused here with the list, as --template is, not at the draft
     return {"set": key, "value": value, "words": words}
+
+
+def parallel_box(text: str) -> list | None:
+    """5.25.17: "60S", "66.5 N", "south of 60°S": the lon/lat box from that parallel to its pole; four numbers: that box; else None."""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", text)
+    if len(nums) == 4:
+        return [float(n) for n in nums]
+    m = re.search(r"(\d+(?:\.\d+)?)\s*°?\s*([NS])(?:orth|outh)?\b", text, re.I)
+    if not m or len(nums) != 1 or not 0 < float(m[1]) < 90:
+        return None
+    lat = float(m[1])
+    return [-180.0, -90.0, 180.0, -lat] if m[2].upper() == "S" else [-180.0, lat, 180.0, 90.0]
 
 
 # 5.25.15 (run 22, item 64): "sheet=arch-d-portrait" is the template; it was kept as words and the map stayed on letter-landscape
@@ -840,7 +860,9 @@ def cmd_brief(a) -> int:
          f"  for: {brief['outcome']} ({brief['audience']} audience) " + ("as a web page" if web_ else f"on {brief['template']}")]
     rr = brief.get("region_resolved")
     if rr:
-        L.append(f"  region: {rr['name']} ({rr['definition']})")
+        # 5.25.17 (run 24, item 70): a brief with its own --bbox read "the town of Charleston, grown by 10 km", the frame it does not use
+        box_ = brief.get("bbox")
+        L.append(f"  region: {rr['name']} " + (f"(framed by your box, {', '.join(f'{v:g}' for v in box_)})" if box_ else f"({rr['definition']})"))
     elif a.region and not brief.get("region_note"):
         # 5.24.5 (run 13, items 37 and 39): said with geopandas installed, beside the region note that gave the real reason (the gazetteer
         # could not name the place); the packages are named only when they are missing
@@ -2433,6 +2455,10 @@ def cmd_data(a) -> int:
         if missing:
             raise JobError(f"the step did not write {', '.join(missing)}; nothing was registered")
         parents, ents_ = compose_rules.parents_of(job, ins, entry_of_cached=_entry_of_cached(job))     # 5.22.0: through lineage too
+        # 5.25.17 (run 24, item 70): --source ref.x.y names a library entry; it was printed as the source, id and all, under "as its sources"
+        if re.fullmatch(r"ref\.[a-z0-9_.-]+", str(a.source or "").strip()) and _entry(a.source.strip()):
+            ents_ = [*ents_, *([a.source.strip()] if a.source.strip() not in ents_ else [])]
+            a.source = None
         lic = merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or (a.license or "as its sources")
         if ents_ and not parents:
             parents = [{"provenance": {"source": _entry_credit(x)[0], "license": _entry_credit(x)[1]}} for x in ents_]
@@ -2898,14 +2924,17 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     notes_only = (bool(layers) and str(spec.get("intent") or "") == "terrain" and all(x.get("role") == "points" for x in layers)
                   and [n["theme"] for n in job["needs"] if n.get("status") == "chosen"] == ["elevation"])
     layers[:0] = sea_floor[:1]
-    if terrain_only and not sea_floor and (not layers or notes_only):
+    # 5.25.17 (run 24, item 71): "climbs from the ice shelves to a plateau more than 3,000 metres high" was drawn as grey relief with no heights
+    # to read, because the map had other layers too: a message about height draws the heights
+    heights = bool(terrain_only) and compose_rules.says_height(job.get("brief") or {})
+    if terrain_only and not sea_floor and (not layers or notes_only or heights):
         # 5.24.2 (run 10, item 30.11): a map of the ground alone (Hobart under the mountain) had nothing to compose ("no data yet") once its
         # elevation model became the relief; the model is drawn as the map's subject too, its heights tinted over the relief
         t0 = terrain_only[0]
         layers.insert(0, {"id": "elevation", "title": "Elevation", "role": "raster", "source": dict(t0["source"]),
                        "raster": {"ramp": "hypsometric"}, **({"provenance": t0["provenance"]} if t0.get("provenance") else {}),
                        "why": "compose: a map of the ground alone draws its elevation model as the subject, over the relief"})
-        log(job, "compose", ("points beside" if notes_only else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
+        log(job, "compose", ("points beside" if notes_only else "the message is about height:" if len(layers) > 1 else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
     # 5.24.2 (run 11, item 33.4): a swipe asked in the brief ("under a swipe") was recorded and compose wrote no webmap.compare, so the page
     # drew both layers stacked; with two data layers the first listed goes on the left and the second on the right

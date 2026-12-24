@@ -149,6 +149,7 @@
     }
     function apply(m) {
       applyLinks(m);
+      redrawCaps(m);
       cfg.layers.forEach(function (d) {
         layerIds(d.id).forEach(function (lid) {
           if (m.getLayer(lid)) m.setLayoutProperty(lid, "visibility", vis[d.id] && sideOk(m, d.id) && modeOk(lid) ? "visible" : "none");
@@ -198,6 +199,14 @@
       var need = Math.max(b[2] - b[0], (my(b[3]) - my(b[1])) * 1.8), mid = (b[0] + b[2]) / 2;
       var round = need < 300 && (mid + need / 2 > 180 || mid - need / 2 < -180);
       if (round) { var hw = Math.min(179.9, 1.5 * need); mb = [[mb[0][0], mid - hw], [mb[1][0], mid + hw]]; }
+      // 5.25.17 (run 24, item 72): MapLibre never zooms out past its limits, so on a tall phone a wide box (Oklahoma) opened zoomed in until the
+      // window's height fitted the limits, with the east of the state cut off. The limits hold the whole window at the data's fit
+      var ce_ = typeof container === "string" ? document.getElementById(container) : container, cw_ = (ce_ && ce_.clientWidth) || 0, ch_ = (ce_ && ce_.clientHeight) || 0;
+      if (cw_ > 0 && ch_ > 0 && !round) {
+        var inv = function (y) { return (2 * Math.atan(Math.exp(y * Math.PI / 180)) - Math.PI / 2) * 180 / Math.PI; };
+        var yc = (my(b[1]) + my(b[3])) / 2, room = 1.3 * Math.max((b[2] - b[0]) * ch_ / cw_, my(b[3]) - my(b[1])) / 2 * cw_ / Math.max(60, cw_ - 2 * cfg.padding);
+        mb = [[Math.max(-85, Math.min(mb[0][0], inv(yc - room))), mb[0][1]], [Math.min(85, Math.max(mb[1][0], inv(yc + room))), mb[1][1]]];
+      }
       var opts = {
         container: container, style: s, bounds: [[b[0], b[1]], [b[2], b[3]]], fitBoundsOptions: { padding: cfg.padding },
         minZoom: Math.max(0, cfg.minZoom - 1), maxZoom: cfg.maxZoom - 1, maxBounds: [[mb[0][1], mb[0][0]], [mb[1][1], mb[1][0]]],
@@ -637,7 +646,164 @@
       var u = underLayers.filter(function (x) { return x.id === lid && x.map === map; })[0];
       return u ? u.triangles() : 0;
     };
+    // ---- 5.25.17 (run 24, item 71): the pole. Web Mercator ends at 85.05 degrees, and on the globe MapLibre draws every fill out from there to
+    // the pole as a wedge, so an elevation of Antarctica showed a white disc and the Ross Ice Shelf a spike. The disc round the pole the page looks
+    // down on is drawn here from the page's own layers, in their order, on a canvas laid over the sphere.
+    var CAP_DEG = 5.0, CAP_PX = 1024, caps = [];
+    function capPole() {
+      var c = cfg.globe && cfg.globe.center;
+      return c && Math.abs(c[1]) > 45 ? (c[1] > 0 ? 1 : -1) : 0;
+    }
+    function capNeeded(pole) {
+      if (!pole) return false;
+      if (cfg.layers.some(function (d) { return d.cap; })) return true;
+      var hit = false;
+      function walk(a) {
+        if (hit) return;
+        if (typeof a[0] === "number") { var y = a[1] * pole; if (y > 85.06 && y < 89.9) hit = true; } else a.forEach(walk);
+      }
+      style.layers.forEach(function (l) {
+        var src = l.type === "fill" && l.source && style.sources[l.source];
+        if (!hit && src && src.type === "geojson" && src.data && src.data.features) src.data.features.forEach(function (f) { if (f.geometry && f.geometry.coordinates) walk(f.geometry.coordinates); });
+      });
+      return hit;
+    }
+    function capColor(v, p) {
+      if (typeof v === "string") return v;
+      if (!Array.isArray(v)) return null;
+      if (v[0] === "get") return p[v[1]] || null;
+      if (v[0] === "coalesce") { for (var i = 1; i < v.length; i++) { var c = capColor(v[i], p); if (c) return c; } return null; }
+      return capColor(v[v.length - 1], p);
+    }
+    function capLayer(m, pole) {
+      var cv = document.createElement("canvas"), pics = {}, gl_ = null, prog = null, vbo = null, tex = null, count = 0, dirty = true, H = CAP_PX / 2;
+      cv.width = cv.height = CAP_PX;
+      cfg.layers.forEach(function (d) {
+        if (!d.cap) return;
+        var im = new Image();
+        im.onload = function () { pics[d.id] = im; redraw(); };
+        im.src = d.cap;
+      });
+      function at(q) {
+        var r = (90 - q[1] * pole) / CAP_DEG * H, a = q[0] * Math.PI / 180;
+        return [H + r * Math.sin(a), H + r * Math.cos(a)];
+      }
+      function trace(x, ring, close) {
+        ring.forEach(function (q, i) {
+          if (!i) { var s0 = at(q); x.moveTo(s0[0], s0[1]); return; }
+          var b = ring[i - 1], n = Math.min(180, Math.max(1, Math.ceil(Math.abs(q[0] - b[0]) / 2)));
+          for (var k = 1; k <= n; k++) { var s1 = at([b[0] + (q[0] - b[0]) * k / n, b[1] + (q[1] - b[1]) * k / n]); x.lineTo(s1[0], s1[1]); }
+        });
+        if (close) x.closePath();
+      }
+      function near(a) { return typeof a[0] === "number" ? a[1] * pole > 90 - CAP_DEG - 1 : a.some(near); }
+      function lines(g) {
+        return g.type === "Polygon" ? g.coordinates : g.type === "MultiPolygon" ? [].concat.apply([], g.coordinates) :
+          g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+      }
+      function draw() {
+        var x = cv.getContext("2d");
+        // canvas pixels to a screen pixel at the zoom of the view, so a line here is as wide as the same line outside the disc
+        var k = H / Math.max(20, 512 / (2 * Math.PI) * Math.pow(2, m.getZoom()) / Math.cos(m.getCenter().lat * Math.PI / 180) * Math.sin(CAP_DEG * Math.PI / 180));
+        x.clearRect(0, 0, CAP_PX, CAP_PX);
+        style.layers.forEach(function (l) {
+          if (!m.getLayer(l.id) || m.getLayoutProperty(l.id, "visibility") === "none") return;
+          var z = m.getZoom();
+          if ((l.minzoom != null && z < l.minzoom) || (l.maxzoom != null && z >= l.maxzoom)) return;
+          function paint(n, dflt) { var v = m.getPaintProperty(l.id, n); return v == null ? dflt : v; }
+          function num(v, dflt) { return typeof v === "number" ? v : dflt; }
+          var src = l.source && style.sources[l.source], md = l.metadata || {}, flt = JSON.stringify(l.filter || "");
+          x.setLineDash([]);
+          if (l.type === "background") {
+            var bg = capColor(paint("background-color"), {});
+            if (bg) { x.globalAlpha = num(paint("background-opacity"), 1); x.fillStyle = bg; x.fillRect(0, 0, CAP_PX, CAP_PX); }
+          } else if (l.type === "raster" && pics[md["gm:layer"]]) {
+            x.globalAlpha = num(paint("raster-opacity"), 1);
+            x.drawImage(pics[md["gm:layer"]], 0, 0, CAP_PX, CAP_PX);
+          } else if ((l.type === "fill" || l.type === "line") && src && src.type === "geojson" && src.data && src.data.features) {
+            src.data.features.forEach(function (f) {
+              var g = f.geometry, p = f.properties || {};
+              if (!g || !g.coordinates || !g.coordinates.length || !near(g.coordinates)) return;
+              if (l.type === "fill") {
+                if (!/Polygon/.test(g.type)) return;
+                if (flt.indexOf('"_o"') >= 0 && (flt.indexOf('["!",["has","_o"]]') >= 0) === (p._o != null)) return;
+                var c = capColor(paint("fill-color"), p);
+                if (!c) return;
+                x.globalAlpha = num(paint("fill-opacity"), 1); x.fillStyle = c;
+                x.beginPath(); lines(g).forEach(function (r) { trace(x, r, true); }); x.fill("evenodd");
+              } else {
+                if (p._pc === 1 && flt.indexOf('"_pc"') >= 0) return;
+                var lc = capColor(paint("line-color"), p), w = num(paint("line-width"), p._w || 1);
+                if (!lc) return;
+                x.globalAlpha = num(paint("line-opacity"), 1); x.strokeStyle = lc; x.lineWidth = w * k;
+                if (paint("line-dasharray")) x.setLineDash([3 * w * k, 2 * w * k]);
+                x.beginPath(); lines(g).forEach(function (r) { trace(x, r, false); }); x.stroke();
+              }
+            });
+          }
+        });
+        x.globalAlpha = 1;
+      }
+      function redraw() { dirty = true; m.triggerRepaint(); }
+      var VS = "uniform mat4 u_m; uniform vec4 u_c; attribute vec3 a_pos; attribute vec2 a_uv; varying vec2 v_uv; varying float v_d;" +
+        " void main(){ gl_Position = u_m * vec4(a_pos, 1.0); gl_Position.z = 0.0; v_uv = a_uv; v_d = dot(a_pos, u_c.xyz) + u_c.w; }";
+      var FS = "precision mediump float; uniform sampler2D u_t; varying vec2 v_uv; varying float v_d;" +
+        " void main(){ if (v_d < 0.0) discard; gl_FragColor = texture2D(u_t, v_uv); }";
+      m.on("zoomend", redraw);
+      return {
+        map: m, redraw: redraw,
+        layer: {
+          id: "gm-pole", type: "custom", renderingMode: "2d",
+          onAdd: function (map_, gl) {
+            gl_ = gl;
+            function sh(type, src) { var o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); return o; }
+            prog = gl.createProgram();
+            gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+            var v = [], R = 8, S = 96, D = Math.PI / 180;
+            function pt(i, j) {
+              var c = i / R * (CAP_DEG - 0.04), a = j / S * 2 * Math.PI, sn = Math.sin(c * D), r = c / CAP_DEG / 2;
+              v.push(Math.sin(a) * sn, pole * Math.cos(c * D), Math.cos(a) * sn, 0.5 + r * Math.sin(a), 0.5 + r * Math.cos(a));
+            }
+            for (var i = 0; i < R; i++) for (var j = 0; j < S; j++) { pt(i, j); pt(i + 1, j); pt(i + 1, j + 1); pt(i, j); pt(i + 1, j + 1); pt(i, j + 1); }
+            count = v.length / 5;
+            vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+            tex = gl.createTexture();
+          },
+          render: function (gl, args) {
+            var pd = args && args.defaultProjectionData;
+            if (!pd || !(pd.projectionTransition > 0.99)) return;                     // the flat map has no pole
+            gl.useProgram(prog);
+            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+            if (dirty) {
+              dirty = false; draw();
+              gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+              gl.generateMipmap(gl.TEXTURE_2D);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            }
+            gl.uniform1i(gl.getUniformLocation(prog, "u_t"), 0);
+            gl.uniformMatrix4fv(gl.getUniformLocation(prog, "u_m"), false, new Float32Array(pd.mainMatrix));
+            gl.uniform4fv(gl.getUniformLocation(prog, "u_c"), new Float32Array(pd.clippingPlane));
+            gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+            var a0 = gl.getAttribLocation(prog, "a_pos"), a1 = gl.getAttribLocation(prog, "a_uv");
+            gl.enableVertexAttribArray(a0); gl.vertexAttribPointer(a0, 3, gl.FLOAT, false, 20, 0);
+            gl.enableVertexAttribArray(a1); gl.vertexAttribPointer(a1, 2, gl.FLOAT, false, 20, 12);
+            gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            gl.drawArrays(gl.TRIANGLES, 0, count);
+            window.__gmPoleFrames = (window.__gmPoleFrames || 0) + 1;
+          }
+        }
+      };
+    }
+    function redrawCaps(m) { caps.forEach(function (c) { if (!m || c.map === m) c.redraw(); }); }
     function addLinkLayers(m) {
+      var pole = capPole();
+      if (capNeeded(pole)) {
+        var pc = capLayer(m, pole), top = style.layers.filter(function (l) { return l.type === "symbol" && m.getLayer(l.id); })[0];
+        caps.push(pc);
+        m.addLayer(pc.layer, top ? top.id : undefined);
+      }
       Object.keys(U3).forEach(function (lid) {
         var ul = underLayer(m, lid, U3[lid]);
         var before = style.layers.filter(function (l) { return l.type === "symbol" && m.getLayer(l.id); })[0];
@@ -742,7 +908,7 @@
         // two steps) until the data fills about 60% of the map's height, on the box's centre
         if (cw < 640) {
           var p0 = map.project([b[0], b[3]]), p1 = map.project([b[2], b[1]]), room = (cv.clientHeight || 600) - kr - pk - 2 * pd, dh = Math.abs(p1.y - p0.y);
-          var most = Math.log2(1.2 * cw / Math.max(1, Math.abs(p1.x - p0.x)));       // 5.25.15: at most a sixth of the width leaves the view
+          var most = Math.log2(0.98 * cw / Math.max(1, Math.abs(p1.x - p0.x)));      // 5.25.17 (run 24, item 72): the data stays in the width (Tulsa left it)
           if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0)
             map.jumpTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)) });
         }
@@ -875,6 +1041,7 @@
           maps.forEach(function (m) { if (m.getLayer(l.id)) m.setPaintProperty(l.id, prop, v); });
         });
       });
+      redrawCaps();
     };
     // 2.0.0: a story chapter's highlight. Each layer a chapter can highlight is drawn in two passes (webmap_maplibre.highlight_passes): the
     // rest, faded, and the features that stand out. A chapter that highlights the layer swaps both passes' test from the map's own (_hl) to

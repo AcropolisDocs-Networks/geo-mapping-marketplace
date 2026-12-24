@@ -178,6 +178,8 @@ def page_findings(plan, view_ll, already: set | None = None) -> list[dict]:
         box = (float(np.min(np.asarray(px)[ok])), float(np.min(np.asarray(py)[ok])), float(np.max(np.asarray(px)[ok])), float(np.max(np.asarray(py)[ok])))
     except Exception:  # noqa: BLE001 - a view the map's CRS cannot take is not measured
         return []
+    if getattr(plan, "polar_cap", None):
+        return []                                          # 5.25.17: a round map past a parallel; the square box round it always has bare corners
     pics = [(b.get("layer_id") or "relief", "relief", b.get("image") or {}) for b in plan.basemap if b.get("kind") == "hillshade"]
     if pics and opaque_cover(plan, box) >= COVERED_SHARE:
         # 5.25.11 (run 17, item 49 issue q): an opaque data raster over the whole view hides the relief, so a relief that stops short of the

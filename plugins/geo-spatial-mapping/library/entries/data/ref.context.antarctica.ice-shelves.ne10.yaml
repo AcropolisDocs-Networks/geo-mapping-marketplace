@@ -1,0 +1,42 @@
+id: ref.context.antarctica.ice-shelves.ne10
+type: context
+rev: 1
+status: active
+title: 'Antarctic ice shelves, 10m (Natural Earth)'
+summary: 'The floating ice shelves and glacier tongues round Antarctica as polygons, 30 of them named (Ross, Ronne, Filchner, Amery, Larsen).'
+tags:
+  geography: [aq]
+  level: [place]
+  domain: [general]
+  use_for: [context-basemap, label-reference, atlas]
+  avoid_for: [engineering-grade, legal-boundary, site-precision]
+  scale: [world, national, regional]
+  detail: [generalized]
+  audience: [any]
+  confidentiality: [public]
+  freshness: [static]
+  tier: [T1, T2]
+  license_class: [public-domain]
+  quality: [community]
+use_when: ['A map of Antarctica shows where the ice floats, as ground or as the subject.']
+avoid_when: ['A calving front or grounding line of a given year is measured: the outlines are cartographic and undated, and Larsen B, which broke up in 2002, is still among them.']
+crs: EPSG:4326
+delivery:
+  mode: fetch
+  format: Shapefile (zip)
+  geometry: polygon
+  size_mb: 0.16
+  features: 159
+  columns: [recnum, featurecla, name, scalerank, min_zoom]
+source: {publisher: Natural Earth, product: 'Antarctic ice shelves, 10m', url: 'https://naciscdn.org/naturalearth/10m/physical/ne_10m_antarctic_ice_shelves_polys.zip',
+  file_sha256: 1d421d2487e2721a6e0aee8187e008c9bd8f0adbf4a5297b8503f7bf3c30b04d}
+url_verified_on: '2026-12-24'
+vintage: {current: Natural Earth 5.1.1, cadence: static}
+license: {class: public-domain, attribution_text: Made with Natural Earth., redistribute_ok: true, commercial_ok: true, bulk_ok: true}
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-24'
+  verify_by: '2027-12-24'
+  check: {kind: feature_count_and_hash, features: 159, against: the source archive's SHA-256 above}
+  changelog:
+  - {rev: 1, date: '2026-12-24', note: 'New (5.25.17, run 24 item 71). Fetched and read from the build workspace on 2026-12-24: 159 features, 163,651 bytes.'}

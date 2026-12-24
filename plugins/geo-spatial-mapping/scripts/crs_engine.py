@@ -151,7 +151,7 @@ def coordinate_problems(gdf) -> list[dict]:
             else:
                 out.append({"code": "out_of_range", "severity": "BLOCK",
                             "message": f"latitude runs {miny:.4g} to {maxy:.4g}; valid latitudes are -90 to 90"})
-        elif abs(minx) > 180.0001 or abs(maxx) > 180.0001:
+        elif abs(minx) > 180.01 or abs(maxx) > 180.01:      # 5.25.17 (run 24, item 71): a hair past 180, as Natural Earth writes its polar circles
             if max(abs(minx), abs(maxx)) <= 360:
                 out.append({"code": "out_of_range", "severity": "WARN",
                             "message": f"longitude runs {minx:.4g} to {maxx:.4g}; this looks like a 0 to 360 convention. Shift to -180 to 180"})
@@ -583,6 +583,21 @@ def pole_ring_lines(g):
             seg.append(tuple(b))
         if len(seg) >= 2:
             lines.append(shapely.LineString(seg))
+    # 5.25.17 (run 24, item 71): Natural Earth closes the Antarctic ice along 180 and round the pole; that slit was drawn as a line to the pole
+    kept = []
+    for ln in lines:
+        xy = np.asarray(ln.coords)[:, :2]
+        p, q = np.abs(xy[:-1]), np.abs(xy[1:])
+        ok = ~(((p[:, 0] >= 179.999) & (q[:, 0] >= 179.999)) | ((p[:, 1] >= 89.99) & (q[:, 1] >= 89.99)))
+        i = 0
+        while i < len(ok):
+            j = i
+            while j < len(ok) and ok[j]:
+                j += 1
+            if j > i:
+                kept.append(shapely.LineString(xy[i:j + 1]))
+            i = j + 1
+    lines = kept or lines
     return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
 
 
@@ -648,7 +663,12 @@ def close_pole_rings(gdf):
             if holes:                                       # all at once: one difference per island took minutes on a world layer
                 q = shapely.difference(q, shapely.union_all([h if h.is_valid else shapely.make_valid(h) for h in holes]))
             parts.append(q)
-        return shapely.union_all(parts) if changed else g
+        if not changed:
+            return g
+        try:
+            return shapely.union_all(parts)
+        except shapely.errors.GEOSException:                # 5.25.17 (run 24, item 71): 180 islands repaired one by one, a hair out of true
+            return shapely.union_all([shapely.make_valid(p) for p in parts], grid_size=1e-9)
 
     geoms = [fix(g) for g in gdf.geometry.values]
     out = gdf.copy()

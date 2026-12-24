@@ -639,7 +639,8 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             syms.append({"id": f"{lid}--sym", "type": "symbol", "source": lsrc, **lsl, "metadata": _meta(lid, "label"),
                          "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
                          "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter Regular"], "text-size": 12,
-                                    "symbol-placement": "point", "text-padding": 2, "text-optional": True},
+                                    "symbol-placement": "point", "text-padding": 2, "text-optional": True,
+                                    "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]},
                          # 5.25.15 (run 22, item 66): the light ink on a dark class (`_ink`, webmap.label_inks)
                          "paint": {"text-color": ["case", ["has", "_ink"], t["background"], t["label"]],
                                    "text-halo-color": ["case", ["has", "_ink"], t["label"], t["land"]], "text-halo-width": 1.5}})
@@ -1018,8 +1019,9 @@ def bundled_layers(bdefs: list[dict], detail_zoom: int) -> list[dict]:
         st = b["style"]
         # 1.14.0: the fills keep their strength past the detail zoom and only the outlines fade. A faded land fill let the
         # page's water colour through, so land read as water. Detailed ground (b["detail"]) never fades.
-        out.append({"id": f"{b['id']}--fill", "type": "fill", "source": b["id"], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
-                    "metadata": _meta("bundled", "bundled")})
+        if not b.get("lines"):
+            out.append({"id": f"{b['id']}--fill", "type": "fill", "source": b["id"], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
+                        "metadata": _meta("bundled", "bundled")})
         if st.get("weight", 0) > 0:
             out.append({"id": f"{b['id']}--line", "type": "line", "source": b["id"],
                         "paint": {"line-color": st["color"], "line-width": st["weight"], "line-opacity": 1 if b.get("detail") else fade},
@@ -1035,7 +1037,9 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
     sources: dict = {}
     layers: list[dict] = [{"id": "gm-water", "type": "background", "paint": {"background-color": t["water"]}, "metadata": _meta("bundled", "bundled")}]
     for b in bdefs:
-        sources[b["id"]] = {"type": "geojson", "data": {"gm": b["id"]}, "attribution": "", "maxzoom": 12, "tolerance": 0.6}
+        # 5.25.17 (run 24, item 70): MapLibre's own simplifying crossed a marsh coast with itself, and a wedge of James Island was drawn as water; the
+        # ground is generalized for the page already (GROUND_PAGE_MAX_KB), so it is drawn as it is
+        sources[b["id"]] = {"type": "geojson", "data": {"gm": b["id"]}, "attribution": "", "maxzoom": 12, "tolerance": 0}
     layers += bundled_layers(bdefs, detail_zoom)
     first = base_defs[0]["id"] if base_defs else "bundled"
     for b in base_defs:
@@ -1089,7 +1093,9 @@ def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: li
             sl = tl["source_layer"]
         else:
             sid = f"data-{d['id']}"
-            src = {"type": "geojson", "data": {"gm": d["id"]}, "attribution": "", "tolerance": 0.3}
+            # 5.25.17 (run 24, item 71): simplified by MapLibre, an ocean of 15,000 points and 182 islands crossed itself at one zoom and covered East
+            # Antarctica; a polygon layer is drawn as the page carries it (it was simplified for the page already)
+            src = {"type": "geojson", "data": {"gm": d["id"]}, "attribution": "", "tolerance": 0 if d["kind"] == "polygon" else 0.3}
             if clusters.get(d["id"]) and clusters[d["id"]].get("geojson"):
                 # 1.12.0: a layer on the time slider: its clusters are a small collection of their own, one set per period and zoom
                 sources[f"pc-{d['id']}"] = {"type": "geojson", "data": {"gm": clusters[d["id"]]["geojson"]}, "attribution": ""}

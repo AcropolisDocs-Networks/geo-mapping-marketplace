@@ -73,6 +73,10 @@ def prefetch(plan0, windows_ll: list, px_across: list[int], *, fetch=None) -> di
     out = {"terrain": None, "findings": [], "notes": [], "record": None}
     if not windows_ll or not relief_on(plan0):
         return out
+    if getattr(plan0, "polar_cap", None):
+        # 5.25.17 (run 24, item 71): a lon/lat union cannot hold a pole, and a round map's renders read the polar source for their own windows
+        out["notes"].append("tour relief: a round polar map; every render reads the polar elevation for its own window, from the cache after the first")
+        return out
     cfg = mr_.terrain_config(plan0.spec or {})
     src = cfg["source"]
     if src not in tf.SOURCE_NAMES:

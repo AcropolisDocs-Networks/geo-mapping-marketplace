@@ -1,6 +1,6 @@
 id: ref.statistic.us.storm-events.noaa
 type: statistic
-rev: 2
+rev: 3
 status: active
 title: NOAA Storm Events Database (bulk CSV)
 summary: Every recorded storm event since 1950 (type, begin and end points, damage, injuries) as one gzipped CSV per year from NCEI, for program-risk and
@@ -63,14 +63,18 @@ delivery:
   geometry_columns:
     lon: BEGIN_LON
     lat: BEGIN_LAT
+  years:
+    listing: https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/
+    file: StormEvents_details-ftp_v1\.0_d(?P<year>\d{4})_c(?P<made>\d{8})\.csv\.gz
+    first: 1950
   features: 72360
   size_mb: 12.0
   note: 'ref_fetch.py fetch ref.statistic.us.storm-events.noaa downloads the 2025 details file StormEvents_details-ftp_v1.0_d2025_c20260819.csv.gz
     (12.6 MB, hash-checked, 72,360 events, 51 columns), decompresses it and caches the events as points at BEGIN_LON/BEGIN_LAT; the 28,443 zone and
     county events without coordinates are kept as rows without geometry, for the county-zone count by STATE_FIPS + CZ_FIPS. NCEI replaces a year''s
-    file under a new creation date when it revises it, so this address answers 404 after a revision: ref-library verify reports it and the entry is
-    refreshed to the new name. Other years (the directory https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/ lists them) are supplied by
-    the person and read with ref_fetch.py read ref.statistic.us.storm-events.noaa FILE.'
+    file under a new creation date when it revises it; the fetch then finds the year''s new file in the directory. Many years in one layer:
+    ref_fetch.py fetch ref.statistic.us.storm-events.noaa --years 1996-2025 --where EVENT_TYPE=Tornado --where STATE=OKLAHOMA, or in a MapSpec
+    source.variant: ''1996-2025;EVENT_TYPE=Tornado;STATE=OKLAHOMA'' (one download a year, the rows that match kept).'
   columns:
   - EPISODE_ID
   - EVENT_ID
@@ -125,3 +129,7 @@ maintenance:
     note: 'Fetch: ref_fetch reads gzip and declared coordinate columns (M13 integration). The 2025 details file (d2025_c20260819) downloaded on 2026-11-05:
       12,585,209 bytes, 72,360 events, SHA-256 recorded; 43,917 carry BEGIN_LAT/BEGIN_LON. The check now asks for that file, so a revision under a new
       name shows up as a failed check.'
+  - rev: 3
+    date: '2026-12-24'
+    note: 'Many years in one fetch (delivery.years, 5.25.17): the directory listing gives each year''s file, rows are filtered as they are read, and a
+      revised 2025 file is found by its year. Checked on 2026-12-24: 30 files, 1996 to 2025, 14,103 tornado rows in seven states.'

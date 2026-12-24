@@ -181,7 +181,12 @@ def names_layer(plan, px: tuple[int, int]):
     _b, names_svg, names = va.split_names(svg)
     if not names:
         return None
-    im = Image.open(io.BytesIO(mx.rasterize(mx.to_pdf_bytes(names_svg, "names"), float(dpi), names_svg, alpha=True))).convert("RGBA")
+    # 5.25.17 (run 24, item 72): drawn at twice the size and brought down: at a frame's own dpi pdfium cut the left edge off some first letters
+    # (the C of COLORADO, the D of Denton), which four readers of the tornado video saw
+    k = 2 if 2 * float(dpi) <= mx.MAX_DPI and 2 * px[0] <= 8192 else 1
+    im = Image.open(io.BytesIO(mx.rasterize(mx.to_pdf_bytes(names_svg, "names"), k * float(dpi), names_svg, alpha=True))).convert("RGBA")
+    if k > 1:
+        im = im.convert("RGBa").resize((round(im.width / k), round(im.height / k)), Image.LANCZOS).convert("RGBA")
     if abs(im.width - px[0]) > 2:                        # drawn at the 72 dpi floor: scaled to the frame's pixels, as the base was
         im = im.resize((px[0], round(im.height * px[0] / im.width)), Image.LANCZOS)
     out = Image.new("RGBA", tuple(px), (0, 0, 0, 0))
@@ -414,7 +419,8 @@ def base_dpi(dpi: float, scale: float) -> int:
 
 
 def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand: str | None, scale: float = 1.0, also: tuple = (),
-               reveal: dict | None = None, legend_off: bool = False, highlight: str | None = None):
+               reveal: dict | None = None, legend_off: bool = False, highlight: str | None = None, by_period: bool = False,
+               keep_clear: list | None = None, heat_note: str | None = None):
     """The map without the event layer (keyed in the legend only), at the size's template and dpi. `also`: more layers keyed in the legend
     only (1.16.0: a timeline's feature layer, drawn by the overlay). -> (RGB image, report, plan, events frame or None, colour, dpi, {id: plan})."""
     gc.ledger_start_lazy("events_anim.build_base")      # 3.4.0 (F-3): a session's own script that imports this leaves a ledger line
@@ -470,7 +476,15 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
                 raise EventsError(f"the timeline's layer '{lid}' must be a layer that the map draws (polygons, lines or points)")
             extra[lid] = lp
         lay.setdefault("legend", {})["only"] = True
+        if by_period and lid == layer:
+            lay["legend"]["include"] = False               # 5.25.17 (run 24, item 72): a period video draws no dot, so the key names none
     spec["template"] = cfg["template"]
+    if heat_note:                                        # 5.25.17 (run 24, item 72): a graded read marked down a smoothed surface that never said so
+        dc_ = (spec.setdefault("elements", {}).get("disclaimer") or {})
+        if dc_.get("on") is not False and not dc_.get("text"):
+            spec["elements"]["disclaimer"] = {**dc_, "on": True, "text": heat_note}
+    if keep_clear:                                       # 5.25.17 (run 24, item 72): no name under the counter and the captions
+        spec.setdefault("elements", {})["keep_clear"] = {"rects_mm": [[round(float(v), 2) for v in q] for q in keep_clear]}
     if legend_off:                                       # 5.6.0 (Q-07): the same map without its key, under the key set back
         spec.setdefault("elements", {})["legend"] = {**((spec.get("elements") or {}).get("legend") or {}), "on": False}
     # 2.1.0: the dpi is a whole number of at least 72. 2.0 passed 108.0 x scale, a decimal the MapSpec refuses, and the
@@ -482,7 +496,7 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     tmp = spec_path.parent / f".{spec_path.stem}.events-base.yaml"          # beside the MapSpec, so its relative data paths still resolve
     tmp.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
     try:
-        res = bm.build(str(tmp), str(work / ("base-nolegend" if legend_off else "base")), ["png"], brand=brand or spec.get("brand"), keep=True)
+        res = bm.build(str(tmp), str(work / ("base-nolegend" if legend_off else "base-clear" if keep_clear else "base")), ["png"], brand=brand or spec.get("brand"), keep=True)
     except mp.PlanError as ex:
         raise EventsError(f"the map cannot be built: {str(ex).splitlines()[0]}") from None
     finally:
@@ -573,8 +587,12 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     work = Path(tempfile.mkdtemp(prefix="gm-events-"))
     vcfg, fcfg = tl.get("values"), tl.get("flow")
     also = tuple(dict.fromkeys(([feats["layer"]] if feats else []) + ([vcfg["layer"]] if vcfg else []) + ([fcfg["layer"]] if fcfg else [])))
+    heat_note = None
+    if trail == "settle" or periods:
+        km = f" over about {float(bandwidth) / 1000:,.3g} km ({float(bandwidth) / 1609.344:,.2g} miles)" if bandwidth else ""
+        heat_note = f"The shading is a density surface, smoothed{km} from the points; it is not a value for each area."
     base, report, plan, gdf, layer_colour, dpi, extra = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg,
-                                                                   highlight=highlight)
+                                                                   highlight=highlight, by_period=bool(periods), heat_note=heat_note)
     n = int(frames or max(2, round(duration * fps)))
     intro_f = min(n - 2, round(intro * fps))
     win = report["map_window"]
@@ -582,7 +600,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     if (tl.get("legend") or {}).get("reduce") and ((report.get("overlays") or {}).get("legend") or {}).get("rect_mm"):
         try:
             bare, rep_b = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, legend_off=True,
-                                        highlight=highlight)[:2]
+                                        highlight=highlight, by_period=bool(periods), heat_note=heat_note)[:2]
         except EventsError:
             bare, rep_b = None, None
         if bare is not None and (rep_b or {}).get("map_window", {}).get("rect_mm") == win.get("rect_mm"):
@@ -694,12 +712,17 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         counter = "{period}: {n} events"
     chart = tl.get("chart")
     if chart and heat and heat.get("periods"):          # rows with no start become the periods' own, in order
-        for r_, p_ in zip(chart["rows"], heat["periods"]):
-            if r_["start"] is None:
-                r_["start"] = p_["start"]
+        for i_, (r_, p_) in enumerate(zip(chart["rows"], heat["periods"])):
+            if r_["start"] is None:                      # 5.25.17 (run 24, item 72): with the counter, at the middle of the cross-fade
+                r_["start"] = p_["start"] + (heat["fade"] / 2 if i_ else 0.0)
+        chart["_key_ends"] = heat_key_ends(heat, plan, win, ppm)
+        chart["_key_title"] = "Shading: reports near each place" if "report" in str(chart.get("title") or "").lower() else "Shading: density on the map"
+        chart["_busy"] = ha.busy_heat(heat["grids"], base.size, heat["field"].peak)
     chart_rect = None
     frame_px = [v * ppm for v in win["rect_mm"]]
     chart_avoid = frame_avoid(report, ppm, base.size, tl)
+    if counter and (events or heat):                       # 5.25.17 (run 24, item 72): the running count at the lower left, which the panel covered
+        chart_avoid.append([at[0], at[1] - font.size * 0.3, at[0] + font.size * 0.62 * 26, at[1] + font.size * 1.5])
     if tl["story"] and mo and mo.get("flow") is not None:
         tl["story_course"] = mo["flow"].boxes_px(base.size[1] * FLOW_CLEAR)
     if chart and mo and mo.get("flow") is not None:        # 5.25.16 (run 23, item 69): the profile's panel hid the section where it crossed the trench
@@ -710,6 +733,28 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         tl["poster"] = "preview"                     # 5.5.0 (MEDIUM-3): a flow video opens on the route drawn faint, not on its end state
     if tl.get("poster") == "preview":
         _preview_poster(base, mo, plan, fdir, tl, font_tl, report, ppm)
+    if heat and heat.get("periods"):
+        findings += story_period_findings(tl["story"], heat["periods"], heat["fade"])
+    if small_base is None and not mo and (tl["story"] or (counter and (events or heat))):
+        # 5.25.17 (run 24, item 72): the counter and the captions half covered place names, whose ends showed as stray letters; the base map is
+        # drawn again with no name in those boxes
+        boxes = [[at[0] - 4, at[1] - 4, at[0] + counter_width(counter, font, events, heat, date_text) + 4, at[1] + font.size * 1.3]] if counter and (events or heat) else []
+        probe_rect = None
+        if chart:
+            _im, probe_rect = ha.paint_chart(base, 0.0, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=None, frame=frame_px)
+        for b_ in tl["story"]:
+            _im, pl_ = tlm.paint(base, (b_["start"] + min(b_["end"] if b_["end"] is not None else n / fps, n / fps)) / 2, tl, t, font_path=font_tl, logo=None, bottom_px=bottom_px,
+                                 top_px=round(win["rect_mm"][1] * ppm), avoid=avoid + ([probe_rect] if probe_rect else []), frame_px=frame_px)
+            if pl_.get("story_box"):
+                boxes.append(pl_["story_box"])
+        if probe_rect:
+            boxes.append(list(probe_rect))
+        clear = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, highlight=highlight, by_period=bool(periods), heat_note=heat_note,
+                           keep_clear=[[v / ppm for v in q] for q in boxes])
+        if (clear[1].get("map_window") or {}).get("extent") == win.get("extent") and clear[1]["map_window"].get("rect_mm") == win.get("rect_mm"):
+            base, report = clear[0], clear[1]
+            plan._base_svg = clear[2]._base_svg
+            names_top = names_layer(plan, base.size) if events else None
     # 5.22.0 (run day 8, item 23): 1,065 of 1,125 frames were lost at the shell's limit and the next run began again. The frames drawn from
     # the same map, events and options are kept and only the missing ones are drawn
     key = resume_key(base, small_base, events, {"n": n, "fps": fps, "intro_f": intro_f, "counter": counter, "highlight": highlight, "trail": trail,
@@ -736,7 +781,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             b = _motion_frame(mo_small if (mo_small is not None and tlm.legend_mix(tl, tk) >= 0.5) else mo, b, tk, plan.tokens, face_b)
         fields = None
         if heat:
-            b, shown, fields = _heat_frame(ha, heat, b, k, fps, events)
+            b, shown, fields = _heat_frame(ha, heat, b, k, fps, events, names_top)
         else:
             shown = events
         im = draw_frame(b, shown, k, fps, r_px=r_px, colours=colours, counter=counter, font=font, date_text=date_text, at=at,
@@ -1102,6 +1147,9 @@ def _heat_setup(ha, plan, gdf, events, win, ppm, size, tokens, *, trail, periods
             bw = max(50.0, w_m / 50.0)
         sig = ha.sigma_px(bw, win, ppm, geographic)
         mask = ha.land_mask(plan, win, ppm, size)
+        own = ha.region_mask(plan, win, ppm, size, np.column_stack([gdf.geometry.x, gdf.geometry.y]) if len(gdf) and (gdf.geom_type == "Point").all() else None)
+        if own is not None:
+            mask = own if mask is None else mask * own
         f = ha.Field([e["px"] for e in events], size, sig, tokens, mask=mask)
         out = {"field": f, "sigma_px": round(sig, 2), "masked": mask is not None, "bandwidth_m": round(bw, 1)}
         if periods:
@@ -1123,7 +1171,68 @@ def _heat_setup(ha, plan, gdf, events, win, ppm, size, tokens, *, trail, periods
         raise EventsError(f"heat: {ex}") from None
 
 
-def _heat_frame(ha, heat, base, k, fps, events):
+def heat_key_ends(heat: dict, plan, win: dict, ppm: float) -> tuple[str, str] | None:
+    """5.25.17 (run 24, item 72): the heat key's two ends as numbers ("0", "12 per 1,000 sq mi") in place of Fewer and More: the peak of the
+    smoothed count over the ground area of one grid cell, measured on the ellipsoid at the map's centre. None when it cannot be measured."""
+    try:
+        import heat_anim as ha
+        from pyproj import Geod, Transformer
+        ex, rc = win["extent"], win["rect_mm"]
+        u = (ex[2] - ex[0]) / ((rc[2] - rc[0]) * ppm) * ha.CELL_PX
+        cx, cy, k = (ex[0] + ex[2]) / 2, (ex[1] + ex[3]) / 2, 5
+        t = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
+        xs, ys = t.transform([cx - k * u, cx + k * u, cx + k * u, cx - k * u], [cy - k * u, cy - k * u, cy + k * u, cy + k * u])
+        km2 = abs(Geod(ellps="WGS84").polygon_area_perimeter(xs, ys)[0]) / 1e6 / (2 * k) ** 2
+        import scalebar
+        asked = str(((plan.spec.get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")
+        metric = (scalebar.units_auto(plan.crs, ex)[0] if asked == "auto" else asked) in ("km", "metric", "m")
+        per_unit = heat["field"].peak / (km2 if metric else km2 / 2.589988110336)
+        per = next((p for p in (1, 10, 100, 1000, 10000, 100000) if per_unit * p >= 3), None)
+        if per is None or not np.isfinite(per_unit):
+            return None
+        v = per_unit * per
+        return "0", f"{v:,.0f} per {f'{per:,} ' if per > 1 else ''}{'km²' if metric else 'sq mi'}"
+    except Exception:  # noqa: BLE001 - the words Fewer and More stay
+        return None
+
+
+def counter_width(counter: str, font, events, heat, date_text) -> float:
+    """The widest the running counter gets, in pixels."""
+    if heat and heat.get("periods"):
+        texts = [(str(p["value"]), f"{n:,}") for p, n in zip(heat["periods"], heat["counts"])]
+    else:
+        texts = [("", f"{len(events):,}")]
+    dates = {str(date_text(e["t"])) for e in (events[:1] + events[-1:]) if e.get("t") is not None} or {""}
+    out = 0.0
+    for p, n in texts:
+        for d in dates:
+            words = str(counter)
+            for k_, v_ in (("{period}", p), ("{n}", n), ("{date}", d)):
+                words = words.replace(k_, v_)
+            out = max(out, font.getlength(words))
+    return out
+
+
+def story_period_findings(story: list, periods: list, fade: float) -> list[dict]:
+    """5.25.17 (run 24, item 72): a caption about May that stays up over June. A story line that names periods of the video is on screen while
+    those periods are, within a cross-fade; else MAP-OUT-013 WARN with the seconds they are shown."""
+    import re
+    out = []
+    for r in story or []:
+        line = str(r.get("line") or "")
+        # "May" the month and "may" the verb: a period's name is matched as it is written, not inside another word
+        on = [p for p in periods if re.search(rf"(?<!\w){re.escape(str(p['value']))}(?!\w)", line)]
+        if not on:
+            continue
+        a, b = min(p["start"] for p in on), max(p["end"] for p in on)
+        if float(r["start"]) < a - fade - 0.05 and on[0] is not periods[0] or float(r["end"] if r["end"] is not None else periods[-1]["end"]) > b + fade + 0.05:
+            out.append({"id": "MAP-OUT-013", "severity": "WARN", "detail": {"line": line, "shown": [r["start"], r["end"]], "periods": [a, b]},
+                        "message": f"the caption '{line}' is on screen from {float(r['start']):g} s" + (f" to {float(r['end']):g} s" if r["end"] is not None else "") + f", but the periods it names are "
+                                   f"shown from {a:.1f} to {b:.1f} s; set its start and end inside them"})
+    return out
+
+
+def _heat_frame(ha, heat, base, k, fps, events, names=None):
     """The base with the heat at frame k. -> (image, the events to draw over it, the counter's fields)."""
     f = heat["field"]
     im = base.convert("RGBA")
@@ -1131,6 +1240,8 @@ def _heat_frame(ha, heat, base, k, fps, events):
         i, j, b = ha.period_at(heat["periods"], k / fps, heat["fade"])
         z = heat["grids"][i] * (1 - b) + heat["grids"][j] * b
         im.alpha_composite(f.image(z))
+        if names is not None:                              # 5.25.17 (run 24, item 72): the place names stay over the heat, with their halo
+            im.alpha_composite(names)
         cur = j if b >= 0.5 else i
         p = heat["periods"][cur]
         return im.convert("RGB"), [], {"period": str(p["value"]), "n": f"{heat['counts'][cur]:,}"}
@@ -1141,6 +1252,8 @@ def _heat_frame(ha, heat, base, k, fps, events):
         heat["cache"] = (shown, cimg)
     if cimg is not None:
         im.alpha_composite(cimg)
+        if names is not None:
+            im.alpha_composite(names)
     return im.convert("RGB"), events, None
 
 

@@ -80,9 +80,9 @@
 
   // 5.24.2 (run day 10, item 28): a number in a popup read 135031.99999999 or 6880000; it is grouped in thousands, with at most two
   // decimals (one when it is over 100), in the page's own locale. A year-like or code-like whole number (2024, 04013) is left as it is.
-  function fmtValue(v) {
+  function fmtValue(v, plain) {
     if (typeof v !== "number" || !isFinite(v)) return String(v);
-    if (Number.isInteger(v) && v >= 1000 && v <= 2100) return String(v);
+    if (!plain && Number.isInteger(v) && v >= 1000 && v <= 2100) return String(v);
     var dp = Math.abs(v) >= 100 ? (Number.isInteger(v) ? 0 : 1) : 2;
     try { return v.toLocaleString(cfg.locale || undefined, { maximumFractionDigits: dp }); } catch (e) { return String(Math.round(v * 100) / 100); }
   }
@@ -101,7 +101,7 @@
     (def.popup.fields || []).forEach(function (f) {
       if (f === def.popup.title || p[f] == null) return;
       var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
-      var dd = document.createElement("dd"); dd.textContent = fmtValue(p[f]);
+      var dd = document.createElement("dd"); dd.textContent = fmtValue(p[f], (def.popup.numbers || []).indexOf(f) >= 0);   // 5.25.17: 1290 square miles is 1,290
       dl.appendChild(dt); dl.appendChild(dd);
     });
     if (p._k && def.popup.classRow !== false) {

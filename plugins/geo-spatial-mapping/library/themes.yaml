@@ -189,6 +189,9 @@ themes:
     # 5.25.16 (run 23, item 69): "coral reefs" named no theme though the library holds the world's reefs
     - words: [reef, reefs, coral reef, coral reefs]
       entries: [context.world.reefs.ne10]
+    # 5.25.17 (run 24, item 71): an "ocean" need led with the world's rivers
+    - words: [ocean, oceans, open sea]
+      entries: [context.world.ocean.ne10, context.world.ocean.ne50]
   land-cover:
     # 5.21.5 (run day 7 TODO, item 19): "land cover" chose Overture's ground (the map's background) over ESA WorldCover's classes
     says: "Land cover classes (forest, cropland, built-up, water) as a raster"
@@ -201,20 +204,25 @@ themes:
             greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments,
             playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds]
     # 5.25.13 (run 20, issue 60-1): "salt flats" found no theme, though Natural Earth's playas and salt flats are an entry of this theme
-    entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10,
+    entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10, context.world.urban.grump-extents,
               context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.uk.basemap.os-open-zoomstack, context.world.glaciers.ne50, context.world.playas.ne50]
     # 5.25.7 (run 16, issue 48-6): "built-up areas" found no theme (the hyphen) and OS Open Built Up Areas came ninth after the ground layers
     prefer:
     - words: [built-up, built up, built-up area, built-up areas, built up areas, urban extent, urban extents, urban areas, settlement extents, towns and cities]
-      entries: [context.uk.built-up.os-open-built-up-areas, context.world.urban.ne10, context.world.ground.overture]
+      entries: [context.uk.built-up.os-open-built-up-areas, context.world.urban.ne10, context.world.urban.grump-extents, context.world.ground.overture]
     - words: [green space, green spaces, greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments]
       entries: [context.uk.greenspace.os-open-greenspace]
     - words: [playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds]
       entries: [context.world.playas.ne50]
   reference-lines:
     says: "Time zones, tropics, the equator and the date line"
-    words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, date line, graticule]
+    words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, antarctic circle, polar circle, polar circles, polar lines,
+            geographic lines, date line, graticule]
+    # 5.25.17 (run 24, item 71): "polar circles" found no theme though the entry holds both circles
     entries: [boundary.world.time-zones.ne10, context.world.geographic-lines.ne50]
+    prefer:
+    - words: [equator, tropic, tropics, arctic circle, antarctic circle, polar circle, polar circles, polar lines, geographic lines, date line, graticule]
+      entries: [context.world.geographic-lines.ne50]
   airports-ports:
     says: "Airports and sea ports"
     words: [airport, airports, port, ports, harbour, harbor, seaport]
@@ -230,7 +238,7 @@ themes:
     note: "In the United States the USGS structures file is the one federal list with addresses; a state education or health agency's own list is fuller. Elsewhere Overture and OpenStreetMap carry what has been mapped: count each in the window before choosing."
   hazards:
     says: "Floods, fires, earthquakes and storms"
-    words: [hazard, hazards, flood, floodplain, fire, wildfire, earthquake, storm, storms, risk, resilience]
+    words: [hazard, hazards, flood, floodplain, fire, wildfire, earthquake, storm, storms, tornado, tornadoes, hail, storm events, storm reports, risk, resilience]
     entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa,
               context.world.hazard.ndh-hotspots]
     prefer:
@@ -275,8 +283,15 @@ themes:
     note: "5.25.9 (run 17, item 51): in Australia the National Public Toilet Map lists every public toilet with its hours and accessibility; Overture places held 22 of its 2,158 in Greater Sydney. Elsewhere OpenStreetMap's amenity=toilets is the fullest open list: count each in the window."
   snow-ice:
     says: "Snow cover, glaciers and sea ice"
-    words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice, sea ice concentration, sea ice extent, arctic ice, ice edge]
-    entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs]
+    words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice, sea ice concentration, sea ice extent, arctic ice, ice edge,
+            ice cap, ice caps, ice sheet, ice sheets, ice shelf, ice shelves, glaciated areas]
+    entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, context.world.glaciers.ne50, context.antarctica.ice-shelves.ne10]
+    # 5.25.17 (run 24, item 71): "glaciers and ice caps" was answered with place names, and "ice shelves" with catalog finds of unstated terms
+    prefer:
+    - words: [glacier, glaciers, ice cap, ice caps, ice sheet, ice sheets, glaciated areas]
+      entries: [context.world.glaciers.ne50]
+    - words: [ice shelf, ice shelves]
+      entries: [context.antarctica.ice-shelves.ne10]
     note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page. 5.25.9 (run 17, item 50): sea ice concentration is NSIDC-0051 (25 km, daily and monthly since 1978, on the NSIDC polar stereographic grid EPSG:3411 in the north and 3412 in the south) through earthdata_search short_name=NSIDC-0051 and earthdata_fetch; draw it in EPSG:3413 or 3411, never in a lon/lat or Mercator frame."
   energy:
     says: "Power lines, substations and energy statistics"
@@ -303,7 +318,7 @@ themes:
     note: "OpenStreetMap tags staffed huts tourism=alpine_hut (with capacity and ele where mapped) and unstaffed ones tourism=wilderness_hut; amenity=shelter adds simple shelters (leave it out with a narrower tag list). ODbL: the credit on the map."
   places-names:
     says: "Place names and landforms"
-    words: [place names, names, gazetteer, cities, towns, populated places, populated place, settlements, villages, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier, glaciers, island names, islands, islets]
+    words: [place names, names, gazetteer, cities, towns, populated places, populated place, settlements, villages, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier names, island names, islands, islets]
     entries: [gazetteer.world.place.ne10, gazetteer.world.place.ne110, gazetteer.world.place.geonames-cities1000, gazetteer.world.place.geonames, gazetteer.world.place.overture, gazetteer.world.place.foursquare-os,
               gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50,
               public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]

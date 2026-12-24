@@ -14,7 +14,7 @@ import numpy as np
 
 FURNITURE = ("gm-title", "gm-legend", "gm-inset", "gm-logo", "gm-north", "gm-footer", "gm-scalebar", "gm-callout", "gm-data-table",
              "gm-provider-logo", "gm-chart", "gm-story")
-CONTEXT = ("gm-base", "gm-names", "gm-graticule", "gm-focus-mask", "gm-focus-lift", "gm-relief")
+CONTEXT = ("gm-polar-mat", "gm-base", "gm-names", "gm-graticule", "gm-focus-mask", "gm-focus-lift", "gm-relief")
 DPI = 72.0                    # the renders the share is measured on (the rasterizer's floor)
 INK_DE = 3.0                  # a pixel is the layer's mark where the layer alone differs from the bare sheet by more than this (CIE76)
 

@@ -92,7 +92,9 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   surface per value of a column, all on the busiest period's scale, cross-faded (`--fade 0.8` s), the counter reading "{period}: {n} events".
   The heat is kept on the map's land, coloured from the sequential ramp, clear at the low end; `--bandwidth` sets its kernel in metres (default
   a fiftieth of the map's width). A timeline's `chart: {title, bar_label, line_label, rows: [{label, bar, line, start}]}` adds a panel of bars
-  and a line on its own axis, the current row marked and a Fewer-More key for the heat; with `--periods` the rows follow the periods in order.
+  and a line on its own axis, the current row marked and a key for the heat with its two ends
+  in numbers; with `--periods` the rows follow the periods in order (months and weekdays by the calendar, 5.25.17). The heat stops at the region's edge and the
+  sheet says how far it is smoothed.
   It keeps clear of the legend, inset, title and logo (`position: auto`, or a corner). Use this, not a drawing script of your own.
 - **"A narrated video", "captions along the bottom", "a year counter", "fly the camera exactly here"** (1.16.0): a timeline file
   (`--timeline T.yaml`, scripts/timeline.py) works with the flythrough and with the map videos alike. `story:` lines (start, end, text) run

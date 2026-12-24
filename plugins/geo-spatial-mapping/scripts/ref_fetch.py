@@ -72,7 +72,8 @@ def cache_dir() -> Path:
 
 
 def cache_name(entry_id: str, variant: str | None = None) -> str:
-    return f"{entry_id}{'__' + variant if variant else ''}.parquet"
+    # 5.25.17 (run 24, item 72): a years variant (1996-2025;EVENT_TYPE=Tornado) holds characters a file name may not
+    return f"{entry_id}{'__' + re.sub(r'[^0-9A-Za-z._,-]+', '-', str(variant)) if variant else ''}.parquet"
 
 
 def cached_path(entry: dict, variant: str | None = None) -> Path | None:
@@ -1262,6 +1263,8 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
         raise FetchError(f"MAP-LIC-018: {la.refusal(entry, variant=variant)}", gc.EXIT_REFUSED, "MAP-LIC-018")
     if not (entry.get("url_verified_on")):
         raise FetchError(f"{entry['id']} has no verified URL", gc.EXIT_REFUSED)
+    if variant and (entry.get("delivery") or {}).get("years"):      # 5.25.17 (run 24, item 72): one file per year, read as one layer
+        return fetch_years(entry, variant, refresh=refresh, opener=opener, http=http)
     if variant and _national_file(entry):
         return _fetch_state_cut(entry, variant, refresh=refresh, opener=opener, http=http, store=store)
     url, hash_applies = source_url(entry, variant)
@@ -1290,15 +1293,20 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             try:
                 sha, ctype = download_safe(url, raw, http, auth) if http is not None else download_with_type(url, raw, opener)
             except FetchError as ex:
-                alt = mirror_of(url)
-                if alt is None or auth is not None or not mirror_worth(ex):
+                today = replaced_year_file(entry, url, ex, http, opener) if hash_applies else None
+                alt = today or mirror_of(url)
+                if alt is None or auth is not None or not (today or mirror_worth(ex)):
                     raise
                 # 5.24.3 (run day 12, i036.34): Natural Earth's CDN failed; the same file from Natural Earth's own S3 mirror. 5.25.11 (run 17,
                 # issue ad): also when the CDN's host does not resolve here (the SafeHTTP route said MAP-SVC-020 and no mirror was tried), and
                 # from Natural Earth's GitHub repository when the S3 mirror fails too
                 try:
                     sha, ctype = download_safe(alt, raw, http, None) if http is not None else download_with_type(alt, raw, opener)
-                    notes.append(f"{urllib.parse.urlsplit(url).hostname} failed ({ex}); the same file came from Natural Earth's mirror {urllib.parse.urlsplit(alt).hostname}")
+                    if today:
+                        notes.append(f"the publisher has replaced {url.rsplit('/', 1)[-1]}; today's file for the same year was read: {today.rsplit('/', 1)[-1]}")
+                        url, hash_applies = today, False
+                    else:
+                        notes.append(f"{urllib.parse.urlsplit(url).hostname} failed ({ex}); the same file came from Natural Earth's mirror {urllib.parse.urlsplit(alt).hostname}")
                 except FetchError as ex2:
                     if not github_members_of(url) or not mirror_worth(ex2):
                         raise ex from None
@@ -1388,6 +1396,126 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
 STATE_COLUMNS = ("STATEFP", "STATEFP20", "STATEFP10", "STATE_FIPS", "STATE", "STUSPS", "ST")
 
 
+YEARS = re.compile(r"^(\d{4})(?:-(\d{4}))?$")
+
+
+def years_variant(years: str | None, where: list[str] | None = None) -> str | None:
+    """5.25.17: the variant of `--years 1996-2025 --where EVENT_TYPE=Tornado --where STATE=OKLAHOMA`."""
+    if not years:
+        return None
+    return ";".join([str(years).strip(), *[str(w).strip() for w in where or []]])
+
+
+def parse_years(entry: dict, variant: str) -> tuple[int, int, list[tuple[str, list[str]]]]:
+    """(first, last, filters) of a years variant: YEAR or FIRST-LAST, then `;COLUMN=VALUE[|VALUE]` for each filter."""
+    from datetime import date
+    head, *rest = [p.strip() for p in str(variant).split(";")]
+    m = YEARS.match(head)
+    if not m:
+        raise FetchError(f"{entry['id']} is one file per year: the variant is a year (2024) or a run of years (1996-2025), then ;COLUMN=VALUE for the rows "
+                         f"to keep (1996-2025;EVENT_TYPE=Tornado;STATE=OKLAHOMA), not '{variant}'", gc.EXIT_USAGE)
+    a, b = int(m[1]), int(m[2] or m[1])
+    first = int(((entry.get("delivery") or {}).get("years") or {}).get("first") or 0)
+    if a > b or a < first or b > date.today().year:
+        raise FetchError(f"{entry['id']} holds the years {first} to {date.today().year}, first year before last; '{head}' is not in them", gc.EXIT_USAGE)
+    known = [str(c) for c in (entry.get("delivery") or {}).get("columns") or []]
+    filters = []
+    for r in [x for x in rest if x]:
+        col, eq, val = r.partition("=")
+        if not eq or not val.strip():
+            raise FetchError(f"'{r}' is not COLUMN=VALUE", gc.EXIT_USAGE)
+        if known and col.strip().upper() not in {c.upper() for c in known}:
+            raise FetchError(f"{entry['id']} has no column '{col.strip()}' (it has {', '.join(known)})", gc.EXIT_USAGE)
+        filters.append((col.strip(), [v.strip().casefold() for v in val.split("|") if v.strip()]))
+    return a, b, filters
+
+
+def year_files(entry: dict, http=None, opener=None) -> dict[int, str]:
+    """{year: address} read from the publisher's directory page (delivery.years: {listing, file}): a file replaced under a new creation date is
+    still found, and the newest of two files for a year is used."""
+    y = (entry.get("delivery") or {}).get("years") or {}
+    tmp = Path(tempfile.mkdtemp(prefix="gmap-list-"))
+    try:
+        page = tmp / "listing.html"
+        if http is not None:
+            download_safe(str(y["listing"]), page, http)
+        else:
+            download_with_type(str(y["listing"]), page, opener)
+        text = page.read_text(encoding="utf-8", errors="replace")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    out: dict[int, tuple[str, str]] = {}
+    for m in re.finditer(str(y["file"]), text):
+        yr, made = int(m["year"]), m["made"]
+        if yr not in out or made > out[yr][0]:
+            out[yr] = (made, urllib.parse.urljoin(str(y["listing"]), m[0]))
+    if not out:
+        raise FetchError(f"{entry['id']}: the directory {y['listing']} lists no file of the expected name; the publisher may have changed it", gc.EXIT_LINT)
+    return {k: v[1] for k, v in sorted(out.items())}
+
+
+def replaced_year_file(entry: dict, url: str, ex: Exception, http=None, opener=None) -> str | None:
+    """5.25.17 (run 24, item 72): the recorded address of a yearly file answered 404: NCEI replaces a year's file under a new creation date. The
+    publisher's directory names today's file for the same year. None when the entry has no yearly files or the failure was another one."""
+    y = (entry.get("delivery") or {}).get("years")
+    m = re.search(str(y["file"]), url) if y and "404" in str(ex) else None
+    return year_files(entry, http=http, opener=opener).get(int(m["year"])) if m else None
+
+
+def fetch_years(entry: dict, variant: str, refresh: bool = False, opener=None, http=None) -> dict:
+    """5.25.17 (run 24, item 72): an entry published as one file per year (`delivery.years`) read for a run of years as one layer. Thirty years of
+    storm reports were thirty files the person had to find and join; the entry fetched one fixed year, whose address dies when NCEI revises it.
+    Each year is read by the entry's own layout and filtered before the next is read, so the whole country's rows are never held at once."""
+    import geo_io
+    import geopandas as gpd
+    import pandas as pd
+    a, b, filters = parse_years(entry, variant)
+    out = cache_dir() / cache_name(entry["id"], variant)
+    if out.is_file() and not refresh:
+        return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": True}
+    if offline() and opener is None and http is None:
+        raise FetchError(f"offline (GMAP_OFFLINE=1): {entry['id']} is not in the cache and nothing is downloaded", gc.EXIT_REFUSED, "MAP-SVC-001")
+    files = year_files(entry, http=http, opener=opener)
+    missing = [y for y in range(a, b + 1) if y not in files]
+    if missing:
+        raise FetchError(f"{entry['id']}: the publisher lists no file for {', '.join(map(str, missing))} (it has {min(files)} to {max(files)})", gc.EXIT_USAGE)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    d = entry.get("delivery") or {}
+    parts, names, digests, bare = [], [], hashlib.sha256(), 0
+    for y in range(a, b + 1):
+        tmp = Path(tempfile.mkdtemp(prefix="gmap-year-"))
+        try:
+            raw = tmp / "download.bin"
+            sha = (download_safe(files[y], raw, http) if http is not None else download_with_type(files[y], raw, opener))[0]
+            digests.update(sha.encode())
+            with open(raw, "rb") as f:
+                zipped = f.read(2) == b"\x1f\x8b"
+            src = gunzip(raw, tmp / "year.csv") if zipped else raw.rename(tmp / "year.csv")
+            g = read_declared(d, src, tmp)[0]
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        by_name = {str(c).upper(): c for c in g.columns}
+        for col, vals in filters:
+            if col.upper() not in by_name:
+                raise FetchError(f"{entry['id']}: the {y} file has no column '{col}'", gc.EXIT_LINT)
+            g = g[g[by_name[col.upper()]].astype(str).str.strip().str.casefold().isin(vals)]
+        bare += int((g.geometry.isna() | g.geometry.is_empty).sum()) if hasattr(g, "geometry") else 0
+        names.append(files[y].rsplit("/", 1)[-1])
+        parts.append(g)
+    whole = pd.concat(parts, ignore_index=True)
+    if not len(whole):
+        raise FetchError(f"{entry['id']}: no row of {a} to {b} matches {'; '.join(c + '=' + '|'.join(v) for c, v in filters)}", gc.EXIT_USAGE)
+    whole = gpd.GeoDataFrame(whole, geometry="geometry", crs=parts[0].crs)
+    geo_io.write(whole, out, "geoparquet")
+    listing = str(d["years"]["listing"])
+    write_fetch_record(out, entry, url=listing, sha256=digests.hexdigest(), variant=variant, features=int(len(whole)))
+    notes = [f"{b - a + 1} yearly file(s), {a} to {b}: {names[0]}" + (f" ... {names[-1]}" if len(names) > 1 else "")]
+    if bare:
+        notes.append(f"{bare} of {len(whole)} row(s) carry no usable coordinates; they are kept as rows without geometry")
+    return {"id": entry["id"], "rev": entry.get("rev"), "variant": variant, "path": str(out), "cached": False, "url": listing, "files": names,
+            "features": int(len(whole)), "crs": str(whole.crs), "notes": notes, "format": "delimited text", "geometry": True}
+
+
 def _national_file(entry: dict) -> bool:
     """One file for the whole country, with no per-state address (5.11.0)."""
     d = entry.get("delivery") or {}
@@ -1472,6 +1600,8 @@ def main(argv=None) -> int:
     ap.add_argument("--bbox", help="read: keep what intersects W,S,E,N (write --bbox=-112.4,33.2,-111.6,33.8)")
     ap.add_argument("--layer", help="read (5.2.0): the layer of a GeoPackage to read, when the entry holds several (its delivery.layers lists them)")
     ap.add_argument("--placetype", help="read, a Who's On First database (1.17.0): the placetype to read (region, county, locality, ...)")
+    ap.add_argument("--years", help="fetch, an entry published as one file per year (5.25.17): a year or a run of years, 1996-2025")
+    ap.add_argument("--where", action="append", metavar="COLUMN=VALUE", help="with --years: keep the rows whose column holds the value (VALUE|VALUE for several)")
     ap.add_argument("--time-budget-s", type=float, help="fetch, an entry with a route (5.22.0): the seconds this call may download for (default 140); "
                                                         "the next call continues")
     a = ap.parse_args(argv)
@@ -1481,6 +1611,14 @@ def main(argv=None) -> int:
     except FetchError as ex:
         print(str(ex), file=sys.stderr)
         return ex.code
+    if a.where and not a.years:
+        print("ref_fetch: --where goes with --years (an entry published as one file per year)", file=sys.stderr)
+        return gc.EXIT_USAGE
+    if a.years:
+        if not (e.get("delivery") or {}).get("years"):
+            print(f"ref_fetch: {a.id} is not published as one file per year, so it takes no --years", file=sys.stderr)
+            return gc.EXIT_USAGE
+        a.variant = years_variant(a.years, a.where)
     with cr.value_scope() as vs:
         try:
             if a.op == "status":

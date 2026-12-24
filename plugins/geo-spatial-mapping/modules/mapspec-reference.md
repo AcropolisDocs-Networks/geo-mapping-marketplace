@@ -54,7 +54,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 
 - a layer's highlight: {column: band, in: [n41]} draws those features full colour and a fifth larger, the rest of the layer greyed at 30%; {column: MW, min: 1000} | {max: 5} | {top: 8}, rest: fade (keep the colours), rest_opacity: 0.4 4.0.0: rest: neutral draws the rest in the brand's greys, solid, so the highlighted features are the only colour on the layer
 - a layer's emphasis: primary | supporting (55%) | background (30%) | auto (default: the layers the message names are primary, the rest supporting)
-- a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in}
+- a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in} (or not_in: every other value; 5.25.17)
 - source: {type: ref, id: ref.boundary.us.protected.pad-us, preset: parks}: a filter the entry names (here: open-access parks and green space, 0.25 acre or more, joined by name); export.px_scale: 2 (or build_map.py --px 2x) draws the PNG at twice the template's size
 - elements.figures: {on: true, items: [{svg: section.svg, position: lower-left | upper-left | ..., w_mm: 110} | {svg: ..., rect_mm: [x, y, w, h]}]}: an SVG drawn into the map frame on every build (a section box, a chart), stacked beside the corner's elements; labels keep clear of it. rect_mm is measured from the map frame's top-left corner, not the page's ( `from: page` measures it from the page)
 - source.variant: [04, 35] merges two states' files of one library entry into one layer (each row keeps _variant)
@@ -170,7 +170,8 @@ water, the locator and the frame kept apart by the contrast rules in MAP-A11Y-00
 
 **Every map carries place names and context unless told otherwise.** The `names:` block draws city, water-body and admin-1 (state, province, region) names from the bundled
 Natural Earth 10m data, tiered by scale (a state or province map names the big cities, a metro map the towns), placed by the label engine so they never collide
-with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern.
+with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern. `names: {add: [{text: Cooper River, at: [-79.922, 32.776], kind: water}]}`
+sets a name the gazetteer lacks at its place (`kind: area` for a district; 5.25.17).
 `names: {script: latin}` keeps one script on the map for a reader of English (Αθήνα is drawn Athens, München stays); MAP-LOC-005 says
 when a map mixes scripts. The `context:` block draws roads, urban areas, lakes and rivers from the same bundled data
 under the data layers: `auto` (the default) is `full` on a site map, water only under a choropleth, and nothing over a tile basemap; `none`, `roads`,
@@ -393,7 +394,8 @@ over the extent. `role: heat` is `hexbin` at automatic resolution with a count: 
 `ref.map-type.density-surface` has the full block). Use the hexbin when a reader should count; the surface when the pattern matters more than
 any cell. The surface's options: `within:` / `outside:` a layer (keep it on land, off the water), `cap:` (one address counts at most N
 times), `scale: linear | sqrt | log | quantile` (how the bands are cut), `peak:` (the top of the scale, per km2, so separate maps share it) and `by:`
-(one surface per period on shared bands, each row carrying its period: draw it with `split_by` or an atlas by time). `smooth: true` (2.3.0)
+(one surface per period on shared bands, each row carrying its period: draw it with `split_by` or an atlas by time). `per: 1000 mi2` (or `100 km2`,
+5.25.17) puts the bands on round numbers and the key says how many points on that much ground, not Lowest to Highest. `smooth: true` (2.3.0)
 draws it as a smooth heat map rather than bands: many fine steps of the ramp with no edges, and a continuous ramp in the legend named at
 its ends by the first and last classes (keep `value_field: band` and the classification as they are). MAP-OPS-014 (WARN) says
 when one location holds more than 2 percent of the points and no `cap` is given: it would make a bullseye. A cell count is not a raw count over unequal units (cells are equal), so MAP-CART-001

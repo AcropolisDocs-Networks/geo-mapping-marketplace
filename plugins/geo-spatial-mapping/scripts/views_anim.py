@@ -136,8 +136,9 @@ def load_views(src, default_bbox=None) -> dict:
         else:
             raise ViewsError(f"view '{vid}': give bbox: [W, S, E, N], or center: [lon, lat] with height_km (a view with neither is the map's own "
                              f"frame when the MapSpec's extent is a bbox or the print map was built)")
+        square = [float(x) for x in v["center"]] + [float(v["height_km"])] if not v.get("bbox") and v.get("center") and v.get("height_km") else None
         stop = v.get("stop", True) is not False
-        out.append({"id": vid, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
+        out.append({"id": vid, "square": square, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
                     "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"), "focus": v.get("focus"),
                     "transition_s": float(v.get("transition_s", doc.get("transition_s", TRANSITION_S)))})
     return {"views": out, "transition_s": float(doc.get("transition_s", TRANSITION_S)), "chart": doc.get("chart"), "story": doc.get("story") or [],
@@ -367,6 +368,27 @@ def to_display(b_ll, crs, n: int = 24) -> tuple:
     return (float(px[ok].min()), float(py[ok].min()), float(px[ok].max()), float(py[ok].max()))
 
 
+def polar_views(views: list[dict], crs) -> None:
+    """5.25.17 (run 24, item 71): on a map round a pole a view of a centre and a height is a square of the map's own metres: written in degrees it had
+    sides past the pole and across every longitude, and the tour of Antarctica stopped. Each such view gets its window as `disp`."""
+    import seam
+    if not seam.polar_view(crs):
+        return
+    from pyproj import Transformer
+    tr = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    for v in views:
+        if v.get("square"):
+            lon, lat, hk = v["square"]
+            x, y = tr.transform(lon, lat)
+            v["disp"] = (x - hk * 500.0, y - hk * 500.0, x + hk * 500.0, y + hk * 500.0)
+            v["bbox"] = to_lonlat(v["disp"], crs)
+
+
+def view_box(v: dict, crs) -> tuple:
+    """A view's window in the display CRS: its own (polar_views), else its lon/lat box projected."""
+    return tuple(v["disp"]) if v.get("disp") else to_display(v["bbox"], crs)
+
+
 def _grown(b, k: float):
     cx, cy, w, h = _cwh(b)
     return (cx - w * k / 2, cy - h * k / 2, cx + w * k / 2, cy + h * k / 2)
@@ -416,6 +438,14 @@ def to_lonlat(b, crs) -> list:
         ys_in = [y0] * (n + 1) + [y1] * (n + 1) + py + py
         xs, ys = tr.transform(xs_in, ys_in)
         pts = [(x, y) for x, y in zip(xs, ys) if math.isfinite(x) and math.isfinite(y) and abs(x) <= 180 and abs(y) <= 90]
+        import seam
+        if len(pts) >= 4 and seam.polar_view(crs):          # 5.25.17: a window that holds the pole holds every longitude, and one across 180 is cut there
+            back = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+            for pole in (-90.0, 90.0):
+                x, y = back.transform(0.0, pole)
+                if math.isfinite(x) and math.isfinite(y) and x0 <= x <= x1 and y0 <= y <= y1:
+                    lat = [p[1] for p in pts]
+                    return [-180.0, -90.0, 180.0, max(lat)] if pole < 0 else [-180.0, min(lat), 180.0, 90.0]
         if len(pts) >= 4:
             return [max(-180.0, min(p[0] for p in pts)), max(-85.0, min(p[1] for p in pts)),
                     min(180.0, max(p[0] for p in pts)), min(85.0, max(p[1] for p in pts))]
@@ -583,6 +613,8 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
         spec["extent"] = {"mode": "bbox", "bbox": [round(v, 6) for v in view_ll], "fit": "fixed", "padding_pct": 0}
         if display_bbox is not None:                     # 5.22.0 (run day 4, item 12): framed on the window itself, in the display CRS
             spec["extent"]["display_bbox"] = [float(v) for v in display_bbox]
+        if _KEYS.get("polar_cap") is not None:           # 5.25.17 (run 24, item 71): a round polar map stays round at every stop
+            spec["extent"]["polar_cap"] = _KEYS["polar_cap"]
         if crs:
             spec["crs"] = {**(spec.get("crs") or {}), "display": crs}
         els = spec.setdefault("elements", {})
@@ -690,7 +722,7 @@ def _render_key(spec_path: Path, view_ll, dpi, **kw) -> str:
             if q.is_file():
                 st = q.stat()
                 h.update(f"{q}:{st.st_size}:{st.st_mtime_ns}".encode())
-    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "footer_mm": _KEYS.get("footer_mm"), "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
+    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "footer_mm": _KEYS.get("footer_mm"), "polar_cap": _KEYS.get("polar_cap"), "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
     return h.hexdigest()
 
 
@@ -1275,9 +1307,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     except Exception:  # noqa: BLE001 - the plan unread: the filled bar, as before
         bar_style = "alternating"
     pinned = str(plan0.crs)
+    polar_views(doc["views"], pinned)
     tokens = plan0.tokens
     pins = callout_pins(plan0)
     _KEYS["keys"] = raster_keys(plan0)
+    _KEYS["polar_cap"] = float(plan0.polar_cap["lat"]) if getattr(plan0, "polar_cap", None) else None
     # 5.22.0 (run day 7, item 21): one DEM for every render, read before the first one (each render fetched its own at the video's size)
     import tour_relief
     t_wins, t_px = tour_windows(doc, pinned, W / H, W)
@@ -1295,7 +1329,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # 1. the overlay: the first view with its furniture, its SVG drawn with the map taken out (the furniture alone), and the same view bare
     v0 = doc["views"][0]
     _KEYS["footer_mm"] = None
-    first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand, crs=pinned)
+    first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"))
     # 5.25.15 (run 22, item 66): the stops' names (GeoNames) brought a third credit line after the map was filmed; the frame of the redrawn
     # sheet was shorter than the map under it, which ran over the credits. The footer keeps a line for them from the start
     import textmeasure as _tm
@@ -1303,11 +1337,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     _KEYS["footer_mm"] = round(need_ + FOOTER_SPARE_LINES * _tm.line_height_mm(FOOTER_NOTE_PT), 2) if need_ else None
     tpl_w_px = Image.open(first["png"]).size[0]
     dpi_out = 96.0 * W / tpl_w_px                                    # the dpi at which the sheet is exactly the video's width
-    first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True)
+    first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"), svg=True)
     # 5.25.15 (run 22, item 64): a credit only the furniture brings (the relief in the locator) made the full sheet's footer a line taller
     # than the bare one's, so the two map frames differed and the video stopped; the bare sheet carries the same credits
     first_n = list(((first.get("report") or {}).get("footer") or {}).get("name_entries") or [])
-    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
+    bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"),
                   also_credit=first_n or None)
     crs = first["crs"]
     if any(abs(a_ - b_) > 1.5 for a_, b_ in zip(first["rect_px"], bare["rect_px"])):
@@ -1346,11 +1380,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # 5.24.3 (run day 12, i035.82): and clear of the legend, the locator and the north arrow, which sat over the cells of zoomed stops
     # 5.25.11 (run 18, items 52 issue 27, 53 issue 15): a view is framed at the least zoom-out (and a small shift) that keeps its own box off
     # the furniture and the caption; growing the box by every side's furniture first made France a quarter of a 16:9 frame
-    views_disp = [clear_window(to_display(v["bbox"], crs), v, furn_boxes, mrect, aspect, W / 1920)
-                  or fit_aspect(furniture_room(caption_room(to_display(v["bbox"], crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
+    views_disp = [clear_window(view_box(v, crs), v, furn_boxes, mrect, aspect, W / 1920)
+                  or fit_aspect(furniture_room(caption_room(view_box(v, crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
                   for v in doc["views"]]
-    views_disp, notes_cut = tall_cut(views_disp, [to_display(v["bbox"], crs) for v in doc["views"]], doc["views"], aspect)
-    views_own = [to_display(v["bbox"], crs) for v in doc["views"]]
+    views_disp, notes_cut = tall_cut(views_disp, [view_box(v, crs) for v in doc["views"]], doc["views"], aspect)
+    views_own = [view_box(v, crs) for v in doc["views"]]
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
     # size, never 1.6 times it), framed on its window in the display CRS (run day 4, item 12: a lon/lat box of a skewed Equal Earth window
@@ -1437,11 +1471,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # Addresses left out, the ground's credit kept)
     more_l = missing_credits(first.get("credited") or [], [r.get("credited") or [] for r in recs])
     if more_n or more_l:
-        first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, svg=True,
+        first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"), svg=True,
                        also_credit=more_n, also_layers=more_l)
         # 5.24.2 (run 10, item 28.25): the bare sheet keeps its footer (OFF), so it is drawn again with the same credits; the first view's
         # shorter source line stayed under the overlay's longer one and the two printed over each other
-        bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned,
+        bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"),
                       also_credit=[*first_n, *more_n], also_layers=more_l)
         sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
         overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
@@ -1711,7 +1745,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
 def tour_windows(doc: dict, crs: str, aspect: float, video_w: int) -> tuple[list, list]:
     """5.22.0: the lon/lat windows the tour's renders read (each stop grown to the video's shape and by OVERSIZE, the wide picture of them
     all, each with the build's tenth round it) and the pixels each is drawn across, for the tour's one DEM (tour_relief)."""
-    disp = [fit_aspect(to_display(v["bbox"], crs), aspect) for v in doc["views"]]
+    disp = [fit_aspect(view_box(v, crs), aspect) for v in doc["views"]]
     wins = [_grown(b, OVERSIZE * 1.25) for b, v in zip(disp, doc["views"]) if v.get("stop", True)]
     px = [int(video_w * OVERSIZE * 1.25)] * len(wins)
     u = _union(disp)

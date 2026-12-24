@@ -715,6 +715,8 @@ def certainty_note(l) -> str | None:
             # says it is approximate (certainty: observed leaves the line out)
             src_ = re.sub(r"^Derived \([^)]*\) from ", "", str(pv.get("source") or "the source"))
             src_ = src_.split(":", 1)[0].strip() if ":" in src_ else src_     # 5.25.13 (60-37): the publisher, not the whole derived source line
+            if "ohm-features" in ids:                       # 5.25.17 (run 24, item 70): a street plan's buildings were called borders
+                return f"What stood then is approximate and not complete, as recorded in {src_}."
             return f"Borders of the past are approximate, as recorded in {src_}."
         return None
     title = str((spec.get("legend") or {}).get("title") or getattr(l, "title", "") or l.id).strip()

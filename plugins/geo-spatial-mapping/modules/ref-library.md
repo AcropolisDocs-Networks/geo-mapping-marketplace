@@ -21,6 +21,7 @@ python3 "$GMAP_ROOT/scripts/ref_library.py" get ref.boundary.us.county.cb
 python3 "$GMAP_ROOT/scripts/ref_library.py" select --geography us/state/az --level county --use-for choropleth --scale state [--audience external] [--format text]
 python3 "$GMAP_ROOT/scripts/ref_library.py" select --message-type compare --data-shape polygon-rate     # choose a map type, then the data
 python3 "$GMAP_ROOT/scripts/ref_fetch.py" fetch ref.boundary.us.cbsa.cb500k [--variant 04] [--refresh]
+python3 "$GMAP_ROOT/scripts/ref_fetch.py" fetch ref.statistic.us.storm-events.noaa --years 1996-2025 --where STATE=OKLAHOMA   # one file per year, joined (5.25.17)
 python3 "$GMAP_ROOT/scripts/ref_library.py" lint
 python3 "$GMAP_ROOT/scripts/ref_library.py" index --scope local
 python3 "$GMAP_ROOT/scripts/ref_library.py" add --file layer.gpkg [--request answers.json]      # a draft into the local overlay (asks for what it cannot verify)

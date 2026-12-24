@@ -1,6 +1,6 @@
 id: ref.context.world.historical.ohm-features
 type: context
-rev: 1
+rev: 2
 status: active
 title: OpenHistoricalMap streets, buildings, shores and piers as of a date
 summary: A town's historical streets, building footprints, shorelines, wharves, rail and landmarks from OpenHistoricalMap, each with start_date and end_date, kept for the day a map shows.
@@ -68,7 +68,7 @@ delivery:
     admin tiles public domain, osm_land ODbL) are the other routes.
 source:
   publisher: OpenHistoricalMap
-  product: OpenHistoricalMap boundaries
+  product: OpenHistoricalMap features
   url: https://openhistoricalmap.org/copyright
 url_verified_on: '2026-11-29'
 vintage:
@@ -96,3 +96,6 @@ maintenance:
     date: '2026-11-29'
     note: 'New (5.16.0): the same OHM Overpass host and licence as the boundary entry, read for a town''s features with hist_fetch features=...;
       checked live on Pioneer Square, Seattle (buildings 1878-1889, the 1876-1889 shore, the street names of the 1880s).'
+  - rev: 2
+    date: '2026-12-24'
+    note: Product named OpenHistoricalMap features (5.25.17, run 24 item 70); a street plan was credited as boundaries. Checked on Charleston as of 1900.

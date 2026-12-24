@@ -3,7 +3,8 @@
 
     geo_inspect.py FILE [--layer L] [--crs EPSG:n] [--thumbnail OUT.png] [--text]
 
-Reports file and layer facts, CRS, geometry types, feature count, bounding box (native and WGS84), the attribute schema with null
+A GeoTIFF or another raster is reported by its size, cells, CRS, bands, values and nodata (5.25.17). A vector file:
+file and layer facts, CRS, geometry types, feature count, bounding box (native and WGS84), the attribute schema with null
 and distinct counts, invalid and empty geometry counts, encoding, size, and the findings of the data and CRS lints. It also
 proposes a display projection with the reason. The optional thumbnail is neutral grey and carries no text, so it never needs
 a brand or a font; the styled map is made by the map skills.
@@ -50,8 +51,69 @@ def _schema(gdf) -> list[dict]:
     return out
 
 
+RASTER_EXTS = (".tif", ".tiff", ".vrt", ".img", ".asc", ".jp2")
+STATS_MAX_PX = 1024              # a raster's values are read at this size at most, for its range
+
+
+def inspect_raster(path, thumbnail=None) -> dict:
+    """5.25.17 (run 24, item 71): the same report for a GeoTIFF (or another raster): size, cells, CRS, bands, nodata, values, whether it is a Cloud
+    Optimized GeoTIFF. The skill said it answers what is in a geodata file, and a GeoTIFF was refused."""
+    import numpy as np
+    import raster_io as rio
+    from pyproj import CRS, Transformer
+    p = Path(path)
+    try:
+        info = rio.open_info(p)
+    except rio.RasterError as e:
+        raise geo_io.GeoIOError(str(e)) from None
+    import rasterio
+    bands, findings = [], []
+    with rasterio.open(p) as ds:
+        k = max(1.0, max(ds.width, ds.height) / STATS_MAX_PX)
+        shape = (max(1, int(ds.height / k)), max(1, int(ds.width / k)))
+        for b in ds.indexes:
+            a = ds.read(b, out_shape=shape, masked=True)
+            a = np.ma.masked_invalid(a)
+            v = a.compressed()
+            bands.append({"band": b, "type": ds.dtypes[b - 1], "description": ds.descriptions[b - 1], "unit": ds.units[b - 1],
+                          "nodata": info["nodatavals"][b - 1], "empty_share": round(1 - v.size / a.size, 4),
+                          **({"min": float(v.min()), "median": float(np.median(v)), "max": float(v.max())} if v.size else {})})
+            if b == 1 and thumbnail and v.size:
+                from PIL import Image
+                lo, hi = (float(x) for x in np.percentile(v, (2, 98)))
+                g = np.clip((np.ma.filled(a, lo) - lo) / ((hi - lo) or 1.0), 0, 1) * 200 + 40
+                Path(thumbnail).parent.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(np.where(np.ma.getmaskarray(a), 255, g).astype("uint8")).save(thumbnail)
+    crs = {"defined": bool(info["crs"]), "authority": info["crs"], "assumed": False}
+    rep = {"file": {"name": p.name, "bytes": p.stat().st_size, "format": info["driver"], "layers": [], "layer_read": None, "encoding": None}, "kind": "raster",
+           "size_px": info["size"], "cell": info["res"], "crs": crs, "bands": bands, "cloud_optimized": info["is_cog"], "cog_reason": info["cog_reason"],
+           "overviews": info["overviews"][0] if info["overviews"] else [], "compression": info["compression"], "bbox_native": info["bounds"]}
+    if info["crs"]:
+        c = CRS.from_user_input(info["crs"])
+        crs["name"], crs["units"] = c.name, (c.axis_info[0].unit_name if c.axis_info else None)
+        try:
+            rep["bbox_wgs84"] = [float(v) for v in Transformer.from_crs(c, 4326, always_xy=True).transform_bounds(*info["bounds"], densify_pts=41)]
+        except Exception as e:  # noqa: BLE001 - a raster past its projection's edge has no box in degrees
+            rep["bbox_wgs84_note"] = str(e)[:100]
+    else:
+        findings.append({"id": "MAP-CRS-001", "severity": "BLOCK", "message": "the raster has no coordinate reference system: ask what it is before it is mapped"})
+    if any(b["empty_share"] >= 1 for b in bands):
+        findings.append({"id": "MAP-DATA-018", "severity": "BLOCK", "message": "a band holds no value at all"})
+    for b in bands:
+        if b["nodata"] is None and "min" in b and b["min"] <= -9999:
+            findings.append({"id": "MAP-DATA-018", "severity": "WARN", "message": f"band {b['band']} holds {b['min']:g} and names no nodata value: it reads as a missing-value mark"})
+    rep["findings"], rep["io_notes"] = findings, []
+    rep["verdict"] = "do not map as is: " + "; ".join(f["message"] for f in findings if f["severity"] == "BLOCK") if any(f["severity"] == "BLOCK" for f in findings) \
+        else "usable, with warnings" if findings else "usable"
+    if thumbnail:
+        rep["thumbnail"] = str(thumbnail) if Path(thumbnail).is_file() else None
+    return rep
+
+
 def inspect(path, layer=None, crs_assume=None, thumbnail=None, **read_kw) -> dict:
     p = Path(path)
+    if p.suffix.lower() in RASTER_EXTS:
+        return inspect_raster(p, thumbnail)
     r = geo_io.read(p, layer=layer, crs_assume=crs_assume, **read_kw)
     g = r.gdf
     import shapely
@@ -166,6 +228,14 @@ def make_thumbnail(gdf, out) -> str | None:
 
 def as_text(rep: dict) -> str:
     f = rep["file"]
+    if rep.get("kind") == "raster":
+        lines = [f"{f['name']}  {rep['size_px'][0]} x {rep['size_px'][1]} cells of {rep['cell'][0]:g}  {f['format']}  {len(rep['bands'])} band(s)",
+                 f"CRS: {rep['crs'].get('authority') or 'none'}", "Cloud optimized: " + ("yes" if rep["cloud_optimized"] else "no") + f" ({rep['cog_reason']})"]
+        if "bbox_wgs84" in rep:
+            lines.append("Extent (WGS84): " + ", ".join(f"{v:.4f}" for v in rep["bbox_wgs84"]))
+        lines += [f"Band {b['band']}: {b['type']}, " + (f"{b['min']:g} to {b['max']:g}" if "min" in b else "empty") + f", {b['empty_share']:.0%} empty, nodata {b['nodata']}"
+                  for b in rep["bands"]]
+        return "\n".join(lines + [f"{x['severity']:5} {x['id']}  {x['message']}" for x in rep["findings"]] + ["Verdict: " + rep["verdict"]])
     lines = [f"{f['name']}  {rep['features']} features  {f['format']}  layer '{f['layer_read']}'"
              + (f"  ({len(f['layers'])} layers)" if len(f["layers"]) > 1 else "")]
     c = rep["crs"]

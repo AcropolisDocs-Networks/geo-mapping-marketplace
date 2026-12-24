@@ -1139,6 +1139,9 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                 # 5.20.0 (run day 2, item 6, both reads): a river network is no network of stops: a node at every river end and tributary mouth
                 # drew beads along the Amazon and the Paraná (print and draw video), and read as the key's "too small to show (dot)" row
                 rep.setdefault("line_nodes", {})[l.id] = "not drawn: rivers and streams (symbol.nodes: true draws them)"
+            elif auto and street_lines(l) and (l.symbol or {}).get("nodes") is not True:
+                # 5.25.17 (run 24, item 70): every corner of a street plan carried a bead, as if each were a station
+                rep.setdefault("line_nodes", {})[l.id] = "not drawn: streets (symbol.nodes: true draws them)"
             else:
                 # 1.14.0: under style.look auto the nodes are drawn up to LINE_NODE_AUTO_MAX line ends, and only on a
                 # primary layer; a cable map drew a ring at each of thousands of line ends
@@ -1420,6 +1423,8 @@ def small_points_on(l) -> bool:
     spec = l.spec if isinstance(getattr(l, "spec", None), dict) else {}
     if str(spec.get("emphasis") or getattr(l, "emphasis", "") or "") == "background":
         return False                                 # 5.25.7 (run 16, 46-3): a background layer's specks (small lakes) are ground, never dots
+    if str((getattr(l, "entry", None) or {}).get("id") or "").startswith("ref.context.") and l.cls is None:
+        return False                                 # 5.25.17 (run 24, item 71): nor are a physical layer's (glaciers, ice shelves, ocean)
     return not spec.get("ops") and len(l.gdf) <= SMALL_POINTS_MAX_FEATURES
 
 
@@ -1930,6 +1935,20 @@ def river_lines(l) -> bool:
     return False
 
 
+STREET_PLAN_MIN = 20           # the lines a layer named "streets" or "road" holds before it is read as a street plan
+
+
+def street_lines(l) -> bool:
+    """Whether a line layer is mostly streets, roads or paths (an OpenStreetMap or OpenHistoricalMap `highway` value on most of its lines, or an
+    id or title that says so)."""
+    g = getattr(l, "gdf", None)
+    if g is not None and len(g) and "highway" in g.columns:
+        return float(g["highway"].notna().mean()) > 0.5
+    if g is not None and len(g) < STREET_PLAN_MIN:
+        return False                                 # a road or two by name is a route, not a street plan
+    return bool(re.search(r"(?<![a-z])(streets?|roads?|footpaths?|sidewalks?)(?![a-z])", f"{l.id} {getattr(l, 'title', '') or ''}".lower().replace("_", " ")))
+
+
 def line_nodes_markup(l, geoms, keep, t: dict, rep: dict, auto: bool = False) -> str:
     """The network look's nodes (0.22.0): a dot at each end of each line part, in the line's (class) colour with a casing-coloured edge. Where
     ends meet, one dot: the one of the widest line there. LINE_NODE_SCALE times the line's width, kept between LINE_NODE_MIN_MM and
@@ -2225,10 +2244,14 @@ def draw_basemap(plan: mp.Plan, frame: lo.Frame, ground_opacity: float = 1.0) ->
             stroke_ = stroke
             stroke, sw_inner, sw = "none", sw, 0.0
         out.append(f'<g class="gm-base gm-base-{b["kind"]}" fill="{fill}"{gop} stroke="{stroke}" stroke-width="{sw}" stroke-linejoin="round" fill-rule="evenodd">')
-        for i in np.where(keep)[0]:
-            d = sd.polygon_path(geoms[i])
-            if d:
-                out.append(f'<path d="{d}"/>')
+        ds = [d for d in (sd.polygon_path(geoms[i]) for i in np.where(keep)[0]) if d]
+        if ground_opacity < 1 and b["kind"] in ("lake", "ocean") and ds:
+            # 5.25.17 (run 24, item 70): on a paper pack the open sea is the water colour over the paper, and a harbour that is a polygon of its
+            # own was the bare colour: a flat violet wedge in the river. It is laid on the paper as the sea is
+            out.append('<g fill="url(#gm-paper)" stroke="none">' + "".join(f'<path d="{d}"/>' for d in ds) + "</g>")
+            out.append(f'<g fill-opacity="{sd.num(PAPER_WATER_OPACITY)}" stroke="none">' + "".join(f'<path d="{d}"/>' for d in ds) + "</g>")
+        else:
+            out += [f'<path d="{d}"/>' for d in ds]
         out.append("</g>")
         if inner is not None and not inner.is_empty:
             d = sd.line_path(inner)
@@ -2238,6 +2261,7 @@ def draw_basemap(plan: mp.Plan, frame: lo.Frame, ground_opacity: float = 1.0) ->
 
 
 RASTER_OUTLINE_MIN_OPACITY = 0.6
+PAPER_WATER_OPACITY = 0.55     # the sea's colour over a pack's paper
 
 
 def raster_outline_overlay(plan: mp.Plan, frame: lo.Frame) -> str:
@@ -2985,6 +3009,10 @@ def region_spills_box(ext_cfg: dict, region_geom) -> bool:
         return False
 
 
+LOCATOR_CLEAR_MIN = 0.92           # how much of its size a map gives up for a locator and a key that are both off its region
+CLEAR_MOVE_MAX_MM = 20.0          # the furthest a map is moved to clear a corner of its region that is within the cover limit
+
+
 def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, findings, fonts, frame, inmap, inset, inset_cfg, inset_on, inset_try, legend_fit, logo_beside_scale, logo_box, map_rect, na_size, north_wanted, pad_pct, plan, rep, sb_wanted, shapely, spec, t, tbox):
     """render, stage 3 (1.9.0): choose the frame and place the overlays: extent.fit auto (move the map first, shrink only past the cover limit), the slide of one element, the locator dropped where its corner holds data. Split from render() unchanged."""
     # 1.3.0 (R1-FIT): extent.fit auto (move the map first, shrink only past fit_cover_pct of the focus area), overlay (never shrink) or shrink (1.2.0)
@@ -3136,6 +3164,15 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             r = c0["room"]
             return evaluate(reserve, (min(max(dx, r[0]), r[1]), min(max(dy, r[2]), r[3])))
         if c0["fcover"] <= fit_limit:
+            if c0["fcover"] > 0 and focus_name == "region" and area_filling and "fit_cover_pct" not in ext_cfg:
+                # 5.25.17 (run 24, item 72): the key sat on the corner of the state, inside the limit, with empty frame below; a move of the map
+                # that costs no size and clears it is taken
+                po = lo.pan_offsets(c0["base"], _bbox_mm(c0["base"]), c0["counted"], c0["fgrid"], 0.0, c0["room"])
+                if po["reached"] and math.hypot(po["dx"], po["dy"]) <= CLEAR_MOVE_MAX_MM:
+                    c1 = evaluate(reserve, (po["dx"], po["dy"]))
+                    if not c1["err"] and c1["fcover"] <= 0 and c1["cover"] <= c0["cover"] + 1e-9:
+                        c1["fcover_before"] = c0["fcover"]
+                        return c1
             return c0
         po = lo.pan_offsets(c0["base"], _bbox_mm(c0["base"]), c0["counted"], c0["fgrid"], fit_limit, c0["room"])
         c1 = evaluate(reserve, (po["dx"], po["dy"])) if (po["dx"] or po["dy"]) else c0
@@ -3341,14 +3378,29 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             gap_ = lo.CORNER_INSET_MM
             r0 = tuple(best["reserve"])
             shrunk = []
-            for add in ((0.0, 0.0, ir.x1 - ir.x0 + gap_, 0.0), (0.0, 0.0, 0.0, ir.y1 - ir.y0 + gap_)):
+            # 5.25.17 (run 24, item 72): the strip along the bottom pushed Oklahoma up under the legend, which then hid its north-east corner;
+            # the move may not put the other elements on the data, and a part of each strip is tried before the whole of it
+            f_cap = max(fit_limit, float(best.get("fcover", 0.0))) + 1e-9
+            wr, hb = ir.x1 - ir.x0 + gap_, ir.y1 - ir.y0 + gap_
+            lg_ = best["placed"].get("legend")
+            lh = lg_["rect"].h + gap_ if lg_ and float(best.get("fcover", 0.0)) <= 0 and str(lg_.get("corner") or "").startswith("upper") else 0.0
+            full, whole = ((0.0, 0.0, wr, 0.0), (0.0, 0.0, 0.0, hb)), []
+            for add in (*full, *((0.0, 0.0, 0.0, hb * k) for k in (0.25, 0.5, 0.75)), *((0.0, 0.0, wr * k, 0.0) for k in (0.25, 0.5, 0.75)),
+                        *((0.0, lh * k, 0.0, hb) for k in (0.6, 0.8, 1.0) if lh)):
                 c = evaluate(tuple(a + b for a, b in zip(r0, add)), best.get("pan", (0.0, 0.0)))
-                if (not c["err"] and "inset" in c["placed"] and c["frame"].scale >= 0.6 * best["frame"].scale
+                if (not c["err"] and "inset" in c["placed"] and c["frame"].scale >= 0.6 * best["frame"].scale and float(c.get("fcover", 0.0)) <= f_cap
                         and lo.covered_fraction(c["frame"], c["occ"], [c["placed"]["inset"]["rect"]]) <= fit_limit
                         and not lo.hides_a_part(c["frame"], data_geoms, c["placed"]["inset"]["rect"], tree=data_tree)):
                     shrunk.append(c)
+                    whole.append(add in full)
+            if any(whole):
+                # a part of a strip leaves the locator over an edge of the data: beside a whole strip that serves, only one clear of the data counts
+                shrunk = [c for c, w in zip(shrunk, whole) if w or (float(c.get("fcover", 0.0)) <= 0 and c["cover"] <= 0)]
             if shrunk:
-                pick_s = max(shrunk, key=lambda c: c["frame"].scale)
+                # clear of the data at a size within LOCATOR_CLEAR_MIN of the largest, else the largest
+                top_k = max(c["frame"].scale for c in shrunk)
+                clear = [c for c in shrunk if float(c.get("fcover", 0.0)) <= 0 and c["frame"].scale >= LOCATOR_CLEAR_MIN * top_k]
+                pick_s = max(clear or shrunk, key=lambda c: (round(c["frame"].scale / best["frame"].scale, 2), -float(c.get("fcover", 0.0))))
                 k_s = pick_s["frame"].scale / best["frame"].scale
                 # 5.25.11 (examples gate): a frame with room to spare moves the map aside at full size; "reduced to 100%" said nothing
                 how = f"the map was reduced to {k_s:.0%}" if k_s < 0.995 else "the map was moved aside at full size"
@@ -3479,7 +3531,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
         rep.setdefault("notes", []).append("paper: the pack's paper under the sheet; the ground and the land drawn see-through over it")
     i_map = len(body)
     body.append('<g id="gm-map" clip-path="url(#gm-clip)">')
-    body.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, map_rect.h, bg_fill, extra='class="gm-frame-bg"' + (' fill-opacity="0.55"' if paper_svg else "")))
+    body.append(sd.rect(map_rect.x0, map_rect.y0, map_rect.w, map_rect.h, bg_fill, extra='class="gm-frame-bg"' + (f' fill-opacity="{sd.num(PAPER_WATER_OPACITY)}"' if paper_svg else "")))
     body.append(draw_basemap(plan, frame, ground_opacity=0.5 if paper_svg else 1.0))
     if "water_lining" in trt and (plan.basemap or trm.water_layers(plan)):
         wl_svg, wl_fs, wl_notes = trm.water_lining(plan, frame, trt["water_lining"], t)
@@ -3504,6 +3556,12 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
     if ov_:
         body.append(ov_)
         rep.setdefault("notes", []).append("the coast and the borders are drawn over the raster picture, which hides the ground under it")
+    if getattr(plan, "polar_cap", None):               # 5.25.17 (run 24, item 71): the round edge of a map cut at a parallel
+        mat_, off_ = polar_mat(plan, frame, t)
+        body.append(mat_)
+        obstacles += off_
+    # 5.25.17 (run 24, item 72): the boxes a video lays on the map (its counter, its captions) take no place names: half-covered ones showed as stray letters
+    obstacles += [Rect(*(float(v) for v in q)) for q in (els.get("keep_clear") or {}).get("rects_mm") or []]
     obstacles += point_obstacles + grat_taken
     for v in placed.values():
         obstacles.append(v["rect"])
@@ -4376,7 +4434,7 @@ def select_places(gdf, cfg: dict, tier: dict):
         g = g[g["_tier"] == "capital"]
     elif cfg["places"] == "major":
         g = g[g["_tier"].isin(["capital", "city"])]
-    if cfg["exclude"]:
+    if cfg["exclude"] and len(g):                     # 5.25.17 (run 24, item 71): on no place at all the empty list took the columns away
         keys = [c for c in ("name", "nameascii") if c in g.columns]
         g = g[[not any(mp.name_excluded(v, cfg["exclude"]) for v in row) for row in zip(*(g[c] for c in keys), strict=True)]]
     pop = pd.to_numeric(g["pop_max"], errors="coerce").fillna(0)
@@ -5220,6 +5278,31 @@ def drawn_footprint(im: dict):
         return None
 
 
+CAP_STEPS = 24                # the strips a side that keep the names inside a round map
+
+
+def polar_mat(plan, frame, t: dict) -> tuple[str, list]:
+    """5.25.17 (run 24, item 71): the page colour over everything past a round map's parallel, the parallel as its edge, and the rectangles outside
+    it that no name may use. -> (markup, obstacles)."""
+    r, cap = frame.rect, plan.polar_cap
+    cx, cy = (float(v) for v in frame.to_mm(*cap["centre"]))
+    rad = float(cap["radius_m"]) * frame.scale
+    n = sd.num
+    ring = f"M{n(cx - rad)},{n(cy)}a{n(rad)},{n(rad)} 0 1,0 {n(2 * rad)},0a{n(rad)},{n(rad)} 0 1,0 {n(-2 * rad)},0Z"
+    mat = (f'<g class="gm-polar-mat"><path d="M{n(r.x0)},{n(r.y0)}H{n(r.x1)}V{n(r.y1)}H{n(r.x0)}Z{ring}" fill="{t["background"]}" fill-rule="evenodd"/>'
+           f'<path d="{ring}" fill="none" stroke="{t["frame"]}" stroke-width="0.25"/></g>')
+    off = []
+    ys = np.linspace(r.y0, r.y1, CAP_STEPS * 2 + 1)
+    for a, b in zip(ys[:-1], ys[1:]):
+        d = max(abs(a - cy), abs(b - cy))
+        half = float(np.sqrt(max(rad * rad - d * d, 0.0)))
+        if cx - half > r.x0:
+            off.append(Rect(r.x0, a, cx - half, b))
+        if cx + half < r.x1:
+            off.append(Rect(cx + half, a, r.x1, b))
+    return mat, off
+
+
 def pole_view(plan) -> bool:
     """Whether the map's CRS is an azimuthal view on a pole (polar stereographic, or Lambert azimuthal with lat_0 at 90 N or S)."""
     try:
@@ -5411,8 +5494,54 @@ def historical_map(plan) -> bool:
     return False
 
 
-@_role("label")
+GIVEN_NAME_PT = 9.0            # names.add: the size of a name the person gave (never under the sheet's own floor)
+
+
+def given_names(plan, frame, taken: list, tpl: dict) -> tuple[str, dict]:
+    """5.25.17 (run 24, item 70): `names.add: [{text, at: [lon, lat], kind: water | area}]`, the names the bundled gazetteer lacks (the Cooper
+    River beside a street plan of Charleston). A water name leans in the water ink; an area's stands upright in the label ink. They are the
+    map's own, so they are drawn on a historical map and with names.on false; one outside the frame or with no room is said."""
+    given = [g for g in (plan.spec.get("names") or {}).get("add") or [] if isinstance(g, dict) and str(g.get("text") or "").strip()]
+    if not given:
+        return "", {}
+    from pyproj import Transformer
+    tr = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True)
+    t, r = plan.tokens, frame.rect
+    size = max(body_label_floor(plan, tpl), GIVEN_NAME_PT)
+    cands, out, outside = [], [], []
+    for i, g in enumerate(given):
+        x, y = frame.to_mm(*tr.transform(*(float(v) for v in g["at"])))
+        if not (r.x0 <= float(x) <= r.x1 and r.y0 <= float(y) <= r.y1):
+            outside.append(str(g["text"]))
+            continue
+        cands.append(le.Candidate(str(g["text"]).strip(), "area", float(x), float(y), 1e6 - i, style={"kind": str(g.get("kind") or "water")}))
+    st = {"candidates": len(given), "outside": outside, "placed": 0, "not_placed": []}
+    if cands:
+        res = le.place(cands, r, taken, size, 400, body_label_floor(plan, tpl))
+        for p in res.placed:
+            water = (p.style or {}).get("kind") != "area"
+            out.append(sd.text(p.x, p.y, p.text, size, water_label_color(t) if water else t["label"], anchor=p.anchor,
+                               halo=t["water"] if water else t["background"], halo_w=0.3, **({"slant": WATER_SLANT_DEG} if water else {}),
+                               extra=' data-name="given" data-tier="water"' if water else ' data-name="given" data-tier="region"'))
+            taken.append(p.rect.grown(le.PAD_MM))
+        st["placed"] = len(res.placed)
+        done = {p.text for p in res.placed}
+        st["not_placed"] = [c.text for c in cands if c.text not in done]
+    if outside or st["not_placed"]:
+        plan.notes.append("names.add: " + "; ".join(x for x in ("outside the frame: " + ", ".join(outside) if outside else "",
+                                                                 "no room: " + ", ".join(st["not_placed"]) if st["not_placed"] else "") if x))
+    return ('<g class="gm-names">' + "".join(out) + "</g>") if out else "", st
+
+
 def draw_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacles: list[Rect], fonts: dict, tpl: dict, out_taken: list | None = None) -> tuple[str, dict]:
+    """The map's names: those the person gave (names.add), then the gazetteer's (_gazetteer_names)."""
+    given, st0 = given_names(plan, frame, taken, tpl)
+    svg, st = _gazetteer_names(plan, frame, taken, point_obstacles, fonts, tpl, out_taken)
+    return given + svg, ({**st, "given": st0} if st0 else st)
+
+
+@_role("label")
+def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_obstacles: list[Rect], fonts: dict, tpl: dict, out_taken: list | None = None) -> tuple[str, dict]:
     """Place, water and admin names from the bundled gazetteer, placed after the data labels (so they lose every collision with them).
 
     Capitals are bold small capitals with a ring, cities of a million or more are bold with a dot, towns regular, villages a size smaller; water

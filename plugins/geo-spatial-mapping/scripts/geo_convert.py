@@ -26,7 +26,7 @@ Styled and tiled outputs (M14):
     --format pmtiles|mbtiles  (or -o out.pmtiles / out.mbtiles) a vector tile set through GDAL's drivers, in Web Mercator;
                               --minzoom N (default 0) --maxzoom N|auto (default auto, from the data); read back at the top zoom (MAP-OUT-009)
 
-Geoprocessing (geo_ops, M11), applied after rename and before dissolve, in this order:
+Geoprocessing (geo_ops, M11), applied after rename and before dissolve (a measure, --area or --length, after the dissolve and the clip), in this order:
     --repair                  make invalid geometry valid (make_valid; the fix for MAP-DATA-002)
     --clip-layer PATH[:LAYER] cut the features to the polygons of another file (clip by polygon, not by box)
     --antimeridian-split      split geometry that crosses 180 degrees into one part per side (the fix for MAP-DATA-009)
@@ -384,9 +384,31 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
         if select:
             select = [rename_map.get(c, c) for c in select]
     ops_report: list = []
-    if ops or clip_layer:
+    # 5.25.17 (run 24, item 71): --area with --dissolve was measured on the parts and dropped by the dissolve, and with --clip it was the area of
+    # the whole feature: a measure is taken on the features as written, unless the dissolve adds that field up
+    late = [o for o in ops or [] if isinstance(o, dict) and o.get("op") in ("area", "length") and str(o.get("field")) not in (agg or {})] if dissolve_by or do_clip else []
+    ops = [o for o in ops or [] if not any(o is x for x in late)]
+
+    def run_ops(todo: list, layers: dict):
+        nonlocal gdf, notes, in_findings, ops_report
         import geo_ops
-        ops = list(ops or [])
+        import ops_lint
+        bad = ops_lint.lint_ops_spec(todo)
+        if bad:
+            raise ConvertError("; ".join(b["message"] for b in bad))
+        ctx = geo_ops.Ctx(layers=layers, layer_id=Path(sources[0]).stem)
+        fixed = geo_ops.fixed_ids(todo)
+        if fixed:
+            in_findings = [x for x in in_findings if x["id"] not in fixed]      # the op's own finding replaces the input finding it fixes
+        try:
+            gdf, op_notes, op_findings = geo_ops.apply_ops(gdf, todo, ctx)
+        except geo_ops.OpsError as e:
+            raise ConvertError(str(e)) from None
+        notes += [geo_io.Note("OPS", "INFO", n) for n in op_notes]
+        in_findings += op_findings
+        ops_report += [dict(pv, equivalent=geo_ops.equivalent(pv["op"], pv.get("params", {}), pv)) for pv in ctx.provenance]
+
+    if ops or clip_layer:
         layers = {}
         if clip_layer:
             cp, _, cl = str(clip_layer).partition(":")
@@ -395,29 +417,25 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
             layers["clip"] = rc.gdf
             if not any(o.get("layer") == "clip" for o in ops if isinstance(o, dict)):
                 ops.insert(0, {"op": "clip", "layer": "clip"})
-        import ops_lint
-        bad = ops_lint.lint_ops_spec(ops)
-        if bad:
-            raise ConvertError("; ".join(b["message"] for b in bad))
-        ctx = geo_ops.Ctx(layers=layers, layer_id=Path(sources[0]).stem)
-        fixed = geo_ops.fixed_ids(ops)
-        if fixed:
-            in_findings = [x for x in in_findings if x["id"] not in fixed]      # the op's own finding replaces the input finding it fixes
-        try:
-            gdf, op_notes, op_findings = geo_ops.apply_ops(gdf, ops, ctx)
-        except geo_ops.OpsError as e:
-            raise ConvertError(str(e)) from None
-        notes += [geo_io.Note("OPS", "INFO", n) for n in op_notes]
-        in_findings += op_findings
-        ops_report = [dict(pv, equivalent=geo_ops.equivalent(pv["op"], pv.get("params", {}), pv)) for pv in ctx.provenance]
+        run_ops(ops, layers)
     if dissolve_by:
         gdf = dissolve(gdf, rename_map.get(dissolve_by, dissolve_by) if rename_map else dissolve_by, agg or {}, notes)
     if do_clip:
         gdf = clip(gdf, bbox, notes)
+    if late:
+        run_ops(late, {})
     datum = None
     if t_srs:
         if gdf.crs is not None and not gdf.crs.equals(t_srs):
+            before = gdf
             gdf, datum = ce.reproject(gdf, t_srs)
+            if gdf.crs.is_geographic and not before.crs.is_geographic:
+                import seam
+                cut, n_cut = seam.to_lonlat(before, t_srs)      # 5.25.17: a polar layer's shapes keep their edge on one side of 180 degrees
+                if n_cut:
+                    gdf = cut
+                    in_findings = [x for x in in_findings if x["id"] != "MAP-DATA-009"]
+                    notes.append(geo_io.Note("IO", "INFO", f"{n_cut} feature(s) that touch or cross 180 degrees were cut along it, so none spans the world"))
             notes.append(geo_io.Note("IO", "INFO", f"reprojected to {gdf.crs.to_string()}"))
             if datum:
                 msg = f"datum shift {datum['from_datum']} to {datum['to_datum']} via {datum['operation']}"

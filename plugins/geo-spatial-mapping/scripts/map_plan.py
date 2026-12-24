@@ -578,6 +578,9 @@ def _drop_outside_region(plan, l) -> None:
     reg = getattr(plan, "region", None)
     if reg is None or getattr(reg, "geometry", None) is None or l.gdf is None or len(l.gdf) < 10:
         return
+    if (plan.spec.get("extent") or {}).get("bbox"):
+        return                                             # 5.25.17 (run 24, item 71): a box the person asked for says what the map holds. Ronne,
+                                                           # Filchner and Amery float past the region's own edge, and the page lost 15 of 29 ice shelves
     try:
         import geopandas as _gpd
         g4 = l.gdf.to_crs("EPSG:4326") if l.gdf.crs is not None else l.gdf
@@ -742,6 +745,7 @@ class Plan:
     direct_labels: list = field(default_factory=list)  # 1.22.0: the label entries of directly labelled layers ({layer, field, direct: True}); drawn before the spec's own labels
     region: object = None                            # 3.0.0 (G-01): the resolved region (region.Region) when the MapSpec names one
     reach_top_box: tuple | None = None               # 5.25.14 (run 21, 63-9): the region's frame widened to the busiest features (display CRS)
+    polar_cap: dict | None = None                    # 5.25.17 (run 24, item 71): {lat, radius_m, centre} of a round polar map
     degraded: list = field(default_factory=list)     # 2.4.0 (T-06, X-04): what the spec asked for and the build could not draw ("relief missing: <reason>")
     subject: list = field(default_factory=list)      # 1.22.0: [(layer id, mask or None)]: what `extent: {mode: fit_message}` framed (the layers the message names, or their highlighted features)
     policy: dict | None = None                       # 5.24.0: the standing rules' record for this plan (policy.on_build): intent, dev, applies, reverted; None with rules=False
@@ -1003,7 +1007,15 @@ def clamp_to_globe(gdf):
     if not (b[1] < -90 or b[3] > 90 or b[0] < -180 or b[2] > 180):
         return gdf
     g = gdf.copy()
-    g[g.geometry.name] = g.geometry.clip_by_rect(-180, -90, 180, 90)
+    if set(g.geom_type.dropna()) <= {"LineString", "MultiLineString"}:
+        # 5.25.17 (run 24, item 71): a line that runs along 180 degrees lay on the clip's own edge and was lost (the date line past 51 S);
+        # a hair past the edge is moved onto it
+        eps = 0.02
+        cut = g.geometry.clip_by_rect(-180 - eps, -90 - eps, 180 + eps, 90 + eps)
+        import shapely
+        g[g.geometry.name] = cut.map(lambda x: shapely.transform(x, lambda a: np.clip(a, [-180.0, -90.0], [180.0, 90.0])) if x is not None else x)
+    else:
+        g[g.geometry.name] = g.geometry.clip_by_rect(-180, -90, 180, 90)
     return g[~g.geometry.is_empty & g.geometry.notna()]
 
 
@@ -1973,8 +1985,18 @@ def _filter_rows(gdf, flts: list, layer: dict, lid: str, out: dict):
             # 5.20.0 (run day 2, item 4): a numeric filter, `filter: {column, min, max}` (summits over 4,000 m needed a registered step)
             gdf = numeric_filter(gdf, flt, lid, layer, out)
             continue
+        if vals is None and isinstance(flt.get("not_in"), list) and flt["not_in"] and col in gdf.columns:
+            # 5.25.17 (run 24, item 70): every building but the churches needed a list of the other 21 kinds; a row with no value is left out
+            has = gdf[col].notna() & (gdf[col].astype(str).str.strip() != "")
+            keep = has & ~gdf[col].astype(str).str.strip().isin({str(v).strip() for v in flt["not_in"]})
+            if not keep.any() and not legend_only(layer) and not flt.get("allow_empty"):
+                raise PlanError(f"layer '{lid}': filter {col} not in {flt['not_in']} keeps no feature", gc.EXIT_USAGE)
+            out["steps"].append(f"kept {int(keep.sum())} of {len(gdf)} feature(s) where {col} is not {', '.join(map(str, flt['not_in']))}"
+                                + (f"; {int((~has).sum())} with no {col} left out" if (~has).any() else ""))
+            gdf = gdf[keep].copy()
+            continue
         if col not in gdf.columns or not isinstance(vals, list) or not vals:
-            raise PlanError(f"layer '{lid}': filter needs column (one of {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}) and a list in:", gc.EXIT_USAGE)
+            raise PlanError(f"layer '{lid}': filter needs column (one of {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}) and a list in: (or not_in:)", gc.EXIT_USAGE)
         want = {str(v) for v in vals}
         bools = [v for v in vals if isinstance(v, bool)]
         if bools:
@@ -2481,6 +2503,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             draw = False
             pre_notes.append(f"layer '{lid}': visible: false, so the print map leaves it off (a web page lists it, switched off)")
         los_defaults(ly, gdf)
+        density_labels(ly, post["ops"])
         pre_notes += _sch.line_colours(spec, ly, gdf, tokens)     # 5.23.0 (cold read of the golden schematic): the Red line in red
         pre_notes += post["op_notes"]
         role = ly["role"]
@@ -2751,8 +2774,16 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             # 5.23.4 (run day 10, item 29): a geographic layer a hair past the poles or the antimeridian (Natural Earth's time zones reach
             # 90.0002) projected to infinity in Equal Earth and the render crashed (non-finite envelope); it is clamped to the globe first
             l.gdf = clamp_to_globe(l.gdf)
+            if l.kind in ("polygon", "line") and seam.polar_view(display):
+                # 5.25.17 (run 24, item 71): the ocean cut at 60 S has one straight edge from 180 W to 180 E, whose two ends are one point on
+                # a polar map: the ring collapsed and the continent was filled in place of the sea
+                _cap = polar_cap_of(ext, wgs, display) if mode_e == "bbox" else None
+                l.gdf = seam.near_the_pole(l.gdf, display, edge=_cap["lat"] if _cap else None)
         l.gdf = l.gdf.to_crs(display)
         if l.kind == "polygon" and len(l.gdf):
+            l.gdf, n_slit = seam.close_polar_slit(l.gdf, display)     # 5.25.17 (run 24, item 71): no line along 180 degrees to the pole
+            if n_slit:
+                l.transformations.append(f"{n_slit} polygon(s) written from 180 W to 180 E were joined along that meridian")
             # 5.25.7 (run 16, item 48.11): a polygon valid in degrees can turn invalid when projected (a difference of isochrones in
             # EPSG:27700), and a later clip or label raised a TopologyException; an invalid one is repaired once here, and said
             import shapely as _sh
@@ -2851,6 +2882,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.reach_top_box = top_box
     plan.subject = [(l.id, m) for l, m in (subject if mode_e == "fit_message" else [])]
     plan.window_override = tuple(float(v) for v in window) if window is not None else None
+    if mode_e == "bbox":
+        plan.polar_cap = polar_cap_of(ext, wgs, display)
+        if plan.polar_cap:
+            plan.notes.append(f"round map: nothing is drawn past {abs(plan.polar_cap['lat']):g}°{'N' if plan.polar_cap['lat'] > 0 else 'S'}, the edge of the "
+                              "box asked for (extent.polar_cap: false fills the sheet)")
     if (spec.get("extent") or {}).get("crop"):
         crop_extent(plan)
     elif (spec.get("extent") or {}).get("crop") is None and mode_e != "bbox":
@@ -3006,6 +3042,41 @@ def los_defaults(ly: dict, gdf=None) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------------- scale and context pack
+def data_raster_in(spec) -> bool:
+    """5.25.17: whether the map draws a raster as data (an elevation, a rate), which a filled ground layer above it would hide."""
+    return any(isinstance(x, dict) and x.get("role") == "raster" and x.get("visible", True) is not False for x in (spec or {}).get("layers") or [])
+
+
+def per_words(per) -> str:
+    """"1000 mi2" as a key writes it: "1,000 mi²"."""
+    m = re.match(r"\s*([\d,.]*)\s*(\S.*)", str(per))
+    num = float((m[1] or "1").replace(",", ""))
+    unit = m[2].strip().replace("2", "²").replace("sq km", "km²").replace("sq mi", "mi²")
+    return unit if num == 1 else f"{num:,g} {unit}"
+
+
+def density_labels(ly: dict, records) -> None:
+    """5.25.17 (run 24, item 72): a density surface with `per` names its bands with values; the layer's key takes them unless the spec labels it."""
+    rec = next((r for r in reversed(records or []) if isinstance(r, dict) and r.get("labels")), None)
+    if rec is None or str(ly.get("value_field") or "") != "band" or (ly.get("classification") or {}).get("labels"):
+        return
+    n = len(rec["labels"])
+    ly["classification"] = {**(ly.get("classification") or {}), "method": "manual", "edges": [i + 0.5 for i in range(n + 1)], "labels": list(rec["labels"])}
+    if not (ly.get("legend") or {}).get("title"):
+        ly["legend"] = {**(ly.get("legend") or {}), "title": f"{ly.get('title') or 'Points'} per {per_words(rec['per'])}"}
+
+
+def years_vintage(entry: dict, variant) -> str | None:
+    """5.25.17 (run 24, item 72): the years a one-file-per-year entry was read for ("1996 to 2025"), for the credit; it named the entry's
+    own 2025 file under a map of 30 years. None for any other entry or variant."""
+    if not variant or isinstance(variant, list) or not ((entry or {}).get("delivery") or {}).get("years"):
+        return None
+    m = re.match(r"\s*(\d{4})(?:\s*-\s*(\d{4}))?\s*(?:;|$)", str(variant))
+    if not m:
+        return None
+    return f"{m[1]} to {m[2]}" if m[2] and m[2] != m[1] else m[1]
+
+
 def draw_order(layers) -> list:
     """The layers in drawing order: raster pictures first (a raster is the bottom of the data, over the ground and the relief), then the context
     pack, then contours, then the other data layers as the spec lists them."""
@@ -3304,7 +3375,7 @@ def dash_array(d) -> str:
     return DASHES.get(str(d).strip().lower(), str(d))
 
 
-WATER_WORDS = re.compile(r"\b(lakes?|reservoirs?|lagoons?|ponds?|lacs?|water ?bod(?:y|ies)|waterbod(?:y|ies))\b", re.I)
+WATER_WORDS = re.compile(r"\b(oceans?|lakes?|reservoirs?|lagoons?|ponds?|lacs?|water ?bod(?:y|ies)|waterbod(?:y|ies))\b", re.I)
 
 
 def water_polygons(l) -> bool:
@@ -3604,7 +3675,9 @@ def normalize_layer(plan: Plan, l: LayerPlan, vf: str, unit: str):
     # 5.25.12 (run 19, item 55): a title that already names the area unit ("Masts per 1,000 km²") was given a second one
     # ("..., per km²"); the unit word after the "per" is enough
     unit_word = suffix.split(" ", 1)[-1].lower()
-    if suffix.lower() not in l.title.lower() and not re.search(r"\bper\b.*" + re.escape(unit_word), l.title.lower()):
+    # 5.25.17 (run 24, item 72): the same unit in other letters ("per 1,000 mi²", "per 1,000 square miles") is the unit too
+    same = {"sq mi": r"(?:sq\.? ?mi|mi²|mi2|square miles?)", "km²": r"(?:km²|km2|sq\.? ?km|square kilomet(?:er|re)s?)"}.get(unit_word, re.escape(unit_word))
+    if suffix.lower() not in l.title.lower() and not re.search(r"\bper\b.*" + same, l.title.lower()):
         l.title = f"{l.title}, {suffix}"
     note = f"{info['note']} ({new_vf}); the legend reads {suffix}"
     l.notes.append(note)
@@ -4470,7 +4543,12 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             sym.setdefault("_stroke", t["water"])
         if l.role == "context" and str(sym.get("fill", "")).lower() == "none":
             outline = True
-        l.fill = None if outline else (sym.get("_fill") or (t["land"] if l.role in ("polygons", "context") else None))
+        if l.role == "context" and not water_polygons(l) and not (ly.get("symbol") or {}).get("fill") and data_raster_in(plan.spec):
+            # 5.25.17 (run 24, item 71): the ice sheet as context, filled in the land colour, was painted over Antarctica's heights
+            outline = True
+        # 5.25.17 (run 24, item 71): a context layer that is water (the ocean) is filled as water, not as land
+        ground = t["water"] if l.role == "context" and water_polygons(l) else t["land"]
+        l.fill = None if outline else (sym.get("_fill") or (ground if l.role in ("polygons", "context") else None))
         l.stroke = sym.get("_stroke") or (t["emphasis"] if outline else t["background"] if l.role in AREA_ROLES else t["frame"])
         l.stroke_w_mm = (float(sym["stroke_width"]) * 0.3528 if "stroke_width" in sym else
                          OUTLINE_EDGE_MM if outline else 0.12 if l.role in (*AREA_ROLES, "context") else 0.2)
@@ -5286,7 +5364,7 @@ def layer_provenance(l: LayerPlan) -> dict:
         rec = file_source_record(src_.get("path") if src_.get("type") == "file" else None, getattr(l, "spec_dir", None))
         if rec.get("vintage"):
             p.setdefault("vintage", str(rec["vintage"]))
-        p.setdefault("vintage", (e.get("vintage") or {}).get("current"))
+        p.setdefault("vintage", years_vintage(e, (l.spec.get("source") or {}).get("variant")) or (e.get("vintage") or {}).get("current"))
         if (e.get("delivery") or {}).get("tool") == "geoboundaries":
             # 5.20.0 (run day 2, item 1): the licence is per country; the fetched record names it (an ODbL country is share-alike, MAP-LIC-016)
             try:
@@ -5738,7 +5816,8 @@ def choose_ground(plan: Plan, land_ne_ll):
     if den < gd.DETAIL_MAX_DENOMINATOR:
         for k in sel["skipped"]:
             if k.get("missing"):
-                plan.findings.append({"id": "MAP-GND-002", "severity": "WARN",
+                # 5.25.17 (run 24, item 70): the Overture ground is as fine as TIGER's here: nothing is lost by drawing it
+                plan.findings.append({"id": "MAP-GND-002", "severity": "INFO" if pid == "global-overture" else "WARN",
                                       "message": (f"detailed ground ({k['provider']}) is not cached for this window; run ground_detail.py prepare --spec on this "
                                                   f"MapSpec once (the build stays offline), then build again; {pid} is drawn meanwhile"),
                                       "detail": {"provider": k["provider"], "missing": k["missing"][:12]}})
@@ -6107,6 +6186,34 @@ def _wgs84_extent(plan: Plan):
     lon, lat = t.transform(X.ravel(), Y.ravel())
     ok = np.isfinite(lon) & np.isfinite(lat)
     return (float(lon[ok].min()), float(lat[ok].min()), float(lon[ok].max()), float(lat[ok].max()))
+
+
+def polar_cap_of(ext: dict, wgs, crs) -> dict | None:
+    """5.25.17 (run 24, item 71): a box of every longitude that ends at a pole is a cap, and its edge is a parallel. On a polar projection the frame
+    grew the box to the sheet, so a map asked for south of 60 S showed South America; it is drawn round, to that parallel. -> {lat, radius_m,
+    centre} in the display CRS, or None."""
+    given = ext.get("polar_cap")
+    given = float(given) if isinstance(given, (int, float)) and not isinstance(given, bool) else None
+    if ext.get("polar_cap") is False or (ext.get("display_bbox") and given is None):
+        return None
+    # a parallel named outright (a camera tour's stops, whose windows are parts of the round map) is cut there whatever the window is
+    W, S, E, N = ((-180.0, -90.0, 180.0, given) if given < 0 else (-180.0, given, 180.0, 90.0)) if given is not None else (float(v) for v in wgs)
+    if E - W < 359.9 or not (S <= -89.9 or N >= 89.9) or (S <= -89.9 and N >= 89.9):
+        return None
+    try:
+        from pyproj import CRS, Transformer
+        d = CRS.from_user_input(crs).to_dict()
+        pole = float(d.get("lat_0", 0) or 0)
+        lat = N if S <= -89.9 else S
+        if d.get("proj") not in ("stere", "laea", "aeqd", "ortho") or abs(abs(pole) - 90.0) > 1e-6 or (pole > 0) == (S <= -89.9) or abs(lat) < 20.0:
+            return None
+        t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+        cx, cy = t.transform(0.0, pole)
+        x, y = t.transform(0.0, lat)
+        r = float(np.hypot(x - cx, y - cy))
+    except Exception:  # noqa: BLE001 - not a cap this projection can draw
+        return None
+    return {"lat": lat, "radius_m": r, "centre": (float(cx), float(cy))} if np.isfinite(r) and r > 0 else None
 
 
 def crop_extent(plan: Plan) -> None:

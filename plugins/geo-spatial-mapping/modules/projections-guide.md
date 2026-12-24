@@ -30,7 +30,7 @@ wrong place. The picker is `scripts/crs_engine.py`; its rationale text goes into
 | Alaska; Hawaii | EPSG:3338 Alaska Albers; ESRI:102007 Hawaii Albers | The standard equal-area projections there |
 | Local (under 6 degrees wide) | UTM zone of the centre (NAD83 zones in North America) | Conformal, one rule everywhere; area error under about 0.1 percent in a zone |
 | Local US, engineering (`crs.prefer: state_plane` or purpose engineering) | NAD83 State Plane zone holding the whole extent | The survey grid engineers and counties work in; refused back to UTM when the extent leaves one zone |
-| Polar | EPSG:3413 or 3031 polar stereographic | No antimeridian cut, low distortion near the pole |
+| Polar | EPSG:3413 or 3031 polar stereographic; EPSG:6931 or 6932 where areas are compared | No antimeridian cut, low distortion near the pole. A box to the pole (`extent.bbox: [-180, -90, 180, -60]`) is drawn round, cut at its parallel; `extent.polar_cap: false` fills the sheet, a latitude there cuts at that one (5.25.17) |
 | Regional elsewhere | Lambert azimuthal equal-area centred on the extent | Equal area, low distortion near the centre |
 
 A person's own choice (`crs.display: EPSG:xxxx`) is always kept; the rationale says it was asked for.

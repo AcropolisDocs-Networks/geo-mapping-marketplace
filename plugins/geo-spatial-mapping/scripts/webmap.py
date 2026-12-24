@@ -235,6 +235,11 @@ def finite_wgs84(gdf):
     again a hair inside the edge; one that still has no place takes its neighbour's."""
     import numpy as np
     import shapely
+    import seam
+    if gdf.crs is not None and seam.polar_view(gdf.crs):
+        gdf_, n_cut = seam.to_lonlat(gdf, "EPSG:4326")      # 5.25.17 (run 24, item 71): the Ross Ice Shelf, edge on both sides of 180, was a ring round the pole
+        if n_cut and np.isfinite(shapely.get_coordinates(np.asarray(gdf_.geometry.values, dtype=object))).all():
+            return gdf_
     g = gdf.to_crs(4326)
     geoms = np.asarray(g.geometry.values, dtype=object)
     bad = ~np.isfinite(shapely.get_coordinates(geoms)).all(axis=1)
@@ -319,8 +324,26 @@ def popup_fields(l, label_field: str | None) -> dict:
     given = pop.get("labels") if isinstance(pop.get("labels"), dict) else {}
     lib = column_labels_of(l)
     labels = {c: str(given.get(c) or lib.get(c) or field_label(c)) for c in fields}
-    cf = (l.spec.get("classification") or {}).get("field") or l.value_field
-    return {"fields": fields, "title": title, "labels": labels, "classRow": not (cf and cf in fields)}
+    cl = l.spec.get("classification") or {}
+    cf = cl.get("field") or l.value_field
+    # 5.25.17 (run 24, item 72): a map of reports per 1,000 square miles opened a county on its reports and its area, and never on the number that
+    # colours it; the divided value, a column no author can name, comes first, under the key's own title
+    if (cl.get("normalize") or cl.get("denominator") or cl.get("per")) and l.value_field in cols and l.value_field not in fields and l.value_field != title:
+        fields = [l.value_field, *fields]
+        labels[l.value_field] = str(given.get(l.value_field) or l.title)
+        cf = l.value_field
+    out = {"fields": fields, "title": title, "labels": labels, "classRow": not (cf and cf in fields)}
+    big = [c for c in fields if _counts(l.gdf[c])]
+    return {**out, "numbers": big} if big else out
+
+
+def _counts(col) -> bool:
+    """A numeric column with values that are no year: 1290 in it is 1,290, not the year 1290 (5.25.17)."""
+    import pandas as pd
+    if not pd.api.types.is_numeric_dtype(col) or pd.api.types.is_bool_dtype(col):
+        return False
+    v = col.dropna()
+    return bool(len(v)) and bool(((v < 1000) | (v > 2100)).any())
 
 
 # 5.21.5 (run day 6, item 16): a feature's name in the columns publishers use (OS Open Greenspace's distinctive_name_1 left Holyrood Park unnamed)
@@ -337,7 +360,7 @@ def _name_col(cols) -> str | None:
 
 
 FIELD_WORDS = {"stusps": "State", "statefp": "State FIPS", "countyfp": "County FIPS", "namelsad": "Name", "aland": "Land area (m²)",
-               "awater": "Water area (m²)", "m2": "(m²)", "mw": "MW", "kv": "kV", "ele": "elevation", "id": "ID", "iucn": "IUCN", "iso": "ISO", "iso2": "ISO2", "iso3": "ISO3", "whs": "WHS", "gis": "GIS", "fips": "FIPS", "geoid": "GEOID",
+               "awater": "Water area (m²)", "m2": "(m²)", "mi2": "(mi²)", "mw": "MW", "kv": "kV", "ele": "elevation", "id": "ID", "iucn": "IUCN", "iso": "ISO", "iso2": "ISO2", "iso3": "ISO3", "whs": "WHS", "gis": "GIS", "fips": "FIPS", "geoid": "GEOID",
                "url": "URL", "osm": "OSM", "un": "UN", "unesco": "UNESCO", "fcc": "FCC", "bead": "BEAD", "acs": "ACS", "pop": "population",
                "desig": "designation", "cat": "category", "yr": "year", "num": "number", "cnt": "count", "pct": "percent", "eng": "(English)",
                "en": "(English)", "rep": "reported", "gov": "governance", "mang": "management", "auth": "authority", "elev": "elevation",
@@ -650,6 +673,20 @@ def _hood_names(plan, win, fit: int, max_zoom: int, feats: list, feat) -> dict:
     return {"hoods": n}
 
 
+def given_name_features(plan) -> list[dict]:
+    """5.25.17 (run 24, item 70): `names.add`, the names the person gave, on the page as on the print (map_render.given_names): at every zoom, ahead of
+    every other name, on a historical map too; a water name in the water ink, an area's in spaced capitals with no dot."""
+    out = []
+    for i, g in enumerate((plan.spec.get("names") or {}).get("add") or []):
+        if not isinstance(g, dict) or not str(g.get("text") or "").strip():
+            continue
+        water = str(g.get("kind") or "water") != "area"
+        out.append({"type": "Feature", "properties": {"name": str(g["text"]).strip(), "tier": "water" if water else "hood", "min_zoom": 0.0, "prio": 1e7 - i,
+                                                      "kind": "river" if water else "hood"},
+                    "geometry": {"type": "Point", "coordinates": [round(float(v), COORD_DECIMALS) for v in g["at"]]}})
+    return out
+
+
 def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     """The place, water and admin names a page may show, as GeoJSON points in lon/lat (the same selection as the print map at the page's
     first zoom, extended to what its deepest zoom can carry). Each feature carries `tier`, `min_zoom` (Natural Earth's own, so zooming in
@@ -705,7 +742,10 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     if own_map and tier_first["tier"] in ("world", "continental"):
         cfg["_foreign_strict"] = True                # the page opens wide: a neighbour's places are its great cities only, at every zoom
     try:
-        return _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_deep, win, wbox, load, feat, feats, mr, own, own_map)
+        col, stats = _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_deep, win, wbox, load, feat, feats, mr, own, own_map)
+        if cfg.get("exclude"):                       # 5.25.17 (run 24, item 70): a town left out by name came back from GeoNames; every kind is asked
+            col["features"] = [f for f in col["features"] if not mp.name_excluded(f["properties"]["name"], cfg["exclude"])]
+        return col, stats
     finally:
         mr.OWN_COUNTRIES.reset(own_tok)
 
@@ -807,6 +847,10 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                     stats["admin_excluded"] = stats.get("admin_excluded", 0) + 1    # 5.25.12 (57-37): names.exclude takes admin names off too
                     continue
                 g = adm.geometry.iloc[i].intersection(vbox)
+                if g.is_empty or min(g.bounds[2] - g.bounds[0], (g.bounds[3] - g.bounds[1]) * 2) < ADMIN_SLIVER * (vbox.bounds[2] - vbox.bounds[0]):
+                    # 5.25.17 (run 24, item 72): a neighbour that shows as a sliver along the map's edge had its name laid on the border ("KANSAS" on
+                    # Oklahoma's north line); its name goes to the middle of what the page's wider window holds
+                    g = adm.geometry.iloc[i].intersection(wbox)
                 g = g if not g.is_empty else adm.geometry.iloc[i]
                 g = mr.main_part(g)                       # 5.25.12 (57-29, 55-33): on the main body, not an outlying island
                 p = shapely.point_on_surface(g)
@@ -819,6 +863,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
     return {"type": "FeatureCollection", "features": feats}, stats
 
 
+ADMIN_SLIVER = 0.15             # 5.25.17: a state's part of the view narrower than this share of its width is a sliver
 BUNDLED_50M_FIT = 4             # 5.20.0: from this fit zoom (a window of about 40 degrees or less) the page's background is Natural Earth 1:50m
 BUNDLED_10M_FIT = 7             # and from this one (about 5 degrees or less) 1:10m, when its file is here (it is fetched on demand)
 BUNDLED_DETAIL_ZOOM = {"110m": BUNDLED_MAX_ZOOM, "50m": 9, "10m": 11}    # the zoom past which each is faded as approximate
@@ -1009,10 +1054,43 @@ def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
                                                               "weight": SHORE_PX if edge else 0, "opacity": SHORE_OPACITY if edge else 0}})
             cols[cid] = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
                                                                    "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], 5)}}]}
+        # 5.25.17 (run 24, item 72): the detailed land lies over the bundled states and countries, so past the first zooms their borders were gone
+        # (a page of Oklahoma drew no state line). The borders two areas share are drawn again on top; the coast stays the ground's own
+        lines = shared_borders([cols.get("base-countries"), cols.get("base-states")]) if not past else None
+        if lines is not None:
+            m = mapping(lines)
+            defs.append({"id": "base-borders", "lines": True, "style": {"fillColor": t["frame"], "fillOpacity": 0, "color": t["frame"], "weight": 0.8, "opacity": 1}})
+            cols["base-borders"] = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+                                                                               "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], 5)}}]}
         recs += [e for e in ground["entries"] if e and all(e is not r for r in recs)]
         plan.notes.append(f"ground on the page: {ground['provider']} land and water ({ground['kb']:,} KB, simplified to {ground['tol_m']:,.0f} m), "
                           "the same ground as the print map")
     return defs, cols, recs
+
+
+def shared_borders(collections: list):
+    """5.25.17 (run 24, item 72): the lines two areas of one collection share (its borders, without the coasts), as one MultiLineString or None."""
+    import numpy as np
+    import shapely
+    from shapely.geometry import shape
+    out = []
+    for col in collections:
+        geoms = [shape(f["geometry"]) for f in (col or {}).get("features") or []]
+        segs = []
+        for g in geoms:
+            for ring in shapely.get_rings(np.asarray([g], dtype=object)):
+                xy = np.round(shapely.get_coordinates(ring), 5)
+                p, q = xy[:-1], xy[1:]
+                flip = (p[:, 0] > q[:, 0]) | ((p[:, 0] == q[:, 0]) & (p[:, 1] > q[:, 1]))
+                segs.append(np.where(flip[:, None], np.hstack([q, p]), np.hstack([p, q])))
+        if not segs:
+            continue
+        u, n = np.unique(np.vstack(segs), axis=0, return_counts=True)
+        u = u[(n >= 2) & ((u[:, 0] != u[:, 2]) | (u[:, 1] != u[:, 3]))]
+        if len(u):
+            out.append(shapely.line_merge(shapely.multilinestrings(shapely.linestrings(u.reshape(-1, 2, 2)))))
+    parts = [p for g in out for p in shapely.get_parts(g)]
+    return shapely.multilinestrings(parts) if parts else None
 
 
 GROUND_PAGE_MAX_KB = 3000        # detailed ground carried by a page; past it the tolerance is doubled until it fits, or the ground is left out
@@ -1402,6 +1480,7 @@ def key_swatch_html(block: dict, item: dict) -> str:
 
 
 MINIKEY_ITEMS = 6
+MINIKEY_ALL = 9                  # 5.25.17: a phone key of up to this many rows in all is not cut
 MINIKEY_CLASSES = 9              # 5.25.15: a classed key of up to this many classes is shown whole
 PHONE_LABEL_MAX_FEATURES = 300
 
@@ -1462,6 +1541,8 @@ def _minikey_rows(keyed: list, totals: dict | None) -> list[str]:
     budget = max(MINIKEY_ITEMS, len(keyed))
     if keyed[0][0].get("kind") == "classes" and len(keyed[0][1]) <= MINIKEY_CLASSES:
         budget = max(budget, len(keyed[0][1]) + len(keyed) - 1)
+        if sum(len(k[1]) for k in keyed) <= MINIKEY_ALL:    # 5.25.17 (run 24, item 71): two short sets of classes are both shown whole
+            budget = max(budget, MINIKEY_ALL)
     parts, left = [], budget
     for k_, (b, items) in enumerate(keyed):
         share = max(1, left - (len(keyed) - k_ - 1))        # every later block keeps at least one row
@@ -1751,11 +1832,16 @@ def missing_credit_lines(defs: list[dict], lines: list[str]) -> list[str]:
     return out
 
 
-def raster_overlay(im: dict, colors: int | None = None, fade_border: float = 0.0) -> dict:
+def raster_overlay(im: dict, colors: int | None = None, fade_border: float = 0.0, plan=None) -> dict:
     """A print picture (raster layer or relief) as a Leaflet imageOverlay: warped to Web Mercator, at most map_raster.WEB_MAX_PX a side, a data URI
     (the page's CSP already allows data: images; no host is added). `colors` writes it as a palette PNG of that many colours (1.19.0)."""
     import map_raster
-    return map_raster.web_overlay(im["rgba"], im["transform"], im["crs"], colors=colors, fade_border=fade_border)
+    rgba = map_raster.cap_mask(plan, im["rgba"], im["transform"]) if plan is not None else im["rgba"]
+    if plan is not None and getattr(plan, "polar_cap", None):
+        fade_border = 0.0                                  # 5.25.17: the picture ends at the map's own parallel and goes on over the pole
+    ov = map_raster.web_overlay(rgba, im["transform"], im["crs"], colors=colors, fade_border=fade_border)
+    cap = map_raster.pole_cap(rgba, im["transform"], im["crs"])
+    return {**ov, "cap": cap} if cap else ov
 
 
 def relief_web_colors(spec: dict) -> int | None:
@@ -2215,10 +2301,16 @@ def area_label_point(g):
         return big.point_on_surface()
 
 
-def label_point_collection(col: dict, field: str) -> dict:
-    """One point a feature that has a label: inside the feature's largest part (5.25.13, issue 60-27)."""
+def label_point_collection(col: dict, field: str, value_field: str | None = None) -> dict:
+    """One point a feature that has a label: inside the feature's largest part (5.25.13, issue 60-27). `_sk` (5.25.17, run 24, item 71) is its place in
+    the queue for room, the largest value first: on a phone the two ice shelves the page is about had no name, and small ones had."""
     from shapely.geometry import shape
     out = []
+
+    def rank(f):
+        v = (f.get("properties") or {}).get(value_field) if value_field else None
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else float("-inf")
+    order = {id(f): i for i, f in enumerate(sorted(col.get("features") or [], key=rank, reverse=True))} if value_field else {}
     for f in col.get("features") or []:
         v = (f.get("properties") or {}).get(field)
         if v is None or str(v).strip() == "":
@@ -2230,7 +2322,7 @@ def label_point_collection(col: dict, field: str) -> dict:
         if g.is_empty:
             continue
         p = area_label_point(g)
-        out.append({"type": "Feature", "properties": {field: v, **({"_c": c} if (c := f["properties"].get("_c")) else {})},
+        out.append({"type": "Feature", "properties": {field: v, **({"_c": c} if (c := f["properties"].get("_c")) else {}), **({"_sk": order[id(f)]} if order else {})},
                     "geometry": {"type": "Point", "coordinates": [round(p.x, 5), round(p.y, 5)]}})
     return {"type": "FeatureCollection", "features": out}
 
@@ -2589,14 +2681,14 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
         # 5.25.11 (run 18, issues 53-7 and 54-21): the relief's picture ended in a straight cut where a taller view (a tablet, a phone) passed
         # the print window; it eases out at its edge like a raster's
         import map_raster as _mrr
-        ov = raster_overlay(b["image"], relief_web_colors(plan.spec), fade_border=_mrr.EDGE_FADE_FRAC)
+        ov = raster_overlay(b["image"], relief_web_colors(plan.spec), fade_border=_mrr.EDGE_FADE_FRAC, plan=plan)
         if ov["downsampled"]:
             notes.append(f"relief: the page carries the shading at {ov['width']} x {ov['height']} px (the print picture is larger)")
         if ov.get("colors"):
             notes.append(f"relief: a {ov['colors']}-colour palette picture on the page ({ov['bytes'] / 1e6:.1f} MB; webmap.relief_colors: 0 keeps every colour)")
         defs.append({"id": f"relief-{b.get('layer_id')}", "alias": b.get("layer_id"), "title": "Relief", "kind": "image", "role": "hillshade", "visible": True, "style": {}, "popup": None,
                      "searchable": False, "downloadable": False, "context": False, "url": ov["url"], "bounds": ov["bounds"], "opacity": float(b["image"].get("opacity", 0.35)),
-                     "slider": False, "pane": "gm-relief"})
+                     "slider": False, "pane": "gm-relief", **({"cap": ov["cap"]} if ov.get("cap") else {})})
         collections[f"relief-{b.get('layer_id')}"] = {"type": "FeatureCollection", "features": []}
         images += 1
     raster_keys: set = set()
@@ -2610,12 +2702,12 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             if not im:
                 continue
             import map_raster as _mrr
-            ov = raster_overlay(im, fade_border=0.0 if im.get("edge") == "hard" else _mrr.EDGE_FADE_FRAC)   # 5.25.11: no straight cut where a view passes it
+            ov = raster_overlay(im, fade_border=0.0 if im.get("edge") == "hard" else _mrr.EDGE_FADE_FRAC, plan=plan)   # 5.25.11: no straight cut where a view passes it
             if ov["downsampled"]:
                 notes.append(f"layer '{l.id}': the page carries the picture at {ov['width']} x {ov['height']} px (the print picture is larger)")
             defs.append({"id": l.id, "title": l.title, "kind": "image", "role": l.role, "visible": l.spec.get("visible", True) is not False, "style": {},
                          "popup": None, "searchable": False, "downloadable": False, "context": False, "url": ov["url"], "bounds": ov["bounds"],
-                         "opacity": float(im.get("opacity", 1.0)), "slider": bool(ctl["opacity"]), "pane": "gm-raster"})
+                         "opacity": float(im.get("opacity", 1.0)), "slider": bool(ctl["opacity"]), "pane": "gm-raster", **({"cap": ov["cap"]} if ov.get("cap") else {})})
             collections[l.id] = {"type": "FeatureCollection", "features": []}
             images += 1
             if l.legend_block:
@@ -2857,6 +2949,10 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
     fit = fit_zoom(bbox)
     bundled_max = max(BUNDLED_MAX_ZOOM, min(DEFAULT_MAX_ZOOM, fit + BUNDLED_ZOOM_IN))
     asked_max = int(iv["max_zoom"]) if iv.get("max_zoom") else None
+    for c_ in ((cfg.get("story") or {}).get("chapters") or []):       # 5.25.17 (run 24, item 70): a chapter on eleven wharves stopped four zooms short of its own box
+        v_ = (c_ or {}).get("view") or {} if isinstance(c_, dict) else {}
+        z_ = float(v_["zoom"]) if v_.get("zoom") is not None else fit_zoom(v_["bbox"]) if v_.get("bbox") else 0
+        bundled_max = max(bundled_max, min(DEFAULT_MAX_ZOOM, int(-(-z_ // 1)) + 1)) if z_ else bundled_max
     if engine == "maplibre" and s3 and (s3["extruded"] or s3["masts"]) and not asked_max:
         bundled_max = max(bundled_max, w3.MAX_ZOOM_3D)              # buildings and masts are seen from street level (M15)
         if fit >= w3.SITE_FIT_ZOOM:                                  # 1.16.0: a site (a stadium, a campus) is walked round
@@ -2952,6 +3048,11 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     """build_page, stage 6 (1.9.0): place, water and admin names; on MapLibre the large layers as embedded PMTiles, clusters, glyphs and the style. Split from build_page() unchanged."""
     # ---- names: place, water and admin names as text labels, tiered by zoom, and feature labels for the layers the spec labels
     names_col, names_stats = names_collection(plan, bbox, fit, max_zoom)
+    given = given_name_features(plan)
+    if given:
+        names_col.setdefault("features", []).extend(given)
+        names_stats["on"] = True
+        names_stats["given"] = len(given)
     lake_n = add_water_labels(plan, names_col, label_by_layer, fit)   # 5.22.0 (run day 5, item 14): a lakes layer's labels on the page
     if lake_n:
         names_stats["on"] = True
@@ -3192,7 +3293,8 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
             d_ = next((x for x in defs if x.get("id") == fl["layer"]), None)
             col_ = collections.get(fl["layer"])
             if d_ is not None and d_.get("kind") == "polygon" and fl["layer"] not in tiles and col_ is not None:
-                collections[f"{fl['layer']}--lpt"] = label_inks(label_point_collection(col_, fl["field"]), t)
+                collections[f"{fl['layer']}--lpt"] = label_inks(label_point_collection(
+                    col_, fl["field"], next((x.value_field for x in plan.layers if x.id == fl["layer"] and isinstance(x.value_field, str)), None)), t)
         st = wml.style(t=t, bdefs=bdefs, bundled_attr=bundled_attr, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
                        admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=bundled_detail_zoom(plan))
@@ -3577,7 +3679,9 @@ def _page_config_tabs(attributions, base_defs, bbox, bd, bdefs, blocks, bundled_
     extra_ui = ""
     if fc["panel"]["show"] != "off" and fc["legend"].get("on", True):
         hid_ = {d["id"] for d in defs if d.get("visible") is False}      # 5.25.16: a layer the page opens without is not in the phone's small key
-        extra_ui += minikey_html([b for b in blocks if b.get("layer") not in hid_], totals_of(plan, defs, source_counts, spec))     # 5.24.3 (run day 12, i034.24 / i035.79 / i036.54): the key on a phone's map
+        # 5.25.17 (run 24, item 71): a picture's classes (the ice's height) come after the data drawn on it, whose classes were the ones cut
+        pic_ = {x.get("id") for x in defs if x.get("kind") == "image"}
+        extra_ui += minikey_html(sorted((b for b in blocks if b.get("layer") not in hid_), key=lambda b: b.get("layer") in pic_), totals_of(plan, defs, source_counts, spec))     # 5.24.3 (run day 12, i034.24 / i035.79 / i036.54): the key on a phone's map
     if "measure" in tools:
         extra_ui += '<div id="gm-measure" role="status" aria-live="polite" hidden></div>\n'
     if compare_cfg:

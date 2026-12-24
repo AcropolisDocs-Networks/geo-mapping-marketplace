@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 294 entries (288 active); basemap-provider 18, boundary 53, boundary-derived 2, context 40, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 295 entries (290 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -71,6 +71,7 @@ Library: 294 entries (288 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.world.state.ne10-locator` | World first-level divisions for locators and country lookup, 10m simplified (Natural Earth) | Natural Earth 5.1.1 | bundled (2.0 MB) | public-domain | iso_3166_2 (string) |
 | `ref.boundary.world.state.ne50` | World first-level divisions, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.44 MB) | public-domain | adm1_code (string, 8 chars) |
 | `ref.boundary.world.time-zones.ne10` | World time zones (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain | none (string) |
+| `ref.context.antarctica.ice-shelves.ne10` | Antarctic ice shelves, 10m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.uk.basemap.os-open-zoomstack` | OS Open Zoomstack: a layered base map of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-12 | downloaded on first use | attribution |  |
 | `ref.context.uk.built-up.os-open-built-up-areas` | OS Open Built Up Areas: towns and cities of Great Britain as areas | Ordnance Survey, 2026-04 | downloaded on first use | attribution | gsscode (string) |
 | `ref.context.uk.greenspace.os-open-greenspace` | OS Open Greenspace: parks, playing fields and other green spaces of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
@@ -108,6 +109,7 @@ Library: 294 entries (288 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.world.reefs.ne10` | World coral reefs, 10m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.rivers.ne10` | World rivers and lake centerlines, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.22 MB) | public-domain |  |
 | `ref.context.world.rivers.ne50` | World rivers, 50m (Natural Earth) | Natural Earth 5.1.1 | bundled (0.38 MB) | public-domain |  |
+| `ref.context.world.urban.grump-extents` | GRUMP v1 urban extents grid, 1995 (SEDAC, frozen) | NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University, frozen (no new versions since SEDAC closed in 2025) | downloaded on first use | attribution |  |
 | `ref.context.world.urban.ne10` | World urban areas, 10m (Natural Earth) | Natural Earth 5.1.2 | bundled (1.28 MB) | public-domain |  |
 | `ref.crosswalk.us.county-cbsa.omb2023` | US county to metro/micro area crosswalk (OMB July 2023 delineations) | US Census Bureau, Population Division, from OMB Bulletin 23-01, OMB July 2023 | bundled (0.2 MB) | public-domain | county_geoid (string, 5 chars) |
 | `ref.gazetteer.uk.place.os-open-names` | OS Open Names: place names, road names and postcodes of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
@@ -256,7 +258,6 @@ These are in the library so that a request can be answered honestly, but a map c
 | Entry | What it is | Status | Why |
 |---|---|---|---|
 | `ref.context.world.hazard.ndh-hotspots` | Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTIHZ_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTIHZ_HFD/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
-| `ref.context.world.urban.grump-extents` | GRUMP v1 urban extents grid, 1995 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GRUMPv1_EXT, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GRUMPv1_EXT/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.public-service.uk.mapping.os-ngd-features` | OS NGD API - Features: the National Geographic Database of Great Britain by collection (Ordnance Survey) | draft | The collections list (https://api.os.uk/features/ngd/ofa/v1/collections) answers with no key; items need the key, and the key works only if the NGD API - Features is added to its project in the OS Data Hub. Draft until an items request has been made with a real key (see the changelog). |
 | `ref.statistic.world.population.gpw-v4-count` | Gridded Population of the World v4.11: population count, 2000 to 2020 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GPWv4_POPCOUNT_R11, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GPWv4_POPCOUNT_R11/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 

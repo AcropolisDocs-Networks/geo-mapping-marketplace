@@ -830,8 +830,8 @@ FRAME_CSS = """
 .gm-ch-kpi dl{margin:6px 0 0;display:grid;grid-template-columns:auto auto;gap:2px 10px;font-size:12px}.gm-ch-kpi dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .gm-story-spacer{height:0}
 .gm-lg{margin:0 0 12px}.gm-lg-head{display:flex;align-items:center;gap:6px}.gm-lg h3{flex:1 1 auto;margin:0 0 4px;font-size:12px;font-weight:600}
-.gm-lg.gm-off>*:not(.gm-lg-head){opacity:.45}.gm-lg-hidden{font-size:11.5px;font-style:italic}
-.gm-eye{width:32px;height:32px}
+.gm-lg.gm-off>*:not(.gm-lg-head){opacity:.45}.gm-lg.gm-off>.gm-note{display:none}.gm-lg-hidden{font-size:11.5px;font-style:italic}
+.gm-eye{width:32px;height:32px;flex:none}
 .gm-lg li{display:flex;align-items:center;gap:8px;font-size:12px;padding:1px 0}
 .gm-lg li .gm-eye-row{margin-left:auto}.gm-lg[data-continues]{margin-top:-8px}
 .gm-lrow{display:flex;align-items:center;gap:8px;min-height:32px;font-size:13px}

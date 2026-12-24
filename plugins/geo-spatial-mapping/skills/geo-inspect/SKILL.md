@@ -1,7 +1,7 @@
 ---
 name: geo-inspect
 description: >
-  Say what is in a geodata file (GeoJSON, Shapefile, KML, GeoPackage, CSV, GPX, GeoParquet, GTFS) and flag problems before mapping. Trigger
+  Say what is in a geodata file (GeoJSON, Shapefile, KML, GeoPackage, CSV, GPX, GeoParquet, GTFS, GeoTIFF) and flag problems before mapping. Trigger
   on: what's in this file, what projection is this.
 ---
 

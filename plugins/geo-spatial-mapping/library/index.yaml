@@ -511,6 +511,13 @@ entries:
   rev: 1
   tags_digest: 5ddde5f3378b
   entry_digest: 73897dd246e3
+- id: ref.context.antarctica.ice-shelves.ne10
+  file: entries/data/ref.context.antarctica.ice-shelves.ne10.yaml
+  type: context
+  status: active
+  rev: 1
+  tags_digest: 60801ee4f541
+  entry_digest: 0f60607e3b07
 - id: ref.context.uk.basemap.os-open-zoomstack
   file: entries/data/ref.context.uk.basemap.os-open-zoomstack.yaml
   type: context
@@ -669,9 +676,9 @@ entries:
   file: entries/data/ref.context.world.historical.ohm-features.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: c20317dbbe79
-  entry_digest: 282e9d8893d0
+  entry_digest: 72d8d1e618e5
 - id: ref.context.world.imagery.landsat-c2-l2
   file: entries/data/ref.context.world.imagery.landsat-c2-l2.yaml
   type: context
@@ -780,10 +787,10 @@ entries:
 - id: ref.context.world.urban.grump-extents
   file: entries/data/ref.context.world.urban.grump-extents.yaml
   type: context
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: be54c66767fd
-  entry_digest: afc5586c4e2f
+  entry_digest: 9377f068d1bb
 - id: ref.context.world.urban.ne10
   file: entries/data/ref.context.world.urban.ne10.yaml
   type: context
@@ -1810,9 +1817,9 @@ entries:
   file: entries/data/ref.statistic.us.storm-events.noaa.yaml
   type: statistic
   status: active
-  rev: 2
+  rev: 3
   tags_digest: e84cc863d4a0
-  entry_digest: d7a33b3a366a
+  entry_digest: d57bde4c7e72
 - id: ref.statistic.world.climate.era5-land-monthly
   file: entries/data/ref.statistic.world.climate.era5-land-monthly.yaml
   type: statistic

@@ -176,6 +176,35 @@ def cmr_params(*, short_name=None, version=None, concept_id=None, provider=None,
     return p
 
 
+def names_a_file(path: str | None) -> bool:
+    """Whether a URL's path names a file. 5.25.17 (run 24, item 70): SEDAC's granules end in a name with no extension
+    (usa_grumpv1_urextent_ascii_30), and the search listed none of them; a last part with an extension, or a long one with a digit and a joiner
+    (not a folder's trailing slash), is a file."""
+    last = str(path or "").rsplit("/", 1)[-1]
+    return bool(FILE_RE.search(last)) or (len(last) >= 8 and bool(re.search(r"\d", last)) and "_" in last)
+
+
+MAGIC = ((b"PK\x03\x04", ".zip"), (b"\x89HDF", ".h5"), (b"CDF", ".nc"), (b"II*\x00", ".tif"), (b"MM\x00*", ".tif"), (b"\x1f\x8b", ".gz"), (b"%PDF", ".pdf"))
+
+
+def with_extension(p: Path) -> Path:
+    """A file that came down with no extension takes the one its first bytes say (a zip stays unreadable to every reader without its name)."""
+    if FILE_RE.search(p.name):
+        return p
+    with p.open("rb") as fh:
+        head = fh.read(8)
+    ext = next((e for m, e in MAGIC if head.startswith(m)), "")
+    return p.replace(p.with_name(p.name + ext)) if ext else p
+
+
+def saved_as(folder: Path, url: str) -> Path:
+    """Where a URL's file is kept: its own name, or that name with the extension with_extension gave it."""
+    base = folder / file_name(url)
+    if base.is_file() or FILE_RE.search(base.name):
+        return base
+    return next((q for q in (base.with_name(base.name + e) for _m, e in MAGIC) if q.is_file()), base)
+
+
 def data_links(entry: dict) -> list[str]:
     """The HTTPS data files a granule lists (rel .../data#), on an Earthdata host, that look like files (not directory pages)."""
     out = []
@@ -184,7 +213,7 @@ def data_links(entry: dict) -> list[str]:
         if str(lk.get("rel") or "") != DATA_REL or lk.get("inherited"):
             continue
         u = urllib.parse.urlsplit(href)
-        if u.scheme != "https" or not is_earthdata_host(u.hostname or "") or not FILE_RE.search(u.path or ""):
+        if u.scheme != "https" or not is_earthdata_host(u.hostname or "") or not names_a_file(u.path):
             continue
         out.append(href)
     return list(dict.fromkeys(out))
@@ -284,7 +313,10 @@ def plan(*, urls=None, max_files: int = MAX_FILES, http=None, **kw) -> dict:
     if urls:
         for u in urls:
             s = urllib.parse.urlsplit(u)
-            if s.scheme != "https" or not is_earthdata_host(s.hostname or "") or not FILE_RE.search(s.path or ""):
+            if s.scheme == "https" and is_earthdata_host(s.hostname or "") and not names_a_file(s.path):
+                raise EarthdataError(f"{_clean(u, 120)} is a folder or a page, not a file; give the address of one file (earthdata_search with kind=granules "
+                                     "lists them)", gc.EXIT_USAGE, "MAP-SVC-001")
+            if s.scheme != "https" or not is_earthdata_host(s.hostname or ""):
                 raise EarthdataError(f"{_clean(u, 120)} is not an HTTPS file on an Earthdata host; the token is never sent elsewhere", gc.EXIT_REFUSED, "MAP-CRED-005")
             files.append({"url": u, "size_mb": None, "granule": None})
         short = kw.get("short_name") or folder_from_urls(urls)
@@ -300,7 +332,7 @@ def plan(*, urls=None, max_files: int = MAX_FILES, http=None, **kw) -> dict:
     if len(files) > max_files:
         files = files[:max_files]
     folder = cache_root(short)
-    have = [f for f in files if (folder / file_name(f["url"])).is_file()]
+    have = [f for f in files if saved_as(folder, f["url"]).is_file()]
     total = round(sum(f["size_mb"] or 0 for f in files), 1)
     hosts = sorted({urllib.parse.urlsplit(f["url"]).hostname for f in files})
     return {"ok": True, "short_name": short, "files": files, "count": len(files), "cached": len(have), "total_mb": total, "hosts": hosts,
@@ -334,11 +366,12 @@ def fetch(*, urls=None, max_files: int = MAX_FILES, max_mb: float = MAX_MB, refr
     got, kept = [], []
     try:
         for f in p["files"]:
-            dest = folder / file_name(f["url"])
+            dest = saved_as(folder, f["url"])
             if dest.is_file() and not refresh:
                 kept.append({"url": f["url"], "path": str(dest), "bytes": dest.stat().st_size})
                 continue
-            got.append(download(f["url"], dest, auth=auth, http=http))
+            rec = download(f["url"], folder / file_name(f["url"]), auth=auth, http=http)
+            got.append({**rec, "path": str(with_extension(Path(rec["path"])))})
     finally:
         auth.close()
     import redact

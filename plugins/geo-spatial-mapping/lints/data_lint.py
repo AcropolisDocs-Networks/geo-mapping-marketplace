@@ -176,9 +176,14 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
         return out
     foreign = {str(x) for x in (foreign or set())}
     cols = [id_field] if id_field else [c for c in gdf.columns if c != _geom_col(gdf) and ID_LIKE.search(str(c)) and str(c) not in foreign]
+    # 5.25.17 (run 24, item 72): a layer with an id of its own (EVENT_ID, one value a row) may carry a second id many rows share (EPISODE_ID, the storm
+    # the event belongs to): that one names a group
+    own = not id_field and len(gdf) >= 20 and any(c in gdf.columns and gdf[c].notna().all() and gdf[c].is_unique and re.search(r"id$", str(c), re.I) for c in cols)
     for c in cols:
         if c in gdf.columns:
             vals = gdf[c].dropna()
+            if own and re.search(r"id$", str(c), re.I):
+                continue
             d = int(vals.duplicated().sum())
             # 5.19.1 (run day 2, items 4-6): a code column that repeats by nature (feature_code, country_code, State_FIPS, a project id shared
             # by thousands of locations) is a category or another layer's key, not this layer's id: a column of 20 values or more that holds
@@ -222,7 +227,11 @@ def check_encoding(gdf, cpg_found: bool | None = None) -> list[dict]:
     moji = geo_io.mojibake_columns(gdf)
     if not moji:
         return []
-    return [finding("MAP-DATA-007", "WARN", "text that looks mis-decoded in: " + ", ".join(f"{c} ({n} values)" for c, n in moji.items())
+    listed = ", ".join(f"{c} ({n} values)" for c, n in moji.items())
+    if not any(gdf[c].dropna().astype(str).str.contains("\u00c3|\u00c2|\u00e2\u20ac").any() for c in moji):
+        # 5.25.17 (run 24, item 72): only the replacement character: the letter was lost before the file was written, and no encoding brings it back
+        return [finding("MAP-DATA-007", "INFO", f"characters lost in the source itself (shown as \ufffd) in: {listed}. Leave the column out of popups and labels", moji)]
+    return [finding("MAP-DATA-007", "WARN", "text that looks mis-decoded in: " + listed
                     + ". Re-read with the right encoding (a shapefile's .cpg names it)", moji)]
 
 

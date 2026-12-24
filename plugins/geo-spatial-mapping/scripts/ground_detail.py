@@ -362,8 +362,16 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
     pid = sel["provider"]
     out = {"provider": pid, "why": sel["why"], "fetched": [], "skipped": sel["skipped"]}
     if pid == "us-tiger":
-        r = prepare(window_ll, refresh, http=http)
-        out.update(r)
+        try:
+            out.update(prepare(window_ll, refresh, http=http))
+        except rf.FetchError as ex:
+            # 5.25.17 (run 24, item 70): www2.census.gov did not answer and a street map was drawn on the bundled 1:10,000,000 coast; the next
+            # provider of this scale (the Overture ground, anywhere in the world) is read instead, unless TIGER was asked for by name
+            if provider == "us-tiger":
+                raise
+            out = prepare_window(window_ll, den, refresh=refresh, http=http, provider="global-overture", cap_bytes=cap_bytes, time_budget_s=time_budget_s)
+            out["why"] = f"TIGER/Line could not be read ({str(ex)[:160]}); {out['why']}"
+            out["skipped"] = [{"provider": "us-tiger", "why": f"could not be downloaded ({str(ex)[:160]})"}] + list(out.get("skipped") or [])
     elif pid == "global-overture":
         out.update(_prepare_overture(window_ll, den, refresh=refresh, http=http, cap_bytes=cap_bytes, time_budget_s=time_budget_s))
     elif pid == "global-osm-simplified":

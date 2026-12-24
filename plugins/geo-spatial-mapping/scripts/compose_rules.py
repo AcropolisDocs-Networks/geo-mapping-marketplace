@@ -197,3 +197,11 @@ def parents_of(job: dict, paths, exclude=None, entry_of_cached=None) -> tuple[li
                     break
     return found, ents
 
+
+HEIGHT_SAID = re.compile(r"\b(elevations?|altitudes?|(?:surface|ground|land) heights?|heights? (?:above|of the (?:land|ground|ice))|"
+                         r"\d[\d,.]* ?(?:m|metres?|meters?|ft|feet)\b[^.]{0,20}\b(?:high|tall|above sea)|above sea level|high plateau)\b", re.I)
+
+
+def says_height(brief: dict) -> bool:
+    """5.25.17 (run 24, item 71): whether the brief's message, title or subtitle is about how high the ground is."""
+    return bool(HEIGHT_SAID.search(" ".join(str(brief.get(k) or "") for k in ("message", "title", "subtitle"))))

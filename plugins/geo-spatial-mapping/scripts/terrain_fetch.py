@@ -573,7 +573,7 @@ def fetch_3dep(bounds, target_m_per_px: float, out: Path, *, http=None, max_px: 
 
 def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", cache_dir=None, *, terms_acknowledged: bool = False, dem_path=None,
             http=None, fetcher: TileFetcher | None = None, max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX,
-            surface_ok: bool = False, purpose: str | None = None, lidar_crs: str | None = None, only: bool = False) -> dict:
+            surface_ok: bool = False, purpose: str | None = None, lidar_crs: str | None = None, only: bool | str = False) -> dict:
     """A local DEM for the window. -> {ok, findings, path, record}.
 
     2.5.0 (T-01, T-03, T-09): the sources come from the purpose's chain (relief: 3DEP, Copernicus, Terrarium; analysis: 3DEP, Terrarium,
@@ -615,7 +615,7 @@ def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", c
         what = "your free Earthdata token" if si.get("credential") == "earthdata" else "your free login"
         fs.append(finding("MAP-TER-001", "INFO", f"{si.get('title') or s} covers this window at {si.get('native_m')} m but needs {what} "
                           f"(map-credentials add {si.get('credential')}); the next source is used"))
-    if len(plan) == 1:
+    if len(plan) == 1 and only != "polar":
         s = plan[0][0]
         if src == "auto":
             us = s == "3dep"
@@ -725,13 +725,19 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
     return {"ok": True, "findings": fs, "path": str(out), "record": rec}
 
 
+def mosaic_key(names: list[str], b, res: float) -> str:
+    """The cache key of a mosaic. 5.25.17 (run 24, item 71): a polar mosaic kept by an earlier release may hold the stand-in, not the polar source;
+    those are read again."""
+    return cache_key("mosaic-" + "+".join(names) + ("-2" if set(names) & set(POLAR_SOURCES) else ""), b, res)
+
+
 def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, *, cache_dir, target, **kw) -> dict:
     """T-03: one DEM from several sources: each part of the window from the first source that covers it (by coverage, and where that source
     returned nodata, R3), the next source warped onto the first one's grid, a 2-cell feathered seam. Cached as a mosaic of its own."""
     import rasterio
     from rasterio.warp import reproject, Resampling
     names = [s for s, _ in plan]
-    mkey = cache_key("mosaic-" + "+".join(names), b, res)
+    mkey = mosaic_key(names, b, res)
     out = root / "mosaic" / f"{mkey}.tif"
     recp = out.with_suffix(".json")
     if out.is_file() and recp.is_file():
@@ -767,7 +773,9 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
     valid = np.isfinite(base) & (base > NODATA + 1)
     # 5.19.1 (run day 2, item 4): a national source answers nodata outside its country, so its own cells say where it holds data; its
     # country polygon (generalized) only decides whether it is asked at all
-    cov = None if str(source_info(parts[0][0]).get("coverage") or "").startswith("country:") else coverage_shape(parts[0][0])
+    # 5.25.17 (run 24, item 71): so do the polar mosaics, whose box in degrees (to the pole) has no shape on their own polar grid
+    own = parts[0][0] in POLAR_SOURCES or str(source_info(parts[0][0]).get("coverage") or "").startswith("country:")
+    cov = None if own else coverage_shape(parts[0][0])
     if cov is not None:
         from rasterio.features import geometry_mask
         from rasterio.warp import transform_geom
@@ -777,6 +785,14 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
             gg = transform_geom("EPSG:4326", crs, mapping(g)) if str(crs).upper() not in ("EPSG:4326", "OGC:CRS84") else mapping(g)
             valid &= ~geometry_mask([gg], out_shape=base.shape, transform=tr)
     used = {parts[0][0]: float(valid.mean())}
+    if parts[0][0] == "rema" and (parts[0][2].get("record") or {}).get("route") == "cog-overviews":     # 5.25.17: the disc round the pole
+        import dem_sources as ds_
+        pole = root / "copernicus" / f"{cache_key('copernicus-pole', b, res)}.tif"
+        pole.parent.mkdir(parents=True, exist_ok=True)
+        rec_ = ds_.fill_south_pole(np.where(valid, base, np.nan), tr, float(parts[0][2]["record"]["res_m"]), pole)
+        if rec_ is not None:
+            parts.insert(1, ("copernicus", 0.0, {"path": str(pole), "record": rec_}))
+            fs.append(finding("MAP-TER-003", "INFO", f"REMA has no data round the South Pole; {len(rec_['requests'])} Copernicus GLO-90 tiles fill it"))
     result = np.where(valid, base, np.nan)
     for s, _share, r in parts[1:]:
         if valid.all():
