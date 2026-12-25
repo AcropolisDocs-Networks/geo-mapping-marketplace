@@ -1890,7 +1890,7 @@ def ops_dem_resolver(spec: dict, base: Path):
             raise PlanError("offline (GMAP_OFFLINE=1): the op needs a DEM; give `dem: <file>` on the op or terrain.source", gc.EXIT_REFUSED)
         r = tf.dem_for(bounds_wgs84, max(10.0, float(res_m)), src, gc.workdir(create=True), terms_acknowledged=cfg["terms_acknowledged"])
         if not r["ok"]:
-            raise PlanError("the op's DEM could not be fetched: " + "; ".join(f["message"] for f in r["findings"] if f["severity"] == "BLOCK"), gc.EXIT_REFUSED)
+            raise PlanError("the op's DEM could not be fetched: " + gc.why_refused(r["findings"]), gc.EXIT_REFUSED)
         return r["path"], r["record"]
     return resolve
 

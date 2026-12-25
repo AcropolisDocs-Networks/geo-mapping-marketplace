@@ -335,8 +335,11 @@ def html(o: dict, generated: dt.datetime | None = None) -> str:
                      'traced the newest transcript on this machine. Run map-trace with <code>--session &lt;id&gt;</code> for a named one.</div></div>')
 
     # hero
+    import map_trace as mt
+    kinds = mt.kinds_line(o)
     tiles = [(calls["map"], "Map calls"), (len(lanes), "Lanes"),
-             (f"{round(100 * o.get('error_rate', 0))}%", f"Error rate ({st.get('blocked', 0)} blocked" + (f", {o['session_side_failures']} session-side" if o.get("session_side_failures") else "") + " excluded)"),
+             (f"{round(100 * o.get('error_rate', 0))}%", f"Error rate ({st.get('blocked', 0)} blocked" + (f", {o['session_side_failures']} session-side" if o.get("session_side_failures") else "") + " excluded)"
+              + (f"; {kinds}" if kinds else "")),
              (retries, "Retries"), (loops, "Iteration loops"), (fmt_d(t["wall"]), "Wall clock (" + ("measured" if measured else "bounded") + ")")]
     hero = (f'<section class="hero"><div class="wrap"><div><div>{logo_svg(b["logo"], 54, b["name"])}</div>'
             f'<p class="eyebrow">Map trace</p><h1>What this session did with the map plugin</h1>'

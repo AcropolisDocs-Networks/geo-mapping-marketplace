@@ -688,7 +688,7 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         names = draw_apart(Path(svg_path), float(res.get("dpi") or dpi))
         png = names.pop("png")
     if png is None:
-        raise ViewsError(f"the render for {view_ll} wrote no picture: " + "; ".join(f["message"][:120] for f in res["findings"] if f["severity"] == "BLOCK"),
+        raise ViewsError(f"the render for {view_ll} wrote no picture: " + gc.why_refused(res["findings"]),
                          gc.EXIT_LINT)
     fr = (res.get("report") or {}).get("frame") or {}
     k = float(res.get("dpi") or dpi) / 25.4

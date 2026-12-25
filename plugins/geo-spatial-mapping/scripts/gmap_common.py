@@ -976,6 +976,13 @@ note_root()
 _PLACEHOLDER = None
 
 
+def why_refused(findings) -> str:
+    """The sentence for a refusal: its BLOCK findings, or every finding when none is one. An offline build with no elevation model held only an
+    INFO saying so, and the refusal read "layer 'elevation': " and stopped."""
+    said = [str(f.get("message") or "") for f in findings or [] if f.get("severity") == "BLOCK"] or [str(f.get("message") or "") for f in findings or []]
+    return "; ".join(m for m in said if m) or "no reason was given"
+
+
 def fill_text(obj, values: dict):
     """5.9.0: every {name} and {name:format} in a MapSpec's strings that names one of `values`, filled (an atlas period's {period}, a table's
     {area_km2:,.0f}); any other brace is left as it is. ValueError when a value cannot take its format."""

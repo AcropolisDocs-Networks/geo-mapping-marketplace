@@ -1216,7 +1216,7 @@ def _source_path(plan, l, win, shape=(512, 512)) -> tuple[str, dict | None, list
         r = fetch_dem(plan, win, shape, source, cfg["terms_acknowledged"] or bool((l.spec.get("source") or {}).get("terms_acknowledged")), cfg.get("resolution_m"),
                       max_px=sheet_cap(plan, PRINT_MAX_PX // 2), only=tf.is_national(source))
         if not r["ok"]:
-            raise RasterLayerError(f"layer '{l.id}': " + "; ".join(f["message"] for f in r["findings"] if f["severity"] == "BLOCK"), gc.EXIT_REFUSED)
+            raise RasterLayerError(f"layer '{l.id}': {gc.why_refused(r['findings'])}", gc.EXIT_REFUSED)
         return r["path"], r["record"], r["findings"]
     raise RasterLayerError(f"layer '{l.id}': no raster source")
 
@@ -1592,10 +1592,12 @@ def _fetch_step(rec: dict) -> str:
         span = when[0] if when[0] == when[1] else f"{when[0]} to {when[1]}"
         what = (f"{rec.get('product')} from {len(ids)} scene(s) of {rec.get('collection')} on {rec.get('route')} ({span}; {rec.get('pick')}): " + ", ".join(ids[:6])
                 + (f" and {len(ids) - 6} more" if len(ids) > 6 else ""))
-    elif rec.get("tiles") and "ghsl" not in str(rec.get("entry")):
-        what = f"tile(s) {', '.join(rec['tiles'])} of {rec.get('entry')}" + (f", every {rec['factor']}th cell" if int(rec.get("factor") or 1) > 1 else "")
     elif rec.get("tiles"):
-        what = f"GHSL tile(s) {', '.join(rec['tiles'])}"
+        # a raster door lists its tiles; an elevation door counts them and names them, or not, in `tile_names`
+        names = rec["tiles"] if isinstance(rec["tiles"], (list, tuple)) else rec.get("tile_names") or []
+        said = f"tile(s) {', '.join(str(n) for n in names)}" if names else f"{rec['tiles']} tile(s)"
+        what = f"GHSL {said}" if "ghsl" in str(rec.get("entry")) else (f"{said} of {rec.get('entry')}"
+                                                                      + (f", every {rec['factor']}th cell" if int(rec.get("factor") or 1) > 1 else ""))
     elif rec.get("country"):
         what = f"the WorldPop file for {rec['country']}"
     else:
@@ -1663,6 +1665,9 @@ def fetch_dem(plan, win, shape, source: str, terms: bool, resolution_m=None, max
         cache = _dem_cached(wgs, res, src, only)
         if cache:
             return cache
+        whole = tf.source_info(src).get("whole_grid")     # a grid kept whole on disk is cut with no request, so offline is no reason to go without
+        if only and whole and (tf.cache_root(gc.workdir()) / src / whole).is_file():
+            return tf.dem_for(wgs, res, src, gc.workdir(create=True), max_px=max_px, purpose="relief", only=only)
         return {"ok": False, "findings": fs + [finding("MAP-TER-004", "INFO", "offline (GMAP_OFFLINE=1): no DEM is fetched and none is cached for this window")], "offline": True}
     r = tf.dem_for(wgs, res, src, gc.workdir(create=True), terms_acknowledged=terms, max_px=max_px, purpose="relief", only=only)   # 2.5.0: the relief chain, a mosaic where needed
     r["findings"] = fs + list(r.get("findings") or [])

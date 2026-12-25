@@ -201,4 +201,5 @@
   surface: bare earth (DTM)
   licence: Open Government Licence v3.0
   credit: Ordnance Survey
+  whole_grid: os-terrain-50_gb.tif
   fetch: one zip of ASCII grid tiles from the OS Downloads API (keyless, 162 MB, once), built into a national GeoTIFF in the terrain cache by os_terrain.py; windows are read from that; Northern Ireland and open sea come from the next source

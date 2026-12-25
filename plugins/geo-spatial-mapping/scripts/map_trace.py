@@ -73,6 +73,34 @@ DISPOSITION = {"plugin-moved": "host", "shell-tail": "shell", "inline-script": "
 
 
 SESSION_SIDE = ("shell-tail", "inline-script", "session-script")     # 1.21.0: classes whose failure the session's own command set; 4.1.0: + its scripts
+# 5.26.0: what a failed call says about the plugin, in three kinds. usage: what the call gave was refused (an option, a name, a MapSpec, data);
+# route: something outside did not serve (a service, the network, a package, the machine, the host); internal: the plugin's own fault, and a
+# failure that says nothing about itself, which counts as one until it is explained. A failure the session's own command set has no kind.
+KINDS = ("usage", "route", "internal")
+KIND_OF = {"input": "usage", "environment": "route", "dependency": "route", "host": "route", "product": "internal", "unclassified": "internal"}
+
+
+def failure_kind(error_class: str | None) -> str | None:
+    """The kind of a failed call from its error class; None for one that the session's own command set."""
+    if error_class in SESSION_SIDE:
+        return None
+    return KIND_OF.get(DISPOSITION.get(error_class or "failed", "unclassified"), "internal")
+
+
+def failed_by_kind(failed: list[dict], counted: int) -> dict:
+    """{kind: {calls, share}} of the failed calls that count in the error rate; the shares add up to it."""
+    n = {k: 0 for k in KINDS}
+    for e in failed:
+        k = failure_kind(e.get("error_class"))
+        if k:
+            n[k] += 1
+    return {k: {"calls": v, "share": round(v / counted, 4) if counted else 0.0} for k, v in n.items()}
+
+
+def kinds_line(o: dict) -> str:
+    """'9 usage, 3 route, 1 internal', or an empty string when nothing failed or the trace is an older one."""
+    fk = o.get("failed_by_kind") or {}
+    return ", ".join(f"{fk[k]['calls']} {k}" for k in KINDS if (fk.get(k) or {}).get("calls"))
 
 READING = {"input": "a gate or the input stopped the run (the spec, the data or the arguments); fix the input, not the plugin.",
            "dependency": "a package or native library is missing; run the map doctor (`doctor.py --fix --all`).",
@@ -1278,6 +1306,7 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
             "calls": {"total": len(events), "map": len(mapev), "other": len(events) - len(mapev)},
             "status": {s: sum(1 for e in mapev if e["status"] == s) for s in ("ok", "failed", "degraded", "blocked", "orphan", "self")},
             "error_rate": round((len(failed) - len(session_side)) / len(counted), 3) if counted else 0.0, "session_side_failures": len(session_side),
+            "failed_by_kind": failed_by_kind(failed, len(counted)),
             "user_turns": turns, "run": run,
             "time": {"wall": round(wall), "tools": round(tool_s), "map_tools": round(map_s), "idle": round(idle), "idle_gaps": len(gaps),
                      "model_overhead_residual": round(model), "round_trip": {"count": len(rtt), "median": round(statistics.median(rtt), 1) if rtt else None,
@@ -1936,7 +1965,7 @@ def text_report(o: dict) -> str:
         return "\n".join(L)
     L.append(f"Status    {s['ok']} ok · {s['failed']} failed" + (f" · {s['degraded']} degraded" if s.get("degraded") else "") + f" · {s['blocked']} blocked · {s['orphan']} unfinished" + (" · 1 self" if s["self"] else "")
              + f"   error rate {100 * o['error_rate']:.1f}% (blocked" + (f" and {o['session_side_failures']} session-side" if o.get("session_side_failures") else "")
-             + " excluded)")
+             + " excluded)" + (f"   failed: {kinds_line(o)}" if kinds_line(o) else ""))
     t = o["time"]
     L.append(f"Time      wall {fmt_d(t['wall'])} · tools {fmt_d(t['tools'])} (map {fmt_d(t['map_tools'])}) · idle {fmt_d(t['idle'])} in {t['idle_gaps']} gap(s)"
              f" · not running a tool {fmt_d(t['model_overhead_residual'])} (residual)")
