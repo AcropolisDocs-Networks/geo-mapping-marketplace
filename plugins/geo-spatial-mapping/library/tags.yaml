@@ -19,6 +19,19 @@ facets:
       us/region/south: {definition: "US South Census region.", parent: us, members: [DE, DC, FL, GA, MD, NC, SC, VA, WV, AL, KY, MS, TN, AR, LA, OK, TX]}
       us/region/west: {definition: "US West Census region.", parent: us, members: [AZ, CO, ID, MT, NV, NM, UT, WY, AK, CA, HI, OR, WA]}
       us/region/southwest: {definition: "US Southwest (informal region used in telecom market reporting; overlaps the Census South and West).", parent: us, members: [AZ, NM, OK, TX]}
+      # Regions made of provinces: a place is found in its province (ISO 3166-2 BE-VOV), and the data belongs to the region.
+      be-vlg: {definition: "Flanders (Belgian region).", parent: be, members: [VAN, VBR, VLI, VOV, VWV]}
+      be-van: {definition: "Antwerp (province of Flanders).", parent: be-vlg}
+      be-vbr: {definition: "Flemish Brabant (province of Flanders).", parent: be-vlg}
+      be-vli: {definition: "Limburg (province of Flanders).", parent: be-vlg}
+      be-vov: {definition: "East Flanders (province of Flanders).", parent: be-vlg}
+      be-vwv: {definition: "West Flanders (province of Flanders).", parent: be-vlg}
+      be-wal: {definition: "Wallonia (Belgian region).", parent: be, members: [WBR, WHT, WLG, WLX, WNA]}
+      be-wbr: {definition: "Walloon Brabant (province of Wallonia).", parent: be-wal}
+      be-wht: {definition: "Hainaut (province of Wallonia).", parent: be-wal}
+      be-wlg: {definition: "Liege (province of Wallonia).", parent: be-wal}
+      be-wlx: {definition: "Luxembourg (province of Wallonia).", parent: be-wal}
+      be-wna: {definition: "Namur (province of Wallonia).", parent: be-wal}
       us-al: {definition: "Alabama (US state or equivalent).", parent: us}
       us-ak: {definition: "Alaska (US state or equivalent).", parent: us}
       us-az: {definition: "Arizona (US state or equivalent).", parent: us}

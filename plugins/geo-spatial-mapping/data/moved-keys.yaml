@@ -1,0 +1,82 @@
+# 5.27.0 (specification 5.4, IN-3): where a key that is written in the wrong place belongs. scripts/spec_gate.py reads it for every door
+# (brief --ask, set, compose, check, draft, build). A key here is one the schema does not list at that place; `to` is one the schema lists
+# (tests/test_spec_gate.py checks both). `say` gives the words where the right place is not one key.
+moved:
+  # a map's own keys, written at the top
+  title: {to: elements.title}
+  subtitle: {to: elements.title.subtitle}
+  tagline: {to: elements.title.tagline}
+  legend: {to: elements.legend}
+  crs_display: {to: crs.display}
+  projection: {to: crs.display}
+  bbox: {to: extent.bbox}
+  exclude: {to: names.exclude}
+  # an element's keys
+  elements.subtitle: {to: elements.title.subtitle}
+  elements.tagline: {to: elements.title.tagline}
+  elements.title.title: {to: elements.title.text}
+  elements.locator: {to: elements.inset_map}
+  elements.names.exclude: {to: names.exclude}
+  elements.names.add: {to: names.add}
+  elements.names.modern: {to: names.modern}
+  elements.names.language: {to: names.language}
+  elements.notes: {to: elements.source_note}
+  export.flythrough: {say: "a flight over the page is its own output: gmap.py make video.flythrough -- <options>"}
+  export.data_package: {say: "the map's data is its own output: map-run with data_package=true"}
+  # a page's keys
+  webmap.min_zoom: {to: webmap.initial_view.min_zoom}
+  webmap.max_zoom: {to: webmap.initial_view.max_zoom}
+  webmap.bbox: {to: webmap.initial_view.bbox}
+  # a layer's keys
+  layers.note: {to: layers.legend.note}
+  layers.label: {to: layers.legend.label}
+  layers.color: {to: layers.symbol.color}
+  layers.colour: {to: layers.symbol.color}
+  layers.fill: {to: layers.symbol.fill}
+  layers.size: {to: layers.symbol.size}
+  layers.width: {to: layers.symbol.width}
+  layers.opacity: {to: layers.symbol.opacity}
+  layers.max_size: {to: layers.symbol.max_size}
+  layers.scale_with: {to: layers.symbol.scale_with}
+  layers.shape: {to: layers.symbol.shape}
+  layers.dash: {to: layers.symbol.dash}
+  layers.breaks: {to: layers.classification.breaks}
+  layers.classes: {to: layers.classification.classes}
+  layers.method: {to: layers.classification.method}
+  layers.emphasise: {to: layers.emphasis}
+  layers.highlights: {to: layers.highlight}
+  layers.legend_label: {to: layers.legend.label}
+  layers.queryable: {say: "popup: false keeps a layer out of a page's clicks"}
+  layers.raster.palette: {to: layers.palette}
+  layers.denominator: {to: layers.classification.denominator}
+  layers.source.datetime: {to: layers.source.dates}
+  layers.h3_value_field: {to: layers.h3.value_field}
+  layers.symbol.scaling: {say: "proportional symbols are always scaled by area, so that twice the value looks twice as large"}
+  layers.legend.why: {say: "a reason goes on the layer: why:"}
+  layers.classification.type: {to: layers.classification.method}
+  layers.classification.column: {to: layers.classification.field}
+  layers.where: {say: "a file layer takes filter: {column, in: [...]}; source.where is for a layer of a service or the library"}
+  layers.label_field: {say: "a layer's names are the labels block: labels: [{layer: ID, field: COLUMN}]"}
+  layers.labels: {say: "a layer's names are the labels block at the top of the MapSpec: labels: [{layer: ID, field: COLUMN}]"}
+  layers.legend.position: {say: "a layer's key has no corner of its own; the whole key's is elements.legend.position"}
+  layers.position: {say: "a layer has no corner; an element does (elements.legend.position)"}
+  layers.classification.palette: {to: layers.palette}
+  layers.classification.n: {to: layers.classification.classes}
+  layers.classification.k: {to: layers.classification.classes}
+  layers.classification.value: {to: layers.value_field}
+  layers.classification.attribute: {to: layers.value_field}
+  layers.style: {say: "a layer's look is its symbol: block (symbol.color, symbol.fill); the map's pack is style.pack"}
+  crs.orientation.auto.avoid_seams: {say: "the search always keeps the points off the seams"}
+# a block written as if it were one of its keys: the key a plain value means
+plain:
+  crs: crs.display
+  style: style.pack
+  basemap: basemap.provider
+  elements.title: elements.title.text
+  webmap: webmap.engine
+  extent: extent.place
+  layers.symbol: layers.symbol.color
+  layers.classification: layers.classification.method
+  layers.legend: layers.legend.title
+  layers.popup: layers.popup.title
+  layers.join: layers.join.table

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
 import ops_lint  # noqa: E402
+import spec_gate  # noqa: E402
 
 CATEGORICAL_METHODS = {"categorical", "unique", "categories"}      # classify.ALIASES maps the last two to categorical
 LAYER_REF_KEYS = ("layer", "clip_layer", "to", "within", "outside", "sites", "compare")  # the keys of an op that name another layer of the spec (`to`: line_of_sight, M12;
@@ -41,45 +42,14 @@ def op_layer_refs(layer: dict) -> list[str]:
                 out.append(v)
     return out
 
-# 5.24.0 (spec one-contract W9; audit PS-13): the MapSpec's words had three sources (the schema, hand lists here, and a regex gmap.py ran
-# over this file), and a typo under elements.<name>. or classification. passed all three. The schema is the one source now: the element
-# names, the corners and the layer keys are read from it, and a key the schema does not list where it lists the keys is MAP-SPEC-004 when
-# it is a near miss of one it does (elements.legend.postion: did you mean position?).
-_FALLBACK_ELEMENTS = {"title", "legend", "north_arrow", "scale_bar", "graticule", "neatline", "inset_map", "logo", "source_note", "attribution",
-                      "date_stamp", "crs_note", "disclaimer", "confidentiality_banner", "trademark_line", "callouts", "figures", "section", "marks",
-                      "detail", "data_table", "methods_page", "names", "context", "terrain", "frame", "strip"}
 
-
-def mapspec_schema() -> dict:
-    """The MapSpec schema (schemas/mapspec.schema.json), read once."""
-    if "schema" not in _SCHEMA:
-        try:
-            _SCHEMA["schema"] = json.loads((gc.plugin_root() / "schemas" / "mapspec.schema.json").read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - without the schema here the lists below fall back and the schema check says so
-            _SCHEMA["schema"] = {}
-    return _SCHEMA["schema"]
-
-
-_SCHEMA: dict = {}
-_S = mapspec_schema()
-ELEMENTS = set(((_S.get("properties") or {}).get("elements") or {}).get("properties") or {}) or _FALLBACK_ELEMENTS
-POSITIONS = set((((_S.get("$defs") or {}).get("corner") or {}).get("anyOf") or [{}])[0].get("enum") or
-                ["upper-left", "upper-right", "lower-left", "lower-right", "auto"])      # auto: the layout may move it off the data
-SCHEMA_LAYER_KEYS = set(((((_S.get("properties") or {}).get("layers") or {}).get("items") or {}).get("properties") or {}))
-# 1.13.0 to 5.20.0 these were the layer keys the code reads that the schema did not list; 5.24.0: the schema lists them (qa, symbol,
-# value_field, title, provenance, palette, popup, popup_fields, queryable, visible, layout, home_addresses_reviewed, texture, certainty,
-# certainty_note, why), so nothing is kept here
-LAYER_KEYS_OUTSIDE_SCHEMA: frozenset[str] = frozenset()
+# 5.24.0 (spec one-contract W9; audit PS-13), 5.27.0: the schema is the one source of the MapSpec's words, and spec_gate the one reader of it
+_S = spec_gate.schema()
+ELEMENTS = set(_S["properties"]["elements"]["properties"])
+POSITIONS = set(_S["$defs"]["corner"]["enum"])               # auto: the layout may move it off the data
 PALETTES = {"brand_sequential", "brand_diverging", "brand_categorical", "brand_neutral"}
 PLACEHOLDER_MESSAGES = {"map", "a map", "title", "untitled", "todo", "tbd", "lorem ipsum", "test", "message", "my map", "new map"}
 ROLES_NEEDING_VALUE = {"choropleth"}
-
-
-LAYER_KEY_HINTS = {"note": "legend.note", "label": "legend.label",
-                   "where": "filter: {column, in: [...]} (a file layer; source.where is for a library service layer)", "color": "symbol.color", "colour": "symbol.color", "size": "symbol.size", "width": "symbol.width",
-                   "opacity": "symbol.opacity", "max_size": "symbol.max_size", "scale_with": "symbol.scale_with", "shape": "symbol.shape",
-                   "breaks": "classification.breaks", "classes": "classification.classes", "method": "classification.method",
-                   "labels": "a labels: entry at the top of the MapSpec (labels: [{layer, field}])", "emphasise": "emphasis", "highlights": "highlight"}
 
 
 def _user_palette_known(name: str) -> bool:
@@ -103,23 +73,14 @@ def lint_spec(spec: dict) -> list[dict]:
     out: list[dict] = []
     # 001 schema
     try:
-        import jsonschema
-        schema = mapspec_schema()
-        if not schema:
-            raise FileNotFoundError("schemas/mapspec.schema.json could not be read")
-        for e in sorted(jsonschema.Draft202012Validator(schema).iter_errors(spec), key=lambda e: list(e.path)):
-            where = "/".join(str(p) for p in e.path) or "(root)"
-            msg = f"{where}: {e.message[:160]}"
-            if e.validator == "additionalProperties" and isinstance(e.instance, dict):     # 5.24.0 (PS-13): name the key it was meant to be
-                props = list((e.schema or {}).get("properties") or {})
-                near = [f"'{k}': did you mean '{n[0]}'?" for k in e.instance if k not in props
-                        for n in [_near_key(str(k), props)] if n]
-                if near:
-                    msg += "; " + "; ".join(near)
-            if re.fullmatch(r"layers/\d+/source", where):           # 5.20.0 (audit A7): the refusal says what a valid source looks like
+        # 5.27.0 (IN-1 to IN-3): spec_gate is the one check of what is written, here and at every other door. A key the build does not read is
+        # 004 and stops the build (it was a WARN, or nothing, and the setting was ignored); a value it does not take is 001
+        for x in spec_gate.whole(spec):
+            msg = x["message"]
+            if re.fullmatch(r"layers/\d+/source", x["at"]) and not x["unknown"]:           # 5.20.0 (audit A7): the refusal says what a valid source looks like
                 msg += ("; a layer source is one of {type: file, path: f.gpkg} (a CSV of points adds x: lon, y: lat), {type: ref, id: ref.ENTRY}, "
                         "{type: service, ...}, {type: osm, tags: [...]}, {type: geocode, table: ...}, {type: h3, ...} or {cds: {job, variable}}")
-            out.append(finding("MAP-SPEC-001", "BLOCK", msg, where))
+            out.append(finding("MAP-SPEC-004", "BLOCK", msg, x["key"]) if x["unknown"] else finding("MAP-SPEC-001", "BLOCK", msg, x["at"]))
     except Exception as ex:  # noqa: BLE001
         hint = " (jsonschema 4.0 or later is needed: run map-doctor --fix)" if isinstance(ex, (ImportError, AttributeError)) else ""
         out.append(finding("MAP-SPEC-001", "BLOCK", f"the MapSpec could not be checked against its schema: {ex}{hint}"))
@@ -147,21 +108,15 @@ def lint_spec(spec: dict) -> list[dict]:
     for lb in spec.get("labels") or []:
         if isinstance(lb, dict) and lb.get("layer") not in ids:
             out.append(finding("MAP-SPEC-003", "BLOCK", f"a label refers to layer '{lb.get('layer')}', which does not exist", lb.get("layer")))
-    known_keys = set(((schema.get("properties") or {}).get("layers") or {}).get("items", {}).get("properties", {})) | LAYER_KEYS_OUTSIDE_SCHEMA
     for ly in layers:
         if not isinstance(ly, dict):
             continue
-        for k in ly:                          # 011 (1.13.0): a setting at the wrong level is ignored without a word
-            if isinstance(k, str) and not k.startswith("_") and k not in known_keys:
-                hint = LAYER_KEY_HINTS.get(k) or next(iter(_near_key(k, known_keys)), None)    # 5.24.0 (PS-13): or the nearest layer key
-                out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': '{k}' is not a layer setting, so it is ignored"
-                                   + (f"; did you mean {hint}?" if hint else ""), k))
         sym_ = ly.get("symbol") if isinstance(ly.get("symbol"), dict) else {}
-        sw_ = sym_.get("stroke_width")
-        if isinstance(sw_, (int, float)) and 0 < float(sw_) < 0.3:     # 015 (5.17.0): the units of an area's edge
-            out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.stroke_width {sw_:g} is in points (about "
-                               f"{float(sw_) * 0.3528:.2f} mm, a hairline); a line's symbol.width is in mm. For an edge of {float(sw_):g} mm "
-                               f"write about {float(sw_) / 0.3528:.1f}", sw_))
+        for k_, least_ in (("stroke_width", 0.3), ("width", 0.6)):     # 015 (5.17.0): the units of an edge; 5.27.0: and of a line
+            sw_ = sym_.get(k_)
+            if isinstance(sw_, (int, float)) and not isinstance(sw_, bool) and 0 < float(sw_) < least_:
+                out.append(finding("MAP-SPEC-015", "INFO", f"layer '{ly.get('id')}': symbol.{k_} {sw_:g} is in points (about "
+                                   f"{float(sw_) * 0.3528:.2f} mm, a hairline). For {float(sw_):g} mm write \"{float(sw_):g} mm\"", sw_))
         if ly.get("role") in ("lines", "flow", "network") and sym_.get("stroke") and not sym_.get("color"):
             # 011 (5.21.5, run day 3 TODO, item 7): a line is drawn in symbol.color; symbol.stroke is an area's or a point's edge colour
             out.append(finding("MAP-SPEC-011", "WARN", f"layer '{ly.get('id')}': symbol.stroke is an edge colour and a lines layer has none, so it is "
@@ -269,17 +224,6 @@ def lint_spec(spec: dict) -> list[dict]:
             out.append({**f_, "message": f"layer '{ly.get('id')}': {f_['message']}", "layer": ly.get("id")})
     # 007 ops that name a layer the spec does not have, or the layer itself; helpers no op uses; a dependency cycle (M11)
     out += lint_ops_refs(layers, ids, spec)
-    # 004 element typos
-    for key, val in (spec.get("elements") or {}).items():
-        if key not in ELEMENTS:
-            near = _nearest(key)
-            out.append(finding("MAP-SPEC-004", "WARN", f"unknown element '{key}'" + (f"; did you mean '{near}'?" if near else ""), key))
-        elif isinstance(val, dict) and val.get("position") and isinstance(val["position"], str) and val["position"] not in POSITIONS:
-            out.append(finding("MAP-SPEC-004", "WARN", f"element '{key}': position '{val['position']}' is not one of {', '.join(sorted(POSITIONS))}", key))
-    # 004 (5.24.0, PS-13) a key misspelt under any block whose keys the schema lists: elements.legend.postion, classification.clases
-    for where, key, near in near_miss_keys(spec, schema):
-        out.append(finding("MAP-SPEC-004", "WARN", f"{where}: '{key}' is not a key the builder reads there, so it is ignored"
-                           + (f"; did you mean '{near}'?" if near else " (mapspec-reference lists the keys)"), f"{where}.{key}"))
     # 005 template exists (region overflow is checked by the layout)
     tpl = spec.get("template")
     if isinstance(tpl, dict) or (isinstance(tpl, str) and tpl.lower().startswith("custom:")):      # a custom sheet (M16)
@@ -307,19 +251,18 @@ BRAND_RAMP_REF = __import__("re").compile(r"^@brand\.(categorical|sequential|neu
 RAMP_TOKENS = {"categorical": "categorical", "sequential": "sequential_ramp", "neutral": "neutral_ramp", "diverging": "diverging_ramp"}
 
 
-def _ramp_sizes(spec: dict) -> dict | None:
-    """The number of steps in the brand's categorical, sequential and neutral ramps for this MapSpec (its brand, style pack and theme),
-    or None when the brand cannot be read here (the build then says why)."""
+def _tokens(spec: dict) -> dict | None:
+    """The brand's tokens for this MapSpec (its brand, style pack and theme), or None when the brand cannot be read here (the build then
+    says why)."""
     try:
         import brandlib as bl
         import map_style
         r = bl.resolve(gc.build_manifest(), spec.get("brand"), None)
         pack = bl.load_pack(r["brand"])
         mode = {"light": "print", "dark": "screen"}.get(str(spec.get("theme") or "light"), "print")
-        toks = map_style.mode_tokens(map_style.load(map_style.pack_of(spec)), pack["tokens"]["modes"], mode)
+        return map_style.mode_tokens(map_style.load(map_style.pack_of(spec)), pack["tokens"]["modes"], mode)
     except Exception:  # noqa: BLE001 - a brand or style pack that does not load is reported by the build, not here
         return None
-    return {fam: len(toks.get(key) or []) for fam, key in RAMP_TOKENS.items()}
 
 
 def _strings(x, path=""):
@@ -333,16 +276,39 @@ def _strings(x, path=""):
             yield from _strings(v, f"{path}[{i}]")
 
 
+def unknown_tokens(named: list[tuple], toks: dict) -> list[dict]:
+    """5.27.0 (first pass 28-37): '@brand.neutral_ramp.1' is no colour of the brand: `set` and `check` said there was nothing to fix, and the
+    draft stopped on it. The names are the build's own (map_plan.resolve_color)."""
+    try:
+        from map_plan import TOKEN_ALIASES
+    except Exception:  # noqa: BLE001 - without the map packages the build says it
+        return []
+    status = [f"status.{k}" for k in toks.get("status") or {}]
+    plain = [k for k, v in toks.items() if isinstance(v, str) and v.startswith("#") and not k.startswith("_")]
+    out = []
+    for where, v in named:
+        key = v.strip()[len("@brand."):]
+        if key in TOKEN_ALIASES or key in status or key in plain:
+            continue
+        fam = next((f for f, k in RAMP_TOKENS.items() if key.split(".")[0] == k), None)
+        out.append(finding("MAP-SPEC-012", "BLOCK", f"{where}: '{v}' is not a color of the brand; " + (
+            f"write @brand.{fam}.{key.split('.', 1)[1] if '.' in key else 'N'}" if fam else
+            "the names are @brand." + ", @brand.".join([*sorted(set(TOKEN_ALIASES) | set(plain)), *status, "categorical.N", "sequential.N", "diverging.N", "neutral.N"])), where))
+    return out
+
+
 def lint_brand_refs(spec: dict) -> list[dict]:
     """1.14.0: an @brand.categorical.N, .sequential.N or .neutral.N past the end of the brand's ramp is a
     BLOCK here (MAP-SPEC-012), before any data is read. 1.13 let it through the lint and the build stopped on it later."""
-    refs = [(where, v, m) for where, v in _strings(spec) if (m := BRAND_RAMP_REF.match(v.strip()))]
-    if not refs:
+    named = [(where, v) for where, v in _strings(spec) if re.fullmatch(r"@brand\.\S+", v.strip())]
+    if not named:
         return []
-    sizes = _ramp_sizes(spec)
-    if sizes is None:
+    toks = _tokens(spec)
+    if toks is None:
         return []
-    out = []
+    refs = [(where, v, m) for where, v in named if (m := BRAND_RAMP_REF.match(v.strip()))]
+    sizes = {fam: len(toks.get(key) or []) for fam, key in RAMP_TOKENS.items()}
+    out = unknown_tokens([x for x in named if not BRAND_RAMP_REF.match(x[1].strip())], toks)
     for where, v, m in refs:
         fam, idx = m.group(1), m.group(2) or ""   # 5.21.6 (run day 8, item 22): '@brand.neutral' passed the check and stopped the draft
         n = sizes.get(fam, 0)
@@ -422,80 +388,6 @@ def ops_cycle(refs: dict) -> list[str] | None:
             if c:
                 return c
     return None
-
-
-def _near_key(key: str, keys) -> list[str]:
-    """The listed key a misspelt one was meant to be (a close spelling), or nothing."""
-    import difflib
-    return difflib.get_close_matches(key, sorted(str(k) for k in keys), n=1, cutoff=0.8)
-
-
-def _resolve(node, schema: dict):
-    """A schema node with its local $ref followed, and an object alternative of a oneOf or anyOf taken (highlight: auto or a block)."""
-    for _ in range(4):
-        if isinstance(node, dict) and isinstance(node.get("$ref"), str) and node["$ref"].startswith("#/"):
-            cur = schema
-            for part in node["$ref"][2:].split("/"):
-                cur = (cur or {}).get(part) if isinstance(cur, dict) else None
-            node = cur
-            continue
-        break
-    if isinstance(node, dict) and not node.get("properties"):
-        for alt in node.get("oneOf") or node.get("anyOf") or []:
-            if isinstance(alt, dict) and alt.get("properties"):
-                return alt
-    return node
-
-
-# 5.24.3 (run day 12, i036.43): keys other tools use for what the MapSpec calls otherwise: (the block they sit in, the MapSpec's key)
-KEY_ALIASES = {"type": ("classification", "method"), "palette": ("classification", "the layer's own palette (layers.<id>.palette)"),
-               "n": ("classification", "classes"), "k": ("classification", "classes"), "colours": ("classification", "colors"),
-               "value": ("classification", "the layer's value_field"), "attribute": ("classification", "the layer's value_field")}
-
-
-def near_miss_keys(spec, schema: dict) -> list[tuple[str, str, str]]:
-    """5.24.0 (PS-13): (where, key, the key it was meant to be) for every key of the MapSpec, under a block whose keys the schema lists
-    and leaves open, that is not one of them and is a close spelling of one. A closed block is the schema's own BLOCK (MAP-SPEC-001); a
-    layer's own keys are MAP-SPEC-011; an unknown element is MAP-SPEC-004 above."""
-    out: list[tuple[str, str, str]] = []
-
-    def walk(val, node, where: str, depth: int, item_top: bool = False) -> None:
-        node = _resolve(node, schema)
-        if depth > 8 or not isinstance(node, dict):
-            return
-        if isinstance(val, list) and isinstance(node.get("items"), dict):
-            for i, v in enumerate(val):
-                name = f"layer '{v.get('id')}'" if where == "layers" and isinstance(v, dict) and v.get("id") else f"{where}/{i}"
-                walk(v, node["items"], name, depth + 1, item_top=where == "layers")
-            return
-        if not isinstance(val, dict):
-            return
-        props = node.get("properties") or {}
-        extra = node.get("additionalProperties")
-        for k, v in val.items():
-            k = str(k)
-            if k in props:
-                walk(v, props[k], f"{where}: {k}" if item_top else (f"{where}.{k}" if where else k), depth + 1)
-            elif isinstance(extra, dict):
-                continue                     # a key the block takes any of (an element not listed is MAP-SPEC-004 above)
-            elif props and extra is not False and not item_top and not k.startswith("_"):
-                near = _near_key(k, props)
-                if near:
-                    out.append((where, k, near[0]))
-                elif k in KEY_ALIASES and where.endswith(KEY_ALIASES[k][0]):
-                    out.append((where, k, KEY_ALIASES[k][1]))      # 5.24.3 (run day 12, i036.43): classification.type is method
-                elif where.endswith("classification") and k not in ("why", "decimals", "integer_data"):     # a why: there is read (policy._why_of); an atlas writes its shared edges' decimals and integer_data
-                    out.append((where, k, ""))                     # 5.24.3: an unknown key under classification is said, not passed
-
-    if isinstance(spec, dict) and schema:
-        walk(spec, schema, "", 0)
-    return out
-
-
-def _nearest(key: str) -> str | None:
-    import difflib
-    m = difflib.get_close_matches(key, sorted(ELEMENTS), n=1, cutoff=0.6)
-    return m[0] if m else None
 
 
 def worst(findings: list[dict]) -> int:

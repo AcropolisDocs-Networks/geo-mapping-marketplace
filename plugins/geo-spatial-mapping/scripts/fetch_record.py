@@ -288,6 +288,22 @@ def _from_cache(p: Path) -> dict | None:
                         "record": None, "shape": "cache"})
 
 
+def entries_behind(path) -> list[str]:
+    """The library entries a file was made from, through the files before it (lineage.py): the entry a line names, and the entry of a cached
+    library file or of a tool's own record."""
+    try:
+        import lineage
+        chain = lineage.ancestors(str(path))
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[str] = []
+    for q in chain:
+        eid = str(q)[4:] if str(q).startswith("ref:") else (read(q) or {}).get("entry") if Path(str(q)).is_file() else None
+        if eid and eid not in out:
+            out.append(eid)
+    return out
+
+
 def _from_lineage(p: Path) -> dict | None:
     try:
         import lineage

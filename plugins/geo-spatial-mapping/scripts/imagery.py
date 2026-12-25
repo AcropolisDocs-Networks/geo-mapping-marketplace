@@ -117,7 +117,7 @@ def params_of(src: dict | None, block: dict) -> dict:
     pick = str(s.get("pick") or "least-cloudy").lower()
     if pick not in PICKS:
         raise ImageryError(f"pick is {' or '.join(PICKS)}, not '{pick}'", gc.EXIT_USAGE)
-    dates = str(s.get("dates") or s.get("datetime") or "").strip()
+    dates = str(s.get("dates") or "").strip()
     if not dates:
         if block.get("cloud_property"):
             raise ImageryError("imagery needs its dates: source.dates as START/END (2024-06-01/2024-09-30), or one year (2024)", gc.EXIT_USAGE)

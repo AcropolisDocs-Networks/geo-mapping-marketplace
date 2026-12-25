@@ -31,7 +31,6 @@ PRESETS = ("auto", "standard", "story", "minimal", "presentation", "embed")
 TABS = ("story", "legend", "layers", "details", "about")
 TOOLS = ("measure", "save_image", "print", "copy_link", "download")
 COLLAPSE = ("never", "after_interaction", "allowed")
-NO_CREDIT_NEEDED = __import__("licences").NO_CREDIT_NEEDED     # 5.24.0 (audit R-05, PAR-10): the print credit's own list (CC0-1.0, PDDL, US government)
 SEARCH_AUTO_MIN = 20              # search: auto turns on above about this many named features
 PANEL_WIDTH = (320, 440)
 
@@ -275,219 +274,66 @@ def tools_for(fc: dict, *, engine: str, downloadable: bool, share: bool) -> tupl
 
 
 # ---------------------------------------------------------------------------------------------------------------- credits
-_A = re.compile(r'<a\s[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.I | re.S)
-
-
-def _links_from_html(h: str | None) -> list[dict]:
-    out = []
-    for href, txt in _A.findall(h or ""):
-        t = re.sub(r"<[^>]+>", "", txt).strip()
-        if href.startswith("https://") and t:
-            out.append({"text": htmllib.unescape(t), "href": href})
-    return out
-
-
 def _norm(s: str) -> str:
     return re.sub(r"[\s.]+", " ", str(s or "").replace("©", "").lower()).strip()
 
 
-def _item(key: str, block: dict, *, base: str | None = None, layer: str | None = None, source: str = "") -> dict:
-    corner = str(block.get("corner") or block.get("text") or "").strip().rstrip(".")
-    links = [dict(l) for l in (block.get("links") or []) if isinstance(l, dict) and str(l.get("href", "")).startswith("https://") and l.get("text")]
-    col = block.get("collapse") or ("after_interaction" if block.get("required_on_map", True) else "allowed")
-    if col not in COLLAPSE:
-        col = "after_interaction"
-    logo = block.get("logo") if isinstance(block.get("logo"), dict) else None
-    if logo and logo.get("file"):                         # 1.1.3: a logo file the plugin ships, drawn inline beside the credit in the text colour
-        import provider_logos as plg
-        try:
-            lg = plg.load(logo)
-            logo = {"svg": plg.inline_svg(lg, "gm-cr-logo"), "w": round(plg.width_px(lg), 2), "h": lg["height_px"], "link": lg["link"],
-                    "alt": lg["alt"], "file": lg["file"], "required": lg["required"]}
-        except plg.LogoError as ex:
-            logo = {"error": str(ex), "file": logo.get("file"), "required": logo.get("required", True) is not False}
-    exp = block.get("export") if isinstance(block.get("export"), dict) else {}
-    return {"key": key, "corner": corner, "links": links, "full": str(block.get("full") or corner).strip(), "required": bool(block.get("required_on_map", True)),
-            "collapse": col, "logo": logo, "export": str(exp.get("text") or block.get("full") or corner).strip().rstrip("."),
-            "dynamic": block.get("dynamic") if isinstance(block.get("dynamic"), dict) else None, "short": str(block.get("short") or "").strip() or None,
-            "bases": [base] if base else [], "layers": [layer] if layer else [], "always": not base and not layer, "sources": [source] if source else []}
-
-
-def entry_blocks(entry: dict | None, *, attribution_text: str | None = None, attribution_html: str | None = None, lic_class: str | None = None) -> list[dict]:
-    """A library entry's credits as attribution blocks: its own `attribution:` block (and `attribution.extra`), else one derived from
-    license.attribution_text and provider.attribution_html (links kept). A public-domain entry's credit is a courtesy: About only."""
-    e = entry or {}
-    blk = e.get("attribution") if isinstance(e.get("attribution"), dict) else None
-    if blk:
-        # 5.19.1 (run day 2, item 4): the corner block is the short form of the licence's notice; that notice is its full text (the popover),
-        # so a page whose required line is the notice (Copernicus DEM under terrain: on) finds it, and did not BLOCK on MAP-WEB-030
-        full_text = (e.get("license") or {}).get("attribution_text")
-        first = dict(blk, full=str(full_text).strip()) if full_text and not blk.get("full") else blk
-        return [first] + [x for x in (blk.get("extra") or []) if isinstance(x, dict)]
-    lic = e.get("license") or {}
-    text = attribution_text or lic.get("attribution_text")
-    if not text:
-        return []
-    klass = str(lic_class or lic.get("class") or "").lower()
-    req = klass not in NO_CREDIT_NEEDED
-    html = attribution_html or (e.get("provider") or {}).get("attribution_html")
-    return [{"corner": str(text).strip().rstrip("."), "links": _links_from_html(html), "required_on_map": req,
-             "collapse": "after_interaction" if req else "allowed", "derived": True}]
-
-
-def courtesy_free(record) -> bool:
-    """5.18.0: True when a background record's licence needs a credit on the map (anything but public domain or CC0), so its credit is
-    required in the corner rather than a courtesy in the About tab."""
-    lic = str(((record or {}).get("license") or {}).get("class") or "").strip().lower()
-    return bool(lic) and lic not in ("public-domain", "cc0")
-
-
-def credit_items(plan, base_defs: list[dict], defs: list[dict], entries_by_id: dict, bundled_records: list[dict]) -> tuple[list[dict], list[dict]]:
-    """The credits corner's items (spec 8). One item per holder: the same corner text from two sources is one item serving both. Returns
-    (items in draw order: active basemap first, then the layers; findings)."""
-    fs: list[dict] = []
-    items: dict[str, dict] = {}
-
-    def add(blocks, *, base=None, layer=None, source=""):
-        for blk in blocks:
-            if not blk.get("corner") and not blk.get("text"):
-                continue
-            it = _item("", blk, base=base, layer=layer, source=source)
-            k = _norm(it["corner"])
-            if not k:
-                continue
-            if k in items:
-                cur = items[k]
-                cur["bases"] += [b for b in it["bases"] if b not in cur["bases"]]
-                cur["layers"] += [x for x in it["layers"] if x not in cur["layers"]]
-                cur["always"] = cur["always"] or it["always"]
-                cur["sources"] += [s for s in it["sources"] if s not in cur["sources"]]
-                cur["required"] = cur["required"] or it["required"]
-                if COLLAPSE.index(it["collapse"]) < COLLAPSE.index(cur["collapse"]):
-                    cur["collapse"] = it["collapse"]
-                for l in it["links"]:
-                    if l not in cur["links"]:
-                        cur["links"].append(l)
-                cur["logo"] = cur["logo"] or it["logo"]
-            else:
-                it["key"] = f"c{len(items)}"
-                items[k] = it
-
-    for b in base_defs:                                  # basemaps: each one's credit applies while it is the background
-        if b.get("mode") == "bundled":
-            continue
-        e = entries_by_id.get(b.get("entry")) or {}
-        add(entry_blocks(e, attribution_text=None, attribution_html=None), base=b["id"], source=e.get("title") or b.get("title") or b["id"])
-    for r in bundled_records or []:                      # the bundled background (Natural Earth): a courtesy, About only (D7)
-        # 5.18.0: the print map's detailed ground carried on the page (OpenStreetMap land under the ODbL) rides with the bundled records;
-        # a record whose licence needs a credit keeps its own corner credit, so MAP-WEB-030 finds it (public-domain records stay a courtesy)
-        add(entry_blocks(r) if courtesy_free(r) else [dict(x, required_on_map=False, collapse="allowed") for x in entry_blocks(r)],
-            base="bundled", source=(r or {}).get("title") or "bundled background")
-    by_id = {l.id: l for l in plan.layers}
-    for d in defs:                                       # layers in draw order; each one's credit applies while it is shown
-        if d.get("kind") == "image" and d.get("role") == "hillshade":
-            lid = d.get("alias") or d["id"]
-            l = by_id.get(lid)
-            rel = next((b for b in plan.basemap if b.get("kind") == "hillshade"), None)
-            e = (rel or {}).get("entry") or {}
-            prov = (l.provenance if l is not None else None) or {}
-            blocks = _provenance_blocks(prov) or entry_blocks(e) or _provenance_text(prov)
-            add(blocks, layer=d["id"], source="relief")
-            continue
-        l = by_id.get(d["id"])
-        if l is None:
-            if d.get("kind") == "live" and d.get("credit"):
-                add([{"corner": d["credit"], "required_on_map": True}], layer=d["id"], source=d.get("title") or d["id"])
-            continue
-        prov = l.provenance or {}
-        blocks = _provenance_blocks(prov) or entry_blocks(l.entry) or _provenance_text(prov)
-        # 5.11.0 (C10): a layer's own provenance.attribution under a licence that needs credit goes into the corner as written,
-        # also when its library entry gave a credit of its own
-        if not _provenance_blocks(prov):
-            own = [b for b in _provenance_text(prov) if b.get("required_on_map")]
-            have = " · ".join(_norm(b.get("corner") or "") for b in blocks)
-            blocks = list(blocks) + [b for b in own if _norm(b["corner"]) not in have]
-        add(blocks, layer=d["id"], source=l.title or l.id)
-    out = list(items.values())
-    for it in out:
-        it.pop("always", None) if it["bases"] or it["layers"] else None
-        lg = it.get("logo") or {}
-        if lg.get("error"):
-            fs.append(finding("MAP-LIC-015", "BLOCK" if lg.get("required") else "WARN",
-                              f"the credit '{it['corner']}' needs its provider's logo beside it and it cannot be drawn: {lg['error']}", lg.get("file")))
-            it["logo"] = None
+def credit_items(rows: list) -> tuple[list[dict], list[dict]]:
+    """The credits corner's items (spec 8): one a holder of the page's credit rows (display.credits.page_claims, merged), in their order.
+    frame.js shows the ones that apply to what is switched on. -> (items, findings)."""
+    import credits
+    out, fs = [], []
+    for i, r in enumerate(rows):
+        blocks = [b for _, b in r.blocks]
+        links = [dict(l) for b in blocks for l in b.get("links") or [] if isinstance(l, dict) and str(l.get("href", "")).startswith("https://") and l.get("text")]
+        if not links and (r.pub or {}).get("link"):
+            links = [{"text": credits.corner(r), "href": r.pub["link"]}]
+        wanted = [b.get("collapse") for b in blocks if b.get("collapse") in COLLAPSE]
+        exp = next((b["export"]["text"] for b in blocks if isinstance(b.get("export"), dict) and b["export"].get("text")), None)
+        it = {"key": f"c{i}", "party": r.party, "holder": r.name, "corner": credits.corner(r), "short": credits.brief(r), "full": _first_up(credits.full(r).rstrip(".")),
+              "export": str(exp or credits.head_of(r)).strip().rstrip("."), "links": list({l["href"]: l for l in links}.values()), "required": r.required,
+              "collapse": min(wanted, key=COLLAPSE.index) if wanted and r.required else "after_interaction", "logo": None,
+              "dynamic": next((b["dynamic"] for b in blocks if isinstance(b.get("dynamic"), dict)), None),
+              "bases": r.bases, "layers": r.layers, "always": r.always}
+        lg, err = _logo(next((b["logo"] for b in blocks if isinstance(b.get("logo"), dict) and b["logo"].get("file")), None))
+        if err:
+            fs.append(finding("MAP-LIC-015", "BLOCK" if err["required"] else "WARN",
+                              f"the credit '{it['corner']}' needs its provider's logo beside it and it cannot be drawn: {err['error']}", err["file"]))
+        it["logo"] = lg
+        out.append(it)
+    for it, r in zip(out, rows):                         # a holder a shown credit already names is not shown beside it (frame.js)
+        it["covers"] = [o["key"] for o in out if o["party"] in r.covers]
     return out, fs
 
 
-def _provenance_blocks(prov: dict) -> list[dict]:
-    """A person's own file: provenance.credit is an attribution block (spec 8.5), or a list of them."""
-    c = prov.get("credit")
-    if isinstance(c, dict):
-        return [c] + [x for x in (c.get("extra") or []) if isinstance(x, dict)]
-    if isinstance(c, list):
-        return [x for x in c if isinstance(x, dict)]
-    return []
+def _first_up(t: str) -> str:
+    return t[:1].upper() + t[1:]
 
 
-def _provenance_text(prov: dict) -> list[dict]:
-    # 5.20.1 (run day 3, items 7 and 9): a file or step layer with a source and a licence but no attribution line had no credit on the page at
-    # all (the ODbL venue layers of the Phoenix page): its source line is its credit, required when the licence needs one, a courtesy otherwise
-    a = prov.get("attribution") or prov.get("source")
-    if not a:
-        return []
-    lic = str(prov.get("license") or "").strip().lower()
-    req = lic not in NO_CREDIT_NEEDED
-    full = str(a).strip().rstrip(".")
-    corner = full
-    # 5.21.5 (run days 5 to 7: items 13, 16, 17, 21): a registered step's whole source sentence went into the corner ("OpenStreetMap
-    # contributors, tourism=alpine_hut with capacity, Valais (Overpass 2026-12-07, read back from KML)"); a known publisher's credit is the
-    # corner and the sentence is the full credit behind it
-    if not prov.get("attribution") and (len(full) > 40 or "(" in full or "," in full):
-        try:
-            import credits as _cr
-            pubs = [p_ for p_ in _cr.match_publishers(full) if p_.get("name")]
-        except Exception:  # noqa: BLE001 - without the publisher list the sentence stays
-            pubs = []
-        if len(pubs) > 1:
-            # 5.25.11 (run 17, issue q): a sentence naming two publishers gives each its own credit (the NOAA stations of a step that also
-            # read ERA5 were left out of the corner)
-            return [{"corner": str(p_["name"]), "full": full, "required_on_map": req, "collapse": "after_interaction" if req else "allowed",
-                     "derived": True} for p_ in pubs]
-        if pubs:
-            corner = str(pubs[0]["name"])
-    return [{"corner": corner, "full": full, "required_on_map": req, "collapse": "after_interaction" if req else "allowed", "derived": True}]
+def _logo(logo: dict | None) -> tuple[dict | None, dict | None]:
+    """1.1.3: a logo file the plugin ships, drawn inline beside the credit in the text colour -> (logo, error)."""
+    if not logo:
+        return None, None
+    import provider_logos as plg
+    try:
+        lg = plg.load(logo)
+        return {"svg": plg.inline_svg(lg, "gm-cr-logo"), "w": round(plg.width_px(lg), 2), "h": lg["height_px"], "link": lg["link"], "alt": lg["alt"],
+                "file": lg["file"], "required": lg["required"]}, None
+    except plg.LogoError as ex:
+        return None, {"error": str(ex), "file": logo.get("file"), "required": logo.get("required", True) is not False}
 
 
 def check_required(items: list[dict], required_lines: list[str]) -> list[dict]:
-    """MAP-WEB-030: every credit required_credit_lines lists is in the corner, verbatim or in its declared corner form."""
+    """MAP-WEB-030: every credit a licence asks for is in the corner: its words there, or behind the corner's button."""
     fs = []
-    undate = lambda x: re.sub(r"\baccessed \d{4}-\d{2}-\d{2} from\b", "accessed from", str(x or ""))  # noqa: E731
-    corner = " · ".join(_norm(undate(i["corner"])) for i in items if i["required"])
-    fulls = " · ".join(_norm(undate(i["full"])) for i in items if i["required"])
+    undate = lambda x: re.sub(r"\baccessed \d{4}-\d{2}-\d{2} from\b", "accessed from", str(x or ""))  # noqa: E731 - the day a notice was read is not part of the credit
+    said = " · ".join(_norm(undate(i[k])) for i in items if i["required"] for k in ("corner", "full", "export") if i.get(k))
     for line in required_lines:
-        # 5.19.1 (run day 2, item 4): a record's notice carries the day it was read ("Copernicus DEM accessed 2026-12-02 from ..."); the
-        # entry's own full notice (the popover) says "accessed from": the date does not make it another credit
-        n = _norm(undate(line))
-        if n and (n in corner or n in fulls):
+        parts = [_norm(undate(x)) for x in [line, *re.split(r"\s*(?:;|·|\||\n)\s*", str(line))]]
+        if not parts[0] or parts[0] in said or (len(parts) > 2 and all(x in said for x in parts[1:] if x)):
             continue
-        # 1.19.0: a layer's attribution that joins two credits ("© OpenStreetMap contributors; ohsome API by HeiGIT") is met
-        # when each credit is in the corner, as the corner lists them apart
-        parts = [_norm(x) for x in re.split(r"\s*(?:;|·|\||\n)\s*", str(line)) if _norm(x)]
-        if len(parts) > 1 and all(x in corner or x in fulls for x in parts):
-            continue
-        # 5.20.2 (run day 4, item 12): a file layer named after a public-domain library entry (provenance.library_entry: Natural Earth's
-        # ports) had the entry's credit as a courtesy item while the print rules list it as required ("Made with Natural Earth"), so the page
-        # BLOCKed on a credit it held. The courtesy item is shown in the corner instead.
-        held = next((i for i in items if not i["required"] and n in (_norm(undate(i["corner"])), _norm(undate(i["full"])))), None)
-        if held is not None:
-            held["required"] = True
-            if held.get("collapse") == "allowed":
-                held["collapse"] = "after_interaction"
-            corner += " · " + _norm(undate(held["corner"]))
-            continue
-        if n:
-            fs.append(finding("MAP-WEB-030", "BLOCK", f"the required credit '{line.rstrip('.')}' is not in the map's credits corner; give its library entry or the layer's "
-                              "provenance an attribution block (attribution.corner) so the corner can carry it", line))
+        fs.append(finding("MAP-WEB-030", "BLOCK", f"the required credit '{line.rstrip('.')}' is not in the map's credits corner; give its library entry or the layer's "
+                          "provenance an attribution block (attribution.corner) so the corner can carry it", line))
     return fs
 
 
@@ -666,26 +512,12 @@ def sprite() -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs>{syms}</defs></svg>'
 
 
-def courtesy_names(items: list[dict]) -> list[str]:
-    """5.22.0: the courtesy credits (public domain: not required in the corner), each once, as the corner would word them."""
-    out = []
-    for it in items or []:
-        if it.get("required") or not it.get("corner"):
-            continue
-        nm = str(it["corner"]).strip().rstrip(".")
-        # 5.25.7 (run 16, 46-11): "Made with Natural Earth is in the public domain" read as a broken sentence; the source is named
-        nm = re.sub(r"^(?:made with|data from|data by|contains)\s+", "", nm, flags=re.I).strip()
-        if nm and nm not in out:
-            out.append(nm)
-    return out
-
-
 def credits_html(items: list[dict]) -> str:
     """The corner as the page first draws it (every item, in order); frame.js shows the ones that apply and keeps it current."""
     lis = []
     for it in items:
         txt = esc(it["corner"])
-        if it["links"]:                                  # the first link whose text the corner contains becomes the link (OSM: /copyright)
+        if it["links"]:                                  # the link whose text the corner contains becomes the link (OSM: /copyright), else the first
             l0 = next((l for l in it["links"] if l["text"].replace("©", "").strip() and l["text"].replace("©", "").strip().lower() in it["corner"].lower()), it["links"][0])
             inner = f'<a href="{esc(l0["href"])}" target="_blank" rel="noopener">{txt}</a>'
         else:
@@ -870,6 +702,7 @@ FRAME_CSS = """
 .gm-rail.gm-faded{opacity:0}
 #gm-flegend{z-index:10;max-width:280px;max-height:50%;overflow:auto;padding:8px 12px}
 #gm-flegend[hidden]{display:none}
+.gm-shot{display:none;position:absolute;left:0;top:0;width:100%;height:100%}
 .gm-bottom{z-index:20;left:0;right:0;bottom:0;height:0}
 #gm-brand{position:absolute;left:8px;bottom:8px}
 .gm-brand{display:inline-flex;align-items:center;height:28px;border-radius:999px;background:color-mix(in srgb,@@panel@@ 92%,transparent);color:@@label@@;
@@ -896,13 +729,13 @@ FRAME_CSS = """
 #gm-time-loop[aria-pressed=true]{color:@@accent@@;background:@@bg@@}
 #gm-credits{position:absolute;right:0;bottom:0;z-index:25;display:flex;align-items:flex-end;gap:2px;max-width:60%;padding:2px 2px 2px 6px;
   background:color-mix(in srgb,@@panel@@ 88%,transparent);color:@@label@@;font-size:11.5px;line-height:1.35;border-top-left-radius:var(--gm-r)}
-.gm-cr-list{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:0;padding:2px 0;list-style:none}
-.gm-cr{display:inline}.gm-cr+.gm-cr::before{content:" \\00b7 "}.gm-cr[hidden]{display:none}
+.gm-cr-list{display:block;margin:0;padding:2px 0;list-style:none}
+.gm-cr{display:inline}.gm-cr+.gm-cr::before{content:" \\00b7\\00a0";white-space:pre}.gm-cr[hidden]{display:none}
 .gm-cr-logo-wrap{display:inline-block;vertical-align:-1px;margin-right:4px;line-height:0;color:inherit}.gm-cr-logo{display:inline-block}
 .gm-cr a{color:inherit;text-decoration:none}.gm-cr a:hover,.gm-cr a:focus-visible{text-decoration:underline}
 .gm-cr-info{flex:none;width:32px;height:32px;margin:-6px -2px -2px 0;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:@@label@@;padding:0;cursor:pointer;border-radius:50%}
 .gm-cr-info .gm-i{width:16px;height:16px}
-.gm-pop{position:absolute;z-index:40;right:8px;bottom:40px;width:min(380px,calc(100% - 16px));max-height:60%;overflow:auto;padding:12px 14px;background:@@panel@@;color:@@label@@;
+.gm-pop{position:absolute;z-index:40;right:8px;bottom:40px;width:min(380px,calc(100% - 16px));max-height:60vh;overflow:auto;padding:12px 14px;background:@@panel@@;color:@@label@@;
   border:1px solid @@line@@;border-radius:8px;box-shadow:0 2px 10px @@frame@@;font-size:12.5px;line-height:1.45}
 .gm-pop h2{margin:0 0 6px;font-size:12px;font-weight:600}.gm-pop ul{margin:0 0 10px;padding:0 0 0 16px}.gm-pop a{color:@@accent@@}
 #gm-provider-logo,#gm-wordmark{position:absolute;left:8px;bottom:8px;line-height:0;pointer-events:auto}
@@ -943,8 +776,8 @@ FRAME_CSS = """
   #gm-root[data-sheet=half] #gm-stage{bottom:55%}
   #gm-root[data-sheet=full] #gm-stage{bottom:calc(100% - 48px)}
   .gm-sheet-handle{display:flex;flex:none;align-items:flex-start;justify-content:center;width:100%;height:44px;margin-bottom:-28px;padding:8px 0 0;border:0;background:transparent;color:@@label@@;cursor:pointer;position:relative;z-index:1}
-  #gm-root[data-sheet=full] .gm-tr{display:none}
-  #gm-root[data-sheet=full] #gm-banners{display:none}
+  #gm-root[data-sheet=full] .gm-tr,#gm-root[data-sheet=full] #gm-compare{display:none}
+  #gm-root[data-sheet=full] #gm-banners,#gm-root[data-sheet=full] .maplibregl-ctrl-bottom-left,#gm-root[data-sheet=full] .leaflet-bottom.leaflet-left{display:none}
   .gm-dot{width:44px;height:44px}.gm-dot::before{left:18px;top:18px}
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
@@ -972,11 +805,11 @@ FRAME_CSS = """
 }
 .gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:792;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
   box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;pointer-events:none}
-.gm-minikey ul{list-style:none;margin:0;padding:0}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
+.gm-minikey ul{list-style:none;margin:0;padding:0}#gm-root .gm-minikey.gm-empty,.gm-minikey [hidden]{display:none}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
 .gm-totals{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid @@line@@}
 .gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .gm-tot-l{font-size:12px;opacity:.85}
-.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey ul+.gm-mk-t,.gm-minikey ul+ul{margin-top:5px}.gm-minikey .gm-mk-more{opacity:.75}
+.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey>div+div:not([hidden]){margin-top:5px}.gm-minikey>div[hidden]:first-child+div{margin-top:0}.gm-minikey .gm-mk-more{opacity:.75}
 .gm-minikey .gm-sw,.gm-minikey .gm-pt{flex:none;width:12px;height:12px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}
@@ -989,8 +822,11 @@ FRAME_CSS = """
   #gm-flegend{display:block!important;box-shadow:none;max-height:none}
   #gm-flegend .gm-lg.gm-off{display:none}
   #gm-stage{position:relative;height:185mm}
+  #gm-root.gm-frame:has(.gm-sheet){background:none}
+  #gm-stage.gm-sheet{width:var(--gm-pw);height:var(--gm-ph);transform:scale(var(--gm-pk));transform-origin:0 0;margin-bottom:var(--gm-pm);bottom:auto}
+  .gm-shot~canvas{display:none}.gm-shot{display:block!important}
   #gm-credits{max-width:70%;background:@@panel@@}
-  .gm-cr{display:inline!important}
+  .gm-cr{display:inline!important}.gm-cr-list{display:block;-webkit-line-clamp:none}
 }
 """
 
@@ -1094,72 +930,47 @@ def layers_tab(defs: list[dict], blocks: list[dict], bases: list[dict], *, names
     return "".join(out)
 
 
-def on_print(names: list[str], print_lines: list[str]) -> list[str]:
-    """The courtesy credits the printed map's footer also gives: a name is on print when the footer says it, its "Source:" label set
-    aside, word for word or with every word of it in one printed credit (provenance.restates)."""
+def about_tab(plan, *, message: str, rows: list, notes_lines: list[str], base_defs: list[dict], brand: dict, house: bool, made: str, date: str, shortcuts: bool) -> str:
+    """The About tab. Its credits come from the page's credit rows: one line naming each holder once, what each layer was made from, and one
+    licence line a holder."""
+    import credits
     import provenance as pv
-    said = " · ".join(_norm(x) for x in print_lines or [])
-    out = []
-    for n in names:
-        k = _norm(re.sub(r"^\s*sources?\s*:\s*", "", n, flags=re.I))
-        if k and (k in said or pv.restates(n, print_lines or [])):
-            out.append(n)
-    return out
-
-
-def about_tab(plan, *, message: str, sources_line: str, items: list[dict], notes_lines: list[str], base_defs: list[dict], brand: dict, house: bool,
-              made: str, date: str, shortcuts: bool, print_lines: list[str] | None = None) -> str:
+    from display import credits as dc
     out = [f'<p>{esc(message)}</p>', '<h2 class="gm-h">Sources</h2>']
-    if sources_line:
-        out.append(f'<p id="gm-sources-line">{esc(sources_line.rstrip("."))}.</p>')
-    rows = []
+    held = dc.fold(rows)
+    if held:
+        out.append(f'<p id="gm-sources-line">{esc(credits.consolidated(plan, "", of=held, notices=[])[0])}</p>')
+    src = []
     for l in plan.layers:
         p = l.provenance or {}
         lic = p.get("license") or ((l.entry or {}).get("license") or {}).get("class")
-        bits = [x for x in (p.get("source") or ((l.entry or {}).get("source") or {}).get("publisher"), p.get("vintage"), lic,
-                            ("retrieved " + str(p.get("retrieved") or p.get("retrieved_on"))) if (p.get("retrieved") or p.get("retrieved_on")) else None) if x]
+        got = p.get("retrieved") or p.get("retrieved_on")
+        bits = [x for x in (dc.plain(p.get("source")) or ((l.entry or {}).get("source") or {}).get("publisher"), p.get("vintage"), lic, f"retrieved {got}" if got else None) if x]
         try:                                               # 5.24.0 (audit R-10 to R-12): the same lines as the print methods page
-            import provenance as _pv
-            bits += _pv.record_method_lines(_pv.record_for(l, plan))
+            bits += pv.record_method_lines(pv.record_for(l, plan))
         except Exception:  # noqa: BLE001 - a layer without a frame still lists its source
             pass
-        rows.append(f'<li><strong>{esc(l.title or l.id)}</strong>: {esc(", ".join(map(str, bits)) or "source not recorded")}</li>')
+        src.append((l.title or l.id, ", ".join(map(str, bits)) or "source not recorded"))
     for b in base_defs:
         if b.get("mode") != "bundled":
-            live = " (loaded live by the reader\u2019s browser)" if b.get("mode") == "tiles" else ""
-            rows.append(f'<li><strong>Background</strong>: {esc(b.get("title") or b["id"])}{live}</li>')
-    if rows:
-        out.append(f'<details><summary class="gm-more">Show all sources</summary><ul class="gm-src" id="gm-sources">{"".join(rows)}</ul></details>')
-    lic = []
-    for it in items:
-        for l in it["links"]:
-            row = f'<li><a href="{esc(l["href"])}" target="_blank" rel="noopener">{esc(l["text"])}</a></li>'
-            if row not in lic:
-                lic.append(row)
-        if it["full"] and it["full"] != it["corner"]:
-            row = f'<li>{esc(it["full"])}</li>'
-            if row not in lic:
-                lic.append(row)
-    if lic:
-        out.append(f'<h2 class="gm-h" id="gm-licences">Data licences</h2><ul class="gm-lic">{"".join(lic)}</ul>')
-    cour = courtesy_names(items)
-    if cour:
-        # 5.22.0 (run day 4, item 10; decision D7): the print map's source line names the public-domain sources and the page's corner does
-        # not; the page says so where the reader looks for the credits
-        # 5.24.0 (spec one-contract W6; audit PAR-09): "and on the printed map" was written whatever the print footer held (a context
-        # layer's source was not on a letter map, and a map with its source note off printed none of them); the sentence now says it only
-        # of the names the print footer gives (print_lines: the footer of this page's own print picture, as printed)
-        where = "they are credited here"
-        if print_lines is not None:
-            there = on_print(cour, print_lines)
-            if len(there) == len(cour):
-                where += " and on the printed map"
-            elif there:
-                where += f"; the printed map credits {', '.join(there)}"
-        else:
-            where += " and on the printed map"
-        out.append(f'<p class="gm-courtesy" id="gm-courtesy">{esc(", ".join(cour))} {"is" if len(cour) == 1 else "are"} in the public domain and '
-                   f"{'needs' if len(cour) == 1 else 'need'} no credit on the map, so the map's corner leaves them out; {esc(where)}.</p>")
+            src.append(("Background", f"{b.get('title') or b['id']}" + (" (loaded live by the reader\u2019s browser)" if b.get("mode") == "tiles" else "")))
+    for name, pick in (("Background", lambda u: u.get("base") == "bundled"), ("Place names", lambda u: u["kind"] == "names")):
+        mine = [credits.full(r, uses).rstrip(".") for r, uses in ((r, [u for u in r.uses if pick(u)]) for r in rows) if uses]
+        if mine:
+            src.append((name, "; ".join(mine)))
+    if src:
+        lis = "".join(f"<li><strong>{esc(a)}</strong>: {esc(b)}</li>" for a, b in src)
+        out.append(f'<details><summary class="gm-more">Show all sources</summary><ul class="gm-src" id="gm-sources">{lis}</ul></details>')
+    asked = [it for it, r in zip(credit_items(held)[0], held) if r.required and (r.wordings or r.licence)]
+    if asked:
+        out.append('<h2 class="gm-h" id="gm-licences">Data licences</h2><ul class="gm-lic">' + "".join(
+            "<li>" + (f'<a href="{esc(it["links"][0]["href"])}" target="_blank" rel="noopener">{esc(it["export"])}</a>' if it["links"] else esc(it["export"])) + "</li>"
+            for it in asked) + "</ul>")
+    free = [r.name for r in held if not r.required]
+    if free:
+        # decision D7: the page says why its corner leaves out the public-domain sources that the source line names
+        out.append(f'<p class="gm-courtesy" id="gm-courtesy">{esc(", ".join(free))} {"is" if len(free) == 1 else "are"} in the public domain and '
+                   f"{'needs' if len(free) == 1 else 'need'} no credit on the map, so the map's corner leaves them out.</p>")
     if notes_lines:
         out.append('<h2 class="gm-h">Notes</h2><div id="gm-notes">' + "".join(f"<p>{esc(x)}</p>" for x in notes_lines) + "</div>")
     made_line = f"{esc(made)} · map made {esc(date)}"

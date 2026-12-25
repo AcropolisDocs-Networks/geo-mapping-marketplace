@@ -35,7 +35,8 @@ def recipes() -> dict:
 
 def region_block(text: str) -> dict:
     import region as region_mod
-    codes = [c.strip() for c in str(text).split(",") if c.strip()]
+    text = re.sub(r"^\s*(?:admin|place)\s*[:=]\s*", "", str(text), flags=re.I)    # 5.27.0 (first pass 2-41): "admin: MX-DIF", as the brief prints it
+    codes = [c.strip() for c in text.split(",") if c.strip()]
     if codes and all(region_mod.CODE.match(c.upper()) for c in codes):
         return {"admin": codes[0] if len(codes) == 1 else codes}
     return {"place": str(text).strip()}

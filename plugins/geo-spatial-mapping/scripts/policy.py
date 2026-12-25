@@ -175,10 +175,21 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
             key = f"layers.{ly.get('id')}.{d['key']}"
             words = next((asks[k] for k in (key, d["key"], d["id"]) if k in asks and asks[k].strip()), None)
             rep = repair_of(key, spec)                      # 5.24.0 (audit RUB-03): or of a block above it (layers.<id>.legend)
-            box, why = ("asked", words) if words is not None else (("repair", f"repair of {rep}") if rep else
-                                                                    (("reason", _why_of(ly, d["key"])) if _why_of(ly, d["key"]) else ("unexplained", None)))
+            why = _why_of(ly, d["key"])
+            box, why = (("asked", words) if words is not None else ("repair", f"repair of {rep}") if rep else ("reason", why) if why
+                        else ("set", "set by hand with gmap.py set") if set_by(spec, key) else ("unexplained", None))
             out.append({"id": d["id"], "key": key, "value": v, "default": d.get("value"), "box": box, "words": why, "says": d.get("says"), "layer": ly.get("id")})
     return out
+
+
+def set_by(spec: dict, key: str) -> str | None:
+    """5.27.0 (IN-5): who wrote this value, where the MapSpec says so (`set_by: {layers.roads.classification.method: set}`, written by
+    gmap.py set). A value someone set is drawn as it was set and counted as set; only a value nobody owns up to is put back."""
+    rec = spec.get("set_by") if isinstance(spec, dict) else None
+    if not isinstance(rec, dict):
+        return None
+    parts = key.split(".")
+    return next((str(rec[k]) for k in (".".join(parts[:n]) for n in range(len(parts), 0, -1)) if rec.get(k)), None)
 
 
 def _why_of(ly: dict, key: str) -> str | None:
@@ -225,6 +236,8 @@ def deviations(spec: dict, policy: dict | None = None) -> dict:
             box, words = "repair", f"repair of {rep}"
         elif ival is not _MISSING and _same(v, ival, []):
             box = "intent"                                  # the intent sets this default to this value, by this spelling or another
+        elif set_by(spec, key):
+            box = "set"
         else:
             box = "unexplained"
         return {"id": d["id"], "key": key, "value": v, "default": default, "box": box, "words": words, "says": d.get("says")}
@@ -250,18 +263,19 @@ def deviations(spec: dict, policy: dict | None = None) -> dict:
         if k in said or not str(words).strip():
             continue
         v = lookup(spec, k)
-        if v is _MISSING or isinstance(v, dict):
+        # a block the person asked for (the extent) counts as asked; an ask for a block (elements, style) explains no default changed inside it
+        if v is _MISSING or v == {} or (isinstance(v, dict) and any(i["key"].startswith(k + ".") for i in items)):
             continue
         items.append({"id": k, "key": k, "value": v, "default": "a free choice", "box": "asked", "words": words, "says": "a free choice"})
     taken = {i["key"] for i in items}
     dkeys = [k for d in pol.get("defaults") or [] for k in d["keys"]]
     free = sorted({f for f in pol.get("free") or [] if f not in taken and _sets_free(spec, f, dkeys)})
-    counts = {b: sum(1 for i in items if i["box"] == b) for b in ("asked", "intent", "reason", "repair", "unexplained")}
+    counts = {b: sum(1 for i in items if i["box"] == b) for b in ("asked", "intent", "reason", "repair", "set", "unexplained")}
     counts["free"] = len(free)
     total = len(items)
     line = (f"deviations from the defaults: {total} (asked {counts['asked']}, intent {counts['intent']}, "
             + (f"reason {counts['reason']}, " if counts["reason"] else "") + (f"repair {counts['repair']}, " if counts["repair"] else "")
-            + f"unexplained {counts['unexplained']}); "
+            + (f"set {counts['set']}, " if counts["set"] else "") + f"unexplained {counts['unexplained']}); "
             f"free choices: {counts['free']}")
     ul = [f"{i['key']}: {_show(i['value'])} was not asked for (the default is {_show(i['default'])}: {i['says']})" for i in items if i["box"] == "unexplained"]
     return {"policy_version": pol.get("policy_version"), "items": items, "free": free, "counts": counts, "line": line, "unexplained_lines": ul,

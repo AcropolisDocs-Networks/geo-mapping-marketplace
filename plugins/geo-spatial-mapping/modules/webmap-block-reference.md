@@ -14,7 +14,7 @@ basemap: {provider: osm}               # bundled (default) | none | carto-positr
                                        # | protomaps (vector tiles, your browser key; free tier non-commercial) | pmtiles + source: pmtiles:FILE
                                        # | nasa-gibs (imagery, no key; time: YYYY-MM-DD) | esri, mapbox (the person's own browser key)
 layers:
-  - {id: sites, role: points, time_field: in_service_year, ...}       # a time field puts the layer on the time slider
+  - {id: sites, role: points, time_field: in_service_year}            # a time field puts the layer on the time slider
 webmap:
   engine: auto                         # auto (default) | leaflet | maplibre
   theme: light                         # light uses the print colors, dark the screen colors
@@ -40,6 +40,10 @@ What to ask for, in the person's words:
   so colours mean the same in every period. Features with no time value are hidden while the slider is on (the notes count them).
 - "Before and after", "compare 2020 with now": `webmap.compare` with the layers for each side. Two sides of one measure (the same legend title,
   units or breaks) share one set of classes, and up to 5,000 points a side are drawn as points, not clusters (5.25.16).
+- "Finer areas as I zoom in" (counties, then tracts): one layer for each, `zoom_range: {max: 10}` on the coarse one and `zoom_range: {min: 10}` on
+  the fine one (page zooms, both engines); `gmap.py compose` sets both when the brief asks for it and two area layers are in the job.
+- "On a globe", "spin the world": `webmap: {projection: globe}` (MapLibre); a page whose data goes round a pole opens on it by itself, and
+  `mercator` keeps it flat.
 - "100,000 sites" or "every tower in the region": nothing to set. The page goes to MapLibre, the sites go in as tiles with clusters, and the
   page stays under 16 MB for that many points with a few short fields. Keep only the fields the popup needs.
 - "A street background without a tile account": the person's own PMTiles basemap (`basemap: {provider: pmtiles, source: pmtiles:FILE}`),

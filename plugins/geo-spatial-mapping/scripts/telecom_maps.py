@@ -575,12 +575,13 @@ def load_population(ref_or_path, opt: dict):
     s = str(ref_or_path)
     if s.startswith("ref."):
         import map_plan as mp
+        import ref_fetch
         try:
             gdf, e = mp.load_ref_layer(s, opt.get("population_variant"))
         except mp.PlanError as ex:
             raise PrepError(str(ex), "MAP-REF-002") from None
         src = e.get("source") or {}
-        prov = {"source": f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "), "vintage": (e.get("vintage") or {}).get("current"),
+        prov = {"source": f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "), "vintage": ref_fetch.vintage_of(e),
                 "license": (e.get("license") or {}).get("class"), "attribution": (e.get("license") or {}).get("attribution_text"), "library_ref": e["id"], "library_rev": e.get("rev")}
         return gdf, prov
     g = _read_geo(s, "population layer")

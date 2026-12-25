@@ -57,6 +57,20 @@ def graduated_widths(k: int, given=None, look: str = "classic") -> list[float]:
     return [round(w, 3) for w in out]
 
 
+GRAD_POINT_PT, GRAD_POINT_STEP_PT = (4.0, 18.0), 3.5      # 5.27.0: points sized by class: from 4 pt in steps of 3.5 pt, at most 18 pt
+
+
+def graduated_sizes(k: int, given=None) -> list[float]:
+    """k point sizes in points, one per class: symbol.sizes as given, else GRAD_POINT_PT's range, rising."""
+    if given:
+        if len(given) != k:
+            raise ValueError(f"symbol.sizes has {len(given)} sizes but there are {k} classes")
+        return [float(x) for x in given]
+    lo, hi = GRAD_POINT_PT
+    step = min(GRAD_POINT_STEP_PT, (hi - lo) / max(1, k - 1))
+    return [round(lo + step * i, 2) for i in range(k)]
+
+
 GRAD_CLEAR_RATIO = 1.3          # 5.23.0: each graduated width at least this much wider than the class below
 
 
@@ -68,6 +82,17 @@ def after_classes(plan, l) -> None:
     t, ly = plan.tokens, l.spec
     sym = l.symbol or {}
     lgc = ly.get("legend") or {}
+    # ---- 5.27.0 (first pass 23-20): points sized by class. A classed point layer had one size, and role proportional scales the area by the
+    # raw value (a magnitude 6 circle 83 percent as wide as the 8.8), so magnitude by size took three filtered copies of the file
+    if l.kind == "point" and l.cls is not None and l.role not in ("proportional", "charts") and (sym.get("sizes") or sym.get("graduated")):
+        try:
+            sizes = graduated_sizes(l.cls.k, sym.get("sizes"))
+        except ValueError as ex:
+            raise mp.PlanError(f"layer '{l.id}': {ex}", 2)
+        mm = sym["_class_sizes_mm"] = [round(s * mp.PT_MM, 3) for s in sizes]
+        if l.legend_block and l.legend_block.get("kind") == "points":          # a status map's key (one shape a class) already holds its symbols
+            l.legend_block = {**l.legend_block, "items": [{**it, "size_mm": mm[i] if i < len(mm) else min(mm)} for i, it in enumerate(l.legend_block["items"])]}
+        l.notes.append(f"points sized by class: {', '.join(f'{s:g}' for s in sizes)} pt for the {l.cls.k} classes of {l.value_field}")
     # ---- graduated line widths
     if l.kind == "line" and l.cls is not None and getattr(l.cls, "kind", "") == "numeric" and sym.get("graduated"):
         try:
@@ -174,11 +199,12 @@ def point_keys(l, sym: dict) -> None:
     if shape == "none" or shape not in lg.SHAPES:
         return
     size = float(sym.get("_size_mm") or float(sym.get("size", 3)) * 0.35)
+    mm = sym.get("_class_sizes_mm")
     shapes = list(getattr(l, "class_shapes", None) or [])
     items = []
     for i, it in enumerate(blk.get("items") or []):
         shp = shapes[i] if (i < len(shapes) and not it.get("nodata")) else shape
-        items.append({**it, "shape": shp, "size_mm": size})
+        items.append({**it, "shape": shp, "size_mm": size if not mm else mm[i] if i < len(mm) else min(mm)})
     l.legend_block = {**blk, "items": items, "point_keys": True}
 
 

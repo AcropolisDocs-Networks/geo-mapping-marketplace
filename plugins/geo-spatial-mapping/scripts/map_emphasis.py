@@ -148,6 +148,7 @@ def assign(plan) -> dict:
     # swallowed, in the map and the key; points over a picture are drawn at least at the supporting strength
     picture = any(getattr(x, "role", None) == "raster" and (x.spec or {}).get("visible", True) is not False for x in plan.layers)
     lifted_pts = []
+    own_strength: dict[str, float] = {}
     for l in layers:
         tier = tiers.get(l.id, "primary")
         l.emphasis = tier
@@ -164,10 +165,15 @@ def assign(plan) -> dict:
             # it is ground, as the bundled ground is, and keeps a row only when its legend: is written
             l.legend_block = None
             plan.notes.append(f"layer '{l.id}' is background context ({src_.get('id')}) and is kept out of the key; write its legend: to key it")
+        own = ((l.spec or {}).get("symbol") or {}).get("opacity") if isinstance((l.spec or {}).get("symbol"), dict) else None
+        if k < 1 and own is not None and asked.get(l.id) == "auto":
+            # 5.27.0 (first pass 64-57): symbol.opacity: 1 on the lochs was drawn at 0.55, because the message does not name them; the strength
+            # the MapSpec gives is the layer's strength, and only an emphasis it asks for makes it quieter
+            k, own_strength[l.id] = 1.0, float(own)
         if k < 1:
-            l.group_opacity = float(getattr(l, "group_opacity", 1.0) or 1.0) * k
+            l.group_opacity = float(getattr(l, "group_opacity", 1.0)) * k
             if isinstance(l.legend_block, dict):
-                l.legend_block = {**l.legend_block, "key_opacity": k}
+                l.legend_block = {**l.legend_block, "key_opacity": k * float(l.legend_block.get("key_opacity", 1.0) or 1.0)}
         if mode != "off" and l.cls is not None and getattr(l.cls, "nodata", 0) and l.kind == "polygon":
             l.nodata_opacity = NODATA_OPACITY
             if isinstance(l.legend_block, dict):
@@ -182,7 +188,7 @@ def assign(plan) -> dict:
         if lifted_pts:
             plan.notes.append("emphasis: " + ", ".join(lifted_pts) + f" are background points over a raster, so they are drawn at {SUPPORTING_OPACITY:.0%}, "
                               f"not {BACKGROUND_OPACITY:.0%}, to stay visible over its colours")
-        plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({OPACITY[l.emphasis]:.0%})" for l in quiet)
+        plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({own_strength.get(l.id, OPACITY[l.emphasis]):.0%}{', its own opacity' if l.id in own_strength else ''})" for l in quiet)
                           + f"; primary at full strength: {', '.join(l.id for l in layers if l.emphasis == 'primary') or 'none'}"
                           + (f" ({why})" if why else "") + ". A layer's `emphasis:` sets it by hand.")
     elif len(layers) >= FULL_STRENGTH_WARN and mode != "off" and autos:

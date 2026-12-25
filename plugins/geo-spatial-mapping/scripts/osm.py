@@ -401,13 +401,21 @@ def osm_base(doc: dict) -> str | None:
 
 
 # ---------------------------------------------------------------------------------------------------------------- fetch
+def gpkg_name(out) -> Path:
+    """The GeoPackage an answer is written to. No extension gets one (5.21.2, item 18), and another format's gives way to it: out=x.geojson
+    was answered with that path while the file was x.geojson.gpkg."""
+    p = Path(out)
+    if p.suffix.lower() == ".gpkg":
+        return p
+    return p.with_suffix(".gpkg") if p.suffix.lower() in (".geojson", ".json", ".parquet", ".shp", ".kml", ".fgb") else p.with_name(p.name + ".gpkg")
+
+
 def fetch(tags: list[str] | None, bbox, out, *, own_query: str | None = None, http=None, sleep=time.sleep, mirrors=MIRRORS) -> dict:
     """Run the query, write one GeoPackage layer per geometry type and a record beside it; -> the file, counts, OSM base time, findings."""
     import ogc_http as oh
     p = plan(tags, bbox, own_query)
     h = http or oh.SafeHTTP(limits={"timeout_s": 200, "max_bytes": MAX_BYTES, "retries": 0}, sleep=sleep)
-    if Path(out).suffix.lower() != ".gpkg":     # 5.21.2 (run day 6, item 18): out=stog_route_stations wrote a GeoPackage with no extension
-        out = Path(out).with_name(Path(out).name + ".gpkg")
+    out = gpkg_name(out)
     doc, host, tried = _post_overpass(p["query"], h, sleep, mirrors)
     layers = elements_to_layers(doc)
     out = Path(out)

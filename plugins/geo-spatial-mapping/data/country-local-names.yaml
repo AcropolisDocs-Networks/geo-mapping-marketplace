@@ -1,6 +1,7 @@
 # 5.22.0 (run day 5, item 14, m.labels-local): a country's own name in its own script, for names.script: local (or names.language: local)
-# on the locator and wherever the bundled names name the country. Only countries whose language is written in another script than Latin;
-# the others keep data/countries.yaml's name. Keyed by ISO 3166-1 alpha-2. Hand table, the short forms the countries use on their own maps.
+# on the locator and wherever the bundled names name the country. A country not listed keeps data/countries.yaml's name (its own name is the
+# same word, or it has several official ones and no single form). 5.27.0: countries whose language is written in Latin letters are in it too
+# (a map of names in their own scripts had CROATIA and ROMANIA beside them). Keyed by ISO 3166-1 alpha-2. Hand table, the short forms the countries use on their own maps.
 schema: country-local-names/1
 names:
   JP: 日本
@@ -53,3 +54,55 @@ names:
   GE: საქართველო
   AM: Հայաստան
   ET: ኢትዮጵያ
+  AL: Shqipëria
+  AT: Österreich
+  AZ: Azərbaycan
+  BA: Bosna i Hercegovina
+  BE: België · Belgique
+  BJ: Bénin
+  BR: Brasil
+  CF: République centrafricaine
+  CH: Schweiz · Suisse · Svizzera
+  CM: Cameroun
+  CZ: Česko
+  DE: Deutschland
+  DK: Danmark
+  DO: República Dominicana
+  EE: Eesti
+  ES: España
+  FI: Suomi
+  FO: Føroyar
+  GL: Kalaallit Nunaat
+  GN: Guinée
+  GQ: Guinea Ecuatorial
+  GW: Guiné-Bissau
+  HR: Hrvatska
+  HT: Haïti
+  HU: Magyarország
+  IS: Ísland
+  IT: Italia
+  LT: Lietuva
+  LU: Lëtzebuerg
+  LV: Latvija
+  ME: Crna Gora
+  MG: Madagasikara
+  MX: México
+  MZ: Moçambique
+  NL: Nederland
+  "NO": Norge
+  PA: Panamá
+  PE: Perú
+  PH: Pilipinas
+  PL: Polska
+  RO: România
+  SE: Sverige
+  SI: Slovenija
+  SK: Slovensko
+  SN: Sénégal
+  ST: São Tomé e Príncipe
+  TD: Tchad
+  TM: Türkmenistan
+  TR: Türkiye
+  UZ: Oʻzbekiston
+  VN: Việt Nam
+  XK: Kosova

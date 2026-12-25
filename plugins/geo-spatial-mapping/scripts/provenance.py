@@ -3,7 +3,6 @@
 
     records(plan)            -> [record]   the provenance.json content (schema: schemas/provenance.schema.json)
     validate(plan, records)  -> findings   MAP-LIC-001 (source, date, license present), MAP-LIC-009 (no internal hosts), schema shape
-    source_lines(plan)       -> [str]      the source note under the map (source, vintage; attribution; basemap credit)
     methods(plan, rendered)  -> dict       the structured "Data & Methods" content
     methods_svg(plan, m)     -> str        that content as a letter-size appendix page in the brand's tokens
     write_sidecar(path, ...)               provenance.json: records + methods + reproducibility block
@@ -136,6 +135,7 @@ def is_file_layer(l) -> bool:
 
 
 def record_for(l, plan) -> dict:
+    import ref_fetch
     p = l.provenance or {}
     e = l.entry
     src = (e or {}).get("source") or {}
@@ -163,7 +163,7 @@ def record_for(l, plan) -> dict:
     if rec["bbox"] is None:
         del rec["bbox"]
     # 5.24.0 (audit R-09): the vintage and the day the entry was last reviewed are their own keys, never a stand-in for the fetch day
-    vint = p.get("vintage") or ((e or {}).get("vintage") or {}).get("current") or (p.get("date") if not _ISO_DAY.match(str(p.get("date") or "")) else None) \
+    vint = p.get("vintage") or ref_fetch.vintage_of(e) or (p.get("date") if not _ISO_DAY.match(str(p.get("date") or "")) else None) \
         or (p.get("retrieved_at") if p.get("retrieved_at") and not _ISO_DAY.match(str(p["retrieved_at"])) else None)
     # 5.25.12 (run 19, 57-15): an entry whose vintage is "live" (a live service) read once into a file is not live on the map: the file's
     # day is its vintage, and the source line stopped saying "(live)" for a captured grid
@@ -225,8 +225,11 @@ def all_layers(plan) -> list:
 
 
 def basemap_records(plan) -> list[dict]:
+    import ref_fetch
     out = []
     for b in list(plan.basemap) + list(getattr(plan, "detail_basemap", None) or []):
+        if b.get("kind") in (getattr(plan, "_not_on_page", None) or ()):          # webmap: the tiles stand in its place
+            continue
         if b.get("record"):                                  # relief (M12): the record map_raster wrote, with terrain_fetch.public_record inside
             out.append(dict(b["record"]))
             continue
@@ -250,7 +253,7 @@ def basemap_records(plan) -> list[dict]:
                     "source_url": src.get("url"),
                     "retrieved_at": (_library_day() if (e.get("delivery") or {}).get("mode") == "bundled" else None) or str(reviewed),
                     **({"reviewed_on": str(reviewed)} if reviewed else {}),
-                    **({"vintage": str((e.get("vintage") or {}).get("current"))} if (e.get("vintage") or {}).get("current") else {}),
+                    **({"vintage": ref_fetch.vintage_of(e)} if ref_fetch.vintage_of(e) else {}),
                     "license": (e.get("license") or {}).get("class"), "attribution_text": (e.get("license") or {}).get("attribution_text"),
                     "crs_original": _crs_label(b["gdf"].crs) if b.get("gdf") is not None and b["gdf"].crs is not None else "unknown", "crs_used": plan.crs,
                     "transformations": ["clipped to a window around the map and reprojected"], "row_count": int(len(b["gdf"])) if b.get("gdf") is not None else 0,
@@ -264,7 +267,21 @@ def _crs_label(crs) -> str:
 
 
 def records(plan) -> list[dict]:
-    return [record_for(l, plan) for l in all_layers(plan)] + basemap_records(plan)
+    return [record_for(l, plan) for l in all_layers(plan)] + basemap_records(plan) + name_records(getattr(plan, "_name_entries", None), "map")
+
+
+def name_records(entries, surface: str) -> list[dict]:
+    """5.27.0 (first pass 41-36): a record for each library entry the map's place names came from. GeoNames (CC BY 4.0) stood in the credits and in no
+    record, so the terms register did not know it. The print's are known once the map is drawn. A map and its page name their own places, so a
+    record says which of them it is about (`surface`: "map" or "web page")."""
+    out = []
+    for e in {e["id"]: e for e in entries or [] if isinstance(e, dict) and e.get("id")}.values():
+        src, lic = e.get("source") or {}, e.get("license") or {}
+        out.append({"layer_id": f"names:{e['id']}", "source_name": f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "),
+                    "source_url": src.get("url"), "retrieved_at": str(e.get("url_verified_on") or (e.get("maintenance") or {}).get("reviewed_on") or "unknown"),
+                    "license": lic.get("class"), "attribution_text": lic.get("attribution_text"), "crs_original": "EPSG:4326", "crs_used": "EPSG:4326",
+                    "transformations": ["place names read for this map's window"], "row_count": 0, "library_ref": e["id"], "library_rev": e.get("rev"), "surface": surface})
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------- validation
@@ -426,14 +443,7 @@ def credited(l) -> bool:
         return False
     if p.get("credit") is not False:
         return True
-    return bool(p.get("attribution")) and str(p.get("license") or "").strip().lower() not in NO_CREDIT_NEEDED
-
-
-def _credit_key(s: str) -> str:
-    """A credit as compared: without a leading "Source(s):", the final full stop, case and runs of spaces (2.1.0: the TIGER entries'
-    "Source: U.S. Census Bureau, TIGER/Line Shapefiles." was printed again beside the source line that already said it)."""
-    s = re.sub(r"^\s*sources?\s*:\s*", "", str(s), flags=re.I)
-    return re.sub(r"\s+", " ", s.strip().rstrip(".").lower())
+    return bool(p.get("attribution")) and str(p.get("license") or "").strip().lower() not in licences.NO_CREDIT_NEEDED
 
 
 _WORDS = re.compile(r"[^\W_]{3,}", re.UNICODE)
@@ -469,7 +479,7 @@ def restates(a: str, said) -> bool:
 _YEAR = re.compile(r"(?<!\d)(1[89]|20)\d{2}(?!\d)")
 
 
-TOOL_IN_PARENS = re.compile(r"\s*\((?:via\s+)?[a-z]+(?:_[a-z0-9]+)+\)")
+TOOL_IN_PARENS = re.compile(r"\s*\((?:via\s+)?[a-z]+(?:_[a-z0-9]+)+\)|\s*\((?:added as )?(?:a |your )?(?:own|user) source\)")
 LEAD_SOURCE = re.compile(r"^(?:data\s+)?sources?\s*:\s*", re.I)
 
 
@@ -478,7 +488,7 @@ def plain_source(s) -> str:
     "Derived (area) from Derived (repair) from StatCan", 55-14); a tool's name in brackets ("(osm_fetch)") is not a source (55-17); a
     provider's own "Data Source:" lead is not printed after "Source:" (57-49)."""
     s = LEAD_SOURCE.sub("", str(s or "").strip())
-    s = TOOL_IN_PARENS.sub("", s)
+    s = re.sub(r"\bthe the\b", "the", TOOL_IN_PARENS.sub("", s))
     ops: list[str] = []
     while True:
         m = re.match(r"^Derived \(([^)]*)\) from (.+)$", s)
@@ -521,119 +531,10 @@ def source_item(s, v) -> str:
     return f"{s} ({vs})"
 
 
-def _named_in(a: str, b: str) -> bool:
-    """True when source `a` is said word for word inside source `b` ("NTIA" in "NTIA BEAD Challenge locations")."""
-    na, nb = (re.sub(r"\s+", " ", x.strip().rstrip(".").lower()) for x in (a, b))
-    return na != nb and bool(na) and re.search(r"(?<![\w])" + re.escape(na) + r"(?![\w])", nb) is not None
-
-
-def source_lines(plan) -> list[str]:
-    seen, srcs, atts = set(), [], []
-    ctx_atts = []
-    for l in all_layers(plan):
-        if not credited(l):
-            continue
-        if l.role == "context":
-            a = (l.provenance or {}).get("attribution")       # a context layer is not a source of the map, but its publisher is still credited
-            if a and a.rstrip(".") not in ctx_atts:
-                ctx_atts.append(a.rstrip("."))
-            continue
-        p = l.provenance
-        s = withheld(p.get("source"))
-        v = p.get("vintage")
-        if str(v or "").lower() == "live" and is_file_layer(l):      # 5.25.12 (run 19, 57-15): a capture read into a file is not live
-            v = None
-        item = source_item(s, v)
-        if item and item not in seen:
-            seen.add(item)
-            srcs.append(item)
-        a = inherited_attribution(p)
-        # 5.25.9 (run 17, item 49, issue n): the CDS tool's credit and the library entry's differ by a full stop, and both were printed
-        if a and str(a).strip().rstrip(".") not in [str(x).strip().rstrip(".") for x in atts]:   # one that repeats a source already named is dropped below, by its key (2.1.0)
-            atts.append(a)
-        for t in p.get("tables") or []:         # 5.20.0 (audit A9): the table joined to the layer, whose numbers are what the map shows
-            ti = source_item(withheld(t.get("source")) or "", t.get("vintage"))
-            if ti and ti not in seen:
-                seen.add(ti)
-                srcs.append(ti)
-            if t.get("attribution") and str(t["attribution"]).strip().rstrip(".") not in [str(x).strip().rstrip(".") for x in atts]:
-                atts.append(t["attribution"])
-    base = []
-    relief = []
-    # 5.19.1 (run day 2, item 4): the detail inset's own relief (IGN RGE ALTI) is credited on the elevation line too
-    for b in list(plan.basemap) + [x for x in getattr(plan, "detail_basemap", None) or [] if x.get("kind") == "hillshade"]:
-        a = ((b.get("entry") or {}).get("license") or {}).get("attribution_text")
-        if b.get("kind") == "hillshade":                     # the elevation credit the DEM asks for, on its own line (M12)
-            if a and a.rstrip(".") not in relief:
-                relief.append(a.rstrip("."))
-            elif not a:
-                nm = (b.get("record") or {}).get("source_name")
-                if nm and f"Relief: {nm}" not in relief:
-                    relief.append(f"Relief: {nm}")
-            continue
-        if a:
-            a = a.rstrip(".")
-            if a.lower().startswith("source: "):
-                a = a[8:]
-            if a not in base:
-                base.append(a)
-    contours = sorted({float((l.provenance or {}).get("contours", {}).get("interval_m")) for l in all_layers(plan)
-                       if l.role == "contour" and (l.provenance or {}).get("contours")})
-    lines = []
-    kept: list[str] = []                                  # 5.15.0 (R3): a source that restates another is printed once, the fuller one kept
-    for x in srcs:
-        if restates(x, kept):
-            continue
-        kept = [k for k in kept if not restates(k, [x])] + [x]
-    srcs = [x for x in srcs if x in kept]
-    srcs = [x for x in srcs if not any(_named_in(x, y) for y in srcs)]      # 5.20.0: "NTIA" beside "NTIA BEAD Challenge locations" (NTIA twice)
-    if srcs:
-        lines.append("Source: " + "; ".join(srcs) + ".")
-    said = [_credit_key(x) for x in srcs + base + relief]
-    free = {str(a): _free_credit(plan, a) for a in atts + relief}            # 5.15.0 (R3): no licence asks for this wording
-    own = [a for a in atts if not any(_credit_key(a) == k or _credit_key(a) in k for k in said)
-           and not (free.get(str(a)) and restates(a, srcs + base))]
-    relief = [r for r in relief if not (free.get(str(r)) and restates(r, srcs + base))]
-    own = list(dict.fromkeys(own, None).keys()) if own else own
-    if own and srcs:
-        # 5.25.6 (run 14 item 41): "Société de transport de Montréal: STM GTFS" on the Source line and "Source: Société de transport de
-        # Montréal (STM), CC BY 4.0." in the licence's own words below it: the party was credited twice. The required wording stays; the
-        # Source entry it already names goes
-        def _party(x: str) -> str:
-            return re.split(r"[:(]", str(x), maxsplit=1)[0].strip().lower()
-        drop = [x for x in srcs if len(_party(x)) >= 6 and any(not free.get(str(a)) and _party(x) in str(a).lower() for a in own)]
-        if drop:
-            srcs = [x for x in srcs if x not in drop]
-            lines = ["Source: " + "; ".join(srcs) + "."] if srcs else []
-    if own and srcs and any(str(a).strip().lower().startswith("source:") for a in own):
-        # 5.25.13 (item 55 rebuild, issue 55-44): a licence's own wording that begins "Source:" (ISED's OGL credit with Statistics Canada's
-        # endorsement line) printed under a Source line naming the same two publishers: two Source lines for one layer. A source entry whose
-        # words the wording already holds goes; the required wording stays as written
-        said_ = " ".join(str(a) for a in own if str(a).strip().lower().startswith("source:"))
-        left = [x for x in srcs if not _restated_in(x, said_)]
-        if left != srcs:
-            srcs = left
-            lines = ["Source: " + "; ".join(srcs) + "."] if srcs else []
-    if own:
-        lines.append(" ".join(own))
-    if base:
-        lines.append("Basemap: " + "; ".join(base) + ".")
-    if relief or contours:
-        relief = [short_credit(r) for r in relief]
-        lines.append("; ".join(relief + [f"contours every {c:g} m" if relief else f"Contours every {c:g} m" for c in contours]) + ".")
-    ctx_own = [a for a in ctx_atts if a not in base and a not in [x.rstrip(".") for x in atts]]
-    if ctx_own:
-        lines.append("Context: " + "; ".join(ctx_own) + ".")
-    shown = " ".join(lines).lower()
-    lines += [n for n in api_notice_lines(plan) if n.lower().rstrip(".") not in shown]
-    lines += [n for n in as_of_notes(plan) if n.lower().rstrip(".") not in shown]
-    return lines
-
-
 RESTATED_SHARE = 0.75      # 55-44: a source entry is restated by a credit holding this share of its words
 
 
-def _restated_in(item: str, text: str) -> bool:
+def restated_in(item: str, text: str) -> bool:
     """Whether a Source entry is said again by a credit: RESTATED_SHARE of its words of four letters or more (the "Derived (op) from" lead
     and dates aside) are words of the credit."""
     body = re.sub(r"^\s*derived\s*\([^)]*\)\s*from\s+", "", str(item), flags=re.I)
@@ -659,21 +560,6 @@ def osm_count_note(plan) -> str | None:
         if "openstreetmap" in src.lower() and src.lower().startswith("derived"):
             return OSM_COUNT_NOTE
     return None
-
-
-def _free_credit(plan, text) -> bool:
-    """Whether a credit's wording is a courtesy, not required: every layer or basemap piece that carries this text is public domain or CC0."""
-    key = str(text).rstrip(".")
-    lics = []
-    for l in all_layers(plan):
-        p = l.provenance or {}
-        if str(p.get("attribution") or "").rstrip(".") == key:
-            lics.append(str(p.get("license") or "").strip().lower())
-    for b in plan.basemap:
-        lic_d = (b.get("entry") or {}).get("license") or {}
-        if str(lic_d.get("attribution_text") or "").rstrip(".") == key:
-            lics.append(str(lic_d.get("class") or (b.get("record") or {}).get("license") or "").strip().lower())
-    return bool(lics) and all(x in NO_CREDIT_NEEDED for x in lics)
 
 
 def as_of_notes(plan) -> list[str]:
@@ -748,10 +634,22 @@ def method_notes(plan) -> list[str]:
             n = "Counts are what OpenStreetMap contributors have mapped."
             if n not in out:
                 out.append(n)
-    for n in (osm_count_note(plan), acs_estimate_note(plan)):
+    for n in (osm_count_note(plan), acs_estimate_note(plan), intent_method_note(plan, out)):
         if n and n not in out:
             out.append(n)
     return out
+
+
+def intent_method_note(plan, said: list[str]) -> str | None:
+    """5.27.0 (first pass 28-38): how the measure of this kind of map is made (`method_note` in data/intents/<intent>.yaml), when no layer's own
+    record says it: the brief promised "the map says so", and drive-time bands from the person's own file said nothing. A data layer with
+    certainty: observed was measured, so nothing is added."""
+    import policy
+    spec = getattr(plan, "spec", None) or {}
+    n = policy.intent_doc(spec.get("intent")).get("method_note") if spec.get("intent") else None
+    if not n or any("modelled" in x.lower() for x in said) or any(str(ly.get("certainty") or "").lower() == "observed" for ly in spec.get("layers") or [] if isinstance(ly, dict)):
+        return None
+    return str(n).rstrip(".") + "."
 
 
 ACS_NOTE = "American Community Survey figures are survey estimates with margins of error; small areas carry wide ones."
@@ -774,64 +672,19 @@ def api_notice_lines(plan) -> list[str]:
     """1.3.0 (R1-TERMS): the notices an API's terms ask a deliverable to display, even for public-domain data: the Census Data API's "This
     product uses the Census Bureau Data API but is not endorsed or certified by the Census Bureau." From the layer's attribution or its library
     entry's licence (attribution_text, note). Printed in the source note, not in a web page's credits corner; the terms register checks them."""
+    import map_plan as mp
     import terms_register as tr
     out: list[str] = []
     for l in all_layers(plan):
-        lic = (l.entry or {}).get("license") or {}
-        text = " ".join(str(x) for x in ((l.provenance or {}).get("attribution"), lic.get("attribution_text")) if x)
-        for n in tr.api_notices(text):
-            if n not in out:
-                out.append(n)
-    return out
-
-
-
-# 5.24.0 (spec one-contract W7; audit R-05, PAR-10): this list lacked "public domain" and "cc0-1.0", which two other copies held, so a
-# "Public domain" file kept a required credit here while the terms register said none was needed; the one set is licences.py's
-NO_CREDIT_NEEDED = licences.NO_CREDIT_NEEDED
-
-
-def required_credit_lines(plan, page: bool = False) -> list[str]:
-    """The credits a licence requires, as footer lines: kept when the person turns the source note off (MAP-LIC-010). A layer or basemap
-    piece whose licence is public domain (or CC0) needs none; anything else that names an attribution keeps it: tile basemaps, a relief's
-    DEM, a raster or service picture, a CC BY or ODbL data layer. 5.11.0 (C10): `page` leaves out the layers drawn only in a print
-    element (the detail inset), which a web page does not show."""
-    out: list[str] = []
-    layers = (list(plan.layers) + list(getattr(plan, "helpers", None) or [])) if page else all_layers(plan)
-    for l in layers:
         p = l.provenance or {}
-        lic = str(p.get("license") or "").strip().lower()
-        a = inherited_attribution(p)
-        if a and lic not in NO_CREDIT_NEEDED and a.rstrip(".") + "." not in out:
-            out.append(a.rstrip(".") + ".")
-        for t in p.get("tables") or []:                    # 5.20.0 (audit A9): a joined table's credit, when its licence needs one
-            ta, tl = t.get("attribution"), str(t.get("license") or "").strip().lower()
-            if ta and tl not in NO_CREDIT_NEEDED and ta.rstrip(".") + "." not in out:
-                out.append(ta.rstrip(".") + ".")
-    # 5.25.2 (run 15, item 41 on Stadia): a page over a tile basemap leaves the print map's detailed land and water out (the tiles are the
-    # ground), so their credit is not asked of its corner (MAP-WEB-030 BLOCKed on the Overture ground the page did not draw)
-    over = page and getattr(plan, "_page_over_tiles", False)
-    for b in plan.basemap:
-        if over and b.get("kind") in ("land", "lake"):
-            continue
-        lic_d = (b.get("entry") or {}).get("license") or {}
-        a = lic_d.get("attribution_text")
-        if a and str(lic_d.get("class") or "").lower() not in NO_CREDIT_NEEDED and a.rstrip(".") + "." not in out:
-            out.append(a.rstrip(".") + ".")
+        made_from = p.get("derived_from") or []
+        ents = [l.entry or {}, *[mp.library_entry(str(x)) or {} for x in ([made_from] if isinstance(made_from, str) else made_from) if str(x).startswith("ref.")]]
+        for text in (p.get("attribution"), *[(e.get("license") or {}).get("attribution_text") for e in ents]):
+            for n in tr.api_notices(f"{str(text or '').strip().rstrip('.')}."):
+                if n not in out:
+                    out.append(n)
     return out
 
-def attribution_block(plan) -> list[str]:
-    """Every attribution the layers and the basemap require, once each, for the appendix and the web page footer."""
-    out = []
-    for l in all_layers(plan):
-        a = (l.provenance or {}).get("attribution")
-        if a and a not in out:
-            out.append(a)
-    for b in plan.basemap:
-        a = ((b["entry"] or {}).get("license") or {}).get("attribution_text")
-        if a and a not in out:
-            out.append(a)
-    return out
 
 
 # ------------------------------------------------------------------------------------------------------------- methods
@@ -840,6 +693,7 @@ def spec_sha256(plan) -> str:
 
 
 def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
+    import credits
     recs = recs if recs is not None else records(plan)
     spec = plan.spec
     layers = []
@@ -883,7 +737,7 @@ def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
         "layers": layers,
         "projection": {"name": plan.crs_info.get("name"), "code": plan.crs, "equal_area": bool(plan.crs_info.get("equal_area")), "why": plan.crs_info.get("rationale")},
         "notes": notes,
-        "attribution": attribution_block(plan),
+        "attribution": [credits.one(r) for r in credits.rows(plan)] + credits.ledger_.notices(plan),     # every holder once, as the source note has them
         "basemap": [r["source_name"] for r in recs if r["layer_id"].startswith("basemap:")]
                    + [f"Relief: {r['source_name']} ({'; '.join(r.get('transformations') or [])})" for r in recs if r["layer_id"].startswith("relief:")],
         "reproducibility": {"map_id": spec["id"], "mapspec_sha256": spec_sha256(plan), "built": _today().isoformat(),
@@ -895,7 +749,7 @@ def methods(plan, rendered, recs: list[dict] | None = None) -> dict:
 def layer_method_lines(L: dict) -> list[str]:
     """5.24.0 (spec one-contract W7; audit R-10, R-11, R-12): what a methods note says of one layer beyond its steps, in sentences: each
     op with its parameters, the capture or the catalog page the data came from, and why the source was chosen. The print methods page
-    prints them; any other medium that lists a layer's method (a page's About tab, a video's credits file) reads the same lines."""
+    prints them; a page's About tab says it shorter (record_method_lines)."""
     out: list[str] = []
     for o in L.get("ops") or []:
         op = str(o.get("op") or "")
@@ -924,13 +778,22 @@ def _step_equivalent(o: dict) -> str:
 
 
 def record_method_lines(r: dict) -> list[str]:
-    """layer_method_lines from one provenance record (record_for) alone, for a medium that lists a layer's sources without the print
-    methods page: a web page's About tab, a video's credits file (5.24.0, audit R-10 to R-12)."""
-    L = {k: r[k] for k in ("capture_id", "catalog_page", "derived_from") if r.get(k)}
-    L["ops"] = [dict(o, equivalent=_step_equivalent(o)) if str(o.get("op")).startswith("step:") else o for o in r.get("ops") or [] if isinstance(o, dict)]
-    if r.get("chosen_because"):
-        L["chosen"] = {"why": r["chosen_because"], "seen": len(r.get("also_considered") or []) + 1}
-    return layer_method_lines(L)
+    """How a layer was made, from its provenance record (record_for), in a reader's words: its steps by name, how many features they kept, and the
+    catalog page it was found on: a web page's About tab. The parameters, a script's name and hash, the capture's id and why the source was taken
+    are the maker's; the methods page and the provenance file have them (5.27.0, first pass 38-34 and 19-45)."""
+    out, steps = [], []
+    for o in r.get("ops") or []:
+        if isinstance(o, dict) and o.get("op"):
+            was, now = o.get("rows_in"), o.get("rows_out")
+            step = "a script" if str(o["op"]).startswith("step:") else str(o["op"]).replace("_", " ")
+            steps.append(step + (f" ({now:,} of {was:,} kept)" if isinstance(was, int) and isinstance(now, int) and 0 < now < was else ""))
+    if steps:
+        out.append("prepared with " + ", ".join(dict.fromkeys(steps)))
+    if r.get("capture_id"):
+        out.append("read from a live service")
+    if r.get("catalog_page"):
+        out.append(f"found in an open data catalog: {r['catalog_page']}")
+    return out
 
 
 def _library_version() -> str:

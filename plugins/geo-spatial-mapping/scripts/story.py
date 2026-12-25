@@ -352,6 +352,11 @@ def shared_scale(res: list[dict], cfg: dict) -> tuple[list[dict], str | None]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- one beat as a map
+def figure_first(figure: str, say: str) -> str:
+    """A beat's figure before its line, the same on the sheet, the slide and the video: "17 of 40. The n41 sites sit along the road."."""
+    return f"{str(figure).rstrip('.')}. {say}"
+
+
 def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None, mode: str = "picture"):
     """An edit of the loaded MapSpec that makes it this beat's map (map_plan.prepare's `spec_edit`): the frame, the emphasis, the layers, and
     the beat's line where a single map carries one. The title stays the map's own (subject-led); the line is the subtitle.
@@ -388,7 +393,7 @@ def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None
             fig = beat.get("figure")
             own_title = bool(beat["title"]) and beat["title"].rstrip(".") != beat["say"].rstrip(".")
             if beat["say"]:                               # the line is the subtitle; its number leads it unless a callout carries the number
-                ti["subtitle"] = beat["say"] if not fig or own_title or fig in beat["say"] else f"{fig}: {beat['say']}"
+                ti["subtitle"] = beat["say"] if not fig or own_title or fig in beat["say"] else figure_first(fig, beat["say"])
             elif beat["title"]:
                 ti["subtitle"] = beat["title"] if not fig else f"{fig}: {beat['title']}"
             base_tag = str(ti.get("tagline") or "").strip()
@@ -411,7 +416,7 @@ def chapters(resolved: list[dict]) -> list[dict]:
     period, and the beat's highlight for the page to draw."""
     out = []
     for r in resolved:
-        text = r["say"] if not r.get("figure") else (f"{r['figure']}. {r['say']}" if r["say"] and r["figure"] not in r["say"] else (r["say"] or r["figure"]))
+        text = r["say"] if not r.get("figure") else (figure_first(r["figure"], r["say"]) if r["say"] and r["figure"] not in r["say"] else (r["say"] or r["figure"]))
         ch = {"title": r["heading"], "text": text or "", "view": dict(r["view"])}
         if r.get("layers") is not None:
             ch["layers"] = list(r["layers"])
@@ -481,7 +486,7 @@ def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, en
         keys.append(k)
         hold = float(r["seconds"])
         if r["say"] or r.get("figure"):
-            line = r["say"] if not r.get("figure") or (r["say"] and r["figure"] in r["say"]) else (f"{r['figure']}: {r['say']}" if r["say"] else r["figure"])
+            line = r["say"] if not r.get("figure") or (r["say"] and r["figure"] in r["say"]) else (figure_first(r["figure"], r["say"]) if r["say"] else r["figure"])
             lines.append({"start": round(t, 2), "end": round(t + hold, 2), "line": line})
         for j, run in enumerate(runs):                                # the number arrives with the camera, holds with the beat, and runs during the flight
             val = (r.get("counts") or [None] * len(runs))[j]
@@ -670,7 +675,7 @@ def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, 
         fs += [{**f, "beat": r["n"]} for f in res["findings"] if f["severity"] in ("BLOCK", "WARN")]
         txt = res.pop("_text", None) or {}
         b_ = txt.get("_build") or {}
-        kept["builds"].append({"checks": b_.get("checks") or {}})
+        kept["builds"].append({"checks": b_.get("checks") or {}, "display": b_.get("display") or {}})
         kept["records"] += list(b_.get("records") or [])
         kept["plan"] = kept["plan"] or b_.get("plan")
         kept["footer"] = kept["footer"] or list(txt.get("footer") or [])
@@ -751,7 +756,7 @@ def _build(spec_path, out_dir, only: list[str] | None = None, *, brand: str | No
         rec = made.finish(kind, stem=stem_, out_dir=out_dir_, files=files, findings=fs_, checks=checks, spec_path=spec_path, pol=pol, strict=strict,
                           extra={"id": stem, "story": name, "claim": result["claim"], "beats": n, "provenance": bes["provenance"],
                                  "terms": bes["terms"], **(extra or {})},
-                          why_skipped=f"not run by the story's {name} for these files", tool="story")
+                          why_skipped=f"not run by the story's {name} for these files", tool="story", drew=builds)
         return rec
 
     def note(name: str, files: list, findings: list, record: dict | None = None, **more):

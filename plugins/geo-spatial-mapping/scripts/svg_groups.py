@@ -6,7 +6,8 @@
 
 Kinds, from the groups' classes (attention.FURNITURE and attention.CONTEXT are the one list of them):
   furniture   the title, legend, locator, logo, north arrow, footer, scale bar, callouts, data table, charts, story text
-  context     the ground, names, graticule, focus mask and lift, relief, and context or contour layers
+  context     the ground, names, graticule, focus mask and lift, relief, context or contour layers, and whatever else is drawn in the map
+              frame and is neither furniture nor data
   data        every other map layer and the data labels
 `drop_text` takes out every text element too; `drop_page` the page fill and the map frame's fill (classes gm-page, gm-frame-bg), so what
 is left is drawn on nothing.
@@ -37,6 +38,9 @@ def kind_of(el) -> str | None:
         return "context"
     if gid.startswith("gm-layer-") or any(c.startswith(DATA_TEXT) for c in cls):
         return "data"
+    p = el.getparent()
+    if p is not None and p.get("id") == "gm-map" and cls and not any(c in PAGE for c in cls):
+        return "context"                                 # whatever else stands in the map frame lies on the map: contour values, a section's line
     return None
 
 

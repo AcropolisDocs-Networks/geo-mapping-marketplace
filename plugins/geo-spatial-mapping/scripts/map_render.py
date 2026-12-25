@@ -351,6 +351,8 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
                           avail_w=1e3, tracking=track, style={"tier": "hood"})
              for n, s, x, y, p in zip(g["name"], g["subtype"], mx, my, g["population"] if "population" in g.columns else [0] * len(g))
              if map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1 and (inside is None or inside(x, y))]
+    if cfg.get("exclude"):                                # 5.27.0 (first pass 2-22): names.exclude is names never drawn, a neighbourhood's too
+        cands = [c for c in cands if not mp.name_excluded(str(c.text), cfg["exclude"])]
     cands = one_per_stem(cands)
     # 5.25.14 (run 21, item 61): a neighbourhood the place names already name ("Kanyama" the village, "KANYAMA" the area, 16 mm apart) is
     # named once, by the place name drawn first
@@ -721,9 +723,11 @@ def window_lonlat(plan, rep: dict, visible) -> list[dict]:
         except Exception:  # noqa: BLE001
             return []
         if asked and abs(area / asked - 1) > 0.05:
+            # 5.27.0 (first pass 7-29, 36-43): the remedy named was a standing default, which `set` refuses and the build puts back
+            keep = ("extent.fit_data=false" if any("framed on the data" in str(x) for x in plan.notes) else 'extent.fit=overlay --asked "<the person\'s words>"')
             return [{"id": "MAP-SPEC-013", "severity": "INFO", "message": f"extent bbox {', '.join(f'{v:g}' for v in b)} ({asked:.1f} km²) is drawn as "
                      f"{w:g}, {s_:g}, {e:g}, {n:g} ({area:.1f} km², {area / asked:.0%} of it): counts and captions written for the bbox may not "
-                     "match the sheet; the report's map_window.lonlat is the window drawn (`extent.fit: overlay` keeps the bbox)",
+                     f"match the sheet; the report's map_window.lonlat is the window drawn (gmap.py set {keep} keeps the bbox)",
                      "detail": {"asked": b, "drawn": [w, s_, e, n]}}]
     return []
 
@@ -1194,6 +1198,9 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             rep.setdefault("notes", []).append(f"layer '{l.id}': symbol shape none, so only its labels are drawn")      # 1.2.0 label-only points
         else:
             d_mm = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM
+            sizes_ = l.symbol.get("_class_sizes_mm") if l.cls is not None else None        # 5.27.0: one size per class (symbology)
+            if sizes_:
+                d_mm = max(sizes_)
             sw = float(l.symbol.get("_stroke_mm", 0.12))            # 0.17.0 auto: a wider light outline (the point's casing)
             halo = picture_halo(plan, l, gdf, vis)                  # 5.15.0 (R11): a point on a picture of its own colour keeps a casing
             if halo is None and not l.symbol.get("_station"):     # 5.25.6: a station keeps its own ring
@@ -1246,7 +1253,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
 
             rot = _point_rotations(plan, l, gdf) if l.symbol.get("rotate_field") else None
 
-            def symbols(col, shp, sel):
+            def symbols(col, shp, sel, d_mm=d_mm):
                 if getattr(l, "hollow", False):            # 3.4.0 (#23): `symbol: {fill: none}` is a ring in the layer's colour
                     ring = float(l.symbol.get("_ring_mm", 0.35))
                     rp = "".join(sd.symbol_paths(shp, mx[sel], my[sel], max(d_mm - ring, ring)))
@@ -1284,7 +1291,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                 for ci, sel in stack_groups(l, assigned, vis, rep):        # 3.7.0 (B2): the draw order inside the layer (symbol.stack)
                     col = t["no_data"] if ci == -1 else l.colors[ci]
                     shp = shape if (ci == -1 or not l.class_shapes) else l.class_shapes[ci]
-                    symbols(col, shp, sel)
+                    symbols(col, shp, sel, (min(sizes_) if ci == -1 else sizes_[ci]) if sizes_ else d_mm)
             else:
                 idx = np.where(vis)[0]
                 if len(idx):
@@ -1296,7 +1303,8 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                 rep.setdefault("compact", {})[l.id] = "round symbols as dots"
             if n <= 3000:
                 for i in np.where(vis)[0]:
-                    obstacles.append(Rect(mx[i] - d_mm / 2, my[i] - d_mm / 2, mx[i] + d_mm / 2, my[i] + d_mm / 2))
+                    d_ = d_mm if not sizes_ else min(sizes_) if assigned[i] < 0 else sizes_[int(assigned[i])]
+                    obstacles.append(Rect(mx[i] - d_ / 2, my[i] - d_ / 2, mx[i] + d_ / 2, my[i] + d_ / 2))
     g.append(ld.layer_patterns(l, frame, t, to_sheet))                     # hatch over patterned classes (M15); "" for most layers
     g.append("</g>")
     return "".join(g)
@@ -1684,11 +1692,13 @@ def highlight_groups(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: li
                 dim = lambda v: map_look.dim(v) if isinstance(v, str) and v.startswith("#") else v      # noqa: E731
                 c.colors = [dim(v) for v in (l.colors or [])]
                 c.fill, c.stroke = dim(l.fill), (dim(l.stroke) if l.kind == "line" else l.stroke)
-            c.group_opacity = how["opacity"] * (getattr(l, "group_opacity", 1.0) or 1.0)      # 1.13.0: a quieter layer's rest is quieter still
+            c.group_opacity = how["opacity"] * float(getattr(l, "group_opacity", 1.0))      # 1.13.0: a quieter layer's rest is quieter still
             c.casing = None
         else:
             k = map_look.HIGHLIGHT_SIZE
             if l.kind == "point" and l.role != "proportional":
+                if l.symbol.get("_class_sizes_mm"):
+                    c.symbol["_class_sizes_mm"] = [s * k for s in l.symbol["_class_sizes_mm"]]
                 c.symbol["_size_mm"] = (float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * mp.PT_MM) * k
             elif l.kind == "line":
                 c.stroke_w_mm = l.stroke_w_mm * k
@@ -4047,16 +4057,27 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             # 5.21.5 (run days 3 and 6 TODO, items 7, 17): labels[].where was ignored (every 5 MW plant labelled); only the rows it keeps are
             # named. A dict is field: value (or a list of values); a string is SQL as a source's `where` is read
             try:
-                if isinstance(wh_, dict):
+                if isinstance(wh_, list) or (isinstance(wh_, dict) and "column" in wh_ and "column" not in gdf.columns):
+                    # 5.27.0 (first pass 41-21): written as the layer's own filter is ({column:, in:}), it was read as two columns the layer
+                    # does not have, and every name of the layer was dropped without a word
+                    sub_ = mp._filter_rows(gdf.assign(_row_=np.arange(len(gdf))), wh_ if isinstance(wh_, list) else [wh_], {}, l.id, {"steps": [], "notes": []})
+                    keep_ = np.zeros(len(gdf), dtype=bool)
+                    keep_[np.asarray(sub_["_row_"], dtype=int)] = True
+                elif isinstance(wh_, dict):
                     keep_ = np.ones(len(gdf), dtype=bool)
                     for k_, v_ in wh_.items():
+                        if k_ not in gdf.columns:
+                            raise mp.PlanError(f"labels: layer '{l.id}': where names the column '{k_}', which the layer does not have"
+                                               + mp.near_column(k_, gdf.columns), gc.EXIT_USAGE)
                         vals_ = {str(x) for x in (v_ if isinstance(v_, list) else [v_])}
-                        keep_ &= gdf[k_].astype(str).isin(vals_).to_numpy() if k_ in gdf.columns else False
+                        keep_ &= gdf[k_].astype(str).isin(vals_).to_numpy()
                 else:
                     import geo_io as _gio
                     sub_ = _gio._post_filter(gdf.assign(_row_=np.arange(len(gdf))), str(wh_), None, None, [])
                     keep_ = np.zeros(len(gdf), dtype=bool)
                     keep_[np.asarray(sub_["_row_"], dtype=int)] = True
+            except mp.PlanError:
+                raise
             except Exception as ex:  # noqa: BLE001 - a filter that cannot be read is the person's to fix
                 raise mp.PlanError(f"labels: layer '{l.id}': where could not be read ({str(ex).splitlines()[0][:160]})", gc.EXIT_USAGE) from None
             gdf = gdf[keep_]
@@ -4190,23 +4211,31 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
         # labels on the map); it keeps off its own layer's symbols, sparse layers' symbols and every other label and element
         own = {id(r) for r in (getattr(plan, "_obstacles_by_layer", {}) or {}).get(l.id, [])}
         skip = dense_ids - own
-        if l.kind == "point":                              # 5.5.0: each candidate carries its own id, so the placed ones are known exactly
+        ty_ = mp.label_type(lb, t, f"labels: layer '{l.id}'")
+        if ty_["weight"]:
+            for c_ in cands:
+                c_.weight = ty_["weight"]
+        if l.kind == "point" or lb.get("leaders"):         # 5.5.0: each candidate carries its own id, so the placed ones are known exactly
             for k_, c_ in enumerate(cands):
                 c_.style = {**(c_.style or {}), "_cid": k_}
         res = le.place(cands, lo.rect_of(tpl["map"]), [r for r in taken if id(r) not in skip] if skip else taken, size, 400, floor)
         stats["layers"][l.id] = res.as_dict()
+        if lb.get("leaders"):
+            stats["layers"][l.id]["leaders"] = True
         if direct:
             asked = sorted({str(v) for v in l.direct_texts if v is not None})
             stats.setdefault("direct", {})[l.id] = {"asked": asked, "missing": sorted(set(asked) - {p.text for p in res.placed})}
         stack = lb.get("stack", "auto")
-        if l.kind == "point" and res.dropped_collision and (lb.get("leaders") or (stack is not False and lb.get("leaders") is not False)):
+        # 5.27.0 (first pass 5-25): leaders: true on a layer of areas or lines did nothing, and the advice was to turn it on
+        if (l.kind == "point" and res.dropped_collision and (lb.get("leaders") or (stack is not False and lb.get("leaders") is not False))) or \
+                (l.kind != "point" and lb.get("leaders") and (res.dropped_collision or res.dropped_size)):
             # 5.5.0: a label placed beside its symbol is never drawn again with a leader; it was matched by its text near the
             # symbol, and a long label anchored at its start sat more than 30 mm from it ("Speedwell leaks: both turn back", twice)
             got_ids = {(p.style or {}).get("_cid") for p in res.placed}
             left = [c for c in cands if (c.style or {}).get("_cid") not in got_ids]
             taken_now = taken + [p.rect.grown(le.PAD_MM) for p in res.placed]
             n_st = 0
-            if stack is not False:
+            if stack is not False and l.kind == "point":
                 # 5.6.0 (Q-06): where the left-out labels crowd, they are set as a column off the cluster with leaders that never cross;
                 # asked for (leaders or stack: true) from two labels, by default from three
                 need = mex.STACK_MIN if (lb.get("leaders") or stack is True) else mex.STACK_MIN + 1
@@ -4222,19 +4251,28 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                     stats["layers"][l.id]["dropped_collision"] -= n_st
                     said.extend((name_key(c.text), float("nan"), float("nan")) for c in done_st)
             if lb.get("leaders"):                          # 0.15.0: a leader line for a label with no room beside its symbol
-                svg_ld, rects_ld, n_ld = mex.leader_labels(plan, left, frame, taken_now, size)
+                svg_ld, rects_ld, done_ld = mex.leader_labels(plan, left, frame, taken_now, size, ty_["weight"] or 400, ty_["color"])
                 out.append(svg_ld)
                 taken += rects_ld
+                n_ld = len(done_ld)
                 stats["layers"][l.id]["with_leader"] = n_ld
-                stats["layers"][l.id]["dropped_collision"] -= n_ld
+                gone_ = [str(c.text) for c in done_ld]
+                stats["layers"][l.id]["dropped_texts"] = [x for x in stats["layers"][l.id]["dropped_texts"] if str(x) not in gone_]
+                for k_ in ("dropped_collision", "dropped_size"):
+                    took_ = min(n_ld, stats["layers"][l.id][k_])
+                    stats["layers"][l.id][k_] -= took_
+                    n_ld -= took_
         hatched_ = area_label_on_hatch(plan, l)
         for p in res.placed:
             fg, halo = t["label"], t["label_halo"]
             if p.fill and not hatched_:                   # text and halo swap when the fill is dark, so contrast holds on every class
-                fg = cf.text_on(p.fill, t["label"], t["background"])
+                # The ink reads on the colour as drawn; a dark class at 40 percent is a pale one
+                strength_ = float(getattr(l, "fill_opacity", 1.0) or 0.0) * float(getattr(l, "group_opacity", 1.0) or 1.0)
+                fg = cf.text_on(cf.drawn_fill(p.fill, strength_, t["land"]), t["label"], t["background"])
                 halo = t["background"] if fg == t["label"] else t["label"]
-                if getattr(plan, "look", "classic") != "classic":
+                if getattr(plan, "look", "classic") != "classic" and strength_ >= SOLID_FILL_OPACITY:
                     halo = p.fill                         # 0.18.0: a halo in the fill's own colour breaks the lines under the text, no sticker
+            fg = ty_["color"] or fg
             out.append(sd.text(p.x, p.y, p.text, size, fg, anchor=p.anchor, halo=halo,
                                halo_w=max(0.3, size * PT * 0.22), weight=p.weight or 400))
             taken.append(p.rect.grown(le.PAD_MM))
@@ -4405,11 +4443,11 @@ FOREIGN_FEW_COUNTRIES = 2         # 5.25.12: a map of one or two countries keeps
 FOREIGN_MIN_POP = 1_000_000
 
 
-def select_places(gdf, cfg: dict, tier: dict):
+def select_places(gdf, cfg: dict, tier: dict, cap: bool = True):
     """The places a map may name, from the gazetteer frame (any CRS): rows kept, each with its tier and priority. The scale decides the deepest
     scalerank (SCALE_TIERS); `names.places` narrows it to capitals or major cities; `names.min_pop` applies on the local tier; `names.exclude`
     removes names (here by the gazetteer's own name and its ASCII form; the caller also tests the name as drawn, 2.1.0); `names.max` keeps the
-    top N by tier and population."""
+    top N by tier and population (`cap=False`: the caller counts the names it draws, 5.27.0)."""
     import pandas as pd
     if cfg["places"] == "none" or not len(gdf):
         return gdf.iloc[0:0].copy()
@@ -4476,7 +4514,7 @@ def select_places(gdf, cfg: dict, tier: dict):
     national = own_map and tier.get("tier") in ("world", "continental") and len(reg) <= FOREIGN_FEW_COUNTRIES
     g["_home"] = list(inreg) if national else [None] * len(g)
     g = g.sort_values("_prio", ascending=False)
-    if cfg["max"] is not None:
+    if cfg["max"] is not None and cap:
         g = g.head(int(cfg["max"]))
     return g
 
@@ -5046,6 +5084,14 @@ def subject_corridor(plan, frame, cfg: dict) -> dict | None:
     return {"geom": shapely.union_all(np.asarray(parts, dtype=object)), "reach": reach}
 
 
+def seas_asked(plan) -> bool:
+    """Whether the seas are to be named by request: names.marine: true, or names.marine set with the person's own words (`asks`), whatever its
+    value: "with the seas named" recorded beside marine: auto named none, because auto looks at where the subject lies."""
+    import policy
+    mar = (plan.spec.get("names") or {}).get("marine") if isinstance(plan.spec.get("names"), dict) else None
+    return mar is True or (mar is not False and bool(str(policy.asks_of(plan.spec).get("names.marine") or "").strip()))
+
+
 def subject_at_sea(plan) -> bool:
     """5.5.0 (Q-02): True when most of the subject's line or points lie off the map's land (a crossing, a sea route, a fleet)."""
     import shapely
@@ -5494,12 +5540,18 @@ def historical_map(plan) -> bool:
     return False
 
 
+GIVEN_TOWNS = ("town", "city", "village")
 GIVEN_NAME_PT = 9.0            # names.add: the size of a name the person gave (never under the sheet's own floor)
 
 
+def given_kind(g: dict) -> str:
+    """The kind of a name the person gave: as said, else water where the name itself says so (Cooper River), else a place (Markt)."""
+    return str(g.get("kind") or ("water" if set(str(g.get("text")).lower().split()) & (WATER_WORDS - {"the", "of", "rio"}) else "area"))
+
+
 def given_names(plan, frame, taken: list, tpl: dict) -> tuple[str, dict]:
-    """5.25.17 (run 24, item 70): `names.add: [{text, at: [lon, lat], kind: water | area}]`, the names the bundled gazetteer lacks (the Cooper
-    River beside a street plan of Charleston). A water name leans in the water ink; an area's stands upright in the label ink. They are the
+    """5.25.17 (run 24, item 70): `names.add: [{text, at: [lon, lat], kind: water | area | place}]`, the names the bundled gazetteer lacks (the Cooper
+    River beside a street plan of Charleston). A water name (kind water, or a River, Lake or Bay by its own words) leans in the water ink; any other stands upright in the label ink. They are the
     map's own, so they are drawn on a historical map and with names.on false; one outside the frame or with no room is said."""
     given = [g for g in (plan.spec.get("names") or {}).get("add") or [] if isinstance(g, dict) and str(g.get("text") or "").strip()]
     if not given:
@@ -5514,22 +5566,44 @@ def given_names(plan, frame, taken: list, tpl: dict) -> tuple[str, dict]:
         if not (r.x0 <= float(x) <= r.x1 and r.y0 <= float(y) <= r.y1):
             outside.append(str(g["text"]))
             continue
-        cands.append(le.Candidate(str(g["text"]).strip(), "area", float(x), float(y), 1e6 - i, style={"kind": str(g.get("kind") or "water")}))
+        kind = given_kind(g)
+        # 5.27.0 (first pass 38-19): a town was entered as an area: larger than the map's own towns, with no dot, over its own railway
+        cands.append(le.Candidate(str(g["text"]).strip(), "point" if kind in GIVEN_TOWNS else "area", float(x), float(y), 1e6 - i,
+                                  radius=CITY_DOT_MM / 2 if kind in GIVEN_TOWNS else 0.0, weight=600 if kind == "city" else None,
+                                  style={"kind": kind, "cx": float(x), "cy": float(y)}))
     st = {"candidates": len(given), "outside": outside, "placed": 0, "not_placed": []}
     if cands:
-        res = le.place(cands, r, taken, size, 400, body_label_floor(plan, tpl))
+        towns, t_done = [c for c in cands if (c.style or {}).get("kind") in GIVEN_TOWNS], set()
+        res = le.place([c for c in cands if c not in towns], r, taken, size, 400, body_label_floor(plan, tpl))
+        for tier in (k for k in GIVEN_TOWNS if any(c.style["kind"] == k for c in towns)):
+            pt = max(float((tpl.get("fonts") or {}).get("label") or size) + TIER_SIZE[tier], body_label_floor(plan, tpl))
+            t_res = le.place([c for c in towns if c.style["kind"] == tier], r, taken + [p.rect.grown(le.PAD_MM) for p in res.placed], pt, 400,
+                             body_label_floor(plan, tpl), avoid=data_line_hit(plan, frame))
+            t_done |= {p.text for p in t_res.placed}
+            for p in t_res.placed:
+                cx, cy = p.style["cx"], p.style["cy"]
+                out.append(f'<circle cx="{sd.num(cx)}" cy="{sd.num(cy)}" r="{sd.num(CITY_DOT_MM / 2)}" fill="{t["label"]}"/>'
+                           + sd.text(p.x, p.y, p.text, pt, t["label"], weight=p.weight or 400, anchor=p.anchor, halo=t["label_halo"],
+                                     halo_w=0.3, extra=f' data-name="given" data-tier="{p.style["kind"]}"'))
+                taken += [p.rect.grown(le.PAD_MM), Rect(cx - CITY_DOT_MM / 2, cy - CITY_DOT_MM / 2, cx + CITY_DOT_MM / 2, cy + CITY_DOT_MM / 2)]
         for p in res.placed:
-            water = (p.style or {}).get("kind") != "area"
+            water = (p.style or {}).get("kind") == "water"
             out.append(sd.text(p.x, p.y, p.text, size, water_label_color(t) if water else t["label"], anchor=p.anchor,
                                halo=t["water"] if water else t["background"], halo_w=0.3, **({"slant": WATER_SLANT_DEG} if water else {}),
                                extra=' data-name="given" data-tier="water"' if water else ' data-name="given" data-tier="region"'))
             taken.append(p.rect.grown(le.PAD_MM))
-        st["placed"] = len(res.placed)
-        done = {p.text for p in res.placed}
+        done = {p.text for p in res.placed} | t_done
+        st["placed"] = len(done)
         st["not_placed"] = [c.text for c in cands if c.text not in done]
     if outside or st["not_placed"]:
         plan.notes.append("names.add: " + "; ".join(x for x in ("outside the frame: " + ", ".join(outside) if outside else "",
                                                                  "no room: " + ", ".join(st["not_placed"]) if st["not_placed"] else "") if x))
+        # 5.27.0 (first pass 68-6): a note is read on one map's report and lost on a sheet, whose Oslo Airport stood on one panel of two
+        plan.findings.append({"id": "MAP-CART-007", "severity": "WARN", "detail": {"outside": outside, "not_placed": st["not_placed"]},
+                              "message": "names.add: " + "; ".join(x for x in (
+                                  f"{', '.join(outside)} {'lies' if len(outside) == 1 else 'lie'} outside the map" if outside else "",
+                                  f"{', '.join(st['not_placed'])} found no room and {'is' if len(st['not_placed']) == 1 else 'are'} not on the map" if st["not_placed"] else "") if x)
+                                         + "; move its `at`, shorten its text or take a larger sheet"})
     return ('<g class="gm-names">' + "".join(out) + "</g>") if out else "", st
 
 
@@ -5577,7 +5651,12 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
         # José and Costa Rica a second time; they are off there by default, as on the web page (names: {on: true} turns them on)
         plan.notes.append("names: off over a tile basemap that carries its own place names (names: {on: true} draws the plugin's names too)")
         return "", {"on": False, "why": "the tile basemap carries names"}
-    if cfg["on"] and historical_map(plan) and not ((plan.spec.get("names") or {}).get("modern") is True):
+    past = cfg["on"] and historical_map(plan) and not ((plan.spec.get("names") or {}).get("modern") is True)
+    if past and seas_asked(plan):
+        # 5.27.0 (first pass 26-24): the seas asked for are drawn on a historical map too; every other modern name stays off
+        cfg.update(places="none", admin=False, water=True, marine=True, _seas_only=True)
+        plan.notes.append("names: a historical map names its places from its own data; of today's names only the seas asked for are drawn")
+    elif past:
         # 5.24.2 (the owner's decision, 2026-12-12): a historical map names its places as they were then (its own layers' labels); today's
         # towns and countries are drawn only when asked for as a reference (names: {modern: true})
         plan.notes.append("names: a historical map names its places from its own data; today's place names are left off "
@@ -5724,7 +5803,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 cfg["_named_extra"] = sorted(set(cfg.get("_named_extra") or ()) | set(spots["name"].astype(str)))
                 stats["said_places"] = sorted(spots["name"].astype(str))
     if places is not None and len(places):
-        sel = select_places(places, cfg, tier)
+        sel = select_places(places, cfg, tier, cap=False)
         sel_names, sel_alt, sel_left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())
         if sel_left:
             stats["script_fallback"] = sorted(sel_left)
@@ -5806,6 +5885,11 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             if dropped_:
                 groups = {k: [c for c in cs if id(c) in kept_ids] for k, cs in groups.items()}
                 pstats["fewer_than_data"] = dropped_
+        if cfg["max"] is not None:
+            # 5.27.0 (first pass 15-18): names.max: 4 drew no town where the map without it drew six: the four were counted before the frame,
+            # the symbols and the names already there had their say. The names drawn are counted now (below); these are their candidates
+            top_ = {id(c) for c in sorted((c for cs in groups.values() for c in cs), key=lambda c: -c.priority)[:4 * int(cfg["max"]) + 12]}
+            groups = {k: [c for c in cs if id(c) in top_] for k, cs in groups.items()}
         for cands in groups.values():                           # every place's dot is kept clear of other names, named or not
             for c in cands:
                 taken.append(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))
@@ -5835,6 +5919,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 passes[i_] = (tr_, [c for c in cs_ if c.priority < NAMED_PRIORITY], size_)
         passes = named_passes + passes
         placed_place_texts: set = set()
+        prio_ = {str(c.text): c.priority for _t, cs_, _s in passes for c in cs_}
         for tr, cands, size in passes:
             if not cands:
                 continue
@@ -5861,6 +5946,11 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     res.placed = list(res.placed) + list(res3.placed)
                     got_ = {str(p_.text) for p_ in res3.placed}
                     res.dropped_lines = [x for x in res.dropped_lines if x not in got_]
+            if cfg["max"] is not None:
+                over_ = sorted(res.placed, key=lambda p: -prio_.get(str(p.text), 0.0))[max(0, int(cfg["max"]) - counts["places"]):]
+                if over_:
+                    pstats["over_names_max"] = pstats.get("over_names_max", 0) + len(over_)
+                    res.placed = [p for p in res.placed if not any(p is q for q in over_)]
             if res.dropped_lines:
                 pstats.setdefault("dropped_for_lines", []).extend(res.dropped_lines)
             pstats["candidates"] += len(cands)
@@ -5954,7 +6044,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
         on_picture = picture_at(plan, frame) if getattr(plan, "look", "classic") != "classic" else None
         wsize = max(floor, pt - 0.5)
         cands: list[le.Candidate] = []
-        lakes = load("lakes")
+        lakes = None if cfg.get("_seas_only") else load("lakes")
         if lakes is not None and len(lakes):
             if tier["water"] is not None:
                 lakes = lakes[lakes["scalerank"].astype(float) <= tier["water"]]
@@ -5969,7 +6059,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     minx, _, maxx, _ = g.bounds
                     cands.append(le.Candidate(str(lakes["name"].iloc[i]), "area", float(p.x), float(p.y), 1e6 - float(lakes["scalerank"].iloc[i]) * 1e4 + g.area,
                                               avail_w=maxx - minx, style={"tier": "water", "kind": "lake", "shape": g}))
-        rivers = load("rivers")
+        rivers = None if cfg.get("_seas_only") else load("rivers")
         # 5.25.13 (item 55 rebuild, issue 55-46): the Peace, the North Saskatchewan and the Mackenzie were named on a map that draws no
         # rivers (READ-3); a river is named only where the map draws rivers (the context pack's, the vector ground's or a tile basemap's)
         # rivers (the context pack's, the vector ground's or a tile basemap's) and they are not under the data's own solid areas: the context
@@ -6014,7 +6104,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     cands.append(le.Candidate(str(rivers["name"].iloc[i]), "area", float(p.x), float(p.y), 5e5 - float(rivers["scalerank"].iloc[i]) * 1e4 + ln.length,
                                               avail_w=ln.length * 0.9, style={"tier": "water", "kind": "river"}))
         mar = cfg.get("marine", "auto")
-        if mar is True or (mar == "auto" and subject_at_sea(plan)):
+        if mar is True or (mar == "auto" and (seas_asked(plan) or subject_at_sea(plan))):
             # 5.5.0 (Q-02): seas, gulfs, bays and straits, and the islands, peninsulas and coasts beside them (Natural Earth's geography
             # labels, bundled): a map of a crossing names the Gulf of Maine and Nova Scotia, not only the inland towns
             cands += geography_label_candidates(plan, frame, window, tier)
@@ -6185,6 +6275,9 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
     stats["counts"] = counts
     if counts.get("countries"):
         plan.notes.append(f"names: {counts['countries']} country names (a map of several countries; names: {{countries: false}} leaves them off)")
+    if cfg.get("language") == "local" and counts.get("water"):
+        plan.notes.append("names: towns, regions and countries are in their own language; water names are kept in one form each, as Natural Earth writes "
+                          "them (names.exclude and names.add change one)")      # 5.27.0 (first pass 36-28): the Danube beside Donau, said
     plan.notes.append(f"{counts['places']} place names, {counts['water']} water names, {counts['admin']} admin names "
                       f"({tier['tier']} tier at 1:{den:,.0f})")
     if out_taken is not None:                     # what the names took, for the labels placed after them (contour elevations, M12)
@@ -7567,11 +7660,6 @@ def _legend_rank(l) -> float:
         return 0.0
 
 
-def source_lines(plan: mp.Plan) -> list[str]:
-    import credits                       # 5.24.0 (audit PAR-09): the one detailed writer, which credits a context layer's source
-    return credits.detailed(plan)
-
-
 PAGE_PROJECTION = "Web Mercator"          # what a web page's interactive map is drawn in, whatever the print map's projection
 
 
@@ -7627,6 +7715,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     right_w = max(logo_w, date_w, 0) + 2.0
     left_w = r.w - right_w - 6.0
     # 1.1.3: the logos a provider's terms require beside its credit (OpenWeather's free plan), at their height, before the source note
+    import credits
     import provider_logos as plg
     plogos, pprobs = plg.for_plan(plan)
     for pr_ in pprobs:
@@ -7641,23 +7730,17 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     lines_before = None
     n_detailed = 0
     if sn.get("on", True) and style == "consolidated":
-        import credits
-        line, crep = credits.consolidated(plan, str(sn.get("label", "Sources")))     # each organization once (0.19.0)
-        lines.append(line)
-        lines_before = sum(len(tm.wrap(ln, left_w, npt, 400)) for ln in source_lines(plan))
-        for req in crep["appended_required"]:
-            findings.append(f("MAP-LIC-014", "WARN", f"a credit the data's or basemap's terms require was not covered by the consolidated source line and "
-                                                     f"was added as written: \"{req[:120]}\"; give the publisher in library/publishers.yaml or the layer's "
-                                                     "provenance.publisher so it is grouped"))
+        lines.append(credits.consolidated(plan, str(sn.get("label", "Sources")))[0])
+        lines_before = sum(len(tm.wrap(ln, left_w, npt, 400)) for ln in credits.detailed(plan))
     elif sn.get("on", True):
-        lines += source_lines(plan)
+        lines += credits.detailed(plan)
         n_detailed = len(lines)                   # 5.11.0 (J11): the detailed lines, replaced by one short consolidated line if they will not fit
     else:                                         # the credits a licence requires stay when the source note is turned off (MAP-LIC-010)
         if not str(sn.get("reason") or "").strip():               # 0.15.0: turning the source note off needs a stated reason
             findings.append(f("MAP-LIC-011", "BLOCK", "the source note is how a reader checks the map's data; it is turned off with no reason. "
                                                       "Turn it back on, or give elements.source_note.reason (recorded in the report)"))
         import provenance
-        kept = provenance.required_credit_lines(plan) + provenance.api_notice_lines(plan)
+        kept = [x.rstrip(".") + "." for x in credits.asked(credits.rows(plan))] + provenance.api_notice_lines(plan)
         if kept:
             lines += kept
             findings.append(f("MAP-LIC-010", "INFO", f"the source note is off; {len(kept)} credit line(s) the data's or basemap's terms require are still printed"))
@@ -7677,7 +7760,6 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
     wrapped, need, npt = _fit(lines, npt)
     if need > r.h + 0.2 and (lines_before is not None or n_detailed):
         # 5.11.0 (J11): before blocking, the credits in their short forms (NAIP's publisher line is over 100 characters)
-        import credits
         n_src = n_detailed or 1
         if credits.has_short_forms(plan) or n_src > 1:
             short_line, _ = credits.consolidated(plan, str(sn.get("label", "Sources")), short=True)
@@ -7692,7 +7774,6 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
         # 5.21.5 (run day 3 TODO, item 8): a 16:9 map of one layer needed 9 mm for the ground's, OpenStreetMap's, Natural Earth's and
         # GeoNames' credits where 5 mm is allowed; the barest line (each organization once, products left out where no wording is required)
         # comes before the block
-        import credits
         n_src = 1 if info.get("footer_short_credits") else (n_detailed or 1)
         bare_line, _ = credits.consolidated(plan, str(sn.get("label", "Sources")), bare=True)
         w3, n3, p3 = _fit([bare_line] + lines[n_src:], npt0)

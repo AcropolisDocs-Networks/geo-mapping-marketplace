@@ -251,6 +251,10 @@ class Checks:
         self.ran(family, n)
         return out
 
+    def forget(self, family: str) -> None:
+        """Drop a family's line, for one that is measured again on the whole deliverable."""
+        self._led.pop(family, None)
+
     def merge(self, other: "Checks | dict | None", prefix: str = "") -> None:
         """Take another ledger's lines (a panel's, a page's): a family that crashed anywhere is crashed; ran counts add up."""
         led = other.ledger() if isinstance(other, Checks) else (other or {})
@@ -485,6 +489,12 @@ def stamp(res: dict, kind_name: str, *, spec_path=None, checks: Checks | None = 
     res["at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if spec_path:
         res.setdefault("spec", str(spec_path))
+        try:
+            from display import record
+            record.stamp(res, spec_path)
+        except Exception as ex:  # noqa: BLE001 - a deliverable stands without the hash of its map, and the reader is told
+            res["findings"].append(finding("MAP-RUN-005", "WARN", f"the hash of the map this shows could not be taken ({type(ex).__name__}: {str(ex)[:160]}); "
+                                                                  "the hand-over cannot tell whether this file is of the map as it is now", {"family": "invariants"}))
     hashes = {}
     for f in res.get("files") or []:
         h = sha16(f)
@@ -502,6 +512,8 @@ def write_record(res: dict, out_dir) -> Path | None:
         p = Path(str(out_dir)) / record_name(stem, bool(res.get("draft")))
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(_clean(res), indent=2, default=str), encoding="utf-8")
+        from display import record
+        record.keep(res)
         return p
     except OSError:
         return None
@@ -546,6 +558,18 @@ def link_job(res: dict, tool: str | None = None) -> list[str]:
         return []
 
 
+def hold(res: dict, checks: Checks, kind_name: str) -> list[dict]:
+    """The invariants on what the build drew (invariants.py), through the ledger. -> the findings. A file made from a built one carries that
+    file's own line."""
+    if "invariants" not in families_for(kind_name):
+        return []
+    if not res.get("display"):
+        checks.skipped("invariants", "nothing was drawn" if not res.get("of") else "the map this shows was built before its surfaces were recorded")
+        return []
+    import invariants
+    return checks.run("invariants", lambda: invariants.of_build(res))
+
+
 def finish(kind_name: str, *, stem: str, out_dir, files, findings, checks: Checks | None = None, spec_path=None, pol: dict | None = None,
            strict: bool = False, draft: bool = False, extra: dict | None = None, write: bool = True, link: bool = True,
            written: list | None = None) -> dict:
@@ -556,6 +580,10 @@ def finish(kind_name: str, *, stem: str, out_dir, files, findings, checks: Check
     fs = normalise(list(findings or []))
     if pol is not None:
         fs += policy_findings(pol, checks)
+    if (extra or {}).get("display"):                         # measured on what this deliverable shows, in place of what its parts' builds said of theirs
+        checks.forget("invariants")
+        fs = [f for f in fs if not f["id"].startswith("MAP-INV-")]
+    fs += hold(extra or {}, checks, kind_name)
     fs += [f for f in checks.findings if f not in fs]
     fs, na = apply_not_applicable(fs, (pol or {}).get("applies"))
     fs = sort_findings(fs)

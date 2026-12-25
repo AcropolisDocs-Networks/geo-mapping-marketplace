@@ -111,6 +111,18 @@ def appear_frames(times: list[float], n_frames: int, intro_frames: int) -> list[
     return [-1 if t != t else intro_frames + round((t - t0) / span * (last - intro_frames)) for t in times]
 
 
+def clock_frames(times: list[float], clock, fps: float, n_frames: int) -> tuple[list[int], int]:
+    """The frame each event appears at under a timeline's clock (real time to video time), and how many come after the last frame."""
+    import timeline as tlm
+    app = [-1 if t != t else max(0, round(tlm.to_video(clock, t) * fps)) for t in times]
+    timed = [f for f in app if f >= 0]
+    late = sum(1 for f in timed if f >= n_frames)
+    if timed and late == len(timed) or len({f for f in timed}) == 1 and len({t for t in times if t == t}) > 1:
+        raise EventsError("no event moves under the timeline's clock: its real times and the layer's time field are not the same kind of time "
+                          "(dates against numbers), or do not overlap")
+    return app, late
+
+
 def to_px(x, y, win: dict, px_per_mm: float):
     """A point in the map's CRS to page pixels, through the build report's map_window (extent in the CRS, the rect it fills in millimetres)."""
     ex0, ey0, ex1, ey1 = win["extent"]
@@ -525,7 +537,8 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     obj["plan"]._base_svg, obj["plan"]._base_dpi = obj["rendered"].svg, dpi      # 4.1.0: the furniture drawn again on a transparent sheet
     # 5.24.0 (audit L-05): what the video keeps of its map's build: the findings (BLOCK stops above; WARN is carried, it was dropped), the
     # ledger of the checks that ran, and the provenance records for the terms register beside the video
-    obj["plan"]._base_build = {"findings": list(res.get("findings") or []), "checks": res.get("checks") or {}, "records": list(obj.get("records") or [])}
+    obj["plan"]._base_build = {"findings": list(res.get("findings") or []), "checks": res.get("checks") or {}, "records": list(obj.get("records") or []),
+                               "display": res.get("display") or {}}
     # the frame's own pixels per inch (the base is fitted to them), not the dpi it was drawn at: the overlays are placed by it
     return base, obj["rendered"].report, obj["plan"], events_gdf, layer_colour, float(cfg["dpi"]) * float(scale), extra
 
@@ -635,6 +648,12 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             raise EventsError(f"--highlight names '{hl[0]}', which layer '{layer}' does not have")
         times, kind = event_times(gdf[tf].tolist())
         app = appear_frames(times, n, intro_f)
+        if tl.get("clock") and not periods:              # 5.27.0 (first pass 23-38): the captions and counters followed the clock and the events did not
+            app, late = clock_frames(times, tl["clock"], fps, n)
+            if late:
+                tl["findings"].append({"id": "MAP-OUT-027", "severity": "WARN", "detail": {"events": late, "video_s": round(n / fps, 1)},
+                                       "message": f"{late:,} of {len(times):,} events come after the video ends under the timeline's clock and are never shown; "
+                                                  "end the clock with the last event's time at the video's last second"})
         xs, ys = gdf.geometry.x.to_numpy(), gdf.geometry.y.to_numpy()
         pv = gdf[periods].tolist() if periods else [None] * len(gdf)
         ec = gdf["_gm_colour"].tolist() if "_gm_colour" in gdf.columns else [None] * len(gdf)
@@ -647,7 +666,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             if not in_frame(px_, win, ppm):                     # 5.21.7: an event outside the map frame is not drawn over the margins
                 clipped += 1
                 continue
-            events.append({"px": px_, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
+            events.append({"px": px_, "row": i, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
                            "period": pv[i], "colour": _rgb(ec[i]) if ec[i] else None, **({"chart": charts_[i]} if charts_ else {})})
     else:
         tf, counter = None, None
@@ -711,6 +730,20 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     if heat and periods and counter == "{n} events":
         counter = "{period}: {n} events"
     chart = tl.get("chart")
+    if chart and chart.get("from_layer"):                 # 5.27.0 (first pass 72-59): the bars counted (or summed) from the layer, period by period
+        if not (heat and heat.get("periods")):
+            raise EventsError("chart source: layer counts the events of each period: give --periods FIELD (or the chart its rows)")
+        bars = [float(v) for v in heat["counts"]]
+        if chart.get("bar"):
+            if chart["bar"] not in gdf.columns:
+                raise EventsError(f"chart bar names '{chart['bar']}', which layer '{layer}' does not have; its columns: "
+                                  f"{', '.join(c for c in gdf.columns if c != gdf.geometry.name)}")
+            nums = [_num(v) or 0.0 for v in gdf[chart["bar"]].tolist()]
+            bars = [sum(nums[e["row"]] for e in events if e["period"] == p["value"]) for p in heat["periods"]]
+        try:
+            ha.chart_from_layer(chart, [p["value"] for p in heat["periods"]], bars)
+        except ha.HeatError as ex:
+            raise EventsError(f"chart: {ex}") from None
     if chart and heat and heat.get("periods"):          # rows with no start become the periods' own, in order
         for i_, (r_, p_) in enumerate(zip(chart["rows"], heat["periods"])):
             if r_["start"] is None:                      # 5.25.17 (run 24, item 72): with the counter, at the middle of the cross-fade
@@ -882,7 +915,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                       draft=quality == "draft",
                       extra={"id": plan.spec.get("id"), "brand": plan.brand, "provenance": side["provenance"], "terms": side["terms"],
                              "seconds": n_out / fps, "size": list(base.size)},
-                      why_skipped="not run by the events video for this file", tool="events_anim")
+                      why_skipped="not run by the events video for this file", tool="events_anim", drew=[built_])
     made.into_report(rep, res)
     rep["_record"] = res
     rep["ok"] = not rep["blocked"]

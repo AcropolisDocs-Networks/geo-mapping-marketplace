@@ -106,9 +106,42 @@ def _short_shown(text: str, shown: str) -> bool:
     return s != str(text or "").strip() and shown_in(s, shown)
 
 
-def shown_in(text: str, shown: str) -> bool:
-    n = norm(text)
-    return bool(n) and n in shown
+_READ_ON = re.compile(r"\baccessed \d{4}-\d{2}-\d{2} from\b")
+
+
+# the sentences of a credit ("... Maxar imagery. Elevation: produced using ..."); not the stops inside "U.S. Census Bureau" or "DLR e.V. 2010"
+SENTENCES = r"(?<=[a-z0-9)])\.\s+(?=[A-Z])"
+
+
+def shown_in(text: str, shown: str, every: list | None = None) -> bool:
+    """Whether an output shows a credit: its words as written, or, where it names several holders, each holder's own part. The day a notice was read
+    is not part of it. `every` holds all the credits of the deliverable's sources, in parts: a part is met by the fuller wording of the same
+    holder that is shown ("© OpenStreetMap contributors" by "© OpenStreetMap contributors, ODbL 1.0"), since a holder is credited once."""
+    from display import credits as dc
+    from display import parties as P
+    plain = lambda x: _READ_ON.sub("accessed from", norm(x))  # noqa: E731
+    shown = _READ_ON.sub("accessed from", shown)
+    n = plain(text)
+    if not n or n in shown:
+        return bool(n)
+    if all(plain(P.bare(x)) in shown for part in P.cuts(str(text), SENTENCES) for x in P.cuts(P.label_of(part)[1], ";") if plain(x)):
+        return True                                              # a joined credit: every part stands on the map, each with its own holder and licence
+    parts = credit_parts(text)
+    if not parts:
+        return False
+
+    def met(p: str) -> bool:
+        if plain(p) in shown:
+            return True
+        h = P.leading(p)
+        return h is not None and any(P.leading(q) is h and dc.said_in(p, q) and plain(q) in shown for q in every or [])
+    return all(met(p) for p in parts)
+
+
+def credit_parts(text) -> list[str]:
+    """A credit without its lead label, cut into its holders' own credits."""
+    from display import parties as P
+    return P.split_wording(P.label_of(text)[1])
 
 
 # ------------------------------------------------------------------------------------------------------------- entries
@@ -229,12 +262,21 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
     # 5.25.16 (run 23, item 68): the start point drawn from the same feed as the travel times had no wording of its own and was left for the
     # person to confirm, beside a row of the same source whose credit is on the map: one source has one wording
     wording: dict[str, str] = {}
+    every: list[str] = []
     for rec in records:
         w_ = _lic_of(rec, idx.get(rec.get("library_ref")) if rec.get("library_ref") else None)["attribution"]
         if w_ and rec.get("source_name"):
             wording.setdefault(str(rec["source_name"]), w_)
+        every += credit_parts(w_)
+    by_ref: dict = {}                                            # a names record is about the map or the page alone; a video shows either
+    for rec in records:
+        by_ref.setdefault(rec.get("library_ref"), set()).add(rec.get("surface"))
     for rec in records:
         ent = idx.get(rec.get("library_ref")) if rec.get("library_ref") else None
+        on = by_ref[rec.get("library_ref")] if rec.get("surface") else {None}
+        there = {w: s for w, s in shown.items() if None in on or w in on or w == "video credits"}
+        if shown and not there:
+            continue                                             # the print's place names, in a build that writes the page alone
         kind = _kind_of(rec)
         lic = _lic_of(rec, ent)
         if not lic["attribution"] and lic["class"] not in NO_CREDIT_NEEDED:
@@ -279,17 +321,17 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
         needs_credit = lic["class"] not in NO_CREDIT_NEEDED and uses != ["derived"]
         att = lic["attribution"]
         if needs_credit and att:
-            missing = [w for w, s in shown.items() if not shown_in(att, s)]
-            short = [w for w in missing if _short_shown(att, shown[w])]
+            missing = [w for w, s in there.items() if not shown_in(att, s, every)]
+            short = [w for w in missing if _short_shown(att, there[w])]
             missing = [w for w in missing if w not in short]
             if missing:
                 ob("attribution", att, "not met", note="not shown on: " + ", ".join(missing))
                 findings.append(finding("MAP-LIC-017", "BLOCK", f"the credit {rec.get('source_name')!s} requires is not shown on the {', '.join(missing)}: \"{att[:140]}\"",
                                         {"layer": rec.get("layer_id"), "missing": missing}))
             elif short:                                         # a long relief credit printed short, in full in the methods note (0.24.0)
-                ob("attribution", att, "met", where=", ".join(shown) or None, note="shortened on the " + ", ".join(short) + "; the full text is in this register, the provenance record and the methods page")
+                ob("attribution", att, "met", where=", ".join(there) or None, note="shortened on the " + ", ".join(short) + "; the full text is in this register, the provenance record and the methods page")
             else:
-                ob("attribution", att, "met", where=", ".join(shown) or None)
+                ob("attribution", att, "met", where=", ".join(there) or None)
         elif needs_credit:
             ob("attribution", None, "person to confirm", note="the licence asks for a credit and no wording was recorded; check the licence and give provenance.attribution")
         else:
@@ -297,13 +339,13 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
         for n in api_notices(f"{att or ''} {lic.get('note') or ''}"):
             if uses == ["derived"] or n in [o["text"] for o in obl if o["kind"] == "api notice"]:
                 continue
-            missing = [w for w, s in shown.items() if not shown_in(n, s)]
+            missing = [w for w, s in there.items() if not shown_in(n, s)]
             if missing:
                 ob("api notice", n, "not met", note="not shown on: " + ", ".join(missing))
                 findings.append(finding("MAP-LIC-017", "BLOCK", f"the notice the {rec.get('source_name')} API's terms ask for is not shown on the {', '.join(missing)}: \"{n[:140]}\"",
                                         {"layer": rec.get("layer_id"), "missing": missing}))
             else:
-                ob("api notice", n, "met", where=", ".join(shown) or None)
+                ob("api notice", n, "met", where=", ".join(there) or None)
         if _is_sa(lic):
             if "embedded data" in uses:
                 ob("share-alike", f"{lic['name']}: the deliverable carries the data, so it is offered under the same licence", "met",
@@ -311,8 +353,10 @@ def build(records: list[dict], *, deliverable: str, stem: str, outputs: dict, em
                 # 5.21.7 (run day 8, items 22-24): an internal page is not shared, so the notice is recorded, not raised as a warning
                 findings.append(finding("MAP-LIC-016", "INFO" if audience == "internal" else "WARN", f"{rec.get('source_name')} is share-alike ({lic['name']}) and this {deliverable} carries its features: the data "
                                         "in it is offered under that licence, and the notice file LICENSE-SHARE-ALIKE.txt goes with it", {"layer": rec.get("layer_id")}))
-            else:
+            elif "ODbL-1.0" in (licences.name_in(lic["name"]), licences.name_in(lic["class"])):
                 ob("share-alike", "a rendered picture is a Produced Work: the credit is required, the picture is not under the database licence", "met")
+            else:                                           # 5.27.0 (first pass 26-44): the ODbL's own terms were given for GPL-3.0 data
+                ob("share-alike", f"{lic['name']}: the picture carries the credit and the licence's name; the data itself is not passed on", "met")
         for pf in lic["per_feature"]:                        # R1-HIST: features carrying their own licence tag
             if pf.get("license") in SHARE_ALIKE:
                 ob("share-alike", f"{pf.get('count', 'some')} feature(s) under {pf.get('license')}: share-alike applies when a significant part of them is reused",

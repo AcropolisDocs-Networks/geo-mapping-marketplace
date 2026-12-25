@@ -115,7 +115,7 @@ def shares_ramp_with_choropleth(plan, raster_layer) -> bool:
         cls = spec.get("classification") or {}
         if not (cls.get("field") or spec.get("role") == "choropleth" or getattr(l, "role", None) == "choropleth"):
             continue
-        pal = str(cls.get("palette") or cls.get("scheme") or "").lower()
+        pal = str(spec.get("palette") or "").lower()
         if "diverging" in pal or cls.get("midpoint") is not None or str(cls.get("method") or "").lower() == "categorical":
             continue
         return True

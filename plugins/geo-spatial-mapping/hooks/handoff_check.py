@@ -9,7 +9,8 @@ the build's record with `deliver.record_path` (or, for a copy whose record did n
 
     no record           made off the road, or a copy whose record did not travel
     BLOCK               built with blocking findings (which)
-    stale               the file is not the one its record describes (its hash differs), or the record is a draft's
+    stale               the file is not the one its record describes (its hash differs), the record is a draft's, or the map was built again
+                        with other layers, data or credits after this file was made from it (the job's display.json, 5.27.0)
     not graded          the grade was not made (why), or the kind is graded and its record has no verdict
     below the floor     the statement to say, word for word; or that repairs are still pending
     terms not met       a source's terms are not met (the terms register, MAP-LIC-019)
@@ -272,6 +273,15 @@ def _grade_state(q: dict) -> tuple[bool | None, str | None, bool | None, str | N
     return graded, why, floor, q.get("statement")
 
 
+def _map_moved_on(doc: dict) -> bool:
+    deliver()                                            # the scripts on the path
+    try:
+        from display import record
+        return record.stale(doc)
+    except Exception:                                    # noqa: BLE001 - a job folder that cannot be read says nothing about the file
+        return False
+
+
 def lines_for(p: Path, doc: dict, rec: Path, *, label: str | None = None, check_hash: bool = True) -> list[str]:
     """The lines a file's record asks to be said at hand-over ([] for a graded build above the floor whose record is current)."""
     d = deliver()
@@ -294,6 +304,10 @@ def lines_for(p: Path, doc: dict, rec: Path, *, label: str | None = None, check_
     if check_hash and fh.get(p.name) and d.sha16(p) not in (None, fh[p.name]):
         out.append(f"{name}: stale: the file changed after its build (its hash is not the one in {rec.name}); build it again on the road "
                    "so the record and the grade are of this file, or say it was changed after the build")
+    if _map_moved_on(doc):
+        again = f"gmap.py make {kind}" if kind in d.made_kinds() else "gmap.py build"
+        out.append(f"{name}: stale: the map was built again with other layers, data or credits after this file was made; make it again ({again}), "
+                   "or say it shows the earlier map")
     q = _quality(doc)
     try:
         graded_kind = d.applies(kind, "grade")

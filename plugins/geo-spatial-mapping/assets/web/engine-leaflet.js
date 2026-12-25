@@ -143,7 +143,6 @@
       if (b && b.mode === "tiles") { map.setMaxZoom(Math.min(cfg.maxZoom, b.maxZoom)); }
       else { map.setMaxZoom(Math.min(cfg.maxZoom, cfg.bundledMaxZoom)); }
     };
-    E.attributionText = function () { return ctx.creditsText ? ctx.creditsText() : ""; };
     // ---- 1.1.0: what the frame's rail and corner need from the engine (Leaflet is flat and north up: no bearing, no pitch)
     E.zoomBy = function (d) { map.setZoom(map.getZoom() + d, { animate: !reduce }); };
     E.getBearingPitch = function () { return { bearing: 0, pitch: 0 }; };
@@ -375,10 +374,12 @@
       }
       var pane = paneFor(def), rend = renderers[pane];
       var opts = {
+        interactive: !def.quiet,                              // popup: false on the layer: a click goes to what lies under it
         style: function (f) { return styleFor(def, f); },
         filter: (def.time || def.style.zoomTiers) ? function (f) { return (!def.time || timeOk(f)) && tierOk(def, f); } : null,
         pointToLayer: function (f, ll) {
           var o = styleFor(def, f); o.pane = pane; if (rend) o.renderer = rend;
+          if (def.quiet) o.interactive = false;
           var svgI = f.properties && f.properties._svg;
           if (def.style.svgIcons && svgI) {
             // 5.23.0 (map-types spec T2, T5): a chart, or an arrow turned to its heading, as the print draws it (one SVG per feature)
@@ -524,8 +525,15 @@
             if (lp) lyr.getCenter = function () { return L.latLng(lp[1], lp[0]); };
             lyr.bindTooltip(String(v), { permanent: true, direction: "center", className: "gm-flabel" + (lyr.feature.properties._ink ? " gm-flabel-lt" : ""), interactive: false, opacity: 1 });
           } else { return; }
+          if (fl.color || fl.weight) lyr.on("tooltipopen", function (e) {
+            var el = e.tooltip.getElement();
+            if (el && fl.color) el.style.color = fl.color;
+            if (el && fl.weight) el.style.fontWeight = fl.weight;
+          });
           labelled[fl.layer].push(lyr);
         });
+        // 5.27.0: the largest first (`_sk`, webmap.name_order), as the MapLibre page and the print place them
+        labelled[fl.layer].sort(function (a, b) { return (a.feature.properties._sk || 0) - (b.feature.properties._sk || 0); });
       });
     }
     function buildLabels() { (cfg.featureLabels || []).forEach(function (fl) { bindLabels(fl.layer); }); buildContourLabels(); }
@@ -564,7 +572,7 @@
     }
     function nameIcon(p) {
       var box = document.createElement("div");
-      box.className = "gm-name gm-name-" + p.tier + (p.on ? " gm-name-on" : "");
+      box.className = "gm-name gm-name-" + p.tier + (p.on ? " gm-name-on" : "") + (p.asis ? " gm-name-asis" : "");
       box.setAttribute("data-min-zoom", String(p.min_zoom || 0));
       if (p.kind === "place") { var dot = document.createElement("span"); dot.className = "gm-name-dot"; box.appendChild(dot); }
       var txt = document.createElement("span"); txt.className = "gm-name-text"; txt.textContent = String(p.name); box.appendChild(txt);

@@ -41,9 +41,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import credits  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import layout as lo  # noqa: E402
+from display import record as display_record  # noqa: E402
 
 PANEL_MAX = 6
 CONTACT_MAX = 24
@@ -365,41 +367,6 @@ def shared_classes(plans: list) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the sheet
-def _top_split(line: str) -> list[str]:
-    """5.25.11 (run 17, item 50 issue ak): the sources line cut at its semicolons outside brackets only; a publisher's products in brackets
-    ("NASA (NSIDC-0051 sea ice; ...)") were cut apart and the sheet kept "NASA" alone."""
-    out, depth, cur = [], 0, ""
-    i = 0
-    while i < len(line):
-        ch = line[i]
-        depth += 1 if ch in "([" else -1 if ch in ")]" and depth else 0
-        if depth == 0 and ch == ";":
-            out.append(cur)
-            cur = ""
-            i += 1
-            continue
-        if depth == 0 and line.startswith(". This product", i):
-            out.append(cur + ".")
-            cur = ""
-            i += 2
-            continue
-        cur += ch
-        i += 1
-    out.append(cur)
-    return out
-
-
-def _sources_line(plans: list) -> str:
-    import credits
-    parts: list[str] = []
-    for plan in plans:
-        line, _ = credits.consolidated(plan, "")
-        for p in [x.strip() for x in _top_split(line.rstrip(".")) if x.strip()]:
-            if p not in parts:
-                parts.append(p)
-    return ("Sources: " + "; ".join(parts) + ".") if parts else ""
-
-
 def band_chart(bc: dict, width: float, t: dict, fonts: dict) -> tuple[str, float]:
     """5.25.13 (run 20, issue 59-9): a small bar chart, one bar a period, for a contact sheet's band. bc: {"title", "bars": [[label, value]],
     "unit"}. Bars in the brand's accent, labels in the label colour. -> (SVG in a box from 0,0, its height in mm)."""
@@ -632,7 +599,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     note_w = ft["w"] - logo_w - 8.0 - plogo_w
     lines = []
     if sh.get("sources", "one") == "one":
-        src = _sources_line(plans)
+        src = credits.together(plans)
         lines += tm.wrap(src, note_w, npt, 400) if src else []
     els0 = p0.spec.get("elements") or {}
     # 5.24.0 (spec one-contract W6; audit PAR-07): the small print of every panel, each line once: a panel's projection note and disclaimer
@@ -731,7 +698,7 @@ def sheet_rules(sheet: dict) -> dict:
         skey = back.get(it.get("key"))
         if skey:
             items.append({**it, "key": skey, "value": shown[skey], "default": dflt[skey]})
-    counts = {b_: sum(1 for i in items if i["box"] == b_) for b_ in ("asked", "intent", "reason", "repair", "unexplained")}
+    counts = {b_: sum(1 for i in items if i["box"] == b_) for b_ in ("asked", "intent", "reason", "repair", "set", "unexplained")}
     counts["free"] = 0
     out["dev"] = {"items": items, "counts": counts,
                   "unexplained_lines": [f"{i['key']}: {i['value']} was not asked for (the default is {i['default']}: {i['says']})"
@@ -1071,7 +1038,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     legend_titles = list(dict.fromkeys(str((l.legend_block or {}).get("title") or "") for plan in plans for l in plan.layers if l.legend_block))
     fs += lint_run.text_checks({"title": st_.get("text"), "subtitle": st_.get("subtitle"), "tagline": st_.get("tagline"),
                                 "captions": [ps["caption"] for ps in pspecs], "legend_titles": [x for x in legend_titles if x],
-                                "source": _sources_line(plans)}, p0.brand, checks=checks, client=__import__("ref_select").is_public(state["audience"]))
+                                "source": credits.together(plans)}, p0.brand, checks=checks, client=__import__("ref_select").is_public(state["audience"]))
     fs += checks.run("brand", lambda: lint_run.guard_findings(svg, p0))
     fs += checks.run("output", lambda: output_lint.check_svg(svg))
     stem = f"{p0.pack['tokens'].get('output_prefix', '')}{sheet['id']}_{tpl['name']}{mr.pack_suffix(p0)}_v{mr.today().strftime('%Y%m%d')}"
@@ -1089,7 +1056,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
             Path(os.environ["GMAP_DRAFT_SVG"]).write_text(svg, encoding="utf-8")
         except OSError:
             pass
-    extra.update(report=comp["report"], style={"pack": getattr(getattr(p0, "style", None), "id", None) or pack}, audience=state["audience"],
+    extra.update(report=comp["report"], display={"sheet": display_record.of_sheet(plans, svg)}, style={"pack": getattr(getattr(p0, "style", None), "id", None) or pack}, audience=state["audience"],
                  **({"panel_crs": [p.crs for p in plans]} if own_crs and len({p.crs for p in plans}) > 1 else {}))
     if strict and any(x["severity"] == "BLOCK" for x in fs):
         return done()

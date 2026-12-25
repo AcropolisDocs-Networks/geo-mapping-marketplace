@@ -62,6 +62,11 @@ class SectionError(Exception):
     pass
 
 
+def beside_tick(tick: float, half: float, right: float) -> float:
+    """The middle of a label `half` wide a side that stands beside a tick: on its right, or on its left where the plot ends."""
+    return tick + half if tick + 2 * half <= right else tick - half
+
+
 def keep_off(line=None):
     """5.22.0 (run day 8, item 24): the sheet shape a section box must not cover: the cut grown LINE_CLEAR_MM, and a disc of END_CLEAR_MM
     round each end (the start's place name sits there). None when no cut was drawn."""
@@ -420,6 +425,14 @@ def svg(prof: dict, cfg: dict, t: dict, w_mm: float = 120.0, label_pt: float = 7
         txt = (f"{name} " if name else "") + f"{z[q]:,.0f} m"
         half = tm.width_mm(txt, label_pt - 1, 400) / 2 + 0.5
         lx = min(max(X(d[q]), x0 + half), X(D) - half)          # kept inside the plot, clear of the height ticks
+        for lab in cfg.get("labels") or []:                     # a name at the low point (the river) has its tick there: the height stands beside it
+            try:
+                at_, off_ = along_poly(verts, lab["at"]) if verts and len(verts) > 2 else along_cut(a, b, lab["at"])
+            except (KeyError, TypeError, IndexError):
+                continue
+            if off_ <= 1000.0 and abs(X(at_) - lx) < half:
+                lx = beside_tick(X(at_), half, X(D))
+                break
         out.append(sd.text(lx, Y(z[q]) - 1.4, txt, label_pt - 1, ink, anchor="middle", halo=bg, halo_w=0.6))
     if cfg.get("high_point", True) and ok.any():       # 5.22.0 (run day 8, item 24): the top of the cut named too, not only its low point
         q = int(np.nanargmax(np.where(ok, z, -np.inf)))

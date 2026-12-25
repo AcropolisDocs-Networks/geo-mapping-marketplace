@@ -38,7 +38,7 @@ python3 "$GMAP_ROOT/scripts/terrain.py" los --dem dem.tif --a=-71.627,-33.045 --
 - **Lidar point clouds** (3.1.0): a `.las` or `.laz` file works wherever a DEM does (`--dem`, `terrain.source`, a raster layer's path). It is
   gridded once by `lidar.py` to a 1 m bare-earth model (ground and water points, the lowest a cell; `surface: dsm` keeps everything but noise,
   the highest a cell); give `terrain.crs` (or the layer's `crs`) when the header names none. `lidar.py info FILE` says what is in a file;
-  `lidar.py flanders --bbox W,S,E,N` fetches Flanders' own LAZ tiles keylessly (16 at most, about 4 km2) and grids them
+  `lidar.py flanders --bbox W,S,E,N` fetches Flanders' own LAZ tiles keylessly (64 files and 600 MB at most; the flight lines overlap, so a town centre of 1 km2 takes about 40) and grids them
   (`terrain.source: flanders-lidar`). LAZ needs the raster profile (`doctor.py --fix --profile raster`).
 - Every request is logged in the record (URL, status, bytes, time, sha256), and the record goes into the map's provenance.
 

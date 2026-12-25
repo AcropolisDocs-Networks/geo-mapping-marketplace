@@ -106,8 +106,27 @@ def _cells_frame(h3, table, res: int):
     return gpd.GeoDataFrame(data, geometry=polys, crs=WGS84)
 
 
-def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str = "count", min_count: int = 1):
-    """Points (or the representative point of other geometry) into H3 cells. -> (cells, notes, provenance)."""
+def _cell_points(out, pts, cells: list):
+    """Each cell's row at one of its own features: the one nearest their mean position."""
+    import numpy as np
+    import pandas as pd
+    d = pd.DataFrame({"h3": cells, "x": pts.x.to_numpy(), "y": pts.y.to_numpy()})
+    m = d.groupby("h3")[["x", "y"]].transform("mean")
+    k = np.cos(np.radians(d["y"]))
+    d["d"] = ((d["x"] - m["x"]) * k) ** 2 + (d["y"] - m["y"]) ** 2
+    at = d.loc[d.groupby("h3")["d"].idxmin()].set_index("h3")
+    ids = out["h3"] if "h3" in out.columns else out.index
+    out = out.copy()
+    import geopandas as gpd
+    out[out.geometry.name] = gpd.points_from_xy(at.loc[ids, "x"], at.loc[ids, "y"], crs=out.crs)
+    return out
+
+
+def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str = "count", min_count: int = 1, shape: str = "cells"):
+    """Points (or the representative point of other geometry) into H3 cells. -> (cells, notes, provenance).
+
+    shape: "cells" (hexagons) or "points": one point a cell, for circles sized by the count, standing at the feature nearest the middle of the
+    cell's own features. A hexagon's centre can lie outside the area the features are in (circles in Ohio for locations all in West Virginia)."""
     import pandas as pd
     h3 = _h3()
     agg = (agg or "count").lower()
@@ -118,6 +137,8 @@ def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str =
     if gdf.crs is None:
         raise HexbinError("the layer has no CRS; say which it uses first")
     res, why = _resolve(resolution, gdf)
+    if shape == "points" and str(resolution).lower() == "auto" and res > 0:
+        res, why = res - 1, why + ", one coarser for circles, which need room between them"
     g = gdf if gdf.crs.equals(WGS84) else gdf.to_crs(WGS84)
     kinds = {x.geom_type.replace("Multi", "") for x in g.geometry if x is not None and not x.is_empty}
     note_pts = ""
@@ -138,6 +159,10 @@ def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str =
         table[vfield] = getattr(grp[value_field], agg)()
     table = table[table["count"] >= int(min_count)]
     out = _cells_frame(h3, table, res)
+    if shape == "points":
+        out = _cell_points(out, pts[ok], cells)
+    elif shape != "cells":
+        raise HexbinError("shape is cells or points")
     edge = EDGE_KM[res]
     note = (f"H3 hexagons at resolution {res} ({why}; average edge about {edge:g} km, area about {2.598 * edge * edge:.3g} km2): "
             f"{int(ok.sum())} feature(s) binned into {len(out)} cell(s)" + (f" with at least {min_count} each" if int(min_count) > 1 else "")

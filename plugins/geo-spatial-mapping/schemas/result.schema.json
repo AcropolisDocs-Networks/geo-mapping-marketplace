@@ -89,6 +89,12 @@
       }
     },
     "provenance": {"type": ["string", "null"]},
+    "display": {
+      "type": "object",
+      "description": "5.27.0: what each surface it shows holds: the layers, the key, the credit ledger and the source note as drawn; the surfaces of the job's display.json (display.schema.json)",
+      "additionalProperties": {"type": "object"}
+    },
+    "display_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "5.27.0: the hash of what the map asked for (layers, data, credits) when this was built; it differs from the job's display.json once the map was changed"},
     "terms": {"type": ["object", "null"]}
   },
   "additionalProperties": true

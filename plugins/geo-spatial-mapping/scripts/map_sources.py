@@ -570,10 +570,11 @@ def entry_provenance(p: dict, e: dict) -> dict:
     when and how it was fetched (map_plan.capture_provenance only fills what is still missing)."""
     src = e.get("source") or {}
     lic = e.get("license") or {}
-    p.setdefault("source", f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "))
+    import ref_fetch
+    p.setdefault("source", ref_fetch.source_words(e))
     p.setdefault("url", src.get("url"))
-    if (e.get("vintage") or {}).get("current"):
-        p.setdefault("vintage", e["vintage"]["current"])
+    if ref_fetch.vintage_of(e):
+        p.setdefault("vintage", ref_fetch.vintage_of(e))
     if lic.get("class"):
         p.setdefault("license", lic["class"])
     if lic.get("attribution_text"):

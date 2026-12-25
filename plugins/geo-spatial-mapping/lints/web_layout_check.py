@@ -230,6 +230,10 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                                 " catch (e) { clearTimeout(t); res(false); } })", min(int(timeout_ms), 15000))
                 except Exception:  # noqa: BLE001 - measured as it stands
                     pass
+                try:                                     # 5.27.0: the page's own account of what it shows, at its opening view (invariants.py)
+                    rep.setdefault("seen", []).append({"size": size, "state": pg.evaluate("window.__gmap ? window.__gmap.state() : null")})
+                except Exception:  # noqa: BLE001 - a page of an earlier edition has none
+                    pass
                 states = []
 
                 def snap(state):

@@ -12,6 +12,8 @@ names:
   # France: misspelt in the source
   FR-68: Haut-Rhin
   FR-77: Seine-et-Marne
+  # Denmark: misspelt in the source ("Sjaælland"; 5.27.0, run 25, item 73)
+  DK-85: Sjælland
   # Belgium (Wallonia): the French spelling
   BE-WLG: Liège
   # Spain: the official names (Law 2/1992, 17 of 1998 and the Galician form)

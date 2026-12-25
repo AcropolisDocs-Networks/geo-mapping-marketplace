@@ -145,7 +145,8 @@ def check_032(plan) -> list[dict]:
         share = (l.symbol or {}).get("_overlap")
         if l.kind == "point" and share is not None and share > OVERLAP_MAX:
             out.append(finding("MAP-CART-032", "INFO", f"layer '{l.id}': {share:.0%} of the points still touch a neighbour at {_point_d(l):g} mm after the size "
-                               "step-down; a hexbin (role: hexbin), thin: true or a larger sheet would show the pattern better", {"overlap": round(share, 3)}, l.id))
+                               "step-down; a hexbin (role: hexbin), thin: true or a larger sheet would show the pattern better on a print map; a page gathers "
+                               "them with webmap.controls.cluster: true", {"overlap": round(share, 3)}, l.id))
     return out
 
 

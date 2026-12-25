@@ -272,6 +272,32 @@ def _rows_from_csv(c: dict, base) -> list[dict]:
     return rows
 
 
+CHART_KEYS = {"kind", "rows", "source", "label", "bar", "line", "title", "position", "x_map", "w", "h", "baseline", "baseline_label", "invert", "labels", "bar_label",
+              "line_label", "reveal", "bar_format", "line_format", "key", "value_label", "y_axis", "min_text_px", "raster", "column", "y_label", "x_label", "samples",
+              "value_format", "along"}
+
+
+def _baseline_of(bl, rows: list[dict]) -> tuple[float, str]:
+    if bl in BASELINES:
+        r0 = rows[0] if bl == "first" else rows[-1]
+        return r0["bar"], r0["label"]
+    try:
+        return float(bl), f"{float(bl):,g}"
+    except (TypeError, ValueError):
+        raise HeatError(f"chart baseline is first, last or a number, not '{bl}'") from None
+
+
+def chart_from_layer(ch: dict, values: list, bars: list[float]) -> None:
+    """5.27.0 (first pass 72-59): the rows of a chart with `source: layer`, one per period of the video: the counter counted the reports of
+    each month and the same twelve numbers had to be typed again as the chart's rows."""
+    ch["rows"] = [{"label": str(v), "bar": float(b), "line": None, "start": None} for v, b in zip(values, bars, strict=True)]
+    if not ch["rows"]:
+        raise HeatError("chart source: layer: the layer has no periods to chart")
+    if ch.get("_baseline_ask") is not None:
+        ch["baseline"], lab = _baseline_of(ch["_baseline_ask"], ch["rows"])
+        ch["baseline_label"] = ch["baseline_label"] or lab
+
+
 def load_chart(c, base=None) -> dict | None:
     """A timeline's `chart:` block, checked. Two kinds:
 
@@ -282,9 +308,11 @@ def load_chart(c, base=None) -> dict | None:
       hanging below it in the brand's danger colour for a loss (`baseline_label` names the line; the first row's label by default);
       `reveal: true` draws only the rows up to the current one, on the whole run's scale; `labels: ends` keeps the first, the last and the
       current row's label (for a long run of years) instead of every label that fits.
+      5.27.0: `source: layer` takes the rows from the layer of a period video (--periods): the events of each period counted, or `bar:
+      COLUMN` summed.
     profile (5.5.0): a value along the timeline's flow, the marker at the flow's front on every frame (no row times):
       {kind: profile, along: flow, raster: FILE | column: NAME, invert: true, y_label: "Depth (m)", x_label: "Day at sea",
-       x_map: {from: 0, to: 64}, samples: 240}
+       x_map: {from: 0, to: 64}, samples: 240}; `reveal: true` (5.27.0) draws the line as far as the marker, on the whole run's scale
 
     Both take (5.5.0) w and h (shares of the frame, or pixels on a 1080 frame when above 1), value_label (the words beside the
     current value), y_axis (2 or 3 ticks; on by default for a profile), invert (bars hang from the top; a profile's values grow downward),
@@ -297,10 +325,18 @@ def load_chart(c, base=None) -> dict | None:
     kind = str(c.get("kind") or "bars")
     if kind not in CHART_KINDS:
         raise HeatError(f"chart kind is {' or '.join(CHART_KINDS)}, not '{kind}'")
+    extra = sorted(set(map(str, c)) - CHART_KEYS)
+    if extra:                                            # 5.27.0: a key the chart does not have was read by nothing and said by nothing
+        import difflib
+        near = difflib.get_close_matches(extra[0], CHART_KEYS, 1)
+        raise HeatError(f"chart has no key '{extra[0]}'" + (f" (did you mean {near[0]}?)" if near else f"; its keys are {', '.join(sorted(CHART_KEYS))}"))
     rows = []
-    if kind == "bars" and c.get("source") is not None:
-        if c.get("rows"):
-            raise HeatError("a chart takes rows: or source:, not both")
+    from_layer = kind == "bars" and c.get("source") == "layer"
+    if c.get("source") is not None and c.get("rows"):
+        raise HeatError("a chart takes rows: or source:, not both")
+    if from_layer:
+        pass                                             # filled by chart_from_layer once the periods are known
+    elif kind == "bars" and c.get("source") is not None:
         rows = [{**r, "start": None} for r in _rows_from_csv(c, base)]
     elif kind == "bars":
         if not isinstance(c.get("rows"), list) or not c["rows"]:
@@ -334,15 +370,8 @@ def load_chart(c, base=None) -> dict | None:
     if bl is not None:
         if kind != "bars":
             raise HeatError("baseline is for a bars chart")
-        if bl in BASELINES:
-            r0 = rows[0] if bl == "first" else rows[-1]
-            base_v, base_lab = r0["bar"], r0["label"]
-        else:
-            try:
-                base_v = float(bl)
-            except (TypeError, ValueError):
-                raise HeatError(f"chart baseline is first, last or a number, not '{bl}'") from None
-            base_lab = f"{base_v:,g}"
+        if not from_layer:
+            base_v, base_lab = _baseline_of(bl, rows)
         if c.get("invert"):
             raise HeatError("a chart with a baseline draws gains up and losses down; leave out invert")
         if any(r.get("line") is not None for r in rows):
@@ -350,10 +379,10 @@ def load_chart(c, base=None) -> dict | None:
     labels_mode = str(c.get("labels") or "all")
     if labels_mode not in LABEL_MODES:
         raise HeatError(f"chart labels is {' or '.join(LABEL_MODES)}, not '{labels_mode}'")
-    return {"kind": kind, "rows": rows, "title": str(c.get("title") or ""), "bar_label": str(c.get("bar_label") or ""),
+    return {**({"from_layer": True, "bar": c.get("bar"), "_baseline_ask": bl} if from_layer else {}), "kind": kind, "rows": rows, "title": str(c.get("title") or ""), "bar_label": str(c.get("bar_label") or ""),
             "baseline": base_v, "baseline_label": str(c.get("baseline_label") or base_lab), "reveal": bool(c.get("reveal")), "labels": labels_mode,
             "line_label": str(c.get("line_label") or ""), "position": pos,
-            "bar_format": str(c.get("bar_format") or ("{:+,.0f}" if base_v is not None else "{:,.0f}")),
+            "bar_format": str(c.get("bar_format") or ("{:+,.0f}" if bl is not None else "{:,.0f}")),
             "line_format": str(c.get("line_format") or "{:,.0f}"), "key": c.get("key", True) is not False,
             "w": _size(c.get("w"), CHART_W), "h": _size(c.get("h"), CHART_H), "value_label": str(c.get("value_label") or c.get("y_label") or ""),
             "y_axis": bool(c.get("y_axis", kind == "profile")), "invert": bool(c.get("invert")), "min_text_px": float(c.get("min_text_px") or MIN_TEXT_1080),
@@ -723,6 +752,9 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
     sx = lambda x: cx0 + (x - xs[0]) / max(xs[-1] - xs[0], 1e-9) * (cx1 - cx0)       # noqa: E731
     sy = (lambda v: cy0 + (v - vlo) / span * (cy1 - cy0)) if inv else (lambda v: cy1 - (v - vlo) / span * (cy1 - cy0))   # noqa: E731
     pts = [(sx(x), sy(v)) for x, v in zip(xs, vals) if np.isfinite(v)]
+    if ch.get("reveal") and ok.any():                    # 5.27.0 (first pass 69-23): it was taken for a profile and changed nothing
+        x_now, v_end = cx0 + u * (cx1 - cx0), profile_value_at({"_profile": (xs, vals)}, u)
+        pts = [p for p in pts if p[0] < x_now] + ([(x_now, sy(v_end))] if np.isfinite(v_end) and x_now >= pts[0][0] else [])
     if len(pts) >= 2:
         edge = cy0 if inv else cy1
         d.polygon([(pts[0][0], edge)] + pts + [(pts[-1][0], edge)], fill=(*emph, 70))

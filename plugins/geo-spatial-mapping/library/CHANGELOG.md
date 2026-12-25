@@ -2,6 +2,13 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-25
+
+- `ref.statistic.us.acs5.broadband` rev 3: A second measure, households with no internet access (B28002_013E over B28002_001E), taken when the ask's own words name it.
+- `ref.statistic.us.broadband.bead-ntia` rev 2: What each code of served_lvl means and the words that ask for it (`categories:`).
+- `ref.statistic.world.population.kontur` rev 2: The address carries the release (20231101), so a country code alone completes it.
+- `ref.terrain.be-vlg.lidar.dhmv-openlidar` rev 2: The fetch limit said as it is: 64 files or 600 MB a map, a file being one flight line over a 500 m square.
+
 ## 2026-12-24
 
 - `ref.context.antarctica.ice-shelves.ne10` rev 1: New (5.25.17, run 24 item 71). Fetched and read from the build workspace on 2026-12-24: 159 features, 163,651 bytes.

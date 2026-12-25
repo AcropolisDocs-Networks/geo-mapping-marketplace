@@ -7,7 +7,7 @@ a test map's video was a custom HTML render captured in Playwright, so no brand 
 pipeline build gets, from the MapSpec that describes its data (the layers' sources, licences and dates):
 
 - the file read back: a PNG or JPEG (size, readable), or an MP4 (H.264, yuv420p, even dimensions: MAP-OUT-013)
-- the credits its sources require (provenance.required_credit_lines), each looked for in the credits it shows (`--credits-shown`, the text
+- the credits its sources require (credits.asked), each looked for in the credits it shows (`--credits-shown`, the text
   in its credits band): a required credit that is missing is MAP-OUT-028 (BLOCK); without --credits-shown the lines are listed to check by eye
 - its colours against the brand's palette: a colour over 3 percent of the picture that is neither a brand colour (within delta E 12) nor a
   neutral is MAP-OUT-029 (WARN), the colours named
@@ -189,6 +189,7 @@ def _first_frame(path: Path):
 
 def run(file, spec, *, credits_shown: str | None = None, out_dir=None, brand: str | None = None) -> dict:
     gc.ledger_start_lazy("external_qa.run")
+    import credits
     import map_brand
     import map_plan as mp
     import output_lint as ol
@@ -213,7 +214,7 @@ def run(file, spec, *, credits_shown: str | None = None, out_dir=None, brand: st
         img.load()
     else:
         raise ValueError("external QA reads a PNG, JPEG or MP4")
-    required = pv.required_credit_lines(plan)
+    required = credits.asked(credits.rows(plan))
     if credits_shown is not None:
         for line in credits_missing(required, credits_shown):
             findings.append(finding("MAP-OUT-028", "BLOCK", f"the required credit '{line}' is not in the credits the file shows", line))
@@ -247,7 +248,7 @@ def run(file, spec, *, credits_shown: str | None = None, out_dir=None, brand: st
             shutil.copyfile(f, dst)
     confirm = ["the brand logo bottom left, the brand's own file, not recoloured", "the title in Title Case and the subtitle line",
                "the credits band readable at the size it is posted"]
-    if any("illustrative" in (str((l.spec or {}).get("note") or "") + str((l.spec or {}).get("provenance") or "")).lower() for l in plan.layers):
+    if any("illustrative" in str((l.spec or {}).get("provenance") or "").lower() for l in plan.layers):
         confirm.append("the 'illustrative' note on screen for the layers that are not surveyed")
     # 5.24.0 (audit RUB-06): what was checked, in the shared words, and the grade beside it (this QA never grades)
     gate = gate_of(f)

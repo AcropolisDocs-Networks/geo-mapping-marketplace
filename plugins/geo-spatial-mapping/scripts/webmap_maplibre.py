@@ -638,12 +638,13 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             lsrc, lsl = (f"{src}--lpt", {}) if not source_layer else (src, sl)
             syms.append({"id": f"{lid}--sym", "type": "symbol", "source": lsrc, **lsl, "metadata": _meta(lid, "label"),
                          "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
-                         "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter Regular"], "text-size": 12,
-                                    "symbol-placement": "point", "text-padding": 2, "text-optional": True,
+                         "layout": {**vis, "text-field": ["to-string", ["get", label_field]], "text-font": ["Inter SemiBold" if d.get("labelWeight", 400) >= 550 else "Inter Regular"],
+                                    "text-size": 12, "symbol-placement": "point", "text-padding": 2, "text-optional": True,
                                     "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]},
                          # 5.25.15 (run 22, item 66): the light ink on a dark class (`_ink`, webmap.label_inks)
-                         "paint": {"text-color": ["case", ["has", "_ink"], t["background"], t["label"]],
-                                   "text-halo-color": ["case", ["has", "_ink"], t["label"], t["land"]], "text-halo-width": 1.5}})
+                         "paint": {"text-color": d.get("labelColor") or ["case", ["has", "_ink"], t["background"], t["label"]],
+                                   "text-halo-color": ["case", ["has", "_ink"], ["coalesce", ["get", "_c"], t["label"]], t["land"]],   # as in print: the class's own colour
+                                   "text-halo-width": 1.5}})
     elif d["kind"] == "line":
         # 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
         lw = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s["weight"])
@@ -743,8 +744,10 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                         "text-font": ["Inter SemiBold" if d.get("labelStrong") else "Inter Regular"], "text-size": 11,
                         # 5.25.11 (run 18, issue 54-20): a name that crossed another on its right was dropped; it may sit on any side
                         "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.7, "text-justify": "auto",
-                        "text-optional": True, "text-padding": 2})
-            paint.update({"text-color": t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5})
+                        "text-optional": True, "text-padding": 2,
+                        # 5.27.0 (first pass): the names of the largest first (`_sk`, webmap.name_order): Britain's third summit had none
+                        "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]})
+            paint.update({"text-color": d.get("labelColor") or t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5})
         sym = {"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "layout": lay, "paint": paint, "metadata": _meta(lid, "label")}
         if pt_filter:
             sym["filter"] = pt_filter
@@ -886,7 +889,7 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
         lay = {"visibility": vis, "text-field": ["get", "name"], "text-font": [c["font"]], "text-size": c["size"], "symbol-sort-key": ["-", 0, ["get", "prio"]],
                "text-padding": 2, "text-max-width": 8}
         if c.get("upper"):
-            lay["text-transform"] = "uppercase"
+            lay["text-transform"] = "uppercase" if tier != "hood" else ["case", ["has", "asis"], "none", "uppercase"]
         if c.get("spacing"):
             lay["text-letter-spacing"] = c["spacing"]
         if c.get("icon"):
@@ -1029,7 +1032,7 @@ def bundled_layers(bdefs: list[dict], detail_zoom: int) -> list[dict]:
     return out
 
 
-def style(*, t: dict, bdefs: list[dict], bundled_attr: str | None, base_defs: list[dict], defs: list[dict], tiles: dict, label_fields: dict,
+def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict], tiles: dict, label_fields: dict,
           clusters: dict, names_on: bool, label_zoom: float = 0, admin_color: str, water_color: str, detail_zoom: int) -> dict:
     """The MapLibre style of the page. GeoJSON sources carry `{"gm": id}` in place of their data; the page fills them from #gmap-data. The
     bundled background's credit is the attribution control's own text (customAttribution, as on the Leaflet page), so its sources carry none;

@@ -271,7 +271,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if not plan.spec.get("brand") and caller_edit is None:       # 5.0.0: the policy's own wrapper is not a caller's edit
         import map_brand
         map_brand.write_spec_brand(Path(spec_path), plan.brand)
-    recs = provenance.records(plan) + (web.records if web else [])
+    recs = [r for r in provenance.records(plan) if static or r.get("surface") != "map"] + (web.records if web else [])
     # 5.24.0 (spec one-contract W1; audits L-07, TG-02): every lint family runs through the ledger. The result record says which ran, which
     # a draft left to the full build and which could not run (MAP-RUN-005, a finding: a lint that crashed used to pass in silence), so a
     # family that stops running is seen by the golden jobs and the wiring check.
@@ -313,6 +313,9 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
     except Exception:  # noqa: BLE001 - never stops a build
         pass
 
+    # 5.27.0: what each surface shows, for the job's display.json and the checks of the finished picture
+    from display import record
+    result["display"] = {**({"web": web.display} if web and web.display else {}), **({"print.sheet": record.of_print(plan, rendered)} if static or not web else {})}
     story = {"message": plan.spec.get("message"), "measures": story_measures}
     result["story"] = story
 
@@ -320,7 +323,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         # 5.24.0: the shared finish (deliver.py), the same for every builder: the rules' own findings (MAP-POL-001, said once each, never
         # blocking) and their ledger line, the ledger's crash findings, what does not apply left out and counted (never a BLOCK), sorted
         # (2.4.0, T-06: a missing relief leads the warnings)
-        findings.extend(deliver.policy_findings(pol, checks))
+        findings.extend(deliver.policy_findings(pol, checks) + deliver.hold(result, checks, "web" if (web and not static) else "map"))
         findings.extend(f for f in checks.findings if f not in findings)
         kept, na = deliver.apply_not_applicable(findings, pol.get("applies"))
         if na:
@@ -489,6 +492,9 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         findings += [f for f in deliver.file_checks(hpath, web.plan or plan, checks=checks) if (f["id"], f["message"]) not in seen]
         layout_rep: dict = {}
         findings += lint_run.page_checks(hpath, checks=checks, layout=layout, report=layout_rep)
+        seen = layout_rep.pop("seen", None)
+        if seen and "web" in result["display"]:              # the page's own state at each size, as opened
+            result["display"]["web"].update(seen=seen)
         result["web"]["layout"] = layout_rep                # the sizes and states measured, or why the page was not opened
         if not static:
             findings[:] = tiled_guards(findings, set((web.report.get("tiled") or {}).keys()))

@@ -421,7 +421,7 @@
     function interactive(m) {
       return style.layers.filter(function (l) {
         var md = l.metadata || {}, d = defs[md["gm:layer"]];
-        return d && (md["gm:role"] === "data" || md["gm:role"] === "cluster" || md["gm:role"] === "extrusion") && m.getLayer(l.id)
+        return d && !d.quiet && (md["gm:role"] === "data" || md["gm:role"] === "cluster" || md["gm:role"] === "extrusion") && m.getLayer(l.id)
           && m.getLayoutProperty(l.id, "visibility") !== "none";
       }).map(function (l) { return l.id; });
     }
@@ -1000,7 +1000,6 @@
         m.setMaxZoom(mz - 1);
       });
     };
-    E.attributionText = function () { return ctx.creditsText ? ctx.creditsText() : ""; };
     // ---- 1.1.0: what the frame's rail and corner need from the engine
     E.zoomBy = function (d) { map.easeTo({ zoom: map.getZoom() + d, duration: reduce ? 0 : 250 }); };
     E.getBearingPitch = function () { return { bearing: map.getBearing(), pitch: map.getPitch() }; };
@@ -1112,6 +1111,19 @@
     };
 
     // ---- image export: each map's canvas copied in its own render event (the drawing buffer is still whole then)
+    // a browser prints a WebGL canvas empty: for the sheet each map's picture, read right after it is drawn, stands where its canvas is
+    E.printPicture = function (on) {
+      maps.forEach(function (m) {
+        var cv = m.getCanvas(), old = cv.parentNode.querySelector(".gm-shot"), im;
+        if (old) old.remove();
+        if (!on) return;
+        im = document.createElement("canvas");             // a 2D canvas prints, and is filled at once (an image may still be decoding)
+        im.className = "gm-shot"; im.width = cv.width; im.height = cv.height;
+        m.redraw();
+        im.getContext("2d").drawImage(cv, 0, 0);
+        cv.parentNode.insertBefore(im, cv);
+      });
+    };
     E.snapshot = function (cb) {
       var W = map.getCanvas().width, H = map.getCanvas().height, scale = W / Math.max(1, map.getContainer().clientWidth), parts = [], n = 0;
       maps.forEach(function (m, i) {

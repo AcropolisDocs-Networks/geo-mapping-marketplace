@@ -1476,7 +1476,7 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
             import hashlib
             q = f"geofabrik:{extract.strip().lower()}:{osm.query(tl, b)}"
             name = f"osm_{hashlib.sha256(q.encode()).hexdigest()[:12]}.gpkg"       # the name `source: {type: osm, tags, bbox, extract}` looks for
-            dest = Path(out) if out else gc.data_dir("osm") / name
+            dest = osm.gpkg_name(out) if out else gc.data_dir("osm") / name
             if not dest.is_absolute():
                 dest = gc.data_dir("osm") / dest
             r = geofabrik.fetch(tl, b, dest, region=region, http=http)
@@ -1529,6 +1529,8 @@ def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "
             src = ({"type": "osm", "query": query, **({"bbox": b} if b else {})} if query else {"type": "osm", "tags": tl, "bbox": b})
             if isinstance(r, dict):
                 r.setdefault("path", str(dest))
+                if out and Path(out).suffix.lower() not in ("", ".gpkg"):
+                    r["written_as"] = f"{dest.name}: OpenStreetMap answers are kept as a GeoPackage (a layer for each kind of geometry); geo_convert.py makes a {Path(out).suffix} of it"
                 if cache != dest:                         # 5.22.0 (run day 5, items 13, 14): the second copy is said, with why
                     r["also_kept_as"] = {"file": cache.name, "why": "the name a MapSpec `source: {type: osm, tags, bbox}` looks for"}
                 r["source"] = src

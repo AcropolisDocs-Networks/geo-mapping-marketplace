@@ -86,7 +86,7 @@ linked as the provider's terms ask. The wording comes from the library entry's `
 Earth, the bundled background) is a courtesy: it is in About and the ⓘ popover, not the corner. Switching the background or hiding a layer
 changes the corner at once. `collapse: never` (Esri, provider logos) stays in full; `after_interaction` (OpenStreetMap) may shrink to its short
 form on a phone after the first pan or zoom, after 5 s; the ⓘ always leads back to the full text and the licences. A provider whose terms require its logo (OpenWeather, 1.1.3) has it drawn, linked, before its credit, from `attribution.logo`, and in Save image. For the person's own file,
-`layers[].provenance.credit: {corner: "© Example Agency", links: [{text: ..., href: https://...}], collapse: after_interaction}`.
+`layers[].provenance.credit: {corner: "© Example Agency", links: [{text: ..., href: https://...}], collapse: after_interaction}`. `gmap.py show display --part credits` lists each output's credits as last drawn, and the layers each stands for.
 
 ## Behaviour to expect
 

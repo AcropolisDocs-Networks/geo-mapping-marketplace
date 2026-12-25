@@ -280,6 +280,38 @@ def _map_formats(formats) -> list:
     return [f for f in (formats or []) if str(f).lower() not in data_outputs.DATA_FORMATS]
 
 
+def ground_line(spec_path) -> list[str]:
+    """A pipeline never fetches, so a window whose finer coast is not read yet is drawn on Natural Earth's
+    1:10,000,000 land and the data's own coast stands off it. The plan says so, with the command that reads it first."""
+    try:
+        import ground_detail as gd
+        spec = _spec(str(spec_path))
+        bm = spec.get("basemap") if isinstance(spec.get("basemap"), dict) else {}
+        if str(bm.get("bundled") or "") == "none" or str(bm.get("provider") or "").lower() not in ("", "bundled", "auto"):
+            return []
+        with gc.outputs_in(Path(spec_path).resolve().parent):
+            for win, den in gd.windows_of_spec(str(spec_path)):
+                got, best = gd.choose(win, den)["provider"], gd.choose(win, den, cached_only=False)["provider"]
+                if got == "bundled-ne" != best:
+                    return [f"coarse ground: the finer coast for this window ({best}) is not read yet and a pipeline never fetches; to read it "
+                            f'first: python3 "{HERE / "ground_detail.py"}" prepare --spec "{spec_path}"']
+    except Exception:  # noqa: BLE001 - a plan that cannot be made here is reported by the pipeline's own stages
+        pass
+    return []
+
+
+def folder_taken(pipeline: str, inp: dict, opt: dict) -> list[dict]:
+    """A build whose deliverable folder is there already is told so in its plan, not by its last stage after the map was drawn."""
+    if pipeline not in ("map-build", "webmap-build") or opt.get("overwrite") or not inp.get("spec") or not Path(inp["spec"]).is_file():
+        return []
+    try:
+        dest = Path(opt.get("out") or "maps") / str(_spec(inp["spec"]).get("id") or "map")
+    except Exception:  # noqa: BLE001 - a MapSpec that cannot be read is refused on its own
+        return []
+    return [finding("MAP-RUN-004", "BLOCK", f"{dest} already exists; choose another folder (--option out=...) or set overwrite (--option overwrite=true)")] \
+        if dest.exists() else []
+
+
 def plan_map_build(inp: dict, opt: dict) -> dict:
     spec = _spec(inp["spec"])
     n_formats = len(_map_formats(opt.get("formats") or spec.get("export", {}).get("formats") or ["pdf", "png", "svg"]))
@@ -287,7 +319,7 @@ def plan_map_build(inp: dict, opt: dict) -> dict:
     svc = [l for l in layers if (l.get("source") or {}).get("type") in ("service", "user-run")]
     import data_outputs
     n_styled = len(data_outputs.requested(opt)[0]) if opt.get("data_package") else 0
-    return {"renders": 1, "files_written": n_formats + 5 + (len(layers) if opt.get("data_package") else 0) + n_styled, "network_requests": 0, "est_seconds": 20 + 10 * n_formats,
+    return {"renders": 1, "files_written": n_formats + 5 + (len(layers) if opt.get("data_package") else 0) + n_styled, "network_requests": 0, "est_seconds": 20 + 10 * n_formats, "lines": ground_line(inp["spec"]),
             "note": ("The build never fetches: " + f"{len(svc)} layer(s) are drawn from existing captures." if svc else "The build never fetches.")}
 
 
@@ -1849,6 +1881,7 @@ def plan_webmap_build(inp: dict, opt: dict) -> dict:
     import webmap as wm
     pv = wm.preview(inp["spec"])
     lines = [f"a page of about {pv['page_mb']:.1f} MB", f"engine {pv['engine']} ({pv['engine_why']})", f"basemap: {pv['basemap']}", f"network at view time: {pv['network']}"]
+    lines += ground_line(inp["spec"])
     if pv.get("story_chapters"):                     # M15: each chapter's print picture is one more render
         lines.append(f"a story of {pv['story_chapters']} chapter(s), each with a print picture")
     return {"renders": 1 + int(pv.get("story_chapters") or 0), "features": pv["features"], "files_written": 6, "network_requests": 0, "est_seconds": 30 + pv["features"] / 800, "lines": lines,
@@ -2191,6 +2224,10 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
         # layer files named by the MapSpec are inputs too, so a changed data file changes the plan
         try:
             spec = _spec(inp["spec"])
+            if pipeline in ("map-build", "webmap-build", "map-atlas-run"):       # said before a cost is given, in the words the build uses
+                import spec_gate
+                fs += [finding("MAP-SPEC-004" if x["unknown"] else "MAP-SPEC-001", "BLOCK", x["message"], x["key"] if x["unknown"] else x["at"])
+                       for x in spec_gate.whole(spec)]
             for l in spec.get("layers", []):
                 s = l.get("source") or {}
                 _t = (l.get("join") or {}).get("table")
@@ -2244,7 +2281,7 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
     _remember_cost(mid[:12], cost)
     rb = ready_by_text(cost)
     return {"ok": True, "pipeline": pipeline, "manifest": manifest, "manifest_id": mid, "confirm_token": mid[:12], "cost": cost, "cost_text": cost_text(cost),
-            "ready_by": rb, "findings": fs,
+            "ready_by": rb, "findings": fs + [{**f, "severity": "WARN"} for f in folder_taken(pipeline, inp, opt)],
             "message": f"{reg['title']}: {reg['purpose']} Cost: {cost_text(cost)}. If started now: {rb}. To go ahead, run again with confirm token {mid[:12]}."}
 
 
@@ -2305,6 +2342,9 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
     moved = _estimate_moved(p["confirm_token"], p["cost"])
     if moved:
         return {"ok": False, "findings": [finding("MAP-RUN-001", "BLOCK", moved)], "plan": {k: p[k] for k in ("manifest_id", "confirm_token", "cost_text")}}
+    taken = folder_taken(pipeline, p["manifest"]["inputs"], p["manifest"]["options"])
+    if taken:                                              # before the map is drawn, not at its last stage
+        return {"ok": False, "findings": taken, "run": {"pipeline": pipeline, "status": "blocked", "stages": []}}
     reg = REGISTRY[pipeline]
     mid = p["manifest_id"]
     base = run_root() / f"{pipeline}-{mid[:8]}"

@@ -423,14 +423,14 @@ def draw_table(rows: list[tuple[str, float]], cfg: dict, size: dict, x: float, y
 
 
 # ---------------------------------------------------------------------------------------------------------------- labels along lines
-def _glyphs_along(line, text: str, size_pt: float, start: float) -> list[tuple[str, float, float, float, float]] | None:
+def _glyphs_along(line, text: str, size_pt: float, start: float, weight: int = 500) -> list[tuple[str, float, float, float, float]] | None:
     """(char, x, y, angle_deg, width) for each letter of `text` set along `line` from distance `start`; None where the line turns too
     sharply between two letters."""
     out = []
     s = start
     prev = None
     for ch in text:
-        w = tm.width_mm(ch, size_pt, 500) if ch != " " else size_pt * PT * 0.28
+        w = tm.width_mm(ch, size_pt, weight) if ch != " " else size_pt * PT * 0.28
         mid = s + w / 2
         p0, p1 = line.interpolate(max(mid - 0.3, 0)), line.interpolate(min(mid + 0.3, line.length))
         ang = math.degrees(math.atan2(p1.y - p0.y, p1.x - p0.x))
@@ -465,6 +465,8 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
     or bends too sharply, or where it would touch another label or an overlay. Returns (svg, glyph rects, stats)."""
     import shapely
     t = plan.tokens
+    import map_plan as mp
+    type_ = mp.label_type(lb, t, f"labels: layer '{l.id}'")
     field_ = lb.get("field")
     vals = l.gdf[field_].to_numpy(dtype=object)
     pr = lb.get("priority_field")
@@ -492,13 +494,14 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
             continue
         parts = list(getattr(g, "geoms", [g]))
         line = max(parts, key=lambda p: p.length)
-        tw = tm.width_mm(txt, size_pt, 500)
+        w_ = type_["weight"] or 500
+        tw = tm.width_mm(txt, size_pt, w_)
         full_ = None
         if line.length < tw * LINE_LABEL_SPACING and lb.get("abbreviate", True) is not False:
             short = short_street(txt)                     # 5.17.0: "Jackson Street" did not fit its block; "Jackson St." does
-            if short != txt and line.length >= tm.width_mm(short, size_pt, 500) * LINE_LABEL_SPACING:
+            if short != txt and line.length >= tm.width_mm(short, size_pt, w_) * LINE_LABEL_SPACING:
                 full_ = txt
-                txt, tw = short, tm.width_mm(short, size_pt, 500)
+                txt, tw = short, tm.width_mm(short, size_pt, w_)
                 stats["shortened"] = stats.get("shortened", 0) + 1
         if line.length < tw * LINE_LABEL_SPACING:
             missed.append((str(v), "too_short"))
@@ -519,7 +522,7 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
                 # the name was set upside down; the stretch the name sits on decides
                 use = shapely.LineString(list(line.coords)[::-1])
                 start = use.length - start - tw
-            gl = _glyphs_along(use, txt, size_pt, start)
+            gl = _glyphs_along(use, txt, size_pt, start, w_)
             if gl is None:
                 bent = True
                 continue
@@ -543,7 +546,7 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
                        'stroke-linecap="round" stroke-linejoin="round" data-role="label-band"/>')
         for ch, x, y, ang, w in gl:
             if ch.strip():
-                out.append(_glyph(x, y, ch, size_pt, t["label"], ang, t["label_halo"], halo_w))
+                out.append(_glyph(x, y, ch, size_pt, type_["color"] or t["label"], ang, t["label_halo"], halo_w, type_["weight"] or 500))
         out.append("</g>")
         rects += grs
         seen.add(txt)
@@ -564,22 +567,22 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
     return "".join(out), rects, stats
 
 
-def _glyph(cx, cy, ch, size_pt, fill, ang, halo, halo_w) -> str:
+def _glyph(cx, cy, ch, size_pt, fill, ang, halo, halo_w, weight: int = 500) -> str:
     size = size_pt * PT
     tr = f'transform="rotate({sd.num(ang)} {sd.num(cx)} {sd.num(cy)})"'
-    attrs = f'class="gm-t" x="{sd.num(cx)}" y="{sd.num(cy + size * 0.35)}" font-size="{sd.num(size)}" font-weight="500" text-anchor="middle" {tr}'
+    attrs = f'class="gm-t" x="{sd.num(cx)}" y="{sd.num(cy + size * 0.35)}" font-size="{sd.num(size)}" font-weight="{weight}" text-anchor="middle" {tr}'
     body = sd.esc(ch)
     return (f'<text {attrs} fill="{halo}" stroke="{halo}" stroke-width="{sd.num(halo_w)}" stroke-linejoin="round">{body}</text>'
             f'<text {attrs} fill="{fill}">{body}</text>')
 
 
 # ---------------------------------------------------------------------------------------------------------------- leader lines
-def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight: int = 400) -> tuple[str, list[Rect], int]:
-    """Point labels that did not fit beside their symbol, placed a little farther out with a thin leader line back to the symbol (labels
-    with leaders: true). Tried at 5, 8 and 12 mm in eight directions; a label that still does not fit stays dropped."""
+def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight: int = 400, color: str | None = None) -> tuple[str, list[Rect], list]:
+    """Labels that did not fit beside their symbol (5.27.0: or inside their area), placed a little farther out with a thin leader line back
+    to it (labels with leaders: true). Tried at 5, 8 and 12 mm in eight directions; a label that still does not fit stays dropped.
+    -> (the drawing, its rectangles, the candidates drawn)."""
     t = plan.tokens
-    out, rects = [], []
-    n = 0
+    out, rects, drawn = [], [], []
     h = size_pt * PT
     for c in cands:
         w = tm.width_mm(c.text, size_pt, weight)
@@ -597,14 +600,14 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
                     continue
                 out.append('<g class="gm-leader-label">' + _leader(c.x + (ex - c.x) * (c.radius / max(dist, 1e-6)), c.y + (ey - c.y) * (c.radius / max(dist, 1e-6)),
                                                                    ex, ey, t["label"], t["label_halo"], 0.18)
-                           + sd.text(x0, cy + h * 0.35, c.text, size_pt, t["label"], halo=t["label_halo"], halo_w=max(0.3, h * 0.22)) + "</g>")
+                           + sd.text(x0, cy + h * 0.35, c.text, size_pt, color or t["label"], weight=weight, halo=t["label_halo"], halo_w=max(0.3, h * 0.22)) + "</g>")
                 rects.append(r)
-                n += 1
+                drawn.append(c)
                 done = True
                 break
             if done:
                 break
-    return "".join(out), rects, n
+    return "".join(out), rects, drawn
 
 
 STACK_CLUSTER_MM = 10.0           # 5.6.0 (Q-06): labels left out within this distance of each other form one cluster

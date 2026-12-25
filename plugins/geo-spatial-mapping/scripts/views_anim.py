@@ -12,6 +12,8 @@ A views file:
       bbox: [W, S, E, N]              # lon/lat; or center: [lon, lat] with height_km (the frame's shape is kept)
       hold: 3
       caption: "91% of Seattle's street length is under a 10-minute walk from a park"
+    - {id: midt, bbox: [W, S, E, N], about: {region_name: Midtjylland}, caption: "..."}     # the areas the view is about, by a column of
+                                      # the data (one value or a list): they keep their colours and an outline, every other area recedes
     - {id: across, center: [-122.34, 47.63], height_km: 9, stop: false}    # a pass-through: no hold, no caption needed
     chart:                            # C15, optional: drawn once in the overlay, one row lit as the camera arrives at its view
       title: "15+ min share of streets"
@@ -55,7 +57,7 @@ FOOTER_SPARE_LINES, FOOTER_NOTE_PT = 1, 10.0      # 5.25.15: the room a tour's f
 OVERLAY_MAX = 0.45           # the furniture never covers more of the map than this; more means the two renders did not line up
 FADE_FROM = 0.72             # the finer render starts to give way to the coarser when the view is this share of its window
 OFF = ("title", "legend", "inset_map", "north_arrow", "scale_bar", "logo", "callouts", "detail", "data_table", "figures", "marks", "section",
-       "strip", "frame_label")       # the footer (source note, date stamp) stays, so the bare render's map is the full one's to the pixel
+       "strip")                      # the footer (source note, date stamp) stays, so the bare render's map is the full one's to the pixel
 
 
 class ViewsError(Exception):
@@ -140,9 +142,20 @@ def load_views(src, default_bbox=None) -> dict:
         stop = v.get("stop", True) is not False
         out.append({"id": vid, "square": square, "label": v.get("label") or v.get("id") or vid, "bbox": b, "stop": stop,
                     "hold": float(v.get("hold", HOLD_S if stop else 0.0)) if stop else 0.0, "caption": v.get("caption"), "focus": v.get("focus"),
+                    "about": about_of(v.get("about"), vid),
                     "transition_s": float(v.get("transition_s", doc.get("transition_s", TRANSITION_S)))})
     return {"views": out, "transition_s": float(doc.get("transition_s", TRANSITION_S)), "chart": doc.get("chart"), "story": doc.get("story") or [],
             "title": doc.get("title")}
+
+
+def about_of(about, vid: str) -> dict | None:
+    """What a view is about, `{column: value or [values]}` -> {column: [values as text]}."""
+    if about is None:
+        return None
+    if not isinstance(about, dict) or not about or any(isinstance(x, dict) or x in (None, [], "") for x in about.values()):
+        raise ViewsError(f"view '{vid}': about names a column of the data and the value or values the view is about, such as "
+                         "about: {region_name: Midtjylland}")
+    return {str(k): [str(x) for x in (x_ if isinstance(x_, (list, tuple)) else [x_])] for k, x_ in about.items()}
 
 
 COMPASS = {"north": 0, "northeast": 45, "east": 90, "southeast": 135, "south": 180, "southwest": 225, "west": 270, "northwest": 315,
@@ -420,6 +433,42 @@ def prefetch_imagery(spec_path, windows_ll: list) -> dict | None:
     return {"entry": str(ly["source"]["id"]), "pixels": (r["record"].get("grid") or {}).get("pixels"), "cached": bool(r["record"].get("cached"))}
 
 
+def prepare_frames(plan, frames: list[tuple]) -> None:
+    """On the road, the detailed ground of the tour's own frames, [(lon/lat box, scale denominator)], before any of them is drawn."""
+    import os
+    import ground_detail
+    import map_plan as mp
+    bm = plan.spec.get("basemap") if isinstance(plan.spec.get("basemap"), dict) else {}
+    if os.environ.get("GMAP_ROAD") != "1" or os.environ.get("GMAP_OFFLINE") == "1" or bm.get("ground_detail") is False \
+            or mp.bundled_mode(plan.spec) == "none" or str(bm.get("provider") or "none") not in ("none", "bundled", "auto"):
+        return
+    pad = mp.DETAIL_PAD_DEG
+    ground_detail.prepare_frames([((b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad), den) for b, den in frames])
+
+
+def read_window(b) -> tuple:
+    """What a build reads for a frame: the frame and a tenth of its longer side all round (map_plan.plan_visible_pad), and a little for
+    the fit that moves it."""
+    pad = 0.12 * max(b[2] - b[0], b[3] - b[1])
+    return (b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
+
+
+def scale_of(box_ll, map_mm_w: float) -> float:
+    """The scale denominator at which a lon/lat box fills the map's width in millimetres."""
+    import math
+    return (box_ll[2] - box_ll[0]) * 111_320.0 * max(0.01, math.cos(math.radians((box_ll[1] + box_ll[3]) / 2))) / (map_mm_w / 1000.0)
+
+
+def ground_changes(renders: list[tuple[str, dict]]) -> list[dict]:
+    """MAP-GND-002 for a tour's own renders, [(name, render)]: those drawn on the generalized ground, while others stand on the detailed one."""
+    lack = [n for n, r in renders if any(f.get("id") == "MAP-GND-002" and f.get("severity") == "WARN" for f in r["findings"])]
+    fine = [n for n, r in renders if any(f.get("id") == "MAP-GND-001" and (f.get("detail") or {}).get("provider") in ("global-overture", "us-tiger") for f in r["findings"])]
+    if not lack or not fine:                               # every view on one ground: the build's own finding says which
+        return []
+    return [finding("MAP-GND-002", "WARN", f"the detailed land and water are not cached for the whole frame of {', '.join(lack)}, so a river or coast drawn in "
+                                           f"{', '.join(fine)} is missing there; run ground_detail.py prepare --bbox=W,S,E,N over the frame, then make the tour again")]
+
+
 def to_lonlat(b, crs) -> list:
     """The lon/lat box of a display box. 5.21.3 (run day 7, item 20): a stop grown 1.6 times (and to 16:9) can reach past the projection's own
     edge (an azimuthal map of half the world): its corners came back as inf and every stop render crashed in project_bbox. The box's edges are
@@ -586,17 +635,16 @@ def raster_keys(plan) -> dict:
 
 
 def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, keys: dict | None = None, also_credit: list | None = None,
-          sheet_k: float | None = None, display_bbox=None, also_layers: list | None = None, said: list | None = None):
+          sheet_k: float | None = None, display_bbox=None, said: list | None = None):
     def edit(spec: dict) -> None:
         if said:                                         # 5.25.11 (run 17, item 51 issue bq): the stop's captions, whose places its map names
             spec["names"] = {**(spec.get("names") or {}), "said": [str(x) for x in said]}
         if _KEYS.get("footer_mm"):                       # 5.25.15 (run 22, item 66): one footer height in every render of the tour
             els_ = spec.setdefault("elements", {})
             els_["source_note"] = {**(els_.get("source_note") or {}), "room_mm": _KEYS["footer_mm"]}
-        if also_credit or also_layers:                   # 5.21.7 (run day 8): the stops' names credited on the overlay's footer
+        if also_credit:                                  # what the stops draw, credited on the overlay's footer
             els_ = spec.setdefault("elements", {})
-            els_["source_note"] = {**(els_.get("source_note") or {}), **({"also_entries": list(also_credit)} if also_credit else {}),
-                                   **({"also_layers": list(also_layers)} if also_layers else {})}   # 5.22.0: and the data they drew
+            els_["source_note"] = {**(els_.get("source_note") or {}), "_claims": list(also_credit)}
         for ly in spec.get("layers") or []:              # 5.15.0 (R10): the print map's classes, in every render
             if isinstance(ly, dict) and ly.get("id") in (keys or {}):
                 ly["raster"] = {**(ly.get("raster") or {}), **keys[ly["id"]]}
@@ -648,13 +696,13 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
 
 def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bool, template: str, brand=None, crs: str | None = None,
            svg: bool = False, keys: dict | None = None, names_apart: bool = False, also_credit: list | None = None, sheet_k: float | None = None,
-           display_bbox=None, also_layers: list | None = None, said: list | None = None) -> dict:
-    """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report, credited}. 5.20.0:
+           display_bbox=None, said: list | None = None) -> dict:
+    """One build of the map at this window. -> {png, svg (when asked), visible (display), rect_px, crs, report, claims}. 5.20.0:
     `names_apart` builds the SVG alone and draws it twice: the map without its names (the png) and the names alone (`names`, see
     split_names). 5.22.0: `sheet_k` draws it on the template's sheet that many times larger, `display_bbox` frames it on a display-CRS box."""
     import build_map as bm
     edit = _edit(view_ll, furniture=furniture, template=template, crs=crs, keys=keys if keys is not None else _KEYS.get("keys"),
-                 also_credit=also_credit, sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers, said=said)
+                 also_credit=also_credit, sheet_k=sheet_k, display_bbox=display_bbox, said=said)
 
     def edit2(spec, _e=edit, _dpi=dpi):
         _e(spec)
@@ -665,7 +713,7 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     # where it stopped instead of drawing every stop again (the device shell's 180 s calls never finished a six-stop tour)
     kept, ckey = (None, "") if furniture else _kept_render(spec_path, out_dir, view_ll, dpi, furniture=furniture, template=template, brand=brand, crs=crs, svg=svg,
                               keys=keys if keys is not None else _KEYS.get("keys"), names_apart=names_apart, also_credit=also_credit,
-                              sheet_k=sheet_k, display_bbox=display_bbox, also_layers=also_layers, **({"said": list(said)} if said else {}))
+                              sheet_k=sheet_k, display_bbox=display_bbox, **({"said": list(said)} if said else {}))
     if kept is not None:
         return kept
     import map_plan as _mp
@@ -674,7 +722,7 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
         # settings (a bare frame, a fixed window) after them, so a tour of a job's map draws what the job's build drew and a rule put
         # back never turns the stops' furniture on again (made.rules_first)
         res = bm.build(str(spec_path), str(out_dir), ["svg"] if names_apart else (["png", "svg"] if svg else ["png"]), brand=brand, strict=False,
-                       keep=True, spec_edit=made.rules_first(edit2, "the camera tour"))
+                       keep=True, record=False, spec_edit=made.rules_first(edit2, "the camera tour"))
     except _mp.PlanError as ex:
         # 5.21.3 (run day 7, item 19): a stop's wider window past a raster's read cap (HRSL: 4,096 cells a side) ended the tour in a traceback;
         # it is said as the view that cannot be drawn, with the plan's own reason
@@ -695,7 +743,8 @@ def render(spec_path: Path, view_ll, out_dir: Path, dpi: float, *, furniture: bo
     r = fr.get("rect_mm") or [0, 0, 0, 0]
     rec = {"png": png, "svg": svg_path, "visible": tuple(fr.get("visible") or ()), "crs": fr.get("crs") or res.get("crs"),
             "rect_px": [r[0] * k, r[1] * k, r[2] * k, r[3] * k], "report": res.get("report") or {}, "findings": res.get("findings") or [],
-            "dpi": float(res.get("dpi") or dpi), "names": names, "credited": credited_layers(objs.get("plan")), "sheet_k": sheet_k or 1.0,
+            "dpi": float(res.get("dpi") or dpi), "names": names, "claims": claims_of(objs.get("plan")), "sheet_k": sheet_k or 1.0,
+            "display": res.get("display") or {},
             "checks": res.get("checks") or {}, "records": list(objs.get("records") or []), "plan": objs.get("plan") if furniture else None}
     if not furniture:                                # 5.23.4: a stop's render is kept; a frame with its furniture (the plan) is not
         _keep_render(out_dir, ckey, {k: v for k, v in rec.items() if k not in ("plan", "records")})
@@ -781,40 +830,21 @@ def _keep_render(out_dir: Path, key: str, rec: dict) -> None:
         pass
 
 
-def credited_layers(plan) -> list[dict]:
-    """5.22.0 (run day 4, items 10 to 12): the layers a render credits on its source line, as records another render's footer can credit
-    (elements.source_note.also_layers): [{id, role, provenance, entry}]."""
-    if plan is None:
-        return []
-    try:
-        import provenance as pv
-        out = []
-        for l in pv.all_layers(plan):
-            if not pv.credited(l) or not isinstance(getattr(l, "provenance", None), dict):
-                continue
-            prov = {k: v for k, v in l.provenance.items() if isinstance(v, (str, int, float, bool, list, dict, type(None)))}
-            out.append({"id": str(l.id), "role": str(getattr(l, "role", "") or "data"), "provenance": json.loads(json.dumps(prov, default=str)),
-                        "entry": str((getattr(l, "entry", None) or {}).get("id") or "") or None})
-        # 5.25.16 (run 23, item 67): the pieces of the ground too. A close stop drew OpenStreetMap's coast where the first view, a whole
-        # country, drew Natural Earth's; the footer never named OpenStreetMap and the finished video was stopped (MAP-LIC-017)
-        for b in getattr(plan, "basemap", None) or []:
-            eid = str((b.get("entry") or {}).get("id") or "")
-            if eid and not b.get("image"):
-                out.append({"id": f"ground:{eid}", "role": "ground", "ground": eid, "kind": str(b.get("kind") or "land")})
-        return out
-    except Exception:  # noqa: BLE001 - a render whose plan cannot be read credits what its own footer says
-        return []
+def claims_of(plan) -> list[dict]:
+    """What a render's map draws, as credit claims another render's footer can carry (display.credits)."""
+    from display import credits as dc
+    return [c.as_dict() for c in dc.claims(plan)] if plan is not None else []
 
 
 def missing_credits(have: list[dict], others: list[list[dict]]) -> list[dict]:
-    """The credited layers of the other renders that the footer's render (`have`) does not credit, each once (by layer id)."""
-    seen = {r["id"] for r in have}
+    """The other renders' claims that the footer's render (`have`) does not make, each once: a holder, a wording or a product it does not name."""
+    said = {(c["party"], c.get("wording"), c.get("product"), c.get("via")) for c in have}
     out = []
-    for recs in others:
-        for r in recs:
-            if r["id"] not in seen:
-                seen.add(r["id"])
-                out.append(r)
+    for c in (c for recs in others for c in recs):
+        k = (c["party"], c.get("wording"), c.get("product"), c.get("via"))
+        if k not in said:
+            said.add(k)
+            out.append(c)
     return out
 
 
@@ -1340,9 +1370,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"), svg=True)
     # 5.25.15 (run 22, item 64): a credit only the furniture brings (the relief in the locator) made the full sheet's footer a line taller
     # than the bare one's, so the two map frames differed and the video stopped; the bare sheet carries the same credits
-    first_n = list(((first.get("report") or {}).get("footer") or {}).get("name_entries") or [])
     bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"),
-                  also_credit=first_n or None)
+                  also_credit=first["claims"])
     crs = first["crs"]
     if any(abs(a_ - b_) > 1.5 for a_, b_ in zip(first["rect_px"], bare["rect_px"])):
         raise ViewsError("the bare render's map frame is not where the full render's is; the frame is fixed for a video, so this is a defect: "
@@ -1413,6 +1442,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     stops = [i for i, v in enumerate(doc["views"]) if v["stop"]]
     pre = prefetch_imagery(spec_path, [to_lonlat(_grown(views_disp[i], OVERSIZE), crs) for i in stops]
                            + [to_lonlat(_grown(_union(views_disp), 1.1), crs)])
+    prepare_frames(plan0, [(to_lonlat(read_window(fit_aspect(_grown(b, OVERSIZE), aspect_r)), crs), scale_of(to_lonlat(b, crs), map_mm_w))
+                           for b in [views_disp[i] for i in stops] + [_union(views_disp)]])
     import time as _time
     t_r = _time.time()
     seen_w: dict = {}
@@ -1453,6 +1484,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         fs.append(finding("MAP-OUT-013", "INFO", f"{poor} frame(s) of the moves are drawn from a render more than {MAG_MAX:g} times the print map's "
                                                  f"size or below its resolution: the tour already has {LADDER_MAX} renders between its stops "
                                                  "(shorten the long moves or add a stop between)"))
+    fs += ground_changes([(f"the stop '{doc['views'][i]['id']}'", recs[n]) for i, n in stop_rec.items()])
     for r in recs:
         if r["crs"] != crs:
             raise ViewsError(f"a render came back in {r['crs']}, the overlay in {crs}, although every render is pinned to the print map's projection; "
@@ -1460,31 +1492,19 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         fs += own_blocks([f for f in r["findings"] if f.get("id") not in CANVAS_IDS], own_ids, fs)
         made.take_ledger(checks, r)
     fs += stop_fill_findings(plan0, crs, views_disp, doc["views"], views_own, aspect)
-    # 5.21.7 (run day 8, items 22 and 24): the footer is the first view's, so names a stop drew from GeoNames went uncredited; when a stop
-    # drew names the first view did not, the overlay is drawn again with those names' sources on its footer
-    def _names_of(rec):
-        return list(((rec.get("report") or {}).get("footer") or {}).get("name_entries") or [])
-    have_n = set(_names_of(first))
-    more_n = [e for r in recs for e in _names_of(r) if e not in have_n]
-    more_n = list(dict.fromkeys(more_n))
-    # 5.22.0 (run day 4, items 10 to 12): and the data layers a stop drew and credited that the first view's footer did not (Boulder County
-    # Addresses left out, the ground's credit kept)
-    more_l = missing_credits(first.get("credited") or [], [r.get("credited") or [] for r in recs])
-    if more_n or more_l:
-        first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"), svg=True,
-                       also_credit=more_n, also_layers=more_l)
+    # The overlay's footer is the first view's: what a stop draws and the first view does not (its names, a layer, the finer ground) is
+    # credited on it too, so every frame names every holder of what the video shows
+    more = missing_credits(first["claims"], [r.get("claims") or [] for r in recs])
+    if more:
+        kw = {"template": template, "brand": brand, "crs": pinned, "display_bbox": v0.get("disp")}
+        first = render(spec_path, v0["bbox"], work / "overlay", dpi_out, furniture=True, svg=True, also_credit=more, **kw)
         # 5.24.2 (run 10, item 28.25): the bare sheet keeps its footer (OFF), so it is drawn again with the same credits; the first view's
         # shorter source line stayed under the overlay's longer one and the two printed over each other
-        bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"),
-                      also_credit=[*first_n, *more_n], also_layers=more_l)
+        bare = render(spec_path, v0["bbox"], work / "bare", dpi_out, furniture=False, also_credit=first["claims"], **kw)
         sheet_b = Image.open(bare["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
         overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
             Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
-        if more_n:
-            fs.append(finding("MAP-LIC-014", "INFO", f"the tour's footer credits the names the stops drew ({', '.join(more_n)})"))
-        if more_l:
-            fs.append(finding("MAP-LIC-014", "INFO", "the tour's footer credits the data the stops drew that its first view does not show "
-                                                     f"({', '.join(r.get('ground') or r['id'] for r in more_l)})"))
+        fs.append(finding("MAP-LIC-014", "INFO", f"the tour's footer also credits what its stops draw and its first view does not: {', '.join(dict.fromkeys(c['name'] for c in more))}"))
     imgs = RenderCache([r["png"] for r in recs])       # 5.24.4 (run 11, item 32.12): at most RENDERS_HELD decoded at once
     style0 = getattr(plan0, "style", None)
     font = _font(600, style0, "title")                # the captions and the pins' figures: the video's headline words, in the title's face
@@ -1538,7 +1558,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     veil_grey = not _nd and any(getattr(l, "palette_kind", None) in ("sequential", "diverging") for l in getattr(plan0, "layers", []) or [])
     # 5.25.11 (run 18, issues 52-23, 53-16): each stop's veil opens on its own areas, and a stop with no area outside them in view is not veiled
     f_shapes = focus_shapes(plan0, crs)
-    openings = [stop_opening(f_shapes, views_own[i]) for i in range(len(doc["views"]))]
+    openings = [about_opening(plan0, crs, v["about"], v["id"]) if v.get("about") else stop_opening(f_shapes, views_own[i])
+                for i, v in enumerate(doc["views"])]
     veil_ok: dict = {}
     # 5.25.15 (run 22, item 64): over a surface with no areas to open on, the veil cut a hard rectangle through the terrain, so one height
     # showed in two colours; such a map is veiled only at a view that asks for it (focus: true)
@@ -1603,7 +1624,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         if veil > 0:
             vk = (seg["a"], tuple(round(v, 6) for v in win))
             if vk not in veil_ok:
-                veil_ok[vk] = veil_needed(f_shapes, openings[seg["a"]], win)
+                veil_ok[vk] = veil_needed(f_shapes, openings[seg["a"]], win, told=bool(doc["views"][seg["a"]].get("about")))
             veil = veil if veil_ok[vk] else 0.0
         key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), current_row(lit) if chart else -1,
                tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2))
@@ -1735,7 +1756,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     res = made.finish("video.tour", stem=stem, out_dir=out_dir, files=files, findings=fs, checks=checks, spec_path=spec_path, pol=pol, draft=draft,
                       extra={"id": spec.get("id"), "brand": plan0.brand, "template": template, "provenance": side["provenance"], "terms": side["terms"],
                              "seconds": seconds, "size": [W, H], "views": rep["views"]},
-                      why_skipped="not run by the camera tour for this video", tool="views_anim")
+                      why_skipped="not run by the camera tour for this video", tool="views_anim", drew=[first])
     rep["terms"], rep["provenance"] = side["terms"], side["provenance"]
     made.into_report(rep, res)
     rep["_record"] = res
@@ -2138,7 +2159,7 @@ def focus_veil_alpha(views: list, own: list, disp: list, seg: dict, t: float) ->
         return 0.0
     a, b = own[i], disp[i]
     grow = ((b[2] - b[0]) * (b[3] - b[1])) / max(1e-12, (a[2] - a[0]) * (a[3] - a[1]))
-    if grow < FOCUS_MIN_GROWTH and v.get("focus") is not True:
+    if grow < FOCUS_MIN_GROWTH and v.get("focus") is not True and not v.get("about"):
         return 0.0
     return FOCUS_VEIL                                 # whole for the hold, so its frames stay one picture (held frames are reused)
 
@@ -2209,6 +2230,30 @@ def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None 
     return out
 
 
+def about_opening(plan, crs, about: dict, vid: str):
+    """The areas a view says it is about (`about: {region_name: Midtjylland}`), as one shape. The stop's box alone
+    also kept the neighbours' areas inside it at full colour, so the picture was not the region the caption named."""
+    import shapely
+    held: list = []
+    columns: set = set()
+    for l in getattr(plan, "layers", []) or []:
+        g = getattr(l, "gdf", None)
+        if getattr(l, "kind", None) != "polygon" or getattr(l, "context_kind", None) or g is None or not len(g):
+            continue
+        columns |= {str(c) for c in g.columns} - {"geometry"}
+        if not all(k in g.columns for k in about):
+            continue
+        rows = g[[all(str(r[k]) in vals for k, vals in about.items()) for _, r in g[list(about)].iterrows()]]
+        if len(rows):
+            held += [x for x in rows.to_crs(crs).geometry if x is not None and not x.is_empty]
+    if not held:
+        said = ", ".join(f"{k}: {' or '.join(v)}" for k, v in about.items())
+        gone = [k for k in about if k not in columns]
+        raise ViewsError(f"view '{vid}' is about {said}, and no area of the map " + (f"has a column {', '.join(gone)} (it has {', '.join(sorted(columns)[:12])})"
+                                                                                     if gone else "holds that value"))
+    return shapely.union_all(held)
+
+
 def focus_shapes(plan, crs) -> list:
     """5.25.11 (run 18, item 52 issue 23, item 53 issue 16): the areas of the map's primary polygon layers, in the display CRS, that a stop's
     veil opens on: the départements or buildings of the stop, never a rectangle across its neighbours. [] when there are none or too many."""
@@ -2244,7 +2289,7 @@ def stop_opening(shapes: list, own: tuple):
     return shapely.union_all(inside) if inside else None
 
 
-def veil_needed(shapes: list, opening, win: tuple) -> bool:
+def veil_needed(shapes: list, opening, win: tuple, told: bool = False) -> bool:
     """Whether any of the areas outside the stop's own lies in the window: on a view of the whole country every area is the stop's, so
     nothing is faded and the frame says nothing about fading (the note stayed on full-country views)."""
     from shapely.geometry import box as _box
@@ -2252,8 +2297,8 @@ def veil_needed(shapes: list, opening, win: tuple) -> bool:
         return True
     w = _box(*win)
     rest = [g for g in shapes if g.intersects(w) and not opening.contains(g.representative_point())]
-    if not rest:
-        return False
+    if not rest or told:                               # a view that says what it is about fades whatever else is in it
+        return bool(rest)
     # 5.25.12 (run 19, issue 56-24): an overview of the whole county faded a few slivers of neighbouring tracts at its edge and said so on
     # frames where nothing was highlighted; a frame whose outside areas cover little of it is drawn as it is
     try:

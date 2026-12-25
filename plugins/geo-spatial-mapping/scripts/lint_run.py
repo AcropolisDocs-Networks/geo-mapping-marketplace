@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import a11y_lint  # noqa: E402
 import brand_lint  # noqa: E402
 import cartographic_lint  # noqa: E402
+import credits  # noqa: E402
 import map_plan as mp  # noqa: E402
 import map_render as mr  # noqa: E402
 import output_lint  # noqa: E402
@@ -111,7 +112,7 @@ def text_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
     legends = [str((l.legend_block or {}).get("title") or "") for l in plan.layers if l.legend_block]
     dt_cfg = els.get("data_table") or {}
     fs = text_lint.lint(text_lint.title_text(plan.spec), el.get("subtitle"), tagline=el.get("tagline"), legend_titles=[x for x in legends if x],
-                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(mr.source_lines(plan)),
+                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(credits.detailed(plan)),
                         message=(plan.spec or {}).get("message"))
     fs += text_lint.numbers_inside_classes(el.get("subtitle"), class_edges(plan))
     # 4.2.0: text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
@@ -129,7 +130,7 @@ def class_edges(plan) -> list[dict]:
         edges = list(getattr(cls, "edges", None) or []) if cls is not None and getattr(cls, "kind", "") != "categorical" else []
         if not edges:
             r = (getattr(l, "spec", None) or {}).get("raster") or {}
-            edges = [b for b in (r.get("breaks") or []) if isinstance(b, (int, float))]
+            edges = [b for b in (r.get("classes") or []) if isinstance(b, (int, float))]
         if len(edges) >= 3 and (l.spec or {}).get("visible", True) is not False:
             unit = str(((l.spec or {}).get("legend") or {}).get("unit") or ((l.spec or {}).get("legend") or {}).get("title") or "")
             out.append({"layer": l.id, "edges": [float(e) for e in edges], "unit": "°" if "°" in unit or "degree" in unit.lower() else ""})
@@ -312,7 +313,7 @@ def page_checks(page, *, checks, layout: bool = True, report: dict | None = None
     of 033 and 038). It ran only in the webmap-build pipeline, never for a page built on the road. One browser start, no screenshots.
     Through the ledger as `web_layout`: ran, or `skipped` with the reason when no browser can open the page (Playwright or its Chromium
     is not installed) or the caller opens the page itself (`layout=False`), or `crashed` with MAP-RUN-005. `report`, when given, is
-    filled with what was measured ({sizes, states, findings}) or why not ({skipped}). -> findings."""
+    filled with what was measured ({sizes, states, findings, seen: the page's own state at each size}) or why not ({skipped}). -> findings."""
     rep = report if report is not None else {}
     if not layout:
         why = "left to the caller, which opens the page in a browser itself"
@@ -332,7 +333,8 @@ def page_checks(page, *, checks, layout: bool = True, report: dict | None = None
         rep["skipped"] = why
         return []
     sizes = [s for s in (r.get("report") or {}).get("sizes") or [] if isinstance(s, dict)]
-    rep.update(sizes=[s.get("size") for s in sizes], states=sum(len(s.get("states") or []) for s in sizes), findings=len(r["findings"]))
+    rep.update(sizes=[s.get("size") for s in sizes], states=sum(len(s.get("states") or []) for s in sizes), findings=len(r["findings"]),
+               seen=(r.get("report") or {}).get("seen") or [])
     checks.ran("web_layout", len(r["findings"]))
     return list(r["findings"])
 

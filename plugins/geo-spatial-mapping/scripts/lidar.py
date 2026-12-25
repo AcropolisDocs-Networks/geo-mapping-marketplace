@@ -24,8 +24,8 @@ cloud at once. LAZ needs the lazrs backend (`pip install laspy[lazrs]`, in `doct
 CRS takes --crs (Flanders' tiles carry none: Belgian Lambert 72, EPSG:31370).
 
 Flanders (openlidar): the tile index is the WFS of remotesensing.vlaanderen.be (layer LiDAR_DHMV_II_LAZtiles, 500 m tiles in EPSG:31370);
-each tile downloads keylessly from /download/openlidar/<tile_location>. At most FLANDERS_MAX_TILES tiles a request (16, about 4 km2 at the
-survey's 500 m tiling) and 60 MB a tile; the tiles are kept in <cache>/lidar/flanders so a second map of the same place downloads nothing.
+each tile downloads keylessly from /download/openlidar/<tile_location>. At most FLANDERS_MAX_TILES files and FLANDERS_MAX_MB a request (a file is one
+flight line's part of a 500 m square, and the lines overlap) and 60 MB a tile; the tiles are kept in <cache>/lidar/flanders so a second map of the same place downloads nothing.
 Licence: Modellicentie Gratis Hergebruik (Flemish free reuse licence, CC BY 4.0 compatible): credit Digitaal Vlaanderen.
 """
 from __future__ import annotations
@@ -54,7 +54,9 @@ FLANDERS_WFS = "https://remotesensing.vlaanderen.be/services/openlidar/wfs"
 FLANDERS_DOWNLOAD = "https://remotesensing.vlaanderen.be/download/openlidar/"
 FLANDERS_LAYER = "LiDAR_DHMV_II_LAZtiles"
 FLANDERS_CRS = "EPSG:31370"
-FLANDERS_MAX_TILES = 16
+FLANDERS_MAX_TILES = 64          # files a request; one a flight line and 500 m square, so 4 to 8 lie over each other
+FLANDERS_MAX_MB = 600.0          # the same reading as USGS_MAX_MB
+FLANDERS_MB_A_MPOINT = 7.0       # a guess on the high side for LAZ (4 to 7 bytes a point); the index gives points, not bytes
 FLANDERS_TILE_BYTES = 60_000_000
 FLANDERS_ATTRIBUTION = ("Elevation: LiDAR Digitaal Hoogtemodel Vlaanderen II (DHMV II) point cloud, Digitaal Vlaanderen, "
                         "Modellicentie Gratis Hergebruik (free reuse with credit).")
@@ -260,7 +262,7 @@ def flanders_tiles(bbox_lambert, http) -> list[dict]:
     """The DHMV II LAZ tiles that touch a box in EPSG:31370 (the openlidar WFS). -> [{location, year, points, density}]."""
     W, S, E, N = bbox_lambert
     params = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": FLANDERS_LAYER, "outputFormat": "application/json",
-              "bbox": f"{W},{S},{E},{N},{FLANDERS_CRS}", "count": str(FLANDERS_MAX_TILES * 4)}
+              "bbox": f"{W},{S},{E},{N},{FLANDERS_CRS}", "count": "1000"}
     r = http.get(FLANDERS_WFS, params=params, expect="json", max_bytes=20_000_000)
     feats = json.loads(r.content).get("features") or []
     out, seen = [], set()
@@ -288,9 +290,13 @@ def flanders(bounds_wgs84, out: Path, *, cell: float = 1.0, surface: str = "dtm"
     tiles = flanders_tiles(box, http)
     if not tiles:
         raise LidarError("the openlidar index has no DHMV II tile in this window (Flanders only)", 3, "MAP-TER-003")
-    if len(tiles) > FLANDERS_MAX_TILES:
-        raise LidarError(f"the window needs {len(tiles)} lidar tiles; at most {FLANDERS_MAX_TILES} are fetched a map (about 4 km2): a smaller window, "
-                         "or the 1 m DHMV II DTM (terrain.source: flanders-dhmv) for a larger one", 3, "MAP-TER-003")
+    mb = sum(float(t_.get("points") or 2_500_000) for t_ in tiles) / 1e6 * FLANDERS_MB_A_MPOINT
+    if len(tiles) > FLANDERS_MAX_TILES or mb > FLANDERS_MAX_MB:
+        km2 = (box[2] - box[0]) * (box[3] - box[1]) / 1e6
+        fits = km2 * min(FLANDERS_MAX_TILES / len(tiles), FLANDERS_MAX_MB / max(mb, 1e-9))
+        raise LidarError(f"the window ({km2:.2g} km2) needs {len(tiles)} lidar files, about {mb:,.0f} MB (at most {FLANDERS_MAX_TILES} files and "
+                         f"{FLANDERS_MAX_MB:,.0f} MB a read; the survey's flight lines overlap): a window of about {fits:.1g} km2 fits, or take the 1 m "
+                         "DHMV II DTM (terrain.source: flanders-dhmv) for this one", 3, "MAP-TER-003")
     root = Path(cache_dir) if cache_dir else gc.cache_roots()[0] / "lidar" / "flanders"
     root.mkdir(parents=True, exist_ok=True)
     files, reqs = [], []

@@ -46,7 +46,7 @@
     var settleT = null;
     function settle(ms) {
       clearTimeout(settleT);
-      settleT = setTimeout(function () { if (E.resize) E.resize(); pad(); layoutBottom(); }, ms || 0);
+      settleT = setTimeout(function () { if (E.resize) E.resize(); pad(); if (F.credits) F.credits(); layoutBottom(); }, ms || 0);
     }
     function pad() {
       var p = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -194,20 +194,38 @@
     });
 
     // ---- the floating legend (panel collapsed or off): a Legend button on the title chip opens it
+    function legendFill() {                                // the Legend tab's blocks, copied once (the page carries one legend)
+      var src = fl && !fl.childNodes.length && document.getElementById("gm-tp-legend");
+      if (src) [].forEach.call(src.querySelectorAll(".gm-lg"), function (b) {
+        var c = b.cloneNode(true); [].forEach.call(c.querySelectorAll("button, .gm-lg-hidden"), function (x) { x.remove(); });
+        fl.appendChild(c);
+      });
+    }
     function legendFloat(show) {
       if (!fl) return;
-      if (show && !fl.childNodes.length) {                 // the Legend tab's blocks, copied once (the page carries one legend)
-        var src = document.getElementById("gm-tp-legend");
-        if (src) [].forEach.call(src.querySelectorAll(".gm-lg"), function (b) {
-          var c = b.cloneNode(true); [].forEach.call(c.querySelectorAll("button, .gm-lg-hidden"), function (x) { x.remove(); });
-          fl.appendChild(c);
-        });
-      }
+      if (show) legendFill();
       // 5.25.13 (run 20, issue 60-26): on a story page the panel holds the chapters, so the key floats while any tab but the Legend is open
       fl.hidden = !(show && (!F.open || !hasPanel || (cfg.story && F.tab !== "legend")) && !mqPhone.matches);
       if (flBtn) flBtn.setAttribute("aria-expanded", fl.hidden ? "false" : "true");
     }
     if (flBtn) flBtn.addEventListener("click", function () { legendFloat(fl.hidden); });
+
+    // ---- print: the sheet holds the view as the screen shows it, scaled to the paper, never a map laid out again at the paper's size
+    //      (Leaflet's lost its south and east there), with the key filled in and a WebGL map's own picture (its canvas prints empty)
+    var PAPER_PX = [940, 660];                             // what a landscape Letter or A4 sheet holds inside its margins, in CSS pixels
+    window.addEventListener("beforeprint", function () {
+      if (!stage || root.classList.contains("gm-story-page")) return;
+      var w = stage.clientWidth, h = stage.clientHeight, k = Math.min(PAPER_PX[0] / w, PAPER_PX[1] / h);
+      if (!(k > 0 && isFinite(k))) return;
+      legendFill();
+      if (E.printPicture) E.printPicture(true);
+      [["--gm-pw", w + "px"], ["--gm-ph", h + "px"], ["--gm-pk", k], ["--gm-pm", Math.round(h * (k - 1)) + "px"]].forEach(function (v) { stage.style.setProperty(v[0], v[1]); });
+      stage.classList.add("gm-sheet");
+    });
+    window.addEventListener("afterprint", function () {
+      if (stage) stage.classList.remove("gm-sheet");
+      if (E.printPicture) E.printPicture(false);
+    });
 
     // ---- the brand chip, the scale bar, the dock and the credits share the bottom row; the dock rises above them when it does not fit
     var dock = $("gm-time"), credits = $("gm-credits"), brand = $("gm-brand"), wm = $("gm-wordmark");
@@ -218,9 +236,12 @@
       if (brand && getComputedStyle(brand).display !== "none") { brand.style.left = left + "px"; left += brand.offsetWidth + 8; hL = Math.max(hL, brand.offsetHeight + 8); }
       root.style.setProperty("--gm-bl", left + "px");
       var sc = stage.querySelector(".maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale, .leaflet-bottom.leaflet-left .leaflet-control-scale");
-      var scW = 0;
-      if (sc) { var r = sc.getBoundingClientRect(); scW = r.width + 8; hL = Math.max(hL, r.height + 8); }
-      var cw = credits ? credits.offsetWidth : 0; hR = credits ? credits.offsetHeight : 0;
+      var scW = 0, cw = credits ? credits.offsetWidth : 0; hR = credits ? credits.offsetHeight : 0;
+      if (sc) {                                            // the scale bar stands above the credits where a narrow map has no room beside them
+        var r = sc.getBoundingClientRect(), lift = left + r.width + 8 + cw > W ? hR + 6 : 8;
+        root.style.setProperty("--gm-sb", lift + "px");
+        scW = r.width + 8; hL = Math.max(hL, r.height + lift);
+      }
       if (dock && dock.classList.contains("gm-dock-map")) {
         var side = Math.max(left + scW, cw) + 12, room = W - 2 * side;
         if (room >= 320) { dock.style.bottom = "8px"; dock.style.width = Math.min(520, room) + "px"; }     // 5.25.6 (run 14 item 40): quieter
@@ -234,7 +255,7 @@
     var list = credits ? credits.querySelector(".gm-cr-list") : null, pop = $("gm-cr-pop"), info = $("gm-cr-info");
     function norm(s) { return String(s || "").replace(/©/g, "").replace(/[\s.]+/g, " ").trim().toLowerCase(); }
     function applies(it) {
-      if (!it.bases.length && !it.layers.length) return true;
+      if (it.always || (!it.bases.length && !it.layers.length)) return true;
       if (it.bases.indexOf(activeBase) >= 0) return true;
       return it.layers.some(function (id) { return E.isLayerVisible(id); });
     }
@@ -260,18 +281,38 @@
     }
     function shown() {
       var act = items.filter(function (it) { return it.required && applies(it); });
-      return act.filter(function (it) {                    // a holder another credit already names, word for word, is printed once
-        var n = norm(it.corner);
-        return !act.some(function (o) { return o !== it && norm(o.corner).length > n.length && norm(o.corner).indexOf(n) >= 0; });
+      return act.filter(function (it) {                    // a holder another credit's words already name is printed once
+        return !act.some(function (o) { return o !== it && (o.covers || []).indexOf(it.key) >= 0; });
       });
     }
+    // The corner in full; once the reader has moved the map on a phone, or where the full line does not fit its room, the names alone, and
+    // the words behind the button. No credit is cut or left out.
+    var ROWS = 3, drawn = null;
     function renderCredits() {
       if (!list) return;
-      var act = shown(), phoneAuto = (fr.attribution || {}).collapse !== "never" && mqPhone.matches;
+      var act = shown();
+      var now = [collapsed, stage ? stage.clientWidth + "x" + stage.clientHeight : 0, mqPhone.matches].concat(act.map(function (it) { return it.key + (it.dynamic ? dynText(it) : ""); })).join("|");
+      if (now === drawn && !act.some(function (it) { return it.links.some(function (l) { return l.href.indexOf("{lng}") >= 0; }); })) return;
+      drawn = now;
+      var may = (fr.attribution || {}).collapse !== "never", brief = {};
+      if (collapsed && may && mqPhone.matches) act.forEach(function (it) { if (it.collapse !== "never") brief[it.key] = 1; });
+      drawCredits(act, brief);
+      if (!may) return;
+      var room = Math.min(parseFloat(getComputedStyle(list).lineHeight) * ROWS + 6, stage ? stage.clientHeight - 8 : 1e4);
+      var long = act.filter(function (it) { return it.collapse !== "never" && !it.dynamic && !brief[it.key]; }).sort(function (a, b) { return b.corner.length - a.corner.length; });
+      while (list.scrollHeight > room && long.length) { brief[long.shift().key] = 1; drawCredits(act, brief); }
+      // a phone's sheet drawn all the way up leaves a strip of map lower than its credits: the button alone stands for those that may fold
+      if (list.scrollHeight > room && stage && stage.clientHeight < room + 24) {
+        var keep = act.filter(function (it) { return it.collapse === "never" || it.logo; });
+        drawCredits(keep, brief);
+        var li = document.createElement("li"); li.className = "gm-cr"; li.textContent = "Credits"; list.appendChild(li);
+        layoutBottom();
+      }
+    }
+    function drawCredits(act, brief) {
       list.textContent = "";
       act.forEach(function (it) {
-        var shortNow = collapsed && phoneAuto && it.collapse !== "never";
-        if (shortNow && !it.short) return;
+        var shortNow = !!brief[it.key];
         var li = document.createElement("li"); li.className = "gm-cr"; li.setAttribute("data-key", it.key);
         var txt = shortNow ? it.short : (it.dynamic ? dynText(it) : it.corner);
         if (it.logo && it.logo.svg) {                      // 1.1.3: the provider's logo its terms require, before its credit, never collapsed away
@@ -301,7 +342,11 @@
       var ul = document.createElement("ul");
       shown().forEach(function (it) {
         var li = document.createElement("li"); li.textContent = it.full + " ";
-        it.links.forEach(function (l) { var a = document.createElement("a"); a.href = improveUrl(l.href); a.target = "_blank"; a.rel = "noopener"; a.textContent = l.text; li.appendChild(a); li.appendChild(document.createTextNode(" ")); });
+        it.links.forEach(function (l, k) {                 // a link to the holder is on its words; a second one (Improve this map) follows them
+          var a = document.createElement("a"); a.href = improveUrl(l.href); a.target = "_blank"; a.rel = "noopener";
+          if (!k) { li.textContent = ""; a.textContent = it.full; } else a.textContent = l.text;
+          li.appendChild(a); li.appendChild(document.createTextNode(" "));
+        });
         ul.appendChild(li);
       });
       pop.appendChild(ul);
@@ -316,7 +361,7 @@
     function togglePop(show) {
       if (!pop || !info) return;
       if (show === undefined) show = pop.hidden;
-      if (show) renderPop();
+      if (show) { renderPop(); if (stage) pop.style.maxHeight = Math.max(160, stage.clientHeight - 56) + "px"; }     // the row it hangs from has no height of its own
       pop.hidden = !show; info.setAttribute("aria-expanded", show ? "true" : "false");
       if (!show) info.focus();
     }
@@ -330,10 +375,25 @@
       F.interacted = true;
       if (mqPhone.matches && (fr.attribution || {}).collapse !== "never") { collapsed = true; renderCredits(); }
     }
-    setTimeout(interacted, 5000);                          // OSMF guideline: may shrink after interaction or five seconds, the ⓘ always leads back
+    // The reader's own first touch of the map: the page's own camera moves (the opening fit, a chapter's flight) are not one, and folded the
+    // credits away 0.6 s after a phone's page opened.
+    if (stage) ["pointerdown", "wheel", "keydown"].forEach(function (ev) {
+      stage.addEventListener(ev, function (e) { if (!(credits && credits.contains(e.target)) && !(pop && pop.contains(e.target))) interacted(); }, { passive: true, capture: true });
+    });
     F.credits = renderCredits;
     F.setBase = function (id) { activeBase = id; renderCredits(); };
-    F.creditsText = function () { return shown().map(function (it) { return it.export || it.corner; }).join(" · "); };
+    // what a video of the page credits: every holder drawn under this background, the public-domain ones too, each with its layers (flythrough.py)
+    F.creditItems = function () {
+      return items.map(function (it) { return Object.assign({}, it, { logo: null, bases: it.bases.filter(function (b) { return b === activeBase; }), gone: !it.always && !it.layers.length && it.bases.length > 0 }); })
+        .filter(function (it) { return !it.gone || it.bases.length; });
+    };
+    F.creditsShown = function () {                         // the corner as data (window.__gmap.state)
+      var by = {}; items.forEach(function (it) { by[it.key] = it.holder; });
+      return shown().map(function (it) {
+        return { holder: it.holder, words: it.corner, layers: it.layers, always: it.always, bases: it.bases.filter(function (b) { return b === activeBase; }),
+                 covers: (it.covers || []).map(function (k) { return by[k]; }) };
+      });
+    };
     F.creditsExport = function () { return shown().map(function (it) { return it.export || it.full || it.corner; }); };
     // 1.1.3: the provider logos of the credits shown, as pictures Save image can draw (a data: SVG in the label colour never taints the canvas)
     var logoImgs = {};
@@ -483,7 +543,7 @@
     });
 
     // ---- state after load
-    if (E.onMove) E.onMove(function () { interacted(); renderCredits(); rotated(); });
+    if (E.onMove) E.onMove(function () { renderCredits(); rotated(); });
     if (mqPhone.addEventListener) { mqPhone.addEventListener("change", function () { placeDock(); setOpen(F.open, "init"); renderCredits(); }); mqTab.addEventListener("change", function () { setOpen(remembered(), "init"); }); }
     // the brand chip's logo as a picture, so Save image burns the chip in at the same corner (a data: picture never taints the canvas)
     try {

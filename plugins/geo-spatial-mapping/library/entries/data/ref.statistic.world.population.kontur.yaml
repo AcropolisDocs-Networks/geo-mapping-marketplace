@@ -1,6 +1,6 @@
 id: ref.statistic.world.population.kontur
 type: statistic
-rev: 1
+rev: 2
 status: active
 title: 'Kontur Population: people per H3 cell (resolution 8), by country'
 summary: Kontur's population grid on H3 resolution 8 (about 0.74 km2 a cell), one GeoPackage a country, combining GHSL, Meta's HRSL, building footprints
@@ -46,7 +46,7 @@ avoid_when:
 crs: EPSG:3857
 delivery:
   mode: fetch
-  url_template: https://geodata-eu-central-1-kontur-public.s3.amazonaws.com/kontur_datasets/kontur_population_{ISO2}_{date}.gpkg.gz
+  url_template: https://geodata-eu-central-1-kontur-public.s3.amazonaws.com/kontur_datasets/kontur_population_{ISO2}_20231101.gpkg.gz
   format: GeoPackage (gzip), columns h3 and population, EPSG:3857 hexagons
   note: Found through each country's HDX dataset (data.humdata.org, organization kontur; the bucket refuses listings); Germany's 20231101 file is 25.9 MB,
     Liechtenstein's 17 KB (2026-11-20).
@@ -74,6 +74,9 @@ maintenance:
     url: https://geodata-eu-central-1-kontur-public.s3.amazonaws.com/kontur_datasets/kontur_population_LI_20231101.gpkg.gz
     expect: 200
   changelog:
+  - rev: 2
+    date: '2026-12-25'
+    note: 'The address carries the release (20231101), so a country code alone completes it.'
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, gap analysis): the HDX records (cc-by) and two country files read on 2026-11-20; the Liechtenstein file read whole (207 cells,

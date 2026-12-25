@@ -329,10 +329,7 @@
                   "marks": {
                     "type": "array",
                     "items": {
-                      "type": "object",
-                      "required": [
-                        "type"
-                      ]
+                      "$ref": "#/$defs/mark"
                     },
                     "description": "this beat's rings, arrows and brackets (elements.marks items), in place of the map's; drawn on the sheet, the carousel and the slides"
                   }
@@ -425,44 +422,185 @@
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "image": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "tile_px": {
+                  "type": "integer"
+                },
+                "dpi": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
             },
             "water_lining": {
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "rings": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 12
+                },
+                "first_mm": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "step_mm": {
+                  "type": "number",
+                  "minimum": 0.1
+                },
+                "width_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.02
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "lakes": {
+                  "type": "boolean"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             },
             "hill_glyphs": {
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "set": {
+                  "type": "string"
+                },
+                "spacing_mm": {
+                  "type": "number",
+                  "minimum": 2
+                },
+                "token": {
+                  "type": "string"
+                },
+                "dem": {
+                  "type": "string",
+                  "description": "the elevation model the hills are read from, beside the MapSpec"
+                }
+              },
+              "additionalProperties": false
             },
             "place_glyphs": {
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "set": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             },
             "line_character": {
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "style": {
+                  "enum": [
+                    "sketch",
+                    "ink"
+                  ],
+                  "description": "sketch: a loose pencil line; ink (5.16.0): a steadier fineliner line, hatches with no tint under them and a cross-hatch on the darker colours"
+                },
+                "amplitude_mm": {
+                  "type": "number"
+                },
+                "wavelength_mm": {
+                  "type": "number"
+                },
+                "overdraw": {
+                  "type": "boolean"
+                },
+                "hatch_fills": {
+                  "type": "boolean"
+                },
+                "hatch_spacing_mm": {
+                  "type": "number",
+                  "minimum": 0.6
+                },
+                "crosshatch": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
             },
             "grid": {
               "type": [
                 "object",
                 "boolean"
-              ]
+              ],
+              "properties": {
+                "spacing_mm": {
+                  "type": "number",
+                  "minimum": 2
+                },
+                "token": {
+                  "type": "string"
+                },
+                "opacity": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
             },
             "glow": {
               "type": [
                 "object",
                 "boolean"
               ],
-              "description": "5.23.0 (map-types spec T4): the glow treatment on a dark map (theme: dark, style.look: dark or a dark-ground pack): {points_mm, lines_mm, passes, core}; true takes the defaults. Dropped with MAP-STYLE-006 on a light ground"
+              "description": "5.23.0 (map-types spec T4): the glow treatment on a dark map (theme: dark, style.look: dark or a dark-ground pack): {points_mm, lines_mm, passes, core}; true takes the defaults. Dropped with MAP-STYLE-006 on a light ground",
+              "properties": {
+                "points_mm": {
+                  "type": "number",
+                  "minimum": 0.2,
+                  "maximum": 12,
+                  "description": "how far the glow reaches past a point symbol's edge"
+                },
+                "lines_mm": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 8,
+                  "description": "how far the glow reaches past a line's edge (and into an area from its edge)"
+                },
+                "passes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 6,
+                  "description": "the fading strokes under a line or inside an area"
+                },
+                "core": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 1,
+                  "description": "the opacity of the glow's brightest part, next to the symbol"
+                }
+              },
+              "additionalProperties": false
             }
           }
         }
@@ -656,7 +794,8 @@
               },
               "minItems": 1
             }
-          }
+          },
+          "additionalProperties": false
         },
         "place": {
           "type": "string",
@@ -741,7 +880,10 @@
           "description": "5.25.6: with mode bbox, a file polygon layer that reaches past the box is cut on it for a straight edge (default true); false keeps its features whole"
         },
         "polar_cap": {
-          "type": ["boolean", "number"],
+          "type": [
+            "boolean",
+            "number"
+          ],
           "description": "5.25.17: a box of every longitude that ends at a pole ([-180, -90, 180, -60]) on a polar projection is framed on its parallel and drawn as a round map, with nothing outside the parallel (default true); false fills the sheet past it; a latitude (-60) cuts the map there whatever its window is (a camera tour writes it)"
         },
         "crop": {
@@ -829,7 +971,14 @@
           "description": "0.15.0: with display auto on a local US map, state_plane picks the NAD83 State Plane zone that holds the whole extent (UTM, with a note, when the extent leaves one zone); utm is the default rule. 1.5.0: national (the default outside the US) takes the country's preset (data/national-crs.yaml) when the window is inside one country that has one, and ETRS89-LAEA (EPSG:3035) for a map across Europe; auto keeps the centred LAEA; an EPSG code is used as asked"
         },
         "display": {
-          "type": "string"
+          "type": "string",
+          "description": "the projection the map is drawn in: auto, an EPSG or ESRI code, a PROJ string, or an arrangement (route, spilhaus); center_lon moves its central meridian"
+        },
+        "center_lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 360,
+          "description": "the meridian the map is centred on (180 or 200 for a Pacific map, -100 for the Americas); the projection stays the one display names or auto picks, with this central meridian"
         },
         "rationale": {
           "type": "string"
@@ -895,9 +1044,6 @@
                   "properties": {
                     "keep_together": {
                       "type": "string"
-                    },
-                    "avoid_seams": {
-                      "type": "boolean"
                     },
                     "keep_off": {
                       "type": "array",
@@ -1343,10 +1489,44 @@
               },
               "adapter": {
                 "type": "string",
-                "description": "3.0.0 (G-11): a data adapter that fetches for the map's region, partition by partition (fcc-bdc-mobile; 3.1.0: bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations, opencellid, ookla-open-data). Its own options sit beside it: technology, use, level, environment, year, service, coverage, min_operators, metric, kind, quarter, radio"
+                "description": "3.0.0 (G-11): a data adapter that fetches for the map's region, partition by partition (fcc-bdc-mobile; 3.1.0: bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations, opencellid, ookla-open-data). Its own options sit beside it: technology, use, level, environment, service, coverage, min_operators, metric, kind, radio"
               },
               "technology": {
                 "type": "string"
+              },
+              "use": {
+                "enum": [
+                  "data",
+                  "voix"
+                ],
+                "description": "Arcep: the coverage for data or for voice calls (voix)"
+              },
+              "level": {
+                "enum": [
+                  "very-good",
+                  "good",
+                  "any"
+                ],
+                "description": "Arcep: the quality of coverage counted"
+              },
+              "radio": {
+                "type": "string",
+                "description": "OpenCelliD: one radio technology (GSM, UMTS, LTE, NR), or all"
+              },
+              "metric": {
+                "enum": [
+                  "download",
+                  "upload",
+                  "latency"
+                ],
+                "description": "Ookla: which measure each cell carries"
+              },
+              "kind": {
+                "enum": [
+                  "mobile",
+                  "fixed"
+                ],
+                "description": "Ookla: the tests of mobile or of fixed connections"
               },
               "speed": {
                 "type": "string"
@@ -1497,6 +1677,278 @@
               "max_features": {
                 "type": "integer",
                 "description": "5.25.7, type postgis: the most rows to read (the bound postgis_fetch has)"
+              },
+              "id": {
+                "description": "ref: the library entry (ref.NAME)",
+                "type": "string"
+              },
+              "provenance": {
+                "description": "the record of the file: see a layer's provenance",
+                "x-open": "the record of the data: see a layer's provenance",
+                "type": "object"
+              },
+              "x": {
+                "description": "a table of points: the column with the longitude (or the easting in crs)",
+                "type": "string"
+              },
+              "y": {
+                "description": "a table of points: the column with the latitude (or the northing in crs)",
+                "type": "string"
+              },
+              "wkt": {
+                "description": "a table with its shapes as text: the column with the WKT",
+                "type": "string"
+              },
+              "publisher": {
+                "description": "who publishes the file, for the credit",
+                "type": "string"
+              },
+              "bbox": {
+                "description": "[west, south, east, north]: only this box is fetched",
+                "type": "array"
+              },
+              "properties": {
+                "description": "the columns asked of a service, a list or a comma list",
+                "type": [
+                  "array",
+                  "string"
+                ]
+              },
+              "capture": {
+                "description": "a fetch record's own name in the work folder",
+                "type": "string"
+              },
+              "detail": {
+                "description": "a library boundary's detail (110m, 50m, 10m)",
+                "type": "string"
+              },
+              "fill_small": {
+                "description": "false leaves out the small places a coarse boundary drops",
+                "type": "boolean"
+              },
+              "accept_incomplete": {
+                "description": "a fetch that stopped short is drawn, and the map says so: true, or the reason in words",
+                "type": [
+                  "boolean",
+                  "string"
+                ]
+              },
+              "preset": {
+                "description": "an osm preset in place of tags",
+                "type": "string"
+              },
+              "refresh": {
+                "description": "true fetches again in place of the cached file",
+                "type": "boolean"
+              },
+              "address": {
+                "description": "geocode: one full-address column, or street, city, state, ZIP in that order",
+                "type": [
+                  "string",
+                  "array"
+                ]
+              },
+              "provider": {
+                "description": "geocode: census or nominatim",
+                "type": "string"
+              },
+              "purpose": {
+                "description": "geocode: sites, venues or businesses",
+                "type": "string"
+              },
+              "country": {
+                "description": "geocode: the country code of the addresses",
+                "type": "string"
+              },
+              "id_column": {
+                "description": "geocode: the column that names each row",
+                "type": "string"
+              },
+              "sheet": {
+                "description": "an XLSX sheet, by name or number",
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              },
+              "min_operators": {
+                "description": "coverage adapters: the fewest operators a cell must have",
+                "type": "integer"
+              },
+              "service": {
+                "description": "coverage adapters: voice or data",
+                "type": "string"
+              },
+              "coverage": {
+                "description": "coverage adapters: which coverage is read",
+                "type": "string"
+              },
+              "profile": {
+                "description": "a saved service profile",
+                "type": "string"
+              },
+              "time": {
+                "description": "wms, wmts: the time asked for",
+                "type": [
+                  "string",
+                  "array"
+                ]
+              },
+              "transparent": {
+                "description": "wms: a see-through picture",
+                "type": "boolean"
+              },
+              "title": {
+                "description": "image, live: the layer's name at the service",
+                "type": "string"
+              },
+              "attribution": {
+                "description": "image, live: the credit",
+                "type": "string"
+              },
+              "license": {
+                "description": "image, live: the licence",
+                "type": "string"
+              },
+              "source": {
+                "description": "image, live: the publisher's words for the credit",
+                "type": "string"
+              },
+              "retrieved_at": {
+                "description": "image, live: when it was read",
+                "type": "string"
+              },
+              "vintage": {
+                "description": "image, live: the data's date",
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "opacity": {
+                "description": "a picture's strength, 0 to 1",
+                "type": "number"
+              },
+              "cors_checked": {
+                "description": "live: a page may read the service directly (a record)",
+                "type": [
+                  "string",
+                  "boolean"
+                ]
+              },
+              "min_zoom": {
+                "description": "live: the first zoom drawn",
+                "type": "number"
+              },
+              "max_zoom": {
+                "description": "live: the last zoom drawn",
+                "type": "number"
+              },
+              "popup": {
+                "description": "live: false turns the click off",
+                "type": "boolean"
+              },
+              "popup_fields": {
+                "description": "live: the columns a click shows",
+                "type": "array"
+              },
+              "popup_title": {
+                "description": "live: the column a click is headed by",
+                "type": "string"
+              },
+              "url_template": {
+                "description": "live tiles: the address with {z}, {x} and {y}",
+                "type": "string"
+              },
+              "source_layer": {
+                "description": "live vector tiles: the layer inside the tile",
+                "type": "string"
+              },
+              "conditions": {
+                "description": "live features: the conditions sent to the service",
+                "type": [
+                  "string",
+                  "array",
+                  "object"
+                ],
+                "x-open": "the data's own columns are the keys: {column: value or list}"
+              },
+              "product": {
+                "description": "the picture or index made of the scenes",
+                "enum": [
+                  "true-color",
+                  "false-color",
+                  "ndvi",
+                  "ndwi",
+                  "mndwi"
+                ]
+              },
+              "dates": {
+                "description": "imagery: START/END",
+                "type": [
+                  "string",
+                  "array"
+                ]
+              },
+              "cloud_max": {
+                "description": "imagery: the cloudiest scene taken, in percent",
+                "type": "number"
+              },
+              "pick": {
+                "description": "which scenes a picture is made of",
+                "enum": [
+                  "least-cloudy",
+                  "median"
+                ]
+              },
+              "scenes": {
+                "description": "imagery: how many scenes a median takes",
+                "type": "integer"
+              },
+              "stretch": {
+                "description": "imagery: the brightness range",
+                "type": "array"
+              },
+              "gamma": {
+                "description": "the brightness curve of a satellite picture: above 1 lifts its dark tones",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "route": {
+                "description": "imagery: one route of the entry",
+                "type": "string"
+              },
+              "platforms": {
+                "description": "imagery: only these satellites",
+                "type": [
+                  "array",
+                  "string"
+                ]
+              },
+              "exclude_platforms": {
+                "description": "imagery: not these satellites",
+                "type": [
+                  "array",
+                  "string"
+                ]
+              },
+              "avoid_degraded": {
+                "description": "imagery: a degraded instrument only fills what clean scenes leave",
+                "type": "boolean"
+              },
+              "fill_days": {
+                "description": "imagery: how many days past the dates a gap is filled from",
+                "type": "number"
+              },
+              "cap_mb": {
+                "description": "the largest download this layer may make, in MB",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "max_span_deg": {
+                "description": "the widest window this layer may read, in degrees",
+                "type": "number",
+                "exclusiveMinimum": 0
               }
             },
             "allOf": [
@@ -1578,7 +2030,8 @@
                   }
                 }
               }
-            ]
+            ],
+            "additionalProperties": false
           },
           "role": {
             "enum": [
@@ -1625,16 +2078,37 @@
                 "minItems": 1
               },
               "size": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "description": "the column a chart's area shows",
+                    "type": "string"
+                  },
+                  "min_mm": {
+                    "type": "number"
+                  },
+                  "max_mm": {
+                    "type": "number"
+                  }
+                },
+                "additionalProperties": false
               },
               "max_shift_mm": {
                 "type": "number",
                 "minimum": 0
               },
               "labels": {
-                "type": "object"
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "unit": {
+                "description": "the unit the fields' values are in, said in the size key's title (default: the one the fields' names share)",
+                "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           "bivariate": {
             "type": "object",
@@ -1653,7 +2127,70 @@
                     "type": "object",
                     "required": [
                       "field"
-                    ]
+                    ],
+                    "properties": {
+                      "field": {
+                        "description": "the column",
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "the axis's words",
+                        "type": "string"
+                      },
+                      "method": {
+                        "description": "how the axis is classed",
+                        "type": "string"
+                      },
+                      "breaks": {
+                        "description": "the axis's class edges",
+                        "type": "array"
+                      },
+                      "edges": {
+                        "description": "fixed class edges, the ends included",
+                        "type": "array"
+                      },
+                      "format": {
+                        "type": "object",
+                        "properties": {
+                          "decimals": {
+                            "type": "integer"
+                          },
+                          "prefix": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": "string"
+                          },
+                          "thousands": {
+                            "type": "boolean"
+                          },
+                          "compact": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "rounding": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "decimals": {
+                        "type": "integer"
+                      },
+                      "integer_data": {
+                        "type": "boolean"
+                      },
+                      "ticks": {
+                        "type": "array"
+                      },
+                      "labels": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 ]
               },
@@ -1666,7 +2203,70 @@
                     "type": "object",
                     "required": [
                       "field"
-                    ]
+                    ],
+                    "properties": {
+                      "field": {
+                        "description": "the column",
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "the axis's words",
+                        "type": "string"
+                      },
+                      "method": {
+                        "description": "how the axis is classed",
+                        "type": "string"
+                      },
+                      "breaks": {
+                        "description": "the axis's class edges",
+                        "type": "array"
+                      },
+                      "edges": {
+                        "description": "fixed class edges, the ends included",
+                        "type": "array"
+                      },
+                      "format": {
+                        "type": "object",
+                        "properties": {
+                          "decimals": {
+                            "type": "integer"
+                          },
+                          "prefix": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": "string"
+                          },
+                          "thousands": {
+                            "type": "boolean"
+                          },
+                          "compact": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "rounding": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "decimals": {
+                        "type": "integer"
+                      },
+                      "integer_data": {
+                        "type": "boolean"
+                      },
+                      "ticks": {
+                        "type": "array"
+                      },
+                      "labels": {
+                        "type": "array"
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 ]
               },
@@ -1689,7 +2289,8 @@
               "swap_colors": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           },
           "extrude": {
             "type": "object",
@@ -1904,7 +2505,8 @@
           },
           "time_field": {
             "type": "string",
-            "description": "a column of dates, years, months (2026-03), quarters (2026-Q1) or named periods; map-atlas by: time makes one map per period (M15)"
+            "description": "a column of dates, years, months (2026-03), quarters (2026-Q1) or named periods; map-atlas by: time makes one map per period (M15)",
+            "x-column": "value"
           },
           "time_order": {
             "type": "array",
@@ -1912,7 +2514,8 @@
           },
           "id_field": {
             "type": "string",
-            "description": "the layer's key column: the duplicate check (MAP-DATA-005) reads only this one. Without it every id-like column (..._id, ..._code, fips, key) is checked, which warns on columns shared by design, such as a fare zone or an agency id. A GTFS layer names its own key (route_id, shape_id, stop_id)."
+            "description": "the layer's key column: the duplicate check (MAP-DATA-005) reads only this one. Without it every id-like column (..._id, ..._code, fips, key) is checked, which warns on columns shared by design, such as a fare zone or an agency id. A GTFS layer names its own key (route_id, shape_id, stop_id).",
+            "x-column": "value"
           },
           "draw": {
             "type": "boolean",
@@ -2051,7 +2654,8 @@
                   "description": "raster_zonal: a GeoTIFF path or a library raster id; water (5.10.0): a one-band water-index GeoTIFF or an imagery library id (with dates)"
                 }
               },
-              "additionalProperties": true
+              "additionalProperties": true,
+              "x-open": "each op's own parameters: the op names them and refuses one it does not know"
             }
           },
           "hexbin": {
@@ -2131,7 +2735,11 @@
                 "minimum": 1
               },
               "extent": {
-                "description": "layer (the default) or a bbox minx miny maxx maxy in the layer's CRS"
+                "description": "layer (the default) or a bbox minx miny maxx maxy in the layer's CRS",
+                "type": [
+                  "string",
+                  "array"
+                ]
               }
             }
           },
@@ -2144,7 +2752,163 @@
             ]
           },
           "legend": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "title": {
+                "description": "the heading over the layer's key",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "label": {
+                "description": "the words beside a one-line key",
+                "type": [
+                  "string",
+                  "boolean"
+                ]
+              },
+              "note": {
+                "description": "a line under the key",
+                "type": [
+                  "string",
+                  "array"
+                ]
+              },
+              "include": {
+                "description": "false leaves the layer out of the key",
+                "type": "boolean"
+              },
+              "only": {
+                "description": "true keys the layer without drawing it",
+                "type": "boolean"
+              },
+              "counts": {
+                "description": "how many features each class holds, in the key: bars (or true), numbers, or visible (those the frame shows)",
+                "enum": [
+                  true,
+                  false,
+                  "bars",
+                  "numbers",
+                  "visible"
+                ]
+              },
+              "single": {
+                "description": "true keys a classed layer with one entry",
+                "type": "boolean"
+              },
+              "color": {
+                "description": "the brand colour of a single entry",
+                "type": "string"
+              },
+              "swatch": {
+                "description": "what a class of a line layer is keyed with: a line sample or a box",
+                "enum": [
+                  "line",
+                  "rect"
+                ]
+              },
+              "nested": {
+                "description": "a proportional layer's circles set inside one another",
+                "type": "boolean"
+              },
+              "values": {
+                "description": "the values a size key shows: round ones (nice), the data's own (exact), or a list",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "nice",
+                      "exact"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                ]
+              },
+              "size_title": {
+                "description": "the heading over the sizes of a layer keyed by colour and size",
+                "type": "string"
+              },
+              "format": {
+                "description": "how the key writes its numbers",
+                "type": "object",
+                "properties": {
+                  "decimals": {
+                    "type": "integer"
+                  },
+                  "prefix": {
+                    "type": "string"
+                  },
+                  "suffix": {
+                    "type": "string"
+                  },
+                  "thousands": {
+                    "type": "boolean"
+                  },
+                  "compact": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "unit": {
+                "description": "the unit the key writes after its numbers",
+                "type": "string"
+              },
+              "extra": {
+                "description": "more lines for the key",
+                "x-open": "lines of your own for the key, {label, color, swatch}"
+              },
+              "empty": {
+                "description": "false leaves out the line for areas with no value",
+                "type": [
+                  "boolean",
+                  "string"
+                ]
+              },
+              "empty_label": {
+                "description": "the words for areas with no value",
+                "type": "string"
+              },
+              "keep_empty": {
+                "description": "a class no feature is in keeps its line",
+                "type": "boolean"
+              },
+              "continues": {
+                "description": "the layer whose key this one goes on from",
+                "type": "string"
+              },
+              "direct": {
+                "description": "true writes the classes' names on the map in place of a key; false keeps the key",
+                "enum": [
+                  true,
+                  false
+                ]
+              },
+              "rank": {
+                "description": "the layer's place in the key, lowest first",
+                "type": "number"
+              },
+              "on": {
+                "type": "boolean",
+                "description": "false is read as include: false"
+              },
+              "small_points": {
+                "description": "false leaves out the key's row for areas too small to see, drawn as dots",
+                "type": "boolean"
+              },
+              "count": {
+                "description": "how many sizes a size key shows when its values are not given (default 3)",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8
+              }
+            },
+            "additionalProperties": false
           },
           "join": {
             "type": "object",
@@ -2159,7 +2923,48 @@
                   "string",
                   "object"
                 ],
-                "description": "a table file, or (1.3.0) {library: ENTRY_ID, params: {level, state, ...}, derive: {name: expression}}: a library values entry (an ACS table, the FCC BDC summary) fetched by its tool and cached; or (5.25.12) {path: FILE, derive: {name: expression}}: a table file with columns computed from its own"
+                "description": "a table file, or (1.3.0) {library: ENTRY_ID, params: {level, state, ...}, derive: {name: expression}}: a library values entry (an ACS table, the FCC BDC summary) fetched by its tool and cached; or (5.25.12) {path: FILE, derive: {name: expression}}: a table file with columns computed from its own",
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "library": {
+                    "description": "a library table (ref.NAME)",
+                    "type": "string"
+                  },
+                  "params": {
+                    "description": "the library table's own parameters",
+                    "type": "object",
+                    "additionalProperties": true,
+                    "x-open": "each library entry names its own parameters and refuses one it does not know"
+                  },
+                  "derive": {
+                    "description": "columns worked out from the table's own",
+                    "type": [
+                      "object",
+                      "array"
+                    ],
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "sheet": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  "provenance": {
+                    "description": "the record of the table",
+                    "x-open": "the record of the data: see a layer's provenance",
+                    "type": "object"
+                  }
+                }
               },
               "sheet": {
                 "type": "string"
@@ -2186,8 +2991,26 @@
                   "type": "string"
                 },
                 "description": "table columns read as numbers whatever their names look like (a value column called zip_rate). The planner adds the layer's value_field and the classification's denominator on its own; other code-like columns (ids, FIPS, ZIP) stay text so leading zeros survive."
+              },
+              "key": {
+                "description": "the column both sides share, in place of left and right",
+                "type": "string"
+              },
+              "provenance": {
+                "description": "the record of the table: see a layer's provenance",
+                "x-open": "the record of the data: see a layer's provenance",
+                "type": "object"
+              },
+              "engine": {
+                "description": "what reads a CSV table: auto (DuckDB above 200,000 rows where it is installed), pandas or duckdb",
+                "enum": [
+                  "auto",
+                  "pandas",
+                  "duckdb"
+                ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           "privacy": {
             "type": "object",
@@ -2209,7 +3032,8 @@
               "seed": {
                 "type": "integer"
               }
-            }
+            },
+            "additionalProperties": false
           },
           "alignment_check": {
             "type": "boolean",
@@ -2229,14 +3053,16 @@
               },
               "radius_field": {
                 "type": "string",
-                "description": "a column with each sector's drawing radius in metres (0.25.0); radius_m is used where it is empty"
+                "description": "a column with each sector's drawing radius in metres (0.25.0); radius_m is used where it is empty",
+                "x-column": "value"
               },
               "radius_m": {
                 "type": "number",
                 "minimum": 50,
                 "maximum": 50000
               }
-            }
+            },
+            "additionalProperties": false
           },
           "highlight": {
             "oneOf": [
@@ -2395,7 +3221,8 @@
                     "type": "boolean",
                     "description": "5.23.0: the filter may keep no feature (a schematic's interchanges where no two lines meet); the layer is then drawn empty"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "array",
@@ -2452,7 +3279,8 @@
                       "type": "boolean",
                       "description": "5.23.0: the filter may keep no feature (a schematic's interchanges where no two lines meet); the layer is then drawn empty"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 }
               }
             ]
@@ -2488,7 +3316,48 @@
             "type": "object",
             "properties": {
               "method": {
-                "type": "string"
+                "description": "how the classes are cut (auto: from the data)",
+                "enum": [
+                  "auto",
+                  "quantile",
+                  "equal_interval",
+                  "pretty",
+                  "geometric",
+                  "jenks",
+                  "std_dev",
+                  "log",
+                  "head_tail",
+                  "manual",
+                  "categorical",
+                  "discrete",
+                  "equal",
+                  "natural_breaks",
+                  "natural",
+                  "stddev",
+                  "sd",
+                  "quantiles",
+                  "fisher_jenks",
+                  "unique",
+                  "categories",
+                  "equal_count",
+                  "equal_counts",
+                  "equal_frequency",
+                  "count",
+                  "nice",
+                  "rounded",
+                  "round",
+                  "even",
+                  "even_interval",
+                  "geometric_interval",
+                  "geo",
+                  "log10",
+                  "logarithmic",
+                  "log_scale",
+                  "headtail",
+                  "head-tail",
+                  "head_tail_breaks",
+                  "ht"
+                ]
               },
               "reverse": {
                 "type": "boolean",
@@ -2514,7 +3383,8 @@
                     "classes": {
                       "type": "array"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 }
               },
               "keep_absent": {
@@ -2527,7 +3397,8 @@
               },
               "denominator": {
                 "type": "string",
-                "description": "a column the value_field is divided by (a rate), feature by feature (5.20.2: applied; before, only read as a number); a missing or zero denominator is no data"
+                "description": "a column the value_field is divided by (a rate), feature by feature (5.20.2: applied; before, only read as a number); a missing or zero denominator is no data",
+                "x-column": "value"
               },
               "per": {
                 "type": "number",
@@ -2567,45 +3438,178 @@
                 "description": "5.12.0: which end of ordered categories is strongest (default last: the far end of a time-to map)"
               },
               "exception": {
-                "description": "5.12.0: the ordered category drawn in the brand's danger colour, beyond the ramp (a category, or true for the last)"
+                "description": "5.12.0: the ordered category drawn in the brand's danger colour, beyond the ramp (a category, or true for the last)",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
               },
               "classes": {
-                "description": "how many classes (auto: five from 15 areas, four from 8, three below)"
+                "description": "how many classes (auto: five from 15 areas, four from 8, three below)",
+                "type": [
+                  "integer",
+                  "string"
+                ]
               },
               "breaks": {
-                "description": "manual class edges"
+                "description": "manual class edges",
+                "type": [
+                  "array",
+                  "string"
+                ]
               },
               "rounding": {
-                "description": "nice (default) | none | a number"
+                "description": "how the class limits are rounded: nice (the default), none, or the step",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "nice",
+                      "none"
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                ]
               },
               "colors": {
-                "description": "one colour per class (null keeps the ramp's colour)"
+                "description": "one colour per class (null keeps the ramp's colour)",
+                "type": [
+                  "array",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
               },
               "labels": {
-                "description": "one label per class"
+                "description": "one label per class",
+                "type": [
+                  "array",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
               },
               "order": {
-                "description": "categorical: the categories in order (numbered names of one pattern, District 1 to District 9, are listed by number when no order is given)"
+                "description": "categorical: the categories in order (numbered names of one pattern, District 1 to District 9, are listed by number when no order is given)",
+                "type": "array"
               },
               "max_categories": {
-                "description": "categorical: the most categories before the rest are one class Other (default 8, the categorical palette; more draws the extra categories in the brand's status and ramp colours)"
+                "description": "categorical: the most categories before the rest are one class Other (default 8, the categorical palette; more draws the extra categories in the brand's status and ramp colours)",
+                "type": "integer"
               },
               "patterns": {
-                "description": "auto | true | false: hatch the classes (auto: when colour alone fails the colour-vision check)"
+                "description": "auto | true | false: hatch the classes (auto: when colour alone fails the colour-vision check)",
+                "type": [
+                  "array",
+                  "string",
+                  "boolean",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
               },
               "background": {
-                "description": "categorical: the categories drawn as background"
+                "description": "categorical: the categories drawn as background",
+                "type": "array"
               },
               "shapes": {
-                "description": "one point shape per class"
+                "description": "one point shape per class",
+                "type": [
+                  "array",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
               },
               "edges": {
-                "description": "fixed class edges, used as given (an atlas hands every page the same edges, MAP-CART-014)"
+                "description": "fixed class edges, used as given (an atlas hands every page the same edges, MAP-CART-014)",
+                "type": "array"
               },
               "field": {
-                "description": "the field the classes are read from when it is not the layer's value_field"
+                "description": "the field the classes are read from when it is not the layer's value_field",
+                "type": "string"
+              },
+              "why": {
+                "description": "why this classing was chosen, for the record",
+                "type": "string"
+              },
+              "decimals": {
+                "description": "the decimals the edges are written with (an atlas's shared edges)",
+                "type": "integer"
+              },
+              "integer_data": {
+                "description": "whether the values are whole numbers (an atlas's shared edges)",
+                "type": "boolean"
+              },
+              "class_shapes": {
+                "description": "one shape per class (shapes is the same)",
+                "type": [
+                  "array",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "format": {
+                "description": "how the class edges are written, before legend.format",
+                "type": "object",
+                "properties": {
+                  "decimals": {
+                    "type": "integer"
+                  },
+                  "prefix": {
+                    "type": "string"
+                  },
+                  "suffix": {
+                    "type": "string"
+                  },
+                  "thousands": {
+                    "type": "boolean"
+                  },
+                  "compact": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "label_style": {
+                "description": "class labels as whole numbers (1 to 5, 6 to 10) or as a continuous range; auto reads the data",
+                "enum": [
+                  "auto",
+                  "integer",
+                  "continuous"
+                ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           "dem": {
             "type": "string",
@@ -2662,7 +3666,18 @@
                 "description": "5.15.0: the classes exactly as given, never trimmed to the values in the window (a camera tour's renders keep the print map's classes)"
               },
               "labels": {
-                "description": "class labels (a list, one per class) or, for ramp categorical, a mapping value -> label"
+                "description": "class labels (a list, one per class) or, for ramp categorical, a mapping value -> label",
+                "type": [
+                  "object",
+                  "array"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
               },
               "opacity": {
                 "oneOf": [
@@ -2860,6 +3875,19 @@
                   }
                 ],
                 "description": "vertical exaggeration; auto by scale (local 1.5, metro 2, regional 3)"
+              },
+              "bathymetry": {
+                "description": "the sea floor too: true where the elevation model has it, gebco for the GEBCO grid under the water",
+                "oneOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "enum": [
+                      "gebco"
+                    ]
+                  }
+                ]
               }
             }
           },
@@ -2921,52 +3949,394 @@
             }
           },
           "qa": {
-            "description": "checks the layer asks for: territories (MAP-DATA-012)"
+            "type": "object",
+            "additionalProperties": false,
+            "description": "checks the layer asks for",
+            "properties": {
+              "territories": {
+                "description": "true: the layer's areas are service territories; overlaps, gaps and sparse ones are looked for (MAP-DATA-012)",
+                "type": "boolean"
+              },
+              "name_field": {
+                "description": "the column with each territory's name",
+                "type": "string",
+                "x-column": "value"
+              },
+              "density_field": {
+                "description": "the column with what is served, customers or people, to find a territory far sparser than the others",
+                "type": "string",
+                "x-column": "value"
+              }
+            }
           },
           "symbol": {
-            "description": "how the layer is drawn: color, fill, stroke, stroke_width (points), width (mm), size (points), opacity, shape, dash, casing, graduated"
+            "description": "how the layer is drawn: color, fill, stroke, width and stroke_width (points, or a string with its unit), size (points), opacity, shape, dash, casing, graduated",
+            "type": "object",
+            "properties": {
+              "color": {
+                "description": "the ink of a line or a point: a brand token (@brand.categorical.2) or a word of the brand",
+                "type": [
+                  "string",
+                  "array"
+                ]
+              },
+              "fill": {
+                "description": "the fill of an area or a point; none for an outline",
+                "type": "string",
+                "x-words": [
+                  "none"
+                ]
+              },
+              "stroke": {
+                "description": "the edge of an area or a point",
+                "type": "string",
+                "x-words": [
+                  "none"
+                ]
+              },
+              "stroke_width": {
+                "description": "the edge's width in points (0: none), or a string with its unit (\"0.35 mm\")",
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "stroke_opacity": {
+                "description": "the edge's own strength, 0 to 1",
+                "type": "number"
+              },
+              "width": {
+                "description": "a line's width in points (1 pt is 0.35 mm), a string with its unit (\"0.35 mm\"), or auto; on an outline, its edge",
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "widths_mm": {
+                "description": "one width in mm per class of a classed line layer",
+                "type": "array"
+              },
+              "sizes": {
+                "description": "one size in points per class of a classed point layer",
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "graduated": {
+                "description": "a classed layer drawn by size: a line's classes by width (widths_mm), a point layer's by size (sizes)",
+                "type": "boolean"
+              },
+              "size": {
+                "description": "a point's size in points, or a string with its unit (\"1.6 mm\")",
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "size_mm": {
+                "description": "a point's size in mm",
+                "type": "number"
+              },
+              "max_size": {
+                "description": "the largest symbol of a proportional layer, in points",
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "scale_with": {
+                "description": "another proportional layer whose size scale this one shares",
+                "type": "string"
+              },
+              "shape": {
+                "description": "a point's shape (circle, square, triangle, arrow, an icon of the library, none)",
+                "type": "string",
+                "x-words": [
+                  "none"
+                ]
+              },
+              "class_shapes": {
+                "description": "one shape per class of a classed point layer",
+                "type": [
+                  "array",
+                  "object"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "rotate_field": {
+                "description": "a column with each symbol's bearing in degrees",
+                "type": "string",
+                "x-column": "value"
+              },
+              "length_field": {
+                "description": "a column an arrow's length follows",
+                "type": "string",
+                "x-column": "value"
+              },
+              "unit": {
+                "description": "the unit of an arrow layer's length, for its key",
+                "type": "string"
+              },
+              "points": {
+                "description": "how an area layer drawn as points sets them",
+                "enum": [
+                  "to",
+                  "from"
+                ]
+              },
+              "opacity": {
+                "description": "the layer's strength, 0 to 1",
+                "type": "number"
+              },
+              "dash": {
+                "description": "a line's or an edge's dash: a pattern in mm, a name, or true",
+                "type": [
+                  "string",
+                  "boolean",
+                  "array"
+                ]
+              },
+              "casing": {
+                "description": "a line's casing",
+                "type": "boolean"
+              },
+              "parallel": {
+                "description": "transit lines that share a track are drawn side by side",
+                "type": "boolean"
+              },
+              "parallel_gap": {
+                "description": "the gap between lines drawn side by side, in mm",
+                "type": "number",
+                "minimum": 0
+              },
+              "parallel_tolerance": {
+                "description": "how far apart two lines may run and still share a track, in metres",
+                "type": "number",
+                "minimum": 0
+              },
+              "min_length_mm": {
+                "description": "a line shorter than this on the sheet is marked with a dot that long",
+                "type": "number"
+              },
+              "nodes": {
+                "description": "the dots at the ends of a network's lines; false for none",
+                "type": "boolean"
+              },
+              "hatch": {
+                "description": "false keeps an area solid under a pack that hatches",
+                "type": "boolean"
+              },
+              "pattern": {
+                "description": "a hatch pattern for the areas",
+                "enum": [
+                  "none",
+                  "hatch",
+                  "hatch_dense",
+                  "back_hatch",
+                  "cross",
+                  "horizontal",
+                  "vertical",
+                  "dots"
+                ]
+              },
+              "small_points": {
+                "description": "how areas too small to see are marked",
+                "type": "boolean"
+              },
+              "thin": {
+                "description": "points too close to tell apart are thinned",
+                "type": "boolean"
+              },
+              "stack": {
+                "description": "symbols on one spot are stacked",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "auto",
+                      "key",
+                      "shuffle"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
+              "seed": {
+                "description": "the seed of a random placement",
+                "type": "integer"
+              },
+              "minzoom": {
+                "description": "a web page draws the layer from this zoom on",
+                "type": "number"
+              },
+              "background": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "the classes drawn first, under the others"
+              },
+              "index_stroke": {
+                "description": "the colour of the heavier index contours",
+                "type": "string"
+              },
+              "index_w_mm": {
+                "description": "the width of the index contours in mm",
+                "type": "number",
+                "minimum": 0
+              },
+              "interval": {
+                "description": "the contour interval in metres, said in the map's description",
+                "type": "number"
+              },
+              "labels": {
+                "description": "false: contours without their heights",
+                "type": "boolean"
+              },
+              "length": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "an arrow's length on the sheet",
+                "properties": {
+                  "min_mm": {
+                    "description": "the shortest arrow",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max_mm": {
+                    "description": "the longest arrow",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
           },
           "value_field": {
-            "description": "the field the classes, the sizes or the colours are read from"
+            "description": "the field the classes, the sizes or the colours are read from",
+            "type": "string"
           },
           "title": {
-            "description": "the layer's name in the legend and the page's layer list"
+            "description": "the layer's name in the legend and the page's layer list",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "provenance": {
-            "description": "the layer's record: source, license, vintage, notes (a library layer needs none: the entry supplies it)"
+            "description": "the layer's record: source, license, vintage, notes (a library layer needs none: the entry supplies it)",
+            "additionalProperties": true,
+            "x-open": "a record of where the data came from: it is carried, checked by provenance.schema.json and printed, and no part of it is a setting"
           },
           "palette": {
-            "description": "{name: brand_sequential | brand_diverging | brand_categorical | brand_neutral, anchor, reverse} or one of the names"
+            "description": "{name: brand_sequential | brand_diverging | brand_categorical | brand_neutral, anchor, reverse} or one of the names",
+            "properties": {
+              "name": {
+                "description": "brand_sequential, brand_diverging, brand_categorical, brand_neutral or a palette of your own",
+                "type": "string"
+              },
+              "anchor": {
+                "description": "a brand token the ramp is built on",
+                "type": "string"
+              },
+              "reverse": {
+                "description": "the ramp the other way round",
+                "type": "boolean"
+              },
+              "colors": {
+                "description": "one colour per class",
+                "type": "array"
+              }
+            },
+            "additionalProperties": false,
+            "type": [
+              "object",
+              "string"
+            ]
           },
           "popup": {
-            "description": "a web page's popup for the layer: false for none, or {title: a column, fields: [columns, or {field, label}], labels: {column: words}}"
+            "description": "a web page's popup for the layer: false for none, or {title: a column, fields: [columns, or {field, label}], labels: {column: words}}",
+            "type": [
+              "object",
+              "boolean",
+              "array"
+            ],
+            "properties": {
+              "title": {
+                "description": "the column a popup is headed by, or a template of {column}s",
+                "type": "string"
+              },
+              "fields": {
+                "description": "the columns shown, or {field, label}",
+                "type": "array"
+              },
+              "labels": {
+                "description": "{column: the words shown for it}",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
           },
           "popup_fields": {
-            "description": "the fields a web page's popup shows"
-          },
-          "queryable": {
-            "description": "false: a web page's layer opens no popup"
+            "description": "the fields a web page's popup shows",
+            "type": "array",
+            "x-column": "value"
           },
           "visible": {
-            "description": "false: a web page's layer starts switched off"
-          },
-          "layout": {
-            "description": "the layer's own layout hints"
+            "description": "false: a web page's layer starts switched off",
+            "type": "boolean"
           },
           "home_addresses_reviewed": {
-            "description": "true: the person has confirmed the points are not private homes (geocode-addresses)"
+            "description": "true: the person has confirmed the points are not private homes (geocode-addresses)",
+            "type": [
+              "string",
+              "boolean"
+            ]
           },
           "texture": {
-            "description": "3.4.0: true: the layer is drawn as a texture on purpose"
+            "description": "3.4.0: true: the layer is drawn as a texture on purpose",
+            "type": [
+              "boolean",
+              "object"
+            ],
+            "properties": {
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           },
           "certainty": {
-            "description": "5.5.0 (Q-04): observed | modelled | reconstructed (a reconstructed line is drawn dashed)"
+            "description": "5.5.0 (Q-04): how sure the layer is (a reconstructed line is drawn dashed)",
+            "enum": [
+              "observed",
+              "modelled",
+              "reconstructed"
+            ]
           },
           "certainty_note": {
-            "description": "5.5.0: the words of the certainty line in the source note"
+            "description": "5.5.0: the words of the certainty line in the source note",
+            "type": "string"
           },
           "why": {
-            "description": "5.20.0 (audit A5): the reason a layer sets a data default"
+            "description": "5.20.0 (audit A5): the reason a layer sets a data default",
+            "type": "string"
           },
           "over": {
             "enum": [
@@ -3003,6 +4373,45 @@
               }
             },
             "description": "5.25.14: a web page's layer shows only between these page zooms (min inclusive, max exclusive): an aggregate that hands over to its features as the reader zooms in (hexagons to footprints). Print ignores it"
+          },
+          "fill_under": {
+            "description": "the id of the isolines this light fill lies under; written by the isolines type",
+            "type": "string"
+          },
+          "foreign_keys": {
+            "description": "columns that hold another layer's key, so repeated values in them are meant",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-column": "value"
+          },
+          "named_class": {
+            "description": "false: the class of lines the message names is not drawn wider than the others",
+            "type": "boolean"
+          },
+          "zones": {
+            "description": "false: a dasymetric map does not draw the outlines of the zones its counts came from",
+            "type": "boolean"
+          },
+          "bands": {
+            "description": "false: isolines without the light fill of their bands",
+            "type": "boolean"
+          },
+          "samples": {
+            "description": "false: an interpolated surface does not draw the points it was read from",
+            "type": "boolean"
+          },
+          "glow": {
+            "description": "false: this layer stays plain on a map that glows",
+            "type": "boolean"
+          },
+          "override": {
+            "description": "why a cartographic rule may be broken here, by the rule's id (MAP-CART-001: the reason, 12 letters or more); the finding is then a note",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "allOf": [
@@ -3081,13 +4490,155 @@
               ]
             }
           }
-        ]
+        ],
+        "additionalProperties": false,
+        "patternProperties": {
+          "^_": {}
+        }
       }
     },
     "labels": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "required": [
+          "layer"
+        ],
+        "properties": {
+          "layer": {
+            "description": "the layer whose features are named",
+            "type": "string"
+          },
+          "field": {
+            "description": "the column with the names",
+            "type": "string"
+          },
+          "where": {
+            "description": "which features are named: {column: value or list}, or a condition",
+            "type": [
+              "object",
+              "string",
+              "array"
+            ],
+            "x-open": "the data's own columns are the keys: {column: value or list}"
+          },
+          "size": {
+            "description": "the size in points",
+            "type": "number"
+          },
+          "max_size": {
+            "description": "the largest size of a name that fills its area",
+            "type": "number"
+          },
+          "size_by": {
+            "description": "a column the size follows",
+            "type": "string",
+            "x-column": "value"
+          },
+          "fit": {
+            "description": "area: each name fills its area",
+            "enum": [
+              "area"
+            ]
+          },
+          "halo": {
+            "description": "the halo behind the names",
+            "type": [
+              "boolean",
+              "string",
+              "number"
+            ]
+          },
+          "priority_field": {
+            "description": "a column that says which names are placed first",
+            "type": "string",
+            "x-column": "value"
+          },
+          "min_zoom_area_km2": {
+            "description": "areas smaller than this are not named",
+            "type": "number"
+          },
+          "once_per_name": {
+            "description": "a name is written once per layer",
+            "type": "boolean"
+          },
+          "leaders": {
+            "description": "leader lines from a name set off its point",
+            "type": "boolean"
+          },
+          "stack": {
+            "description": "names of a dense cluster are stacked beside it",
+            "type": "boolean"
+          },
+          "abbreviate": {
+            "description": "false keeps street words whole",
+            "type": "boolean"
+          },
+          "merge": {
+            "description": "parts with one name are named once",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "whether the sizes are keyed",
+            "type": "boolean"
+          },
+          "key_title": {
+            "description": "the heading of that key",
+            "type": "string"
+          },
+          "key_sample": {
+            "description": "the word that key is set in",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "the strength of the names",
+            "type": "number"
+          },
+          "weight": {
+            "description": "the weight of the names: light, regular, medium, semibold, bold, or 300 to 700 (a web page has regular and semibold)",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "color": {
+            "description": "the ink of the names, a brand token or a colour",
+            "type": "string"
+          },
+          "decimals": {
+            "description": "the decimals of a number written as a label",
+            "type": "integer"
+          },
+          "peaks": {
+            "description": "the names are summits, set by height; auto reads the data",
+            "enum": [
+              true,
+              false,
+              "auto"
+            ]
+          },
+          "elevation_field": {
+            "description": "the column with a peak's height",
+            "type": "string",
+            "x-column": "value"
+          },
+          "cluster_mm": {
+            "description": "how near two peaks are one cluster",
+            "type": "number"
+          },
+          "direct": {
+            "description": "the class names written on the map in place of the key",
+            "type": [
+              "boolean",
+              "string"
+            ]
+          },
+          "minzoom": {
+            "description": "a web page names them from this zoom on",
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "names": {
@@ -3181,7 +4732,7 @@
         },
         "add": {
           "type": "array",
-          "description": "5.25.17: names the bundled gazetteer lacks, each at its place: {text: Cooper River, at: [-79.922, 32.780], kind: water} (kind area: a district or an island, upright). Drawn on a historical map too",
+          "description": "5.25.17: names the bundled gazetteer lacks, each at its place: {text: Cooper River, at: [-79.922, 32.780], kind: water} (kind area or place, the default unless the name says River, Lake or Bay: a district, a square, a hill, upright; kind water: a river or a bay, leaning in the water ink; town, city or village: with its dot). Drawn on a historical map too",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -3205,8 +4756,13 @@
               "kind": {
                 "enum": [
                   "water",
-                  "area"
-                ]
+                  "area",
+                  "place",
+                  "town",
+                  "city",
+                  "village"
+                ],
+                "description": "water: in the water's ink, slanted; area or place: a district, a square or an island, upright, as written; town, city or village: with a dot, in the type of the map's own towns"
               }
             }
           }
@@ -3432,7 +4988,9 @@
         },
         "provenance": {
           "type": "object",
-          "description": "1.2.0: when source is a DEM file, how it is credited: {publisher ({name, product} or a name), product, source, license, attribution}; without it the note reads 'DEM supplied by the person (file name)'"
+          "description": "1.2.0: when source is a DEM file, how it is credited: {publisher ({name, product} or a name), product, source, license, attribution}; without it the note reads 'DEM supplied by the person (file name)'",
+          "additionalProperties": true,
+          "x-open": "the same record as a layer's provenance"
         },
         "contours": {
           "type": "object",
@@ -3477,26 +5035,11 @@
     },
     "elements": {
       "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "on": {
-            "oneOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "const": "auto"
-              }
-            ]
-          }
-        },
-        "description": "An element block. A block given without on (units, position only) keeps the element's own default (5.5.0)."
-      },
+      "additionalProperties": false,
       "properties": {
         "title": {
           "type": "object",
-          "description": "5.24.0: the title block: the title, the subtitle and the tagline. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the title block: the title, the subtitle and the tagline.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3511,22 +5054,97 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "text": {},
-            "subtitle": {},
-            "tagline": {},
-            "supplied": {},
-            "placement": {},
-            "box": {},
-            "halo": {},
-            "frame_label": {},
-            "max_width_pct": {},
-            "scale": {},
-            "subtitle_style": {}
-          }
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subtitle": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tagline": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "supplied": {
+              "type": [
+                "boolean",
+                "array"
+              ]
+            },
+            "placement": {
+              "description": "in the map, or in a band above it",
+              "enum": [
+                "in-map",
+                "outside"
+              ]
+            },
+            "box": {
+              "description": "the box round the title",
+              "enum": [
+                "plain",
+                "cartouche",
+                "title-block"
+              ]
+            },
+            "halo": {
+              "description": "the ground under the title: glow (a soft cloud of the page colour), crisp, thin or none",
+              "enum": [
+                "glow",
+                "crisp",
+                "thin",
+                "none"
+              ]
+            },
+            "frame_label": {
+              "type": [
+                "string",
+                "number",
+                "null"
+              ]
+            },
+            "max_width_pct": {
+              "type": "number",
+              "minimum": 0
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0
+            },
+            "subtitle_style": {
+              "description": "italic draws the subtitle slanted",
+              "enum": [
+                "normal",
+                "italic"
+              ]
+            },
+            "revision": {
+              "description": "the revision letter in a drawing's title block (box: title-block); A when not given",
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "frame_label_reserve": {
+              "description": "the longest frame label of a series, so its title keeps one size; written by the atlas and the video",
+              "type": [
+                "string",
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "legend": {
           "type": "object",
-          "description": "5.24.0: the key. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the key.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3541,17 +5159,54 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "columns": {},
-            "counts": {},
-            "frame": {},
-            "title": {},
-            "direct": {},
-            "units": {}
-          }
+            "columns": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "counts": {
+              "description": "how many features each class holds, in the key: bars (or true), numbers, or visible (those the frame shows)",
+              "enum": [
+                true,
+                false,
+                "bars",
+                "numbers",
+                "visible"
+              ]
+            },
+            "frame": {
+              "description": "the box round the key: true or plain, false for none, a double rule or a cartouche",
+              "enum": [
+                true,
+                false,
+                "plain",
+                "ruled",
+                "cartouche"
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "boolean"
+              ]
+            },
+            "direct": {
+              "enum": [
+                true,
+                false,
+                "auto"
+              ]
+            },
+            "units": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "north_arrow": {
           "type": "object",
-          "description": "5.24.0: the north arrow. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the north arrow.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3566,14 +5221,28 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "size": {},
-            "style": {},
-            "points": {}
-          }
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "style": {
+              "type": "string"
+            },
+            "points": {
+              "type": "integer"
+            },
+            "rotation": {
+              "description": "degrees added to true north, for a frame turned on the sheet",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
         },
         "scale_bar": {
           "type": "object",
-          "description": "5.24.0: the scale bar. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the scale bar.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3588,15 +5257,45 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "style": {},
-            "units": {},
-            "true_at": {},
-            "segments": {}
-          }
+            "style": {
+              "description": "how the bar is drawn",
+              "enum": [
+                "alternating",
+                "line",
+                "ticks",
+                "ladder"
+              ]
+            },
+            "units": {
+              "description": "auto: the units of the country under the map",
+              "enum": [
+                "auto",
+                "mi",
+                "km",
+                "m",
+                "nmi",
+                "both"
+              ]
+            },
+            "true_at": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "segments": {
+              "type": "integer"
+            },
+            "ratio": {
+              "description": "the scale written as a ratio (1:50,000) under the bar",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "graticule": {
           "type": "object",
-          "description": "5.24.0: the lines of latitude and longitude. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the lines of latitude and longitude.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3611,14 +5310,27 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "labels": {},
-            "style": {},
-            "interval": {}
-          }
+            "labels": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "style": {
+              "type": "string"
+            },
+            "interval": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "neatline": {
           "type": "object",
-          "description": "5.24.0: the line round the sheet. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the line round the sheet.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3632,12 +5344,17 @@
             },
             "position": {
               "$ref": "#/$defs/corner"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": 0
             }
-          }
+          },
+          "additionalProperties": false
         },
         "inset_map": {
           "type": "object",
-          "description": "5.24.0: the locator. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the locator.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3652,11 +5369,48 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "extent": {},
-            "highlight": {},
-            "max_zoom_out": {},
-            "names": {},
-            "place": {},
+            "extent": {
+              "type": [
+                "string",
+                "array"
+              ]
+            },
+            "highlight": {
+              "type": [
+                "object",
+                "string"
+              ],
+              "description": "how the main map's window is marked on the locator",
+              "properties": {
+                "style": {
+                  "enum": [
+                    "box",
+                    "fill",
+                    "corners",
+                    "none"
+                  ]
+                },
+                "color": {
+                  "description": "a brand token",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "max_zoom_out": {
+              "type": "number",
+              "minimum": 0
+            },
+            "names": {
+              "type": [
+                "boolean",
+                "string",
+                "array"
+              ]
+            },
+            "place": {
+              "type": "string"
+            },
             "relief": {
               "description": "5.25.15: Natural Earth's 50m relief picture under the locator's outlines, cut to the land: shaded (tinted with the brand's land colour; true is shaded) or hypsometric (Natural Earth's own colours)",
               "enum": [
@@ -3665,12 +5419,33 @@
                 "shaded",
                 "hypsometric"
               ]
+            },
+            "rect_mm": {
+              "description": "the box itself, in mm on the sheet",
+              "type": "array"
+            },
+            "match_north": {
+              "description": "false draws the locator in its own projection, its north not the main map's",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "false keeps max_zoom_out where it would show less than half of the state the map is in",
+              "type": "boolean"
+            },
+            "state_outline": {
+              "description": "false leaves out the outline of the state or region that holds the map",
+              "type": "boolean"
+            },
+            "zoom_out_regional": {
+              "description": "false hides the locator of a map of several states where the box would fill it; by default it zooms out until the box is small enough",
+              "type": "boolean"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "logo": {
           "type": "object",
-          "description": "5.24.0: the brand's logo. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the brand's logo.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3685,12 +5460,19 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "variant": {}
-          }
+            "variant": {
+              "description": "the lockup drawn: the brand pack's own, or its secondary one",
+              "enum": [
+                "primary",
+                "secondary"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "source_note": {
           "type": "object",
-          "description": "5.24.0: the source lines under the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the source lines under the map.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3705,17 +5487,35 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "style": {},
-            "reason": {},
-            "also_layers": {},
-            "also_entries": {},
-            "room_mm": {},
-            "label": {}
+            "style": {
+              "description": "one line with each organization once, or a line per kind",
+              "enum": [
+                "consolidated",
+                "detailed"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "room_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "label": {
+              "type": [
+                "string",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "patternProperties": {
+            "^_": {}
           }
         },
         "attribution": {
           "type": "object",
-          "description": "5.24.0: the credits a licence asks for. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the credits a licence asks for.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3730,11 +5530,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "date_stamp": {
           "type": "object",
-          "description": "5.24.0: the date of production and the data's date. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the date of production and the data's date.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3749,13 +5550,25 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "data_as_of": {},
-            "text": {}
-          }
+            "data_as_of": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "text": {
+              "type": [
+                "string",
+                "array"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "crs_note": {
           "type": "object",
-          "description": "5.24.0: the projection line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the projection line.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3770,11 +5583,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "disclaimer": {
           "type": "object",
-          "description": "5.24.0: a disclaimer line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: a disclaimer line.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3789,18 +5603,36 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "text": {}
-          }
+            "text": {
+              "type": [
+                "string",
+                "array"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "keep_clear": {
           "type": "object",
           "additionalProperties": false,
           "description": "5.25.17: boxes on the sheet, in millimetres [left, top, right, bottom], where the base map places no name (a video writes the boxes of its counter and captions here)",
-          "properties": {"rects_mm": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}
+          "properties": {
+            "rects_mm": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
         },
         "confidentiality_banner": {
           "type": "object",
-          "description": "5.24.0: the confidentiality banner. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the confidentiality banner.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3815,12 +5647,18 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "text": {}
-          }
+            "text": {
+              "type": [
+                "string",
+                "array"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "trademark_line": {
           "type": "object",
-          "description": "5.24.0: a trademark line. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: a trademark line.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3835,12 +5673,18 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "text": {}
-          }
+            "text": {
+              "type": [
+                "string",
+                "array"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "callouts": {
           "type": "object",
-          "description": "5.24.0: notes with a figure, pointing at a place. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: notes with a figure, pointing at a place.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3855,13 +5699,19 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "items": {},
-            "weight": {}
-          }
+            "items": {
+              "type": "array"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
         },
         "figures": {
           "type": "object",
-          "description": "5.24.0: SVG pictures drawn into the map frame. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: SVG pictures drawn into the map frame.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3876,12 +5726,15 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "items": {}
-          }
+            "items": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": false
         },
         "section": {
           "type": "object",
-          "description": "5.24.0: a terrain cross-section box. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: a terrain cross-section box.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3896,28 +5749,147 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "line": {},
-            "dem": {},
-            "sun": {},
-            "labels": {},
-            "ends": {},
-            "title": {},
-            "w_mm": {},
-            "rect_mm": {},
-            "from": {},
-            "exaggeration": {},
-            "vertex_names": {},
-            "high_point": {},
-            "high_name": {},
-            "straight": {},
+            "line": {
+              "type": [
+                "array",
+                "object"
+              ],
+              "properties": {
+                "layer": {
+                  "type": "string"
+                },
+                "straight": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "dem": {
+              "type": "string"
+            },
+            "sun": {
+              "type": [
+                "string",
+                "object",
+                "boolean"
+              ],
+              "properties": {
+                "azimuth": {
+                  "type": "number"
+                },
+                "altitude": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            "labels": {
+              "type": "array",
+              "description": "names along the cut",
+              "items": {
+                "type": "object",
+                "required": [
+                  "at"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "array"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "ends": {
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            },
+            "w_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "rect_mm": {
+              "type": "array"
+            },
+            "from": {
+              "type": "string",
+              "enum": [
+                "page",
+                "frame"
+              ]
+            },
+            "exaggeration": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "vertex_names": {
+              "type": [
+                "array",
+                "boolean"
+              ]
+            },
+            "high_point": {
+              "type": "boolean"
+            },
+            "high_name": {
+              "type": [
+                "string",
+                "boolean"
+              ]
+            },
+            "straight": {
+              "type": "boolean"
+            },
             "los": {
-              "description": "5.25.2: the link's ray and first Fresnel zone over the ground: auto (from a line_of_sight link's fields), false, or {h_a_m, h_b_m, freq_ghz, k}"
+              "description": "5.25.2: the link's ray and first Fresnel zone over the ground: auto (from a line_of_sight link's fields), false, or {h_a_m, h_b_m, freq_ghz, k}",
+              "type": [
+                "boolean",
+                "string",
+                "object"
+              ],
+              "properties": {
+                "h_a_m": {
+                  "type": "number"
+                },
+                "h_b_m": {
+                  "type": "number"
+                },
+                "freq_ghz": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            "low_point": {
+              "description": "false leaves out the mark on the lowest point of the cut",
+              "type": "boolean"
+            },
+            "low_name": {
+              "description": "the lowest point's name",
+              "type": [
+                "string",
+                "boolean"
+              ]
+            },
+            "subtitle": {
+              "description": "the line under the title, in place of the vertical scale and the sun",
+              "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "marks": {
           "type": "object",
-          "description": "5.24.0: rings, arrows and brackets. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: rings, arrows and brackets.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3932,12 +5904,18 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "items": {}
-          }
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/mark"
+              }
+            }
+          },
+          "additionalProperties": false
         },
         "detail": {
           "type": "object",
-          "description": "5.24.0: a detail inset: the same layers drawn closer in a corner. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: a detail inset: the same layers drawn closer in a corner.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3952,24 +5930,83 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "layer": {},
-            "where": {},
-            "bbox": {},
-            "subject": {},
-            "title": {},
-            "w_mm": {},
-            "pad": {},
-            "layers": {},
-            "opacity": {},
-            "basemap": {},
-            "width": {},
-            "window_name": {},
-            "outline": {}
-          }
+            "layer": {
+              "type": "string"
+            },
+            "where": {
+              "type": [
+                "object",
+                "string"
+              ],
+              "x-open": "the data's own columns are the keys: {column: value or list}"
+            },
+            "bbox": {
+              "type": "array"
+            },
+            "subject": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "w_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pad": {
+              "type": "number",
+              "minimum": 0
+            },
+            "layers": {
+              "type": "array"
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0
+            },
+            "basemap": {
+              "anyOf": [
+                {
+                  "$ref": "#/properties/basemap"
+                },
+                {
+                  "type": [
+                    "string",
+                    "boolean"
+                  ]
+                }
+              ]
+            },
+            "width": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "window_name": {
+              "type": "boolean"
+            },
+            "outline": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "aspect": {
+              "description": "the box's height as a share of its width",
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 3
+            }
+          },
+          "additionalProperties": false
         },
         "data_table": {
           "type": "object",
-          "description": "5.24.0: a top-N table or bar chart on the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: a top-N table or bar chart on the map.",
           "properties": {
             "on": {
               "oneOf": [
@@ -3984,17 +6021,80 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "layer": {},
-            "value_field": {},
-            "label_field": {},
-            "kind": {},
-            "top": {},
-            "title": {}
-          }
+            "layer": {
+              "type": "string"
+            },
+            "value_field": {
+              "type": "string"
+            },
+            "label_field": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "top": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "order": {
+              "description": "the rows from the largest value down (desc, the default) or from the smallest up",
+              "enum": [
+                "desc",
+                "asc"
+              ]
+            },
+            "stats": {
+              "description": "rows under the table worked out over every feature of the layer: count, sum, mean, median, min, max",
+              "type": [
+                "string",
+                "array"
+              ],
+              "items": {
+                "enum": [
+                  "count",
+                  "sum",
+                  "mean",
+                  "median",
+                  "min",
+                  "max"
+                ]
+              }
+            },
+            "format": {
+              "description": "how the values are written",
+              "type": "object",
+              "properties": {
+                "decimals": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "suffix": {
+                  "type": "string"
+                },
+                "thousands": {
+                  "type": "boolean"
+                },
+                "compact": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         },
         "methods_page": {
           "type": "object",
-          "description": "5.24.0: the Data and Methods page. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the Data and Methods page.",
           "properties": {
             "on": {
               "oneOf": [
@@ -4009,11 +6109,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "names": {
           "type": "object",
-          "description": "5.24.0: the place names' switch (the names: block holds the rest). Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the place names' switch (the names: block holds the rest).",
           "properties": {
             "on": {
               "oneOf": [
@@ -4028,11 +6129,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "context": {
           "type": "object",
-          "description": "5.24.0: the context pack's switch (the context: block holds the rest). Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the context pack's switch (the context: block holds the rest).",
           "properties": {
             "on": {
               "oneOf": [
@@ -4047,11 +6149,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "terrain": {
           "type": "object",
-          "description": "5.24.0: the relief's switch, the same as terrain.on. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the relief's switch, the same as terrain.on.",
           "properties": {
             "on": {
               "oneOf": [
@@ -4066,11 +6169,12 @@
             "position": {
               "$ref": "#/$defs/corner"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "frame": {
           "type": "object",
-          "description": "5.24.0: the line round the map. Keys not listed here are read by no builder; a near miss of one that is is MAP-SPEC-004",
+          "description": "5.24.0: the line round the map.",
           "properties": {
             "on": {
               "oneOf": [
@@ -4085,12 +6189,162 @@
             "position": {
               "$ref": "#/$defs/corner"
             },
-            "style": {}
-          }
+            "style": {
+              "description": "the line round the map",
+              "enum": [
+                "single",
+                "double",
+                "dentil",
+                "bar-border"
+              ]
+            },
+            "bars": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "the bar border",
+              "properties": {
+                "interval_deg": {
+                  "description": "degrees between two bars; auto fits the map",
+                  "oneOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "const": "auto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         },
         "strip": {
           "type": "object",
-          "description": "3.7.0: a line's stops drawn straight with a stacked bar per stop (route_strip): on, layer, label_field, order_field | line, line_label, stack {layer, by, normalize, join, max_m, counts}, callout_field, marks, position | rect_mm, w_mm, h_mm, key, title. 5.24.2: listed here, so it is not MAP-SPEC-004"
+          "description": "3.7.0: a line's stops drawn straight with a stacked bar per stop (route_strip): on, layer, label_field, order_field | line, line_label, stack {layer, normalize, join, max_m, counts}, callout_field, marks, position | rect_mm, w_mm, h_mm, key, title. 5.24.2: listed here, so it is not MAP-SPEC-004",
+          "properties": {
+            "on": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ]
+            },
+            "layer": {
+              "type": "string"
+            },
+            "label_field": {
+              "type": "string"
+            },
+            "order_field": {
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            },
+            "line_label": {
+              "type": "string"
+            },
+            "stack": {
+              "type": "object",
+              "properties": {
+                "layer": {
+                  "type": "string"
+                },
+                "counts": {
+                  "type": "boolean"
+                },
+                "normalize": {
+                  "type": "boolean"
+                },
+                "join": {
+                  "description": "the column of the stack layer that names each point's stop; without it a point goes to its nearest stop",
+                  "type": "string"
+                },
+                "max_m": {
+                  "description": "how far a point may lie from its stop, in metres (default 500)",
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "callout_field": {
+              "type": "string"
+            },
+            "marks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "between"
+                ],
+                "properties": {
+                  "between": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "position": {
+              "$ref": "#/$defs/corner"
+            },
+            "rect_mm": {
+              "type": "array"
+            },
+            "w_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "h_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "key": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "label_pt": {
+              "description": "the size of the stop names in points",
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "inset": {
+          "type": [
+            "object",
+            "boolean"
+          ],
+          "description": "a polyhedral net only: the solid folded back up beside the net",
+          "properties": {
+            "on": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "solid",
+                "none"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "description": "5.24.0: the elements of the sheet, each a block {on, position, ...}. An element name not listed here is MAP-SPEC-004 (WARN): nothing draws it"
@@ -4099,61 +6353,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "flythrough": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "1.6.0: a video flown over the 3D web page, made through map-run's flythrough pipeline (draft first, the final after confirming)",
-          "properties": {
-            "mode": {
-              "enum": [
-                "path",
-                "chapters",
-                "orbit"
-              ]
-            },
-            "path": {
-              "type": "string",
-              "description": "the line layer to follow"
-            },
-            "duration": {
-              "type": "number",
-              "minimum": 2,
-              "maximum": 600
-            },
-            "fps": {
-              "type": "number",
-              "minimum": 5,
-              "maximum": 60
-            },
-            "size": {
-              "enum": [
-                "1280x720",
-                "1920x1080",
-                "1080x1350"
-              ]
-            },
-            "marker": {
-              "type": "string"
-            },
-            "hud": {
-              "enum": [
-                "on",
-                "off"
-              ]
-            },
-            "smooth_m": {
-              "type": "number",
-              "minimum": 0
-            },
-            "lookahead_m": {
-              "type": "number",
-              "minimum": 50
-            },
-            "time_field": {
-              "type": "string"
-            }
-          }
-        },
         "formats": {
           "type": "array",
           "items": {
@@ -4208,9 +6407,6 @@
         "social": {
           "type": "boolean",
           "description": "Also <stem>_social.png: 2160 px wide and under 5 MB for X and other social sites, full colour when it fits, else a 256-colour palette (1.2.0)."
-        },
-        "data_package": {
-          "type": "object"
         },
         "georeference": {
           "type": "object",
@@ -4391,7 +6587,7 @@
             },
             "cluster": {
               "type": "boolean",
-              "description": "point layers of more than 300 points drawn as numbered clusters until their points stand apart (MapLibre; M14)"
+              "description": "point layers of more than 300 points drawn as numbered clusters until their points stand apart (both engines)"
             },
             "measure": {
               "type": "boolean",
@@ -4548,6 +6744,20 @@
           "additionalProperties": false,
           "description": "the page's camera (M15): a pitch (0 to 85 degrees) or a bearing makes the page 3D (MapLibre)",
           "properties": {
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "[lon, lat] the page opens on, with zoom (as a story chapter's view); webmap.initial_view.bbox says it as a box"
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 22
+            },
             "pitch": {
               "type": "number",
               "minimum": 0,
@@ -4898,8 +7108,14 @@
                     "off"
                   ]
                 },
-                "show": {}
-              }
+                "show": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ]
+                }
+              },
+              "additionalProperties": false
             },
             "scale_bar": {
               "enum": [
@@ -5059,7 +7275,8 @@
                       "label": {
                         "type": "string"
                       }
-                    }
+                    },
+                    "additionalProperties": false
                   },
                   "highlight": {
                     "description": "2.0.0: what stands out in this chapter: the features picked on one layer at full strength, the rest of that layer faded; a chapter without one shows the map's own emphasis (MapLibre pages)",
@@ -5120,10 +7337,7 @@
                   "marks": {
                     "type": "array",
                     "items": {
-                      "type": "object",
-                      "required": [
-                        "type"
-                      ]
+                      "$ref": "#/$defs/mark"
                     },
                     "description": "2.3.0: the chapter's rings, arrows and brackets (elements.marks items), drawn over the page's map while the chapter is open, and so in a video flown over it"
                   }
@@ -5235,23 +7449,180 @@
           "description": "5.25.11: each data layer's count, side by side at the head of the Legend tab. auto: when two or more data layers are drawn and the message compares them."
         }
       }
+    },
+    "set_by": {
+      "description": "5.27.0: who wrote a value that departs from a default and has no words of the person: {key: set}, written by gmap.py set, or atlas, written by atlas.py on its own pages. Such a value is drawn as it was set and counted as set; it is never put back.",
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "set",
+          "atlas"
+        ]
+      }
     }
   },
   "$defs": {
     "corner": {
-      "description": "an element's corner: upper-left, upper-right, lower-left or lower-right, or auto (the layout may move it off the data). The builder places an element at its default corner when none is written; another word is MAP-SPEC-004 (WARN) and keeps the default",
-      "anyOf": [
-        {
+      "description": "an element's corner, or auto (the layout may move it off the data)",
+      "enum": [
+        "upper-left",
+        "upper-right",
+        "lower-left",
+        "lower-right",
+        "auto"
+      ]
+    },
+    "mark": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "description": "ring, arrow or bracket",
           "enum": [
-            "upper-left",
-            "upper-right",
-            "lower-left",
-            "lower-right",
-            "auto"
+            "ring",
+            "arrow",
+            "bracket"
           ]
         },
-        {}
-      ]
+        "at": {
+          "description": "[lon, lat] of a ring",
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "layer": {
+          "description": "a layer whose feature is marked",
+          "type": "string"
+        },
+        "where": {
+          "description": "which feature of the layer",
+          "type": [
+            "object",
+            "string",
+            "array"
+          ],
+          "x-open": "the data's own columns are the keys: {column: value or list}"
+        },
+        "label": {
+          "description": "the words beside the mark",
+          "type": [
+            "string",
+            "boolean"
+          ]
+        },
+        "legend": {
+          "description": "the words that key the mark",
+          "type": [
+            "string",
+            "boolean"
+          ]
+        },
+        "from": {
+          "description": "[lon, lat] an arrow or a bracket starts at",
+          "type": [
+            "array",
+            "object",
+            "string"
+          ],
+          "properties": {
+            "at": {
+              "description": "[lon, lat]",
+              "type": [
+                "array",
+                "string"
+              ]
+            },
+            "layer": {
+              "type": "string"
+            },
+            "where": {
+              "type": [
+                "object",
+                "string",
+                "array"
+              ],
+              "x-open": "the data's own columns are the keys: {column: value or list}"
+            }
+          },
+          "additionalProperties": false
+        },
+        "to": {
+          "description": "[lon, lat] it ends at",
+          "type": [
+            "array",
+            "object",
+            "string"
+          ],
+          "properties": {
+            "at": {
+              "description": "[lon, lat]",
+              "type": [
+                "array",
+                "string"
+              ]
+            },
+            "layer": {
+              "type": "string"
+            },
+            "where": {
+              "type": [
+                "object",
+                "string",
+                "array"
+              ],
+              "x-open": "the data's own columns are the keys: {column: value or list}"
+            }
+          },
+          "additionalProperties": false
+        },
+        "offset_mm": {
+          "description": "how far the words are set off",
+          "type": [
+            "array",
+            "number"
+          ]
+        },
+        "radius_mm": {
+          "description": "a ring's radius on the sheet",
+          "type": "number",
+          "minimum": 0
+        },
+        "radius_km": {
+          "description": "a ring's radius on the ground",
+          "type": "number",
+          "minimum": 0
+        },
+        "side": {
+          "description": "the side a bracket opens to",
+          "type": "string"
+        },
+        "gap_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "depth_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "color": {
+          "type": "string"
+        },
+        "dash": {
+          "type": [
+            "string",
+            "boolean",
+            "array"
+          ]
+        },
+        "width_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

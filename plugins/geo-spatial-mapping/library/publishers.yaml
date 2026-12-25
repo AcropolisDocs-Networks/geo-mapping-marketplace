@@ -1,22 +1,32 @@
-# Publisher aliases for the consolidated source line (0.19.0).
-# Each organization is named once on the map's footer, with the products used from it in parentheses. A credit item (a layer, a basemap
-# piece, the relief, a context layer) is filed under the first publisher here whose `ids` (library entry id globs) or `match` (case-insensitive
-# substrings of the item's publisher name or source text) fit; an item that fits none is printed under its own publisher name or source text.
+# The holders of data credited on a map: who each one is, however a source, a licence's wording or a library entry names it (0.19.0; 5.27.0:
+# one registry for every surface, read by scripts/display/parties.py).
 #
-#   name      the name printed on the line
-#   match     substrings that identify the publisher in a publisher name or source text
-#   ids       library entry ids (fnmatch globs) that belong to it
-#   products  [{match: text, product: name}]: the product printed in the parentheses when the item's source or product names it (as a whole
-#             word or phrase since 1.2.0, so "ACS" does not match inside "places"); the first rule that matches wins;
-#             `products: none` prints the organization alone (Natural Earth's dozens of themes are one credit)
-#   inline    true: one product follows the name with no parentheses ("USGS 3DEP")
+# A credit names a holder once on each surface, with the products used from it. A holder is found by the earliest place in a text where one of
+# its `match` substrings stands (the longest, where two begin together), or by a library entry's id (`ids`). A text that names no holder here
+# stands under its own words.
+#
+#   name      the name printed for the holder where no licence asks for wording of its own
 #   key       the short id a layer's provenance.derived_from may name (an isochrone layer's walk times derive from osm)
+#   match     substrings that identify the holder in a publisher name, a source text or a credit
+#   aka       the holder's other full names: a source that opens with one ("US Geological Survey 3DEP") has said its holder, and the words
+#             after it are the product's
+#   ids       library entry ids (fnmatch globs) that belong to it
+#   products  [{match: text, product: name}]: the product printed in the brackets of the one-line credit when the source or product names it
+#             (as a whole word or phrase); the first rule that matches wins; `products: none` prints the holder alone
+#   inline    true: one product follows the name with no brackets ("USGS 3DEP")
+#   corner    the form for a web page's corner, where the licence's wording is longer than a line
+#   short     the name alone, for a phone's corner once the reader has moved the map
+#   link      the holder's page on the credit it asks for
+#   base      true: other makers' results are made from its data (OpenStreetMap): their names ride along in its brackets
+#   maker     true: a service that works a result out of another holder's data (a router, a geocoder); it is a holder itself only where a
+#             licence asks for its name
 #
 # A licence's required wording (attribution_text of a library entry, provenance.attribution of a layer whose licence is not public domain
-# or CC0) is never rewritten: it is printed as written, and the check after the line is built (MAP-LIC-014) adds any required credit the line
-# does not contain.
+# or CC0) is never rewritten: it is printed as written, its lead label ("Source:", "Elevation:") aside.
 publishers:
   - name: U.S. Census Bureau
+    short: U.S. Census
+    aka: ["US Census Bureau", "United States Census Bureau"]
     match: ["Census Bureau", "US Census", "U.S. Census", "TIGER", "Cartographic Boundary", "American Community Survey", "P.L. 94-171", "Decennial Census"]
     products:                     # 1.2.0: the survey before the census, so "ACS ... by 2020 census tract" is the ACS
       - {match: "American Community Survey", product: "American Community Survey"}
@@ -28,6 +38,7 @@ publishers:
       - {match: "Cartographic Boundary", product: "Cartographic Boundary Files"}
       - {match: "LEHD", product: "LEHD"}
   - name: USGS
+    aka: ["US Geological Survey"]
     match: ["US Geological Survey", "U.S. Geological Survey", "USGS", "3DEP", "The National Map"]
     ids: ["ref.terrain.us.dem.3dep", "ref.basemap-provider.usgs-*"]
     inline: true
@@ -43,11 +54,19 @@ publishers:
     products: none
   - name: © OpenStreetMap contributors
     key: osm
-    match: ["OpenStreetMap", "OSM contributors", "Overpass", "Geofabrik"]
+    base: true
+    match: ["OpenStreetMap", "OSM", "OSM contributors", "Overpass", "Geofabrik"]
     products: none
+    corner: © OpenStreetMap contributors
+    short: © OSM
+    link: https://www.openstreetmap.org/copyright
   - name: Overture Maps
-    match: ["Overture"]
+    aka: ["Overture Maps Foundation"]
+    match: ["Overture", "Overture Maps", "Overture Maps Foundation"]
     products: none
+    corner: © Overture Maps Foundation
+    short: © Overture
+    link: https://docs.overturemaps.org/attribution/
   - name: DHS HIFLD                 # 1.14.0: before FCC, so "DHS HIFLD (from FCC ULS)" is credited to HIFLD, not as FCC (ULS)
     ids: ["ref.*.hifld.*"]
     match: ["DHS HIFLD (from", "DHS HIFLD, re-hosted", "HIFLD Cellular", "HIFLD Electric", "HIFLD Transmission", "Homeland Infrastructure Foundation"]
@@ -57,6 +76,7 @@ publishers:
       - {match: "Transmission Lines", product: "Transmission Lines"}
       - {match: "Substations", product: "Substations"}
   - name: FCC
+    aka: ["Federal Communications Commission"]
     match: ["Federal Communications Commission", "FCC"]
     products:
       - {match: "Broadband Data Collection", product: "Broadband Data Collection"}
@@ -65,13 +85,23 @@ publishers:
       - {match: "ASR", product: "Antenna Structure Registration"}
       - {match: "Auction 105", product: "Auction 105"}          # 5.25.15: the CBRS priority access licenses
   - name: NOAA
+    aka: ["National Oceanic and Atmospheric Administration"]
     match: ["NOAA", "National Weather Service", "National Oceanic"]
     products:
       - {match: "National Weather Service", product: "National Weather Service"}
+      - {match: "Storm Events", product: "Storm Events Database"}
+      - {match: "Climate Normals", product: "U.S. Climate Normals"}
   - name: Copernicus Climate Change Service
+    short: Copernicus C3S
     match: ["Climate Change Service", "ERA5", "C3S", "ECMWF"]        # 5.25.11 (run 17, issue q): ERA5 beside NOAA stations named one publisher
     products:
       - {match: "ERA5", product: "ERA5"}
+  - name: CIESIN, Columbia University      # before NASA, whose data centre (SEDAC) hands its files out
+    short: CIESIN
+    match: ["CIESIN, Columbia University", "CIESIN", "NASA SEDAC", "SEDAC", "NASA Socioeconomic Data and Applications Center"]
+    products:
+      - {match: "GRUMP", product: "GRUMP v1"}
+      - {match: "Gridded Population of the World", product: "GPW v4"}
   - name: NASA
     match: ["NASA", "GIBS", "Earthdata"]
     products:
@@ -83,5 +113,123 @@ publishers:
     match: ["City of Seattle", "SDOT", "Seattle Transportation Plan"]
     products: none
   - name: Statistics Canada
+    aka: ["StatCan"]
     match: ["Statistics Canada", "StatCan"]
+    products: none
+  - name: OpenHistoricalMap
+    match: ["OpenHistoricalMap"]
+    products: none
+  - name: GeoNames
+    match: ["GeoNames"]
+    products: none
+    corner: GeoNames, CC BY 4.0
+    short: GeoNames
+    link: https://www.geonames.org/
+  - name: GEBCO
+    aka: ["GEBCO Compilation Group (IHO and IOC of UNESCO)", "GEBCO Compilation Group (2026)"]
+    match: ["GEBCO", "GEBCO Compilation Group (IHO and IOC of UNESCO)", "GEBCO Compilation Group (2026)", "GEBCO Compilation Group"]
+    products:
+      - {match: "GEBCO 2026", product: "GEBCO 2026 Grid"}
+      - {match: "GEBCO_2026", product: "GEBCO 2026 Grid"}
+  - name: Copernicus DEM
+    match: ["Copernicus DEM", "WorldDEM", "Copernicus GLO-30"]
+    products: none
+    corner: Copernicus DEM (© DLR, © Airbus, ESA)
+    short: Copernicus DEM
+    link: https://registry.opendata.aws/copernicus-dem
+  - name: ESA WorldCover
+    match: ["ESA WorldCover", "European Space Agency (ESA) WorldCover", "WorldCover"]
+    products: none
+    corner: © ESA WorldCover project 2021, CC BY 4.0
+    short: © ESA WorldCover
+    link: https://esa-worldcover.org/
+  - name: Polar Geospatial Center, University of Minnesota
+    short: Polar Geospatial Center
+    match: ["Polar Geospatial Center", "Reference Elevation Model of Antarctica", "REMA", "ArcticDEM"]
+    products:
+      - {match: "REMA", product: "REMA"}
+      - {match: "ArcticDEM", product: "ArcticDEM"}
+  - name: Ordnance Survey
+    match: ["Ordnance Survey", "OS data", "OS Open", "OS OpenData"]
+    products:
+      - {match: "Built Up Areas", product: "OS Open Built Up Areas"}
+      - {match: "Zoomstack", product: "OS Open Zoomstack"}
+      - {match: "Open Roads", product: "OS Open Roads"}
+      - {match: "Open Rivers", product: "OS Open Rivers"}
+      - {match: "Code-Point", product: "Code-Point Open"}
+  - name: Office for National Statistics
+    match: ["Office for National Statistics", "ONS Geography"]
+    products: none
+  - name: Innovation, Science and Economic Development Canada
+    short: ISED Canada
+    match: ["Innovation, Science and Economic Development Canada", "Innovation, Science and Economic Development", "ISED"]
+    products: none
+  - name: Natural Resources Canada
+    match: ["Natural Resources Canada", "NRCan", "MRDEM"]
+    products: none
+  - name: European Commission, Joint Research Centre
+    short: EC JRC
+    match: ["Joint Research Centre", "GHS-POP", "GHSL", "Global Human Settlement"]
+    products: none
+  - name: Meta and CIESIN, High Resolution Settlement Layer
+    short: Meta and CIESIN
+    match: ["Meta (Data for Good)", "Meta Data for Good", "High Resolution Settlement Layer"]
+    products: none
+  - name: Kontur
+    match: ["Kontur"]
+    products: none
+  - name: Microsoft
+    match: ["Microsoft Building", "© Microsoft", "Building footprints © Microsoft"]
+    products: none
+  - name: NTIA
+    aka: ["National Telecommunications and Information Administration"]
+    match: ["NTIA", "National Telecommunications and Information Administration"]
+    products:
+      - {match: "BEAD", product: "BEAD"}
+  - name: Entur
+    match: ["Entur"]
+    products: none
+  - name: Société de transport de Montréal
+    short: STM
+    match: ["Société de transport de Montréal", "STM GTFS"]
+    products: none
+  - name: TransLink
+    match: ["TransLink"]
+    products: none
+  - name: Transport for London
+    aka: ["TfL"]
+    match: ["Transport for London", "TfL"]
+    products: none
+  - name: King County Metro
+    match: ["King County Metro"]
+    products: none
+  - name: A. Ourednik and contributors, historical-basemaps
+    short: historical-basemaps
+    match: ["historical-basemaps", "Ourednik"]
+    products: none
+  - name: openrouteservice by HeiGIT
+    match: ["openrouteservice"]
+    maker: true
+    products: none
+    link: https://openrouteservice.org/
+  - name: ohsome API by HeiGIT
+    match: ["ohsome"]
+    maker: true
+    products: none
+  - name: HeiGIT
+    match: ["HeiGIT", "Heidelberg Institute for Geoinformation"]
+    maker: true
+    products: none
+  - name: Valhalla (FOSSGIS)
+    match: ["Valhalla", "FOSSGIS"]
+    maker: true
+    products: none
+  - name: Geoapify
+    match: ["Geoapify"]
+    maker: true
+    products: none
+    link: https://www.geoapify.com/
+  - name: Nominatim
+    match: ["Nominatim"]
+    maker: true
     products: none

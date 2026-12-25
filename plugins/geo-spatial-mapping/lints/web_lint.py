@@ -620,47 +620,30 @@ def check_size(text: str) -> list[dict]:
     return out
 
 
-def _credit_in(credit: str, notes: str) -> bool:
-    """5.21.5 (run day 6 TODO, items 16 to 18): a layer's credit is in the source note when its publisher is named there (the note gives
-    each organization once: "U.S. Census Bureau (TIGER/Line)" for "TIGER/Line Shapefiles, U.S. Census Bureau, 2024"), or every word of its
-    first part is."""
-    try:
-        import credits as _cr
-        import provenance as _pv
-        pub = _cr.match_publisher(credit)
-        if pub and pub.get("name") and _pv._credit_words(pub["name"]) and _pv._credit_words(pub["name"]) <= _pv._credit_words(notes):
-            return True
-        first = _pv._credit_words(credit.split(",")[0].split("(")[0])
-        return bool(first) and first <= _pv._credit_words(notes)
-    except Exception:  # noqa: BLE001 - without the publisher list the plain test stands
-        return False
-
-
 def check_attribution(text: str, providers) -> list[dict]:
     """MAP-WEB-021: an attribution for every source."""
     out = []
     cfg = json_block(text, "gmap-config") or {}
     st = json_block(text, "gmap-style")
-    notes = re.search(r'<div id="gm-notes">(.*?)</div>', text, re.S)
-    notes_txt = re.sub(r"<[^>]+>", " ", notes.group(1)) if notes else ""
-    if cfg.get("bundled") and not cfg.get("attributions"):
-        out.append(finding("MAP-WEB-021", "WARN", "the bundled background's credit (Natural Earth) is not in the attribution control"))
+    said = (cfg.get("frame") or {}).get("credits") or []
+    bases = {b for c in said for b in c.get("bases") or []}
+    if cfg.get("bundled") and "bundled" not in bases:
+        out.append(finding("MAP-WEB-021", "WARN", "the bundled background's source (Natural Earth) is in none of the page's credits"))
     if st:
         for sid, s in (st.get("sources") or {}).items():
             if sid.startswith("base-") and s.get("type") in ("raster", "vector") and not (s.get("attribution") or "").strip():
                 out.append(finding("MAP-WEB-021", "BLOCK", f"the basemap source {sid[5:]} carries no attribution; its provider's credit must show on the map", sid))
-            if sid.startswith("base-") and s.get("type") == "geojson" and not (s.get("attribution") or "").strip() and not cfg.get("attributions"):
+            if sid.startswith("base-") and s.get("type") == "geojson" and not (s.get("attribution") or "").strip() and not {"bundled", sid[5:]} & bases:
                 out.append(finding("MAP-WEB-021", "WARN", f"the bundled background source {sid} carries no credit", sid))
         for p in providers or []:
             s = (st.get("sources") or {}).get(f"base-{p.get('id')}")
             if s is not None and p.get("attribution") and s.get("attribution") != p.get("attribution"):
                 out.append(finding("MAP-WEB-021", "BLOCK", f"the basemap source {p.get('id')} does not carry its provider's credit", p.get("attribution")))
-    import html as htmllib
-    nt = htmllib.unescape(notes_txt)
+    credited = {lid for c in said for lid in c.get("layers") or []}
     for d in cfg.get("layers") or []:
         c = (d.get("credit") or "").strip()
-        if c and d.get("kind") != "image" and not d.get("context") and c.split(",")[0].strip() not in nt and not _credit_in(c, nt):
-            out.append(finding("MAP-WEB-021", "WARN", f"layer '{d['id']}': its credit ({c[:60]}) is not in the source note", d["id"]))
+        if c and not d.get("context") and d["id"] not in credited:
+            out.append(finding("MAP-WEB-021", "WARN", f"layer '{d['id']}': its credit ({c[:60]}) is in none of the page's credits", d["id"]))
     return out
 
 

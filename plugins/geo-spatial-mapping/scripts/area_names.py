@@ -154,7 +154,8 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
     if by and by not in gdf.columns:
         raise mr.mp.PlanError(f"labels: layer '{l.id}' has no field '{by}' for size_by", 2)
     share, v, vmax = shares(gdf, by)
-    weight = int(lb.get("weight", 600))
+    type_ = mr.mp.label_type(lb, t, f"labels: layer '{l.id}'")
+    weight = type_["weight"] or 600
     max_pt = float(lb.get("max_size", MAX_PT))
     assigned = np.asarray(l.cls.assigned) if (l.cls is not None and len(l.cls.assigned) == len(gdf)) else None
     rows = [i for i in np.where(keep)[0].tolist() if vals[i] is not None and not (isinstance(vals[i], float) and vals[i] != vals[i])
@@ -208,7 +209,7 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
             cap = g["pt"] * SHRINK                         # set smaller, so it clears the name beside it
         if f is None:
             st["dropped_collision" if why == "collision" else "dropped_size"] += 1
-            unnamed.append((text, why))
+            unnamed.append((text, why, i))
             continue
         if f["pt"] < target[i] * 0.97:
             st["shrunk"] += 1
@@ -226,6 +227,7 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
         if fill:
             fg = cf.text_on(fill, t["label"], t["background"])
             halo = t["background"] if fg == t["label"] else t["label"]
+        fg = type_["color"] or fg
         a = math.radians(f["angle"])
         off = f["pt"] * sd.PT * 0.34                    # the baseline, a third of the letters' height under the centre, in the turned frame
         x, y = f["x"] - off * math.sin(a), f["y"] + off * math.cos(a)
@@ -235,17 +237,33 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
         fitted.append({"text": text, "pt": round(f["pt"], 1), "angle": round(f["angle"], 1)})
         texts.append(text)
         st["placed"] += 1
+    if unnamed and lb.get("leaders"):
+        # 5.27.0 (first pass 5-25): leaders: true was read for points only; a name its area cannot hold stands beside it, with a line to it
+        import label_engine as le
+        import map_extras as mex
+        spots = [(i, parts[i].representative_point()) for _tx, _w, i in unnamed]
+        svg_, rects_, drawn_ = mex.leader_labels(plan, [le.Candidate(str(vals[i]), "area", float(p.x), float(p.y), 0.0, style={"_row": i}) for i, p in spots],
+                                                 frame, list(taken) + rects, floor, weight, type_["color"])
+        done = {(c.style or {}).get("_row") for c in drawn_}
+        for _tx, w_, i in unnamed:
+            if i in done:
+                st["dropped_collision" if w_ == "collision" else "dropped_size"] -= 1
+        out.append(svg_)
+        rects += rects_
+        texts += [str(c.text) for c in drawn_]
+        st["with_leader"] = len(drawn_)
+        unnamed = [u for u in unnamed if u[2] not in done]
     if unnamed and not any(x.get("id") == "MAP-CART-051" and x.get("layer") == l.id for x in plan.findings):
-        small = [tx for tx, w in unnamed if w == "size"]
-        crowd = [tx for tx, w in unnamed if w == "collision"]
+        small = [tx for tx, w, _i in unnamed if w == "size"]
+        crowd = [tx for tx, w, _i in unnamed if w == "collision"]
         bits = []
         if small:
             bits.append(f"{len(small)} too small to hold the name at the sheet's smallest label size ({floor:g} pt): {', '.join(small[:6])}")
         if crowd:
             bits.append(f"{len(crowd)} whose name meets another name or symbol at every size down to {floor:g} pt: {', '.join(crowd[:6])}")
-        plan.findings.append({"id": "MAP-CART-051", "severity": "WARN", "layer": l.id, "detail": {"unnamed": [tx for tx, _w in unnamed]},
+        plan.findings.append({"id": "MAP-CART-051", "severity": "WARN", "layer": l.id, "detail": {"unnamed": [tx for tx, _w, _i in unnamed]},
                               "message": f"layer '{l.id}': {len(unnamed)} of {len(rows) or len(unnamed)} area(s) could not be named inside: "
-                                         + "; ".join(bits) + ". A larger sheet, a shorter name (labels[].field) or fewer areas names them"})
+                                         + "; ".join(bits) + ". " + ("A" if lb.get("leaders") else "leaders: true sets them beside their area with a line; or a") + " larger sheet, a shorter name (labels[].field) or fewer areas names them"})
     key_svg, key_rect = "", None
     if by and vmax and fitted and lb.get("key", True) is not False:
         areas_ = [Rect(*parts[i].bounds) for i in parts if parts[i] is not None]
@@ -359,6 +377,8 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
     size in pixels at the page's opening zoom (`fs`, `fz`; both engines scale it by 2 per zoom level) and its turn (`rot`, degrees clockwise),
     fitted to the area as it shows in Web Mercator at that zoom."""
     import geopandas as gpd
+
+    from map_plan import label_type as _label_type
     from pyproj import Transformer
     from shapely import affinity
     out = []
@@ -377,7 +397,7 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
         to_ll = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True).transform
         by = lb.get("size_by")
         share, _v, vmax_ = shares(g, by if by and by in g.columns else None)
-        weight = int(lb.get("weight", 600))
+        weight = _label_type(lb, plan.tokens, f"labels: layer '{l.id}'")["weight"] or 600
         max_pt = float(lb.get("max_size", MAX_PT))
         todo = []
         for i, (nm, geom) in enumerate(zip(g[field], merc.geometry, strict=True)):

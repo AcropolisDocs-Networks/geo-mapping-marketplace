@@ -1,6 +1,6 @@
 id: ref.statistic.us.broadband.bead-ntia
 type: statistic
-rev: 1
+rev: 2
 status: active
 title: NTIA BEAD final proposal locations (Section 106 public layer)
 summary: Broadband serviceable locations and community anchor institutions in states' BEAD final proposals, one point per location with project id, technology
@@ -54,6 +54,11 @@ join:
   type: string
   width: 5
   note: Five-digit county GEOID as text; State_FIPS is the two-digit state. Aggregate by County_GEOID to join ref.boundary.us.county.cb.
+categories:         # coded columns an ask names in plain words, and what each code means (the service's own field name says the codes)
+- field: served_lvl
+  words: [service they have, service today, service they have today, served level, unserved, underserved, current service]
+  title: Service today
+  labels: {'0': Unserved, '1': Underserved, '2': Served}
 delivery:
   mode: service
   profile: ntia-nbam
@@ -100,6 +105,9 @@ maintenance:
     url: https://services3.arcgis.com/OYP7N6mAJJCyH6hd/arcgis/rest/services/Section106_Final_Proposal_Locations/FeatureServer/94?f=json
     expect: 200
   changelog:
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What each code of served_lvl means and the words that ask for it (`categories:`).'
   - rev: 1
     date: '2026-11-04'
     note: Verified the NTIA layer (2,616,153 points, 11 fields including County_GEOID and technology, maxRecordCount 2000) on 2026-11-04; served through

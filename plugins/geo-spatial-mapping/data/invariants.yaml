@@ -1,0 +1,62 @@
+# The invariants of a finished map (5.27.0; docs/spec-fix-the-class-2026-12-24.md 5.3): sentences that hold on every surface of every map,
+# checked on what was drawn, not on what was planned. scripts/invariants.py measures them; each finding is MAP-INV-nnn.
+#
+#   says       the invariant in a sentence
+#   surfaces   print (a sheet, an atlas page, a sheet's panel, a video's or a slide's picture of the map) | page
+#   measured   how: from the drawn SVG's words, or from the page opened in a browser (window.__gmap.state())
+#   guards     the class of panel/issue-classes.yaml it stops from coming back
+#   mode       observe (a note, for the first release) | hold (the severity stands)
+#   severity   what it is once it holds
+#
+# Numbers 0xx frame, 1xx key, 2xx classes, 3xx credits, 4xx names, 5xx layout, 6xx text, 7xx page, 8xx video, 9xx data.
+invariants_version: 1
+
+invariants:
+  MAP-INV-105:
+    says: A layer that is switched off is in no key, credit, name set or popup of the surface that leaves it out.
+    surfaces: [print, page]
+    measured: The names of the layers switched off against the words of the key; on a page, each key block and credit shown against the layers on.
+    guards: hidden-layer
+    since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-301:
+    says: Every holder of the credit ledger is printed exactly once.
+    surfaces: [print, page]
+    measured: The times each holder's name stands in the source note (on a page, in the line of the About tab and in the corner).
+    guards: credit-missing
+    since: 5.27.0
+    mode: observe
+    severity: BLOCK
+  MAP-INV-302:
+    says: No holder is printed for a source that is not drawn.
+    surfaces: [print, page]
+    measured: The known holders the source note names against those of the ledger.
+    guards: credit-missing
+    since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-303:
+    says: The wording a licence requires is printed as it is written.
+    surfaces: [print, page]
+    measured: Each required wording, or its library entry's short form, looked for whole in the source note.
+    guards: credit-missing
+    since: 5.27.0
+    mode: observe
+    severity: BLOCK
+  MAP-INV-304:
+    says: A credit holds no tool name, entry id, file name or doubled lead word.
+    surfaces: [print, page]
+    measured: The source note's words against the forms of an id, a script, a file and a lead.
+    guards: raw-words
+    since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-305:
+    says: The years a credit names cover the years drawn.
+    surfaces: [print, page]
+    measured: The range of years in the layer's source or vintage against the first and last year of the rows drawn.
+    guards: credit-missing
+    since: 5.27.0
+    mode: observe
+    severity: WARN

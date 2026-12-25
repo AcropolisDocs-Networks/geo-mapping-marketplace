@@ -16,12 +16,13 @@
 005  INFO  an overlay or repair produced GeometryCollections, which were reduced to the layer's own geometry family
 006  WARN  a grid or hex aggregation with more than 50,000 cells
 007  WARN  nearest or a nearest join with no max_distance on more than 100,000 rows
-008  BLOCK an `ops:` entry with an unknown op, or one that needs `layer:` without it (raster_zonal needs `raster:` and a known stat; a viewshed
+008  BLOCK an `ops:` entry with an unknown op, a parameter the op does not read (5.27.0), or one that needs `layer:` without it (raster_zonal needs `raster:` and a known stat; a viewshed
            radius is at most 100 km) (M12 added raster_zonal, line_of_sight and viewshed)
 009  WARN  coincident points in a Voronoi (raised by geo_ops)
 """
 from __future__ import annotations
 
+import functools
 import re
 
 BUFFER_WARN_M = 500_000.0
@@ -128,6 +129,28 @@ def lint_nearest_unbounded(rows: int, max_distance_m) -> list[dict]:
     return []
 
 
+@functools.lru_cache(maxsize=1)
+def op_params() -> dict[str, list[str]]:
+    """{op: the parameters it reads} (data/op-params.yaml, written from the code by tools/spec_reads.py --ops)."""
+    import gmap_common as gc
+    import yaml
+    return yaml.safe_load((gc.plugin_root() / "data" / "op-params.yaml").read_text(encoding="utf-8"))
+
+
+def unknown_params(name: str, o: dict) -> list[str]:
+    """5.27.0 (IN-1): one line per parameter the op does not read. `{op: hexbin, resolutoin: 7}` ran on the default size and said nothing."""
+    takes = op_params().get(name)
+    left = [str(k) for k in o if str(k) != "op" and not str(k).startswith("_") and str(k) not in (takes or [])] if takes is not None else []
+    if not left:
+        return []
+    import spec_gate
+    said = []
+    for k in left:
+        hit = spec_gate.near(k, takes)
+        said.append(f"{name} does not read `{k}`" + (f"; did you mean `{hit}`?" if hit else f"; it takes {', '.join(takes)}" if takes else "; it takes no parameter"))
+    return said
+
+
 def lint_ops_spec(ops) -> list[dict]:
     """MAP-OPS-008: the `ops:` list of a layer, checked before any data is read."""
     out = []
@@ -145,6 +168,7 @@ def lint_ops_spec(ops) -> list[dict]:
         if name not in OP_NAMES:
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}]: unknown op '{name}'. Ops: {', '.join(OP_NAMES)}", name))
             continue
+        out += [finding("MAP-OPS-008", "BLOCK", f"ops[{i}]: {m}", name) for m in unknown_params(name, o)]
         if name in NEEDS_LAYER and not o.get("layer"):
             out.append(finding("MAP-OPS-008", "BLOCK", f"ops[{i}] ({name}) needs `layer:` naming another layer of the spec", name))
         if name in NEEDS_VALUE and not o.get("value"):

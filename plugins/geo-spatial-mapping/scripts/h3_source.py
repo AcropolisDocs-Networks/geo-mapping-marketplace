@@ -340,7 +340,7 @@ def load_layer(layer: dict, base: Path, *, region_geom=None, mm_per_km=None, rea
             raise H3SourceError(f"layer '{layer.get('id')}': an h3 source needs id_field (the column holding the cell ids)", gc.EXIT_USAGE, "MAP-HEX-001")
         paths = expand(src.get("path"), base)
         df = (reader or read_ids)(paths, src["id_field"], group_field=cfg.get("by") or src.get("group_field"),
-                                  value_field=layer.get("h3_value_field") or cfg.get("value_field"), layer=src.get("layer"), where=src.get("where"))
+                                  value_field=cfg.get("value_field"), layer=src.get("layer"), where=src.get("where"))
         src_steps = [f"read {len(df):,} H3 ids from {len(paths)} file(s) ({', '.join(p.name for p in paths[:4])}{', ...' if len(paths) > 4 else ''})"
                      + (f" where {src['where']}" if src.get("where") else "") + "; no geometry was built"]
         id_field = src["id_field"]

@@ -19,6 +19,7 @@
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "library_ref": {"type": ["string", "null"]},
     "library_rev": {"type": ["integer", "null"]},
+    "surface": {"enum": ["map", "web page"], "description": "5.27.0: a place names record: the print map or the page they were read for"},
     "style_origin": {"type": "object", "description": "5.23.3: the layer's imported style (MapSpec style_origin)"}
   }
 }

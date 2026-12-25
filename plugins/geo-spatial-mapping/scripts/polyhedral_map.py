@@ -15,7 +15,7 @@ solids beyond the four": rhombicuboctahedron, myriahedral nets, an animated fold
 #   C1 `crs: {type: polyhedral, solid: truncated-icosahedron | icosahedron | cube | octahedron | dymaxion | rhombicuboctahedron | geodesic-N,
 #      orientation: auto | native | [lon, lat, roll], net: auto | [face order]}`: gnomonic per face, clipped per face, the net joined across the
 #      seams that carry the most land, lines split at the cut seams. `dymaxion` is Fuller's icosahedron (its corners in the ocean).
-#   C2 `orientation: {auto: {keep_together: LAYER, avoid_seams: true, keep_off: [LAYER], north_within_deg: 35, tries, seed}}`: a seeded search.
+#   C2 `orientation: {auto: {keep_together: LAYER, keep_off: [LAYER], north_within_deg: 35, tries, seed}}`: a seeded search.
 #   C3 the free space between the faces holds the title, legend, notes and the solid; "north within N degrees" turns the net (the turn
 #      that fits the sheet best within that range).
 #   C4 `elements.inset: {kind: solid}`: the solid folded back up (orthographic, painter's order, shaded by the angle to the light), north up
@@ -70,7 +70,7 @@ def config(spec: dict) -> dict:
     auto = {}
     if isinstance(o, dict):
         if set(o) - {"auto"}:
-            raise ph.PolyError("crs.orientation is auto, native, [lon, lat, roll] or {auto: {keep_together, avoid_seams, keep_off, north_within_deg}}")
+            raise ph.PolyError("crs.orientation is auto, native, [lon, lat, roll] or {auto: {keep_together, keep_off, north_within_deg}}")
         auto = dict(o.get("auto") or {})
         o = "auto"
     elif isinstance(o, (list, tuple)):
@@ -108,9 +108,7 @@ def _plan_edit(spec: dict) -> None:
     spec["extent"] = {"mode": "bbox", "bbox": [-180, -90, 180, 90]}
     spec["basemap"] = {"provider": "none"}
     el = spec.setdefault("elements", {})
-    # 5.24.0 (audit PS-03): the locator's element is `inset_map`; the edit wrote `locator`, so every net carried "unknown element
-    # 'locator'" (MAP-SPEC-004). The net's own `elements.inset: {kind: solid}` is read by this road and is not the plan's element.
-    el.pop("locator", None)
+    # 5.24.0 (audit PS-03): the net's own `elements.inset: {kind: solid}` is read by this road and is not the plan's element
     el.pop("inset", None)
     for k in ("scale_bar", "inset_map", "north_arrow"):
         el[k] = {**(el.get(k) if isinstance(el.get(k), dict) else {}), "on": False}
@@ -130,12 +128,16 @@ NET_SKIPPED = {
 NET_NOT_THE_MAPS = ("MAP-CRS-001", "MAP-CRS-002")
 
 
-def _land_record(fine: bool, crs_used: str, rows: int) -> dict | None:
-    """The provenance record of the land the net draws (the bundled Natural Earth countries), from its library entry."""
+def _land_entry(fine: bool) -> dict | None:
+    """The library entry of the land the net draws (the bundled Natural Earth countries)."""
     import map_plan as mp
     import ref_library as rl
     eid = mp.NE_COUNTRY_DETAIL["50m" if fine else "110m"]
-    e = next((x for x in rl.all_entries("all") if x.get("id") == eid), None)
+    return next((x for x in rl.all_entries("all") if x.get("id") == eid), None)
+
+
+def _land_record(e: dict | None, crs_used: str, rows: int) -> dict | None:
+    """The provenance record of that land."""
     if e is None:
         return None
     src = e.get("source") or {}
@@ -440,11 +442,13 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     import copy
     import os
     import shapely
+    import credits
     import deliver
     import lint_run
     import map_plan as mp
     import map_render as mr
     import provenance
+    from display import record
     import svg_draw as sd
     import textmeasure as tm
     spec_path = Path(spec_path)
@@ -533,7 +537,20 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     lh = (len(entries) + 1) * l_pt * tm.PT_MM * 1.6 + 2
     inset_on = str(((plan.spec.get("elements") or {}).get("inset") or {}).get("kind") or (raw.get("elements") or {}).get("inset", {}).get("kind") or "") == "solid"
     isz = min(W, H) * 0.28
-    notes_h = n_pt * tm.PT_MM * 3.4
+    # 5.24.0 (audit PS-03): the standing rules say the logo is on (data/policy.yaml, lower left), and a net drew none, so a put-back
+    # "drawn as on" would have been false. The brand's mark stands in the notes band, the notes beside it, as on a comparison sheet;
+    # `elements.logo.on: false` (asked for) leaves it out.
+    land_e = _land_entry(len(sol.faces) <= 40)
+    cplan = copy.copy(plan)                                # what the net draws, for its credits: these layers and its own land
+    cplan.layers, cplan.basemap = list(drawn), [{"kind": "land", "entry": land_e}] if land_e else []
+    row, foot_y = n_pt * tm.PT_MM, H - margin + n_pt * tm.PT_MM * 0.2
+    logo_svg, logo_w = "", 0.0
+    if ((plan.spec.get("elements") or {}).get("logo") or {}).get("on", True) is not False:
+        logo_h = min(float(plan.tpl.get("logo_height_mm", 10)), row * 3.4)
+        logo_svg, logo_w = mr.logo_markup(plan, t["background"], margin, foot_y - logo_h, logo_h)
+    nx = margin + (logo_w + 3.0 if logo_svg else 0.0)
+    src = tm.wrap(credits.consolidated(cplan)[0], W - margin - nx, n_pt)
+    notes_h = row * (3.4 + 1.3 * (len(src) - 1))
     lay = layout(net, cfg, ref_ll, W, H, margin, (tw, th), (lw, lh), (isz, isz) if inset_on else None, findings, bottom_mm=notes_h)
     tf = _tf(lay["scale"], lay["ox"], lay["oy"])
     # the drawing
@@ -621,22 +638,12 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     corner = 1.0 / float(np.min(sol.verts[sol.faces[root]] @ sol.centers[root])) ** 2
     note = (f"{sol.name.replace('-', ' ').capitalize()} net, gnomonic on each face. Scale at a face's centre: 1 cm is about {km_cm:,.0f} km, "
             f"growing to {corner:.1f} times that at its corners; no single scale bar holds across the seams.")
-    credits = sorted({str((l.provenance or {}).get("attribution") or (l.provenance or {}).get("source") or "").strip() for l in drawn} - {""})
-    src = "Sources: " + "; ".join(credits + ["Natural Earth"]) + "."
-    # 5.24.0 (audit PS-03): the standing rules say the logo is on (data/policy.yaml, lower left), and a net drew none, so a put-back
-    # "drawn as on" would have been false. The brand's mark stands in the notes band, the notes beside it, as on a comparison sheet;
-    # `elements.logo.on: false` (asked for) leaves it out.
-    nx = margin
-    foot_y = H - margin + n_pt * tm.PT_MM * 0.2
-    if ((plan.spec.get("elements") or {}).get("logo") or {}).get("on", True) is not False:
-        logo_h = min(float(plan.tpl.get("logo_height_mm", 10)), notes_h)
-        logo_svg, logo_w = mr.logo_markup(plan, t["background"], margin, foot_y - logo_h, logo_h)
-        if logo_svg:
-            body.append(f'<g class="gm-logo">{logo_svg}</g>')
-            nx = margin + logo_w + 3.0
-            report["logo"] = True
-    body.append('<g class="gm-notes">' + sd.text(nx, foot_y - n_pt * tm.PT_MM * 1.5, note, n_pt, t["label"])
-                + sd.text(nx, foot_y, src, n_pt, t["label"]) + "</g>")
+    if logo_svg:
+        body.append(f'<g class="gm-logo">{logo_svg}</g>')
+        report["logo"] = True
+    top = foot_y - row * 1.3 * (len(src) - 1)
+    body.append('<g class="gm-notes">' + sd.text(nx, top - row * 1.5, note, n_pt, t["label"])
+                + "".join(sd.text(nx, top + row * 1.3 * k, ln, n_pt, t["label"]) for k, ln in enumerate(src)) + "</g>")
     findings.append(finding("MAP-POLY-004", "INFO", "a polyhedral net has no single scale: the scale bar is left out and the scale at a face's "
                             f"centre is in the notes (1 cm is about {km_cm:,.0f} km there)", {"km_per_cm_at_centre": round(km_cm, 1)}))
     # 5.24.0 (audits L-02, BLD-08): the sheet through the renderer's own page assembly, so it carries the brand and edition stamps, the
@@ -649,7 +656,7 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     stem = f"{plan.pack['tokens'].get('output_prefix', '')}{plan.spec['id']}_{plan.tpl_name}{mr.pack_suffix(plan)}_v{mr.today().strftime('%Y%m%d')}"
     report.update(layout={k: lay[k] for k in ("turn_deg", "north_off_deg", "band_mm")}, features=counts, km_per_cm_at_centre=round(km_cm, 1))
     recs = provenance.records(aplan)
-    land_rec = _land_record(len(sol.faces) <= 40, crs_label, len(land_g))
+    land_rec = _land_record(land_e, crs_label, len(land_g))
     if land_rec:
         recs.append(land_rec)
     # ---- the lint families of one map, on what a net has (lint_run.plan_checks), through the ledger
@@ -666,7 +673,7 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     dpi = float((plan.spec.get("export") or {}).get("dpi") or 150)
     extra = {"id": plan.spec["id"], "template": plan.tpl_name, "brand": plan.brand, "crs": crs_label, "polyhedral": report, "report": net_report,
              "notes": list(plan.notes) + [note], "dpi": dpi, "svg_bytes": len(svg.encode("utf-8")),
-             "story": {"message": plan.spec.get("message"), "measures": story_measures}}
+             "story": {"message": plan.spec.get("message"), "measures": story_measures}, "display": {"polyhedral": record.of_print(cplan, rendered, "polyhedral", src)}}
     state: dict = {"files": [], "written": []}
 
     def done():

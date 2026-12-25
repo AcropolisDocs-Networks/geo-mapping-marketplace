@@ -646,7 +646,12 @@ def crs_label(crs) -> str | None:
             return f"{a[0]}:{a[1]}"
     except Exception:  # noqa: BLE001
         pass
-    return getattr(crs, "name", None) or "an unnamed coordinate system"
+    name = str(getattr(crs, "name", None) or "")
+    if name.lower() in ("", "unknown", "undefined"):
+        # 5.27.0 (first pass 15-25): a projection made for the map has no name, and the record said "reprojected from EPSG:4326 to unknown"
+        how = getattr(getattr(crs, "coordinate_operation", None), "method_name", None)
+        return f"{how}, set for this map" if how else "an unnamed coordinate system"
+    return name
 
 
 @dataclass
@@ -770,7 +775,10 @@ def resolve_color(value, tokens: dict, what: str = "color") -> str:
         if key in TOKEN_ALIASES:
             return tokens[TOKEN_ALIASES[key]]
         if key.startswith("status."):
-            return tokens["status"][key.split(".", 1)[1]]
+            word = key.split(".", 1)[1]
+            if word not in tokens["status"]:              # 5.27.0: a KeyError stopped the build with nothing but the word
+                raise PlanError(f"{what}: '{v}' is not one of the brand's status colors ({', '.join('@brand.status.' + k for k in tokens['status'])})", gc.EXIT_USAGE)
+            return tokens["status"][word]
         for fam, ramp in (("categorical", tokens.get("categorical")), ("sequential", tokens.get("_brand_sequential_ramp") or tokens.get("sequential_ramp")),
                           ("neutral", tokens.get("neutral_ramp")),          # neutral: planned features on an atlas-by-time page (M15)
                           ("diverging", tokens.get("diverging_ramp"))):     # 3.4.0: the lint passed it, the build refused it
@@ -1827,7 +1835,7 @@ def join_numeric(layer: dict) -> list[str]:
     """The table columns a join reads as numbers whatever their names look like: the layer's value_field and the classification's denominator
     (a value column named like a code, `zip_rate` or `fips_score`, must still be a number), plus whatever `join.numeric` names (M10)."""
     c = layer.get("classification") or {}
-    want = [layer.get("value_field"), c.get("denominator"), layer.get("denominator")]
+    want = [layer.get("value_field"), c.get("denominator")]
     return [str(x) for x in want if x]
 
 
@@ -1974,6 +1982,53 @@ def _bounds_text(lo_, hi_) -> str:
     if lo_ is not None and hi_ is not None:
         return f"from {lo_:g} to {hi_:g}"
     return f"at least {lo_:g}" if lo_ is not None else f"at most {hi_:g}"
+
+
+LABEL_WEIGHTS = {"light": 300, "regular": 400, "normal": 400, "medium": 500, "semibold": 600, "semi-bold": 600, "bold": 700}
+
+
+def label_type(lb: dict, tokens: dict, who: str) -> dict:
+    """5.27.0 (first pass 41-20): the type a labels entry asks for: {weight: 300..700 or None, color: hex or None}. Station names and town names
+    stood in one type and could not be told apart, because labels.weight and labels.color were in the schema and read for one kind of label."""
+    w = lb.get("weight")
+    if w is not None:
+        n = LABEL_WEIGHTS.get(str(w).strip().lower())
+        try:
+            w = n if n is not None else max(300, min(700, int(round(float(w) / 100.0) * 100)))
+        except (TypeError, ValueError):
+            raise PlanError(f"{who}: weight '{w}' is not a weight: {', '.join(k for k in LABEL_WEIGHTS if '-' not in k)}, or 300 to 700", gc.EXIT_USAGE) from None
+    return {"weight": w, "color": resolve_color(lb["color"], tokens, f"{who} color") if lb.get("color") else None}
+
+
+def near_column(name, columns) -> str:
+    """ "; did you mean 'X'?" for the nearest column, else the columns there are."""
+    import spec_gate
+    cols = [str(c) for c in columns if str(c) != "geometry" and not str(c).startswith("_")]
+    hit = next((c for c in cols if c.casefold() == str(name).casefold()), None) or spec_gate.near(str(name), cols)
+    return f"; did you mean '{hit}'?" if hit else f" (it has {', '.join(cols[:12])}{' ...' if len(cols) > 12 else ''})"
+
+
+def columns_not_there(spec: dict, layers: list) -> list[dict]:
+    """5.27.0 (first pass 41-21): every key that takes a column of the layer (`x-column` in the schema) is asked for in the data the layer
+    drew: a column that is not there did nothing and said nothing. MAP-SPEC-016 WARN each, with the nearest column."""
+    import spec_gate
+    by = {l.id: l for l in layers if getattr(l, "gdf", None) is not None}
+    rows = [(l, l.spec, "layers.", f"layer '{l.id}': ") for l in by.values()]
+    rows += [(by[lb["layer"]], lb, "labels.", f"labels of layer '{lb['layer']}': ") for lb in spec.get("labels") or [] if isinstance(lb, dict) and lb.get("layer") in by]
+    out = []
+    for path, how in spec_gate.column_keys():
+        for l, block, pre, who in rows:
+            if not path.startswith(pre):
+                continue
+            v = block
+            for part in path[len(pre):].split("."):
+                v = v.get(part) if isinstance(v, dict) else None
+            names = list(v) if how == "keys" and isinstance(v, dict) else v if isinstance(v, list) else [v] if isinstance(v, str) else []
+            for c in names:
+                if isinstance(c, str) and c not in l.gdf.columns:
+                    out.append({"id": "MAP-SPEC-016", "severity": "WARN", "layer": l.id,
+                                "message": f"{who}{path[len(pre):]} names the column '{c}', which the data does not have, so it does nothing{near_column(c, l.gdf.columns)}"})
+    return out
 
 
 def _filter_rows(gdf, flts: list, layer: dict, lid: str, out: dict):
@@ -2344,7 +2399,7 @@ def foreign_keys(spec: dict, ly: dict) -> set[str]:
         if other is not ly and other.get("id_field"):
             out.add(str(other["id_field"]))
     j = ly.get("join") or {}
-    for k in ("on", "key", "left", "left_on", "field", "layer_key"):
+    for k in ("key", "left"):
         if isinstance(j.get(k), str):
             out.add(j[k])
     st = (spec.get("elements") or {}).get("strip") or {}
@@ -2372,8 +2427,21 @@ def layer_autos(spec: dict) -> dict:
                 ly.pop("palette")
         c = ly.get("classification")
         if isinstance(c, dict) and str(c.get("classes") or "").strip().lower() == "auto":
-            ly["classification"] = {k: v for k, v in c.items() if k != "classes"}
+            c = ly["classification"] = {k: v for k, v in c.items() if k != "classes"}
+        if isinstance(c, dict) and isinstance(c.get("colors"), dict):
+            ly["classification"] = colors_by_value(c)
     return spec
+
+
+def colors_by_value(c: dict) -> dict:
+    """`classification.colors: {value: colour}`, the shape `labels` takes, as the list the drawing reads: in the order of `order` when it is
+    given (a class with no colour keeps the ramp's, null), else the mapping's own order becomes the order. The mapping passed `set` and stopped
+    the draft with "class color: '0.0' is not one of the brand's colors". A code is one however it is written: 0, '0' and 0.0."""
+    by = {_catkey(k): v for k, v in c["colors"].items()}
+    order = c.get("order") if isinstance(c.get("order"), list) and c["order"] else None
+    if order is None:
+        order = list(c["colors"])
+    return {**c, "order": order, "colors": [by.get(_catkey(v)) for v in order]}
 
 
 def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, template: str | None = None, spec_edit=None, use_tiles: bool = True, classic_layout: bool = False,
@@ -2485,6 +2553,9 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         draw = ly.get("draw", True) is not False
         if ly["role"] in RASTER_ROLES:        # read for the map's window once the extent is known (map_raster.prepare, M12)
             plans[lid] = raster_layer_plan(ly, base)
+            # 5.27.0 (first pass 71-51): draw: false (and visible: false on paper) was read for vector layers only, so the elevation raster an
+            # op measures was painted over the map and keyed
+            plans[lid].draw = draw and (keep_hidden or ly.get("visible", True) is not False)
             continue
         gdf, entry, assumed, io_notes, cap = load_source(ly, base, window=lambda ly=ly: map_sources.window(spec, tpl, ly, loaded, base))
         if entry and not cap:
@@ -2591,12 +2662,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         findings += [{**f, "layer": lid} for f in post["findings"]]
         fixed = geo_ops_fixed_ids(ly.get("ops"))
         qa = ly.get("qa") or {}
-        if (qa == "territories" or (isinstance(qa, dict) and qa.get("territories"))) and kind == "polygon":
+        if qa.get("territories") and kind == "polygon":
             # 1.14.0: service territories that overlap, leave gaps or sprawl (MAP-DATA-012)
-            qd = qa if isinstance(qa, dict) else {}
-            name_f = qd.get("name_field") or next((c for c in ("NAME", "name", "utility_name", "Utility") if c in gdf.columns), None)
+            name_f = qa.get("name_field") or next((c for c in ("NAME", "name", "utility_name", "Utility") if c in gdf.columns), None)
             findings += [{**f, "layer": lid, "message": f"layer '{lid}': {f['message']}"}
-                         for f in dl.check_territories(gdf, name_f, qd.get("density_field"))]
+                         for f in dl.check_territories(gdf, name_f, qa.get("density_field"))]
         _dsp = crs_spec.get("display")
         _dsp = _dsp if _dsp not in (None, "", "auto") and not ce.is_web_mercator(_dsp) else None   # 4.1.0: a named projected CRS
         if _dsp is None and crs_spec.get("display") in (None, "", "auto"):
@@ -2714,6 +2784,15 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
                               legacy=map_look.look_of(spec) == "classic",
                               country=(_reg.countries[0] if mode_e == "region" and (_reg := _BUILD.get("region")) is not None
                                        and len(getattr(_reg, "countries", None) or []) == 1 else None))
+    centred = None
+    if crs_spec.get("center_lon") is not None:           # 5.27.0 (first pass 15-17): a map centred on a meridian had no key, and an ask for one set nothing
+        base_ = crs_spec.get("display") if crs_spec.get("display") not in (None, "auto") else choice["crs"]
+        try:
+            centred = ce.centred_on(str(base_), crs_spec["center_lon"], wgs)
+        except Exception as ex:  # noqa: BLE001 - spilhaus, route and other arrangements that have no central meridian
+            raise PlanError(f"crs.center_lon: {crs_spec['center_lon']} cannot be the central meridian of crs.display: {base_} ({str(ex)[:120]}); "
+                            "leave display out or name a projection that has one (EPSG:8857, ESRI:54030)", 2) from ex
+        crs_spec = {**crs_spec, "display": centred[0]}
     tiles_own_crs = bool(tiles_rec) and crs_spec.get("display") not in (None, "auto", "EPSG:3857")     # 1.11.0: the composite is warped to it
     route_crs = route_projection(layers, spec) if str(crs_spec.get("display") or "").lower() == "route" else None
     if route_crs:                                       # 5.5.0 (Q-12): distances true along a long route, the far north not enlarged
@@ -2724,6 +2803,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
         if hint:
             pre_notes.append(hint["note"])
     cs = ce.mapspec_crs(choice, "EPSG:3857" if tiles_rec and not tiles_own_crs else crs_spec.get("display"))
+    if centred:
+        cs = {**cs, "rationale": centred[1]}
     display = cs["display"]
     crs_info = {"display": display, "rationale": cs["rationale"], "name": choice["name"], "equal_area": ce.is_equal_area(display),
                 "antimeridian": choice.get("antimeridian", False)}
@@ -2911,6 +2992,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes += road_hierarchy(plan, layers)
     assign_palette(plan)
     share_compare_classes(plan)
+    plan.findings += columns_not_there(spec, plan.layers)
     for l in layers:
         if l.role in RASTER_ROLES:
             continue                          # coloured from the brand when it is read for the window (map_raster.prepare)
@@ -3064,17 +3146,6 @@ def density_labels(ly: dict, records) -> None:
     ly["classification"] = {**(ly.get("classification") or {}), "method": "manual", "edges": [i + 0.5 for i in range(n + 1)], "labels": list(rec["labels"])}
     if not (ly.get("legend") or {}).get("title"):
         ly["legend"] = {**(ly.get("legend") or {}), "title": f"{ly.get('title') or 'Points'} per {per_words(rec['per'])}"}
-
-
-def years_vintage(entry: dict, variant) -> str | None:
-    """5.25.17 (run 24, item 72): the years a one-file-per-year entry was read for ("1996 to 2025"), for the credit; it named the entry's
-    own 2025 file under a map of 30 years. None for any other entry or variant."""
-    if not variant or isinstance(variant, list) or not ((entry or {}).get("delivery") or {}).get("years"):
-        return None
-    m = re.match(r"\s*(\d{4})(?:\s*-\s*(\d{4}))?\s*(?:;|$)", str(variant))
-    if not m:
-        return None
-    return f"{m[1]} to {m[2]}" if m[2] and m[2] != m[1] else m[1]
 
 
 def draw_order(layers) -> list:
@@ -3489,10 +3560,15 @@ def assign_palette(plan: Plan) -> None:
         if outline and water_polygons(l):
             continue                                  # 5.20.0: lakes are filled in the water colour (style_layer), not an outline in the palette
         pn = str(_palette(ly).get("name") or "")
-        if pn == "brand_neutral" and not outline:      # 5.5.0: an unclassed line or point layer honours palette: brand_neutral
-            nc = _neutral(t, 3)
-            ly["symbol"] = dict(ly.get("symbol") or {}, color=nc)
-            plan.notes.append(f"layer '{l.id}' takes a mid brand neutral ({nc}) from palette: brand_neutral")
+        anchor = _palette(ly).get("anchor")
+        if pn == "brand_neutral" or anchor:            # 5.5.0: an unclassed line or point layer honours palette: brand_neutral
+            # 5.27.0 (first pass 41-22): so does an outline, on its edge (it took the next free colour, another one whenever a layer came or
+            # went), and a palette's anchor is the one colour of a layer without classes
+            nc = resolve_color(anchor, t, f"layer '{l.id}' palette.anchor") if anchor else _neutral(t, 3)
+            ly["symbol"] = dict(ly.get("symbol") or {}, **{"stroke" if outline else "color": nc})
+            plan.notes.append(f"layer '{l.id}' takes " + (f"{anchor} ({nc}) from palette.anchor" if anchor else f"a mid brand neutral ({nc}) from palette: brand_neutral"))
+            used.add(str(nc).upper())
+            near.add(str(nc).upper())
             continue
         if l.kind == "line" and not outline and plan.look != "classic" and _is_coastline(l):
             # 5.25.11 (run 17, item 50 issue be): a coastline layer took a palette colour (olive): the key showed a green line while the
@@ -3847,6 +3923,31 @@ def point_size_units(sym: dict) -> str | None:
     return f"symbol.size {float(v):g} is in points: points drawn {float(v) * PT_MM:.2g} mm across (symbol.size_mm sets millimetres)"
 
 
+_LENGTH = re.compile(r"\s*([0-9]*\.?[0-9]+)\s*(mm|pt)?\s*")
+
+
+def width_units(sym: dict, kind: str | None) -> str | None:
+    """5.27.0 (first pass, five maps): symbol.width and symbol.stroke_width are points, as symbol.size is, or a string with its unit ("0.35
+    mm"). The guides said a line's width was in mm: a third of the width asked was drawn. Both are read into points here, once; and the
+    word of the other kind of layer does the same work (an outline's width, a line's stroke_width), where it was ignored (7-42).
+    -> the note that says how a width with a unit was read."""
+    note = None
+    for k in ("width", "stroke_width"):
+        v = sym.get(k)
+        if isinstance(v, str) and v.strip().lower() not in ("auto", "none"):
+            m = _LENGTH.fullmatch(v.lower())
+            if not m:
+                raise PlanError(f"symbol.{k} '{v}' is not a width: a number in points, or a number with mm or pt (\"0.35 mm\")" + (", or auto" if k == "width" else ""), gc.EXIT_USAGE)
+            n = float(m.group(1))
+            sym[k] = round(n / PT_MM, 4) if m.group(2) == "mm" else n
+            note = f"symbol.{k} {v.strip()}: drawn {sym[k] * PT_MM:.2g} mm wide"
+    this, other = ("width", "stroke_width") if kind == "line" else ("stroke_width", "width")
+    if kind in ("line", "polygon") and this not in sym and isinstance(sym.get(other), (int, float)) and not isinstance(sym.get(other), bool):
+        sym[this] = sym[other]
+        note = note or f"symbol.{other} {float(sym[other]):g} is read as symbol.{this} on this layer: {float(sym[other]) * PT_MM:.2g} mm"
+    return note
+
+
 def point_size(plan: Plan, l: LayerPlan, lk: dict) -> float | None:
     """A point layer's symbol diameter in mm under the auto look: symbol.size (points) when given, else by the layer's feature count, one size
     smaller when more than POINT_OVERLAP_SHARE of the symbols would touch a neighbour at the sheet scale (noted). None under classic: the renderer
@@ -3901,9 +4002,9 @@ def join_table_provenance(ly: dict, lid: str) -> tuple[dict | None, list[dict]]:
             e = rf.find_entry(t["library"])
         except Exception:  # noqa: BLE001
             return None, []
-        src, lic = e.get("source") or {}, e.get("license") or {}
-        return ({"source": ", ".join(x for x in (src.get("publisher"), src.get("product")) if x) or e.get("title"), "license": lic.get("class"),
-                 "attribution": lic.get("attribution_text"), "library_entry": e["id"], "vintage": (e.get("vintage") or {}).get("current")}, [])
+        lic = e.get("license") or {}
+        return ({"source": rf.source_words(e), "license": lic.get("class"),
+                 "attribution": lic.get("attribution_text"), "library_entry": e["id"], "vintage": rf.vintage_of(e)}, [])
     p = j.get("provenance") if isinstance(j.get("provenance"), dict) else None
     if p and p.get("source") and p.get("license"):
         return dict(p), []
@@ -4213,6 +4314,9 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
     size_note = point_size_units(sym)
     if size_note and l.kind == "point" and l.role != "proportional":
         l.notes.append(size_note)
+    width_note = width_units(sym, l.kind)
+    if width_note:
+        l.notes.append(f"layer '{l.id}': {width_note}")
     if "color" in sym:
         sym["_color"] = resolve_color(sym["color"], t, f"layer '{l.id}' symbol color")
     if "fill" in sym and str(sym["fill"]).lower() != "none":
@@ -4296,17 +4400,31 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             # are grouped as Other by design; the cap is the palette's (or the colours given), less one for Other when it is needed.
             _cap = int(c.get("max_categories", len(c["colors"]) if isinstance(c.get("colors"), list) and c["colors"] else cf.MAX_CATEGORIES))
             _ncol = len(c["colors"]) if isinstance(c.get("colors"), list) and c["colors"] else len((plan.tokens or {}).get("categorical") or []) or _cap
-            if not c.get("colors") and c.get("max_categories") is not None and _cap > _ncol and plan.tokens:
+            # 5.27.0 (first pass 26-28): six realms named in the highlight and in the order, and France went into Other without a word, because
+            # the pack holds six colours and one was kept for Other. The categories the MapSpec names are the classes it asks for
+            _named = named_categories(l, ly, vf, c)
+            _need = len(_named) + (1 if int(l.gdf[vf].nunique()) > len(_named) else 0)
+            _want = c.get("max_categories")
+            if _want is None and _named and _need > min(_cap, _ncol):
+                _want = _cap = _need
+            if not c.get("colors") and _want is not None and _cap > _ncol and plan.tokens:
                 # 5.25.7 (run 16, issue 47-6): max_categories above the palette's size draws more categories in the brand's other declared
                 # colours (classify.extended_categorical); 5.25.6 still cut Arizona's 9 districts to 7 and Other
                 _avail = len(cf.extended_categorical(plan.tokens, _cap, partial=True) or [])
                 if _avail > _ncol:
                     _ncol = _avail
-                    l.notes.append(f"layer '{l.id}': max_categories {c['max_categories']} is more than the {len(plan.tokens['categorical'])} "
+                    l.notes.append(f"layer '{l.id}': " + (f"max_categories {c['max_categories']}" if c.get("max_categories") is not None else f"{_need} classes named in the MapSpec (with Other)")
+                                   + f" is more than the {len(plan.tokens['categorical'])} "
                                    f"categorical colours; the rest come from the brand's status and ramp colours ({_avail} in all)")
             _cap = max(1, min(_cap, _ncol))
             res = cf.classify(l.gdf[vf].tolist(), "categorical", order=order, max_categories=_cap,
                               keep_absent=bool(c.get("keep_absent")))
+            _lost = [x for x in _named if x not in res.categories]
+            if _lost:
+                plan.findings.append({"id": "MAP-CART-004", "severity": "WARN", "layer": l.id,
+                                      "message": f"layer '{l.id}': {', '.join(_lost[:6])} {'is' if len(_lost) == 1 else 'are'} named in the MapSpec and still drawn as 'Other': "
+                                                 f"the brand has {_ncol} colours to tell categories apart" + (f" and max_categories is {c['max_categories']}" if c.get("max_categories") is not None else "")
+                                                 + "; name fewer, or give classification.colors"})
             kind = "categorical"
             if isinstance(c.get("labels"), dict):    # 3.4.0 (Antakya #8): a mapping {value: name} was read as its keys, so the raw codes showed
                 lab = {_catkey(k): str(v) for k, v in c["labels"].items()}     # 5.19.1 (run day 2, item 5): '0' names the category 0.0
@@ -4681,6 +4799,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             sym.pop("stroke", None)
             sym.pop("_stroke", None)
             sym.pop("stroke_width", None)
+        if "opacity" in sym:                              # 5.27.0 (first pass 23-19): a point layer's opacity was accepted and read by nothing
+            l.group_opacity = max(0.0, min(1.0, float(sym["opacity"])))
         no_casing = str(sym.get("stroke", "")).lower() == "none" or ("stroke_width" in sym and float(sym["stroke_width"] or 0) <= 0)
         l.stroke = "none" if no_casing else (sym.get("_stroke") or t["background"])
         if "stroke_width" in sym and not no_casing:
@@ -4710,6 +4830,8 @@ def style_layer(plan: Plan, l: LayerPlan) -> None:
             if getattr(l, "hollow", False):
                 for it in l.legend_block["items"]:
                     it.update(hollow=True, ring_mm=sym["_ring_mm"], fill=l.fill)
+        if "opacity" in sym and l.group_opacity < 1 and l.legend_block is not None:
+            l.legend_block = {**l.legend_block, "key_opacity": l.group_opacity}
     import map_types
     try:
         map_types.style_hook(plan, l, lg)          # 5.23.0 (map-types spec T2, T5): role charts and the arrows' key
@@ -4910,7 +5032,7 @@ def gloss_categories(l: LayerPlan, c: dict) -> None:
     message ("Parthia"). When the data carries an English name beside the classified name (OpenHistoricalMap name:en, kept by hist_fetch
     as name_en), a category not written in Latin letters is keyed "<English> (<own name>)"; the own name stays first on the map itself."""
     blk = l.legend_block
-    field_ = str(c.get("field") or c.get("column") or "")
+    field_ = str(c.get("field") or l.value_field or "")
     if not isinstance(blk, dict) or field_ != "name" or l.gdf is None or "name_en" not in l.gdf.columns:
         return
     en = dict(l.gdf.attrs.get("name_gloss") or {})
@@ -5127,27 +5249,34 @@ def auto_line_width(plan, l) -> tuple[float, str]:
     return w, f"symbol.width auto: {w:.2f} mm ({AUTO_LINE_K:g} of the {gap_mm:.2f} mm between neighbouring lines on the sheet, {lo_w:g} to {AUTO_LINE_MM[1]:g} mm)"
 
 
+def named_categories(l, ly: dict, vf: str, c: dict) -> list[str]:
+    """The categories the MapSpec itself names, in its order: classification.order, then a highlight's `in` list, those the data has."""
+    hl = ly.get("highlight") if isinstance(ly.get("highlight"), dict) else {}
+    told = [str(x) for x in (c.get("order") if isinstance(c.get("order"), list) else [])]
+    told += [str(x) for x in (hl.get("in") or [])] if hl.get("column") in (None, vf) else []
+    present = set(map(str, l.gdf[vf].dropna().unique()))
+    return [x for x in dict.fromkeys(told) if x in present]
+
+
 def _categorical_order(l, ly: dict, vf: str, order, cap: int = 8):
     """5.23.2 (run day 9, item 26). The categories that keep a colour when there are more than the palette holds. A highlight's `in` list
     names them (the realms the message is about, not the polities with the most rows); otherwise polygons rank by the area they cover, not
     by how many rows they have (historical-basemaps' world file gave 'Polynesians' and 'Aceh' a colour on a Mediterranean map)."""
-    if order is not None:
+    c = ly.get("classification") if isinstance(ly.get("classification"), dict) else {}
+    names = l.gdf[vf].dropna().astype(str)
+    lead = [str(x) for x in order] if order is not None else named_categories(l, ly, vf, c)
+    if order is not None and set(names) <= set(lead):
         return order
-    hl = ly.get("highlight") if isinstance(ly.get("highlight"), dict) else {}
-    if hl.get("in") and (hl.get("column") in (None, vf)):
-        present = set(map(str, l.gdf[vf].dropna().unique()))
-        named = [str(x) for x in hl["in"] if str(x) in present]
-        if named:
-            rest = l.gdf[~l.gdf[vf].astype(str).isin(named)][vf].dropna().astype(str)
-            return named + list(rest.value_counts().index)
-    if l.kind == "polygon" and l.gdf[vf].nunique() > cap:     # only when some must go into Other: the rest keep their order
+    if l.kind == "polygon" and names.nunique() > cap:         # only when some must go into Other: the rest keep their order
         try:
             g = l.gdf if (l.gdf.crs is not None and not l.gdf.crs.is_geographic) else l.gdf.to_crs("EPSG:6933")
             area = g.geometry.area.groupby(l.gdf[vf].astype(str)).sum().sort_values(ascending=False)
-            return [str(x) for x in area.index]
+            return lead + [str(x) for x in area.index if str(x) in set(names) - set(lead)]
         except Exception:  # noqa: BLE001 - an area that cannot be measured leaves the order to the row counts
-            return None
-    return None
+            pass
+    if order is not None:
+        return order
+    return lead + list(names[~names.isin(lead)].value_counts().index) if lead else None
 
 
 def ordered_classes(c: dict, res, plan) -> dict | None:
@@ -5356,15 +5485,16 @@ def layer_provenance(l: LayerPlan) -> dict:
             map_sources.entry_provenance(p, e)
         return capture_provenance(l, p)
     if e:
+        import ref_fetch
         src = e.get("source") or {}
-        p.setdefault("source", f"{src.get('publisher', '')}, {src.get('product', e.get('title', ''))}".strip(", "))
+        p.setdefault("source", ref_fetch.source_words(e))
         # 5.25.11 (run 18, item 53 issue 12): a file that records the release it was read from (overture_io read --out) is credited
         # with that release, not the entry's pinned one
         src_ = l.spec.get("source") or {}
         rec = file_source_record(src_.get("path") if src_.get("type") == "file" else None, getattr(l, "spec_dir", None))
         if rec.get("vintage"):
             p.setdefault("vintage", str(rec["vintage"]))
-        p.setdefault("vintage", years_vintage(e, (l.spec.get("source") or {}).get("variant")) or (e.get("vintage") or {}).get("current"))
+        p.setdefault("vintage", ref_fetch.vintage_of(e, (l.spec.get("source") or {}).get("variant")))
         if (e.get("delivery") or {}).get("tool") == "geoboundaries":
             # 5.20.0 (run day 2, item 1): the licence is per country; the fetched record names it (an ODbL country is share-alike, MAP-LIC-016)
             try:
@@ -5779,13 +5909,17 @@ def fine_countries_ref() -> str:
     return BASEMAP_REFS["countries"]
 
 
+DETAIL_PAD_DEG = 0.02          # the margin the detailed ground is read beyond the frame
+
+
 def detail_window(plan: Plan) -> tuple:
     """The lon/lat box of the main map's visible frame plus a margin: what detailed ground covers (ground_detail prepare and the build use the same)."""
     from pyproj import Transformer
     x0, y0, x1, y1 = plan_visible_pad(plan)
     xs, ys = np.meshgrid(np.linspace(x0, x1, 12), np.linspace(y0, y1, 12))
     lon, lat = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True).transform(xs.ravel(), ys.ravel())
-    return (round(float(np.min(lon)) - 0.02, 4), round(float(np.min(lat)) - 0.02, 4), round(float(np.max(lon)) + 0.02, 4), round(float(np.max(lat)) + 0.02, 4))
+    p = DETAIL_PAD_DEG
+    return (round(float(np.min(lon)) - p, 4), round(float(np.min(lat)) - p, 4), round(float(np.max(lon)) + p, 4), round(float(np.max(lat)) + p, 4))
 
 
 def choose_ground(plan: Plan, land_ne_ll):

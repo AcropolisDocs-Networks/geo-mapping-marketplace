@@ -704,6 +704,11 @@ def admin_by_name(text: str) -> str | None:
         c = str(row["ISO_A2_EH"] or "").upper()
         if re.fullmatch(r"[A-Z]{2}", c):
             codes.setdefault(c, f"{row['NAME']} (country)")
+    # a country's own name is the country, whatever an area inside it is called: Natural Earth names Hovedstaden "Denmark" in English, and
+    # Panama and Guatemala each hold a province of their own name. Georgia and Luxembourg stay two places: the other one is in another country
+    own = [c for c in codes if "-" not in c]
+    if len(own) == 1:
+        codes = {c: d for c, d in codes.items() if c == own[0] or c.split("-")[0] != own[0]}
     if only:
         codes = {c: d for c, d in codes.items() if c.split("-")[0] == only}
     if not codes:

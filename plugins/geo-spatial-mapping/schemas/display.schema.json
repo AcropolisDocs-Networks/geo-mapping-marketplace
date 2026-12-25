@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acropolisdocs.com/schemas/geo-mapping/display.schema.json",
+  "title": "Display record, one per job (5.27.0; docs/spec-fix-the-class-2026-12-24.md, section 5.1)",
+  "description": "Written as display.json in a job's folder by scripts/display/record.py each time a surface is drawn: what each surface of the map shows. gmap.py show display prints it.",
+  "type": "object",
+  "required": ["display_version", "map", "sha256", "surfaces"],
+  "additionalProperties": false,
+  "properties": {
+    "display_version": {"const": 1},
+    "map": {"type": "string", "description": "the MapSpec's id"},
+    "sha256": {
+      "type": "object",
+      "description": "what the MapSpec asks now (its layers, their data and credits), for the sheet and the videos made from it, and for the page; a result record's display_sha256 is one of these when it was made from the map as it is",
+      "required": ["print", "page"],
+      "additionalProperties": false,
+      "properties": {"print": {"$ref": "#/$defs/sha"}, "page": {"$ref": "#/$defs/sha"}}
+    },
+    "surfaces": {"type": "object", "propertyNames": {"pattern": "^[a-z]+(\\.[a-z0-9-]+)*$"}, "additionalProperties": {"$ref": "#/$defs/surface"}}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "surface": {
+      "type": "object",
+      "required": ["surface", "layers", "credits"],
+      "additionalProperties": false,
+      "properties": {
+        "surface": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha"},
+        "layers": {"type": "array", "items": {"type": "string"}, "description": "the ids of the layers it shows (a page: at its opening)"},
+        "hidden": {
+          "type": "array",
+          "description": "the layers the MapSpec keeps but switches off, with the names a key could give them",
+          "items": {"type": "object", "required": ["id", "names"], "additionalProperties": false, "properties": {"id": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}}}}
+        },
+        "credits": {"type": "array", "items": {"$ref": "#/$defs/holder"}, "description": "the credit ledger: each holder once"},
+        "notices": {"type": "array", "items": {"type": "string"}},
+        "printed": {"type": "array", "items": {"type": "string"}, "description": "the lines of the source note as drawn"},
+        "key": {"type": "array", "items": {"type": "string"}, "description": "the words of the key as drawn"},
+        "seen": {
+          "type": "array",
+          "description": "a page as opened in a browser, at each size: the layers on the map, the key's blocks, the corner's credits, the note's lines",
+          "items": {"type": "object", "required": ["size", "state"], "properties": {"size": {"type": "string"}, "state": {"type": "object"}}}
+        },
+        "years": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}, "description": "a layer: the first and last year of the rows drawn"}
+      }
+    },
+    "holder": {
+      "type": "object",
+      "required": ["holder", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "holder": {"type": "string"},
+        "id": {"type": "string"},
+        "required": {"type": "boolean", "description": "a licence asks for the credit"},
+        "wording": {"type": "array", "items": {"type": "string"}, "description": "the words a licence requires, as written"},
+        "short": {"type": "array", "items": {"type": "string"}, "description": "the short forms a small footer prints"},
+        "licence": {"type": "string"},
+        "products": {"type": "array", "items": {"type": "string"}},
+        "made_by": {"type": "array", "items": {"type": "string"}, "description": "who worked the result out from the holder's data"},
+        "layers": {"type": "array", "items": {"type": "string"}},
+        "kinds": {"type": "array", "items": {"type": "string"}},
+        "vintage": {"type": "array", "items": {"type": "string"}},
+        "sources": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

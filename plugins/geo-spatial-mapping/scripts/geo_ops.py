@@ -1229,11 +1229,13 @@ def op_grid(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 
 def op_hexbin(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """hexbin {resolution: int|auto, value, agg, min_count}: H3 cells with count and an aggregate"""
+    """hexbin {resolution: int|auto, value, agg, min_count, as: cells|points}: H3 cells with count and an aggregate; as: points gives one point a
+    cell, standing on one of its own features, for circles sized by the count"""
     import hexbin
     _require_crs(gdf, "hexbin")
     n = len(gdf)
-    cells, notes, hprov = hexbin.aggregate(gdf, resolution=p.get("resolution", "auto"), value_field=p.get("value"), agg=str(p.get("agg", "count")), min_count=int(p.get("min_count", 1)))
+    cells, notes, hprov = hexbin.aggregate(gdf, resolution=p.get("resolution", "auto"), value_field=p.get("value"), agg=str(p.get("agg", "count")), min_count=int(p.get("min_count", 1)),
+                                           shape=str(p.get("as") or "cells"))
     findings = ops_lint.lint_grid_cells(len(cells))
     out = cells.to_crs(gdf.crs) if not cells.crs.equals(gdf.crs) else cells
     return OpResult(out, notes, findings, _prov("hexbin", p, n, len(out), None, **hprov))
@@ -3026,6 +3028,9 @@ def run_op(gdf, spec: dict, ctx: Ctx) -> OpResult:
     fn = OPS.get(name)
     if fn is None:
         raise OpsError(f"unknown op '{name}'. Ops: {', '.join(sorted(OPS))}")
+    wrong = ops_lint.unknown_params(name, spec)            # 5.27.0 (IN-1): refused here too, for an op that comes from a command line
+    if wrong:
+        raise OpsError("; ".join(wrong))
     p = dict(spec)
     p["op"] = name
     pre: list = []
@@ -3153,7 +3158,7 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
         "dasymetric": (f"pieces = gpd.overlay(zones, mask); pieces['{val}'] = zone total x piece area x weight / sum per zone",
                        f"SELECT z.id, ST_Intersection(z.geom, m.geom), z.{val} * ST_Area(ST_Intersection(z.geom, m.geom)) / sum(...) OVER (PARTITION BY z.id) "
                        "FROM zones z JOIN mask m ON ST_Intersects(z.geom, m.geom)"),
-        "hexbin": (f"hexbin.aggregate(gdf, resolution={p.get('resolution', 'auto')!r}, value_field={p.get('value')!r}, agg='{p.get('agg', 'count')}')",
+        "hexbin": (f"hexbin.aggregate(gdf, resolution={p.get('resolution', 'auto')!r}, value_field={p.get('value')!r}, agg='{p.get('agg', 'count')}', shape='{p.get('as', 'cells')}')",
                    f"SELECT h3_lat_lng_to_cell(geom, {prov.get('resolution', p.get('resolution', 'res'))}) AS h3, count(*) FROM points GROUP BY 1 (h3-pg)"),
         "raster_zonal": (f"rasterstats.zonal_stats(gdf.to_crs(raster.crs), '{Path(str(p.get('raster', 'raster.tif'))).name}', stats=['{p.get('stat', 'sum')}'], "
                          f"all_touched={_bool(p.get('all_touched'))})",

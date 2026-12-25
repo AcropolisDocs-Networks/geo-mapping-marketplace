@@ -329,7 +329,7 @@ def temperature_ramp(plan, l, cfg: dict, t: dict) -> dict | None:
     """The tokens of a temperature's cool-to-warm ramp (map_look.temperature_tokens), or None: not a temperature, raster.warm_high: false, a
     palette named for the layer, or the classic look."""
     rs = l.spec.get("raster") or {}
-    if rs.get("warm_high") is False or rs.get("palette"):
+    if rs.get("warm_high") is False or l.spec.get("palette"):
         return None
     words = " ".join(str(x or "") for x in (cfg.get("unit"), l.id, l.spec.get("title"), l.spec.get("name"), (l.spec.get("legend") or {}).get("title"))).lower()
     if not any(w in words for w in TEMPERATURE_WORDS) or "anomaly" in words:
@@ -1947,8 +1947,10 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
             f"and under everything else; never in the legend or the extent")
     pub = tf.public_record(rec)
     entry_rec = entry or {"id": f"user.terrain.{layer_id}", "title": src_name, "rev": None, "source": {}, "license": {"class": rec.get("license") or "user-supplied"}}
-    if attribution:
-        entry_rec = dict(entry_rec, license=dict(entry_rec.get("license") or {}, attribution_text=attribution))
+    if attribution:                                        # a mosaic's entry is its first source with that source's own words; the others are extra_entries
+        parts = (rec.get("sources") or []) if rec.get("source") == "mosaic" else []
+        own = parts[0].get("attribution") if parts and all(s.get("entry") for s in parts) else None
+        entry_rec = dict(entry_rec, license=dict(entry_rec.get("license") or {}, attribution_text=own or attribution))
     record = {"layer_id": f"relief:{layer_id}", "source_name": src_name, "source_url": (entry_rec.get("source") or {}).get("url"),
               "retrieved_at": str(rec.get("retrieved_at") or "unknown"), "license": str((entry_rec.get("license") or {}).get("class") or rec.get("license") or "unknown"),
               "attribution_text": attribution, "crs_original": str(rec.get("crs") or "unknown"), "crs_used": plan.crs,

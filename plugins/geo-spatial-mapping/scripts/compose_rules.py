@@ -16,6 +16,7 @@ the lineage of files made outside the job's steps (lineage.py):
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -55,10 +56,26 @@ def replaced_inputs(x: dict, derives_new: set) -> list[str]:
     return out
 
 
+# 5.27.0 (first pass, Paris and Montréal): a registered step that reads a file to make something of another kind (the start point of a
+# travel-time file, the station names of a feed that also holds the routes) makes a companion of what it read, not its replacement. What a
+# step makes of the same kind (cleaned polygons) or gathers into areas (points into hexagons) takes the file's place, as before
+COMPANION = {("point", "line"), ("point", "polygon"), ("point", "raster"), ("line", "polygon")}
+
+
+def is_companion(x: dict, d: dict) -> bool:
+    """Whether a registered step's result `x` is drawn beside the file `d` it read."""
+    return x.get("door") == "registered step" and (x.get("kind"), d.get("kind")) in COMPANION
+
+
 def is_input_of(job: dict, d: dict, derives_new: set) -> bool:
     """Whether another item of the job read this one's file (or a file made from it) and replaces it on the map."""
+    return replaced_by(job, d, derives_new) is not None
+
+
+def replaced_by(job: dict, d: dict, derives_new: set) -> dict | None:
+    """The item of the job that read this one's file (or a file made from it) and takes its place on the map, else None."""
     if not d.get("path"):
-        return False
+        return None
     rp = norm(d["path"])
     table = lineage.rows([x.get("path") for x in job.get("data") or [] if x.get("path")])
     for x in job.get("data") or []:
@@ -68,11 +85,13 @@ def is_input_of(job: dict, d: dict, derives_new: set) -> bool:
             # 5.25.11 (run 18, item 52 issue 8): a step that read the dissolved départements and wrote a table (a sidecar, never drawn)
             # replaced nothing on the map, yet compose left the départements out until `data keep`
             continue
+        if is_companion(x, d):
+            continue
         if rp in replaced_inputs(x, derives_new):
-            return True
+            return x
         if x.get("path") and rp in lineage.ancestors(x["path"], table):
-            return True                                    # x's own file was converted from this one (the raw take before the points)
-    return False
+            return x                                       # x's own file was converted from this one (the raw take before the points)
+    return None
 
 
 def same_file_as_step(job: dict, d: dict) -> dict | None:
@@ -200,6 +219,137 @@ def parents_of(job: dict, paths, exclude=None, entry_of_cached=None) -> tuple[li
 
 HEIGHT_SAID = re.compile(r"\b(elevations?|altitudes?|(?:surface|ground|land) heights?|heights? (?:above|of the (?:land|ground|ice))|"
                          r"\d[\d,.]* ?(?:m|metres?|meters?|ft|feet)\b[^.]{0,20}\b(?:high|tall|above sea)|above sea level|high plateau)\b", re.I)
+
+
+# 5.27.0 (first pass, Oslo): "at 8 in the morning and at 11 at night" beside a file of 24 departure hours: the map showed midnight, the first
+_HOUR = re.compile(r"\b(?:(?P<noon>noon|midday)|(?P<mid>midnight)|(?P<h>[01]?\d|2[0-4])(?::(?P<m>[0-5]\d))?\s*(?P<half>am|pm|a\.m\.?|p\.m\.?)?"
+                   r"(?:\s*(?:o'clock)?\s*(?P<part>in the morning|in the afternoon|in the evening|at night))?)(?!\w)", re.I)
+
+
+def hours_said(text: str) -> list[str]:
+    """The hours of the day a text names, as HH:MM in the order it names them; a bare number is no hour."""
+    out: list[str] = []
+    for m in _HOUR.finditer(str(text or "")):
+        if m["noon"] or m["mid"]:
+            v = "12:00" if m["noon"] else "00:00"
+        else:
+            half, part = (m["half"] or "").lower().replace(".", ""), (m["part"] or "").lower()
+            if not (m["m"] or half or part):
+                continue
+            h = int(m["h"])
+            late = half == "pm" or part in ("in the afternoon", "in the evening") or (part == "at night" and 6 <= h < 12)
+            early = half == "am" or part == "in the morning" or part == "at night"
+            h = h + 12 if late and h < 12 else 0 if early and not late and h == 12 else h
+            v = f"{h % 24:02d}:{m['m'] or '00'}"
+        if v not in out:
+            out.append(v)
+    return out
+
+
+def hour_of(value) -> str | None:
+    """The HH:MM of a departure value ('08:00', '8:00:00', '2027-01-13T08:00')."""
+    m = re.search(r"(\d{1,2}):(\d{2})", str(value))
+    return f"{int(m[1]):02d}:{m[2]}" if m else None
+
+
+def brief_words(job: dict) -> str:
+    """The person's own words: the message, the title, the subtitle and every ask."""
+    b = job.get("brief") or {}
+    return " ".join([str(b.get(k) or "") for k in ("message", "title", "subtitle")] + [str(x.get("words") or "") for x in job.get("asks") or []])
+
+
+# 5.27.0 (first pass 47-27): "with a detail of Tucson" was kept as words, and the setting that does it was found in the reference by hand
+_DETAIL_OF = re.compile(r"\b(?:an?\s+)?(?:detail|inset|close-?up|enlargement|zoom(?:ed)?(?:-|\s)?in)(?:\s+(?:map|view|box))?\s+(?:of|on|for|round|around)\s+(?:the\s+)?"
+                        r"(?P<name>[A-Z][\w'’.-]*(?:\s+(?:of\s+|de\s+|la\s+)?[A-Z][\w'’.-]*)*)")
+
+
+def detail_named(text: str) -> str | None:
+    """The place a text asks a detail inset of ("with a detail of Tucson"), else None."""
+    m = _DETAIL_OF.search(str(text or ""))
+    return m["name"].rstrip(".,") if m else None
+
+
+# 5.27.0 (first pass 15-17): the meridian a map is centred on, by an ocean's name or in degrees
+_CENTRED = r"\bcent(?:re|er)(?:d|ed)?\s+(?:on|at|around|over)\s+(?:the\s+|longitude\s+|meridian\s+)*"
+_CENTRED_AT = re.compile(_CENTRED + r"(?P<deg>-?\d{1,3}(?:\.\d+)?)\s*(?:\N{DEGREE SIGN}|deg(?:rees)?)?\s*(?P<side>[EW]\b|east\b|west\b)?(?P<word>[^.;,]{0,24}\b(?:meridian|longitude)\b)?", re.I)
+_CENTRED_OCEAN = re.compile(_CENTRED + r"(?P<name>pacific|antimeridian|(?:international\s+)?date\s?line|atlantic|indian ocean)\b", re.I)
+OCEAN_MERIDIAN = {"pacific": 180.0, "antimeridian": 180.0, "date": 180.0, "international": 180.0, "atlantic": -30.0, "indian": 75.0}
+
+
+def meridian_wish(text: str) -> float | None:
+    """The central meridian a text asks for ("centred on the Pacific", "centered on 150 E", "centred on the 180 meridian"), else None."""
+    t = str(text or "")
+    if m := _CENTRED_OCEAN.search(t):
+        return OCEAN_MERIDIAN[m["name"].lower().replace("dateline", "date line").split()[0]]
+    m = _CENTRED_AT.search(t)
+    if not m or not (m["side"] or m["word"]):
+        return None
+    lon = float(m["deg"]) * (-1 if str(m["side"] or "").lower().startswith("w") else 1)
+    return lon if -180 <= lon <= 360 else None
+
+
+# 5.27.0 (first pass 67-26): one set of areas hands over to a finer one as the reader zooms in
+_FINER = re.compile(r"\b(?:finer|smaller|more detailed|detailed)\b[^.;]{0,50}\bzoom|\bzoom(?:s|ed|ing)?(?:\s+in)?\b[^.;]{0,50}\b(?:finer|smaller|more detailed)\b", re.I)
+
+
+def finer_wish(text: str) -> str | None:
+    """The words that ask for finer areas on zooming in, else None."""
+    m = _FINER.search(str(text or ""))
+    return m.group(0).strip() if m else None
+
+
+def handover_zooms(width_deg: float, n: int) -> list[float]:
+    """The page zooms at which n area layers, coarse to fine, hand over: the first a zoom and a half past the zoom the window opens at on a
+    page 1,100 px wide, each next one two further."""
+    fit = math.log2(360.0 * 1100 / (256.0 * max(width_deg, 1e-3)))
+    return [round((fit + 1.5 + 2.0 * i) * 2) / 2 for i in range(n - 1)]
+
+
+# 5.27.0 (first pass 6-11): "wider lines for bigger rivers" beside a file with a river_size column was drawn at one width, without a word
+_WIDTH_WISH = re.compile(r"\b(?:wider|thicker|broader|heavier)\b[^.;]{0,40}\blines?\b|\blines?\b[^.;]{0,40}\b(?:wider|thicker|broader|heavier|"
+                         r"(?:sized|drawn|scaled|wide|thick)\s+(?:by|to|with|as))\b", re.I)
+_WIDTH_NAME = re.compile(r"(size|width|flow|volume|discharge|traffic|aadt|count|passenger|ridership|capacity|tonnage|strahler|trips|weight)", re.I)
+
+
+def width_wish(text: str) -> str | None:
+    """The words that ask for lines drawn wider where there is more, else None."""
+    m = _WIDTH_WISH.search(str(text or ""))
+    return m.group(0).strip() if m else None
+
+
+def year_pair(df) -> tuple | None:
+    """((year, column), (year, column)) when the table holds one measure for exactly two years (n_2020, n_2026), else None."""
+    import pandas as pd
+    by: dict[str, list] = {}
+    for c in df.columns:
+        m = re.search(r"(?<!\d)((?:18|19|20)\d\d)(?!\d)", str(c))
+        if m and pd.to_numeric(df[c], errors="coerce").notna().any():
+            by.setdefault(str(c).replace(m[1], "#"), []).append((m[1], str(c)))
+    two = [sorted(v) for v in by.values() if len(v) == 2]
+    return tuple(two[0]) if len(two) == 1 and len(by) == 1 else None
+
+
+def width_columns(df) -> list[str]:
+    """The numeric columns a line's width can follow, by their names."""
+    import pandas as pd
+    out = []
+    for c in df.columns:
+        if str(c) == "geometry" or not _WIDTH_NAME.search(str(c)):
+            continue
+        v = pd.to_numeric(df[c], errors="coerce")
+        if v.notna().mean() >= 0.8 and v.nunique() >= 2:
+            out.append(str(c))
+    return out
+
+
+_TIME_NAME = re.compile(r"(^|_)(year|yr|date|month|quarter|period|epoch|decade|century|time|day|depart|hour)($|_)", re.I)
+
+
+def time_field_of(df) -> tuple[str | None, list[str]]:
+    """(the one column a slider can run on, every candidate): a column named for a date, a year or a period with two or more values."""
+    cands = [str(c) for c in df.columns if str(c) != "geometry" and _TIME_NAME.search(str(c)) and not re.search(r"retriev|updated|created|modified", str(c), re.I)
+             and df[c].dropna().astype(str).nunique() >= 2]
+    return (cands[0] if len(cands) == 1 else None), cands
 
 
 def says_height(brief: dict) -> bool:

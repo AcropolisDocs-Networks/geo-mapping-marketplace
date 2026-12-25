@@ -91,7 +91,7 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
     import made
     import map_plan as mp
     import map_render as mr
-    full = bm.build(str(spec_path), tempfile.mkdtemp(prefix="gmap-pptx-"), ["svg"], brand=brand, template=template, strict=False, keep=True)
+    full = bm.build(str(spec_path), tempfile.mkdtemp(prefix="gmap-pptx-"), ["svg"], brand=brand, template=template, strict=False, record=False, keep=True)
     fs = [dict(f) for f in full["findings"]]
     obj = full.pop("_objects")
     if full["blocked"]:
@@ -112,11 +112,12 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
         legend_w = min(max(float(ms.get("width", LEGEND_MIN_W_MM)), LEGEND_MIN_W_MM), float(tpl.get("legend_max", {}).get("w", 92)))
         tpl["map"] = {**m, "w": float(m["w"]) - legend_w - LEGEND_GAP_MM}
     rendered = mr.render(plan)
-    import provenance
+    import credits
+    from display import record
     els = fplan.spec.get("elements") or {}
     # 5.24.0 (spec one-contract W6; audit PAR-07): the small print in the print map's order (sources, the projection note, the disclaimer,
     # the trademark line) and its date stamp; the slide dropped the projection note and the date, and set the trademark before the disclaimer
-    foot = list(provenance.source_lines(plan))
+    foot = credits.detailed(plan)
     if (els.get("crs_note") or {}).get("on", False):
         foot.append(f"Projection: {fplan.crs_info['name']}.")
     disc = els.get("disclaimer") or {}
@@ -138,7 +139,8 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
             "fonts": dict(tpl["fonts"]), "label_color": plan.tokens["label"], "template": tpl, "brand": plan.brand,
             "tokens": {k_: plan.tokens[k_] for k_ in ("label", "background", "legend_frame", "legend_bg", "label_halo") if k_ in plan.tokens},
             "_build": {"checks": full.get("checks") or {}, "records": list(obj.get("records") or []), "plan": fplan, "spec": str(spec_path),
-                       "svg": rendered.svg}}
+                       "svg": rendered.svg,
+                       "display": {"slides": record.of_print(plan, rendered, "slides", foot, [str(x) for b in blocks for x in (b.get("title"), *(i.get("label") for i in b.get("items") or [])) if x])}}}
     fs.append(finding("MAP-PPT-002", "INFO", "text is set in Inter by name; a .pptx cannot embed it, so PowerPoint shows Inter only where it is installed"))
     return plan, rendered, text, fs
 
@@ -874,7 +876,7 @@ def _slide_deliverable(spec_path, out_pptx, *, check: bool = False, **kw) -> dic
                       extra={"id": (getattr(built.get("plan"), "spec", None) or {}).get("id") or stem, "brand": text.get("brand"),
                              "slides": r.get("slides"), "deck": r.get("deck"), "legend_fallbacks": r.get("legend_fallbacks"),
                              "provenance": bes["provenance"], "terms": bes["terms"], "alt": text.get("alt")},
-                      why_skipped="not run by the slide adapter for this deck", tool="pptx_adapter")
+                      why_skipped="not run by the slide adapter for this deck", tool="pptx_adapter", drew=[built])
     r["terms"], r["provenance"] = bes["terms"], bes["provenance"]
     made.into_report(r, rec)
     r["ok"] = not r["blocked"]

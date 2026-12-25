@@ -33,6 +33,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 import mapspec_lint as ml  # noqa: E402
+import spec_gate  # noqa: E402
 
 METHODS = {"quantile", "equal_interval", "pretty", "geometric", "jenks", "std_dev", "manual", "categorical", "log", "head_tail",
            "equal_count", "rounded", "nice"}      # equal_count = quantile; rounded / nice = pretty (see classify.ALIASES)
@@ -276,6 +277,11 @@ def apply(spec: dict, a, manifest: dict) -> tuple[dict, list[str]]:
             val = yaml.safe_load(v)
         except yaml.YAMLError:          # 0.17.0: a brand token such as @brand.categorical.1 is not valid YAML on its own; it is a string
             val = v.strip()
+        if val is not None:                                    # 5.27.0 (IN-2): the same answer here as at gmap.py set
+            val = spec_gate.settle(k, val)
+            refused = spec_gate.refusal(k, val)
+            if refused:
+                raise RestyleError(refused)
         set_path(s, k, val)
         done.append(f"set {k}")
     return s, done

@@ -87,7 +87,10 @@ Each row is a MapSpec key: on the job `gmap.py set KEY=VALUE [--asked "..."]`, a
 | log scale classes, the values span orders of magnitude / a few huge values dominate | `LAYER: classification.method=log` / `head_tail` |
 | show two measures at once, compare X with Y on one map | `LAYER: "bivariate={x: {field: X}, y: {field: Y}}"` (3 x 3; `classes: 2` for 2 x 2); back: `--unset bivariate`, then `value_field=FIELD` |
 | hatch the classes, it must work in black and white / for colour-blind readers | `LAYER: classification.patterns=true` (`auto`: only when colours alone fail the check) |
-| thicker lines for bigger values | `LAYER: symbol.graduated=true` (a classed lines layer) |
+| thicker lines / bigger points for bigger values | `LAYER: symbol.graduated=true` (a classed layer; `symbol.widths_mm`, `symbol.sizes` in points set each class) |
+| no dots at the ends of the lines | `LAYER: symbol.nodes=false` |
+| draw the roads over the zones | `gmap.py order zones roads` (bottom to top) |
+| centre the map on the Pacific / on a meridian | `crs.center_lon=180` |
 | nested circles in the size key | `LAYER: legend.nested=true` |
 | larger sheet, slide size, square for social | `template=tabloid-landscape` / `16x9-slide` / `square-social` |
 | portrait, A4, A3, a story for social | `template=letter-portrait` (also `tabloid-portrait`, `arch-d-portrait`) / `a4-portrait`, `a4-landscape`, `a3-portrait`, `a3-landscape` / `story` |
@@ -112,6 +115,8 @@ Each row is a MapSpec key: on the job `gmap.py set KEY=VALUE [--asked "..."]`, a
 | show one part closer, keep the frame wide (2.0.0) | edit `elements.detail: {on: true, layer, where: {field: value}}` (or `bbox`, or `subject: true`), with `title`; the detail inset takes a free corner and its window is outlined on the map |
 | a top-5 table or bar chart on the map | `elements.data_table.on=true elements.data_table.layer=L elements.data_table.value_field=F elements.data_table.label_field=NAME` (`kind=bar`, `top=5`, `title=...`) |
 | label the roads / the routes along the line | edit `labels`: an entry for the lines layer (`{layer, field}`); line labels follow the line |
+| bolder names / names in the brand's accent | edit the layer's `labels` entry: `weight: bold`, `color: "@brand.accent"` (paper and page) |
+| anything not in this table | `gmap.py settings WORD ...` lists the settings whose name or description holds the words, and what each takes |
 | labels that do not fit: use leader lines | edit the point layer's `labels` entry: `leaders: true` |
 | say how current the data is | `elements.date_stamp.data_as_of=2026-11-07` (or `true` to take it from the captures) |
 | anything else in the MapSpec | `elements.legend.columns=2`; `mapspec-reference` names every key |

@@ -66,6 +66,19 @@ class FetchError(Exception):
         self.rule = rule
 
 
+def source_words(entry: dict | None) -> str:
+    """A library entry as the source line names it: its publisher and its product ("US Census Bureau, American Community Survey 5-Year Estimates
+    2020-2024"), the publisher once ("GEBCO 2026 Grid"). An entry's title is the catalogue's name for it ("any table by variable (Census Data
+    API or Summary File)", "... as of a date"): no reader is shown it."""
+    from display import parties
+    e = entry or {}
+    s = e.get("source") or {}
+    pub, product = str(s.get("publisher") or "").strip(), str(s.get("product") or e.get("title") or e.get("id") or "").strip()
+    holder = parties.leading(pub, e.get("id"))
+    said = pub.lower() in product.lower() or holder is not None and parties.says(product, holder)
+    return product if said or not pub else f"{pub}, {product}".strip(", ")
+
+
 def cache_dir() -> Path:
     """The library cache: in the folder a tool call named (MCP work_folder=), else the working folder (0.9.4)."""
     return gc.outputs_dir() / "cache" / "library"
@@ -486,6 +499,36 @@ def offline() -> bool:
     return os.environ.get("GMAP_OFFLINE") == "1"
 
 
+_DAY_SAID = re.compile(r"(?:(?:January|February|March|April|May|June|July|August|September|October|November|December) (?:\d{1,2}, )?)?(?:19|20)\d{2}(?:-\d{2}){0,2}")
+
+
+def years_of(entry: dict, variant) -> str | None:
+    """The years a one-file-per-year entry was read for ("1996 to 2025"); None for any other entry or variant."""
+    if not variant or isinstance(variant, list) or not ((entry or {}).get("delivery") or {}).get("years"):
+        return None
+    m = re.match(r"\s*(\d{4})(?:\s*-\s*(\d{4}))?\s*(?:;|$)", str(variant))
+    if not m:
+        return None
+    return f"{m[1]} to {m[2]}" if m[2] and m[2] != m[1] else m[1]
+
+
+def vintage_of(entry: dict | None, variant=None) -> str | None:
+    """A library entry's vintage as a reader is told it: the years it was read for, else the release or the date its `vintage.current` opens
+    with. What a catalogue notes beside it ("(naciscdn.org current file)", "monthly, updated about five days after each month") is for the
+    library's keeper: None where it states no release and no date."""
+    ys = years_of(entry or {}, variant)
+    if ys:
+        return ys
+    t = re.split(r"\s*[;(]", str(((entry or {}).get("vintage") or {}).get("current") or ""), maxsplit=1)[0].strip(" ,")
+    if len(t) > VINTAGE_CHARS:
+        m = _DAY_SAID.search(t)
+        return m.group(0) if m else None
+    return t if t.lower() == "live" or re.search(r"\d", t) else None
+
+
+VINTAGE_CHARS = 40         # past this a vintage is a sentence, and its date is what a credit gives
+
+
 def write_fetch_record(out: Path, entry: dict, *, url: str | None, sha256: str | None, variant: str | None = None, features: int | None = None) -> Path | None:
     """5.24.0 (audit R-09): a fetched library file left no record, so nothing said the day its bytes were fetched and the sidecar printed
     a vintage label as `retrieved_at`. The record sits beside the cached file (<cache>.json), in the keys fetch_record reads."""
@@ -493,7 +536,7 @@ def write_fetch_record(out: Path, entry: dict, *, url: str | None, sha256: str |
     import os
     rec = {"fetch_version": 1, "entry": entry.get("id"), "rev": entry.get("rev"), "variant": variant,
            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or _dt.date.today().isoformat(), "url": url, "sha256": sha256, "features": features,
-           "provenance": {"library_ref": entry.get("id"), "library_rev": entry.get("rev"), "vintage": (entry.get("vintage") or {}).get("current")}}
+           "provenance": {"library_ref": entry.get("id"), "library_rev": entry.get("rev"), "vintage": vintage_of(entry, variant)}}
     try:
         p = Path(out).with_suffix(".json")
         p.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")

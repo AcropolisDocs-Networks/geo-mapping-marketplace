@@ -844,6 +844,29 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
 
 # --------------------------------------------------------------------------- MapSpec fragment
 
+def centred_on(display: str, lon: float, wgs) -> tuple[str, str]:
+    """(PROJ string, rationale): the projection `display` with its central meridian at `lon` (crs.center_lon, 5.27.0). A UTM or tile
+    projection has a fixed meridian, so a Lambert azimuthal equal-area one centred on the extent's latitude takes its place."""
+    lon = round((float(lon) + 180.0) % 360.0 - 180.0, 4)
+    if lon == -180.0:
+        lon = 180.0
+    if "spilhaus" in str(display).lower():
+        raise ValueError("the oceans are drawn whole round the Bering Strait")
+    c = _crs(display)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")                       # pyproj says a PROJ string drops the EPSG code; the meridian is changed anyway
+        proj = c.to_proj4()
+    words = f"the map is centred on the meridian {abs(lon):g}\N{DEGREE SIGN}{'E' if lon > 0 else 'W' if lon < 0 else ''}, as asked (crs.center_lon)."
+    if "+lon_0=" in proj and "+proj=merc" not in proj:
+        proj = re.sub(r"\+lon_0=\S+", f"+lon_0={lon:g}", proj).replace(" +type=crs", "")
+        method = str(getattr(c.coordinate_operation, "method_name", "") or c.name)
+        return proj, f"{method}: {words}"
+    lat = max(-85.0, min(85.0, round((float(wgs[1]) + float(wgs[3])) / 2, 1)))
+    return (f"+proj=laea +lat_0={lat:g} +lon_0={lon:g} +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
+            f"Lambert Azimuthal Equal Area: {words} {c.name} has a fixed meridian.")
+
+
 def mapspec_crs(choice: dict, requested: str | None = None) -> dict:
     """The `crs:` block for a MapSpec. A user-requested CRS is kept; the rationale says so."""
     if requested and requested != "auto":

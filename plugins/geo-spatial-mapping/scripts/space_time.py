@@ -55,7 +55,7 @@ GHOST_OPACITY = 0.1
 GHOST_FILL = "@brand.neutral.3"
 # 5.23.0 (second cold read of the golden cube: "the slabs merge into one mass and the top slab hides the lower days"): a slab fills this
 # share of its period's height, so a clear gap parts each slice from the next; the faint copy shows only the periods before the lit one
-# (`time_mode: before`), so the lit slice is the top of what stands and nothing above hides it, and the faint cells are keyed.
+# (`_time_mode: before`), so the lit slice is the top of what stands and nothing above hides it, and the faint cells are keyed.
 SLAB_FILL = 0.6
 GHOST_OPACITY_BEFORE = 0.22
 OPEN_PITCH = 45.0             # the opening tilt: the sides of the slabs and the lit slice's tops both show
@@ -316,7 +316,7 @@ def is_cube(spec: dict) -> bool:
 def after_ops(layer: dict, prov: list) -> None:
     """After a layer's ops (map_plan.postload): the key's time axis, as the legend note, unless the layer has its own."""
     rec = next((r for r in prov or [] if isinstance(r, dict) and r.get("op") == "space_time_bins"), None)
-    if rec is None or (layer.get("legend") or {}).get("note") or layer.get("time_mode") == "before":
+    if rec is None or (layer.get("legend") or {}).get("note") or layer.get("_time_mode") == "before":
         return                                          # (5.23.0: the faint earlier periods are keyed by their label alone)
     across = rec.get("cell_across_m")
     size = ""
@@ -369,7 +369,7 @@ def web_edit(spec: dict) -> None:
         unit = str(o.get("unit") or "auto").lower()
         earlier = f"Earlier {unit}s" if unit in UNITS else "Earlier periods"
         ghost.update({"id": f"{ly['id']}-cube", "name": earlier, "legend": {"label": f"{earlier}: cells with any, faint"}})
-        ghost["time_mode"] = "before"                    # 5.23.0: only the periods under the lit one (webmap: the slider's filter)
+        ghost["_time_mode"] = "before"                    # 5.23.0: only the periods under the lit one (webmap: the slider's filter)
         # 5.23.0 (cold read of the golden cube): the faint whole is one neutral ink, not the classes again, so only the lit slice is coloured
         for k_ in ("value_field", "classification", "palette"):
             ghost.pop(k_, None)
@@ -405,7 +405,7 @@ def lit_layer(plan):
     for l in getattr(plan, "layers", None) or []:
         g = getattr(l, "gdf", None)
         if g is not None and len(g) and {"stc_period", "stc_value", "stc_top_m", "stc_start"} <= set(g.columns) and (l.spec or {}).get("time_field") \
-                and (l.spec or {}).get("time_mode") != "before":            # 5.23.0: the faint earlier periods have a time too
+                and (l.spec or {}).get("_time_mode") != "before":            # 5.23.0: the faint earlier periods have a time too
             return l
     return None
 
@@ -644,7 +644,6 @@ def by_time_spec(spec: dict, resolution: int | None = None) -> dict:
         ly["ops"] = [flat if x is o else x for x in ly["ops"]]
         ly["role"] = "choropleth"
         ly["value_field"] = "count" if flat["agg"] == "count" else f"{o['value']}_{flat['agg']}"
-        ly.setdefault("classification", {})["shared"] = True
         s.setdefault("_by_time", {"layer": ly["id"], "field": o.get("time_field"), "unit": o.get("unit") or "auto"})
     return s
 

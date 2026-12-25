@@ -192,7 +192,7 @@ def check_004(plan) -> list[dict]:
         if "Other" in c.categories:
             share = c.counts[c.categories.index("Other")] / total
             out.append(finding("MAP-CART-004", "WARN" if share > 0.25 else "INFO",
-                               f"layer '{l.id}': {share:.0%} of features are grouped into 'Other' to stay within {cf.MAX_CATEGORIES} colors", share))
+                               f"layer '{l.id}': {share:.0%} of features are grouped into 'Other', beside {len(c.categories) - 1} categories with a colour of their own", share))
     return out
 
 
@@ -204,6 +204,11 @@ def check_042(report: dict) -> list[dict]:
         out.append(finding("MAP-CART-042", "INFO", f"layer '{lid}': {r['count']} feature(s) too small to see at this scale are drawn as points too"
                            + (f": {names}" if names else ""), r))
     return out
+
+
+def _leaders_or(s: dict) -> str:
+    """5.27.0 (first pass 5-25): the advice for a name with no room, never the step already taken."""
+    return "take a larger sheet (template)" if s.get("leaders") else "turn on leaders (labels: leaders: true)"
 
 
 def check_007(report: dict) -> list[dict]:
@@ -222,13 +227,13 @@ def check_007(report: dict) -> list[dict]:
             # 4.1.0: a small layer's label that found no room was left out without a word (the Amsterdam hop)
             names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
             out.append(finding("MAP-CART-007", "WARN" if s.get("dropped_collision") else "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
-                               "on the map; shorten the text, turn on leaders (labels: leaders: true) or move what covers it", s))
+                               "on the map; shorten the text, " + _leaders_or(s) + " or move what covers it", s))
         elif s.get("dropped_texts"):
             # 5.14.0: a few names lost from a long
             # list are said too, as a note
             names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
             out.append(finding("MAP-CART-007", "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
-                               "on the map; turn on leaders (labels: leaders: true) or move what covers it", s))
+                               "on the map; " + _leaders_or(s) + " or move what covers it", s))
     return out
 
 

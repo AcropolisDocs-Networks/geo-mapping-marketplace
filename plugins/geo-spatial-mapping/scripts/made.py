@@ -482,9 +482,13 @@ def video_text_findings(kind: str, spec_path) -> list[dict]:
 
 
 def finish(kind: str, *, stem: str, out_dir, files, findings, checks: deliver.Checks, spec_path=None, pol: dict | None = None, draft: bool = False,
-           extra: dict | None = None, why_skipped: str | None = None, strict: bool = False, link: bool = True, tool: str | None = None) -> dict:
+           extra: dict | None = None, why_skipped: str | None = None, strict: bool = False, link: bool = True, tool: str | None = None, drew=()) -> dict:
     """deliver.finish for a made deliverable: every family the registry names for the kind has a line (what this builder did not run is
-    `skipped` with `why_skipped`), the record is written beside the files and the job is told (never of a draft, never twice)."""
+    `skipped` with `why_skipped`), the record is written beside the files and the job is told (never of a draft, never twice). `drew` is the
+    results of the builds whose pictures it shows, for the display record and the invariants."""
+    if drew:
+        from display import record
+        extra = {**(extra or {}), "display": record.of_builds(kind, drew)}
     account(checks, kind, why_skipped or "not run by this builder for this deliverable", draft)
     findings = list(findings or []) + video_text_findings(kind, spec_path)
     res = deliver.finish(kind, stem=stem, out_dir=out_dir, files=[f for f in files or [] if f], findings=findings, checks=checks,

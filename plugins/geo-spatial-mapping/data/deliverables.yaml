@@ -38,6 +38,7 @@ families:
   a11y:         {says: "contrast and colour-vision distinctness", media: [all]}
   style:        {says: "the style pack and its look", media: [all]}
   story:        {says: "the message check: does the drawing carry the message", media: [all]}
+  invariants:   {says: "what holds on every surface, measured on the finished picture (data/invariants.yaml)", media: [all]}
   terms:        {says: "the terms register: each source's terms against the audience and the medium", media: [all], draft: skipped}
   output:       {says: "the written files read back: SVG, PDF, PNG, MP4, PPTX, names", media: [all], draft: skipped}
   web:          {says: "the page: payload, engine, controls, credits, privacy", media: [web]}
@@ -58,7 +59,7 @@ kinds:
     extensions: [.svg, .pdf, .png, .tif]
     medium: print
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output]
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, invariants, terms, output]
     record: result
     readings: {from: png, with: svg}
     cold_read: {from: draft}
@@ -75,7 +76,7 @@ kinds:
     extensions: [.html, .htm]
     medium: web
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output, web, web_layout]
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, invariants, terms, output, web, web_layout]
     record: result
     readings: {from: page-shot, with: svg, fallback: "the page's own plan drawn as a still when no browser can open the page"}
     cold_read: {from: draft}
@@ -99,7 +100,7 @@ kinds:
     extensions: [.svg, .pdf, .png]
     medium: print
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, terms, output, sheet]
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, invariants, terms, output, sheet]
     record: result
     readings: {from: png, with: svg}
     cold_read: {from: draft}
@@ -117,7 +118,7 @@ kinds:
     extensions: [.pdf, .png, .svg]
     medium: print
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, terms, output, atlas]
+    lints: [plan, render, brand, voice, text, provenance, reference, service, telecom, cartographic, a11y, style, story, invariants, terms, output, atlas]
     record: result
     readings: {from: page-png, with: svg, says: "the first pages"}
     cold_read: {from: draft, says: "the first page"}
@@ -141,7 +142,7 @@ kinds:
     extensions: [.mp4, .gif, .webm]
     medium: video
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, sequence]
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, invariants, terms, output, sequence]
     record: result
     readings: {from: poster, says: "the poster frame and the holds"}
     cold_read: {from: poster}
@@ -202,7 +203,7 @@ kinds:
     extensions: [.pptx]
     medium: slide
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, deck]
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, invariants, terms, output, deck]
     record: result
     readings: {from: slide-png, with: svg}
     cold_read: {from: slide-png}
@@ -226,7 +227,7 @@ kinds:
     extensions: [.png]
     medium: social
     rules: enforce
-    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, terms, output, sequence]
+    lints: [plan, render, brand, voice, text, provenance, service, telecom, cartographic, a11y, style, invariants, terms, output, sequence]
     record: result
     readings: {from: png, with: svg, says: "each panel"}
     cold_read: {from: png, says: "the panels in order"}

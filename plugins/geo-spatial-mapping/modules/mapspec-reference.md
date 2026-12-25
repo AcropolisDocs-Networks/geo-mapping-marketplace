@@ -20,7 +20,8 @@ style: {look: auto}                # auto (default) picks focus (areas), clean (
                                    # bold (a quarter larger, for slides and social) and dark (a dark ground) only when asked; classic: the 0.16 look
 focus: {mask: auto, lift: true}    # auto: a choropleth or grid fades the land around it and sits on a soft shadow; area: <layer id> picks the outline
 #   2.3.0: area may name a point or line layer: the mask opens reach_mm (default 6) around them on the sheet; the lift stays for areas
-# elements.source_note.style: consolidated (one Sources: line, each organization once; default on slide and social) or detailed (print default)
+# elements.source_note.style: consolidated (one Sources: line, each organization once; default on slide and social) or detailed (print default);
+#   what each output credits, and for which layers: gmap.py show display --part credits
 message: "Water makes up a small share of Arizona county area, highest along the Colorado River."
 audience: external                 # any | internal | external | regulatory; who sees the map (default external, the safe assumption)
 task: [market-rollup]              # optional: what the map is for; the library warns when a layer says it is a poor fit
@@ -125,13 +126,13 @@ Each note says what a key does. The version that added it is in the plugin's cha
 ### Reference maps (reference)
 
 - one colour per holder: `classification: {method: categorical}` on the holder's name field, the holders the message names first (`highlight: {column: NAME, in: [...]}`), the rest kept quiet (`rest: neutral` in the same block)
-- the names are the map's content: `labels: [{layer, field, fit: area}]` sets each holder's name inside its area; `names.places` (`capitals`, `major`, `all`) sets how many towns are named, `names.marine: auto` names the seas
+- the names are the map's content: `labels: [{layer, field, fit: area}]` sets each holder's name inside its area; `names.places` (`capitals`, `major`, `all`) sets how many towns are named, `names.marine: true` names the seas (auto names them when the subject is at sea or the words name a sea), on paper and on a page
 - a historical map (data from a historical library entry or hist_fetch) names its places from its own data, as they were then; today's place names are left off unless `names: {modern: true}` asks for them as a reference (5.24.2)
 - a map of a past year states its year (title or subtitle) and draws no modern towns unless asked: `names: {on: false}` with the period's own towns as a points layer
 
 <!-- for: all -->
 
-By default the title sits inside the map at the upper left with no panel behind it (the logo has none either), the legend is at the upper right with the north arrow just left of it, the logo (as tall as the scale bar) is at the lower left with the scale bar to its right, and the locator inset is at the lower right, zoomed out at most 5x from the map (`inset_map: {max_zoom_out: N}` changes it; the box on the locator is the main map's whole frame, so a wide map gives a wide box); the source lines and date sit under the map. `title: {placement: outside}` restores the title band above the map.
+By default the title sits inside the map at the upper left with no panel behind it (the logo has none either), the legend is at the upper right with the north arrow just left of it, the logo (as tall as the scale bar) is at the lower left with the scale bar to its right, and the locator inset is at the lower right, zoomed out at most 5x from the map (`inset_map: {max_zoom_out: N}` changes it; the box on the locator is the main map's whole frame, so a wide map gives a wide box); the source lines and date sit under the map. `elements.title: {placement: outside}` restores the title band above the map.
 
 **Always use the default positions.** Do not write a `position` unless the person asks for an element somewhere else, and do not move an element
 because it sits on data: the builder keeps every element in its corner and shrinks the map a little to keep that corner clear. When the person asks for
@@ -171,7 +172,8 @@ water, the locator and the frame kept apart by the contrast rules in MAP-A11Y-00
 **Every map carries place names and context unless told otherwise.** The `names:` block draws city, water-body and admin-1 (state, province, region) names from the bundled
 Natural Earth 10m data, tiered by scale (a state or province map names the big cities, a metro map the towns), placed by the label engine so they never collide
 with the data labels; `names: {on: false}` turns them off, and `names: {exclude: ["Fort *", Gila Bend]}` leaves out a name or a pattern. `names: {add: [{text: Cooper River, at: [-79.922, 32.776], kind: water}]}`
-sets a name the gazetteer lacks at its place (`kind: area` for a district; 5.25.17).
+sets a name the gazetteer lacks at its place (`kind: area` for a district; `town`, `city` or `village` stands beside its dot, in the map's own
+type; a name outside the map or with no room is a finding).
 `names: {script: latin}` keeps one script on the map for a reader of English (Αθήνα is drawn Athens, München stays); MAP-LOC-005 says
 when a map mixes scripts. The `context:` block draws roads, urban areas, lakes and rivers from the same bundled data
 under the data layers: `auto` (the default) is `full` on a site map, water only under a choropleth, and nothing over a tile basemap; `none`, `roads`,
@@ -399,7 +401,9 @@ times), `scale: linear | sqrt | log | quantile` (how the bands are cut), `peak:`
 draws it as a smooth heat map rather than bands: many fine steps of the ramp with no edges, and a continuous ramp in the legend named at
 its ends by the first and last classes (keep `value_field: band` and the classification as they are). MAP-OPS-014 (WARN) says
 when one location holds more than 2 percent of the points and no `cap` is given: it would make a bullseye. A cell count is not a raw count over unequal units (cells are equal), so MAP-CART-001
-does not apply; MAP-DATA-008 and MAP-CART-011 (too many points to draw) point here.
+does not apply; MAP-DATA-008 and MAP-CART-011 (too many points to draw) point here. As circles over a shaded map: `role: proportional`,
+`value_field: count`, `ops: [{op: hexbin, as: points}]` (one point a cell, standing on one of the features it counts; compose writes it for more
+than 5,000 points over a choropleth on a sheet).
 
 ```yaml
 layers:
@@ -432,13 +436,13 @@ areas per cell is a WARN (MAP-CART-018); when the dark theme's grid is too close
 **Other classed looks.** `classification: {method: log}` gives classes of equal ratio (values above zero only) and `head_tail` follows a heavy
 tail (a few very large values: the class count comes from the data, `classes` is the most). A classed lines layer is keyed with line samples; add
 `symbol: {graduated: true}` to draw its classes as wider lines in one colour (`widths_mm: [...]` sets them; MAP-CART-019 checks they can be told
-apart). `classification: {patterns: auto}` hatches the classes of an area layer when colour alone fails the colour-vision check (`true` always).
+apart). On a classed points layer the same word sizes the points class by class, on paper, on a page and in the key (`sizes: [4, 9, 16]` sets them, in points). `classification: {patterns: auto}` hatches the classes of an area layer when colour alone fails the colour-vision check (`true` always).
 A proportional layer with `legend: {nested: true}` keys its sizes as nested circles with leader lines. 1.14.0: `legend: {single: true, label: ...}`
 keys a classed layer with one entry (its symbol in a mid neutral, `legend.color` for another brand colour) when another block already explains
 its classes; `legend: {only: true}` keys a layer without drawing it (a symbol that appears only in an animation over the map; its filter may keep
 no feature). `symbol: {min_length_mm: 1.5}` on a lines layer marks each line shorter than that on the sheet with a dot that long, so a 100 km
 segment shows on a world map (MAP-CART-039 warns when most of a layer is under 0.8 mm). `extent: {crop: true}` cuts the box to the map frame's
-shape (no padding) instead of growing it, so a world box that ends at 58 degrees south does not show Antarctica on a 16:9 slide. `qa: territories`
+shape (no padding) instead of growing it, so a world box that ends at 58 degrees south does not show Antarctica on a 16:9 slide. `qa: {territories: true}`
 on a polygon layer of service territories checks they tile the ground (`qa: {territories: true, name_field: NAME, density_field: customers}`):
 overlaps, gaps such as a city no territory covers, and a territory far sparser than the others (MAP-DATA-012). A layer with `time_field: on_air` (dates,
 years, months, quarters or named periods) can be made into one map per period with `map-atlas` (`by: time`); a single map of one period takes `time: {at: 2026-06}` on the layer (`cumulative: true` for everything up to it).
@@ -566,7 +570,7 @@ false` starts a sequential ramp at its own first colour, not the land's; `bivari
 floor count, `extrude: {at_m, slab_m}` draws a slab at a height, and `extrude.lod_height` (`max`, the default, or `mean`) and `extrude.min_zoom`
 set a block's height and the lowest zoom that shows blocks. `source: {cds: {job, variable}}` reads a fetched Copernicus CDS job's
 variable as a raster. `classification.max_categories` is the most categories before the rest become one class. A web page's
-`popup_fields` lists the fields a layer's popup shows, `queryable: false` opens none, and `texture: true` says a layer is drawn as a
+`popup_fields` lists the fields a layer's popup shows, `popup: false` opens none, and `texture: true` says a layer is drawn as a
 texture on purpose; `home_addresses_reviewed: true` records that the person confirmed geocoded points are not private homes. The
 elements `neatline` (the line round the sheet) and `crs_note` (the projection line) take `on` like the others. `style_origin`
 (`file`, `style`, `server`, `layer`, `fetched_on`) records where an imported SLD style came from (written by `sld_import.py`; the
@@ -600,8 +604,8 @@ the locator on that US place's Census outline (today's limits), outlined and nam
 5.25.15: `inset_map: {relief: shaded}` (or `hypsometric`) draws the locator on Natural Earth's 50m relief, for a terrain map whose locator
 should show the ground too; it is credited on the source line.
 Under the sketch and ink packs an area layer's fill is hatched; `symbol: {hatch: false}` keeps it solid (a wharf's deck over the water) (5.16.0).
-Units (5.17.0): a line layer's `symbol.width` is in mm; an area layer's edge `symbol.stroke_width` is in points (1 pt = 0.353 mm), so 1.4 is a
-0.5 mm pen line (MAP-SPEC-015 says when a value reads as mm written in points). A point layer's `symbol.size` (5.21.4) is the symbol's
+Units: `symbol.width` (a line), `symbol.stroke_width` (an area's or a point's edge) and `symbol.size` are in points (1 pt = 0.353 mm), so 1.4 is a
+0.5 mm pen line; a string with its unit is read as written (`width: "0.5 mm"`). MAP-SPEC-015 says when a value reads as mm written in points. A point layer's `symbol.size` (5.21.4) is the symbol's
 diameter in points too: 4 is about 1.4 mm, the smallest a reader finds and tells apart (MAP-CART-031); 2.4 is 0.85 mm. Line labels too long for a short street are tried with the
 street word shortened (Street St., Avenue Ave. ...) before being dropped; `labels: [{layer, field, abbreviate: false}]` keeps names whole.
 Areas too small for the sheet and drawn as dots get a key row (`legend: {small_points: false}` on the layer leaves it out).

@@ -233,7 +233,7 @@ def _render_one(k: int, sp: Path, size: str, work: Path, brand: str | None) -> t
     info["shown"] = tr.svg_shown(obj["rendered"].svg)
     # 5.24.0 (spec one-contract W5): what the video's record keeps of each frame's build: the ledger of the checks that ran, the brand
     # and the style pack (the overlay's words are set in the pack's faces)
-    info["checks"] = res.get("checks") or {}
+    info["checks"], info["display"] = res.get("checks") or {}, res.get("display") or {}
     info["brand"] = obj["plan"].brand
     st_ = getattr(obj["plan"], "style", None)
     info["style"] = getattr(st_, "id", None)
@@ -714,6 +714,8 @@ def load_timeline(timeline, specs: list[Path], meta: dict, hold: float = 1.0, la
             ch = tlm.load({"chart": chart_raw}).get("chart")
         except tlm.TimelineError as ex:
             raise AnimateError(f"the timeline: {ex}") from None
+        if ch.get("from_layer"):
+            raise AnimateError("chart source: layer counts the events of a period video (map_export.py --events ... --periods FIELD); give this chart its rows: or a source: table")
         if ch.get("kind") == "profile":
             raise AnimateError("a profile chart runs along a flow; an atlas animation takes a bars chart")
         rl = [r["label"] for r in ch["rows"]]
@@ -890,6 +892,7 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
         for i in infos:
             seen.setdefault("records", []).extend(i.get("records") or [])
             seen.setdefault("shown", []).append(i.get("shown") or "")
+            seen.setdefault("drew", []).append({"display": i.get("display")})
             frame_fs += i.get("findings") or []
             made.take_ledger(checks, i)
             seen.setdefault("brand", i.get("brand"))
@@ -970,7 +973,7 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
     res = made.finish("video.timelapse", stem=stem, out_dir=out_dir, files=paths, findings=rep["findings"], checks=checks, spec_path=spec_path, pol=pol,
                       extra={"id": meta.get("base_id") or stem, "brand": seen.get("brand") or brand, "provenance": side["provenance"], "terms": side["terms"],
                              "periods": len(specs), "sizes": list(sizes), "atlas": str(atlas_dir)},
-                      why_skipped="not run by the time-lapse for these files", tool="animate")
+                      why_skipped="not run by the time-lapse for these files", tool="animate", drew=seen.get("drew") or ())
     made.into_report(rep, res)
     rep["_record"] = res
     return rep

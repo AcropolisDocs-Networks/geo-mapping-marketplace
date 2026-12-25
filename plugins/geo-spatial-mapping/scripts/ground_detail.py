@@ -384,6 +384,23 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
     return out
 
 
+def prepare_frames(frames: list[tuple], http=None) -> list[dict]:
+    """The ground of every frame a video films, [(lon/lat window, scale denominator)]: a stop's frame is wider than the print map's, so the
+    ground read for the map can end inside it, and one stop drew a river the next one had lost. Best effort: a frame whose ground cannot be
+    read keeps the build's own finding (MAP-GND-002). The frames share one call's time (call_budget). -> what each frame got."""
+    import time
+    out, budget, t0 = [], call_budget(), time.monotonic()
+    for win, den in frames:
+        left = None if budget is None else budget - (time.monotonic() - t0)
+        if left is not None and left < 5:
+            break
+        try:
+            out.append(prepare_window(win, den, http=http, time_budget_s=left))
+        except Exception as ex:  # noqa: BLE001 - said by the build that draws the frame
+            out.append({"provider": None, "error": str(ex).splitlines()[0][:200] if str(ex) else type(ex).__name__})
+    return out
+
+
 def progress_path(window_ll, release: str) -> Path:
     """5.22.0 (run day 8, items 22, 24): where a window's prepare records how far it got, beside the shared tiles (keyed by area and release)."""
     import hashlib
@@ -403,7 +420,9 @@ def _write_progress(window_ll, release: str, rec: dict) -> None:
     p = progress_path(window_ll, release)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        part = p.with_name(f"{p.name}.{os.getpid()}.part")          # 5.27.0: replaced whole, so another build never reads half a record
+        part.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        os.replace(part, p)
     except OSError:
         pass
 

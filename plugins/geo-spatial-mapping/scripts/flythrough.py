@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import timeline as tlm  # noqa: E402
+from display import visibility  # noqa: E402
 
 SIZES = {"1280x720": (1280, 720), "1920x1080": (1920, 1080), "1080x1350": (1080, 1350)}
 DRAFT = {"size": (640, 360), "fps": 12.5}
@@ -421,55 +422,33 @@ def camera_distances(camera: str | None, lookahead_m, smooth_m, rail_m) -> tuple
     return la, sm, (float(rail_m) if rail_m not in (None, "") else None)
 
 
-def organizations(credits: str) -> str:
-    """The credit line with the products left out: "NYC Open Data (Restaurant Inspections, Parks Properties) · MTA" -> "NYC Open Data · MTA"."""
-    prev, t = None, str(credits or "")
-    while prev != t:
-        prev, t = t, re.sub(r"\s*\([^()]*\)", "", t)
-    return re.sub(r"\s{2,}", " ", t).strip()
+def credit_forms(items: list, seen) -> list[str]:
+    """The video's credit line from the page's credits (its frame's `credits`, one a holder): every holder of what any frame shows, the
+    public-domain ones too, since a video has no About tab to name them in. Longest first: the credits in full; the corner's; the names; the
+    names on two lines. `seen` is the set of layers the frames show, or None for all of them."""
+    act = [it for it in items or [] if it.get("always") or not it.get("layers") or seen is None or it.get("bases") or set(it["layers"]) & set(seen)]
+    act = [it for it in act if not any(it.get("key") in (o.get("covers") or []) for o in act if o is not it)]
+    if not act:
+        return []
+    said = [[str(next((it[k] for k in keys if it.get(k)), "")).strip().rstrip(".") for it in act]
+            for keys in (("export", "corner"), ("corner", "export"), ("short", "corner", "export"))]
+    forms = [" \u00b7 ".join(x for x in row if x) for row in said]
+    names = [x for x in said[-1] if x]
+    half = (len(names) + 1) // 2
+    return list(dict.fromkeys(forms + ([" \u00b7 ".join(names[:half]) + "\n" + " \u00b7 ".join(names[half:])] if half < len(names) else [])))
 
 
-def once_each(credits: str) -> str:
-    """5.20.0 (run day 2, item 5): each credit once. The page's credits corner lists a credit per layer, so a source behind two layers (the
-    county boundaries and the survey both from the U.S. Census Bureau) came into the band twice; a credit another one already says in full
-    is left out too."""
-    parts = [p.strip() for p in re.split(r"\s+·\s+", str(credits or "")) if p.strip()]
-    keep: list[str] = []
-    for p in parts:
-        low = p.lower()
-        if any(low in k.lower() for k in keep):
-            continue
-        inside = [i for i, k in enumerate(keep) if k.lower() in low]      # a shorter credit this one says in full: this one in its place
-        if inside:
-            keep[inside[0]] = p
-            keep = [k for i, k in enumerate(keep) if i == inside[0] or i not in inside]
-        else:
-            keep.append(p)
-    return " · ".join(keep)
-
-
-def fit_credits(credits: str, wh, tokens: dict, title, date_text) -> tuple[str, str | None]:
-    """3.7.0 (B13): the credits shortened in steps until they fit the band, before anything blocks: the full line, then the
-    organizations without their products, then the organizations on two lines. -> (text for the band, a note of what was shortened or None)."""
-    if not credits:
-        return credits, None
+def fit_credits(forms: list[str], wh, tokens: dict, title, date_text) -> tuple[str, str | None]:
+    """The longest of the credit line's forms that fits the band -> (text, a note of what was shortened or None). The last form where none
+    fits: the frame's check says so."""
+    if not forms:
+        return "", None
     from PIL import Image
     blank = Image.new("RGB", tuple(wh), (255, 255, 255))
-
-    def fits(text):
-        return hud(blank.copy(), title=None, lines=[], credits=text, tokens=tokens, info={}, date_text=date_text)[1]["credits"]
-    if fits(credits):
-        return credits, None
-    orgs = organizations(credits)
-    if orgs and orgs != credits and fits(orgs):
-        return orgs, f"the credits were shortened to their organizations to fit the {wh[0]} px band: {orgs}"
-    parts = [x.strip() for x in re.split(r"\s*[·;|]\s*|,\s+(?=[A-Z©])", orgs or credits) if x.strip()]
-    if len(parts) > 1:
-        half = (len(parts) + 1) // 2
-        two = " · ".join(parts[:half]) + "\n" + " · ".join(parts[half:])
-        if fits(two):
-            return two, f"the credits were set on two lines of organizations to fit the {wh[0]} px band"
-    return credits, None
+    for i, text in enumerate(forms):
+        if hud(blank.copy(), title=None, lines=[], credits=text, tokens=tokens, info={}, date_text=date_text)[1]["credits"]:
+            return text, None if not i else f"the credits are in their short form to fit the {wh[0]} px band: " + text.replace("\n", " \u00b7 ")
+    return forms[-1], None
 
 
 def hud_hash(*, title, credits, date_text, hud_on, logo, tl, wh, tokens) -> str:
@@ -595,13 +574,12 @@ def face_note(style) -> str | None:
 LEGEND_MAX_ROWS = 6
 
 
-def legend_rows(cfg: dict) -> list[tuple[str, str]]:
+def legend_rows(cfg: dict, unseen=()) -> list[tuple[str, str]]:
     """5.25.7 (run 16, item 48.24): the page's key as (label, colour) rows for the video, which hides the page's panels when it captures
-    (a flythrough had no key at all). The first LEGEND_MAX_ROWS entries of the page's legend blocks; a ramp gives its two ends."""
+    (a flythrough had no key at all). The first LEGEND_MAX_ROWS entries of the page's legend blocks, without those of the layers this
+    frame leaves out (`unseen`); a ramp gives its two ends."""
     blocks: list[list[tuple[str, str]]] = []
-    for b in (cfg or {}).get("legend") or []:
-        if not isinstance(b, dict):
-            continue
+    for b in visibility.key((cfg or {}).get("legend"), unseen):
         rows: list[tuple[str, str]] = []
         if b.get("kind") == "ramp":
             st = [x for x in b.get("stops") or [] if isinstance(x, str)]
@@ -1127,7 +1105,10 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                              "message": f"the GPU was asked for, but Chromium drew with {renderer}: the frames are right, only slower; "
                                         "check the graphics driver, or use --gl swiftshader to say so"})
         tokens = ctx["cfg"].get("tokens") or {}
-        credits = once_each(str(ctx.get("credits") or "").strip())
+        page_layers = ctx["cfg"].get("layers") or []
+        sets = [c.get("layers") for c in cams]
+        forms = credit_forms(ctx.get("credits"), visibility.seen_in(page_layers, sets) if page_layers else None)
+        credits = forms[0] if forms else ""
         title = title if title is not None else str(ctx.get("title") or ctx["cfg"].get("title") or "") or None
         done, skipped, recomposited, times = 0, 0, 0, []
         frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) else {}
@@ -1135,18 +1116,25 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         # 3.7.0 (B12): a frame is stored twice: as the page drew it (raw_*.png, keyed by its camera) and with the HUD on it
         # (frame_*.png, keyed by the camera and everything the HUD draws: title, credits, date, logo, timeline, size). A resume after a credit
         # changed composites the raw frames again without drawing them again; nothing old is kept by mistake.
-        band_credits, band_note = fit_credits(credits, wh, tokens, title if hud_on else None, date_text if hud_on else None)   # 3.7.0 (B13)
+        band_credits, band_note = fit_credits(forms, wh, tokens, title if hud_on else None, date_text if hud_on else None)   # 3.7.0 (B13)
         if band_note:
             notes.append(band_note)
-            if quality == "draft" or "two lines" in band_note:
+            if quality == "draft" or "\n" in band_credits:
                 findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "INFO", "message": band_note})
-        key_rows = legend_rows(ctx["cfg"]) if (hud_on and legend) else []
-        hud_key = hud_hash(title=title, credits=band_credits + ("|key:" + json.dumps(key_rows) if key_rows else ""), date_text=date_text, hud_on=hud_on,
-                           logo=logo, tl=tl, wh=wh, tokens=tokens)
+        keys: dict = {}                                 # a layer set -> (the key's rows, the hash of what the HUD draws with them)
+
+        def key_of(shown):
+            sid = json.dumps(shown)
+            if sid not in keys:
+                rows_ = legend_rows(ctx["cfg"], visibility.unseen(page_layers, shown)) if (hud_on and legend) else []
+                keys[sid] = rows_, hud_hash(title=title, credits=band_credits + ("|key:" + json.dumps(rows_) if rows_ else ""), date_text=date_text,
+                                            hud_on=hud_on, logo=logo, tl=tl, wh=wh, tokens=tokens)
+            return keys[sid]
         from PIL import Image
         import io
         for i in range(upto):
             cam_h = camera_hash(cams[i])
+            key_rows, hud_key = key_of(cams[i].get("layers"))
             fp = fdir / f"frame_{i:05d}.png"
             rp = fdir / f"raw_{i:05d}.png"
             rec = frames_rec.get(str(i))
@@ -1182,7 +1170,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                 if credits and not placed["credits"] and not any(f["id"] == "MAP-OUT-020" for f in findings):
                     findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "BLOCK",
                                      "message": f"the provider credits ({credits[:80]}...) could not be placed on the frame at {wh[0]} x {wh[1]}, even as two lines "
-                                                "of organizations; a larger size carries them" + (" (a draft is written anyway)" if quality == "draft" else "")})
+                                                "of names; a larger size carries them" + (" (a draft is written anyway)" if quality == "draft" else "")})
             if hud_on and abs(float(cams[i].get("bearing") or 0.0)) > 0.5 or (hud_on and mode == "orbit"):
                 im = north_arrow(im, float(cams[i].get("bearing") or 0.0), tokens)   # 5.25.11 (run 18, issue 54-24)
             if key_rows:                                # 5.25.7 (run 16, item 48.24): the page's key, which the capture hides

@@ -983,6 +983,15 @@ def palette_report(colors: list[str], ground: str) -> dict:
             "contrast_with_ground": [round(cl.contrast(c, ground), 2) for c in colors]}
 
 
+def drawn_fill(fill: str, opacity: float, ground: str) -> str:
+    """The colour a reader sees where `fill` is drawn at `opacity` over `ground`. Only for measuring contrast: a map
+    never writes it (it is not a brand colour)."""
+    a = max(0.0, min(1.0, float(opacity)))
+    if a >= 1 or not all(str(c).startswith("#") and len(str(c)) == 7 for c in (fill, ground)):
+        return fill
+    return "#" + "".join(f"{round(a * int(fill[i:i + 2], 16) + (1 - a) * int(ground[i:i + 2], 16)):02X}" for i in (1, 3, 5))
+
+
 def text_on(fill: str, dark: str, light: str) -> str:
     """The label color (a declared token) that reads better on this fill."""
     return dark if cl.contrast(dark, fill) >= cl.contrast(light, fill) else light

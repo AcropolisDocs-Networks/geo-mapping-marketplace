@@ -32,7 +32,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   area_km2, format: ",.0f"}`. Both stay inside the map frame and clear of the chart and the map's elements.
 - **"Zoom around the city", "a tour from the good areas to the bad", "fly in on X, then over to Y"** (5.13.0): a camera over the print map,
   from a views file, with no atlas: `gmap.py make video.tour -- views.yaml [--size slide|square|portrait] [--draft]`. Each view is `{id, bbox: [W, S, E, N] | center: [lon, lat] + height_km, hold, caption}`; `stop: false` makes it a
-  pass-through (a waypoint the camera zooms out through, no hold and no caption). `transition_s` (1.5, or a view's own) is each move's
+  pass-through (a waypoint the camera zooms out through, no hold and no caption). `about: {region_name: Midtjylland}` (a column of the data and its value or values) keeps those areas in colour with an outline while the rest recede, so the picture is what the caption names. `transition_s` (1.5, or a view's own) is each move's
   length. Each stop is rendered once, 1.6 times wider than its view, plus one wide picture of every view; the frames between are cut and
   scaled from them, the finer render dissolving into the coarser as the scale passes, at 25 fps: a real zoom and pan, not a cut. The title,
   legend, locator, credits, logo and north arrow are drawn once from the first view and stay put; the locator's red box moves with the
@@ -54,7 +54,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
 - **"A chart beside the time-lapse", "change since the first year", "bars up and down from 1984"** (5.8.0): `--timeline T.yaml` on
   `video.timelapse` draws the timeline's `chart:` on every period's frame, inside the map frame and clear of the legend, locator, title and logo
   (the panel the events video uses). Its rows follow the periods (by label when `atlas.json` names `periods`, else in order). Read the rows
-  from the data, never type them: `chart: {source: areas.csv, label: year, bar: area_km2}` (the table beside the timeline file).
+  from the data, never type them: a `chart` of `{source: areas.csv, label: year, bar: area_km2}` (the table beside the timeline file).
   `baseline: first` (or `last`, or a number) draws each bar as its difference from that value: a gain rises from the zero line in the
   emphasis colour, a loss hangs below it in the danger colour, the current period at full strength and the line named after the baseline's
   row; the current difference is printed top right with a true minus (`bar_format: "{:+,.0f} km²"`). `reveal: true` adds the bars period
@@ -92,6 +92,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   surface per value of a column, all on the busiest period's scale, cross-faded (`--fade 0.8` s), the counter reading "{period}: {n} events".
   The heat is kept on the map's land, coloured from the sequential ramp, clear at the low end; `--bandwidth` sets its kernel in metres (default
   a fiftieth of the map's width). A timeline's `chart: {title, bar_label, line_label, rows: [{label, bar, line, start}]}` adds a panel of bars
+  (its `source` given as `layer` counts each period's events for the bars, or sums `bar: COLUMN`)
   and a line on its own axis, the current row marked and a key for the heat with its two ends
   in numbers; with `--periods` the rows follow the periods in order (months and weekdays by the calendar, 5.25.17). The heat stops at the region's edge and the
   sheet says how far it is smoothed.
@@ -102,7 +103,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   `poster: last` opens the video on its final frame held `poster_hold` seconds and dissolving into the flight (X shows the first frame as the
   thumbnail and does not autoplay). Every flythrough frame carries the brand logo bottom left, above the credits.
 - **"The city appears building by building", "slow motion through the burst", "a date counter"** (3.4.0): `clock: [[real, video_s], ...]`
-  maps real time to video time (story lines may say `at: 2023-02-08`, counters' keys and feature events take real times); a counter
+  maps real time to video time: the events of `--layer`, story lines (`at: 2023-02-08`), counters' keys and feature events all follow it; a counter
   `{format: date, pattern: "%-d %B %Y"}` shows the clock's date, `{source: reveal}` the features on the map; `reveal: {layer, time_field,
   end_field, class_field, colours, flash_s, before}` brings a polygon or point layer in feature by feature from an id raster (65,000
   buildings), each new one flashing and keyed "Just added". Counters of one corner stack as a column; a long story line wraps on its row.
@@ -110,7 +111,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   recording; the plugin makes no voice) is laid under a flythrough and cut at the video's last frame. A timeline with `story:` lines also
   writes `<video>.srt` and `<video>.vtt` beside the MP4 (two lines of at most 42 characters, shifted by the poster's lead-in), for players,
   search and translation. A keyframe's `chapter: N` asks the page for that story chapter's highlight in the frames.
-- **"The video of the story"** (2.0.0): do not write its timeline. `gmap.py make video.story -- map.yaml` writes
+- **"The video of the story"** (2.0.0): do not write its timeline. `gmap.py make video.story` writes
   `video/<id>_timeline.yaml` from the story's beats (camera at each beat's view, held for the line's reading time, counters from the data);
   pass it as both `--keyframes` and `--timeline` to `gmap.py make video.flythrough`. The `story-beats` module has the timing.
   Camera keyframes (`keyframes:`, or `--keyframes cam.yaml` alone) are either a free camera, `{t, camera: [lon, lat, height_m above the
@@ -142,7 +143,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   at its front, the strongest mark on the frame (`front: {marker: point | none | auto, size_mm: 3, colour: "@brand.status.danger", halo: true}`;
   auto: a marker on a single line, the glow on a network). `chart: {kind: profile, along: flow, raster: gebco.tif | column: depth_m, invert: true,
   y_label: "Depth (m)", x_label: "Day", x_map: {from: 0, to: 64}}` draws the value along the flow with its marker at the front on every frame (no
-  row times); a counter `{source: flow, total: 64, format: day, text: "Day {v} at sea"}` runs with the same front, and the chart's x reads the same
+  row times; `reveal: true` draws the line only as far as the marker); a counter `{source: flow, total: 64, format: day, text: "Day {v} at sea"}` runs with the same front, and the chart's x reads the same
   mapping. Both chart kinds take `w`, `h` (shares of the frame, or pixels on a 1080 frame), `value_label`, `y_axis` (two or three ticks; on for a
   profile), `invert` (bars hang from the top), `min_text_px` (20 on 1080p by default); tick labels never overprint the current one. The panel
   is kept inside the map frame, clear of the credits band, legend, locator, logo and the counters' corners, whatever `position` says.

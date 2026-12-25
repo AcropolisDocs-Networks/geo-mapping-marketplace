@@ -8,7 +8,7 @@
         label_field: stop_name
         order_field: seq             # or line: <line layer>, to order the stops along it; else west to east
         line_label: "7 train"
-        stack: {layer: restaurants, by: family, normalize: true, join: stop_name, max_m: 500}
+        stack: {layer: restaurants, normalize: true, join: stop_name, max_m: 500}
         callout_field: standout      # a word above each bar (the stop's stand-out cuisine)
         marks: [{between: [Grand Central, Vernon Blvd], text: East River}]
         position: lower-right        # or rect_mm; w_mm, h_mm

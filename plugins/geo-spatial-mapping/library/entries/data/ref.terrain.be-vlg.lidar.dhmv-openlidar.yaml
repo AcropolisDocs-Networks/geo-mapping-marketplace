@@ -1,6 +1,6 @@
 id: ref.terrain.be-vlg.lidar.dhmv-openlidar
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: DHMV II LiDAR point cloud (Flanders, openlidar LAZ tiles)
 summary: 'The Flemish lidar survey itself: 500 m LAZ tiles (8 to 16 points a square metre, classified ground, water and other) found through the openlidar
@@ -41,7 +41,7 @@ tags:
 use_when:
 - A site where the 1 m grid is not enough, or a surface model with the buildings and trees in it (lidar.py flanders --surface dsm; terrain.source flanders-lidar).
 avoid_when:
-- 'More than about 4 km2: at most 16 tiles are fetched a map (each 1 to 30 MB); the 1 m DTM (flanders-dhmv) covers a larger window.'
+- 'More than a town centre: at most 64 files or 600 MB are fetched a map (a file is one flight line over a 500 m square, and the lines overlap); the 1 m DTM (flanders-dhmv) covers a larger window.'
 crs: EPSG:31370
 delivery:
   mode: fetch
@@ -75,6 +75,9 @@ maintenance:
     url: https://remotesensing.vlaanderen.be/apps/openlidar/
     expect: 200
   changelog:
+  - rev: 2
+    date: '2026-12-25'
+    note: 'The fetch limit said as it is: 64 files or 600 MB a map, a file being one flight line over a 500 m square.'
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, library P3, with the LAS/LAZ reader lidar.py): the WFS tile index and one tile download read on 2026-11-20.'

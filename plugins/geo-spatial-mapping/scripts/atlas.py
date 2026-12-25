@@ -50,6 +50,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 import text_lint  # noqa: E402
+from display import record as display_record  # noqa: E402
 
 DEFAULT_MAX = 60
 HARD_MAX = 300
@@ -1000,6 +1001,8 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             # 5.25.9 (run 17, item 50, issues ar and bg): a page whose period had little data (the September minimum) chose another frame to
             # keep the legend off it, so August and September zoomed out and the scale bar shrank in the video; a time series keeps one frame
             s.setdefault("extent", {})["fit"] = "fixed"
+            # 5.27.0 (first pass 50-38): the standing rules put it back on all 12 pages and the hand-over blamed a change nobody made
+            s["set_by"] = {**(s.get("set_by") or {}), "extent.fit": "atlas"}
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=lab, field=disc["field"])
@@ -1572,7 +1575,7 @@ def page_record(res: dict) -> dict:
     its deviations from the standing defaults, what did not apply to it, and its brand, template and CRS. A page inside the atlas writes
     no record of its own (build_map writes none inside a caller's frame session); the atlas writes one for all of them."""
     return {"checks": dict(res.get("checks") or {}), "deviations": res.get("deviations"), "not_applicable": res.get("not_applicable"),
-            "brand": res.get("brand"), "template": res.get("template"), "crs": res.get("crs")}
+            "brand": res.get("brand"), "template": res.get("template"), "crs": res.get("crs"), "display": res.get("display")}
 
 
 def nodata_note(results: list[dict], disc: dict) -> None:
@@ -1906,7 +1909,7 @@ def finish(spec_path, out_dir, r: dict, *, strict: bool = False, draft: bool = F
                    "template": next((pg.get("template") for pg in pages if pg.get("template")), None),
                    "crs": next((pg.get("crs") for pg in pages if pg.get("crs")), None), "pages": n,
                    "values": [str(pg.get("value")) for pg in pages], "deliverable": str(dest) if dest else None, "run_dir": r.get("run_dir"),
-                   "run_status": rec.get("status"), "deviations": atlas_deviations(pages)}
+                   "run_status": rec.get("status"), "deviations": atlas_deviations(pages), "display": display_record.of_builds("atlas", pages)}
     na = atlas_not_applicable(pages)
     if na:
         extra["not_applicable"] = na

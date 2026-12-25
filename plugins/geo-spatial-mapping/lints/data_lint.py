@@ -850,6 +850,16 @@ def _dtype_kind(s) -> str:
     return {"i": "int", "u": "int", "f": "float", "b": "bool", "O": "text", "U": "text", "M": "datetime"}.get(k, k)
 
 
+def _same_json(a: str, b: str) -> bool:
+    """Whether two texts are the same JSON object or list, however they are spaced."""
+    if a[:1] not in ("{", "[") or b[:1] not in ("{", "["):
+        return False
+    try:
+        return json.loads(a) == json.loads(b)
+    except ValueError:
+        return False
+
+
 def _same_dates(text_col, date_col) -> bool:
     """True when every non-blank text value parses as the date (or date-time) read back for it."""
     import pandas as pd
@@ -914,7 +924,10 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
             xb = before[c].fillna("").astype(str).tolist()
             xa = after[w].fillna("").astype(str).tolist()
             if xb != xa:
-                n = sum(1 for p, q in zip(xb, xa) if p != q)
+                n = sum(1 for p, q in zip(xb, xa) if p != q and not _same_json(p, q))
+                if not n:                # OpenStreetMap's tags column: GDAL writes JSON text as JSON and reads it back in its own spacing
+                    out.append(finding("MAP-OUT-005", "INFO", f"{fmt}: '{c}' is JSON text, read back with the same content in another spacing"))
+                    continue
                 out.append(finding("MAP-OUT-005", "BLOCK", f"{fmt}: {n} text value(s) of '{c}' changed (encoding?)"))
     # geometry
     fb = [_family(g) for g in before.geometry if g is not None]

@@ -33,4 +33,6 @@ notes:
   op: network_nearest            # the measure: along the streets to the edge of the nearest destination (entry: auto)
   bands: [5, 10, 15]             # minute classes; the last is open (15+)
   classification: {method: categorical, ordered: true, strong: last}
+# 5.27.0: the line the map's source note carries when no layer's own record says how the times were made
+method_note: 'Travel times are modelled along the mapped network, not timed'
 note: 'Walk or drive times are modelled along the mapped network, not timed: the map says so in its small print. Areas (parks) are entered at their edge.'

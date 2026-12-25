@@ -1740,9 +1740,9 @@ entries:
   file: entries/data/ref.statistic.us.acs5.broadband.yaml
   type: statistic
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 58004ac31709
-  entry_digest: 01c89ae39a8a
+  entry_digest: aefd71c8873e
 - id: ref.statistic.us.acs5.computers
   file: entries/data/ref.statistic.us.acs5.computers.yaml
   type: statistic
@@ -1775,9 +1775,9 @@ entries:
   file: entries/data/ref.statistic.us.broadband.bead-ntia.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: c8dfcd558151
-  entry_digest: 68f583d3b1eb
+  entry_digest: c2ca573ab75a
 - id: ref.statistic.us.broadband.fcc-bdc-summary
   file: entries/data/ref.statistic.us.broadband.fcc-bdc-summary.yaml
   type: statistic
@@ -1873,9 +1873,9 @@ entries:
   file: entries/data/ref.statistic.world.population.kontur.yaml
   type: statistic
   status: active
-  rev: 1
+  rev: 2
   tags_digest: bc1b127b6fd7
-  entry_digest: fbbeba8f9ac5
+  entry_digest: 7798bb6d5bc8
 - id: ref.statistic.world.population.worldpop
   file: entries/data/ref.statistic.world.population.worldpop.yaml
   type: statistic
@@ -1971,9 +1971,9 @@ entries:
   file: entries/data/ref.terrain.be-vlg.lidar.dhmv-openlidar.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 2ce062397abf
-  entry_digest: 080461666604
+  entry_digest: 0a1952f82140
 - id: ref.terrain.ca.dem.mrdem
   file: entries/data/ref.terrain.ca.dem.mrdem.yaml
   type: terrain

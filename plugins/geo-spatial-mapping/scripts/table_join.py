@@ -405,6 +405,8 @@ def main(argv=None) -> int:
         if eng:
             rep["engine"] = eng
         geo_io.write(g, a.out, overwrite=a.overwrite)
+        import lineage
+        lineage.note(a.out, [a.boundary, a.table], "table_join")
         print(json.dumps({"written": a.out, "report": rep, "steps": steps, "findings": fs}, indent=2))
         return 0
     except JoinError as ex:

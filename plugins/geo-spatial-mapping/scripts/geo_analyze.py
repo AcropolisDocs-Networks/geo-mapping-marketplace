@@ -38,6 +38,7 @@ import geo_ops  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 OTHER_ID = "other"
+CHART_ONLY = {"rose_title"}          # words of the figure written beside the file: no op reads them
 # flags that map straight onto op parameters; (flag, parameter, kind)
 PARAM_FLAGS = [
     ("--distance", "distance", "num_or_text"), ("--units", "units", "text"), ("--rings", "rings", "list"), ("--dissolve", "dissolve", "flag"),
@@ -328,7 +329,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         p.setdefault("exclusive", True)                                          # a layer against itself: a feature is not its own nearest
     ctx = geo_ops.Ctx(layers=layers, layer_id=Path(src).stem)
     hint = vertex_hint(op, [r.gdf] + [g for k, g in layers.items() if k == OTHER_ID])
-    gdf, notes, op_findings = geo_ops.apply_ops(r.gdf, [p], ctx)
+    gdf, notes, op_findings = geo_ops.apply_ops(r.gdf, [{k: v for k, v in p.items() if k not in CHART_ONLY}], ctx)
     if hint:
         notes = [hint] + list(notes)
     prov = ctx.provenance[0]
@@ -338,7 +339,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
     prov["source_path"] = str(src)
     if len(gdf) == 0:
         op_findings.append(dl.finding("MAP-OPS-003", "WARN", "the op left no feature; nothing was written", None)) if not any(f["id"] == "MAP-OPS-003" for f in op_findings) else None
-        eq = geo_ops.equivalent(op, p, prov)
+        eq = geo_ops.equivalent(op, {k: v for k, v in p.items() if k not in CHART_ONLY}, prov)
         return {"op": op, "output": None, "format": fmt, "features": 0, "notes": notes, "io_notes": io_notes, "findings": in_findings + op_findings,
                 "provenance": prov, "equivalent": eq, "blocked": False, "removed": []}
     wr = geo_io.write(gdf, outp, fmt, overwrite=True)
@@ -360,7 +361,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
                     removed.append(str(q))
                 else:
                     kept_blocked.append(str(q))
-    eq = geo_ops.equivalent(op, p, prov)
+    eq = geo_ops.equivalent(op, {k: v for k, v in p.items() if k not in CHART_ONLY}, prov)
     stats_path = None
     if (prov or {}).get("stats") and not (blocked and strict):
         # 5.12.0 (B4): an op's numbers (class_share) kept beside its file, for a caption or a beat to read

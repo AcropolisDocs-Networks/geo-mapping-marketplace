@@ -69,7 +69,7 @@ a line says "a third" and the counter says 23 percent, the line is about other d
 
 ## The outputs
 
-Each output is made on the map's job with `gmap.py make <kind> -- map.yaml` (the road runs the story builder under the job's rules and
+Each output is made on the map's job with `gmap.py make <kind>` (the road runs the story builder under the job's rules and
 records the files), then graded with `gmap.py grade --of <kind>`: `story.page` (web), `video.story` (video), `story.panels` (sheet),
 `story.carousel` (carousel). `slides` has no kind of its own: after it is built, `gmap.py record FILE --kind slides --tool story`.
 

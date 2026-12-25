@@ -63,8 +63,10 @@ the new datums are delayed, and maps here stay on NAD83.
   realization the data names (NAD83(2011), WGS 84 (G2139)).
 - **Axis order:** EPSG:4326 is latitude first by the standard; GeoJSON, KML and most software use longitude first. WFS 2.0 and WMS 1.3.0
   follow the standard; the service code handles it (`ogc_client`), and CRS84 is unambiguous.
-- **Antimeridian:** an extent across 180° (Aleutians, Fiji, Pacific) needs a projection centred on it and data split at the line
-  (`geo_ops antimeridian`).
+- **Antimeridian:** an extent across 180° (Aleutians, Fiji, Pacific) needs a projection centred on it (`crs: {center_lon: 180}`) and data split
+  at the line (`geo_ops antimeridian`).
+- **A map centred on a meridian:** `crs: {center_lon: 180}` (Pacific), `-100` (the Americas) or any longitude moves the central meridian of the
+  projection `display` names or auto picks; "centred on the Pacific" or "centered on 150 E" in the brief sets it. Web pages stay in Web Mercator.
 
 ## Telling the person
 

@@ -71,7 +71,6 @@
     E = engine.create({ cfg: cfg, data: data, root: root, banner: banner, liveFailed: liveFailed, reduce: reduce, popupContent: popupContent, fail: showFallback,
                         onFeature: function (d, p) { if (hooks.feature) hooks.feature(d, p); },
                         claimFeature: function (d, p) { return F && F.claimFeature ? F.claimFeature(d, p) : false; },
-                        creditsText: function () { return F && F.creditsText ? F.creditsText() : ""; },
                         on3D: function (on) { if (hooks.mode) hooks.mode(on); } });
     E.start(function () { try { init(); } catch (e) { showFallback(msg(e)); } });
   } catch (e) {
@@ -87,12 +86,19 @@
     try { return v.toLocaleString(cfg.locale || undefined, { maximumFractionDigits: dp }); } catch (e) { return String(Math.round(v * 100) / 100); }
   }
 
+  // a feature's heading: popup.title, a column's value or words with {column}s in them
+  function headingOf(def, p) {
+    var P = def.popup || {};
+    if (P.heading) return P.heading.replace(/\{([^{}]+)\}/g, function (all, k) { return p[k] == null ? "" : fmtValue(p[k]); }).replace(/\s+/g, " ").trim();
+    return P.title && p[P.title] != null ? String(p[P.title]) : "";
+  }
+
   // a feature's popup: the title field, then the fields the MapSpec lists, then its class; text only, never markup
   function popupContent(def, p) {
-    var box = document.createElement("div");
+    var box = document.createElement("div"), head = headingOf(def, p);
     box.className = "gm-popup";
-    if (def.popup.title && p[def.popup.title] != null) {
-      var h = document.createElement("strong"); h.textContent = String(p[def.popup.title]); box.appendChild(h);
+    if (head) {
+      var h = document.createElement("strong"); h.textContent = head; box.appendChild(h);
     }
     var dl = document.createElement("dl");
     // 5.20.0 (run day 1, items 1 and 3): each field under its label (popup.labels, the library's column labels, or the name read out), and
@@ -228,13 +234,8 @@
         // 2.0.0: a video frame's story chapter: the page draws that chapter's highlight (the camera is the flythrough's own)
         storyHighlight: function (i) { storyHighlight(i); },
         setOpacity: function (id, k) { if (E.setLayerOpacity) E.setLayerOpacity(id, k); },
-        credits: function () {
-        var t = F && F.creditsText ? F.creditsText() : "";
-        if (t) return t;
-        var all = (cfg.attributions || []).slice();                 // the basemap's, then each drawn layer's own credit, once each
-        (cfg.layers || []).forEach(function (d) { if (d.credit && all.indexOf(d.credit) < 0) all.push(d.credit); });
-        return all.join(" · ");
-      } };
+        credits: function () { return F && F.creditItems ? F.creditItems() : []; }
+      };
     }
     function legendFor(id, on) {
       [].forEach.call(document.querySelectorAll('[data-legend-for="' + id + '"]'), function (lg) {
@@ -243,7 +244,41 @@
         var eye = lg.querySelector("button.gm-eye");
         if (eye) { eye.setAttribute("aria-pressed", on ? "true" : "false"); var u = eye.querySelector("use"); if (u) u.setAttribute("href", on ? "#gmi-eye" : "#gmi-eyeoff"); }
       });
+      miniKey();
       if (F) F.credits();
+    }
+    // The phone's small key: the keys of the layers on the map now, switched on and inside their zooms, as many rows as fit. A page's chapters
+    // and its reader switch layers, so it is chosen here and not when the page is built (webmap.minikey_html writes every row).
+    var mk = document.querySelector(".gm-minikey");
+    function miniKey() {
+      if (!mk) return;
+      var z = E.zoom ? E.zoom() : null, show = [];
+      [].forEach.call(mk.children, function (sec) {
+        var on = false;
+        [].forEach.call(sec.querySelectorAll("[data-mk-layer]"), function (t) {
+          var id = t.getAttribute("data-mk-layer"), d = defById[id], r = d && d.zoomRange, vis = !d || E.isLayerVisible(id);
+          var off = !!(vis && r && z != null && ((r.min != null && z < r.min) || (r.max != null && z >= r.max)));
+          var say = t.querySelector(".gm-mk-z"); if (say) say.hidden = !off;
+          vis = vis && (!off || !!say);
+          t.hidden = !vis; on = on || vis;
+        });
+        sec.hidden = !on;
+        if (on) show.push(sec);
+      });
+      mk.classList.toggle("gm-empty", !show.length);
+      var n = show.map(function (s) { return s.querySelectorAll("li[data-mk]").length; }), sum = n.reduce(function (a, b) { return a + b; }, 0);
+      var most = Math.max(+mk.getAttribute("data-rows"), show.length), first = show[0];
+      if (first && first.getAttribute("data-kind") === "classes" && n[0] <= +mk.getAttribute("data-classes")) {       // the first layer's classes are never cut
+        most = Math.max(most, n[0] + show.length - 1);
+        if (sum <= +mk.getAttribute("data-all")) most = sum;
+      }
+      show.forEach(function (sec, i) {
+        var share = Math.max(1, most - (show.length - i - 1)), rows = sec.querySelectorAll("li[data-mk]");              // every later layer keeps a row
+        var k = n[i] === share + 1 ? n[i] : Math.min(n[i], share), more = sec.querySelector(".gm-mk-more");              // "+1 more" would take that one's row
+        most -= k;
+        [].forEach.call(rows, function (li, j) { li.hidden = j >= k; });
+        if (more) { more.hidden = n[i] <= k; more.firstChild.textContent = "+" + (n[i] - k) + " more in Legend"; }
+      });
     }
     function showLayer(id, on) {
       if (cfg.names && id === cfg.names.id) { E.setNamesVisible(on); }
@@ -583,7 +618,7 @@
       if (!P || !kpiDl) return;
       var rows = P.fields.filter(function (f) { return p[f.field] !== undefined; }).map(function (f) { return [f.label, kpiFmt(p[f.field], f)]; });
       if (!rows.length) return;
-      var name = (def.popup && def.popup.title && p[def.popup.title] != null) ? String(p[def.popup.title]) : def.title;
+      var name = headingOf(def, p) || def.title;
       kpiShow(name, rows);
     }
     function kpiSelect(sel) {
@@ -757,18 +792,31 @@
       var z = E.zoom();
       ranged.forEach(function (d) {
         var r = d.zoomRange, below = r.min != null && z < r.min, off = below || (r.max != null && z >= r.max);
-        [].forEach.call(document.querySelectorAll('[data-legend-for="' + d.id + '"],[data-minikey-for="' + d.id + '"]'), function (sec) {
+        [].forEach.call(document.querySelectorAll('[data-legend-for="' + d.id + '"]'), function (sec) {
           sec.classList.toggle("gm-offzoom", off);
           var n = sec.querySelector(".gm-zoomnote");
           if (n) n.textContent = below ? "Shown when you zoom in." : "Shown when you zoom out.";
         });
       });
+      miniKey();
     }
-    if (ranged.length) { E.onMove(zoomKeys); zoomKeys(); }
+    if (ranged.length) E.onMove(zoomKeys);
+    zoomKeys();
     E.onMove(hashWrite);
     hashWrite();                                                        // the address now says what the page shows, before anything moves
     root.classList.add("gm-ready");
     window.gmapMap = E.map;
+    // What the page shows now, as data: the layers on, each key block a reader sees, the credits of the corner and the source line. The checks
+    // of a finished page read it (scripts/invariants.py), so they hold the page to its own state and not to its markup.
+    window.__gmap = { state: function () {
+      var z = E.zoom ? E.zoom() : null, seen = function (el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"; };
+      var on = cfg.layers.filter(function (d) { return E.isLayerVisible(d.id); }).map(function (d) { return d.id; });
+      var key = [], add = function (el, id, where) { key.push({ layer: id, where: where, off: el.classList.contains("gm-off"), words: (el.innerText || "").replace(/\s+/g, " ").trim() }); };
+      [].forEach.call(document.querySelectorAll("[data-legend-for]"), function (el) { if (seen(el) && defById[el.getAttribute("data-legend-for")]) add(el, el.getAttribute("data-legend-for"), "key"); });
+      [].forEach.call(document.querySelectorAll(".gm-minikey [data-mk-layer]"), function (el) { if (seen(el) && defById[el.getAttribute("data-mk-layer")]) add(el, el.getAttribute("data-mk-layer"), "small key"); });
+      var note = document.getElementById("gm-sources-line");
+      return { zoom: z, layers: on, key: key, note: note ? [note.textContent] : [], corner: F && F.creditsShown ? F.creditsShown() : null };
+    } };
     hooks.mode = function () { hashWrite(); };
     window.gmapPage = { engine: E.name, E: E, setTime: function (i) { setTime(i); hashWrite(); }, setCompare: function (f) { setCompare(f); hashWrite(); }, measure: M, geodesic: geodesic, ringArea: ringArea, idle: E.idle,
                         exportImage: exportImage, story: S ? { go: storyFocus, index: function () { return storyIdx; } } : null, frame: F,
@@ -852,7 +900,6 @@
     // credits, bottom right: the credits corner in full (every required credit, the OpenStreetMap address in full when its data is drawn);
     // the provider's logo and the brand chip bottom left (1.1.0, spec 8.6); the method notes stay in the page's About tab
     var credits = F && F.creditsExport ? F.creditsExport() : [];
-    if (!credits.length) { var at = (E.attributionText ? E.attributionText() : "").replace(/\s+/g, " ").trim(); if (at) credits.push(at); }
     if (credits.some(function (c) { return /OpenStreetMap/.test(c); }) && !credits.some(function (c) { return /openstreetmap\.org\/copyright/.test(c); })) credits.push("openstreetmap.org/copyright");
     g.font = "400 " + 11 * s + "px Inter, sans-serif";
     var cl = [];

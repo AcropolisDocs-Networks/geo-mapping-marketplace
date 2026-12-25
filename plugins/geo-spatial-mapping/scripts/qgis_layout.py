@@ -296,6 +296,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     import geopandas as gpd
     import numpy as np
     from pyproj import CRS
+    import credits
     import layout as lo
     import map_plan as mp
     import map_render as mr
@@ -605,7 +606,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     left_w = fr.w - max(logo_w, 0) - 2.0 - 6.0
     lines: list[str] = []
     if (els.get("source_note") or {}).get("on", True):
-        lines += mr.source_lines(plan)          # 5.24.0 (audit PAR-09): the one detailed writer (credits.detailed)
+        lines += credits.detailed(plan)
     lines += mr.small_print(plan, els)           # 5.24.0 (audit PAR-07, PAR-20): the print footer's own small print and date line
     npt, need = _wrap_fit(lines, left_w, float(fonts["note"]), 6.0, fr.h)
     date_text = mr.date_stamp_text(plan, els) or ""
