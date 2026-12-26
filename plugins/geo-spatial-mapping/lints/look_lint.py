@@ -55,31 +55,14 @@ HIDDEN_SHARE = 0.95
 
 
 def hidden_under_fill(plan, ctx_layer) -> bool:
-    """Whether a context line layer lies (95 percent of its sampled lines) under an opaque area fill drawn after it: a choropleth, grid or hexbin
-    at full opacity covers it, so the reader never sees its weight (1.2.0)."""
+    """Whether a context line layer lies under the fills and wider lines drawn after it, so the reader never sees its weight."""
+    from display import order
+    line = order.drawn(plan.layers)
     try:
-        import numpy as np
-        import map_plan as mp
-        drawn = mp.draw_order(plan.layers)                # 1.13.0: the order the layers are drawn in, not the order of the list
-        order = [l.id for l in drawn]                     # (the context pack is listed after the data but drawn under it, so no fill ever covered it)
-        i0 = order.index(ctx_layer.id)
-        covers = [l for l in drawn[i0 + 1:] if l.role in ("choropleth", "grid", "hexbin") and l.kind == "polygon"
-                  and float(getattr(l, "fill_opacity", 1.0) or 1.0) >= 1.0 and float(getattr(l, "group_opacity", 1.0) or 1.0) >= 1.0]
-        g = ctx_layer.gdf
-        if not covers or g is None or g.empty:
-            return False
-        geoms = g.geometry[~g.geometry.isna() & ~g.geometry.is_empty]
-        if len(geoms) > 400:
-            geoms = geoms.iloc[np.linspace(0, len(geoms) - 1, 400).astype(int)]
-        pts = geoms.interpolate(0.5, normalized=True)
-        inside = np.zeros(len(pts), bool)
-        for c in covers:
-            cg = c.gdf if c.gdf.crs == g.crs else c.gdf.to_crs(g.crs)
-            hit = cg.sindex.query(pts.values, predicate="within")
-            inside[np.unique(hit[0])] = True
-        return bool(len(pts)) and bool(inside.mean() >= HIDDEN_SHARE)
+        by = order.buried(plan, ctx_layer, line[line.index(ctx_layer) + 1:])
     except Exception:                                     # noqa: BLE001 - a check that cannot decide keeps the line in the budget
         return False
+    return max(by.values(), default=0.0) >= HIDDEN_SHARE
 
 
 def check_029(plan) -> list[dict]:

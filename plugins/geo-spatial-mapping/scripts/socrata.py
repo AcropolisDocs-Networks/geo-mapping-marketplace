@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 PAGE = 50_000
 MAX_ROWS = 500_000
@@ -141,7 +142,7 @@ def polygon_wkt(path: str, max_chars: int = 3000) -> tuple[str | None, tuple | N
     import geopandas as gpd
     g = gpd.read_file(path) if not str(path).endswith(".parquet") else gpd.read_parquet(path)
     if g.crs is not None:
-        g = g.to_crs(4326)
+        g = gk.measure(g, 4326)
     u = g.union_all() if hasattr(g, "union_all") else g.unary_union
     box = tuple(float(x) for x in u.bounds)
     tol = 0.0

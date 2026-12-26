@@ -20,6 +20,7 @@ import numpy as np
 
 import svg_draw as sd
 import textmeasure as tm
+import geom as gk
 
 FILL_LENGTH = 0.86            # a name takes at most this share of the area's long side
 FILL_HEIGHT = 0.55            # ... and its letters at most this share of the short side
@@ -144,7 +145,7 @@ def _num(x: float) -> str:
 
 def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -> tuple[str, list, dict]:
     """The fitted names of one area layer. -> (svg, the rects they take, stats in draw_labels' form with `fitted` details)."""
-    import classify as cf
+    import colorlib
     import map_render as mr
     from label_engine import Rect
     t = plan.tokens
@@ -225,7 +226,7 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
             fill = l.fill                                   # 5.23.0: a faint footprint (map_types.faint_named_areas) is no ground for the ink
         fg, halo = t["label"], t["label_halo"]
         if fill:
-            fg = cf.text_on(fill, t["label"], t["background"])
+            fg = colorlib.text_on(fill, t["label"], t["background"])
             halo = t["background"] if fg == t["label"] else t["label"]
         fg = type_["color"] or fg
         a = math.radians(f["angle"])
@@ -379,7 +380,6 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
     import geopandas as gpd
 
     from map_plan import label_type as _label_type
-    from pyproj import Transformer
     from shapely import affinity
     out = []
     labels = [lb for lb in (plan.spec.get("labels") or []) if isinstance(lb, dict) and lb.get("fit") == "area"]
@@ -393,8 +393,8 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
         if l is None or l.gdf is None or not len(l.gdf) or field not in l.gdf.columns:
             continue
         g = l.gdf if l.gdf.crs is not None else gpd.GeoDataFrame(l.gdf, crs=plan.crs)
-        merc = g.to_crs("EPSG:3857")
-        to_ll = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True).transform
+        merc = gk.measure(g, "EPSG:3857")
+        to_ll = gk.transformer("EPSG:3857", "EPSG:4326").transform
         by = lb.get("size_by")
         share, _v, vmax_ = shares(g, by if by and by in g.columns else None)
         weight = _label_type(lb, plan.tokens, f"labels: layer '{l.id}'")["weight"] or 600

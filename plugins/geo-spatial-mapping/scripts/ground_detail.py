@@ -35,7 +35,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 DETAIL_MAX_DENOMINATOR = 1_500_000
 LAND_REF = "ref.boundary.us.cousub.tiger"                # per state (variant = two-digit FIPS); 0.11.0 used the 1:500,000 counties
@@ -55,14 +57,13 @@ def window_km2(window_ll) -> float:
     return abs(x1 - x0) * 111.32 * math.cos(math.radians((y0 + y1) / 2)) * abs(y1 - y0) * 110.57
 
 
-def too_large(window_ll, n_states: int = 0, n_counties: int = 0) -> str | None:
+def too_large(window_ll, download_mb: float = 0.0) -> str | None:
     """3.0.0 (G-09): why a window is too large for detailed ground (by its area and the expected bytes, the same rule anywhere), or None."""
     a = window_km2(window_ll)
-    mb = n_states * EST_MB_STATE + n_counties * EST_MB_COUNTY
     if a > MAX_WINDOW_KM2:
         return f"the window is about {a:,.0f} km2; detailed ground is for metro and city maps (at most {MAX_WINDOW_KM2:,} km2)"
-    if mb > MAX_DETAIL_MB:
-        return f"the window's detailed ground would be about {mb:,.0f} MB to fetch (at most {MAX_DETAIL_MB} MB)"
+    if download_mb > MAX_DETAIL_MB:
+        return f"the window's detailed ground would be about {download_mb:,.0f} MB to fetch (at most {MAX_DETAIL_MB} MB)"
     return None
 OSM_FALLBACK_MIN_DEN = 500_000                            # 5.22.0: the OSM simplified land stands in for partly read Overture ground from this scale
 CALL_BUDGET_S = 140.0                                     # 5.22.0: a prepare call stops in time for a shell with a 170-180 s limit, and continues next call
@@ -78,7 +79,7 @@ def counties_in(window_ll) -> list[str]:
     import map_plan as mp
     from shapely.geometry import box
     g, _ = mp.load_ref_layer(COUNTY_INDEX_REF)
-    g = g.to_crs("EPSG:4326") if g.crs is not None and g.crs.to_epsg() != 4326 else g
+    g = gk.lonlat(g)
     w = box(*window_ll).buffer(0.02)
     hit = g[g.geometry.intersects(w)]
     col = "GEOID" if "GEOID" in hit.columns else next(c for c in hit.columns if c.upper() == "GEOID")
@@ -106,7 +107,7 @@ def status(window_ll) -> dict:
 def prepare(window_ll, refresh: bool = False, http=None) -> dict:
     import ref_fetch as rf
     st = status(window_ll)
-    why = too_large(window_ll, len(st["states"]), len(st["counties"]))
+    why = too_large(window_ll, len(st["states"]) * EST_MB_STATE + len(st["counties"]) * EST_MB_COUNTY)
     if why:
         raise DetailError(why)
     done = []
@@ -135,7 +136,7 @@ def load(window_ll, plan_crs, scale_den: float, map_width_mm: float, visible_wid
     lparts = [gpd.read_parquet(p) for p in st["land"].values() if p]
     if lparts and all(st["land"].values()):
         import pandas as pd
-        land = gpd.GeoDataFrame(pd.concat([x.to_crs("EPSG:4326") for x in lparts], ignore_index=True), crs="EPSG:4326")
+        land = gpd.GeoDataFrame(pd.concat([gk.measure(x, "EPSG:4326") for x in lparts], ignore_index=True), crs="EPSG:4326")
         near = land[land.geometry.intersects(wbox)]
         if len(near):
             # the subdivisions cover land and water; the build cuts the TIGER water out, so the land's edge is the water's edge
@@ -149,10 +150,10 @@ def load(window_ll, plan_crs, scale_den: float, map_width_mm: float, visible_wid
     if parts:
         import pandas as pd
         w = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs=parts[0].crs)
-        w = w.to_crs("EPSG:4326") if w.crs is not None and w.crs.to_epsg() != 4326 else w
+        w = gk.lonlat(w)
         w = w[w.geometry.intersects(wbox)].copy()
         w["geometry"] = shapely.make_valid(shapely.intersection(w.geometry.values, wbox))
-        w = w[~w.geometry.is_empty].to_crs(plan_crs)
+        w = gk.project(w[~w.geometry.is_empty], plan_crs)
         mm_per_m = map_width_mm / max(visible_width_m, 1e-9)              # page millimetres per ground metre
         w = w[w.geometry.area * mm_per_m ** 2 >= MIN_WATER_MM2]
         # TIGER cuts water at county lines (Puget Sound is a dozen pieces): merged into one shape, so no county line is drawn across open water
@@ -193,12 +194,12 @@ def _land_split(window_ll, margin_deg: float = 0.02):
     from shapely.geometry import box
     wbox = box(*window_ll)
     ocean, _ = mp.load_ref_layer(mp.BASEMAP_REFS["ocean"])
-    ocean = ocean.to_crs("EPSG:4326") if ocean.crs is not None and not ocean.crs.equals("EPSG:4326") else ocean
+    ocean = gk.lonlat(ocean)
     land = shapely.difference(wbox, shapely.union_all(shapely.intersection(ocean.geometry.values, wbox)))
     if land.area <= 0:
         return land, None
     states, _ = mp.load_ref_layer(mp.BASEMAP_REFS["states"])
-    us = shapely.union_all(states.to_crs("EPSG:4326").geometry.values)
+    us = shapely.union_all(gk.measure(states, "EPSG:4326").geometry.values)
     return land, shapely.difference(land, us.buffer(margin_deg) if margin_deg else us)
 
 
@@ -245,7 +246,7 @@ def osm_status() -> dict:
 def provider_status(pid: str, window_ll) -> dict:
     if pid == "us-tiger":
         st = status(window_ll)
-        why = too_large(window_ll, len(st["states"]), len(st["counties"]))
+        why = too_large(window_ll, len(st["states"]) * EST_MB_STATE + len(st["counties"]) * EST_MB_COUNTY)
         if why:
             st["missing"] = st["missing"] or [why]
             st["too_large"] = True
@@ -320,7 +321,7 @@ def load_overture(window_ll, plan_crs, map_width_mm: float, visible_width_m: flo
     w = water.copy()
     if len(w):
         w["geometry"] = shapely.make_valid(shapely.intersection(w.geometry.values, wbox))
-        w = w[~w.geometry.is_empty].to_crs(plan_crs)
+        w = gk.project(w[~w.geometry.is_empty], plan_crs)
         mm_per_m = map_width_mm / max(visible_width_m, 1e-9)
         w = w[w.geometry.area * mm_per_m ** 2 >= MIN_WATER_MM2]
     merged = shapely.make_valid(shapely.union_all(w.geometry.values)) if len(w) else None
@@ -339,13 +340,12 @@ def load_osm(window_ll) -> dict:
     out = {"land_ll": None, "water": None, "entries": [], "missing": st["missing"], "resolution": OSM_RES}
     if st["missing"]:
         return out
-    from pyproj import Transformer
     wbox = box(*window_ll)
-    t = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+    t = gk.transformer("EPSG:4326", "EPSG:3857")
     xs, ys = t.transform([window_ll[0], window_ll[2], window_ll[0], window_ll[2]], [window_ll[1], window_ll[1], window_ll[3], window_ll[3]])
     g = gpd.read_parquet(st["path"], bbox=None)
     g = g.cx[min(xs):max(xs), min(ys):max(ys)] if g.crs is not None and not g.crs.is_geographic else g.cx[window_ll[0]:window_ll[2], window_ll[1]:window_ll[3]]
-    g = g.to_crs("EPSG:4326") if g.crs is not None and not g.crs.equals("EPSG:4326") else g
+    g = gk.lonlat(g)
     out["land_ll"] = shapely.make_valid(shapely.union_all(shapely.intersection(g.geometry.values, wbox))) if len(g) else shapely.Polygon()
     out["entries"] = [_entry(OSM_REF)]
     return out
@@ -370,8 +370,8 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
             if provider == "us-tiger":
                 raise
             out = prepare_window(window_ll, den, refresh=refresh, http=http, provider="global-overture", cap_bytes=cap_bytes, time_budget_s=time_budget_s)
-            out["why"] = f"TIGER/Line could not be read ({str(ex)[:160]}); {out['why']}"
-            out["skipped"] = [{"provider": "us-tiger", "why": f"could not be downloaded ({str(ex)[:160]})"}] + list(out.get("skipped") or [])
+            out["why"] = f"TIGER/Line could not be read ({gc.cut(ex, 160)}); {out['why']}"
+            out["skipped"] = [{"provider": "us-tiger", "why": f"could not be downloaded ({gc.cut(ex, 160)})"}] + list(out.get("skipped") or [])
     elif pid == "global-overture":
         out.update(_prepare_overture(window_ll, den, refresh=refresh, http=http, cap_bytes=cap_bytes, time_budget_s=time_budget_s))
     elif pid == "global-osm-simplified":
@@ -455,7 +455,7 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
     """5.22.0 (run day 7, item 21; run day 8, items 22, 24): one bounded chunk of a window's Overture ground. Tiles are read in order; each
     file's rows are kept as they arrive (overture_io.partial_dir), so a call stopped by its time (TimeUp) or its cap (CapExceeded) loses
     nothing, and the next call, from any job folder, continues: the tiles and the progress record are in the shared cache.
-    -> {fetched, bytes, missing, done, tiles, tiles_done, progress, findings, next?}; CapExceeded (MAP-GND-003) when the cap stopped it."""
+    -> {fetched, bytes, missing, done, tiles, tiles_done, progress, findings, next?}; `stopped` says what ended it."""
     import time as _t
 
     import overture_io as ov
@@ -489,12 +489,10 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
         # 5.23.1 (live check of 5.23.0, the run day 7/8 Overture prepare): the rows and footers read before the time ran out are this call's too
         used += int(getattr(ex, "bytes", 0) or 0)
         idx += int(getattr(ex, "index_bytes", 0) or 0)
-    except ov.CapExceeded:
-        prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": "cap", "done": False})
-        _write_progress(window_ll, rel, prog)
-        raise ov.CapExceeded(f"this call read its cap of {cap / 1e6:,.4g} MB of Overture data (--cap-mb) before the window's ground was whole; "
-                             "what was read is kept and the next prepare continues from it (MAP-GND-003). Run prepare again, or with a larger "
-                             "--cap-mb, or make the map's window smaller") from None
+    except ov.CapExceeded:                                 # a part, as when the time ran out: what was read is kept, and a coarser ground is drawn meanwhile
+        out["stopped"] = f"the call read its {cap / 1e6:,.4g} MB"
+        out["findings"].append({"id": "MAP-GND-003", "severity": "WARN", "message": f"this call read its cap of {cap / 1e6:,.4g} MB of Overture data before the window's "
+                                "ground was whole; what was read is kept. Run prepare again to go on, with a larger --cap-mb to read more at once, or make the map's window smaller"})
     missing = overture_status(window_ll)["missing"]
     done = not missing
     prog.update({"bytes_read": int(prog.get("bytes_read") or 0) + used, "last_stop": stop, "done": done,
@@ -517,7 +515,7 @@ def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_b
                 rf.fetch_entry(OSM_REF, http=http)
                 out["fallback"] = {"provider": "global-osm-simplified", "entry": OSM_REF}
             except Exception as ex:  # noqa: BLE001 - the bundled ground is then drawn, as before
-                out["fallback"] = {"provider": "bundled-ne", "why": str(ex).splitlines()[0][:160] if str(ex) else type(ex).__name__}
+                out["fallback"] = {"provider": "bundled-ne", "why": gc.cut(ex, 160) if str(ex) else type(ex).__name__}
         elif den is not None and OSM_FALLBACK_MIN_DEN <= float(den) < DETAIL_MAX_DENOMINATOR:
             out["fallback"] = {"provider": "global-osm-simplified", "entry": OSM_REF}
     return out
@@ -561,8 +559,8 @@ def fetch_spec_layers(spec_path: str, refresh: bool = False) -> list[dict]:
             rf.fetch_for_layer(mp.library_entry(m["entry"]), m["variant"], refresh=refresh)
             out.append({**m, "status": "fetched"})
         except Exception as ex:  # noqa: BLE001 - one file that cannot be fetched is said; the others still are
-            out.append({**m, "status": "failed", "error": str(ex).splitlines()[0][:200]})
-            print(f"ground_detail: {m['entry']} was not fetched: {str(ex).splitlines()[0][:200]}", file=sys.stderr)
+            out.append({**m, "status": "failed", "error": gc.cut(ex, 200)})
+            print(f"ground_detail: {m['entry']} was not fetched: {gc.cut(ex, 200)}", file=sys.stderr)
     return out
 
 
@@ -574,7 +572,7 @@ def prepare_hoods(win, den, refresh: bool = False) -> dict:
     try:
         return hoods.prepare(win, refresh=refresh)
     except Exception as ex:  # noqa: BLE001
-        return {"failed": f"{type(ex).__name__}: {str(ex)[:160]}"}
+        return {"failed": f"{type(ex).__name__}: {gc.cut(ex, 160)}"}
 
 
 def main(argv=None) -> int:
@@ -592,6 +590,7 @@ def main(argv=None) -> int:
     ap.add_argument("--time-budget-s", type=float, help="5.22.0: the seconds this call may read for (default 140, or GEO_MAPPING_CALL_BUDGET_S; "
                                                         "0 for no limit); it stops between files, keeps what it read, and the next call continues")
     a = ap.parse_args(argv)
+    budget.arm("ground", a.spec)
     gc.note_vm_mount()                                     # 5.22.0 (run day 8, items 20, 21): the data server can then tell the connected folder
     if a.cap_mb is not None and not 1 <= a.cap_mb <= 5000:
         print("ground_detail: --cap-mb is between 1 and 5000", file=sys.stderr)
@@ -645,15 +644,7 @@ def main(argv=None) -> int:
     except DetailError as ex:
         print(f"ground_detail: {ex}", file=sys.stderr)
         return gc.EXIT_USAGE
-    except Exception as ex:  # noqa: BLE001 - a cap or a refused read is said, never a traceback
-        if type(ex).__name__ == "CapExceeded":
-            if "--cap-mb" not in str(ex):
-                ex = type(ex)(f"{ex}; run prepare again with a larger --cap-mb to read more")
-            kept = "what was read is kept" in str(ex)             # 5.22.0: a resumable read keeps its rows; say so, not "nothing more"
-            print(json.dumps({"findings": [{"id": "MAP-GND-003", "severity": "BLOCK", "message": str(ex) + ("" if kept else "; nothing more was read")}],
-                              "done": False}, indent=2))
-            print(f"ground_detail: {ex}", file=sys.stderr)
-            return gc.EXIT_REFUSED
+    except Exception as ex:  # noqa: BLE001 - a refused read is said, never a traceback
         if type(ex).__name__ in ("Refused", "PlanError"):      # 5.0.1: a plan that cannot be made is said in one line, never a traceback
             print(f"ground_detail: {ex}", file=sys.stderr)
             return getattr(ex, "code", None) or gc.EXIT_REFUSED

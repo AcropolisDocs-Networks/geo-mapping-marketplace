@@ -30,6 +30,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 import library_lint as ll  # noqa: E402
 
 UA = "geo-mapping-plugin/0.1 (reference-library verify)"
@@ -317,7 +318,7 @@ def read_facts(path: Path, kind: str) -> dict:
             g = geo_io.read(path).gdf
             f = {"features": int(len(g)), "columns": [c for c in g.columns if c != "geometry"]}
             if len(g) and g.crs is not None:
-                f["bbox"] = [round(float(v), 6) for v in g.to_crs("EPSG:4326").total_bounds]
+                f["bbox"] = [round(v, 6) for v in gk.box_of(gk.measure(g, "EPSG:4326"))]
             return f
         import pandas as pd
         head = path.read_bytes()[:4]
@@ -450,14 +451,14 @@ def _geo_units() -> list:
     import map_plan as mp
     out = []
     st, _ = mp.load_ref_layer("ref.boundary.us.state.cb20m")
-    for code, g in zip(st["STUSPS"].astype(str), st.to_crs("EPSG:6933").geometry):
+    for code, g in zip(st["STUSPS"].astype(str), gk.measure(st, "EPSG:6933").geometry):
         out.append((f"us-{code.lower()}", "us", g))
     a1, _ = mp.load_ref_layer("ref.boundary.world.state.ne50")
     ca = a1[a1["admin"] == "Canada"]
-    for code, g in zip(ca["iso_3166_2"].astype(str), ca.to_crs("EPSG:6933").geometry):
+    for code, g in zip(ca["iso_3166_2"].astype(str), gk.measure(ca, "EPSG:6933").geometry):
         out.append((code.lower(), "ca", g))
     co, _ = mp.load_ref_layer("ref.boundary.world.country.ne110")
-    co = co.to_crs("EPSG:6933")
+    co = gk.measure(co, "EPSG:6933")
     for iso, g in zip(co["ISO_A2_EH"].astype(str), co.geometry):
         if iso in ("US", "CA", "PR"):
             continue                                       # measured by their states and provinces (Puerto Rico is us-pr among the states)
@@ -472,15 +473,13 @@ def _geo_from_bbox(b: list[float]) -> str:
     against the bundled boundaries; a box with no land (open water, a degenerate box off the coast) is world."""
     import numpy as np
     import shapely
-    from pyproj import Transformer
     x0, y0, x1, y1 = (float(v) for v in b)
-    x0, x1 = max(min(x0, x1), -180.0), min(max(x0, x1), 180.0)
-    y0, y1 = max(min(y0, y1), -85.0), min(max(y0, y1), 85.0)
+    x0, y0, x1, y1 = gk.held((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), 85.0)
     if x1 - x0 < 1e-3:
         x0, x1 = x0 - 5e-4, x1 + 5e-4
     if y1 - y0 < 1e-3:
         y0, y1 = y0 - 5e-4, y1 + 5e-4
-    t = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True)
+    t = gk.transformer("EPSG:4326", "EPSG:6933")
     box = shapely.transform(shapely.segmentize(shapely.box(x0, y0, x1, y1), 0.25), lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1])))
     unit: dict[str, float] = {}
     country: dict[str, float] = {}

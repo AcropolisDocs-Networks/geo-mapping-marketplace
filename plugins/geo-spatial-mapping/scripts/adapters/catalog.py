@@ -31,7 +31,7 @@ class Candidate(Adapter):
 
 
 CENSUS_ACS = Candidate("census-acs", "ref.statistic.us.demographics.acs5", ("US", "PR"), "polygons", "public-domain", credential="census", status="active",
-                       note="US data: the census_query tool per county or tract; the region's us_states are its partitions")
+                       note="US data: the census_query tool per county or tract; the region is split by the country's states")
 POPULATION = Candidate("population-grid", "ref.statistic.world.population.ghsl", None, "raster", "attribution", status="active",
                        note="G-13: GHSL (CC BY 4.0) outside the United States for population covered and per-capita classes; the Census stays for the US; "
                             "WorldPop as the 100 m alternative")

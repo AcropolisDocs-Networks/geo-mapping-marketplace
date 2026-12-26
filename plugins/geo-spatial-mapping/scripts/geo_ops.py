@@ -37,6 +37,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import crs_engine as ce  # noqa: E402
 import geo_io  # noqa: E402
+import geom as gk  # noqa: E402
 import ops_lint  # noqa: E402
 
 UNITS_M = {"m": 1.0, "km": 1000.0, "mi": 1609.344, "ft": 0.3048}
@@ -185,16 +186,15 @@ def measure_crs(gdf, kind: str = "distance", others: list | None = None, ctx: Ct
         for f in frames:
             if len(f) == 0 or f.geometry.isna().all():
                 continue
-            boxes.append(ce._wgs84_bounds(f))
+            boxes.append(gk.Bounds.from_geometry(f))
         if not boxes:
             chosen, why = "EPSG:6933", "an equal-area fallback for an empty layer"
         else:
-            bbox = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
-            choice = ce.choose_display(bbox, purpose="thematic" if kind == "area" else "reference")
-            chosen = choice["crs"]
-            if chosen == "ESRI:54030":        # Robinson is neither equal-area nor conformal; a world distance takes Equal Earth
-                chosen = "EPSG:8857"
-            why = choice["name"] + " chosen from the data extent"
+            choice = ce.choose_display(gk.Bounds.union_all(boxes), purpose="thematic" if kind == "area" else "reference")
+            chosen, name = choice["crs"], choice["name"]
+            if gk.projection(chosen).kind == "robin":        # neither equal-area nor conformal; a world distance takes Equal Earth
+                chosen, name = "EPSG:8857" if chosen.startswith("ESRI") else chosen.replace("+proj=robin", "+proj=eqearth"), "Equal Earth"
+            why = name + " chosen from the data extent"
     bad = ops_lint.lint_measure_crs(chosen)
     if bad:
         raise MeasureCRSError(bad[0]["message"], bad[0])
@@ -202,11 +202,11 @@ def measure_crs(gdf, kind: str = "distance", others: list | None = None, ctx: Ct
 
 
 def _in_measure(gdf, crs: str):
-    return gdf if gdf.crs is not None and gdf.crs.equals(crs) else gdf.to_crs(crs)
+    return gdf if gdf.crs is not None and gdf.crs.equals(crs) else gk.measure(gdf, crs)
 
 
 def _back(gdf, src_crs):
-    return gdf if gdf.crs is not None and gdf.crs.equals(src_crs) else gdf.to_crs(src_crs)
+    return gdf if gdf.crs is not None and gdf.crs.equals(src_crs) else gk.measure(gdf, src_crs)
 
 
 def _reach_words(dists, unit) -> str:
@@ -373,7 +373,7 @@ def op_clip(gdf, p: dict, ctx: Ctx) -> OpResult:
     fam = _families(other)
     if fam - {"Polygon"}:
         raise OpsError(f"clip needs a polygon layer; '{p.get('layer')}' holds {', '.join(sorted(fam))}")
-    o = other.to_crs(gdf.crs)
+    o = gk.measure(other, gdf.crs)
     mask = shapely.union_all(o.geometry.values)
     n = len(gdf)
     out = gpd.clip(gdf, mask, keep_geom_type=True)
@@ -400,7 +400,7 @@ def _overlay(how: str):
         name = p.get("layer")
         other = ctx.other(name, how)
         prefix = p.get("prefix", f"{name}_")
-        o = _other_prefixed(other.to_crs(gdf.crs), prefix, _list(p.get("fields")) or None, _geom_col(gdf))
+        o = _other_prefixed(gk.measure(other, gdf.crs), prefix, _list(p.get("fields")) or None, _geom_col(gdf))
         fam_l, fam_r = _families(gdf), _families(o)
         if len(fam_l) != 1 or len(fam_r) != 1:
             raise OpsError(f"{how} needs one geometry family per layer (got {', '.join(sorted(fam_l)) or 'none'} and {', '.join(sorted(fam_r)) or 'none'}); explode or split by type first")
@@ -449,7 +449,7 @@ def op_spatial_join(gdf, p: dict, ctx: Ctx) -> OpResult:
                 + f"; the distance is in `distance_{units}`, measured in {crs} ({why}).")
     else:
         findings = []
-        o2 = o.to_crs(gdf.crs)
+        o2 = gk.measure(o, gdf.crs)
         dec = None
         clash = (set(gdf.columns) - {_geom_col(gdf)}) & (set(o2.columns) - {_geom_col(o2)})
         if pred in ("intersects", "within", "contains") and _point_polygon(gdf, o2) and not clash:
@@ -559,12 +559,30 @@ def op_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     return OpResult(res, [note], findings, _prov("nearest", p, n, len(res), crs, other_layer=name, other_rows=len(other)))
 
 
+def _sql_by(p: dict) -> str:
+    by = p.get("by")
+    return ", ".join(str(c) for c in by) if isinstance(by, (list, tuple)) else str(by or "")
+
+
+def by_columns(p: dict, gdf, op: str, *, one: bool = False) -> list[str]:
+    """The columns an op groups by: `by` as one name or a list of them, each looked for in the layer. `one`: the op takes a single column."""
+    by = p.get("by")
+    cols = [] if by in (None, "", [], ()) else [str(c) for c in by] if isinstance(by, (list, tuple)) else [str(by)]
+    here = [str(c) for c in gdf.columns if c != gdf.geometry.name]
+    gone = [c for c in cols if c not in here]
+    if gone:
+        raise OpsError(f"{op}: `by` names {', '.join(repr(c) for c in gone)}, which the layer has not ({', '.join(here[:20])})")
+    if one and len(cols) > 1:
+        raise OpsError(f"{op}: `by` takes one column, not {len(cols)} ({', '.join(cols)}); make one of them first with field_calc")
+    return cols
+
+
 def op_dissolve(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """dissolve {by, agg: {field: sum|mean|min|max|first|count|median}}; no `by` merges everything into one feature"""
+    """dissolve {by: field or [fields], agg: {field: sum|mean|min|max|first|count|median}}; no `by` merges everything into one feature"""
     import geo_convert as gcv
     import geopandas as gpd
     import shapely
-    by = p.get("by")
+    by = by_columns(p, gdf, "dissolve")
     agg = p.get("agg") or {}
     if isinstance(agg, str):
         agg = gcv.parse_pairs(agg)
@@ -714,7 +732,7 @@ def _split_at_180(geom):
 def op_antimeridian_split(gdf, p: dict, ctx: Ctx) -> OpResult:
     """antimeridian_split: any geometry crossing +-180 becomes a multi-part geometry with one part per side"""
     _require_crs(gdf, "antimeridian_split")
-    g = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf.copy()
+    g = gk.measure(gdf, WGS84)
     n = len(gdf)
     geoms = list(g.geometry.values)
     changed = 0
@@ -740,15 +758,13 @@ def op_convex_hull(gdf, p: dict, ctx: Ctx) -> OpResult:
     import geopandas as gpd
     import shapely
     _require_crs(gdf, "convex_hull")
-    by = p.get("by")
+    by = by_columns(p, gdf, "convex_hull")
     n = len(gdf)
     if by:
-        if by not in gdf.columns:
-            raise OpsError(f"field '{by}' is not in the data")
         groups = gdf.groupby(by, dropna=False, sort=True)
-        rows = [{by: k, "n_features": len(grp), "geometry": shapely.convex_hull(shapely.union_all(grp.geometry.values))} for k, grp in groups]
+        rows = [{**dict(zip(by, k, strict=True)), "n_features": len(grp), "geometry": shapely.convex_hull(shapely.union_all(grp.geometry.values))} for k, grp in groups]
         out = gpd.GeoDataFrame(rows, geometry="geometry", crs=gdf.crs)
-        note = f"One convex hull per value of '{by}': {n} feature(s) became {len(out)} hull(s)."
+        note = f"One convex hull per value of '{', '.join(by)}': {n} feature(s) became {len(out)} hull(s)."
     else:
         out = gpd.GeoDataFrame({"n_features": [n]}, geometry=[shapely.convex_hull(shapely.union_all(gdf.geometry.values))], crs=gdf.crs)
         note = f"The convex hull of all {n} feature(s)."
@@ -764,20 +780,18 @@ def op_concave_hull(gdf, p: dict, ctx: Ctx) -> OpResult:
     if not 0 <= ratio <= 1:
         raise OpsError("ratio must be between 0 (tight) and 1 (the convex hull)")
     holes = _bool(p.get("allow_holes"))
-    by = p.get("by")
+    by = by_columns(p, gdf, "concave_hull")
     crs, why = measure_crs(gdf, "distance", ctx=ctx)
     m = _in_measure(gdf, crs)
     n = len(gdf)
     if by:
-        if by not in gdf.columns:
-            raise OpsError(f"field '{by}' is not in the data")
-        rows = [{by: k, "n_features": len(grp), "geometry": shapely.concave_hull(shapely.union_all(grp.geometry.values), ratio=ratio, allow_holes=holes)}
+        rows = [{**dict(zip(by, k, strict=True)), "n_features": len(grp), "geometry": shapely.concave_hull(shapely.union_all(grp.geometry.values), ratio=ratio, allow_holes=holes)}
                 for k, grp in m.groupby(by, dropna=False, sort=True)]
         out = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs)
     else:
         out = gpd.GeoDataFrame({"n_features": [n]}, geometry=[shapely.concave_hull(shapely.union_all(m.geometry.values), ratio=ratio, allow_holes=holes)], crs=crs)
     out = _back(out, gdf.crs)
-    note = f"Concave hull (ratio {ratio:g}; 1 is the convex hull)" + (f" per value of '{by}'" if by else "") + f" of {n} feature(s), computed in {crs}."
+    note = f"Concave hull (ratio {ratio:g}; 1 is the convex hull)" + (f" per value of '{', '.join(by)}'" if by else "") + f" of {n} feature(s), computed in {crs}."
     return OpResult(out, [note], [], _prov("concave_hull", p, n, len(out), crs))
 
 
@@ -822,14 +836,14 @@ def op_voronoi(gdf, p: dict, ctx: Ctx) -> OpResult:
     extend_m = float(p.get("extend_km", 0)) * 1000.0
     if clip_name:
         other = ctx.other(clip_name, "voronoi")
-        mask = shapely.union_all(other.to_crs(crs).geometry.values)
+        mask = shapely.union_all(gk.measure(other, crs).geometry.values)
     elif bbox:
         b = [float(x) for x in _list(bbox)]
         if len(b) != 4:
             raise OpsError("bbox needs four numbers: minx miny maxx maxy, in the layer's CRS")
-        mask = gpd.GeoSeries([shapely.box(*b)], crs=gdf.crs).to_crs(crs).values[0]
+        mask = gk.on_sheet(shapely.box(*b), crs, gdf.crs, measured=True)
     else:
-        minx, miny, maxx, maxy = shapely.total_bounds(pts)
+        minx, miny, maxx, maxy = gk.box_of(pts)
         pad = extend_m or max(maxx - minx, maxy - miny) * 0.1 or 1000.0
         mask = shapely.box(minx - pad, miny - pad, maxx + pad, maxy + pad)
     cells = shapely.get_parts(shapely.voronoi_polygons(shapely.MultiPoint(list(pts)), extend_to=mask))
@@ -882,7 +896,7 @@ def op_area(gdf, p: dict, ctx: Ctx) -> OpResult:
     _require_crs(gdf, "area")
     units = _area_unit(p.get("units"))
     fld = p.get("field") or f"area_{units}"
-    g = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    g = gk.measure(gdf, WGS84)
     geod = _geod()
     vals = []
     for geom in g.geometry.values:
@@ -904,7 +918,7 @@ def op_length(gdf, p: dict, ctx: Ctx) -> OpResult:
     if units not in UNITS_M:
         raise OpsError(f"unknown unit '{units}'. Use one of: {', '.join(UNITS_M)}")
     fld = p.get("field") or f"length_{units}"
-    g = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    g = gk.measure(gdf, WGS84)
     geod = _geod()
     vals = []
     for geom in g.geometry.values:
@@ -957,7 +971,7 @@ def _point_polygon(a, b) -> bool:
 
 def _points_of(other, name: str, crs):
     """The other layer as points in `crs` (areas and lines become representative points, said in the note)."""
-    o = other.to_crs(crs)
+    o = gk.measure(other, crs)
     fam = _families(o)
     if fam - {"Point"}:
         o = o.copy()
@@ -1162,7 +1176,7 @@ def op_grid(gdf, p: dict, ctx: Ctx) -> OpResult:
         sm = to_metres(p["size"], p.get("units"), "size")[0] if p.get("size") is not None and res == "auto" else None
         cells, hnotes, hprov = hexbin.aggregate(gdf, resolution=hexbin.resolution_for_size(sm) if sm else res, value_field=val, agg=agg, min_count=min_count)
         findings = ops_lint.lint_grid_cells(len(cells))
-        out = cells.to_crs(gdf.crs) if gdf.crs is not None and not cells.crs.equals(gdf.crs) else cells
+        out = gk.measure(cells, gdf.crs) if gdf.crs is not None and not cells.crs.equals(gdf.crs) else cells
         prov = _prov("grid", p, n, len(out), None, shape="hex", **hprov)
         return OpResult(out, hnotes, findings, prov)
     if shape != "square":
@@ -1182,9 +1196,9 @@ def op_grid(gdf, p: dict, ctx: Ctx) -> OpResult:
         b = [float(x) for x in _list(extent)]
         if len(b) != 4:
             raise OpsError("extent must be `layer` or a bbox minx miny maxx maxy in the layer's CRS")
-        minx, miny, maxx, maxy = gpd.GeoSeries([shapely.box(*b)], crs=gdf.crs).to_crs(crs).total_bounds
+        minx, miny, maxx, maxy = gk.on_sheet(shapely.box(*b), crs, gdf.crs, measured=True).bounds
     else:
-        minx, miny, maxx, maxy = pts.total_bounds
+        minx, miny, maxx, maxy = gk.box_of(pts) or (math.nan,) * 4
     nx = max(1, int(math.ceil((maxx - minx) / sm))) if np.isfinite(maxx - minx) else 0
     ny = max(1, int(math.ceil((maxy - miny) / sm))) if np.isfinite(maxy - miny) else 0
     findings = ops_lint.lint_grid_cells(nx * ny)
@@ -1237,7 +1251,7 @@ def op_hexbin(gdf, p: dict, ctx: Ctx) -> OpResult:
     cells, notes, hprov = hexbin.aggregate(gdf, resolution=p.get("resolution", "auto"), value_field=p.get("value"), agg=str(p.get("agg", "count")), min_count=int(p.get("min_count", 1)),
                                            shape=str(p.get("as") or "cells"))
     findings = ops_lint.lint_grid_cells(len(cells))
-    out = cells.to_crs(gdf.crs) if not cells.crs.equals(gdf.crs) else cells
+    out = gk.measure(cells, gdf.crs)
     return OpResult(out, notes, findings, _prov("hexbin", p, n, len(out), None, **hprov))
 
 
@@ -1251,13 +1265,8 @@ def _local_path(value, ctx: Ctx) -> Path:
 
 
 def _wgs84_bounds(gdf, pad_frac: float = 0.0, pad_m: float = 0.0):
-    g = gdf.to_crs(WGS84) if gdf.crs is not None and not gdf.crs.equals(WGS84) else gdf
-    x0, y0, x1, y1 = (float(v) for v in g.total_bounds)
-    dx, dy = (x1 - x0) * pad_frac, (y1 - y0) * pad_frac
-    lat = (y0 + y1) / 2
-    dlat = pad_m / 110_540.0
-    dlon = pad_m / max(111_320.0 * math.cos(math.radians(lat)), 1.0)
-    return (max(-180.0, x0 - dx - dlon), max(-89.9, y0 - dy - dlat), min(180.0, x1 + dx + dlon), min(89.9, y1 + dy + dlat))
+    """The box a raster is read for: the layer's, with room round it; the whole turn when the layer crosses 180 degrees."""
+    return gk.Bounds.from_geometry(gdf).pad(share=pad_frac, km=pad_m / 1000.0, stop_at_180=True).clamp_lat(89.9).plain()
 
 
 def op_raster_zonal(gdf, p: dict, ctx: Ctx) -> OpResult:
@@ -1361,8 +1370,8 @@ def op_water(gdf, p: dict, ctx: Ctx) -> OpResult:
     with rasterio.open(path) as ds:
         if ds.count != 1:
             raise OpsError(f"water: {path.name} has {ds.count} bands; give a one-band water index (imagery product ndwi or mndwi)")
-        zones = gdf.to_crs(ds.crs)
-        b = zones.total_bounds
+        zones = gk.measure(gdf, ds.crs)
+        b = gk.box_of(zones)
         win = from_bounds(*b, transform=ds.transform).round_offsets().round_lengths()
         win = win.intersection(rasterio.windows.Window(0, 0, ds.width, ds.height))
         a = ds.read(1, window=win, masked=True).astype("float32")
@@ -1381,7 +1390,7 @@ def op_water(gdf, p: dict, ctx: Ctx) -> OpResult:
         w = water.intersection(z) if water is not None and z is not None else None
         geoms.append(w if w is not None and not w.is_empty else None)
         if w is not None and not w.is_empty:
-            wg = gpd.GeoSeries([w], crs=crs_r).to_crs(WGS84).iloc[0]
+            wg = gk.on_sheet(w, WGS84, crs_r, measured=True)
             areas.append(abs(geod.geometry_area_perimeter(wg)[0]) / AREA_UNITS_M2[units])
             cells.append(int(round(w.area / cell_m2)) if crs_r.is_projected else None)
         else:
@@ -1390,7 +1399,7 @@ def op_water(gdf, p: dict, ctx: Ctx) -> OpResult:
         sv = (seen_g.intersection(z).area / z.area) if seen_g is not None and z is not None and z.area else 0.0
         seen.append(round(float(sv), 4))
     out = gpd.GeoDataFrame(pd.DataFrame(gdf.drop(columns=gdf.geometry.name)).reset_index(drop=True),
-                           geometry=gpd.GeoSeries(geoms, crs=crs_r).to_crs(gdf.crs).values, crs=gdf.crs)
+                           geometry=gk.measure(gpd.GeoSeries(geoms, crs=crs_r), gdf.crs).values, crs=gdf.crs)
     out[fld], out[f"{fld}_cells"], out[f"{fld}_seen"] = areas, cells, seen
     low = [i for i, v in enumerate(seen) if v < 0.98]
     if low:
@@ -1450,9 +1459,9 @@ def op_line_of_sight(gdf, p: dict, ctx: Ctx) -> OpResult:
     _require_crs(gdf, "line_of_sight")
     if _families(gdf) - {"Point"}:
         raise OpsError("line_of_sight runs between point sites; this layer holds " + ", ".join(sorted(_families(gdf))).lower())
-    a = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    a = gk.measure(gdf, WGS84)
     to = p.get("to")
-    b = ctx.other(to, "line_of_sight").to_crs(WGS84) if to else a
+    b = gk.measure(ctx.other(to, "line_of_sight"), WGS84) if to else a
     if to and _families(b) - {"Point"}:
         raise OpsError(f"line_of_sight: layer '{to}' must hold points")
     k = float(p.get("k", te.K_DEFAULT))
@@ -1485,7 +1494,7 @@ def op_line_of_sight(gdf, p: dict, ctx: Ctx) -> OpResult:
         pa, pb = ar.geometry.iloc[i], br.geometry.iloc[j]
         ha, hb = _height(arec[i], p, "a", 30.0), _height(brec[j], p, "b", 30.0)
         try:
-            r = te.line_of_sight(dem, (pa.x, pa.y), (pb.x, pb.y), ha, hb, k, f)
+            r = te.line_of_sight(dem, (pa.x, pa.y), (pb.x, pb.y), ha, hb, k, f, rec=rec)
         except te.TerrainError as ex:
             raise OpsError(f"line_of_sight: link {i}-{j}: {ex}") from None
         ida = _site_id(arec[i], p.get("id_field"), None, i)
@@ -1497,15 +1506,17 @@ def op_line_of_sight(gdf, p: dict, ctx: Ctx) -> OpResult:
                      "fresnel_ratio": None if r.get("fresnel_clearance_ratio") is None else round(r["fresnel_clearance_ratio"], 3),
                      "verdict": te.verdict_line(r), "freq_ghz": f, "k_factor": k,      # 5.25.2 (run 15, i044.14): the section draws the ray from these
                      "geometry": LineString([(pa.x, pa.y), (pb.x, pb.y)])})
-    out = gpd.GeoDataFrame(rows, geometry="geometry", crs=WGS84).to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame(rows, geometry="geometry", crs=WGS84), gdf.crs)
     res = te.dem_resolution_m(dem)
     n_clear = int(sum(1 for r in rows if r["clear"]))
     hdesc = ", ".join(f"{k_}: {v}" for k_, v in (p.get("heights") or {}).items()) or "30 m at both ends"
+    from terrain_fetch import clutter
+    said, caveat = clutter(rec, "a clear link is optimistic")
     note = (f"Line of sight for {len(rows)} link(s): {n_clear} clear, {len(rows) - n_clear} obstructed, on {_dem_name(rec, dem)} (about {res:.0f} m cells), "
             f"antenna heights {hdesc} above the ground, earth curvature with k = {k:.3g}" + (f", first Fresnel zone at {f:g} GHz (60 percent clear needed)" if f else "")
-            + ". Bare earth: buildings, trees and other clutter are not in the DEM, so a clear link is optimistic; a ridge narrower than a cell can be missed.")
+            + f". {said}; a ridge narrower than a cell can be missed.")
     return OpResult(out, [note], [], _prov("line_of_sight", p, len(gdf), len(out), None, to=to, links=len(rows), clear=n_clear, k_factor=k, freq_ghz=f,
-                                           dem=Path(dem).name, dem_resolution_m=res, dem_source=(rec or {}).get("source"), caveat="bare earth"))
+                                           dem=Path(dem).name, dem_resolution_m=res, dem_source=(rec or {}).get("source"), caveat=caveat))
 
 
 def _site_id(rec: dict, id_field, prefer, i):
@@ -1536,7 +1547,7 @@ def op_viewshed(gdf, p: dict, ctx: Ctx) -> OpResult:
     step = float(p.get("step_deg", 1.0))
     th = float(p.get("target_h_m", 0.0))
     k = float(p.get("k", te.K_DEFAULT))
-    a = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    a = gk.measure(gdf, WGS84)
     dem, rec = _dem_for_op(a, p, ctx, rad * 1.1, "viewshed")
     rows, geoms, method = [], [], None
     attrs = a.drop(columns=a.geometry.name).to_dict("records")
@@ -1551,12 +1562,14 @@ def op_viewshed(gdf, p: dict, ctx: Ctx) -> OpResult:
         rows.append({**attrs[i], "h_m": h, "radius_m": rad, "visible_km2": round(v["visible_area_km2"], 3), "visible_share": round(v["visible_share_of_rays"], 3)})
         geoms.append(v["geometry"])
         method = v["method"]
-    out = gpd.GeoDataFrame(rows, geometry=geoms, crs=WGS84).to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame(rows, geometry=geoms, crs=WGS84), gdf.crs)
     res = te.dem_resolution_m(dem)
+    from terrain_fetch import clutter
+    said, caveat = clutter(rec, "more ground shows as visible than is")
     note = (f"Visible ground from {len(rows)} point(s) at {h:g} m above the ground within {rad / 1000:g} km, on {_dem_name(rec, dem)} (about {res:.0f} m cells): {method}."
-            " Bare earth: buildings and trees are not in the DEM, so more ground shows as visible than is.")
+            f" {said}.")
     return OpResult(out, [note], [], _prov("viewshed", p, len(gdf), len(out), None, h_m=h, radius_m=rad, step_deg=step, k_factor=k, dem=Path(dem).name,
-                                           dem_resolution_m=res, dem_source=(rec or {}).get("source"), caveat="bare earth"))
+                                           dem_resolution_m=res, dem_source=(rec or {}).get("source"), caveat=caveat))
 
 
 def op_geocode(gdf, p: dict, ctx: Ctx) -> OpResult:
@@ -1667,7 +1680,7 @@ def op_split_by(gdf, p: dict, ctx: Ctx) -> OpResult:
     if idf and idf not in other.columns:
         raise OpsError(f"split_by: id_field '{idf}' is not a column of '{p.get('layer')}'")
     fld = p.get("field") or "piece"
-    o = other.to_crs(gdf.crs)
+    o = gk.measure(other, gdf.crs)
     pieces = np.asarray(o.geometry.values, dtype=object)
     tree = shapely.STRtree(pieces)
     gi, pi = tree.query(np.asarray(gdf.geometry.values, dtype=object), predicate="intersects")
@@ -2039,9 +2052,7 @@ def op_density_surface(gdf, p: dict, ctx: Ctx) -> OpResult:
         extra.update(cap=cap, **info)
         steps.append(f"each location counted at most {cap} times ({info['locations_capped']:,} location(s) capped; {info['kept_share']:.0%} of the points' weight kept)")
     # the periods: one surface each, on one grid and one set of band edges
-    by = p.get("by")
-    if by is not None and by not in gdf.columns:
-        raise OpsError(f"density_surface: the by column '{by}' is not in the layer")
+    by = next(iter(by_columns(p, gdf, "density_surface", one=True)), None)
     groups = [(None, np.ones(len(x), dtype=bool))]
     if by is not None:
         vals = gdf[by].to_numpy()
@@ -2193,7 +2204,7 @@ def op_flow_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
     _require_crs(gdf, "flow_lines")
     if _families(gdf) - {"Point"}:
         raise OpsError("flow_lines needs a point layer whose points are the origins (a CSV read with x: and y: on the origin columns)")
-    g4 = gdf.to_crs("EPSG:4326")
+    g4 = gk.measure(gdf, "EPSG:4326")
     if p.get("to_x") or p.get("to_y"):
         cols = [p.get("to_x"), p.get("to_y")]
         if any(not c or c not in gdf.columns for c in cols):
@@ -2202,7 +2213,7 @@ def op_flow_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
     elif p.get("to_id"):
         if p["to_id"] not in gdf.columns:
             raise OpsError(f"flow_lines to_id: '{p['to_id']}' is not a column of the layer")
-        places = ctx.other(p.get("layer"), "flow_lines").to_crs("EPSG:4326")
+        places = gk.measure(ctx.other(p.get("layer"), "flow_lines"), "EPSG:4326")
         key = p.get("id_field")
         if not key or key not in places.columns:
             raise OpsError("flow_lines with to_id needs id_field: the column of the places layer that the ids match")
@@ -2227,8 +2238,8 @@ def op_flow_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
         keep &= np.array([i in top for i in range(len(vals))])
     dest = gpd.GeoSeries(gpd.points_from_xy(dx, dy), crs="EPSG:4326")
     crs, why = measure_crs(gdf, "distance", others=[gpd.GeoDataFrame(geometry=dest[np.isfinite(dx)])], ctx=ctx)
-    o = g4.to_crs(crs).geometry
-    d = dest.to_crs(crs)
+    o = gk.measure(g4, crs).geometry
+    d = gk.measure(dest, crs)
     bend = float(p.get("bend", 0.2))
     if not 0 <= bend <= 0.6:
         raise OpsError("flow_lines bend is between 0 (straight) and 0.6")
@@ -2511,7 +2522,7 @@ def op_network_distance(gdf, p: dict, ctx: Ctx) -> OpResult:
     crs, why = measure_crs(gdf, "distance", ctx=ctx)
     lines = _in_measure(gdf, crs).reset_index(drop=True)
     if isinstance(src, (list, tuple)) and len(src) == 2 and all(isinstance(v, (int, float)) for v in src):
-        pts = gpd.GeoSeries.from_xy([float(src[0])], [float(src[1])], crs="EPSG:4326").to_crs(crs)
+        pts = gk.measure(gpd.GeoSeries.from_xy([float(src[0])], [float(src[1])], crs="EPSG:4326"), crs)
         sname = f"{float(src[0]):.5f}, {float(src[1]):.5f}"
     elif isinstance(src, str):
         other = ctx.other(src, "network_distance")
@@ -2557,7 +2568,7 @@ def light_budget(a, b, rtt_a_ms: float, rtt_b_ms: float, n: float = FIBRE_INDEX,
     """The places a signal could have passed between two traceroute hops: every point whose path a -> point -> b fits in the one-way time
     (rtt_b - rtt_a) / 2 at the speed of light in fibre. In the two-point equidistant projection centred on a and b (distances to both are true)
     that set is an exact ellipse with a and b as foci. -> {crs, polygon (in crs), budget_km, gc_km, ratio, km_per_ms}."""
-    from pyproj import Geod, Transformer
+    from pyproj import Geod
     from shapely.geometry import Polygon
     a, b = (float(a[0]), float(a[1])), (float(b[0]), float(b[1]))
     one_way = (float(rtt_b_ms) - float(rtt_a_ms)) / 2.0 - float(overhead_ms)
@@ -2566,7 +2577,7 @@ def light_budget(a, b, rtt_a_ms: float, rtt_b_ms: float, n: float = FIBRE_INDEX,
     kmms = 299792.458 / float(n) / 1000.0
     budget_m = one_way * kmms * 1000.0
     crs = (f"+proj=tpeqd +lat_1={a[1]:.6f} +lon_1={a[0]:.6f} +lat_2={b[1]:.6f} +lon_2={b[0]:.6f} +R=6371000 +units=m +no_defs")
-    t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    t = gk.transformer("EPSG:4326", crs)
     pa, pb = t.transform(*a), t.transform(*b)
     _, _, gc = Geod(a=6371000, b=6371000).inv(a[0], a[1], b[0], b[1])
     if budget_m <= gc:
@@ -2630,14 +2641,14 @@ def op_depressions(gdf, p: dict, ctx: Ctx) -> OpResult:
     import shapely
     import water_ops as wo
     _require_crs(gdf, "depressions")
-    a = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
-    area = shapely.union_all(a.geometry.values) if _families(gdf) == {"Polygon"} else shapely.box(*a.total_bounds)
+    a = gk.measure(gdf, WGS84)
+    area = shapely.union_all(a.geometry.values) if _families(gdf) == {"Polygon"} else shapely.box(*gk.box_of(a))
     dem, rec = _dem_for_op(a, p, ctx, 0.0, "depressions")
     try:
         out, cell_m2, notes = wo.depressions(dem, area, float(p.get("min_depth_m", 0.05)), float(p.get("min_area_m2", 25.0)))
     except wo.WaterOpError as ex:
         raise OpsError(str(ex)) from None
-    out = out.to_crs(gdf.crs) if len(out) else gpd.GeoDataFrame(out, geometry=out.geometry, crs=gdf.crs)
+    out = gk.measure(out, gdf.crs) if len(out) else gpd.GeoDataFrame(out, geometry=out.geometry, crs=gdf.crs)
     note = (f"Closed hollows in {_dem_name(rec, dem)} (about {cell_m2 ** 0.5:.1f} m cells): the DEM filled to each hollow's spill height (priority flood), "
             f"depth the filled surface less the ground; {notes[0]}. Modelled from the ground's shape: where rain would pool, not where it has been seen.")
     return OpResult(out, [note], [], _prov("depressions", p, len(gdf), len(out), None, dem=Path(dem).name, cell_m2=round(cell_m2, 3), certainty="modelled"))
@@ -2668,7 +2679,7 @@ def op_sample_along(gdf, p: dict, ctx: Ctx) -> OpResult:
     sp_m, sp_v, sp_u = to_metres(p.get("spacing", 500), p.get("units"), "spacing")
     crs, why = measure_crs(gdf, "distance", ctx=ctx)
     try:
-        out = wo.sample_along(gdf, str(path), sp_m, crs).to_crs(gdf.crs)
+        out = gk.measure(wo.sample_along(gdf, str(path), sp_m, crs), gdf.crs)
     except wo.WaterOpError as ex:
         raise OpsError(str(ex)) from None
     note = f"Values of {path.name} read every {_fmt(sp_v)} {sp_u} along {len(gdf)} line(s) ({len(out):,} points), measured in {crs} ({why})."
@@ -2683,7 +2694,7 @@ def op_sea_route(gdf, p: dict, ctx: Ctx) -> OpResult:
     _require_crs(gdf, "sea_route")
     if _families(gdf) - {"Point"}:
         raise OpsError("sea_route goes through points (ports, waypoints); this layer holds " + ", ".join(sorted(_families(gdf))).lower())
-    a = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    a = gk.measure(gdf, WGS84)
     if p.get("order_field"):
         if p["order_field"] not in a.columns:
             raise OpsError(f"sea_route: no field '{p['order_field']}' to order the points by")
@@ -2694,7 +2705,7 @@ def op_sea_route(gdf, p: dict, ctx: Ctx) -> OpResult:
     except wo.WaterOpError as ex:
         raise OpsError(str(ex)) from None
     line = shapely.LineString(wo.densify_geodesic(verts, float(p.get("densify_km", 50.0))))
-    out = gpd.GeoDataFrame([{"points": len(pts), "certainty": "reconstructed"}], geometry=[line], crs=WGS84).to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame([{"points": len(pts), "certainty": "reconstructed"}], geometry=[line], crs=WGS84), gdf.crs)
     return OpResult(out, notes, [], _prov("sea_route", p, len(gdf), 1, None, certainty="reconstructed"))
 
 
@@ -2707,8 +2718,8 @@ def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
     import numpy as np
     import shapely
     _require_crs(gdf, "class_share")
-    by = p.get("by")
-    if not by or by not in gdf.columns:
+    by = next(iter(by_columns(p, gdf, "class_share", one=True)), None)
+    if not by:
         raise OpsError(f"class_share: `by` names the class column ({', '.join(c for c in gdf.columns if c != gdf.geometry.name)})")
     measure = str(p.get("measure") or "auto").lower()
     fam = set(_families(gdf))
@@ -2720,7 +2731,7 @@ def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
     crs, why = measure_crs(gdf, "area" if measure == "area" else "distance", ctx=ctx)
     g = _in_measure(gdf, crs)
     if isinstance(within, (list, tuple)) and len(within) == 4:
-        zones = gpd.GeoDataFrame({"zone": ["box"]}, geometry=[shapely.box(*[float(v) for v in within])], crs="EPSG:4326").to_crs(crs)
+        zones = gk.measure(gpd.GeoDataFrame({"zone": ["box"]}, geometry=[shapely.box(*[float(v) for v in within])], crs="EPSG:4326"), crs)
         names = ["box"]
     elif within:
         z = ctx.other(str(within), "class_share")
@@ -2728,7 +2739,7 @@ def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
         nf = p.get("name_field") or next((c for c in ("name", "NAME", "Name", "view", "zone") if c in zones.columns), None)
         names = [str(v) for v in zones[nf]] if nf else [str(i + 1) for i in range(len(zones))]
     else:
-        zones = gpd.GeoDataFrame({"zone": ["all"]}, geometry=[shapely.box(*g.total_bounds)], crs=crs)
+        zones = gpd.GeoDataFrame({"zone": ["all"]}, geometry=[shapely.box(*gk.box_of(g))], crs=crs)
         names = ["all"]
     classes = [c for c in sorted(g[by].dropna().unique(), key=lambda v: str(v))]
     order = p.get("order")
@@ -2749,7 +2760,7 @@ def op_class_share(gdf, p: dict, ctx: Ctx) -> OpResult:
         sh = {str(c): (round(float(np.nansum(amt[vals == c])) / total, 4) if total else 0.0) for c in classes}
         stats[names[zi]] = {"total": round(total, 1), "unit": {"length": "m", "area": "m2", "count": "features"}[measure], "share": sh}
         rows.append({"zone": names[zi], "total": round(total, 1), **{f"share_{_slug_col(c)}": v for c, v in sh.items()}})
-    out = gpd.GeoDataFrame(rows, geometry=list(zones.geometry.values), crs=crs).to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame(rows, geometry=list(zones.geometry.values), crs=crs), gdf.crs)
     first = next(iter(stats.items()))
     notes = [f"Share of each '{by}' class by {measure} in {len(stats)} area(s), measured in {crs} ({why}); "
              f"{first[0]}: " + ", ".join(f"{k} {v:.0%}" for k, v in first[1]["share"].items())]
@@ -2823,8 +2834,8 @@ def op_junctions(gdf, p: dict, ctx: Ctx) -> OpResult:
     xy = {int(k): uniq[group == k].mean(axis=0) for k in gid}
     members = {int(k): int((group == k).sum()) for k in gid}
     sel = [(int(k), int(d)) for k, d in zip(gid.tolist(), gdeg.tolist()) if d >= min_deg]
-    out = gpd.GeoDataFrame({"degree": [d for _, d in sel], "nodes_merged": [members[k] for k, _ in sel]},
-                           geometry=[shapely.Point(*xy[k]) for k, _ in sel], crs=crs).to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame({"degree": [d for _, d in sel], "nodes_merged": [members[k] for k, _ in sel]},
+                           geometry=[shapely.Point(*xy[k]) for k, _ in sel], crs=crs), gdf.crs)
     n_merged = sum(1 for k, _ in sel if members[k] > 1)
     hist = {int(d): int(c) for d, c in zip(*np.unique(out["degree"].to_numpy(), return_counts=True))} if len(out) else {}
     notes = [f"{len(out):,} junction(s) where at least {min_deg} line ends meet, from {len(gdf):,} line feature(s) noded at every crossing, measured in {crs} ({why})"
@@ -2844,7 +2855,7 @@ def orientation_stats(gdf, *, bins: int = ROSE_BINS, tolerance_deg: float = 5.0)
     where H is the entropy of the rose, 1 for a perfect grid and 0 for no order."""
     import shapely
     from pyproj import Geod
-    g = gdf.to_crs(WGS84) if gdf.crs is not None and not gdf.crs.equals(WGS84) else gdf
+    g = gk.lonlat(gdf)
     parts = shapely.get_parts(np.asarray(g.geometry.dropna().values, dtype=object))
     az_all, w_all = [], []
     geod = Geod(ellps="WGS84")
@@ -2896,7 +2907,7 @@ def op_orientation(gdf, p: dict, ctx: Ctx) -> OpResult:
     tol = float(p.get("tolerance", 5.0))
     if not 0 < tol < 45:
         raise OpsError("orientation: tolerance is in degrees, more than 0 and less than 45")
-    g = gdf.to_crs(WGS84) if not gdf.crs.equals(WGS84) else gdf
+    g = gk.measure(gdf, WGS84)
     geod = Geod(ellps="WGS84")
     bearing, length = [], []
     for geom in g.geometry.values:
@@ -2911,9 +2922,7 @@ def op_orientation(gdf, p: dict, ctx: Ctx) -> OpResult:
     out = gdf.copy()
     out["bearing"] = bearing
     out["length_m"] = length
-    by = p.get("by")
-    if by and by not in gdf.columns:
-        raise OpsError(f"orientation: `by` names a column ({', '.join(c for c in gdf.columns if c != gdf.geometry.name)})")
+    by = next(iter(by_columns(p, gdf, "orientation", one=True)), None)
     stats = {}
     if by:
         for k, part in gdf.groupby(by):
@@ -3111,14 +3120,14 @@ def equivalent(op: str, p: dict, prov: dict | None = None) -> dict:
                          if p.get("predicate", "intersects") != "nearest" else f"CROSS JOIN LATERAL (SELECT * FROM {other} b ORDER BY a.geom <-> b.geom LIMIT 1)"),
         "nearest": (f"gpd.sjoin_nearest(gdf.to_crs('{crs}'), {other}.to_crs('{crs}'), distance_col='nearest_distance')",
                     f"CROSS JOIN LATERAL (SELECT b.id, ST_Distance(a.geom::geography, b.geom::geography) FROM {other} b ORDER BY a.geom <-> b.geom LIMIT {p.get('k', 1)})"),
-        "dissolve": (f"gdf.dissolve(by={p.get('by')!r}, aggfunc={p.get('agg') or 'first'!r})", f"SELECT {p.get('by') or '1'}, ST_Union(geom) ... GROUP BY {p.get('by') or '1'}"),
+        "dissolve": (f"gdf.dissolve(by={p.get('by')!r}, aggfunc={p.get('agg') or 'first'!r})", f"SELECT {_sql_by(p) or '1'}, ST_Union(geom) ... GROUP BY {_sql_by(p) or '1'}"),
         "explode": ("gdf.explode(index_parts=False)", "ST_Dump(geom)"),
         "dedupe": (f"gdf.drop_duplicates(subset={_list(p.get('fields')) or 'geometry'})", "SELECT DISTINCT ON (...)"),
         "repair": ("gdf.geometry.make_valid()", "ST_MakeValid(geom)"),
         "make_valid": ("gdf.geometry.make_valid()", "ST_MakeValid(geom)"),
         "simplify": (f"gdf.to_crs('{crs}').simplify({prov.get('tolerance_m', p.get('tolerance'))}, preserve_topology=True)", f"ST_SimplifyPreserveTopology(geom, {prov.get('tolerance_m', p.get('tolerance'))})"),
         "antimeridian_split": ("shapely.ops.split(geom, LineString([(180,-90),(180,90)])) after shifting west of 180", "ST_Split(ST_ShiftLongitude(geom), ST_MakeLine(ST_Point(180,-90), ST_Point(180,90)))"),
-        "convex_hull": (f"gdf{'.dissolve(by=' + repr(p.get('by')) + ')' if p.get('by') else ''}.convex_hull", f"ST_ConvexHull(ST_Collect(geom)){' GROUP BY ' + str(p.get('by')) if p.get('by') else ''}"),
+        "convex_hull": (f"gdf{'.dissolve(by=' + repr(p.get('by')) + ')' if p.get('by') else ''}.convex_hull", f"ST_ConvexHull(ST_Collect(geom)){' GROUP BY ' + _sql_by(p) if p.get('by') else ''}"),
         "concave_hull": (f"shapely.concave_hull(gdf.to_crs('{crs}').unary_union, ratio={p.get('ratio', 0.3)})", f"ST_ConcaveHull(ST_Collect(geom), {p.get('ratio', 0.3)})"),
         "voronoi": (f"shapely.voronoi_polygons(MultiPoint(gdf.to_crs('{crs}').geometry), extend_to=mask)", "ST_VoronoiPolygons(ST_Collect(geom))"),
         "network_distance": (f"scipy.sparse.csgraph.dijkstra(graph of gdf.to_crs('{crs}') densified every {p.get('densify_m', 25)} m, indices=sources, min_only=True)",
@@ -3398,7 +3407,7 @@ def op_append(gdf, p: dict, ctx: Ctx) -> OpResult:
     frames = []
     for nm, g in parts:
         if crs is not None and g.crs is not None and g.crs != crs:
-            g = g.to_crs(crs)
+            g = gk.measure(g, crs)
         g = g.rename_geometry("geometry") if g.geometry.name != "geometry" else g
         g = g.copy()
         if tag:

@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILE = HERE.parent / "data" / "limits.yaml"
-UNITS = ("pt", "px", "ratio", "delta_e", "delta_l", "percent")
+UNITS = ("pt", "px", "mm", "deg", "km", "km2", "ratio", "share", "times", "count", "people", "year", "seconds", "mb", "delta_e", "delta_l", "percent")
 SIDES = ("min", "max")
 DEFAULT_MEDIUM = "print"
 
@@ -74,12 +74,12 @@ def _value(row: dict, medium: str):
 
 
 def get(name: str, medium: str = DEFAULT_MEDIUM) -> float:
-    """One limit for a medium. A medium the file does not name (a data export, a template kind added later) is held to print's."""
+    """One limit for a medium; a count is a whole number, so it can take a step of a ramp or a place in a list. A medium the file does not name (a data export, a template kind added later) is held to print's."""
     row = about(name)
     v = _value(row, medium if medium in media() else DEFAULT_MEDIUM)
     if v is None:
         raise LimitError(f"'{name}' has no value for {medium} in data/limits.yaml")
-    return float(v)
+    return int(v) if row.get("unit") == "count" and float(v).is_integer() else float(v)
 
 
 def for_medium(medium: str = DEFAULT_MEDIUM) -> dict:
@@ -125,8 +125,8 @@ def reading_lines(medium: str = DEFAULT_MEDIUM, *, palette_kind: str | None = No
 def line(name: str, medium: str = DEFAULT_MEDIUM) -> str:
     """A limit in words for a message: `6 pt`, `4.5:1`, `delta E 10`, `5%`."""
     v, unit = get(name, medium), about(name).get("unit")
-    return {"pt": f"{v:g} pt", "px": f"{v:g} px", "ratio": f"{v:g}:1", "delta_e": f"delta E {v:g}", "delta_l": f"{v:g} L*",
-            "percent": f"{v:g}%"}.get(str(unit), f"{v:g}")
+    return {"pt": f"{v:g} pt", "px": f"{v:g} px", "mm": f"{v:g} mm", "share": f"{v:.0%}", "ratio": f"{v:g}:1", "delta_e": f"delta E {v:g}", "delta_l": f"{v:g} L*",
+            "percent": f"{v:g}%", "deg": f"{v:g}\N{DEGREE SIGN}", "count": f"{v:,.0f}", "seconds": f"{v:g} s", "mb": f"{v:g} MB"}.get(str(unit), f"{v:g}")
 
 
 # ---------------------------------------------------------------------------------------------------------------- check
@@ -221,7 +221,7 @@ def main(argv=None) -> int:
             return 0
         for n in names():
             row = about(n)
-            print(f"{n:<26} {line(n, a.medium):<14} {'at least' if row.get('side') == 'min' else 'at most'}; {row.get('says')} ({row.get('rule')})")
+            print(f"{n:<26} {line(n, a.medium):<14} {'at least' if row.get('side') == 'min' else 'at most'}; {row.get('says')}" + (f" ({row['rule']})" if row.get('rule') else ""))
         return 0
     r = check(strict=a.strict)
     for p in r["problems"]:

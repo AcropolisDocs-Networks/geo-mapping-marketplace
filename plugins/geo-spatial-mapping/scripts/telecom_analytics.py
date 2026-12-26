@@ -35,6 +35,7 @@ import geo_ops  # noqa: E402
 import hexbin  # noqa: E402
 import table_join as tj  # noqa: E402
 import telecom_geo as tg  # noqa: E402
+import geom as gk  # noqa: E402
 
 WGS84 = "EPSG:4326"
 PROXY_NOTE = "This is a geometric measure of the site layout, not a propagation model: no terrain, antenna pattern, power or clutter is in it."
@@ -161,7 +162,7 @@ def site_points(df, id_col: str = "site_id"):
     import pandas as pd
     import shapely
     if hasattr(df, "geometry") and getattr(df, "crs", None) is not None:
-        g = df.to_crs(WGS84) if not df.crs.equals(WGS84) else df.copy()
+        g = gk.measure(df, WGS84)
         if id_col not in g.columns:
             g[id_col] = [f"S{i + 1}" for i in range(len(g))]
         g[id_col] = g[id_col].map(_clean_id)
@@ -191,7 +192,7 @@ def site_points(df, id_col: str = "site_id"):
 
 
 def _site_lookup(sites, id_col: str = "site_id") -> dict:
-    g = sites.to_crs(WGS84) if not sites.crs.equals(WGS84) else sites
+    g = gk.measure(sites, WGS84)
     return {_clean_id(k): geom for k, geom in zip(g[id_col], g.geometry, strict=True) if _clean_id(k) is not None and geom is not None and not geom.is_empty}
 
 
@@ -277,7 +278,7 @@ def best_server(sites, clip=None, extend_km: float | None = None, id_col: str = 
 def _multi_share(polys, crs: str) -> tuple[float, float]:
     """(area covered by at least one polygon, area covered by two or more), in km2, measured in `crs`."""
     import shapely
-    g = polys.to_crs(crs).geometry.values
+    g = gk.measure(polys, crs).geometry.values
     g = g[[x is not None and not x.is_empty for x in g]]
     if len(g) == 0:
         return 0.0, 0.0
@@ -512,7 +513,7 @@ def drive_test_bins(points, kpi_field: str | None = None, resolution="auto", agg
     vfield = f"{kpi_field}_{agg}" if agg != "count" else None
     if agg in ("p10", "p90"):
         h3 = hexbin._h3()
-        g = points.to_crs(WGS84) if not points.crs.equals(WGS84) else points
+        g = gk.measure(points, WGS84)
         ok = g.geometry.notna() & ~g.geometry.is_empty
         df = pd.DataFrame({"h3": [h3.latlng_to_cell(float(p.y), float(p.x), int(hprov["resolution"])) for p in g.geometry[ok]],
                            "v": pd.to_numeric(g.loc[ok, kpi_field], errors="coerce").values})

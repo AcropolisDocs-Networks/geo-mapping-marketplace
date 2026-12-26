@@ -147,7 +147,7 @@ def list_files(client: Client, as_of: str, *, category=None, subcategory=None, t
              "records": row.get("record_count"), "bytes": row.get("file_size") or row.get("size")}
         if st and f["state"] is not None:
             import census_query as cq
-            want = {st, state_name(st).upper()} | ({cq.fips(st)} if st in cq.STATES or re.fullmatch(r"\d{2}", st) else set())
+            want = {st, state_name(st).upper()} | ({cq.fips(st)} if st in cq.states() or re.fullmatch(r"\d{2}", st) else set())
             if not ({str(f["state"]).upper(), str(f.get("state_fips") or "")} & want):
                 continue
         if f["file_id"]:
@@ -156,8 +156,10 @@ def list_files(client: Client, as_of: str, *, category=None, subcategory=None, t
 
 
 def state_name(code: str) -> str:
-    import census_query as cq
-    return cq.STATE_NAMES.get(code.upper(), code)
+    import resolve_places
+    g = resolve_places.gazetteer()
+    hit = g.by_code.get(f"US-{code.upper()}")
+    return code if hit is None else g.places[hit].name
 
 
 def declared_columns() -> list[str]:

@@ -40,6 +40,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import style_dict as sd  # noqa: E402
+import geom as gk  # noqa: E402
 
 KML_NS = "http://www.opengis.net/kml/2.2"
 GMAP_NS = "urn:geo-mapping:kml-style:1"
@@ -337,7 +338,7 @@ def _prep_layer(name: str, gdf, style: dict | None, tokens: dict | None, notes: 
         raise KmlStyleError(f"layer '{name}' has no CRS, and KML needs WGS84. Say which CRS it uses first")
     g = geo_io._drop_zm(gdf, [], "on writing")
     if not g.crs.equals("EPSG:4326"):
-        g = g.to_crs("EPSG:4326")
+        g = gk.measure(g, "EPSG:4326")
     try:
         st = sd.resolve(style or {}, g, tokens)
     except sd.StyleError as ex:

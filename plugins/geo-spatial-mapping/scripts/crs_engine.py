@@ -17,19 +17,19 @@ Rules this module applies (the reasons are returned as text and recorded in the 
     Puerto Rico and the US Virgin Islands) and in WGS 84 elsewhere (Mexico, Central America, the Caribbean);
   * a State Plane zone (choose_state_plane) is named as an alternative for a local US extent, never picked by itself;
   * any other regional extent gets a Lambert azimuthal equal-area centred on the extent (a proj string, no EPSG code);
-  * an extent that crosses the antimeridian (a bbox with minx > maxx, or data whose parts straddle 180: spans_antimeridian) is centred
-    on the antimeridian, never cut at 180 degrees.
+  * an extent that crosses the antimeridian (a bbox with minx > maxx, or data whose geom.Bounds does) is centred on its own middle, never cut
+    at 180 degrees.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import geom as gk  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 WEB_MERCATOR = "EPSG:3857"
@@ -132,11 +132,12 @@ def coordinate_problems(gdf) -> list[dict]:
     out: list[dict] = []
     if gdf.empty:
         return out
-    minx, miny, maxx, maxy = (float(v) for v in gdf.total_bounds)
-    if any(math.isnan(v) for v in (minx, miny, maxx, maxy)):
-        return out
     if gdf.crs is None:
         return out
+    box = gk.box_of(gdf)
+    if box is None:
+        return out
+    minx, miny, maxx, maxy = box
     c = _crs(gdf.crs)
     if c.is_geographic:
         # 5.23.4 (run day 10, item 29): Natural Earth's time zones reach the poles a hair past 90 (90.0002); the check said "latitude runs
@@ -169,7 +170,10 @@ def guess_missing_crs(gdf) -> dict:
     """A missing CRS cannot be known; this proposes candidates from the values, stated as an assumption to confirm."""
     if gdf.empty or gdf.crs is not None:
         return {"candidates": [], "basis": "the data has a CRS" if gdf.crs is not None else "no data"}
-    minx, miny, maxx, maxy = (float(v) for v in gdf.total_bounds)
+    box = gk.box_of(gdf)
+    if box is None:
+        return {"candidates": [], "basis": "no feature has a shape"}
+    minx, miny, maxx, maxy = box
     if -180 <= minx and maxx <= 180 and -90 <= miny and maxy <= 90:
         return {"candidates": ["EPSG:4326", "EPSG:4269"], "basis": "all values fit longitude/latitude; WGS84 and NAD83 differ by about a metre in North America"}
     if 100_000 <= minx and maxx <= 900_000 and 0 <= miny and maxy <= 10_000_000:
@@ -242,17 +246,10 @@ US_FOOT = 1200 / 3937                 # metres per US survey foot
 INTL_FOOT = 0.3048
 
 
-def _lonlat_box(c, minx, miny, maxx, maxy):
-    """The lon/lat box of a projected bbox, by the CRS's own formulas (its geodetic CRS, so no datum shift enters)."""
-    from pyproj import Transformer
-    t = Transformer.from_crs(c, c.geodetic_crs, always_xy=True)
-    xs = [minx, maxx, minx, maxx, (minx + maxx) / 2, minx, maxx, (minx + maxx) / 2, (minx + maxx) / 2]
-    ys = [miny, miny, maxy, maxy, (miny + maxy) / 2, (miny + maxy) / 2, (miny + maxy) / 2, miny, maxy]
-    lon, lat = t.transform(xs, ys)
-    pts = [(a, b) for a, b in zip(lon, lat, strict=True) if math.isfinite(a) and math.isfinite(b)]
-    if len(pts) < 2:
-        return None
-    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+def _ground_of(box, c):
+    """The degrees that a box in `c` covers, east past 180 when it crosses; None when it shows no part of the Earth."""
+    w = gk.Bounds.from_window(box, c)
+    return w.unrolled() if w is not None else None
 
 
 def _inside(box, aou, mx, my) -> bool:
@@ -275,12 +272,13 @@ def area_of_use_problem(gdf) -> dict | None:
     w, s, e, n = aou.bounds
     if w > e or (e - w >= 359 and n - s >= 170):
         return None                                      # crosses the antimeridian (checked elsewhere) or covers the world
-    minx, miny, maxx, maxy = (float(v) for v in gdf.total_bounds)
-    if not all(math.isfinite(v) for v in (minx, miny, maxx, maxy)):
+    here = gk.box_of(gdf)
+    if here is None:
         return None
+    minx, miny, maxx, maxy = here
     mx = max(AOU_MARGIN_MIN_DEG, AOU_MARGIN_FRAC * (e - w))
     my = max(AOU_MARGIN_MIN_DEG, AOU_MARGIN_FRAC * (n - s))
-    box = _lonlat_box(c, minx, miny, maxx, maxy)
+    box = _ground_of((minx, miny, maxx, maxy), c)
     if box is not None and _inside(box, (w, s, e, n), mx, my):
         return None
     out = {"crs": c.name, "area": aou.name, "area_bounds": [round(v, 2) for v in (w, s, e, n)],
@@ -296,7 +294,7 @@ def area_of_use_problem(gdf) -> dict | None:
     elif abs(unit - US_FOOT) < 1e-6 or abs(unit - INTL_FOOT) < 1e-6:
         tries = [(1 / unit, "the numbers look like metres, but this CRS is in feet; use the metre version of this CRS")]
     for f, why in tries:
-        b2 = _lonlat_box(c, minx * f, miny * f, maxx * f, maxy * f)
+        b2 = _ground_of((minx * f, miny * f, maxx * f, maxy * f), c)
         if b2 is not None and _inside(b2, (w, s, e, n), mx, my):
             out["hint"], out["units_hint"] = why, True
             break
@@ -306,12 +304,15 @@ def area_of_use_problem(gdf) -> dict | None:
     return out
 
 
-def reproject(gdf, dst):
-    """Reproject, returning (gdf, datum_note_or_None)."""
+def reproject(gdf, dst, said: list | None = None):
+    """Reproject a file's layer, returning (gdf, datum_note_or_None): every row and no new vertex. What comes back to degrees is cut at 180 degrees, and
+    `said` is told."""
     if gdf.crs is None:
         raise ValueError("the data has no CRS; assign one before reprojecting")
     note = datum_note(gdf.crs, dst)
-    return gdf.to_crs(dst), note
+    if gk.is_degrees(dst) and gdf.crs.is_projected:
+        return gk.project(gdf, dst, rows=True, bend=False, said=said), note
+    return gk.measure(gdf, dst), note
 
 
 # --------------------------------------------------------------------------- display projection
@@ -347,52 +348,6 @@ def in_nad83_area(lon: float, lat: float) -> bool:
                 continue                          # north-west Mexico lies inside the big box's south-west corner
             return True
     return False
-
-
-def spans_antimeridian(gdf) -> bool:
-    """Whether a layer's geometry crosses 180 degrees of longitude: a Pacific extent (the Aleutians, Fiji, Kiribati) whose bbox does not
-    say so because minx < maxx. True when any single part is wider than 180 degrees (drawn the long way round), or when parts lie on
-    both sides of the antimeridian within a few degrees of it while the layer as a whole spans more than 180 degrees."""
-    import shapely
-    if gdf is None or gdf.empty or gdf.crs is None:
-        return False
-    g = gdf if _crs(gdf.crs).is_geographic else gdf.to_crs("EPSG:4326")
-    ok = ~g.geometry.isna().values & ~g.geometry.is_empty.values
-    if not ok.any():
-        return False
-    parts = shapely.get_parts(g.geometry.values[ok])
-    pb = shapely.bounds(parts)
-    if ((pb[:, 2] - pb[:, 0]) > 180).any():
-        return True
-    minx, maxx = float(pb[:, 0].min()), float(pb[:, 2].max())
-    if maxx - minx <= 180:
-        return False
-    near_east = bool((pb[:, 2] > 170).any())
-    near_west = bool((pb[:, 0] < -170).any())
-    return near_east and near_west
-
-
-def _wgs84_bounds(gdf_or_bounds, crs=None) -> tuple[float, float, float, float]:
-    if hasattr(gdf_or_bounds, "total_bounds"):
-        g = gdf_or_bounds
-        if g.crs is not None and not _crs(g.crs).equals("EPSG:4326"):
-            g = g.to_crs("EPSG:4326")
-        return tuple(float(v) for v in g.total_bounds)
-    return tuple(float(v) for v in gdf_or_bounds)
-
-
-def _antimeridian_bounds(gdf) -> tuple[float, float, float, float]:
-    """The bbox of a layer that crosses 180, written as minx > maxx (the eastern edge first) so choose_display takes the antimeridian branch:
-    the western-most part east of 180 starts it, the eastern-most part west of 180 ends it."""
-    import shapely
-    g = gdf if _crs(gdf.crs).is_geographic else gdf.to_crs("EPSG:4326")
-    ok = ~g.geometry.isna().values & ~g.geometry.is_empty.values
-    pb = shapely.bounds(shapely.get_parts(g.geometry.values[ok]))
-    east = pb[pb[:, 0] >= 0]
-    west = pb[pb[:, 2] < 0]
-    minx = float(east[:, 0].min()) if len(east) else float(pb[:, 0].min())
-    maxx = float(west[:, 2].max()) if len(west) else float(pb[:, 2].max())
-    return minx, float(pb[:, 1].min()), maxx, float(pb[:, 3].max())
 
 
 STATE_PLANE_NAME = re.compile(r"^NAD83 / (?!BLM)(.+) \((?:ftUS|ft)\)$")
@@ -504,178 +459,6 @@ POLAR_REACH_DEG = 84.0             # 5.25.11: an extent that reaches this close 
 POLAR_EDGE_DEG = 30.0              # ...when its other edge stays poleward of this latitude
 
 
-def pole_encircled(gdf) -> int:
-    """5.25.11 (run 17, item 50 issue ag): +1 when a polygon of the layer goes round the North Pole, -1 the South Pole, 0 neither. In lon/lat a
-    ring round a pole has no box that says so (NSIDC's ice edge read 67 N to 67 N, and fit_layers framed the South Pole)."""
-    import numpy as np
-    import shapely
-    if gdf is None or gdf.empty or gdf.crs is None:
-        return 0
-    try:
-        g = gdf if _crs(gdf.crs).is_geographic else gdf.to_crs("EPSG:4326")
-        parts = shapely.get_parts(g.geometry.values[~g.geometry.isna().values & ~g.geometry.is_empty.values])
-    except Exception:  # noqa: BLE001
-        return 0
-    for p in parts:
-        if getattr(p, "geom_type", "") != "Polygon":
-            continue
-        xy = np.asarray(p.exterior.coords)
-        if len(xy) < 4:
-            continue
-        if _ring_winds(xy):
-            return 1 if float(np.mean(xy[:, 1])) > 0 else -1
-    return 0
-
-
-def _ring_winds(xy) -> bool:
-    """Whether a lon/lat ring goes round a pole. 5.25.16 (run 23, item 69): a ring already closed along the pole's own line (the world ocean: one
-    step from 180 to -180 at 90 N) is a plane polygon, not such a ring; it was closed a second time and its 1,600 islands cut out one by one."""
-    import numpy as np
-    big = np.abs(np.diff(xy[:, 0])) > 180.0
-    if big.any() and (np.minimum(np.abs(xy[:-1, 1]), np.abs(xy[1:, 1]))[big] > 89.5).any():
-        return False
-    d = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
-    return abs(abs(float(d.sum())) - 360.0) < 1.0
-
-
-def _closed_on_pole(xy):
-    """A lon/lat ring that goes round a pole, as a plane polygon: the longitudes unwrapped, then shut along the pole's own line (lat +-90),
-    cut at 180 degrees and folded back into -180..180."""
-    import numpy as np
-    import shapely
-    from shapely.geometry import box
-    lon = xy[0, 0] + np.concatenate([[0.0], np.cumsum((np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0)])
-    lat = xy[:, 1]
-    pole = 90.0 if float(np.mean(lat)) > 0 else -90.0
-    pts = list(zip(lon.tolist(), lat.tolist())) + [(float(lon[-1]), pole), (float(lon[0]), pole)]
-    poly = shapely.make_valid(shapely.Polygon(pts))
-    out = []
-    for k in (-720.0, -360.0, 0.0, 360.0, 720.0):
-        piece = shapely.intersection(shapely.affinity.translate(poly, xoff=k), box(-180.0, -90.0, 180.0, 90.0))
-        if not piece.is_empty:
-            out.append(piece)
-    return shapely.union_all(out) if out else poly
-
-
-def pole_ring_lines(g):
-    """The rings of a polygon that goes round a pole, as lon/lat lines cut where they cross 180 degrees: what a page draws as its outline
-    once close_pole_rings has made the fill (whose cut edges along 180 and the pole are not the polygon's edge). None for other geometry."""
-    import numpy as np
-    import shapely
-    if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
-        return None
-    rings = [np.asarray(r.coords) for p in shapely.get_parts(g) for r in [p.exterior, *p.interiors]]
-    if not any(len(xy) >= 4 and _ring_winds(xy) for xy in rings):
-        return None
-    lines = []
-    for xy in rings:
-        seg = [tuple(xy[0])]
-        for a, b in zip(xy[:-1], xy[1:]):
-            if abs(b[0] - a[0]) > 180.0:                    # the ring crosses 180: end this line on the meridian, start the next across it
-                edge = 180.0 if a[0] > 0 else -180.0
-                bx = b[0] + (360.0 if a[0] > 0 else -360.0)
-                t = (edge - a[0]) / (bx - a[0]) if bx != a[0] else 0.0
-                y = float(a[1] + t * (b[1] - a[1]))
-                seg.append((edge, y))
-                if len(seg) >= 2:
-                    lines.append(shapely.LineString(seg))
-                seg = [(-edge, y)]
-            seg.append(tuple(b))
-        if len(seg) >= 2:
-            lines.append(shapely.LineString(seg))
-    # 5.25.17 (run 24, item 71): Natural Earth closes the Antarctic ice along 180 and round the pole; that slit was drawn as a line to the pole
-    kept = []
-    for ln in lines:
-        xy = np.asarray(ln.coords)[:, :2]
-        p, q = np.abs(xy[:-1]), np.abs(xy[1:])
-        ok = ~(((p[:, 0] >= 179.999) & (q[:, 0] >= 179.999)) | ((p[:, 1] >= 89.99) & (q[:, 1] >= 89.99)))
-        i = 0
-        while i < len(ok):
-            j = i
-            while j < len(ok) and ok[j]:
-                j += 1
-            if j > i:
-                kept.append(shapely.LineString(xy[i:j + 1]))
-            i = j + 1
-    lines = kept or lines
-    return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
-
-
-def seam_ring_lines(g):
-    """The outline of a lon/lat area cut along the antimeridian or closed on a pole's line, without those cuts: they are the sheet's edge, not the
-    area's (the world ocean and Russia drew a line down 180 degrees). None when the area has no such edge. 5.25.16 (run 23, item 69)."""
-    import numpy as np
-    import shapely
-    if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
-        return None
-    b = g.bounds
-    if b[0] > -179.999 and b[2] < 179.999 and b[1] > -89.99 and b[3] < 89.99:
-        return None
-    lines, cut = [], False
-    for r in (r for p in shapely.get_parts(g) for r in [p.exterior, *p.interiors]):
-        xy = np.asarray(r.coords)[:, :2]
-        a, z = xy[:-1], xy[1:]
-        on = ((np.abs(a[:, 0]) >= 179.999) & (np.abs(z[:, 0]) >= 179.999)) | ((np.abs(a[:, 1]) >= 89.99) & (np.abs(z[:, 1]) >= 89.99))
-        if not on.any():
-            lines.append(shapely.LineString(xy))
-            continue
-        cut = True
-        k = int(np.flatnonzero(on)[0])                    # start on a cut, so no line is broken where the ring happens to begin
-        xy, on = np.vstack([xy[k:-1], xy[:k + 1]]), np.roll(on, -k)
-        start = None
-        for i, seam in enumerate(on):
-            if seam and start is not None:
-                lines.append(shapely.LineString(xy[start:i + 1]))
-                start = None
-            elif not seam and start is None:
-                start = i
-        if start is not None:
-            lines.append(shapely.LineString(xy[start:]))
-    if not cut or not lines:
-        return None
-    return shapely.MultiLineString(lines) if len(lines) > 1 else lines[0]
-
-
-def close_pole_rings(gdf):
-    """5.25.11 (run 17, item 50 issue an): a web page's GeoJSON is lon/lat on a plane, where a ring round a pole (the sea-ice edge) has no
-    inside and the page drew nothing. Each such ring becomes the plane polygon it means: the band up to the pole, minus any hole that also
-    goes round it. Other geometry is returned unchanged; gdf must be EPSG:4326."""
-    import numpy as np
-    import shapely
-    if gdf is None or gdf.empty or "Polygon" not in " ".join(map(str, set(gdf.geometry.geom_type))):
-        return gdf
-
-    def fix(g):
-        if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
-            return g
-        parts, changed = [], False
-        for p in shapely.get_parts(g):
-            ext = np.asarray(p.exterior.coords)
-            if len(ext) < 4 or not _ring_winds(ext):
-                parts.append(p)
-                continue
-            changed = True
-            q = _closed_on_pole(ext)
-            holes = []
-            for r in p.interiors:
-                ri = np.asarray(r.coords)
-                holes.append(_closed_on_pole(ri) if len(ri) >= 4 and _ring_winds(ri) else shapely.Polygon(ri))
-            if holes:                                       # all at once: one difference per island took minutes on a world layer
-                q = shapely.difference(q, shapely.union_all([h if h.is_valid else shapely.make_valid(h) for h in holes]))
-            parts.append(q)
-        if not changed:
-            return g
-        try:
-            return shapely.union_all(parts)
-        except shapely.errors.GEOSException:                # 5.25.17 (run 24, item 71): 180 islands repaired one by one, a hair out of true
-            return shapely.union_all([shapely.make_valid(p) for p in parts], grid_size=1e-9)
-
-    geoms = [fix(g) for g in gdf.geometry.values]
-    out = gdf.copy()
-    out["geometry"] = geoms
-    return out
-
-
 def polar_choice(pole: int, equal_wanted: bool, lat_edge: float) -> dict:
     """A polar azimuthal CRS for a map round a pole: EASE-Grid 2.0 (Lambert azimuthal equal-area on the pole) for values per area,
     polar stereographic (EPSG:3413 north, 3031 south) for locations."""
@@ -705,31 +488,21 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
     map in the State Plane zone that holds it). prefer='state_plane' (MapSpec crs.prefer) asks for the same on any purpose.
     Returns {'crs', 'epsg', 'name', 'rationale', 'equal_area', 'antimeridian', 'alternatives'}.
     """
-    if hasattr(extent, "total_bounds") and spans_antimeridian(extent):
-        minx, miny, maxx, maxy = _antimeridian_bounds(extent)        # written as minx > maxx so the branch below takes it
-    else:
-        minx, miny, maxx, maxy = _wgs84_bounds(extent)
+    w = gk.Bounds.of(extent)
+    if w is None:
+        raise gk.GeomError("there is no shape to choose a projection for")
+    minx, miny, maxx, maxy = w                                       # west above east: the ground crosses 180 degrees
+    anti = w.crosses_180
     equal_wanted = (purpose == "thematic") if area_stat is None else area_stat
-    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-    width, height = maxx - minx, maxy - miny
+    width, height = w.span, w.height
+    cx, cy = gk.wrap_lon(minx + width / 2), (miny + maxy) / 2
     alts: list[str] = []
-    anti = False
-    # an extent given as minx > maxx (a bbox, or a layer whose parts straddle 180: spans_antimeridian) crosses the antimeridian
-    if minx > maxx:
-        anti = True
-        width = (maxx + 360) - minx
-        cx = ((minx + maxx + 360) / 2 + 180) % 360 - 180
 
     def out(crs, name, why, ea, epsg=None, extra_alts=None):
         return {"crs": crs, "epsg": epsg, "name": name, "rationale": why, "equal_area": ea,
                 "antimeridian": anti, "alternatives": extra_alts if extra_alts is not None else alts}
 
-    pole = pole_encircled(extent) if hasattr(extent, "total_bounds") else 0
-    if not pole and not anti and width > 180:
-        if maxy >= POLAR_REACH_DEG and miny >= POLAR_EDGE_DEG:
-            pole = 1
-        elif miny <= -POLAR_REACH_DEG and maxy <= -POLAR_EDGE_DEG:
-            pole = -1
+    pole = w.round_pole(POLAR_REACH_DEG, POLAR_EDGE_DEG)
     if pole and not tiles and purpose != "world":
         pc = polar_choice(pole, equal_wanted, miny if pole > 0 else maxy)
         return out(pc["crs"], pc["name"], pc["rationale"], pc["equal_area"], pc["epsg"], ["EPSG:3413 or EPSG:3031 polar stereographic", "EPSG:6931 or 6932 equal-area"])
@@ -738,6 +511,14 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
                    "Areas are distorted away from the equator, so it is unsuitable for area-based statistics at regional scale or larger.",
                    False, 3857, ["EPSG:5070 without tiles for US thematic maps"])
     if purpose == "world" or width > 180 or height > 100:
+        if anti:                                                     # an ocean's worth of ground over 180 degrees: the world, turned to have it in the middle
+            mid = float(5 * round(cx / 5))
+            base = "EPSG:8857" if equal_wanted else "ESRI:54030"
+            proj, _why = centred_on(base, mid, w)
+            nm = "Equal Earth" if equal_wanted else "Robinson"
+            return out(proj, f"{nm}, centred on {gk.wrap_lon(mid):g} degrees", f"The data runs {width:.0f} degrees across the 180th meridian, so the world is drawn with "
+                       f"{gk.wrap_lon(mid):g} degrees in its middle and the data in one piece: {nm}" + (", which keeps areas true." if equal_wanted else "."),
+                       equal_wanted, None, [f"{base}, centred on Greenwich"])
         if equal_wanted:
             return out("EPSG:8857", "WGS 84 / Equal Earth Greenwich", "The extent is global and the statistic depends on area, so an equal-area projection is used: Equal Earth.",
                        True, 8857, ["ESRI:54030 Robinson (compromise, not equal-area)"])
@@ -756,7 +537,7 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
     in_hawaii = not anti and -161 <= minx and maxx <= -154 and 18.5 <= miny and maxy <= 22.5
     # "spans the US" means it reaches both Alaska or Hawaii longitudes and the lower 48: a Mexican or Caribbean box inside the same
     # window is not a US map and falls through to the local and regional rules
-    spans_us = not anti and -180 <= minx <= -129 and -100 <= maxx <= -64 and 17 <= miny and maxy <= 72 and not (in_conus or in_alaska or in_hawaii)
+    spans_us = (165 <= minx if anti else -180 <= minx <= -129) and -100 <= maxx <= -64 and 17 <= miny and maxy <= 72 and not (in_conus or in_alaska or in_hawaii)
     big_ea = equal_wanted and not legacy and span_km(width, height, cy) > EA_SPAN_KM          # 3.0.0 (G-06): above street-to-metro scale, equal-area
     if in_conus and (width > LOCAL_SPAN_DEG or big_ea) and width <= STATE_SPAN_DEG and height <= STATE_SPAN_H_DEG:
         # 1.13.0: a state-sized US map gets an Albers equal-area centred on it, so the state stands upright (Conus Albers,
@@ -844,6 +625,16 @@ def choose_display(extent, purpose: str = "thematic", *, tiles: bool = False, ar
 
 # --------------------------------------------------------------------------- MapSpec fragment
 
+def unreadable(display) -> str | None:
+    """Why a projection somebody wrote cannot be read, in a sentence; None when it can."""
+    try:
+        _crs(display)
+    except Exception:  # noqa: BLE001 - pyproj's own message names its internals
+        return (f"'{display}' is no projection this plugin can read; write a code (EPSG:3035, ESRI:54030), a PROJ string (+proj=robin +lon_0=150), or one of auto, "
+                "route, spilhaus, goode")
+    return None
+
+
 def centred_on(display: str, lon: float, wgs) -> tuple[str, str]:
     """(PROJ string, rationale): the projection `display` with its central meridian at `lon` (crs.center_lon, 5.27.0). A UTM or tile
     projection has a fixed meridian, so a Lambert azimuthal equal-area one centred on the extent's latitude takes its place."""
@@ -862,7 +653,7 @@ def centred_on(display: str, lon: float, wgs) -> tuple[str, str]:
         proj = re.sub(r"\+lon_0=\S+", f"+lon_0={lon:g}", proj).replace(" +type=crs", "")
         method = str(getattr(c.coordinate_operation, "method_name", "") or c.name)
         return proj, f"{method}: {words}"
-    lat = max(-85.0, min(85.0, round((float(wgs[1]) + float(wgs[3])) / 2, 1)))
+    lat = gk.clamp_lat(round((float(wgs[1]) + float(wgs[3])) / 2, 1), 85.0)
     return (f"+proj=laea +lat_0={lat:g} +lon_0={lon:g} +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
             f"Lambert Azimuthal Equal Area: {words} {c.name} has a fixed meridian.")
 
@@ -871,7 +662,7 @@ def mapspec_crs(choice: dict, requested: str | None = None) -> dict:
     """The `crs:` block for a MapSpec. A user-requested CRS is kept; the rationale says so."""
     if requested and requested != "auto":
         c = _crs(requested)
-        return {"display": requested, "rationale": f"{c.name} was requested by the user." + (
+        return {"display": requested, "rationale": f"{c.name}, as the map's own settings name it (crs.display)." + (
             "" if is_equal_area(c) else " It is not equal-area; area-based statistics are not comparable across the map.")}
     return {"display": choice["crs"], "rationale": choice["rationale"]}
 

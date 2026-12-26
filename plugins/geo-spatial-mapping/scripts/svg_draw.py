@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -65,11 +66,19 @@ def line_path(geom) -> str:
     return "".join(out)
 
 
+def _round(r: float) -> str:
+    """The two half circles of a dot, from its left end. Both arcs span exactly twice the radius they are written with: a span and a radius
+    rounded apart are not a circle, and a PDF draws them as an oval."""
+    r = max(round(float(r), 2), 0.01)
+    arc = f"a{num(r)} {num(r)} 0 1 0 "
+    return f"{arc}{num(2 * r)} 0{arc}{num(-2 * r)} 0Z"
+
+
 def symbol_path(shape: str, x: float, y: float, d: float) -> str:
     """Path data for one symbol of diameter/size d centred at (x, y). Compact, so thousands of points stay small."""
     r = d / 2
     if shape == "circle":
-        return f"M{num(x - r)} {num(y)}a{num(r)} {num(r)} 0 1 0 {num(d)} 0a{num(r)} {num(r)} 0 1 0 {num(-d)} 0Z"
+        return f"M{num(x - r)} {num(y)}{_round(r)}"
     if shape == "square":
         return f"M{num(x - r)} {num(y - r)}h{num(d)}v{num(d)}h{num(-d)}Z"
     if shape == "triangle":
@@ -87,6 +96,17 @@ def symbol_path(shape: str, x: float, y: float, d: float) -> str:
         return (f"M{num(x - t)} {num(y - r)}h{num(2 * t)}v{num(r - t)}h{num(r - t)}v{num(2 * t)}h{num(-(r - t))}v{num(r - t)}"
                 f"h{num(-2 * t)}v{num(-(r - t))}h{num(-(r - t))}v{num(-2 * t)}h{num(r - t)}Z")
     raise ValueError(f"unknown symbol shape '{shape}'")
+
+
+def corners(shape: str, d: float) -> list[list[float]]:
+    """The corners of a straight-sided symbol of size d round the origin, read from its own path: a page's engines draw the sheet's shapes."""
+    x = y = 0.0
+    out = []
+    for c, args in re.findall(r"([MLhv])([^MLhvZ]*)", symbol_path(shape, 0.0, 0.0, d)):
+        v = [float(n) for n in args.split()]
+        x, y = v if c in "ML" else (x + v[0], y) if c == "h" else (x, y + v[0])
+        out.append([round(x, 2), round(y, 2)])
+    return out
 
 
 def svg_doc(w: float, h: float, body: str) -> str:
@@ -220,8 +240,7 @@ def symbol_paths(shape: str, xs, ys, d: float) -> list[str]:
             out = A(out, p)
         return out
     if shape == "circle":
-        arc = f"a{num(r)} {num(r)} 0 1 0 "
-        out = cat("M", num_array(x - r), " ", num_array(y), arc + f"{num(d)} 0" + arc + f"{num(-d)} 0Z")
+        out = cat("M", num_array(x - r), " ", num_array(y), _round(r))
     elif shape == "square":
         out = cat("M", num_array(x - r), " ", num_array(y - r), f"h{num(d)}v{num(d)}h{num(-d)}Z")
     elif shape == "triangle":

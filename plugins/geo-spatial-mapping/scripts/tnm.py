@@ -31,6 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 API = "https://tnmaccess.nationalmap.gov/api/v1/products"
 FILE_HOSTS = ("prd-tnm.s3.amazonaws.com",)
@@ -347,13 +348,12 @@ def dem1m_tiles_from_bucket(bbox, http=None, states: list[str] | None = None) ->
     """5.25.2 (run 15, i044.2): the 1 m tiles over the window, found from the public bucket's own listing when the products API does not answer.
     A tile is named USGS_1M_<zone>_x<E/10 km>y<N/10 km, its top edge>_<project>.tif on a 10 km UTM grid; each project of the window's state(s)
     is listed for the window's columns, and where two projects hold one tile the later file is read (as pick_raster does)."""
-    from pyproj import Transformer
     b = _box(bbox)
     zones = sorted({int((lon + 180) // 6) + 1 for lon in (b[0], b[2])})
     if len(zones) != 1:
         raise TNMError("the window crosses two UTM zones; the 1 m tiles are read inside one zone", gc.EXIT_REFUSED)
     z = zones[0]
-    tr = Transformer.from_crs("EPSG:4326", f"EPSG:{26900 + z}", always_xy=True)
+    tr = gk.transformer("EPSG:4326", f"EPSG:{26900 + z}")
     xs, ys = zip(*(tr.transform(x, y) for x in (b[0], b[2]) for y in (b[1], b[3])))
     cols = range(int(min(xs) // 10000), int(max(xs) // 10000) + 1)
     rows = range(int(min(ys) // 10000) + 1, int(max(ys) // 10000) + 2)          # a tile's name carries its top edge
@@ -457,7 +457,7 @@ def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: floa
         g, more = rf.read_user_file({"id": "tnm", "delivery": {}}, z, bbox=b, layer=want)
         notes += more
         if g is not None and len(g):
-            parts.append(g if g.crs is None or g.crs.equals("EPSG:4326") else g.to_crs("EPSG:4326"))
+            parts.append(gk.lonlat(g))
         files.append({"name": z.name, "title": i["title"], "bytes": z.stat().st_size, "published": i["published"], "extent": i.get("extent"), "kept": bool(got)})
     if parts:
         g = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs="EPSG:4326")

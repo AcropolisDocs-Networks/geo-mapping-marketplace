@@ -4,7 +4,6 @@
 Kept apart from gmap.py, as compose_rules is. Each rule reads the job record (job.json) and answers one question:
 
 - `handed_file`: whether the person already gave the file a source would be fetched for.
-- `entry_measure`: which of a table's measures the ask names (`measures:` in a library entry).
 - `asked_category` / `named_number`: which column of a file the ask, the title or the message is about.
 - `state_only`: a state's map keeps that state's areas.
 - `crowded_points`: more points than a sheet can show become circles sized by their count.
@@ -28,7 +27,7 @@ CROWDED = 5000       # points on a printed sheet: about 12 on each cm2 of a lett
 def road():
     """The road itself (gmap.py): its log and its readers of the job, whether it runs as the script or was imported."""
     main = sys.modules.get("__main__")
-    if hasattr(main, "_job_state") and hasattr(main, "log"):
+    if hasattr(main, "compose_spec") and hasattr(main, "log"):
         return main
     import gmap
     return gmap
@@ -90,7 +89,7 @@ def asked_category(job: dict, layers: list[dict], spec_dir: Path) -> None:
     """A point or area file whose coded column the ask names in plain words is drawn by it, with the codes read out. `categories:` in a library
     entry says which column answers which words and what each code means (BEAD's served_lvl: 0 unserved, 1 underserved, 2 served). The
     file is the entry's own when it was recorded so, or when a source the job looked at has that column."""
-    from map_plan import _catkey as catkey
+    from display.classes import catkey
     text = _said([(job.get("brief") or {}).get(k) for k in ("title", "subtitle", "message")]
                  + [a.get("words") if isinstance(a, dict) else a for a in job.get("asks") or []]
                  + [n.get("asked_as") for n in job.get("needs") or []])
@@ -183,34 +182,16 @@ def crowded_points(job: dict, layers: list[dict], spec_dir: Path) -> None:
 def state_only(job: dict, layers: list[dict]) -> None:
     """A US boundary layer of a state's map keeps that state's areas, whatever the intent and the output: only the choropleth's join did it, so
     the counties of an explore page came with no condition, all 3,144 of them."""
-    st = road()._job_state(job)
+    import us_statistics as us
+    st = us._state(job)
     if not st:
         return
     import census_query as cq
     for ly in layers:
         src = ly.get("source") or {}
-        lv = road()._boundary_level(ly) if src.get("type") == "ref" else None
+        lv = us._boundary_level(ly) if src.get("type") == "ref" else None
         if lv in ("county", "tract", "block group", "county subdivision", "place", "puma") and not src.get("where"):
             src["where"] = f"{'STATEFP20' if lv == 'puma' else 'STATEFP'} = '{cq.fips(st)}'"
-
-
-def entry_measure(job: dict, e: dict) -> dict | None:
-    """The measure a statistic's layer draws: the one of the entry's `measures:` whose words the ask uses (the need as it was asked, the title,
-    the message), else the entry's `measure:`. Households with no internet and households without a broadband subscription are two numbers of
-    one table; the default stood in for the one asked for and nothing said so."""
-    base = e.get("measure") if isinstance(e.get("measure"), dict) else None
-    n = next((x for x in job.get("needs") or [] if x.get("chosen") == e.get("id")), None) or {}
-    br = job.get("brief") or {}
-    said = [n.get("asked_as"), *(n.get("also_asked_as") or []), br.get("title"), br.get("subtitle"), br.get("message"),
-            *(a.get("words") if isinstance(a, dict) else a for a in job.get("asks") or [])]
-    text = _said(said)
-    for m in e.get("measures") or []:
-        hit = next((w for w in m.get("words") or [] if f" {w} " in text), None)
-        if hit:
-            road().log(job, "compose", f"{e['id']}: the ask says '{hit}', so the layer draws {m['label']}, not the entry's default"
-                                + (f" ({base['label']})" if base else ""))
-            return {k: v for k, v in m.items() if k != "words"}
-    return base
 
 
 def labels_hint(layer: str, val) -> str:

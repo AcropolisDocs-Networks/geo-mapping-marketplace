@@ -1,7 +1,7 @@
 """FCC BDC mobile coverage as an H3 adapter (spec global-regions H-11, H-12): US data, global approach.
 
 The FCC publishes mobile coverage per state and provider as H3 resolution-9 hexagon files (zipped GeoPackages, Hexagon Coverage). This adapter
-takes a region, lists the states it touches (region.partitions['us_states']), says which parts are outside the FCC's coverage (BC in
+takes a region, lists the states it touches (the parts its country's files come by), says which parts are outside the FCC's coverage (BC in
 Cascadia), and reads the files already fetched into the work folder (data/fcc-bdc/) as one H3 table with provider, technology, speed,
 environment and state columns. The fetch itself runs where the person's fcc-bdc key is: the MCP tool fcc_bdc_coverage(region, ...) on their
 computer, with a cost card first.
@@ -70,10 +70,9 @@ class FccBdcMobile(Adapter):
     credential = "fcc-bdc"
 
     def partitions(self, region) -> dict:
-        import census_query as cq
-        inside = [s for s in region.partitions.get("us_states") or []]
-        outside = [c for c in region.admin1 if not c.startswith("US-")]
-        return {"inside": inside, "fips": [cq.fips(s) for s in inside], "outside": outside}
+        import country_profile as cp
+        areas = region.partitions["split"].get(self.coverage_countries[0], [])
+        return {"inside": [a.split("-")[1] for a in areas], "fips": [cp.part_code(a) for a in areas], "outside": [c for c in region.admin1 if c not in areas]}
 
     def files_for(self, folder: Path, parts: dict, technology: str = "5GNR", speed: str = "35/3") -> list[Path]:
         tech = TECH.get(str(technology).upper().replace(" ", ""), str(technology))

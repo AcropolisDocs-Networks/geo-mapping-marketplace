@@ -4,6 +4,13 @@ version: 2
 core_fields: [id, type, rev, status, title, summary, tags, use_when, avoid_when, license, maintenance]
 statuses: [draft, active, deprecated, retired, blocked]
 delivery_modes: [bundled, fetch, service, derived, user-supplied]
+# optional on every data entry (README.md, "What a source can give"; read by scripts/capability.py, checked by MAP-LIB-019)
+capability_fields: [coverage, buffer_deg, latitudes, resolution_m, zoom, window_deg, hosts]
+# the names a coverage may take in place of a box: west, south, east, north, and what a reader is told
+capability_regions:
+  world: {box: [-180, -90, 180, 90], says: covers the world}
+  arctic: {box: [-180, 60, 180, 90], says: has data north of 60° N only}
+  antarctica: {box: [-180, -90, 180, -60], says: has data south of 60° S only}
 maintenance_fields: [owner, reviewed_on, verify_by]
 data_facets: [geography, level, use_for, scale, audience, confidentiality, freshness, license_class]
 types:

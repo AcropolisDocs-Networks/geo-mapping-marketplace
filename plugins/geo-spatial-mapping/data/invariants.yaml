@@ -1,5 +1,5 @@
 # The invariants of a finished map (5.27.0; docs/spec-fix-the-class-2026-12-24.md 5.3): sentences that hold on every surface of every map,
-# checked on what was drawn, not on what was planned. scripts/invariants.py measures them; each finding is MAP-INV-nnn.
+# checked on what was drawn, not on what was planned. scripts/invariants.py and invariants_key.py measure them; each finding is MAP-INV-nnn.
 #
 #   says       the invariant in a sentence
 #   surfaces   print (a sheet, an atlas page, a sheet's panel, a video's or a slide's picture of the map) | page
@@ -12,12 +12,84 @@
 invariants_version: 1
 
 invariants:
+  MAP-INV-101:
+    says: "Every entry of the key has a mark on the map at the opening view, or says at which zoom it comes."
+    surfaces: [print, page]
+    measured: "The classes with a mark inside the frame against the key's entries; a scale keeps all its steps while one is drawn."
+    guards: key-drawn
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-102:
+    says: "Every layer and class that is drawn has an entry in the key or its name on the map."
+    surfaces: [print, page]
+    measured: "The key's entries against the classes with a mark inside the frame; a layer the MapSpec keeps out of the key is not asked for."
+    guards: key-drawn
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-103:
+    says: "A swatch is the mark it stands for, in shape, colour, strength and width."
+    surfaces: [print]
+    measured: "Each swatch's colour, strength and line width against those the layer's own groups are painted with, in the drawn SVG."
+    guards: key-swatch
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-104:
+    says: "The small key of a phone names every layer the whole key names, and counts the entries it has no room for."
+    surfaces: [page]
+    measured: "The layers of the small key against those of the whole key, in the opened page at each size."
+    guards: key-drawn
+    since: 5.28.0
+    mode: observe
+    severity: WARN
   MAP-INV-105:
     says: A layer that is switched off is in no key, credit, name set or popup of the surface that leaves it out.
     surfaces: [print, page]
     measured: The names of the layers switched off against the words of the key; on a page, each key block and credit shown against the layers on.
     guards: hidden-layer
     since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-106:
+    says: "The key speaks the reader's words: no entry id, column name, file name or script."
+    surfaces: [print, page]
+    measured: "The key's titles and labels against the forms of an id, a column, a file and a script."
+    guards: raw-words
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-201:
+    says: "Neighbouring classes, and any two categories, can be told apart as they are drawn."
+    surfaces: [print, page]
+    measured: "The colour distance of the classes over the map's ground at the strength they are drawn, also as a colour-blind reader sees them."
+    guards: class-apart
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-202:
+    says: "Every class can be told from the land, and from the water where water lies beside it."
+    surfaces: [print, page]
+    measured: "The colour distance of each class as drawn from the land's and the water's."
+    guards: class-apart
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-203:
+    says: "A scale runs one way from light to dark, or both ways from one middle, and the same way on every surface."
+    surfaces: [print, page]
+    measured: "The lightness of the classes in order, and the place of the lightest on each surface."
+    guards: class-scheme
+    since: 5.28.0
+    mode: observe
+    severity: WARN
+  MAP-INV-204:
+    says: "Breaks, labels, colours and key entries are the same on every surface of a map."
+    surfaces: [print, page]
+    measured: "The classes and entries of each two surfaces in the job's display record, layer by layer."
+    guards: output-parity
+    since: 5.28.0
     mode: observe
     severity: WARN
   MAP-INV-301:
@@ -58,5 +130,21 @@ invariants:
     measured: The range of years in the layer's source or vintage against the first and last year of the rows drawn.
     guards: credit-missing
     since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-901:
+    says: No shape drawn has a vertex that is no number, an outline that crosses itself, or an edge over half the display that the source does not have.
+    surfaces: [print]
+    measured: Every layer's and the ground's shapes in the display projection, an edge over half the sheet long by the ground between its ends and its middle.
+    guards: date-line-poles
+    since: 5.28.0
+    mode: observe
+    severity: BLOCK
+  MAP-INV-903:
+    says: Every source read is the source asked for, or the build says it is a fallback and credits the one read.
+    surfaces: [print, page]
+    measured: Each library source and elevation source the MapSpec names against the entry its layer or ground was read from; each replaced source against the credits.
+    guards: output-parity
+    since: 5.28.0
     mode: observe
     severity: WARN

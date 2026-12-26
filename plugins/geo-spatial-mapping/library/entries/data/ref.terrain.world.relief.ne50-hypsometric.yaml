@@ -1,6 +1,6 @@
 id: ref.terrain.world.relief.ne50-hypsometric
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: 'World hypsometric tint with shaded relief and water, 50m (Natural Earth, a colour picture)'
 summary: 'A colour picture of the whole world, 10,800 by 5,400 cells: lowlands green, uplands tan, mountains grey and white, shaded by relief, with the sea and lakes in blue.
@@ -26,6 +26,9 @@ avoid_when:
 - 'The map is regional or finer: the cells are kilometres across.'
 - The brand's palette must rule the whole sheet; this is Natural Earth's own colouring.
 crs: EPSG:4326
+capability:
+  coverage: world
+  resolution_m: 3700
 delivery:
   mode: fetch
   format: GeoTIFF in a zip, uint8, three bands (red, green, blue), EPSG:4326, cells of 1/30 degree
@@ -46,3 +49,6 @@ maintenance:
   check: {kind: http_head, url: 'https://naciscdn.org/naturalearth/50m/raster/HYP_50M_SR_W.zip', expect: 200}
   changelog:
   - {rev: 1, date: '2026-11-25', note: 'New (5.3.0, open data portals P2.2, held back from 5.2.0 until three-band drawing). Fetched from the build workspace on 2026-11-25 (102,197,904 bytes; HYP_50M_SR_W.tif, 10,800 x 5,400, three bands) and drawn as a colour picture under a map of the Mediterranean.'}
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the whole world, for small scales.'

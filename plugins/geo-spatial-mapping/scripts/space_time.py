@@ -35,6 +35,7 @@ import json
 import math
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -152,7 +153,7 @@ def _square_cells(sub, size_m: float, crs: str, value: str | None, agg: str, min
     import numpy as np
     import pandas as pd
     from shapely.geometry import box
-    g = sub.to_crs(crs)
+    g = gk.measure(sub, crs)
     pts = g.geometry.representative_point()
     ix, iy = np.floor(pts.x.to_numpy() / size_m).astype(int), np.floor(pts.y.to_numpy() / size_m).astype(int)
     df = pd.DataFrame({"cell": [f"{a}_{b}" for a, b in zip(ix, iy, strict=True)], "ix": ix, "iy": iy})
@@ -245,7 +246,7 @@ def bins(gdf, p: dict, ctx=None) -> tuple:
         slab = float(p["slab_m"])
     else:
         mc, _ = go.measure_crs(g, "distance", ctx=ctx)
-        b = g.to_crs(mc).total_bounds
+        b = gk.box_of(gk.measure(g, mc))
         width = max(float(b[2] - b[0]), float(b[3] - b[1]), 500.0)
         slab = _nice(min(max(HEIGHT_SHARE * width / max(len(pers), 1), 5.0), 5000.0))
     k = out["stc_period"].astype(float)
@@ -253,7 +254,7 @@ def bins(gdf, p: dict, ctx=None) -> tuple:
     out["stc_top_m"] = ((k + 0.5 + SLAB_FILL / 2) * slab).round(2)
     out["stc_at_m"] = ((k + 0.5) * slab).round(2)
     try:
-        a_m2 = float(out.to_crs(go.measure_crs(g, "area", ctx=ctx)[0]).geometry.area.median()) if len(out) else 0.0
+        a_m2 = float(gk.measure(out, go.measure_crs(g, "area", ctx=ctx)[0]).geometry.area.median()) if len(out) else 0.0
     except Exception:  # noqa: BLE001 - the size is a courtesy in the key
         a_m2 = 0.0
     across_m = (math.sqrt(2 * a_m2 / math.sqrt(3)) if grid == "h3" else math.sqrt(a_m2)) if a_m2 > 0 else None
@@ -295,7 +296,7 @@ def op(gdf, p: dict, ctx):
         if len(_MEMO) > 8:
             _MEMO.pop(next(iter(_MEMO)))
     cells, info, findings = _MEMO[key]
-    out = cells.to_crs(gdf.crs) if not cells.crs.equals(gdf.crs) else cells.copy()
+    out = gk.measure(cells, gdf.crs).copy()
     note = (f"binned into a space-time cube: {info['cell_what']} by {info['unit']}, {info['periods']} period(s) from {info['first']} to {info['last']}, "
             f"{info['slabs']} slab(s) {info['slab_m']:g} m high; height is time")
     prov = go._prov("space_time_bins", p, len(gdf), len(out), None, **{k: v for k, v in info.items() if k != "labels"},
@@ -413,7 +414,7 @@ def lit_layer(plan):
 def densest(gdf) -> dict:
     """The slice with the most in it (the sum of stc_value per period) and its busiest cell: {period, start, start_index, value, lon, lat}."""
     import numpy as np
-    g = gdf.to_crs("EPSG:4326") if gdf.crs is not None else gdf
+    g = gk.lonlat(gdf)
     v = np.nan_to_num(np.asarray(g["stc_value"], dtype="float64"), nan=0.0)
     per = np.asarray(g["stc_period"], dtype=int)
     sums: dict[int, float] = {}
@@ -501,7 +502,7 @@ def page_ground(plan, s3: dict, st: dict, collections: dict, cfg: dict, t: dict)
     l = lit_layer(plan)
     if l is None:
         return []
-    g = l.gdf.to_crs("EPSG:4326") if l.gdf.crs is not None else l.gdf
+    g = gk.lonlat(l.gdf)
     foot = unary_union(list(g.geometry)).buffer(0)
     b = foot.bounds
     cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2

@@ -29,6 +29,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import colorlib as cl  # noqa: E402
+import limits  # noqa: E402
 
 LOOKS = ("auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark")
 AUTO_LOOKS = ("focus", "clean", "network", "terrain", "surface")    # what `auto` resolves to, from the map's main data (resolve)
@@ -368,6 +369,12 @@ def categorical_pick(tokens: dict, n: int) -> list[str]:
 PAIR_MIN_DL = 0.15
 
 
+def empty_tint(tokens: dict) -> str:
+    """The class of zeros of a complete grid on a page: the land with a little of the frame's grey in it."""
+    import colorlib as cl
+    return cl.mix(tokens["land"], tokens["frame"], limits.get("empty_class_tint_page"))
+
+
 def derived_colors(tokens: dict) -> set[str]:
     """Every colour an `auto` look can draw for these (brand) tokens: the generated ramps for every anchor and class count, both grounds' rules
     applied to this mode. What MAP-BRAND-001 allows beside the declared tokens."""
@@ -393,10 +400,10 @@ def derived_colors(tokens: dict) -> set[str]:
     # 5.25.11 (run 17, issues r, ai, al): a class colour that reads as the water is darkened apart from it (water_apart); its twin is a
     # colour of the brand's tokens too, for every ramp colour and every declared one
     out |= water_twins(base, out | {c.upper() for c in _hexes(base)})
-    return out
+    return out | ({empty_tint(base).upper()} if base.get("land") and base.get("frame") else set())
 
 
-WATER_MIN_DE = 10.0        # 5.25.11 (run 17, issue r): a land class at least this far (delta E) from the water colour
+WATER_MIN_DE = limits.get("class_water_delta_e_min")
 FIELD_WATER_MIN_DE = 15.0  # 5.25.12 (run 19, issue 57-18): a temperature field's near-zero cool class beside a lavender sea read as water at 11
 WATER_APART_DL = 0.04      # ...moved by chroma, its OKLCH lightness falling at most this far before it is darkened
 GREY_CHROMA = 0.01         # ...unless it is a grey (OKLCH chroma under this), which is only darkened

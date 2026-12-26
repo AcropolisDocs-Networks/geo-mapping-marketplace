@@ -37,7 +37,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 ENTRY = "ref.public-service.world.osm.overpass"
 HISTORY_ENTRY = "ref.public-service.world.osm.ohsome"
@@ -410,6 +412,7 @@ def gpkg_name(out) -> Path:
     return p.with_suffix(".gpkg") if p.suffix.lower() in (".geojson", ".json", ".parquet", ".shp", ".kml", ".fgb") else p.with_name(p.name + ".gpkg")
 
 
+@fetch_result.door
 def fetch(tags: list[str] | None, bbox, out, *, own_query: str | None = None, http=None, sleep=time.sleep, mirrors=MIRRORS) -> dict:
     """Run the query, write one GeoPackage layer per geometry type and a record beside it; -> the file, counts, OSM base time, findings."""
     import ogc_http as oh
@@ -531,7 +534,7 @@ def parquet_features(raw: bytes) -> list[dict]:
             raise
         g = gpd.GeoDataFrame(d.drop(columns=[wkb]), geometry=shapely.from_wkb([None if v is None else bytes(v) for v in d[wkb]]), crs=4326)
     if g.crs is not None and g.crs.to_epsg() != 4326:
-        g = g.to_crs(4326)
+        g = gk.measure(g, 4326)
     cols = set(g.columns)
     pick = lambda opts: next((c for c in opts if c in cols), None)  # noqa: E731
     cid, ct, cto, cty = pick(_ID_COLS), pick(_TIME_COLS), pick(_TO_COLS), pick(_TYPE_COLS)

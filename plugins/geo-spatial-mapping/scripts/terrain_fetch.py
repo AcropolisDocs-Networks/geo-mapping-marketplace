@@ -42,6 +42,7 @@ if str(HERE) not in sys.path:
 import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import raster_io as rio  # noqa: E402
+import geom as gk
 
 THREEDEP_URL = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
 THREEDEP_ENTRY = "ref.terrain.us.dem.3dep"
@@ -79,8 +80,6 @@ TERRARIUM_ATTRIBUTION = ("Elevation: Terrain Tiles on AWS (Mapzen Terrarium). Ar
                          "and/or database right 2015. All rights reserved; United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of "
                          "the U.S. Geological Survey.")
 TERRARIUM_TERMS_URL = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
-# Where 3DEP has data: the lower 48, Alaska, Hawaii, Puerto Rico and the US Virgin Islands (lon0, lat0, lon1, lat1).
-US_BOXES = [(-125.5, 24.3, -66.5, 49.5), (-180.0, 51.0, -129.0, 71.6), (172.0, 51.0, 180.0, 53.5), (-161.0, 18.7, -154.5, 22.5), (-68.0, 17.6, -64.4, 18.6)]
 
 
 def finding(fid: str, sev: str, message: str, detail=None) -> dict:
@@ -99,7 +98,7 @@ def today() -> str:
 # --------------------------------------------------------------------------------------------------------------- geometry helpers
 
 def lonlat_to_merc(lon: float, lat: float) -> tuple[float, float]:
-    lat = max(min(lat, 85.0511287798), -85.0511287798)
+    lat = gk.clamp_lat(lat)
     return lon * ORIGIN / 180.0, math.log(math.tan((90.0 + lat) * math.pi / 360.0)) * R
 
 
@@ -139,29 +138,8 @@ def choose_zoom(bounds_wgs84, target_m_per_px: float, max_tiles: int = TERRARIUM
     return g
 
 
-_US_SHAPE = None
-
-
-def us_shape():
-    """The United States outline (bundled Natural Earth 110m countries, buffered 0.25 degrees for the coast) plus Puerto Rico and the
-    US Virgin Islands as a box; None when the bundled layer is not there (the boxes alone decide then)."""
-    global _US_SHAPE
-    if _US_SHAPE is None:
-        try:
-            import geopandas as gpd
-            from shapely.geometry import box
-            from shapely.ops import unary_union
-            g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_110m_countries.parquet")
-            us = g[g["ADM0_A3"].eq("USA")].geometry.union_all() if "ADM0_A3" in g.columns else None
-            _US_SHAPE = unary_union([us.buffer(0.25), box(*US_BOXES[-1])]) if us is not None else False
-        except Exception:  # noqa: BLE001
-            _US_SHAPE = False
-    return _US_SHAPE or None
-
-
 # ------------------------------------------------------------------------------------------- 2.5.0 (T-01, T-08): coverage, not boxes
 _SOURCES = None
-_COVER: dict = {}
 NATIONAL = ("canada-mrdem", "ign-rge-alti", "flanders-dhmv", "lantmateriet", "ga-lidar-5m", "gsi-japan")   # 3.1.0 (T-08): bare-earth national models
 POLAR_SOURCES = ("arcticdem", "rema")                                       # the polar authorities, their voids filled by the next source
 CHAINS = {"relief": ("3dep",) + NATIONAL + POLAR_SOURCES + ("copernicus", "terrarium"),       # T-09: a picture may use a surface model
@@ -176,19 +154,61 @@ SEAM_PX = 2
 
 
 def sources() -> list[dict]:
-    """data/terrain-sources.yaml: every elevation source with its coverage, licence and status (T-08)."""
+    """data/terrain-sources.yaml: every elevation source with its licence and status, and what its library entry says it can give (capability):
+    `coverage`, `buffer_deg`, `latitudes` and `native_m`, its finest cell."""
     global _SOURCES
     if _SOURCES is None:
-        try:
-            _SOURCES = list(gc.load_yaml(gc.plugin_root() / "data" / "terrain-sources.yaml") or [])
-        except Exception:  # noqa: BLE001
-            _SOURCES = [{"id": "3dep", "coverage": "us+border", "buffer_deg": 0.3, "status": "active"},
-                        {"id": "copernicus", "coverage": "world", "status": "active"}, {"id": "terrarium", "coverage": "world", "status": "active"}]
+        import capability
+        import ref_library as rl
+        ents = {e.get("id"): e for e in rl.all_entries("shipped")}
+        rows = []
+        for r in gc.load_yaml(gc.plugin_root() / "data" / "terrain-sources.yaml") or []:
+            if r.get("entry"):
+                c = capability.of(ents.get(r["entry"]))
+                r = {**r, "coverage": c.coverage, "buffer_deg": c.buffer_deg, "latitudes": c.latitudes, "native_m": c.resolution_m[0] if c.resolution_m else None}
+            rows.append(r)
+        _SOURCES = rows
     return _SOURCES
 
 
 def source_info(sid: str) -> dict:
     return next((s for s in sources() if s.get("id") == sid), {"id": sid, "coverage": "world"})
+
+
+def surface_of(sid: str | None) -> str | None:
+    """What a source's heights are of, in its own words: bare earth (DTM), surface model (DSM), mixed (...)."""
+    return source_info(str(sid)).get("surface")
+
+
+def _read_from(rec: dict | None) -> list:
+    return [x["source"] for x in ((rec or {}).get("sources") or [])] or [(rec or {}).get("source")]
+
+
+def is_bare(rec: dict | None) -> bool | None:
+    """Whether every source a grid was read from is bare earth; None for a file of the person's own, which does not say."""
+    said = _surfaces(rec)
+    return all("bare earth" in s for s in said) if any(said) else None
+
+
+def _surfaces(rec: dict | None) -> list[str]:
+    return [str(surface_of(s) or (rec or {}).get("surface") or "") for s in _read_from(rec)]
+
+
+def clutter(rec: dict | None, bare_means: str) -> tuple[str, str]:
+    """(the sentence, the caveat's word) on what stands on the ground: `bare_means` is what bare earth does to the result. No source is called
+    bare earth that is not."""
+    bare = is_bare(rec)
+    if bare:
+        return f"Bare earth: buildings, trees and other clutter are not in the DEM, so {bare_means}", "bare earth"
+    if bare is None:
+        return "The elevation file does not say whether buildings and trees are in it: where they are not, " + bare_means, "surface not stated"
+    kinds = "; ".join(dict.fromkeys(s for s in _surfaces(rec) if "bare earth" not in s))
+    return f"Not bare earth ({kinds}): buildings and trees are partly or wholly in the heights, so the result can block a view that is open, or stand on a roof", kinds
+
+
+def ground_title(title: str, word: str | None) -> str:
+    """A key's words for a result read off the ground: "(bare earth)" stands behind them only where the heights are bare earth."""
+    return f"{title} (bare earth)" if word == "bare earth" else title
 
 
 def source_for_entry(entry_id: str | None) -> str | None:
@@ -204,51 +224,10 @@ def source_for_entry(entry_id: str | None) -> str | None:
 
 
 def coverage_shape(sid: str):
-    """The coverage polygon of a source in lon/lat, or None for the whole world."""
-    if sid in _COVER:
-        return _COVER[sid]
+    """The coverage polygon of a source in lon/lat, or None for the whole world (capability.shape)."""
+    import capability
     info = source_info(sid)
-    shape = None
-    cov = str(info.get("coverage") or "world")
-    if cov.startswith("country:"):                # 3.1.0: a national source's own country (Natural Earth 110 m, grown by buffer_deg)
-        from shapely.ops import unary_union
-        try:
-            # 5.19.1 (run day 2, item 4): Natural Earth 50 m, not 110 m. At 110 m France ended west of Chamonix, so RGE ALTI was refused for
-            # windows wholly in France (the Mer de Glace) and a mosaic used it for 12% of an all-France window
-            base = gc.plugin_root() / "assets" / "basemaps"
-            p50 = base / "ne_50m_countries.parquet"
-            import geopandas as gpd
-            g = gpd.read_parquet(p50 if p50.is_file() else base / "ne_110m_countries.parquet")
-            codes = [c.strip().upper() for c in cov.split(":", 1)[1].split(",")]
-            sel = g[g["ISO_A2_EH"].isin(codes)]
-            shape = unary_union(list(sel.geometry)).buffer(float(info.get("buffer_deg", 0.05))) if len(sel) else None
-        except Exception:  # noqa: BLE001
-            shape = None
-        if shape is None:
-            from shapely.geometry import Polygon
-            shape = Polygon()
-    elif cov.startswith("bbox:"):                 # 3.1.0: a regional source (Flanders) by its envelope; partial: true lets the next fill the rest
-        from shapely.geometry import box
-        W, S, E, N = (float(v) for v in cov.split(":", 1)[1].split(","))
-        shape = box(W, S, E, N)
-    elif cov in ("arctic", "antarctica"):
-        from shapely.geometry import box
-        shape = box(-180.0, 60.0, 180.0, 90.0) if cov == "arctic" else box(-180.0, -90.0, 180.0, -60.0)
-    elif info.get("coverage") == "us+border":
-        from shapely.geometry import box
-        from shapely.ops import unary_union
-        try:
-            import geopandas as gpd
-            g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_110m_countries.parquet")
-            us = g[g["ADM0_A3"].eq("USA")].geometry.union_all() if "ADM0_A3" in g.columns else None
-        except Exception:  # noqa: BLE001
-            us = None
-        if us is not None:
-            shape = unary_union([us.buffer(float(info.get("buffer_deg", 0.3))), box(*US_BOXES[-1])])
-        else:
-            shape = unary_union([box(*b) for b in US_BOXES])
-    _COVER[sid] = shape
-    return shape
+    return capability.shape(str(info.get("coverage") or "world"), float(info.get("buffer_deg") or 0.0), info.get("latitudes"))
 
 
 def coverage_share(sid: str, bounds_wgs84) -> float:
@@ -306,33 +285,24 @@ NATIONAL_FILL_SHARE = 0.25
 
 
 def is_national(source: str) -> bool:
-    return str(source_info(source).get("coverage") or "").startswith("country:")
+    """One country's own grid, which ends at its border (3DEP reaches over it and is cut there)."""
+    info = source_info(source)
+    return str(info.get("coverage") or "").startswith("country:") and not info.get("cut_at_coverage")
+
+
+def is_regional(source: str) -> bool:
+    """A grid of one country, one region or one polar cap: at coarse cells it adds nothing over a world grid."""
+    return is_national(source) or source in POLAR_SOURCES
 
 
 def coarse_plan(plan: list[tuple[str, float]], named: str | None, res_m: float) -> list[tuple[str, float]]:
-    """The plan without the national grids that would only fill a corner of a coarse window: a map of Great Britain at 235 m a cell asked
-    France, Flanders and the Netherlands for their corners before the one world grid that covers all of them alike. The named source stays."""
+    """The plan without the regional grids that would only fill a corner of a coarse window: a map of Great Britain at 235 m a cell asked
+    France, Flanders and the Netherlands for their corners before the one world grid that covers all of them alike, and a world map would ask
+    both polar mosaics. The named source stays."""
     if res_m < NATIONAL_FILL_RES_M or len(plan) < 2:
         return plan
-    out = [(s, sh) for s, sh in plan if s == str(named or "").lower() or not is_national(s) or sh >= NATIONAL_FILL_SHARE]
+    out = [(s, sh) for s, sh in plan if s == str(named or "").lower() or not is_regional(s) or sh >= NATIONAL_FILL_SHARE]
     return out or plan
-
-
-def in_us(bounds_wgs84) -> bool:
-    """Whether 3DEP covers the whole window (2.5.0: by its coverage polygon; kept for older callers)."""
-    return coverage_share("3dep", bounds_wgs84) >= FULL_SHARE
-
-
-def _in_us_old(bounds_wgs84) -> bool:
-    """Whether 3DEP covers the window: its centre lies in the United States (the lower 48, Alaska, Hawaii, Puerto Rico, the Virgin Islands)."""
-    x0, y0, x1, y1 = bounds_wgs84
-    if not any(x0 >= bx0 - 0.5 and x1 <= bx1 + 0.5 and y0 >= by0 - 0.5 and y1 <= by1 + 0.5 for bx0, by0, bx1, by1 in US_BOXES):
-        return False
-    shape = us_shape()
-    if shape is None:
-        return True
-    from shapely.geometry import Point
-    return bool(shape.contains(Point((x0 + x1) / 2.0, (y0 + y1) / 2.0)))
 
 
 def _bounds(b):
@@ -615,59 +585,133 @@ def dem_for(bounds_wgs84, target_m_per_px: float = 30.0, source: str = "auto", c
         what = "your free Earthdata token" if si.get("credential") == "earthdata" else "your free login"
         fs.append(finding("MAP-TER-001", "INFO", f"{si.get('title') or s} covers this window at {si.get('native_m')} m but needs {what} "
                           f"(map-credentials add {si.get('credential')}); the next source is used"))
-    if len(plan) == 1 and only != "polar":
-        s = plan[0][0]
-        if src == "auto":
-            us = s == "3dep"
-            fs.append(finding("MAP-TER-001", "INFO", f"terrain source {s}: " + ("the window is inside the United States, where USGS 3DEP is the authority (public domain)" if us else
-                                                                              "the window is outside the United States, so the Copernicus DEM GLO-30 is used (keyless; its notice is printed)"
-                                                                              if s == "copernicus" else
-                                                                              "the window is outside the United States, so the AWS Terrain Tiles (Terrarium) are used; attribution is required")))
-        out = _single(s, b, res, cache_root(cache_dir), fs, named=src != "auto", source_arg=source, cache_dir=cache_dir, target=target_m_per_px, **kw)
-    else:
-        out = _mosaic(plan, b, res, cache_root(cache_dir), fs, cache_dir=cache_dir, target=target_m_per_px, **kw)
+    try:
+        if len(plan) == 1 and only != "polar":
+            s = plan[0][0]
+            if src == "auto":
+                us = s == "3dep"
+                fs.append(finding("MAP-TER-001", "INFO", f"terrain source {s}: " + ("the window is inside the United States, where USGS 3DEP is the authority (public domain)" if us else
+                                                                                  "the window is outside the United States, so the Copernicus DEM GLO-30 is used (keyless; its notice is printed)"
+                                                                                  if s == "copernicus" else
+                                                                                  "the window is outside the United States, so the AWS Terrain Tiles (Terrarium) are used; attribution is required")))
+            out = _single(s, b, res, cache_root(cache_dir), fs, **kw)
+        else:
+            out = _mosaic(plan, b, res, cache_root(cache_dir), fs, **kw)
+    except (rio.RasterError, oh.ServiceError, ds_.DemSourceError, OSError) as ex:
+        out = kept_wider([s for s, _ in plan], b, str(ex)[:160])
+        if out is None:
+            raise
+        out["findings"] = fs + out["findings"]
+    said_as_served(out, src)
     if purpose == "analysis" and out.get("ok"):               # T-09: an analysis says which elevation it stands on, and whether it is bare earth
-        used = [x["source"] for x in (out["record"].get("sources") or [])] or [out["record"].get("source")]
-        kinds = "; ".join(f"{u}: {source_info(u).get('surface') or 'unknown surface'}" for u in used)
-        bare = all("bare earth" in str(source_info(u).get("surface") or "") for u in used)
-        out["record"]["bare_earth"] = bare
+        kinds = "; ".join(f"{u}: {surface_of(u) or 'unknown surface'}" for u in _read_from(out["record"]))
+        bare = out["record"]["bare_earth"] = is_bare(out["record"])
         out["findings"].append(finding("MAP-TER-001", "INFO", f"analysis DEM from {kinds}" + ("" if bare else
                                        "; not bare earth everywhere: buildings, trees or mixed sources are in the heights, so a profile or a line of sight is optimistic or pessimistic there")))
     return out
 
 
-def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, source_arg, cache_dir, target, http=None, fetcher=None,
-            max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX, tried: tuple = ()) -> dict:
+def said_as_served(out: dict, asked: str) -> dict:
+    """The record says which source was asked for when another was read (`fallback_from`, `fallback_why`), so the map credits the one read and
+    its display record names both (FF-2). `handed_on` holds why each source that failed passed its window on."""
+    rec = out.get("record") or {}
+    read = [x.get("source") for x in rec.get("sources") or []] or [rec.get("source")]
+    if out.get("ok") and asked != "auto" and asked not in read and rec.get("source") != "user":
+        info = source_info(asked)
+        rec["fallback_from"] = info.get("entry") or asked
+        rec["fallback_why"] = (rec.get("handed_on") or {}).get(asked) or f"{info.get('title') or asked} has no data for this window"
+        out["findings"] = [*(out.get("findings") or []), finding("MAP-TER-003", "WARN", f"{info.get('title') or asked} was asked for and "
+                           f"{' and '.join(str(source_info(r).get('title') or r) for r in read)} is read: {rec['fallback_why']}")]
+    return out
+
+
+def land_share(sid: str, b) -> float:
+    """The share of the window's land a source covers: the sea round a pole or an island is not missed."""
+    import capability
+    i = source_info(sid)
+    return capability.share(capability.Capability(coverage=str(i.get("coverage") or "world"), buffer_deg=float(i.get("buffer_deg") or 0.0), latitudes=i.get("latitudes")), b, on="heights")
+
+
+def stand_in(b, res: float, tried: tuple, too_wide: bool) -> str | None:
+    """The source that reads the window in place of the one that could not (`tried[0]`), or None. It holds all the land the first one holds there:
+    a polar grid is not replaced by a tile set that ends at 85 degrees. For a grid of the whole world, which none may equal, the widest does.
+    A window with too many files for the first is read from the tiles, which choose their zoom for it."""
+    import at_hand
+    chain = [s for s in chain_for(None, "relief") if s not in (*tried, "3dep")]
+    if too_wide:
+        chain.sort(key=lambda s: s != "terrarium")
+    if "gebco" not in tried and res >= float(source_info("gebco").get("native_m") or 0):
+        chain.append("gebco")
+    held = [(s, land_share(s, b)) for s in chain if coverage_share(s, b) > 0]
+    need = land_share(tried[0], b)
+    whole = next((s for s, sh in held if sh >= need * at_hand.enough()), None)
+    if whole is None and held and str(source_info(tried[0]).get("coverage") or "world") == "world" and not source_info(tried[0]).get("latitudes"):
+        whole = max(held, key=lambda h: h[1])[0]
+    return whole
+
+
+def kept_grid(root: Path, folder: str, key: str) -> Path | None:
+    """An elevation grid cut before for this very window, with its record, from any folder a cache is read from (class `data-route`)."""
+    for r in [root, *(c / "terrain" for c in gc.cache_roots())]:
+        p = r / folder / f"{key}.tif"
+        if p.is_file() and p.with_suffix(".json").is_file():
+            return p
+    return None
+
+
+def kept_wider(sources, b, why: str) -> dict | None:
+    """A grid of one of the sources kept from an earlier read that covers the window, for when nothing can be fetched. -> dem_for's result, or None."""
+    import at_hand
+    for s in sources:
+        kept = at_hand.raster(s, b, share_min=at_hand.enough())
+        if kept is not None:
+            rec = {**at_hand.record_of(kept.path), "source": s, "path": kept.path, "cached": True, "requests": [], "covers": kept.covers}
+            return {"ok": True, "path": kept.path, "record": rec, "findings": [
+                finding("MAP-TER-002", "INFO", f"{source_info(s).get('title') or s} was not fetched ({why}); a grid kept from an earlier read is drawn: {kept.says}")]}
+    return None
+
+
+def _single(src: str, b, res: float, root: Path, fs: list, *, http=None, fetcher=None,
+            max_tiles: int = TERRARIUM_MAX_TILES, max_px: int = THREEDEP_MAX_PX, tried: tuple = (), failed: tuple = ()) -> dict:
     """One source for the whole window (the 2.4 route), cached by (source, bounds, resolution).
 
     5.25.9 (run 17, item 50, issue au): a source that failed handed the window to the next one in the chain, and two polar sources that both
     failed handed it back and forth until Python's recursion limit ("maximum recursion depth exceeded"); each source is tried once now."""
+    import dem_sources as ds_
     tried = tuple(tried) + (src,)
     if src == "terrarium":                      # 0.23.0: a default outside the US; its credit is printed for you, so there is nothing to acknowledge
         fs.append(finding("MAP-WEB-011", "INFO", "the AWS Terrain Tiles need their sources credited; the credit is in the record and is printed as the map's terrain credit"))
+
+    def hand_on(ex: Exception) -> dict:
+        too_wide = "limit is" in str(ex)
+        nxt = stand_in(b, res, tried, too_wide)
+        if nxt is None:
+            why = "; ".join(dict.fromkeys([*failed, str(ex)]))                   # the reason of the source that was asked for comes first
+            raise ds_.DemSourceError(f"{why}. No other source holds all the land {source_info(tried[0]).get('title') or tried[0]} holds here; "
+                                     "try again later, or make the map's window smaller") from ex
+        fit = " (at a zoom that fits a window this wide)" if too_wide and nxt == "terrarium" else ""
+        fs.append(finding("MAP-TER-003", "INFO", f"{ex}; {source_info(nxt).get('title') or nxt} is used for this window instead{fit}"))
+        r = _single(nxt, b, res, root, fs, http=http, fetcher=fetcher, max_tiles=max_tiles,
+                    max_px=max_px, tried=tried, failed=(*failed, str(ex)))
+        r["record"] = {**r["record"], "handed_on": {**(r["record"].get("handed_on") or {}), src: str(ex)}}
+        return r
     key = cache_key(src, b, res)
     out = root / src / f"{key}.tif"
     recp = out.with_suffix(".json")
-    if out.is_file() and recp.is_file():
-        rec = json.loads(recp.read_text(encoding="utf-8"))
+    if kept_grid(root, src, key):
+        out = kept_grid(root, src, key)
+        rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
         if hashlib.sha256(out.read_bytes()).hexdigest() == rec.get("sha256"):
             rec["cached"], rec["requests"] = True, []
             fs.append(finding("MAP-TER-002", "INFO", f"DEM read from the cache ({out.name}, fetched {rec.get('retrieved_at')}); nothing was requested"))
             return {"ok": True, "findings": fs, "path": str(out), "record": rec}
+        out = recp.with_suffix(".tif")
     out.parent.mkdir(parents=True, exist_ok=True)
     if src == "copernicus":
         try:
             rec = fetch_copernicus(b, max(res, 30.0), out, root, http=http)
         except oh.ServiceError as ex:
-            # a wide window: Terrarium chooses its zoom by the tile cap. 5.25.11 (run 17, item 50 issue aq): also when another source handed
-            # the window on (ArcticDEM's tile limit), where a raise left the map with no relief
-            if "limit is" in str(ex) and (source_arg in (None, "auto") or not named):
-                fs.append(finding("MAP-TER-003", "INFO", f"{ex}; the AWS Terrain Tiles are used for this window instead"))
-                if "terrarium" in tried:
-                    raise
-                return _single("terrarium", b, res, root, fs, named=False, source_arg="terrarium", cache_dir=cache_dir, target=target, http=http,
-                               fetcher=fetcher, max_tiles=max_tiles, max_px=max_px, tried=tried)
-            raise
+            return hand_on(ex)
         if rec.get("fallback_glo90"):
             fs.append(finding("MAP-TER-003", "INFO", f"{len(rec['fallback_glo90'])} tile(s) are not in the public GLO-30 release, so GLO-90 was used there: "
                               + ", ".join(rec["fallback_glo90"][:4])))
@@ -676,27 +720,17 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
                               f"(range reads, about {rec.get('estimated_mb', 0):.0f} MB), not as whole tiles"))
         fs.append(finding("MAP-TER-001", "INFO", "the Copernicus DEM is a surface model: buildings and trees are in it (fine for relief, not a bare-earth profile)"))
     elif src not in ("3dep", "terrarium"):                                  # 3.1.0 (T-08): national and polar sources, GEBCO
-        import dem_sources as ds_
         try:
             rec = ds_.fetch(src, b, res, out, http=http)
         except (ds_.DemSourceError, oh.ServiceError) as ex:      # 5.25.15 (run 22, item 64): a refused host stopped the build in a traceback
-            nxt = next((s for s in chain_for(None, "relief") if s not in (*tried, "3dep") and coverage_share(s, b) > 0),
-                       "terrarium" if "terrarium" not in tried else None)
-            if "limit is" in str(ex) and "terrarium" not in tried:
-                # 5.25.11 (run 17, item 50 issue aq): a polar source's window too wide for its 100 km tiles went to Copernicus, whose 1 degree
-                # tiles are more again (6,475 for the Arctic); the Terrain Tiles choose their zoom for the window, and carry ArcticDEM in the north
-                nxt = "terrarium"
-                ex = ds_.DemSourceError(f"{ex} (a map this wide is drawn from the AWS Terrain Tiles, which carry ArcticDEM north of 60 N, at a zoom "
-                                        "that fits the window)")
-            if nxt is None:
-                raise
-            fs.append(finding("MAP-TER-003", "INFO", f"{ex}; {nxt} is used for this window instead"))
-            return _single(nxt, b, res, root, fs, named=False, source_arg=nxt, cache_dir=cache_dir, target=target, http=http,
-                           fetcher=fetcher, max_tiles=max_tiles, max_px=max_px, tried=tried)
+            return hand_on(ex)
         if rec.get("missing_share", 0) > 0.05:
             fs.append(finding("MAP-TER-003", "INFO", f"{source_info(src).get('title') or src} has no elevation for {rec['missing_share']:.0%} of the window"))
     elif src == "terrarium":
-        rec = fetch_terrarium(b, res, out, fetcher=fetcher, max_tiles=max_tiles, http=http, tile_cache=root / "terrarium-tiles")
+        try:
+            rec = fetch_terrarium(b, res, out, fetcher=fetcher, max_tiles=max_tiles, http=http, tile_cache=root / "terrarium-tiles")
+        except oh.ServiceError as ex:
+            return hand_on(ex)
         rec["attribution"] = terrarium_attribution(b)                       # 2.5.0 (T-05): only the regional sources this window uses
         rec["terms_url"] = TERRARIUM_TERMS_URL
         rec["license"] = "attribution"
@@ -706,11 +740,14 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, named: bool, sourc
         if rec["missing"]:
             fs.append(finding("MAP-TER-003", "WARN", f"{len(rec['missing'])} terrain tile(s) are nodata: {', '.join(rec['missing'][:5])}"))
     else:
-        rec, tried = fetch_3dep_with_fallback(b, res, out, http=http, max_px=max_px)
-        if len(tried) > 1:
-            fs.append(finding("MAP-TER-003", "WARN", f"the 3DEP elevation service failed at {tried[0][0]:g} m ({tried[0][1]}); the DEM was read at {tried[-1][0]:g} m "
-                              f"after {len(tried) - 1} coarser attempt(s). A smaller window, or terrain.resolution_m, asks for less"))
-        rec["fallback"] = [{"res_m": r_, "error": e_} for r_, e_ in tried[:-1]]
+        try:
+            rec, steps = fetch_3dep_with_fallback(b, res, out, http=http, max_px=max_px)
+        except (oh.ServiceError, OSError) as ex:
+            return hand_on(ex)
+        if len(steps) > 1:
+            fs.append(finding("MAP-TER-003", "WARN", f"the 3DEP elevation service failed at {steps[0][0]:g} m ({steps[0][1]}); the DEM was read at {steps[-1][0]:g} m "
+                              f"after {len(steps) - 1} coarser attempt(s). A smaller window, or terrain.resolution_m, asks for less"))
+        rec["coarser"] = [{"res_m": r_, "error": e_} for r_, e_ in steps[:-1]]
         rec["attribution"] = THREEDEP_ATTRIBUTION
         rec["license"] = "public-domain"
         if rec["capped_to"]:
@@ -731,7 +768,7 @@ def mosaic_key(names: list[str], b, res: float) -> str:
     return cache_key("mosaic-" + "+".join(names) + ("-2" if set(names) & set(POLAR_SOURCES) else ""), b, res)
 
 
-def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, *, cache_dir, target, **kw) -> dict:
+def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, **kw) -> dict:
     """T-03: one DEM from several sources: each part of the window from the first source that covers it (by coverage, and where that source
     returned nodata, R3), the next source warped onto the first one's grid, a 2-cell feathered seam. Cached as a mosaic of its own."""
     import rasterio
@@ -740,19 +777,22 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
     mkey = mosaic_key(names, b, res)
     out = root / "mosaic" / f"{mkey}.tif"
     recp = out.with_suffix(".json")
-    if out.is_file() and recp.is_file():
-        rec = json.loads(recp.read_text(encoding="utf-8"))
-        if hashlib.sha256(out.read_bytes()).hexdigest() == rec.get("sha256"):
+    if kept_grid(root, "mosaic", mkey):
+        out = kept_grid(root, "mosaic", mkey)
+        rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+        if hashlib.sha256(out.read_bytes()).hexdigest() == rec.get("sha256") and not rec.get("handed_on"):      # a stand-in is not kept for the source that failed
             rec["cached"], rec["requests"] = True, []
             fs.append(finding("MAP-TER-002", "INFO", f"DEM mosaic read from the cache ({out.name}); nothing was requested"))
             return {"ok": True, "findings": fs, "path": str(out), "record": rec}
-    parts = []
+        out = recp.with_suffix(".tif")
+    parts: list = []
+    handed: dict = {}
     for s, share in plan:
         if any(p[0] == s for p in parts):                  # an earlier source already handed its part on to this one
             continue
         sub: list = []
         try:
-            r = _single(s, b, res, root, sub, named=False, source_arg=s, cache_dir=cache_dir, target=target, **kw)
+            r = _single(s, b, res, root, sub, **kw)
         except (rio.RasterError, oh.ServiceError) as ex:
             # 5.25.15 (run 22, item 64): France's IGN, wanted for the corner of Normandy in a map of Great Britain, did not answer and took the
             # whole relief with it; a source that only fills the rest of the window is left out, and said
@@ -760,7 +800,9 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
                 raise
             fs.append(finding("MAP-TER-003", "INFO", f"{source_info(s).get('title') or s} could not be read ({str(ex)[:140]}); its part of the "
                               f"window ({share:.0%}) is drawn without it"))
+            handed[s] = str(ex)
             continue
+        handed.update(r["record"].get("handed_on") or {})
         fs += [f for f in sub if f["id"] != "MAP-TER-001" or "surface model" in f["message"]]
         if any(p[0] == (r.get("record") or {}).get("source") for p in parts):
             continue
@@ -774,7 +816,7 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
     # 5.19.1 (run day 2, item 4): a national source answers nodata outside its country, so its own cells say where it holds data; its
     # country polygon (generalized) only decides whether it is asked at all
     # 5.25.17 (run 24, item 71): so do the polar mosaics, whose box in degrees (to the pole) has no shape on their own polar grid
-    own = parts[0][0] in POLAR_SOURCES or str(source_info(parts[0][0]).get("coverage") or "").startswith("country:")
+    own = parts[0][0] in POLAR_SOURCES or is_national(parts[0][0])
     cov = None if own else coverage_shape(parts[0][0])
     if cov is not None:
         from rasterio.features import geometry_mask
@@ -820,7 +862,8 @@ def _mosaic(plan: list[tuple[str, float]], b, res: float, root: Path, fs: list, 
            "attribution": attr or None, "license": "public-domain" if all(x["source"] == "3dep" for x in srcs) else "attribution",
            "surface": "mixed: " + ", ".join(f"{x['source']} {x['share']:.0%}" for x in srcs), "bounds_wgs84": list(b), "target_m_per_px": res,
            "retrieved_at": today(), "cache_key": mkey, "cached": False, "terms_acknowledged": None,
-           "request": {"sources": names, "bbox_wgs84": list(b), "res_m": res}, "missing_share": float(1.0 - valid.mean()), "grid_bounds": list(bnd)}
+           "request": {"sources": names, "bbox_wgs84": list(b), "res_m": res}, "missing_share": float(1.0 - valid.mean()), "grid_bounds": list(bnd),
+           **({"handed_on": handed} if handed else {})}
     recp.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
     fs.append(finding("MAP-TER-001", "INFO", "terrain mosaic: " + "; ".join(f"{x['source']} for {x['share']:.0%} of the window" for x in srcs)
                       + " (each part from the first source that covers it, the seam feathered over 2 cells)"))

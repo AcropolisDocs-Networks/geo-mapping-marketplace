@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 import crs_engine as ce  # noqa: E402
 import geo_io  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 SEV_ORDER = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 NULL_RATIO_WARN = 0.05
@@ -73,7 +74,7 @@ def _area(geoms, crs) -> float:
     import geopandas as gpd
     s = gpd.GeoSeries(geoms, crs=crs)
     if crs is not None and crs.is_geographic:
-        s = s.to_crs("EPSG:6933")
+        s = gk.measure(s, "EPSG:6933")
     return float(s.area.sum())
 
 
@@ -296,7 +297,7 @@ def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
         out.append(finding("MAP-DATA-009", "INFO", f"polar data ({_crs_name(gdf.crs)}) drawn in a polar view ({_crs_name(display_crs)}); "
                            "rings round the pole are kept"))
         return out
-    g = gdf if gdf.crs.is_geographic else gdf.to_crs("EPSG:4326")
+    g = gk.measure(gdf, "EPSG:4326")
     ok = ~g.geometry.isna().values & ~g.geometry.is_empty.values
     # Judge each part of a multi-part feature: Alaska has parts on both sides of 180 and is fine; one polygon that spans
     # more than 180 degrees was drawn the long way round.
@@ -311,7 +312,7 @@ def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
         wide_mask = wide_mask & ~cap
     # 5.22.0 (run day 5, item 15): a part that runs exactly from 180 W to 180 E is already cut at the antimeridian (Natural Earth's 110m
     # Antarctic coastline, a line): it is not drawn the long way round. Robinson on 150 E refused the plugin's own coastline for it; the build
-    # cuts such parts at a map's own seam (seam.cut_at_seam)
+    # cuts such parts at a map's own seam (geom.project)
     edge = wide_mask & (pb[:, 0] <= -180 + 1e-6) & (pb[:, 2] >= 180 - 1e-6)
     if edge.any():
         out.append(finding("MAP-DATA-009", "INFO", f"{int(edge.sum())} part(s) run from 180 W to 180 E, already cut at the antimeridian; kept", int(edge.sum())))
@@ -329,7 +330,7 @@ def check_antimeridian_polar(gdf, display_crs=None, window=None) -> list[dict]:
     if wide_mask.any() and window is not None:
         # 5.23.2 (run day 9, item 26): Natural Earth's 50 m land and seas BLOCKed a Mediterranean map for a Pacific part that is nowhere near it
         w0, s0, e0, n0 = [float(v) for v in window]
-        far = wide_mask & ~_part_meets(parts, wide_mask, (max(w0 - 5, -180), max(s0 - 5, -90), min(e0 + 5, 180), min(n0 + 5, 90)))
+        far = wide_mask & ~_part_meets(parts, wide_mask, gk.held((w0 - 5, s0 - 5, e0 + 5, n0 + 5)))
         if far.any():
             out.append(finding("MAP-DATA-009", "INFO", f"{int(far.sum())} part(s) spanning more than 180 degrees lie outside the map's window and are "
                                "not drawn; kept", int(far.sum())))
@@ -439,9 +440,9 @@ def check_territories(gdf, name_field: str | None = None, density_field: str | N
     g = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
     if len(g) < 2:
         return []
-    c = g.to_crs(4326).geometry.union_all().centroid if hasattr(g.geometry, "union_all") else g.to_crs(4326).unary_union.centroid
+    c = gk.measure(g, 4326).geometry.union_all().centroid if hasattr(g.geometry, "union_all") else gk.measure(g, 4326).unary_union.centroid
     laea = f"+proj=laea +lat_0={c.y:.4f} +lon_0={c.x:.4f} +datum=WGS84 +units=m"
-    gm = g.to_crs(laea)
+    gm = gk.measure(g, laea)
     geoms = shapely.make_valid(np.asarray(gm.geometry.values, dtype=object))
     names = [str(v) for v in (g[name_field].tolist() if name_field and name_field in g.columns else [f"row {i}" for i in g.index])]
     area = shapely.area(geoms)
@@ -510,8 +511,7 @@ def lint_data(gdf, *, assumed: bool = False, display_crs=None, null_threshold: f
 # --------------------------------------------------------------------------- MAP-CRS
 
 def _span_deg(extent) -> float:
-    b = ce._wgs84_bounds(extent)
-    return abs(b[2] - b[0])
+    return gk.Bounds.of(extent).span
 
 
 # 5.21.1 (item 14): national datums realised on the ITRF, within about a metre of WGS84 at map scale; Japan's JGD2011 against WGS84 was read
@@ -589,9 +589,7 @@ MAP_WIDTH_MM = 250.0              # letter landscape; the planner passes the tem
 def _span_m(extent) -> float | None:
     if extent is None:
         return None
-    b = ce._wgs84_bounds(extent)
-    lat = math.radians(max(-89.0, min(89.0, (b[1] + b[3]) / 2)))
-    return max(abs(b[2] - b[0]) * 111_320 * math.cos(lat), abs(b[3] - b[1]) * 110_574, 1.0)
+    return max(*(1000.0 * v for v in gk.Bounds.of(extent).size_km), 1.0)
 
 
 def lint_layer_crs(layers, display_crs, *, extent=None, map_width_mm: float = MAP_WIDTH_MM) -> list[dict]:
@@ -632,8 +630,7 @@ def lint_layer_crs(layers, display_crs, *, extent=None, map_width_mm: float = MA
                    + (f", about {page_mm:.2g} mm on this map" if page_mm is not None else ""))
             if q["better_grids"]:
                 try:
-                    _b = ce._wgs84_bounds(extent) if extent is not None else None
-                    ctr = ((_b[0] + _b[2]) / 2, (_b[1] + _b[3]) / 2) if _b else None
+                    ctr = gk.Bounds.of(extent).center if extent is not None else None
                 except Exception:  # noqa: BLE001
                     ctr = None
                 where = _country_code_at(ctr) if ctr else None
@@ -657,8 +654,8 @@ SAMPLE_MAX = 400
 
 
 def _bbox(gdf):
-    b = [float(v) for v in gdf.total_bounds]
-    return b if all(math.isfinite(v) for v in b) else None
+    b = gk.box_of(gdf)
+    return list(b) if b else None
 
 
 def _grow(b, d):
@@ -935,10 +932,10 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
     if sorted(set(fb)) != sorted(set(fa)):
         out.append(finding("MAP-OUT-005", "BLOCK", f"{fmt}: geometry type changed from {sorted(set(fb))} to {sorted(set(fa))}"))
     else:
-        tb = before.to_crs(after.crs) if (before.crs is not None and after.crs is not None and not before.crs.equals(after.crs)) else before
+        tb = gk.measure(before, after.crs) if (before.crs is not None and after.crs is not None and not before.crs.equals(after.crs)) else before
         tol = geom_tolerance
         if tol is None:
-            minx, miny, maxx, maxy = (float(v) for v in tb.total_bounds) if len(tb) else (0, 0, 1, 1)
+            minx, miny, maxx, maxy = gk.box_of(tb) or (0, 0, 1, 1)
             diag = math.hypot(maxx - minx, maxy - miny) or 1.0
             geographic = after.crs is not None and after.crs.is_geographic
             # 5.20.2 (run day 4, item 11): RFC 7946 GeoJSON is written to 7 decimals (GDAL's default), so a CSV with 8 moved by up to 9e-07

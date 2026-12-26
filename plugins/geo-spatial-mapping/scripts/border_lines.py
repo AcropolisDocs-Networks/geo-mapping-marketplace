@@ -7,6 +7,7 @@ US county boundary, or along the map's own region outline, is that boundary, not
 1:50m countries and admin-1 areas and the US Census cartographic states and counties, read for the edge's neighbourhood only.
 """
 from __future__ import annotations
+import geom as gk
 
 TOL_DEG = 0.03            # about 3 km: the bundled outlines are generalised; a window cut is not this close to a boundary by chance
 SHARE = 0.8               # this share of the edge's pieces on a boundary makes it the boundary
@@ -28,8 +29,7 @@ def _frame(name: str):
 def to_lonlat(crs, xs, ys) -> tuple[list[float], list[float]]:
     if crs is None or str(crs).upper() in ("EPSG:4326", "OGC:CRS84"):
         return list(xs), list(ys)
-    from pyproj import Transformer
-    t = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    t = gk.transformer(crs, "EPSG:4326")
     lo, la = t.transform(list(xs), list(ys))
     return list(lo), list(la)
 

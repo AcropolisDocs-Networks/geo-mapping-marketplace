@@ -1,6 +1,6 @@
 id: ref.context.world.forest.global-forest-change
 type: context
-rev: 1
+rev: 2
 status: active
 title: Global Forest Change 2000 to 2024 (Hansen, UMD and GLAD), 30 m
 summary: 'Tree cover in 2000, the year each cell lost its forest (2001 to 2024) and forest gain to 2012, on a 1 arc-second (about 30 m) grid from Landsat, in
@@ -31,6 +31,10 @@ avoid_when:
   each tile (lossyear is about 100 MB a tile, treecover2000 about 480 MB and over the size one file may cost).'
 pairs_with: [ref.context.world.landcover.esa-worldcover]
 crs: EPSG:4326
+capability:
+  coverage: world
+  latitudes: [-60, 80]
+  resolution_m: 30
 delivery:
   mode: fetch
   format: GeoTIFF, uint8, EPSG:4326, cells of 0.00025 degree (about 30 m), LZW in single rows, no overviews
@@ -82,3 +86,6 @@ maintenance:
     note: 'New (5.2.0, open data portals P2.9). Verified from the build workspace on 2026-11-25: byte-range requests answered 206 for the lossyear
       (97,673,117 bytes), treecover2000 (479,586,770), gain and datamask files of tile 10S_070W; a window across the 10 south line in Rondonia was read
       from two tiles through the generic reader.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 80 N.'

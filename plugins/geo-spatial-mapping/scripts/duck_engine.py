@@ -36,6 +36,7 @@ import os
 import re
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -461,11 +462,11 @@ def bench_pairs(sizes=BENCH_SIZES, *, polygons=None, seed: int = 1, write: bool 
     if polygons is None:
         import geopandas as gpd
         import gmap_common as gc
-        g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "us_counties_cb.parquet").to_crs("EPSG:4326")
+        g = gk.measure(gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "us_counties_cb.parquet"), "EPSG:4326")
         g = g[~g["STATEFP"].isin(["02", "15", "60", "66", "69", "72", "78"])]
         polygons = np.asarray(g.geometry.values, dtype=object)
     rng = np.random.default_rng(seed)
-    x0, y0, x1, y1 = shapely.total_bounds(polygons)
+    x0, y0, x1, y1 = gk.box_of(polygons)
     out: dict = {}
     win = None
     for n in sizes:

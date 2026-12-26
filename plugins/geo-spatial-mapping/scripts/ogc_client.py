@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ogc_http as oh  # noqa: E402
+import geom as gk  # noqa: E402
 from ogc_http import ServiceError, Refusal, untrusted  # noqa: E402
 
 JSON_FORMATS = ("application/json", "application/geo+json", "application/vnd.geo+json", "geojson", "json")
@@ -161,13 +162,12 @@ def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, 
                      time: str | None = None) -> dict:
     """GetCoverage (WCS 2.0.1) for a lon/lat box: the box moved into the coverage's own CRS and sent as one SUBSET per axis label, the size held
     to `max_side` cells a side with SCALESIZE, the answer written as a GeoTIFF and read back to check it is one. Returns the file record."""
-    from pyproj import Transformer
     d = wcs_describe(http, profile, coverage)
     if len(d["axis_labels"]) != 2:
         raise ServiceError(f"coverage '{untrusted(coverage, 60)}' has {len(d['axis_labels'])} axes; this plugin reads 2-D coverages", "MAP-SVC-013")
     x0, y0, x1, y1 = (float(v) for v in bbox)
     crs = d["crs"] if d["crs"].startswith("EPSG:") else "EPSG:4326"
-    tr = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    tr = gk.transformer("EPSG:4326", crs)
     xs, ys = tr.transform([x0, x1, x0, x1], [y0, y0, y1, y1])
     bx = [min(xs), min(ys), max(xs), max(ys)]
     lab = d["axis_labels"]
@@ -522,7 +522,7 @@ def page_to_geojson(content: bytes, kind: str) -> bytes:
     except Exception as ex:                      # noqa: BLE001 - GDAL raises many types; the page is reported, not the trace
         raise ServiceError(f"the {kind.upper()} page could not be read ({type(ex).__name__})", "MAP-SVC-013")
     if g.crs is not None and g.crs.to_epsg() != 4326:
-        g = g.to_crs(4326)
+        g = gk.measure(g, 4326)
     return g.to_json(drop_id=False).encode("utf-8")
 
 

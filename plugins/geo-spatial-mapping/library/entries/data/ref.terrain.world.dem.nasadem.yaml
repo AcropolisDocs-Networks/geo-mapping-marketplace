@@ -1,6 +1,6 @@
 id: ref.terrain.world.dem.nasadem
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: NASADEM (reprocessed SRTM, 1 arc second), 60 N to 56 S, with an Earthdata token
 summary: 'NASA''s 2020 reprocessing of the Shuttle Radar Topography Mission at 1 arc second (about 30 m), voids filled mostly from ASTER GDEM,
@@ -33,6 +33,10 @@ distinct_from:
 - {id: ref.terrain.world.dem.copernicus-glo30, why: 'a 2011-2015 surface model (buildings and trees), keyless'}
 - {id: ref.terrain.world.dem.terrarium, why: 'resampled SRTM-class terrain in web tiles, keyless, coarser and older processing'}
 crs: EPSG:4326
+capability:
+  coverage: world
+  latitudes: [-56, 60]
+  resolution_m: 30
 delivery:
   mode: fetch
   tool: earthdata
@@ -86,6 +90,9 @@ maintenance:
     date: '2026-11-21'
     note: 'Added (3.2.0): CMR lists the collection and its tiles keylessly; the tile download goes with the Earthdata token and hands off to a signed
       S3 address (2026-11-21).'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the shuttle radar''s band, 56 S to 60 N.'
 attribution:
   corner: 'Elevation: NASADEM (NASA JPL, LP DAAC)'
   required_on_map: true

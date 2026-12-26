@@ -2,13 +2,12 @@
 
     graduated line widths   a lines layer classed by a value (`classification:` on `value_field`) with `symbol: {graduated: true}` is drawn in
                             one colour, each class a wider line; `symbol.widths_mm: [0.3, 0.7, 1.2, 1.8]` sets the widths (one per class,
-                            increasing). The legend shows a line sample of each width. MAP-CART-019 reads the widths back from the SVG.
+                            increasing). MAP-CART-019 reads the widths back from the SVG.
     patterns                `classification.patterns: auto | true | false | [names]` on a classed area layer: hatch fills over the class colours
                             (patterns.py). `auto` hatches only when MAP-A11Y-001 would find two classes too close.
-    line swatches           a classed lines layer's legend shows line samples in the class colours, not boxes (`legend.swatch: rect` keeps boxes).
     nested circles          `legend: {nested: true}` on a proportional layer draws the size key as nested circles with leader lines.
 
-Called once per layer from map_plan.style_layer; changes the layer plan in place and never reads data the plan does not already hold.
+How the key shows them is read from the marks (display.key). Called once per layer from display.layer_style.settle; changes the layer plan in place and never reads data the plan does not already hold.
 """
 from __future__ import annotations
 
@@ -89,9 +88,7 @@ def after_classes(plan, l) -> None:
             sizes = graduated_sizes(l.cls.k, sym.get("sizes"))
         except ValueError as ex:
             raise mp.PlanError(f"layer '{l.id}': {ex}", 2)
-        mm = sym["_class_sizes_mm"] = [round(s * mp.PT_MM, 3) for s in sizes]
-        if l.legend_block and l.legend_block.get("kind") == "points":          # a status map's key (one shape a class) already holds its symbols
-            l.legend_block = {**l.legend_block, "items": [{**it, "size_mm": mm[i] if i < len(mm) else min(mm)} for i, it in enumerate(l.legend_block["items"])]}
+        sym["_class_sizes_mm"] = [round(s * mp.PT_MM, 3) for s in sizes]
         l.notes.append(f"points sized by class: {', '.join(f'{s:g}' for s in sizes)} pt for the {l.cls.k} classes of {l.value_field}")
     # ---- graduated line widths
     if l.kind == "line" and l.cls is not None and getattr(l.cls, "kind", "") == "numeric" and sym.get("graduated"):
@@ -103,19 +100,11 @@ def after_classes(plan, l) -> None:
         l.colors = [col] * l.cls.k
         l.palette_kind = "graduated"
         sym["_widths"] = widths
-        items = [{"label": lab, "stroke": col, "width_mm": w, "count": n} for lab, w, n in zip(l.cls.labels, widths, l.cls.counts, strict=True)]
-        if l.cls.nodata:
-            items.append({"label": "No data", "stroke": t["no_data"], "width_mm": min(widths), "nodata": True, "count": l.cls.nodata})
-        l.legend_block = {"layer": l.id, "title": l.title, "kind": "lines", "items": items, "graduated": True, "note": lgc.get("note")}
         l.notes.append(f"graduated line widths {', '.join(f'{w:g}' for w in widths)} mm for the {l.cls.k} classes of {l.value_field}, in one colour")
         plan.palette_reports.pop(l.id, None)
-    # ---- 5.25.11 (run 17, item 51 issue bk): streets by road group (map_plan.road_hierarchy), each group its own width and shade
+    # ---- streets by road group (display.roads), each group its own width and shade
     elif l.kind == "line" and l.cls is not None and sym.get("_road_widths") and len(sym["_road_widths"]) == l.cls.k:
         sym["_widths"] = [float(w) for w in sym["_road_widths"]]
-        if l.legend_block and l.legend_block.get("kind") in ("classes", "categories"):
-            l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
-                              "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": sym["_widths"][min(i, l.cls.k - 1)],
-                                         **({"nodata": True} if it.get("nodata") else {})} for i, it in enumerate(l.legend_block["items"])]}
     # ---- 5.25.14 (run 21, item 63): a classed numeric line layer in a sequential ramp also rises in width, class by class (graders on
     # every read: "four shades of one blue-violet at the same width read as two levels"); colour and width tell the classes apart
     # together. symbol.graduated: false keeps one width; the classic look keeps its single width
@@ -128,30 +117,13 @@ def after_classes(plan, l) -> None:
             base = max(0.3, float(l.stroke_w_mm or 0.5))
             widths = [round(base * f, 2) for f in seq_line_steps(l.cls.k)]
         sym["_widths"] = widths
-        l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
-                          "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": widths[min(i, l.cls.k - 1)] if not it.get("nodata") else widths[0],
-                                     **({"nodata": True} if it.get("nodata") else {})} for i, it in enumerate(l.legend_block["items"])]}
         l.notes.append(f"line widths {', '.join(f'{w:g}' for w in widths)} mm rise with the {l.cls.k} classes of {l.value_field}, with the colours")
-    # ---- line swatches for any other classed lines layer
-    elif l.kind == "line" and l.legend_block and l.legend_block.get("kind") in ("classes", "categories") and lgc.get("swatch") != "rect":
-        w = max(0.5, float(l.stroke_w_mm or 0.5))
-        l.legend_block = {**l.legend_block, "kind": "lines", "classed": l.legend_block["kind"],
-                          "items": [{"label": it["label"], "stroke": it["fill"], "width_mm": w, **({"nodata": True} if it.get("nodata") else {})}
-                                    for it in l.legend_block["items"]]}
-    # ---- 5.22.0 (run day 3, item 7; run day 8, items 22, 24): a classed point layer is keyed with its own symbol (a dot for round dots,
-    # its class shapes when it has them), not with the square swatches of an area layer
-    if l.kind == "point" and l.role != "proportional":
-        point_keys(l, sym)
     # ---- 1.4.0 (R2-TREAT): a pack that tells categories apart by pattern as well as tint (blueprint, monochrome)
     c = ly.get("classification") or {}
     import pack_rules                         # 5.23.0 (map-types spec 4): cartogram classes and chart parts patterned under ink and sketch too
     if pack_rules.wants_patterns(plan, l) and l.cls is not None and l.role != "context":
-        if l.kind == "line" and l.legend_block and l.legend_block.get("kind") == "lines" and not sym.get("_widths"):
-            dashes = [CLASS_DASHES[i % len(CLASS_DASHES)] for i in range(l.cls.k)]
-            sym["_class_dash"] = dashes
-            its = [({**it, "dash": dashes[i]} if (i < len(dashes) and dashes[i] and not it.get("nodata")) else it)
-                   for i, it in enumerate(l.legend_block["items"])]
-            l.legend_block = {**l.legend_block, "items": its}
+        if l.kind == "line" and l.legend_block and lgc.get("swatch") != "rect" and not sym.get("_widths"):
+            sym["_class_dash"] = [CLASS_DASHES[i % len(CLASS_DASHES)] for i in range(l.cls.k)]
             l.notes.append("classes told apart by dash pattern as well as colour (the style pack's category patterns)")
         elif l.kind == "polygon" and c.get("patterns") is None:
             c = {**c, "patterns": "on"}
@@ -166,12 +138,6 @@ def after_classes(plan, l) -> None:
         if pats:
             sym["_patterns"] = pats
             l.notes.append(note)
-            if l.legend_block and l.legend_block.get("kind") in ("classes", "categories"):
-                its = list(l.legend_block["items"])
-                for i, it in enumerate(its):
-                    if not it.get("nodata") and i < len(pats):
-                        its[i] = {**it, "pattern": pats[i]}
-                l.legend_block = {**l.legend_block, "items": its}
     # ---- 5.24.3 (run 11, item 32.8): a hatch over a single-symbol area layer (flood zones): `symbol.pattern: hatch` (or the
     # `texture: {pattern: hatch}` a session reached for) was read nowhere, and the zones drew as outlines that read as creeks
     tex = ly.get("texture") if isinstance(ly.get("texture"), dict) else {}
@@ -182,75 +148,5 @@ def after_classes(plan, l) -> None:
             sym["_one_pattern"] = pt.check(str(one))
         except pt.PatternError as ex:
             raise mp.PlanError(f"layer '{l.id}': symbol.pattern: {ex}", 2)
-        if l.legend_block and l.legend_block.get("items"):
-            l.legend_block = {**l.legend_block, "items": [{**it, "pattern": sym["_one_pattern"]} for it in l.legend_block["items"]]}
         l.notes.append(f"a {one} pattern over the layer's fill (symbol.pattern)")
     l.symbol = sym
-
-
-def point_keys(l, sym: dict) -> None:
-    """5.22.0: the rows of a classed point layer's key carry the symbol the map draws (`shape`, `size_mm`), so the print and the page draw
-    each class as that symbol in its colour; the block keeps its kind (classes or categories), its counts and its No data row."""
-    import legend as lg
-    blk = l.legend_block
-    if not isinstance(blk, dict) or blk.get("kind") not in ("classes", "categories") or blk.get("swatch"):
-        return
-    shape = str(sym.get("shape") or "circle").lower()
-    if shape == "none" or shape not in lg.SHAPES:
-        return
-    size = float(sym.get("_size_mm") or float(sym.get("size", 3)) * 0.35)
-    mm = sym.get("_class_sizes_mm")
-    shapes = list(getattr(l, "class_shapes", None) or [])
-    items = []
-    for i, it in enumerate(blk.get("items") or []):
-        shp = shapes[i] if (i < len(shapes) and not it.get("nodata")) else shape
-        items.append({**it, "shape": shp, "size_mm": size if not mm else mm[i] if i < len(mm) else min(mm)})
-    l.legend_block = {**blk, "items": items, "point_keys": True}
-
-
-TRAILING_PREPOSITION = (" by", " of", " in", " for", " with", " from", " to", " at", " on")
-
-
-def other_label(label: str) -> str:
-    """The key of what a highlight holds back: "Other cell sites". 5.25.15 (run 22, item 65): a title that ends in a preposition ("Most
-    licenses won by") read "Other most licenses won by"; there the row is "All others"."""
-    s = str(label).strip()
-    if s.lower().endswith(TRAILING_PREPOSITION):
-        return "All others"
-    return "Other " + (s if s.isupper() else s[:1].lower() + s[1:])
-
-
-def rest_key(l, m, tokens: dict, hl: dict | None = None) -> bool:
-    """5.22.0 (run day 8, item 22): a one-symbol layer drawn in two strengths by a `highlight:` (the nearest hospitals at full colour, the
-    rest dimmed) is keyed in both: the layer's row for the highlighted features and a second row, in the dimmed colour, for the rest
-    (`highlight.rest_label` names it, else "Other <label>"). Returns True when the row was added."""
-    blk = l.legend_block
-    if l.cls is not None or not isinstance(blk, dict) or blk.get("kind") not in ("points", "lines", "polygons"):
-        return False
-    items = list(blk.get("items") or [])
-    if len(items) != 1 or m is None or not (0 < int(sum(bool(x) for x in m)) < len(m)):
-        return False
-    import map_look
-    hl = hl or {}
-    rest = (getattr(l, "highlight_rest", None) or {})
-    if rest.get("keep"):
-        return False
-    it = dict(items[0])
-    if hl.get("label"):
-        it["label"] = str(hl["label"])
-    label = str(items[0].get("label") or l.title or l.id)
-    other = dict(items[0])
-    other["label"] = str(hl.get("rest_label") or other_label(label))
-    other["rest"] = True
-    other["opacity"] = round(float(other.get("opacity", 1.0)) * float(rest.get("opacity", map_look.HIGHLIGHT_REST_OPACITY)), 3)
-    if rest.get("neutral"):
-        import map_plan as mp
-        for key in ("fill", "stroke", "color"):
-            if isinstance(other.get(key), str) and other[key].startswith("#"):
-                other[key] = mp.neutral_rest_color(tokens or {}, 0)
-    elif rest.get("dim", True):
-        for key in ("fill", "stroke", "color"):
-            if isinstance(other.get(key), str) and other[key].startswith("#") and len(other[key]) == 7:
-                other[key] = map_look.dim(other[key])
-    l.legend_block = {**blk, "items": [it, other], "rest_row": True}
-    return True

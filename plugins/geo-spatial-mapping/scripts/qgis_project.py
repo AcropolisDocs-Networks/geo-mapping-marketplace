@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gpkg_style as gs  # noqa: E402
 import style_dict as sd  # noqa: E402
+import geom as gk  # noqa: E402
 
 QGIS_VERSION = gs.QGIS_VERSION
 GEOMETRY = {"point": "Point", "line": "Line", "polygon": "Polygon"}
@@ -202,7 +203,7 @@ def write_qgz(path, layers: list, *, crs, extent=None, title: str, abstract: str
     instead be a raster (M16): {"raster": GeoTIFF path, "name": ..., "style": raster_style(...)}, read through a path relative to the project.
     extent: (xmin, ymin, xmax, ymax) in `crs`; the layers' combined extent when None. Returns {'path', 'qgs', 'layers', 'crs', 'extent'}."""
     import pyogrio
-    from pyproj import CRS, Transformer
+    from pyproj import CRS
     E = _E()
     p = Path(path)
     if p.suffix.lower() != ".qgz":
@@ -234,7 +235,7 @@ def write_qgz(path, layers: list, *, crs, extent=None, title: str, abstract: str
             source = rel if rel.startswith("../") else "./" + rel
             b = info["bounds"]
             lcrs = info.get("crs") or str(pcrs)
-            tr = Transformer.from_crs(CRS.from_user_input(lcrs), pcrs, always_xy=True)
+            tr = gk.transformer(CRS.from_user_input(lcrs), pcrs)
             xs, ys = tr.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
             boxes.append((min(xs), min(ys), max(xs), max(ys)))
             entries.append({"id": _layer_id(tif.stem, source), "table": tif.stem, "source": source, "name": item.get("name") or tif.stem,
@@ -255,7 +256,7 @@ def write_qgz(path, layers: list, *, crs, extent=None, title: str, abstract: str
         b = info.get("total_bounds")
         lcrs = info.get("crs") or "EPSG:4326"
         if b is not None and all(v == v for v in b):
-            tr = Transformer.from_crs(CRS.from_user_input(lcrs), pcrs, always_xy=True)
+            tr = gk.transformer(CRS.from_user_input(lcrs), pcrs)
             xs, ys = tr.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
             boxes.append((min(xs), min(ys), max(xs), max(ys)))
         entries.append({"id": lid, "table": table, "source": source, "gpkg": gpkg, "style": st, "name": name or st.get("title") or table,

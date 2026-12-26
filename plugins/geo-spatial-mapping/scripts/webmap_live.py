@@ -202,7 +202,7 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
                     continue
                 d.update({"source_layer": sl, "geometry": geom, "style": _style(tokens, geom), "maxzoom": int(src.get("max_zoom", 14) or 14)})
                 d["popup"] = _popup(src)
-                out["blocks"].append(_swatch_block(lid, title, geom, d["style"]))
+                out["blocks"].append(_key_block(lid, title, geom, d["style"]))
         else:                                                                   # wfs
             tn, geom = src.get("layer"), src.get("geometry")
             if not tn or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", str(tn)) or geom not in GEOMETRIES:
@@ -226,7 +226,7 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
             sep = "&" if "?" in ep else "?"
             d.update({"url": ep + sep + urllib.parse.urlencode(q) + "&bbox={bbox}", "geometry": geom, "style": _style(tokens, geom), "max_features": n})
             d["popup"] = _popup(src)
-            out["blocks"].append(_swatch_block(lid, title, geom, d["style"]))
+            out["blocks"].append(_key_block(lid, title, geom, d["style"]))
         if d["needs_cors"] and not d["cors_checked"]:
             out["findings"].append(finding("MAP-WEB-005", "WARN", f"live layer '{lid}': the browser reads this service with fetch(), which works only if it allows "
                                            f"requests from web pages (CORS). Check it with ogc_cors_check and record the day as source.cors_checked", layer=lid))
@@ -242,7 +242,7 @@ def resolve(live: list[dict], *, tokens: dict, base_dir: Path, controls: dict) -
 def _style(t: dict, geom: str) -> dict:
     """The brand's emphasis colour for a live vector layer: the service's own styling is never used (colours come from the brand)."""
     fill = t.get("emphasis") or t.get("frame")
-    from webmap_maplibre import POINT_OPACITY          # 5.24.0 (audit PAR-20): the page's point strength, written once
+    from display.symbols import POINT_OPACITY
     return {"fill": fill, "fillOpacity": 0.35 if geom == "polygon" else POINT_OPACITY, "stroke": fill if geom != "point" else t.get("background") or t.get("land"),
             "weight": 1.5 if geom != "point" else 1, "radius": 4, "opacity": 1, "dash": None}
 
@@ -255,10 +255,15 @@ def _popup(src: dict) -> dict | None:
     return {"title": title, "fields": fields} if fields or title else None
 
 
-def _swatch_block(lid: str, title: str, geom: str, s: dict) -> dict:
-    item = {"label": title, "fill": s["fill"], "stroke": s["stroke"]}
-    kind = {"polygon": "polygons", "line": "lines", "point": "points"}[geom]
-    return {"kind": kind, "layer": lid, "title": None, "items": [item]}
+def _key_block(lid: str, title: str, geom: str, s: dict) -> dict:
+    """The key of a live vector layer: its one symbol, from the style the page draws it with."""
+    from display import symbols
+    w, mm = float(s["weight"]) / symbols.PX_PER_MM, symbols.PX_PER_MM
+    mark = (symbols.Mark("area", fill=s["fill"], opacity=float(s["fillOpacity"]), stroke=s["stroke"], stroke_mm=w) if geom == "polygon"
+            else symbols.Mark("line", stroke=s["stroke"], stroke_mm=w) if geom == "line"
+            else symbols.Mark("point", fill=s["fill"], opacity=float(s["fillOpacity"]), stroke=s["stroke"], stroke_mm=w, shape="circle", size_mm=2 * float(s["radius"]) / mm))
+    from display.key import look
+    return {"kind": {"polygon": "polygons", "line": "lines", "point": "points"}[geom], "layer": lid, "title": None, "items": [{"label": title, **look(mark)}]}
 
 
 def hosts_for(defs: list[dict], engine: str) -> tuple[list[str], list[str]]:

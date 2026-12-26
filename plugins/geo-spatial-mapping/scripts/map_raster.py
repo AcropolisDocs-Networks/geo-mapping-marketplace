@@ -34,7 +34,10 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import fetch_record  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
+from display import decisions  # noqa: E402
 
 RASTER_ROLES = ("raster", "hillshade", "contour")
 IMAGE_KIND = "raster"                     # LayerPlan.kind of a layer drawn as a picture
@@ -289,17 +292,6 @@ def unpiece(v: float, lo: float, mid: float, hi: float) -> float:
     return mid + v * (mid - lo) if v < 0 else mid + v * (hi - mid)
 
 
-WATER_MIN_DE = 10.0        # 5.25.11 (run 17, issue r): a land class at least this far (delta E) from the water colour
-
-
-def apart_from_water(colors: list[str], t: dict, min_de: float = WATER_MIN_DE) -> tuple[list[str], list[str]]:
-    """5.25.11 (run 17, issue r): a class colour that reads as the water (the -2 to 0 class of a temperature anomaly in the pale arm of the
-    brand's diverging ramp, beside a lavender sea) is darkened on its own hue until it stands apart (map_look.water_apart, whose twins the
-    brand lint allows). Returns the colours and the 1-based numbers of the classes moved."""
-    import map_look
-    return map_look.water_apart(colors, t.get("water"), t.get("label"), min_de)
-
-
 def warm_high_reversed(plan, l, cfg: dict, t: dict) -> bool:
     """5.25.11 (run 17, issue j): a temperature or its anomaly reads warm-high. When the layer is a temperature (its unit, id, title or legend
     title) and the brand's diverging ramp runs cool to warm the other way (its low end the warmer hue), the ramp is turned so the warm hue
@@ -383,16 +375,16 @@ def smooth_field(a, sigma_px: float):
 
 
 CLASS_EDGE_FACTOR = 6.0        # 5.25.11 (54-10): a continuous classed raster is read at up to this many pixels per source cell
-RASTER_CLASS_MIN_DL = 0.07     # 5.25.11 (54-4): neighbouring raster classes as drawn (over the land) stand at least this far apart in OKLab lightness
 
 
-def drawn_min_step(colors, alphas, opacity: float, ground: str) -> float:
-    """The smallest OKLab lightness step between neighbouring classes as drawn: each colour over the ground at its class alpha and the layer's
-    opacity."""
-    import colorlib as cl
-    eff = [cl.mix(ground, c, float(opacity) * (alphas[i] if alphas else 1.0)) for i, c in enumerate(colors)]
-    L = [cl.oklab(c)[0] for c in eff]
-    return min((abs(b - a) for a, b in zip(L, L[1:])), default=1.0)
+def _told_apart(plan, l, cfg: dict, colors: list[str], fades: list[float] | None) -> list[float] | None:
+    """The fades of a classed surface's classes; its strength in `cfg` is set with them (class_colours.surface_strength)."""
+    from display import class_colours
+    t = plan.tokens
+    fades, cfg["opacity"], said = class_colours.surface_strength(colors, fades, float(cfg["opacity"]), t.get("land") or t["background"], bool(cfg.get("opacity_auto")))
+    if said:
+        plan.notes.append(f"layer '{l.id}': {said}")
+    return fades
 
 
 def auto_opacity(plan, l, cfg: dict, picture: bool) -> float:
@@ -608,6 +600,23 @@ def window(plan) -> tuple:
     return win
 
 
+def file_window(plan, info: dict, win, shape) -> tuple:
+    """(window, shape) of a page's raster kept to what its file holds: the page's view is far wider than the map, and pixels spent on ground the file has
+    nothing of are pixels its data is drawn without. As given for a print, and where the file fills the view."""
+    import page_frame
+    if not page_frame.on() or not info.get("crs"):
+        return win, shape
+    try:
+        ground = gk.Bounds.from_window(info["bounds"], info["crs"])
+        x0, y0, x1, y1 = gk.sheet_box(ground.clamp_lat(89.9), plan.crs)
+    except Exception:  # noqa: BLE001 - a file whose place cannot be told: the page's whole view
+        return win, shape
+    got = (max(win[0], x0), max(win[1], y0), min(win[2], x1), min(win[3], y1))
+    if got[0] >= got[2] or got[1] >= got[3] or (got[2] - got[0]) * (got[3] - got[1]) > FILE_WINDOW_SHARE * (win[2] - win[0]) * (win[3] - win[1]):
+        return win, shape
+    return got, window_shape(plan, got)
+
+
 def sheet_cap(plan, base: int) -> int:
     """5.25.15 (run 22, item 64): the pixels a raster or a relief may have along a large sheet. `base` holds up to LARGE_SHEET_IN of map; past
     it the picture keeps LARGE_SHEET_DPI (a 36 in sheet's relief was 57 dpi, its elevation 940 m a cell from a 50 m grid), never over MAX."""
@@ -639,27 +648,11 @@ def window_shape(plan, win, max_px: int | None = None) -> tuple[int, int]:
 
 
 def window_wgs84(plan, win) -> tuple:
-    from pyproj import Transformer
-    t = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
-    xs = np.linspace(win[0], win[2], 9)
-    ys = np.linspace(win[1], win[3], 9)
-    X, Y = np.meshgrid(xs, ys)
-    lon, lat = t.transform(X.ravel(), Y.ravel())
-    ok = np.isfinite(lon) & np.isfinite(lat)
-    out = [max(-180.0, float(lon[ok].min())), max(-89.9, float(lat[ok].min())), min(180.0, float(lon[ok].max())), min(89.9, float(lat[ok].max()))]
-    # 5.25.11 (run 17, item 50 issue aq): a window round a pole reaches it, whichever of the sampled points fell nearest
-    for plat in (90.0, -90.0):
-        try:
-            px, py = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True).transform(0.0, plat)
-        except Exception:  # noqa: BLE001
-            continue
-        if np.isfinite(px) and np.isfinite(py) and win[0] <= px <= win[2] and win[1] <= py <= win[3]:
-            out[0], out[2] = -180.0, 180.0
-            if plat > 0:
-                out[3] = 89.9
-            else:
-                out[1] = -89.9
-    return tuple(out)
+    """The lon/lat box of a window of the sheet, as one plain box (a reader of rasters takes no window over 180 degrees), short of the poles."""
+    w = gk.Bounds.from_window(win, plan.crs)
+    if w is None:
+        raise gk.GeomError("the window of the sheet shows no part of the Earth")
+    return gk.held(w.plain(), 89.9)
 
 
 def read_window_wgs84(plan, win, entry_id: str | None = None) -> tuple:
@@ -840,6 +833,33 @@ def png_palette_bytes(rgba: np.ndarray, colors: int) -> bytes:
 
 
 MERC_EDGE = 20037508.342789244   # Web Mercator's square, in metres
+FILE_WINDOW_SHARE = 0.8          # a file that fills more of a page's view than this is read for the whole view
+SMALL_SIDE = 0.01                # a picture with less than this share of its data past 180 degrees ends there
+
+
+def picture_ground(rgba: np.ndarray, transform, crs) -> gk.Bounds | None:
+    """The ground that what a picture shows covers, by its pixels that are not clear; None when they are all clear or their place cannot be told. A sheet's
+    rectangle reaches far past data that ends at a meridian, and over 180 degrees."""
+    ok = np.asarray(rgba[3]) > 0
+    H, W = ok.shape
+    dr, dc = max(1, H // 256), max(1, W // 256)
+    r, c = np.nonzero(np.maximum.reduceat(np.maximum.reduceat(ok, np.arange(0, H, dr), axis=0), np.arange(0, W, dc), axis=1))
+    if not len(r):
+        return None
+    rr, cc = np.concatenate([np.minimum(r * dr + a, H) for a in (0, 0, dr, dr)]), np.concatenate([np.minimum(c * dc + b, W) for b in (0, dc, 0, dc)])
+    lon, lat = gk.transformer(crs, "EPSG:4326").transform(transform.c + cc * transform.a + rr * transform.b, transform.f + cc * transform.d + rr * transform.e)
+    good = np.isfinite(lon) & np.isfinite(lat)
+    if not good.any():
+        return None
+    lon, lat = np.asarray(lon)[good], np.asarray(lat)[good]
+    got = gk.Bounds.from_points(lon, lat)
+    if got.crosses_180:
+        west = lon < 0
+        if min(west.mean(), 1 - west.mean()) < SMALL_SIDE:
+            keep = west if west.mean() > 0.5 else ~west
+            got = gk.Bounds.from_points(lon[keep], lat[keep])
+            got = gk.Bounds(-180.0, got.south, got.east, got.north) if west.mean() > 0.5 else gk.Bounds(got.west, got.south, 180.0, got.north)
+    return got
 
 
 def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colors: int | None = None, fade_border: float = 0.0) -> dict:
@@ -848,11 +868,18 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
     view showed the picture's straight cut) eases the alpha to 0 over that share of the picture's longer side at its outer edge."""
     from rasterio.warp import calculate_default_transform, reproject, Resampling
     from rasterio.transform import array_bounds
-    from pyproj import Transformer
     from rasterio.transform import from_bounds
     bands, H, W = rgba.shape
     left, bottom, right, top = array_bounds(H, W, transform)
     dst_t, dw, dh = calculate_default_transform(crs, "EPSG:3857", W, H, left, bottom, right, top)
+    ground = picture_ground(rgba, transform, crs)
+    if ground is not None:
+        # the picture lies where its data lies: the box of a sheet's rectangle in degrees is the whole Earth as soon as one corner is over 180 degrees
+        gx0, gy0, gx1, gy1 = gk.sheet_box(gk.Bounds(*ground.clamp_lat(gk.MERCATOR_LAT).plain()), "EPSG:3857")
+        res = min(abs(dst_t.a), (gx1 - gx0) / W, (gy1 - gy0) / H) if gx1 > gx0 and gy1 > gy0 else 0
+        if res > 0:
+            dw, dh = max(8, math.ceil((gx1 - gx0) / res)), max(8, math.ceil((gy1 - gy0) / res))
+            dst_t = from_bounds(gx0, gy0, gx1, gy1, dw, dh)
     # 5.25.12 (run 19, 57-28): a print window round a pole warps past Web Mercator's edge (85.05 degrees); the page placed the picture's top at
     # 89.6 N, which Leaflet and MapLibre clamp, so the data was drawn squeezed and out of place. Keep the picture inside Mercator's square.
     b0 = array_bounds(dh, dw, dst_t)
@@ -882,7 +909,7 @@ def web_overlay(rgba: np.ndarray, transform, crs, max_px: int = WEB_MAX_PX, colo
             inner[max(1, ys_[0]):min(dh - 1, ys_[-1] + 1), max(1, xs_[0]):min(dw - 1, xs_[-1] + 1)] = True
         dst, _px = feather_edge(dst, inner, float(fade_border))
     mb = array_bounds(dh, dw, dst_t)
-    tr = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
+    tr = gk.transformer("EPSG:3857", "EPSG:4326")
     w_, s_ = tr.transform(mb[0], mb[1])
     e_, n_ = tr.transform(mb[2], mb[3])
     data = png_palette_bytes(dst, colors) if colors else png_bytes(dst)
@@ -898,15 +925,13 @@ def pole_cap(rgba: np.ndarray, transform, crs) -> str | None:
     """5.25.17 (run 24, item 71): the part of a picture round a pole that Web Mercator cannot hold, as a square PNG (a data URI) whose middle is the
     pole and whose distance from it is the degrees of latitude; x is the sine of the longitude and y (down) its cosine, the same for both poles.
     On the globe an elevation of Antarctica had a white disc 1,100 km across at the pole. None away from a pole or where the picture is empty there."""
-    import seam
-    if not seam.polar_view(crs):
+    pole = gk.polar(crs)
+    if not pole:
         return None
-    from pyproj import CRS, Transformer
-    pole = 1.0 if float(CRS.from_user_input(crs).to_dict().get("lat_0", 0) or 0) > 0 else -1.0
     k = (np.arange(POLE_CAP_PX) + 0.5) / POLE_CAP_PX * 2 - 1
     u, v = np.meshgrid(k, k)
     lon, lat = np.degrees(np.arctan2(u, v)), pole * (90.0 - np.hypot(u, v) * POLE_CAP_DEG)
-    x, y = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(lon, lat)
+    x, y = gk.transformer("EPSG:4326", crs).transform(lon, lat)
     inv = ~transform
     col, row = np.floor(inv.a * x + inv.b * y + inv.c).astype(int), np.floor(inv.d * x + inv.e * y + inv.f).astype(int)
     ok = (row >= 0) & (row < rgba.shape[1]) & (col >= 0) & (col < rgba.shape[2])
@@ -954,9 +979,8 @@ def file_limits(path, display_crs: str, win) -> tuple | None:
     if not info or not info.get("crs"):
         return None
     try:
-        from pyproj import Transformer
         bx0, by0, bx1, by1 = info["bounds"]
-        t = Transformer.from_crs(info["crs"], display_crs, always_xy=True)
+        t = gk.transformer(info["crs"], display_crs)
         n = 25
         xs, ys = np.linspace(bx0, bx1, n), np.linspace(by0, by1, n)
         lx, ly = t.transform(np.full(n, bx0), ys)
@@ -1102,9 +1126,8 @@ def fetched_for_box(plan, l, ext: dict) -> bool:
             return False
         b = [float(v) for v in ext.get("bbox")]
         info = _rio().open_info(l.raster["path"])
-        from pyproj import Transformer
         bx0, by0, bx1, by1 = info["bounds"]
-        t = Transformer.from_crs(info["crs"], "EPSG:4326", always_xy=True)
+        t = gk.transformer(info["crs"], "EPSG:4326")
         xs, ys = t.transform([bx0, bx1, bx0, bx1], [by0, by0, by1, by1])
         fb = (min(xs), min(ys), max(xs), max(ys))
         tol_x, tol_y = BOX_MATCH * max(b[2] - b[0], 1e-9), BOX_MATCH * max(b[3] - b[1], 1e-9)
@@ -1234,6 +1257,7 @@ def raster_layer(plan, l, win, shape) -> None:
         return service_layer(plan, l, win, shape)
     import classify as cf
     import legend as lg
+    import map_plan as mp
     rio = _rio()
     t = plan.tokens
     est = ((getattr(l, "entry", None) or {}).get("style") or {})
@@ -1252,18 +1276,26 @@ def raster_layer(plan, l, win, shape) -> None:
         # (the brightest towns darkest). raster.reverse: false keeps the light theme's direction.
         cfg["reverse"] = True
         plan.notes.append(f"layer '{l.id}': dark theme: the sequential ramp runs dark to light, so the highest values are the brightest")
+    if cfg["ramp"] == "hypsometric" and "sea" not in (l.spec.get("raster") or {}) and "sea" not in edef and not any(float(b) < 0 for b in cfg["classes"] or []):
+        import themes
+        eid = (getattr(l, "entry", None) or {}).get("id") or (l.spec.get("provenance") or {}).get("library_entry")
+        if themes.holds_sea_floor(eid) is False:         # its ground under sea level is ground, and its sea is no depth
+            cfg["sea"] = False
+            plan.notes.append(f"layer '{l.id}': {eid} is a model of the land, so nothing of it is drawn as sea (raster.sea: true draws it)")
     own = entry_classes(getattr(l, "entry", None)) if not variant or variant in (est.get("classes_for") or [variant]) else {}
     given = l.spec.get("raster") or {}
     if own and not given.get("ramp") and not given.get("classes"):       # 5.2.0: a classed library raster is drawn as its classes unless told otherwise
         cfg["ramp"] = "categorical"
         cfg["resampling"] = str(given.get("resampling") or "nearest")
     path, fetch_rec, fs = _source_path(plan, l, win, shape)
+    decisions.read_from(l, fetch_rec)
     plan.findings += [{**f, "layer": l.id} for f in fs]
     info = rio.open_info(path)
     # 5.25.11 (run 18, issue 54-10): classes of a continuous surface (slope from a 30 m DEM) read at twice the source's cells stood in stair
     # steps at print size; its values are read finer (bilinear), so the class edges follow the surface smoothly
     smooth_ = bool(given.get("classes")) and cfg["ramp"] != "categorical" and cfg["resampling"] == "bilinear"
-    shp = native_limited(shape, win, info, plan.crs, factor=CLASS_EDGE_FACTOR if smooth_ else 2.0)
+    part, shape = file_window(plan, info, win, shape)
+    shp = native_limited(shape, part, info, plan.crs, factor=CLASS_EDGE_FACTOR if smooth_ else 2.0)
     # 5.3.0: a colour picture (satellite or aerial imagery, a tinted relief) is drawn as it is: three bands as red, green and blue, no ramp and
     # no legend. Asked with raster: {rgb: true} (or [3, 2, 1]); taken for granted for imagery this build fetched and for an entry that says so.
     rgb = given.get("rgb", edef.get("rgb"))
@@ -1273,7 +1305,7 @@ def raster_layer(plan, l, win, shape) -> None:
     if rgb and not picture:
         raise RasterLayerError(f"layer '{l.id}': raster.rgb needs a file with three bands; {Path(path).name} has {info.get('bands')}")
     try:
-        g = rio.read_window(path, win, plan.crs, out_shape=shp, band=([int(b) for b in rgb] if isinstance(rgb, (list, tuple)) else [1, 2, 3]) if picture else cfg["band"],
+        g = rio.read_window(path, part, plan.crs, out_shape=shp, band=([int(b) for b in rgb] if isinstance(rgb, (list, tuple)) else [1, 2, 3]) if picture else cfg["band"],
                             resampling=str(given.get("resampling") or "bilinear") if picture else cfg["resampling"], nodata=cfg["nodata"])
     except rio.RasterError as ex:
         raise RasterLayerError(f"layer '{l.id}': {ex}", gc.EXIT_RUNTIME)
@@ -1283,7 +1315,7 @@ def raster_layer(plan, l, win, shape) -> None:
             sm = FIELD_SMOOTH_CELLS
         sm = FIELD_SMOOTH_CELLS if sm is True else (float(sm) if isinstance(sm, (int, float)) and not isinstance(sm, bool) else 0.0)
         if sm > 0:
-            g.array = smooth_field(g.array, sm * px_per_cell(shp, win, info, plan.crs))
+            g.array = smooth_field(g.array, sm * px_per_cell(shp, part, info, plan.crs))
             l.transformations.append(f"the values are smoothed over {sm:g} source cell(s) before classing (raster.smooth), so class edges "
                                      "follow the field and do not stair-step")
     pic = None
@@ -1295,7 +1327,7 @@ def raster_layer(plan, l, win, shape) -> None:
             # 5.24.2 (run 11, items 32.9 and 32.13): a mosaic with no nodata value (NAIP, 35 percent covered) filled its gaps with 0 in every
             # band, and they were drawn as blank rectangles; a cell 0 in all three bands is a gap, transparent, and the share drawn is said
             seen &= ~(px == 0).all(axis=0)
-        cover = float(seen.mean()) if seen.size else 0.0
+        cover = float(seen.mean()) * (part[2] - part[0]) * (part[3] - part[1]) / ((win[2] - win[0]) * (win[3] - win[1])) if seen.size else 0.0
         l.raster["coverage"] = round(cover, 3)
         if 0 < cover < 0.9:
             plan.findings.append({"id": "MAP-CART-040", "severity": "INFO", "layer": l.id,
@@ -1343,6 +1375,7 @@ def raster_layer(plan, l, win, shape) -> None:
         how = f"as a picture in {what}, as its publisher's values give it; nothing is coloured by the map"
     elif cfg["ramp"] == "hypsometric":                 # 5.15.0 (R7): land and sea, each arm stretched over its own classes
         breaks, labels, colors, how = hypsometric_classes(l, cfg, a, t, plan, None if cfg["sea"] is False else window_extremes(path, win, plan.crs, cfg["band"], cfg["nodata"]))
+        _told_apart(plan, l, cfg, colors, None)
         png, entries = rio.to_png(a, colors, classes=breaks, class_labels=labels, alpha=alpha, fmt=_fmt)
         items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"]} for e, col in zip(entries, colors)]
         l.legend_block = {"layer": l.id, "title": legend_title, "kind": "classes", "items": items, "note": (l.spec.get("legend") or {}).get("note"),
@@ -1352,11 +1385,12 @@ def raster_layer(plan, l, win, shape) -> None:
         if cfg.get("groups"):                             # 5.22.0 (run day 7, item 19): classes merged into the groups asked for, in the brand's colours
             import raster_groups as rgp
             try:
+                whole = a
                 a, glabels, gnotes = rgp.apply(a, cfg["groups"], own, cfg["labels"] if isinstance(cfg["labels"], dict) else None)
             except rgp.RasterGroupsError as ex:
                 raise RasterLayerError(f"layer '{l.id}': {ex}") from None
             plan.notes += [f"layer '{l.id}': {n_}" for n_ in gnotes]
-            own, cfg["labels"] = {}, glabels
+            own, cfg["labels"] = rgp.own_of(whole, a, glabels, cfg["groups"], own, t), glabels
         vals = np.unique(a.compressed())
         import map_look
         publisher = bool(own) and str(given.get("colors") or "publisher").lower() != "brand" and all(own.get(float(v), {}).get("color") for v in vals)
@@ -1379,6 +1413,7 @@ def raster_layer(plan, l, win, shape) -> None:
                                            "classes (a sequential ramp would rank names that have no order)")
             else:
                 colors = map_look.categorical_pick(t, len(vals))
+                colors = [own[float(v)]["color"] if own.get(float(v), {}).get("asked") else c for v, c in zip(vals, colors, strict=True)]
         breaks = [float(x + y) / 2 for x, y in zip(vals, vals[1:])]
         labels_map = {str(_num(k)): v["label"] for k, v in own.items()}
         labels_map.update({str(k): str(v) for k, v in (cfg["labels"] or {}).items()} if isinstance(cfg["labels"], dict) else {})
@@ -1390,7 +1425,8 @@ def raster_layer(plan, l, win, shape) -> None:
         items = [{"label": lab, "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"]} for lab, col in zip(labels, colors)]
         l.legend_block = {"layer": l.id, "title": legend_title, "kind": "categories", "items": items, "note": (l.spec.get("legend") or {}).get("note")}
         l.colors, l.palette_kind = colors, "categorical"
-        how = (f"{len(vals)} classes in the publisher's own colours (the library entry's legend)" if publisher
+        how = (f"{len(vals)} groups, each in the colour it asks for or in its largest class's own" if publisher and cfg.get("groups")
+               else f"{len(vals)} classes in the publisher's own colours (the library entry's legend)" if publisher
                else f"{len(vals)} categories in the brand's categorical colours")
     elif cfg["classes"]:
         breaks, ends = fixed_or_edges(cfg, a)
@@ -1410,7 +1446,7 @@ def raster_layer(plan, l, win, shape) -> None:
         import map_plan as _mpw
         import map_look as _ml
         field_ = pk == "diverging" and temperature_ramp(plan, l, cfg, t) is not None
-        colors, moved_ = (apart_from_water(colors, t, _ml.FIELD_WATER_MIN_DE if field_ else WATER_MIN_DE)
+        colors, moved_ = (_ml.water_apart(colors, t.get("water"), t.get("label"), _ml.FIELD_WATER_MIN_DE if field_ else _ml.WATER_MIN_DE)
                           if _mpw.water_near_box(plan, g.bounds, plan.crs) else (colors, []))
         if moved_:
             plan.notes.append(f"layer '{l.id}': the class{'es' if len(moved_) > 1 else ''} {', '.join(moved_)} came out in the water's colour, so "
@@ -1428,15 +1464,7 @@ def raster_layer(plan, l, win, shape) -> None:
         if getattr(plan, "look", "classic") != "classic" and pk == "sequential":        # 0.20.0: value by alpha, class by class
             import map_look
             cal = map_look.class_alphas(len(breaks) + 1)
-            # 5.25.11 (run 18, issue 54-4): the faded first classes over the land, at 80 percent over relief, drew slope classes 2 and 3 as one
-            # purple; when the classes as drawn stand closer than RASTER_CLASS_MIN_DL, the fade is dropped, then the layer is drawn opaque
-            ground = t.get("land") or t["background"]
-            if cal and drawn_min_step(colors, cal, cfg["opacity"], ground) < RASTER_CLASS_MIN_DL:
-                cal = None
-                plan.notes.append(f"layer '{l.id}': the lower classes are not faded: faded, two classes read as one colour")
-                if drawn_min_step(colors, None, cfg["opacity"], ground) < RASTER_CLASS_MIN_DL and cfg["opacity"] < 1 and cfg.get("opacity_auto"):
-                    cfg["opacity"] = 1.0
-                    plan.notes.append(f"layer '{l.id}': drawn opaque: see-through, two classes read as one colour over the land")
+            cal = _told_apart(plan, l, cfg, colors, cal)
             png = _scale_alpha(png, np.asarray(cal)[np.digitize(np.ma.filled(a, np.nan), breaks)] if cal else None)
         items = [{"label": e["label"], "fill": col, "stroke": t["legend_frame"], "opacity": cfg["opacity"] * (cal[i] if cal else 1.0)}
                  for i, (e, col) in enumerate(zip(entries, colors))]   # the token, not the LUT's rounding
@@ -1447,23 +1475,26 @@ def raster_layer(plan, l, win, shape) -> None:
     else:
         pk = cfg["ramp"]
         ramp = list(t["diverging_ramp" if pk == "diverging" else "sequential_ramp"])
-        import page_frame
         import raster_groups as rgp
-        if pk == "sequential" and not cfg.get("ramp_asked") and page_frame.on() and rgp.shares_ramp_with_choropleth(plan, l):
-            # 5.22.0 (run day 7, item 19): on a page a raster and a choropleth on the one sequential ramp read as one layer (Lagos Island's
-            # HRSL beside its wards); the raster takes the brand's other hue (the far arm of its diverging ramp)
+        if pk == "sequential" and not cfg.get("ramp_asked") and rgp.shares_ramp_with_choropleth(plan, l):
+            # a raster and classed areas on the one sequential ramp read as one layer (people beside wards or buildings); the raster takes
+            # the brand's other hue (the far arm of its diverging ramp), on every output
             other = rgp.other_hue_ramp(t)
             if other:
                 ramp = other
                 plan.notes.append(f"layer '{l.id}': drawn on the brand's other hue (its diverging ramp's far arm), so it does not read as the "
-                                  "choropleth on the sequential ramp beside it (raster.ramp: sequential keeps the sequential ramp)")
-        if pk == "sequential" and cfg["from_land"]:
+                                  "classed areas on the sequential ramp beside it (raster.ramp: sequential keeps the sequential ramp)")
+        holes = pk == "sequential" and rgp.speckled(a)
+        if holes:                                         # an empty cell shows the land, so the lowest value is a colour seen on the land
+            ramp = rgp.off_the_land(ramp, t["land"])
+            plan.notes.append(f"layer '{l.id}': its cells lie among empty ones, so the ramp starts at a colour that shows on the land and does not fade")
+        elif pk == "sequential" and cfg["from_land"]:
             ramp = [t["land"]] + ramp                     # a continuous surface starts at the land colour, so its low values fade into the ground
         if cfg["reverse"] or (pk == "diverging" and warm_high_reversed(plan, l, cfg, t)):
             ramp = ramp[::-1]
         vmin, vmax = cfg["vmin"], cfg["vmax"]
         data = a.compressed()
-        stretch = rgp.stretch_for(cfg, data, pk, page_frame.on())
+        stretch = rgp.stretch_for(cfg, data, pk, getattr(plan, "look", "classic"))
         fmt_ = _fmt
         if stretch == "log":                              # 5.22.0 (run day 7, item 19): a skewed count stretched on its logarithm
             a, data, fmt_ = rgp.log_values(a), rgp.log_values(data), rgp.log_fmt(_fmt)
@@ -1479,11 +1510,12 @@ def raster_layer(plan, l, win, shape) -> None:
                 r = nice_round(r, "up")
                 lo, hi = mid - r, mid + r
         else:
+            nice = (lambda v, how: rgp.on_values(v, nice_round, how)) if stretch == "log" else nice_round
             if cfg["vmin"] is None:
                 # 5.24.2 (run 10, item 30.13): ground a hair below zero (a DEM's -0.77 m at the shore) starts the ramp at 0, not at "-0.77"
-                lo = 0.0 if abs(lo) < 0.02 * max(hi - lo, 1e-9) and (lo >= 0 or data.min() > -0.05 * max(hi, 1e-9)) else nice_round(lo, "down")
+                lo = 0.0 if abs(lo) < 0.02 * max(hi - lo, 1e-9) and (lo >= 0 or data.min() > -0.05 * max(hi, 1e-9)) else nice(lo, "down")
             if cfg["vmax"] is None:
-                hi = nice_round(hi, "nearest")
+                hi = nice(hi, "nearest")
             if hi <= lo:
                 hi = lo + 1.0
         mid_ = mid if pk == "diverging" else None
@@ -1498,7 +1530,11 @@ def raster_layer(plan, l, win, shape) -> None:
                 e["label"] = fmt_(e["value"])
         else:
             png, entries = rio.to_png(a, ramp, vmin=lo, vmax=hi, alpha=alpha, fmt=fmt_)
-        vba = getattr(plan, "look", "classic") != "classic" and pk == "sequential" and not cfg["reverse"]
+            if stretch == "log" and len(entries) == 5:
+                at = rgp.on_values((lo + hi) / 2, lambda v, _how: float(f"{v:.1g}"), "nearest")      # the middle label where a round number falls
+                if lo < at < hi:
+                    entries[2].update(value=at, label=fmt_(at), _pos=(at - lo) / (hi - lo))
+        vba = getattr(plan, "look", "classic") != "classic" and pk == "sequential" and not cfg["reverse"] and not holes
         if vba:                                       # 0.20.0: value by alpha: the low end lets the ground show, the high values stand out
             import map_look
             png = _scale_alpha(png, map_look.surface_alpha((np.ma.filled(a, np.nan) - lo) / ((hi - lo) or 1.0)))
@@ -1524,8 +1560,7 @@ def raster_layer(plan, l, win, shape) -> None:
     if soft is not rgba:
         rgba, png = soft, png_bytes(soft)
     over = str((l.spec or {}).get("_over") or "")
-    import page_frame as _pf
-    own_land = drawn_land(plan) if not over and cfg["sea"] is False and not _pf.on() else None
+    own_land = drawn_land(plan) if not over and cfg["sea"] is False else None
     if own_land is not None:                               # 5.25.15 (run 22, item 64): a land model's tide flats and square tile ends lay over the sea
         over = "land"
     if over in ("sea", "land"):
@@ -1546,7 +1581,15 @@ def raster_layer(plan, l, win, shape) -> None:
     src_res = info["res"]
     l.transformations.append(f"band {cfg['band']} of {Path(path).name} ({info['crs']}, cells of {src_res[0]:g} x {src_res[1]:g} units) read through a warped window in "
                              f"{plan.crs} at {rgba.shape[2]} x {rgba.shape[1]} px ({cfg['resampling']}); coloured {how}; nodata transparent")
-    l.src_file, l.src_sha256 = Path(path).name, _sha(path)
+    fetch_record.mark(l, [Path(path)])
+    l.crs_original = mp.crs_label(info["crs"]) or "unknown"                 # the grid that was read, not the frame it was asked for in
+    thin = {"every": int(fetch_rec.get("factor") or 1)} if fetch_rec else fetch_record.thinned(path)
+    if thin and thin["every"] > 1:
+        import terrain
+        said = (f"the source's cells were thinned when it was read: one in {thin['every']} each way is kept, so a cell here is about "
+                f"{terrain.dem_resolution_m(path):,.0f} m, not the source's own size; a smaller window reads finer")
+        l.transformations.append(said)
+        plan.notes.append(f"layer '{l.id}': {said}")
     rec = {"path": Path(path).name, "sha256": l.src_sha256, "band": cfg["band"], "resampling": cfg["resampling"], "window": [round(v, 3) for v in g.bounds],
            "window_crs": plan.crs, "pixels": [int(rgba.shape[2]), int(rgba.shape[1])], "source_crs": info["crs"], "source_res": src_res, "nodata": info.get("nodata"),
            "colouring": how, "opacity": cfg["opacity"]}
@@ -1680,12 +1723,26 @@ def _dem_cached(wgs, res, src, only: bool | str = False):
     cands = ([("mosaic", tf.mosaic_key([s for s, _ in plan_], wgs, res))] if len(plan_) > 1 or only == "polar" else []) + \
             [(s, tf.cache_key(s, wgs, res)) for s, _ in plan_]
     for s, key in cands:
-        out = tf.cache_root(gc.workdir()) / s / f"{key}.tif"
-        if out.is_file() and out.with_suffix(".json").is_file():
+        out = tf.kept_grid(tf.cache_root(gc.workdir()), s, key)
+        if out:
             rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
             rec["cached"], rec["requests"] = True, []
-            return {"ok": True, "findings": [], "path": str(out), "record": rec}
-    return None
+            return tf.said_as_served({"ok": True, "findings": [], "path": str(out), "record": rec}, src)
+    # a file read for the same window, or a wider one, from the same sources at nearly this resolution or up to twice as fine serves too: a sheet a
+    # millimetre narrower asked for an elevation model of its own, and an offline build stopped
+    want, near = gk.Bounds.parse(wgs), []
+    for folder, names in ([("mosaic", [s for s, _ in plan_])] if len(cands) > len(plan_) else []) + [(s, [s]) for s, _ in plan_]:
+        for j in sorted((tf.cache_root(gc.workdir()) / folder).glob("*.json")):
+            rec = json.loads(j.read_text(encoding="utf-8"))
+            req = rec.get("request") or {}
+            if (req.get("sources") or [req.get("source")]) == names and req.get("bbox_wgs84") and 0.5 <= float(req.get("res_m") or 0) / res <= 1.1 \
+                    and gk.Bounds.parse(req["bbox_wgs84"]).covers(want) and j.with_suffix(".tif").is_file():
+                near.append((abs(float(req["res_m"]) / res - 1), str(j.with_suffix(".tif")), rec))
+    if near:
+        _off, path, rec = min(near, key=lambda n: n[:2])
+        return tf.said_as_served({"ok": True, "findings": [], "path": path, "record": {**rec, "cached": True, "requests": []}}, src)
+    kept = tf.kept_wider([s for s, _ in plan_], wgs, "offline")
+    return kept and tf.said_as_served(kept, src)
 
 
 def dem_from_config(plan, win, shape, cfg: dict, explicit: bool) -> tuple[dict | None, list[dict]]:
@@ -1832,10 +1889,16 @@ def drawn_land(plan):
                 return None
         except Exception:  # noqa: BLE001 - no scale: the ground stays as it was
             return None
-    geoms = [geom for b in getattr(plan, "basemap", []) or [] if b.get("kind") == "land" and b.get("gdf") is not None and len(b["gdf"])
-             for geom in b["gdf"].to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
-    import shapely
-    return shapely.union_all(geoms) if geoms else None
+    land = gk.land_of(getattr(plan, "basemap", None), plan.crs)
+    if land is None:
+        return None
+    import page_frame
+    if page_frame.on():                                    # a page shows more than the sheet's box: past it the land is the bundled one
+        import shapely
+        box = tuple(float(v) for v in mp.plan_visible_pad(plan))
+        rest = mp.land_shape(plan, page_frame.widen_window(box, plan.crs), plan.crs)
+        land = land if rest is None else shapely.union_all([land, shapely.difference(rest, shapely.box(*box))])
+    return land
 
 
 def water_mask(plan, dem, g):
@@ -1847,7 +1910,7 @@ def water_mask(plan, dem, g):
         polys = [b["gdf"] for b in getattr(plan, "basemap", []) or [] if b.get("kind") in ("ocean", "lake", "lakes", "water") and b.get("gdf") is not None]
         if polys:
             from rasterio.features import geometry_mask
-            geoms = [geom for gd in polys for geom in gd.to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
+            geoms = [geom for gd in polys for geom in gk.project(gd, plan.crs).geometry if geom is not None and not geom.is_empty]
             if geoms:
                 mask |= ~geometry_mask(geoms, out_shape=arr.shape, transform=g.transform)
         base = getattr(plan, "basemap", []) or []
@@ -1856,7 +1919,7 @@ def water_mask(plan, dem, g):
             # 5.25.15 (run 22, item 64): a ground drawn as land on a sea-coloured sheet (the OSM land polygons) has no ocean layer, so the sea
             # floor of the DEM was shaded all round Great Britain; outside the land is water there
             from rasterio.features import geometry_mask
-            geoms = [geom for gd in land for geom in gd.to_crs(plan.crs).geometry if geom is not None and not geom.is_empty]
+            geoms = [geom for gd in land for geom in gk.project(gd, plan.crs).geometry if geom is not None and not geom.is_empty]
             if geoms:
                 mask |= geometry_mask(geoms, out_shape=arr.shape, transform=g.transform)
         flat = np.zeros(arr.shape, dtype=bool)
@@ -1878,9 +1941,11 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
     rio = _rio()
     sun = sun or sun_config(None)
     max_px = sun["max_px"] if sun.get("max_px_given") else sheet_cap(plan, sun["max_px"])
-    target = window_shape(plan, win, max_px) if shape is None else _cap(shape, max_px)
-    native = native_limited(target, win, rio.open_info(dem_path), plan.crs, factor=1.0)
-    g = rio.read_window(dem_path, win, plan.crs, out_shape=native, resampling="bilinear")      # shaded on the DEM's own cells: no interpolation facets
+    info = rio.open_info(dem_path)
+    part, shape = file_window(plan, info, win, shape)
+    target = window_shape(plan, part, max_px) if shape is None else _cap(shape, max_px)
+    native = native_limited(target, part, info, plan.crs, factor=1.0)
+    g = rio.read_window(dem_path, part, plan.crs, out_shape=native, resampling="bilinear")      # shaded on the DEM's own cells: no interpolation facets
     dem = np.ma.masked_invalid(np.ma.asarray(g.array, dtype=float))
     dem = np.ma.masked_where(np.ma.filled(dem, np.nan) <= tf.NODATA + 1, dem)
     if dem.count() == 0:
@@ -2060,13 +2125,10 @@ def insert_relief(plan, item: dict) -> None:
 
 
 def relief_missing(plan, reason: str, layer: str | None = None) -> None:
-    """2.4.0 (T-06): relief the spec asked for and the map does not draw is loud: one line in the build's summary (plan.degraded), the trace's
+    """2.4.0 (T-06): relief the spec asked for and the map does not draw is loud: one line in the build's summary (plan.decisions), the trace's
     `degraded` status, and MAP-TER-008 WARN, ordered first among the warnings."""
-    import re as _re
-    short = _re.sub(r"\s+", " ", str(reason)).strip()[:200]
-    item = f"relief missing: {short}"
-    if item not in plan.degraded:
-        plan.degraded.append(item)
+    short = gc.cut(reason, 240)
+    if decisions.missing(plan, "relief", short, layer=layer):
         f = finding("MAP-TER-008", "INFO" if offline() else "WARN", "relief was asked for and is not on this map: " + short
                     + ". The build exits 0; say so with the map, or fix the source and build again", layer=layer)
         f["degraded"] = True
@@ -2101,6 +2163,7 @@ def hillshade_layer(plan, l, win, shape) -> None:
                 relief_missing(plan, why or "the DEM could not be fetched", l.id)
                 return
             plan.findings += [{**f, "layer": l.id} for f in r.get("findings") or []]
+        decisions.read_from(l, r["record"])
         item = relief_item(plan, r["path"], r["record"], win, None, opacity=opacity, z=z, layer_id=l.id, entry=l.entry, title=l.title, sun=sun_config(hs))
     except Exception as ex:  # noqa: BLE001 - a relief never blocks a map
         import ogc_http as oh
@@ -2129,23 +2192,23 @@ def terrain_context(plan, win, shape, why: str, explicit: bool, tier: str) -> No
     plan.findings += fs
     if r is None:
         why_not = "; ".join(f["message"] for f in fs) or "no DEM"
-        plan.notes.append(f"terrain ({why}): not drawn: {why_not[:300]}")
+        plan.notes.append(f"terrain ({why}): not drawn: {gc.cut(why_not, 300)}")
         if explicit:
             relief_missing(plan, why_not)
         return
     z = exaggeration(cfg["exaggeration"], tier)
     try:
-        entry = _dem_entry(r["record"])
+        entry = decisions.served_entry(r["record"])
         tent = (plan.spec.get("terrain") or {}).get("entry")
         if entry is None and tent:                        # 5.5.0: a file the job fetched from the library is credited to that entry
-            entry = _dem_entry({"entry": str(tent) if str(tent).startswith("ref.") else f"ref.{tent}"})
+            entry = decisions.served_entry({"entry": str(tent) if str(tent).startswith("ref.") else f"ref.{tent}"})
         op = relief_opacity_auto(plan) if cfg.get("opacity_auto") else cfg["opacity"]
         cfg = {**cfg, "opacity": op}
         item = relief_item(plan, r["path"], r["record"], win, None, opacity=op, z=z, layer_id="terrain", entry=entry, title="Relief",
                            sun={**sun_config(cfg.get("sun")), "bathymetry": cfg.get("bathymetry", False)})
         tprov = (plan.spec.get("terrain") or {}).get("provenance") or (job_provenance(r) if entry is None else None)
-        if tprov:                                         # 1.2.0: a DEM file under terrain: is credited from its provenance
-            apply_dem_provenance(item, tprov)             # 5.15.0 (R2): or from the job record of the step that wrote it
+        if tprov and not r["record"].get("fallback_from"):      # the person's own file is credited from the words the map gives it, or the step that wrote it
+            apply_dem_provenance(item, tprov)
     except Exception as ex:  # noqa: BLE001
         import ogc_http as oh
         plan.findings.append(finding("MAP-TER-004", "WARN" if explicit else "INFO", f"the relief could not be drawn ({oh.untrusted(ex, 200)}); the map was built without it"))
@@ -2166,17 +2229,6 @@ def terrain_context(plan, win, shape, why: str, explicit: bool, tier: str) -> No
             return
         if cl is not None:
             plan.layers.append(cl)
-
-
-def _dem_entry(rec: dict) -> dict | None:
-    import map_plan as mp
-    eid = rec.get("entry")
-    if not eid:
-        return None
-    try:
-        return mp.library_entry(eid)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 # --------------------------------------------------------------------------------------------------------------- contours
@@ -2251,10 +2303,11 @@ def make_contours(plan, lid: str, dem_path: str, rec: dict, win, shape, ccfg: di
     l.symbol = {"index_stroke": t.get("contour_index_ink") or nr[-1], "index_w_mm": cmm[1], "labels": bool(ccfg.get("labels", True)), "interval": interval, "index_every": every}
     l.crs_original = str(rec.get("crs") or "unknown")
     l.rows_loaded = int(len(lines))
-    l.src_file, l.src_sha256 = Path(dem_path).name, rec.get("sha256") or _sha(dem_path)
+    fetch_record.mark(l, [Path(dem_path)])
     l.bbox = [round(v, 5) for v in window_wgs84(plan, win)]
     l.transformations.append(f"contours every {interval:g} m (index every {every * interval:g} m) traced with contourpy through the DEM read for the map window at "
                              f"{cshape[1]} x {cshape[0]} px in {plan.crs}; {len(lines)} line(s) from {lo:,.0f} to {hi:,.0f} m; never in the legend or the extent")
+    decisions.read_from(l, rec)
     l.provenance = mp.layer_provenance(l)
     if not entry:
         l.provenance.setdefault("source", rec.get("source") == "user" and f"DEM supplied ({Path(dem_path).name})" or "DEM")
@@ -2264,7 +2317,7 @@ def make_contours(plan, lid: str, dem_path: str, rec: dict, win, shape, ccfg: di
     if rec.get("attribution"):
         l.provenance.setdefault("attribution", rec["attribution"])
     l.provenance["contours"] = {"interval_m": interval, "index_every": every, "lines": int(len(lines)), "min_m": lo, "max_m": hi}
-    l.raster = {"src": "contour", "interval": interval}
+    l.raster = {**(l.raster or {}), "src": "contour", "interval": interval}
     plan.notes.append(f"contours every {interval:g} m (index lines every {every * interval:g} m), {len(lines)} line(s)")
     return l
 
@@ -2369,10 +2422,9 @@ def _today() -> str:
 
 def fetch_service_picture(plan, l, src, proto, url, layers, req_crs, win, shape):
     """The tiles requested, placed and warped into the display grid. -> (RGBA bands x rows x cols, record)."""
-    from pyproj import Transformer
     from rasterio.warp import reproject, Resampling
     rio = _rio()
-    tr = Transformer.from_crs(plan.crs, req_crs, always_xy=True)
+    tr = gk.transformer(plan.crs, req_crs)
     xs = np.linspace(win[0], win[2], 21)
     ys = np.linspace(win[1], win[3], 21)
     X, Y = np.meshgrid(xs, ys)
@@ -2527,7 +2579,6 @@ EXTREMES_MAX_CELLS = 60_000_000      # 5.25.16: a window of more source cells th
 def window_extremes(path, win, crs, band=1, nodata=None) -> tuple[float, float] | None:
     """(lowest, highest) of the source's own cells inside the map window, None when they cannot be read or are too many."""
     import rasterio
-    from pyproj import Transformer
     from rasterio.warp import transform_bounds
     from rasterio.windows import Window, from_bounds
     try:
@@ -2541,7 +2592,7 @@ def window_extremes(path, win, crs, band=1, nodata=None) -> tuple[float, float] 
             a = np.ma.masked_invalid(src.read(int(band or 1), window=w, masked=True).astype("float32"))
             if nodata is not None:
                 a = np.ma.masked_equal(a, float(nodata))
-            tr = Transformer.from_crs(src.crs, crs, always_xy=True)
+            tr = gk.transformer(src.crs, crs)
             tf = src.window_transform(w)
         out = []
         for low in (True, False):                         # the box read is wider than a turned window: the extreme must lie in the window itself
@@ -2566,7 +2617,7 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
     """5.15.0 (R7): (breaks, labels, colours, how) for raster.ramp: hypsometric. The midpoint (default 0, sea level) splits the classes into
     the sea's and the land's; each arm takes the brand's anchor (map_look.hypsometric) over its own classes. Given classes must have the
     midpoint as an edge. With none, HYPSO_SEA_CLASSES and HYPSO_LAND_CLASSES are cut at nice values, the shelf's 200 m kept as the first
-    sea break, and the end classes are closed at the data's own extremes ("3,000 to 5,132 m deep", not "3,000 m deep or more")."""
+    sea break; an end class is closed at the data's own extreme only where that reads beside the breaks (`_data_ends`)."""
     import map_look
     mid = float(cfg["midpoint"]) if cfg["midpoint"] is not None else 0.0
     data = np.ma.compressed(a)
@@ -2586,7 +2637,7 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
                                    f"give {_fmt(mid)} as one of raster.classes")
         lab = list(cfg["labels"]) if isinstance(cfg["labels"], list) and len(cfg["labels"]) == len(breaks) + 1 else None
         if lab is None:
-            lab = [_depth_words(x, mid, str(cfg.get("unit") or "m")) for x in _edge_labels(breaks, lo, hi, _fmt)]
+            lab = [_depth_words(x, mid, str(cfg.get("unit") or "m")) for x in _edge_labels(breaks, *_data_ends(breaks, lo, hi), _fmt)]
             if dry and breaks:
                 lab = _dry_ends(lab, breaks, str(cfg.get("unit") or "m"))
     else:
@@ -2598,7 +2649,7 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
         if hi > mid:
             land = [mid + v for v in _nice_steps(0.0, hi - mid, HYPSO_LAND_CLASSES)]
         breaks = sorted(set(sea + ([mid] if lo < mid < hi else []) + land))
-        lab = _edge_labels(breaks, lo, hi, _fmt)          # closed at the data's own ends
+        lab = _edge_labels(breaks, *_data_ends(breaks, lo, hi), _fmt)
         unit = str(cfg.get("unit") or "m")
         lab = [_depth_words(x, mid, unit) for x in lab]
         if dry and breaks:
@@ -2612,8 +2663,8 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
         # colour, louder than the trenches; land that is only the ground takes the ramp's palest tint (small islands keep the strong one)
         arm = map_look.hypsometric(sa, la, n_sea, 4, map_look.ground_kind(t))
         colors = arm[:n_sea] + [arm[n_sea]]
-    if n_land == 1 and n_sea and not isinstance(cfg.get("labels"), list) and _re_range(lab[-1]):
-        lab[-1] = f"Land, {lab[-1]}"                       # 5.25.16: "0 to 793 m" under six classes of depth did not say it was land
+    if n_land == 1 and n_sea and not isinstance(cfg.get("labels"), list):
+        lab[-1] = f"Land, {lab[-1]}" if _re_range(lab[-1]) else "Land"                       # 5.25.16: "0 to 793 m" under six classes of depth did not say it was land
     if cfg["reverse"]:
         colors = colors[::-1]
     how = (f"{len(breaks) + 1} land-and-sea classes split at {_fmt(mid)} ({n_sea} sea, {n_land} land), each arm stretched over its own "
@@ -2636,6 +2687,13 @@ def _depth_words(label: str, mid: float, unit: str) -> str:
     """'-5,132 to -3,000' reads '3,000 to 5,132 m deep'; '0 to 500' reads '0 to 500 m' (a label the build wrote, not one the person gave)."""
     import re as _re
     m = _re.match(r"^(-?[\d,.]+) to (-?[\d,.]+)$", label)
+    end = _re.match(r"^(?:below (-?[\d,.]+)|(-?[\d,.]+) and above)$", label)
+    if end:
+        v = float((end[1] or end[2]).replace(",", ""))
+        depth = f"{_fmt(abs(v - mid))} {unit} deep"
+        if end[1]:
+            return f"{depth} and more" if v < mid else f"Below {_fmt(v)} {unit}"
+        return f"Under {depth}" if v < mid else f"{_fmt(v)} {unit} and higher"
     if not m:
         return label
     a_, b_ = (float(x.replace(",", "")) for x in m.groups())
@@ -2658,6 +2716,13 @@ def class_edges(classes, a) -> tuple[list[float], tuple[bool, bool]]:
     if not inner:                                         # every value given is an end: keep them as breaks
         return b, (False, False)
     return inner, (lead, trail)
+
+
+def _data_ends(breaks: list[float], lo: float, hi: float) -> tuple:
+    """The data's own extremes as class ends; None for one that reads as a stray figure beside the breaks (classify.ragged_end): it is the
+    drawn window's, and another box or grid has another."""
+    import classify as cf
+    return tuple(None if cf.ragged_end(float(_fmt(v).replace(",", "")), breaks, 4) else v for v in (lo, hi))
 
 
 def _edge_labels(breaks: list[float], lo, hi, fmt) -> list[str]:

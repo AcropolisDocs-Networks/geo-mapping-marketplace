@@ -42,6 +42,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import raster_io as rio  # noqa: E402
+import geom as gk  # noqa: E402
 
 R_EARTH_M = 6_371_000.0
 K_DEFAULT = 4.0 / 3.0
@@ -171,8 +172,9 @@ def _required_height(d, z, D, h_b, k_factor, freq_ghz, want_ratio: float, h_min:
 
 
 def line_of_sight(dem_path, a_lonlat, b_lonlat, h_a_m: float = 0.0, h_b_m: float = 0.0, k_factor: float = K_DEFAULT, freq_ghz: float | None = None,
-                  samples: int | None = None) -> dict:
-    """Is the path from A (antenna h_a above ground) to B (h_b) clear of the terrain? -> verdict with the worst point, the required height at A,
+                  samples: int | None = None, rec: dict | None = None) -> dict:
+    """Is the path from A (antenna h_a above ground) to B (h_b) clear of the terrain? `rec` is the record of the heights (terrain_fetch), which
+    says whether buildings and trees are in them. -> verdict with the worst point, the required height at A,
     and the Fresnel figures when a frequency is given. Sampling is one point per DEM cell along the path (at least 50, at most 5,000)."""
     a, b = _lonlat(a_lonlat, "a"), _lonlat(b_lonlat, "b")
     res = dem_resolution_m(dem_path)
@@ -209,8 +211,10 @@ def line_of_sight(dem_path, a_lonlat, b_lonlat, h_a_m: float = 0.0, h_b_m: float
                     "fresnel_f1_mid_m": fresnel_radius_m(D / 2.0, D / 2.0, freq_ghz),
                     "required_h_a_fresnel_m": _required_height(d, z, D, h_b_m, k_factor, freq_ghz, FRESNEL_CLEARANCE, h_a_m)})
     out["profile"] = [(float(x), float(y), float(c)) for x, y, c in zip(d, z, e["clear"], strict=True)]
-    out["caveat"] = ("bare-earth DEM: buildings, trees and other clutter are not in it, so a clear verdict is optimistic; "
-                     f"the DEM is about {res:.0f} m per cell, so a ridge narrower than that can be missed")
+    from terrain_fetch import clutter
+    said, out["ground"] = clutter(rec, "a clear verdict is optimistic")
+    out["clutter"] = said
+    out["caveat"] = f"{said}; the DEM is about {res:.0f} m per cell, so a ridge narrower than that can be missed"
     return out
 
 
@@ -230,7 +234,7 @@ def verdict_line(r: dict) -> str:
             s += f"; Fresnel NOT ok at {r['freq_ghz']:g} GHz (the path itself is obstructed; F1 is {r['fresnel_f1_worst_m']:.1f} m at the worst point)"
         if r.get("required_h_a_fresnel_m") is not None and not r["fresnel_ok"]:
             s += f"; {r['required_h_a_fresnel_m']:.1f} m at A gives 60%"
-    return s + ". Bare earth only: clutter is not modelled."
+    return f"{s}. {r['clutter']}."
 
 
 def los_matrix(dem_path, sites, links, heights=None, *, id_field: str | None = None, k_factor: float = K_DEFAULT, freq_ghz: float | None = None,
@@ -240,7 +244,7 @@ def los_matrix(dem_path, sites, links, heights=None, *, id_field: str | None = N
     required_h_a_m."""
     import geopandas as gpd
     from shapely.geometry import LineString
-    s = sites.to_crs(WGS84) if sites.crs and str(sites.crs) != WGS84 else sites
+    s = gk.measure(sites, WGS84) if sites.crs and str(sites.crs) != WGS84 else sites
     if s.crs is None:
         raise TerrainError("the sites layer has no CRS")
     idf = id_field or next((c for c in s.columns if c.lower() in ("site_id", "id", "site", "name")), None)
@@ -289,7 +293,6 @@ def viewshed(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0
     import geopandas as gpd
     from shapely.geometry import Polygon, Point
     from shapely.ops import unary_union
-    from pyproj import Transformer
     lon, lat = _lonlat(point_lonlat, "point")
     if radius_m <= 0:
         raise TerrainError("radius must be positive")
@@ -343,7 +346,7 @@ def viewshed(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5000.0
                 j += 1
     geom = unary_union(sectors).buffer(cell * 0.5).buffer(-cell * 0.5) if sectors else Polygon()
     geom = geom.intersection(Point(0, 0).buffer(radius_m, 64))
-    tr = Transformer.from_crs(aeqd, WGS84, always_xy=True)
+    tr = gk.transformer(aeqd, WGS84)
     import shapely
     geom_ll = shapely.transform(geom, lambda c: np.column_stack(tr.transform(c[:, 0], c[:, 1])))
     share = float(vis_len / (n_rays * radius_m)) if n_rays else 0.0
@@ -367,7 +370,6 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
     with buildings in it (lidar.py surface) gives a view over roofs; one polygon per ray run did not scale to that (080 rays)."""
     import geopandas as gpd
     import shapely
-    from pyproj import Transformer
     from rasterio import features
     from shapely.geometry import shape
     lon, lat = _lonlat(point_lonlat, "point")
@@ -423,7 +425,7 @@ def viewshed_grid(dem_path, point_lonlat, h_m: float = 10.0, radius_m: float = 5
     total = int((~outside).sum())
     polys = [shape(geom) for geom, val in features.shapes(mask, mask=mask.astype(bool), transform=g.transform) if val == 1]
     geom = shapely.union_all(polys) if polys else shapely.Polygon()
-    tr = Transformer.from_crs(aeqd, WGS84, always_xy=True)
+    tr = gk.transformer(aeqd, WGS84)
     geom_ll = shapely.transform(geom, lambda c: np.column_stack(tr.transform(c[:, 0], c[:, 1])))
     mask_out = mask.copy()
     mask_out[outside] = 255
@@ -473,8 +475,7 @@ def _parse_bounds(s):
 def _dem_window(dem, bounds):
     info = rio.open_info(dem)
     if bounds:
-        from pyproj import Transformer
-        tr = Transformer.from_crs(WGS84, info["crs"], always_xy=True)
+        tr = gk.transformer(WGS84, info["crs"])
         xs, ys = tr.transform([bounds[0], bounds[2], bounds[0], bounds[2]], [bounds[1], bounds[1], bounds[3], bounds[3]])
         b = (min(xs), min(ys), max(xs), max(ys))
     else:
@@ -645,12 +646,6 @@ def main(argv=None) -> int:
     except rio.RasterError as e:
         print(str(e), file=sys.stderr)
         return gc.EXIT_RUNTIME
-    except BrokenPipeError:                 # 5.25.2 (run 15, trace F-7): the reader closed the pipe (| head); the files are already written
-        try:
-            sys.stdout.close()
-        except Exception:  # noqa: BLE001
-            pass
-        return gc.EXIT_OK
     except Exception as e:  # noqa: BLE001
         import ogc_http as oh
         if isinstance(e, oh.ServiceError):

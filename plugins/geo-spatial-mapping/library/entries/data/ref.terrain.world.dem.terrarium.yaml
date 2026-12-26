@@ -1,6 +1,6 @@
 id: ref.terrain.world.dem.terrarium
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: Terrain Tiles on AWS (Mapzen Terrarium), world elevation
 summary: 'World elevation as 256 px PNG tiles (Terrarium encoding, metres = R * 256 + G + B / 256 - 32768), zoom 0 to 15, from SRTM, 3DEP, EU-DEM, ArcticDEM, ETOPO1 and national sources; about 30 m per pixel at zoom 12 to 13 at mid latitudes. Attribution to the sources is required.'
@@ -28,6 +28,11 @@ avoid_when:
 pairs_with: [ref.terrain.us.dem.3dep, ref.boundary.world.country.ne110]
 distinct_from: [ref.terrain.us.dem.3dep]
 crs: EPSG:3857
+capability:
+  coverage: world
+  latitudes: [-85.0511, 85.0511]
+  resolution_m: 30
+  zoom: [0, 15]
 delivery:
   mode: fetch
   url_template: https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png
@@ -68,6 +73,9 @@ maintenance:
   - rev: 2
     date: '2026-11-09'
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): tiles in Web Mercator, which ends at 85.05 degrees.'
 attribution:
   corner: 'Elevation: Terrain Tiles on AWS (Mapzen Terrarium)'
   required_on_map: true

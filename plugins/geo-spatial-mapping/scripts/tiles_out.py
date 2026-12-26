@@ -59,6 +59,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import style_dict as sd  # noqa: E402
+import geom as gk  # noqa: E402
 
 WEB_MERCATOR = "EPSG:3857"
 MERC_LAT = 85.0511287798
@@ -127,9 +128,9 @@ def spacing(gdf3857, kind: str, sample: int = 20_000) -> float | None:
 
 def fit_zoom(gdf3857) -> int | None:
     """The zoom at which the layer's whole extent (its longer side) spans FIT_PX screen pixels; None for a single point."""
-    x0, y0, x1, y1 = gdf3857.total_bounds
+    x0, y0, x1, y1 = gk.box_of(gdf3857) or (0.0,) * 4
     ext = max(x1 - x0, y1 - y0)
-    if not math.isfinite(ext) or ext <= 0:
+    if ext <= 0:
         return None
     return max(0, int(math.floor(math.log2(PX0 * FIT_PX / ext))))
 
@@ -422,14 +423,14 @@ def _prepare(layers: dict, notes: list) -> dict:
             notes.append(f"layer '{name}': {len(gdf) - len(g)} feature(s) with no geometry are not in the tiles")
         if not len(g):
             raise TilesError(f"layer '{name}' has no features with geometry to tile")
-        w = g.to_crs("EPSG:4326")
-        x0, y0, x1, y1 = w.total_bounds
+        w = gk.measure(g, "EPSG:4326")
+        x0, y0, x1, y1 = gk.box_of(w)
         if y0 < -MERC_LAT or y1 > MERC_LAT:
             n0 = len(w)
             w = w.clip(box(-180, -MERC_LAT, 180, MERC_LAT))
             w = w[~w.geometry.is_empty]
             notes.append(f"layer '{name}' was cut to the Web Mercator limit (latitude {MERC_LAT:.4f}); {n0} features became {len(w)}")
-        g3 = w.to_crs(WEB_MERCATOR)
+        g3 = gk.measure(w, WEB_MERCATOR)
         out[safe] = (g3.reset_index(drop=True), sd.geometry_kind(g3), len(g3))
     return out
 

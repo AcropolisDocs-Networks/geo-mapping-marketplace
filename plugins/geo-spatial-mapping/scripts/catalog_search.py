@@ -235,13 +235,13 @@ def search_library(query: str, bbox=None, limit: int = 10, scope: str = "all") -
     out = []
     ents = rl.all_entries(scope)
     themed: set[str] = set()
-    try:                                    # 4.2.0: "cell towers" names a theme (library/themes.yaml), and every source of it is a hit
-        import themes as _th
-        tdoc = _th.load()
-        for name, _score in _th.find(query, tdoc)[:2]:
-            themed |= {str(e_["id"]) for e_ in _th.members(tdoc["themes"][name], [x for x in ents if str(x.get("id", "")).startswith("ref.")])}
-    except Exception:  # noqa: BLE001 - no themes file: the word search alone
-        themed = set()
+    # "cell towers" names a theme (library/themes.yaml), and every source of it is a hit
+    import resolve_needs
+    import themes as _th
+    tdoc = _th.load()
+    got = resolve_needs.need(query)
+    for name in [x["theme"] for x in ([got, *got["also"]] if got["sure"] else [])][:2]:
+        themed |= {str(e_["id"]) for e_ in _th.members(tdoc["themes"][name], [x for x in ents if str(x.get("id", "")).startswith("ref.")])}
     for e in ents:
         if e.get("status") in ("blocked", "retired"):
             continue
@@ -511,7 +511,7 @@ def search(query: str, sources=None, bbox=None, limit: int = 10, http=None, stac
         except (oh.ServiceError, catalogs.CatalogError, ValueError, KeyError, TypeError) as e:
             per[s] = {"count": 0, "error": oh.untrusted(str(e), 200), "rule": getattr(e, "rule", None)}
     if bb is not None:                                    # 5.4.1: results ranked by where they are, and the ones provably elsewhere left out
-        results, gone = by_place(results, bb, place_words(region, place), srcs)
+        results, gone = by_place(once(results), bb, place_words(region, place), srcs, lands_of(geo))
         for s, n in gone.items():
             per.setdefault(s, {"count": 0})["left_out_elsewhere"] = n
             per[s]["count"] = max(0, per[s].get("count", 0) - n)
@@ -545,9 +545,42 @@ def _area(b) -> float:
     return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
 
 
-def where_of(r: dict, bb, names: list[str]) -> str:
+def lands_of(geography: str | None) -> tuple[str, str]:
+    """(the country, the first-level area) of a library geography term (us-az, fr), "" where it names none (europe, world)."""
+    import resolve_places
+    code = str(geography or "").upper()
+    known = resolve_places.gazetteer().by_code
+    cc = code.split("-")[0] if code.split("-")[0] in known else resolve_places.country_of(code) if len(code) == 2 else ""
+    return cc or "", code if "-" in code and code in known else ""
+
+
+def names_elsewhere(r: dict, land: tuple[str, str]) -> bool:
+    """Whether a find names only places outside the map's country, or outside its state: in its title, or in the name of the town, county or state
+    that publishes it (a country's own agency may well publish the world's data)."""
+    import resolve_places
+    cc, a1 = land
+    if not cc:
+        return False
+    said = resolve_places.mentions(str(r.get("title") or "")) + [m for m in resolve_places.mentions(str(r.get("publisher") or "")) if m["kind"] in ("admin1", "city", "county")]
+    own = [(m["cc"], m["code"] if m["kind"] == "admin1" else m["a1"]) for m in said if m["cc"]]
+    return bool(own) and not any(c == cc and (not a1 or not a or a == a1) for c, a in own)
+
+
+def once(results: list[dict]) -> list[dict]:
+    """Each service or page once, whichever catalogs list it: the first keeps its place and says who else has it."""
+    out: dict = {}
+    for r in results:
+        key = str(r.get("service_url") or r.get("access_url") or r.get("id") or "").rstrip("/").lower().replace("http://", "https://")
+        if r.get("source") != "library" and key in out:
+            out[key].setdefault("also_in", []).append(r.get("source"))
+        else:
+            out[key if key and r.get("source") != "library" else (r.get("source"), len(out))] = r
+    return list(out.values())
+
+
+def where_of(r: dict, bb, names: list[str], land: tuple[str, str] = ("", "")) -> str:
     """in (its box meets the search box at local scale), wide (its box meets it but is a national or world layer), named (no box, but its
-    text names the place), elsewhere (its box is somewhere else), unknown (no box and the place is not named)."""
+    text names the place), elsewhere (its box is somewhere else, or it has none and names only other places), unknown (it says no place)."""
     b = r.get("bbox")
     if b and len(b) == 4:
         try:
@@ -559,11 +592,11 @@ def where_of(r: dict, bb, names: list[str]) -> str:
             return "elsewhere"
         return "wide" if _area(b) > WIDE_RATIO * max(_area(bb), 1e-9) else "in"
     hay = " ".join(str(r.get(k) or "") for k in ("title", "publisher", "organization", "domain", "access_url", "description")).lower()
-    return "named" if names and any(n in hay for n in names) else "unknown"
+    return "named" if names and any(n in hay for n in names) else "elsewhere" if names_elsewhere(r, land) else "unknown"
 
 
-def by_place(results: list[dict], bb, names: list[str], order: list[str]) -> tuple[list[dict], dict[str, int]]:
-    """5.4.1: results that are provably elsewhere are left out (counted by source); the rest are ranked in, named, wide, unknown, and within
+def by_place(results: list[dict], bb, names: list[str], order: list[str], land: tuple[str, str] = ("", "")) -> tuple[list[dict], dict[str, int]]:
+    """Results that are provably elsewhere are left out (counted by source); the rest are ranked in, named, wide, unknown, and within
     that by the source's place in the order (the person's own portals first) and the score. Library rows keep their place at the top."""
     pos = {s: i for i, s in enumerate(order)}
     keep, gone = [], {}
@@ -571,7 +604,7 @@ def by_place(results: list[dict], bb, names: list[str], order: list[str]) -> tup
         if r.get("source") == "library":
             keep.append((-1, 0, 0, i, r))
             continue
-        w = where_of(r, bb, names)
+        w = where_of(r, bb, names, land)
         if w == "elsewhere":
             gone[r.get("source")] = gone.get(r.get("source"), 0) + 1
             continue

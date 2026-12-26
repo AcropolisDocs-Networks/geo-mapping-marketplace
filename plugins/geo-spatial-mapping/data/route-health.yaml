@@ -1,0 +1,5 @@
+# Which sources answered when they were last checked. Written by tools/ref_verify.py --health over the panel's sources and the first sources of
+# every theme; read by scripts/route_health.py when sources are offered (gmap.py sources). A source that did not answer is not offered first and the
+# sheet says why; a result older than route_result_days_max (limits.yaml) says nothing. Do not edit by hand.
+checked_on: null
+routes: {}

@@ -45,6 +45,7 @@ import math
 import sqlite3
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -193,10 +194,9 @@ def zoom_for(denominator: float, lat: float, minzoom: int, maxzoom: int) -> int:
 
 
 def _merc_window(window) -> tuple:
-    from pyproj import Transformer
-    t = Transformer.from_crs("EPSG:4326", WEB_MERCATOR, always_xy=True)
-    x0, y0 = t.transform(max(-180.0, window[0]), max(-MERC_LAT, window[1]))
-    x1, y1 = t.transform(min(180.0, window[2]), min(MERC_LAT, window[3]))
+    t = gk.transformer("EPSG:4326", WEB_MERCATOR)
+    w, s, e, n = gk.held(window, MERC_LAT)
+    (x0, x1), (y0, y1) = t.transform([w, e], [s, n])
     return (x0, y0, x1, y1)
 
 
@@ -395,7 +395,7 @@ def _places(path, schema: str, z: int, bbox, have):
         rows.append({"name": name, "pop_max": pop, "scalerank": 0 if cap else rank, "adm0cap": 1 if cap else 0, "featurecla": kind, "geometry": pt})
     if not rows:
         return None
-    g = gpd.GeoDataFrame(rows, geometry="geometry", crs=WEB_MERCATOR).to_crs("EPSG:4326")
+    g = gk.measure(gpd.GeoDataFrame(rows, geometry="geometry", crs=WEB_MERCATOR), "EPSG:4326")
     return g.sort_values("pop_max", ascending=False, kind="stable").reset_index(drop=True)
 
 

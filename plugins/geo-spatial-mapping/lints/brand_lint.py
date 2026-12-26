@@ -142,10 +142,32 @@ def publisher_colors(plan) -> set[str]:
     return out
 
 
+def flat_inks(text: str, slug: str, style=None) -> set[str]:
+    """The colours a quiet layer is drawn in where it is not see-through (a page's strokes, display.symbols.page_ink; the points of any output,
+    display.class_colours.quiet_points): each allowed colour over the land at a strength the file states (`"ink": 0.55` in a page's layer,
+    `data-ink="0.55"` on an SVG's group or a key's swatch). Worked out from the tokens, so any other colour still fails."""
+    import colorlib as cl
+    strengths = {float(k) for ks in re.findall(r'(?:"ink":\s*|data-ink=")((?:0?\.\d+ ?)+)', text) for k in ks.split()}
+    if not strengths:
+        return set()
+    base, modes = style_allowed_colors(slug, style), bl.load_pack(slug)["tokens"]["modes"]
+    if style is not None and getattr(style, "palette", "brand") != "brand":
+        import map_style
+        modes = map_style.palette_modes(style, modes)
+    import map_look
+
+    def mixed(colors):
+        out = {_norm(cl.mix(m["land"], c, k)) for m in modes.values() if m.get("land") for k in strengths for c in colors}
+        return out | {_norm(c) for c in map_look.dim_colors(sorted(out))}
+    once = mixed(base)
+    return once if colors_in(text) <= base | once else once | mixed(once)           # what the highlight of a quiet layer holds back is mixed twice
+
+
 def check_palette(text: str, slug: str, style=None, extra: set[str] | None = None) -> list[dict]:
     """MAP-BRAND-001: declared and derived tokens only (1.4.0: the resolved style pack's, which under `default` are the brand's).
-    `extra` (5.2.0): the publisher's class colours of a classed library raster on this map (publisher_colors)."""
-    bad = sorted(colors_in(text) - style_allowed_colors(slug, style) - (extra or set()))
+    `extra`: the colours this one map may carry beside them (publisher_colors)."""
+    bad = colors_in(text) - style_allowed_colors(slug, style) - (extra or set())
+    bad = sorted(bad - flat_inks(text, slug, style)) if bad else []
     named = sorted(named_colors_in(text))
     out = []
     if bad:

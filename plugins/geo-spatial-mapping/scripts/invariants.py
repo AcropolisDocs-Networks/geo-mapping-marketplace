@@ -3,7 +3,11 @@
     of_build(res)            the findings of a build's display parts (`res["display"]`, display/record.py)
     credits(part)            301 to 305 on one surface: the ledger against the source note as printed
     hidden(part)             105 on one surface: the layers switched off against the key as drawn
+    shapes(part)             901 on one surface: the shapes as they were handed to the drawing
+    served(part)             903 on one surface: each source the MapSpec names against the one read, and the credit of the one read
     page(part)               the same on a page, from its own state at each size (window.__gmap.state(), lints/web_layout_check.py)
+
+The key and the classes (1xx, 2xx) are measured in invariants_key, on one surface and between the surfaces of a map.
 
 data/invariants.yaml states each one. While its mode is `observe` a finding is a note (INFO): it is read on the panel for one release, and
 becomes a warning or a block only when at most one in twenty was a false alarm.
@@ -14,6 +18,7 @@ import functools
 import re
 
 import gmap_common as gc
+from display import decisions
 from display import parties as P
 
 YEARS = re.compile(r"(?<!\d)([12]\d{3})\s*(?:-|\u2013|to)\s*([12]\d{3})(?!\d)")
@@ -110,6 +115,36 @@ def hidden(part: dict, where: str = "") -> list[dict]:
             for h in part.get("hidden") or [] for n in h["names"][:1] if _bare(n) in key]
 
 
+TORN = (("nan", "with a vertex that is no number"), ("invalid", "with an outline that crosses itself"), ("long", "with an edge that runs the wrong way round the world"))
+
+
+def shapes(part: dict, where: str = "") -> list[dict]:
+    return [finding("MAP-INV-901", f"{where or part['surface']}: {'the ' if row['layer'].startswith('ground') else 'layer '}{row['layer']} has "
+                    + ", ".join(f"{row[k]} shape(s) {says}" for k, says in TORN if row.get(k)), row) for row in part.get("torn") or []]
+
+
+def served(part: dict) -> list[dict]:
+    """What was read in place of a source is said, and the credits name what was read and not what was asked for."""
+    rows, on, out = part.get("credits") or [], part["surface"], []
+    told = {(d["part"], d.get("layer")) for d in part.get("decisions") or [] if d["status"] == "fallback"}
+    for r in part.get("read") or []:
+        if r["asked"] not in r["served"] and (r["part"], r["layer"]) not in told:
+            out.append(finding("MAP-INV-903", f"{on}: '{r['layer']}' asks for {r['asked']} and is drawn from {', '.join(r['served'])}, and the build does not say so", r))
+    credited = {str(r["id"]) for r in rows}
+    wanted = {h for r in part.get("read") or [] for s in r["served"] for h in decisions.source(s).get("holders") or []}
+    for d in part.get("decisions") or []:
+        if d["status"] != "fallback":
+            continue
+        gives, asks = d["served"].get("holders") or [], d["asked"].get("holders") or []
+        name = d["served"].get("title") or d["served"]["source"]
+        if gives and not credited & set(gives):
+            out.append(finding("MAP-INV-903", f"{on}: the {d['part']} is drawn from {name}, which is not credited", d))
+        wrong = [r["holder"] for r in rows if r["id"] in set(asks) - set(gives) - wanted and d.get("layer") in [str(x).split(":")[-1] for x in r.get("layers") or []]]
+        if wrong:
+            out.append(finding("MAP-INV-903", f"{on}: {', '.join(wrong)} is credited for the {d['part']}, which is drawn from {name}", d))
+    return out
+
+
 def page(part: dict) -> list[dict]:
     """A page as opened: its `seen` is [{size, state}] with the state's layers, key, corner and note."""
     out: list[dict] = []
@@ -136,10 +171,22 @@ def page(part: dict) -> list[dict]:
     return out
 
 
+def _beside(res: dict) -> list[dict]:
+    """The other surfaces of the same map, as its last builds left them: those made from the MapSpec as it is now."""
+    from display import record
+    doc = record.of_job(res.get("spec")) or {}
+    now, mine = set((doc.get("sha256") or {}).values()), res.get("display") or {}
+    return [p for s, p in (doc.get("surfaces") or {}).items() if s not in mine and p.get("sha256") in now]
+
+
 def of_build(res: dict) -> list[dict]:
+    import invariants_key
     out: list[dict] = []
-    for part in (res.get("display") or {}).values():
-        out += page(part) if part.get("seen") else credits(part) + hidden(part)
+    parts = list((res.get("display") or {}).values())
+    for part in parts:
+        out += served(part) + (page(part) if part.get("seen") else credits(part) + hidden(part) + shapes(part))
+        out += invariants_key.of_part(part)
+    out += invariants_key.between(parts, _beside(res))
     told, kept = set(), []
     for f in out:                                         # the same fault at three sizes of a page, or on twenty pages of an atlas, is one finding
         k = (f["id"], f["message"].split(": ", 1)[-1])

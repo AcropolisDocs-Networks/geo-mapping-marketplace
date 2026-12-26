@@ -1,0 +1,15 @@
+# Brazil: states and the federal district, then municipalities, by IBGE.
+schema: country-profile/1
+iso3: BRA
+levels:
+- {level: admin1, name: state, words: [state, states, estado, estados], boundary: bundled}
+- {level: admin2, name: municipality, words: [municipality, municipalities, municipio, municipios, município, municípios], boundary: ref.boundary.world.country.geoboundaries}
+units:
+- {unit: municipality, says: municipalities, words: [municipality, municipalities, municipio, municipios, town, towns, city, cities], boundary: ref.boundary.world.country.geoboundaries}
+- {unit: census-sector, says: census sectors, words: [census sector, census sectors, setor censitario], boundary: null}
+census: {publisher: IBGE, door: catalog, url: "https://sidra.ibge.gov.br", note: tables join by the seven digits of the municipality}
+split: {unit: admin1, says: states}
+languages: [pt]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [municipio, municipios, estado, estados]

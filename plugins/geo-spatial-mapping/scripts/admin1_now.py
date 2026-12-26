@@ -3,26 +3,40 @@
 
     current(gdf)    the table with each group of data/admin1-now.yaml joined into its new unit (name, code, one shape); others unchanged
     now_code(code)  the code of the unit an old code belongs to now ("NO-05" -> "NO-34"), or the code itself
+    replaced(code)  whether a reform divided or redrew this unit, or any unit of this country, since the table was drawn (Kenya's provinces)
+    standing(gdf)   the units a map can name: current(), without the replaced ones
 """
 from __future__ import annotations
 
+import functools
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
 
-_TABLE: list | None = None
+
+
+@functools.lru_cache(maxsize=1)
+def _doc() -> dict:
+    try:
+        return gc.load_yaml(gc.plugin_root() / "data" / "admin1-now.yaml") or {}
+    except OSError:
+        return {}
 
 
 def table() -> list[dict]:
-    global _TABLE
-    if _TABLE is None:
-        try:
-            _TABLE = list((gc.load_yaml(gc.plugin_root() / "data" / "admin1-now.yaml") or {}).get("merged") or [])
-        except OSError:
-            _TABLE = []
-    return _TABLE
+    return list(_doc().get("merged") or [])
+
+
+def replaced(code: str) -> bool:
+    old, c = {str(x) for m in _doc().get("replaced") or [] for x in m["from"]}, str(code).strip().upper()
+    return c in old or c.split("-")[0] in old or "-" not in c and any(x.startswith(c + "-") for x in old)
+
+
+def standing(gdf):
+    out = current(gdf)
+    return out if out is None or "iso_3166_2" not in out.columns else out[~out["iso_3166_2"].astype(str).map(replaced)]
 
 
 def now_code(code: str) -> str:

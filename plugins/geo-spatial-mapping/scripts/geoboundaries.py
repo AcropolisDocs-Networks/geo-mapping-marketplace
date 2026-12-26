@@ -28,6 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 API = "https://www.geoboundaries.org/api/current/gbOpen/{iso3}/{adm}/"
 LEVELS = ("ADM0", "ADM1", "ADM2", "ADM3", "ADM4")
@@ -191,7 +192,7 @@ def fetch(iso3: str, level: str = "ADM1", *, entry_id: str = "ref.boundary.world
         g = gpd.read_file(tmp)
     finally:
         tmp.unlink(missing_ok=True)
-    g = g.set_crs("EPSG:4326", allow_override=True) if g.crs is None else g.to_crs("EPSG:4326")
+    g = gk.lonlat(g)
     g.to_parquet(out)
     commit = (GH_RAW.match(url or "") or [None, None, None, None])[3] if GH_RAW.match(url or "") else None
     rec = {"source": "geoBoundaries gbOpen", "iso3": iso3, "level": lv, "api": API.format(iso3=iso3, adm=lv), "url": url, "read_from": got_from,

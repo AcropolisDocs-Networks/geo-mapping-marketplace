@@ -22,10 +22,12 @@ region: {file: area.gpkg}  |  {bbox: [W, S, E, N]}  |  {h3: [872830828ffffff]}
 region: {place: Cascadia, buffer_km: 10, name: "Cascadia"}
 ```
 
-A place name is read in this order (4.0.3): a named region from the gazetteer; a country, US state or admin-1 area of that name ("Arizona" is
-the state, not the town in Honduras; "Georgia" alone asks: the country GE or US-GA); a US county ("Maricopa County, AZ"; a county name in
-several states asks for the state); a town from GeoNames, framed 10 km round it ("Phoenix, AZ"); last, with its state after a comma, a county
-named without the word County ("Yavapai, AZ").
+A place name is read from one gazetteer that is in the package: countries, constituent countries and named regions first, then first-level areas,
+then counties, metropolitan areas and towns, seas, lakes, mountains, deserts, islands and undersea features. A town never outranks a country or a
+region of its name. The other places the ask names decide between two of one name ("Vancouver" beside Portland is the one in Washington), and so
+does what stands after a comma ("Sydney, Nova Scotia"). When no place leads there is no guess: the answer is "no confident match" with the three
+nearest, each as it can be written ("Georgia" alone asks: the country, or the state). A place the gazetteer has not got (a village, a small peak, a
+district of a city) is looked up in GeoNames and OpenStreetMap when the network is allowed.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
@@ -36,6 +38,8 @@ GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" 
 python3 "$GMAP_ROOT/scripts/region.py" --place "Idaho Panhandle"     # what it resolves to: definition, countries, admin-1 areas, partitions
 python3 "$GMAP_ROOT/scripts/region.py" --admin US-WA,CA-BC
 python3 "$GMAP_ROOT/scripts/region.py" --spec map.yaml
+python3 "$GMAP_ROOT/scripts/resolve.py" place "Georgia" --with "the counties round Atlanta"   # what a name means, and what else it could be
+python3 "$GMAP_ROOT/scripts/country_profile.py" show JP              # a country's levels and units with their boundaries, its census door, grid and paper
 ```
 
 Say which definition was used, in one phrase ("the ten northern counties"), whenever the region is a named one.
@@ -50,7 +54,7 @@ Say which definition was used, in one phrase ("the ten northern counties"), when
 | Names | admin-1 names from one worldwide table (the US states are its US rows); places the message names are labelled at any scale |
 | Units | the scale bar in the region's own units (miles for a US or UK region, km elsewhere); a region across both (Cascadia) gets a two-unit bar, km over miles (3.1.0) |
 | H3 | `h3: {complete: region}` makes every cell of the region (see `h3-grids`) |
-| Adapters | each adapter fetches by the region's partitions: `us_states` (FCC files per state), `countries`, `admin1` (ISO 3166-2). 3.1.0: the regulators' coverage outside the US (bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations), OpenCelliD, Ookla and kontur-population, each fetched for the region with a cost card first (the map server's `coverage_fetch`, or `adapters_cli.py fetch NAME --region ...`) |
+| Adapters | each adapter fetches by the region's partitions: `countries`, `admin1` (ISO 3166-2) and `split`, the parts each country's own files come by (`data/country-profiles/`: a file a state in the United States, one national file elsewhere). 3.1.0: the regulators' coverage outside the US (bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage, canada-wireless-coverage, ofcom-connected-nations), OpenCelliD, Ookla and kontur-population, each fetched for the region with a cost card first (the map server's `coverage_fetch`, or `adapters_cli.py fetch NAME --region ...`) |
 | Tools | the map server's `ref_fetch`, `census_query` and `fcc_bdc_list` take `region=` (a place or admin codes) instead of a state: one call per part, the parts outside the source listed (3.1.0) |
 | Series | `map-atlas` and `market-map` divide a region `by: admin1`, `admin2`, `regions` or `h3` (3.1.0) |
 | Names | towns the message names come from GeoNames (cities1000, 172,000 places) when Natural Earth has none, at any scale: Sandpoint, Moscow (Idaho) (3.1.0) |
@@ -64,7 +68,7 @@ France's 13 regions answer to their ISO codes (FR-ARA, FR-BRE, FR-IDF ...) as na
 
 ## Named regions
 
-`data/regions.yaml` ships about 45 (Cascadia, Pacific Northwest, Idaho Panhandle and its five-county variant, New England, Scotland
+`data/regions.yaml` ships 120 (the Balkans, Metropolitan France, Sub-Saharan Africa, Great Britain, the lower 48 states, Cascadia, Pacific Northwest, Idaho Panhandle and its five-county variant, New England, Scotland
 (`admin: GB-SCT`), Benelux, DACH, Lake Constance, Nordic countries, Baltic states, Maghreb, East African Community, Kanto, Kansai, Northeast
 India, Argentine Patagonia ...). Add your own in `<work folder>/.geo-mapping/regions.yaml`, same shape; yours win on a name clash:
 

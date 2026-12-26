@@ -1,6 +1,6 @@
 id: ref.terrain.uk.dem.os-terrain-50
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: 'OS Terrain 50: a 50 m elevation model of Great Britain (Ordnance Survey)'
 summary: 'Heights of Great Britain on a 50 m grid, published as ASCII grid tiles (one a 10 km square) in a zip of zips, with contours as a separate vector product.'
@@ -24,6 +24,10 @@ avoid_when:
 - 'Northern Ireland, the Isle of Man or open sea is wanted: the product has no tiles there (the next elevation source fills them).'
 - 'One small window is enough: the first use downloads the whole 162 MB grid; Copernicus GLO-30 (ref.terrain.world.dem.copernicus-glo30) reads a window alone.'
 crs: EPSG:27700
+capability:
+  coverage: country:GB
+  buffer_deg: 0.05
+  resolution_m: 50
 delivery:
   mode: fetch
   url_template: https://api.os.uk/downloads/v1/products/Terrain50/downloads?area=GB&format=ASCII+Grid+and+GML+%28Grid%29&redirect
@@ -65,3 +69,6 @@ maintenance:
   - rev: 2
     date: '2026-12-22'
     note: 'Active (5.25.15, run 22 item 64): the ASCII grid is read by os_terrain.py and is an elevation source by name.'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Great Britain.'

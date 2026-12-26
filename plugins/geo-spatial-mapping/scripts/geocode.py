@@ -44,6 +44,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 sys.path.insert(0, str(HERE.parent / "mcp"))
 import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
+import geom as gk
 import service_lint as sl  # noqa: E402
 
 PROVIDERS = ("census", "nominatim", "geoapify")
@@ -517,7 +518,7 @@ def run_file(in_path: Path, address, out_path: Path | None, provider: str, purpo
     report["input"] = str(in_path)
     report["result"] = str(out)
     rec.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
-    bb = gdf[gdf.geometry.notna()].total_bounds.tolist() if report["matched"] else None
+    bb = gk.box_of(gdf) if report["matched"] else None
     return {"ok": True, "result": str(out), "record": str(rec), "rows": report["rows"], "matched": report["matched"], "match_rate": report["match_rate"], "unmatched_total": report["unmatched_total"],
             "unmatched": report["unmatched"][:10] + ([f"and {report['unmatched_total'] - 10} more"] if report["unmatched_total"] > 10 else []), "quality_counts": report["quality_counts"], "provider": provider, "attribution": report["attribution"], "bbox": [round(v, 6) for v in bb] if bb else None,
             "fields": [str(c) for c in gdf.columns if c != gdf.geometry.name], "findings": report["findings"], "notice": report["notice"]}

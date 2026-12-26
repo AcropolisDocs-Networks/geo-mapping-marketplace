@@ -41,6 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import style_dict as sd  # noqa: E402
+import geom as gk  # noqa: E402
 
 QGIS_VERSION = "3.28.0-Firenze"                 # the oldest QGIS the plugin's QGIS paths are written for
 MARKERS = {"circle": "circle", "square": "square", "triangle": "triangle", "diamond": "diamond", "cross": "cross_fill"}
@@ -663,7 +664,7 @@ def write_styled(items: list[tuple], path, *, tokens: dict | None = None, crs: s
         seen.add(table.lower())
         g = gdf
         if crs and g.crs is not None and not g.crs.equals(crs):
-            g = g.to_crs(crs)
+            g = gk.measure(g, crs)
         try:
             st = sd.resolve(style or {}, g, tokens)
         except sd.StyleError as ex:

@@ -169,7 +169,7 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
 - **"A profile of the link", "path profile", "show the Fresnel zone"**: `python3 "$GMAP_ROOT/scripts/terrain.py" profile-chart --dem dem.tif
   --a lon,lat --b lon,lat --ha 30 --hb 30 --freq 11 --out out` (or `--spec map.yaml --layer links --link SITE1-SITE2` for a link a
   `line_of_sight` op drew). A chart in the brand: the ground, the line of sight with earth curvature, the first Fresnel zone, the obstruction or
-  the least clearance, both antenna heights; the source line credits the DEM and says it is bare earth (MAP-TER-006). SVG, PDF and PNG.
+  the least clearance, both antenna heights; the source line credits the DEM and says whether it is bare earth (MAP-TER-006). SVG, PDF and PNG.
 
 ```bash
 GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"

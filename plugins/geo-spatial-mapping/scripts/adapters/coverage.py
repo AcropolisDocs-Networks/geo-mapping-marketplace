@@ -40,6 +40,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 from adapters import Adapter, AdapterError  # noqa: E402
 
 MAX_DOWNLOAD = 2_500_000_000          # one file; the cost card is shown before anything this large is fetched
@@ -456,7 +457,7 @@ class Arcep(FileAdapter):
             gdf = pyogrio.read_dataframe(g, bbox=bounds_in(region, crs))
             if "niveau" in gdf.columns and gdf["niveau"].notna().any():
                 gdf = gdf[gdf["niveau"].isin(levels)]
-            gdf = gpd.GeoDataFrame(gdf, crs=crs).to_crs(4326)
+            gdf = gk.measure(gpd.GeoDataFrame(gdf, crs=crs), 4326)
             res = fill_res(self.res, opts)
             cs = polys_to_cells(list(gdf.geometry), res, region.geometry)
             op = ARCEP_OPS.get(m["op"], m["op"])
@@ -653,7 +654,7 @@ class CanadaWireless(FileAdapter):
 
     def table(self, paths, region, technology: str = "all", **opts):
         import geopandas as gpd
-        gdf = gpd.read_file(paths[0]).to_crs(4326)
+        gdf = gk.measure(gpd.read_file(paths[0]), 4326)
         if "Year" in gdf.columns and len(gdf):
             gdf = gdf[gdf["Year"] == gdf["Year"].max()]
         if str(technology).lower() not in ("all", "", "none"):
@@ -713,7 +714,7 @@ class Ofcom(FileAdapter):
             r = http.get(ONS_LAD + "/query", params=q, expect="any", max_bytes=200_000_000)
             folder.mkdir(parents=True, exist_ok=True)
             cache.write_bytes(r.content)
-        return gpd.read_file(cache).to_crs(4326)
+        return gk.measure(gpd.read_file(cache), 4326)
 
     def fetch_layer(self, src: dict, base: Path, region=None, http=None):
         """`source: {type: adapter, adapter: ofcom-connected-nations, service: 4G, coverage: geo_out, min_operators: 3}` -> council polygons with

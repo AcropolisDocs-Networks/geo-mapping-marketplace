@@ -4,8 +4,8 @@
     region: {admin: US-WA}                         an ISO 3166-1 country (KE) or ISO 3166-2 admin-1 area (US-WA, DE-BY, CA-BC)
     region: {admin: [US-WA, US-OR, CA-BC]}          several, across borders (G-04)
     region: {admin2: {in: US-ID, names: [Bonner, Boundary]}}    admin-2 areas inside one admin-1 area
-    region: "Maricopa County, Arizona"   "Orleans Parish, LA"   "04013"     4.0.3: a US county by its plain name (with its state when
-                                                    the name is in more than one) or its 5-digit FIPS code
+    region: "Maricopa County, Arizona"   "Orleans Parish, LA"   "04013"     a county by its plain name (with its state when the name is in more
+                                                    than one) or by its code
     region: {place: "Idaho Panhandle"}              a named region from the gazetteer (data/regions.yaml, and the person's own)
     region: {file: area.gpkg}  {bbox: [W, S, E, N]}  {h3: [cells]}
     any of them with buffer_km: 10
@@ -13,13 +13,17 @@
     resolve(block, base) -> Region(geometry (lon/lat), name, definition, countries, admin1, partitions, sources, notes)
     region.py resolve --spec map.yaml | --place "Cascadia" | --admin US-WA,CA-BC     prints what a region resolves to (no map)
 
-Where the shapes come from (G-02). Countries and admin-1 areas worldwide: Natural Earth 1:10m admin-1 (bundled, offline), the US states from
-the Census cartographic boundaries (bundled). Admin-2: US counties from the Census cartographic boundaries (bundled); outside the US from
-geoBoundaries ADM2 (CC BY 4.0, fetched once by the library's geoboundaries route) when the person allows the fetch. The region keeps the ISO
+Where the shapes come from (G-02). Countries and admin-1 areas worldwide: Natural Earth 1:10m admin-1 (bundled, offline), second-level areas from
+geoBoundaries ADM2 (CC BY 4.0, fetched once by the library's geoboundaries route) when the person allows the fetch; a country whose profile names a
+module of its own (the United States: the Census cartographic boundaries, bundled) from that. The region keeps the ISO
 codes; `sources` names every boundary source used, for the provenance.
 
-Partitions (G-11). The adapters split their fetches by the region's own partitions: `us_states` (the FCC BDC files are per state, the Census per
-county), `countries` (ISO 3166-1 alpha-2) and `admin1` (ISO 3166-2), each the areas the region touches by more than a sliver.
+A place is named by the resolver (resolve.py: the gazetteer, the other places in the ask, "no confident match" with the three nearest); this
+module holds shapes only, one for each kind of place (shape_of). A country with finer files of its own has them read by the module its profile
+names (data/country-profiles, `shapes`).
+
+Partitions. The adapters split their fetches by the region's own partitions: `countries` (ISO 3166-1 alpha-2) and `admin1` (ISO 3166-2), the areas
+the region touches by more than a sliver, and `split`, the parts each country's files come by, from its profile.
 """
 from __future__ import annotations
 
@@ -32,26 +36,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
+import limits  # noqa: E402
+from resolve_text import name_key  # noqa: E402
 
 KEYS = ("admin", "admin2", "place", "file", "bbox", "h3")
-# 5.18.0: ISO 3166-2 codes renamed after Natural Earth's admin-1 table was made, and plain names of admin-1 areas it spells otherwise
-ADMIN1_RENAMED = {"MX-CMX": "MX-DIF"}
-ADMIN1_NAMES = {"mexico city": "MX-DIF", "ciudad de mexico": "MX-DIF", "cdmx": "MX-DIF"}
-# 5.18.0: the whole world as a region (a world map's brief, region: World)
-WORLD_WORDS = {"world", "the world", "globe", "the globe", "earth", "worldwide"}
-WORLD_BBOX = [-180.0, -66.0, 180.0, 85.0]       # 5.21.7 (run day 8): to the Antarctic Circle, so the Drake Passage and the South Sandwich Islands are in
-# 5.20.0 (run day 2, items 4 and 6): the continents beside World. A continent is its Natural Earth countries (CONTINENT), cut to the frame
-# people mean by it (Russia west of the Urals is Europe and east of them Asia; Svalbard and the Aleutians are left out), with the overseas
-# parts of other countries inside that frame (French Guiana in South America). "South America" used to pass the brief and stop the build.
-CONTINENTS = {"africa": ("Africa", [-26.0, -36.0, 64.0, 38.0]), "europe": ("Europe", [-25.0, 34.0, 60.0, 72.0]),
-              "asia": ("Asia", [25.0, -12.0, 180.0, 82.0]), "north america": ("North America", [-170.0, 5.0, -10.0, 84.0]),
-              "south america": ("South America", [-92.0, -56.0, -30.0, 13.0]), "oceania": ("Oceania", [110.0, -50.0, 180.0, 0.0]),
-              "australia and oceania": ("Oceania", [110.0, -50.0, 180.0, 0.0]), "antarctica": ("Antarctica", [-180.0, -90.0, 180.0, -60.0])}
-CONTINENT_ALSO = {"Asia": ("RU",)}               # Natural Earth files Russia under Europe; its part east of the Urals is Asia
 ADMIN1 = "ne_10m_admin1_loc.parquet"
 COUNTRIES = "ne_110m_countries.parquet"
-US_STATES = "us_states_cb.parquet"
-US_COUNTIES = "us_counties_cb.parquet"
+PLACES = "ne_10m_places.parquet"
+URBAN = "ne_10m_urban_areas.parquet"
+MARINE = "ne_10m_marine_areas.parquet"
+LAKES = "ne_10m_lakes.parquet"
+PHYSICAL = "ne_10m_physical_regions.parquet"
 INSET_DEG = 0.03                  # about 3 km: the region is shrunk this much before its partitions are read
 SLIVER = 0.001                    # a partition counts when the region covers more than this share of it, or it covers this share of the region
 CODE = re.compile(r"^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$")
@@ -65,33 +61,65 @@ class RegionError(Exception):
         self.rule = rule
 
 
+def _beside(parts, main):
+    """The parts as they lie round the main one: a part of degrees on the far side of 180 degrees is moved a turn, so the Aleutians past the line are as near to
+    Alaska as they are on the ground. For measuring distances only."""
+    import numpy as np
+    import shapely
+    b = shapely.bounds(parts)
+    x = (b[:, 0] + b[:, 2]) / 2
+    if not len(b) or np.abs(b[:, [0, 2]]).max() > 180.0 + 1e-6 or np.abs(b[:, [1, 3]]).max() > 90.0 + 1e-6:
+        return parts
+    turn = -np.round((x - x[main]) / 360.0) * 360.0
+    out = parts.copy()
+    for t in np.unique(turn[turn != 0]):
+        out[turn == t] = shapely.transform(parts[turn == t], lambda a, t=t: a + [t, 0.0])
+    return out
+
+
+def _chained(parts, held, reach: float):
+    """Which parts are held, or lie within `reach` of one that is, or of one that joined so (an island chain stays whole)."""
+    import numpy as np
+    from shapely import STRtree
+    held = held.copy()
+    tree, front = STRtree(parts), np.flatnonzero(held)
+    while len(front) and not held.all():
+        _i, got = tree.query(parts[front], predicate="dwithin", distance=reach)
+        front = np.setdiff1d(got, np.flatnonzero(held))
+        held[front] = True
+    return held
+
+
+def _one(parts):
+    """The parts of a valid (multi)polygon as one again: they do not overlap, so nothing has to be joined."""
+    import shapely
+    return parts[0] if len(parts) == 1 else gk.valid(shapely.multipolygons(parts)) if (shapely.get_type_id(parts) == 3).all() else shapely.union_all(parts)
+
+
 def drop_specks(geom, share: float = 0.005, reach: float = 0.2):
     """3.1.0: a (multi)polygon without its remote specks: parts under `share` of the area that lie farther from the rest than `reach` times the
     rest's size (Rockall off Scotland, the Prince Edward Islands of the Western Cape). Any CRS; the geometry itself when nothing is dropped."""
-    parts = sorted(getattr(geom, "geoms", [geom]), key=lambda g: g.area, reverse=True)
+    import numpy as np
+    import shapely
+    parts = shapely.get_parts(geom)
     if len(parts) < 2:
         return geom
-    total = sum(g.area for g in parts) or 1.0
-    from shapely.ops import unary_union
-    keep = [g for g in parts if g.area >= share * total]
-    core = unary_union(keep)
+    size = shapely.area(parts)
+    big = size >= share * (size.sum() or 1.0)
+    at = _beside(parts, int(np.argmax(size)))
+    core = shapely.multipolygons(at[big]) if (shapely.get_type_id(at) == 3).all() else shapely.union_all(at[big])
     W, S, E, N = core.bounds
     far = reach * max(E - W, N - S)
-    small = [g for g in parts if g.area < share * total]
+    shapely.prepare(core)
+    near = ~big & shapely.dwithin(at, core, far)
     # 5.25.7 (run 16, item 48.19): Shetland was dropped from Scotland's frame (each island a speck, all of them 80-170 km off the mainland);
     # a speck near any part already kept is kept, so an island group joined to the rest by its neighbours (Orkney, Fair Isle, Shetland)
-    # stays in the frame, and only a speck alone far out (Rockall) is left out
-    near, rest = [], [g for g in small if g.distance(core) > far]
-    near = [g for g in small if g.distance(core) <= far]
-    grew = True
-    while grew and rest:
-        grew = False
-        for g in list(rest):
-            if any(g.distance(k) <= far / 2 for k in near):         # a short hop (Fair Isle to Orkney); St Kilda and Rockall stay out
-                near.append(g)
-                rest.remove(g)
-                grew = True
-    return geom if not rest else unary_union(keep + near)
+    # stays in the frame, and only a speck alone far out (Rockall) is left out: a short hop (Fair Isle to Orkney); St Kilda and Rockall stay out
+    small = np.flatnonzero(~big)
+    keep = big.copy()
+    if len(small):
+        keep[small] = _chained(at[small], near[small], far / 2)
+    return geom if keep.all() else _one(parts[keep])
 
 
 def drop_remote(geom, far_k: float = 2.0, share: float = 0.25):
@@ -99,27 +127,19 @@ def drop_remote(geom, far_k: float = 2.0, share: float = 0.25):
     farther from the main part than `far_k` times the main part's size (French Guiana, Réunion and Mayotte from France, 7,000 km and more
     from Paris; France was framed from the Caribbean to Strasbourg). The Canaries, about one Spain's width off it, stay; a part near any
     part kept is kept, so an island chain stays whole."""
-    parts = sorted(getattr(geom, "geoms", [geom]), key=lambda g: g.area, reverse=True)
+    import numpy as np
+    import shapely
+    parts = shapely.get_parts(geom)
     if len(parts) < 2:
         return geom
-    total = sum(g.area for g in parts) or 1.0
-    main = parts[0]
-    W, S, E, N = main.bounds
-    reach = far_k * max(E - W, N - S)
-    keep = [g for g in parts if g is main or g.area >= share * total]
-    rest = [g for g in parts if not any(g is k for k in keep)]
-    grew = True
-    while grew and rest:                     # chained: an island chain (Hawaii's) stays whole, each island near the one before it
-        grew = False
-        for g in list(rest):
-            if any(g.distance(k) <= reach for k in keep):
-                keep.append(g)
-                rest.remove(g)
-                grew = True
-    if len(keep) == len(parts):
-        return geom
-    from shapely.ops import unary_union
-    return unary_union(keep)
+    size = shapely.area(parts)
+    main = int(np.argmax(size))
+    at = _beside(parts, main)
+    W, S, E, N = at[main].bounds
+    held = size >= share * (size.sum() or 1.0)
+    held[main] = True
+    keep = _chained(at, held, far_k * max(E - W, N - S))
+    return geom if keep.all() else _one(parts[keep])
 
 
 @dataclass
@@ -133,7 +153,9 @@ class Region:
     sources: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     members: list = field(default_factory=list)
-    findings: list = field(default_factory=list)            # 3.4.0: MAP-REG-004 when a US region fell back to the coarse outline
+    findings: list = field(default_factory=list)            # MAP-REG-004 when a region fell back to a coarser outline
+    place: dict | None = None                               # what the resolver named: its kind, country, first-level area and the name to write
+    _framed: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
     def bounds(self) -> tuple:
@@ -144,11 +166,19 @@ class Region:
         """3.1.0: the region without its remote specks (Rockall off Scotland), so the frame fits the land people mean. The data and the
         outline keep every part. 5.24.3 (run day 12, i035.65): and without its far overseas parts (drop_remote), so France is framed on
         its metropolitan part as the United States is on the lower 48."""
-        return drop_remote(drop_specks(self.geometry))
+        if self._framed is None or self._framed[0] is not self.geometry:           # asked for many times in a build
+            self._framed = (self.geometry, drop_remote(drop_specks(self.geometry)))
+        return self._framed[1]
+
+    @property
+    def window(self) -> gk.Bounds:
+        """The window of frame_geometry, over 180 degrees when the land is (Fiji, New Zealand with the Chathams, the Pacific Ocean)."""
+        return gk.Bounds.from_geometry(self.frame_geometry)
 
     @property
     def frame_bounds(self) -> tuple:
-        return tuple(float(v) for v in self.frame_geometry.bounds)
+        """The same as one plain box, west under east, for what takes no other."""
+        return self.window.plain()
 
     @property
     def id(self) -> str:
@@ -175,20 +205,15 @@ def _basemap(name: str):
     return _CACHE[name]
 
 
-def continent_of(text) -> str | None:
-    """5.20.0: the continent a place name names ("South America", "the Americas" is not one), as Natural Earth spells it, else None."""
-    t = _norm(str(text or ""))
-    t = t[4:] if t.startswith("the ") else t
-    return CONTINENTS[t][0] if t in CONTINENTS else None
-
-
 def continent_shape(name: str):
-    """5.20.0: a continent's land: its countries cut to its frame, and other countries' overseas parts inside that frame."""
+    """A continent's land (data/continents.yaml): its countries cut to its frame, and other countries' overseas parts inside that frame."""
+    import resolve_places
     from shapely.geometry import box
     from shapely.ops import unary_union
-    frame = box(*next(b for n, b in CONTINENTS.values() if n == name))
+    row = next(c for c in resolve_places.continents()["continents"] if c["name"] == name)
+    frame = box(*row["frame"])
     cs = _basemap(COUNTRIES)
-    mem = cs[(cs["CONTINENT"] == name) | cs["ISO_A2_EH"].isin(CONTINENT_ALSO.get(name, ()))]
+    mem = cs[(cs["CONTINENT"] == name) | cs["ISO_A2_EH"].isin(row.get("also") or ())]
     parts = [g.intersection(frame) for g in mem.geometry if g is not None]
     for g in cs[~cs.index.isin(mem.index)].geometry:
         if g is None:
@@ -200,84 +225,38 @@ def continent_shape(name: str):
     return geom if geom.is_valid else geom.buffer(0)
 
 
-# ---------------------------------------------------------------------------------------------------------------- the gazetteer
-def gazetteer(base: Path | None = None) -> list[dict]:
-    """The shipped named regions and the person's own (<base>/.geo-mapping/regions.yaml); the person's win on a name clash."""
-    rows = list(gc.load_yaml(gc.plugin_root() / "data" / "regions.yaml") or [])
-    own: list = []
-    for d in [base / gc.WORKDIR_NAME if base else None, gc.workdir()]:
-        p = d / "regions.yaml" if d else None
-        if p and p.is_file():
-            try:
-                own += [dict(r, origin="yours") for r in gc.load_yaml(p) or []]
-            except Exception:  # noqa: BLE001
-                pass
-    names = {_norm(r["name"]) for r in own}
-    return own + [r for r in rows if _norm(r["name"]) not in names]
-
-
-def _norm(s: str) -> str:
-    import unicodedata
-    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
-
-
-def find_place(name: str, base: Path | None = None) -> dict | None:
-    want = _norm(name)
-    for r in gazetteer(base):
-        if want == _norm(r["name"]) or want in {_norm(a) for a in r.get("aliases") or []}:
-            return r
-    # 5.24.2 (run 11, item 31.1): "Galicia, Spain": a named region with its country after a comma, when every member is in that country
-    parts = [p_.strip() for p_ in str(name).split(",") if p_.strip()]
-    if len(parts) == 2:
-        try:
-            cc = _country_of(parts[1])
-        except Exception:  # noqa: BLE001
-            cc = None
-        if cc:
-            want = _norm(parts[0])
-            for r in gazetteer(base):
-                if want == _norm(r["name"]) or want in {_norm(a) for a in r.get("aliases") or []}:
-                    mem = [m.get("in") if isinstance(m, dict) else m for m in r.get("members") or []]
-                    if mem and all(str(m).upper().split("-")[0] == cc for m in mem):
-                        return r
-    return None
-
-
-def by_code(code: str, base: Path | None = None) -> dict | None:
-    for r in gazetteer(base):
-        if code.upper() in [str(c).upper() for c in r.get("codes") or []]:
-            return r
-    return None
+def named_region(code: str, base: Path | None = None) -> dict | None:
+    """The named region a code of its own answers to (GB-SCT is Scotland), else None."""
+    import resolve_places
+    return next((r for r in resolve_places.named_regions(base) if str(code).upper() in [str(c).upper() for c in r.get("codes") or []]), None)
 
 
 # ---------------------------------------------------------------------------------------------------------------- shapes
 def admin_shape(code: str, base: Path | None = None):
     """(geometry, source, name) for a country or admin-1 code, or a gazetteer code (GB-SCT)."""
     code = str(code).strip().upper()
-    g = by_code(code, base)
+    g = named_region(code, base)
     if g is not None:
-        r = resolve({"place": g["name"]}, base)
-        return r.geometry, "; ".join(r.sources), g["name"]
+        geom, srcs, _members = _members_of(g, base)
+        return geom, "; ".join(dict.fromkeys(srcs)), g["name"]
     if not CODE.match(code):
+        import resolve_places
+        if code in resolve_places.gazetteer(base).by_code:         # a county by the code its country's own tables write
+            sh = shape_of(resolve_places.find(code, base=base), base)
+            return sh.geometry, sh.source, sh.name
         raise RegionError(f"region admin code '{code}' is not ISO 3166 (KE, US-WA, DE-BY)")
-    if code.startswith("US-") and len(code) == 5:
-        cn, src_name = _finer_us_counties()
-        if "library cache" in src_name:            # the finer counties, dissolved, when cached (652 cells)
-            hit = cn[cn["STUSPS"] == code[3:]]
-            if len(hit):
-                st_name = _basemap(US_STATES)
-                nm = st_name[st_name["STUSPS"] == code[3:]]["NAME"]
-                return hit.to_crs("EPSG:4326").geometry.union_all(), src_name + ", dissolved to the state", (str(nm.iloc[0]) if len(nm) else code)
-        st = _basemap(US_STATES)
-        hit = st[st["STUSPS"] == code[3:]]
-        if len(hit):
-            return hit.geometry.union_all(), "US Census cartographic boundary states (bundled)", str(hit["NAME"].iloc[0])
+    if "-" in code:
+        own = _own_shapes(code)
+        hit = own.state_shape(code) if own is not None else None
+        if hit is not None:
+            return hit
     a1 = _basemap(ADMIN1)
-    code = ADMIN1_RENAMED.get(code, code)          # 5.18.0: an ISO code Natural Earth still has under its old one (MX-CMX is MX-DIF)
     if "-" in code:
         hit = a1[a1["iso_3166_2"] == code]
         if not len(hit):
+            far = _first_level_elsewhere(code)
+            if far is not None:
+                return far
             raise RegionError(f"no admin-1 area {code} (ISO 3166-2) in Natural Earth's admin-1 table")
         return hit.geometry.union_all(), "Natural Earth 1:10m admin-1 (bundled)", str(hit["name"].iloc[0])
     hit = a1[a1["iso_a2"] == code]
@@ -285,6 +264,10 @@ def admin_shape(code: str, base: Path | None = None):
         c = _basemap(COUNTRIES)
         nm = c[c["ISO_A2_EH"] == code]
         return hit.geometry.union_all(), "Natural Earth 1:10m admin-1, as one country (bundled)", (str(nm["NAME"].iloc[0]) if len(nm) else code)
+    far = far_land(code)
+    if len(far):
+        import country_profile
+        return far.geometry.union_all(), "Natural Earth 1:10m admin-1 (bundled)", str(country_profile.profile(code)["name"])
     c = _basemap(COUNTRIES)
     hit = c[c["ISO_A2_EH"] == code]
     if not len(hit):
@@ -292,72 +275,36 @@ def admin_shape(code: str, base: Path | None = None):
     return hit.geometry.union_all(), "Natural Earth 1:110m countries (bundled)", str(hit["NAME"].iloc[0])
 
 
-FINER_COUNTIES = "ref.boundary.us.county.cb500k"
+def far_land(code: str):
+    """The rows of the first-level table that are a country of the ISO list drawn as a part of another one (Réunion in France, Bonaire in the
+    Netherlands, Svalbard in Norway): by its name, by its two letters numbered, by a name inside the other, by its two letters."""
+    import country_profile
+    a1, name = _basemap(ADMIN1), name_key(str(country_profile.profile(code)["name"] or "-"))
+    names, codes = a1["name"].fillna("").map(name_key), a1["iso_3166_2"].astype(str)
+    inside = names.map(lambda n: len(n) > 3 and (f" {n} " in f" {name} " or f" {name} " in f" {n} "))
+    ways = (names == name, codes.str.fullmatch("[A-Z][A-Z]-" + code + "[0-9]"), inside, codes.str.fullmatch("[A-Z][A-Z]-" + code))
+    return next((a1[w] for w in ways if w.any()), a1.iloc[0:0])
 
 
-_FALLBACK: list = []          # 3.4.0: why the finer counties were not used, read once per resolve()
-_FETCH_FAILED: list = []      # 5.25.7: the reason the finer counties' download failed, kept for the session
+def _own_shapes(area: str):
+    """The module that holds a country's own finer shapes, by its profile, or None: the world's tables serve it."""
+    import importlib
+    import country_profile
+    name = country_profile.profile(area).get("shapes")
+    return importlib.import_module(name) if name else None
 
 
-def _finer_us_counties():
-    """US counties at 1:500,000 (the library's cb500k entry), fetched into the library cache on first use (one file, about 3 MB, 3.4.0, so cell counts changed silently from 38, 409 to 37, 652), else the bundled ones with a reason in
-    _FALLBACK that resolve() turns into MAP-REG-004."""
-    try:
-        import ref_fetch
-        e = ref_fetch.find_entry(FINER_COUNTIES)
-        p = ref_fetch.cached_path(e)
-        if p is None and _FETCH_FAILED:
-            # 5.25.7 (run 16, issue 47-9): one failed download is enough for this session; each county in a region tried it again (two
-            # proxy refusals and two warnings for one outline) before the bundled counties stood in
-            _FALLBACK.append(("WARN", _FETCH_FAILED[0]))
-        elif p is None and os.environ.get("GMAP_OFFLINE") != "1":
-            try:
-                p = Path(ref_fetch.fetch(e)["path"])
-            except Exception as ex:  # noqa: BLE001 - no network: the bundled counties stand in, said loudly
-                _FETCH_FAILED.append(f"the 1:500,000 counties could not be fetched ({type(ex).__name__}: {str(ex)[:120]})")
-                _FALLBACK.append(("WARN", _FETCH_FAILED[-1]))
-                p = None
-        elif p is None:
-            _FALLBACK.append(("INFO", "offline (GMAP_OFFLINE=1): the 1:500,000 counties are not cached"))
-        if p is not None:
-            if p.name not in _CACHE:
-                import geopandas as gpd
-                g = gpd.read_parquet(p) if p.suffix == ".parquet" else gpd.read_file(p)
-                if "STUSPS" not in g.columns and "STATEFP" in g.columns:
-                    st = _basemap(US_STATES)[["STATEFP", "STUSPS"]]
-                    g = g.merge(st, on="STATEFP", how="left")
-                _CACHE[p.name] = g
-            return _CACHE[p.name], "US Census cartographic boundary counties 1:500,000 (library cache)"
-    except Exception:  # noqa: BLE001 - the bundled counties stand in
-        pass
-    return _basemap(US_COUNTIES), "US Census cartographic boundary counties (bundled)"
-
-
-COUNTY_WORDS = ("city and borough", "census area", "municipality", "borough", "parish", "county", "city")
-
-
-def _cnorm(s: str) -> str:
-    """4.0.3: a county name compared loosely: case, accents and punctuation aside, and Saint as St (St. Louis County, Saint Louis County)."""
-    return re.sub(r"\bsaint\b", "st", _norm(s))
-
-
-def _bare(s: str) -> str:
-    """A county name without its county word (Maricopa County -> maricopa, Orleans Parish -> orleans)."""
-    n = _cnorm(s)
-    for w in COUNTY_WORDS:
-        if n.endswith(" " + w):
-            return n[: -len(w) - 1].strip()
-    return n
-
-
-def _county_rows(pool, name: str):
-    """4.0.3: the rows of one county name: by its full Census name first (NAMELSAD: Baltimore County, not also Baltimore city), else by the
-    name without its county word."""
-    if "NAMELSAD" in pool.columns:
-        full = pool[pool["NAMELSAD"].map(_cnorm) == _cnorm(name)]
-        if len(full):
-            return full
-    return pool[pool["NAME"].map(_bare) == _bare(name)]
+def _first_level_elsewhere(code: str) -> tuple | None:
+    """A first-level area the bundled table has not got (it still draws the areas a reform replaced), from the source the country's profile names."""
+    import resolve_places
+    row = resolve_places.gazetteer().by_code.get(code)
+    if row is None or _first_level_source(code) != GEOBOUNDARIES:
+        return None
+    name = resolve_places.gazetteer().places[row].name
+    g, src = geoboundaries_areas(code.split("-")[0], "adm1")
+    iso = g["shapeISO"].astype(str).str.upper() == code if "shapeISO" in g.columns else None
+    hit = g[iso] if iso is not None and iso.any() else g[g["shapeName"].map(name_key) == name_key(name)]
+    return (hit.geometry.union_all(), src, name) if len(hit) else None
 
 
 def admin2_shape(block: dict, base: Path | None = None, fetch=None):
@@ -365,67 +312,86 @@ def admin2_shape(block: dict, base: Path | None = None, fetch=None):
     names = [str(n) for n in block.get("names") or []]
     if not parent or not names:
         raise RegionError("region admin2 needs in: <admin-1 code> and names: [...]")
-    if parent.startswith("US-"):
-        cn, src_name = _finer_us_counties()
-        pool = cn[cn["STUSPS"] == parent[3:]]
-        rows = {n: _county_rows(pool, n) for n in names}
+    own = _own_shapes(parent)
+    if own is not None:
+        pool, src_name, _cols = own.second_level(parent)
+        rows = {n: own.county_rows(pool, n) for n in names}
         missing = [n for n, r in rows.items() if not len(r)]
         if missing:
             raise RegionError(f"region admin2: no county {', '.join(missing)} in {parent} (the Census names are: {', '.join(sorted(pool['NAME'])[:12])}, ...)")
         import pandas as pd
         hit = pd.concat(list(rows.values()))
         hit = hit[~hit.index.duplicated()]
-        return hit.to_crs("EPSG:4326").geometry.union_all(), src_name, hit
+        return gk.measure(hit, "EPSG:4326").geometry.union_all(), src_name, hit
     if fetch is None:
-        raise RegionError(f"region admin2 outside the United States ({parent}) reads geoBoundaries ADM2: fetch it with "
+        raise RegionError(f"region admin2 in {parent} reads geoBoundaries ADM2: fetch it with "
                           f"ref_fetch.py fetch ref.boundary.world.admin2.geoboundaries --variant {parent.split('-')[0]}, then name the file "
                           "(region: {file: ...}) or let the build fetch it", gc.EXIT_REFUSED, "MAP-REG-002")
     gdf, src = fetch(parent)
     col = next((c for c in ("shapeName", "name", "NAME") if c in gdf.columns), None)
-    hit = gdf[gdf[col].map(_norm).isin({_norm(n) for n in names})] if col else gdf.iloc[0:0]
+    hit = gdf[gdf[col].map(name_key).isin({name_key(n) for n in names})] if col else gdf.iloc[0:0]
     if not len(hit):
         raise RegionError(f"region admin2: none of {', '.join(names)} found in {parent}")
-    return hit.to_crs("EPSG:4326").geometry.union_all(), src, hit
+    return gk.measure(hit, "EPSG:4326").geometry.union_all(), src, hit
 
 
 GEOBOUNDARIES = "ref.boundary.world.country.geoboundaries"
 
 
 def iso3_of(iso2: str) -> str | None:
-    """3.1.0: ISO alpha-3 (lower case) of an alpha-2 code, from data/countries.yaml; None when unknown."""
+    """ISO alpha-3 (lower case) of an alpha-2 code, from data/countries.yaml; None when unknown."""
+    import country_profile
+    c = country_profile.profile(iso2).get("iso3")
+    return str(c).lower() if c else None
+
+
+def geoboundaries_areas(iso2: str, level: str) -> tuple:
+    """One level of any country from geoBoundaries (gbOpen, CC BY 4.0 or more open), fetched through the library and kept: (the areas, the
+    source's name). MAP-REG-002 when it cannot be read."""
+    import geopandas as gpd
+    import ref_fetch
+    iso3 = iso3_of(iso2)
+    if iso3 is None:
+        raise RegionError(f"no ISO alpha-3 code is known for {iso2}", gc.EXIT_USAGE, "MAP-REG-002") from None
     try:
-        cs = gc.load_yaml(gc.plugin_root() / "data" / "countries.yaml")["countries"]
-        return str(cs[str(iso2).upper()]["iso3"]).lower()
-    except Exception:  # noqa: BLE001
-        return None
+        r = ref_fetch.fetch_entry(GEOBOUNDARIES, variant=iso3, level=level)
+    except Exception as ex:  # noqa: BLE001 - offline, or the country's licence is not open enough
+        raise RegionError(f"the {level.upper()} areas of {iso2} come from geoBoundaries, which could not be read here ({str(ex).splitlines()[0][:160]}); fetch it on a "
+                          f"computer with network: ref_fetch.py fetch {GEOBOUNDARIES} --variant {iso3} --level {level}", gc.EXIT_REFUSED, "MAP-REG-002") from None
+    path = Path(r["path"])
+    g = gpd.read_parquet(path) if path.suffix == ".parquet" else gpd.read_file(path)
+    return gk.measure(g, "EPSG:4326"), f"geoBoundaries {level.upper()} ({iso2}, gbOpen)"
 
 
 def geoboundaries_admin2(parent: str):
-    """3.1.0 (G-05): admin-2 areas of any country from geoBoundaries (gbOpen, CC BY 4.0 or more open), fetched through the library and cached;
-    for an admin-1 parent (DE-BY) only the areas inside it. -> (GeoDataFrame, source text). RegionError MAP-REG-002 when it cannot be read."""
-    import geopandas as gpd
-    import ref_fetch
-    iso2 = str(parent).upper().split("-")[0]
-    try:
-        cs = gc.load_yaml(gc.plugin_root() / "data" / "countries.yaml")["countries"]
-        iso3 = str(cs[iso2]["iso3"]).lower()
-    except Exception:  # noqa: BLE001
-        raise RegionError(f"no ISO alpha-3 code is known for {iso2}", gc.EXIT_USAGE, "MAP-REG-002") from None
-    try:
-        r = ref_fetch.fetch_entry(GEOBOUNDARIES, variant=iso3, level="adm2")
-    except Exception as ex:  # noqa: BLE001 - offline, or the country's licence is not open enough
-        raise RegionError(f"admin-2 areas of {iso2} come from geoBoundaries ADM2, which could not be read here ({str(ex).splitlines()[0][:160]}); fetch it on a "
-                          f"computer with network: ref_fetch.py fetch {GEOBOUNDARIES} --variant {iso3} --level adm2", gc.EXIT_REFUSED, "MAP-REG-002") from None
-    path = Path(r["path"])
-    g = gpd.read_parquet(path) if path.suffix == ".parquet" else gpd.read_file(path)
-    g = g.to_crs("EPSG:4326")
+    """The second-level areas of a country from geoBoundaries; for a first-level parent (DE-BY) only the areas inside it."""
+    g, src = geoboundaries_areas(str(parent).upper().split("-")[0], "adm2")
     if "-" in str(parent):
         a1 = _basemap(ADMIN1)
         sh = a1[a1["iso_3166_2"] == str(parent).upper()]
         if len(sh):
             pts = g.geometry.representative_point()
             g = g[pts.within(sh.geometry.union_all().buffer(0.01))]
-    return g, f"geoBoundaries ADM2 ({iso2}, gbOpen)"
+    return g, src
+
+
+def _first_level_source(area: str) -> str | None:
+    """Where a country's first-level areas are drawn from: geoBoundaries where a reform replaced the bundled ones, else what its profile says (the
+    bundled table, or an entry of the library)."""
+    import admin1_now
+    import country_profile
+    if admin1_now.replaced(area.split("-")[0]):
+        return GEOBOUNDARIES
+    return next((x["boundary"] for x in country_profile.profile(area)["levels"] if x["level"] == "admin1"), None)
+
+
+def _as_units(g):
+    """The areas of a geoBoundaries file as a series reads them: code, name and geometry."""
+    import geopandas as gpd
+    cc = next((c for c in ("shapeISO", "shapeID") if c in g.columns), None)
+    nc = next((c for c in ("shapeName", "name", "NAME") if c in g.columns), None)
+    code, name = (g[c] if c else g.index.to_series() for c in (cc, nc))
+    return gpd.GeoDataFrame({"code": code.astype(str).to_numpy(), "name": name.astype(str).to_numpy()}, geometry=g.geometry.to_numpy(), crs="EPSG:4326")
 
 
 def units_in(region: "Region", level: str, *, resolution: int = 5, base: Path | None = None):
@@ -435,25 +401,28 @@ def units_in(region: "Region", level: str, *, resolution: int = 5, base: Path | 
     lvl = str(level).lower()
     geom = region.geometry
     if lvl in ("admin1", "state", "province"):
+        import pandas as pd
+        elsewhere = [cc for cc in region.countries if _first_level_source(cc) == GEOBOUNDARIES]
         a1 = _basemap(ADMIN1)
-        sel = a1[a1["iso_3166_2"].isin(region.admin1)] if region.admin1 else a1[a1["iso_a2"].isin(region.countries)]
-        sel = sel[sel.geometry.intersects(geom)]
-        return gpd.GeoDataFrame({"code": sel["iso_3166_2"].to_numpy(), "name": sel["name"].to_numpy()}, geometry=sel.geometry.to_numpy(), crs="EPSG:4326")
+        a1 = a1[a1["iso_3166_2"].isin(region.admin1) if region.admin1 else a1["iso_a2"].isin(region.countries)]
+        a1 = a1[~a1["iso_a2"].isin(elsewhere)]
+        frames = [gpd.GeoDataFrame({"code": a1["iso_3166_2"].to_numpy(), "name": a1["name"].to_numpy()}, geometry=a1.geometry.to_numpy(), crs="EPSG:4326")]
+        for cc in elsewhere:                              # a region that is one or more of them, or all that lie in it
+            g = _as_units(geoboundaries_areas(cc, "adm1")[0])
+            named = g["code"].isin(region.admin1)
+            frames.append(g[named] if named.any() else g)
+        out = gpd.GeoDataFrame(pd.concat([f for f in frames if len(f)] or frames[:1], ignore_index=True), crs="EPSG:4326")
+        return out[out.geometry.intersects(geom)].reset_index(drop=True)
     if lvl in ("admin2", "county", "district"):
         parents = list(region.admin1) or list(units_in(region, "admin1")["code"])
         frames = []
         for par in parents:
-            if par.startswith("US-"):
-                cn, _src = _finer_us_counties()
-                pool = cn[cn["STUSPS"] == par[3:]].to_crs("EPSG:4326")
-                code = pool["GEOID"] if "GEOID" in pool.columns else pool["NAME"]
-                frames.append(gpd.GeoDataFrame({"code": code.to_numpy(), "name": pool["NAME"].to_numpy()}, geometry=pool.geometry.to_numpy(), crs="EPSG:4326"))
+            own = _own_shapes(par)
+            if own is not None:
+                pool, _src, (code, nm) = own.second_level(par)
+                frames.append(gpd.GeoDataFrame({"code": pool[code].to_numpy(), "name": pool[nm].to_numpy()}, geometry=pool.geometry.to_numpy(), crs="EPSG:4326"))
             else:
-                g, _src = geoboundaries_admin2(par)
-                cc = next((c for c in ("shapeISO", "shapeID") if c in g.columns), None)
-                nc = next((c for c in ("shapeName", "name", "NAME") if c in g.columns), None)
-                frames.append(gpd.GeoDataFrame({"code": (g[cc] if cc else g.index.astype(str)).astype(str).to_numpy(), "name": (g[nc] if nc else g.index.astype(str)).to_numpy()},
-                                               geometry=g.geometry.to_numpy(), crs="EPSG:4326"))
+                frames.append(_as_units(geoboundaries_admin2(par)[0]))
         import pandas as pd
         out = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs="EPSG:4326") if frames else gpd.GeoDataFrame({"code": [], "name": []}, geometry=[], crs="EPSG:4326")
         return out[out.geometry.intersects(geom)].reset_index(drop=True)
@@ -469,42 +438,24 @@ def _buffer(geom, km: float):
     import geopandas as gpd
     c = geom.centroid
     aeqd = f"+proj=aeqd +lat_0={c.y} +lon_0={c.x} +datum=WGS84 +units=m"
-    g = gpd.GeoSeries([geom], crs="EPSG:4326").to_crs(aeqd).buffer(km * 1000.0).to_crs("EPSG:4326")
+    g = gk.measure(gk.measure(gpd.GeoSeries([geom], crs="EPSG:4326"), aeqd).buffer(km * 1000.0), "EPSG:4326")
     return g.iloc[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------- 4.0.0: a town by name
 TOWN_BUFFER_KM = 10.0
-US_POSTAL = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD "
-                "TN TX UT VT VA WA WV WI WY PR".split())
 TOWN_IDS = ("ref.gazetteer.world.place.geonames-cities1000", "ref.gazetteer.world.place.geonames")
 
 
 def town_place(text: str, *, fetch: bool = True) -> dict | None:
-    """{name, lon, lat, where, source} for one town or city by name from GeoNames (cities1000, else cities15000), or None. "Bellevue" alone
-    matches several: the name can carry its country or state ("Bellevue, US-WA", "Bellevue, WA", "Bellevue, US"); still more than one is
-    None, and the error asks for the qualifier. Read from the library cache (fetched once when it is not there and the network allows)."""
-    parts = [p.strip() for p in str(text).split(",") if p.strip()]
-    if not parts:
+    """{name, lon, lat, where, source} for one town by name from GeoNames' towns of a thousand people or more, or None: the towns under the bundled
+    gazetteer's smallest. What follows a comma narrows it ("Bellevue, US-WA", "Tempe, Arizona"); a name several towns bear, with nothing that
+    tells them apart, is None. Read from the library cache, fetched once when it is not there and the network allows."""
+    import resolve_places
+    nm, _comma, qual = (x.strip() for x in str(text).partition(","))
+    scopes = resolve_places.scopes(qual) if qual else []
+    if not nm or (qual and not scopes):
         return None
-    nm, qual = parts[0], (parts[1].upper() if len(parts) > 1 else "")
-    cc, a1 = "", ""
-    if "-" in qual:
-        cc, a1 = qual.split("-", 1)
-    elif qual in US_POSTAL:                      # GeoNames' admin1 code for a US state is its postal code
-        cc, a1 = "US", qual
-    elif len(qual) == 2:
-        cc = qual
-    elif qual:                                   # 5.0.0: the state or country in words ("Tempe, Arizona", "Lyon, France")
-        try:
-            sc = us_state_code(parts[1])
-            code = ("US-" + sc) if sc else (admin_by_name(parts[1]) or "")
-        except Exception:  # noqa: BLE001 - a name two areas share: the town's own name decides, or nothing does
-            code = ""
-        if code.startswith("US-"):
-            cc, a1 = "US", code[3:]
-        elif code:
-            cc = code.split("-")[0]
     for eid in TOWN_IDS:
         try:
             import map_plan as mp
@@ -515,344 +466,74 @@ def town_place(text: str, *, fetch: bool = True) -> dict | None:
                     continue
                 ref_fetch.fetch_entry(eid)
             g, _e = mp.load_ref_layer(eid)
-        except Exception:  # noqa: BLE001 - no GeoNames here: the gazetteer's answer stands
+        except Exception:  # noqa: BLE001 - no GeoNames here: the bundled gazetteer's answer stands
             continue
-        names = g["name"].astype(str).str.lower()
-        ascii_ = g["asciiname"].astype(str).str.lower() if "asciiname" in g.columns else names
-        def narrow(h):
-            if cc and "country_code" in h.columns:
-                h = h[h["country_code"].astype(str).str.upper() == cc]
-            if a1 and "admin1_code" in h.columns:
-                h1 = h[h["admin1_code"].astype(str).str.upper() == a1]
-                # 5.25.10 (run day 18, issue 54-3): GeoNames codes a Canadian province by number (British Columbia is 02), so "Whistler,
-                # CA-BC" found no town and fell through to Whistler Mountain, the peak; outside the US a code that matches none is
-                # read as the country alone
-                h = h1 if (len(h1) or cc == "US") else h
-            return h
-        hit = narrow(g[(names == nm.lower()) | (ascii_ == nm.lower())])
+
+        def held(h):
+            """The rows that lie in what the qualifier names, by their point (GeoNames numbers most countries' areas its own way)."""
+            if not scopes or not len(h):
+                return h
+            return h[[any((not s.cc or s.cc == str(cc).upper()) and (not s.a1 or s.a1 == _area_at(pt, str(cc))) for s in scopes)
+                      for cc, pt in zip(h["country_code"], h.geometry)]]
+        key = name_key(nm)
+        keys = g["name"].map(name_key)
+        ascii_ = g["asciiname"].astype(str).map(name_key) if "asciiname" in g.columns else keys
+        hit = held(g[(keys == key) | (ascii_ == key)])
         if not len(hit):
-            # 5.20.0 (run day 2, item 4): "Chamonix" is GeoNames' "Chamonix-Mont-Blanc": a name that starts with the word and goes on after
-            # a hyphen, or one of the town's alternate names, when no town has the name itself; the largest such town in the country named
-            low = nm.lower()
-            pre = names.str.startswith(low + "-") | ascii_.str.startswith(low + "-") | names.str.startswith(low + " ")
-            alt = g["alternatenames"].astype(str).str.lower().map(lambda v: low in v.split(",")) if "alternatenames" in g.columns else pre & False
-            hit = narrow(g[pre | alt])
-            if len(hit) > 1 and (cc or a1) and "population" in hit.columns:
+            # "Chamonix" is GeoNames' "Chamonix-Mont-Blanc": a name that goes on after the word, or one of the town's other names, when no
+            # town has the name itself; the largest such town in what the qualifier names
+            alt = g["alternatenames"].astype(str).str.lower().map(lambda v: nm.lower() in v.split(",")) if "alternatenames" in g.columns else keys == ""
+            hit = held(g[keys.str.startswith(key + " ") | ascii_.str.startswith(key + " ") | alt])
+            if len(hit) > 1 and scopes and "population" in hit.columns:
                 pop = hit["population"].astype(float).sort_values(ascending=False)
                 hit = hit.loc[[pop.index[0]]] if pop.iloc[0] >= 5 * max(pop.iloc[1], 1.0) else hit
         if len(hit) != 1:
             return None
         row = hit.iloc[0]
-        pt = row.geometry
-        where = "-".join(x for x in (str(row.get("country_code") or ""), str(row.get("admin1_code") or "")) if x)
-        return {"name": str(row["name"]), "lon": float(pt.x), "lat": float(pt.y), "where": where, "source": "GeoNames (CC BY 4.0)"}
+        cc = str(row.get("country_code") or "")
+        return {"name": str(row["name"]), "lon": float(row.geometry.x), "lat": float(row.geometry.y), "where": _area_at(row.geometry, cc) or cc, "source": "GeoNames (CC BY 4.0)"}
     return None
 
 
-US_PLACE_ENTRY = "ref.boundary.us.place.cb500k"
-
-
-def us_place_outline(name: str, state: str, *, fetch: bool = True):
-    """5.5.0: a US town's own outline (an incorporated place or CDP, Census 1:500,000) by name and state postal code, or None. Read
-    from the library cache (fetched once when it is not there and the network allows). A town is framed and masked by its outline, not by
-    a 10 km circle round its GeoNames point."""
-    try:
-        import map_plan as mp
-        import ref_fetch
-        e = ref_fetch.find_entry(US_PLACE_ENTRY)
-        if ref_fetch.cached_path(e) is None:
-            if not fetch:
-                return None
-            ref_fetch.fetch_entry(US_PLACE_ENTRY)
-        g, _e = mp.load_ref_layer(US_PLACE_ENTRY)
-    except Exception:  # noqa: BLE001 - no outline here: the GeoNames point and its frame stand in, as before
-        return None
-    return place_row_outline(g, name, state)
-
-
-def place_row_outline(g, name: str, state: str):
-    """The outline of the place `name` in `state` from a Census place table (NAME, and STUSPS or STATEFP), or None."""
-    if g is None or not len(g) or "NAME" not in g.columns:
-        return None
-    pool = g
-    st = str(state or "").upper()
-    if st and "STUSPS" in g.columns:
-        pool = g[g["STUSPS"].astype(str).str.upper() == st]
-    elif st and "STATEFP" in g.columns and st in US_STATE_FIPS:
-        pool = g[g["STATEFP"].astype(str).str.zfill(2) == US_STATE_FIPS[st]]
-    hit = pool[pool["NAME"].astype(str).map(_norm) == _norm(name)]
-    if len(hit) != 1:
-        return None
-    geom = (hit.to_crs("EPSG:4326") if hit.crs is not None and not hit.crs.equals("EPSG:4326") else hit).geometry.iloc[0]
-    return None if geom is None or geom.is_empty else geom
-
-
-US_STATE_FIPS = {"AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06", "CO": "08", "CT": "09", "DE": "10", "DC": "11", "FL": "12", "GA": "13",
-                 "HI": "15", "ID": "16", "IL": "17", "IN": "18", "IA": "19", "KS": "20", "KY": "21", "LA": "22", "ME": "23", "MD": "24", "MA": "25",
-                 "MI": "26", "MN": "27", "MS": "28", "MO": "29", "MT": "30", "NE": "31", "NV": "32", "NH": "33", "NJ": "34", "NM": "35", "NY": "36",
-                 "NC": "37", "ND": "38", "OH": "39", "OK": "40", "OR": "41", "PA": "42", "RI": "44", "SC": "45", "SD": "46", "TN": "47", "TX": "48",
-                 "UT": "49", "VT": "50", "VA": "51", "WA": "53", "WV": "54", "WI": "55", "WY": "56", "PR": "72"}
-
-
-# ---------------------------------------------------------------------------------------------------------------- 4.0.3: a US county by name
-FIPS = re.compile(r"^\d{5}$")
-COUNTRY_WORDS = {"us", "usa", "u s", "u s a", "united states", "united states of america"}
-
-
-def us_state_code(text: str) -> str | None:
-    """'AZ', 'US-AZ' or 'Arizona' -> 'AZ'; None when it is not a US state (or DC, PR)."""
-    t = str(text or "").strip()
-    u = t.upper()
-    if u.startswith("US-"):
-        u = u[3:]
-    if u in US_POSTAL:
-        return u
-    st = _basemap(US_STATES)
-    hit = st[st["NAME"].map(_norm) == _norm(t)]
-    return str(hit["STUSPS"].iloc[0]) if len(hit) else None
-
-
-def county_place(text: str, *, need_word: bool = True) -> dict | None:
-    """4.0.3: a US county named in plain words -> {in: US-XX, names: [Census name], label: "Maricopa County, Arizona"}, else None.
-
-    "Maricopa County", "Maricopa County, Arizona", "Maricopa County, AZ, USA", "Orleans Parish, LA", "Juneau City and Borough", "04013" (FIPS).
-    With need_word (the default) the name must end in a county word (County, Parish, Borough, Census Area, Municipality, or an
-    independent city as the Census names it: "Baltimore city"); without it ("Maricopa, AZ") it is the fallback after a town of that name was
-    not found. A name in several states without its state raises RegionError naming them."""
-    t = str(text or "").strip()
-    if not FIPS.match(t):                                # 5.25.1 (run 14): a name that cannot be a US county fetches no US counties
-        parts = [p.strip() for p in t.split(",") if p.strip()]
-        while len(parts) > 1 and _norm(parts[-1]) in COUNTRY_WORDS:
-            parts.pop()
-        if not parts or len(parts) > 2:
-            return None
-        if need_word and not any(_cnorm(parts[0]).endswith(" " + w) for w in COUNTY_WORDS):
-            return None
-        if len(parts) == 2 and us_state_code(parts[1]) is None:
-            return None
-    cn, _src = _finer_us_counties()
-    if FIPS.match(t):
-        hit = cn[cn["GEOID"].astype(str) == t]
-        if not len(hit):
-            return None
-        row = hit.iloc[0]
-    else:
-        parts = [p.strip() for p in t.split(",") if p.strip()]
-        while len(parts) > 1 and _norm(parts[-1]) in COUNTRY_WORDS:
-            parts.pop()
-        if not parts or len(parts) > 2:
-            return None
-        name = parts[0]
-        if need_word and not any(_cnorm(name).endswith(" " + w) for w in COUNTY_WORDS):
-            return None
-        pool = cn
-        if len(parts) == 2:
-            code = us_state_code(parts[1])
-            if code is None:
-                return None
-            pool = cn[cn["STUSPS"] == code]
-        hit = _county_rows(pool, name) if need_word else pool[pool["NAME"].map(_bare) == _bare(name)]
-        if need_word and _cnorm(name).endswith(" city") and "NAMELSAD" in pool.columns:
-            hit = pool[pool["NAMELSAD"].map(_cnorm) == _cnorm(name)]       # "Carson City" is a town unless the Census names it so
-        if not len(hit):
-            return None
-        if hit["STUSPS"].nunique() > 1:
-            states = sorted(hit["STUSPS"].astype(str).unique())
-            raise RegionError(f"'{t}' is a county in {len(states)} states ({', '.join(states[:12])}{', ...' if len(states) > 12 else ''}): "
-                              f"name the state, as in \"{parts[0]}, {states[0]}\"")
-        if len(hit) > 1:
-            return None                                  # Baltimore (county and city) without the county word: not one county
-        row = hit.iloc[0]
-    st = _basemap(US_STATES)
-    sn = st[st["STUSPS"] == str(row["STUSPS"])]["NAME"]
-    full = str(row.get("NAMELSAD") or row["NAME"])
-    return {"in": f"US-{row['STUSPS']}", "names": [full], "label": f"{full}, {sn.iloc[0] if len(sn) else row['STUSPS']}",
-            "geoid": str(row.get("GEOID") or "")}
-
-
-def admin_by_name(text: str) -> str | None:
-    """4.0.3: a country, US state or other admin-1 area named in plain words -> its ISO code ("Arizona" -> US-AZ, "Kenya" -> KE, "Bavaria" ->
-    DE-BY, "British Columbia" -> CA-BC), else None. 4.0.0 sent such names to the town lookup: "Arizona" became a town in Honduras. A name
-    shared by areas in different places ("Georgia": the country and the US state) raises RegionError naming each code; a country after a comma
-    picks one ("Georgia, US", "Punjab, PK")."""
-    parts = [p.strip() for p in str(text or "").split(",") if p.strip()]
-    if not parts or len(parts) > 2:
-        return None
-    want = _norm(parts[0])
-    if want in COUNTRY_WORDS and len(parts) == 1:
-        return "US"
-    if want in ADMIN1_NAMES and len(parts) == 1:       # 5.18.0: Mexico City is the federal entity, not a town grown by 10 km
-        return ADMIN1_NAMES[want]
-    only = None
-    if len(parts) == 2:
-        q = parts[1]
-        only = "US" if _norm(q) in COUNTRY_WORDS else (q.upper() if re.fullmatch(r"[A-Za-z]{2}", q) else None)
-        if only is None:
-            return None
-    codes: dict[str, str] = {}
-    st = _basemap(US_STATES)
-    for _i, row in st[st["NAME"].map(_norm) == want].iterrows():
-        codes[f"US-{row['STUSPS']}"] = f"{row['NAME']} (US state)"
+def _area_at(pt, cc: str) -> str:
+    """The ISO code of the first-level area of a country a point lies in, or the nearest one within a tenth of a degree; "" when there is none."""
     a1 = _basemap(ADMIN1)
-    m = (a1["name"].map(_norm) == want) | (a1["name_en"].map(_norm) == want)
-    for _i, row in a1[m].iterrows():
-        c = str(row["iso_3166_2"] or "").upper()
-        if c and not c.startswith("US-") and CODE.match(c):
-            codes.setdefault(c, f"{row['name']} ({row['admin']})")
-    cs = _basemap(COUNTRIES)
-    for _i, row in cs[cs["NAME"].map(_norm) == want].iterrows():
-        c = str(row["ISO_A2_EH"] or "").upper()
-        if re.fullmatch(r"[A-Z]{2}", c):
-            codes.setdefault(c, f"{row['NAME']} (country)")
-    # a country's own name is the country, whatever an area inside it is called: Natural Earth names Hovedstaden "Denmark" in English, and
-    # Panama and Guatemala each hold a province of their own name. Georgia and Luxembourg stay two places: the other one is in another country
-    own = [c for c in codes if "-" not in c]
-    if len(own) == 1:
-        codes = {c: d for c, d in codes.items() if c == own[0] or c.split("-")[0] != own[0]}
-    if only:
-        codes = {c: d for c, d in codes.items() if c.split("-")[0] == only}
-    if not codes:
-        return None
-    if len(codes) > 1:
-        opts = "; ".join(f"{d}: {c}" for c, d in sorted(codes.items()))
-        raise RegionError(f"'{text}' names more than one area ({opts}): give the code, as in admin: {sorted(codes)[0]}, or add the "
-                          f"country (\"{parts[0]}, {sorted(codes)[0].split('-')[0]}\")")
-    return next(iter(codes))
+    near = a1.iloc[a1.sindex.query(pt.buffer(0.1), predicate="intersects")]
+    near = near[near["iso_a2"].astype(str) == cc.upper()]
+    if not len(near):
+        return ""
+    return str(near.loc[near.geometry.distance(pt).idxmin(), "iso_3166_2"])
 
 
-# ---------------------------------------------------------------------------------------------------------------- 5.22.0: a city, a landform
-PLACES = "ne_10m_places.parquet"
-URBAN = "ne_10m_urban_areas.parquet"
-CITY_MIN_POP = 100_000
-CITY_ADMIN_MAX_KM2 = 20_000.0
-LANDFORM_BUFFER_KM = 15.0
-
-
-def city_over_admin(text: str, code: str) -> dict | None:
-    """5.22.0 (run day 3, item 8): "Barcelona" resolved to the province (ES-B). A city that names a small admin-1 area of its own country (a
-    province, not a US state or a large region) is the city: {name, lon, lat, where, source, outline, admin} with its Natural Earth urban
-    area within 5 to 25 km of its centre (by population) as the outline (None when it has none), else None. The area stays one code away
-    (admin: ES-B)."""
-    code = str(code or "").upper()
-    if "-" not in code or code.startswith("US-") or "," in str(text):
+# ---------------------------------------------------------------------------------------------------------------- the shape of a place of each kind
+def city_outline(lon: float, lat: float, named_area: bool) -> tuple | None:
+    """(the Natural Earth urban area round a city, whether it is a metropolitan area), cut to a reach that grows with the city: an urban area can
+    run along a whole coast. None for a city with none, or under a million people unless an area is named after it (then the city is what is
+    meant, and its outline tells it from the area)."""
+    from shapely.geometry import Point
+    pl = _basemap(PLACES)
+    pt = Point(lon, lat)
+    near = pl.iloc[pl.sindex.query(pt.buffer(0.2))]
+    if not len(near):
         return None
-    want = _norm(text)
-    try:
-        pl = _basemap(PLACES)
-        a1 = _basemap(ADMIN1)
-    except Exception:  # noqa: BLE001 - without the bundled places, the area stands
+    row = near.loc[near["pop_max"].astype(float).idxmax()]
+    people = float(row["pop_max"]) / 1e6
+    metro = float(row["pop_max"]) >= limits.get("place_metro_people") and not named_area
+    if not metro and not named_area:
         return None
-    hit = pl[((pl["name"].map(_norm) == want) | (pl["nameascii"].map(_norm) == want)) & (pl["iso_a2"].astype(str).str.upper() == code.split("-")[0])]
-    hit = hit[hit["pop_max"].astype(float) >= CITY_MIN_POP]
-    if not len(hit):
+    centre = row.geometry
+    km = max(15.0, min(60.0, 15.0 * people ** 0.5)) if metro else max(5.0, min(25.0, 6.0 * people ** 0.5))
+    ua = _basemap(URBAN)
+    parts = sorted((q for g in ua.iloc[ua.sindex.query(centre.buffer(0.02), predicate="intersects")].geometry for q in getattr(g, "geoms", [g])), key=lambda q: q.distance(centre))
+    if not parts:
         return None
-    row = hit.sort_values("pop_max", ascending=False).iloc[0]
-    area = a1[a1["iso_3166_2"].astype(str).str.upper() == code]
-    if len(area):
-        import geopandas as gpd
-        km2 = float(gpd.GeoSeries([area.geometry.iloc[0]], crs="EPSG:4326").to_crs("+proj=cea +datum=WGS84 +units=m").area.iloc[0]) / 1e6
-        if km2 > CITY_ADMIN_MAX_KM2:
-            return None
-    pt = row.geometry
-    outline = None
-    try:
-        ua = _basemap(URBAN)
-        near = ua[ua.intersects(pt.buffer(0.01))]
-        parts = [q for g in near.geometry for q in getattr(g, "geoms", [g])]        # one part of a multi-part urban area: the city's own
-        parts = sorted(parts, key=lambda q: q.distance(pt))
-        if parts:
-            # an urban area can run along a whole coast (Barcelona's reaches Tarragona): the part within a reach that grows with the city
-            km = max(5.0, min(25.0, 6.0 * (float(row["pop_max"]) / 1e6) ** 0.5))
-            outline = parts[0].intersection(_buffer(pt, km))
-            outline = None if outline.is_empty else outline
-    except Exception:  # noqa: BLE001
-        outline = None
-    return {"name": str(row["name"]), "lon": float(pt.x), "lat": float(pt.y), "where": code.split("-")[0], "admin": code, "outline": outline,
-            "source": "Natural Earth populated places and urban areas" if outline is not None else "Natural Earth populated places"}
-
-
-METRO_MIN_POP = 1_000_000
-
-
-def metro_place(text: str) -> dict | None:
-    """5.24.2 (run 10, item 30.10): a city of a million or more outside the US by its name ("Sydney", "Sydney, Australia") is its
-    metropolitan area: the Natural Earth urban area round it, within a reach that grows with the city (Greater Sydney, not the town's point
-    grown by 10 km; "Sydney" alone was not a region at all, Nova Scotia's Sydney sharing the name). {name, lon, lat, where, source, outline}
-    or None (a US city keeps its Census outline; two large cities of one name with no country named is None)."""
-    parts = [p_.strip() for p_ in str(text).split(",") if p_.strip()]
-    if not parts or len(parts) > 2:
-        return None
-    want = _norm(parts[0])
-    cc = _country_of(parts[1]) if len(parts) == 2 else None
-    if len(parts) == 2 and not cc:
-        return None
-    try:
-        pl = _basemap(PLACES)
-    except Exception:  # noqa: BLE001 - without the bundled places, the town search stands
-        return None
-    hit = pl[((pl["name"].map(_norm) == want) | (pl["nameascii"].map(_norm) == want)) & (pl["pop_max"].astype(float) >= METRO_MIN_POP)]
-    if cc:
-        hit = hit[hit["iso_a2"].astype(str).str.upper() == cc]
-    if not len(hit):
-        return None
-    hit = hit.sort_values("pop_max", ascending=False)
-    if len(hit) > 1 and float(hit["pop_max"].iloc[0]) < 3 * float(hit["pop_max"].iloc[1]):
-        return None
-    row = hit.iloc[0]
-    if str(row.get("iso_a2") or "").upper() == "US":
-        return None
-    pt = row.geometry
-    try:
-        ua = _basemap(URBAN)
-        near = ua[ua.intersects(pt.buffer(0.02))]
-        pieces = sorted([q for g in near.geometry for q in getattr(g, "geoms", [g])], key=lambda q: q.distance(pt))
-    except Exception:  # noqa: BLE001
-        pieces = []
-    if not pieces:
-        return None
-    km = max(15.0, min(60.0, 15.0 * (float(row["pop_max"]) / 1e6) ** 0.5))
-    reach = _buffer(pt, km)
-    outline = None
-    for q in pieces:                                     # the urban parts within the reach (a metro area in several pieces)
-        if q.intersects(reach):
-            part = q.intersection(reach)
-            outline = part if outline is None else outline.union(part)
-    if outline is None or outline.is_empty:
-        return None
-    return {"name": f"Greater {row['name']}", "lon": float(pt.x), "lat": float(pt.y), "where": str(row.get("iso_a2") or "").upper(),
-            "admin": None, "outline": outline, "metro": True, "source": "Natural Earth populated places and urban areas"}
-
-
-def _country_of(qual: str) -> str | None:
-    """The ISO alpha-2 country a qualifier after a comma names ("Japan", "JP", "US-WA" -> US), else None."""
-    q = str(qual or "").strip()
-    if re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z0-9]{1,3})?", q):
-        return q.split("-")[0].upper()
-    if _norm(q) in COUNTRY_WORDS or us_state_code(q):
-        return "US"
-    try:
-        code = admin_by_name(q)
-    except RegionError:
-        code = None
-    return code.split("-")[0] if code else country_by_name(q)
-
-
-def country_by_name(q: str) -> str | None:
-    """5.25.11 (run 18, item 53 issue 1): a country by its name ("Singapore", a city state no admin-1 name matches), from Natural Earth's
-    countries; None when none is called that."""
-    try:
-        import pandas as pd
-        g = pd.read_parquet(Path(__file__).resolve().parent.parent / "assets" / "basemaps" / "ne_50m_countries.parquet",
-                            columns=["NAME", "ADMIN", "SOVEREIGNT", "ISO_A2_EH"])
-    except Exception:  # noqa: BLE001 - no country table: no country
-        return None
-    n = _norm(q)
-    for col in ("NAME", "ADMIN", "SOVEREIGNT"):
-        hit = g[g[col].astype(str).map(_norm) == n]
-        if len(hit):
-            code = str(hit["ISO_A2_EH"].iloc[0])
-            return code if re.fullmatch(r"[A-Z]{2}", code) else None
-    return None
+    reach = _buffer(centre, km)
+    if not metro:
+        out = parts[0].intersection(reach)
+    else:
+        from shapely.ops import unary_union
+        out = unary_union([q.intersection(reach) for q in parts if q.intersects(reach)])
+    return None if out.is_empty else (out, metro)
 
 
 def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None:
@@ -861,7 +542,8 @@ def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None
     parts = [p.strip() for p in str(text).split(",") if p.strip()]
     if len(parts) != 2:
         return None
-    cc = _country_of(parts[1])
+    import resolve_places
+    cc = resolve_places.country_of(parts[1])
     if not cc:
         return None
     try:
@@ -869,9 +551,6 @@ def landform_place(text: str, *, fetch: bool = True, opener=None) -> dict | None
         return landform.find(parts[0], cc, fetch=fetch and os.environ.get("GMAP_OFFLINE") != "1" or opener is not None, opener=opener)
     except Exception:  # noqa: BLE001 - no GeoNames here: the error below asks for another form
         return None
-
-
-DISTRICT_KINDS = "suburb|quarter|neighbourhood|borough|city_block|district|locality"
 
 
 def district_place(text: str, *, fetch: bool = True, http=None) -> dict | None:
@@ -883,12 +562,14 @@ def district_place(text: str, *, fetch: bool = True, http=None) -> dict | None:
     parts = [p.strip() for p in str(text).split(",") if p.strip()]
     if len(parts) != 2:
         return None
-    cc = _country_of(parts[1])
+    import resolve_places
+    cc = resolve_places.country_of(parts[1])
     if not cc:
         return None
     nm = parts[0].replace('"', "")
+    kinds = "|".join(resolve_places.kinds()["district"]["osm_places"])
     q = (f'[out:json][timeout:25];\narea["ISO3166-1"="{cc}"][admin_level=2]->.c;\n(\n  relation["name"="{nm}"]["boundary"](area.c);\n'
-         f'  relation["name"="{nm}"]["place"~"^({DISTRICT_KINDS})$"](area.c);\n  way["name"="{nm}"]["place"~"^({DISTRICT_KINDS})$"](area.c);\n);\nout bb tags;')
+         f'  relation["name"="{nm}"]["place"~"^({kinds})$"](area.c);\n  way["name"="{nm}"]["place"~"^({kinds})$"](area.c);\n);\nout bb tags;')
     try:
         import gmap_common as _gc
         cache = _gc.workdir() / "osm-places" / f"district-{hashlib.sha256(q.encode('utf-8')).hexdigest()[:16]}.json"
@@ -918,177 +599,169 @@ def district_place(text: str, *, fetch: bool = True, http=None) -> dict | None:
             "lon": geom.centroid.x, "lat": geom.centroid.y, "source": "OpenStreetMap contributors (ODbL)"}
 
 
-MARINE_FILE = Path(__file__).resolve().parent.parent / "assets" / "basemaps" / "ne_10m_marine_areas.parquet"
-SEA_WORDS = ("sea", "gulf", "bay", "strait", "ocean", "channel", "sound", "bight", "basin", "lagoon")
-
-
-def marine_place(text: str) -> dict | None:
-    """5.23.3 (run day 9, item 26): a sea, gulf, bay or strait by name from Natural Earth's named marine areas (bundled, 1:10m): "Mediterranean
-    Sea", "the Mediterranean", "Gulf of Mexico". The frame is the water and its shores; nothing is masked. None when no name matches."""
-    t = _norm(re.sub(r"^\s*the\s+", "", str(text), flags=re.I))
-    if not t or not MARINE_FILE.is_file():
-        return None
-    try:
-        import geopandas as gpd
-        d = gpd.read_parquet(MARINE_FILE)
-    except Exception:  # noqa: BLE001 - no bundled marine areas: the error below asks for another form
-        return None
-    names = d["name"].fillna("").astype(str)
-    hit = d[names.map(_norm) == t]
-    if hit.empty:
-        # "the Mediterranean" for "Mediterranean Sea": the name without its sea word, when exactly one area answers to it
-        bare = names.map(lambda n: _norm(" ".join(w for w in n.split() if w.lower() not in SEA_WORDS)))
-        hit = d[bare == t]
-        if len(hit) != 1:
-            return None
+def marine_shape(name: str) -> tuple:
+    """(the water of a named sea with its own arms, its kind). The frame is the water and its shores; nothing is masked."""
     from shapely.ops import unary_union
+    d = _basemap(MARINE)
+    hit = d[d["name"].fillna("").map(name_key) == name_key(name)]
     core = unary_union(list(hit.geometry.values))
     # its own arms: the smaller named seas that meet it (the Mediterranean's Alboran, Tyrrhenian, Adriatic, Ionian and Aegean seas), never a
     # larger water it opens onto (the Atlantic)
-    area = d.to_crs("EPSG:6933").geometry.area
-    core_area = float(area[hit.index].sum())
-    near = d[d.geometry.intersects(core.buffer(0.05)) & (area < core_area) & ~d.index.isin(hit.index)]
+    area = gk.measure(d, "EPSG:6933").geometry.area
+    near = d[d.geometry.intersects(core.buffer(0.05)) & (area < float(area[hit.index].sum())) & ~d.index.isin(hit.index)]
     near = near[near["featurecla"].fillna("").isin(["sea", "gulf", "bay", "strait", "channel", "sound"])]
-    geom = unary_union([core, *near.geometry.values]) if len(near) else core
-    return {"name": str(hit["name"].iloc[0]), "geom": geom, "kind": str(hit["featurecla"].iloc[0] or "sea"),
-            "source": "Natural Earth 1:10m named marine areas"}
+    return (unary_union([core, *near.geometry.values]) if len(near) else core), str(hit["featurecla"].iloc[0] or "sea")
+
+
+@dataclass
+class Shaped:
+    """A place's shape and what a map says of it."""
+    geometry: object
+    source: str
+    name: str
+    definition: str
+    members: list = field(default_factory=list)
+    grow_km: float | None = None
+
+
+def _members_of(r: dict, base: Path | None, fetch_admin2=None) -> tuple:
+    from shapely.ops import unary_union
+    geoms, sources, members = [], [], []
+    for m in r["members"]:
+        if isinstance(m, dict):
+            g, s_, _hit = admin2_shape(m, base, fetch_admin2)
+            members += [f"{m['in']}:{n}" for n in m["names"]]
+        else:
+            try:
+                g, s_, _n = admin_shape(m, base)
+            except RegionError:
+                if m in (r.get("grouped") or ()):
+                    continue                              # a territory the world's tables draw with the country it belongs to
+                raise
+            members.append(str(m))
+        geoms.append(g)
+        sources.append(s_)
+    return unary_union(geoms), sources, members
+
+
+def shape_of(ans: dict, base: Path | None = None, *, fetch_admin2=None, point: bool = False) -> Shaped:
+    """The shape of a place the resolver named, by its kind. `point` frames a city round its point, for a reach the person gave."""
+    from shapely.geometry import Point, box
+    import resolve_places
+    kind, name = ans["kind"], ans["name"]
+    if kind == "world":
+        w = resolve_places.continents()["world"]
+        return Shaped(box(*w["frame"]), "a box", name, w["says"])
+    if kind == "continent":
+        return Shaped(continent_shape(name), "Natural Earth 1:110m countries", name, f"the countries of {name} (Natural Earth), within its usual frame")
+    if kind in ("country", "admin1"):
+        g, src, nm = admin_shape(ans["code"], base)
+        return Shaped(g, src, nm, ans["code"], [ans["code"]])
+    if kind == "region":
+        r = next(x for x in resolve_places.named_regions(base) if x["name"] == name)
+        g, srcs, members = _members_of(r, base, fetch_admin2)
+        note = (r.get("note") or f"{len(r['members'])} member area(s)") + (" (your own regions file)" if r.get("origin") == "yours" else "")
+        return Shaped(g, "; ".join(dict.fromkeys(srcs)), name, note, members)
+    if kind in ("county", "metro"):
+        own = _own_shapes(ans["cc"])
+        if kind == "metro":
+            g, src, title = own.metro_shape(ans["code"])
+            return Shaped(g, src, title, f"the metropolitan area {title}", [title])
+        parent, full = own.county_by_code(ans["code"])
+        g, src, _hit = admin2_shape({"in": parent, "names": [full]}, base)
+        return Shaped(g, src, ans["label"], f"the county {full} ({parent}, code {ans['code']})", [f"{parent}:{full}"])
+    if kind == "sea":
+        g, says = marine_shape(name)
+        return Shaped(g, "Natural Earth 1:10m named marine areas", name, f"the {says} {name} and its shores (Natural Earth named marine areas)", [name])
+    if kind == "lake":
+        d = _basemap(LAKES)
+        return Shaped(d[d["ne_id"].astype(str) == ans["code"]].geometry.union_all(), "Natural Earth 1:10m lakes (bundled)", name, f"the lake {name} (Natural Earth)", [name])
+    if kind == "physical":
+        d = _basemap(PHYSICAL)
+        return Shaped(d[d["code"] == ans["code"]].geometry.union_all(), "Natural Earth 1:10m physical regions (bundled, generalised)", name,
+                      f"{name} as Natural Earth draws it, generalised", [name])
+    at, src = Point(ans["lon"], ans["lat"]), {"gazetteer": "Natural Earth and GeoNames (CC BY 4.0)"}.get(ans["origin"], "GeoNames (CC BY 4.0)")
+    if kind in ("peak", "undersea"):
+        el = f", {ans['code']}" if kind == "peak" and ans.get("code") else ""
+        return Shaped(at, src, name, f"{ans['label']}{el}", [name], float(ans["reach_km"]))
+    own = _own_shapes(ans["cc"])
+    g = own.town_outline(name, ans["a1"]) if own is not None and ans["a1"] else None
+    if g is not None:
+        return Shaped(g, "US Census Bureau, cartographic boundary places (1:500,000)", name, f"the town of {name} ({ans['a1']}, US Census place outline)", [name])
+    area = next((x for x in ans.get("also") or [] if x["kind"] == "admin1" and x["cc"] == ans["cc"]), None)
+    urban = None if point or own is not None or kind != "city" else city_outline(ans["lon"], ans["lat"], area is not None)
+    if urban is not None and urban[1]:
+        return Shaped(urban[0], "Natural Earth populated places and urban areas", f"Greater {name}",
+                      f"Greater {name} ({ans['cc']}, the Natural Earth urban area round the city; buffer_km frames the city's point instead)", [f"Greater {name}"])
+    if urban is not None:
+        return Shaped(urban[0], "Natural Earth populated places and urban areas", name,
+                      f"the city of {name} ({ans['cc']}, Natural Earth urban area); the area of that name is admin: {area['code']}", [name])
+    return Shaped(at, src, name, f"the {'district' if kind == 'district' else 'town'} of {ans['label']}", [name], float(ans["reach_km"]))
 
 
 # ---------------------------------------------------------------------------------------------------------------- resolving
-def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
-    """One region block (or a string: a place name or an admin code) -> Region."""
+def _beyond(text: str) -> dict | None:
+    """A place the bundled gazetteer has not got, from the larger ones: a town of a thousand people or more (GeoNames), a landform with its
+    country (GeoNames), a district of a city with its country (OpenStreetMap). Each is read from the cache, else fetched when the network allows."""
+    town = town_place(text)
+    if town is not None:
+        cc, _dash, a1 = str(town.get("where") or "").partition("-")
+        return {"kind": "city", "name": town["name"], "cc": cc, "a1": f"{cc}-{a1}" if a1 else "", "code": "", "lon": town["lon"], "lat": town["lat"], "origin": "geonames",
+                "label": f"{town['name']} ({town['where']}, GeoNames)", "reach_km": TOWN_BUFFER_KM, "also": []}
+    lf = landform_place(text)
+    if lf is not None:
+        import resolve_places
+        el = f"{lf['elevation']:,.0f} m" if lf.get("elevation") is not None else ""
+        return {"kind": "peak", "name": lf["name"], "cc": lf["country"], "a1": "", "code": el, "lon": lf["lon"], "lat": lf["lat"], "origin": "geonames",
+                "label": f"{lf['name']} ({lf['country']}, GeoNames {lf['code']})", "reach_km": resolve_places.kinds()["peak"]["reach_km"], "also": []}
+    return None
+
+
+def _no_place(text: str, ans: dict) -> RegionError:
+    """What to write instead, for a name that means no one place: the three nearest, each as it can be written, and the other ways to say where."""
+    near = "; ".join(f"\"{n['label']}\"" + (f" ({n['code']})" if n["kind"] in ("country", "admin1") else f" ({n['says']})") for n in ans.get("near") or [])
+    return RegionError(f"no confident match for the place '{text}' ({ans.get('why', '').split(': write')[0]})" + (f"; the nearest are {near}" if near else "")
+                       + ". Name it with its state or country (\"Bellevue, Washington\", \"Mount Fuji, Japan\", \"Downtown Core, Singapore\"), give admin: with its ISO code, or add it to .geo-mapping/regions.yaml")
+
+
+def place_shape(text: str, base: Path | None = None, *, around: str = "", fetch_admin2=None, point: bool = False) -> tuple[Shaped, dict]:
+    """(the shape of a place by its name, the place as the resolver names it), or RegionError with the three nearest."""
+    import resolve
+
+    def named(a: dict) -> dict:
+        return {k: a.get(k) for k in ("kind", "name", "cc", "a1", "code", "label")}
+    ans = resolve.place(text, around, base=base)
+    split = not ans["sure"] and ans["confidence"] > 0 and len(ans.get("near") or []) > 1
+    if (not ans["sure"] and not split) or ans.get("unsaid"):
+        wider = _beyond(text)
+        if wider is not None:
+            return shape_of(wider, base, point=point), named(wider)
+        if not ans["sure"]:
+            d = district_place(text)
+            if d is not None:
+                return Shaped(d["outline"], d["source"], d["name"], f"{d['name']} ({d['where']}, the bounds of OpenStreetMap's {d['kind']} of that name)", [d["name"]]), \
+                    named({"kind": "district", "name": d["name"], "cc": d["where"], "a1": "", "label": f"{d['name']}, {d['where']}"})
+    if not ans["sure"]:
+        raise _no_place(text, ans)
+    return shape_of(ans, base, fetch_admin2=fetch_admin2, point=point), named(ans)
+
+
+def resolve(block, base: Path | None = None, *, fetch_admin2=None, around: str = "") -> Region:
+    """One region block (or a string: a place name or a code) -> Region. `around` is the ask the name stands in: the other places it names
+    decide between two of one name."""
     if isinstance(block, str):
-        block = {"admin": block} if CODE.match(block.strip().upper()) else {"place": block}
-    if isinstance(block, dict) and "admin" in block and isinstance(block["admin"], str) and FIPS.match(block["admin"].strip()):
-        block = {**{k: v for k, v in block.items() if k != "admin"}, "place": block["admin"].strip()}     # 4.0.3: a county FIPS code
+        block = {"admin": block} if CODE.match(block.strip().upper()) and block.strip().isupper() else {"place": block}
     if not isinstance(block, dict) or not any(k in block for k in KEYS):
         raise RegionError(f"region needs one of {', '.join(KEYS)}")
-    world = "place" in block and _norm(str(block["place"])) in WORLD_WORDS
-    if world:                                                # 5.18.0: region: World is the world between 66 S and 85 N (60 S before 5.21.7)
-        block = {**{k: v for k, v in block.items() if k != "place"}, "bbox": list(WORLD_BBOX)}
     from shapely.ops import unary_union
-    _FALLBACK.clear()
-    geoms, sources, notes, members = [], [], [], []
-    name, definition = ("World", "the world, 180 W to 180 E and 66 S to 85 N") if world else (None, None)
-    county = None
-    cont = continent_of(block["place"]) if "place" in block and not world and find_place(str(block["place"]), base) is None else None
-    if cont:                                                 # 5.20.0: a continent is a region, as World is
-        block = {k: v for k, v in block.items() if k != "place"}
-        geoms.append(continent_shape(cont))
-        sources.append("Natural Earth 1:110m countries")
-        name, definition = cont, f"the countries of {cont} (Natural Earth), within its usual frame"
-        notes.append(f"region '{cont}': {definition}")
-    city = None
-    if "place" in block and find_place(str(block["place"]), base) is None:
-        code = admin_by_name(str(block["place"]))           # 4.0.3: "Arizona", "Kenya", "Bavaria": the area, not a town of that name
-        city = city_over_admin(str(block["place"]), code) if code else None
-        if code is not None and city is None:
-            block = {**{k: v for k, v in block.items() if k != "place"}, "admin": code}
+    fell_back = _fallbacks(clear=True)
+    geoms, sources, notes, members, name, definition, who = [], [], [], [], None, None, None
     if "place" in block:
-        r = find_place(str(block["place"]), base)
-        town = city                                         # 5.22.0: a city named like its province (Barcelona) is the city
-        if r is None and town is None and any(w in str(block["place"]).lower().split() for w in SEA_WORDS):
-            sea = marine_place(str(block["place"]))        # 5.23.3: "North Sea" is the sea, not the town of North Sea, NY
-            if sea is not None:
-                town = {**sea, "marine": True}
-        if r is None:
-            county = county_place(str(block["place"]))     # 4.0.3: "Maricopa County, Arizona", "Orleans Parish", "04013"
-        if r is None and county is None and town is None and not block.get("buffer_km"):
-            town = metro_place(str(block["place"]))        # 5.24.2 (run 10, item 30.10): a city of a million is its metropolitan area
-        if r is None and county is None and town is None:
-            town = town_place(str(block["place"]))         # 4.0.0 (GSC M-3): a town or city by name (GeoNames), framed with buffer_km
-        if r is None and county is None and town is None and "," in str(block["place"]):
-            county = county_place(str(block["place"]), need_word=False)   # "Yavapai, AZ" when no town has that name (with its state only)
-        if r is None and county is None and town is None:
-            lf = landform_place(str(block["place"]))       # 5.22.0 (run day 5, item 14): "Mount Fuji, Japan" was MAP-REG-001
-            if lf is not None:
-                town = {**lf, "where": lf["country"], "landform": True}
-        if r is None and county is None and town is None:
-            sea = marine_place(str(block["place"]))        # 5.23.3 (run day 9, item 26): "Mediterranean Sea" was MAP-REG-001
-            if sea is not None:
-                town = {**sea, "marine": True}
-        if r is None and county is None and town is None:
-            town = district_place(str(block["place"]))     # 5.25.11 (run 18, item 53 issue 1): "Downtown Core, Singapore"
-        if county is not None:
-            name, definition = county["label"], f"{county['names'][0]} ({county['in']}, US Census counties)"
-            block = {**{k: v for k, v in block.items() if k != "place"}, "admin2": {"in": county["in"], "names": county["names"]}}
-        elif r is None and town is None:
-            near = [g["name"] for g in gazetteer(base) if _norm(block["place"])[:4] in _norm(g["name"])][:5]
-            raise RegionError(f"no named region '{block['place']}' in the gazetteer, and no single town of that name in GeoNames"
-                              + (f" (did you mean {', '.join(near)}?)" if near else "")
-                              + "; add it to .geo-mapping/regions.yaml, give admin: codes, name the town with its state or country "
-                                "(\"Bellevue, US-WA\"), name a peak or another landform with its country (\"Mount Fuji, Japan\"), a district with its "
-                                "country (\"Downtown Core, Singapore\", read from OpenStreetMap where Overpass answers), or name a US "
-                                "county with its state (\"Maricopa County, AZ\")")
-    outline = None
-    if "place" in block and town is not None and str(town.get("where") or "").startswith("US-"):
-        outline = us_place_outline(town["name"], str(town["where"])[3:])
-    if "place" in block and town is not None and outline is not None:
-        # 5.5.0: a US town is its Census place outline (incorporated place or CDP): framed and masked by it, no circle
-        geoms.append(outline)
-        sources.append("US Census Bureau, cartographic boundary places (1:500,000)")
-        name = town["name"]
-        definition = f"the town of {town['name']} ({town['where']}, US Census place outline)"
-        members.append(town["name"])
-        notes.append(f"region '{name}': {definition}")
-    elif "place" in block and town is not None and town.get("district"):
-        geoms.append(town["outline"])
-        sources.append(town["source"])
-        name = town["name"]
-        definition = f"{town['name']} ({town['where']}, the bounds of OpenStreetMap's {town['kind']} of that name)"
-        members.append(town["name"])
-        notes.append(f"region '{name}': {definition}")
-    elif "place" in block and town is not None and town.get("outline") is not None:
-        # 5.22.0 (run day 3, item 8): a city named like its province is framed by its urban area; the province is one code away
-        geoms.append(town["outline"])
-        sources.append(town["source"])
-        name = town["name"]
-        definition = (f"{town['name']} ({town['where']}, the Natural Earth urban area round the city; buffer_km frames the city's point instead)"
-                      if town.get("metro") else
-                      f"the city of {town['name']} ({town['where']}, Natural Earth urban area); the province of that name is admin: {town['admin']}")
-        members.append(town["name"])
-        notes.append(f"region '{name}': {definition}")
-    elif "place" in block and town is not None and town.get("marine"):
-        geoms.append(town["geom"])
-        sources.append(town["source"])
-        name = town["name"]
-        definition = f"the {town['kind']} {town['name']} and its shores (Natural Earth named marine areas)"
-        members.append(town["name"])
-        notes.append(f"region '{name}': {definition}")
-    elif "place" in block and town is not None and town.get("landform"):
-        from shapely.geometry import Point
-        geoms.append(Point(town["lon"], town["lat"]))
-        sources.append(town["source"])
-        name = town["name"]
-        el = f", {town['elevation']:,.0f} m" if town.get("elevation") is not None else ""
-        definition = f"{town['name']} ({town['country']}, GeoNames {town['code']}{el})"
-        members.append(town["name"])
-        block = {**block, "buffer_km": block.get("buffer_km") or LANDFORM_BUFFER_KM}
-        notes.append(f"region '{name}': {definition}, framed {float(block['buffer_km']):g} km around it")
-    elif "place" in block and town is not None:
-        from shapely.geometry import Point
-        geoms.append(Point(town["lon"], town["lat"]))
-        sources.append(town["source"])
-        name = town["name"]
-        definition = f"the town of {town['name']} ({town['where']}, GeoNames)"
-        members.append(town["name"])
-        block = {**block, "buffer_km": block.get("buffer_km") or TOWN_BUFFER_KM}
-        notes.append(f"region '{name}': {definition}, framed {float(block['buffer_km']):g} km around it")
-    elif "place" in block:
-        name = r["name"]
-        definition = r.get("note") or f"{len(r['members'])} member area(s)"
-        if r.get("origin") == "yours":
-            definition += " (your own regions file)"
-        for m in r["members"]:
-            if isinstance(m, dict):
-                g, s, hit = admin2_shape(m, base, fetch_admin2)
-                members += [f"{m['in']}:{n}" for n in m["names"]]
-            else:
-                g, s, _n = admin_shape(m, base)
-                members.append(str(m))
-            geoms.append(g)
-            sources.append(s)
-        notes.append(f"region '{name}': {definition}")
+        sh, who = place_shape(str(block["place"]), base, around=around, fetch_admin2=fetch_admin2, point=bool(block.get("buffer_km")))
+        if sh.grow_km and not block.get("buffer_km"):
+            block = {**block, "buffer_km": sh.grow_km}
+        geoms, sources, members, name, definition = [sh.geometry], [sh.source], list(sh.members), sh.name, sh.definition
+        notes.append(f"region '{name}': {definition}" + (f", framed {float(block['buffer_km']):g} km around it" if sh.grow_km else ""))
     if "admin" in block:
         import admin1_now                                  # 5.25.16: a code whose unit has merged since names the unit it is in now
         codes = [admin1_now.now_code(c) if isinstance(c, str) else c
@@ -1109,8 +782,6 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         members += [f"{block['admin2']['in']}:{n}" for n in block["admin2"]["names"]]
         name = name or f"{len(block['admin2']['names'])} areas of {block['admin2']['in']}"
         definition = definition or ", ".join(block["admin2"]["names"])
-        if county is not None:
-            notes.append(f"region '{name}': the county {county['names'][0]} ({county['in']}, FIPS {county['geoid']})")
     if "file" in block:
         import geo_io
         p = Path(str(block["file"]))
@@ -1118,7 +789,7 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
         if not p.is_file():
             raise RegionError(f"region file {block['file']} not found")
         r = geo_io.read(p)
-        gdf = r.gdf.to_crs("EPSG:4326") if r.gdf.crs is not None else r.gdf.set_crs("EPSG:4326")
+        gdf = gk.lonlat(r.gdf)
         geoms.append(gdf.geometry.union_all())
         sources.append(f"the person's file {p.name}")
         name = name or p.stem.replace("_", " ")
@@ -1146,17 +817,27 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None) -> Region:
     if not geom.is_valid:
         geom = geom.buffer(0)
     reg = Region(geometry=geom, name=str(block.get("name") or name), definition=str(definition), sources=list(dict.fromkeys(sources)),
-                 notes=notes, members=members)
+                 notes=notes, members=members, place=who)
     _partitions(reg)
-    for sev, why in dict.fromkeys(_FALLBACK):                 # 3.4.0: never a silent coarse outline
-        reg.findings.append({"id": "MAP-REG-004", "severity": "WARN" if sev == "WARN" else "INFO", "message": f"region {reg.name}: {why}, so its US outline comes from the bundled "
+    for sev, why in dict.fromkeys(fell_back()):                 # never a silent coarse outline
+        reg.findings.append({"id": "MAP-REG-004", "severity": "WARN" if sev == "WARN" else "INFO", "message": f"region {reg.name}: {why}, so its outline comes from the bundled "
                              "coarser counties (the outline is drawn from them; a hex grid completed to it can count a few cells differently); "
-                             f"run ref_fetch.py fetch {FINER_COUNTIES} on a computer with network, then build again"})
+                             "run ref_fetch.py fetch for them on a computer with network, then build again"})
     return reg
 
 
+def _fallbacks(clear: bool = False):
+    """A reader of the reasons a country's own shape modules fell back to coarser ones, since it was cleared."""
+    import country_profile
+    import importlib
+    mods = [importlib.import_module(m) for m in country_profile.shape_modules()]
+    for m in mods if clear else ():
+        m.FALLBACK.clear()
+    return lambda: [why for m in mods for why in m.FALLBACK]
+
+
 def _partitions(reg: Region) -> None:
-    """countries, admin1 and us_states the region touches (G-04: each part through its own country's adapter)."""
+    """The countries and first-level areas the region touches, and the parts its fetches split into by each country's profile (`split`)."""
     a1 = _basemap(ADMIN1)
     g = reg.geometry
     inner = g.buffer(-INSET_DEG)                     # two boundary sources never line up exactly: a shared border is not a partition
@@ -1174,8 +855,8 @@ def _partitions(reg: Region) -> None:
             keep.append(row)
     reg.admin1 = sorted({str(r["iso_3166_2"]) for r in keep if r["iso_3166_2"] and str(r["iso_3166_2"]) != "-99"})
     reg.countries = sorted({str(r["iso_a2"]) for r in keep if r["iso_a2"] and str(r["iso_a2"]) not in ("-99", "-1")})
-    reg.partitions = {"countries": reg.countries, "admin1": reg.admin1,
-                      "us_states": sorted({c[3:] for c in reg.admin1 if c.startswith("US-")})}
+    import country_profile
+    reg.partitions = {"countries": reg.countries, "admin1": reg.admin1, "split": country_profile.split(reg.admin1 or reg.countries)}
 
 
 def region_of(spec: dict, base: Path | None = None) -> Region | None:
@@ -1192,7 +873,6 @@ def main(argv=None) -> int:
     g.add_argument("--spec")
     g.add_argument("--place")
     g.add_argument("--admin", help="comma-separated ISO codes")
-    ap.add_argument("--list", action="store_true", help="every named region in the gazetteer")
     a = ap.parse_args(argv)
     try:
         if a.spec:

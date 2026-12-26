@@ -28,8 +28,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import osm  # noqa: E402
+import geom as gk  # noqa: E402
 
 ENTRY = "ref.infrastructure.world.osm.geofabrik"
 HOST = "download.geofabrik.de"
@@ -143,7 +145,7 @@ def code_shares(bbox) -> dict[str, float]:
         pass
     if not parts:
         return {}
-    cut = gpd.GeoSeries([g.intersection(box) for _c, g in parts], crs="EPSG:4326").to_crs("EPSG:6933").area.tolist()
+    cut = gk.measure(gpd.GeoSeries([g.intersection(box) for _c, g in parts], crs="EPSG:4326"), "EPSG:6933").area.tolist()
     land = sum(cut) or 1.0
     out: dict[str, float] = {}
     for (c, _g), a in zip(parts, cut):
@@ -552,6 +554,7 @@ def read(pbf, tags: list[str], bbox=None, kinds=None) -> tuple[dict, dict]:
     return osm.rows_to_layers(rows), seen
 
 
+@fetch_result.door
 def fetch(tags: list[str], bbox, out, *, region: str | None = None, http=None, refresh: bool = False, cap_mb: float | None = None, kinds=None) -> dict:
     """The tags in the box from the day's extract(s), written as osm.fetch writes: one GeoPackage layer a geometry and a record beside it."""
     import geopandas as gpd

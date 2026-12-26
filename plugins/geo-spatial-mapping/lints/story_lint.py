@@ -22,11 +22,11 @@ with the title, the legend's words and the callouts taken off, for the one test 
 """
 from __future__ import annotations
 
-import math
 import re
 
 import colorlib as cl
 import limits
+import geom as gk
 
 SUBJECT_SPAN_MIN = 0.25          # 001: the subject's longer span as a share of the frame
 POINT_SPAN = 0.02                # 001: under this the subject is a point on the sheet, not an area that could fill it
@@ -76,10 +76,9 @@ def frame_share(plan, report: dict, subj: list) -> dict | None:
     bs = []
     for l, m in subj:
         g = l.gdf if m is None else l.gdf[m]
-        if len(g):
-            b = g.total_bounds
-            if all(math.isfinite(float(v)) for v in b):
-                bs.append(b)
+        b = gk.box_of(g)
+        if b:
+            bs.append(b)
     if not bs or x1 <= x0 or y1 <= y0:
         return None
     a = np.array(bs)

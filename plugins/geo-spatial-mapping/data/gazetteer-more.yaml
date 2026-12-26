@@ -1,0 +1,80 @@
+# Place names the gazetteer's sources do not hold: what people call a place that Natural Earth, GeoNames and the Census write otherwise. A place
+# the resolver missed is closed here (a row, or a name added to a row), never in code. `tools/issues.py misses` lists what was missed.
+#
+#   names   {kind: {code or name of a row in data/gazetteer.tsv: [the other names]}}
+#   areas   first-level areas the bundled boundary table has not got (it draws the ones they replaced): {country: {ISO 3166-2 code: name}}. Their
+#           shapes come from the boundary source of the country's profile (data/country-profiles)
+#   places  rows of their own: {name, kind, cc, a1, lon, lat, people, names}
+schema: gazetteer-more/1
+names:
+  country:
+    AE: [UAE, Emirates]
+    BA: [Bosnia, Bosnia Herzegovina]
+    BO: [Bolivia]
+    BQ: [Caribbean Netherlands]
+    CD: [DRC, DR Congo, Congo Kinshasa, Zaire, Democratic Republic of Congo]
+    CG: [Congo Brazzaville]
+    CI: [Ivory Coast]
+    CV: [Cape Verde]
+    CZ: [Czech Republic]
+    FK: [Falklands, Malvinas]
+    GB: [UK, U.K., Britain and Northern Ireland]
+    GM: [Gambia]
+    IR: [Persia]
+    KP: [North Korea, DPRK]
+    KR: [South Korea, Korea Republic]
+    LA: [Laos]
+    LK: [Ceylon]
+    MD: [Moldova]
+    MK: [Macedonia]
+    MM: [Burma]
+    MO: [Macao]
+    NL: [Holland, The Netherlands]
+    PS: [Palestine, Palestinian territories]
+    RU: [Russia]
+    SY: [Syria]
+    SZ: [Swaziland]
+    TL: [East Timor]
+    TR: [Turkey, Türkiye]
+    TW: [Taiwan]
+    TZ: [Tanzania]
+    US: [USA, U.S., U.S.A., America, United States of America, the States]
+    VA: [Vatican, Holy See]
+    VN: [Vietnam]
+  admin1:
+    MX-CMX: [Mexico City, CDMX]
+  city:
+    Istanbul: [Constantinople, Byzantium]
+    Ho Chi Minh City: [Saigon, HCMC]
+    Saint Petersburg: [Leningrad, Petrograd]
+    Volgograd: [Stalingrad]
+    Gdańsk: [Danzig]
+    Kaliningrad: [Königsberg]
+    Wrocław: [Breslau]
+    Yangon: [Rangoon]
+    Chennai: [Madras]
+    Kinshasa: [Léopoldville]
+    Astana: [Nur-Sultan]
+    Rio de Janeiro: [Rio]
+  metro:
+    "33460": [Twin Cities]
+areas:
+  KE: {KE-01: Baringo, KE-02: Bomet, KE-03: Bungoma, KE-04: Busia, KE-05: Elgeyo-Marakwet, KE-06: Embu, KE-07: Garissa, KE-08: Homa Bay, KE-09: Isiolo, KE-10: Kajiado, KE-11: Kakamega,
+       KE-12: Kericho, KE-13: Kiambu, KE-14: Kilifi, KE-15: Kirinyaga, KE-16: Kisii, KE-17: Kisumu, KE-18: Kitui, KE-19: Kwale, KE-20: Laikipia, KE-21: Lamu, KE-22: Machakos,
+       KE-23: Makueni, KE-24: Mandera, KE-25: Marsabit, KE-26: Meru, KE-27: Migori, KE-28: Mombasa, KE-29: Murang'a, KE-30: Nairobi, KE-31: Nakuru, KE-32: Nandi, KE-33: Narok,
+       KE-34: Nyamira, KE-35: Nyandarua, KE-36: Nyeri, KE-37: Samburu, KE-38: Siaya, KE-39: Taita-Taveta, KE-40: Tana River, KE-41: Tharaka-Nithi, KE-42: Trans Nzoia,
+       KE-43: Turkana, KE-44: Uasin Gishu, KE-45: Vihiga, KE-46: Wajir, KE-47: West Pokot}
+places:
+# deep-sea trenches GeoNames files under a country, so its list of the sea floor's features has not got them
+- {name: Mariana Trench, kind: undersea, code: TRNU, lon: 142.2, lat: 14.5, names: [Marianas Trench]}
+- {name: Challenger Deep, kind: undersea, code: DEEP, lon: 142.2, lat: 11.37}
+- {name: Tonga Trench, kind: undersea, code: TRNU, lon: -173.9, lat: -20.0}
+- {name: Manila Trench, kind: undersea, code: TRNU, lon: 119.2, lat: 17.0}
+- {name: Palau Trench, kind: undersea, code: TRNU, lon: 134.8, lat: 7.6}
+- {name: New Britain Trench, kind: undersea, code: TRNU, lon: 152.4, lat: -6.0}
+- {name: Mid-Atlantic Ridge, kind: undersea, code: RDGU, lon: -28.0, lat: 5.0, people: 5000000}
+- {name: East Pacific Rise, kind: undersea, code: RISU, lon: -110.0, lat: -15.0}
+# towns far better known than their size, under the gazetteer's 50,000 people
+- {name: Chamonix-Mont-Blanc, kind: city, cc: FR, a1: FR-74, lon: 6.869, lat: 45.924, people: 9000, names: [Chamonix]}
+- {name: Paris, kind: city, cc: US, a1: US-TX, lon: -95.556, lat: 33.661, people: 25000}
+- {name: Isle of Skye, kind: physical, cc: GB, a1: GB-HLD, lon: -6.23, lat: 57.29, people: 1000000, names: [Skye]}

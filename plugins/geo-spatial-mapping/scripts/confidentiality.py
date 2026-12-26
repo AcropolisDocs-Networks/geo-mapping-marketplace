@@ -138,9 +138,9 @@ def banner(plan_or_layers, els: dict | None = None, tokens: dict | None = None) 
            "classes": sorted({of(l) for l in ls if l.id in ids}, key=lambda c: TABLE[c]["rank"])}
     t = tokens if tokens is not None else getattr(plan_or_layers, "tokens", None)
     if t:
-        import classify as cf
+        import colorlib
         out["fill"] = token_color(t)
-        out["ink"] = cf.text_on(out["fill"], t["label"], t["background"])
+        out["ink"] = colorlib.text_on(out["fill"], t["label"], t["background"])
     return out
 
 
@@ -162,9 +162,9 @@ def banner_state(plan, els: dict | None = None, tokens: dict | None = None) -> t
         b = {"text": str(el.get("text") or TABLE[CLIENT]["banner"]), "token": BANNER_TOKEN, "class": PUBLIC, "layers": [], "classes": []}
         t = tokens if tokens is not None else getattr(plan, "tokens", None)
         if t:
-            import classify as cf
+            import colorlib
             b["fill"] = token_color(t)
-            b["ink"] = cf.text_on(b["fill"], t["label"], t["background"])
+            b["ink"] = colorlib.text_on(b["fill"], t["label"], t["background"])
     return b, need, False
 
 

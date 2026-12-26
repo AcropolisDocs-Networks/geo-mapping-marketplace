@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 WGS84 = "EPSG:4326"
 GEOJSON_WARN_BYTES = 50 * 1024 * 1024          # spec 8: warn on large GeoJSON
@@ -1056,7 +1057,7 @@ def _to_wgs84(gdf, notes: list, why: str):
         raise GeoIOError(f"the data has no CRS, and {why} needs WGS84. Say which CRS it uses first")
     if not gdf.crs.equals(WGS84):
         notes.append(Note("IO", "INFO", f"reprojected from {gdf.crs.to_string()} to {WGS84} ({why})"))
-        gdf = gdf.to_crs(WGS84)
+        gdf = gk.measure(gdf, WGS84)
     return gdf
 
 
@@ -1266,7 +1267,7 @@ def _write_csv(gdf, p: Path, notes: list) -> None:
     out = pd.DataFrame(gdf.drop(columns=gdf.geometry.name))
     fam = _single_geometry_family(gdf)
     if gdf.crs is not None and not gdf.crs.equals(WGS84) and fam == "Point":
-        gdf = gdf.to_crs(WGS84)
+        gdf = gk.measure(gdf, WGS84)
         notes.append(Note("IO", "INFO", f"reprojected to {WGS84} for the latitude/longitude columns"))
     if fam == "Point" and all(g.geom_type == "Point" for g in gdf.geometry if g is not None):
         out["longitude"] = [None if g is None or g.is_empty else g.x for g in gdf.geometry]

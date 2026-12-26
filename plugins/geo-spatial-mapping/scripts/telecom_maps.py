@@ -33,6 +33,7 @@ import classify as cf  # noqa: E402
 import site_privacy as sp  # noqa: E402
 import table_join as tj  # noqa: E402
 import telecom_geo as tg  # noqa: E402
+import geom as gk  # noqa: E402
 
 KEY_NAMES = ("geoid", "fips", "county_fips", "state_fips", "fips_code", "geoid10", "geoid20", "stfips", "cnty_fips", "county_geoid", "state", "st", "state_code", "state_abbr",
              "state_name", "county", "market", "name")
@@ -724,7 +725,7 @@ def prepare_network(inp: dict, opt: dict, out: Path) -> dict:
         paths = {}
         for name, g in layers.items():
             p = adir / f"{name}.gpkg"
-            geo_io.write(g.to_crs("EPSG:4326") if g.crs is not None and not g.crs.equals("EPSG:4326") else g, p, "gpkg", layer=name, overwrite=True)
+            geo_io.write(gk.lonlat(g), p, "gpkg", layer=name, overwrite=True)
             paths[name] = p.name
             res["files"].append(str(p))
             res["layers"].setdefault(a, {})[name] = str(p)

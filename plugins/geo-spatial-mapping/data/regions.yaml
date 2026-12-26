@@ -22,6 +22,9 @@
   aliases: [Bay Area, SF Bay Area]
   members: [{in: US-CA, names: [Alameda, Contra Costa, Marin, Napa, San Francisco, San Mateo, Santa Clara, Solano, Sonoma]}]
   note: the nine counties that touch the bay
+- name: Silicon Valley
+  members: [{in: US-CA, names: [San Mateo, Santa Clara]}]
+  note: the two counties south of San Francisco
 - name: Great Lakes region
   aliases: [Great Lakes]
   members: [US-IL, US-IN, US-MI, US-MN, US-NY, US-OH, US-PA, US-WI, CA-ON]
@@ -96,7 +99,7 @@
 - {name: Caucasus, aliases: [South Caucasus, Transcaucasia], members: [AM, AZ, GE]}
 - {name: Central Asia, members: [KZ, KG, TJ, TM, UZ]}
 - {name: Maghreb, members: [DZ, LY, MA, MR, TN]}
-- {name: Gulf states, aliases: [GCC, Gulf Cooperation Council], members: [AE, BH, KW, OM, QA, SA]}
+- {name: Gulf states, aliases: [GCC, Gulf Cooperation Council, Persian Gulf states, Arab states of the Gulf], members: [AE, BH, KW, OM, QA, SA]}
 - {name: Levant, members: [IL, JO, LB, PS, SY]}
 - {name: Horn of Africa, members: [DJ, ER, ET, SO]}
 - {name: East African Community, aliases: [EAC], members: [BI, CD, KE, RW, SO, SS, TZ, UG]}
@@ -169,3 +172,23 @@
 - {name: "Trentino-Alto Adige", codes: [IT-32], aliases: ["Trentino-South Tyrol", "Trentino-Südtirol"], members: [IT-BZ, IT-TN]}
 - {name: "Umbria", codes: [IT-55], members: [IT-PG, IT-TR]}
 - {name: "Veneto", codes: [IT-34], members: [IT-BL, IT-PD, IT-RO, IT-TV, IT-VE, IT-VI, IT-VR]}
+# the world's larger regions. A member {m49: NAME} is every country of that sub-region of the UN's M49 list (data/countries.yaml)
+- {name: Southeast Asia, aliases: [South-East Asia, South East Asia, South-eastern Asia], members: [{m49: South-eastern Asia}]}
+- {name: East Asia, aliases: [Eastern Asia], members: [{m49: Eastern Asia}]}
+- {name: South Asia, aliases: [Southern Asia, Indian subcontinent], members: [AF, BD, BT, IN, LK, MV, NP, PK]}
+- {name: Middle East, aliases: [Near East], members: [AE, BH, CY, EG, IL, IQ, IR, JO, KW, LB, OM, PS, QA, SA, SY, TR, YE], note: "Egypt to Iran and Türkiye to Yemen (the common reading; no standard fixes it)"}
+- {name: North Africa, aliases: [Northern Africa], members: [{m49: Northern Africa}]}
+- {name: Sub-Saharan Africa, aliases: [Africa south of the Sahara], members: [{m49: Sub-Saharan Africa}]}
+- {name: West Africa, aliases: [Western Africa], members: [BF, BJ, CI, CV, GH, GM, GN, GW, LR, ML, MR, NE, NG, SL, SN, TG]}
+- {name: East Africa, aliases: [Eastern Africa], members: [BI, DJ, ER, ET, KE, RW, SO, SS, TZ, UG]}
+- {name: Central Africa, aliases: [Middle Africa], members: [AO, CD, CF, CG, CM, GA, GQ, ST, TD]}
+- {name: Latin America, aliases: [Latin America and the Caribbean, LATAM], members: [{m49: Latin America and the Caribbean}]}
+- {name: Caribbean, aliases: [the Caribbean islands, Caribbean islands], members: [AG, AI, AW, BB, BL, BQ, BS, CU, CW, DM, DO, GD, GP, HT, JM, KN, KY, LC, MF, MQ, MS, PR, SX, TC, TT, VC, VG, VI]}
+- {name: Western Europe, members: [{m49: Western Europe}]}
+- {name: Eastern Europe, members: [{m49: Eastern Europe}]}
+- {name: Northern Europe, members: [{m49: Northern Europe}]}
+- {name: Southern Europe, members: [{m49: Southern Europe}]}
+- {name: European Union, aliases: [EU, EU27], members: [AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU, IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK]}
+- {name: Melanesia, members: [{m49: Melanesia}]}
+- {name: Micronesia (region), members: [{m49: Micronesia}]}
+- {name: Polynesia, members: [{m49: Polynesia}]}

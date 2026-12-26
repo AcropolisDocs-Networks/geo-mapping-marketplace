@@ -53,6 +53,20 @@ def contrast(a: str, b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def text_on(fill: str, dark: str, light: str) -> str:
+    """The label colour (a declared token) that reads better on this fill."""
+    return dark if contrast(dark, fill) >= contrast(light, fill) else light
+
+
+def drawn_fill(fill: str, opacity: float, ground: str) -> str:
+    """The colour a reader sees where `fill` is drawn at `opacity` over `ground`. Only for measuring contrast: a map never writes it (it is no
+    brand colour)."""
+    a = max(0.0, min(1.0, float(opacity)))
+    if a >= 1 or not all(str(c).startswith("#") and len(str(c)) == 7 for c in (fill, ground)):
+        return fill
+    return mix(ground, fill, a)
+
+
 def hls(h: str) -> tuple[float, float, float]:
     """Return (hue 0-360, lightness 0-1, saturation 0-1)."""
     r, g, b = hex_to_rgb(h)

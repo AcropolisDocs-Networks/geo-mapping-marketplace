@@ -3156,7 +3156,7 @@
           },
           "keep_order": {
             "type": "boolean",
-            "description": "5.22.0: a point layer is drawn after the area and line layers whatever its place in the list; true keeps its listed place"
+            "description": "5.22.0: a point layer is drawn after the area and line layers whatever its place in the list, and a line or an outline the legend names is drawn over a solid area or a wider line that would hide it; true keeps the listed place"
           },
           "emphasis": {
             "enum": [
@@ -3724,7 +3724,7 @@
               },
               "sea": {
                 "type": "boolean",
-                "description": "5.25.15: ramp hypsometric: false says the grid is a land elevation model: ground under sea level is drawn as the lowest land class, never as sea (default true)"
+                "description": "ramp hypsometric: false says the grid is a land elevation model: ground under sea level is drawn as the lowest land class, never as sea (default: false for a library elevation entry that holds no sea floor, else true)"
               },
               "from_land": {
                 "type": "boolean",
@@ -3791,10 +3791,14 @@
                           "const": "rest"
                         }
                       ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "description": "the group's colour: a brand colour (@brand.categorical.2) or a hex value"
                     }
                   }
                 },
-                "description": "5.22.0: ramp categorical: classes merged into groups, each group one class of the map in the brand's categorical colours (a land cover with more classes than the brand has colours). classes are values or class names; `rest` takes every class no other group names; a class no group names stays its own class"
+                "description": "5.22.0: ramp categorical: classes merged into groups, each group one class of the map in its own `color`, else in its largest class's colour in the publisher's legend, else (or with colors: brand) in the brand's categorical colours (a land cover with more classes than the brand has colours). classes are values or class names; `rest` takes every class no other group names; a class no group names stays its own class"
               },
               "stretch": {
                 "enum": [
@@ -3802,7 +3806,7 @@
                   "linear",
                   "log"
                 ],
-                "description": "5.22.0: a continuous raster's stretch between vmin and vmax: linear, or log (log10 of 1 + value, for a skewed count); auto (the default) is log on a web page for a strongly skewed sequential count, else linear"
+                "description": "5.22.0: a continuous raster's stretch between vmin and vmax: linear, or log (log10 of 1 + value, for a skewed count); auto (the default) is log for a strongly skewed sequential count, the same on every output, else linear (the classic look: always linear)"
               },
               "warm_high": {
                 "type": "boolean",
@@ -4127,7 +4131,7 @@
                 "type": "number"
               },
               "nodes": {
-                "description": "the dots at the ends of a network's lines; false for none",
+                "description": "a dot where each line of the layer ends or branches: true draws them, false draws none",
                 "type": "boolean"
               },
               "hatch": {
@@ -4351,7 +4355,7 @@
           "road_classes": {
             "type": "boolean",
             "default": true,
-            "description": "5.25.11: a lines layer with an OpenStreetMap highway column is drawn by road group (wider and darker for larger roads); false draws every way alike."
+            "description": "5.25.11: a lines layer with an OpenStreetMap highway column is drawn by road group (wider and darker for larger roads, thinner as the map covers more ground); false draws every way alike."
           },
           "keep_outside": {
             "type": "boolean",

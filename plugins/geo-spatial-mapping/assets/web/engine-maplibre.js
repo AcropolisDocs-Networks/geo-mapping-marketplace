@@ -107,12 +107,25 @@
       add("gm-pointer", 48, 48, 2, function (g) {
         g.translate(24, 24); g.scale(1.1, 1.1); g.fillStyle = "#fff"; g.fill(new Path2D(cfg.pointer || "M0 -10A10 10 0 1 1 0 10A10 10 0 1 1 0 -10Z"));
       }, true);
-      // 5.20.0 (run day 2, item 4): the print's point shapes, drawn white at a dot's radius of 10 and coloured by the layer's paint (SDF)
-      var SHAPES = { square: "M-10 -10H10V10H-10Z", triangle: "M0 -11.5L11.5 6.6H-11.5Z", diamond: "M0 -12.5L12.5 0L0 12.5L-12.5 0Z",
-                     cross: "M-3.5 -10H3.5V-3.5H10V3.5H3.5V10H-3.5V3.5H-10V-3.5H-3.5Z" };
-      Object.keys(SHAPES).forEach(function (k) {
-        add("gm-shape-" + k, 48, 48, 2, function (g) { g.translate(24, 24); g.fillStyle = "#fff"; g.fill(new Path2D(SHAPES[k])); }, true);
-      });
+      // the sheet's point shapes as distance fields (webmap_maplibre.SHAPE_ICON_PX), so the layer's paint colours them and their outline is
+      // as wide as a dot's: 0.75 on the edge, an eighth less for each CSS pixel outside it
+      function shape(id, pts) {
+        if (m.hasImage(id)) return;
+        var N = 48, out = new Uint8ClampedArray(4 * N * N);
+        for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+          var px = x + 0.5 - N / 2, py = y + 0.5 - N / 2, d = 1e9, inside = false;
+          for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            var a = pts[j], b = pts[i], ux = b[0] - a[0], uy = b[1] - a[1], t = Math.max(0, Math.min(1, ((px - a[0]) * ux + (py - a[1]) * uy) / (ux * ux + uy * uy || 1)));
+            d = Math.min(d, Math.hypot(px - a[0] - t * ux, py - a[1] - t * uy));
+            if ((a[1] > py) !== (b[1] > py) && px < ux * (py - a[1]) / uy + a[0]) inside = !inside;
+          }
+          var o = 4 * (y * N + x);
+          out[o] = out[o + 1] = out[o + 2] = 255;
+          out[o + 3] = Math.round(255 * Math.max(0, Math.min(1, 0.75 + (inside ? d : -d) / 16)));
+        }
+        m.addImage(id, { width: N, height: N, data: out }, { pixelRatio: 2, sdf: true });
+      }
+      Object.keys(cfg.shapes || {}).forEach(function (k) { shape("gm-shape-" + k, cfg.shapes[k]); });
       // 5.23.0 (map-types spec T2, T5): a chart or an arrow per feature, its own SVG (`_svg`) loaded as the image `_icon` names
       cfg.layers.forEach(function (d) {
         if (!d.style || !d.style.svgIcons) return;
@@ -726,17 +739,19 @@
               if (!g || !g.coordinates || !g.coordinates.length || !near(g.coordinates)) return;
               if (l.type === "fill") {
                 if (!/Polygon/.test(g.type)) return;
-                if (flt.indexOf('"_o"') >= 0 && (flt.indexOf('["!",["has","_o"]]') >= 0) === (p._o != null)) return;
+                if (flt.indexOf('"_o"') >= 0 && (flt.indexOf('["!",["has","_o"]]') >= 0 ? p._o != null : flt.indexOf('["==",["get","_o"],' + p._o + "]") < 0)) return;
                 var c = capColor(paint("fill-color"), p);
                 if (!c) return;
                 x.globalAlpha = num(paint("fill-opacity"), 1); x.fillStyle = c;
                 x.beginPath(); lines(g).forEach(function (r) { trace(x, r, true); }); x.fill("evenodd");
               } else {
                 if (p._pc === 1 && flt.indexOf('"_pc"') >= 0) return;
-                var lc = capColor(paint("line-color"), p), w = num(paint("line-width"), p._w || 1);
+                var lc = capColor(paint("line-color"), p), lw = paint("line-width"), w = num(lw, p._w || 1);
+                if (lw && lw[0] === "interpolate" && lw.length === 7) w = Math.min(lw[6], lw[4] * Math.pow(2, z));      // an edge that thins with the zoom
                 if (!lc) return;
                 x.globalAlpha = num(paint("line-opacity"), 1); x.strokeStyle = lc; x.lineWidth = w * k;
-                if (paint("line-dasharray")) x.setLineDash([3 * w * k, 2 * w * k]);
+                var ds = paint("line-dasharray");
+                if (ds) x.setLineDash(ds.map(function (v) { return v * w * k; }));
                 x.beginPath(); lines(g).forEach(function (r) { trace(x, r, false); }); x.stroke();
               }
             });
@@ -1020,7 +1035,7 @@
     E.isLayerVisible = function (id) { return !!vis[id]; };
     E.setNamesVisible = function (on) { namesOn = !!on; maps.forEach(apply); };
     E.namesVisible = function () { return namesOn; };
-    var OPACITY = { fill: ["fill-opacity"], line: ["line-opacity"], circle: ["circle-opacity", "circle-stroke-opacity"], symbol: ["text-opacity"], raster: ["raster-opacity"],
+    var OPACITY = { fill: ["fill-opacity"], line: ["line-opacity"], circle: ["circle-opacity", "circle-stroke-opacity"], symbol: ["text-opacity", "icon-opacity"], raster: ["raster-opacity"],
                     "fill-extrusion": ["fill-extrusion-opacity"] };
     E.setLayerOpacity = function (id, k) {
       var d = defs[id];

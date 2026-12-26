@@ -54,8 +54,8 @@ ROLES_NEEDING_VALUE = {"choropleth"}
 
 def _user_palette_known(name: str) -> bool:
     try:
-        import map_plan as _mp
-        return _mp._user_palette(name) is not None
+        from display import class_colours
+        return class_colours.user_palette(name) is not None
     except Exception:  # noqa: BLE001 - without the user's entries only the brand's palettes
         return False
 

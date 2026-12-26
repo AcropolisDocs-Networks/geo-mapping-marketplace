@@ -1,0 +1,68 @@
+# The kinds of place the gazetteer holds and what a name of each kind weighs against the others. Read by scripts/resolve_places.py and written
+# against by tools/make_gazetteer.py. No place is named here: places are rows of data/gazetteer.tsv, data/gazetteer-more.yaml and data/regions.yaml.
+#
+#   tier     the order of a name shared by several kinds: a place of a higher tier is never outranked by one two tiers below it (a town never
+#            outranks a country), and inside one tier or between neighbours the importance decides
+#   weight   the importance is multiplied by this before two kinds are compared
+#   words    a word before or after a name that says its kind ("Cook County", "Lake Victoria", "Boston metro area"); it narrows the answer to
+#            the kinds that list it
+#   people   for kinds nobody lives in: the importance of a row by its Natural Earth scale rank (0 the best known), as people who would mean it
+#   wide     the words that ask for more than the point (a massif), and the reach they take
+#   osm_places  the place=* values OpenStreetMap gives a place of this kind
+#   reach_km how far round its point a place with no outline is framed; by GeoNames feature code where the kind mixes sizes
+schema: place-kinds/1
+kinds:
+  world: {tier: 0, weight: 1, says: the whole world}
+  continent: {tier: 0, weight: 1, says: a continent, words: [continent]}
+  country: {tier: 1, weight: 3, says: a country}
+  region: {tier: 2, weight: 1, says: a named region}
+  admin1:
+    tier: 3
+    weight: 1
+    says: a first-level area
+    words: [state, province, region, department, departement, prefecture, governorate, oblast, canton, emirate, district, municipality, territory,
+            commonwealth, provincia, estado, kreis, land, county, council area, voivodeship]
+  county: {tier: 4, weight: 1, says: a county, words: [county, parish, borough, census area, city and borough, municipality]}
+  metro:
+    tier: 5
+    weight: 1
+    says: a metropolitan area
+    words: [metro, metro area, metropolitan area, metropolitan region, metropolitan statistical area, metropolis, greater, urban area, conurbation,
+            agglomeration, area]
+  city: {tier: 5, weight: 1, says: a city or town, words: [city, city of, town, town of, village, municipality, downtown, central], reach_km: 10}
+  district: {tier: 6, weight: 0.3, says: a part of a city, words: [district, borough, ward, neighbourhood, neighborhood, quarter, suburb], reach_km: 5,
+             osm_places: [suburb, quarter, neighbourhood, borough, city_block, district, locality]}
+  sea:
+    tier: 4
+    weight: 1
+    says: a sea, gulf, bay or strait
+    words: [sea, gulf, bay, strait, ocean, channel, sound, bight, basin, lagoon]
+    people: [400000000, 100000000, 40000000, 12000000, 5000000, 2000000, 1000000, 500000]
+  lake:
+    tier: 4
+    weight: 1
+    says: a lake or reservoir
+    words: [lake, lac, lago, loch, lough, reservoir, laguna]
+    people: [30000000, 12000000, 6000000, 3000000, 1500000, 700000, 300000, 150000, 80000, 40000]
+  physical:
+    tier: 4
+    weight: 1
+    says: a physical region
+    words: [mountains, mountain range, range, basin, desert, peninsula, plateau, plain, plains, delta, highlands, island, islands, valley, steppe,
+            coast, cape, archipelago, isle, isles, hills]
+    people: [100000000, 60000000, 20000000, 5000000, 1500000, 500000, 200000, 100000]
+  peak:
+    tier: 4
+    weight: 1
+    says: a mountain or volcano
+    words: [mount, mt, mont, monte, massif, peak, mountain, volcano, summit, pico, cerro]
+    people: [15000000, 12000000, 9000000, 5000000, 2500000, 1200000, 600000, 300000, 150000, 80000]
+    reach_km: 15
+    wide: {words: [massif, mountains, range], reach_km: 25}
+  undersea:
+    tier: 5
+    weight: 1
+    says: a feature of the sea floor
+    words: [trench, ridge, basin, abyssal plain, seamounts, fracture zone, plateau, rise, trough]
+    people: [100000]
+    reach_km: {TRNU: 700, TRGU: 400, RDGU: 700, BSNU: 700, PLTU: 400, PLNU: 500, APNU: 500, FRZU: 700, RISU: 500, other: 200}

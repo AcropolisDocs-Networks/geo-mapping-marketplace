@@ -285,7 +285,7 @@ def record_claims(prov: dict, entry: dict | None, *, kind: str, layer: str = "",
     ids = [str(x) for x in ([made_from] if isinstance(made_from, str) else made_from or []) if str(x).startswith("ref.")]
     if entry.get("id") and not p.get("attribution") and not decl:
         return _made_from(entry_claims(entry, kind=kind, layer=layer, title=title, source=source, vintage=vintage, base=base), ids, _needs(lic),
-                          kind=kind, layer=layer, title=title, base=base)
+                          p.get("credit_as_read"), kind=kind, layer=layer, title=title, base=base)
     # ---- the sources it names
     out: list[Claim] = []
     # the licence of the library entry the data came through holds, whatever the layer's own record calls it: as the terms register reads it
@@ -353,7 +353,7 @@ def record_claims(prov: dict, entry: dict | None, *, kind: str, layer: str = "",
             c.licence = None                               # the wording states its licence, for the holders it names together
         if el.get("attribution_short") and P.norm(piece) == P.norm(P.label_of(el.get("attribution_text"))[1]):
             c.short_wording = P.label_of(el["attribution_short"])[1].rstrip(".")
-    out = _made_from(out, ids, needs, kind=kind, layer=layer, title=title, base=base)
+    out = _made_from(out, ids, needs, p.get("credit_as_read"), kind=kind, layer=layer, title=title, base=base)
     if p.get("show_vintage") and vintage:                  # the person asked for it on the one-line credit too
         for c in out:
             c.product = f"{c.product} {vintage}" if c.product else c.product
@@ -372,11 +372,15 @@ def record_claims(prov: dict, entry: dict | None, *, kind: str, layer: str = "",
     return out
 
 
-def _made_from(out: list[Claim], ids: list[str], needs: bool, **where) -> list[Claim]:
+def _made_from(out: list[Claim], ids: list[str], needs: bool, as_read: dict | None = None, **where) -> list[Claim]:
     """The library entries a layer was made from beside its own source (a step's or an op's inputs, the boundaries a table was joined to): the
-    layer owes their credits, named in its source or not."""
+    layer owes their credits, named in its source or not. `as_read` holds the notice of the part that was read, where the read gave one: it stands
+    in place of the library's, which cannot know the product and the day."""
     for eid in ids:
-        for c in entry_claims(_entry(eid), **where):
+        e = _entry(eid)
+        if e and (as_read or {}).get(eid):
+            e = {**e, "license": {**(e.get("license") or {}), "attribution_text": as_read[eid]}}
+        for c in entry_claims(e, **where):
             own = [x for x in out if x.party == c.party]
             mine = own[0] if own else None
             if mine is None:

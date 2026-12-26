@@ -2,21 +2,19 @@
 """themes: what a thing is, and every library entry that serves it (4.2.0; library/themes.yaml).
 
     themes.py list                                  the themes and how many sources each has
-    themes.py find WORDS...                         the themes a phrase names ("cell towers", "night lights")
     themes.py show THEME [--geography us-az] [--audience external] [--format json|text]
                                                     every candidate for a theme, in the order to consider them, with its licence, how it is
                                                     delivered, the key it needs and where it can be fetched from
     themes.py check                                 active data entries in no theme, and themes with fewer than two sources
 
-A request for "cell sites" used to find the one entry with those words in its title. `show` lists every source the library holds for the
-theme, so the one taken is chosen with the others in view; `compare: true` on a theme says to count each candidate in the map's window
+`show` lists every source the library holds for the theme, so the one taken is chosen with the others in view (which theme a person's words
+mean is resolve.py's to say: resolve.py need "cell towers"); `compare: true` on a theme says to count each candidate in the map's window
 first. Standard library and PyYAML only: it reads files on this computer and reaches no network.
 """
 from __future__ import annotations
 
 import argparse
 import fnmatch
-import functools
 import json
 import re
 import sys
@@ -61,47 +59,13 @@ def members(theme: dict, entries: list[dict]) -> list[dict]:
     return out
 
 
-def find(words: str, doc: dict | None = None) -> list[tuple[str, int]]:
-    """[(theme, score)] for a phrase: a whole theme word or phrase found in it scores by its length, so "cell towers" beats "towers"."""
-    doc = doc or load()
-    q = " " + re.sub(r"[^a-z0-9#]+", " ", str(words).lower()).strip() + " "
-    out = []
-    for name, th in (doc.get("themes") or {}).items():
-        best = 0
-        for w in [name.replace("-", " "), *(th.get("words") or [])]:
-            # 5.25.7 (run 16, issue 48-6): a word with a hyphen ("built-up") never matched, since the phrase's hyphens are read as spaces
-            w_ = " " + re.sub(r"[^a-z0-9#]+", " ", str(w).lower()).strip() + " "
-            # 5.20.0 (run day 1, item 2): a plural in -ies ("municipalities" for "municipality") is the word too
-            if w_ in q or (w_.rstrip() + "s ") in q or (w_.rstrip().endswith("y") and (w_.rstrip()[:-1] + "ies ") in q):
-                best = max(best, len(w_.strip()))
-        if best:
-            out.append((name, best))
-    return sorted(out, key=lambda x: (-x[1], x[0]))
-
-
-def _covers(e: dict, geography: str | None) -> bool:
-    if not geography:
-        return True
-    geos = [str(g) for g in ((e.get("tags") or {}).get("geography") or [])]
-    if not geos and str(e.get("type") or "") == "basemap-provider":
-        geos = ["world"]          # 5.24.2 (run 11, item 31.2): a tile service with no place tag serves the world (Protomaps listed nowhere)
-    try:
-        import ref_select as rs
-        return rs.geo_cover(geos, geography.lower(), _regions()) is not None
-    except Exception:  # noqa: BLE001 - without the vocabulary, a plain prefix test
-        g = geography.lower()
-        return any(x == "world" or g == x or g.startswith(x + "-") or x in ("north-america",) for x in geos)
-
-
-@functools.lru_cache(maxsize=1)
-def _regions() -> dict:
-    import library_lint as ll
-    import ref_library as rl
-    import ref_select as rs
-    tags, _types = ll.load_vocab(rl.shipped_lib())
-    return rs.regions(tags)
-
-
+def holds_sea_floor(eid, doc: dict | None = None) -> bool | None:
+    """Whether an elevation entry's grid goes on under the sea: True for one that serves the bathymetry theme too, False for any other
+    elevation model, None for an entry that is neither (or none named)."""
+    name = str(eid or "").removeprefix("ref.")
+    themes = (doc or load()).get("themes") or {}
+    deep, land = ([str(x) for x in (themes.get(k) or {}).get("entries") or []] for k in ("bathymetry", "elevation"))
+    return next((said for names, said in ((deep, True), (land, False)) if any(fnmatch.fnmatchcase(name, x) for x in names)), None)
 def _public(audience) -> bool:
     import ref_select as rs
     return rs.is_public(audience)
@@ -192,20 +156,7 @@ def cloud_unreachable(host: str, untried: bool = False) -> bool:
 REACH_TIMEOUT_S = 4
 
 
-def already_here(e: dict) -> bool:
-    """5.25.16 (run 23, item 67): the source's file or table is in the cache already (fetched on the computer and brought over, or read in an
-    earlier session). The sheet stopped the job with "ask the person to link the computer" for files that lay beside it."""
-    import gmap_common as gc
-    eid, tool = str(e.get("id")), (e.get("delivery") or {}).get("tool")
-    try:
-        if tool == "census_query":
-            return any((gc.outputs_dir() / "cache" / "census").glob("acs-*.parquet"))
-        return any(p.stem == eid or p.stem.startswith(eid + "__") for p in (gc.outputs_dir() / "cache" / "library").glob("ref.*.parquet"))
-    except OSError:
-        return False
-
-
-def candidate(e: dict, audience: str | None = None) -> dict:
+def candidate(e: dict, audience: str | None = None, frame=None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
     cred = dl.get("requires_credential") or e.get("requires_credential") or ({"name": TOOL_KEYS[dl["tool"]]} if dl.get("tool") in TOOL_KEYS else {})
@@ -227,8 +178,10 @@ def candidate(e: dict, audience: str | None = None) -> dict:
         # 5.25.12 (run 19, issue 55-21): StatCan's and NRCan's services were offered 'from: cloud or computer' in a cloud workspace whose
         # network does not reach them; the host is tried once (a few seconds) and the sheet says where it can come from
         where = "the person's computer (the cloud workspace cannot reach it today)"
-    if where.startswith("the person's computer") and already_here(e):
-        where = "here (read before and kept in this folder's cache)"
+    if where.startswith("the person's computer"):
+        import at_hand
+        kept = at_hand.find(e, frame)
+        where = kept.says if kept else where
     ok = True
     why = None
     asks = False
@@ -256,157 +209,44 @@ def candidate(e: dict, audience: str | None = None) -> dict:
 
 
 def show(name: str, geography: str | None = None, audience: str | None = None, doc: dict | None = None, entries: list[dict] | None = None,
-         all_places: bool = False, asked: str | None = None) -> dict:
+         all_places: bool = False, asked: str | None = None, frame=None) -> dict:
+    import resolve_needs as rn
     doc = doc or load()
     th = (doc.get("themes") or {}).get(name)
     if th is None:
         raise KeyError(name)
     ents = entries if entries is not None else _entries()
     mem = [e for e in members(th, ents) if e.get("status") == "active"]
-    cov = [e for e in mem if _covers(e, geography)]
+    cov = [e for e in mem if rn.covers(rn.tagged(e), geography)]
     folded = []
     # 5.20.0 (run day 2, item 5): a theme marked local_first lists its worldwide sources only for a place none of its own sources covers. A
     # West Virginia map's boundary need listed geoBoundaries, GADM and the disputed lines beside the Census counties.
     if th.get("local_first") and geography and geography != "world" and not all_places:
         g0 = geography.lower()
-        own = [e for e in cov if any(g == g0 or g0.startswith(g + "-") for g in (str(x).lower() for x in ((e.get("tags") or {}).get("geography") or [])))]
+        own = [e for e in cov if any(g == g0 or g0.startswith(g + "-") for g in rn.tagged(e)["geography"])]
         if own:
             # 5.25.10 (run day 18, issue 52-1): the need's words name a kind the place's own sources do not hold (French communes:
             # IGN has departments and regions only), so the worldwide sources of that kind stay on the sheet
-            pref = prefer_for(name, asked, doc=doc) if asked else []
-            keep = ([e for e in cov if e not in own and _preferred(str(e["id"]), pref)]
-                    if pref and not any(_preferred(str(e["id"]), pref) for e in own) else [])
+            pref = rn.prefer(name, asked, doc=doc) if asked else []
+            keep = [e for e in cov if e not in own and rn.matches(str(e["id"]), pref)] if pref and not any(rn.matches(str(e["id"]), pref) for e in own) else []
             folded = [str(e["id"]) for e in cov if e not in own and e not in keep]
             cov = own + keep
-    here = [candidate(e, audience) for e in cov]
+    here = [candidate(e, audience, frame) for e in cov]
     return {"theme": name, "says": th.get("says"), "compare": bool(th.get("compare")), "note": th.get("note"), "gap": th.get("gap"),
             "geography": geography, "candidates": here, "elsewhere": len(mem) - len(here) - len(folded), "folded": folded,
             **({"osm_tags": list(th["osm_tags"])} if th.get("osm_tags") else {})}
 
 
 def osm_tags(name: str, doc: dict | None = None, asked: str | None = None) -> list[str]:
-    """5.20.0 (run day 2, item 4): the OpenStreetMap tags a theme names for osm_fetch (places-names: natural=peak, natural=glacier).
-    5.24.3 (run day 12, i034.11): the need's own words pick a narrower set where the theme names one (`osm_tags_by`): "island names" asks
-    for place=island and place=islet, which Natural Earth and GeoNames' towns do not carry for small islands (Thirasia, Nea Kameni)."""
+    """The OpenStreetMap tags a theme names for osm_fetch (places-names: natural=peak, natural=glacier); the need's own words pick a narrower
+    set where the theme names one (`osm_tags_by`): "island names" asks for place=island and place=islet."""
+    from resolve_text import words
     th = ((doc or load()).get("themes") or {}).get(name) or {}
-    words = set(re.split(r"[^a-z]+", str(asked or "").lower())) - {""}
+    said = set(words(asked or ""))
     for grp in th.get("osm_tags_by") or []:
-        if isinstance(grp, dict) and words & {str(w).lower() for w in grp.get("words") or []}:
+        if isinstance(grp, dict) and any(set(words(w)) <= said for w in grp.get("words") or []):
             return [str(t) for t in grp.get("tags") or []]
     return [str(t) for t in th.get("osm_tags") or []]
-
-
-TIERS = ("world", "national", "regional", "state", "metro", "local")
-
-
-def tier_of_span(km: float | None) -> str | None:
-    """5.20.0 (audit A6): the scale tier of a map from its window's longest side: world, national, regional, state, metro, local."""
-    if km is None:
-        return None
-    return ("world" if km > 8000 else "national" if km > 2500 else "regional" if km > 1000 else "state" if km > 150 else "metro" if km > 15 else "local")
-
-
-def prefer_for(name: str, *words, doc: dict | None = None) -> list[str]:
-    """5.22.0 (run day 4, items 10 and 11; run days 4 and 5, items 13 and 15): the entry patterns of the theme's `prefer` group that the
-    need's words name ("towns" the populated places, "summits" GNIS and OpenStreetMap, "rivers" the river lines), the first words that name
-    one deciding; [] when none does."""
-    th = ((doc or load()).get("themes") or {}).get(name) or {}
-    for w in words:
-        q = " " + re.sub(r"[^a-z0-9]+", " ", str(w or "").lower()).strip() + " "
-        if not q.strip():
-            continue
-        for grp in th.get("prefer") or []:
-            if any((" " + re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip() + " ") in q for x in grp.get("words") or []):
-                return [str(x) for x in grp.get("entries") or []]
-    return []
-
-
-def apart_for(name: str, *words, doc: dict | None = None) -> list[str]:
-    """5.25.6 (run 13, item 37): the entry patterns of the theme's other `prefer` groups when the group the need's words name says `apart:
-    true` (a flood need is not served by earthquakes); [] otherwise. The flood need's first offer was USGS earthquakes."""
-    th = ((doc or load()).get("themes") or {}).get(name) or {}
-    groups = th.get("prefer") or []
-    for w in words:
-        q = " " + re.sub(r"[^a-z0-9]+", " ", str(w or "").lower()).strip() + " "
-        if not q.strip():
-            continue
-        for grp in groups:
-            if any((" " + re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip() + " ") in q for x in grp.get("words") or []):
-                if not grp.get("apart"):
-                    return []
-                mine = {str(x) for x in grp.get("entries") or []}
-                return sorted({str(x) for g in groups if g is not grp for x in g.get("entries") or []} - mine)
-    return []
-
-
-def _paid_only(e: dict) -> bool:
-    """5.25.6: an entry whose credential block (or the entry itself) says `free: false`."""
-    if e.get("free") is False:
-        return True
-    rc = (e.get("delivery") or {}).get("requires_credential")
-    return isinstance(rc, dict) and rc.get("free") is False
-
-
-def _preferred(eid: str, prefer: list[str]) -> bool:
-    i = eid[4:] if eid.startswith("ref.") else eid
-    return any(fnmatch.fnmatchcase(i, p) for p in prefer)
-
-
-def rank(cands: list[dict], entries: dict, geography: str | None, tier: str | None, keys_ready=None, computer_linked: bool = True,
-         prefer: list[str] | None = None, countries: list[str] | None = None, apart: list[str] | None = None) -> list[dict]:
-    """5.20.0 (audit A6): the candidates in the order to take them, best first, each with its `score` and `why`: the source made for this
-    place (us-az over us over world), the one drawn at this map's scale (a state map takes 1:500,000 counties, a national map 1:20,000,000;
-    a source whose finest scale is coarser than the map's is put back), one that can be fetched here and now (no key missing, no computer
-    needed when none is linked), one the audience may see, and one the library marks authoritative. Stable: ties keep the library's order."""
-    g = (geography or "").lower()
-    out = []
-    for i, c in enumerate(cands):
-        e = entries.get(c["id"]) or {}
-        tags = e.get("tags") or {}
-        geos = [str(x).lower() for x in tags.get("geography") or []]
-        sc, why = 0.0, []
-        if g and g in geos:
-            sc += 3; why.append(f"made for {g}")
-        elif g and any(g.startswith(x + "-") for x in geos):
-            sc += 2; why.append(f"covers {g.split('-')[0]}")
-        elif "world" in geos:
-            why.append("worldwide")
-        scales = [str(x).lower() for x in tags.get("scale") or []]
-        if tier and scales:
-            ti = TIERS.index(tier) if tier in TIERS else None
-            idx = [TIERS.index(x) for x in scales if x in TIERS]
-            if tier in scales:
-                sc += 3; why.append(f"drawn for a {tier} map")
-                if ti is not None and idx and max(idx) > ti:
-                    sc += 1
-            elif ti is not None and idx and max(idx) < ti:
-                sc -= 3; why.append(f"too coarse for a {tier} map")
-            elif ti is not None and idx and min(idx) > ti:
-                sc -= 1; why.append(f"finer than a {tier} map needs")
-        if not c.get("audience_ok", True):
-            sc -= 10; why.append("not for this audience")
-        if c.get("key") and keys_ready is not None and str(c["key"]).lower() not in keys_ready:
-            sc -= 1; why.append(f"needs the {c['key']} key")
-        if c.get("needs_computer") and not computer_linked:
-            sc -= 2; why.append("needs the person's computer")
-        if c.get("brings_file"):
-            sc -= 2; why.append("a file the person brings")
-        if _paid_only(e):
-            # 5.25.6 (run 14, item 38): Navitia, paid only since December 2026, stayed the first rail-transit source for France
-            sc -= 3; why.append("paid plans only")
-        if "authoritative" in [str(x).lower() for x in tags.get("quality") or []]:
-            sc += 0.5
-        if prefer and _preferred(str(c["id"]), prefer):
-            sc += 4; why.append("the kind the need names")
-        elif apart and _preferred(str(c["id"]), apart):
-            sc -= 4; why.append("a different kind than the need names")
-        if countries and len(countries) > 1 and geos and "world" not in geos:
-            # 5.22.0 (run day 4, items 10 and 11): TIGER's primary roads (US only) were the default for a US, Canada and Mexico window
-            have = [cc for cc in countries if _covers(e, cc.lower())]
-            if len(have) < len(countries):
-                sc -= 4; why.append(f"covers {', '.join(have) or 'none'} of the window's {', '.join(countries)}")
-        out.append((-sc, i, {**c, "score": round(sc, 1), "why": "; ".join(why)}))
-    return [c for _s, _i, c in sorted(out, key=lambda t: (t[0], t[1]))]
 
 
 def check(doc: dict | None = None, entries: list[dict] | None = None) -> dict:
@@ -447,7 +287,7 @@ def text_of(s: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("op", choices=["list", "find", "show", "check"])
+    ap.add_argument("op", choices=["list", "show", "check"])
     ap.add_argument("words", nargs="*")
     ap.add_argument("--geography")
     ap.add_argument("--audience", choices=["any", "internal", "external", "regulatory"])
@@ -464,20 +304,15 @@ def main(argv=None) -> int:
         r = check(doc)
         print(json.dumps(r, indent=1))
         return 3 if r["in_no_theme"] or r["no_source"] else 0
-    if a.op == "find":
-        hits = find(" ".join(a.words), doc)
-        if a.format == "json":
-            print(json.dumps([{"theme": n, "score": s} for n, s in hits]))
-        else:
-            print("\n".join(n for n, _ in hits) if hits else "no theme names that; try themes.py list, or ref_library.py search")
-        return 0
     if not a.words:
         print("show needs a theme name (themes.py list)", file=sys.stderr)
         return 2
-    name = a.words[0] if a.words[0] in (doc.get("themes") or {}) else (find(" ".join(a.words), doc)[:1] or [(None, 0)])[0][0]
-    if not name:
-        print(f"no theme '{' '.join(a.words)}' (themes.py list)", file=sys.stderr)
+    import resolve
+    got = resolve.need(" ".join(a.words))
+    if not got["sure"]:
+        print(f"no theme '{' '.join(a.words)}' (themes.py list)" + ("; the nearest: " + ", ".join(x["theme"] for x in got["near"]) if got["near"] else ""), file=sys.stderr)
         return 2
+    name = got["theme"]
     s = show(name, a.geography, a.audience, doc)
     print(json.dumps(s, indent=1, default=str) if a.format == "json" else text_of(s))
     return 0

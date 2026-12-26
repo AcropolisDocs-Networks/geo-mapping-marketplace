@@ -1,6 +1,6 @@
 id: ref.infrastructure.us.structure.nsd
 type: infrastructure
-rev: 1
+rev: 2
 status: active
 title: 'USGS National Structures Dataset: schools, hospitals, fire and police stations (staged by state)'
 summary: 'The public structures The National Map carries, as points with a name, an address and a kind: schools and colleges, hospitals and medical centres, fire
@@ -40,7 +40,7 @@ delivery:
     layer: Struct_Point
     layers: [Struct_Point]
     cap_mb: 1000
-    max_span_deg: 12
+    max_span_deg: 14
   columns: [permanent_identifier, name, ftype, fcode, fcode_desc, address, city, state, zipcode, pointlocationtype_desc]
   note: 'In a MapSpec: source: {type: ref, id: ref.infrastructure.us.structure.nsd, where: "ftype = 730"}. ftype: 730 education, 740 emergency response and law
     enforcement, 780 mail and shipping, 800 health and medical, 820 public attractions and landmark buildings (cemeteries among them), 830 government and
@@ -74,3 +74,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.4.0, open data portals P4.5). Verified from the build workspace on 2026-11-25: for a Providence window (-71.5,41.75,-71.42,41.82) the products API named the Rhode Island file (published 2026-02-27; the catalog said 84.8 MB and the file is 80.9 MB, so the kept copy is checked against what was downloaded); Struct_Point read 108 structures, 47 of them education (ftype 730). A window that meets Massachusetts reads both states. Drawn through the road over Gilbert (Arizona, 611 MB) as schools.'
+  - rev: 2
+    date: '2026-12-26'
+    note: 'Read for windows up to 14 degrees wide, every state of the lower 48: a map of Texas (13.1 degrees) was refused as too wide, though the file is the one of that state.'

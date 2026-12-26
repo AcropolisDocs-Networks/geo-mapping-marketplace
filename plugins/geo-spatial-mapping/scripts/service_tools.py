@@ -16,6 +16,7 @@ needs no confirmation, since shipped profiles are reviewed with the edition and 
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -29,12 +30,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 sys.path.insert(0, str(HERE.parent / "mcp"))
+import failure  # noqa: E402
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import ogc_client as oc  # noqa: E402
 import arcgis_client as ac  # noqa: E402
 import service_registry as sr  # noqa: E402
 import service_query as sq  # noqa: E402
+import geom as gk  # noqa: E402
 import service_lint as sl  # noqa: E402
 import ssrf  # noqa: E402
 
@@ -63,6 +67,7 @@ class NeedsConfirmation(Exception):
 
 
 def guarded(fn):
+    @functools.wraps(fn)
     def wrapper(*a, **k):
         try:
             return fn(*a, **k)
@@ -74,8 +79,6 @@ def guarded(fn):
             return fail("refused", e.rule or "MAP-SVC-020", str(e))
         except oh.ServiceError as e:
             return fail("service", e.rule or "MAP-SVC-013", str(e), auth_failed=bool(e.auth), **({"rejected": True} if getattr(e, "rejected", False) else {}))
-    wrapper.__name__ = fn.__name__
-    wrapper.__doc__ = fn.__doc__
     return wrapper
 
 
@@ -105,7 +108,6 @@ def stale_server() -> dict | None:
 def masked(fn):
     """Every result that leaves the process (0.6.0, credentials spec R7): the exact value of any credential read during the call is masked, then the
     secret patterns are scrubbed. An exception becomes a result too, masked the same way, so a message that echoes a request URL never carries a key."""
-    import functools
     import credentials as cr
 
     @functools.wraps(fn)
@@ -114,9 +116,11 @@ def masked(fn):
             try:
                 res = fn(*a, **k)
             except cr.CredentialError as e:
-                res = {"ok": False, "error_kind": "refused", "findings": e.findings}
+                res = {"ok": False, "error_kind": "refused", "findings": e.findings, **({"outcome": e.outcome} if hasattr(e, "outcome") else {})}
             except Exception as e:  # noqa: BLE001 - a crash is reported as data, masked, never as raw text
-                res = fail("runtime", "MAP-SVC-013", f"{type(e).__name__}: {e}")
+                c = failure.crash(e, fn.__name__)
+                res = {"ok": False, "error_kind": "runtime", "failed_kind": c["kind"], "findings": [c["finding"]], "trace": c["trace"],
+                       **({"outcome": {**e.outcome, "why": c["finding"]["message"]}} if hasattr(e, "outcome") else {})}
             st_ = stale_server()
             if st_ and isinstance(res, dict):
                 res = {**res, "server_restart_needed": st_["message"], "findings": [st_] + list(res.get("findings") or [])}
@@ -498,6 +502,7 @@ def hits(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: 
     return {"ok": True, "count": n, "warnings": warn, **_oneshot_note(prof)}
 
 
+@fetch_result.door
 @guarded
 def fetch_features(profile: str = "", layer: str = "", protocol: str = "wfs", cql_filter: str = "", bbox: str = "", properties: str = "", page_size: int = 0, sort_by: str = "", max_features: int = 0,
                    accept_over_cap: bool = False, output_format: str = "gpkg", version: str = "2.0.0", url: str = "", confirm_host: str = "", http=None, conditions: str = "", generalize_m: float = 0) -> dict:
@@ -525,6 +530,7 @@ def get_legend(profile: str = "", layer: str = "", protocol: str = "wms", url: s
     return {"ok": True, **d, "notice": NOTICE, **_oneshot_note(prof)}
 
 
+@fetch_result.door
 @guarded
 def fetch_coverage(profile: str = "", coverage: str = "", bbox: str = "", max_side: int = 0, url: str = "", confirm_host: str = "", http=None,
                    time: str = "") -> dict:
@@ -559,6 +565,7 @@ def postgis_tables(credential: str = "", table: str = "", conditions: str = "", 
     return pc.run(credential, "tables", table=table, conditions=conditions or None, bbox=bb, geometry_column=geometry_column, store=store)
 
 
+@fetch_result.door
 @guarded
 def postgis_fetch(credential: str = "", table: str = "", columns: str = "", conditions: str = "", bbox: str = "", max_features: int = 0, geometry_column: str = "",
                   store=None) -> dict:
@@ -879,7 +886,7 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
             return {"ok": True, "done": True, "result": str(out), "record": str(rec), "layer": "isochrones", "features": len(gdf), "mode": mode,
                     "provider": rep.get("provider"), "minutes": rep.get("minutes"), "origins": len(origins), "batches": rep["batches"],
                     "skipped": rep.get("skipped"), "attribution": rep.get("attribution"),
-                    "bbox": [round(v, 6) for v in gdf.total_bounds.tolist()] if len(gdf) else None, "findings": rep["findings"]}
+                    "bbox": [round(v, 6) for v in gk.box_of(gdf)] if gk.box_of(gdf) else None, "findings": rep["findings"]}
         if gtfs_feed and re.match(r"(?i)^[a-z][a-z0-9+.-]*://", gtfs_feed.strip()):
             # 5.24.5 (run 13, item 38): an address was taken for a file name and refused as "not a GTFS zip or folder"
             return {"ok": False, "error_kind": "usage", "findings": [{"id": "MAP-GTFS-004", "severity": "BLOCK", "message":
@@ -905,7 +912,7 @@ def isochrone_file(mode: str, minutes: str, provider: str = "", points: str = ""
     out, rec = iso.write(gdf, rep, outdir("isochrones") / f"{stem}.gpkg")
     return {"ok": True, "result": str(out), "record": str(rec), "layer": "isochrones", "features": len(gdf), "mode": mode, "provider": rep["provider"],
             "minutes": rep["minutes"], "bands": list(dict.fromkeys(gdf.sort_values("band_index")["band"])) if len(gdf) and "band_index" in gdf else (sorted(set(gdf["band"])) if len(gdf) else []), "origins": len(origins), "skipped": rep["skipped"],
-            "attribution": rep["attribution"], "bbox": [round(v, 6) for v in gdf.total_bounds.tolist()] if len(gdf) else None, "findings": rep["findings"]}
+            "attribution": rep["attribution"], "bbox": [round(v, 6) for v in gk.box_of(gdf)] if gk.box_of(gdf) else None, "findings": rep["findings"]}
 
 
 # ---------------------------------------------------------------------------------------------------------------- 0.6.0: credentials, host-side
@@ -985,6 +992,7 @@ def credentials_audit(folder: str = "", store=None) -> dict:
     return _cred_result(cr.audit(store or cred_store(), Path(folder).expanduser() if folder else None))
 
 
+@fetch_result.door
 def library_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool = False, store=None, http=None, bbox: str = "") -> dict:
     """A library entry fetched on the person's computer: a registered credential is added at send time; GET only, public addresses, capped.
     5.22.0: an entry with a fetch route (OS Downloads, Who's On First by country, Google Open Buildings by box) takes bbox= and continues
@@ -1008,6 +1016,7 @@ def library_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bo
     return {"ok": True, **res}
 
 
+@fetch_result.door
 def window_fetch(entry: dict, bbox: str, *, refresh: bool = False, http=None) -> dict:
     """5.24.4 (item 32.2): a window-read entry through ref_fetch: bbox= is its window; the layer is kept as GeoParquet and the answer says
     where, how many features and what was read (a state file downloaded or unpacked part way says so and continues on the next call)."""
@@ -1081,6 +1090,7 @@ def _copy_user_source(entry_id: str) -> None:
         pass
 
 
+@fetch_result.door
 def library_tool_fetch(entry_id: str, params: dict, refresh: bool = False, store=None, http=None) -> dict:
     """3.1.0: an entry fetched by its tool for a region (NOAA normals: the stations in the region), not once per state."""
     import ref_fetch as rf
@@ -1100,6 +1110,7 @@ def _tool_fail(ex) -> dict:
     return fail(kind, getattr(ex, "rule", None) or "MAP-SVC-013", str(ex))
 
 
+@fetch_result.door
 def census_query_tool(op: str, dataset: str = "acs/acs5", year: int = 2024, group: str = "", variables: str = "", level: str = "tract", within: str = "",
                       moe: bool = False, route: str = "auto", derive: str = "", refresh: bool = False, http=None) -> dict:
     """ACS tables by variable (census_query.py): op variables, plan or fetch. derive is NAME=EXPR;NAME=EXPR."""
@@ -1133,6 +1144,7 @@ def fcc_bdc_list_tool(as_of: str = "", category: str = "", subcategory: str = ""
             c.close()
 
 
+@fetch_result.door
 def fcc_bdc_fetch_tool(file_id: str = "", kind: str = "availability", fmt: str = "auto", confirm_large: bool = False, summary: bool = False, as_of: str = "",
                        geography: str = "county", state: str = "", technology: str = "wired-lfw", speed: str = "100/20", biz_res: str = "R", http=None,
                        subcategory: str = "") -> dict:
@@ -1157,6 +1169,7 @@ def fcc_bdc_fetch_tool(file_id: str = "", kind: str = "availability", fmt: str =
             c.close()
 
 
+@fetch_result.door
 def fcc_bdc_coverage_tool(region: str = "", technology: str = "5GNR", speed: str = "35/3", environment: str = "outdoor", as_of: str = "latest",
                           providers: str = "all", confirm: bool = False, http=None) -> dict:
     """H-11 (2.6.0): one call per region, not per state and provider. Without confirm: the files the region needs across its states and their
@@ -1211,19 +1224,18 @@ def region_of_text(region: str):
     return region_mod.resolve(blk)
 
 
-def region_parts(region: str, kind: str) -> tuple[list[str], list[str], str]:
-    """3.1.0: the parts of a region a per-partition tool takes, and the parts outside it: kind us_states (postal codes), us_fips (state FIPS)
-    or iso3 (countries, lower case). -> (inside, outside, region name). RegionError when the region is unknown."""
+def region_parts(region: str, country: str = "") -> tuple[list[str], list[str], str]:
+    """The parts of a region a per-part tool takes, and what lies outside it. With `country`, the parts that country's files come by, each by the
+    code they write it with (country_profile.split); without it, the region's countries by their three letters, lower case. -> (inside, outside,
+    region name). RegionError when the region is unknown."""
+    import country_profile as cp
     reg = region_of_text(region)
-    us = list(reg.partitions.get("us_states") or [])
-    if kind in ("us_states", "us_fips"):
-        outside = [c for c in reg.admin1 if not str(c).startswith("US-")] or [c for c in reg.countries if c not in ("US", "PR")]
-        if kind == "us_fips":
-            import census_query as cq
-            return [cq.fips(s_) for s_ in us], outside, reg.name
-        return us, outside, reg.name
-    cs = gc.load_yaml(gc.plugin_root() / "data" / "countries.yaml")["countries"]
-    return [str(cs[c]["iso3"]).lower() for c in reg.countries if c in cs], [], reg.name
+    if not country:
+        return [str(cp.profile(c)["iso3"]).lower() for c in reg.countries if cp.profile(c)["iso3"]], [], reg.name
+    held = cp.territories(country)
+    inside = [cp.part_code(a) or a for a in reg.partitions["split"].get(country, [])] + [held[c] for c in reg.countries if c in held]
+    away = [c for c in reg.countries if c != country and c not in held]
+    return inside, [a for a in reg.admin1 if a.split("-")[0] in away] or away, reg.name
 
 
 def service_region_route(entry_id: str, region: str = "") -> dict | None:
@@ -1259,24 +1271,29 @@ def adapter_route(entry_id: str, region: str = "", bbox: str = "") -> dict | Non
                                         "(a cost card first, then confirm=true)", tool="coverage_fetch", adapter=name)
 
 
-def region_kind(entry_id: str) -> str:
-    """5.25.14 (run 21, 62-2): how ref_fetch splits a region for an entry: per country (iso3) for geoBoundaries and any entry whose address
-    names the country (WorldPop's {ISO3}), else per US state (us_fips)."""
+def entry_split(entry_id: str) -> str | None:
+    """How a region is split to fetch an entry: the country whose parts its address names (a state's code in it), "" for one file a country
+    (its address names the country), None for an entry that is one file, whatever the region."""
+    import country_profile as cp
     import ref_fetch as rf
-    if "geoboundaries" in entry_id:
-        return "iso3"
+    import resolve_needs
     try:
-        tpl = str(((rf.find_entry(entry_id) or {}).get("delivery") or {}).get("url_template") or "")
+        e = rf.find_entry(entry_id)
     except rf.FetchError:
-        tpl = ""
-    return "iso3" if ("{ISO3}" in tpl or "{iso3}" in tpl) else "us_fips"
+        return None
+    slots = {x.lower() for x in re.findall(r"{(\w+)}", json.dumps(e.get("delivery") or {}))}
+    if "geoboundaries" in entry_id or "iso3" in slots:
+        return ""
+    if slots & {"statefp", "st"}:
+        return next((c for g in resolve_needs.tagged(e)["geography"] for c in [cp.iso2(g)] if c and cp.profile(c)["split"]["unit"] == "admin1"), None)
+    return None
 
 
-def per_region(region: str, kind: str, call) -> dict:
-    """Run a per-partition tool once per part of the region (3.1.0): -> {ok, region, parts: [{part, result}], outside}."""
+def per_region(region: str, country: str, call) -> dict:
+    """Run a per-part tool once per part of the region (region_parts): -> {ok, region, parts: [{part, result}], outside}."""
     import region as region_mod
     try:
-        inside, outside, name = region_parts(region, kind)
+        inside, outside, name = region_parts(region, country)
     except region_mod.RegionError as ex:
         return fail("usage", ex.rule, str(ex))
     if not inside:
@@ -1289,6 +1306,7 @@ def per_region(region: str, kind: str, call) -> dict:
     return out
 
 
+@fetch_result.door
 def coverage_fetch_tool(adapter: str = "", region: str = "", options: str = "", confirm: bool = False, opener=None, http=None) -> dict:
     """3.1.0 (G-12): the files a coverage adapter needs for a region (bnetza-mobile-coverage, arcep-mon-reseau-mobile, accc-mobile-coverage,
     canada-wireless-coverage, opencellid, ookla-open-data), with their size (the cost card) and the licence; with confirm=true, fetched into the
@@ -1400,6 +1418,7 @@ def basemap_tiles_tool(op: str, spec: str, provider: str = "", style: str = "", 
             "next": "build the map in the same folder; the build reads this composite and fetches nothing"}
 
 
+@fetch_result.door
 def hist_fetch_tool(op: str, as_of: str, bbox: str, admin_level: str = "4", tags: str = "", out: str = "", http=None, features: str = "",
                     open_start: bool = False) -> dict:
     import hist_fetch as hf
@@ -1455,6 +1474,7 @@ def osm_fetched_today(tl, bbox, query, dest) -> dict | None:
     return None
 
 
+@fetch_result.door
 def osm_fetch_tool(tags: str = "", bbox: str = "", query: str = "", out: str = "", confirm: bool = False, http=None, extract: str = "") -> dict:
     """3.4.0: OpenStreetMap features by tag through Overpass (osm.py fetch). Without confirm: the query and the hosts (the plan).
     5.4.0: `extract` (a Geofabrik region, or auto) reads the tags from the day's regional extract instead (geofabrik.py)."""
@@ -1555,6 +1575,7 @@ def osm_history_tool(op: str, filter_: str, bbox: str = "", polygon: str = "", t
         return _tool_fail(ex)
 
 
+@fetch_result.door
 def wikidata_fetch_tool(query: str, limit: int = 0, out: str = "", confirm: bool = False, http=None) -> dict:
     """5.20.0 (run day 2, item 3): a SPARQL SELECT to the Wikidata Query Service (wikidata.py). Without confirm: the query as it will be sent
     (LIMIT added or capped), the host and the User-Agent. With confirm=true: one GET, written to out (or WORK_FOLDER/data/wikidata/)."""
@@ -1571,6 +1592,7 @@ def wikidata_fetch_tool(query: str, limit: int = 0, out: str = "", confirm: bool
         return _tool_fail(ex)
 
 
+@fetch_result.door
 def cds_tool(op: str, target: str, request: dict | None = None, area: str = "", queue: bool = False, out: str = "", transform: str = "", wait_min: float = 0.0,
              http=None) -> dict:
     """The CDS job flow (cds_retrieve.py): op plan|submit (target = the dataset), status|fetch (target = the job)."""
@@ -1851,6 +1873,7 @@ def earthdata_search_tool(query: str = "", short_name: str = "", kind: str = "co
         return _ed_fail(ex)
 
 
+@fetch_result.door
 def earthdata_fetch_tool(short_name: str = "", bbox: str = "", temporal: str = "", version: str = "", concept_id: str = "", urls: str = "",
                          max_files: int = 6, confirm: bool = False, refresh: bool = False, http=None, store=None) -> dict:
     """Without confirm: the plan (files, MB, hosts, folder). With confirm=true: download them with the person's one Earthdata token."""
@@ -1875,6 +1898,7 @@ def earthdata_fetch_tool(short_name: str = "", bbox: str = "", temporal: str = "
         return _ed_fail(ex)
 
 
+@fetch_result.door
 def earthdata_nightlights_tool(bbox: str = "", year: int = 0, out: str = "", confirm: bool = False, http=None, store=None) -> dict:
     """Black Marble VNP46A4 annual night lights for a box, as one GeoTIFF (nW/cm²/sr). Without confirm: the tiles and their size."""
     import earthdata as ed
@@ -1935,6 +1959,7 @@ def _kv(text) -> dict:
     return out
 
 
+@fetch_result.door
 def library_request_tool(entry_id: str, request: str = "", params: str = "", bbox: str = "", file: str = "", refresh: bool = False, plan_only: bool = False,
                          use_sample: bool = False, http=None, store=None) -> dict:
     import library_request as lr
@@ -1956,6 +1981,7 @@ def library_request_tool(entry_id: str, request: str = "", params: str = "", bbo
         return fail(kind, ex.rule or "MAP-SVC-013", str(ex), **ex.extra)
 
 
+@fetch_result.door
 def earthdata_subset_tool(short_name: str = "", concept_id: str = "", version: str = "", bbox: str = "", temporal: str = "", variable: str = "",
                           output_format: str = "", max_results: int = 10, confirm: bool = False, job_id: str = "", fetch: bool = False,
                           http=None, store=None) -> dict:
@@ -2281,8 +2307,8 @@ def basemap_extract_tool(bbox: str = "", layer: str = "", max_zoom: int = 14, op
             p = Path(layer)
             g = gpd.read_parquet(p) if p.suffix == ".parquet" else gpd.read_file(p)
             if g.crs is not None:
-                g = g.to_crs(4326)
-            b = [float(v) for v in g.total_bounds]
+                g = gk.measure(g, 4326)
+            b = list(gk.box_of(g) or ())
         else:
             b = [float(v) for v in str(bbox).split(",")]
         if len(b) != 4:

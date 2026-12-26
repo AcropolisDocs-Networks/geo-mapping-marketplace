@@ -49,13 +49,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 
 MODES = ("single", "categorical", "classed")
 GEOMETRIES = ("polygon", "line", "point")
 SHAPES = ("circle", "square", "triangle", "diamond", "cross")
 PT_MM = 0.3528
 MM_PX = 96.0 / 25.4                     # CSS pixels per millimetre: KML widths and SLD sizes are in pixels
-MIN_SYMBOL_MM = 0.8                     # the smallest proportional symbol (the renderer's floor)
+MIN_SYMBOL_MM = limits.get("sized_symbol_min_mm")          # the smallest proportional symbol (the renderer's floor)
 MAX_CATEGORIES = 8
 NODATA_LABEL = "No data"
 # Used only when no brand tokens are at hand (a library call with literal colours): neutral greys, never a brand colour
@@ -350,7 +351,7 @@ def resolve(style: dict | None, gdf=None, tokens: dict | None = None) -> dict:
         st["colors"] = [hex_rgb(c, tokens) for c in st["colors"]]
         if gdf is not None:
             st["nodata"] = int((assign(gdf, st) < 0).sum())
-    # colours, widths and sizes, with the renderer's defaults (map_plan.style_layer)
+    # colours, widths and sizes, with the renderer's defaults (display.layer_style)
     area = mode != "single" and geom == "polygon"
     if "color" not in st or (st["color"] is None and geom != "polygon"):
         st["color"] = (_tok(tokens, "land", "fill") if geom == "polygon" else _tok(tokens, "emphasis", "fill")) if mode == "single" else None

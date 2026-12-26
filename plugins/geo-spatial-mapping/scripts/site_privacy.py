@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -44,13 +45,13 @@ def default_seed(layer_id: str) -> int:
 
 
 def _local(gdf):
-    from pyproj import CRS, Transformer
-    g = gdf.to_crs("EPSG:4326")
+    from pyproj import CRS
+    g = gk.measure(gdf, "EPSG:4326")
     lon0 = float(g.geometry.x.mean())
     lat0 = float(g.geometry.y.mean())
     aeqd = CRS.from_proj4(f"+proj=aeqd +lat_0={lat0} +lon_0={lon0} +datum=WGS84 +units=m +no_defs")
-    fwd = Transformer.from_crs("EPSG:4326", aeqd, always_xy=True)
-    inv = Transformer.from_crs(aeqd, "EPSG:4326", always_xy=True)
+    fwd = gk.transformer("EPSG:4326", aeqd)
+    inv = gk.transformer(aeqd, "EPSG:4326")
     return g, fwd, inv
 
 
@@ -81,7 +82,7 @@ def reduce_points(gdf, method: str, meters: float, seed: int):
         nx, ny = x + rad * np.cos(ang), y + rad * np.sin(ang)
     lon, lat = inv.transform(nx, ny)
     out = gdf.copy()
-    pts = gpd.GeoSeries(shapely.points(np.asarray(lon), np.asarray(lat)), index=gdf.index, crs="EPSG:4326").to_crs(gdf.crs)
+    pts = gk.measure(gpd.GeoSeries(shapely.points(np.asarray(lon), np.asarray(lat)), index=gdf.index, crs="EPSG:4326"), gdf.crs)
     out.geometry = pts
     return out
 
@@ -101,7 +102,7 @@ def coordinate_columns(gdf) -> list[str]:
     import pandas as pd
     if len(gdf) == 0:
         return []
-    g84 = gdf.to_crs("EPSG:4326") if gdf.crs else gdf
+    g84 = gk.measure(gdf, "EPSG:4326") if gdf.crs else gdf
     refs = [g84.geometry.x.to_numpy(), g84.geometry.y.to_numpy(), gdf.geometry.x.to_numpy(), gdf.geometry.y.to_numpy()]
     out = []
     for c in gdf.columns:

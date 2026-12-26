@@ -757,7 +757,63 @@ def _sort_key(r: dict):
 
 
 def read_layer(path: str | Path, layer: str | None = None, *, max_features: int | None = None, today: dt.date | None = None):
-    """One GTFS layer as a GeoDataFrame in WGS84, with notes. `layer` is routes, shapes, stations, stops or entrances, optionally ':mode'."""
+    """One GTFS layer as a GeoDataFrame in WGS84, with notes. `layer` is routes, shapes, stations, stops or entrances, optionally ':mode'.
+    A heavy feed's layer is kept: every draft of a map reads the same unchanged file, and the reading is most of its time."""
+    keep = _kept_at(path, layer, today or dt.date.today())
+    got = _kept(keep) if keep else None
+    if got is None:
+        got = _read_layer(path, layer, today)
+        if keep:
+            _keep(keep, *got)
+            got = _kept(keep) or got                         # the first draft and the next read the same layer, to the last empty cell
+    gdf, notes = got
+    if max_features and len(gdf) > max_features:
+        attrs = dict(gdf.attrs)
+        gdf = gdf.iloc[:max_features].copy()
+        gdf.attrs.update(attrs)
+    return gdf, notes
+
+
+def _kept_at(path, layer: str | None, today: dt.date) -> Path | None:
+    """Where this layer of this very file is kept; None for a folder or a light feed. The day is part of it, since the notes say whether the
+    service still runs."""
+    import hashlib
+    import limits
+    p = Path(path)
+    if not p.is_file() or p.stat().st_size < limits.get("feed_kept_mb_min") * 1e6:
+        return None
+    st = p.stat()
+    said = [str(p.resolve()), st.st_size, st.st_mtime_ns, layer, today.isoformat(), hashlib.sha256(Path(__file__).read_bytes()).hexdigest()]
+    return gc.workdir() / "cache" / "gtfs" / f"{hashlib.sha256(json.dumps(said).encode()).hexdigest()[:20]}.parquet"
+
+
+def _kept(at: Path):
+    import geopandas as gpd
+    try:
+        said = json.loads(at.with_suffix(".json").read_text(encoding="utf-8"))
+        gdf = gpd.read_parquet(at)
+    except (OSError, ValueError):                             # nothing kept, or a file cut off: the feed is read again
+        return None
+    for c in gdf.columns.drop(gdf.geometry.name):             # the words as the feed's reader gives them, no word as None
+        if str(gdf[c].dtype) in ("str", "string", "object"):
+            gdf[c] = gdf[c].astype(object).where(gdf[c].notna(), None)
+    gdf.attrs["id_field"] = said["id_field"]
+    return gdf, [_note(n["id"], n["sev"], n["msg"], n.get("detail")) for n in said["notes"]]
+
+
+def _keep(at: Path, gdf, notes: list) -> None:
+    try:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        for old in at.parent.glob("*"):                       # yesterday's: a day is part of the name, so it is never read again
+            if dt.date.fromtimestamp(old.stat().st_mtime) < dt.date.today():
+                old.unlink()
+        gdf.to_parquet(at)
+        at.with_suffix(".json").write_text(json.dumps({"id_field": gdf.attrs.get("id_field"), "notes": [n.as_dict() for n in notes]}), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - what cannot be kept is read again next time
+        at.unlink(missing_ok=True)
+
+
+def _read_layer(path, layer: str | None, today: dt.date | None):
     import geopandas as gpd
     kind, mode = parse_layer(layer)
     f = open_feed(path)
@@ -770,8 +826,6 @@ def read_layer(path: str | Path, layer: str | None = None, *, max_features: int 
     if mode and not rows:
         have = sorted(f.info()["routes_by_mode"])
         notes.append(_note("MAP-GTFS-005", "WARN", f"the feed has no {kind} for mode {mode}; its modes are: {', '.join(have) or 'none'}", have))
-    if max_features:
-        rows, geoms = rows[:max_features], geoms[:max_features]
     key = {"routes": "route_id", "shapes": "shape_id"}.get(kind, "stop_id")
     gdf = gpd.GeoDataFrame(rows, geometry=geoms, crs=WGS84) if rows else gpd.GeoDataFrame({key: []}, geometry=[], crs=WGS84)
     return _tidy(gdf, key), notes

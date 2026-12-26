@@ -1,6 +1,6 @@
 id: ref.context.us.landcover.nlcd
 type: context
-rev: 1
+rev: 2
 status: active
 title: NLCD land cover (MRLC web map service)
 summary: National Land Cover Database classes (developed, forest, cropland, water and so on) for the conterminous United States, served as a WMS image by
@@ -43,6 +43,10 @@ avoid_when:
 - 'The map needs the raster values for analysis: the 30 m GeoTIFFs on the MRLC S3 bucket answered HTTP 403 from the build environment; download them from
   mrlc.gov/data in a browser.'
 - 'A local or site map: 30 m pixels look blocky; use footprints or imagery.'
+capability:
+  coverage: country:US
+  latitudes: [24.4, 49.5]
+  resolution_m: 30
 delivery:
   mode: service
   profile: mrlc-wms
@@ -82,3 +86,6 @@ maintenance:
     date: '2026-11-04'
     note: Verified the MRLC GeoServer WMS capabilities (HTTP 200, text/xml) and the data page on 2026-11-04; the S3 GeoTIFF answered 403, so the service
       is the recorded route. Served through the shipped mrlc-wms profile.
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.'

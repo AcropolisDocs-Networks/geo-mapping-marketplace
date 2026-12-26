@@ -24,6 +24,8 @@ import re
 
 import numpy as np
 
+import limits
+
 KINDS = ("pie", "donut", "bar", "stacked", "coxcomb", "spark")
 ROUND_KINDS = ("pie", "donut", "coxcomb")
 MAX_PARTS = 6
@@ -369,7 +371,7 @@ def style(plan, l, lg) -> None:
     if cfg["kind"] == "coxcomb" and (not lgd.get("note") or str(lgd.get("note")).startswith("Petals at equal angles, the first at the top")):
         # the generic note (the library entry's) names the first period and the turn, so a reader can match petals to periods
         note = f"Petals at equal angles, {names[0]} at the top, then clockwise; a petal's area shows its value"
-    l.legend_block = {"layer": l.id, "title": title, "kind": kind, "items": items, "note": note}
+    l.legend_block = {"layer": l.id, "title": title, "kind": kind, "items": items, "note": note, "own": True}
     if not (l.spec.get("popup") or {}).get("fields"):          # the page's popup is the chart's table: the place, then each part
         name = name_column(l.gdf)
         l.spec["popup"] = {**(l.spec.get("popup") or {}), "fields": ([name] if name else []) + list(cfg["fields"]),
@@ -379,6 +381,14 @@ def style(plan, l, lg) -> None:
 
 
 def size_block(l, tokens: dict, lg) -> dict | None:
+    """The size half of the key (_size_block); its circles are neutral, since the charts are drawn in several colours, and the key says so."""
+    blk = _size_block(l, tokens, lg)
+    for it in (blk or {}).get("items") or []:
+        it["several"] = True
+    return blk
+
+
+def _size_block(l, tokens: dict, lg) -> dict | None:
     """The size half of the key, for round charts: three nested circles at the total's top, middle and low values, titled with the unit
     (chart.unit, or the one the fields' names share: "Total (MHz)"). 5.23.0 (cold reads, fixkeys 7): a coxcomb has one too, the circles a
     petal reaches at those values (5.23.0 drew none, so no value could be read)."""
@@ -407,7 +417,7 @@ def size_block(l, tokens: dict, lg) -> dict | None:
 
 
 # ---------------------------------------------------------------------------------------------------------------- web
-PX_PER_MM = 3.78
+PX_PER_MM = limits.get("page_px_per_mm")
 
 
 def name_column(gdf) -> str | None:

@@ -1,73 +1,94 @@
-#!/usr/bin/env python3
-"""page_shapes: the areas and lines a web page carries, simplified and ordered so an engine draws them whole.
+"""page_shapes: the shapes a web page carries, cut to its window and no lighter than they must be.
 
-- `for_page`: a heavy layer's shapes cut to the page's window and simplified. Areas that share their edges (municipalities, counties) are
-  simplified as one coverage, so a shared border stays shared and no sliver opens between neighbours; the finest tolerance that keeps the
-  page within the vertex budget is used.
-- `largest_first`: a many-part area with its largest part first. MapLibre moves each shape to the whole pixels of a tile and takes the
-  turning direction of the first ring as that of every outer ring; a tiny first island whose direction flips in that step made the rest of
-  the area read as holes, so a municipality lost its fill at one zoom.
+    carried(l, geoms, view)        the shapes of a layer for a page that opens on `view` (geom.Bounds): [(row, shape)] and what was done to them
+    lighter(geoms, kind, step)     the shapes with fewer vertices, the areas together, so a border two of them share stays one line
+    largest_first(g)               an area of several parts with its largest part first
+
+A page is zoomed far past the view it opens on, so a layer is lightened only as far as its share of the page asks: the step starts at a small part
+of a pixel of the opening view and doubles until the layer fits, at most to one pixel.
 """
 from __future__ import annotations
 
 import numpy as np
+import shapely
 
-FINER = (8, 4, 2)        # the finer tolerances tried, as parts of the coarse one
+import geom as gk
+import limits
+
+DIMENSION = {kind: n for n, kind in enumerate(("point", "line", "polygon"))}
+
+
+def of_kind(geoms: np.ndarray, kind: str) -> np.ndarray:
+    """The part of each shape that is of the layer's own kind: an area that only touches the box it was cut to is a line or a point there, and a
+    file of areas can hold a collection with a line in it."""
+    odd = np.flatnonzero((shapely.get_dimensions(geoms) != DIMENSION[kind]) | (shapely.get_type_id(geoms) == shapely.GeometryType.GEOMETRYCOLLECTION))
+    if len(odd):
+        geoms = geoms.copy()
+        geoms[odd] = [gk.of_dim(g, DIMENSION[kind]) for g in geoms[odd]]
+    return geoms
 
 
 def largest_first(g):
-    """A MultiPolygon with its parts from the largest to the smallest; anything else as it is."""
-    if g is None or getattr(g, "geom_type", "") != "MultiPolygon" or len(g.geoms) < 2:
+    """MapLibre moves each shape to the whole pixels of a tile and takes the turning direction of the first ring as that of every outer ring; a
+    tiny first island whose direction flips in that step made the rest of the area read as holes, so it lost its fill at one zoom."""
+    if g is None or g.geom_type != "MultiPolygon" or len(g.geoms) < 2:
         return g
-    from shapely.geometry import MultiPolygon
-    return MultiPolygon(sorted(g.geoms, key=lambda p: p.area, reverse=True))
+    return shapely.multipolygons(sorted(g.geoms, key=lambda p: p.area, reverse=True))
 
 
-def simplify_together(geoms, tol: float, polygon: bool):
-    """The shapes at a tolerance: as a coverage where they are one, each on its own otherwise."""
-    import shapely
-    arr = np.asarray(geoms, dtype=object)
-    if polygon and len(arr) > 1 and hasattr(shapely, "coverage_simplify"):
-        try:
-            if shapely.coverage_is_valid(arr):
-                out = shapely.coverage_simplify(arr, tol, simplify_boundary=True)
-                if shapely.is_valid(out).all():
-                    return out
-        except Exception:  # noqa: BLE001 - not a coverage GEOS reads: simplified one by one, as before
-            pass
-    return shapely.simplify(arr, tol, preserve_topology=True)
+def vertices(geoms) -> int:
+    return int(np.sum(shapely.get_num_coordinates(np.asarray(geoms, dtype=object)))) if len(geoms) else 0
 
 
-def for_page(geoms: list, window: tuple, tol: float, polygon: bool, budget: int, parts_of=None) -> tuple[list, int]:
-    """(the shapes for the page, in the same order, None where nothing of one is in the window; how many were cut to it). `parts_of` keeps the
-    parts of the layer's own family of a cut shape."""
-    import shapely
-    from shapely.geometry import box
-    clip = box(*window)
-    out: list = [None] * len(geoms)
-    cut = 0
-    for i, g in enumerate(geoms):
-        if g is None or g.is_empty:
-            continue
-        b = g.bounds
-        if b[2] < window[0] or b[0] > window[2] or b[3] < window[1] or b[1] > window[3]:
-            continue
-        if not clip.contains(g):
-            g = g.intersection(clip)
-            g = parts_of(g) if parts_of else g
-            cut += 1
-        out[i] = g if g is not None and not g.is_empty else None
-    at = [i for i, g in enumerate(out) if g is not None]
-    if not at:
-        return out, cut
-    kept = [out[i] for i in at]
-    best = simplify_together(kept, tol, polygon)
-    if int(shapely.get_num_coordinates(best).sum()) * 2 <= budget:         # room left: the finest that still fits
-        for k in FINER:
-            fine = simplify_together(kept, tol / k, polygon)
-            if int(shapely.get_num_coordinates(fine).sum()) <= budget:
-                best = fine
-                break
-    for i, g in zip(at, best, strict=True):
-        out[i] = g if g is not None and not g.is_empty else None
-    return out, cut
+def sound(geoms: np.ndarray, kind: str) -> np.ndarray:
+    """Areas whose outline crosses itself or has closed up (an islet of two points, once its corners are rounded) mended: what is left of them
+    that has an area."""
+    bad = np.flatnonzero(~shapely.is_valid(geoms)) if kind == "polygon" else ()
+    if len(bad):
+        geoms = geoms.copy()
+        geoms[bad] = of_kind(shapely.make_valid(geoms[bad]), kind)
+    return geoms
+
+
+def lighter(geoms: np.ndarray, kind: str, step: float) -> np.ndarray:
+    """`step`: how far a line may move, in the shapes' own unit. Areas are taken together (a coverage) where the installed shapely can, so
+    neighbours keep one border; an area that comes out broken is lightened by itself."""
+    alone = shapely.simplify(geoms, step, preserve_topology=True)
+    if kind != "polygon" or not hasattr(shapely, "coverage_simplify"):
+        return alone
+    try:
+        held = shapely.coverage_simplify(geoms, step)
+    except shapely.errors.GEOSException:                    # a set no one sheet can be made of
+        return alone
+    return np.where(shapely.is_valid(held) & ~shapely.is_empty(held), held, alone)
+
+
+def carried(l, geoms: list, view: tuple) -> tuple[list, dict]:
+    """The shapes are all carried as they are while the layer is small; past that only those near the view, and lines and areas cut to it and
+    lightened. -> ([(row, shape)], {cut, left_out, step})."""
+    most = int(limits.get("page_layer_vertices"))
+    whole = [(i, g) for i, g in enumerate(geoms) if g is not None and not g.is_empty]
+    flat = np.array([g for _i, g in whole], dtype=object)
+    if len(geoms) <= limits.get("page_layer_features") and (l.kind == "point" or vertices(flat) <= most):
+        return whole, {}
+    seen = gk.Bounds.parse(view)                             # over 180 degrees too: its width there is not the whole turn
+    box = seen.pad(share=limits.get("page_window_pad_share")).to_geometry()
+    shapely.prepare(box)
+    near = np.flatnonzero(shapely.intersects(box, flat))
+    did = {"left_out": len(whole) - len(near), "cut": 0, "step": 0.0}
+    rows, flat = [whole[i][0] for i in near], flat[near]
+    if l.kind == "point":                                   # a site is where it is
+        return list(zip(rows, flat)), did
+    over = np.flatnonzero(~shapely.contains(box, flat))
+    if len(over):
+        flat[over] = shapely.intersection(flat[over], box)
+        did["cut"] = len(over)
+    coarsest = seen.span / limits.get("page_view_w_px")
+    flat = sound(of_kind(flat, l.kind), l.kind)
+    step, out = coarsest / limits.get("page_step_finer"), flat
+    while vertices(flat) and step <= coarsest:
+        out, did["step"] = lighter(flat, l.kind, step), step
+        if vertices(out) <= most:
+            break
+        step *= 2
+    return [(i, g) for i, g in zip(rows, out) if not shapely.is_empty(g)], did

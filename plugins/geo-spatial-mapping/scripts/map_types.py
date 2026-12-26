@@ -11,7 +11,7 @@ Three jobs, each a short hook the big modules call:
                                    source with the ops before the interpolation), unless the spec draws them already.
   after_ops(layer, provenance)     map_plan, after a layer's ops: the defaults each new op's result needs to read (the band classes and
                                    their labels, the legend note naming the method or the mask, graduated widths on flow, the arrow symbol).
-  style_hook(plan, l)              map_plan.style_layer: role charts (chart_symbols.style) and the arrow key (vector_field.key).
+  style_hook(plan, l)              display.layer_style: role charts (chart_symbols.style) and the arrow key (vector_field.key).
 """
 from __future__ import annotations
 
@@ -583,13 +583,17 @@ AREA_NAMES_EDGE_OPACITY = 0.4
 AREA_NAMES_EDGE_MM = 0.18
 
 
+def carried_by_names(plan, l) -> bool:
+    """Whether an area layer's names are its marks (a typographic map: labels fit: area), sized by the value the map shows."""
+    return l.kind == "polygon" and getattr(l, "cls", None) is None and any(
+        isinstance(lb, dict) and lb.get("fit") == "area" and lb.get("layer") == l.id for lb in (plan.spec or {}).get("labels") or [])
+
+
 def faint_named_areas(plan, l) -> None:
     """5.23.0 (cold read of the golden typographic map: "the hexagon outlines also change size, so it is unclear whether the shape or the
     text carries the value"): the areas a typographic map names (labels fit: area) are drawn at their true shape as faint footprints, a light
     fill and a thin pale edge, so the names alone carry the value. A symbol the layer names itself is drawn as named."""
-    if l.kind != "polygon" or getattr(l, "cls", None) is not None:
-        return
-    if not any(isinstance(lb, dict) and lb.get("fit") == "area" and lb.get("layer") == l.id for lb in (plan.spec or {}).get("labels") or []):
+    if not carried_by_names(plan, l):
         return
     own = (l.spec or {}).get("symbol") or {}
     if any(k in own for k in ("fill", "opacity", "stroke_width", "stroke_opacity")):      # (the palette's own stroke is no choice)
@@ -601,6 +605,7 @@ def faint_named_areas(plan, l) -> None:
     l.stroke_opacity = AREA_NAMES_EDGE_OPACITY
     l.stroke_w_mm = AREA_NAMES_EDGE_MM
     l.symbol["opacity"] = AREA_NAMES_FILL_OPACITY
+    l.footprint = True                                 # the names are the marks: no rule on what an area needs to be seen makes it stronger
 
 
 def context_role(plan, l) -> str:
@@ -609,14 +614,13 @@ def context_role(plan, l) -> str:
     and the faint areas of a typographic map as points (their names are the map)."""
     if (l.spec or {}).get("fill_under"):
         return "lines"
-    if l.kind == "polygon" and getattr(l, "cls", None) is None and any(
-            isinstance(lb, dict) and lb.get("fit") == "area" and lb.get("layer") == l.id for lb in (plan.spec or {}).get("labels") or []):
+    if carried_by_names(plan, l):
         return "points"
     return l.role
 
 
 def style_hook(plan, l, lg) -> None:
-    """map_plan.style_layer's hook for the new symbols: role charts, and the arrows' key; a dasymetric layer's zones with no mask."""
+    """display.layer_style's hook for the new symbols: role charts, and the arrows' key; a dasymetric layer's zones with no mask."""
     no_mask(l)
     faint_named_areas(plan, l)
     if l.kind == "line" and any(isinstance(o, dict) and str(o.get("op")).lower() == "interpolate" and str(o.get("as")) == "lines"
@@ -650,7 +654,6 @@ def no_mask(l) -> None:
         for it in blk.get("items") or []:
             if it.get("nodata"):
                 it["label"] = dasymetric.NO_MASK_LABEL
-                it["pattern"] = "hatch"
 
 
 FIT_SHARE = 0.6          # a bbox the data fills less of than this (by area) is framed on the data instead, for the map types below

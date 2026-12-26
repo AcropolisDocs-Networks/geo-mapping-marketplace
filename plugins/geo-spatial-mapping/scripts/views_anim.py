@@ -49,6 +49,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
+import limits  # noqa: E402
+from display import symbols  # noqa: E402
 
 SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
 OVERSIZE = 1.6               # a stop is rendered this much wider than its view, so the camera can pull back from it
@@ -99,7 +102,7 @@ def load_views(src, default_bbox=None) -> dict:
             doc = gc.load_mapspec(p) if p.suffix.lower() != ".json" else json.loads(p.read_text(encoding="utf-8"))
         else:
             import geopandas as gpd
-            g = gpd.read_file(p).to_crs(4326)
+            g = gk.measure(gpd.read_file(p), 4326)
             if "seq" in g.columns:
                 g = g.sort_values("seq")
             idc = next((c for c in ("id", "view", "name") if c in g.columns), None)
@@ -363,32 +366,21 @@ def tall_cut(disp: list, own: list, views: list, aspect: float) -> tuple[list, l
     return out, notes
 
 
-def to_display(b_ll, crs, n: int = 24) -> tuple:
-    """A lon/lat view as a box in the display CRS. 5.22.0 (run day 4, item 12; run day 5, items 16 and 17): the box holds the whole view, its
-    edges and inside sampled through the projection, as the print builder frames a bbox (map_plan.project_bbox). Its four corners alone cut
-    the middle of a conic map's southern edge (Arizona's south cropped on the first view), and a corner past the globe's edge broke the box."""
-    import numpy as np
-    from pyproj import Transformer
-    tr = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
-    xs_ = np.linspace(float(b_ll[0]), float(b_ll[2]), n + 1)
-    ys_ = np.linspace(float(b_ll[1]), float(b_ll[3]), n + 1)
-    X, Y = np.meshgrid(xs_, ys_)
-    px, py = tr.transform(X.ravel(), Y.ravel())
-    px, py = np.asarray(px, dtype="float64"), np.asarray(py, dtype="float64")
-    ok = np.isfinite(px) & np.isfinite(py) & (np.abs(px) < 1e15) & (np.abs(py) < 1e15)
-    if not ok.any():
-        raise ViewsError(f"the view {[round(float(v), 4) for v in b_ll]} lies outside the map's projection; give a smaller view", gc.EXIT_USAGE)
-    return (float(px[ok].min()), float(py[ok].min()), float(px[ok].max()), float(py[ok].max()))
+def to_display(b_ll, crs) -> tuple:
+    """A lon/lat view as a box on the map's sheet, framed as the print builder frames a bbox: its edges are followed, since its four corners alone cut the
+    middle of a conic map's southern edge, and what of it lies past the projection's end is left out."""
+    try:
+        return gk.sheet_box(b_ll, crs)
+    except gk.GeomError:
+        raise ViewsError(f"the view {[round(float(v), 4) for v in b_ll]} lies outside the map's projection; give a smaller view", gc.EXIT_USAGE) from None
 
 
 def polar_views(views: list[dict], crs) -> None:
     """5.25.17 (run 24, item 71): on a map round a pole a view of a centre and a height is a square of the map's own metres: written in degrees it had
     sides past the pole and across every longitude, and the tour of Antarctica stopped. Each such view gets its window as `disp`."""
-    import seam
-    if not seam.polar_view(crs):
+    if not gk.polar(crs):
         return
-    from pyproj import Transformer
-    tr = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    tr = gk.transformer("EPSG:4326", crs)
     for v in views:
         if v.get("square"):
             lon, lat, hk = v["square"]
@@ -470,35 +462,11 @@ def ground_changes(renders: list[tuple[str, dict]]) -> list[dict]:
 
 
 def to_lonlat(b, crs) -> list:
-    """The lon/lat box of a display box. 5.21.3 (run day 7, item 20): a stop grown 1.6 times (and to 16:9) can reach past the projection's own
-    edge (an azimuthal map of half the world): its corners came back as inf and every stop render crashed in project_bbox. The box's edges are
-    sampled and only the points that land on the globe count; the box shrinks toward its centre until some do."""
-    import math
-    from pyproj import Transformer
-    tr = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
-    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-    for k in (1.0, 0.8, 0.6, 0.45, 0.3):
-        x0, x1 = cx - (cx - b[0]) * k, cx + (b[2] - cx) * k
-        y0, y1 = cy - (cy - b[1]) * k, cy + (b[3] - cy) * k
-        n = 24
-        px = [x0 + (x1 - x0) * i / n for i in range(n + 1)]
-        py = [y0 + (y1 - y0) * i / n for i in range(n + 1)]
-        xs_in = px + px + [x0] * (n + 1) + [x1] * (n + 1)
-        ys_in = [y0] * (n + 1) + [y1] * (n + 1) + py + py
-        xs, ys = tr.transform(xs_in, ys_in)
-        pts = [(x, y) for x, y in zip(xs, ys) if math.isfinite(x) and math.isfinite(y) and abs(x) <= 180 and abs(y) <= 90]
-        import seam
-        if len(pts) >= 4 and seam.polar_view(crs):          # 5.25.17: a window that holds the pole holds every longitude, and one across 180 is cut there
-            back = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
-            for pole in (-90.0, 90.0):
-                x, y = back.transform(0.0, pole)
-                if math.isfinite(x) and math.isfinite(y) and x0 <= x <= x1 and y0 <= y <= y1:
-                    lat = [p[1] for p in pts]
-                    return [-180.0, -90.0, 180.0, max(lat)] if pole < 0 else [-180.0, min(lat), 180.0, 90.0]
-        if len(pts) >= 4:
-            return [max(-180.0, min(p[0] for p in pts)), max(-85.0, min(p[1] for p in pts)),
-                    min(180.0, max(p[0] for p in pts)), min(85.0, max(p[1] for p in pts))]
-    raise ViewsError("a view lies outside the map's projection; give a smaller view", gc.EXIT_USAGE)
+    """The lon/lat box of a display box, one plain box; what of it lies past the edge of the globe is left out."""
+    w = gk.Bounds.from_window(b, crs)
+    if w is None:
+        raise ViewsError("a view lies outside the map's projection; give a smaller view", gc.EXIT_USAGE)
+    return list(w.plain() if gk.polar(crs) else gk.held(w.plain(), 85.0))
 
 
 # ---------------------------------------------------------------------------------------------------------------- captions and the chart
@@ -1561,9 +1529,10 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     openings = [about_opening(plan0, crs, v["about"], v["id"]) if v.get("about") else stop_opening(f_shapes, views_own[i])
                 for i, v in enumerate(doc["views"])]
     veil_ok: dict = {}
-    # 5.25.15 (run 22, item 64): over a surface with no areas to open on, the veil cut a hard rectangle through the terrain, so one height
-    # showed in two colours; such a map is veiled only at a view that asks for it (focus: true)
-    veil_off = not f_shapes and any(getattr(l, "role", None) in ("raster", "contour") for l in getattr(plan0, "layers", []) or [])
+    # a stop with no areas of its own to open on, over a surface or classed areas: the veil would cross them with an edge of its own and show
+    # one value in two colours, a class the key does not have; it is veiled only where the view asks for it (focus: true)
+    coloured = any(l.role in ("raster", "contour") or (l.kind == "polygon" and symbols.classed(l)) for l in plan0.layers)
+    veil_off = [coloured and o is None for o in openings]
     all_texts = {lb["text"] for sp in sprites for lb in sp}
     stay = None
     for c in caps:
@@ -1578,7 +1547,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                                                           [(d["box"][0] + mx0, d["box"][1] + my0, d["box"][2] + mx0, d["box"][3] + my0) for d in drawn_c],
                                                           lambda b: _box_hits(table, (b[0] - mx0, b[1] - my0, b[2] - mx0, b[3] - my0)),
                                                           subject=subject_boxes(subj_pts, win_c, [mx0, my0, mx0 + mw, my0 + mh], W / 1920) + said_boxes,
-                                                          stay=stay, keep_off=[veil_key_box(mrect, W, font_r, furn_boxes)])
+                                                          stay=stay, keep_off=[veil_key_box(mrect, W, font_r, furn_boxes, veil_words(veil_grey))])
         stay = c["where"]
     t_f = _time.time()
     # 3. the frames, piped to ffmpeg as raw pictures (5.20.0, run day 2, item 4: a 40 s tour took 8 min 47 s writing and reading a PNG a frame);
@@ -1619,7 +1588,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         fade = min(1.0, (t - (cap["start"] - CAPTION_LEAD_S)) / 0.3, (cap["end"] - t) / 0.3) if cap else 0.0
         cap_box = cap.get("box") if cap and fade > 0.02 else None
         veil = focus_veil_alpha(doc["views"], views_own, views_disp, seg, t)
-        if veil_off and doc["views"][seg["a"]].get("focus") is not True:
+        if veil_off[seg["a"]] and doc["views"][seg["a"]].get("focus") is not True:
             veil = 0.0
         if veil > 0:
             vk = (seg["a"], tuple(round(v, 6) for v in win))
@@ -1652,7 +1621,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                 pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil, grey=veil_grey, opening=openings[seg["a"]], sample=veil_seen)
             avoid_c = [(cap_box[0] - mx0, cap_box[1] - my0, cap_box[2] - mx0, cap_box[3] - my0)] if cap_box else []
             if veil > 0.005:                           # 5.25.14 (run 21, item 63): a name kept off the paler-ground note ("South Hill" ran into it)
-                vb_ = veil_key_box(mrect, W, font_r, furn_boxes)
+                vb_ = veil_key_box(mrect, W, font_r, furn_boxes, veil_words(veil_grey))
                 avoid_c = list(avoid_c) + [(vb_[0] - mx0, vb_[1] - my0, vb_[2] - mx0, vb_[3] - my0)]
             for d_ in place_names(pic, [(sprites[i], wgt) for i, wgt in src], win, table, avoid=avoid_c, prefer=(cap or {}).get("said") or ()):
                 named[d_["text"]] = named.get(d_["text"], 0) + 1
@@ -1668,7 +1637,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             _scale_bar(frame, win, mrect, mw, _u, tokens, font_r, crs, after=logo_px, frame_mm=map_mm_w,
                        keep=tour_bar_total(seg, t, bar_totals[_u]), style=bar_style)
             if veil > 0.005:
-                _veil_key(frame, mrect, tokens, font_r, furn_boxes, swatch=veil_seen.get("rgb"))
+                _veil_key(frame, mrect, tokens, font_r, furn_boxes, swatch=veil_seen.get("rgb"), words=veil_words(veil_grey))
             if chart:
                 import heat_anim as _ha
                 frame = _ha.paint_chart(frame, t, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect,
@@ -1934,11 +1903,10 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     if not inset.get("frame") or not inset.get("rect_mm"):
         return
     from PIL import ImageDraw
-    from pyproj import Transformer
     import layout as lo
     fr = inset["frame"]
     f = lo.Frame(lo.Rect(*fr["rect_mm"]), fr["scale"], fr["cx"], fr["cy"], lo.Rect(*fr["inner_mm"]))
-    tr = Transformer.from_crs(inset.get("main_crs") or crs, inset["crs"], always_xy=True)
+    tr = gk.transformer(inset.get("main_crs") or crs, inset["crs"])
     xs, ys = tr.transform([win[0], win[2], win[2], win[0]], [win[1], win[1], win[3], win[3]])
     mx, my = f.to_mm(xs, ys)
     r = inset["rect_mm"]
@@ -1986,21 +1954,30 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
 
 
 # 5.25.9 (run 17, item 51, issue bp): "stop" is the builder's word, not the viewer's. 5.25.12 (run 19, issues 56-21 / 57-42): "Faded" and
-# "highlighted area" were unclear (nothing looked highlighted); the note names what the paler ground is, beside a swatch of it
-VEIL_KEY = "Paler: outside the area this view is about"
+# "highlighted area" were unclear (nothing looked highlighted); the note names what the ground outside is, beside a swatch of it
+def veil_words(grey: bool) -> str:
+    """The note's words, for the look the veil has: without its colours over a light-to-dark scale, else faded toward the page."""
+    return f"{'Grey' if grey else 'Paler'}: outside the area this view is about"
+
+
 VEIL_REST_MIN = 0.08     # 5.25.12 (56-24): areas outside the stop must cover this share of the frame before it is faded at all
 
 
-def veil_key_box(mrect: list, width: int, font, avoid: list | None = None) -> tuple:
+def _note_px(width: int) -> int:
+    """The note's letter size in video pixels, readable in the smallest draft too."""
+    return max(int(limits.get("video_note_min_px")), int(17 * width / 1920))
+
+
+def veil_key_box(mrect: list, width: int, font, avoid: list | None = None, words: str = "") -> tuple:
     """The box (video pixels) the Faded note takes above the scale bar (5.25.11, run 18, issue 53-18: a caption sat on it).
     5.25.14 (run 21, item 63): moved right of any furniture box in `avoid` it would touch (the legend in the lower left hid its last
     class under the note)."""
-    s = width / 1920
-    f = font(int(17 * s))
+    s, words = _note_px(width) / 17, words or veil_words(False)
+    f = font(_note_px(width))
     try:
-        w = f.getlength(VEIL_KEY)
+        w = f.getlength(words)
     except Exception:  # noqa: BLE001 - a font without metrics: a generous width
-        w = 9.5 * 17 * s * len(VEIL_KEY) / 1.9
+        w = 9.5 * 17 * s * len(words) / 1.9
     x0, base = mrect[0] + 26 * s, mrect[3] - 74 * s
     full = w + VEIL_SWATCH_PX * s
 
@@ -2016,12 +1993,12 @@ def veil_key_box(mrect: list, width: int, font, avoid: list | None = None) -> tu
 VEIL_SWATCH_PX = 30      # the swatch before the note, at 1920 px
 
 
-def _veil_key(frame, mrect: list, t: dict, font, avoid: list | None = None, swatch: tuple | None = None) -> None:
-    """5.25.6 (run 14 item 38): the faded land round a stop said in words, above the scale bar, so the paler ground is not read as data."""
+def _veil_key(frame, mrect: list, t: dict, font, avoid: list | None = None, swatch: tuple | None = None, words: str = "") -> None:
+    """The ground outside a stop said in words, above the scale bar, beside a swatch of it, so it is not read as data."""
     from PIL import ImageDraw
-    s = frame.size[0] / 1920
+    s, words = _note_px(frame.size[0]) / 17, words or veil_words(False)
     d = ImageDraw.Draw(frame)
-    bx = veil_key_box(mrect, frame.size[0], font, avoid)
+    bx = veil_key_box(mrect, frame.size[0], font, avoid, words)
     x0, base = bx[0] + 6 * s, bx[3] - 6 * s
     try:                                               # the swatch: the land as the veil leaves it
         la, bg = _hex(t.get("land") or t["background"]), _hex(t["background"])
@@ -2031,7 +2008,7 @@ def _veil_key(frame, mrect: list, t: dict, font, avoid: list | None = None, swat
         d.rectangle([x0, base - 15 * s, x0 + 22 * s, base - 1 * s], fill=sw, outline=_hex(t.get("legend_frame") or t["label"]), width=max(1, int(s)))
     except Exception:  # noqa: BLE001 - the words alone
         pass
-    d.text((x0 + VEIL_SWATCH_PX * s, base), VEIL_KEY, font=font(int(17 * s)), fill=_hex(t["label"]), anchor="ls",
+    d.text((x0 + VEIL_SWATCH_PX * s, base), words, font=font(_note_px(frame.size[0])), fill=_hex(t["label"]), anchor="ls",
            stroke_width=max(1, int(round(2 * s))), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
@@ -2245,7 +2222,7 @@ def about_opening(plan, crs, about: dict, vid: str):
             continue
         rows = g[[all(str(r[k]) in vals for k, vals in about.items()) for _, r in g[list(about)].iterrows()]]
         if len(rows):
-            held += [x for x in rows.to_crs(crs).geometry if x is not None and not x.is_empty]
+            held += [x for x in gk.project(rows, crs).geometry if x is not None and not x.is_empty]
     if not held:
         said = ", ".join(f"{k}: {' or '.join(v)}" for k, v in about.items())
         gone = [k for k in about if k not in columns]
@@ -2267,7 +2244,7 @@ def focus_shapes(plan, crs) -> list:
         if g is None or not len(g):
             continue
         try:
-            gg = g.to_crs(crs) if g.crs is not None and str(g.crs) != str(crs) else g
+            gg = gk.project(g, crs) if g.crs is not None and str(g.crs) != str(crs) else g
         except Exception:  # noqa: BLE001
             continue
         out += [x for x in gg.geometry if x is not None and not x.is_empty]
@@ -2519,7 +2496,7 @@ def subject_points(plan, crs: str) -> list[tuple]:
         if g is None or len(g) == 0 or len(g) > 400:
             continue
         try:
-            gg = g.to_crs(crs) if g.crs is not None and str(g.crs) != str(crs) else g
+            gg = gk.project(g, crs) if g.crs is not None and str(g.crs) != str(crs) else g
             out += [(float(p.x), float(p.y)) for p in gg.geometry.representative_point() if p is not None and not p.is_empty]
         except Exception:  # noqa: BLE001 - a layer that cannot be projected is left out of the caption's check
             continue

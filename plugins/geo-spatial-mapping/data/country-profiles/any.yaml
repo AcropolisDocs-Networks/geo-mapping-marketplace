@@ -1,0 +1,12 @@
+# The profile of a country that has none of its own: two levels from the world's sources. A country gets a file of its own when its levels, units or
+# census are known well enough to be written down.
+schema: country-profile/1
+iso3: any
+levels:
+- {level: admin1, name: first-level area, words: [province, state, region, department, district, governorate, prefecture, canton, first-level area, admin area], boundary: bundled}
+- {level: admin2, name: second-level area, words: [district, county, commune, municipality, second-level area], boundary: ref.boundary.world.country.geoboundaries}
+units: []
+census: {publisher: the national statistics office, door: file, note: "no door of the plugin reads it: geo-find-data looks in the open data catalogs, or the person brings the table"}
+split: {unit: country, says: "one file or request a country"}
+languages: []
+script: Latn

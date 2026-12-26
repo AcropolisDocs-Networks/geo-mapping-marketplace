@@ -8,6 +8,7 @@ road-name pass map_render already runs on tile grounds, on maps at 1:1,000,000 a
 `_name_lines` by map_types) is named first, the same way: the streets the volumes are put on.
 """
 from __future__ import annotations
+import geom as gk
 
 MAX_SCALE = 1_000_000          # roads are named on maps at this scale and larger
 NAME_COLS = ("FULLNAME", "fullname", "name_en", "name", "label", "ref")
@@ -48,7 +49,7 @@ def road_names(plan, den: float | None = None, tiles=None):
     if len(parts) == 1:
         return parts[0]
     crs = parts[0].crs
-    return gpd.GeoDataFrame(pd.concat([parts[0][["name", "geometry"]], parts[1].to_crs(crs)[["name", "geometry"]]], ignore_index=True),
+    return gpd.GeoDataFrame(pd.concat([parts[0][["name", "geometry"]], gk.measure(parts[1], crs)[["name", "geometry"]]], ignore_index=True),
                             geometry="geometry", crs=crs)
 
 
@@ -68,7 +69,7 @@ def _named(plan, layers, name_cols):
             continue
         names = [_name(r, cols, numbers=name_cols is NAME_COLS) for r in g[cols].to_dict("records")]
         if getattr(plan, "crs", None) is not None and g.crs is not None:
-            g = g.to_crs(plan.crs)
+            g = gk.measure(g, plan.crs)
         parts.append(gpd.GeoDataFrame({"name": names}, geometry=g.geometry.values, crs=g.crs))
     if not parts:
         return None

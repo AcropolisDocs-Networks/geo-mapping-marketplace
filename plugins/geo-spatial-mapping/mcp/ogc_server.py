@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 for _p in (HERE, HERE.parent / "scripts", HERE.parent / "lints"):
     sys.path.insert(0, str(_p))
 from ssrf import Refused, check_url, public_addresses  # noqa: E402,F401
+import country_profile  # noqa: E402
 import service_tools as st  # noqa: E402
 st.STICKY = True      # 2.4.0 (I-20): in the server, a work folder one call named is the default for the next call that names none
 
@@ -485,9 +486,9 @@ def ref_fetch(entry_id: str, variant: str = "", level: str = "", refresh: bool =
         return svc
     if region and not variant and "noaa-normals" in entry_id:      # 3.1.0: the stations of the region, one call
         return st.in_work_folder(work_folder, st.library_tool_fetch, entry_id, {"region": region}, refresh)
-    if region and not variant:
-        kind = st.region_kind(entry_id)
-        return st.in_work_folder(work_folder, st.per_region, region, kind, lambda v: st.library_fetch(entry_id, v, level, refresh))
+    split = st.entry_split(entry_id) if region and not variant else None
+    if split is not None:
+        return st.in_work_folder(work_folder, st.per_region, region, split, lambda v: st.library_fetch(entry_id, v, level, refresh))
     return st.in_work_folder(work_folder, st.library_fetch, entry_id, variant, level, refresh)
 
 # ---------------------------------------------------------------------------------------------------------------- 1.3.0: data sources
@@ -502,7 +503,7 @@ def census_query(op: str = "plan", dataset: str = "acs/acs5", year: int = 2024, 
     and findings, never rows. region= (3.1.0, instead of within): a place or admin codes; one table per US state of the region, the parts outside
     the United States listed."""
     if region and not within:
-        return st.in_work_folder(work_folder, st.per_region, region, "us_fips",
+        return st.in_work_folder(work_folder, st.per_region, region, country_profile.land_of("census_query"),
                                  lambda f: st.census_query_tool(op, dataset, year, group, variables, level, f"state:{f}", moe, route, derive, refresh))
     return st.in_work_folder(work_folder, st.census_query_tool, op, dataset, year, group, variables, level, within, moe, route, derive, refresh)
 
@@ -515,7 +516,7 @@ def fcc_bdc_list(as_of: str = "", category: str = "", subcategory: str = "", tec
     with its id, name and size. 10 calls a minute, shared across processes; a call waits rather than fails. region= (3.1.0, instead of state):
     a place or admin codes; the files of every US state in it, the parts outside the FCC's coverage listed."""
     if region and not state and as_of:
-        return st.per_region(region, "us_states", lambda s_: st.fcc_bdc_list_tool(as_of, category, subcategory, technology, s_, kind))
+        return st.per_region(region, country_profile.land_of("fcc_bdc"), lambda s_: st.fcc_bdc_list_tool(as_of, category, subcategory, technology, s_, kind))
     return st.fcc_bdc_list_tool(as_of, category, subcategory, technology, state, kind)
 
 @mcp.tool()

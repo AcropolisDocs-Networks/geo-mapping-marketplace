@@ -1,6 +1,6 @@
 id: ref.context.world.urban.grump-extents
 type: context
-rev: 2
+rev: 3
 status: active
 title: 'GRUMP v1 urban extents grid, 1995 (SEDAC, frozen)'
 summary: 'Urban against rural for the whole world at 30 arc-seconds as of about 1995, from night lights and settlement points: a historical baseline of where cities were.'
@@ -23,6 +23,10 @@ use_when:
 avoid_when:
 - 'Anything current: the extents are thirty years old (ESA WorldCover built-up is 2021 at 10 m).'
 - 'A newer version is expected: NASA ended SEDAC''s contract on 30 April 2025. The data were restored in Earthdata Cloud on 17 June 2025 and are complete but frozen: no new versions.'
+capability:
+  coverage: world
+  latitudes: [-56, 84]
+  resolution_m: 925
 delivery:
   mode: fetch
   tool: earthdata
@@ -66,3 +70,6 @@ maintenance:
     date: '2026-12-24'
     note: 'Active (5.25.17, map build run 24, item 70). One file (usa, 0.6 MB) was downloaded with the person''s token and read: it is an ESRI ASCII grid, not a
       GeoTIFF, with the values 1 and 2. The granule links carry no extension, which the search now accepts.'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the grid runs from 56 S to 84 N.'

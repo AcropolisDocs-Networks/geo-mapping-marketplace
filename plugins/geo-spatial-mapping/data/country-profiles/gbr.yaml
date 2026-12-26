@@ -1,0 +1,18 @@
+# The United Kingdom: four countries, then local authorities; each country has a census of its own.
+schema: country-profile/1
+iso3: GBR
+note: England, Wales, Scotland and Northern Ireland are named regions (data/regions.yaml); the first level of the bundled table is counties, boroughs and council areas
+levels:
+- {level: admin1, name: county or council area, words: [county, counties, council area, council areas, unitary authority, borough, boroughs], boundary: bundled}
+- {level: admin2, name: local authority district, words: [local authority, local authorities, district, districts, council, councils], boundary: ref.boundary.uk.lad.ons}
+units:
+- {unit: lad, says: local authority districts, words: [local authority, local authorities, lad, district, districts, council, councils, borough, boroughs], boundary: ref.boundary.uk.lad.ons}
+- {unit: msoa, says: middle layer super output areas (England and Wales), words: [msoa, msoas, middle layer super output area], boundary: null}
+- {unit: lsoa, says: lower layer super output areas (England and Wales), words: [lsoa, lsoas, lower layer super output area, neighbourhood], boundary: null}
+- {unit: postcode-district, says: postcode districts, words: [postcode, postcodes, postcode district, postal code], boundary: null}
+census: {publisher: Office for National Statistics; National Records of Scotland; NISRA, door: catalog, url: "https://www.nomisweb.co.uk/sources/census_2021", note: England and Wales by Nomis; Scotland (2022) and Northern Ireland publish their own tables}
+split: {unit: country, says: one file for Great Britain or the United Kingdom}
+languages: [en, cy, gd]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [lsoa, lsoas, msoa, msoas, lad, lads]

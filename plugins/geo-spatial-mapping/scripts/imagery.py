@@ -61,6 +61,7 @@ import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import raster_fetch as rf  # noqa: E402
 import raster_io as rio  # noqa: E402
+import geom as gk  # noqa: E402
 
 PRODUCTS = {"true-color": ("red", "green", "blue"), "false-color": ("nir", "red", "green"), "ndvi": ("nir", "red"),
             "ndwi": ("green", "nir"), "mndwi": ("green", "swir16")}
@@ -322,13 +323,12 @@ def sign(route: dict, href: str, http) -> str:
 
 def grid_for(bounds, native_m: float, max_px: int) -> tuple:
     """(crs, transform, width, height, cell_m): one grid in the window's UTM zone, at the imagery's own grain or coarser to hold max_px."""
-    from pyproj import Transformer
     from rasterio.transform import from_origin
     x0, y0, x1, y1 = (float(v) for v in bounds)
     lon, lat = (x0 + x1) / 2, (y0 + y1) / 2
     zone = int((lon + 180) // 6) % 60 + 1
     crs = f"EPSG:{(32600 if lat >= 0 else 32700) + zone}"
-    t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    t = gk.transformer("EPSG:4326", crs)
     xs, ys = zip(*[t.transform(x, y) for x in (x0, lon, x1) for y in (y0, lat, y1)])
     w_m, h_m = max(xs) - min(xs), max(ys) - min(ys)
     cell = max(float(native_m), max(w_m, h_m) / float(max_px))
@@ -683,7 +683,8 @@ def fetch(entry_id: str, bounds, src: dict | None = None, cache_dir=None, http=N
         note = {"id": "MAP-TER-009", "severity": "INFO", "detail": {"asked": entry_id, "read": fb_id, "span_deg": round(span, 3)},
                 "message": f"the window is {span:.2f} degrees wide, more than {entry_id} is read for ({block.get('max_span_deg') or MAX_SPAN_DEG:g}); "
                            f"{fb_id} was read instead ({fb_src.get('dates')}). A detail inset or a closer frame takes {entry_id}"}
-        rec = {**r["record"], "fallback_from": entry_id}
+        rec = {**r["record"], "fallback_from": entry_id, "fallback_why": f"the map is {span:.2f} degrees wide, more than its scenes are read for "
+                                                                          f"({block.get('max_span_deg') or MAX_SPAN_DEG:g})"}
         return {**r, "record": rec, "findings": [note] + list(r.get("findings") or [])}
     if rf.offline():
         raise ImageryError("offline (GMAP_OFFLINE=1): this picture is not in the cache and nothing is fetched")

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import limits
 import svg_draw as sd
 
 DEFAULTS = {"points_mm": 2.4, "lines_mm": 1.1, "passes": 3, "core": 0.55}
@@ -95,16 +96,13 @@ def pass_widths(w_mm: float, cfg: dict) -> list[tuple[float, float]]:
 
 
 def _class_colors(plan, l, n_rows: int, src=None):
-    """Each row's colour as the layer draws it: the class colour (no data in its own), else the layer's single colour."""
-    t = plan.tokens
-    single = l.stroke if l.kind == "line" else (l.fill if str(l.fill or "").startswith("#") else l.stroke)    # an outline area glows in its edge
-    if l.cls is not None and len(l.cls.assigned) == len(l.gdf):
+    """Each row's colour as the layer draws it (display.symbols.marks): a line's stroke, a fill, or the edge of an area that has none."""
+    from display import symbols
+    marks = symbols.marks(plan, l)
+    if symbols.classed(l) and len(l.cls.assigned) == len(l.gdf):
         a = np.asarray(l.cls.assigned)
-        if src is not None:
-            a = a[np.asarray(src)]
-        cols = np.array([t["no_data"] if ci < 0 else l.colors[ci] for ci in a.tolist()], dtype=object)
-        return cols
-    return np.array([single] * n_rows, dtype=object)
+        return np.array([marks[ci].color for ci in (a if src is None else a[np.asarray(src)]).tolist()], dtype=object)
+    return np.array([next(iter(marks.values())).color] * n_rows, dtype=object)
 
 
 def _points(plan, l, frame, cfg) -> tuple[str, dict]:
@@ -117,8 +115,10 @@ def _points(plan, l, frame, cfg) -> tuple[str, dict]:
     if l.role == "proportional" and sizes is not None and len(sizes) == len(gdf):
         d = np.asarray(sizes, dtype="float64")
     else:
-        d0 = float(l.symbol["_size_mm"]) if l.symbol.get("_size_mm") else float(l.symbol.get("size", 3)) * 0.3528
-        d = np.full(len(gdf), d0)
+        from display import symbols
+        mm = symbols.point_sizes(plan, l)
+        of = np.asarray(l.cls.assigned) if symbols.classed(l) and len(l.cls.assigned) == len(l.gdf) else None
+        d = np.full(len(gdf), max(mm.values())) if of is None else np.array([mm[int(ci)] for ci in (of if src is None else of[np.asarray(src)])])
     ok = vis & (d > 0)
     cols = _class_colors(plan, l, len(gdf), src if src is not None else None)
     if int(ok.sum()) > GRADIENT_MAX:
@@ -261,9 +261,10 @@ def _lines(plan, l, frame, cfg) -> tuple[str, dict]:
     geoms, keep = mr.to_sheet(l.gdf, frame, False)
     ds = sd.line_paths(geoms)
     cols = _class_colors(plan, l, len(l.gdf))
-    widths = l.symbol.get("_widths") or []
+    from display import symbols
+    marks = symbols.marks(plan, l)
     out, n = [], 0
-    classed = l.cls is not None and len(l.cls.assigned) == len(l.gdf)
+    classed = symbols.classed(l) and len(l.cls.assigned) == len(l.gdf)
     assigned = np.asarray(l.cls.assigned) if classed else np.zeros(len(l.gdf), dtype=int)
     for ci in sorted({int(a) for a in assigned[keep].tolist()}) if keep.any() else []:
         sel = [i for i in np.where(keep & (assigned == ci))[0].tolist() if ds[i]]
@@ -272,7 +273,7 @@ def _lines(plan, l, frame, cfg) -> tuple[str, dict]:
         col = str(cols[sel[0]])
         if not col.startswith("#"):
             continue
-        w = float(widths[max(ci, 0)]) if (classed and widths) else float(l.stroke_w_mm or 0.3)
+        w = marks[ci if ci in marks else None].stroke_mm
         d = "".join(ds[i] for i in sel)
         for pw, op in pass_widths(w, cfg):
             out.append(f'<g fill="none" stroke="{col}" stroke-width="{sd.num(pw)}" stroke-opacity="{sd.num(op)}" stroke-linecap="round" '
@@ -338,11 +339,11 @@ def note(cfg: dict) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- web and video
-PX_PER_MM = 3.78
+PX_PER_MM = limits.get("page_px_per_mm")
 
 
 def web_style(plan, l) -> dict | None:
-    """What a web page needs to draw the layer's glow (webmap.layer_style puts it under style.glow), or None when it has none."""
+    """What a web page needs to draw the layer's glow (display.symbols.page_style puts it under style.glow), or None when it has none."""
     if getattr(plan, "_glow", "unset") == "unset":
         prepare(plan)
     if not active(plan, l):

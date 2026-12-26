@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -89,7 +90,7 @@ def fit(plan, layer_id: str, g, options: dict | None = None) -> tuple[object, li
     if den and kind and not kind <= {"Point", "MultiPoint"}:
         crs = getattr(plan, "crs", None) or "EPSG:3857"
         try:
-            pr = out.to_crs(crs)
+            pr = gk.measure(out, crs)
             tol = TOL_MM / 1000.0 * den
             if pr.crs is not None and pr.crs.is_geographic:
                 tol = tol / 111_320.0
@@ -97,7 +98,7 @@ def fit(plan, layer_id: str, g, options: dict | None = None) -> tuple[object, li
             pr = pr.copy()
             pr["geometry"] = simp
             pr = pr[~pr.geometry.is_empty]
-            out = pr.to_crs("EPSG:4326")
+            out = gk.measure(pr, "EPSG:4326")
             did.append(f"simplified to {TOL_MM:g} mm on the page at 1:{den:,.0f}")
         except Exception:  # noqa: BLE001 - a layer that cannot be projected is kept as it was
             pass
@@ -150,7 +151,7 @@ def reference_layers(plan, tokens: dict | None = None) -> list[tuple]:
         if lid in seen:
             continue
         seen.add(lid)
-        g = b["gdf"].to_crs("EPSG:4326") if b["gdf"].crs is not None else b["gdf"]
+        g = gk.lonlat(b["gdf"])
         if w is not None:
             g = g[g.geometry.notna() & g.geometry.intersects(shapely.box(*w))].copy()
             g["geometry"] = shapely.clip_by_rect(g.geometry.values, *w)

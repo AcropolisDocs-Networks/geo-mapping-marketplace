@@ -16,6 +16,7 @@ is wider than the print frame on a wide screen). Nothing here draws; it only mea
 from __future__ import annotations
 
 import numpy as np
+import geom as gk
 
 VALID_MAX_PX = 512          # the mask kept beside the relief picture, at most this many cells a side
 MIN_GAP_SHARE = 0.02        # a gap smaller than this share of the frame is a speck (a void in the DEM, a lake), not an edge
@@ -165,10 +166,9 @@ def opaque_cover(plan, box) -> float:
 def page_findings(plan, view_ll, already: set | None = None) -> list[dict]:
     """5.22.0: the page's own view (lon/lat [W, S, E, N], the box a wide screen shows) against every relief picture's DEM: the gaps, and a view
     that reaches past the picture (the page shows more than the print frame the relief was read for)."""
-    from pyproj import Transformer
     already = set(already or ())
     try:
-        t = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True)
+        t = gk.transformer("EPSG:4326", plan.crs)
         W, S, E, N = (float(v) for v in view_ll)
         xs = np.linspace(W, E, 13)
         ys = np.linspace(S, N, 13)

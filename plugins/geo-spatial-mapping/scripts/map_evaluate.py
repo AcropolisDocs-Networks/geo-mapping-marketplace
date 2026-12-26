@@ -44,6 +44,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+from display import drawn  # noqa: E402
 
 SCHEMA = "map-eval/1"
 MEASURE_VERSION = "1"
@@ -1331,23 +1332,6 @@ def text_sizes(svg_text: str) -> dict:
             "below_6pt": sum(1 for s in sizes if s < 6.0), "below_7pt": sum(1 for s in sizes if s < 7.0)}
 
 
-def legend_colours(svg_text: str) -> list[str]:
-    m = re.search(r'<g (?:xmlns="[^"]*" )?class="gm-legend".*?(?=<g (?:xmlns="[^"]*" )?class="gm-(?!legend)|\Z)', svg_text, re.S)
-    if not m:
-        return []
-    block = m.group(0)
-    fills = re.findall(r'<(?:rect|path|circle|polygon)\b[^>]*\bfill="(#[0-9A-Fa-f]{6})"', block)
-    if not fills:
-        return []
-    panel = fills[0]
-    out = []
-    for c in fills[1:]:
-        c = c.upper()
-        if c != panel.upper() and c not in out:
-            out.append(c)
-    return out[:24]
-
-
 def class_distinctness(colours: list[str]) -> dict:
     import colorlib as cl
     if len(colours) < 2:
@@ -1370,7 +1354,7 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
     fs: list[dict] = []
     facts = svg_facts(svg_text)
     out["M-05"] = text_sizes(svg_text)
-    out["M-07"] = class_distinctness(legend_colours(svg_text))
+    out["M-07"] = class_distinctness(drawn.key_colours(svg_text))
     try:
         def lab_of(svg, dpi):
             return _lab(_rgb(Image.open(io.BytesIO(svg_png(svg, dpi)))))

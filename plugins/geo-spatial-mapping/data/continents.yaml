@@ -1,0 +1,13 @@
+# The continents as regions of a map. A continent is its Natural Earth countries (their CONTINENT), cut to the frame people mean by it: Russia west
+# of the Urals is Europe and east of them Asia, Svalbard and the Aleutians are left out, and the overseas parts of other countries inside the
+# frame are in (French Guiana in South America). `also` are countries Natural Earth files under another continent that reach into this one.
+schema: continents/1
+world: {frame: [-180.0, -66.0, 180.0, 85.0], says: "the world, 180 W to 180 E and 66 S to 85 N", names: [the world, globe, the globe, earth, worldwide, whole world, planet]}
+continents:
+- {name: Africa, frame: [-26.0, -36.0, 64.0, 38.0]}
+- {name: Europe, frame: [-25.0, 34.0, 60.0, 72.0]}
+- {name: Asia, frame: [25.0, -12.0, 180.0, 82.0], also: [RU]}
+- {name: North America, frame: [-170.0, 5.0, -10.0, 84.0]}
+- {name: South America, frame: [-92.0, -56.0, -30.0, 13.0]}
+- {name: Oceania, frame: [110.0, -50.0, 180.0, 0.0], names: [Australia and Oceania, Australasia and Oceania]}
+- {name: Antarctica, frame: [-180.0, -90.0, 180.0, -60.0]}

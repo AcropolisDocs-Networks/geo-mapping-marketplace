@@ -75,7 +75,8 @@ They still work; each raises MAP-SPEC-008 (INFO, "moved to webmap.frame").
 | `data_download`, `print_view`, `export_image`, `measure`, `share_state_in_url` | `frame.tools` |
 | `time_slider` | `frame.playback.show` (`webmap.time.play: false` is `mode: slider`) |
 | `logo: false` | `frame.brand.show: off` with that reason |
-| `error_banners`, `cluster`, `compare` | unchanged |
+| `error_banners`, `compare` | unchanged |
+| `cluster` | unset: points are gathered where they would not fit the opening view as dots; `true` / `false` decides it |
 
 ## Credits on the map
 

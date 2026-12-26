@@ -51,6 +51,27 @@ yet: a Mexican request uses `mx`.
 
 An entry needs: tags from the vocabulary, a `use_when` and an `avoid_when` that are concrete, a license class consistent with its flags, the join key and CRS, a URL only with `url_verified_on`, an owner, `reviewed_on` and `verify_by` within the type's cadence, and a changelog line for its current `rev`.
 
+## What a source can give: `capability`
+
+An entry says where its source has data and in what detail, as fields; `scripts/capability.py` is the one reader. The source sheet leaves out a
+source that has nothing in the map's window or cannot be read for a window that wide, says why, and ranks a source that covers part of it
+lower; the elevation chains and the build ask the same fields. Every field may be left out, and an entry whose geography tag says it all needs
+no block. MAP-LIB-019 checks it.
+
+| Field | Value | Example |
+|---|---|---|
+| `coverage` | `world`, `arctic` (60 N and up), `antarctica` (60 S and down), `bbox:W,S,E,N` in degrees, or `country:XX` (ISO codes, several with commas) | `country:US,PR,VI` |
+| `buffer_deg` | How far past a country's outline it reaches, in degrees | `0.3` |
+| `latitudes` | The parallels it stops at, south first, inside the coverage | `[-60, 82.75]` |
+| `resolution_m` | Its finest cell in metres, and its coarsest where it is served in several | `[30, 90]` |
+| `zoom` | The levels of a tile set, lowest first; a tile provider's `max_zoom` says it already | `[0, 15]` |
+| `window_deg` | The widest window one read takes, in degrees; `delivery.window.max_span_deg` and `delivery.stac.max_span_deg` say it already | `6` |
+| `hosts` | The hosts its bytes come from, when the addresses in the entry do not say | `[data.example.org]` |
+
+A program that chooses a source reads them with `capability.of(entry)` (the block and what the delivery says, together),
+`capability.share(entry, frame)` (the part of a lon/lat box it covers) and `capability.fits(entry, frame)` (whether it can serve the frame, and
+the sentence that says why not).
+
 ## Promoting a local entry: a worked example (0.25.0)
 
 A person's draft becomes a shipped entry only in the source tree, by the maintainer. Say a project described its market areas file:

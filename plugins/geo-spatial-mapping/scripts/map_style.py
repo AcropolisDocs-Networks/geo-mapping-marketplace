@@ -387,7 +387,7 @@ def derive_tokens(t: dict, d: dict, mode: str = "print") -> dict:
     out["emphasis"] = capped(out["emphasis"])
     f = float(d.get("context_desaturate") or 0)
     if f:
-        for key in ("land", "water", "frame", "legend_frame", "legend_bg", "no_data"):
+        for key in ("land", "water", "water_label", "frame", "legend_frame", "legend_bg", "no_data"):
             if isinstance(out.get(key), str):
                 out[key] = desat(out[key], f)
         out["neutral_ramp"] = [desat(x, f) for x in out["neutral_ramp"]]

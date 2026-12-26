@@ -5,7 +5,7 @@
 GeoNames' per-country dump (download.geonames.org/export/dump/<CC>.zip, CC BY 4.0, the same 19 tab-delimited columns as cities15000)
 holds every named feature of the country; its class T features are the mountains, hills, rocks, valleys and volcanoes. The dump of the
 country named after the comma is read once and kept in the library cache (geonames-dump/<CC>.txt, class T rows only); a peak frames the
-map round its point (region.LANDFORM_BUFFER_KM), as a town without an outline does.
+map round its point (data/place-kinds.yaml), as a town without an outline does.
 
     find(name, country, fetch=True, opener=None) -> {name, lon, lat, elevation, code, country, source} | None
 """

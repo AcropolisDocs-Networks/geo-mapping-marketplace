@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 M_PER_MI = 1609.344
 M_PER_NMI = 1852.0                       # 5.5.0: nautical miles, for a sea chart
@@ -39,8 +40,8 @@ def _proj(crs):
 
 
 def _lonlat_of(crs, xs, ys):
-    from pyproj import CRS, Transformer
-    t = Transformer.from_crs(CRS.from_user_input(crs), "EPSG:4326", always_xy=True)
+    from pyproj import CRS
+    t = gk.transformer(CRS.from_user_input(crs), "EPSG:4326")
     return t.transform(xs, ys)
 
 
@@ -76,7 +77,7 @@ def true_at_latitude(value, bbox, crs) -> float | None:
         xmin, ymin, xmax, ymax = (float(v) for v in bbox)
         _lon, lat = _lonlat_of(crs, [(xmin + xmax) / 2], [(ymin + ymax) / 2])
         return round(float(lat[0]), 1)
-    return max(-85.0, min(85.0, float(value)))
+    return gk.clamp_lat(value, 85.0)
 
 
 def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: float = 0.0, segments: int | None = None, true_at=None) -> dict:
@@ -103,9 +104,8 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
         true_at = "centre"
     lat_true = true_at_latitude(true_at, bbox, crs)
     if lat_true is not None and not fac[0]["geographic"]:
-        from pyproj import Transformer
         lon_c = _lonlat_of(crs, [cx], [cy])[0][0]
-        xt, yt = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(lon_c, lat_true)
+        xt, yt = gk.transformer("EPSG:4326", crs).transform(lon_c, lat_true)
         kc = local_factors(crs, xt, yt)["k"] or kc
         out_lat = lat_true
     else:

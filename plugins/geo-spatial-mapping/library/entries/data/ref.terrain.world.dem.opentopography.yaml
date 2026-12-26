@@ -1,6 +1,6 @@
 id: ref.terrain.world.dem.opentopography
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: OpenTopography global DEMs (SRTM, Copernicus, ALOS, NASADEM)
 summary: Global elevation models clipped to a box (SRTM 30 and 90 m, Copernicus 30 and 90 m, ALOS World 3D, NASADEM, GEBCO and others) as GeoTIFF from the
@@ -43,6 +43,9 @@ avoid_when:
 - 'Inside the United States: USGS 3DEP (ref.terrain.us.dem.3dep) is finer and keyless.'
 - 'More than 50 calls a day on a non-academic key, or a commercial integration: OpenTopography asks for a Plus or Enterprise key.'
 crs: EPSG:4326
+capability:
+  coverage: world
+  resolution_m: [30, 90]
 delivery:
   sample:
     params: {demtype: COP30}
@@ -99,6 +102,9 @@ maintenance:
   - rev: 2
     date: '2026-11-09'
     note: 'attribution block for the web map frame (release 1.1.0): the short corner credit, its links, the full text, whether the map must show it, when it may collapse and the export wording; terms as recorded above (OSMF Attribution Guidelines and Mapbox attribution help re-read 2026-11-09).'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the whole world.'
 attribution:
   corner: 'Elevation: OpenTopography'
   full: 'Elevation data via OpenTopography; dataset credit per the source (for example SRTM: NASA/USGS; Copernicus DEM: ESA).'

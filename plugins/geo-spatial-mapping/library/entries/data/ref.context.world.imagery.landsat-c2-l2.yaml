@@ -1,6 +1,6 @@
 id: ref.context.world.imagery.landsat-c2-l2
 type: context
-rev: 3
+rev: 4
 status: active
 title: 'Landsat imagery (Collection 2 Level-2 surface reflectance), 30 m, the whole world since 1982'
 summary: 'Forty years of satellite pictures of any place on land at 30 m, from Landsat 4, 5, 7, 8 and 9 (USGS and NASA). The map''s window is read from the least
@@ -33,6 +33,9 @@ distinct_from:
 - id: ref.context.world.imagery.sentinel-2-l2a
   why: 10 m, since 2017
 crs: EPSG:4326
+capability:
+  coverage: world
+  latitudes: [-82.7, 82.7]
 delivery:
   mode: fetch
   format: Cloud-Optimized GeoTIFF, one file a band and a scene, uint16 reflectance, in the scene's UTM zone
@@ -109,3 +112,6 @@ maintenance:
   - rev: 3
     date: '2026-11-27'
     note: 'Water indexes (5.10.0): product ndwi (green and near infrared) and mndwi (green and short-wave infrared, asset swir16), drawn on the brand''s diverging ramp about 0; the water op measures them per area. Checked from the build workspace on 2026-11-27: NDWI over Lake Mead for 3 to 11 July 2022 (Landsat 8 and 9, Planetary Computer) gave 273 km2 of water in the lake''s region, against 266 km2 from a hand-built step.'
+  - rev: 4
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the satellites'' orbit ends at 82.7 degrees.'

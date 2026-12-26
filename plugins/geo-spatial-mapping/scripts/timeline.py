@@ -527,6 +527,12 @@ def clock_text(hours: float, fmt: str) -> str:
     return f"{hr} h {mn:02d} min"
 
 
+def reached(v: float, fmt: str = ".0f") -> float:
+    """A running value as its number shows it: under a format of whole numbers the last one reached, never the next one early. A counter and a
+    chart of the same thing both read it here, so they never differ by one."""
+    return math.trunc(v + math.copysign(1e-9, v)) if re.search(r"\.0f\}?$", str(fmt)) and math.isfinite(v) else v
+
+
 def counters_at(tl: dict, t: float) -> list[tuple[str, str]]:
     """[(text, position)] of the counters showing at t."""
     out = []
@@ -536,10 +542,10 @@ def counters_at(tl: dict, t: float) -> list[tuple[str, str]]:
                 v = strftime_portable(to_real(c["clock"], t), c["pattern"])
             elif c["format"] in ("clock", "hm"):
                 v = clock_text(counter_value(c, t), c["format"])
-            elif c["format"] in ("day", "int"):                       # 5.5.0: a whole count (the day reached), never rounded up early
-                v = f"{int(math.floor(counter_value(c, t) + 1e-9)):,}"
+            elif c["format"] in ("day", "int"):
+                v = f"{reached(counter_value(c, t)):,}"
             else:
-                v = format(counter_value(c, t), c["format"])
+                v = format(reached(counter_value(c, t), c["format"]), c["format"])
             out.append((c["text"].replace("{v}", v), c["position"]))
     return out
 

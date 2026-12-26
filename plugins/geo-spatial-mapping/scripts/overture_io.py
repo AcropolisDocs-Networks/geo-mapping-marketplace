@@ -31,6 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 BUCKET_HOST = "overturemaps-us-west-2.s3.us-west-2.amazonaws.com"
 BASE_URL = f"https://{BUCKET_HOST}/"
@@ -510,7 +511,7 @@ QK_RE = re.compile(r"^[0-3]{1,12}$")
 def tile_of(lon: float, lat: float, z: int = TILE_ZOOM) -> tuple[int, int]:
     import math
     n = 2 ** z
-    lat = max(-85.05112878, min(85.05112878, float(lat)))
+    lat = gk.clamp_lat(lat)
     x = int((float(lon) + 180.0) / 360.0 * n)
     y = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
     return min(max(x, 0), n - 1), min(max(y, 0), n - 1)

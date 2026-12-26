@@ -48,11 +48,20 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lints"))
 
+import brief_needs  # noqa: E402
+import brief_place  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import compose_ask  # noqa: E402
+import at_hand  # noqa: E402
+import budget  # noqa: E402
+import offers  # noqa: E402
 import compose_rules  # noqa: E402
+import fetch_result  # noqa: E402
 import policy  # noqa: E402
+import resolve  # noqa: E402
 import spec_gate  # noqa: E402
+import us_statistics  # noqa: E402
+from gmap_common import JobError, slug  # noqa: E402
 
 STEPS_FILE = ROOT / "data" / "steps.yaml"
 EXIT_PERSON = gc.EXIT_REFUSED
@@ -61,23 +70,9 @@ GEO_LIBS = ("geopandas", "shapely", "pyproj", "rasterio", "fiona", "pyogrio", "s
 PICTURE_EXT = (".png", ".svg", ".pdf", ".html")
 
 
-class JobError(Exception):
-    def __init__(self, msg: str, code: int = gc.EXIT_USAGE):
-        super().__init__(msg)
-        self.code = code
-
-
 # ---------------------------------------------------------------------------------------------------------------- the job record
 def now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-
-
-def slug(text: str, n: int = 48) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", gc.ascii_fold(text)).strip("-")
-    if len(s) > n and s[n] != "-" and "-" in s[n // 2:n]:
-        # 5.23.3 (run day 9, item 26): cut at a word, never inside one ("the-ottoman-tide-across-the-mediterranea")
-        return s[:n].rsplit("-", 1)[0] or "map"
-    return (s[:n].rstrip("-")) or "map"
 
 
 def job_id_for(given: str | None, brief: dict) -> str:
@@ -354,7 +349,7 @@ def parse_ask(text: str) -> dict:
             raise JobError(f"extent={value}: write the box as extent.bbox=[W,S,E,N], or the parallel a polar map stops at (extent=60S, extent=66.5N)")
         key, value = "extent.bbox", box
     if key == "template" and isinstance(value, str) and not value.lower().startswith("custom:"):
-        value = known_template(value)                      # 5.25.17 (run 24, issue 72-10): refused here with the list, as --template is, not at the draft
+        value = brief_place.known_sheet(value)
     return {"set": key, "value": value, "words": words}
 
 
@@ -372,7 +367,7 @@ def parallel_box(text: str) -> list | None:
 
 # 5.25.15 (run 22, item 64): "sheet=arch-d-portrait" is the template; it was kept as words and the map stayed on letter-landscape
 ASK_ALIASES = {"basemap": "basemap.provider", "engine": "webmap.engine", "sheet": "template", "sheet_size": "template", "paper": "template",
-               "page": "template", "size": "template"}
+               "page": "template", "size": "template", "orientation": "template"}
 STYLE_LOOKS = ("auto", "classic", "focus", "clean", "network", "terrain", "surface", "bold", "dark")
 
 
@@ -411,173 +406,7 @@ def _value(v: str):
     return v
 
 
-def _library_term(*codes) -> str | None:
-    """The first of these codes the library's geography vocabulary knows (us-az, then us), as its own term."""
-    try:
-        import library_lint as ll
-        import ref_library as rl
-        tags, _ = ll.load_vocab(rl.shipped_lib())
-    except Exception:  # noqa: BLE001
-        return next((str(c).lower() for c in codes if c), None)
-    for c in codes:
-        t = ll.resolve_tag(tags, "geography", str(c).lower()) if c else None
-        if t:
-            return t
-    return None
-
-
-def geography_of(brief: dict) -> str | None:
-    """The library's geography term for the brief's place (us-az, us, de): the admin code named, the state or province under a small box's
-    centre, the state or country a place name ends with; else the country. None lists every source of a theme."""
-    reg = brief.get("region") if isinstance(brief.get("region"), dict) else {}
-    try:
-        if reg.get("admin"):
-            codes = [str(c) for c in (reg["admin"] if isinstance(reg["admin"], list) else [reg["admin"]])]
-            lands = list(dict.fromkeys(c.split("-")[0] for c in codes))
-            if len(lands) > 1:
-                return _common_term([_library_term(c) for c in lands])
-            return _library_term(codes[0], lands[0]) if len(codes) == 1 else _library_term(lands[0])
-        if brief.get("bbox"):
-            import geo_locale as gl
-            x0, y0, x1, y1 = brief["bbox"]
-            a1 = gl.admin1_at((x0 + x1) / 2, (y0 + y1) / 2) or {}
-            code = str(a1.get("iso_3166_2") or "") if (x1 - x0) < 8 else ""      # a box inside one state or province takes its sources too
-            try:
-                # 5.25.6 (run 13, item 39): an Alps window took the country under its centre (Italy) or the world; a box across borders
-                # takes what its countries share (europe)
-                import region as region_mod
-                cs = list(region_mod.resolve({"bbox": [x0, y0, x1, y1]}).countries or [])
-            except Exception:  # noqa: BLE001
-                cs = []
-            if len(cs) > 1 and not _box_mostly_one(region_mod, [x0, y0, x1, y1], cs):
-                return _common_term([_library_term(c) for c in cs])
-            here = _library_term(code, gl.country_at((x0 + x1) / 2, (y0 + y1) / 2))
-            if here is None:                              # 5.25.16 (run 23, item 69): the box's middle is open sea: the land it holds, else the world
-                return _library_term(cs[0]) or "world" if len(cs) == 1 else "world"
-            return here
-    except Exception:  # noqa: BLE001
-        pass
-    text = str(reg.get("place") or "")
-    try:
-        import region as region_mod
-        tail = text.split(",")[-1].strip()
-        sc = region_mod.us_state_code(tail) if tail else None
-        code = ("US-" + sc) if sc else (region_mod.admin_by_name(tail) if tail else None)
-        if code:
-            return _library_term(code, code.split("-")[0])
-    except Exception:  # noqa: BLE001 - a name two areas share, or no such area
-        pass
-    try:
-        import region as region_mod
-        cont = region_mod.continent_of(text) if text else None
-        if cont:                                          # 5.20.0: a continent's own term (europe, north-america), else the world's
-            return _library_term(slug(cont)) or "world"
-        r = region_mod.resolve(reg)
-        if len(r.countries or []) > 1:                    # 5.20.0: a region across borders takes what its countries share, not the first
-            return _common_term([_library_term(c) for c in r.countries])
-        # 5.25.15 (run 22, item 64): a region of several states or districts takes its country's sources; Great Britain took Aberdeen's
-        # (gb-abd, its first district), so no national source of the United Kingdom was on the sheet
-        a1 = list(r.admin1 or [])
-        return _library_term(*((a1 if len(a1) == 1 else []) + list(r.countries or [])[:1]))
-    except Exception:  # noqa: BLE001 - the sheet then lists every source of the theme
-        return None
-
-
-BOX_ONE_COUNTRY = 0.6       # 5.25.6: a box with this share of its land in one country takes that country (the lower 48 touch Canada and Mexico)
-
-
-def _box_mostly_one(region_mod, box: list, codes: list) -> bool:
-    """True when one country holds BOX_ONE_COUNTRY of the box's land (the US in a box over the lower 48), so the box is not across borders."""
-    try:
-        from shapely.geometry import box as _box
-        cs = region_mod._basemap(region_mod.COUNTRIES)
-        cs = cs[cs["ISO_A2_EH"].isin(codes)]
-        b = _box(*[float(v) for v in box])
-        areas = [float(g.intersection(b).area) for g in cs.geometry.values if g is not None]
-        return bool(areas) and max(areas) >= BOX_ONE_COUNTRY * sum(areas)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _common_term(terms: list) -> str:
-    """5.20.0: the narrowest geography term every one of these lies in (us and ca -> north-america); a country the vocabulary does not
-    know, or none in common, is the world."""
-    try:
-        import library_lint as ll
-        import ref_library as rl
-        vals = ll.load_vocab(rl.shipped_lib())[0]["facets"]["geography"]["values"]
-    except Exception:  # noqa: BLE001
-        return "world"
-
-    def chain(t):
-        out_ = []
-        while t:
-            out_.append(t)
-            t = (vals.get(t) or {}).get("parent") or (t.split("-")[0] if "-" in t and t.split("-")[0] in vals else None)
-        return out_
-    if not terms or any(t is None for t in terms):
-        return "world"
-    chains = [chain(t) for t in terms]
-    return next((t for t in chains[0] if all(t in c for c in chains[1:])), "world")
-
-
-def geography_again(brief: dict) -> tuple[str | None, str]:
-    """5.11.0: the geography once more, and why there is none: a place the resolver does not know, or a package missing
-    here (the brief can run before map-doctor has installed the map packages, and the lookup's import error was swallowed)."""
-    missing = []
-    for mod in ("geopandas", "pyproj", "shapely"):
-        try:
-            __import__(mod)
-        except Exception:  # noqa: BLE001
-            missing.append(mod)
-    if missing:
-        return None, f"{', '.join(missing)} not installed here (map-doctor --fix installs it), so the place could not be looked up"
-    g = geography_of(brief)
-    if g:
-        return g, ""
-    return None, "the place's state or country was not recognised (name it, as 'Tempe, Arizona', or give region.admin)"
-
-
-def resolve_region(block: dict, text: str) -> dict | None:
-    """5.20.0 (run day 2, items 4 and 6): the brief resolves the region the build will, with the same resolver, and stops on one it cannot.
-    "Mont Blanc massif" and "South America" passed the brief (every source of every country listed) and stopped the build (MAP-REG-001).
-    -> the region's record (name, definition, bounds, countries), or None when the map packages are not here to look it up (said later)."""
-    try:
-        import region as region_mod
-    except Exception:  # noqa: BLE001 - no geodata packages yet (map-doctor installs them): the sheet says why there is no geography
-        return None
-    try:
-        r = region_mod.resolve(block)
-    except region_mod.RegionError as ex:
-        # 5.24.0 (spec one-contract W7; audit R-15): with GMAP_OFFLINE=1 the town lookup downloaded two library files (53 MB); it reads only
-        # the cache now, and a place it could not look up for that reason says so
-        miss = _place_files_missing() if os.environ.get("GMAP_OFFLINE") == "1" else []
-        off = (f" GMAP_OFFLINE is set and the town lookup's files ({', '.join(miss)}) are not in the cache, so nothing was downloaded: run "
-               "the brief with the network allowed to look the place up." if miss else "")
-        raise JobError(f"the region '{text}' is not one the build can draw ({ex.rule}): {ex}.{off} Or frame the map with --bbox W,S,E,N "
-                       "(and --place NAME for its title)") from None
-    except ImportError:
-        return None
-    rec = r.record()
-    rec["frame_bounds"] = [round(v, 5) for v in r.frame_bounds]
-    return {k: rec[k] for k in ("name", "definition", "countries", "admin1", "bounds", "frame_bounds")}
-
-
-def _place_files_missing() -> list[str]:
-    """5.24.0 (audit R-15): the library files a place lookup would fetch (town outlines, the gazetteer) that are not in the cache."""
-    out = []
-    try:
-        import ref_fetch
-        import region as region_mod
-        for eid in [getattr(region_mod, "US_PLACE_ENTRY", None), *list(getattr(region_mod, "TOWN_IDS", []) or [])]:
-            if eid and ref_fetch.cached_path(ref_fetch.find_entry(eid)) is None:
-                out.append(str(eid))
-    except Exception:  # noqa: BLE001 - nothing to say when the library cannot be read
-        return []
-    return out
-
-
-BRIEF_DEFAULTS = {"template": "letter-landscape", "audience": "external"}
+BRIEF_DEFAULTS = {"audience": "external"}
 
 
 def kept_on_replace(jid: str) -> dict:
@@ -646,7 +475,7 @@ def brief_update(a) -> int:
             L.append("  the MapSpec's " + ", ".join(k for k in changed if k != "message") + " written (its design choices are kept)"
                      if [k for k in changed if k != "message"] else "  the message is the brief's; the MapSpec's words are unchanged")
         except Exception as ex:  # noqa: BLE001 - said, and compose carries the words instead
-            L.append(f"  the MapSpec was not changed ({str(ex)[:120]}): gmap.py compose carries the words into it")
+            L.append(f"  the MapSpec was not changed ({gc.cut(ex, 120)}): gmap.py compose carries the words into it")
     out(L)
     return gc.EXIT_OK
 
@@ -679,14 +508,14 @@ def file_extent(files: list) -> dict:
     except Exception as ex:  # noqa: BLE001
         raise JobError(f"{f.name} could not be read ({type(ex).__name__}): run geo-inspect on it, or give the place with --region or --bbox") from None
     if gdf.crs is not None and str(gdf.crs).upper() not in ("EPSG:4326", "OGC:CRS84"):
-        gdf = gdf.to_crs(4326)
-    w_, s_, e_, n_ = (float(v) for v in gdf.total_bounds)
+        gdf = gk.measure(gdf, 4326)
+    w_, s_, e_, n_ = gk.box_of(gdf) or (float("nan"),) * 4
     if gdf.crs is None and max(abs(w_), abs(e_)) > 180:
         raise JobError(f"{f.name} has projected coordinates and no CRS; give the place with --region or --bbox (geo-inspect says more)")
     if not all(map(lambda v: v == v, (w_, s_, e_, n_))) or e_ < w_ or n_ < s_:
         raise JobError(f"{f.name} has no geometry with an extent; give the place with --region or --bbox")
     pad = max((e_ - w_), (n_ - s_)) * 0.05 or 0.01        # a little room around the data, and a single point gets a small box
-    bb = [round(max(-180.0, w_ - pad), 5), round(max(-90.0, s_ - pad), 5), round(min(180.0, e_ + pad), 5), round(min(90.0, n_ + pad), 5)]
+    bb = [round(v, 5) for v in gk.held((w_ - pad, s_ - pad, e_ + pad, n_ + pad))]
     geoms = sorted({str(t) for t in gdf.geom_type.dropna().unique()})
     fields = [c for c in gdf.columns if c != "geometry"]
     return {"name": f.stem.replace("_", " ").replace("-", " "), "file": str(f), "bbox": bb, "bbox_text": ",".join(str(v) for v in bb),
@@ -694,24 +523,7 @@ def file_extent(files: list) -> dict:
                        + (" ..." if len(fields) > 8 else "")}
 
 
-TEMPLATE_WORDS = {"slide": "16x9-slide", "16x9": "16x9-slide", "letter": "letter-landscape", "tabloid": "tabloid-landscape", "a4": "a4-landscape",
-                  "a3": "a3-landscape", "square": "square-social", "portrait": "letter-portrait", "landscape": "letter-landscape"}
-
-
-def known_template(name: str | None) -> str | None:
-    """5.25.16 (run 23, item 69): `--template slide` was kept as written and the draft stopped on a sheet that does not exist; the plain word
-    takes its template, and a name that is none is refused here with the list."""
-    if not name:
-        return name
-    have = sorted(p.stem for p in (gc.plugin_root() / "templates").glob("*.yaml"))
-    n = TEMPLATE_WORDS.get(str(name).strip().lower(), str(name).strip())
-    if have and n not in have and not Path(n).suffix:
-        raise JobError(f"no template '{name}'; the templates are {', '.join(have)}")
-    return n
-
-
 def cmd_brief(a) -> int:
-    import themes
     if getattr(a, "update", False):
         return brief_update(a)
     if not a.message or len(a.message.split()) < 4:
@@ -737,8 +549,8 @@ def cmd_brief(a) -> int:
         a.bbox, a.place = from_file["bbox_text"], a.place or from_file["name"]
     if not (a.region or a.bbox):
         raise JobError('a brief needs the place: --region "<name or admin codes>", --bbox W,S,E,N, or --file with the data to map')
-    a.template = known_template(a.template)
-    brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience, "template": a.template}
+    a.template = brief_place.known_sheet(a.template)
+    brief: dict = {"message": a.message.strip(), "intent": a.intent, "outcome": a.outcome or idoc.get("outcome"), "audience": a.audience}
     if getattr(a, "kind", None):
         brief["kind"] = a.kind                            # 5.20.0 (run day 2, platform item 2): a page, a sheet or a series is built on the road too
     if getattr(a, "map_type", None):
@@ -762,8 +574,10 @@ def cmd_brief(a) -> int:
         if a.place and a.place.strip() != a.region:
             brief["place_name"] = a.place.strip()           # 5.25.7 (run 16, 48-26): the person's name for the place is kept beside the region
         brief["region"] = recipe.region_block(a.region)
+        ask_ = ". ".join(str(x) for x in (a.message, a.place, *regions_[1:]) if x)      # the other places of the ask settle two of one name
         try:
-            brief["region_resolved"] = resolve_region(brief["region"], a.region)
+            brief["region_resolved"] = brief_place.resolved(brief["region"], a.region, ask_)
+            brief["region"] = brief_place.pinned(brief["region"], brief["region_resolved"])
         except JobError as ex:
             # 5.24.3 (run day 12, i034.3): "Santorini, Greece" with --bbox was refused (MAP-REG-001: an island the gazetteer lacks) though the
             # box already framed the map; with a box the region name is only the place's name, so it becomes --place and the box frames it
@@ -773,6 +587,8 @@ def cmd_brief(a) -> int:
             brief.setdefault("place_name", a.region)
             brief["region_note"] = (f"'{a.region}' is not a region the build can draw ({str(ex).split(':', 1)[-1].strip()[:160]}); "
                                     "the map is framed by --bbox and the name is its place name")
+    lands = brief_place.countries_of({"brief": brief})
+    brief["template"] = a.template = brief_place.sheet(a.template, lands)
     # 5.5.0: --title is text the model wrote (checked by map-text); --title-supplied is the person's own words (left as given)
     supplied = []
     for k in ("title", "subtitle", "tagline"):
@@ -795,6 +611,8 @@ def cmd_brief(a) -> int:
     # 5.27.0 (IN-2): what a MapSpec cannot hold is refused here, in the words `set` and the draft use; it was kept as words that set nothing,
     # or found only when compose or the draft read it
     for x in asks:
+        if x["set"] == "template":
+            x["value"] = brief_place.sheet(x["value"], lands)
         if x["set"] != "note" and not x["set"].startswith(("source.", "walk_")):
             x["value"] = spec_gate.settle(x["set"], x["value"])
             refused = spec_gate.refusal(x["set"], x["value"])
@@ -811,35 +629,15 @@ def cmd_brief(a) -> int:
     if a.style_pack and not any(x["set"] == "style.pack" for x in asks):
         asks.append({"set": "style.pack", "value": a.style_pack, "words": f"the {a.style_pack} style pack, named in the brief (--style-pack)"})
     # 5.20.0 (run day 1, items 1-3): the sheet, the audience and the outcome the person named are choices of theirs; the road counted "asked 0"
-    chosen = {k: v for k, v, dflt in (("template", a.template, BRIEF_DEFAULTS["template"]), ("audience", a.audience, BRIEF_DEFAULTS["audience"]),
+    chosen = {k: v for k, v, dflt in (("template", a.template, brief_place.sheet(None, lands)), ("audience", a.audience, BRIEF_DEFAULTS["audience"]),
                                        ("outcome", a.outcome, idoc.get("outcome"))) if v and v != dflt}
     if chosen:
         brief["chosen"] = chosen
-    tdoc = themes.load()
-    needs, unknown = [], []
-    # 5.22.0 (run day 6, item 18; run days 4 and 5; run day 7, item 19): an intent's conditional needs are taken when the brief's words name them
+    # an intent's conditional needs are taken when the brief's words name them; the job's log of what the resolver was not sure of is its own
     import intent_needs
     usual, cond = intent_needs.needs_for(idoc, a.message, a.title, getattr(a, "title_supplied", None), *(a.need or []))
-    for n in list(a.need or []) + [t for t in usual if not a.no_usual]:
-        name = n if n in (tdoc.get("themes") or {}) else (themes.find(n, tdoc)[:1] or [(None, 0)])[0][0]
-        if not name:
-            unknown.append(n)                             # 5.1.0: no library theme: the need stands in the person's words, and the catalogs are asked for it
-            if slug(n, 32) not in [x["theme"] for x in needs]:
-                needs.append({"theme": slug(n, 32), "asked_as": n, "status": "open", "free": True})
-        elif name not in [x["theme"] for x in needs]:
-            needs.append({"theme": name, "asked_as": n, "status": "open"})
-        elif n in (a.need or []) and slug(n, 32) != name and not any(x.get("asked_as") == n for x in needs) \
-                and any(x["theme"] == name and x.get("asked_as") in (a.need or []) for x in needs):
-            # 5.24.4 (run 11, item 32.6): --need streams --need watersheds: two of the person's words for one theme are two needs
-            # 5.25.6 (run 14, item 40): ... when the second word names another kind of the theme (its prefer group); "light rail lines" and
-            # "rail lines" are one need, said once
-            first = next(x for x in needs if x["theme"] == name)
-            if themes.prefer_for(name, n, doc=tdoc) == themes.prefer_for(name, first.get("asked_as"), doc=tdoc):
-                first.setdefault("also_asked_as", []).append(n)
-                continue
-            key = f"{name}-{slug(n, 24)}"
-            if key not in [x["theme"] for x in needs]:
-                needs.append({"theme": key, "of": name, "asked_as": n, "status": "open"})
+    resolve.miss_log(job_dir(job_id_for(a.id, brief)))
+    needs, unknown = brief_needs.needs_of(list(a.need or []), [] if a.no_usual else usual, brief_needs.where_of(brief), "" if a.no_usual or a.file or cond else a.message)
     jid = job_id_for(a.id, brief)
     if (job_dir(jid) / "job.json").is_file() and not a.replace:
         raise JobError(f"a job '{jid}' is already here: gmap.py status shows it; --update changes its words and keeps its choices, "
@@ -848,7 +646,7 @@ def cmd_brief(a) -> int:
     w = where(a.computer)
     job = {"id": jid, "id_given": bool(a.id), "created": now(), "plugin_version": _version(), "step": "brief", "where": w, "brief": brief, "asks": asks, "needs": needs,
            "unknown_needs": unknown, "files": [{"path": f} for f in a.file or []], "data": [], "drafts": [], "builds": [], "enrich": [], "log": []}
-    job["geography"] = geography_of(brief)
+    job["geography"] = brief_place.geography_of(brief)
     if kept.get("data"):                                  # 5.20.0: --replace keeps the files and registered steps already made
         job["data"] = kept["data"]
         job["replaced"] = kept["replaced"]
@@ -918,141 +716,41 @@ def cmd_brief(a) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- sources
-def window_of(job: dict):
-    b = job["brief"].get("bbox")
-    if b:
-        return b
-    rr = job["brief"].get("region_resolved") or {}
-    if rr.get("bounds"):                                  # 5.20.0: the brief resolved it once
-        return list(rr["bounds"])
-    try:
-        import region as region_mod
-        return list(region_mod.resolve(job["brief"]["region"]).bounds)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def rank_candidates(job: dict, cands: list[dict], need: dict | None = None) -> list[dict]:
-    """5.20.0 (audit A6): the sheet's candidates best first (themes.rank by place, scale, reach and audience), after leaving out an elevation
-    model whose coverage does not reach the window (ArcticDEM, 60 N and north, was offered for the Alps)."""
-    import themes
-    bb = window_of(job)
-    if bb:
-        try:
-            import terrain_fetch as tf
-            keep = []
-            for c in cands:
-                sid = tf.source_for_entry(c["id"])
-                if sid and tf.coverage_share(sid, tuple(bb)) <= 0:
-                    continue
-                keep.append(c)
-            cands = keep
-        except Exception:  # noqa: BLE001 - the list as it was
-            pass
-    km = None
-    if bb:
-        try:
-            from pyproj import Geod
-            gd = Geod(ellps="WGS84")
-            km = max(gd.inv(bb[0], (bb[1] + bb[3]) / 2, bb[2], (bb[1] + bb[3]) / 2)[2], gd.inv(bb[0], bb[1], bb[0], bb[3])[2]) / 1000
-        except Exception:  # noqa: BLE001
-            km = None
-    ents = {}
-    try:
-        import ref_library as rl
-        ids = {c["id"] for c in cands}
-        ents = {e["id"]: e for e in rl.all_entries("all") if e.get("id") in ids}
-    except Exception:  # noqa: BLE001
-        pass
-    linked = (job.get("where") or {}).get("computer") == "linked" or not (job.get("where") or {}).get("cloud")
-    # 5.22.0 (run day 4, items 10 and 11): the need's own words pick the kind (towns, summits, rivers), and a source that covers only some of
-    # the window's countries goes down the sheet
-    pref = themes.prefer_for(need.get("of") or need["theme"], need.get("asked_as"), job["brief"].get("message")) if need else []
-    apart = themes.apart_for(need.get("of") or need["theme"], need.get("asked_as"), job["brief"].get("message")) if need and pref else []
-    return themes.rank(cands, ents, job.get("geography"), themes.tier_of_span(km), job.get("keys_ready"), linked, prefer=pref,
-                       countries=job_countries(job) if bb else None, apart=apart)
-
-
-def job_countries(job: dict) -> list[str]:
-    """5.20.0: the countries the map's window touches (the brief's region, else its box), worked out once. A window across a border lists
-    every boundary source, not one country's own (the Mont Blanc massif is French and Italian)."""
-    if "countries" not in job:
-        rr = job["brief"].get("region_resolved") or {}
-        cs = rr.get("countries")
-        if cs is None and job["brief"].get("bbox"):
-            try:
-                import region as region_mod
-                cs = region_mod.resolve({"bbox": job["brief"]["bbox"]}).countries
-            except Exception:  # noqa: BLE001
-                cs = None
-        job["countries"] = list(cs or [])
-    return job["countries"]
-
-
-def coverage_in_window(entry_id: str, bbox) -> float | None:
-    """5.20.0 (run day 2, item 4): what share of the window an elevation model covers (0 to 1), from its coverage shape; None for an entry
-    that is not one. `sources --count` counted nothing for elevation: a grid has no features to count, but it has a footprint."""
-    if not bbox:
-        return None
-    try:
-        import terrain_fetch as tf
-        sid = tf.source_for_entry(entry_id)
-        return round(float(tf.coverage_share(sid, tuple(bbox))), 3) if sid else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def count_in_window(entry_id: str, bbox) -> int | None:
-    """One count request for a service entry with a shipped profile (the plugin's own door); None when it cannot be asked from here."""
-    if os.environ.get("GMAP_OFFLINE") == "1" or not bbox:
-        return None
-    try:
-        import ref_library as rl
-        import service_tools as st
-        e = next((x for x in rl.all_entries("all") if x.get("id") == entry_id), None)
-        dl = (e or {}).get("delivery") or {}
-        if dl.get("mode") != "service" or not dl.get("profile") or not dl.get("layer"):
-            return None
-        r = st.hits(profile=str(dl["profile"]), layer=str(dl["layer"]), protocol=str(dl.get("protocol") or "arcgis"), bbox=",".join(str(v) for v in bbox))
-        return int(r["count"]) if r.get("ok") and r.get("count") is not None else None
-    except Exception:  # noqa: BLE001 - a count is a help, never a reason to stop
-        return None
-
-
 def cmd_sources(a) -> int:
-    import themes
     job = load(a.job)
-    tdoc = themes.load()
     geo = job.get("geography")
     why_none = ""
+    resolve.miss_log(job_dir(job["id"]))
     if not geo:                                           # 5.11.0: the brief may have run before the map packages were here
-        geo, why_none = geography_again(job["brief"])
+        geo, why_none = brief_place.geography_again(job["brief"])
         if geo:
             job["geography"] = geo
             log(job, "sources", f"geography worked out again: {geo}")
             save(job)
-    aud = job["brief"].get("audience")
-    bbox = window_of(job) if a.count else None
+    frame = offers.frame_of(job)
     L = [f"Sources for job {job['id']}" + (f" (library geography {geo})" if geo else
          f" (no geography found for the place{': ' + why_none if why_none else ''}: every source of each theme is listed)")]
     for n in job["needs"]:
         if n.get("free"):                                 # 5.1.0: a need the library has no theme for: the catalogs are its sheet
             n["candidates"], n["compare"] = [], False
             L += ["", f"Need: {n['asked_as']}  (not a theme of the library)" + (f"  taken: {n['chosen']}" if n.get("chosen") else "")]
-            L += catalog_lines(job, n, {})
+            if n.get("nearest"):
+                L.append(f"  the nearest themes: {', '.join(n['nearest'])} (gmap.py need add <theme>, if one of them is what is meant)")
+            L += brief_needs.catalog_lines(job, n)
             continue
-        s = themes.show(n.get("of") or n["theme"], geo, aud, tdoc, all_places=getattr(a, "all", False) or len(job_countries(job)) > 1,
-                        asked=n.get("asked_as"))
-        s["candidates"] = rank_candidates(job, s["candidates"], n)  # 5.20.0 (audit A6): best first, the first one the default
+        s = offers.sheet(job, n, all_places=getattr(a, "all", False))      # best first, the first one the default
         if a.count:                                       # 5.20.0 (run day 2, item 4): every candidate, counted or said why not
             for c in s["candidates"]:
-                c["coverage_in_window"] = coverage_in_window(c["id"], bbox)
-                c["count_in_window"] = None if c["coverage_in_window"] is not None else count_in_window(c["id"], bbox)
-        n["candidates"] = s["candidates"]
+                c["coverage_in_window"] = offers.coverage(c["id"], frame["bbox"], frame["countries"])
+                c["count_in_window"] = None if c["coverage_in_window"] is not None else offers.count(c["id"], frame["bbox"])
+        n["candidates"], n["left_out"] = s["candidates"], s["left_out"]
         n["compare"] = s["compare"]
         L += ["", f"Need: {n['theme']}  ({s['says']})" + (f"  taken: {n['chosen']}" if n.get("chosen") else "")]
         if s.get("note"):
             L.append(f"  note: {s['note']}")
+        areas = offers.unit_source(job, n)
+        if areas and areas["id"] not in [c["id"] for c in s["candidates"]]:
+            L.append(f"  by {areas['says']}: the areas are {areas['id']}, {areas['title']}")
         if s["compare"]:
             L.append("  compare before choosing: count each in the map's window" + ("" if a.count else " (gmap.py sources --count asks the service entries)"))
         for i, c in enumerate(s["candidates"], 1):
@@ -1060,7 +758,7 @@ def cmd_sources(a) -> int:
             flag = ("" if c["audience_ok"] else f"  NOT FOR THIS AUDIENCE: {c['audience_note']}") + \
                    ("  NEEDS THE COMPUTER" if needs_pc and job["where"]["cloud"] and job["where"]["computer"] != "linked" else "")
             cnt = f"  count here: {c['count_in_window']:,}" if c.get("count_in_window") is not None else \
-                f"  covers {round(100 * c['coverage_in_window'])}% of the window" if c.get("coverage_in_window") is not None else ""
+                f"  covers {round(100 * c['coverage_in_window'])}% of the map's land" if c.get("coverage_in_window") is not None else ""
             keyed = ""
             if c["key"]:
                 ready = job.get("keys_ready")
@@ -1068,7 +766,8 @@ def cmd_sources(a) -> int:
                 keyed = f", key {c['key']}" + ("" if ready is None else " (ready)" if str(c["key"]).lower() in ready else " (not ready: map-credentials status says whether it is missing or rejected; add " + str(c["key"]) + " or rotate it)")
             dflt = "  DEFAULT" if i == 1 and c.get("score", 0) > 0 and c["audience_ok"] else ""
             L.append(f"  {i}. {c['id']}  [{c['license']}, {c['delivery']}{keyed}]  from: {c['fetch_from']}{cnt}{flag}{dflt}")
-            L.append(f"     {c['title']}" + (f"  ({c['why']})" if c.get("why") else ""))
+            L.append(f"     {c['title']}" + (f": {c['surface']}" if c.get("surface") else "") + (f"  ({c['why']})" if c.get("why") else ""))
+        L += [f"  left out: {x['id']} {x['why']}" for x in s["left_out"]]
         if not s["candidates"]:
             L.append("  the library has no source for this here: geo-find-data looks in the catalogues; or ask the person for a file")
         nc = [c for c in s["candidates"] if a.count and c.get("count_in_window") is None and c.get("coverage_in_window") is None]
@@ -1082,17 +781,11 @@ def cmd_sources(a) -> int:
             L.append(f"  not listed: {len(s['folded'])} worldwide source(s) ({', '.join(x.rsplit('.', 2)[-2] + '.' + x.rsplit('.', 1)[-1] for x in s['folded'][:4])}"
                      + (" ..." if len(s["folded"]) > 4 else "") + f"); {geo} has its own. gmap.py sources --all lists them")
         if a.search:
-            L += catalog_lines(job, n, s)
-    idoc = policy.intent_doc(job["brief"]["intent"])
-    have = {n["theme"] for n in job["needs"]}
-    answered_ = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")}
-    # 5.25.10 (run day 18, issue 53-11): the five offers are the intent's first five the job does not need; answered ones are left out after
-    # the cut, not before it, so declining them no longer brought the next offers (places-names) up and blocked compose again
-    more = [t for t in [t for t in idoc.get("enrich") or [] if t not in have][:5] if t not in answered_]
+            L += brief_needs.catalog_lines(job, n)
+    more = offers.further(job, policy.intent_doc(job["brief"]["intent"]).get("enrich"))
     if more:
         L += ["", "Also available here (accept or decline each; declining is fine, silence is not)"]
-        for t in more:
-            s = themes.show(t, geo, aud, tdoc)
+        for t, s in more.items():
             if not any(e["theme"] == t for e in job["enrich"]):
                 job["enrich"].append({"theme": t, "answer": None, "sources": len(s["candidates"])})
                 blanket = job.get("offers_answer") or {}
@@ -1103,7 +796,7 @@ def cmd_sources(a) -> int:
                     continue
             L.append(f"  {t}: {s['says']} ({len(s['candidates'])} source(s) here)   gmap.py need add {t}  |  gmap.py need decline {t} --why \"...\"")
         if len(more) > 1:
-            L.append(f"  (several at once: gmap.py need add {' '.join(more[:2])}  |  gmap.py need decline offers --why \"...\" answers every line here)")
+            L.append(f"  (several at once: gmap.py need add {' '.join(list(more)[:2])}  |  gmap.py need decline offers --why \"...\" answers every line here)")
     if job.get("files"):
         L += ["", "The person's files: " + ", ".join(f["path"] for f in job["files"]) + "  (gmap.py data file NAME --path F --source ... --license ...)"]
     log(job, "sources", "the source sheet was made", counted=bool(a.count))
@@ -1128,76 +821,7 @@ def cmd_sources(a) -> int:
 import licences  # noqa: E402
 
 OPEN_CLASSES = licences.OPEN_CLASSES
-TAKE_FORMATS = ("GeoJSON", "GeoPackage", "Shapefile", "Shapefile (zip)", "KML", "FlatGeobuf")
 TAKE_MAX_BYTES = 150_000_000
-
-
-def _use_of(r: dict) -> str:
-    """How a catalog find could come into the map, in a phrase (the assessment a person reads before saying yes)."""
-    if r.get("marking") in ("subscriber", "premium") or r.get("requester_pays"):
-        return "not fetched: " + (r.get("note") or "marked by its catalog")
-    svc = str(r.get("service_url") or "")
-    if re.search(r"/(FeatureServer|MapServer)(/\d+)?/?$", svc):
-        return "a service layer, read for the map's window"
-    if any(d.get("format") in TAKE_FORMATS for d in r.get("downloads") or []):
-        return "a file, downloaded once"
-    if r.get("reader"):
-        return "a cloud bucket: " + r["reader"]
-    if svc:
-        return "a service: explore it first (geo-service-query)"
-    return "its page has to be read first (no map format named by the catalog)"
-
-
-def catalog_lines(job: dict, n: dict, sheet: dict) -> list[str]:
-    """5.1.0: what the open data catalogs hold for this need, beside the library's sheet: the person's own portals, the state's, the
-    country's and the world's (catalog_search auto). Candidates to assess, never tested sources: each line says who publishes it, its
-    terms as the catalog states them and how it would come in. Nothing is fetched here."""
-    import catalog_search as cs
-    words = str(n.get("asked_as") or n["theme"]).replace("-", " ")
-    b = job["brief"]
-    try:
-        place_text = str((b.get("region") or {}).get("place") or "") if isinstance(b.get("region"), dict) else str(b.get("place_name") or "")
-        res = cs.search(words, "auto", window_of(job), 5, geography=job.get("geography"), region=place_text or None,
-                        place=place_text.split(",")[0].strip() or None)
-    except ModuleNotFoundError as ex:                 # 5.11.0 (J20): the missing package named, and the one fix
-        return [f"  the catalogs were not searched: the package {ex.name or str(ex)} is not installed here. Run map-doctor "
-                f"(doctor.py --fix --quick) once, then sources --search again"]
-    except Exception as ex:  # noqa: BLE001 - the library's sheet stands on its own
-        return [f"  the catalogs were not searched ({type(ex).__name__}: {str(ex)[:120]})"]
-    if res.get("not_asked"):
-        # 5.24.0 (spec one-contract W7; audit R-15): a plain `gmap.py sources` asked nine public catalogs with GMAP_OFFLINE=1 set; the
-        # search asks none offline (catalog_search.search) and the sheet says so
-        n["found"] = []
-        return [f"  the open data catalogs were not asked for \"{words}\" ({len(res['not_asked'])} not asked: {', '.join(res['not_asked'][:9])}): "
-                "GMAP_OFFLINE is set (run gmap.py sources --search with the network allowed, or bring a file: gmap.py data file)"]
-    rows = [r for r in res.get("results") or [] if r.get("source") != "library"]
-    for k, v in list((res.get("per_source") or {}).items()):     # 5.11.0 (J20): one catalog that failed for a missing package says which
-        err = str(v.get("error") or "")
-        m = re.search(r"No module named '([^']+)'", err)
-        if m:
-            v["error"] = f"{m.group(1)} not installed: run map-doctor"
-    asked = [k for k in res.get("sources") or [] if k != "library"]
-    failed = [f"{k} ({v.get('error', '')[:60]})" for k, v in (res.get("per_source") or {}).items() if v.get("error")]
-    found = []
-    L = [f"  in the open data catalogs for \"{words}\" ({len(asked)} asked: {', '.join(asked)}): {len(rows)} candidate(s); each is a find to assess, not a tested source"]
-    for i, r in enumerate(rows[:12], 1):
-        lic_class, _why = cs.license_class_of(r.get("license"))
-        host = urllib.parse.urlsplit(str(r.get("service_url") or next((d.get("url") for d in r.get("downloads") or []), "") or r.get("access_url") or "")).hostname
-        rec = {"n": f"c{i}", "source": r.get("source"), "catalog": r.get("catalog") or r.get("source"), "id": r.get("id"), "title": r.get("title"), "publisher": r.get("publisher"),
-               "license": r.get("license"), "license_class": lic_class if r.get("license") else None, "formats": r.get("formats"), "service_url": r.get("service_url"),
-               "downloads": r.get("downloads") or [], "access_url": r.get("access_url"), "updated": r.get("updated"), "marking": r.get("marking"), "host": host, "use": _use_of(r),
-               "scope": r.get("scope")}
-        found.append(rec)
-        terms = (f"{rec['license_class']}: " + str(r["license"])[:70]) if r.get("license") else "terms not stated"
-        L.append(f"    {rec['n']}. [{rec['source']}] {r.get('title')}  ({r.get('publisher') or 'publisher not stated'}; {', '.join((r.get('formats') or [])[:3]) or 'format not stated'}; "
-                 f"updated {r.get('updated') or '?'})")
-        L.append(f"        terms: {terms}   use: {rec['use']}" + (f"   host: {host}" if host else ""))
-    if failed:
-        L.append("    not searched: " + "; ".join(failed))
-    if rows:
-        L.append(f"    take one: gmap.py take {n['theme']} c<N> --confirm-host <its host, typed back by the person> [--layer N] [--asked \"<their words>\" when its terms are not open]")
-    n["found"] = found
-    return L
 
 
 def cmd_take(a) -> int:
@@ -1221,14 +845,14 @@ def cmd_take(a) -> int:
                        f"--asked \"<their words>\"", EXIT_PERSON)
     svc = str(r.get("service_url") or "")
     m = re.search(r"^(.*?/(?:FeatureServer|MapServer))(?:/(\d+))?/?$", svc)
-    dl = next((d for d in r.get("downloads") or [] if d.get("format") in TAKE_FORMATS and d.get("url")), None)
+    dl = next((d for d in r.get("downloads") or [] if d.get("format") in brief_needs.TAKE_FORMATS and d.get("url")), None)
     target = svc if m else (dl or {}).get("url")
     if not target:
         raise JobError(f"{a.pick} names no layer or file a map can read ({r['use']}). Open its page, or add its address as a source of your own (source_add).", EXIT_PERSON)
     host = (urllib.parse.urlsplit(target).hostname or "").lower()
     if (a.confirm_host or "").strip().lower() != host:
         raise JobError(f"ask the person to type the host back before it is asked anything: --confirm-host {host}", EXIT_PERSON)
-    bbox = window_of(job)
+    bbox = brief_place.window_of(job)
     name = slug(n["theme"], 32)
     dest = job_dir(job["id"]) / "data"
     dest.mkdir(parents=True, exist_ok=True)
@@ -1267,7 +891,7 @@ def cmd_take(a) -> int:
         try:
             resp = cs.oh.SafeHTTP(limits={"timeout_s": 120, "max_bytes": TAKE_MAX_BYTES}).get(target, None, expect="any", max_bytes=TAKE_MAX_BYTES)
         except cs.oh.ServiceError as ex:
-            raise JobError(f"the file was not downloaded: {str(ex)[:300]}", gc.EXIT_SERVICE) from None
+            raise JobError(f"the file was not downloaded: {gc.cut(ex, 300)}", gc.EXIT_SERVICE) from None
         path.write_bytes(resp.content)
         door, count = "catalog download", None
     kind = _kind_of_file(path)
@@ -1316,7 +940,7 @@ def _take_socrata(r: dict, dest: Path, name: str):
     try:
         df, rec = socrata.fetch(dom, ds, {"limit": str(socrata.MAX_ROWS)}, fmt="geojson")
     except socrata.SocrataError as ex:
-        raise JobError(f"the dataset was not read: {str(ex)[:300]}", gc.EXIT_SERVICE) from None
+        raise JobError(f"the dataset was not read: {gc.cut(ex, 300)}", gc.EXIT_SERVICE) from None
     if not hasattr(df, "geometry") or not len(df):
         raise JobError(f"{dom}/{ds} answered with no geometry (it may hold coordinates as plain columns: socrata.py query names them)", gc.EXIT_SERVICE)
     path = dest / f"{name}.geojson"
@@ -1447,26 +1071,26 @@ def cmd_choose(a) -> int:
     if cands is None and not n.get("free") and any(x.get("candidates") is not None for x in job["needs"]):
         # 5.25.6 (run 14, item 40): a need added after the sheet was made had no sheet, and choose asked for `sources` again. Its own
         # sheet is made here, ranked as the sheet ranks it, and the source is taken from it with the others in view
-        import themes
-        sh = themes.show(n.get("of") or n["theme"], job.get("geography"), job["brief"].get("audience"), themes.load(),
-                         all_places=len(job_countries(job)) > 1, asked=n.get("asked_as"))
-        cands = n["candidates"] = rank_candidates(job, sh["candidates"], n)
-        n["compare"] = sh["compare"]
+        sh = offers.sheet(job, n)
+        cands = n["candidates"] = sh["candidates"]
+        n["compare"], n["left_out"] = sh["compare"], sh["left_out"]
     if cands is None:
         raise JobError("run gmap.py sources first: a source is taken from the sheet, with the others in view")
     c = next((x for x in cands if x["id"] == a.entry or x["id"] == "ref." + a.entry), None)
     if c is None and n.get("theme"):
         # 5.25.10 (run day 18, issue 52-3): a worldwide entry that `sources --all` listed was refused when the sheet had been made
         # without --all; the wider sheet is read here and the entry joins this need's sheet, ranked as the sheet ranks it
-        import themes
         try:
-            wide = themes.show(n.get("of") or n["theme"], job.get("geography"), job["brief"].get("audience"), themes.load(), all_places=True)
+            wide = offers.sheet(job, n, all_places=True)
             extra = [x for x in wide["candidates"] if x["id"] in (a.entry, "ref." + a.entry) and x["id"] not in {y["id"] for y in cands}]
         except Exception:  # noqa: BLE001 - the plain refusal below says what the sheet holds
             extra = []
         if extra:
-            cands = n["candidates"] = rank_candidates(job, list(cands) + extra, n)
+            cands = n["candidates"] = offers.rank(job, n, list(cands) + extra)[0]
             c = next((x for x in cands if x["id"] == extra[0]["id"]), None)
+    out_ = next((x for x in n.get("left_out") or [] if x["id"] in (a.entry, "ref." + a.entry)), None) if c is None else None
+    if out_:
+        raise JobError(f"{out_['id']} {out_['why']}; take one that does (the sheet: {', '.join(x['id'] for x in cands) or 'empty'})")
     if c is None:
         raise JobError(f"'{a.entry}' is not on the sheet for {n['theme']} (the sheet: {', '.join(x['id'] for x in cands) or 'empty'})")
     if not c["audience_ok"]:
@@ -1484,7 +1108,8 @@ def cmd_choose(a) -> int:
     mine = compose_ask.handed_file(job, c["id"])
     if mine:
         L += [f"  the person handed this source over: gmap.py data add {n['theme']} --file {mine}"]
-    if n["needs_computer"] and job["where"]["cloud"] and job["where"]["computer"] != "linked" and not mine:
+    if not mine and at_hand.needed(n, _entry(c["id"]), brief_place.window_of(job), job["where"]):
+        gc.ledger_note(failed_kind="route")
         L += ["  STOP: this source is fetched on the person's computer and none is linked. Ask the person to link it (or to choose another source).",
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
         out(L)
@@ -1536,17 +1161,17 @@ def cmd_need(a) -> int:
 
 
 def _need_one(a, theme: str) -> int:
-    import themes
     a = argparse.Namespace(**{**vars(a), "theme": theme})
     job = load(a.job)
-    tdoc = themes.load()
-    name = a.theme if a.theme in (tdoc.get("themes") or {}) else (themes.find(a.theme, tdoc)[:1] or [(None, 0)])[0][0]
+    resolve.miss_log(job_dir(job["id"]))
+    got = brief_needs.theme_of(a.theme, brief_needs.where_of(job["brief"]))
+    name, near = got.get("theme"), [x["theme"] for x in got["near"]]
     if not name and a.op == "add":                       # 5.1.0: a need in the person's words; the catalogs are asked for it
         if slug(a.theme, 32) not in [n["theme"] for n in job["needs"]]:
-            job["needs"].append({"theme": slug(a.theme, 32), "asked_as": a.theme, "status": "open", "free": True, "added": True})
+            job["needs"].append({"theme": slug(a.theme, 32), "asked_as": a.theme, "status": "open", "free": True, "added": True, "nearest": near})
         log(job, "sources", f"need added: {a.theme}")
         save(job)
-        out([f"need added: {a.theme} (not a theme of the library). gmap.py sources asks the open data catalogs for it."])
+        out([f"need added: {a.theme} (not a theme of the library" + (f"; the nearest are {', '.join(near)}" if near else "") + "). gmap.py sources asks the open data catalogs for it."])
         return gc.EXIT_OK
     if not name and a.op == "decline":                   # 5.20.1 (run day 3, item 7): a need in the person's words can be declined too
         free = next((n for n in job["needs"] if n.get("free") and (n["theme"] == slug(a.theme, 32) or n.get("asked_as") == a.theme)), None)
@@ -1559,12 +1184,12 @@ def _need_one(a, theme: str) -> int:
             out([f"declined: {free['theme']} ({a.why.strip()})"])
             return gc.EXIT_OK
     if not name:
-        raise JobError(f"no theme '{a.theme}' (python3 scripts/themes.py list)")
+        raise JobError(f"no theme '{a.theme}'" + (f"; the nearest are {', '.join(near)}" if near else "") + " (python3 scripts/themes.py list)")
     e = next((x for x in job["enrich"] if x["theme"] == name), None)
     if a.op == "add":
         have = next((n for n in job["needs"] if n["theme"] == name), None)
         if have is None:
-            job["needs"].append({"theme": name, "asked_as": a.theme, "status": "open", "added": True})   # 5.20.0: counted by the road
+            job["needs"].append({"theme": name, "asked_as": a.theme, "status": "open", "added": True, **({"unit": got["unit"]} if got.get("unit") else {})})
         elif a.theme not in (name, have.get("asked_as")) and slug(a.theme, 32) != name:
             # 5.24.4 (run 11, item 32.6): `need add streams watersheds` both read as 'water' and the second was lost, so NHD, WBD and TIGER
             # could not all be taken for one map. A second word for a theme already needed is a need of its own, taken from the same sheet
@@ -1685,7 +1310,7 @@ def variant_for(e: dict, brief: dict) -> str | None:
         from shapely.geometry import Point
         name = "us_states_cb.parquet" if key == "statefp" else "us_counties_cb.parquet"
         g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / name)
-        pt = gpd.GeoSeries([Point(cx, cy)], crs="EPSG:4326").to_crs(g.crs).iloc[0] if g.crs is not None else Point(cx, cy)
+        pt = gk.on_sheet(Point(cx, cy), g.crs, measured=True) if g.crs is not None else Point(cx, cy)
         hit = g[g.geometry.contains(pt)]
         if not len(hit):
             return None
@@ -1898,7 +1523,7 @@ def _why_no_geometry(path: Path) -> str:
     except Exception as ex:  # noqa: BLE001
         # 5.21.5 (run day 5 TODO, item 13): a GeoPackage on a connected folder left SQLite's hot journal beside it and could not be read;
         # the reason is said with the way round it
-        msg = str(ex).splitlines()[0][:160] if str(ex) else ""
+        msg = gc.cut(ex, 160) if str(ex) else ""
         journal = path.with_name(path.name + "-journal").exists() or path.with_name(path.name + "-wal").exists()
         if path.suffix.lower() == ".gpkg" and (journal or re.search(r"locked|journal|disk I/O|readonly|unable to open", msg, re.I)):
             return ("not read as geodata: SQLite could not open the GeoPackage on this folder (a connected folder does not take SQLite's "
@@ -1944,9 +1569,10 @@ def data_plan(job: dict) -> list[dict]:
         e = _entry(n["chosen"]) or {}
         mode = str((e.get("delivery") or {}).get("mode") or "-")
         got = next((d for d in job["data"] if d.get("need") == n["theme"]), None)
+        away = not got and at_hand.needed(n, e, brief_place.window_of(job), job["where"])
         if got:
             plan.append({"need": n["theme"], "how": "done", "says": f"in hand as '{got['name']}' ({got['door']})"})
-        elif relief_source(n["chosen"]) and not (n.get("needs_computer") and job["where"]["cloud"] and job["where"]["computer"] != "linked"):
+        elif relief_source(n["chosen"]) and not away:
             plan.append({"need": n["theme"], "how": "relief", "says": f"the ground's shape, fetched by the build for the map's window (terrain: {{on: true, source: {relief_source(n['chosen'])}}}); "
                          "for a profile, a line of sight or a viewshed, the terrain tools fetch the same model (terrain.py)"})
         elif compose_ask.handed_file(job, n["chosen"]):
@@ -1962,10 +1588,9 @@ def data_plan(job: dict) -> list[dict]:
                 except Exception:  # noqa: BLE001
                     tg = []
                 tags_ = f", tags={';'.join(tg)}" if tg else ""
-            linked = job["where"]["computer"] == "linked" or not job["where"]["cloud"]
-            plan.append({"need": n["theme"], "how": "computer", "tool": tool, "blocked": not linked, **({"tags": tags_[7:]} if tags_ else {}),
+            plan.append({"need": n["theme"], "how": "computer", "tool": tool, "blocked": away, **({"tags": tags_[7:]} if tags_ else {}),
                          "says": (f"fetch on the person's computer with the data tool {tool} (work_folder = the connected folder{tags_}), then: gmap.py data add {n['theme']} --file <the file it wrote>"
-                                  if linked else f"needs the person's computer (data tool {tool}) and none is linked: ask the person to link it")})
+                                  if not away else f"needs the person's computer (data tool {tool}) and none is linked: ask the person to link it")})
         elif mode == "user-supplied":
             plan.append({"need": n["theme"], "how": "bring", "says": f"a file the person brings ({(e.get('delivery') or {}).get('format') or 'see the entry'}), then: gmap.py data add {n['theme']} --file <file>"})
         elif (e.get("delivery") or {}).get("stac"):           # 5.3.0: imagery, read for the window by the build; the plan is the cost line
@@ -2187,7 +1812,7 @@ def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, so
                      ("method_note", "method_note")):      # 5.24.2 (run 10, item 30.9): a fetch's caveat goes with the layer
         if rec.get(k_rec) and k not in prov:
             prov[k] = rec[k_rec]
-    _vintage_credit(prov)
+    us_statistics.vintage_credit(prov)
     if credit:                                           # 5.27.0: the credit line as the person or the publisher words it
         prov["attribution"] = str(credit)
     if not retrieved and not rec.get("retrieved_at"):
@@ -2228,6 +1853,7 @@ def cmd_data(a) -> int:
         for d in job["data"]:
             L.append(f"  in hand: {d['name']} ({d['door']}) {d.get('path') or d.get('ref') or ''}")
         if any(p.get("blocked") for p in plan):
+            gc.ledger_note(failed_kind="route")
             out(L + ["", "STOP: a source needs the person's computer. Ask them to link it; do not replace the source yourself."])
             return EXIT_PERSON
         out(L + next_lines("compose"))
@@ -2335,6 +1961,7 @@ def cmd_data(a) -> int:
         if said:
             item["findings"] = [{"id": "MAP-SRC-015", "severity": "WARN", "message": x} for x in said]
             print("\n".join(f"  WARN MAP-SRC-015: {x}" for x in said))
+        item["outcome"] = fetch_result.of_item(n.get("chosen") if not own_words else None, item, rec, said)
         if own_words or ref_id != n.get("chosen"):
             _serve_need(job, n["theme"], item["name"])
     elif a.op == "file":
@@ -2358,6 +1985,7 @@ def cmd_data(a) -> int:
         if said:
             item["findings"] = [{"id": "MAP-SRC-015", "severity": "WARN", "message": x} for x in said]
             print("\n".join(f"  WARN MAP-SRC-015: {x}" for x in said))
+        item["outcome"] = fetch_result.of_item(None, item, rec, said)
         if getattr(a, "serves", None):
             # 5.24.5 (run 13, item 39): --serves was taken and ignored for the person's file (compose then stopped: "no source is taken")
             item["need"] = _serve_need(job, a.serves, name)
@@ -2396,7 +2024,7 @@ def cmd_data(a) -> int:
         try:
             rep = geo_analyze.analyze(a.do, a.src, a.out, other=a.other, layer=a.layer, other_layer=a.other_layer, params=params, overwrite=True, strict=not a.no_strict)
         except Exception as ex:  # noqa: BLE001 - the op's own message is the answer
-            msg = str(ex).splitlines()[0][:300]
+            msg = gc.cut(ex, 300)
             if "needs --other" in msg:
                 msg += " (gmap.py data derive NAME --op OP --in FILE --other FILE, or --param layer=FILE)"
             raise JobError(f"the op {a.do} did not run: {msg}", getattr(ex, "code", gc.EXIT_USAGE)) from None
@@ -2500,7 +2128,7 @@ def cmd_data(a) -> int:
                     q.unlink()
                 except OSError:
                     pass
-        rc = subprocess.run([sys.executable, str(sp), *(a.rest or [])], capture_output=True, text=True, env=env)
+        rc = budget.run([sys.executable, str(sp), *(a.rest or [])], "op", capture_output=True, text=True, env=env)
         tail = (rc.stdout or "")[-STEP_SAID_CHARS:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
         if rc.returncode != 0:
             for p in outs + sidecars:
@@ -2872,7 +2500,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
                                   "why": "compose: a map of the sea floor draws its depths, over the relief"})
                 log(job, "compose", "bathymetry: the depth grid is drawn as a layer (role raster, hypsometric) over the sea floor's relief")
             continue
-        if d is None and n.get("needs_computer"):
+        if d is None and n.get("needs_computer") and not at_hand.find(_entry(n["chosen"]), brief_place.window_of(job)):
             continue
         if d is None and str(((_entry(n["chosen"]) or {}).get("delivery") or {}).get("mode")) == "user-supplied":
             # 5.25.12 (run 19, issue 55-11): a source the person brings, with no file brought, was written as a points layer the build could
@@ -2984,7 +2612,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     import map_types
     for x in map_types.compose(job, layers, spec_dir):     # 5.23.0 (map-types spec section 5): the brief's map type, from its entry
         log(job, "compose", x)
-    layers = plan_statistic_joins(job, spec, layers)
+    layers = us_statistics.plan_joins(job, layers, _entry, lambda x: log(job, "compose", x))
     for ly in [x for x in layers if x.get("_table_file")]:     # a table with no boundary to join to is not a layer
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
@@ -3076,10 +2704,10 @@ def detail_inset(job: dict, spec: dict) -> None:
     name = compose_rules.detail_named(compose_rules.brief_words(job))
     if not name:
         return
-    win = window_of(job)
+    win = brief_place.window_of(job)
     try:
         import recipe
-        got = resolve_region(recipe.region_block(name), name) or {}
+        got = brief_place.resolved(recipe.region_block(name), name, str(job["brief"].get("message") or "")) or {}
         bb = [float(v) for v in got.get("frame_bounds") or got.get("bounds") or []]
     except Exception:  # noqa: BLE001 - a place the gazetteer does not know: the person's box says it
         bb = []
@@ -3103,7 +2731,7 @@ def finer_on_zoom(job: dict, spec: dict, spec_dir: Path) -> None:
     if not wish or not areas or any(ly.get("zoom_range") for ly in areas):
         return
     sized = sorted(((len(df), k) for k, ly in enumerate(areas) if (df := _columns_of(ly, spec_dir)) is not None))
-    win = window_of(job)
+    win = brief_place.window_of(job)
     if len(sized) < 2 or not win or len({n for n, _k in sized}) < len(sized):
         log(job, "compose", f"\"{wish}\" needs two or more area layers, coarse and fine, and the map has {len(sized)} it can tell apart: bring the other one in "
                             "(gmap.py data file ...) and compose again, or set zoom_range={max: Z} and zoom_range={min: Z} on the layers yourself")
@@ -3303,7 +2931,7 @@ def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
         g = _iso_file(ly, spec_dir)
         if g is not None:
             try:
-                area = float(g.to_crs(6933).geometry.area.sum())
+                area = float(gk.areas_km2(g).sum())
             except Exception:  # noqa: BLE001
                 area = 0.0
             iso.append((i, ly, g, area))
@@ -3341,7 +2969,7 @@ def isochrone_layers(job: dict, layers: list[dict], spec_dir: Path) -> None:
             return
         order = list(dict.fromkeys(g.sort_values("band_index")["band"] if "band_index" in g.columns else g.sort_values("minutes")["band"]))
         # 5.25.16 (run 23, item 68): at the look's 40% the four bands were four pale tints of one another; the nearest band is the strongest
-        ly["symbol"] = {"opacity": ISO_BANDS_OPACITY, "stroke": "@brand.background", "stroke_width": 0.4, **(ly.get("symbol") or {})}
+        ly["symbol"] = {"opacity": ISO_BANDS_OPACITY, **(ly.get("symbol") or {})}
         ly.update(value_field="band", classification={"method": "categorical", "order": [str(x) for x in order], "ordered": True, "strong": "first"},
                   why="compose: travel-time bands are ordered classes, nearest to farthest")
         mode = ISO_MODE_WORDS.get(str(g["mode"].iloc[0]).lower(), "") if "mode" in g.columns else ""
@@ -3512,161 +3140,6 @@ def _replaced_by_step(job: dict, n: dict) -> bool:
         log(job, "compose", f"{n['theme']}: {hit['name']} was made from {eid}; the library layer is not drawn beside it")
         return True
     return False
-
-
-STAT_LEVELS = (("block-group", "block group"), ("tract", "tract"), ("county", "county"), ("state", "state"),
-               ("school-unified", "school district (unified)"), ("school-elementary", "school district (elementary)"),
-               ("school-secondary", "school district (secondary)"), ("cousub", "county subdivision"), ("puma", "puma"), ("zcta", "zcta"), ("cbsa", "cbsa"))
-STAT_TOOLS = ("census_query", "fcc_bdc")
-
-
-def _vintage_credit(prov: dict) -> None:
-    """5.25.12 (run 19, 56-5): an entry's credit names its default vintage ("5-Year Estimates 2020-2024"); a table fetched for another year
-    (vintage 2023) is credited with its own span, so the source line and the subtitle agree."""
-    v, att = str(prov.get("vintage") or ""), prov.get("attribution")
-    if not (v.isdigit() and len(v) == 4 and isinstance(att, str)):
-        return
-
-    def fix(m):
-        a, b = int(m.group(1)), int(m.group(2))
-        return m.group(0) if b == int(v) or not 0 < b - a < 10 else f"{int(v) - (b - a)}-{v}"
-    prov["attribution"] = re.sub(r"\b((?:19|20)\d\d)\s*-\s*((?:19|20)\d\d)\b", fix, att)
-
-
-GEOID_LEVEL = {2: "state", 5: "county", 11: "tract", 12: "block group"}
-
-
-def _table_level(path) -> str | None:
-    """5.25.12 (run 19, 56-3): the level a table in hand is at, from its GEOID width (2 state, 5 county, 11 tract, 12 block group)."""
-    try:
-        import table_join as tj
-        t = tj.read_table(Path(path))
-    except Exception:  # noqa: BLE001
-        return None
-    col = next((c for c in t.columns if str(c).upper() in ("GEOID", "GEO_ID")), None)
-    if col is None:
-        return None
-    w = {len(str(x).split("US")[-1]) for x in t[col].dropna().head(200)}
-    return GEOID_LEVEL.get(w.pop()) if len(w) == 1 else None
-
-
-def _table_columns(path) -> list[str]:
-    try:
-        import table_join as tj
-        return [str(c) for c in tj.read_table(Path(path)).columns]
-    except Exception:  # noqa: BLE001
-        return []
-
-
-def _boundary_level(x: dict) -> str | None:
-    """A layer's boundary level: a library boundary by its id, a file brought for one by its provenance's library entry."""
-    src = x.get("source") or {}
-    eid = str(src.get("id")) if src.get("type") == "ref" else str((x.get("provenance") or {}).get("library_entry") or "")
-    return _level_of(eid) if eid.startswith("ref.boundary.") else None
-
-
-def _level_of(eid: str) -> str | None:
-    return next((lv for k, lv in STAT_LEVELS if f".{k}." in f"{eid}."), None)
-
-
-GEOID20_LEVELS = ("puma", "zcta")           # 5.25.16: the boundary files of these levels name their code GEOID20
-LEVEL_ORDER = ("block group", "tract", "zcta", "county subdivision", "puma", "place", "county", "cbsa", "state")     # finest first
-
-
-def asked_measure(job: dict, e: dict) -> dict | None:
-    """5.25.16 (run 23, item 67): the any-table ACS entry names no measure, so a "median age" need was written as a points layer with no table,
-    beside the towns with no value. The need's own words name the measure (census_query.MEASURES), or nothing does."""
-    import census_query as cq
-    n = next((x for x in job.get("needs") or [] if x.get("chosen") == e.get("id")), None)
-    words = " ".join(str(x) for x in ((n or {}).get("asked_as"), *((n or {}).get("also_asked_as") or [])) if x)
-    return cq.measure_named(words) or cq.measure_named(str((job.get("brief") or {}).get("title") or ""))
-
-
-def _job_state(job: dict) -> str | None:
-    """The two-letter US state the map is in (us-az), from the job's library geography; None for a national or non-US map."""
-    g = str(job.get("geography") or "").lower()
-    return g.split("-", 1)[1].upper() if g.startswith("us-") and len(g) == 5 else None
-
-
-def plan_statistic_joins(job: dict, spec: dict, layers: list[dict]) -> list[dict]:
-    """5.20.0 (audit A1): a library statistic (an ACS table, the FCC BDC summary) is a table, not a layer: it is joined to the boundary it pairs
-    with at that boundary's level, its measure (`measure:` in the entry) is the value drawn, the classes are chosen from the data (`auto`), and
-    the legend title is the measure's name. Before, compose wrote the table as points and the boundary as a choropleth with no value, and the
-    draft BLOCKed. The boundary is the one the job chose; with none chosen, the entry's first pair at county level. A US state map's boundary
-    keeps that state's areas only. Says what it did in the job's log."""
-    out = list(layers)
-    for ly in list(out):
-        src = ly.get("source") or {}
-        if src.get("type") != "ref":
-            continue
-        e = _entry(src.get("id")) or {}
-        m = compose_ask.entry_measure(job, e) if e.get("type") == "statistic" else None
-        tool = (e.get("delivery") or {}).get("tool")
-        if e.get("type") == "statistic" and tool == "census_query" and not m:
-            m = asked_measure(job, e)
-            if m is None and not ly.get("_table_file"):
-                out.remove(ly)
-                log(job, "compose", f"{e['id']}: any ACS table, and the need names no measure compose knows; no layer is written for it. Write the join on "
-                                    "the boundary layer: join: {table: {library: " + e["id"] + ", params: {variables: B01002_001E, level: ..., in: state:NN}}, "
-                                    "left: GEOID, right: GEOID, columns: [...]} and its value_field")
-                continue
-        if e.get("type") != "statistic" or not m or tool not in STAT_TOOLS:
-            continue
-        pairs = [str(x) for x in e.get("pairs_with") or []]
-        # 5.25.12 (run 19, 56-3): a table in hand is joined to the boundary at its own level (tract GEOIDs to the tracts the job brought as a
-        # file), not to the first library boundary (the county outline): the join matched nothing and the map drew counties
-        want = _table_level(ly["_table_file"]) if ly.get("_table_file") else None
-        cands = [x for x in out if x is not ly and _boundary_level(x)
-                 and ((x.get("source") or {}).get("type") != "ref" or str(x["source"]["id"]) in pairs or str(x["source"]["id"]).startswith("ref.boundary.us."))]
-        bnd = next((x for x in cands if want and _boundary_level(x) == want), None)
-        if bnd is None:
-            # 5.25.16 (run 23, item 67): with towns and metro areas both chosen the first one took the table; the finer areas are the picture
-            refs = [x for x in cands if (x.get("source") or {}).get("type") == "ref"]
-            bnd = min(refs, key=lambda x: LEVEL_ORDER.index(_boundary_level(x)) if _boundary_level(x) in LEVEL_ORDER else len(LEVEL_ORDER), default=None)
-        if bnd is None:
-            pid = next((x for x in pairs if ".county." in x), pairs[0] if pairs else None)
-            if not pid:
-                continue
-            bnd = {"id": "areas", "source": {"type": "ref", "id": pid}}
-            out.insert(out.index(ly), bnd)
-        level = _boundary_level(bnd) or "county"
-        st = _job_state(job)
-        if tool == "census_query":
-            import census_query as cq
-            params = {"level": level, **({"in": f"state:{cq.fips(st)}"} if st and level not in cq.NATIONAL_LEVELS else {}),
-                      **({"variables": list(m["variables"])} if m.get("variables") else {})}
-        else:
-            params = {"geography": level, **({"state": st} if st else {})}
-        table = ly["_table_file"] if ly.get("_table_file") else {"library": e["id"], "params": params}
-        if m.get("derive") and isinstance(table, dict):
-            table["derive"] = dict(m["derive"])
-        elif m.get("derive") and m["field"] not in _table_columns(table):
-            # 5.25.12 (run 19, 56-4): the table in hand lacks the measure; it is derived from the table's own columns when the join reads
-            # it (table_join.apply_spec), never named as a column the file does not hold
-            table = {"path": table, "derive": dict(m["derive"])}
-        if st and "where" not in bnd["source"] and bnd["source"].get("type") == "ref":
-            import census_query as cq
-            if level == "puma":
-                bnd["source"]["where"] = f"STATEFP20 = '{cq.fips(st)}'"
-            elif level not in cq.NATIONAL_LEVELS:
-                bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"            # the state's own areas, not the country's
-        unit = str(m.get("unit") or "")
-        bnd.update({"name": m["label"], "role": "choropleth", "value_field": m["field"],
-                    "join": {"table": table, "left": "GEOID20" if level in GEOID20_LEVELS else "GEOID", "right": str(m.get("key") or "GEOID"), "columns": [m["field"]]},
-                    "classification": {"method": "auto"},
-                    "legend": {"title": m["label"] + (f" ({unit})" if unit and unit not in ("share",) else "")}})
-        if ly.get("_table_file") and ly.get("provenance"):
-            bnd["join"]["provenance"] = ly["provenance"]     # 5.20.0: the table in hand is credited as it came in
-        out.remove(ly)
-        at = LEVEL_ORDER.index(level) if level in LEVEL_ORDER else -1
-        for x in [y for y in out if y is not bnd and not y.get("value_field") and not y.get("join") and _boundary_level(y) in LEVEL_ORDER[at + 1:]]:
-            # 5.25.16 (run 23, item 67): the metro areas chosen beside the towns were drawn under the towns' fills, where nothing of them showed
-            out.remove(x)
-            out.insert(out.index(bnd) + 1, x)
-            words = {"cbsa": "Metro or Micro Area", "county": "County", "state": "State", "puma": "PUMA", "place": "Place"}.get(str(_boundary_level(x)), "Boundary")
-            x.update({"role": "lines", "name": words, "symbol": {"color": "@brand.categorical.5", "width": 0.7}, "legend": {"title": "Boundaries", "label": words}})
-        log(job, "compose", f"{e['id']} joined to {bnd['source'].get('id') or bnd['id']} at {level} level: {m['field']} drawn as a choropleth, classes auto")
-    return out
 
 
 def drawn_by_map(entry_id) -> str | None:
@@ -4171,7 +3644,7 @@ def cmd_adopt(a) -> int:
     try:
         spec = gc.load_mapspec(path)
     except Exception as ex:  # noqa: BLE001
-        raise JobError(f"{path.name} could not be read as a MapSpec: {str(ex)[:200]}") from None
+        raise JobError(f"{path.name} could not be read as a MapSpec: {gc.cut(ex, 200)}") from None
     # 5.24.0 (spec one-contract W7; audit R-20): compose refuses while a need is open or an offer is unanswered and adopt had neither
     # test, so a hand-written MapSpec skipped the sources step ("sources seen 0"). The same rule holds here. A need the adopted MapSpec
     # itself draws (a `ref` layer from the need's theme, or a file the job registered for it) is served by it.
@@ -4566,7 +4039,7 @@ def _prefetch_admin2(job: dict) -> str | None:
         import geoboundaries as gb
         import ref_fetch as rf
         import map_plan as mp
-        bb = window_of(job)
+        bb = brief_place.window_of(job)
         if not bb:
             return None
         lon, lat = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
@@ -4579,7 +4052,7 @@ def _prefetch_admin2(job: dict) -> str | None:
         rf.fetch_by_tool(mp.library_entry(mr.ADMIN2_ENTRY), {"state": str(iso3), "level": "ADM2"})
         return f"Fetched for the locator (kept): geoBoundaries ADM2 for {iso3} (the admin-2 units round a city map)"
     except Exception as ex:  # noqa: BLE001 - the locator falls back to the admin-1 unit, as before
-        return f"The locator's admin-2 units were not fetched ({str(ex).splitlines()[0][:120] if str(ex) else type(ex).__name__}); it keeps the admin-1 unit"
+        return f"The locator's admin-2 units were not fetched ({gc.cut(ex, 120) if str(ex) else type(ex).__name__}); it keeps the admin-1 unit"
 
 
 def _prefetch_towns(job: dict) -> str | None:
@@ -4591,7 +4064,7 @@ def _prefetch_towns(job: dict) -> str | None:
         import webmap
         import ref_fetch
         import map_render as mr
-        bb = window_of(job)
+        bb = brief_place.window_of(job)
         if not bb or (bb[2] - bb[0]) > webmap.LOCAL_TOWNS_MAX_DEG:
             return None
         e = ref_fetch.find_entry(mr.GEONAMES_TOWNS[0])
@@ -4600,7 +4073,7 @@ def _prefetch_towns(job: dict) -> str | None:
         ref_fetch.fetch_entry(mr.GEONAMES_TOWNS[0])
         return "Fetched for the page (kept): GeoNames cities1000, so the page names its towns as it is zoomed"
     except Exception as ex:  # noqa: BLE001 - the page names the bundled places only, and says so
-        return f"GeoNames' towns were not fetched ({str(ex).splitlines()[0][:120] if str(ex) else type(ex).__name__}); the page names the bundled places only"
+        return f"GeoNames' towns were not fetched ({gc.cut(ex, 120) if str(ex) else type(ex).__name__}); the page names the bundled places only"
 
 
 DRAFT_PREPARE_S = 90          # 5.22.0 (run day 7, item 21): what a draft gives the ground read, so the draft itself still finishes in a 170 s call
@@ -4634,7 +4107,7 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
           "with a time limit, run that on its own first: it keeps what it reads)", file=sys.stderr, flush=True)
     # 5.22.0 (run day 7, item 21): the prepare reads for at most DRAFT_PREPARE_S, keeps what it read, and the draft builds on what is there
     env_ = {**os.environ, "GEO_MAPPING_CALL_BUDGET_S": os.environ.get("GEO_MAPPING_CALL_BUDGET_S") or str(DRAFT_PREPARE_S)}
-    rc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(spec.parent), env=env_)
+    rc = budget.run(cmd, "ground", spec=spec, capture_output=True, text=True, cwd=str(spec.parent), env=env_)
     try:
         res = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}
     except ValueError:
@@ -4657,9 +4130,9 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
         tail = (rc.stderr or "").strip().splitlines()[-1:] or ["no reason given"]
         if "library layer" in tail[0] or rc.returncode == gc.EXIT_REFUSED and "fetched on demand" in tail[0]:
             bad = [{"error": tail[0]}]
-            L.append(tail[0][:300])
+            L.append(gc.cut(tail[0], 300))
         else:
-            L.append(f"The detailed ground was not prepared ({tail[0][:200]}); the bundled ground is drawn")
+            L.append(f"The detailed ground was not prepared ({gc.cut(tail[0], 200)}); the bundled ground is drawn")
     ok = not bad
     adm2 = _prefetch_admin2(job)                          # 5.21.5 (TODO, left by 5.20.0): the metro locator's units, fetched with the ground
     if adm2:
@@ -4683,6 +4156,7 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
 # from the registry (data/deliverables.yaml) now, the same table the hooks, the evaluator and the builders read. The road builds the main kinds
 # as themselves (a cube as a page, a polyhedral map as a map) and makes the others from the job's map (gmap.py make).
 import deliver  # noqa: E402
+import geom as gk
 from display import record as display_record  # noqa: E402
 
 try:
@@ -4791,7 +4265,7 @@ def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: l
     """An atlas on the road: atlas.py build with the rules enforced on every page (build_map.build -> policy.on_build in enforce mode).
     -> (exit, the atlas's record with `_result_path`, digest)."""
     # 5.23.2 (run day 9, item 26): the road owns its out folder, so a rebuild replaces the atlas an earlier (stopped) build left (MAP-RUN-004)
-    rc = subprocess.run([sys.executable, str(HERE / "atlas.py"), "build", str(spec), "--out", str(out_dir), "--formats", formats, "--overwrite", *atlas_args],
+    rc = budget.run([sys.executable, str(HERE / "atlas.py"), "build", str(spec), "--out", str(out_dir), "--formats", formats, "--overwrite", *atlas_args], "atlas", spec=spec, live=True,
                         capture_output=True, text=True, env=env, cwd=str(spec.parent))
     try:
         doc = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else None
@@ -4837,7 +4311,7 @@ def _run_atlas(spec: Path, out_dir: Path, env: dict, formats: str, atlas_args: l
     lines = [f"{'BLOCKED' if res['blocked'] else 'built'}: atlas of {spec.name}", *[f"file: {x}" for x in ([str(folder)] if folder else files[:6])],
              str(dev.get("line") or ""), f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO",
              # 5.23.2 (run day 9, item 26): the digest said "1 BLOCK" and not which; the BLOCK is the next thing the person needs
-             *[f"  {f.get('id')} BLOCK: {str(f.get('message') or '')[:300]}" for f in fs if f.get("severity") == "BLOCK"], *said]
+             *[f"  {f.get('id')} BLOCK: {gc.cut(f.get('message'), 300)}" for f in fs if f.get("severity") == "BLOCK"], *said]
     if rp:
         lines.append(f"result file: {rp}")
     return rc.returncode, res, "\n".join(x for x in lines if x)
@@ -4912,7 +4386,8 @@ def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[
     if kind == "atlas":
         fmt = extra[extra.index("--formats") + 1] if "--formats" in extra else KIND_FORMATS["atlas"]
         return _run_atlas(spec, out_dir, env, fmt, list(atlas_args or []))
-    rc = subprocess.run([sys.executable, str(HERE / "build_map.py"), "--spec", str(spec), "--out", str(out_dir), "--digest", *extra], capture_output=True, text=True, env=env,
+    rc = budget.run([sys.executable, str(HERE / "build_map.py"), "--spec", str(spec), "--out", str(out_dir), "--digest", *extra], "draft" if "--draft" in extra else "build",
+                    spec=spec, capture_output=True, text=True, env=env,
                         cwd=str(spec.parent))
     digest = rc.stdout.strip()
     m = re.search(r"^result file: (.+)$", digest, re.M)
@@ -4946,7 +4421,7 @@ def check_findings(spec_path: Path) -> list[dict]:
         spec = gc.load_mapspec(spec_path)
         out += [dict(f, fix=f.get("fix") or "") for f in mapspec_lint.lint_spec(spec)]
     except Exception as ex:  # noqa: BLE001
-        return [{"id": "MAP-SPEC-001", "severity": "BLOCK", "message": f"the MapSpec could not be read: {str(ex)[:200]}", "fix": "correct the YAML"}]
+        return [{"id": "MAP-SPEC-001", "severity": "BLOCK", "message": f"the MapSpec could not be read: {gc.cut(ex, 200)}", "fix": "correct the YAML"}]
     base = spec_path.parent
     for ly in spec.get("layers") or []:
         if not isinstance(ly, dict):
@@ -5038,7 +4513,7 @@ def sheet_lint(spec_path: Path) -> list[dict] | None:
     try:
         _sh.load(spec_path)
     except _sh.SheetError as ex:
-        return [{"id": "MAP-PNL-001", "severity": "BLOCK", "message": str(ex)[:300], "fix": "correct the SheetSpec (schemas/sheetspec.schema.json)"}]
+        return [{"id": "MAP-PNL-001", "severity": "BLOCK", "message": gc.cut(ex, 300), "fix": "correct the SheetSpec (schemas/sheetspec.schema.json)"}]
     return []
 
 
@@ -5052,7 +4527,7 @@ def lint_lines(spec: Path) -> list[str]:
         import mapspec_lint
         fs = mapspec_lint.lint_spec(gc.load_mapspec(spec))
     except Exception as ex:  # noqa: BLE001 - the lint that cannot run is said
-        return [f"the MapSpec could not be checked ({type(ex).__name__}: {str(ex)[:160]})"]
+        return [f"the MapSpec could not be checked ({type(ex).__name__}: {gc.cut(ex, 160)})"]
     order = {"BLOCK": 0, "WARN": 1, "INFO": 2}
     fs = sorted(fs, key=lambda f: order.get(f.get("severity"), 3))
     if not fs:
@@ -5209,7 +4684,7 @@ def page_shot(page: Path, dest: Path) -> tuple[Path | None, str | None]:
         if not frames and any("could not be opened" in str(f.get("message")) for f in fs):
             frames, fs = me.frames_for({"kind": "web", "main": str(page)}, dest)      # once more: a browser that failed to start once
     except Exception as ex:  # noqa: BLE001 - no browser here is an answer, said
-        return None, f"the page could not be opened in a browser here ({type(ex).__name__}: {str(ex)[:120]})"
+        return None, f"the page could not be opened in a browser here ({type(ex).__name__}: {gc.cut(ex, 120)})"
     if not frames:
         why = "; ".join(str(f.get("message")) for f in fs) or "the browser gave no picture"
         return None, why
@@ -5271,7 +4746,7 @@ def picture_of(job: dict, kind: str, files: list, stem: str | None, dest: Path) 
         else:
             return {"picture": None, "why": f"no picture among the files ({', '.join(f.name for f in fs[:4]) or 'none'})"}
     except Exception as ex:  # noqa: BLE001 - a file that cannot be drawn for measuring is said
-        return {"picture": None, "why": f"the file could not be drawn for measuring ({type(ex).__name__}: {str(ex)[:120]})"}
+        return {"picture": None, "why": f"the file could not be drawn for measuring ({type(ex).__name__}: {gc.cut(ex, 120)})"}
     if svg is None:
         out["partial"] = f"no SVG of the {kind_words(kind)} beside its picture: " + ", ".join(SVG_READINGS) + " could not be measured"
     return out
@@ -5465,11 +4940,15 @@ def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, st
     """5.22.0 (run day 8 TODO): an atlas's draft is its first pages as pictures (atlas.py plan, then build --values of the first
     ATLAS_DRAFT_PAGES, PNG) in out/draft-atlas, not the print map's draft of the whole MapSpec.
     5.24.0 (spec one-contract W2; audit RM-01): the pages are drawn as PNG and SVG, so the first page is measured with its own SVG."""
+    import atlas
     spec = Path(job["spec"])
     env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"]}
     args = list(atlas_args)
-    if "--values" not in args:
-        pr = subprocess.run([sys.executable, str(HERE / "atlas.py"), "plan", str(spec), *args], capture_output=True, text=True, env=env, cwd=str(spec.parent))
+    if "--values" in args:                                  # the pages named for the whole atlas: the draft is the first of them
+        i = args.index("--values") + 1
+        args[i:i + 1] = [atlas.values_text(atlas.values_of(args[i])[:ATLAS_DRAFT_PAGES])] if i < len(args) else []
+    else:
+        pr = budget.run([sys.executable, str(HERE / "atlas.py"), "plan", str(spec), *args], "op", spec=spec, capture_output=True, text=True, env=env, cwd=str(spec.parent))
         try:
             plan = json.loads(pr.stdout)
         except ValueError:
@@ -5479,7 +4958,7 @@ def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, st
             return pr.returncode or gc.EXIT_LINT, None, f"the atlas could not be planned: {why or 'atlas.py plan said nothing'}"
         vals = [str(v) for v in plan.get("values") or []][:ATLAS_DRAFT_PAGES]
         if vals:
-            args += ["--values", ",".join(vals)]
+            args += ["--values", atlas.values_text(vals)]
     code, res, digest = _run_atlas(spec, spec.parent / "out" / "draft-atlas", env, "png,svg", args, draft=True)
     digest = _mark_draft_record(res, digest)
     return code, res, f"atlas draft: the first {ATLAS_DRAFT_PAGES} page(s) as pictures\n" + digest
@@ -5691,7 +5170,7 @@ def cmd_cold(a) -> int:
         return _cold_of(job, a.of, a)
     msg = spec_message(job)
     if a.none:
-        job["cold_read"] = {"made": False, "why": "no fresh agent could be started in this session", "at": now()}
+        job["cold_read"] = {"made": False, "why": WHY_NOT[getattr(a, "why", None) or "agent"], "at": now()}
         log(job, "draft", "no cold read was made")
         save(job)
         out(["no cold read made (recorded). The grade step (gmap.py grade) starts with a cold read of the finished map by a fresh agent."])
@@ -6123,7 +5602,7 @@ def cmd_grade(a) -> int:
         try:
             me.gate_save(run["run"], a.save, a.answer)
         except Exception as ex:  # noqa: BLE001
-            raise JobError(f"the read could not be saved: {str(ex)[:300]}") from None
+            raise JobError(f"the read could not be saved: {gc.cut(ex, 300)}") from None
         L.append(f"saved {a.save}")
     v = me.gate_verdict(run["run"])
     run["state"] = v["state"]
@@ -6156,7 +5635,7 @@ def cmd_grade(a) -> int:
         q.update(stop=f"not graded: {why}", graded=False, why_not=why, at=now(), levers=[], low=[])
         if rp:
             deliver.update_record(rp, quality=_quality_block(q, run))
-        L += [f"not graded: {why}. The reads say:"] + [f"  {f.get('id')} {f.get('severity')}: {str(f.get('message') or '')[:200]}" for f in (v.get("findings") or [])[:8]]
+        L += [f"not graded: {why}. The reads say:"] + [f"  {f.get('id')} {f.get('severity')}: {gc.cut(f.get('message'), 200)}" for f in (v.get("findings") or [])[:8]]
         L += ["  Start new reads (a NEW agent each), or record why it is not graded: gmap.py grade" + ofs + " --none --why agent"]
         log(job, "grade", "the reads were void", kind=kind)
         history_line(job, "grade", {"at": now(), "exit": 0, "blocked": False, "kind": kind, "stem": b.get("stem"), "quality": {"graded": False, "why_not": why}})
@@ -6776,7 +6255,7 @@ def cmd_make(a) -> int:
     if kind == "video.story" and "--timeline" not in rest:
         # 5.25.7 (run 16, item 48.20): a story video went to events_anim, which needs a timeline typed by hand, and ignored the beats' views
         # and highlights. The beats' timeline is written by story.py (camera and caption times from the beats) and the job's page is flown on it
-        so = subprocess.run([sys.executable, str(HERE / "story.py"), "build", str(spec), "--outputs", "video", "--out", str(spec.parent / "out" / "story")],
+        so = budget.run([sys.executable, str(HERE / "story.py"), "build", str(spec), "--outputs", "video", "--out", str(spec.parent / "out" / "story")], "story", spec=spec,
                             capture_output=True, text=True, cwd=str(spec.parent))
         tls = sorted((spec.parent / "out" / "story" / "video").glob("*_timeline.yaml"), key=lambda q: q.stat().st_mtime)
         if so.returncode != 0 or not tls:
@@ -6808,7 +6287,7 @@ def cmd_make(a) -> int:
     if tok.stdout.strip():
         env["GMAP_BUILD_TOKEN"] = tok.stdout.strip().splitlines()[-1]
     t0 = time.time()
-    rc = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(spec.parent))
+    rc = budget.run(argv, "story", spec=spec, capture_output=True, text=True, env=env, cwd=str(spec.parent))
     try:
         doc = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else None
     except ValueError:
@@ -6829,7 +6308,7 @@ def cmd_make(a) -> int:
     elif isinstance(doc, dict):                         # the builder's JSON answer: what it found, not the whole answer
         fs_ = [f for f in doc.get("findings") or [] if isinstance(f, dict)]
         n = {s_: sum(1 for f in fs_ if f.get("severity") == s_) for s_ in ("BLOCK", "WARN", "INFO")}
-        L += [f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO"] + [f"  {f.get('id')} {f.get('severity')}: {str(f.get('message') or '')[:200]}"
+        L += [f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO"] + [f"  {f.get('id')} {f.get('severity')}: {gc.cut(f.get('message'), 200)}"
                                                                                        for f in fs_ if f.get("severity") in ("BLOCK", "WARN")][:12]
         L.append(f"  {k.get('builder')} wrote no result record: its files were read from its answer and from {rel(out_dir)}")
     else:
@@ -6979,7 +6458,7 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--intent")
     b.add_argument("--outcome", choices=["explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke"])
     b.add_argument("--audience", choices=["any", "internal", "external", "regulatory"], default="external")
-    b.add_argument("--template", default="letter-landscape")
+    b.add_argument("--template", help="the sheet (a4-portrait, 16x9-slide), or portrait or landscape; default: landscape, on the paper of the map's countries")
     b.add_argument("--kind", choices=["map", "web", "sheet", "atlas"], help="5.20.0: what the job builds (a print map by default; a web page, a sheet or an atlas)")
     b.add_argument("--map-type", help="5.23.0: a map type of the library (chart-symbols, coxcomb, interpolated-surface, isolines, time-bands, vector-field, "
                                       "radial-flow, network-flow, flow-tree, dasymetric); compose plans it from the entry")
@@ -7082,6 +6561,7 @@ def parser() -> argparse.ArgumentParser:
     co.add_argument("--answer")
     co.add_argument("--text")
     co.add_argument("--none", action="store_true")
+    co.add_argument("--why", choices=sorted(WHY_NOT), help="with --none: why it is not read, in the grade's words (default agent)")
     co.add_argument("--of", help="5.24.0: the cold read of a deliverable made from the map (gmap.py make KIND): a video, slides, a story output")
     bu = job_arg(sub.add_parser("build"))
     bu.add_argument("--formats", help="default by kind: svg,pdf,png for a map or a sheet, html for a page, pdf for an atlas")
@@ -7136,6 +6616,8 @@ def main(argv=None) -> int:
     a.rest = rest
     sub_ = " ".join(str(x) for x in [a.cmd, getattr(a, "op", None)] if x)
     gc.ledger_note(subcommand=sub_, **({"job": a.job} if getattr(a, "job", None) else {}))   # 5.20.0 (audit C3)
+    if a.cmd in ("sources", "data", "compose", "check"):
+        budget.arm("op", getattr(a, "src_many", None))
     try:
         if a.cmd == "rules":
             out(rules_lines(a.step))
@@ -7168,12 +6650,6 @@ def main(argv=None) -> int:
     except JobError as ex:
         print(f"gmap: {ex}", file=sys.stderr)
         return ex.code
-    except BrokenPipeError:                               # the reader closed the pipe (| head): the job record is already written
-        try:
-            sys.stdout.close()
-        except Exception:  # noqa: BLE001
-            pass
-        return gc.EXIT_OK
 
 
 if __name__ == "__main__":

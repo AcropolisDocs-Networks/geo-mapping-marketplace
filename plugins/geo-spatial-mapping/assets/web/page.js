@@ -248,7 +248,7 @@
       if (F) F.credits();
     }
     // The phone's small key: the keys of the layers on the map now, switched on and inside their zooms, as many rows as fit. A page's chapters
-    // and its reader switch layers, so it is chosen here and not when the page is built (webmap.minikey_html writes every row).
+    // and its reader switch layers, so it is chosen here and not when the page is built (webmap_key.minikey_html writes every row).
     var mk = document.querySelector(".gm-minikey");
     function miniKey() {
       if (!mk) return;
@@ -403,7 +403,7 @@
         }
         (data[def.id].features || []).forEach(function (f) {
           var v = (f.properties || {})[cfg.searchField];
-          if (v != null) index.push({ text: String(v), low: String(v).toLowerCase(), def: def, f: f });
+          if (v != null && !f.properties._pe) index.push({ text: String(v), low: String(v).toLowerCase(), def: def, f: f });
         });
       });
       if (cfg.searchNames && cfg.names && cfg.names.on && data[cfg.names.id]) {
@@ -539,6 +539,18 @@
     //      play, step, speed and loop are the frame's (frame.js); the label is the spec's playback.label (T.display), never a raw range
     var T = cfg.time;
     var trange = document.getElementById("gm-time-range"), tlabel = document.getElementById("gm-time-label");
+    // A category that is not on the map at the period shown keeps its row in the key, greyed (webmap_key.present)
+    function keyTime(i) {
+      Object.keys(T.present || {}).forEach(function (id) {
+        [].forEach.call(document.querySelectorAll('[data-key][data-of^="' + id + ':"]'), function (g) {
+          var at = T.present[id][g.getAttribute("data-of").slice(id.length + 1)], li = g.closest("li");
+          if (!at || !li) return;
+          var on = T.mode === "cumulative" ? at.length > 0 && at[0] <= i : at.indexOf(i) >= 0;
+          li.classList.toggle("gm-absent", !on);
+          if (on) li.removeAttribute("title"); else li.setAttribute("title", "Not on the map at this time");
+        });
+      });
+    }
     function setTime(i) {
       if (!T) return;
       tIndex = Math.max(0, Math.min(T.labels.length - 1, i | 0));
@@ -546,6 +558,7 @@
       if (trange) { trange.value = String(tIndex); trange.setAttribute("aria-valuetext", shown); }
       if (tlabel) tlabel.textContent = shown;
       E.setTime(tIndex, T.mode);
+      keyTime(tIndex);
       if (S && S.follow_time && !storyFollowing) {
         var k = -1;
         S.chapters.forEach(function (c, j) { if (c.time != null && c.time >= 0 && c.time <= tIndex) k = j; });
@@ -832,6 +845,32 @@
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
   }
+  // the key's swatches, decoded once before a picture is made: each row of cfg.legend carries its swatch as an SVG (webmap_key.export_legend)
+  var keyPics = {};
+  function keyShown() { return (cfg.legend || []).filter(function (b) { return !b.layer || !defById[b.layer] || E.isLayerVisible(b.layer); }); }
+  function loadKey() {
+    var jobs = [];
+    keyShown().forEach(function (b) {
+      (b.items || []).forEach(function (it) {
+        if (!it.sw || keyPics[it.sw]) return;
+        var im = keyPics[it.sw] = new Image();
+        im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(it.sw);
+        jobs.push(im.decode ? im.decode().catch(function () {}) : new Promise(function (r) { im.onload = im.onerror = r; }));
+      });
+    });
+    return Promise.all(jobs);
+  }
+  // a picture legend is drawn when the browser lets the picture be copied (a picture in the page, or from this page's own host); a picture
+  // from another server would make the canvas unreadable, so it is named instead of drawn
+  function pictureOf(href) {
+    if (!href) return null;
+    var ok = href.indexOf("data:") === 0;
+    if (!ok) { try { ok = new URL(href, location.href).origin === location.origin && location.origin !== "null"; } catch (e) { ok = false; } }
+    if (!ok) return null;
+    var all = document.querySelectorAll("img.gm-lg-img, img.gm-sw-img");
+    for (var i = 0; i < all.length; i++) { if (all[i].getAttribute("src") === href && all[i].complete && all[i].naturalWidth) return all[i]; }
+    return null;
+  }
   function exportImage(done) {
     if (!E.snapshot) {
       banner("export", "This page saves a picture through Print: choose Save as PDF there.");
@@ -840,7 +879,7 @@
     }
     var ready = document.fonts && document.fonts.load ? Promise.all([document.fonts.load("700 16px Inter"), document.fonts.load("400 12px Inter")]) : Promise.resolve();
     var plogos = F && F.creditLogos ? F.creditLogos(cfg.tokens.label) : [];          // 1.1.3: provider logos decoded before they are drawn
-    ready = Promise.all([ready].concat(plogos.map(function (l) { return l.img.decode ? l.img.decode().catch(function () {}) : Promise.resolve(); })));
+    ready = Promise.all([ready, loadKey()].concat(plogos.map(function (l) { return l.img.decode ? l.img.decode().catch(function () {}) : Promise.resolve(); })));
     ready.then(function () {
       E.snapshot(function (shot) {
         if (!shot) { banner("export", "The picture could not be made in this browser; use Print instead."); return; }
@@ -931,27 +970,17 @@
       if (lw0) g.drawImage(brandImg, bx + 4 * s, by + 4 * s, lw0, 20 * s);
       if (tw0) { g.fillStyle = tk.label; g.textBaseline = "middle"; g.fillText(bName.name, bx + 4 * s + lw0 + (lw0 ? 6 * s : 0), by + bh / 2); }
     }
-    // legend, top right (as on the print map): the blocks of the visible layers
-    var blocks = (cfg.legend || []).filter(function (b) { return !b.layer || !defById[b.layer] || E.isLayerVisible(b.layer); });
+    // the key, top right as on the sheet: the blocks of the visible layers with the page's own swatches
+    var blocks = keyShown();
     if (blocks.length) {
       var rows = [], rh = 17 * s, lw = 0, skipped = 0, bvc = 14 * s;
-      // 1.0.0: a picture legend is drawn when the browser lets the picture be copied (a picture in the page, or from this page's own host);
-      // a picture from another server would make the canvas unreadable, so it is named instead of drawn
-      function pictureOf(href) {
-        if (!href) return null;
-        var ok = href.indexOf("data:") === 0;
-        if (!ok) { try { ok = new URL(href, location.href).origin === location.origin && location.origin !== "null"; } catch (e) { ok = false; } }
-        if (!ok) return null;
-        var all = document.querySelectorAll("img.gm-lg-img, img.gm-sw-img");
-        for (var i = 0; i < all.length; i++) { if (all[i].getAttribute("src") === href && all[i].complete && all[i].naturalWidth) return all[i]; }
-        return null;
-      }
       blocks.forEach(function (b) {
         if (b.title) rows.push({ t: "title", text: b.title, h: rh });
+        if (b.same_as) { rows.push({ t: "title", text: "Same colors as " + b.same_as, h: rh, faint: true }); return; }
         if (b.kind === "ramp") rows.push({ t: "ramp", b: b, h: 2 * rh });
         else if (b.kind === "bivariate" && b.cells) {
           rows.push({ t: "biv", b: b, h: b.n * bvc + 2 * rh });
-          if (b.nodata) rows.push({ t: "item", b: { kind: "classes" }, it: { label: b.nodata_label || cfg.noDataLabel, fill: b.nodata }, h: rh });
+          if (b.nodata) rows.push({ t: "item", it: { label: b.nodata_label || cfg.noDataLabel, box: b.nodata }, h: rh, w: 19 * s });
         } else if (b.kind === "image") {
           (b.items || []).forEach(function (it) {
             var im = pictureOf(it.href);
@@ -959,11 +988,14 @@
             var k = Math.min(1, 200 * s / im.naturalWidth, 160 * s / im.naturalHeight, s);
             rows.push({ t: "img", im: im, w: im.naturalWidth * k, h: im.naturalHeight * k + 4 * s });
           });
-        } else (b.items || []).forEach(function (it) { rows.push({ t: "item", b: b, it: it, h: rh, im: b.kind === "swatches" ? pictureOf(it.href) : null }); });
+        } else (b.items || []).forEach(function (it) {
+          rows.push({ t: "item", it: it, h: Math.max(rh, (it.h || 0) * s + 3 * s), im: it.sw ? keyPics[it.sw] : pictureOf(it.href), w: (it.w || 19) * s, op: b.opacity });
+        });
       });
+      var signs = rows.reduce(function (a, r) { return r.t === "item" ? Math.max(a, r.w) : a; }, 0) + 8 * s;
       rows.forEach(function (r) {
         g.font = (r.t === "title" ? "600 " : "400 ") + 11 * s + "px Inter, sans-serif";
-        lw = Math.max(lw, r.t === "item" ? 30 * s + g.measureText(r.it.label || "").width : r.t === "ramp" ? 200 * s : r.t === "img" ? r.w :
+        lw = Math.max(lw, r.t === "item" ? signs + g.measureText(r.it.label || "").width : r.t === "ramp" ? 200 * s : r.t === "img" ? r.w :
           r.t === "biv" ? Math.max(r.b.n * bvc + 70 * s, g.measureText((r.b.x_title || "") + " \u2192").width + 30 * s) : g.measureText(r.text).width);
       });
       var lh = rows.reduce(function (a, r) { return a + r.h; }, 0) + pad * 2;
@@ -973,7 +1005,7 @@
       g.textBaseline = "middle";
       window.gmapLastExportLegend = { rows: rows.length, pictures_named: skipped };
       rows.forEach(function (r) {
-        var x = lx + pad, cy = y + rh / 2;
+        var x = lx + pad, cy = y + (r.t === "item" ? r.h : rh) / 2;
         if (r.t === "img") { g.drawImage(r.im, x, y + 2 * s, r.w, r.h - 4 * s); y += r.h; return; }
         if (r.t === "biv") {
           var n = r.b.n, gx = x + 30 * s, top = y + rh;
@@ -991,27 +1023,17 @@
         else if (r.t === "ramp") {
           var stops = r.b.stops || [], gr = g.createLinearGradient(x, 0, x + 180 * s, 0);
           stops.forEach(function (c, i) { gr.addColorStop(stops.length > 1 ? i / (stops.length - 1) : 0, c); });
-          g.globalAlpha = (r.b.opacity == null ? 1 : r.b.opacity) * (r.b.key_opacity == null ? 1 : r.b.key_opacity);
+          g.globalAlpha = r.b.opacity == null ? 1 : r.b.opacity;
           g.fillStyle = gr; g.fillRect(x, cy - 5 * s, 180 * s, 10 * s);
           g.globalAlpha = 1;
           g.font = "400 " + 10 * s + "px Inter, sans-serif"; g.fillStyle = tk.label;
           (r.b.items || []).forEach(function (it) { g.fillText(it.label, x + 180 * s * (it.pos || 0) - g.measureText(it.label).width / 2, cy + rh); });
         } else {
-          var it = r.it, kind = r.b.kind;
-          // 5.24.0 (audit PAR-05, PAR-06): the saved picture's key at the strength the page's own key shows: a no-data or see-through
-          // swatch (it.opacity) and a supporting layer's key (key_opacity); the label stays at full strength
-          var kop = r.b.key_opacity == null ? 1 : r.b.key_opacity, iop = it.opacity == null ? 1 : it.opacity;
-          g.fillStyle = it.fill || tk.label; g.strokeStyle = it.stroke || it.fill || tk.label; g.lineWidth = s;
-          g.globalAlpha = kop;
-          if (r.im) g.drawImage(r.im, x + 3 * s, cy - 8 * s, 16 * s, 16 * s);
-          else if (kind === "lines") { g.lineWidth = 3 * s; g.setLineDash(it.dash ? [6 * s, 4 * s] : []); g.beginPath(); g.moveTo(x, cy); g.lineTo(x + 22 * s, cy); g.stroke(); g.setLineDash([]); }
-          else if (kind === "points" || kind === "proportional" || kind === "categories" && it.shape) {
-            var rr = Math.max(3 * s, Math.min(9 * s, (it.size_mm || 2.5) * 1.9 * s));
-            g.beginPath(); g.arc(x + 11 * s, cy, rr, 0, 2 * Math.PI); g.globalAlpha = kop * iop; g.fill(); g.globalAlpha = kop; g.stroke();
-          } else { g.globalAlpha = kop * iop; g.fillRect(x, cy - 6 * s, 22 * s, 12 * s); g.globalAlpha = kop; g.strokeRect(x, cy - 6 * s, 22 * s, 12 * s); }
-          g.globalAlpha = 1;
+          var it = r.it, sw = it.sw ? r.w : 16 * s, sh = it.sw ? it.h * s : 16 * s;
+          if (r.im) { g.globalAlpha = it.sw || r.op == null ? 1 : r.op; g.drawImage(r.im, x, cy - sh / 2, sw, sh); g.globalAlpha = 1; }
+          else if (it.box) { g.fillStyle = it.box; g.fillRect(x, cy - 6 * s, 19 * s, 12 * s); }
           g.font = "400 " + 11 * s + "px Inter, sans-serif"; g.fillStyle = tk.label;
-          g.fillText(it.label || "", x + 30 * s, cy);
+          g.fillText(it.label || "", x + signs, cy);
         }
         y += r.h;
       });

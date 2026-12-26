@@ -36,7 +36,13 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import legend as lg  # noqa: E402
+import legend_draw as ld  # noqa: E402
 import polyhedral as ph  # noqa: E402
+import geom as gk  # noqa: E402
+import svg_draw as sd  # noqa: E402
+from display import key as mapkey  # noqa: E402
+from display import symbols  # noqa: E402
 
 DEFAULT_SOLID = "truncated-icosahedron"
 GRATICULE_DEG = 15
@@ -173,7 +179,7 @@ def _file_checks(path, plan, *, checks, size_mm=None, dpi=None) -> list[dict]:
 
 def _land(fine: bool):
     import geopandas as gpd
-    return gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / LAND_FILE["fine" if fine else "coarse"]).to_crs("EPSG:4326")
+    return gk.measure(gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / LAND_FILE["fine" if fine else "coarse"]), "EPSG:4326")
 
 
 def _points_of(layer) -> np.ndarray:
@@ -241,7 +247,6 @@ def _tf(scale: float, ox: float, oy: float):
 
 
 def _path(coords) -> str:
-    import svg_draw as sd
     c = np.asarray(coords)
     if len(c) < 2:
         return ""
@@ -267,7 +272,6 @@ def _shade(fill: str, k: float) -> tuple[str, float]:
 
 def solid_svg(net, faces_xy_land, tokens: dict, box: tuple, view, *, title: str = "") -> str:
     """C4: the solid folded up, orthographic, faces in painter's order, shaded by the angle to the light."""
-    import svg_draw as sd
     x0, y0, w, h = box
     F3, M = ph.solid_faces_3d(net, 1.0)
     light = np.array([-0.4, 0.5, 0.77])
@@ -359,6 +363,45 @@ def fold_gif(net, land_pieces: dict, tokens: dict, path: Path, *, frames: int = 
 
 
 # ---------------------------------------------------------------------------------------------------------------- the build
+def _drawn(m, pg, tf, mm: float) -> str:
+    """One piece of a feature as its mark (display/symbols.Mark), `mm` the size of a point."""
+    dash = f' stroke-dasharray="{sd.esc(m.dash)}"' if m.dash else ""
+    edge = f'stroke="{m.stroke}" stroke-width="{sd.num(m.stroke_mm)}" stroke-opacity="{sd.num(m.stroke_opacity)}"{dash}' if m.stroke and m.stroke_mm > 0 else 'stroke="none"'
+    if pg.geom_type == "Point":
+        x, y = tf(np.array([[pg.x, pg.y]]))[0]
+        if m.ring_mm:
+            return f'<path d="{sd.symbol_path(m.shape, x, y, max(mm - m.ring_mm, m.ring_mm))}" fill="none" stroke="{m.fill}" stroke-width="{sd.num(m.ring_mm)}"/>'
+        return f'<path d="{sd.symbol_path(m.shape, x, y, mm)}" fill="{m.fill}" fill-opacity="{sd.num(m.opacity)}" {edge}/>'
+    path = _geom_path(pg, tf)
+    if m.kind == "line":
+        under = m.casing and f'<path d="{path}" fill="none" stroke="{m.casing["color"]}" stroke-width="{sd.num(m.stroke_mm + m.casing["extra_mm"])}"/>'
+        return f'{under or ""}<path d="{path}" fill="none" {edge} stroke-linecap="round"/>'
+    return f'<path d="{path}" fill="{m.fill or "none"}" fill-opacity="{sd.num(m.opacity)}" {edge} fill-rule="evenodd"/>'
+
+
+def layer_on_faces(plan, l, net, tf) -> tuple[str, int, list]:
+    """A layer on the faces of the net, each feature drawn as the mark the display record gives it; how many pieces there are, and of which
+    classes."""
+    out, n, seen = [], 0, set()
+    for part, _rest in symbols.parts(plan, l):
+        marks, g = symbols.marks(plan, part), part.gdf
+        classed = part.cls is not None and len(part.cls.assigned) == len(g) and part.role != "proportional"
+        assigned = [int(x) for x in part.cls.assigned] if classed else [None] * len(g)
+        values = g[part.value_field].to_numpy(dtype="float64", na_value=np.nan) if part.role == "proportional" else None
+        scale = symbols.size_scale(plan, l) if values is not None else None
+        rows = []
+        for i in symbols.draw_order(part, np.asarray(part.cls.assigned) if classed else None, values, len(g)):
+            m, geom = marks.get(assigned[i]), g.geometry.values[i]
+            if m is None or geom is None or geom.is_empty or not symbols.seen(m) or (values is not None and not values[i] > 0):
+                continue
+            mm = symbols.sized_mm(values[i], *scale) if scale else m.size_mm
+            rows += [_drawn(m, pg, tf, mm) for _f, pg in ph.project_geom(net, geom)]
+            seen.add(assigned[i])
+        n += len(rows)
+        out.append(f'<g id="gm-layer-{sd.esc(part.id)}" class="gm-layer" data-layer="{sd.esc(part.id)}" opacity="{sd.num(float(getattr(part, "group_opacity", 1.0)))}"{symbols.ink_note(getattr(part, "flat_at", ()))}>{"".join(rows)}</g>')
+    return "".join(out), n, sorted(seen, key=str)
+
+
 def layout(net, cfg: dict, ref_ll, W: float, H: float, margin: float, title_box: tuple, legend_box: tuple, inset_box: tuple | None,
            findings: list, bottom_mm: float = 0.0) -> dict:
     """C3: turn the net (north within N degrees at the reference place, the turn that fits best), scale it to the sheet, and find room for the
@@ -449,7 +492,6 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     import map_render as mr
     import provenance
     from display import record
-    import svg_draw as sd
     import textmeasure as tm
     spec_path = Path(spec_path)
     raw = gc.load_mapspec(spec_path)
@@ -526,15 +568,9 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     tw = max(tm.width_mm(title, t_pt, 700), tm.width_mm(sub, s_pt) if sub else 0) + 2
     th = t_pt * tm.PT_MM * 1.25 + (s_pt * tm.PT_MM * 1.4 if sub else 0) + 1
     drawn = [l for l in plan.layers if getattr(l, "draw", True) and l.gdf is not None and len(l.gdf)]
-    entries = []
-    for l in drawn:
-        if l.cls is not None and l.colors:
-            entries.append((l.title, None, l.kind))
-            entries += [(lab, l.colors[i], l.kind) for i, lab in enumerate(l.cls.labels)]
-        else:
-            entries.append((l.title, l.fill or l.stroke or t["emphasis"], l.kind))
-    lw = max([tm.width_mm(str(e[0]), l_pt) + 8 for e in entries] + [30])
-    lh = (len(entries) + 1) * l_pt * tm.PT_MM * 1.6 + 2
+    blocks = [b for b in mapkey.blocks(plan) if b.get("layer") in {l.id for l in drawn}]
+    fit = lg.fit_legend(blocks, W * 0.4, H * 0.6, start_pt=l_pt)
+    lw, lh = float(fit["size"]["width"]), float(fit["size"]["height"])
     inset_on = str(((plan.spec.get("elements") or {}).get("inset") or {}).get("kind") or (raw.get("elements") or {}).get("inset", {}).get("kind") or "") == "solid"
     isz = min(W, H) * 0.28
     # 5.24.0 (audit PS-03): the standing rules say the logo is on (data/policy.yaml, lower left), and a net drew none, so a put-back
@@ -574,29 +610,10 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
             gl += ph.project_geom(net, shapely.LineString([(-180, lat), (180, lat)]))
         body.append(f'<g fill="none" stroke="{t["frame"]}" stroke-width="0.1" stroke-opacity="0.6" class="gm-graticule">'
                     + "".join(f'<path d="{_geom_path(g, tf)}"/>' for _f, g in gl) + "</g>")
-    counts = {}
+    counts, classes = {}, {}
     for l in drawn:
-        assigned = np.asarray(l.cls.assigned) if (l.cls is not None and len(l.cls.assigned) == len(l.gdf)) else None
-        out_l = [f'<g class="gm-layer" data-layer="{sd.esc(l.id)}">']
-        n_parts = 0
-        for i, geom in enumerate(l.gdf.geometry.values):
-            if geom is None or geom.is_empty:
-                continue
-            col = (t["no_data"] if assigned[i] < 0 else l.colors[assigned[i]]) if assigned is not None else (l.fill or l.stroke or t["emphasis"])
-            for _f, pg in ph.project_geom(net, geom):
-                n_parts += 1
-                if pg.geom_type == "Point":
-                    x, y = tf(np.array([[pg.x, pg.y]]))[0]
-                    r = float((l.symbol or {}).get("size") or 3.0) * 0.18
-                    out_l.append(f'<circle cx="{sd.num(x)}" cy="{sd.num(y)}" r="{sd.num(r)}" fill="{col}" stroke="{t["background"]}" stroke-width="0.2"/>')
-                elif l.kind == "line" or pg.geom_type.endswith("LineString"):
-                    out_l.append(f'<path d="{_geom_path(pg, tf)}" fill="none" stroke="{col}" stroke-width="{sd.num(max(0.2, l.stroke_w_mm))}" stroke-linecap="round"/>')
-                else:
-                    out_l.append(f'<path d="{_geom_path(pg, tf)}" fill="{col}" fill-opacity="{sd.num(l.fill_opacity)}" stroke="{l.stroke or t["frame"]}" '
-                                 f'stroke-width="{sd.num(max(0.08, l.stroke_w_mm))}" fill-rule="evenodd"/>')
-        out_l.append("</g>")
-        counts[l.id] = n_parts
-        body += out_l
+        got, counts[l.id], classes[l.id] = layer_on_faces(plan, l, net, tf)
+        body.append(got)
     body.append(f'<g fill="none" stroke="{t["frame"]}" stroke-width="0.25" stroke-linejoin="round" class="gm-faces">'
                 + "".join(f'<path d="{_path(tf(net.polys[f]))}Z"/>' for f in net.order) + "</g></g>")
     # furniture. 5.24.0 (audit PS-03): `elements.title.on` and `elements.legend.on` mean on a net what they mean on a print map (the net
@@ -608,24 +625,9 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     if title_on:
         body.append('<g class="gm-title">' + sd.text(tx, ty + t_pt * tm.PT_MM, title, t_pt, t["label"], weight=700)
                     + (sd.text(tx, ty + t_pt * tm.PT_MM * 1.25 + s_pt * tm.PT_MM * 1.1, sub, s_pt, t["label"]) if sub else "") + "</g>")
-    lx, ly, lw_, lh_ = lay["legend"]
-    leg = ['<g class="gm-legend">' + sd.rect(lx, ly, lw_, lh_, fill=t["legend_bg"], stroke=t["legend_frame"], sw=0.2)]
-    yy = ly + l_pt * tm.PT_MM * 1.4
-    for lab, col, kind in entries:
-        if col is None:
-            leg.append(sd.text(lx + 2, yy, str(lab), l_pt, t["label"], weight=600))
-        else:
-            if kind == "point":
-                leg.append(f'<circle cx="{sd.num(lx + 3.5)}" cy="{sd.num(yy - 1)}" r="1.2" fill="{col}"/>')
-            elif kind == "line":
-                leg.append(f'<path d="M{sd.num(lx + 2)} {sd.num(yy - 1)}L{sd.num(lx + 5.5)} {sd.num(yy - 1)}" stroke="{col}" stroke-width="0.6"/>')
-            else:
-                leg.append(sd.rect(lx + 2, yy - 2.6, 3.5, 2.6, fill=col, stroke=t["frame"], sw=0.1))
-            leg.append(sd.text(lx + 7, yy, str(lab), l_pt, t["label"]))
-        yy += l_pt * tm.PT_MM * 1.6
-    leg.append("</g>")
+    lx, ly, _lw, _lh = lay["legend"]
     if legend_on:
-        body += leg
+        body.append(ld.draw_legend(blocks, fit, lx, ly, t))
     if inset_on:
         if lay["inset"]:
             view = ph.view_matrix(ref_ll[0], ref_ll[1], R)
@@ -664,7 +666,7 @@ def build(spec_path, out_dir, formats=None, *, brand=None, template=None, mode=N
     plan.findings = [f for f in plan.findings if f.get("id") not in NET_NOT_THE_MAPS]      # the plan's lon/lat is this road's, not the map's
     net_report = {"polyhedral": report, "overlays": {**({"title": {"rect_mm": list(lay["title"])}} if title_on else {}),
                                                      **({"legend": {"rect_mm": list(lay["legend"])}} if legend_on else {})},
-                  "notes": [note]}
+                  "drawn_classes": classes, **({"key": mapkey.rows(blocks)} if legend_on else {}), "notes": [note]}
     rendered = mr.Rendered(svg=svg, report=net_report, findings=findings, filename_stem=stem, title=title, alt_text=alt)
     lint_fs, story_measures = lint_run.plan_checks(plan, rendered, checks=checks, draft=draft, recs=recs, out_dir=out_dir)
     for fam, why in NET_SKIPPED.items():

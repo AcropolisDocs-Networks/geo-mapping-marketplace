@@ -17,6 +17,15 @@
     var E = { name: "leaflet", snapshot: null };
 
     E.start = function (ready) {
+      // Leaflet draws a dot at a whole number of pixels, so a small one was up to a third larger than its key: here at its own radius
+      var cp = L.Canvas && L.Canvas.prototype, round = cp && cp._updateCircle;
+      if (round && cp._fillStroke) cp._updateCircle = function (dot) {
+        if (dot._radiusY) { round.call(this, dot); return; }
+        if (!this._drawing || dot._empty()) return;
+        var c = this._ctx;
+        c.beginPath(); c.arc(dot._point.x, dot._point.y, Math.max(dot._radius, 0.3), 0, 2 * Math.PI, false);
+        this._fillStroke(c, dot);
+      };
       map = L.map("gm-map", {
         minZoom: cfg.minZoom, maxZoom: cfg.maxZoom, zoomControl: false, attributionControl: false,
         maxBounds: cfg.maxBounds, maxBoundsViscosity: 0.8, preferCanvas: true,
@@ -108,7 +117,10 @@
         var st = {};
         for (var k in b.style) { if (Object.prototype.hasOwnProperty.call(b.style, k)) st[k] = b.style[k]; }
         st.className = "gm-bundled";
-        L.geoJSON(data[b.id], { interactive: false, pane: "gm-bundled", renderer: bundledRenderer, style: function () { return st; } }).addTo(bundled);
+        // an area with a cut edge (_pc) is filled only; its own outline follows it as a line (_pe)
+        var fillOnly = Object.assign({}, st, { stroke: false }), lineOnly = Object.assign({}, st, { fill: false });
+        L.geoJSON(data[b.id], { interactive: false, pane: "gm-bundled", renderer: bundledRenderer,
+          style: function (f) { var p = f.properties || {}; return p._pc ? fillOnly : p._pe ? lineOnly : st; } }).addTo(bundled);
       });
       bundled.addTo(map);
       // past the zoom where the generalized background holds its shape, it is faded so it is not read as a position reference
@@ -210,24 +222,36 @@
       if (chHl && chHl.layer === def.id) return String(p._hc || "").indexOf(chHl.key) >= 0 ? 1 : 0;
       return p._hl;
     }
+    // an area's edge is thinner while its areas are small on the screen: `edge0` is its width at zoom 0, `weight` its full width, `edgeMin`
+    // what an outline keeps
+    function edgeWidth(s, z) { return s.edge0 ? Math.min(s.weight, Math.max(s.edgeMin || 0, s.edge0 * Math.pow(2, z))) : s.weight; }
     function styleFor(def, f) {
       var s = def.style, p = (f && f.properties) || {}, k = factor[def.id] == null ? 1 : factor[def.id];
       var hs = 1, hv = hlState(def, p);                                 // 0.23.0: the print's highlight: the rest faded, the subset larger
       if (s.highlight && hv === 0) k *= s.highlight.rest;
       if (s.highlight && hv === 1) hs = s.highlight.size;
       var op = (s.opacity == null ? 1 : s.opacity) * k;
-      // 5.24.0 (audit PAR-06): a no-data area recedes as on print: the feature carries its own strength (`_o`)
-      if (def.kind === "polygon" && p._pe) return { fill: false, color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
-      if (def.kind === "polygon" && p._pc) return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o), stroke: false };
-      if (def.kind === "polygon") return { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o), color: s.stroke, weight: s.weight * hs, opacity: op, stroke: s.weight > 0 };
+      var ink = (s.highlight && hv === 0 && p._cr) || p._c;             // a point held back is solid in a colour of its own
+      var edge = s.edgeInFill && ink ? ink : s.stroke;                  // each class's edge in its own colour
+      if (def.kind === "polygon") {
+        // a class drawn weaker than the layer (no data, a receding class) carries its own strength (`_o`); where a highlight keeps the rest
+        // as it is, the highlighted areas take an edge of their own
+        var own = hv === 1 && s.highlight && s.highlight.edge, w = own ? own.weight : edgeWidth(s, map.getZoom());
+        var line = { color: own ? own.color : edge, weight: w, opacity: op, stroke: w > 0, dashArray: s.dash || null };
+        if (p._pe) { line.fill = false; return line; }
+        var fill = { fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k * (p._o == null ? 1 : p._o) };
+        if (p._pc) { fill.stroke = false; return fill; }
+        line.fillColor = fill.fillColor; line.fillOpacity = fill.fillOpacity;
+        return line;
+      }
       if (def.kind === "line") {
         var heavy = def.contour && p._i === 1;                          // index contours heavier and darker
         // 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
         return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : (p._w || s.weight)) * hs, opacity: op,
-                 dashArray: s.dash || null, lineCap: "round" };
+                 dashArray: p._d || s.dash || null, lineCap: "round" };
       }
       // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
-      return { radius: (p._r || s.radius) * hs, fillColor: p._c || s.fill, fillOpacity: s.fillOpacity * k, color: s.stroke, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), opacity: op };
+      return { radius: (p._r || s.radius) * hs, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), stroke: s.pointWeight !== 0, opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone
@@ -252,26 +276,29 @@
     function casingFor(def, f) {                        // 0.22.0: the print's casing under a data line, a wider line in the land colour
       var c = def.style.casing, k = factor[def.id] == null ? 1 : factor[def.id], p = (f && f.properties) || {};
       var w = p._w ? c.weight + p._w - def.style.weight : c.weight;       // 5.20.0: as much wider than a graduated line as it is than the plain one
+      if (def.style.highlight && hlState(def, p) === 0) k = 0;            // what a highlight holds back has no casing
       return { color: c.color, weight: w, opacity: c.opacity * k, lineCap: "round", lineJoin: "round", interactive: false };
     }
     // 5.20.0 (run day 2, item 4): a point's shape as the print draws it (summits as triangles): squares, triangles, diamonds and crosses are
     // small SVG markers of the dot's size, fill and outline; circles stay canvas dots
-    function shapePath(shape, r) {
-      var a = r.toFixed(2), h = (r * 0.5).toFixed(2), t = (r * 0.35).toFixed(2);
-      if (shape === "square") return "M-" + a + ",-" + a + "H" + a + "V" + a + "H-" + a + "Z";
-      if (shape === "triangle") { var b = (r * 1.15).toFixed(2), y = (r * 0.66).toFixed(2); return "M0,-" + b + "L" + b + "," + y + "H-" + b + "Z"; }
-      if (shape === "diamond") { var d = (r * 1.25).toFixed(2); return "M0,-" + d + "L" + d + ",0L0," + d + "L-" + d + ",0Z"; }
-      if (shape === "cross") return "M-" + t + ",-" + a + "H" + t + "V-" + t + "H" + a + "V" + t + "H" + t + "V" + a + "H-" + t + "V" + t + "H-" + a + "V-" + t + "H-" + t + "Z";
-      return null;
+    function shapePath(shape, r) {                                      // the sheet's own corners, given for a radius of 10
+      var c = (cfg.shapes || {})[shape];
+      return c ? "M" + c.map(function (q) { return (q[0] * r / 10).toFixed(2) + "," + (q[1] * r / 10).toFixed(2); }).join("L") + "Z" : null;
     }
-    function shapeMarker(def, f, ll, o, pane) {
+    // a point drawn as a small picture takes a new style (a chapter's highlight, the opacity slider) by drawing its picture again
+    function iconMarker(ll, pane, icon, o) {
+      var m = L.marker(ll, { pane: pane, icon: icon(o), keyboard: false });
+      m.setStyle = function (n) { m.setIcon(icon(n)); m.setZIndexOffset(0); return m; };
+      m.bringToFront = function () { m.setZIndexOffset(1000); return m; };
+      return m;
+    }
+    function shapeIcon(f, o) {
       var path = shapePath(f.properties._s, o.radius || 4);
-      if (!path) return null;
       var w = Math.ceil(2 * (o.radius || 4) * 1.4 + 2 * (o.weight || 1) + 2), c = w / 2;
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-' + c + ' -' + c + ' ' + w + ' ' + w + '">' +
         '<path d="' + path + '" fill="' + o.fillColor + '" fill-opacity="' + (o.fillOpacity == null ? cfg.pointOpacity : o.fillOpacity) + '" stroke="' + o.color +
-        '" stroke-width="' + (o.weight || 1) + '" stroke-linejoin="round"/></svg>';
-      return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-shape-icon", html: svg, iconSize: [w, w], iconAnchor: [c, c] }), keyboard: false });
+        '" stroke-width="' + (o.weight || 0) + '" stroke-opacity="' + (o.opacity == null ? 1 : o.opacity) + '" stroke-linejoin="round"/></svg>';
+      return L.divIcon({ className: "gm-shape-icon", html: svg, iconSize: [w, w], iconAnchor: [c, c] });
     }
     // ---- 5.20.0 (run day 1, item 3; decided 2026-12-01): a point layer past 300 points is clustered on a Leaflet page as on MapLibre
     // (Leaflet.markercluster 2.0.0): numbered circles in the colour of most of their points' class, so the classes still read before the
@@ -389,16 +416,15 @@
                                   keyboard: false });
           }
           var rot = f.properties && f.properties._rot;
-          if (def.style.pointer && rot != null && cfg.pointer) {
-            // 1.14.0: the direction of travel, as on paper: the print pointer turned to the heading (north is up here)
-            var d = Math.max(12, 2 * (o.radius || 4)), s = d / 20, w = Math.ceil(d * 2.1);
+          if (def.style.pointer && rot != null && cfg.pointer) return iconMarker(ll, pane, function (o) {
+            // the direction of travel, as on paper: the print pointer turned to the heading (north is up here)
+            var d = 2 * (o.radius || 4), s = d / 20, w = Math.ceil(d * 2.1);
             var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + w + '" viewBox="-21 -21 42 42">' +
               '<path d="' + cfg.pointer + '" transform="rotate(' + rot + ') scale(' + (20 * s / d) + ')" fill="' + o.fillColor + '" fill-opacity="' +
               (o.fillOpacity == null ? cfg.pointOpacity : o.fillOpacity) + '" stroke="' + o.color + '" stroke-width="' + Math.max(1, (o.weight || 1) / s) + '" stroke-linejoin="round"/></svg>';
-            return L.marker(ll, { pane: pane, icon: L.divIcon({ className: "gm-ptr", html: svg, iconSize: [w, w], iconAnchor: [w / 2, w / 2] }),
-                                  keyboard: false });
-          }
-          if (f.properties && f.properties._s) { var sm = shapeMarker(def, f, ll, o, pane); if (sm) return sm; }
+            return L.divIcon({ className: "gm-ptr", html: svg, iconSize: [w, w], iconAnchor: [w / 2, w / 2] });
+          }, o);
+          if (f.properties && (cfg.shapes || {})[f.properties._s]) return iconMarker(ll, pane, function (o) { return shapeIcon(f, o); }, o);
           return L.circleMarker(ll, o);
         }
       };
@@ -423,6 +449,13 @@
         L.popup({ maxWidth: 280 }).setLatLng(e.latlng).setContent(ctx.popupContent(def, e.layer.feature.properties || {})).openOn(map);
       });
       layers[def.id] = g;
+      if (def.style.edge0) {
+        var edgeNow = edgeWidth(def.style, map.getZoom());
+        map.on("zoomend", function () {
+          var w = edgeWidth(def.style, map.getZoom());
+          if (w !== edgeNow) { edgeNow = w; g.setStyle(function (f) { return styleFor(def, f); }); }
+        });
+      }
       if (def.style.zoomTiers) map.on("zoomend", function () { g.clearLayers(); g.addData(data[def.id]); });     // 5.23.0: the densities by zoom
       var mcg = clusterOf(def, g);
       if (def.visible) (mcg || g).addTo(map);
@@ -515,7 +548,7 @@
         if (!g) return;
         g.eachLayer(function (lyr) {
           var v = (lyr.feature && lyr.feature.properties || {})[fl.field];
-          if (v == null || v === "") return;
+          if (v == null || v === "" || lyr.feature.properties._pe) return;      // an area's outline is no second area
           if (lyr.getLatLng) {
             lyr.bindTooltip(String(v), { permanent: true, direction: "right", offset: [4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
           } else if (lyr.getBounds) {

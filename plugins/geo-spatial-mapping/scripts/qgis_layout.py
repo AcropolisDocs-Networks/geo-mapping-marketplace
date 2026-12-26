@@ -35,6 +35,8 @@ sys.path.insert(0, str(HERE))
 import numpy as np  # noqa: E402
 
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
+import limits  # noqa: E402
 
 PT = 25.4 / 72
 BUILD_SCRIPT = HERE / "qgis_build_layout.py"
@@ -300,6 +302,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
     import layout as lo
     import map_plan as mp
     import map_render as mr
+    from display import order, symbols
     import scalebar as sbm
     from label_engine import Rect
 
@@ -356,7 +359,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
             continue
         gdf = l.gdf
         if gdf.crs is not None and CRS.from_user_input(gdf.crs) != crs_obj:
-            gdf = gdf.to_crs(crs_obj)
+            gdf = gk.measure(gdf, crs_obj)
         n = len(gdf)
         cols = {}
         if l.cls is not None and len(np.asarray(l.cls.assigned)) == n:
@@ -378,8 +381,8 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
                    "fill": l.fill, "stroke": l.stroke, "stroke_w_mm": round(float(l.stroke_w_mm), 4), "opacity": float(l.fill_opacity),
                    "shape": str(l.symbol.get("shape") or "circle"), "size_mm": round(float(l.symbol.get("size", 3)) * mp.PT_MM, 4)}
         if l.cls is not None and "_cls" in cols:
-            shapes = l.class_shapes or [L["shape"]] * len(l.colors)
-            L["classes"] = [{"label": lab, "color": col, "shape": shp} for lab, col, shp in zip(l.cls.labels, l.colors, shapes, strict=True)]
+            marks = symbols.marks(plan, l)
+            L["classes"] = [{"label": lab, "color": marks[ci].color, "shape": marks[ci].shape or L["shape"]} for ci, lab in enumerate(l.cls.labels)]
             if int((np.asarray(l.cls.assigned) < 0).sum()):
                 L["nodata"] = {"label": mr.lg.NO_DATA_LABEL, "color": t["no_data"], "shape": L["shape"]}      # 5.24.0 (audit PAR-20): the legend's own label
             L["fill"] = None
@@ -388,7 +391,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
             vals = vals[np.isfinite(vals) & (vals > 0)]
             if len(vals):
                 dmax = float(l.symbol.get("max_size", 14)) * mp.PT_MM
-                L["size_expr"] = f'max({mr.MIN_SYMBOL_MM}, {dmax:.4f} * sqrt("{vf}" / {float(vals.max()):.6g}))'
+                L["size_expr"] = f'max({limits.get("sized_symbol_min_mm")}, {dmax:.4f} * sqrt("{vf}" / {float(vals.max()):.6g}))'
         if lb and lb.get("field") in cols:
             L["label"] = {"field": lb["field"], "size_pt": float(lb.get("size", fonts["label"]))}
         layers_json.append(L)
@@ -418,7 +421,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
         if gdf is None or not len(gdf):
             continue
         if gdf.crs is not None and CRS.from_user_input(gdf.crs) != crs_obj:
-            gdf = gdf.to_crs(crs_obj)
+            gdf = gk.measure(gdf, crs_obj)
         slim = gpd.GeoDataFrame({"geometry": list(gdf.geometry.values)}, crs=gdf.crs if gdf.crs is not None else crs_obj)
         slim = slim[((~slim.geometry.is_empty) & slim.geometry.notna()).to_numpy()]
         if not len(slim):
@@ -451,14 +454,15 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
 
     # ---- overlays go to the least-covered corners (the same occupancy test the SVG path uses); when the legend would cover data, the data
     #      is fitted with a strip kept free beside it, as the SVG path does
-    legend_ids = [l.id for l in plan.layers if l.role not in ("context", "labels", "contour") and l.kind != "raster" and (l.spec.get("legend") or {}).get("include", True) is not False
-                  and (l.cls is not None or l.role == "proportional")]
-    # 1.0.0 (TODO M15, M16): a bivariate layer's key is its n x n grid (QGIS shapes and labels), not QGIS's list of nine rules
-    biv = next((l for l in plan.layers if l.id in legend_ids and (l.legend_block or {}).get("kind") == "bivariate" and (l.legend_block or {}).get("cells")), None)
-    if biv is not None:
-        legend_ids = [i for i in legend_ids if i != biv.id]
+    # the layers of the map's key (display.key), in its order; QGIS draws each layer's rows from the layer's own style. A layer of two values
+    # is keyed by its grid (QGIS shapes and labels), not by QGIS's list of its rules, and a picture's key is not QGIS's to draw
+    from display import key as mapkey
+    vector = {l.id for l in plan.layers if l.kind != "raster"}
+    key_ = [b for b in mapkey.blocks(plan) if b.get("layer") in vector]
+    biv = next((b for b in key_ if b.get("kind") == "bivariate" and b.get("cells")), None)
+    legend_ids = list(dict.fromkeys(b["layer"] for b in key_ if b is not biv))
     BV_CELL = 6.0
-    bv_wh = ((int(biv.legend_block["n"]) * BV_CELL + 24.0), (int(biv.legend_block["n"]) * BV_CELL + 16.0)) if biv is not None else (0.0, 0.0)
+    bv_wh = ((int(biv["n"]) * BV_CELL + 24.0), (int(biv["n"]) * BV_CELL + 16.0)) if biv is not None else (0.0, 0.0)
     lmax = tpl["legend_max"]
     na_size = max(9.0, min(map_rect.w, map_rect.h) * 0.075)
     leg_wh = (min(lmax["w"], map_rect.w * 0.3), min(lmax["h"], map_rect.h * 0.85))
@@ -514,10 +518,10 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
                               "label_pt": float(fonts["legend"]), "covered": round(float(cov), 4)}
     if "bivariate_key" in placed:
         c, r, cov = placed["bivariate_key"]
-        b = biv.legend_block
+        b = biv
         n = int(b["n"])
         xt, yt = list((b.get("x") or {}).get("ticks") or []), list((b.get("y") or {}).get("ticks") or [])
-        overlays["bivariate_key"] = {"layer": biv.id, "n": n, "cell": BV_CELL, "x": round(r.x0, 3), "y": round(r.y0, 3), "w": round(r.w, 3), "h": round(r.h, 3),
+        overlays["bivariate_key"] = {"layer": biv["layer"], "n": n, "cell": BV_CELL, "x": round(r.x0, 3), "y": round(r.y0, 3), "w": round(r.w, 3), "h": round(r.h, 3),
                                      "cells": [[c_["fill"] for c_ in row] for row in b["cells"]], "x_title": (b.get("x") or {}).get("title") or "",
                                      "y_title": (b.get("y") or {}).get("title") or "", "x_ticks": [xt[0], xt[-1]] if xt else ["", ""],
                                      "y_ticks": [yt[0], yt[-1]] if yt else ["", ""], "title": b.get("title") or "", "label_pt": float(fonts["legend"]),
@@ -624,7 +628,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
                    "map_background": t["water"] if plan.basemap else t["background"]},
         "neatline": bool(on("neatline")),
         # bottom to top: the ground, then the layers in the SVG path's drawing order (pictures, context, contours, data)
-        "draw_order": [g["id"] for g in ground] + [l.id for l in mp.draw_order(plan.layers) if l.id in {L["id"] for L in layers_json} | {p_["id"] for p_ in pictures}],
+        "draw_order": [g["id"] for g in ground] + [l.id for l in order.drawn(plan.layers) if l.id in {L["id"] for L in layers_json} | {p_["id"] for p_ in pictures}],
         "layers": layers_json, "ground": ground, "pictures": pictures, "placed_labels": placed_labels,
         "title": ttl, "footer": footer, "overlays": overlays, "notes": notes,
     }

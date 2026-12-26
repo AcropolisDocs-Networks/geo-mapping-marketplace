@@ -163,7 +163,7 @@ def edge_labels(res, fmt, field: str | None = None, fmt_given: bool = False) -> 
 
 
 def style(plan, l) -> None:
-    """Classify both axes, build the combined classes and the grid's colours, the legend block and the notes. Called from map_plan.style_layer."""
+    """Classify both axes, build the combined classes and the grid's colours, the legend block and the notes. Called from display.layer_style."""
     import legend as lg
     import map_plan as mp
     import patterns as pt

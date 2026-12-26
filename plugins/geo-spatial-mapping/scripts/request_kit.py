@@ -523,12 +523,6 @@ def _bounds(features: list[dict]):
     return [min(xs), min(ys), max(xs), max(ys)] if xs else None
 
 
-class _Box:
-    def __init__(self, b):
-        self.total_bounds = b
-        self.empty = b is None
-
-
 def _safe_member(name: str) -> bool:
     if not name or name.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", name) or "\\" in name or "\x00" in name:
         return False
@@ -662,7 +656,7 @@ def verify(folder, *, kit_request_path: str | None = None, explain: str | None =
         if extra:
             fs.append(finding("MAP-SVC-003", "WARN", "fields in the data that were not requested: " + ", ".join(extra[:6])))
     b = _bounds(feats)
-    cc = sq.crs_check(_Box(b), declared) if b else {"ok": True, "checked": False}
+    cc = sq.box_check(b, declared) if b else {"ok": True, "checked": False}
     stats["bbox"], stats["crs_check"] = b, cc
     if cc.get("ok") is False:
         fs.append(finding("MAP-SVC-007", "BLOCK", cc.get("reason") or "coordinates do not fall where the layer says", b))

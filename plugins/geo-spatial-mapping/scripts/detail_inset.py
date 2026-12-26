@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 
 import layout as lo
+import geom as gk
 
 WIDTH_MM = 70.0
 ASPECT = 0.75                      # height to width
@@ -36,12 +37,10 @@ class DetailError(ValueError):
 
 def window(plan, cfg: dict) -> tuple:
     """The detail's window in the map's display coordinates. Raises DetailError when the place cannot be found."""
-    import numpy as np
-    from pyproj import Transformer
     full = tuple(float(v) for v in plan.extent)
     if cfg.get("bbox"):
         w, s, e, n = (float(v) for v in cfg["bbox"])
-        tr = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True)
+        tr = gk.transformer("EPSG:4326", plan.crs)
         xs, ys = tr.transform([w, e, w, e], [s, s, n, n])
         box = (min(xs), min(ys), max(xs), max(ys))
         pad = 0.0
@@ -58,16 +57,17 @@ def window(plan, cfg: dict) -> tuple:
                 g = g[g[k].astype(str) == str(v)]
             if not len(g):
                 raise DetailError(f"elements.detail: nothing in layer '{l.id}' matches {cfg.get('where')}")
-            box = tuple(float(v) for v in g.total_bounds)
+            box = gk.box_of(g)
         elif cfg.get("subject"):
             import story_lint
             subj, singled = story_lint.subject(plan)
             if not singled:
                 raise DetailError("elements.detail: subject: true needs a map whose message singles something out (a layer it names, or a highlight)")
-            bs = np.array([(l.gdf if m is None else l.gdf[m]).total_bounds for l, m in subj])
-            box = (float(bs[:, 0].min()), float(bs[:, 1].min()), float(bs[:, 2].max()), float(bs[:, 3].max()))
+            box = gk.box_of([g for l, m in subj for g in (l.gdf if m is None else l.gdf[m]).geometry])
         else:
             raise DetailError("elements.detail needs layer (with where), bbox: [w, s, e, n] or subject: true")
+    if box is None:
+        raise DetailError("elements.detail: what it is to show has no place on this map's projection")
     x0, y0, x1, y1 = box
     least = MIN_SHARE * max(full[2] - full[0], full[3] - full[1])
     if max(x1 - x0, y1 - y0) < least:
@@ -93,14 +93,13 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
 def sub_spec(plan, cfg: dict, legend_w: float | None = None):
     """(the edit that makes the detail's own MapSpec from the map's, its width in mm, its height in mm). 5.20.0: split from for_map, so
     basemap_render prepares the inset's tile ground for the same window and width the inset is drawn at."""
-    from pyproj import Transformer
     box = window(plan, cfg)
     if str(cfg.get("width") or "") == "legend" and legend_w:
         w_mm = min(max(float(legend_w), 30.0), 140.0)
     else:
         w_mm = min(max(float(cfg.get("w_mm") or WIDTH_MM), 40.0), 140.0)
     h_mm = round(w_mm * float(cfg.get("aspect") or ASPECT), 2)
-    tr = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
+    tr = gk.transformer(plan.crs, "EPSG:4326")
     lon, lat = tr.transform([box[0], box[2], box[0], box[2]], [box[1], box[1], box[3], box[3]])
     wgs = [min(lon), min(lat), max(lon), max(lat)]
     base = copy.deepcopy(plan.spec)
@@ -155,7 +154,6 @@ def tile_window(spec_path, *, legend_w: float | None = None) -> dict:
     import map_plan as mp
     import gmap_common as gc
     from pathlib import Path
-    from pyproj import Transformer
     spec0 = gc.load_mapspec(Path(spec_path))
     cfg = ((spec0.get("elements") or {}).get("detail") or {})
     bm = cfg.get("basemap") if isinstance(cfg, dict) else None
@@ -180,7 +178,7 @@ def tile_window(spec_path, *, legend_w: float | None = None) -> dict:
         win = mp.box_to_crs(win, sub.crs, "EPSG:3857")
         if win is None:
             raise DetailError(f"the detail's window in {sub.crs} has no Web Mercator image")
-    t = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
+    t = gk.transformer("EPSG:3857", "EPSG:4326")
     lo_, la_ = t.transform([win[0], win[2]], [win[1], win[3]])
     pw = bm.get("print_width_mm")
     width = max(10.0, min(float(pw), w_mm)) if pw else w_mm

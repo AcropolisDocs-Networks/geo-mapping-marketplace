@@ -18,6 +18,7 @@ import heapq
 import math
 
 import numpy as np
+import geom as gk
 
 WGS84 = "EPSG:4326"
 TERMINALS = {"OCEAN": "ocean", "CLOSED BASIN": "closed basin", "CANADA": "border (Canada)", "MEXICO": "border (Mexico)"}
@@ -88,7 +89,7 @@ def depressions(dem_path: str, area_wgs84, min_depth_m: float = 0.05, min_area_m
     from scipy import ndimage
     from shapely.geometry import shape
     with rasterio.open(dem_path) as src:
-        area = gpd.GeoSeries([area_wgs84], crs=WGS84).to_crs(src.crs).iloc[0]
+        area = gk.on_sheet(area_wgs84, src.crs, measured=True)
         win = from_bounds(*area.bounds, transform=src.transform).round_offsets().round_lengths()
         win = win.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
         if win.width * win.height > MAX_DEPRESSION_CELLS:
@@ -188,8 +189,7 @@ def sample_along(gdf, raster: str, spacing_m: float, measure_crs: str):
     """Points every spacing_m along each line (in the measure CRS), with line (row), dist_m and value (the raster's band 1)."""
     import geopandas as gpd
     import rasterio
-    from pyproj import Transformer
-    g = gdf.to_crs(measure_crs)
+    g = gk.measure(gdf, measure_crs)
     pts, rows = [], []
     for i, geom in enumerate(g.geometry):
         if geom is None or geom.is_empty:
@@ -209,7 +209,7 @@ def sample_along(gdf, raster: str, spacing_m: float, measure_crs: str):
     with rasterio.open(raster) as src:
         xs, ys = np.array([p.x for p in pts]), np.array([p.y for p in pts])
         if src.crs is not None and not _same_crs(src.crs, measure_crs):
-            xs, ys = Transformer.from_crs(measure_crs, src.crs, always_xy=True).transform(xs, ys)
+            xs, ys = gk.transformer(measure_crs, src.crs).transform(xs, ys)
         vals = np.array([v[0] for v in src.sample(zip(xs, ys))], dtype="float64")
         if src.nodata is not None:
             vals[vals == src.nodata] = np.nan
@@ -232,7 +232,7 @@ def _ocean_union(box):
     import shapely
     p = gc.plugin_root() / "assets" / "basemaps" / "ne_10m_ocean.parquet"
     oc = gpd.read_parquet(p)
-    oc = oc.to_crs(WGS84) if oc.crs is not None and not oc.crs.equals(WGS84) else oc
+    oc = gk.lonlat(oc)
     return shapely.union_all(shapely.clip_by_rect(oc.geometry.values, *box))
 
 
@@ -245,7 +245,7 @@ def sea_route(points_lonlat: list[tuple[float, float]], cell_deg: float | None =
         raise WaterOpError("sea_route needs at least two points")
     xs = [p[0] for p in points_lonlat]
     ys = [p[1] for p in points_lonlat]
-    box = (max(-180.0, min(xs) - margin_deg), max(-85.0, min(ys) - margin_deg), min(180.0, max(xs) + margin_deg), min(85.0, max(ys) + margin_deg))
+    box = gk.held((min(xs) - margin_deg, min(ys) - margin_deg, max(xs) + margin_deg, max(ys) + margin_deg), 85.0)
     span = max(box[2] - box[0], box[3] - box[1])
     cell = float(cell_deg) if cell_deg else max(0.02, span / 360.0)
     nx, ny = int(math.ceil((box[2] - box[0]) / cell)) + 1, int(math.ceil((box[3] - box[1]) / cell)) + 1

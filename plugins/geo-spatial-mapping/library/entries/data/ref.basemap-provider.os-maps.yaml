@@ -1,6 +1,6 @@
 id: ref.basemap-provider.os-maps
 type: basemap-provider
-rev: 5
+rev: 6
 status: active
 title: Ordnance Survey Maps API (OS Data Hub, Great Britain)
 summary: Ordnance Survey basemaps for Great Britain (Light, Road, Outdoor) from the OS Data Hub Maps API; a free OS Data Hub account and a project key are
@@ -31,6 +31,9 @@ use_when:
 avoid_when:
 - 'The map is outside Great Britain: OS covers England, Scotland and Wales; Northern Ireland is mapped by OSNI.'
 - 'Plan limits and print terms matter: a printed or static map needs your answer that your OS Data Hub plan''s terms allow it (licence_acknowledge, once).'
+capability:
+  coverage: country:GB
+  latitudes: [49.8, 60.9]
 delivery:
   mode: fetch
   requires_credential:
@@ -105,6 +108,9 @@ maintenance:
     note: 'Browser class allowed and print by acknowledgment (5.25.8, the 100 Item Map Build audit, item 16): OS Data Hub keys are used in web pages
       (OS''s own examples), so a key the owner has restricted serves pages; a printed or static map is drawn once the person answers that their plan''s
       terms allow it (license.acknowledgment), and stays refused without that answer.'
+  - rev: 6
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Great Britain.'
 url_template: https://api.os.uk/maps/raster/v1/zxy/{style}/{z}/{x}/{y}.png?key={key}
 provider:
   attribution_html: Contains OS data © Crown copyright and database rights

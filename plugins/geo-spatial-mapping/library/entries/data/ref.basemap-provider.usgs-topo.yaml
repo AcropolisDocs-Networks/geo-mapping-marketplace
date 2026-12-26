@@ -1,6 +1,6 @@
 id: ref.basemap-provider.usgs-topo
 type: basemap-provider
-rev: 5
+rev: 6
 status: active
 title: USGS National Map topographic tiles
 summary: Topographic and imagery tiles from the USGS National Map, for US terrain context.
@@ -32,6 +32,9 @@ avoid_when:
 - 'A map outside the United States: the service covers US territory only.'
 - 'Bulk tile download or offline caching of large areas: the service is a public map server, not a tile archive; use a few tiles for a print or the person''s
   own MBTiles.'
+capability:
+  coverage: country:US,PR,VI,GU,AS,MP
+  buffer_deg: 0.3
 delivery:
   mode: fetch
 source:
@@ -69,6 +72,9 @@ maintenance:
     note: 'provider.getmap (5.25.2, run 15, i044.8): the no-bulk tile cap (6 tiles) held a print of a Phoenix valley hop to zoom 10, about 41 dpi on paper;
       the same map is now asked of the service''s own WMS (USGSTopo MapServer WMSServer, layer 0, EPSG:3857) as one picture at the paper''s size. When that
       request fails the capped tiles are still drawn, with a warning.'
+  - rev: 6
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the United States and its territories.'
   check:
     kind: http_get
     url: https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/0/0/0

@@ -40,6 +40,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 CHUNK_MB = 16
 CALL_BUDGET_S = 140.0
@@ -306,7 +307,7 @@ def open_buildings_read(paths: list[Path], bbox, out: Path, *, min_confidence: f
 # ------------------------------------------------------------------------------------------------------------------ Microsoft footprints
 def quadkey(lon: float, lat: float, zoom: int) -> str:
     """The Bing Maps quadkey of the web-mercator tile holding (lon, lat) at ZOOM."""
-    lat = max(-85.05112878, min(85.05112878, float(lat)))
+    lat = gk.clamp_lat(lat)
     n = 1 << zoom
     x = min(n - 1, max(0, int((float(lon) + 180.0) / 360.0 * n)))
     s = math.sin(math.radians(lat))

@@ -1,6 +1,6 @@
 id: ref.terrain.us.dem.3dep-1m
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: 'USGS 3DEP 1 m elevation tiles (staged products of The National Map)'
 summary: 'The 1 m bare-earth elevation model USGS makes from lidar, as 10 km Cloud-Optimized GeoTIFF tiles by lidar project. The tiles over the map''s window are found
@@ -31,6 +31,9 @@ distinct_from:
 - id: ref.terrain.us.dem.3dep
   why: the seamless service, one request for any window; this is the 1 m tiles themselves, by lidar project
 crs: EPSG:26912
+capability:
+  coverage: country:US
+  resolution_m: 1
 delivery:
   mode: fetch
   format: Cloud-Optimized GeoTIFF, float32 metres (NAVD88), UTM by zone (NAD83), cells of 1 m, nodata -999999, overviews to 1/32
@@ -72,3 +75,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.4.0, open data portals P4.5). Verified from the build workspace on 2026-11-25: the products API answered 200 in under a second with two tiles of project AZ_MaricopaPinal_2020_B20 over Gilbert (-111.80,33.30,-111.72,33.34); the window was read from both by byte range (45 MB in 37 requests, 28 s; one cell in three, from the overviews) as float32 in EPSG:26912, 372 to 399 m, and drawn through the road under the canals.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.'

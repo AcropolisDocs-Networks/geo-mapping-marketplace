@@ -34,6 +34,10 @@ import re
 from pathlib import Path
 
 import numpy as np
+import geom as gk
+
+import limits
+from display import symbols
 
 DEM_MAX_BYTES = 4 * 1024 * 1024        # the embedded terrain tiles (PNG bytes, before base64) are kept under this
 DEM_TILE_PX = 512                      # the terrain tiles are cut like MapLibre's own (512 px), so a terrain tile and a data tile share z/x/y
@@ -175,7 +179,7 @@ def ground_footprint(window, pitch: float, *, view_px=(1280, 720), zoom: float |
     cx, cy = (x0 + x1) / 2, lat
     dx, dy = r_m / mx, r_m / 110_574.0
     return {"radius_m": round(r_m, 1), "capped": capped, "far_m": round(far * m_px, 1) if math.isfinite(far) else None,
-            "bounds": [round(cx - dx, 6), round(max(-85.0, cy - dy), 6), round(cx + dx, 6), round(min(85.0, cy + dy), 6)]}
+            "bounds": [round(cx - dx, 6), round(gk.clamp_lat(cy - dy, 85.0), 6), round(cx + dx, 6), round(gk.clamp_lat(cy + dy, 85.0), 6)]}
 
 
 def max_pitch_covered(window, cover_bounds, *, view_px=(1280, 720), start: float = MAX_PITCH) -> float:
@@ -613,7 +617,7 @@ def links(plan, l, col: dict, brand: str, base_m: float | None = None) -> tuple[
         a, b = cs[0], cs[-1]
         ha, hb = float(p.get("h_a_m") or 30.0), float(p.get("h_b_m") or 30.0)
         try:
-            r = te.line_of_sight(dem, (a[0], a[1]), (b[0], b[1]), ha, hb, k, freq)
+            r = te.line_of_sight(dem, (a[0], a[1]), (b[0], b[1]), ha, hb, k, freq, rec=rec)
         except te.TerrainError as ex:
             fs.append(finding("MAP-WEB-023", "WARN", f"layer '{l.id}': link {p.get('a')}-{p.get('b')}: {ex}; drawn flat", layer=l.id))
             continue
@@ -659,7 +663,7 @@ def tile_bounds_3857(z: int, x: int, y: int) -> tuple[float, float, float, float
 
 
 def _merc(lon, lat):
-    lat = max(min(lat, 85.0511287798), -85.0511287798)
+    lat = gk.clamp_lat(lat)
     return lon * math.pi * 6378137.0 / 180.0, math.log(math.tan((90.0 + lat) * math.pi / 360.0)) * 6378137.0
 
 
@@ -1053,11 +1057,8 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
         dem["blob"] += flat
         dem["sha256"] = hashlib.sha256(dem["blob"]).hexdigest()
         dem["bytes"] = len(dem["blob"])
-    def _ext_opacity(lid):                         # 1.16.0: extrude.opacity, else 0.92 as before
-        l_ = next((x for x in plan.layers if x.id == lid), None)
-        v = ((l_.spec.get("extrude") or {}).get("opacity") if l_ is not None else None)
-        return 0.92 if v is None else max(0.05, min(1.0, float(v)))
-    extruded = {d["id"]: {"color": d["style"]["fill"], "opacity": _ext_opacity(d["id"])} for d in defs if d.get("d3") == "extrude"}
+    strength = {l.id: symbols.block_strength(l) for l in plan.layers}
+    extruded = {d["id"]: {"color": d["style"]["fill"], "opacity": strength.get(d["id"], limits.get("raised_strength"))} for d in defs if d.get("d3") == "extrude"}
     for lid in extruded:                           # 1.16.0: a footprint whose hole is a bowl or a courtyard, extruded as a wall
         l_ = next((x for x in plan.layers if x.id == lid), None)
         if l_ is None or l_.gdf is None or not len(l_.gdf):

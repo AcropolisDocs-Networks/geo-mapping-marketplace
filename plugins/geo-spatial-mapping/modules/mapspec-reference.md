@@ -107,7 +107,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 ### Pictures of the ground (imagery)
 
 - the picture is a `role: raster` layer, usually a library entry read for the map's window (`source: {type: ref, id: ...}` for land cover, a satellite or aerial picture, night lights); it is drawn as itself and never shaded as relief
-- land cover: `raster: {ramp: categorical}` keeps the producer's classes, names and colours (`colors: publisher`, the default; `brand` for the brand's); `raster.groups: [{label, classes}]` merges classes into the few the message needs (`classes: rest` for the others)
+- land cover: `raster: {ramp: categorical}` keeps the producer's classes, names and colours (`colors: publisher`, the default; `brand` for the brand's); `raster.groups: [{label, classes, color}]` merges classes into the few the message needs (`classes: rest` for the others; without `color` a group takes its largest class's own)
 - a satellite or aerial picture: `raster.rgb: true` (or three band numbers, `[4, 3, 2]`) draws the bands as colour with no ramp and no legend; `raster.treatment: natural` keeps its own colours (auto mutes a picture that is ground under other layers)
 - an opaque raster hides the ground: the coast and the borders are stroked again over it (5.25.11); `basemap: {outline_over_raster: false}` leaves the picture on top
 - night lights and other counts: `raster: {ramp: sequential, stretch: log}` for a skewed count; `vmin`, `vmax` fix the range
@@ -561,8 +561,8 @@ Less common keys, one line each. `map_type` names the library map type the brief
 names the places the message names at any scale; `names.min_pop` keeps only places of at least that population on a local map.
 `terrain.resolution_m` is the DEM cell size to fetch (default: one output pixel, never finer than 10 m). `basemap.print_width_mm` is the
 width an inset's basemap prints at. A layer's `centroids: true` draws each area as a point inside it (symbols sized by value);
-`class_shapes` gives each class of a point layer its own shape; `keep_order: true` keeps a point layer at its place in the list (points
-are otherwise drawn last); `classification.keep_absent: true` keeps every category of `order` in the legend where no feature has it (an
+`class_shapes` gives each class of a point layer its own shape; `keep_order: true` keeps a layer at its place in the list (points
+are otherwise drawn last, and a line or an outline of the legend over a solid area or a wider line that would hide it); `classification.keep_absent: true` keeps every category of `order` in the legend where no feature has it (an
 atlas's shared categories); `raster.classes_fixed: true` keeps the classes as given in every window (a camera tour); `raster.sea: false`
 (5.25.15) keeps ground under sea level in the lowest land class of a hypsometric ramp (the Fens; a national land model sets it itself); `raster.from_land:
 false` starts a sequential ramp at its own first colour, not the land's; `bivariate.swap_colors: true` puts the y hue on the x axis;

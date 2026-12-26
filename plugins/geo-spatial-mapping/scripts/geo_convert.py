@@ -58,6 +58,7 @@ import crs_engine as ce  # noqa: E402
 import data_lint as dl  # noqa: E402
 import geo_io  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 AGG = {"sum", "mean", "min", "max", "first", "count", "median"}
 SPLIT_MAX = 500
@@ -98,7 +99,7 @@ def merge(frames: list, notes: list):
                 raise ConvertError("cannot merge a source that has a CRS with one that has none; assume a CRS for it first")
         elif not f.crs.equals(base_crs):
             notes.append(geo_io.Note("IO", "INFO", f"source {i + 1} was reprojected from {f.crs.to_string()} to {base_crs.to_string()} to merge"))
-            f = f.to_crs(base_crs)
+            f = gk.measure(f, base_crs)
         out.append(f)
     cols = [dict.fromkeys(c for c in f.columns if c != f.geometry.name) for f in out]
     union = list(dict.fromkeys(k for c in cols for k in c))
@@ -151,41 +152,47 @@ def repair(gdf):
     return fixed, note
 
 
-def dissolve(gdf, field: str, agg: dict, notes: list):
-    if field not in gdf.columns:
-        raise ConvertError(f"dissolve field '{field}' is not in the data. Fields: {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}")
+def dissolve(gdf, field: str | list[str], agg: dict, notes: list):
+    """The features of one value of `field`, or of one combination of several, merged into one."""
+    fields = [field] if isinstance(field, str) else [str(f) for f in field]
+    gone = [f for f in fields if f not in gdf.columns]
+    if gone:
+        raise ConvertError(f"dissolve field '{gone[0]}' is not in the data. Fields: {', '.join(c for c in gdf.columns if c != gdf.geometry.name)}")
+    said = ", ".join(fields)
     for col, fn in agg.items():
         if col not in gdf.columns:
             raise ConvertError(f"aggregate field '{col}' is not in the data")
         if fn not in AGG:
             raise ConvertError(f"unknown aggregate '{fn}'. Use one of: {', '.join(sorted(AGG))}")
     before = len(gdf)
-    keep = [field] + list(agg) + [gdf.geometry.name]
+    keep = [*fields, *(c for c in agg if c not in fields), gdf.geometry.name]
     fam = set(gdf.geometry.geom_type.dropna().unique())
     if fam and fam <= {"LineString", "MultiLineString"}:
         # 5.11.0 (E3): lines are joined by class without a topological union: each class's lines are collected and merged
         # end to end (shapely line_merge), which draws the same and takes seconds where the union of 112,000 lines took five minutes
-        out = _dissolve_lines(gdf[keep], field, agg)
-        notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} lines into {len(out)} by '{field}' (joined end to end, no overlay)"))
+        out = _dissolve_lines(gdf[keep], fields, agg)
+        notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} lines into {len(out)} by '{said}' (joined end to end, no overlay)"))
         return out
-    out = gdf[keep].dissolve(by=field, aggfunc=agg or "first", as_index=False)
+    part = gdf[keep]
+    part = part.set_geometry(list(gk.valid(part.geometry.values)), crs=part.crs) if part.geometry.name == "geometry" else part      # a shape that crosses itself stops the union
+    out = part.dissolve(by=fields, aggfunc=agg or "first", as_index=False)
     dropped = [c for c in gdf.columns if c not in keep]
-    notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} features into {len(out)} by '{field}'"
+    notes.append(geo_io.Note("IO", "INFO", f"dissolved {before} features into {len(out)} by '{said}'"
                               + (f"; fields not aggregated were dropped: {', '.join(dropped)}" if dropped else "")))
     return out
 
 
-def _dissolve_lines(gdf, field: str, agg: dict):
+def _dissolve_lines(gdf, fields: list[str], agg: dict):
     import geopandas as gpd
     import numpy as np
     import shapely
     gname = gdf.geometry.name
     rows, geoms = [], []
-    for key, part in gdf.groupby(field, sort=True, dropna=False):
+    for key, part in gdf.groupby(fields, sort=True, dropna=False):
         arr = np.asarray(part.geometry.values, dtype=object)
         arr = arr[~shapely.is_missing(arr)]
         merged = shapely.line_merge(shapely.multilinestrings(shapely.get_parts(arr))) if len(arr) else None
-        rec = {field: key}
+        rec = dict(zip(fields, key, strict=True))
         for col, fn in agg.items():
             rec[col] = getattr(part[col], fn)()
         rows.append(rec)
@@ -427,15 +434,11 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
     datum = None
     if t_srs:
         if gdf.crs is not None and not gdf.crs.equals(t_srs):
-            before = gdf
-            gdf, datum = ce.reproject(gdf, t_srs)
-            if gdf.crs.is_geographic and not before.crs.is_geographic:
-                import seam
-                cut, n_cut = seam.to_lonlat(before, t_srs)      # 5.25.17: a polar layer's shapes keep their edge on one side of 180 degrees
-                if n_cut:
-                    gdf = cut
-                    in_findings = [x for x in in_findings if x["id"] != "MAP-DATA-009"]
-                    notes.append(geo_io.Note("IO", "INFO", f"{n_cut} feature(s) that touch or cross 180 degrees were cut along it, so none spans the world"))
+            said: list[str] = []
+            gdf, datum = ce.reproject(gdf, t_srs, said)
+            if said:                                            # 5.25.17: a polar layer's shapes keep their edge on one side of 180 degrees
+                in_findings = [x for x in in_findings if x["id"] != "MAP-DATA-009"]
+                notes += [geo_io.Note("IO", "INFO", x) for x in said]
             notes.append(geo_io.Note("IO", "INFO", f"reprojected to {gdf.crs.to_string()}"))
             if datum:
                 msg = f"datum shift {datum['from_datum']} to {datum['to_datum']} via {datum['operation']}"

@@ -18,6 +18,7 @@ import math
 import svg_draw as sd
 import textmeasure as tm
 from layout import Rect
+import geom as gk
 
 PT = tm.PT_MM
 BORDER_MM = {"single": 0.0, "double": 1.6, "bar-border": 3.2, "dentil": 3.0}
@@ -93,8 +94,7 @@ def frame_border(style: str, outer: Rect, inner: Rect, frame, crs: str, t: dict,
     if style != "bar-border":
         out.append("</g>")
         return "".join(out), notes
-    from pyproj import Transformer
-    tr = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    tr = gk.transformer(crs, "EPSG:4326")
     to_ll = tr.transform
     step = bar_interval(frame, inner, to_ll, (bars or {}).get("interval_deg", "auto"))
     gap = border_mm("bar-border")

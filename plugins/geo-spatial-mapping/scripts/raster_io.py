@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import geo_io  # noqa: E402
+import geom as gk  # noqa: E402
 
 MAX_PX_DEFAULT = 4096
 STATS_SAMPLE_PX = 1_000_000
@@ -115,6 +116,23 @@ def is_geographic(crs) -> bool:
 
 # --------------------------------------------------------------------------------------------------------------- open_info
 
+def scaled(src) -> bool:
+    """Whether a file keeps its numbers as scaled integers (heights in tenths of a metre) and says by how much."""
+    return any(float(s or 1.0) != 1.0 or float(o or 0.0) != 0.0 for s, o in zip(src.scales or (), src.offsets or ()))
+
+
+def in_units(a, src, bands):
+    """What was read of a file, in the units its values stand for: the scale and offset a file declares are part of its values. `a` is one band's
+    array, or bands x rows x cols for a list of bands; nodata is masked by the caller before this, since it is given in stored numbers."""
+    if not scaled(src):
+        return a
+    k = [(float(src.scales[b - 1] or 1.0), float(src.offsets[b - 1] or 0.0)) for b in ([bands] if isinstance(bands, (int, np.integer)) else bands)]
+    if isinstance(bands, (int, np.integer)):
+        return a * k[0][0] + k[0][1]
+    s, o = (np.array(v, dtype=float).reshape(-1, 1, 1) for v in zip(*k))
+    return a * s + o
+
+
 def open_info(path) -> dict:
     """What the raster is: driver, crs, bounds, res, bands, nodata, dtype, size, overviews, whether it is a Cloud Optimized GeoTIFF."""
     rasterio = _rasterio()
@@ -139,7 +157,7 @@ def open_info(path) -> dict:
                 "bands": int(ds.count), "dtype": list(ds.dtypes)[0] if ds.count else None, "dtypes": list(ds.dtypes), "nodata": _py(ds.nodata),
                 "nodatavals": [_py(v) for v in ds.nodatavals], "overviews": ovr, "is_cog": bool(is_cog), "cog_reason": why, "tiled": tiled,
                 "block_shapes": [list(b) for b in ds.block_shapes], "compression": struct.get("COMPRESSION"), "interleave": struct.get("INTERLEAVE"),
-                "descriptions": list(ds.descriptions), "units": list(ds.units), "colorinterp": [c.name for c in ds.colorinterp],
+                "descriptions": list(ds.descriptions), "units": list(ds.units), "scales": [float(v) for v in ds.scales], "offsets": [float(v) for v in ds.offsets], "colorinterp": [c.name for c in ds.colorinterp],
                 "transform": list(ds.transform)[:6], "tags": {k: v for k, v in (ds.tags() or {}).items() if len(str(v)) < 200}}
     info["pixels"] = info["size"][0] * info["size"][1]
     return info
@@ -215,6 +233,7 @@ def decimated_copy(path, level: int, how: str = "average") -> Path:
                     data = data.filled(src.nodata)
                 dst.write(data, window=Window(0, r, W, n))
                 r += n
+            dst.scales, dst.offsets = src.scales, src.offsets
     tmp.replace(out)
     _DECIMATED[key] = str(out)
     return out
@@ -279,6 +298,7 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
                 data = np.ma.masked_array(raw, mask=np.broadcast_to(outside, raw.shape).copy())
             else:
                 data = vrt.read(bands, masked=True)
+        data = in_units(data, src, bands)
     arr = data[0] if len(bands) == 1 else data
     if np.issubdtype(np.asarray(arr).dtype, np.floating):
         arr = np.ma.masked_invalid(arr)
@@ -289,12 +309,11 @@ def read_window(path, bounds, crs, out_shape: tuple | None = None, max_px: int =
 def sample(path, lonlats, crs_of_points: str = "EPSG:4326", band: int = 1, method: str = "bilinear"):
     """Elevation (or any band) at points, bilinear by default, read from the raster's own grid. -> float array (nan where nodata)."""
     rasterio = _rasterio()
-    from pyproj import Transformer
     pts = np.asarray(lonlats, dtype=float).reshape(-1, 2)
     with rasterio.open(path) as src:
         if src.crs is None:
             raise RasterError("the raster has no CRS")
-        tr = Transformer.from_crs(crs_of_points, src.crs, always_xy=True)
+        tr = gk.transformer(crs_of_points, src.crs)
         xs, ys = tr.transform(pts[:, 0], pts[:, 1])
         xs, ys = np.asarray(xs, float), np.asarray(ys, float)
         inv = ~src.transform
@@ -307,6 +326,7 @@ def sample(path, lonlats, crs_of_points: str = "EPSG:4326", band: int = 1, metho
             return np.full(len(pts), np.nan)
         from rasterio.windows import Window
         a = src.read(band, window=Window(c0, r0, c1 - c0, r1 - r0), masked=True).astype(float).filled(np.nan)
+        a = in_units(a, src, band)
     return bilinear(a, cols - c0, rows - r0) if method == "bilinear" else nearest(a, cols - c0, rows - r0)
 
 
@@ -516,7 +536,7 @@ def _zonal_by_blocks(src, polys, band: int, nd, st: str):
         return None
     n = len(geoms)
     tree = STRtree([geoms[i] for i in idx_ok])
-    tb = polys.total_bounds
+    tb = gk.box_of(polys)
     try:
         w = from_bounds(*tb, transform=src.transform).round_offsets().round_lengths()
     except Exception:  # noqa: BLE001
@@ -542,6 +562,7 @@ def _zonal_by_blocks(src, polys, band: int, nd, st: str):
             a = src.read(band, window=win, masked=True)
             if nd is not None and not np.ma.is_masked(a):
                 a = np.ma.masked_equal(a, nd)
+            a = in_units(a, src, band)
             valid = ~np.ma.getmaskarray(a)
             if np.issubdtype(a.dtype, np.floating):
                 valid &= np.isfinite(np.ma.filled(a, np.nan))
@@ -593,7 +614,7 @@ def zonal(path, polygons, stat: str = "sum", band: int = 1, all_touched: bool = 
         if src.crs is None:
             raise RasterError(f"{p.name} has no CRS")
         nd = src.nodata if src.nodata is not None else nodata
-        polys = polygons.to_crs(src.crs) if str(polygons.crs) != str(src.crs) else polygons
+        polys = gk.measure(polygons, src.crs) if str(polygons.crs) != str(src.crs) else polygons
         T = src.transform
         inv = ~T
         vals, cells, nds = [], [], []
@@ -619,6 +640,7 @@ def zonal(path, polygons, stat: str = "sum", band: int = 1, all_touched: bool = 
             a = src.read(band, window=win, masked=True)
             if nd is not None and not np.ma.is_masked(a):
                 a = np.ma.masked_equal(a, nd)
+            a = in_units(a, src, band)
             m = features.rasterize([(geom, 1)], out_shape=(int(win.height), int(win.width)), transform=wt, fill=0, all_touched=all_touched, dtype="uint8").astype(bool)
             inside = m & ~np.ma.getmaskarray(a)
             if np.issubdtype(a.dtype, np.floating):
@@ -648,9 +670,8 @@ def zonal(path, polygons, stat: str = "sum", band: int = 1, all_touched: bool = 
                 vals.append(_py(u[int(np.argmax(cnt))]))
         lat = None
         try:
-            from pyproj import Transformer
             cx, cy = (src.bounds.left + src.bounds.right) / 2, (src.bounds.top + src.bounds.bottom) / 2
-            lat = float(Transformer.from_crs(src.crs, "EPSG:4326", always_xy=True).transform(cx, cy)[1])
+            lat = float(gk.transformer(src.crs, "EPSG:4326").transform(cx, cy)[1])
         except Exception:  # noqa: BLE001
             pass
         area, how = pixel_area_m2(T, src.crs, lat)
@@ -690,10 +711,9 @@ def cell_size_m(transform, crs=None, lat: float | None = None) -> tuple[float, f
 
 def centre_lat(transform, shape, crs) -> float | None:
     try:
-        from pyproj import Transformer
         h, w = shape[-2:]
         cx, cy = transform @ (w / 2.0, h / 2.0)
-        return float(Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(cx, cy)[1])
+        return float(gk.transformer(crs, "EPSG:4326").transform(cx, cy)[1])
     except Exception:  # noqa: BLE001
         return None
 

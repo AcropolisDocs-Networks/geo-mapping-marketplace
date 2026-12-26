@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -200,7 +201,7 @@ def contiguous(geoms, values, *, max_error: float = 0.05, passes: int = MAX_PASS
         dens = v / np.where(areas > 0, areas, np.nan)
         dens = np.where(np.isfinite(dens), dens, 0.0)
         sea = float(v.sum() / areas.sum())
-        bounds = shapely.total_bounds(np.asarray(gs, dtype=object))
+        bounds = gk.box_of(gs)
         x0, y0, h, nx, ny = _grid(bounds, cells)
         rho = _density_grid(gs, dens, x0, y0, h, nx, ny, sea)
         rho = rho / rho.mean()
@@ -383,7 +384,7 @@ def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "
     import geo_ops as go
     import shapely
     crs, _ = go.measure_crs(truth0, "area", ctx=go.Ctx())
-    truth = truth0.to_crs(crs).reset_index(drop=True)
+    truth = gk.measure(truth0, crs).reset_index(drop=True)
     truth = truth[~truth.geometry.isna() & ~truth.geometry.is_empty].reset_index(drop=True)
     val = str(ops[0].get("value"))
     v = np.asarray(go.pd_numeric(truth[val]), dtype=float)
@@ -392,7 +393,7 @@ def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "
     if miss.any():
         v = np.where(miss, go.CARTOGRAM_FLOOR * float(np.nansum(np.where(miss, 0, v)) / a[~miss].sum()) * a, v)
     # one vertex list for every frame: the true shapes cut at a fine step once, the cartogram moved without cutting again
-    b = truth.total_bounds
+    b = gk.box_of(truth)
     step = max(b[2] - b[0], b[3] - b[1]) / GRID_CELLS_MANY
     dense = list(shapely.segmentize(np.asarray(truth.geometry.values, dtype=object), step))
     if str(ops[0].get("method", "contiguous")).lower() == "noncontiguous":
@@ -411,7 +412,7 @@ def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "
     (out / "atlas" / "specs").mkdir(parents=True, exist_ok=True)
     periods = []
     for i, geoms in enumerate(fr):
-        g = gpd.GeoDataFrame(carto.drop(columns=carto.geometry.name), geometry=geoms, crs=carto.crs).to_crs(4326)
+        g = gk.measure(gpd.GeoDataFrame(carto.drop(columns=carto.geometry.name), geometry=geoms, crs=carto.crs), 4326)
         f = out / "atlas" / f"frame_{i:03d}.geojson"
         g.to_file(f, driver="GeoJSON")
         s = copy.deepcopy(spec)

@@ -189,7 +189,8 @@ def check_engines() -> dict:
     except Exception as ex:  # noqa: BLE001
         out["proj_grids"] = {"error": f"{type(ex).__name__}"}
     try:                                              # 2.5.0 (T-08): the elevation sources and where each has data
-        rows = gc.load_yaml(gc.plugin_root() / "data" / "terrain-sources.yaml") or []
+        import terrain_fetch
+        rows = terrain_fetch.sources()
         out["terrain_sources"] = [{"id": s["id"], "status": s.get("status"), "coverage": s.get("coverage"), "surface": s.get("surface")} for s in rows]
     except Exception as ex:  # noqa: BLE001
         out["terrain_sources"] = [{"id": "?", "status": f"unreadable ({type(ex).__name__})"}]

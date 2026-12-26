@@ -670,7 +670,7 @@ FRAME_CSS = """
 .gm-lrow label{flex:1 1 auto;display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0}
 .gm-lrow input[type=checkbox],.gm-lrow input[type=radio]{width:16px;height:16px;accent-color:@@accent@@;flex:none}
 .gm-lrow .gm-lname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gm-lrow .gm-lsw{width:14px;height:14px;border-radius:3px;border:1px solid @@line@@;flex:none}
+.gm-lrow .gm-lsw{flex:none;min-width:19px}
 .gm-lrow .gm-lsub{font-size:11.5px}
 .gm-lop{display:block;width:calc(100% - 24px);margin:0 0 6px 24px;accent-color:@@accent@@}
 .gm-menu-btn{width:32px;height:32px;list-style:none}.gm-lmenu>summary::-webkit-details-marker{display:none}
@@ -810,7 +810,6 @@ FRAME_CSS = """
 .gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .gm-tot-l{font-size:12px;opacity:.85}
 .gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey>div+div:not([hidden]){margin-top:5px}.gm-minikey>div[hidden]:first-child+div{margin-top:0}.gm-minikey .gm-mk-more{opacity:.75}
-.gm-minikey .gm-sw,.gm-minikey .gm-pt{flex:none;width:12px;height:12px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}
 @media print{
@@ -871,21 +870,8 @@ def story_tab(story: dict, *, message: str, cards: str, time_display: list | Non
     return "".join(out)
 
 
-def _swatch(b: dict | None) -> str:
-    it = ((b or {}).get("items") or [{}])[0] if (b or {}).get("items") else {}
-    fill = it.get("fill") or it.get("stroke")
-    if not fill and (b or {}).get("stops"):
-        fill = b["stops"][len(b["stops"]) // 2]
-    if not fill or not re.match(r"^#[0-9A-Fa-f]{3,8}$", str(fill)):
-        return '<span class="gm-lsw" aria-hidden="true"></span>'
-    return f'<span class="gm-lsw" style="background:{fill}" aria-hidden="true"></span>'
-
-
-def layers_tab(defs: list[dict], blocks: list[dict], bases: list[dict], *, names_id: str | None, three_d: dict | None, rows: bool = True) -> str:
-    blk = {}
-    for b in blocks:
-        if b.get("layer") and b["layer"] not in blk:
-            blk[b["layer"]] = b
+def layers_tab(defs: list[dict], signs: dict[str, str], bases: list[dict], *, names_id: str | None, three_d: dict | None, rows: bool = True) -> str:
+    """`signs` {layer id: its sign as SVG} (webmap_key.layer_swatch)."""
     out = []
     if bases:
         out.append('<h2 class="gm-h">Background</h2><ul id="gm-base-list" aria-label="Background">')
@@ -907,12 +893,11 @@ def layers_tab(defs: list[dict], blocks: list[dict], bases: list[dict], *, names
                     f'<details class="gm-lmenu"><summary class="gm-ib gm-menu-btn" aria-label="More for {esc(d["name"])}" title="More">{icon("more")}</summary>'
                     f'<div class="gm-menu" style="position:static;box-shadow:none;margin:0 0 6px 24px"><label>Opacity {slider}</label>'
                     f'<button type="button" data-zoom-layer="{lid}">Zoom to layer</button></div></details>')
-            sw_b = blk.get(d["id"])
-            if sw_b is None and d["kind"] == "image":
-                # 5.21.5 (run day 3 TODO, item 9): a picture keyed by another's legend (the swipe page's 2014 lights, legend include: false
-                # beside 2025's) takes that key's swatch, not a blank one
-                sw_b = next((blk[o["id"]] for o in defs if o is not d and o.get("kind") == "image" and o["id"] in blk and o.get("role") == d.get("role")), None)
-            lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{lid}"{" checked" if d["visible"] else ""}> {_swatch(sw_b)}'
+            sign = signs.get(d["id"])
+            if sign is None and d["kind"] == "image":      # a picture keyed by another's key takes that key's sign, not a blank one
+                sign = next((signs[o["id"]] for o in defs if o is not d and o.get("kind") == "image" and o["id"] in signs and o.get("role") == d.get("role")), None)
+            sign = sign or '<span class="gm-lsw" aria-hidden="true"></span>'
+            lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{lid}"{" checked" if d["visible"] else ""}> {sign}'
                          f'<span class="gm-lname">{esc(d["name"])}</span></label>{menu}</div>{slider if inline else ""}</li>')
     if names_id:
         lrows.append(f'<li><div class="gm-lrow"><label><input type="checkbox" value="{names_id}" checked> <span class="gm-lname">Place names</span></label></div></li>')

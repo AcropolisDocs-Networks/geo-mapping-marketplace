@@ -41,7 +41,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import ogc_http as oh  # noqa: E402
 import raster_io as rio  # noqa: E402
+import geom as gk  # noqa: E402
 
 NODATA = -9999.0
 MRDEM_URL = "https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif"
@@ -80,44 +82,50 @@ LM_MAX_ITEMS = 16
 MAX_PX = 4096
 
 INFO = {
-    "canada-mrdem": {"entry": "ref.terrain.ca.dem.mrdem", "native_m": 30, "surface": "bare earth (DTM)", "license": "attribution",
+    "canada-mrdem": {"entry": "ref.terrain.ca.dem.mrdem", "surface": "bare earth (DTM)", "license": "attribution",
                      "attribution": "Elevation: Medium Resolution Digital Elevation Model (MRDEM), Natural Resources Canada; contains information licensed under the "
                                     "Open Government Licence - Canada."},
-    "gsi-japan": {"entry": "ref.terrain.jp.dem.gsi", "native_m": 10, "surface": "bare earth (DTM)", "license": "attribution",
+    "gsi-japan": {"entry": "ref.terrain.jp.dem.gsi", "surface": "bare earth (DTM)", "license": "attribution",
                   "attribution": "Elevation: Geospatial Information Authority of Japan (GSI) elevation tiles (国土地理院)."},
-    "ga-lidar-5m": {"entry": "ref.terrain.au.dem.ga-lidar-5m", "native_m": 5, "surface": "bare earth (DTM)", "license": "attribution",
+    "ga-lidar-5m": {"entry": "ref.terrain.au.dem.ga-lidar-5m", "surface": "bare earth (DTM)", "license": "attribution",
                     "attribution": "Elevation: Digital Elevation Model of Australia derived from LiDAR 5 Metre Grid, (c) Commonwealth of Australia (Geoscience Australia), CC BY 4.0."},
-    "ign-rge-alti": {"entry": "ref.terrain.fr.dem.rge-alti", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
+    "ign-rge-alti": {"entry": "ref.terrain.fr.dem.rge-alti", "surface": "bare earth (DTM)", "license": "attribution",
                      "attribution": "Elevation: IGN RGE ALTI, Institut national de l'information géographique et forestière, Licence Ouverte 2.0."},
-    "arcticdem": {"entry": "ref.terrain.arctic.dem.arcticdem", "native_m": 32, "surface": "surface model (DSM)", "license": "attribution",
+    "arcticdem": {"entry": "ref.terrain.arctic.dem.arcticdem", "surface": "surface model (DSM)", "license": "attribution",
                   "attribution": "Elevation: ArcticDEM v4.1 mosaic, Polar Geospatial Center (University of Minnesota), CC BY 4.0; DEMs created from Maxar imagery."},
-    "rema": {"entry": "ref.terrain.antarctica.dem.rema", "native_m": 32, "surface": "surface model (DSM)", "license": "attribution",
+    "rema": {"entry": "ref.terrain.antarctica.dem.rema", "surface": "surface model (DSM)", "license": "attribution",
              "attribution": "Elevation: Reference Elevation Model of Antarctica (REMA) v2.0 mosaic, Polar Geospatial Center (University of Minnesota), CC BY 4.0."},
-    "gebco": {"entry": "ref.terrain.world.bathymetry.gebco", "native_m": 450, "surface": "sea floor and land (bathymetry)", "license": "public-domain",
+    "gebco": {"entry": "ref.terrain.world.bathymetry.gebco", "surface": "sea floor and land (bathymetry)", "license": "public-domain",
               "attribution": "Bathymetry: GEBCO Compilation Group (2026) GEBCO 2026 Grid."},
-    "flanders-dhmv": {"entry": "ref.terrain.be-vlg.dem.dhmv", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
+    "flanders-dhmv": {"entry": "ref.terrain.be-vlg.dem.dhmv", "surface": "bare earth (DTM)", "license": "attribution",
                       "attribution": "Elevation: Digitaal Hoogtemodel Vlaanderen II, DTM, 1 m, Digitaal Vlaanderen, Modellicentie Gratis Hergebruik."},
-    "flanders-lidar": {"entry": "ref.terrain.be-vlg.lidar.dhmv-openlidar", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
+    "flanders-lidar": {"entry": "ref.terrain.be-vlg.lidar.dhmv-openlidar", "surface": "bare earth (DTM)", "license": "attribution",
                        "attribution": "Elevation: LiDAR Digitaal Hoogtemodel Vlaanderen II (DHMV II) point cloud, Digitaal Vlaanderen, "
                                       "Modellicentie Gratis Hergebruik (free reuse with credit)."},
     # 5.20.0 (run day 2, item 8): the 3DEP point clouds themselves (EPT, usgs-lidar-public), gridded by lidar.py; named only
-    "usgs-lidar": {"entry": "ref.terrain.us.lidar.3dep-ept", "native_m": 1, "surface": "bare earth (DTM)", "license": "public-domain",
+    "usgs-lidar": {"entry": "ref.terrain.us.lidar.3dep-ept", "surface": "bare earth (DTM)", "license": "public-domain",
                    "attribution": "Elevation: USGS 3D Elevation Program (3DEP) lidar point cloud, public domain, read from the usgs-lidar-public EPT bucket."},
-    "lantmateriet": {"entry": "ref.terrain.se.dem.lantmateriet-mhm", "native_m": 1, "surface": "bare earth (DTM)", "license": "attribution",
+    "lantmateriet": {"entry": "ref.terrain.se.dem.lantmateriet-mhm", "surface": "bare earth (DTM)", "license": "attribution",
                      "attribution": "Elevation: Markhöjdmodell, © Lantmäteriet, CC BY 4.0."},
     # 5.25.15 (run 22, item 64): OS Terrain 50, one national GeoTIFF built once from the OS Downloads zip (os_terrain.py); named only
-    "os-terrain-50": {"entry": "ref.terrain.uk.dem.os-terrain-50", "native_m": 50, "surface": "bare earth (DTM)", "license": "attribution",
+    "os-terrain-50": {"entry": "ref.terrain.uk.dem.os-terrain-50", "surface": "bare earth (DTM)", "license": "attribution",
                       "attribution": "Contains OS data © Crown copyright and database right 2026 (Open Government Licence v3.0)."},
-    "opentopography": {"entry": "ref.terrain.world.dem.opentopography", "native_m": 30, "surface": "per dataset (COP30: surface model; SRTMGL1, NASADEM: radar ground)",
+    "opentopography": {"entry": "ref.terrain.world.dem.opentopography", "surface": "per dataset (COP30: surface model; SRTMGL1, NASADEM: radar ground)",
                        "license": "attribution", "attribution": "Elevation data via OpenTopography; dataset credit per the source (SRTM: NASA/USGS; Copernicus DEM: ESA)."},
-    "nasadem": {"entry": "ref.terrain.world.dem.nasadem", "native_m": 30, "surface": "radar ground (SRTM; tall canopy and dense buildings partly in it)", "license": "public-domain",
+    "nasadem": {"entry": "ref.terrain.world.dem.nasadem", "surface": "radar ground (SRTM; tall canopy and dense buildings partly in it)", "license": "public-domain",
                 "attribution": "Elevation: NASA JPL (2020). NASADEM Merged DEM Global 1 arc second V001, NASA EOSDIS LP DAAC."},
 }
 FETCHERS = tuple(INFO)
 
 
-class DemSourceError(Exception):
-    pass
+def native_m(src: str) -> float:
+    """A source's finest cell in metres, as its library entry declares it."""
+    import terrain_fetch as tf
+    return float(tf.source_info(src)["native_m"])
+
+
+class DemSourceError(oh.ServiceError):
+    """An elevation source that did not serve the window: a reader of failed services reads it as one."""
 
 
 def _deg(res_m: float, lat: float) -> tuple[float, float]:
@@ -193,7 +201,7 @@ def _gdal_env() -> dict:
 
 
 def fetch_cog(src: str, url: str, bounds, res_m: float, out: Path, *, opener=None) -> dict:
-    tr, shape, got_m = grid_4326(bounds, max(res_m, float(INFO[src]["native_m"])))
+    tr, shape, got_m = grid_4326(bounds, max(res_m, native_m(src)))
     arr = np.full(shape, np.nan)
     n = _warp_into(url, arr, tr, "EPSG:4326", got_m, opener)
     if not n:
@@ -206,9 +214,8 @@ POLAR_GRID_MAX = 99               # the mosaics' names hold two digits; a window
 
 def polar_tiles(src: str, bounds) -> list[str]:
     """The 100 km mosaic tiles (row_col, 1-based from the grid origin) a lon/lat window touches, in the source's polar stereographic grid."""
-    from pyproj import Transformer
     p = POLAR[src]
-    t = Transformer.from_crs("EPSG:4326", p["crs"], always_xy=True)
+    t = gk.transformer("EPSG:4326", p["crs"])
     W, S, E, N = bounds
     xs, ys = [], []
     for i in range(9):
@@ -229,7 +236,6 @@ def polar_index(src: str, opener=None) -> set[str]:
     if opener is not None:
         text = opener(PGC + POLAR_INDEX[src])
     else:
-        import ogc_http as oh
         text = oh.SafeHTTP().get(PGC + POLAR_INDEX[src], expect="any", max_bytes=8 * 1024 * 1024).content.decode("utf-8")
     return {m[1] for m in (re.fullmatch(r"Tile (\d{2}_\d{2})", str(ln.get("title") or "")) for ln in json.loads(text).get("links") or []) if m}
 
@@ -292,14 +298,13 @@ def fill_south_pole(arr, transform, res_m: float, out: Path, *, opener=None) -> 
     notice is printed with REMA's. None when there is no gap. -> a record like the other fetchers'."""
     from concurrent.futures import ThreadPoolExecutor
     import rasterio
-    from pyproj import Transformer
     import terrain_fetch as tf
     void = ~np.isfinite(arr) | (np.nan_to_num(arr, nan=NODATA) <= NODATA + 1)
     j, i = np.nonzero(void)
     if not len(i):
         return None
     x, y = transform.c + (i + 0.5) * transform.a, transform.f + (j + 0.5) * transform.e
-    lon, lat = Transformer.from_crs("EPSG:3031", "EPSG:4326", always_xy=True).transform(x, y)
+    lon, lat = gk.transformer("EPSG:3031", "EPSG:4326").transform(x, y)
     keep = lat < POLE_FILL_LAT
     i, j, lon, lat = i[keep], j[keep], lon[keep], lat[keep]
     if not len(i):
@@ -427,13 +432,12 @@ def ign_layer(bounds) -> str:
 
 def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
     """RGE ALTI in Lambert-93 from the WMS-R as raw float32 (image/x-bil;bits=32), in tiles of at most 2048 px, at most 4096 px a side."""
-    from pyproj import Transformer
     from rasterio.transform import from_origin
-    t = Transformer.from_crs("EPSG:4326", "EPSG:2154", always_xy=True)
+    t = gk.transformer("EPSG:4326", "EPSG:2154")
     W, S, E, N = bounds
     xs, ys = zip(*[t.transform(W + (E - W) * i / 4, S + (N - S) * j / 4) for i in range(5) for j in range(5)])
     x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
-    native = float(INFO["ign-rge-alti"]["native_m"])
+    native = native_m("ign-rge-alti")
     cell = ign_cell(res_m, native)
     cols, rows = int(math.ceil((x1 - x0) / cell)), int(math.ceil((y1 - y0) / cell))
     k = max(1.0, cols / MAX_PX, rows / MAX_PX)
@@ -471,12 +475,11 @@ def fetch_ign(bounds, res_m: float, out: Path, *, http) -> dict:
 
 def _wcs10_projected(src: str, url: str, coverage: str, crs: str, bounds, res_m: float, out: Path, *, http) -> dict:
     """One WCS 1.0.0 GetCoverage as GeoTIFF on a square grid in a projected CRS (the window's corners carried into it), at most MAX_PX a side."""
-    from pyproj import Transformer
-    t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    t = gk.transformer("EPSG:4326", crs)
     W, S, E, N = bounds
     xs, ys = zip(*[t.transform(W + (E - W) * i / 4, S + (N - S) * j / 4) for i in range(5) for j in range(5)])
     x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
-    cell = max(float(res_m), float(INFO[src]["native_m"]))
+    cell = max(float(res_m), native_m(src))
     cols, rows = int(math.ceil((x1 - x0) / cell)), int(math.ceil((y1 - y0) / cell))
     k = max(1.0, cols / MAX_PX, rows / MAX_PX)
     if k > 1:

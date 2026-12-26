@@ -43,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 VECTOR_KINDS = {"point": "point", "points": "point", "multipoint": "point", "line": "line", "lines": "line", "polyline": "line", "linestring": "line",
                 "multilinestring": "line", "polygon": "polygon", "polygons": "polygon", "multipolygon": "polygon"}
@@ -185,7 +186,7 @@ def frame_window(wgs, tpl: dict | None, padding_pct: float = 5.0) -> tuple:
         c = (y0 + y1) / 2
         y0, y1 = c - MIN_WINDOW_DEG / 2, c + MIN_WINDOW_DEG / 2
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    kx = max(math.cos(math.radians(max(-85.0, min(85.0, cy)))), 0.05)          # ground width of a degree of longitude, relative to latitude
+    kx = max(math.cos(math.radians(gk.clamp_lat(cy, 85.0))), 0.05)          # ground width of a degree of longitude, relative to latitude
     w, h = (x1 - x0) * kx, (y1 - y0)
     m = (tpl or {}).get("map") or {}
     aspect = float(m.get("w") or 0) / float(m.get("h") or 1) if m.get("w") and m.get("h") else None
@@ -197,17 +198,17 @@ def frame_window(wgs, tpl: dict | None, padding_pct: float = 5.0) -> tuple:
     grow = 1.0 + 2 * (float(padding_pct) / 100.0 + FRAME_MARGIN)
     w, h = w * grow, h * grow
     hw, hh = w / kx / 2, h / 2
-    return _round_out((max(cx - hw, -180.0), max(cy - hh, -90.0), min(cx + hw, 180.0), min(cy + hh, 90.0)))
+    return _round_out(gk.held((cx - hw, cy - hh, cx + hw, cy + hh)))
 
 
 def _bounds4326(gdf):
     if gdf is None or not len(gdf) or gdf.crs is None:
         return None
-    g = gdf if gdf.crs.equals("EPSG:4326") else gdf.to_crs("EPSG:4326")
+    g = gk.measure(gdf, "EPSG:4326")
     g = g[g.geometry.notna() & ~g.geometry.is_empty]
     if not len(g):
         return None
-    return tuple(float(v) for v in g.total_bounds)
+    return gk.box_of(g)
 
 
 WEB_CONTEXT_WIDEN = 2.0      # 1.19.0: a context layer on a web page is read for twice the map window's width and height
@@ -230,7 +231,7 @@ def window(spec: dict, tpl: dict | None, layer: dict, loaded: dict, base: Path) 
     if k > 1.0:
         x0, y0, x1, y1 = box
         cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) * k / 2, (y1 - y0) * k / 2
-        box = _round_out([max(-180.0, cx - hw), max(-85.0, cy - hh), min(180.0, cx + hw), min(85.0, cy + hh)])
+        box = _round_out(gk.held((cx - hw, cy - hh, cx + hw, cy + hh), 85.0))
         why = f"{why}, widened {k:g} times" + (" for the page's wider views" if src.get("widen") is None else " (source.widen)")
     return box, why
 
@@ -408,7 +409,7 @@ def _fetch_split(entry: dict, src: dict, bbox: tuple, folder: Path, req: dict, w
         dp = out / "joined.gpkg"
         geo_io.gpkg_write(g, dp, layer="joined")
         result = {"path": str(dp), "format": "gpkg", "sha256": hashlib.sha256(dp.read_bytes()).hexdigest(), "features": int(len(g)),
-                  "bbox": [float(v) for v in g.total_bounds], "crs": str(subs[0].get("result", {}).get("crs") or "EPSG:4326"),
+                  "bbox": list(gk.box_of(g) or ()), "crs": str(subs[0].get("result", {}).get("crs") or "EPSG:4326"),
                   "fields": [c for c in g.columns if c != "geometry"]}
     first = subs[0]
     rec = {k: v for k, v in first.items() if not k.startswith("_")}
@@ -560,7 +561,7 @@ def apply_preset(gdf, preset: dict, name: str):
         g = g.dissolve(by=by, as_index=False, aggfunc=keep).explode(index_parts=False).reset_index(drop=True)
         g = g[g.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
     if preset.get("min_acres") and len(g):
-        gm = g.to_crs(g.estimate_utm_crs())
+        gm = gk.measure(g, g.estimate_utm_crs())
         g = g[(gm.geometry.area / 4046.856).to_numpy() >= float(preset["min_acres"])]
     return g, (f"preset '{name}': {len(g):,} of {n0:,} features kept ({preset.get('note') or 'the entry says what it keeps'})")
 

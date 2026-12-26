@@ -27,6 +27,9 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import geom as gk
+
+import limits
 
 DEFAULT_SPACING_MM = 6.0
 DEFAULT_FRAME_MM = 180.0
@@ -72,7 +75,7 @@ def run(gdf, p: dict, ctx, go):
     if direction_is not in (None, "from", "to"):
         raise go.OpsError("vector_field direction_is is from (the way the wind comes from, the weather convention) or to (the way it goes)")
     find = []
-    x0, y0, x1, y1 = m.total_bounds
+    x0, y0, x1, y1 = gk.box_of(m)
     if p.get("spacing") is not None:
         num, u_ = go.parse_distance(p["spacing"], p.get("units"), "spacing")
         step = num * go.UNITS_M[u_]
@@ -198,14 +201,13 @@ def speed_unit(p: dict, raster: bool = False) -> tuple[str, str]:
 def _sample_pair(p, ctx, go, X, Y, crs):
     """The u and v rasters sampled at the grid points (X, Y in `crs`)."""
     import rasterio
-    from pyproj import Transformer
     vals = []
     for key in ("u_raster", "v_raster"):
         src = p[key]
         if str(src).startswith("ref."):
             import raster_fetch as rf
             import geopandas as gpd
-            b = gpd.GeoSeries(gpd.points_from_xy(X, Y), crs=crs).to_crs(4326).total_bounds
+            b = gk.box_of(gk.measure(gpd.GeoSeries(gpd.points_from_xy(X, Y), crs=crs), 4326))
             r = (ctx.raster_fetch or (lambda eid, bb: rf.raster_for(eid, bb)))(str(src), tuple(b))
             path = Path(r["path"])
         else:
@@ -213,7 +215,7 @@ def _sample_pair(p, ctx, go, X, Y, crs):
         if not path.is_file():
             raise go.OpsError(f"vector_field: raster not found: {src}")
         with rasterio.open(path) as ds:
-            tr = Transformer.from_crs(crs, ds.crs or "EPSG:4326", always_xy=True)
+            tr = gk.transformer(crs, ds.crs or "EPSG:4326")
             rx, ry = tr.transform(X, Y)
             band = int(p.get("band", 1))
             v = np.array([s[0] for s in ds.sample(list(zip(rx, ry, strict=True)), indexes=band)], dtype="float64")
@@ -364,12 +366,12 @@ def key(plan, l) -> None:
     note = (l.legend_block.get("note") or f"Arrows point the way the flow goes ({to_from}); length shows {lf or 'the value'}")
     if unit and lf and unit not in note and lf in note:     # "length shows speed (m/s)"
         note = note.replace(lf, f"{lf} ({unit})", 1)
-    l.legend_block = {**l.legend_block, "kind": "points", "items": items, "note": note}
+    l.legend_block = {**l.legend_block, "kind": "points", "items": items, "note": note, "own": True}
 
 
 def web_svg(length_mm: float, fill: str, edge: str) -> str:
     """One arrow pointing up, in CSS pixels (turned on the page by `_rot`)."""
-    px = 3.78
+    px = limits.get("page_px_per_mm")
     L = max(6.0, length_mm * px * 1.4)
     w = math.ceil(max(L * 0.5, 8))
     h = math.ceil(L + 2)

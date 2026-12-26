@@ -1,0 +1,30 @@
+# The measures a map asks a detailed table of the American Community Survey for in plain words (census_query.py measure_named; us_statistics.py).
+#
+#   words      how people name the measure, the longer wording of two first in the file
+#   table      the detailed table that answers it
+#   variables  its columns by their number (002 is <table>_002E); with no `derive`, the first is the value
+#   sums       a name for a sum of columns
+#   derive     the column made from them: {name: formula over the columns (c002) and the sums ({older})}
+schema: census-measures/1
+measures:
+- {words: [median age], table: B01002, variables: ["001"], label: Median Age, unit: years}
+- words: [65 and over, aged 65, older people, older resident, senior, elderly]
+  table: B01001
+  variables: ["001"]
+  sums: {older: [20, 21, 22, 23, 24, 25, 44, 45, 46, 47, 48, 49]}
+  derive: {older_pct: "{older}/c001*100"}
+  field: older_pct
+  label: People Aged 65 and Over
+  unit: "%"
+- words: [under 18, children]
+  table: B01001
+  variables: ["001"]
+  sums: {young: [3, 4, 5, 6, 27, 28, 29, 30]}
+  derive: {under18_pct: "{young}/c001*100"}
+  field: under18_pct
+  label: People Under 18
+  unit: "%"
+- {words: [poverty], table: B17001, variables: ["001", "002"], derive: {poverty_pct: "c002/c001*100"}, field: poverty_pct, label: People Below the Poverty Line, unit: "%"}
+# "no internet" is less than "no broadband": a household that dials up or uses a neighbour's has no subscription and is online
+- {words: [no internet, without internet, without any internet, no internet access, lack internet, offline household], table: B28002, variables: ["001", "013"], derive: {none_pct: "c013/c001*100"}, field: none_pct,
+   label: Households with No Internet Access, unit: "%"}

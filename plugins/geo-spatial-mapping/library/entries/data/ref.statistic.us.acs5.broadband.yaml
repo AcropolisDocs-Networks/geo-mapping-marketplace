@@ -1,6 +1,6 @@
 id: ref.statistic.us.acs5.broadband
 type: statistic
-rev: 3
+rev: 4
 status: active
 title: ACS 5-year estimates, internet subscriptions (table B28002)
 summary: 'Households by presence and type of internet subscription (B28002): no subscription, broadband of any type, cellular, cable/fiber/DSL, satellite.'
@@ -60,14 +60,6 @@ measure:            # 5.20.0 (audit A1): what compose draws from this table by d
   unit: '%'
   kind: rate
   key: GEOID
-measures:           # what else this table answers, taken when the ask's own words name it (the measure above is the default)
-- words: [no internet, without internet, without any internet, no internet access, without internet access, lack internet, offline households]
-  field: no_internet_pct
-  derive: {no_internet_pct: "B28002_013E / B28002_001E * 100"}
-  label: Households with no internet access
-  unit: '%'
-  kind: rate
-  key: GEOID
 delivery:
   mode: service
   tool: census_query
@@ -106,6 +98,9 @@ maintenance:
     url: https://api.census.gov/data/2024/acs/acs5/groups/B28002.json
     expect: 200
   changelog:
+  - rev: 4
+    date: '2026-12-25'
+    note: "The measures an ask can name moved to data/census-measures.yaml, which serves every table of the survey."
   - rev: 3
     date: '2026-12-25'
     note: "A second measure, households with no internet access (B28002_013E over B28002_001E), taken when the ask's own words name it."

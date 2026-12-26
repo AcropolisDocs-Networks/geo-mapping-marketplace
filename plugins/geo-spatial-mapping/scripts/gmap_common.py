@@ -10,6 +10,7 @@ import contextlib
 import contextvars
 import json
 import os
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -623,6 +624,22 @@ def load_mapspec(path: Path):
     return load_mapspec_text(Path(path).read_text(encoding="utf-8"))
 
 
+class JobError(Exception):
+    """A step of a job that cannot go on as asked: the message says what to do instead, the code who must act."""
+
+    def __init__(self, msg: str, code: int = EXIT_USAGE):
+        super().__init__(msg)
+        self.code = code
+
+
+def slug(text: str, n: int = 48) -> str:
+    """Words as a file name or a key, cut at a word and never inside one."""
+    s = re.sub(r"[^a-z0-9]+", "-", ascii_fold(text)).strip("-")
+    if len(s) > n and s[n] != "-" and "-" in s[n // 2:n]:
+        return s[:n].rsplit("-", 1)[0] or "map"
+    return (s[:n].rstrip("-")) or "map"
+
+
 def load_yaml(path: Path):
     """Plain YAML for plugin data files (tags, tokens, dependencies). MapSpecs use load_mapspec()."""
     import yaml
@@ -727,6 +744,7 @@ def brand_dir(slug: str) -> Path:
 # items it dropped. map_trace joins the lines to the transcript by time and script, so `| tail`, `> file` and `2>&1` no longer hide a failure or
 # an output from the trace. The line holds no option values (paths can carry names) beyond the outputs a script reports itself.
 LEDGER_DIRNAME = "traces/runs"
+PARENT_ENV = "GMAP_RUN_PARENT"
 _LEDGER: dict = {}
 
 
@@ -778,11 +796,17 @@ def ledger_start_lazy(entry: str) -> None:
                    options=[a.split("=", 1)[0] for a in sys.argv[1:] if a.startswith("--")][:16], cwd=cwd, spec=None, out=None)
     real_hook = sys.excepthook
 
-    def _hook(tp, val, tb):
+    def _hook(tp, val, tb):                                  # the session's own script: its trace is its author's to read, so it is printed
         _LEDGER.update(exit=1, exception=tp.__name__, **crash_info(val, tb))
         real_hook(tp, val, tb)
     sys.excepthook = _hook
     atexit.register(_ledger_write)
+
+
+def cut(text, n: int) -> str:
+    """A message shortened at a word, its spaces and line ends made one: never a word broken in the middle."""
+    import textwrap
+    return textwrap.shorten(str(text or ""), n, placeholder=" ...")
 
 
 def ledger_note(*, outputs=None, findings=None, degraded=None, **extra) -> None:
@@ -822,12 +846,16 @@ def _ledger_write() -> None:
     tail = _LEDGER.get("_stderr")
     if tail is not None and tail.last and row["exit"] not in (0, None):
         _LEDGER["last_line"] = tail.last[-240:]              # 5.5.0 (T-05): what the script said last, for the trace's one line of cause
+    f = ledger_file()
+    if row["exit"] not in (0, None):
+        _LEDGER["failed_kind"] = _LEDGER.get("failed_kind") or _child_kind(f) or _kind_of_exit(row["exit"], _LEDGER.get("last_line") or _LEDGER.get("first_finding"))
+    else:
+        _LEDGER.pop("failed_kind", None)
     for k in ("outputs", "findings", "degraded", "exception", "spec", "out", "lazy", "entry", "host", "crash_site", "exception_msg", "last_line",
-              "first_finding", "subcommand", "stdout_bytes", "modules_read", "job"):        # 5.20.0 (audit C3)
+              "first_finding", "subcommand", "stdout_bytes", "modules_read", "job", "parent", "failed_kind", "trace"):        # 5.20.0 (audit C3)
         if _LEDGER.get(k):
             row[k] = _LEDGER[k]
     line = json.dumps(row, default=str) + "\n"
-    f = ledger_file()
     targets = [f]
     try:                                                     # 3.4.0 (F-2): the person's one session ledger as well
         s = session_ledger_dir() / f.name
@@ -844,19 +872,103 @@ def _ledger_write() -> None:
             pass
 
 
+def _kind_of_exit(code, said) -> str:
+    import failure
+    return failure.of_exit(code, said)
+
+
+def _child_kind(ledger: Path) -> str | None:
+    """A step that ran another script and stopped with it failed for that script's reason: the kind of the last failed line this process's own
+    child wrote."""
+    try:
+        rows = ledger.read_text(encoding="utf-8").splitlines()[-40:]
+    except OSError:
+        return None
+    for ln in reversed(rows):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if r.get("parent") == os.getpid() and r.get("exit") not in (0, None):
+            return r.get("failed_kind")
+    return None
+
+
+def plugin_script() -> Path | None:
+    """The plugin script this process runs as a program (its __main__ is in scripts/, lints/ or mcp/); None in a session's own script or a test."""
+    mf = getattr(sys.modules.get("__main__"), "__file__", None)
+    if not mf:
+        return None
+    mp = Path(mf).resolve()
+    return mp if mp.parent.name in ("scripts", "lints", "mcp") and (mp.parent.parent / "scripts" / "gmap_common.py").is_file() else None
+
+
+def _reader_gone() -> bool:
+    """Whether what reads this process's output has closed it (`| head`): a flush fails, or the pipe says it has no reader. What is still to be
+    written then goes nowhere."""
+    import select
+    gone = False
+    try:
+        fd = sys.stdout.fileno()
+        try:
+            sys.stdout.flush()
+        except OSError:
+            gone = True
+        if not gone and hasattr(select, "poll"):             # an unbuffered stream has nothing left to flush: ask the pipe itself
+            q = select.poll()
+            q.register(fd, select.POLLOUT)
+            gone = any(ev & select.POLLERR for _fd, ev in q.poll(0))
+        if gone:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), fd)
+    except (OSError, ValueError, AttributeError):            # closed already, or a stream that is not a file
+        return gone
+    return gone
+
+
+def guard_start() -> None:
+    """The top-level handler of every plugin script (class `crash`): an exception that reaches the top becomes one sentence, never a raw traceback.
+    One the plugin raises to be read prints its own message; any other is MAP-RUN-007 with its trace in a file (failure.crash). A reader
+    that closed the pipe has all it wanted: that is not a failure. GMAP_TRACEBACK=1 prints the trace as well."""
+    import atexit
+    mp = plugin_script()
+    if not mp or _LEDGER.get("guard"):
+        return
+    _LEDGER["guard"] = True
+    real_hook = sys.excepthook
+
+    def _hook(tp, val, tb):
+        if issubclass(tp, KeyboardInterrupt):
+            _LEDGER.update(exit=130, failed_kind="usage")
+            print(f"{mp.stem}: stopped", file=sys.stderr)
+            return
+        if issubclass(tp, BrokenPipeError) and _reader_gone():
+            _LEDGER["exit"] = 0
+            atexit._run_exitfuncs()
+            os._exit(0)
+        import failure
+        info = crash_info(val, tb)
+        if failure.typed(val):
+            _LEDGER.update(exit=1, exception_msg=info["exception_msg"], failed_kind=failure.of_exception(val))
+            ledger_note(findings=[val.finding] if getattr(val, "finding", None) else None)
+            print(f"{mp.stem}: {val}", file=sys.stderr)
+        else:
+            c = failure.crash(val, mp.stem)
+            _LEDGER.update(exit=1, exception=tp.__name__, failed_kind=c["kind"], trace=c["trace"], **info)
+            ledger_note(findings=[c["finding"]])
+            print(c["sentence"], file=sys.stderr)
+        if os.environ.get("GMAP_TRACEBACK") == "1":
+            real_hook(tp, val, tb)
+    sys.excepthook = _hook
+    atexit.register(_reader_gone)
+
+
 def ledger_start() -> None:
     """Called once when this module is imported by a plugin script run as a program (its __main__ is in scripts/, lints/ or mcp/)."""
     import atexit
     import datetime as _dt
     import time as _time
-    if _LEDGER.get("on") or os.environ.get("GMAP_NO_LEDGER") == "1":
-        return
-    main = sys.modules.get("__main__")
-    mf = getattr(main, "__file__", None)
-    if not mf:
-        return
-    mp = Path(mf).resolve()
-    if mp.parent.name not in ("scripts", "lints", "mcp") or not (mp.parent.parent / "scripts" / "gmap_common.py").is_file():
+    mp = plugin_script()
+    if not mp or _LEDGER.get("on") or os.environ.get("GMAP_NO_LEDGER") == "1":
         return
     import re as _re
     opts, spec, out, argv = [], None, None, sys.argv[1:]
@@ -876,19 +988,14 @@ def ledger_start() -> None:
         cwd = None
     _LEDGER.update(on=True, script=mp.stem, start=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds"), t0=_time.monotonic(),
                    options=opts[:16], cwd=cwd, spec=str(Path(spec).resolve()) if spec and _re.search(r"\.ya?ml$", spec) else None,
-                   out=str(Path(out).resolve()) if out else None)
+                   out=str(Path(out).resolve()) if out else None, parent=int(os.environ.get(PARENT_ENV) or 0) or None)
+    os.environ[PARENT_ENV] = str(os.getpid())                # a script this one runs writes whose child it is, so one failure counts once
     real_exit = sys.exit
 
     def _exit(code=0):
         _LEDGER["exit"] = code if isinstance(code, int) else (0 if code is None else 1)
         real_exit(code)
     sys.exit = _exit
-    real_hook = sys.excepthook
-
-    def _hook(tp, val, tb):
-        _LEDGER.update(exit=1, exception=tp.__name__, **crash_info(val, tb))
-        real_hook(tp, val, tb)
-    sys.excepthook = _hook
     try:                                                     # 5.5.0 (T-05): the last line written to stderr, kept for the ledger
         if not isinstance(sys.stderr, _TailStream):
             _LEDGER["_stderr"] = sys.stderr = _TailStream(sys.stderr)
@@ -918,26 +1025,12 @@ class _TailStream:
 
 
 def crash_info(val, tb) -> dict:
-    """5.5.0 (T-04): where an exception was raised inside this plugin (the last frame under the plugin's scripts, lints or mcp folder, as
-    'lints/mapspec_lint.py:116') and its message, for the run ledger; the trace reads them when the console hid the traceback."""
-    import traceback
-    site = None
-    try:
-        root = Path(__file__).resolve().parent.parent
-        for fr in traceback.extract_tb(tb):
-            p = Path(fr.filename).resolve()
-            try:
-                rel = p.relative_to(root)
-            except ValueError:
-                continue
-            if rel.parts and rel.parts[0] in ("scripts", "lints", "mcp", "hooks"):
-                site = f"{rel.as_posix()}:{fr.lineno}"
-    except Exception:  # noqa: BLE001
-        site = None
-    out = {"exception_msg": str(val)[:200]}
-    if site:
-        out["crash_site"] = site
-    return out
+    """5.5.0 (T-04): where an exception was raised inside this plugin ('lints/mapspec_lint.py:116') and its message, for the run ledger; the
+    trace reads them when the console hid the traceback."""
+    import failure
+    val.__traceback__ = val.__traceback__ or tb
+    at = failure.site(val)
+    return {"exception_msg": str(val)[:200], **({"crash_site": at} if at else {})}
 
 
 ROOT_POINTER = "plugin-root.txt"
@@ -969,6 +1062,7 @@ def note_root() -> None:
         pass
 
 
+guard_start()
 ledger_start()
 note_root()
 

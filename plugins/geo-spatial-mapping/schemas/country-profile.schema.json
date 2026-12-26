@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A country profile (data/country-profiles/<iso3>.yaml): the levels, units, census door and scripts of one country",
+  "description": "What differs from country to country and is not in another table already. The loader (scripts/country_profile.py) adds the grid of data/national-crs.yaml and the units, spelling and paper of data/countries.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "iso3", "levels", "units", "census", "split", "languages", "script"],
+  "properties": {
+    "schema": {"const": "country-profile/1"},
+    "iso3": {"type": "string", "pattern": "^([A-Z]{3}|any)$"},
+    "note": {"type": "string"},
+    "levels": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["level", "name", "words", "boundary"],
+        "properties": {
+          "level": {"enum": ["admin1", "admin2", "admin3"]},
+          "name": {"type": "string", "minLength": 2},
+          "words": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "boundary": {"type": "string", "pattern": "^(bundled|ref\\.[a-z0-9.-]+)$"},
+          "code": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["unit", "says", "words"],
+        "properties": {
+          "unit": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+          "says": {"type": "string"},
+          "words": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "boundary": {"type": ["string", "null"], "pattern": "^ref\\.[a-z0-9.-]+$"},
+          "in": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z]{2}-[A-Z0-9]{1,3}$"}}
+        }
+      }
+    },
+    "census": {
+      "type": "object", "additionalProperties": false, "required": ["publisher", "door"],
+      "properties": {
+        "publisher": {"type": "string"},
+        "door": {"enum": ["data tool", "catalog", "file"]},
+        "tool": {"type": "string"},
+        "entry": {"type": "string", "pattern": "^ref\\.[a-z0-9.-]+$"},
+        "url": {"type": "string", "pattern": "^https://"},
+        "note": {"type": "string"}
+      }
+    },
+    "split": {
+      "type": "object", "additionalProperties": false, "required": ["unit", "says"],
+      "properties": {"unit": {"enum": ["country", "admin1"]}, "says": {"type": "string"}, "codes": {"type": "object", "additionalProperties": {"type": "string"}},
+        "territories": {"type": "object", "additionalProperties": {"type": "string"}, "description": "countries of the ISO list whose data this country's files hold, with the code they write"}}
+    },
+    "languages": {"type": "array", "items": {"type": "string", "pattern": "^[a-z]{2}$"}},
+    "script": {"type": "string", "pattern": "^[A-Z][a-z]{3}$"},
+    "shapes": {"type": "string", "pattern": "^[a-z0-9_]+$", "description": "the script that holds the country's own shapes (state_shape, second_level, county_rows, town_outline)"},
+    "modules": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}, "description": "scripts that read this country's sources only: a function in them needs no country beside a state, a county or a census table"},
+    "arguments": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9]+$"}, "description": "the words an argument of a function is made of when it takes one of the country's areas, their codes or a table of its census (tools/wiring_check.py, countries)"}
+  }
+}

@@ -24,6 +24,18 @@ def tool_routes() -> dict:
     except Exception:  # noqa: BLE001
         return {}
 
+
+
+def _capability():
+    """scripts/capability.py, which holds the block's schema."""
+    import sys
+    scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import capability
+    return capability
+
+
 SEV_ORDER = {"BLOCK": 0, "WARN": 1, "INFO": 2}
 _PRIVATE = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|localhost|[\w.-]+\.(?:internal|corp|lan|local))\b", re.I)
 _SECRET = re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|authorization)\b\s*[:=]\s*(?!\{key\})\S+|\bbearer\b\s*[:=]\s*(?!\{key\}|true\b)\S+")     # {key}: a url_template placeholder (Stadia api_key={key})
@@ -329,6 +341,11 @@ def lint_entries(entries: list[dict], lib: Path, plugin_root: Path | None = None
         if tool_ and tool_routes() and tool_ not in tool_routes():
             findings.append(f("MAP-REF-010", "BLOCK", eid, f"delivery.tool '{tool_}' names no tool the plugin has a route for "
                               f"({', '.join(sorted(tool_routes()))}); correct the name, or add its route to ref_fetch.TOOL_ROUTES", tool_))
+
+        # 019 what the source can give (scripts/capability.py): the source sheet and the build filter by it, so a wrong field hides a source
+        if "capability" in e:
+            for msg in _capability().check(e):
+                findings.append(f("MAP-LIB-019", "BLOCK", eid, msg))
 
         # 009 shipped entries: no brand assets, secrets, internal hostnames
         if e["_scope"] == "shipped":

@@ -1,6 +1,6 @@
 id: ref.terrain.world.relief.ne50-shaded
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: 'World shaded relief, 50m (Natural Earth, a picture of relief)'
 summary: 'A grey shaded-relief picture of the whole world, 10,800 by 5,400 cells (about 3.7 km at the equator), drawn by Natural Earth from elevation data: relief as a ready-made
@@ -25,6 +25,9 @@ avoid_when:
 - 'The map is regional or finer: the cells are kilometres across; the plugin''s own relief (terrain: {on: true}) is drawn from an elevation model for the window.'
 - Heights are read from it; the values are shades of grey (0 to 255), not metres.
 crs: EPSG:4326
+capability:
+  coverage: world
+  resolution_m: 3700
 delivery:
   mode: fetch
   format: GeoTIFF in a zip, uint8, EPSG:4326, cells of 1/30 degree
@@ -45,3 +48,6 @@ maintenance:
   check: {kind: http_head, url: 'https://naciscdn.org/naturalearth/50m/raster/SR_50M.zip', expect: 200}
   changelog:
   - {rev: 1, date: '2026-11-25', note: 'New (5.2.0, open data portals P2.2). Fetched from the build workspace on 2026-11-25 (11,380,369 bytes; SR_50M.tif, 10,800 x 5,400, one band) and read as a raster layer. The coloured hypsometric tint is ref.terrain.world.relief.ne50-hypsometric (5.3.0).'}
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the whole world, for small scales.'

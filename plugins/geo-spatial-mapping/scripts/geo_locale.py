@@ -21,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 LOCALES = ("en-US", "en-GB", "iso")
 NEAREST_KM = 25.0
@@ -120,21 +121,20 @@ WORLD_SPAN_DEG = 120.0       # a map wider than this (in longitude) shows no one
 
 
 def plan_country(plan) -> str | None:
-    """The country under the centre of a plan's window (cached on the plan); None when the plan has no window, or for a map of the world or
-    an ocean (wider than WORLD_SPAN_DEG), which has no one country.
-
-    1.14.0: the centre is the middle of the map's own frame, taken back to longitude and latitude. 1.13 took the middle of the
-    frame's longitude-latitude box, which for a world map centred on 150 degrees east is 0 degrees, so "the country under the centre" was
-    Ghana and the dates came out in its style."""
+    """The country a plan is of (cached on the plan): the one its region lies in, else the one under the centre of its window, taken back to
+    longitude and latitude (the middle of its box is another place on a map centred on 150 degrees east). A country's own middle can be water:
+    Hudson Bay is Canada's. None when the plan has no window, for a region of several countries whose middle is sea, and for a map of the
+    world or an ocean (wider than WORLD_SPAN_DEG)."""
     cache = getattr(plan, "__dict__", {})
+    lands = list(getattr(getattr(plan, "region", None), "countries", None) or [])
+    if "_country" not in cache and len(lands) == 1:
+        cache["_country"] = lands[0]
     if "_country" not in cache:
         try:
             import map_plan as mp
-            from pyproj import Transformer
-            w = mp._wgs84_extent(plan)
             x0, y0, x1, y1 = plan.extent
-            lon, lat = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True).transform((x0 + x1) / 2, (y0 + y1) / 2)
-            if w[2] - w[0] >= WORLD_SPAN_DEG or not (math.isfinite(lon) and math.isfinite(lat)):
+            lon, lat = gk.transformer(plan.crs, "EPSG:4326").transform((x0 + x1) / 2, (y0 + y1) / 2)
+            if mp.ground_window(plan).span >= WORLD_SPAN_DEG or not (math.isfinite(lon) and math.isfinite(lat)):
                 cache["_country"] = None
             else:
                 cache["_country"] = country_at(lon, lat)
@@ -165,7 +165,7 @@ def locale_finding(plan, sb_info: dict | None = None) -> list[dict]:
     loc = plan_locale(plan)
     spec = getattr(plan, "spec", None) or {}
     why_loc = (f"locale {loc}: asked" if str(spec.get("locale") or "auto") != "auto"
-               else f"locale {loc}: {'the country under the centre is ' + ((country(iso) or {}).get('name') or iso) if iso else 'no country under the centre'}")
+               else f"locale {loc}: {'the map is of ' + ((country(iso) or {}).get('name') or iso) if iso else 'no one country'}")
     out = [{"id": "MAP-LOC-001", "severity": "INFO", "message": why_loc + (f"; units {sb_info['units']}: {sb_info['units_reason']}"
                                                                            if sb_info and sb_info.get("units_reason") else ""),
             "detail": {"country": iso, "locale": loc, "units": (sb_info or {}).get("units")}}]

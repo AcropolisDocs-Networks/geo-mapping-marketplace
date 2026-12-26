@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import svg_draw as sd  # noqa: E402
 import textmeasure as tm  # noqa: E402
+import geom as gk  # noqa: E402
 
 WGS84 = "EPSG:4326"
 RUN_IN_MAX_M = 20000.0
@@ -194,10 +195,9 @@ def along_poly(verts, lonlat) -> tuple[float, float]:
     """5.5.0: (distance along a polyline from its first point, distance off it), in metres, of a point: the nearest place on it, in an
     equidistant projection centred on the line."""
     import shapely
-    from pyproj import Transformer
     lon0 = float(np.mean([v[0] for v in verts]))
     lat0 = float(np.mean([v[1] for v in verts]))
-    tr = Transformer.from_crs(WGS84, f"+proj=aeqd +lat_0={lat0} +lon_0={lon0} +units=m", always_xy=True)
+    tr = gk.transformer(WGS84, f"+proj=aeqd +lat_0={lat0} +lon_0={lon0} +units=m")
     xs, ys = tr.transform([v[0] for v in verts], [v[1] for v in verts])
     ln = shapely.LineString(list(zip(xs, ys)))
     px, py = tr.transform(lonlat[0], lonlat[1])
@@ -517,7 +517,7 @@ def cut_vertices(cfg: dict, plan) -> list[tuple]:
         if lyr is None or lyr.kind != "line" or not len(lyr.gdf):
             raise SectionError(f"elements.section.line.layer '{line['layer']}' is not a line layer of this map")
         import shapely
-        gs = [g for g in lyr.gdf.to_crs(WGS84).geometry if g is not None and not g.is_empty]
+        gs = [g for g in gk.measure(lyr.gdf, WGS84).geometry if g is not None and not g.is_empty]
         if line.get("straight"):                        # the 1.20 cut: the first line's two ends only
             g = gs[0]
             g = max(g.geoms, key=lambda q: q.length) if g.geom_type == "MultiLineString" else g
@@ -618,7 +618,7 @@ def map_line(plan, frame, verts, ends, t: dict, label_pt: float, to_sheet) -> st
     from pyproj import Geod
     total = sum(Geod(ellps="WGS84").inv(a_[0], a_[1], b_[0], b_[1])[2] for a_, b_ in zip(list(verts)[:-1], list(verts)[1:]))
     pts, _d, _D, _at = poly_points(list(verts), max(1.0, total / 599))
-    g = gpd.GeoDataFrame(geometry=[shapely.LineString([tuple(p) for p in pts])], crs=WGS84).to_crs(plan.crs)
+    g = gk.project(gpd.GeoDataFrame(geometry=[shapely.LineString([tuple(p) for p in pts])], crs=WGS84), plan.crs)
     geoms, keep = to_sheet(g, frame, False)
     if not len(geoms) or not keep[0] or geoms[0] is None or geoms[0].is_empty:
         return ""

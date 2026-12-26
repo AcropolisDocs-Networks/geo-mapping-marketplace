@@ -28,6 +28,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+import geom as gk
 
 SOLIDS = ("cube", "octahedron", "icosahedron", "truncated-icosahedron", "dymaxion", "rhombicuboctahedron")
 GEODESIC_MAX = 8
@@ -577,7 +578,7 @@ def project_geom(net: Net, geom) -> list[tuple[int, object]]:
 def north_angle(net: Net, lon: float, lat: float) -> float:
     """The direction of north at (lon, lat) on the net, in degrees counter-clockwise from +x."""
     sol, R = net.solid, net.R
-    a, b = to_xyz(lon, lat)[None] @ R.T, to_xyz(lon, min(89.9, lat + 0.25))[None] @ R.T
+    a, b = to_xyz(lon, lat)[None] @ R.T, to_xyz(lon, gk.clamp_lat(lat + 0.25, 89.9))[None] @ R.T
     f = int(face_of(sol, a)[0])
     pa, pb = net.to_net(f, face_xy(sol, f, a))[0], net.to_net(f, face_xy(sol, f, b))[0]
     return math.degrees(math.atan2(pb[1] - pa[1], pb[0] - pa[0]))
@@ -616,7 +617,7 @@ def fold_transforms(net: Net, t: float) -> dict:
 def view_matrix(lon: float, lat: float, R: np.ndarray, tilt_deg: float = 0.0) -> np.ndarray:
     """A camera looking at (lon, lat) on the solid, north up, tilted back by tilt_deg. Rows: screen x, screen y (up), depth (towards)."""
     c = to_xyz(lon, lat) @ R.T
-    nth = to_xyz(lon, min(89.0, lat + 1.0)) @ R.T - c
+    nth = to_xyz(lon, gk.clamp_lat(lat + 1.0, 89.0)) @ R.T - c
     z = c / np.linalg.norm(c)
     y = nth - z * np.dot(nth, z)
     if np.linalg.norm(y) < 1e-9:

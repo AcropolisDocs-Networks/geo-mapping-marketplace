@@ -1,0 +1,16 @@
+# Canada: provinces and territories, census divisions and subdivisions, by Statistics Canada.
+schema: country-profile/1
+iso3: CAN
+levels:
+- {level: admin1, name: province, words: [province, provinces, territory, territories, province and territory, provinces and territories], boundary: ref.boundary.ca.province.statcan2021}
+- {level: admin2, name: census division, words: [census division, census divisions, county, counties, regional district, regional districts, district], boundary: ref.boundary.ca.census-division.statcan2021}
+- {level: admin3, name: census subdivision, words: [census subdivision, census subdivisions, csd, municipality, municipalities, town, towns], boundary: ref.boundary.ca.csd.statcan2021}
+units:
+- {unit: census-division, says: census divisions, words: [census division, census divisions], boundary: ref.boundary.ca.census-division.statcan2021}
+- {unit: census-subdivision, says: census subdivisions (municipalities), words: [census subdivision, census subdivisions, municipality, municipalities, town, towns, city, cities], boundary: ref.boundary.ca.csd.statcan2021}
+census: {publisher: Statistics Canada, door: catalog, url: "https://www12.statcan.gc.ca/census-recensement/index-eng.cfm", note: the Census of Population profile tables join the boundary files by DGUID}
+split: {unit: admin1, says: provinces and territories}
+languages: [en, fr]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [csd, csds, dauid]

@@ -21,6 +21,10 @@ from __future__ import annotations
 
 import html
 import math
+import geom as gk
+
+import map_emphasis
+from display.symbols import PX_PER_MM
 
 VIEW_PX = (960, 600)                   # a centre and a zoom is read as a window of this size (the print picture's and the checks' window)
 CHAPTERS_MAX = 30
@@ -47,7 +51,7 @@ def view_bbox(view: dict) -> list[float] | None:
     R = 6378137.0
     m_px = 2 * math.pi * R / (256 * 2 ** z)                 # Web Mercator metres per pixel (not ground metres)
     x = lon * math.pi * R / 180
-    y = math.log(math.tan(math.pi / 4 + math.radians(max(min(lat, 85), -85)) / 2)) * R
+    y = math.log(math.tan(math.pi / 4 + math.radians(gk.clamp_lat(lat, 85.0)) / 2)) * R
     hw, hh = VIEW_PX[0] / 2 * m_px, VIEW_PX[1] / 2 * m_px
     def ll(xx, yy):
         return xx * 180 / (math.pi * R), math.degrees(2 * math.atan(math.exp(yy / R)) - math.pi / 2)
@@ -214,7 +218,6 @@ def plan(story: dict | None, defs: list[dict], collections: dict, time_cfg: dict
 
 
 MARK_TYPES = ("ring", "arrow", "bracket")
-PX_PER_MM = 3.78                     # the print's millimetres as page pixels (webmap.PX_PER_MM)
 RING_MM = 4.5                        # map_extras: a ring's radius when none is given
 ARROW_OFFSET_MM = (-16.0, -11.0)     # map_extras: where an arrow's tail sits from its head when no `from` is given
 
@@ -247,7 +250,6 @@ def resolve_mark_places(plan, story: dict | None) -> None:
     """2.3.0: a mark placed by {layer, where: {field: value}} is found in the map's own layer data (every column, before the page keeps only the
     fields it shows) and written as [lon, lat], in place, so the page's chapters carry plain places."""
     import shapely
-    from pyproj import Transformer
     tr = None
     by_id = {l.id: l for l in list(plan.layers) + list(getattr(plan, "helpers", None) or [])}
 
@@ -264,7 +266,7 @@ def resolve_mark_places(plan, story: dict | None) -> None:
             return w
         pt = shapely.point_on_surface(g.geometry.values[0])
         if g.crs is not None and not g.crs.equals("EPSG:4326"):
-            tr = tr or Transformer.from_crs(g.crs, "EPSG:4326", always_xy=True)
+            tr = tr or gk.transformer(g.crs, "EPSG:4326")
             x, y = tr.transform(pt.x, pt.y)
         else:
             x, y = pt.x, pt.y
@@ -334,7 +336,7 @@ def chapter_highlights(plan, story: dict | None) -> list[dict]:
         if l is None or l.kind == "raster":
             continue
         try:
-            m, what = mp.highlight_mask(l, {k: v for k, v in hl.items() if k not in ("layer", "auto")})
+            m, what = map_emphasis.highlight_mask(l, {k: v for k, v in hl.items() if k not in ("layer", "auto")})
         except mp.PlanError as ex:
             fs.append(finding("MAP-WEB-026", "WARN", f"chapter {i + 1}: its highlight cannot be read ({str(ex)[:160]}); the chapter is drawn without it"))
             continue

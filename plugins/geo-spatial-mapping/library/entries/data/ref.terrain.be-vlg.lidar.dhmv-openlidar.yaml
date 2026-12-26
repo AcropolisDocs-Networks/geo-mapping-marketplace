@@ -43,6 +43,9 @@ use_when:
 avoid_when:
 - 'More than a town centre: at most 64 files or 600 MB are fetched a map (a file is one flight line over a 500 m square, and the lines overlap); the 1 m DTM (flanders-dhmv) covers a larger window.'
 crs: EPSG:31370
+capability:
+  coverage: bbox:2.46,50.63,6.02,51.56
+  resolution_m: 1
 delivery:
   mode: fetch
   url_template: https://remotesensing.vlaanderen.be/download/openlidar/{tile_location}
@@ -81,3 +84,6 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, library P3, with the LAS/LAZ reader lidar.py): the WFS tile index and one tile download read on 2026-11-20.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Flanders.'

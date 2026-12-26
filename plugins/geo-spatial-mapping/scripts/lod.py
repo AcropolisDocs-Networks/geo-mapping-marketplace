@@ -13,6 +13,7 @@ Zooms are MapLibre zooms (512-pixel tiles); the page numbers them one higher.
 from __future__ import annotations
 
 import math
+import geom as gk
 
 R = 6378137.0
 KEEP_AREA_MIN = 0.98
@@ -50,7 +51,7 @@ def _raster_closing(geoms, px: float, gap: float, cell_share: float = 0.5):
     except ImportError:
         return None
     cell = px * cell_share
-    x0, y0, x1, y1 = shapely.total_bounds(geoms)
+    x0, y0, x1, y1 = gk.box_of(geoms)
     r = max(1, int(math.ceil(gap / 2 / cell)))
     pad = (r + 2) * cell
     w, h = int(math.ceil((x1 - x0 + 2 * pad) / cell)), int(math.ceil((y1 - y0 + 2 * pad) / cell))
@@ -98,12 +99,12 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
     import numpy as np
     import pandas as pd
     import shapely
-    g = gdf.to_crs("EPSG:3857").reset_index(drop=True)
+    g = gk.measure(gdf, "EPSG:3857").reset_index(drop=True)
     g = g[g.geometry.notna() & ~g.geometry.is_empty & g.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].reset_index(drop=True)
     h = pd.to_numeric(g.get("_h", pd.Series(np.zeros(len(g)))), errors="coerce").fillna(0.0).to_numpy()
     b = pd.to_numeric(g.get("_b", pd.Series(np.zeros(len(g)))), errors="coerce").fillna(0.0).to_numpy()
     c = g["_c"].astype(str).to_numpy() if "_c" in g.columns else np.array([""] * len(g))
-    lat = float(np.degrees(2 * np.arctan(np.exp(float(np.mean(g.total_bounds[[1, 3]])) / R)) - np.pi / 2)) if len(g) else 0.0
+    lat = float(np.degrees(2 * np.arctan(np.exp(float(np.mean(gk.box_of(g)[1::2])) / R)) - np.pi / 2)) if len(g) else 0.0
     m_to_3857 = 1.0 / max(0.05, math.cos(math.radians(lat)))          # one ground metre in Web Mercator units here
     band = np.floor(h / max(0.1, float(height_band_m))).astype(int)
     geoms = shapely.make_valid(g.geometry.values)
@@ -194,8 +195,8 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
             hh = float(h[own].max()) if lod_height != "mean" else float((h[own] * area[own]).sum() / max(area[own].sum(), 1e-9))
             rows.append((geo, round(hh, 1), round(float(b[allf].min()), 1), pieces[r_][1], len(allf)))
             kept_area += float(area[allf].sum())
-        gz = gpd.GeoDataFrame({"_h": [r[1] for r in rows], "_b": [r[2] for r in rows], "_c": [r[3] or None for r in rows], "_n": [r[4] for r in rows]},
-                              geometry=[r[0] for r in rows], crs="EPSG:3857").to_crs("EPSG:4326")
+        gz = gk.measure(gpd.GeoDataFrame({"_h": [r[1] for r in rows], "_b": [r[2] for r in rows], "_c": [r[3] or None for r in rows], "_n": [r[4] for r in rows]},
+                              geometry=[r[0] for r in rows], crs="EPSG:3857"), "EPSG:4326")
         if "_c" not in gdf.columns:
             gz = gz.drop(columns=["_c"])
         out[z] = gz
@@ -227,7 +228,7 @@ def line_pyramid(gdf, zooms, *, tol_px: float = LINE_TOL_PX) -> tuple[dict, dict
     import pandas as pd
     import shapely
     from tiles_out import _tile_index
-    g = gdf.to_crs("EPSG:3857").reset_index(drop=True)
+    g = gk.measure(gdf, "EPSG:3857").reset_index(drop=True)
     g = g[g.geometry.notna() & ~g.geometry.is_empty & g.geometry.geom_type.isin(["LineString", "MultiLineString"])].reset_index(drop=True)
     keys = [k for k in LINE_KEYS if k in g.columns]
     if keys:
@@ -258,7 +259,7 @@ def line_pyramid(gdf, zooms, *, tol_px: float = LINE_TOL_PX) -> tuple[dict, dict
                 sel = cell == c_
                 rows.append({**firsts[i], "_n": int(sel.sum()), "geometry": shapely.multilinestrings(s[sel])})
         if rows:
-            gz = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:3857").to_crs("EPSG:4326")
+            gz = gk.measure(gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:3857"), "EPSG:4326")
             for k in keys:                                  # back to the column's own type where it was numeric
                 if pd.api.types.is_numeric_dtype(g[k]):
                     gz[k] = pd.to_numeric(gz[k], errors="coerce")

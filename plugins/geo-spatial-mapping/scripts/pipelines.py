@@ -29,6 +29,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import failure  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 PIPELINE_VERSION = 1
@@ -37,6 +38,7 @@ HASH_BUDGET = 500 * 1024 * 1024
 # library entry (CC-BY-4.0, OGL-UK-3.0, "Public domain", CC0-1.0, about 70 entries) was refused by the data package and the same entry
 # drawn as a `ref` layer passed; the sets are licences.py's, and the package gate is licences.package_gate for both doors
 import licences  # noqa: E402
+import geom as gk  # noqa: E402
 
 OPEN_LICENSES = licences.OPEN
 SHARE_ALIKE = licences.SHARE_ALIKE                         # 0.15.0: MAP-LIC-012
@@ -464,7 +466,7 @@ def stage_data_package(c: Ctx) -> dict:
             rasters.append((l, rw))
             wrote += 1
             continue
-        g = l.gdf.to_crs("EPSG:4326")
+        g = gk.measure(l.gdf, "EPSG:4326")
         if contour:                          # 0.24.0 (TODO M16): contour lines go as data, each with its elevation and whether it is an index line
             keep = [x for x in ("elevation", "index") if x in g.columns]
             g = g[keep + [g.geometry.name]]
@@ -1704,7 +1706,8 @@ def stage_atlas_package(c: Ctx) -> dict:
     allf = list(c.results.get("pre_findings") or []) + list(c.results.get("all_findings") or [])
     (dest / "lint_report.md").write_text(_fs_md(allf), encoding="utf-8")
     c.add_file(dest / "lint_report.md", "lint")
-    meth = next((r["objects"]["methods"] for r in a["results"] if r.get("objects") and r["objects"].get("methods")), None)
+    import atlas_methods
+    meth = atlas_methods.over([(r["value"], r["objects"].get("methods")) for r in a["results"] if r.get("objects")], dest / "mapspec.yaml")
     if meth:
         (dest / "methods.md").write_text(methods_md(meth) + "\n## Atlas\n\n" + atlas.shared_note(d) + "\n", encoding="utf-8")
         c.add_file(dest / "methods.md", "methods")
@@ -2371,12 +2374,8 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
         try:
             r = fn(c)
         except Exception as ex:  # noqa: BLE001
-            # 5.23.4 (run day 10, item 30): the line it failed at, so a crash in a stage can be found (it said only the exception's type)
-            import traceback as _tb
-            fr = [f_ for f_ in _tb.extract_tb(ex.__traceback__) if Path(f_.filename).parent == Path(__file__).parent] or _tb.extract_tb(ex.__traceback__)
-            at = f" (at {Path(fr[-1].filename).name}:{fr[-1].lineno} in {fr[-1].name})" if fr else ""
-            r = {"ok": False, "summary": f"{type(ex).__name__}: {str(ex)[:200]}{at}",
-                 "findings": [finding("MAP-RUN-003", "BLOCK", f"stage '{sid}' failed: {type(ex).__name__}: {str(ex)[:300]}{at}")]}
+            r = {"ok": False, "summary": f"{type(ex).__name__}: {str(ex)[:200]}",
+                 "findings": [finding("MAP-RUN-003", "BLOCK", f"stage '{sid}' failed: {failure.words(ex, 'the ' + sid + ' stage')}")]}
         c.findings += r["findings"]
         if sid == "build":
             c.results["all_findings"] = list(r["findings"])
@@ -2416,12 +2415,12 @@ def run(pipeline: str, inputs: dict, options: dict | None = None, *, confirm: st
         extra["needs_size_confirmation"] = c.results["needs_size_confirmation"]
     # 5.24.0 (spec one-contract W9; audit SK-05): a map-making pipeline's files were checked in report mode and handed over with no route to
     # the cold read or the grade; the run ends with the grade step's lines for the file it delivered (map-run's skill says the same)
-    gk = GRADE_KIND.get(pipeline)
-    main_file = next((o["path"] for o in outputs if gk and str(o["path"]).lower().endswith(GRADE_EXT[gk])), None)
+    graded = GRADE_KIND.get(pipeline)
+    main_file = next((o["path"] for o in outputs if graded and str(o["path"]).lower().endswith(GRADE_EXT[graded])), None)
     if main_file and status == "ok":
-        extra["next"] = [f"not graded: the pipeline checked this {gk} in report mode and no fresh agent has read it",
+        extra["next"] = [f"not graded: the pipeline checked this {graded} in report mode and no fresh agent has read it",
                          open_job_line(),
-                         f"gmap.py record {main_file} --kind {gk}", f"gmap.py grade --of {main_file}",
+                         f"gmap.py record {main_file} --kind {graded}", f"gmap.py grade --of {main_file}",
                          "handed over without the grade, say so: checked by the pipeline and not graded"]
     rec = {"run_version": 1, "run_id": run_dir.name, "pipeline": pipeline, "manifest_id": mid, "status": status, "started_at": started, "finished_at": now(), "seconds": round(time.monotonic() - t_all, 2),
            "stages": stages, "outputs": outputs, "reproducibility": {"digest": digest, "deterministic_files": len(det), "note": "same inputs and edition give the same manifest id; files marked deterministic repeat byte for byte"},

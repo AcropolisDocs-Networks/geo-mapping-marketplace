@@ -1,6 +1,6 @@
 id: ref.terrain.au.dem.ga-lidar-5m
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: Geoscience Australia 5 m LiDAR DEM (bare earth)
 summary: Australia's 5 m bare-earth DEM from 236 LiDAR surveys (the populated coast and the Murray-Darling floodplains), one WCS 1.0.0 GetCoverage as GeoTIFF;
@@ -45,6 +45,9 @@ use_when:
 avoid_when:
 - 'The interior outside the LiDAR surveys: Copernicus or Terrarium fills it.'
 crs: EPSG:4326
+capability:
+  coverage: country:AU
+  resolution_m: 5
 delivery:
   mode: fetch
   url_template: https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer
@@ -78,3 +81,6 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, T-08): GetCapabilities and one GetCoverage answered on 2026-11-20; CC BY 4.0 from the GA catalogue record.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): parts of Australia.'

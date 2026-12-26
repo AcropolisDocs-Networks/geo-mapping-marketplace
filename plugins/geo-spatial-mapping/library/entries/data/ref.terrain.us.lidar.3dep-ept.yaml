@@ -1,6 +1,6 @@
 id: ref.terrain.us.lidar.3dep-ept
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: USGS 3DEP lidar point clouds (Entwine Point Tiles, usgs-lidar-public)
 summary: 'The 3DEP lidar surveys themselves as Entwine Point Tiles on the public AWS bucket usgs-lidar-public, read for a window by lidar.py usgs and
@@ -44,6 +44,9 @@ use_when:
 avoid_when:
 - 'More than a few square kilometres at a fine cell: a read is capped at 4,000 nodes and about 600 MB (lidar.py usgs --plan says the cost first).'
 crs: EPSG:3857
+capability:
+  coverage: country:US
+  resolution_m: 1
 delivery:
   mode: fetch
   tool: lidar
@@ -86,3 +89,6 @@ maintenance:
     note: 'Active (5.23.1, live check item 65): lidar.py usgs --bbox=-111.94,33.42,-111.937,33.4225 --cell 2 read the resource index from GitHub
       and AZ_MaricopaPinal_1_2020 from the bucket (ept.json 200; plan 53 nodes, 2.47 M points, 19.8 MB; 394,307 ground points used, a 167 x 167
       bare-earth grid at 2 m, 354 to 358 m, 2 percent filled). The licence is US Government Public Domain on the AWS Open Data registry entry.'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.'

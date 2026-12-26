@@ -36,39 +36,35 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import confidentiality as cfd  # noqa: E402
 import gmap_common as gc  # noqa: E402
-import page_shapes  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import legend as lg  # noqa: E402
+import limits  # noqa: E402
 import map_look  # noqa: E402
 import map_plan as mp  # noqa: E402
+import page_ground  # noqa: E402
+import page_shapes  # noqa: E402
 import policy as _policy  # noqa: E402
 import provenance  # noqa: E402
 import tile_registry as tr  # noqa: E402
+import svg_draw  # noqa: E402
 import text_lint  # noqa: E402
+import webmap_key as wk  # noqa: E402
 import webmap_leaflet2 as wl2  # noqa: E402
-import webmap_maplibre as wml_top  # noqa: E402
+from display import key as mapkey  # noqa: E402
+from display import order, symbols  # noqa: E402
 
 LEAFLET_VERSION = "1.9.4"
 MARKERCLUSTER_VERSION = "2.0.0"   # 5.20.0 (decided 2026-12-01): Leaflet.markercluster on Leaflet 1.9.4 pages (vendor/markercluster)
 MARKERCLUSTER_LICENSE = "MIT"     # the package and its repository's MIT-LICENCE.txt at v2.0.0 say MIT (the TODO said BSD-2-Clause)
 MARKERCLUSTER_DIR = "markercluster"
 import licences  # noqa: E402  5.24.0 (spec one-contract W7; audit R-05, PAR-10): a CC BY layer was withheld from the page's download
-import crs_engine as _crs_engine  # noqa: E402
+import geom as gk
 #                                and shipped in the data package; the one set decides both
 
 OPEN_LICENSES = licences.OPEN
-WEB_DATA_MIN_RADIUS_PX = 4.5    # the smallest a data point is drawn on a page, where the MapSpec gives no size
-WEB_ASKED_MIN_RADIUS_PX = 0.75  # 5.27.0 (first pass, five maps): a size the MapSpec gives is the size drawn; under this a dot is not on the screen
-BUNDLED_MAX_ZOOM = 8            # the bundled background (Natural Earth) holds its shape to about this zoom; past it, it is faded, not a limit
 BUNDLED_ZOOM_IN = 4             # with only the bundled background, the page still zooms this far past the zoom that fits the data
 OVERZOOM_LEVELS = 2             # past a provider's last zoom the page enlarges its last tiles, up to this many levels (4x), and never asks for tiles that do not exist
-LARGE_LAYER_FEATURES = 2000     # above this many line or polygon features, the page carries only those within the map window plus a margin
-LARGE_LAYER_VERTICES = 100_000  # 5.20.0: above this many vertices a line or area layer is windowed, cut to the window and simplified too
-# 5.20.0: point shapes the page draws as the print does (circle is the default dot). 5.24.0 (audit PAR-20): from the legend's own list
-KEY_SHAPE_D = {"triangle": "M0-5L5 4H-5Z", "cross": "M-1.6-5H1.6V-1.6H5V1.6H1.6V5H-1.6V1.6H-5V-1.6H-1.6Z"}      # 5.25.15: the key's own shapes
-WEB_SHAPES = tuple(x for x in lg.SHAPES if x != "circle")
-SIMPLIFY_DIV = 1500             # large layers are simplified to a tolerance of this fraction of the map's width
-WINDOW_PAD = 0.5                # the margin, as a fraction of the map's width and height on each side
+WINDOW_PAD = limits.get("page_window_pad_share")
 DEFAULT_MAX_ZOOM = 16
 COORD_DECIMALS = 5
 # 5.24.0 (spec one-contract W4; audits PS-02, BLD-05): a page's controls were a table here that data/policy.yaml did not know, so a page
@@ -95,8 +91,6 @@ TIME_STEPS = ("auto", "instant", "second", "minute", "hour", "day", "week", "mon
 
 WORLD_LON_SPAN = 300.0             # 5.25.7: a page box this wide in longitude is a world page
 WORLD_OPEN_LAT = (-58.0, 76.0)     # 5.25.7: the latitudes a world page opens on (no Antarctica, no Arctic swell)
-COMPARE_POINTS_UNCLUSTERED = 5000   # 5.25.16: a side of a swipe compare with this many points or fewer is drawn as points, not clusters
-PERIOD_POINTS_UNCLUSTERED = 1500   # 5.21.7: a slider period with this many points or fewer is drawn as points, not clusters
 
 
 def time_start(v, labels) -> int:
@@ -209,8 +203,7 @@ def fit_zoom(bbox, view_px=(960, 600)) -> int:
     """The Web Mercator zoom at which a lon/lat box fits a typical window (256-pixel tiles, Leaflet's numbering)."""
     lo0, la0, lo1, la1 = (float(v) for v in bbox)
     def my(lat):
-        lat = max(min(lat, 85.0511), -85.0511)
-        return math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+        return math.log(math.tan(math.pi / 4 + math.radians(gk.clamp_lat(lat)) / 2))
     wx = max((lo1 - lo0) / 360.0, 1e-9)
     wy = max((my(la1) - my(la0)) / (2 * math.pi), 1e-9)
     return max(0, int(math.floor(math.log2(min(view_px[0] / (256 * wx), view_px[1] / (256 * wy))))))
@@ -232,55 +225,9 @@ def round_coords(obj, nd: int = COORD_DECIMALS):
     return obj
 
 
-def finite_wgs84(gdf):
-    """`gdf` in lon/lat with every vertex finite. 5.25.16 (run 23, item 69): a world outline drawn in Robinson lies on the projection's own edge
-    (180 degrees), and a hair past it there is no way back: PROJ answers infinity, which was written into the page. Such a vertex is read
-    again a hair inside the edge; one that still has no place takes its neighbour's."""
-    import numpy as np
-    import shapely
-    import seam
-    if gdf.crs is not None and seam.polar_view(gdf.crs):
-        gdf_, n_cut = seam.to_lonlat(gdf, "EPSG:4326")      # 5.25.17 (run 24, item 71): the Ross Ice Shelf, edge on both sides of 180, was a ring round the pole
-        if n_cut and np.isfinite(shapely.get_coordinates(np.asarray(gdf_.geometry.values, dtype=object))).all():
-            return gdf_
-    g = gdf.to_crs(4326)
-    geoms = np.asarray(g.geometry.values, dtype=object)
-    bad = ~np.isfinite(shapely.get_coordinates(geoms)).all(axis=1)
-    if not bad.any():
-        return g
-    from pyproj import Transformer
-    xy = shapely.get_coordinates(np.asarray(gdf.geometry.values, dtype=object))
-    ll = shapely.get_coordinates(geoms)
-    tr = Transformer.from_crs(gdf.crs, 4326, always_xy=True)
-    for pull in (1e-9, 1e-7, 1e-5, 1e-3):
-        i = np.flatnonzero(bad)
-        if not len(i):
-            break
-        lon, lat = tr.transform(xy[i, 0] * (1 - pull), xy[i, 1] * (1 - pull))
-        ok = np.isfinite(lon) & np.isfinite(lat)
-        ll[i[ok]] = np.column_stack([lon[ok], lat[ok]])
-        bad[i[ok]] = False
-    out, at = [], 0
-    for geom in geoms:                                      # neighbours only within one feature
-        n = shapely_count(geom)
-        c, b = ll[at:at + n], bad[at:at + n]
-        at += n
-        if b.any():
-            good = np.flatnonzero(~b)
-            if not len(good):
-                out.append(None)
-                continue
-            c = c[good[np.clip(np.searchsorted(good, np.arange(n)), 0, len(good) - 1)]]
-        out.append(shapely.set_coordinates(shapely.force_2d(geom), c) if n else geom)
-    g = g.set_geometry(gdf.geometry.__class__(out, index=g.index, crs=4326))
-    return g
-
-
 def to_wgs84(gdf):
-    g = gdf if gdf.crs is None or gdf.crs.to_epsg() == 4326 else finite_wgs84(gdf)
-    if g is not None and g.crs is not None and _crs_engine.pole_encircled(g):
-        g = _crs_engine.close_pole_rings(g)                  # 5.25.11 (an): a ring round a pole has no inside on the page's plane
-    return g
+    """A layer as the page draws it: degrees on a plane, cut at 180 degrees, a ring round a pole closed on it, every number finite, every row kept."""
+    return gdf if gdf is None or gdf.crs is None else gk.degrees(gdf)
 
 
 def shapely_count(g) -> int:
@@ -439,20 +386,6 @@ def column_labels_of(l) -> dict:
     return {str(k): str(v) for k, v in cl.items()} if isinstance(cl, dict) else {}
 
 
-def _one_family(g, kind: str):
-    """5.25.12 (run 19, item 55): a shape cut to the page's window can come back a GeometryCollection (polygon parts with a stray line
-    where it touches the box), which has no coordinates and stopped the build with KeyError; the parts of the layer's own family are kept."""
-    if g is None or getattr(g, "geom_type", "") != "GeometryCollection":
-        return g
-    from shapely.geometry import MultiLineString, MultiPoint, MultiPolygon
-    want = {"polygon": ("Polygon", "MultiPolygon"), "line": ("LineString", "MultiLineString"), "point": ("Point", "MultiPoint")}.get(kind)
-    parts = [p for q in g.geoms for p in getattr(q, "geoms", [q]) if want is None or q.geom_type in want]
-    if not parts:
-        return MultiPolygon() if kind == "polygon" else MultiLineString() if kind == "line" else MultiPoint()
-    t = parts[0].geom_type
-    return (MultiPolygon if t == "Polygon" else MultiLineString if t == "LineString" else MultiPoint)([p for p in parts if p.geom_type == t])
-
-
 def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str | None = None, extra: dict | None = None,
                      extra_fields: list | None = None) -> tuple[dict, dict]:
     """(GeoJSON FeatureCollection in lon/lat with only the fields the page uses, popup definition). A time field's value travels as `_tv`
@@ -465,12 +398,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     # the page draws no line along 180 degrees or up to the pole. Each such feature carries `_pc`; its rings follow as a line feature `_pe`
     pole_edges = None
     if l.kind == "polygon" and l.gdf is not None and l.gdf.crs is not None:
-        raw = l.gdf if l.gdf.crs.to_epsg() == 4326 else finite_wgs84(l.gdf)
-        if _crs_engine.pole_encircled(raw):
-            pole_edges = [_crs_engine.pole_ring_lines(g) for g in raw.geometry.values]
-        else:
-            seams = [_crs_engine.seam_ring_lines(g) for g in gdf.geometry.values]
-            pole_edges = seams if any(x is not None for x in seams) else None
+        pole_edges = gk.outlines(gdf)
     pop = popup_fields(l, label_field)
     keep = list(dict.fromkeys(pop["fields"] + ([pop["title"]] if pop["title"] else []) + pop.get("parts", []) + ([l.value_field] if l.value_field else [])
                               + ([label_field] if label_field else []) + [c for c in (extra_fields or []) if c in gdf.columns]))
@@ -492,9 +420,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
         ok = np.isfinite(vals) & (vals > 0)
         # 5.24.0 (audit PAR-04): the largest value of the layer's scale as print sizes it (symbol.scale_with shares one scale), from layer_style
         vmax = float(px["vmax"]) if px.get("vmax") else (float(np.nanmax(vals[ok])) if ok.any() else 1.0)
-    # 5.24.0 (spec one-contract W6; audit PAR-06): a classed area layer's No data recedes on print (map_emphasis.NODATA_OPACITY) and was
-    # drawn at full strength on the page while the page's own key showed it at half; each no-data feature carries its strength as `_o`
-    nd_op = float(getattr(l, "nodata_opacity", 1.0) or 1.0) if l.kind == "polygon" else 1.0
+    looks = symbols.page_looks(plan, l)                 # what a feature of each class carries: colour, strength, width, dashes, shape, radius
     # 5.24.0 (audit PAR-22): a context road's popup showed the file's raw route number ("10") where print names it "Highway 10"
     road_cols = []
     if l.role == "context" and getattr(l, "context_kind", None) == "roads":
@@ -504,71 +430,26 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     cols = {c: gdf[c].tolist() for c in keep if c in gdf.columns}
     shown = set(pop["fields"]) - {time_field, label_field} - set(extra_fields or [])      # 5.21.4: the popup's fields, rounded for reading
     hl = np.asarray(l.highlight, dtype=bool) if getattr(l, "highlight", None) is not None and len(l.highlight) == len(gdf) else None
-    hl_dim = bool((getattr(l, "highlight_rest", None) or {}).get("dim", True)) and not (getattr(l, "highlight_rest", None) or {}).get("keep")
     # 2.0.0: the story chapters this feature stands out in, as ",0,2," (a text the page's filters can search, in a GeoJSON layer and a tiled one)
     chl = {int(k): np.asarray(m, dtype=bool) for k, m in (getattr(l, "chapter_hl", None) or {}).items() if len(m) == len(gdf)}
-    if hl is not None:                       # 0.23.0: the print's highlight on the page: the rest dimmed and faded, the subset larger
-        import map_look
-        base_c = l.stroke if l.kind == "line" else l.fill
     geoms = list(gdf.geometry)
-    window = None
-    # 5.20.0 (run day 1, item 2): a few large shapes are as heavy as many small ones (INEGI's 32 states of Mexico at full detail made a 26 MB
-    # page under a Mexico City map), so a line or area layer is also windowed, clipped and simplified when its vertices pass LARGE_LAYER_VERTICES
-    heavy = l.kind != "point" and len(geoms) and int(sum(shapely_count(g) for g in geoms)) > LARGE_LAYER_VERTICES
-    if len(geoms) > LARGE_LAYER_FEATURES or heavy:      # a layer far bigger than the map (a national road or tower file under a state map) would bloat the page
-        w = mp._wgs84_extent(plan)
-        pw, ph = (w[2] - w[0]) * WINDOW_PAD, (w[3] - w[1]) * WINDOW_PAD
-        window = (w[0] - pw, w[1] - ph, w[2] + pw, w[3] + ph)
-        tol = (w[2] - w[0]) / SIMPLIFY_DIV
-    clipped = 0
-    if window is not None and l.kind != "point":            # cut to the window and simplified together, so shared borders stay shared
-        kind_parts = _areas if l.kind == "polygon" else _lines
-        was = sum(1 for g in geoms if g is not None and not g.is_empty)
-        geoms, clipped = page_shapes.for_page(geoms, window, tol, l.kind == "polygon", LARGE_LAYER_VERTICES // 2, kind_parts)
-        gone = was - sum(1 for g in geoms if g is not None)
-    # 5.20.0 (run day 2, items 4 and 6): graduated line widths and point shapes travel with each feature (`_w` in CSS pixels, `_s` a shape name)
-    widths = (l.symbol or {}).get("_widths") if l.kind == "line" else None
-    class_mm = (l.symbol or {}).get("_class_sizes_mm") if l.kind == "point" and getattr(l, "cls", None) is not None else None
-    shapes = None
-    if l.kind == "point":
-        one = str((l.symbol or {}).get("shape") or "circle").lower()
-        shapes = list(getattr(l, "class_shapes", None) or []) or (one if one in WEB_SHAPES else None)
-    skipped = 0 if window is None or l.kind == "point" else gone
-    for i, g in enumerate(geoms):
-        if g is None or g.is_empty:
+    shapes, did = page_shapes.carried(l, geoms, mp.ground_window(plan))        # a layer far bigger than the map would bloat the page
+    shape_of = dict(shapes)
+    for i in symbols.draw_order(l, assigned, vals, len(geoms)):
+        g = shape_of.get(i)
+        if g is None:
             continue
-        if window is not None and l.kind == "point":         # points are windowed, never simplified: a site is where it is
-            b = g.bounds
-            if b[2] < window[0] or b[0] > window[2] or b[3] < window[1] or b[1] > window[3]:
-                skipped += 1
-                continue
         props = {c: (popup_number(cols[c][i]) if c in shown else jsonable(cols[c][i])) for c in cols}
         for c in road_cols:
             if c in props:
                 props[c] = context_names._name({c: cols[c][i]}, [c]) or props[c]
-        if l.cls is not None and assigned is not None and i < len(assigned):
-            ci = int(assigned[i])
-            if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "none":
-                continue                                    # 5.24.3 (run day 12, i035.74): the empty class drawn as nothing, as on print
-            props["_c"] = (getattr(l, "nodata_fill", None) or plan.tokens["no_data"]) if ci < 0 else l.colors[ci]
-            if ci >= 0 and ci == getattr(l, "empty_class", None) and getattr(l, "empty_mode", "fill") == "outline":
-                # 5.24.3 (run day 12, i035.74): the zero class of a complete grid is an outline swatch named None in the key; on the page it
-                # was the ramp's palest tint, white specks that read as texture. It is the print map's frame-colour tint over the land
-                import colorlib as _cl
-                props["_c"] = _cl.mix(plan.tokens["land"], plan.tokens["frame"], WEB_EMPTY_TINT)
-            props["_k"] = lg.NO_DATA_LABEL if ci < 0 else l.cls.labels[ci]       # 5.24.0 (audit PAR-22): the key's own words ("no data" here)
-            if ci < 0 and nd_op < 1:
-                props["_o"] = round(nd_op, 3)
-            if widths and 0 <= ci < len(widths):
-                props["_w"] = round(max(0.5, float(widths[ci]) * PX_PER_MM), 2)
-            elif widths:
-                props["_w"] = round(max(0.5, float(min(widths)) * PX_PER_MM), 2)
-            if isinstance(shapes, list) and 0 <= ci < len(shapes) and str(shapes[ci]).lower() in WEB_SHAPES:
-                props["_s"] = str(shapes[ci]).lower()
-        if isinstance(shapes, str):
-            props["_s"] = shapes
-        # 5.24.0 (spec one-contract W6; audit PAR-03): this sat inside the point-shape test above since the 5.20.0 shape edit, and a smooth
-        # surface is an area layer, so it never ran and the page drew 5 class colours under a 30-step ramp key; each area takes its own step
+        ci = int(assigned[i]) if l.cls is not None and assigned is not None and i < len(assigned) else None
+        look = looks.get(("rest", ci) if hl is not None and not hl[i] else ci, looks.get(ci, {}))
+        if look is None:
+            continue                                        # a class that is drawn as nothing
+        props.update(look)
+        if ci is not None:
+            props["_k"] = lg.NO_DATA_LABEL if ci < 0 else l.cls.labels[ci]       # the key's own words
         sm = getattr(l, "smooth", None)
         if sm is not None and len(sm["fine"]) == len(gdf):              # 2.3.0: a smooth surface's step of the ramp, as in print
             props["_c"] = sm["colors"][int(sm["fine"][i])]
@@ -577,9 +458,6 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
             if not (v == v) or v <= 0:
                 continue
             props["_r"] = round(max(px["min_r"], px["max_r"] * (v / vmax) ** 0.5), 2)        # radius ~ sqrt(value): area is proportional (MAP-CART-010)
-        elif class_mm:                                   # 5.27.0 (first pass 23-20): points sized by class, as the print draws them
-            ci_ = int(np.asarray(l.cls.assigned)[i])
-            props["_r"] = round(max(WEB_ASKED_MIN_RADIUS_PX, (min(class_mm) if ci_ < 0 else class_mm[ci_]) * PX_PER_MM / 2), 2)
         if tvals is not None:
             props["_tv"] = tvals[i]
         if rots is not None and np.isfinite(rots[i]):
@@ -595,31 +473,19 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
                 props["_hl"] = 1                 # no highlight of the map's own: every feature at full strength until a chapter says otherwise
         if hl is not None:
             props["_hl"] = int(hl[i])
-            # 5.25.11 (run 18, item 53 issues 5 and 10): `rest: fade` fades the rest and keeps its class colours, as the print does; the
-            # page desaturated them too, and five greyed classes of towers could not be told apart on the 3D page
-            if not hl[i] and (getattr(l, "highlight_rest", None) or {}).get("neutral"):
-                # 5.25.13 (run 20, issue 60-23): rest: neutral drew the other realms in their category colours on the page (teal Rome) while
-                # the print and the key had them in the brand's greys
-                props["_c"] = mp.neutral_rest_color(plan.tokens, max(int(np.asarray(l.cls.assigned)[i]), 0) if getattr(l, "cls", None) is not None else 0)
-            elif not hl[i] and hl_dim:
-                c0 = props.get("_c") or base_c
-                if isinstance(c0, str) and c0.startswith("#"):
-                    props["_c"] = map_look.dim(c0)
         if pole_edges is not None and i < len(pole_edges) and pole_edges[i] is not None:
             props["_pc"] = 1
             me = mapping(pole_edges[i])
             feats.append({"type": "Feature", "properties": {**props, "_pe": 1, "_pc": 0},
                           "geometry": {"type": me["type"], "coordinates": round_coords(me["coordinates"])}})
-        m = mapping(page_shapes.largest_first(_one_family(g, l.kind)))
+        m = mapping(page_shapes.largest_first(gk.of_dim(g, page_shapes.DIMENSION[l.kind])))
         if not m.get("coordinates"):
             continue
         feats.append({"type": "Feature", "properties": props, "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"])}})
-    if window is not None and skipped:
-        plan.notes.append(f"layer '{l.id}': the page carries the {len(feats):,} of {len(geoms):,} features near the map window"
-                          + ("" if l.kind == "point" else ", simplified") + "; the rest lie far outside it")
-    elif window is not None and l.kind != "point":
-        plan.notes.append(f"layer '{l.id}': its {len(geoms):,} features are drawn simplified for the page"
-                          + (f", {clipped:,} of them cut to the map window" if clipped else ""))
+    if did:
+        plan.notes.append(f"layer '{l.id}': the page carries {len(feats):,} of its {len(geoms):,} features" + (", those near the map window" if did["left_out"] else "")
+                          + (f", {did['cut']:,} of them cut to it" if did["cut"] else "")
+                          + (f", their lines lightened by at most {did['step'] * 111_320 * math.cos(math.radians(sum(mp._wgs84_extent(plan)[1::2]) / 2)):,.0f} m" if did["step"] else ""))
     if hl is not None:
         feats.sort(key=lambda f: f["properties"].get("_hl", 1))         # the rest first, so the highlighted features are drawn over it
     return {"type": "FeatureCollection", "features": feats}, pop
@@ -627,7 +493,6 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
 
 NAMES_MAX_FEATURES = 900        # the page carries at most this many place, water and admin names (the highest tiers first)
 NAMES_ID = "gm-names"
-WEB_EMPTY_TINT = 0.22          # 5.24.3 (i035.74): the empty class of a cells grid on a page, a share of the frame colour over the land
 ADMIN_NAME_ZOOM = (4, 8)        # state and province names are shown between these zooms
 
 
@@ -786,7 +651,7 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
     tier_first, tier_deep = mp.scale_tier(den_first), mp.scale_tier(den_deep)
     stats["tier"] = tier_first["tier"]
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    win = (max(-180.0, bbox[0] - w * WINDOW_PAD), max(-85.0, bbox[1] - h * WINDOW_PAD), min(180.0, bbox[2] + w * WINDOW_PAD), min(85.0, bbox[3] + h * WINDOW_PAD))
+    win = gk.held((bbox[0] - w * WINDOW_PAD, bbox[1] - h * WINDOW_PAD, bbox[2] + w * WINDOW_PAD, bbox[3] + h * WINDOW_PAD), 85.0)
     wbox = sbox(*win)
     feats: list[dict] = []
 
@@ -941,30 +806,6 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
 
 
 ADMIN_SLIVER = 0.15             # 5.25.17: a state's part of the view narrower than this share of its width is a sliver
-BUNDLED_50M_FIT = 4             # 5.20.0: from this fit zoom (a window of about 40 degrees or less) the page's background is Natural Earth 1:50m
-BUNDLED_10M_FIT = 7             # and from this one (about 5 degrees or less) 1:10m, when its file is here (it is fetched on demand)
-BUNDLED_DETAIL_ZOOM = {"110m": BUNDLED_MAX_ZOOM, "50m": 9, "10m": 11}    # the zoom past which each is faded as approximate
-BUNDLED_WINDOW_PAD = 1.5        # the finer background is cut to the map's window plus this share of its width and height on each side
-
-
-def bundled_resolution(wgs) -> tuple[str, str, str, str, int]:
-    """5.20.0 (run day 2, item 4): (resolution, countries entry, lakes entry, US states entry, coordinate decimals) for a page of this window."""
-    fz = fit_zoom(wgs)
-    R = mp.BASEMAP_REFS
-    if fz >= BUNDLED_10M_FIT:
-        try:
-            mp.load_ref_layer(R["countries_10"])
-            return "10m", R["countries_10"], R["lakes10"], R["states5m"], 5
-        except Exception:  # noqa: BLE001 - not cached here: the 1:50m background, which ships with the plugin
-            pass
-    if fz >= BUNDLED_50M_FIT:
-        try:
-            mp.load_ref_layer(R["countries_50"])
-            mp.load_ref_layer(R["lakes50"])
-            return "50m", R["countries_50"], R["lakes50"], R["states5m"] if fz >= BUNDLED_10M_FIT else R["states"], 4
-        except Exception:  # noqa: BLE001
-            pass
-    return "110m", R["countries"], R["lakes"], R["states"], 3
 
 
 LOCAL_TOWNS_MAX_DEG = 2.0       # 5.20.0: a page at most this wide (degrees of longitude) also names GeoNames' towns as it is zoomed
@@ -1008,235 +849,13 @@ def local_towns(window, have: set) -> tuple[list, dict | None, str | None]:
                       f"ref_fetch.py fetch {mr.GEONAMES_TOWNS[0]}, then build the page again")
 
 
-def bundled_detail_zoom(plan) -> int:
-    """5.20.0: the zoom past which the page's bundled background is faded, by the resolution bundled_background chose."""
-    return int((getattr(plan, "_web_bundled", None) or {}).get("detail_zoom") or BUNDLED_MAX_ZOOM)
-
-
-def _areas(g):
-    """The polygon parts of a cut outline (a cut can leave lines and points on the window's edge); None when nothing is left."""
-    if g is None or g.is_empty:
-        return None
-    if g.geom_type in ("Polygon", "MultiPolygon"):
-        return g
-    from shapely.geometry import MultiPolygon
-    parts = [p for p in getattr(g, "geoms", []) if p.geom_type in ("Polygon", "MultiPolygon")]
-    flat = [q for p in parts for q in (p.geoms if p.geom_type == "MultiPolygon" else [p])]
-    return MultiPolygon(flat) if flat else None
-
-
-def _lines(g):
-    """5.20.0: the line parts of a cut line (a cut can leave points where a line touches the window's edge); None when nothing is left."""
-    if g is None or g.is_empty:
-        return None
-    if g.geom_type in ("LineString", "MultiLineString"):
-        return g
-    from shapely.geometry import MultiLineString
-    flat = [q for p in getattr(g, "geoms", []) for q in (p.geoms if p.geom_type == "MultiLineString" else [p]) if q.geom_type == "LineString"]
-    return MultiLineString(flat) if flat else None
-
-
 def _is_cartogram(spec: dict) -> bool:
     """5.21.0: a layer of this spec runs the cartogram op. 5.23.0 (map-types spec T8): or the schematize op: neither lies on true ground,
     so neither has a ground background or a scale on the page."""
     return any(isinstance(o, dict) and str(o.get("op")).lower() in ("cartogram", "schematize") for ly in (spec or {}).get("layers") or [] for o in (ly.get("ops") or []))
 
 
-def bundled_background(plan) -> tuple[list[dict], dict, list[dict]]:
-    """Countries, US states when the data is in the US, and lakes, from the bundled library entries: (defs, collections, records)."""
-    from shapely.geometry import mapping
-    t = plan.tokens
-    wgs = mp._wgs84_extent(plan)
-    in_us = -180 <= wgs[0] and wgs[2] <= -60 and 15 <= wgs[1] and wgs[3] <= 72
-    # 5.20.0 (run day 2, item 4): the background at the page's scale, not always 1:110m (under a 1:200,000 page of the Mont Blanc massif the
-    # France-Italy border was kilometres off): 1:50m from a regional window, 1:10m (when its file is here) from a local one, cut to a window
-    # round the map so the finer outlines stay small; the 1:110m world otherwise
-    res, cref, lref, sref, nd = bundled_resolution(wgs)
-    plan._web_bundled = {"resolution": res, "detail_zoom": BUNDLED_DETAIL_ZOOM[res]}
-    if _is_cartogram(plan.spec):
-        # 5.21.0 (map-types spec T1): a cartogram's areas do not lie on true ground; the page has no ground under them (as the print map)
-        plan.notes.append("background on the page: none under the cartogram (its areas no longer lie where true ground is)")
-        return [], {}, []
-    import map_render as _mr
-    past = _mr.historical_map(plan) and mp.bundled_mode(plan.spec) in ("auto", "land")
-    # 5.25.13 (run 20, issue 60-22): today's borders under the realms of 100 CE on the page; the print draws land without them on a
-    # historical map (5.25.13, issue 60-7), and so does the page now
-    todo = [("countries", cref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["land"] if past else t["frame"], "weight": 0.8, "opacity": 1}, nd)]
-    if in_us and not past:
-        todo.append(("states", sref, {"fillColor": t["land"], "fillOpacity": 1, "color": t["frame"], "weight": 0.6, "opacity": 1}, nd))
-    todo.append(("lakes", lref, {"fillColor": t["water"], "fillOpacity": 1, "color": t["water"], "weight": 0.5, "opacity": 1}, nd))
-    cut = None
-    if res != "110m":
-        from shapely.geometry import box as _box
-        pw, ph = (wgs[2] - wgs[0]) * BUNDLED_WINDOW_PAD, (wgs[3] - wgs[1]) * BUNDLED_WINDOW_PAD
-        cut = _box(max(-180.0, wgs[0] - pw), max(-90.0, wgs[1] - ph), min(180.0, wgs[2] + pw), min(90.0, wgs[3] + ph))
-        plan.notes.append(f"background on the page: Natural Earth 1:{res[:-1]}m countries and lakes, cut to a window round the map")
-    defs, cols, recs = [], {}, []
-    ground = detailed_ground(plan)
-    if ground and getattr(plan, "_page_over_tiles", False):
-        plan.notes.append(f"ground on the page: {ground['provider']} land and water left out under the tile basemap (the tiles are the ground)")
-        # what the page does not carry has no record on it: the register asked for OpenStreetMap's credit for land only the print map draws
-        plan._not_on_page = {"land", "lake"} if ground["water"] is not None else {"land"}
-        ground = None
-    if ground and ground["water"] is not None:
-        todo = [x for x in todo if x[0] != "lakes"]            # the detailed water replaces the 1:10m lakes (one resolution for both)
-    for name, ref, style, nd in todo:
-        gdf, e = mp.load_ref_layer(ref)
-        gdf = to_wgs84(gdf)
-        feats = []
-        if name == "countries":
-            coast = gdf
-        elif name == "states" and res == "50m":
-            # 5.25.15 (run 22, item 65): the Census 1:20m states hold Pamlico Sound and the Atchafalaya's bay as land, so white patches stood
-            # beside the shaded markets; the states end at the countries' coast
-            try:
-                import shapely as _sh
-                land_ = _sh.union_all(_sh.make_valid(coast[coast.intersects(_sh.box(-180, 15, -60, 72))].geometry.values))
-                gdf = gdf.assign(geometry=[_areas(_sh.intersection(_sh.make_valid(g), land_)) if g is not None else None for g in gdf.geometry])
-            except Exception:  # noqa: BLE001 - the states as they come
-                pass
-        for g in gdf.geometry:
-            if g is None or g.is_empty:
-                continue
-            if cut is not None:
-                if not g.intersects(cut):
-                    continue
-                if not cut.contains(g):
-                    g = _areas(g.intersection(cut))
-                    if g is None:
-                        continue
-            m = mapping(page_shapes.largest_first(g))
-            feats.append({"type": "Feature", "properties": {}, "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], nd)}})
-        if name == "states":
-            # 5.25.10 (run day 18, issue 54-13): a page of Whistler lies inside the US-shaped box, so the US states and the Census credit
-            # came onto a Canadian page; the states are drawn (and credited) only when one of them reaches the map
-            from shapely.geometry import box as _box
-            view = _box(*wgs)
-            if not any(g is not None and not g.is_empty and g.intersects(view) for g in gdf.geometry):
-                continue
-        cid = f"base-{name}"
-        defs.append({"id": cid, "style": style})
-        cols[cid] = {"type": "FeatureCollection", "features": feats}
-        recs.append(e)
-    if ground:
-        # 1.14.0: the print map's detailed land and water on the page too, at full strength past the zoom where the
-        # bundled outlines fade, and their sources in the credits; 1.13 drew only the 1:10m background, so a sound read as land and
-        # (where it faded) land as water
-        for name, geom, colour in (("ground-sea", ground.get("sea"), t["water"]), ("ground-land", ground["land"], t["land"]), ("ground-water", ground["water"], t["water"])):
-            if geom is None:
-                continue
-            m = mapping(page_shapes.largest_first(geom))
-            cid = f"base-{name}"
-            edge = name == "ground-water" and shore_needed(t)
-            # 5.25.11 (run 18, issue 53-7): where the brand's land and water are close in lightness, the shore takes a thin frame-grey line
-            defs.append({"id": cid, "detail": True, "style": {"fillColor": colour, "fillOpacity": 1, "color": t["frame"] if edge else colour,
-                                                              "weight": SHORE_PX if edge else 0, "opacity": SHORE_OPACITY if edge else 0}})
-            cols[cid] = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
-                                                                   "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], 5)}}]}
-        # 5.25.17 (run 24, item 72): the detailed land lies over the bundled states and countries, so past the first zooms their borders were gone
-        # (a page of Oklahoma drew no state line). The borders two areas share are drawn again on top; the coast stays the ground's own
-        lines = shared_borders([cols.get("base-countries"), cols.get("base-states")]) if not past else None
-        if lines is not None:
-            m = mapping(lines)
-            defs.append({"id": "base-borders", "lines": True, "style": {"fillColor": t["frame"], "fillOpacity": 0, "color": t["frame"], "weight": 0.8, "opacity": 1}})
-            cols["base-borders"] = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
-                                                                               "geometry": {"type": m["type"], "coordinates": round_coords(m["coordinates"], 5)}}]}
-        recs += [e for e in ground["entries"] if e and all(e is not r for r in recs)]
-        plan.notes.append(f"ground on the page: {ground['provider']} land and water ({ground['kb']:,} KB, simplified to {ground['tol_m']:,.0f} m), "
-                          "the same ground as the print map")
-    return defs, cols, recs
-
-
-def shared_borders(collections: list):
-    """5.25.17 (run 24, item 72): the lines two areas of one collection share (its borders, without the coasts), as one MultiLineString or None."""
-    import numpy as np
-    import shapely
-    from shapely.geometry import shape
-    out = []
-    for col in collections:
-        geoms = [shape(f["geometry"]) for f in (col or {}).get("features") or []]
-        segs = []
-        for g in geoms:
-            for ring in shapely.get_rings(np.asarray([g], dtype=object)):
-                xy = np.round(shapely.get_coordinates(ring), 5)
-                p, q = xy[:-1], xy[1:]
-                flip = (p[:, 0] > q[:, 0]) | ((p[:, 0] == q[:, 0]) & (p[:, 1] > q[:, 1]))
-                segs.append(np.where(flip[:, None], np.hstack([q, p]), np.hstack([p, q])))
-        if not segs:
-            continue
-        u, n = np.unique(np.vstack(segs), axis=0, return_counts=True)
-        u = u[(n >= 2) & ((u[:, 0] != u[:, 2]) | (u[:, 1] != u[:, 3]))]
-        if len(u):
-            out.append(shapely.line_merge(shapely.multilinestrings(shapely.linestrings(u.reshape(-1, 2, 2)))))
-    parts = [p for g in out for p in shapely.get_parts(g)]
-    return shapely.multilinestrings(parts) if parts else None
-
-
-GROUND_PAGE_MAX_KB = 3000        # detailed ground carried by a page; past it the tolerance is doubled until it fits, or the ground is left out
-
-
 LABEL_GIVE_WAY = "A name that would cross another is left out until you zoom in."
-LAND_WATER_MIN_DL = 0.08     # 5.25.11 (run 18, issue 53-7): land and water closer than this in OKLab lightness get a shore line on the page
-SHORE_PX, SHORE_OPACITY = 0.7, 0.8
-
-
-def shore_needed(t: dict) -> bool:
-    """Whether the page's land and water are too close in lightness to tell apart without a shore line (the brand's off-white land and
-    pale lavender water are 0.066 apart: readers saw 'pale fills' and no coast)."""
-    import colorlib as cl_
-    try:
-        return abs(cl_.oklab(t["land"])[0] - cl_.oklab(t["water"])[0]) < LAND_WATER_MIN_DL
-    except Exception:  # noqa: BLE001 - tokens that cannot be read: as before
-        return False
-
-
-def detailed_ground(plan) -> dict | None:
-    """The detailed land and water the print map drew (TIGER, Overture or OSM, map_plan.choose_ground), in lon/lat for the page: clipped to a
-    window a little past the map, simplified to about a pixel at the page's deepest bundled zoom. None when the print drew the bundled ground."""
-    import shapely
-    gd_info = (getattr(plan, "crs_info", {}) or {}).get("ground_detail") or {}
-    prov = ((getattr(plan, "crs_info", {}) or {}).get("ground_provider") or {}).get("provider")
-    if not gd_info.get("drawn") and prov not in ("global-osm-simplified",):
-        return None
-    land = next((b for b in plan.basemap if b.get("kind") == "land"), None)
-    water = next((b for b in reversed(plan.basemap) if b.get("kind") == "lake"), None)
-    if land is None:
-        return None
-    w = mp._wgs84_extent(plan)
-    pw, ph = (w[2] - w[0]) * 0.6, (w[3] - w[1]) * 0.6
-    from shapely.geometry import box
-    clip = box(w[0] - pw, w[1] - ph, w[2] + pw, w[3] + ph)
-
-    def ll(item):
-        if item is None or item.get("gdf") is None or not len(item["gdf"]):
-            return None
-        g = to_wgs84(item["gdf"])
-        return shapely.make_valid(shapely.intersection(shapely.union_all(g.geometry.values), clip))
-    land_ll, water_ll = ll(land), ll(water)
-    lat = (w[1] + w[3]) / 2
-    tol = 360.0 / (256 * 2 ** 13) / 2                         # half a pixel at zoom 13, in degrees of longitude (about 10 m at 47 N)
-    for _ in range(6):
-        ls = shapely.simplify(land_ll, tol, preserve_topology=True) if land_ll is not None else None
-        ws = shapely.simplify(water_ll, tol, preserve_topology=True) if water_ll is not None else None
-        kb = round(sum(len(json.dumps(round_coords(mapping_of(g)["coordinates"], 5))) for g in (ls, ws) if g is not None) / 1024)
-        if kb <= GROUND_PAGE_MAX_KB:
-            import math
-            sea = None
-            if ls is not None and str(prov or "").startswith("global-"):
-                # 5.25.15 (run 22, item 64): the background's coarse land showed through where the detailed coast has a firth narrower than it
-                # draws (the Beauly Firth, Loch Alsh): inside the detailed window what is not land is sea
-                here = shapely.intersection(clip, box(*mp.detail_window(plan)))
-                sea = _areas(shapely.make_valid(shapely.difference(here, shapely.make_valid(ls))))
-            return {"land": ls, "water": ws, "sea": sea, "provider": prov or "detailed", "kb": kb, "tol_m": tol * 111_320 * math.cos(math.radians(lat)),
-                    "entries": [land.get("entry"), (water or {}).get("entry")]}
-        tol *= 2
-    plan.notes.append("ground on the page: the detailed land and water are too large to carry even simplified; the page draws the bundled ground")
-    return None
-
-
-def mapping_of(g):
-    from shapely.geometry import mapping
-    return mapping(g)
 
 
 # ---------------------------------------------------------------------------------------------------------------- markup helpers
@@ -1327,7 +946,7 @@ def mercator_note(bbox) -> str | None:
     if far < MERCATOR_NOTE_LAT or n_ - s_ < MERCATOR_NOTE_SPAN:
         return None
     near = 0.0 if s_ <= 0 <= n_ else min(abs(s_), abs(n_))
-    k = (math.cos(math.radians(near)) / math.cos(math.radians(min(far, 85.0)))) ** 2
+    k = (math.cos(math.radians(near)) / math.cos(math.radians(gk.clamp_lat(far, 85.0)))) ** 2
     return (f"The web map uses Web Mercator, which enlarges areas away from the equator: land at {far:.0f}\u00b0 appears about {k:.0f} times "
             f"as large as the same area at {near:.0f}\u00b0.") if k >= 2 else None
 
@@ -1351,7 +970,7 @@ def grow_to_data(box, plan):
             # 5.25.11 (run 18, item 52 issue 11): only the parts that reach into the box grow it; France's overseas départements
             # (Réunion, Guyane) pulled the page out to Europe and North Africa, France small in its middle
             from shapely.geometry import box as _bx
-            parts = l.gdf.to_crs("EPSG:4326").geometry.explode(index_parts=False)
+            parts = gk.measure(l.gdf, "EPSG:4326").geometry.explode(index_parts=False)
             parts = parts[parts.intersects(_bx(*bx))]
             if not len(parts):
                 continue
@@ -1366,7 +985,7 @@ def grow_to_data(box, plan):
                 # 5.25.12 (run 19, 56-12): a box over a few of many areas (Phoenix's tracts in Maricopa County) is a zoom the brief chose;
                 # only a few large features cut by the box (viewsheds) grow it; an area covering most of the box (the county outline) does not
                 continue
-            b = [float(v) for v in parts.total_bounds]
+            b = list(gk.box_of(parts))
             if b[2] - b[0] >= WORLD_LAYER_DEG and bw < WORLD_LAYER_DEG:
                 continue                      # 5.25.16 (run 23, item 69): a world layer (the ocean's outline) says nothing about the window asked for
             sides = sum((b[0] < bx[0] - 0.02 * bw, b[1] < bx[1] - 0.02 * bh, b[2] > bx[2] + 0.02 * bw, b[3] > bx[3] + 0.02 * bh))
@@ -1435,8 +1054,7 @@ def compare_view(plan, compare_cfg: dict, bbox) -> tuple[list | None, str | None
         tr = a["transform"]
         x0, y0 = tr[2] + best[2] * tr[0], tr[5] + best[1] * tr[4]
         x1, y1 = x0 + ww * tr[0], y0 + wh * tr[4]
-        from pyproj import Transformer
-        tf = Transformer.from_crs(a["crs"], "EPSG:4326", always_xy=True)
+        tf = gk.transformer(a["crs"], "EPSG:4326")
         w_, s_, e_, n_ = tf.transform_bounds(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         out = [max(w_, float(bbox[0])), max(s_, float(bbox[1])), min(e_, float(bbox[2])), min(n_, float(bbox[3]))]
         if out[2] <= out[0] or out[3] <= out[1]:
@@ -1447,259 +1065,8 @@ def compare_view(plan, compare_cfg: dict, bbox) -> tuple[list | None, str | None
         return None, None
 
 
-def _over(fill: str, a: float, ground: str) -> str:
-    """The colour of `fill` at opacity a over `ground` (5.24.3), as two CSS background layers of brand tokens (the fill at its strength over
-    the ground colour), so the page carries no colour of its own making (MAP-BRAND-001)."""
-    rg = _rgba(fill, max(0.0, min(1.0, float(a))))
-    if not str(ground or "").startswith("#") or rg == str(fill):
-        return rg
-    return f"linear-gradient({rg},{rg}),{ground}"
-
-
-def _rgba(hexc: str, a: float) -> str:
-    """A #RRGGBB colour at opacity a, as CSS rgba() (the colour itself when it is not a plain hex)."""
-    h = str(hexc or "").lstrip("#")
-    if len(h) != 6:
-        return str(hexc)
-    try:
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    except ValueError:
-        return str(hexc)
-    return f"rgba({r},{g},{b},{a:g})"
-
-
-def swatch_html(block: dict, item: dict) -> str:
-    kind = block["kind"]
-    if kind == "swatches":                           # a MapServer legend swatch, as the server drew it (M12)
-        return f'<img class="gm-sw-img" alt="" src="{item["href"]}">'
-    if kind in ("classes", "categories", "polygons") and not (item.get("shape") and block.get("point_keys")):
-        sw = block.get("swatch")
-        if sw == "hexagon":                      # a hexbin key in the cell's own shape (M11); the border becomes a same-colour outline by the clip
-            return f'<span class="gm-sw gm-hex" style="background:{item["fill"]}"></span>'
-        if sw == "square":
-            return f'<span class="gm-sw gm-sq" style="background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
-        if item.get("outline") or item.get("dash"):     # 1.2.0: an outline (or dashed) polygon layer's swatch is its edge
-            style = "dashed" if item.get("dash") else "solid"
-            bg = "transparent" if item.get("outline") else item["fill"]
-            return (f'<span class="gm-sw" style="background:{bg};border-color:{item.get("stroke", item["fill"])};border-style:{style};'
-                    f'border-width:2px"></span>')
-        # 5.23.3 (run day 9, item 26): an area drawn see-through (40 percent) keys at that strength, its edge at full; the key's strong colours
-        # did not match the washed-out fills (READ-2 = 1 on the page)
-        op = float(item.get("opacity", 1.0) or 1.0)
-        if op < 1:
-            # 5.24.3 (run day 12, i034.20 / i034.23; run day 11, i033.11): the key is the colour the reader sees, the fill over what it is
-            # drawn over (the sea, the layer under it, the land), not a see-through colour over the white panel
-            bg = _over(item["fill"], op, item.get("ground")) if item.get("ground") else _rgba(item["fill"], op)
-            return (f'<span class="gm-sw" style="background:{bg};border-color:{item.get("stroke", item["fill"])}"></span>')
-        return f'<span class="gm-sw" style="background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
-    if kind == "lines":
-        dash = "dashed" if item.get("dash") else "solid"
-        # 5.25.14 (run 21, item 63): the swatch at its class's own width, as print draws it (graded and graduated classes read alike
-        # on the page, every swatch one CSS width: "the legend swatches are short and thin and barely differ")
-        ws_ = {it.get("width_mm") for it in block.get("items") or [] if not it.get("nodata")}
-        wpx = (f";border-top-width:{max(1.5, round(float(item['width_mm']) * PX_PER_MM, 1)):g}px"
-               if item.get("width_mm") and len(ws_) > 1 else "")
-        return f'<span class="gm-ln" style="border-top-color:{item["stroke"]};border-top-style:{dash}{wpx}"></span>'
-    d = max(8, round(float(item.get("size_mm", 2.5)) * PX_PER_MM))
-    shape = item.get("shape", "circle")
-    if shape == "pointer":                       # 1.14.0: the direction-of-travel key, as on paper (a dot with a nose, pointing up)
-        return (f'<svg class="gm-pt-svg" width="{d}" height="{round(d * 1.45)}" viewBox="-10 -19.5 20 29" aria-hidden="true">'
-                f'<path d="{POINTER_D}" fill="{item["fill"]}" stroke="{item.get("stroke", item["fill"])}" stroke-width="1.5" stroke-linejoin="round"/></svg>')
-    if shape == "arrow":                         # 5.23.0 (map-types spec T5): a vector field's reference arrow, pointing right
-        import vector_field
-        w_ = max(16, round(float(item.get("size_mm", 6)) * PX_PER_MM))
-        return (f'<svg class="gm-pt-svg" width="{w_}" height="10" viewBox="0 0 {w_} 10" aria-hidden="true"><path d="'
-                f'{vector_field.arrow_path(w_ / 2, 5, w_ - 2, 90.0, width=2.0)}" fill="{item["fill"]}"/></svg>')
-    if shape in ("triangle", "cross"):           # 5.25.15 (run 22, item 64): summits drawn as triangles were keyed by a square
-        return (f'<svg class="gm-pt-svg" width="{max(14, d + 2)}" height="{max(14, d + 2)}" viewBox="-6 -6 12 12" aria-hidden="true">'
-                f'<path paint-order="stroke" d="{KEY_SHAPE_D[shape]}" fill="{item["fill"]}" stroke="{item.get("stroke", item["fill"])}" '
-                f'stroke-width="0.8" stroke-linejoin="round" opacity="{float(item.get("opacity", 1.0)):g}"/></svg>')
-    rad = "50%" if shape == "circle" else "0"
-    rot = "transform:rotate(45deg);" if shape == "diamond" else ""
-    op = f"opacity:{float(item['opacity']):g};" if float(item.get("opacity", 1.0)) < 1 else ""      # 5.22.0: a highlight's dimmed rest
-    return f'<span class="gm-pt" style="width:{d}px;height:{d}px;border-radius:{rad};{rot}{op}background:{item["fill"]};border-color:{item.get("stroke", item["fill"])}"></span>'
-
-
-def bivariate_key_html(block: dict) -> str:
-    """1.0.0 (TODO M15): a bivariate layer's key on a web page as on the print map: the n x n grid (y up, x to the right), each cell titled
-    with its two classes, the fields' titles with arrows, the low and high edges; no-data below it."""
-    n = int(block["n"])
-    cells, items = block["cells"], block.get("items") or []
-    rows = []
-    for j in reversed(range(n)):
-        for i in range(n):
-            k = j * n + i
-            lab = items[k]["label"] if k < len(items) else ""
-            rows.append(f'<span class="gm-bv-c" style="background:{cells[j][i]["fill"]}" title="{esc(lab)}"></span>')
-    x, y = block.get("x") or {}, block.get("y") or {}
-    xt, yt = list(x.get("ticks") or []), list(y.get("ticks") or [])
-    out = (f'<div class="gm-bv" role="img" aria-label="Bivariate key: {esc(x.get("title") or "x")} increases to the right, {esc(y.get("title") or "y")} '
-           f'increases upward, {n} classes each">'
-           f'<div class="gm-bv-yt">&uarr; {esc(y.get("title") or "")}</div>'
-           f'<div class="gm-bv-body"><div class="gm-bv-yl"><span>{esc(yt[-1] if yt else "")}</span><span>{esc(yt[0] if yt else "")}</span></div>'
-           f'<div class="gm-bv-g" style="grid-template-columns:repeat({n},18px)">{"".join(rows)}</div></div>'
-           f'<div class="gm-bv-xl"><span>{esc(xt[0] if xt else "")}</span><span>{esc(xt[-1] if xt else "")}</span></div>'
-           f'<div class="gm-bv-xt">{esc(x.get("title") or "")} &rarr;</div></div>')
-    nd = block.get("nodata")
-    if nd:
-        out += (f'<ul><li><span class="gm-sw" style="background:{nd["fill"]};border-color:{nd["fill"]}"></span>'
-                f'<span class="gm-lb">{esc(nd["label"])}</span></li></ul>')
-    return out
-
-
-def key_swatch_html(block: dict, item: dict) -> str:
-    """A key's swatch at the strength the layer is drawn at. 5.24.0 (spec one-contract W6; audit PAR-05): a supporting or background
-    layer's key is dimmed on print (the block's `key_opacity`, map_emphasis) and was at full strength on the page; the swatch, not its
-    label, is dimmed, as print does."""
-    sw = swatch_html(block, item)
-    kop = float(block.get("key_opacity", 1.0) or 1.0)
-    if item.get("shape") in KEY_SHAPE_D:         # 5.25.15 (run 22, item 64): the page draws these shapes solid, so their key is solid too
-        kop = 1.0
-    return f'<span class="gm-kdim" style="opacity:{kop:g}">{sw}</span>' if kop < 1 else sw
-
-
-MINIKEY_ITEMS = 6
-MINIKEY_ALL = 9                  # 5.25.17: a phone key of up to this many rows in all is not cut
-MINIKEY_CLASSES = 9              # 5.25.15: a classed key of up to this many classes is shown whole
 PHONE_LABEL_MAX_FEATURES = 300
-
-
-MINIKEY_LABEL_MAX = 48
-MINIKEY_TITLE_MAX = 56          # 5.25.12: the key's title wraps in two lines of the key's width
-
-
-def _mk_label(t: str, most: int = MINIKEY_LABEL_MAX) -> str:
-    """5.25.12 (run 19, issue 56-14): a cut ends at a word ('Households without a broadband subscript' read as a whole, wrong title)."""
-    if len(t) <= most:
-        return t
-    cut = t[:most - 1]
-    sp = cut.rfind(" ")
-    return (cut[:sp] if sp > most // 2 else cut).rstrip(" ,;:-") + "\u2026"
-
-
-def minikey_html(blocks, totals: dict | None = None, defs: list | None = None) -> str:
-    """The keys of the data layers, small, in the map's corner on a phone while the sheet is at its peek and the Legend tab hidden under it:
-    every layer's block with all its rows, two layers of the same classes and colours as one block under both names. Which blocks and how many
-    rows show is the page's to say as the reader and the chapters switch layers (page.js, miniKey): at most MINIKEY_ITEMS rows, the first
-    layer's classes never cut up to MINIKEY_CLASSES, two short sets whole up to MINIKEY_ALL, a row for each layer, the rest counted. With no
-    script there is no peek and no small key."""
-    joined: list = []
-    for b in blocks or []:
-        if not isinstance(b, dict) or b.get("kind") not in ("classes", "categories", "polygons", "points", "lines"):
-            continue
-        items = [it for it in b.get("items") or [] if isinstance(it, dict) and it.get("label")]
-        if not items:
-            continue
-        sig = json.dumps([{k: v for k, v in it.items() if k not in ("count", "n")} for it in items], sort_keys=True, default=str)
-        same = next((j for j in joined if j[2] == sig and len(items) > 1 and b.get("title") and j[0][0].get("title") and b.get("kind") == j[0][0].get("kind")), None)
-        if same:
-            same[0].append(b)
-        else:
-            joined.append(([b], items, sig))
-    if not joined:
-        return ""
-    by_id = {str(d.get("id")): d for d in defs or []}
-
-    def count(b) -> str:
-        n = (totals or {}).get(b.get("layer"))
-        return f' <span class="gm-mk-n">{n:,}</span>' if n is not None else ""
-
-    parts = []
-    for bs, items, _ in joined:
-        b = bs[0]
-        one = len(items) == 1 and (not b.get("title") or str(items[0].get("label")) == str(b.get("title")))
-        late = '<span class="gm-mk-z" hidden> (zoom in)</span>' if one and (by_id.get(str(b.get("layer"))) or {}).get("zoomRange") else ""
-        rows = "".join(f'<li data-mk>{key_swatch_html(b, it)}<span>{esc(_mk_label(str(it["label"])))}{late}</span>{count(b) if one else ""}</li>' for it in items)
-        if len(items) > 1:
-            rows += '<li class="gm-mk-more" hidden><span></span></li>'
-        ids = "" if any(x.get("title") for x in bs) and not one else f' data-mk-layer="{esc(str(b.get("layer") or ""))}"'
-        heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(_mk_label(str(x["title"]), MINIKEY_TITLE_MAX))}{count(x)}</p>' for x in bs) if not ids else ""
-        parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul></div>')
-    return (f'<div class="gm-minikey" aria-hidden="true" data-rows="{MINIKEY_ITEMS}" data-classes="{MINIKEY_CLASSES}" data-all="{MINIKEY_ALL}">'
-            + "".join(parts) + "</div>\n")
-
-
 STRONG_LABEL_MAX = 40            # up to this many labelled features, the data's names are set in the weight of the city names
-ZOOM_NOTE = "Shown when you zoom in."
-COMPARE_WORDS = re.compile(r"\b(while|whereas|than|compared?|comparison|versus|vs\.?|against|outnumber\w*|twice|half as)\b", re.I)
-
-
-def totals_of(plan, defs, counts: dict, spec) -> dict:
-    """{layer id: count} when the page shows totals (totals_html), else {}."""
-    if not totals_html(plan, defs, counts, spec):
-        return {}
-    return {d["id"]: int(counts[d["id"]]) for d in defs if isinstance(d, dict) and d.get("id") in counts and not d.get("context")}
-
-
-def totals_html(plan, defs, counts: dict, spec) -> str:
-    """5.25.11 (run 17, item 51 issue bo): a page comparing two layers (toilets against cafes) classed and clustered the first by its own
-    field, and nothing showed the two totals side by side: the message's numbers never appeared. `webmap.totals: auto` (on when two or more
-    data layers are drawn and the message compares them) heads the Legend tab with each layer's count; true always, false never.
-    `counts` is {layer id: features on the page}."""
-    asked = (spec.get("webmap") or {}).get("totals", "auto")
-    if asked is False:
-        return ""
-    # 5.25.12 (run 19, issues 55-22 / 55-32): on auto only point and line layers are totalled. A count of coverage polygons ("2 LTE and
-    # 5G") or of the areas a choropleth shades ("290 census divisions") is a number that means nothing to the reader; true keeps them.
-    kinds = ("point", "polygon", "line") if asked is True else ("point", "line")
-    data = [d for d in defs if isinstance(d, dict) and not d.get("context") and d.get("kind") in kinds
-            and d.get("id") in counts and d.get("role") not in ("hillshade", "contour", "raster")]
-    if not data or (len(data) < 2 and asked is not True):
-        return ""
-    if asked is not True and not COMPARE_WORDS.search(str(spec.get("message") or "")):
-        return ""
-    if asked is not True and len({int(counts[d["id"]]) for d in data}) == 1:
-        # 5.25.16 (run 23, item 68): the same places twice, coloured by two fields: "863 Departures, 8 to 9 am | 863 Departures, 11 pm to
-        # midnight" was the number of stops under the name of what was counted at them
-        return ""
-    cells = []
-    for d in data:
-        nm = d.get("name") or d.get("title") or d["id"]
-        cells.append(f'<div class="gm-tot"><span class="gm-tot-n">{int(counts[d["id"]]):,}</span><span class="gm-tot-l">{esc(str(nm))}</span></div>')
-    return f'<div class="gm-totals" role="group" aria-label="Totals">{"".join(cells)}</div>'
-
-
-def legend_block_html(block: dict, hidden: bool = False) -> str:
-    title = f'<h3>{esc(block["title"])}</h3>' if block.get("title") else ""
-    said = str(block.get("note") or "")
-    if block.get("zoomed"):                          # 5.25.16: page.js writes the line that fits the zoom; it shows only while the layer is out of range
-        said = said[len(ZOOM_NOTE):].strip() if said.startswith(ZOOM_NOTE) else said
-    note = f'<p class="gm-note">{esc(said)}</p>' if said else ""
-    if block.get("zoomed"):
-        note = f'<p class="gm-note gm-zoomnote">{ZOOM_NOTE}</p>{note}'
-    cont = ' data-continues="1"' if block.get("continues") else ""      # 1.14.0: drawn close under the block it continues
-    turns = " gm-turns" if block.get("zoomed") and title else ""      # 5.25.16: folded to its title while the page's zoom leaves the layer out
-    head = f'<section class="gm-lg{turns}" data-legend-for="{esc(block["layer"])}"{cont}{" hidden" if hidden else ""}>{title}'
-    if block["kind"] == "ramp":                      # a continuous bar through the brand ramp's tokens, the values under it (M12)
-        stops = block["stops"]
-        grad = ",".join(f"{c} {100 * i / (len(stops) - 1):.1f}%" for i, c in enumerate(stops))
-        labs = "".join(f'<span class="gm-ramp-lb" style="left:{100 * float(it["pos"]):.1f}%">{esc(it["label"])}</span>' for it in block["items"])
-        op = float(block.get("opacity", 1.0)) * float(block.get("key_opacity", 1.0) or 1.0)
-        return (head + f'<div class="gm-ramp" role="img" aria-label="{esc(block.get("title") or "")}: {esc(block["items"][0]["label"])} to {esc(block["items"][-1]["label"])}">'
-                f'<div class="gm-ramp-bar" style="background:linear-gradient(to right,{grad});opacity:{op:g}"></div><div class="gm-ramp-lbs">{labs}</div></div>{note}</section>')
-    if block["kind"] == "image":                     # the service's own legend picture
-        imgs = "".join(f'<img class="gm-lg-img" alt="Legend from the service" src="{it["href"]}">' for it in block["items"])
-        return head + imgs + note + "</section>"
-    if block["kind"] == "bivariate" and block.get("cells"):
-        bv, kop = bivariate_key_html(block), float(block.get("key_opacity", 1.0) or 1.0)
-        if kop < 1:                                  # 5.24.0 (audit PAR-05): print dims the whole grid of a quieter layer, as here
-            bv = f'<div class="gm-kdim" style="opacity:{kop:g}">{bv}</div>'
-        return head + bv + note + "</section>"
-    # 5.24.0 (audits PS-02, PAR-08): `legend.counts` (bars or numbers) draws the features per class on the page as on print
-    cm = lg.counts_mode(block)
-    top = max((int(it.get("count") or 0) for it in block["items"]), default=0) or 1
-
-    def _ct(it):
-        if not cm or it.get("count") is None:
-            return ""
-        bar = f'<span class="gm-ct-bar" style="width:{round(36 * int(it["count"]) / top)}px"></span>' if cm == "bars" else ""
-        return f'<span class="gm-ct">{bar}{esc(lg.count_text(it))}</span>'
-    if block.get("same_as"):                         # 5.25.16 (run 23, item 68): a swipe's two layers printed one key twice; the second keeps its eye
-        return f'{head}<p class="gm-note">Same colors as {esc(block["same_as"])}.</p>{note}</section>'
-    rows = "".join(f'<li>{key_swatch_html(block, it)}<span class="gm-lb">{esc(it["label"])}</span>{_ct(it)}</li>' for it in block["items"])
-    return f'{head}<ul>{rows}</ul>{note}</section>'
-
-
 def popup_number(v):
     """5.21.4 (items 19, 21): a measured number in a popup at the precision a reader uses ("Area m2 155.37596" -> 155.4); whole numbers and
     text are left as they are."""
@@ -1709,117 +1076,6 @@ def popup_number(v):
         a = abs(v)
         return round(v) if a >= 1000 else round(v, 1) if a >= 1 else float(f"{v:.3g}")
     return v
-
-
-# 5.24.0 (spec one-contract W6; audit PAR-20): the page's unit factors and strengths, each written once (the millimetre factor stood five
-# more times in this file as a literal, the point factor twice, the point strength here and four times in the MapLibre style)
-PX_PER_MM = 3.78                 # CSS pixels per millimetre: a print width becomes a page width
-PX_PER_PT = 1.333                # CSS pixels per point: a MapSpec symbol size (points) becomes a page size
-POINT_OPACITY = wml_top.POINT_OPACITY     # a page's points let the ground through where they overlap (print draws them solid on a fixed sheet)
-MIN_RADIUS_PX = 2.5              # the smallest proportional symbol on a page: it has to be found with a pointer (print: map_render.MIN_SYMBOL_MM)
-MIN_MAX_RADIUS_PX = 6.0          # ...and the largest symbol is at least this
-
-
-def proportional_scale(plan, l) -> tuple[float, float]:
-    """(the value drawn at the largest size, that radius in CSS pixels) of a proportional layer, from the print map's own scale
-    (map_render.proportional_scale: symbol.max_size, and the scale the layer shares under symbol.scale_with)."""
-    import map_render as mr
-    vmax, dmax_mm = mr.proportional_scale(plan, l)
-    return vmax, max(MIN_MAX_RADIUS_PX, round(dmax_mm * PX_PER_MM / 2, 1))
-
-
-def proportional_key(plan, l, px: dict) -> dict | None:
-    """5.24.0 (spec one-contract W6; audit PAR-04): the size key of a proportional layer on a page is the print implementation's block
-    (legend.proportional_block through map_render.proportional_key: round values from legend.nice_key_values, legend.values, legend.count,
-    legend.format, the shared scale, the layer's emphasis), with each circle at the size the page draws that value. The page used to
-    key its own three values (the smallest, a rounded middle, the largest: 1, 20, 499 where print keyed 20, 100, 250)."""
-    import map_render as mr
-    vmax = float(px.get("vmax") or 0.0) or None
-    return mr.proportional_key(plan, l, plan.tokens,
-                               radius_mm=(lambda v: max(px["min_r"], px["max_r"] * (v / vmax) ** 0.5) / PX_PER_MM) if vmax else None)
-
-
-def size_asked(l) -> bool:
-    """Whether the MapSpec itself gives this point layer's size (symbol.size or symbol.size_mm)."""
-    sym = (getattr(l, "spec", None) or {}).get("symbol")
-    return isinstance(sym, dict) and (sym.get("size") is not None or sym.get("size_mm") is not None)
-
-
-def layer_style(plan, l) -> tuple[dict, dict]:
-    """(leaflet style dict, radius info for point layers) from the same plan the static map uses."""
-    t = plan.tokens
-    px_w = max(0.5, round(l.stroke_w_mm * PX_PER_MM, 2))
-    no_stroke = str(l.stroke or "").lower() == "none"        # the context pack's urban tint has no outline
-    # 5.24.0 (spec one-contract W6; audit PAR-05): the layer's strength as a group (its emphasis tier: supporting 55 percent, background
-    # 30; a wedge layer's see-through group; symbol.opacity on lines) reached the page for lines only (5.11.0, A1), so a supporting
-    # choropleth was quiet on paper and at full strength on the page. Areas take it on fill and edge, points are never stronger than it.
-    go_ = getattr(l, "group_opacity", 1.0)
-    grp = max(0.0, min(1.0, float(1.0 if go_ is None else go_)))       # 5.27.0 (first pass 26-57): an opacity of 0 is 0, not the default
-    if l.kind == "polygon":
-        fill_op = float(l.fill_opacity) * grp
-    elif l.role == "proportional":
-        fill_op = lg.PROPORTIONAL_OPACITY * grp      # audit PAR-04: sized symbols at the print map's strength (the page drew them stronger)
-    else:
-        # 5.25.15 (run 22, item 64): a triangle or a cross is read by its form and colour, so it is drawn solid: over dark relief the
-        # see-through fill went slate and no longer matched the key
-        # 5.27.0 (first pass 23-19): the strength the MapSpec gives is the one drawn, 1 as well
-        fill_op = grp if "opacity" in (((getattr(l, "spec", None) or {}).get("symbol") or {}) if isinstance((getattr(l, "spec", None) or {}).get("symbol"), dict) else {}) else min(POINT_OPACITY, grp)
-        if (l.symbol or {}).get("shape") in KEY_SHAPE_D and "opacity" not in (l.symbol or {}):
-            fill_op = 1.0
-    s = {"fill": l.fill or t["land"], "fillOpacity": round(fill_op, 2),
-         "stroke": (l.fill or t["land"]) if no_stroke else (l.stroke or t["frame"]), "weight": 0 if no_stroke else px_w,
-         "dash": (l.symbol or {}).get("dash") and "6 4", "radius": max(3, round(float((l.symbol or {}).get("size", 3)) * PX_PER_PT * 0.9, 1)),
-         "opacity": round(float(getattr(l, "stroke_opacity", 1.0)) * grp, 2)}
-    if l.kind == "polygon" and grp < 1 and s["weight"]:
-        # 5.24.2 (run 10, item 29.10): a supporting or background area layer's edges thin with its strength too; at background emphasis
-        # the time zones' many edges still read heavier than the data over them
-        s["weight"] = round(max(0.4, s["weight"] * (0.5 + grp / 2)), 2)
-    least = WEB_ASKED_MIN_RADIUS_PX if size_asked(l) else WEB_DATA_MIN_RADIUS_PX
-    if l.kind == "point" and l.role not in ("context", "labels") and s["radius"]:
-        # 5.24.2 (29.10): a data point stays a dot a finger can find on a page
-        s["radius"] = max(least, s["radius"])
-    if l.kind == "polygon" and float(getattr(l, "nodata_opacity", 1.0) or 1.0) < 1:
-        s["nodataOpacity"] = round(float(l.nodata_opacity), 3)          # audit PAR-06: the factor each no-data feature carries as `_o`
-    if l.kind == "point" and (l.symbol or {}).get("rotate_field"):
-        s["pointer"] = True                                   # 1.14.0: a pointer where the heading is known, a dot elsewhere
-    if getattr(l, "outline", False):                          # 1.2.0: an outline polygon layer has no fill on the page either
-        s["fillOpacity"] = 0.0
-    if l.kind == "point" and str((l.symbol or {}).get("shape", "")).lower() == "none":
-        s.update(radius=0, weight=0, fillOpacity=0.0, opacity=0.0)          # 1.2.0: a label-only point layer
-    if l.kind == "line" and (l.symbol or {}).get("_widths"):
-        s["graduated"] = True                                 # 5.20.0 (run day 2, item 6): each feature's own width, `_w`
-    if l.kind == "point" and (getattr(l, "class_shapes", None) or str((l.symbol or {}).get("shape", "")).lower() in WEB_SHAPES):
-        s["shapes"] = True                                    # 5.20.0 (run day 2, item 4): each feature's own shape, `_s`
-    px = {"min_r": MIN_RADIUS_PX, "max_r": max(MIN_MAX_RADIUS_PX, round(float((l.symbol or {}).get("max_size", 14)) * PX_PER_PT / 2, 1))}
-    if l.role == "proportional":
-        px["vmax"], px["max_r"] = proportional_scale(plan, l)
-    # 0.22.0 (web parity with the print look): the casing under data lines, points at the print size with the print's light outline
-    cas = getattr(l, "casing", None)
-    if cas and l.kind == "line":
-        s["casing"] = {"color": cas["color"], "weight": round((float(l.stroke_w_mm) + float(cas["extra_mm"])) * PX_PER_MM, 2), "opacity": float(cas["opacity"])}
-    if l.kind == "point" and l.role != "proportional" and getattr(plan, "look", "classic") != "classic" and (l.symbol or {}).get("_size_mm"):
-        s["radius"] = round(max(least, float(l.symbol["_size_mm"]) * PX_PER_MM / 2), 1)
-        s["pointWeight"] = round(max(1.0, float(l.symbol.get("_stroke_mm", 0.3)) * PX_PER_MM), 2)
-    if l.kind == "point" and l.role != "proportional":
-        # 5.25.11 (run 17, item 49 issue ab): symbol.stroke and stroke_width (pt; 0 or stroke: none for no casing) reach the page's points in
-        # every look; the classic look drew a 1 px casing whatever the MapSpec said
-        sym_ = l.symbol or {}
-        asked = (l.spec.get("symbol") or {}) if hasattr(l, "spec") else {}
-        if str(l.stroke or "").lower() == "none" or float(sym_.get("_stroke_mm", 0.3) or 0) <= 0:
-            s["pointWeight"] = 0
-        elif "stroke_width" in asked or "pointWeight" not in s:
-            s["pointWeight"] = round(max(0.5, float(sym_.get("_stroke_mm", 0.3)) * PX_PER_MM), 2)
-    if getattr(l, "highlight", None) is not None:              # 0.23.0: the print's highlight (map_look), carried to Leaflet and MapLibre
-        import map_look
-        s["highlight"] = {"rest": map_look.HIGHLIGHT_REST_OPACITY, "size": 1.0 if l.role == "proportional" else map_look.HIGHLIGHT_SIZE}
-    elif getattr(l, "chapter_hl", None):                       # 2.0.0: a story chapter's highlight: the two passes, the same size until a chapter picks its features
-        import map_look
-        s["highlight"] = {"rest": map_look.HIGHLIGHT_REST_OPACITY, "size": 1.0}
-    import glow
-    g_ = glow.web_style(plan, l)                                # 5.23.0 (map-types spec T4): the print's glow, as blurred layers or stacked paths
-    if g_:
-        s["glow"] = g_
-    return s, px
 
 
 def layer_credit(plan, l) -> str:
@@ -1838,7 +1094,7 @@ def data_source_line(plan, rows: list) -> str:
     boundaries' and was cut, 28-53). A source that does not fit is left to the About tab whole, never cut."""
     import credits
     import provenance as pv
-    subject = {str(l.id) for l in plan.layers if l.role != "context" and (l.value_field or l.legend_block)}
+    subject = {str(l.id) for l in plan.layers if l.role != "context" and (l.value_field or mapkey.of(l))}
     mine = [r for r in rows if any(k in ("data", "table") for k in r.kinds)]
     told = []
     for r in sorted(mine, key=lambda r: not subject & set(r.layers)):
@@ -2110,7 +1366,7 @@ def beside_antimeridian(box) -> bool:
     """Whether a wide window opened on this box needs ground past 180 degrees (the page's engine makes the same sum). 5.25.16 (run 23, item 69)."""
     if not box:
         return False
-    my = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(-85.0, min(85.0, la))) / 2)))      # noqa: E731
+    my = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(gk.clamp_lat(la, 85.0)) / 2)))      # noqa: E731
     need, mid = max(box[2] - box[0], (my(box[3]) - my(box[1])) * 1.8), (box[0] + box[2]) / 2
     return need < 300 and (mid + need / 2 > 180 or mid - need / 2 < -180)
 
@@ -2171,7 +1427,6 @@ def globe_view(plan, asked: str = "auto") -> dict | None:
     in Web Mercator, and the first view of a -180 to 180 box zoomed into North America. webmap.projection: globe (or auto, for data that goes
     round a pole, or reaches past GLOBE_REACH_DEG all round) opens the MapLibre page on the globe, centred on the data's pole.
     -> {center: [lon, lat], zoom, note} or None."""
-    import crs_engine as ce
     if asked in ("mercator", "web-mercator", "flat"):
         return None
     if asked != "globe":
@@ -2187,23 +1442,19 @@ def globe_view(plan, asked: str = "auto") -> dict | None:
         if getattr(l, "role", None) == "context" or getattr(l, "gdf", None) is None or not len(l.gdf):
             continue
         try:
-            g = l.gdf.to_crs("EPSG:4326")
-        except Exception:  # noqa: BLE001
+            b = gk.Bounds.from_geometry(l.gdf)
+        except gk.GeomError:                       # a layer with no coordinate system, or none that is degrees
             continue
-        p = ce.pole_encircled(g)
-        b = g.total_bounds
-        if p:
-            pole = pole or p
-        elif float(b[2]) - float(b[0]) >= 300 and (float(b[3]) >= GLOBE_REACH_DEG or float(b[1]) <= -GLOBE_REACH_DEG):
-            pole = pole or (1 if float(b[3]) >= GLOBE_REACH_DEG else -1)
-        lo_lat = float(b[1]) if lo_lat is None else min(lo_lat, float(b[1]))
-        hi_lat = float(b[3]) if hi_lat is None else max(hi_lat, float(b[3]))
+        if b is None:
+            continue
+        pole = pole or b.round_pole(GLOBE_REACH_DEG)
+        lo_lat = b.south if lo_lat is None else min(lo_lat, b.south)
+        hi_lat = b.north if hi_lat is None else max(hi_lat, b.north)
     if not pole and asked != "globe":
         return None
     if not pole:                                   # globe asked for data away from the poles: centred on the data
-        wgs = mp._wgs84_extent(plan)
-        cx, cy = (wgs[0] + wgs[2]) / 2, (wgs[1] + wgs[3]) / 2
-        span = max(wgs[2] - wgs[0], (wgs[3] - wgs[1]) * 2, 1e-6)
+        seen = mp.ground_window(plan)
+        (cx, cy), span = seen.center, max(seen.span, seen.height * 2, 1e-6)
         return {"center": [round(cx, 4), round(cy, 4)], "zoom": round(max(0.0, min(8.0, math.log2(360.0 / span))), 2),
                 "note": "webmap.projection: globe, centred on the data"}
     edge = lo_lat if pole > 0 else hi_lat
@@ -2286,27 +1537,6 @@ def measure_units(spec_in: dict, wgs, plan=None) -> str:
     return page_units(spec_in, wgs, plan)["measure"]
 
 
-def export_legend(blocks: list[dict]) -> list[dict]:
-    """The legend blocks as plain data for the image export (the page draws them onto the picture): swatches, lines, points and ramps."""
-    out = []
-    for b in blocks:
-        kind = b.get("kind")
-        items = []
-        for it in b.get("items") or []:          # 1.0.0: picture legends (a service's image, MapServer swatches) keep their address
-            # 5.24.0 (audit PAR-06): "opacity" was left out, so the saved picture keyed No data (and any see-through area) at full strength
-            items.append({k: it.get(k) for k in ("label", "fill", "stroke", "dash", "shape", "size_mm", "pos", "href", "opacity") if it.get(k) is not None})
-        row = {"layer": b.get("layer"), "title": b.get("title"), "kind": kind, "items": items, "stops": b.get("stops"), "note": b.get("note")}
-        if float(b.get("key_opacity", 1.0) or 1.0) < 1:        # audit PAR-05: a supporting or background layer's key, at the layer's strength
-            row["key_opacity"] = float(b["key_opacity"])
-        if kind == "ramp" and float(b.get("opacity", 1.0) or 1.0) < 1:
-            row["opacity"] = float(b["opacity"])
-        if kind == "bivariate" and b.get("cells"):  # 1.0.0: the grid, not the list of nine
-            row.update(n=int(b["n"]), cells=[[c["fill"] for c in r] for r in b["cells"]], x_title=(b.get("x") or {}).get("title"),
-                       y_title=(b.get("y") or {}).get("title"), nodata=(b.get("nodata") or {}).get("fill"), nodata_label=(b.get("nodata") or {}).get("label"))
-        out.append(row)
-    return out
-
-
 def area_label_point(g):
     """Where an area's one label sits: the centre of its largest part when that lies well inside it, else the part's most inner point."""
     from shapely.ops import polylabel
@@ -2339,6 +1569,11 @@ def name_order(col: dict, field: str | None, keep: bool = True) -> dict:
     return col
 
 
+def things(col: dict) -> list[dict]:
+    """The features of a collection without the outlines that follow an area whose own rings are a cut (`_pe`): one a thing, to name, find and count."""
+    return [f for f in col.get("features") or [] if not (f.get("properties") or {}).get("_pe")]
+
+
 def label_point_collection(col: dict, field: str, value_field: str | None = None) -> dict:
     """One point a feature that has a label: inside the feature's largest part (5.25.13, issue 60-27). `_sk` (5.25.17, run 24, item 71) is its place in
     the queue for room, the largest value first: on a phone the two ice shelves the page is about had no name, and small ones had."""
@@ -2348,12 +1583,12 @@ def label_point_collection(col: dict, field: str, value_field: str | None = None
     def rank(f):
         v = (f.get("properties") or {}).get(value_field) if value_field else None
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else float("-inf")
-    feats = col.get("features") or []
+    feats = things(col)
     if any("_sk" in (f.get("properties") or {}) for f in feats):                    # labels.priority_field has ordered them (name_order)
         order = {id(f): (f.get("properties") or {}).get("_sk", len(feats)) for f in feats}
     else:
         order = {id(f): i for i, f in enumerate(sorted(feats, key=rank, reverse=True))} if value_field else {}
-    for f in col.get("features") or []:
+    for f in feats:
         v = (f.get("properties") or {}).get(field)
         if v is None or str(v).strip() == "":
             continue
@@ -2374,7 +1609,7 @@ def search_index(col: dict, field: str) -> dict:
     import shapely
     from shapely.geometry import shape
     t, x, y = [], [], []
-    for f in col["features"]:
+    for f in things(col):
         v = f["properties"].get(field)
         if v is None:
             continue
@@ -2422,17 +1657,12 @@ body{overflow:hidden}
 .gm-lb{font-variant-numeric:tabular-nums}
 .gm-ct{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:11px;font-variant-numeric:tabular-nums;opacity:.85}
 .gm-ct-bar{display:inline-block;height:6px;background:currentColor;opacity:.45;border-radius:1px}
-.gm-lg-title{margin:0 0 6px}
-.gm-sw{width:22px;height:12px;border:1px solid;flex:none}
-.gm-sw.gm-hex{width:14px;height:12px;border:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
-.gm-sw.gm-sq{width:12px;height:12px}
-.gm-ln{width:22px;border-top-width:3px;flex:none}
-.gm-pt{border:1px solid;flex:none;display:inline-block}
+.gm-lg-title{margin:0 0 6px}.gm-lg li.gm-lg-group{font-weight:600;margin-top:4px}
+.gm-ks{display:block;flex:none;overflow:visible}
 .gm-note{margin:2px 0 0;font-size:11px}
-.gm-kdim{display:inline-flex;flex:none;align-items:center}
 .gm-ramp{width:220px;max-width:100%;margin:2px 8px 4px}.gm-ramp-bar{height:12px;border:1px solid @@legend_frame@@}
 .gm-ramp-lbs{position:relative;height:16px;font-size:11px;font-variant-numeric:tabular-nums}.gm-ramp-lb{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
-.gm-zoomnote{display:none}.gm-offzoom .gm-zoomnote{display:block}.gm-turns.gm-offzoom ul,.gm-turns.gm-offzoom .gm-ramp{display:none}
+.gm-absent{opacity:.35}.gm-zoomnote{display:none}.gm-offzoom .gm-zoomnote{display:block}.gm-turns.gm-offzoom ul,.gm-turns.gm-offzoom .gm-ramp{display:none}
 .gm-lg-img{display:block;max-width:200px;max-height:150px;object-fit:contain;object-position:left top}.gm-lg-failed .gm-lg-img,.gm-lg-failed ul,.gm-lg-failed .gm-ramp{opacity:.35}.gm-lg-failnote{font-size:11px;margin:4px 0 0}#gm-toasts{position:absolute;z-index:50;left:12px;bottom:36px;width:min(360px,calc(100% - 80px));display:flex;flex-direction:column;gap:4px;pointer-events:none}@media (max-width:639px){.gm-lg-img{max-height:110px}}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
 .gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@status_danger@@;color:@@conf_ink@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
@@ -2513,11 +1743,11 @@ body{overflow:hidden}
 def build_css(t: dict) -> str:
     css = CSS
     import map_render as mr
-    import classify as cf
+    import colorlib
     danger = cfd.token_color(t)          # 5.24.0 (audit PAR-15): the banner in the danger status, as on print (it was the emphasis colour here)
     vals = {"background": t["background"], "label": t["label"], "legend_bg": t["legend_bg"], "legend_frame": t["legend_frame"], "frame": t["frame"],
             "emphasis": t["emphasis"], "water": t["water"], "land": t["land"], "status_warning": t["status"]["warning"],
-            "status_danger": danger, "conf_ink": cf.text_on(danger, t["label"], t["background"]),
+            "status_danger": danger, "conf_ink": colorlib.text_on(danger, t["label"], t["background"]),
             "water_label": mr.water_label_color(t, quiet=True), "admin_label": mr.admin_label_color(t)[0]}
     for k, v in vals.items():
         css = css.replace(f"@@{k}@@", v)
@@ -2742,11 +1972,8 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
                      "slider": False, "pane": "gm-relief", **({"cap": ov["cap"]} if ov.get("cap") else {})})
         collections[f"relief-{b.get('layer_id')}"] = {"type": "FeatureCollection", "features": []}
         images += 1
-    raster_keys: set = set()
-    for l in mp.draw_order(plan.layers):             # the page adds layers in this order: the context pack under the data
+    for l in order.drawn(plan.layers):             # the page adds layers in this order: the context pack under the data
         if getattr(l, "legend_only", False):         # 1.14.0: keyed in the legend, not drawn (no eye: there is nothing to hide)
-            if l.legend_block:
-                blocks.append({**l.legend_block, "layer": ""})
             continue
         if l.kind == "raster":                       # a raster layer: the print picture warped to Web Mercator as an image overlay with an opacity slider (M12)
             im = (l.raster or {}).get("image")
@@ -2761,15 +1988,8 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
                          "opacity": float(im.get("opacity", 1.0)), "slider": bool(ctl["opacity"]), "pane": "gm-raster", **({"cap": ov["cap"]} if ov.get("cap") else {})})
             collections[l.id] = {"type": "FeatureCollection", "features": []}
             images += 1
-            if l.legend_block:
-                # 5.24.5 (run 13, item 39): two pictures with the same classes (a swipe's February and April) gave two identical keys side by side;
-                # one key serves both
-                sig = json.dumps({k: v for k, v in l.legend_block.items() if k != "layer"}, sort_keys=True, default=str)
-                if sig not in raster_keys:
-                    raster_keys.add(sig)
-                    blocks.append(l.legend_block)
             continue
-        style, px = layer_style(plan, l)
+        style, px = symbols.page_style(plan, l)
         extra, d3, xst = {}, None, None
         if s3 and l.spec.get("extrude") and l.kind == "polygon":
             try:
@@ -2834,36 +2054,24 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             d["time_axis"] = True               # 5.23.0 (map-types spec T9): a space-time cube's heights are time, not metres of building
         if d3 == "extrude" and (l.spec.get("extrude") or {}).get("moments"):
             d["moments"] = len(l.spec["extrude"]["moments"])
-            if l.cls is not None and getattr(l.cls, "kind", "") != "categorical" and l.colors and len(l.cls.edges) > 2:
+            if l.cls is not None and getattr(l.cls, "kind", "") != "categorical" and symbols.classed(l) and len(l.cls.edges) > 2:
                 # 1.20.0: the classes recoloured as the values grow: each block takes the class of its value at that moment (the moments
                 # must count what value_field counts)
-                d["moment_classes"] = {"edges": [float(e) for e in l.cls.edges[1:-1]], "colors": list(l.colors)}
+                d["moment_classes"] = {"edges": [float(e) for e in l.cls.edges[1:-1]], "colors": [symbols.marks(plan, l, "page")[ci].fill for ci in range(l.cls.k)]}
         if d3 == "extrude" and (l.spec.get("extrude") or {}).get("per_unit_m") is not None:
             d["per_unit_m"] = float(l.spec["extrude"]["per_unit_m"])          # 1.19.0: a bar chart; MAP-WEB-024 reads it
-            if l.legend_block is not None and not l.legend_block.get("note"):
-                u = (l.spec["extrude"].get("unit") or "unit").strip()
-                l.legend_block = {**l.legend_block, "note": f"Height: {d['per_unit_m']:g} m per {u}"}
-        if d3 == "extrude" and xst and l.legend_block is not None and not l.legend_block.get("note"):
-            hn = w3.height_note(l.spec["extrude"], xst, len(l.gdf))
-            if hn:                                        # 5.25.11 (run 18, issue 53-6): the reader is told which heights are guessed
-                l.legend_block = {**l.legend_block, "note": hn}
+            mapkey.add_note(l, f"Height: {d['per_unit_m']:g} m per {(l.spec['extrude'].get('unit') or 'unit').strip()}")
+        if d3 == "extrude" and xst:
+            mapkey.add_note(l, w3.height_note(l.spec["extrude"], xst, len(l.gdf)))      # the reader is told which heights are guessed
         if l.role == "contour" and "elevation" in l.gdf.columns:             # index lines heavier, elevations along them at the deeper zooms (TODO M12)
             d["contour"] = {"index_stroke": l.symbol.get("index_stroke") or style["stroke"],
-                            "index_weight": round(max(1.0, float(l.symbol.get("index_w_mm") or l.stroke_w_mm * 2) * PX_PER_MM), 2),
+                            "index_weight": round(max(1.0, float(l.symbol.get("index_w_mm") or l.stroke_w_mm * 2) * symbols.PX_PER_MM), 2),
                             "labels": bool(l.symbol.get("labels", True)), "label_zoom": 12}
         defs.append(d)
-        if l.role == "proportional" and l.legend_block is None and (l.spec.get("legend") or {}).get("include", True) is not False:
-            b = proportional_key(plan, l, px)          # audit PAR-04: the print implementation's block, at the page's sizes; the layer's
-            if b:                                      # own legend_block stays unset, so the fallback picture keys the print sizes
-                blocks.append(b)
-        elif l.legend_block:
-            blocks.append(l.legend_block)
-    # 5.22.0: the layers are drawn points last (map_plan.draw_order), but the key keeps the MapSpec's order, as on paper
-    _pos = {l.id: i for i, l in enumerate(plan.layers)}
-    # 5.24.3 (run day 12, i036.50): the subject's key first, then supporting, then background, as print orders it (map_render.EMPHASIS_RANK)
-    import map_render as _mr
-    _emph = {l.id: _mr.EMPHASIS_RANK.get(getattr(l, "emphasis", "primary"), 1) for l in plan.layers}
-    blocks = sorted(blocks, key=lambda b: (_emph.get(b.get("layer"), 1), _pos.get(b.get("layer"), len(_pos))))
+    # the key: a layer drawn in the key alone has no eye, there is nothing to hide
+    only = {l.id for l in plan.layers if getattr(l, "legend_only", False)}
+    gone = {l.id for l in plan.layers if l.kind == "raster" and not (l.raster or {}).get("image")} - only
+    blocks = [{**b, "layer": ""} if b.get("layer") in only else b for b in mapkey.blocks(plan, "page") if b.get("layer") not in gone]
     live = wlv.resolve(live_specs, tokens=t, base_dir=Path(spec_path).parent, controls=ctl) if live_specs else None
     if live:                                         # pictures under the data (after the relief and rasters), vector layers on top
         findings += live["findings"]
@@ -2879,10 +2087,10 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
             collections[d["id"]] = {"type": "FeatureCollection", "features": []}
         images += len(lr)
     live_defs = live["defs"] if live else []
-    bdefs, bcols, brecs = bundled_background(plan)
+    bdefs, bcols, brecs = page_ground.carried(plan)
     collections.update(bcols)
     vector_defs = [d for d in defs if d["kind"] not in ("image", "live")]
-    source_counts = {d["id"]: len(collections[d["id"]]["features"]) for d in vector_defs}
+    source_counts = {d["id"]: len(things(collections[d["id"]])) for d in vector_defs}
     payload_features = sum(source_counts.values())
     return bdefs, blocks, brecs, collections, conf, defs, findings, flat_links, images, label_by_layer, live, live_defs, notes, payload_features, search_field, source_counts, tcfg, time_layers, vector_defs
 
@@ -2933,7 +2141,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
             findings.append(finding("MAP-WEB-015", "WARN", f"{b['title']} is a vector basemap, which only the MapLibre engine draws; the page is built with Leaflet "
                                     "(webmap.engine), so the bundled background is used"))
             base_defs.remove(b)
-        big_pts = [d["id"] for d in vector_defs if d["kind"] == "point" and d.get("time") and len(collections[d["id"]]["features"]) > wml.CLUSTER_MIN_POINTS]
+        big_pts = [d["id"] for d in vector_defs if d["kind"] == "point" and d.get("time") and len(collections[d["id"]]["features"]) > limits.get("cluster_points_min")]
         if big_pts and cfg["asked_controls"].get("cluster"):              # 5.20.0: Leaflet clusters too, but not a layer on the time slider
             findings.append(finding("MAP-WEB-015", "INFO", f"a layer on the time slider is clustered by the MapLibre engine only; this Leaflet page draws every point of "
                                     f"{', '.join(big_pts)} (webmap.engine: auto picks MapLibre for a large point layer)"))
@@ -2969,8 +2177,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
             _rb = None
     if _rb and getattr(plan, "reach_top_box", None):
         # 5.25.14 (run 21, issue 63-9): the print's frame took in the busiest lines past the region's edge; the page opens on them too
-        from pyproj import Transformer
-        _t = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
+        _t = gk.transformer(plan.crs, "EPSG:4326")
         _x0, _y0, _x1, _y1 = plan.reach_top_box
         _xs, _ys = _t.transform([_x0, _x1, _x0, _x1], [_y0, _y0, _y1, _y1])
         _rb = [min(_rb[0], min(_xs)), min(_rb[1], min(_ys)), max(_rb[2], max(_xs)), max(_rb[3], max(_ys))]
@@ -2988,21 +2195,25 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         if _cv is not None:
             bbox = _cv
             plan.notes.append(_cnote)
-    if bbox[2] - bbox[0] >= WORLD_LON_SPAN and (bbox[1] < WORLD_OPEN_LAT[0] or bbox[3] > WORLD_OPEN_LAT[1]) and not (iv.get("mode") == "bbox" and iv.get("bbox")):
+    bbox = [bbox[0], float(gk.clamp_lat(bbox[1], 85.0)), bbox[2], float(gk.clamp_lat(bbox[3], 85.0))]
+    held = (max(bbox[1], WORLD_OPEN_LAT[0]), min(bbox[3], WORLD_OPEN_LAT[1]))
+    chosen = iv.get("mode") == "bbox" and iv.get("bbox")
+    # a map round a pole is no world page: it opens on its own ground, where these parallels would leave a box upside down
+    if bbox[2] - bbox[0] >= WORLD_LON_SPAN and held[0] < held[1] and held != (bbox[1], bbox[3]) and not chosen and not gk.Bounds.parse(bbox).round_pole():
         # 5.25.7 (run 16, 46-10): a world page opened on -90..90 and Web Mercator drew Antarctica as large as Asia, the cities in a band
         # across the middle; it opens on the inhabited latitudes (the reader can still pan south)
-        bbox = [bbox[0], max(bbox[1], WORLD_OPEN_LAT[0]), bbox[2], min(bbox[3], WORLD_OPEN_LAT[1])]
+        bbox = [bbox[0], held[0], bbox[2], held[1]]
         plan.notes.append(f"a world page opens on latitudes {WORLD_OPEN_LAT[0]:g} to {WORLD_OPEN_LAT[1]:g} (Web Mercator swells the poles); "
                           "webmap.initial_view: {mode: bbox} sets another")
     pad_pct = float((spec.get("extent") or {}).get("padding_pct", _policy.default_of("webmap.padding_pct") or 6))    # 5.24.0 (audit PS-12): the page's own room, stated in policy.yaml
     w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    mb = [max(-180.0, bbox[0] - w), max(-85.0, bbox[1] - h), min(180.0, bbox[2] + w), min(85.0, bbox[3] + h)]
+    mb = list(gk.held((bbox[0] - w, bbox[1] - h, bbox[2] + w, bbox[3] + h), 85.0))
     for d in live_defs:                              # a live WFS is read once, for the area the page can show
         if d["live"] == "wfs":
             d["url"] = d["url"].replace("{bbox}", urllib.parse.quote(wlv.bbox_text(mb), safe=",:"))
     tiles_active = base_defs and base_defs[0]["mode"] in ("tiles", "vector", "vector-file")
     fit = fit_zoom(bbox)
-    bundled_max = max(BUNDLED_MAX_ZOOM, min(DEFAULT_MAX_ZOOM, fit + BUNDLED_ZOOM_IN))
+    bundled_max = max(page_ground.MAX_ZOOM, min(DEFAULT_MAX_ZOOM, fit + BUNDLED_ZOOM_IN))
     asked_max = int(iv["max_zoom"]) if iv.get("max_zoom") else None
     if asked_max:                                                    # 5.27.0 (first pass): the page said 14 and stopped at the bundled background's 12
         bundled_max = max(bundled_max, min(DEFAULT_MAX_ZOOM, asked_max))
@@ -3018,8 +2229,8 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         import tiles_out as to
         for d in vector_defs:
             col = collections[d["id"]]
-            if d["kind"] == "point" and len(col["features"]) > wml.CLUSTER_MIN_POINTS:
-                g3 = wml.collection_gdf(col).to_crs("EPSG:3857")
+            if d["kind"] == "point" and len(col["features"]) > limits.get("cluster_points_min"):
+                g3 = gk.measure(wml.collection_gdf(col), "EPSG:3857")
                 top, _why = to.auto_maxzoom(g3, "point")
                 if top > bundled_max:
                     notes.append(f"layer '{d['id']}': the page zooms to {min(DEFAULT_MAX_ZOOM, top)}, where its points stand apart")
@@ -3034,7 +2245,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
             findings.append(finding("MAP-WEB-010", "INFO", f"past zoom {b0['nativeMaxZoom']} the page enlarges {b0['title']}'s last tiles (up to {max_zoom}); they look soft but never blank"))
     else:
         max_zoom = asked_max or bundled_max
-        bdz = bundled_detail_zoom(plan)
+        bdz = page_ground.detail_zoom(plan)
         if max_zoom > bdz:
             findings.append(finding("MAP-WEB-010", "INFO", f"the data needs zoom {fit} to fit, so the page zooms to {max_zoom}; the bundled background is generalized and is faded past zoom "
                                     f"{bdz}, where its coasts and borders are approximate. For street-level context use a tile basemap"))
@@ -3056,8 +2267,7 @@ def _drop_subpixel(col: dict, zmax: int) -> tuple[dict, int]:
         return col, 0
     try:
         from shapely.geometry import shape
-        from pyproj import Transformer
-        tr = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+        tr = gk.transformer("EPSG:4326", "EPSG:3857")
         px = 40075016.686 / (512 * 2 ** max(0, int(zmax)))
         keep = []
         for f_ in feats:
@@ -3184,38 +2394,25 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         zmin_ml, zmax_ml = int(wml.ml_zoom(min_zoom)), max(int(wml.ml_zoom(min_zoom)), int(math.ceil(wml.ml_zoom(max_zoom))))
         fit_ml = max(int(wml.ml_zoom(min_zoom)), int(wml.ml_zoom(fit)))          # 5.14.0: the zoom the page opens at
         tiles_text: dict[str, set[str]] = {}
-        peer = _cluster_peers(vector_defs, collections, wml)
+        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml)
         try:
             for d in vector_defs:
                 col = collections[d["id"]]
                 n = len(col["features"])
                 pts = d["kind"] == "point"
-                # 5.20.0 (run day 2, item 5): a dot-density layer (its dots carry dot_value) is never clustered: its dots are the picture, and
-                # 68,394 of them drawn as one bubble said nothing
-                ops_ = (next((x.spec for x in plan.layers if x.id == d["id"]), {}) or {}).get("ops") or []
-                dots_ = any(isinstance(o_, dict) and o_.get("op") == "dot_density" for o_ in ops_) or any(
-                    "dot_value" in (f.get("properties") or {}) for f in col["features"][:20])
-                # 5.23.0 (map-types spec T2, T5): charts and arrows are the picture, never clustered (the arrows thin by zoom themselves)
-                cl_ok = bool(ctl["cluster"]) and not (pts and dots_) and not (d.get("style") or {}).get("svgIcons") and not _sized_unasked(plan, d, cfg)
-                cluster_on = cl_ok and pts and (n > wml.CLUSTER_MIN_POINTS or d["id"] in peer) and not d.get("time")
-                if cluster_on and d["id"] in peer and n <= wml.CLUSTER_MIN_POINTS:
-                    notes.append(f"layer '{d['id']}': clustered like the other point layer, so the two counts compare at the opening view")
+                cluster_on = str(d["id"]) in gather
+                if cluster_on:
+                    notes.append(f"layer '{d['id']}': its points are gathered into numbered circles: {gather[str(d['id'])]}")
                 periods = None
                 if not pts and d.get("time") and not d["context"]:      # 4.1.0: lines and areas on the slider are tiled a period at a time
                     periods = {"cumulative": str((cfg["time"] or {}).get("mode") or "period") == "cumulative"}
-                if cl_ok and pts and d.get("time") and not d["context"] and wml.needs_tiles(col):
-                    # 1.11.0: a tiled point layer on the time slider is clustered too: one cluster set per period
+                if cluster_on and d.get("time") and wml.needs_tiles(col):      # tiled points on the time slider: one cluster set per period
                     tt = [int(f["properties"].get("_t", -1)) for f in col["features"]]
                     n_per = max(tt) + 1 if tt else 0
-                    per_max = max((tt.count(i) for i in range(n_per)), default=0)
-                    if n_per >= 1 and per_max <= PERIOD_POINTS_UNCLUSTERED:
-                        # 5.21.7 (run day 8, item 23): 646 earthquakes over twelve months (at most 102 in one) were drawn as numbered
-                        # circles on every month, so the slider never showed a magnitude; a period this light shows its points
-                        notes.append(f"layer '{d['id']}': not clustered on the time slider (at most {per_max:,} points in a period)")
-                    elif n_per >= 1 and n * n_per <= wml.PERIOD_CLUSTER_MAX:
+                    if n_per >= 1 and n * n_per <= wml.PERIOD_CLUSTER_MAX:
                         periods = {"t": tt, "n": n_per, "cumulative": str((cfg["time"] or {}).get("mode") or "period") == "cumulative"}
-                        cluster_on = True
-                    elif n_per >= 1:
+                    else:
+                        cluster_on = False
                         notes.append(f"layer '{d['id']}': not clustered on the time slider ({n:,} points over {n_per} periods is past the "
                                      f"{wml.PERIOD_CLUSTER_MAX:,} the page bakes); its points show from the zoom where a tile holds them")
                 has_classes = any("_c" in f["properties"] for f in col["features"][:50])
@@ -3309,7 +2506,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                         if periods:
                             clusters[d["id"]].update(periods=True, period0=0)
                             notes.append(f"layer '{d['id']}': clustered on the time slider, one cluster set for each of its {periods['n']} periods")
-                elif cl_ok and pts and d.get("time") and not d["context"] and n > wml.CLUSTER_MIN_POINTS:
+                elif cluster_on and d.get("time"):
                     # 1.12.0: a GeoJSON point layer on the time slider: MapLibre's own clustering cannot follow the slider, so the cluster sets
                     # are made here, one per period and zoom, and travel as a small collection beside the layer
                     lon = [f["geometry"]["coordinates"][0] for f in col["features"]]
@@ -3340,9 +2537,8 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                         clusters[d["id"]]["classes"] = cl_classes
                     d["cluster"] = {"pointsZoom": clusters[d["id"]]["points_zoom"] + 1}
                     # 5.25.11 (run 17, item 51 issue bm): the key says how a cluster shows the classes it holds
-                    mix = ("" if len(cl_classes) < 2 else
-                           " Each circle groups points of one class, in its colour." if not wml.needs_tiles(col) and not clusters[d["id"]].get("geojson") else
-                           " A circle takes the colour of most of its points.")
+                    mix = "" if len(cl_classes) < 2 else " A circle takes the colour of most of its points" + ("." if wml.needs_tiles(col) or clusters[d["id"]].get("geojson")
+                                                                                                               else ", with a ring in the colour of its smallest class.")
                     for i, b in enumerate(blocks):
                         if b.get("layer") == d["id"]:
                             nb = dict(b)
@@ -3361,7 +2557,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     col_, fl["field"], next((x.value_field for x in plan.layers if x.id == fl["layer"] and isinstance(x.value_field, str)), None)), t, opacity=fill_strength(defs, fl["layer"]))
         st = wml.style(t=t, bdefs=bdefs, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
-                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=bundled_detail_zoom(plan))
+                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=page_ground.detail_zoom(plan))
         for b in base_defs:                          # a basemap file is read through the same in-memory PMTiles source as the layers
             if b["mode"] == "vector-file":
                 fpath = Path(b["file"])
@@ -3407,14 +2603,10 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         glyphs, gmissing = wml.glyph_payload(ranges, pstack)
         ml = {"style": st, "glyphs": glyphs, "glyph_missing": gmissing, "texts": texts}
     else:
-        # 5.20.0 (run day 1, item 3; decided 2026-12-01): on a Leaflet page a point layer past CLUSTER_MIN_POINTS is clustered too, by the vendored
-        # Leaflet.markercluster 2.0.0 (control `cluster`), in the brand's colours and, on a classed layer, the colour of most of its points
-        peer = _cluster_peers(vector_defs, collections, wml)
+        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml)       # gathered by the vendored Leaflet.markercluster, in the brand's colours
         for d in vector_defs:
             col = collections[d["id"]]
-            if not (bool(ctl["cluster"]) and d["kind"] == "point" and (len(col["features"]) > wml.CLUSTER_MIN_POINTS or d["id"] in peer)
-                    and not d.get("time") and not d["context"]) \
-                    or (d.get("style") or {}).get("svgIcons") or _sized_unasked(plan, d, cfg):     # 5.23.0: charts and arrows are never clustered
+            if str(d["id"]) not in gather or d.get("time"):
                 continue
             has_classes = any("_c" in f["properties"] for f in col["features"][:50])
             cl_fill = t["emphasis"] if has_classes else d["style"]["fill"]
@@ -3441,11 +2633,11 @@ def label_inks(col: dict, t: dict, place: str | None = None, opacity: float = 1.
     ink); dark names on the darkest districts read only by their halo. `place`: the label field of areas whose features also carry the
     point their label sits at (`_lp`, for the Leaflet page). `opacity`: how strongly the layer's fills are drawn; a dark class at 40 percent
     is a pale one."""
-    import classify as cf
+    import colorlib
     from shapely.geometry import shape
     for f in col.get("features") or []:
         c = (f.get("properties") or {}).get("_c")
-        if c and cf.text_on(cf.drawn_fill(c, opacity, t["land"]), t["label"], t["background"]) != t["label"]:
+        if c and colorlib.text_on(colorlib.drawn_fill(c, opacity, t["land"]), t["label"], t["background"]) != t["label"]:
             f["properties"]["_ink"] = 1
         if place and str((f.get("properties") or {}).get(place) or "").strip() and "Polygon" in str((f.get("geometry") or {}).get("type")):
             q = area_label_point(shape(f["geometry"]))
@@ -3479,21 +2671,13 @@ def zoom_note(blocks: list, defs: list, fit: float) -> list:
     late = {d["id"] for d in defs if float((d.get("zoomRange") or {}).get("min") or 0) > float(fit)}
     ranged = {d["id"] for d in defs if d.get("zoomRange")}               # 5.25.16: their keys fold away at the zooms that leave them out
     blocks = [{**b, "zoomed": True} if b.get("layer") in ranged else b for b in blocks]
-    return [{**b, "note": ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
+    return [{**b, "note": wk.ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
 
 
-CLUSTER_PEER_MIN = 30          # 5.25.11 (bm): a point layer this large is clustered when another point layer on the page is
-
-
-def _cluster_peers(vector_defs, collections, wml) -> set:
-    """5.25.11 (run 17, item 51 issue bm): the comparison layer's points were drawn one by one beside the first layer's clusters, so the two
-    counts could not be compared at the opening view. When one data point layer is clustered, every other one of CLUSTER_PEER_MIN points or
-    more is clustered too. -> the ids clustered for that reason."""
-    pts = [d for d in vector_defs if d["kind"] == "point" and not d["context"] and not d.get("time") and not d.get("side")]
-    big = [d for d in pts if len(collections[d["id"]]["features"]) > wml.CLUSTER_MIN_POINTS]
-    if not big:
-        return set()
-    return {d["id"] for d in pts if d not in big and len(collections[d["id"]]["features"]) >= CLUSTER_PEER_MIN}
+def _gathered(plan, defs, collections, ctl, cfg, wml) -> dict:
+    from display import clusters
+    asked = bool((cfg.get("asked_controls") or {}).get("cluster"))
+    return clusters.gathered(plan, defs, collections, on=bool(ctl["cluster"]), asked=asked, too_many=wml.needs_tiles, cumulative=str((cfg["time"] or {}).get("mode") or "period") == "cumulative")
 
 
 def cluster_classes(col: dict, t: dict) -> list[dict]:
@@ -3543,7 +2727,7 @@ def _page_frame(base_defs, blocks, cfg, collections, credit_rows, ctl, defs, eng
     if default_tab == "auto" or default_tab not in tabs:
         default_tab = "story" if "story" in tabs else ("legend" if "legend" in tabs else (tabs[0] if tabs else "about"))
     fc["panel"]["default_tab"] = default_tab
-    named = sum(len(collections[d["id"]]["features"]) for d in defs if d.get("searchable") and d["id"] in collections) + sum(
+    named = sum(len(things(collections[d["id"]])) for d in defs if d.get("searchable") and d["id"] in collections) + sum(
         (tiles.get(d["id"]) or {}).get("features", 0) for d in defs if d.get("searchable"))
     named = max(named, sum(source_counts.get(d["id"], 0) for d in defs if d.get("searchable")))
     if fc["search"] == "auto":
@@ -3594,18 +2778,6 @@ def _page_frame(base_defs, blocks, cfg, collections, credit_rows, ctl, defs, eng
     return bd, credit_list, default_tab, fc, findings, pbk, tabs, tdisp, tool_notes, tools, tsearch, wf
 
 
-def _sized_unasked(plan, d: dict, cfg: dict) -> bool:
-    """5.25.7 (run 16, 46-9): a proportional layer's circle sizes are the picture; clustered, 400 million-person cities became count bubbles
-    and the sizes the key named were lost. It is drawn as its circles unless clustering is asked for (webmap.controls cluster)."""
-    if (cfg.get("asked_controls") or {}).get("cluster"):
-        return False
-    lp = next((x for x in plan.layers if x.id == d.get("id")), None)
-    if d.get("side") and lp is not None and len(lp.gdf) <= COMPARE_POINTS_UNCLUSTERED:
-        # 5.25.16 (run 23, item 68): 863 stops under a swipe became the same count bubbles on both sides; the change is in each point's colour
-        return True
-    return lp is not None and lp.role == "proportional"
-
-
 def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clusters, compare_cfg, conf, credit_list, credit_rows, ctl, default_tab, defs, els, engine, fc, feature_labels, findings, images, label_zoom, max_zoom, mb, min_zoom, names_on, names_stats, notes, notes_lines, p3, pad_pct, panel_cfg, pbk, plan, print_pics, rendered, s3, search_field, search_idx, search_packed, source_counts, spec, spec_in, story_cfg, subtitle, t, tabs, tdisp, tiles, time_cfg, title, title_el, tool_notes, tools, tsearch, w3, wf, wgs):
     """build_page, stage 9 (1.9.0): the page configuration the script reads, and the tabs of the panel. Split from build_page() unchanged."""
     # ---- page configuration
@@ -3614,17 +2786,17 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
     if units_["note"] and units_["note"] not in notes:
         notes.append(units_["note"])
     page_cfg = {
-        "engine": engine, "minZoom": min_zoom, "maxZoom": max_zoom, "bundledMaxZoom": bundled_max, "bundledDetailZoom": bundled_detail_zoom(plan), "bounds": [round(v, 5) for v in bbox],
+        "engine": engine, "minZoom": min_zoom, "maxZoom": max_zoom, "bundledMaxZoom": bundled_max, "bundledDetailZoom": page_ground.detail_zoom(plan), "bounds": [round(v, 5) for v in bbox],
         **({"globe": {k: v for k, v in plan._web_globe.items() if k != "note"}} if engine == "maplibre" and getattr(plan, "_web_globe", None) else {}),
         "maxBounds": [[mb[1], mb[0]], [mb[3], mb[2]]], "padding": int(max(8, min(80, pad_pct * 6))), "controls": ctl, "layers": defs, "bundled": bdefs,
         "basemaps": [{k: v for k, v in b.items() if k in ("id", "mode", "url", "attribution", "maxZoom", "nativeMaxZoom", "nativeMinZoom", "zoomOffset", "tileSize", "host", "wordmark", "treatment")}
                      for b in base_defs],
         **({"sizeBudgetMb": float((spec_in.get("webmap") or {})["size_budget_mb"])} if (spec_in.get("webmap") or {}).get("size_budget_mb") else {}),
         "searchField": search_field, "searchNames": bool(tsearch and names_on), "imperial": units_["imperial"], "metric": units_["metric"],
-        "noDataLabel": lg.NO_DATA_LABEL, "pointOpacity": POINT_OPACITY, "downloadName": f"{plan.spec['id']}.geojson",
+        "noDataLabel": lg.NO_DATA_LABEL, "pointOpacity": symbols.POINT_OPACITY, "shapes": {k: svg_draw.corners(k, 20.0) for k in symbols.SHAPED}, "downloadName": f"{plan.spec['id']}.geojson",
         "names": {"id": NAMES_ID, "on": names_on, "tier": names_stats.get("tier")}, "featureLabels": feature_labels, "labelZoom": label_zoom,
         "imagePanes": images > 0, "units": units_["measure"], "time": time_cfg, "compare": compare_cfg, "locale": gl.plan_locale(plan),
-        "legend": export_legend(blocks if fc["legend"].get("on", True) else []), "searchIndex": search_idx, "searchPacked": {k: f"gmap-search-{k}" for k in search_packed},
+        "legend": wk.export_legend(blocks if fc["legend"].get("on", True) else [], t), "searchIndex": search_idx, "searchPacked": {k: f"gmap-search-{k}" for k in search_packed},
         "tokens": {**{k: t[k] for k in ("label", "land", "water", "legend_bg", "legend_frame", "frame", "emphasis", "background")},
                    "label_halo": t.get("label_halo") or t["background"]},             # 2.3.0: the halo of the story's marks, as in print
         # the PNG text chunks of the print PNG, base64 so the page text holds none of their words (the brand lint reads the page for them)
@@ -3667,35 +2839,16 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
     wid = esc
     lyr_names = {d.get("id"): d.get("name") for d in defs if isinstance(d, dict)}   # 5.21.1 (item 13): the eye says the layer's name, not its id
     import space_time as _stl
-    blocks = _stl.legend_order(blocks)                    # 5.23.0: a cube's lit slice keyed before its faint earlier periods
-    # 5.24.0 (audits PS-02, PAR-08): elements.legend.counts for every classed key, a layer's own legend.counts winning, as map_render does
-    counts_default = (els.get("legend") or {}).get("counts")
-    for b in blocks:
-        own = ((next((l.spec for l in plan.layers if l.id == b.get("layer")), None) or {}).get("legend") or {}).get("counts")
-        if own is not None:
-            b["counts"] = own
-        elif counts_default and "counts" not in b:
-            b["counts"] = counts_default
-    seen_keys: dict = {}
-    for b in blocks:
-        if b.get("kind") == "ramp" or b.get("counts") or b.get("zoomed") or not b.get("title") or len(b.get("items") or []) < 3:
-            continue
-        sig_ = (b["kind"], json.dumps([{k: v for k, v in it.items() if k not in ("count", "n")} for it in b["items"] if isinstance(it, dict)], sort_keys=True, default=str))
-        if sig_ in seen_keys and seen_keys[sig_] != b["title"]:
-            b["same_as"] = seen_keys[sig_]
-        seen_keys.setdefault(sig_, b["title"])
-    legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=legend_block_html(b),
+    blocks = mapkey.same_colours(_stl.legend_order(blocks))                    # 5.23.0: a cube's lit slice keyed before its faint earlier periods
+    legend_inner = "".join(wf.legend_block(b, toggles=bool(fc["legend"].get("toggles", True)), legend_html=wk.block_html(b, t),
                                            name=lyr_names.get(b.get("layer"))) for b in blocks)
+    # the relief and the contours have no key of their own: each gets a row under the keys, with its eye, and its sign in the Layers tab
+    keyed = {b.get("layer") for b in blocks}
+    grounds = [mapkey.ground(plan, d["role"], d["id"], d.get("name") or d["id"]) for d in defs
+               if isinstance(d, dict) and not d.get("context") and d.get("role") in ("hillshade", "contour") and d.get("id") not in keyed]
     if bool(fc["legend"].get("toggles", True)):
-        # 5.22.0 (run day 5, items 13, 14): the relief and contours have no key, so the Legend tab had no eye for them and a page without the
-        # Layers tab could not switch them off; each gets a row with its eye under the keys
-        keyed = {b.get("layer") for b in blocks}
-        for d in defs:
-            if isinstance(d, dict) and not d.get("context") and d.get("role") in ("hillshade", "contour") and d.get("id") not in keyed:
-                legend_inner += wf.legend_block({"layer": d["id"]}, toggles=True, name=d.get("name"),
-                                                legend_html=(f'<section class="gm-lg" data-legend-for="{esc(d["id"])}"><h3>{esc(d.get("name") or d["id"])}</h3>'
-                                                             "</section>"))
-    tot = totals_html(plan, defs, source_counts, spec)
+        legend_inner += "".join(wf.legend_block(b, toggles=True, name=b["title"], legend_html=wk.block_html(b, t)) for b in grounds)
+    tot = wk.totals_html(plan, defs, source_counts, spec)
     if tot:
         legend_inner = tot + legend_inner
         notes.append("the Legend tab opens with each data layer's total, side by side (webmap.totals: false leaves them out)")
@@ -3705,7 +2858,7 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
     legend_title = str((els.get("legend") or {}).get("title") or "").strip()   # 5.24.0 (PS-02, PAR-08): the legend's own title heads the tab, as on print
     if legend_title and blocks:
         legend_inner = f'<h2 class="gm-h gm-lg-title">{esc(legend_title)}</h2>' + legend_inner
-    float_inner = "".join(legend_block_html(b) for b in blocks) if fc["panel"]["show"] == "off" else ("" if not blocks else " ")   # with a panel, frame.js copies its Legend tab
+    float_inner = "".join(wk.block_html(b, t) for b in blocks) if fc["panel"]["show"] == "off" else ("" if not blocks else " ")   # with a panel, frame.js copies its Legend tab
     if legend_title and float_inner.strip():
         float_inner = f'<h2 class="gm-h gm-lg-title">{esc(legend_title)}</h2>' + float_inner
     if not fc["legend"].get("on", True):
@@ -3717,7 +2870,7 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
     if "legend" in tabs:
         panes["legend"] = legend_inner
     if "layers" in tabs:
-        panes["layers"] = wf.layers_tab(defs, blocks, base_defs if len(base_defs) > 1 and "basemap_switcher" not in fc["_layers_off"] else [],
+        panes["layers"] = wf.layers_tab(defs, {b["layer"]: wk.layer_swatch(b, t) for b in reversed([*blocks, *grounds]) if b.get("layer")}, base_defs if len(base_defs) > 1 and "basemap_switcher" not in fc["_layers_off"] else [],
                                         names_id=NAMES_ID if names_on else None, three_d=(p3["cfg"] if p3 and (p3["cfg"] or {}).get("terrain") else None),
                                         rows=("layer_switcher" not in fc["_layers_off"]))
     if "details" in tabs:
@@ -3742,7 +2895,7 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
     if fc["panel"]["show"] != "off" and fc["legend"].get("on", True):
         # 5.25.17 (run 24, item 71): a picture's classes (the ice's height) come after the data drawn on it, whose classes were the ones cut
         pic_ = {x.get("id") for x in defs if x.get("kind") == "image"}
-        extra_ui += minikey_html(sorted(blocks, key=lambda b: b.get("layer") in pic_), totals_of(plan, defs, source_counts, spec), defs)
+        extra_ui += wk.minikey_html(sorted(blocks, key=lambda b: b.get("layer") in pic_), wk.totals_of(plan, defs, source_counts, spec), defs, t)
     if "measure" in tools:
         extra_ui += '<div id="gm-measure" role="status" aria-live="polite" hidden></div>\n'
     if compare_cfg:
@@ -3999,6 +3152,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
                 time_cfg["starts"] = tp["starts"]
             if tp.get("kind") == "named":
                 time_cfg["named"] = True
+            time_cfg["present"] = wk.present(plan.layers, collections, time_layers)
             notes.append(f"time slider: {len(tp['labels'])} periods ({tp['labels'][0]} to {tp['labels'][-1]}) on {', '.join(sorted(time_layers))}"
                          + (f"; {tp['missing']} feature(s) have no time and are hidden while the slider is on" if tp["missing"] else ""))
         else:
@@ -4093,7 +3247,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     recs += provenance.name_records(names_stats.get("entries"), "web page")
     from display import record
     return WebPage(html=doc, findings=findings, report=report, stem=rendered.filename_stem, plan=plan, rendered=rendered, hosts=hosts, basemaps=base_defs, records=recs,
-                   display=record.of_page(plan, defs, credit_rows))
+                   display=record.of_page(plan, defs, credit_rows, blocks))
 
 
 FLAT_PROFILE_MAX = 200           # 1.0.0: profile charts carried on a flat page (about 35 KB each)

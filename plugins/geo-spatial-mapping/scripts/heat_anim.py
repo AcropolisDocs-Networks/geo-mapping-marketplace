@@ -21,6 +21,9 @@ import re
 from pathlib import Path
 
 import numpy as np
+import geom as gk
+
+import timeline as tlm
 
 CELL_PX = 3                  # the grid the events are counted on, in frame pixels
 LOW_CLEAR = 0.04             # below this share of the scale nothing is drawn
@@ -103,16 +106,25 @@ class Field:
             raise HeatError("the heat has no weight: no event falls inside the map")
         return self.peak
 
+    def look(self, share):
+        """(colour, strength 0..1) of a share of the peak: what the frames paint and what the key shows."""
+        u = np.sqrt(np.clip(share, 0, 1))                          # a perceptual lift: the low end is not lost against the ground
+        idx = np.clip((u * (len(self.ramp) - 1)).astype(int), 0, len(self.ramp) - 1)
+        return self.ramp[idx], np.where(u < LOW_CLEAR, 0.0, np.clip((u - LOW_CLEAR) / (1 - LOW_CLEAR), 0, 1) ** 0.7 * MAX_ALPHA)
+
+    def key_colours(self, land: str, n: int = 64) -> list[str]:
+        """The surface's colours from none to the peak, evenly in value, as they are seen over the land."""
+        rgb, a = self.look(np.linspace(0, 1, n))
+        seen = np.array(_hex(land), dtype=float) * (1 - a[:, None]) + rgb * a[:, None]
+        return ["#%02X%02X%02X" % tuple(int(round(v)) for v in c) for c in seen]
+
     def image(self, z, strength: float = 1.0):
         """An RGBA image of the frame's size for grid z on the fixed scale."""
         from PIL import Image
         if self.peak is None:
             self.fix_scale([z])
-        u = np.clip(z / self.peak, 0, 1)
-        u = np.sqrt(u)                                             # a perceptual lift: the low end is not lost against the ground
-        idx = np.clip((u * (len(self.ramp) - 1)).astype(int), 0, len(self.ramp) - 1)
-        rgb = self.ramp[idx]
-        a = np.where(u < LOW_CLEAR, 0.0, np.clip((u - LOW_CLEAR) / (1 - LOW_CLEAR), 0, 1) ** 0.7 * MAX_ALPHA) * float(strength)
+        rgb, a = self.look(z / self.peak)
+        a = a * float(strength)
         arr = np.dstack([rgb, a[..., None] * 255]).astype(np.uint8)
         return Image.fromarray(arr, "RGBA").resize((self.w, self.h), Image.BILINEAR)
 
@@ -158,7 +170,6 @@ def land_mask(plan, win: dict, ppm: float, size) -> np.ndarray | None:
 def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None:
     """5.25.17 (run 24, item 72): the map's own region in frame pixels, when nearly every event lies in it: the reports of one state spread a glow over
     its neighbours, whose reports the map does not hold. `xy`: the events in the map's CRS. None when the map has no region or the events pass it."""
-    import geopandas as gpd
     import shapely
     from PIL import Image, ImageDraw
 
@@ -166,7 +177,7 @@ def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None
     reg = getattr(getattr(plan, "region", None), "geometry", None)
     if reg is None or reg.is_empty or "Polygon" not in reg.geom_type or getattr(plan, "crs", None) is None:
         return None
-    g = shapely.make_valid(gpd.GeoSeries([reg], crs="EPSG:4326").to_crs(plan.crs).iloc[0])
+    g = gk.on_sheet(reg, plan.crs)
     if xy is not None and len(xy) and float(shapely.contains_xy(g.buffer(max(g.area, 0) ** 0.5 * 0.02), np.asarray(xy)).mean()) < 0.98:
         return None
     im = Image.new("L", (int(size[0]), int(size[1])), 0)
@@ -515,7 +526,7 @@ def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> 
 
 def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=None, ramp=None, frame=None, current: int | None = None):
     """The chart panel on a frame: bars (the current row in the emphasis colour, the others lighter), the line on its own axis with a dot on
-    the current row, the row labels, the two series' names, and the heat key (Fewer, More) when `ramp` is given; or (5.5.0) a profile along
+    the current row, the row labels, the two series' names, and the heat key (Fewer, More) when `ramp` is given (the colours as seen, Field.key_colours); or (5.5.0) a profile along
     the flow with its marker at the flow's front. -> (image, panel rect). 5.24.0 (audit PAR-13): `current` is the current row when the
     caller knows it by something other than the rows' start times (a camera tour: the row of the view the camera is at; -1: no row)."""
     from PIL import Image, ImageDraw
@@ -630,9 +641,8 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
         d.text((x0 + pad, ky - int(f_s.size * 0.15)), less, font=f_s, fill=(*ink, 255))
         d.text((kx1 + int(6 * k), ky - int(f_s.size * 0.15)), more, font=f_s, fill=(*ink, 255))
         for i in range(int(kx1 - kx0)):
-            c = ramp[int(i / max(1, kx1 - kx0 - 1) * (len(ramp) - 1))]
-            a = int(255 * (0.25 + 0.75 * i / max(1, kx1 - kx0 - 1)))
-            d.line([(kx0 + i, ky), (kx0 + i, ky + int(f_s.size * 0.7))], fill=(int(c[0]), int(c[1]), int(c[2]), a))
+            c = _hex(ramp[int(i / max(1, kx1 - kx0 - 1) * (len(ramp) - 1))])
+            d.line([(kx0 + i, ky), (kx0 + i, ky + int(f_s.size * 0.7))], fill=(int(c[0]), int(c[1]), int(c[2]), 255))
     im = img.convert("RGBA")
     im.alpha_composite(over)
     return im.convert("RGB"), [x0, y0, x0 + pw, y0 + ph]
@@ -729,7 +739,7 @@ def x_text(ch: dict, u: float) -> str:
     if not xm:
         return ""
     v = float(xm["from"]) + (float(xm["to"]) - float(xm["from"])) * float(u)
-    return f"{ch['x_label'] + ' ' if ch.get('x_label') else ''}{int(math.floor(v + 1e-9))}"
+    return f"{ch['x_label'] + ' ' if ch.get('x_label') else ''}{tlm.reached(v)}"
 
 
 def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, emph, danger, bg):
@@ -771,7 +781,7 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
         my = sy(v_now)
         rr = max(4, int(4.5 * k))
         d.ellipse([mx - rr, my - rr, mx + rr, my + rr], fill=(*danger, 255), outline=(*bg, 255), width=max(1, int(1.5 * k)))
-        txt = (f"{ch['y_label']}: " if ch.get("y_label") else (f"{ch['value_label']}: " if ch.get("value_label") else "")) + ch["value_format"].format(v_now).replace("-", MINUS)
+        txt = (f"{ch['y_label']}: " if ch.get("y_label") else (f"{ch['value_label']}: " if ch.get("value_label") else "")) + ch["value_format"].format(tlm.reached(v_now, ch["value_format"])).replace("-", MINUS)
         tw = d.textlength(txt, font=f_s)
         d.text((x0 + pw - pad - tw, y0 + pad), txt, font=f_s, fill=(*ink, 255))
     if bottom_lab:

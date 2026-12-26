@@ -13,36 +13,65 @@
 #   local_first  5.20.0: true lists the worldwide sources only for a place that has none of its own (`sources --all` lists them anyway)
 #   osm_tags  5.20.0: the OpenStreetMap tags that serve the theme, given to osm_fetch when Overpass (or a Geofabrik extract) is the source taken
 #
+#   prefer    the kinds inside a theme: words, and the entries that kind is served by; `apart: true` keeps the other kinds' entries last
+#   on_land   true: its things stand on land only, so a map of the sea floor or of open sea is not offered it
+#   past_alone  this theme is what a place and a past year mean with nothing else named ("Europe in 1914")
+#   past_of   the themes whose things this one holds as they were on a past date ("old tram lines" are not today's rail)
+#
+# `modifiers` are words that say something about a need without saying what it is of: `light` ones of measure, size and rank weigh little,
+# `past` ones ask for a thing as it was, `without` ones are all read as "without". Read with the words above by scripts/resolve_needs.py.
+#
 # Rule (library lint, MAP-LIB-016): every active data entry is in at least one theme. `themes.py check` lists the ones that are not, and the
 # themes with fewer than two sources.
 themes_version: 1
 
+modifiers:
+  light: [annual, yearly, monthly, daily, average, mean, median, total, number, count, share, percent, percentage, proportion, rate, ratio, level, amount, density, main, major, minor, large, small,
+          big, tall, high, low, long, short, latest, recent, current, new, active, existing, named, nearby, local, national, regional, official, reported, whole, entire, best, top, strong, strongest,
+          largest, biggest, longest, highest, busiest, each, different, various, available, detailed, simple, set, unit, kind, type, name, change, growth, distribution, pattern, by,
+          since, until, before, after, during, typical, recorded, season, seasonal, summer, winter, spring, autumn, day, week, month, hour,
+          january, february, april, june, july, august, september, october, november, december]
+  past: [historical, historic, history, old, older, former, ancient, medieval, antique, past, lost, vanished, demolished, colonial, century, centuries, 1700s, 1800s, 1900s]
+  without: ["no", without, lacking, lack, missing, not, zero]
+
 themes:
   cell-sites:
     says: "Cell sites, masts and towers"
-    words: [cell site, cell sites, cell tower, cell towers, tower, towers, mast, masts, antenna, antennas, base station, site list, solder pads]
+    on_land: true
+    words: [cell site, cell sites, cell tower, cell towers, tower, towers, mast, masts, antenna, antennas, base station, site list, solder pads,
+            mobile mast, mobile masts, phone masts, phone towers, radio masts, telecom towers, cell phone towers, base stations, antenna sites, rooftop sites,
+            small cells, macro sites, transmitters]
     compare: true
     entries: [infrastructure.world.cell.opencellid, public-service.world.osm.overpass, infrastructure.us.tower.fcc-asr, infrastructure.us.hifld.cell-tower,
               infrastructure.us.tower.land-mobile, infrastructure.us.tower.microwave, infrastructure.us.license.fcc-uls, infrastructure.world.osm.geofabrik]
     note: "They differ widely in how many they hold. HIFLD's layer lists cellular licence locations only (about 60 in the Phoenix metro); OpenStreetMap masts there were 878; OpenCelliD holds measured cells, not structures, and is for internal maps (share-alike). None is an operator's site list."
   spectrum-licences:
     says: "Spectrum licence areas and licences"
-    words: [spectrum, licence, license, cma, pea, bta, cbrs, pal, licence area, license area, market area]
+    words: [spectrum, licence, license, cma, pea, bta, cbrs, pal, licence area, license area, market area,
+            frequency licences, spectrum holdings, spectrum blocks, licensed areas, auction areas]
     entries: [boundary-derived.us.license-area.fcc, boundary-derived.us.cbrs-pal.fcc, infrastructure.us.license.fcc-uls, infrastructure.ca.license.ised-spectrum]
   mobile-coverage:
     says: "Mobile coverage as the regulators publish it"
-    words: [coverage, mobile coverage, 5g coverage, 4g coverage, lte coverage, carrier coverage, signal]
+    on_land: true
+    words: [coverage, mobile coverage, 5g coverage, 4g coverage, lte coverage, carrier coverage, signal,
+            mobile network, mobile networks, cellular coverage, network coverage, 5g, 4g, lte, 3g, signal strength, dead zones, not spots]
     compare: true
     entries: [statistic.us.coverage.fcc-bdc-mobile-h3, public-service.us.broadband.fcc-bdc-api, "statistic.*.coverage.*", public-service.uk.coverage.ofcom-api, statistic.world.speed.ookla]
     note: "Reported coverage, not measured: say so on the map."
   broadband:
     says: "Fixed broadband, adoption and funding"
-    words: [broadband, internet, internet access, without internet, households without internet, adoption, bead, digital divide, speed test, speeds, fiber, fibre]
+    on_land: true
+    words: [broadband, internet, internet access, without internet, households without internet, adoption, bead, digital divide, speed test, speeds, fiber, fibre,
+            home internet, internet speed, internet speeds, download speed, download speeds, unserved locations, underserved locations, unserved, underserved,
+            fiber availability, full fibre, gigabit, no internet, offline households, wifi]
     entries: [statistic.us.broadband.fcc-bdc-summary, statistic.us.broadband.bead-ntia, statistic.us.acs5.broadband, statistic.us.acs5.computers,
               public-service.us.broadband.fcc-bdc-api, statistic.world.speed.ookla, public-service.us.telecom.fcc-ecfs]
   roads:
     says: "Roads and streets"
-    words: [road, roads, street, streets, highway, highways, arterial, arterials, freeway, freeways, road network, street grid]
+    on_land: true
+    words: [road, roads, street, streets, highway, highways, arterial, arterials, freeway, freeways, road network, street grid,
+            motorway, motorways, expressway, expressways, trunk road, trunk roads, ring road, ring roads, turnpike, interstate, interstates, highway network,
+            street network, driveable roads]
     compare: true
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
               infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*",
@@ -51,7 +80,11 @@ themes:
     gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active since 5.23.1)."
   rail-transit:
     says: "Rail lines and public transit"
-    words: [rail, railway, railroad, transit, bus, subway, metro, tram, trams, light rail, public transport, public transit, train, gtfs, stops, stations, ferry]
+    on_land: true
+    words: [rail, railway, railroad, transit, bus, subway, metro, tram, trams, light rail, public transport, public transit, train, gtfs, stops, stations, ferry,
+            train line, train lines, train station, train stations, railway station, railway stations, rail station, bus stop, bus stops, bus route, bus routes,
+            bus line, tram stop, tram line, tram lines, streetcar, streetcars, trolley, metro line, metro lines, metro station, metro stations, elevated rail,
+            high-speed rail, commuter rail, commuter train, ferry route, ferry routes, ferries, public transport stops, transit stops]
     entries: [infrastructure.us.rail.tiger, public-service.world.transit.transitland, public-service.world.transit.navitia, "public-service.*.transit.*", public-service.world.osm.overpass, infrastructure.world.rail.ne10]
     prefer:
     - words: [light rail, tram, trams, streetcar, metro, subway, commuter rail, bus, buses, ferry, stops, stations, gtfs, transit, public transport]
@@ -60,24 +93,32 @@ themes:
       entries: [infrastructure.us.rail.tiger, infrastructure.world.rail.ne10, public-service.world.osm.overpass]
   buildings:
     says: "Building footprints and heights"
-    words: [building, buildings, footprint, footprints, rooftops, roofs, built form, massing]
+    on_land: true
+    words: [building, buildings, footprint, footprints, rooftops, roofs, built form, massing,
+            building outline, building height, building heights, skyscraper, skyscrapers, high-rise, tall buildings, storeys, 3d buildings]
     compare: true
     entries: [context.world.building.overture, public-service.world.osm.overpass, context.world.building.microsoft, context.world.building.google, infrastructure.world.osm.geofabrik]
     note: "Overture carries a height for some buildings only; a roof height from lidar is more complete where lidar exists."
   elevation:
-    says: "Elevation models (bare earth)"
-    words: [elevation, dem, terrain, relief, hillshade, contours, slope, viewshed, line of sight, topography]
+    says: "Elevation models"
+    words: [elevation, dem, terrain, relief, hillshade, contours, slope, viewshed, line of sight, topography,
+            digital elevation model, digital terrain model, dtm, height above sea level, altitude, contour, contour line, contour lines, hill shading, hillshading,
+            shaded relief, slopes, steepness, landform relief, mountains relief, height map]
     entries: [terrain.us.dem.3dep, terrain.us.dem.3dep-1m, terrain.ca.dem.mrdem, terrain.fr.dem.rge-alti, terrain.jp.dem.gsi, terrain.se.dem.lantmateriet-mhm, terrain.uk.dem.os-terrain-50, terrain.be-vlg.dem.dhmv, terrain.au.dem.ga-lidar-5m,
               terrain.world.dem.copernicus-glo30, terrain.world.bathymetry.gebco, terrain.world.dem.nasadem, terrain.world.dem.opentopography, terrain.world.dem.terrarium, terrain.arctic.dem.arcticdem, terrain.antarctica.dem.rema, terrain.world.relief.ne50-shaded, terrain.world.relief.ne50-hypsometric]
-    note: "Bare earth: buildings and trees are not in these, so a line of sight over them sees more than is there. GEBCO holds land and sea floor in one grid (5.5.0): one choice serves elevation and bathymetry."
+    note: "Each source says whether it is bare earth (buildings and trees are not in it, so a line of sight sees more than is there) or a surface model (they are in it). GEBCO holds land and sea floor in one grid (5.5.0): one choice serves elevation and bathymetry."
   lidar:
     says: "Lidar point clouds and surface models"
-    words: [lidar, point cloud, las, laz, dsm, surface model, canopy]
+    on_land: true
+    words: [lidar, point cloud, las, laz, dsm, surface model, canopy,
+            laser scan, laser scanning, point clouds, digital surface model, canopy height, first return]
     entries: [terrain.us.lidar.3dep-ept, terrain.be-vlg.lidar.dhmv-openlidar, terrain.au.dem.ga-lidar-5m, terrain.world.dem.opentopography]
     note: "In the United States, the 3DEP point clouds (public EPT bucket, active since 5.23.1) give bare earth, a surface model or the ground with buildings standing on it (lidar.py usgs)."
   bathymetry:
     says: "Sea floor depth"
-    words: [bathymetry, depth, sea floor, seafloor, ocean depth]
+    words: [bathymetry, depth, sea floor, seafloor, ocean depth,
+            seabed, sea bed, ocean floor, underwater terrain, trench, trenches, deep sea, ocean trench, ocean trenches, seamount, seamounts, sea depth, water depth,
+            mid-ocean ridge, continental shelf]
     entries: [terrain.world.bathymetry.gebco, terrain.world.dem.terrarium]
   boundaries-admin:
     says: "Countries, states, counties, towns"
@@ -88,7 +129,10 @@ themes:
             municipio, municipios, alcaldia, alcaldias, commune, communes, city limits, admin, admin areas, administrative areas,
             subdivision, subdivisions, census subdivision, census subdivisions, csd, census division, census divisions, municipalite, municipalites,
             departement, departements, département, départements, french department, french departments, region, regions, arrondissement,
-            arrondissements, canton, cantons]
+            arrondissements, canton, cantons,
+            prefecture, prefectures, governorate, governorates, oblast, oblasts, voivodeship, voivodeships, emirate, emirates, national border, national borders,
+            international borders, frontiers, state line, state lines, city boundary, city boundaries, city limit, municipal boundaries, town boundaries, parishes,
+            boroughs, neighbourhoods, city quarters, suburbs, local authority, local authorities, council areas, shires, first-level units, administrative divisions, administrative boundaries, territories]
     # 5.25.10 (run day 18, issues 52-1 and 52-2): "departements" and "regions" named no theme (the catalogs offered EPA and FEMA regions), and a
     # France map's communes were served by nothing on the sheet: GADM was folded away as a worldwide source, and --all made NUTS the first
     prefer:
@@ -96,6 +140,8 @@ themes:
               canton, cantons, city limits]
       entries: [boundary.world.admin.gadm41, boundary.world.country.geoboundaries, boundary.world.division.overture, boundary.world.admin.cod-ab,
                 boundary.mx.municipio.*, boundary.ca.csd.*, boundary.us.place.*, boundary.us.cousub.*, boundary.uk.lad.*]
+    - words: [neighbourhoods, city quarters, suburbs]
+      entries: [boundary.world.division.overture]
     - words: [departement, departements, département, départements, french department, french departments]
       entries: ["boundary.fr.department.*"]
     - words: [region, regions]
@@ -108,25 +154,37 @@ themes:
     # be chosen from the sources sheet
     says: "Disputed areas and boundaries"
     words: [disputed, disputed area, disputed areas, disputed boundary, disputed boundaries, disputed border, disputed borders, disputed territory,
-            disputed territories, territorial claims, claims, line of control, breakaway, de facto]
+            disputed territories, territorial claims, claims, line of control, breakaway, de facto,
+            contested border, contested borders, contested areas, occupied territory, occupied territories, separatist, unrecognised states, unrecognized states]
     entries: [boundary.world.disputed-areas.ne50, boundary.world.disputed-lines.ne50, boundary.world.division.overture]
     note: "Natural Earth's disputed areas (polygons) and boundary lines (lines) show what is claimed, not who is right: draw them neutrally (a dashed grey line), and say in the notes whose de facto view the country layer takes."
   boundaries-statistical:
     says: "Census and market areas"
-    words: [tract, tracts, block group, zip, zcta, cbsa, metro area, statistical area, statistical areas, urban area, market, dma, crosswalk, puma, microdata]
+    on_land: true
+    words: [tract, tracts, block group, zip, zcta, cbsa, metro area, statistical area, statistical areas, urban area, market, dma, crosswalk, puma, microdata,
+            census tract, census tracts, census block, census blocks, block groups, zip code, zip codes, zip code areas, postcode areas, postcodes, postal codes,
+            metro areas, metropolitan area, metropolitan areas, metropolitan statistical area, urban areas, media market, media markets]
     entries: [boundary.us.tract.cb500k, boundary.us.block-group.cb500k, boundary.us.zcta.cb2020-500k, boundary.us.cbsa.cb500k, boundary.us.urban-area.cb2020-500k,
-              boundary.us.puma.tiger2025, crosswalk.us.county-cbsa.omb2023, boundary.us.dma.nielsen]
+              boundary.us.puma.tiger2025, crosswalk.us.county-cbsa.omb2023, boundary.us.dma.nielsen, context.world.urban.grump-extents]
+    prefer:
+    - words: [urban area, urban areas]
+      entries: [boundary.us.urban-area.cb2020-500k, context.world.urban.grump-extents]
   boundaries-political:
     says: "Election, legislative and school districts"
+    on_land: true
     words: [congressional district, congressional districts, district, districts, legislative district, state senate, state house, assembly district, school district,
-            school districts, precinct, precincts, voting district, ward, election]
+            school districts, precinct, precincts, voting district, ward, election,
+            constituency, constituencies, electoral district, electoral districts, electoral ward, electoral wards, wards, riding, ridings, polling district,
+            polling districts, parliamentary seats, council wards, voting precincts, senate districts, house districts]
     entries: [boundary.us.congressional.cb500k, boundary.us.state-legislative-upper.cb500k, boundary.us.state-legislative-lower.cb500k, boundary.us.school-unified.cb500k,
-              boundary.us.school-elementary.cb500k, boundary.us.school-secondary.cb500k, boundary.us.voting-district.cb2020-500k]
-    note: "State legislative, school and voting districts come one file a state; the layer names its state (source.variant, the 2-digit FIPS code). Voting districts are the 2020 snapshot."
+              boundary.us.school-elementary.cb500k, boundary.us.school-secondary.cb500k, boundary.us.voting-district.cb2020-500k, boundary.uk.admin.os-boundary-line]
+    note: "Great Britain's wards and constituencies are layers of OS Boundary-Line. State legislative, school and voting districts come one file a state; the layer names its state (source.variant, the 2-digit FIPS code). Voting districts are the 2020 snapshot."
     # 5.25.7 (run 16, issue 47-13): "voting districts" and "legislative districts" were two needs with one list in one order (congressional first)
     prefer:
-    - words: [voting district, voting districts, precinct, precincts, election precincts, wards, ward]
+    - words: [voting district, voting districts, precinct, precincts, election precincts]
       entries: [boundary.us.voting-district.cb2020-500k]
+    - words: [ward, wards, electoral ward, electoral wards, constituency, constituencies, parliamentary seats]
+      entries: [boundary.uk.admin.os-boundary-line, boundary.us.voting-district.cb2020-500k]
     - words: [legislative district, legislative districts, state house, state senate, house district, house districts, senate district, senate districts, assembly district]
       entries: ["boundary.us.state-legislative-*"]
     - words: [congressional district, congressional districts, congress, us house]
@@ -135,32 +193,57 @@ themes:
       entries: ["boundary.us.school-*"]
   boundaries-land:
     says: "Public, tribal, military and protected land"
+    on_land: true
     words: [tribal, reservation, public land, blm, national forest, park, parks, national park, protected, protected area, protected areas, protected land,
-            reserve, nature reserve, nature reserves, conservation area, conservation areas, military, federal land, wdpa, iucn]
+            reserve, nature reserve, nature reserves, conservation area, conservation areas, military, federal land, wdpa, iucn,
+            indian reservation, indian reservations, tribal land, tribal lands, native lands, indigenous lands, national parks, state park, state parks,
+            national forests, wilderness, wilderness areas, wildlife refuge, wildlife refuges, military base, military bases, marine reserve, marine reserves,
+            federal lands, public lands]
     entries: [boundary.us.aiannh.cb500k, boundary.us.surface-management.blm, boundary.us.protected.pad-us, boundary.us.protected.usfs-forests, boundary.us.military.tiger,
               boundary.world.protected.wdpa]
   historical-places:
     says: "A town as it stood on a past date: its streets, buildings, shores, wharves and rail"
     words: [historical buildings, historical streets, historical shoreline, old shoreline, old streets, old town, town plan, wharves, wharf, piers,
-            sanborn, fire insurance map, 1800s, 19th century, as it was, before the fire, historic district]
+            sanborn, fire insurance map, 1800s, 19th century, as it was, before the fire, historic district,
+            old buildings, demolished buildings, lost streets, former railways, disused railways, abandoned railways, old harbour, old maps of the town,
+            city as it was]
     entries: [context.world.historical.ohm-features]
+    past_of: [roads, rail-transit, buildings, water, airports-ports, energy, public-facilities, land-ground]
     note: "OpenHistoricalMap's coverage is uneven: a town traced from fire-insurance maps can be complete for some years and empty for others. Read the features with hist_fetch (features=...) for the date and count what stood before choosing the date."
     gap: "Georeferenced fire-insurance map sheets (Sanborn, Library of Congress) as a picture layer"
   boundaries-historical:
     says: "Borders as of a past date"
+    past_alone: true
+    past_of: [boundaries-admin, boundaries-political, boundaries-disputed, boundaries-statistical, boundaries-land]
     # 5.23.2 (run day 9, item 26): "historical boundaries 1500" took boundaries-admin ("boundaries" scored as long as "historical")
     words: [historical, history, ancient, old borders, as of, historical boundaries, historic boundaries, historical borders, historic borders,
-            empire, empires, realm, realms, kingdoms, by century, centuries]
+            empire, empires, realm, realms, kingdoms, by century, centuries,
+            roman empire, ancient kingdoms, ancient world, medieval kingdoms, duchies, duchy, caliphate, sultanate, dynasty, dynasties, colonies, colonial borders,
+            former countries, former borders, iron curtain]
     entries: ["boundary.world.historical.*"]
+    # which source holds the date: a year outside `years` is never that kind's
+    prefer:
+    - words: [roman, rome, roman empire, ancient, ancient world, ancient kingdoms, antiquity, classical world]
+      years: [-1000, 499]
+      entries: [boundary.world.historical.awmc, boundary.world.historical.basemaps]
+    - words: [historical, history, old borders, empire, empires, realm, realms, kingdoms, medieval, by century, centuries, duchies, colonies]
+      years: [500, 2010]
+      entries: [boundary.world.historical.basemaps, boundary.world.historical.ohm]
   population:
     says: "People and where they live"
-    words: [population, people, residents, households, density, jobs, workers, commuting]
+    on_land: true
+    words: [population, people, residents, households, density, jobs, workers, commuting,
+            inhabitant, inhabitants, population density, people per square kilometre, people per square mile, how many people live, populated areas,
+            where people live, employment, commuters]
     compare: true
     entries: [statistic.us.acs5.population, statistic.us.acs5.table, statistic.us.lodes.lehd, statistic.world.population.ghsl, statistic.world.population.worldpop,
               statistic.world.population.kontur, statistic.world.population.hrsl, statistic.world.population.gpw-v4-density]
   income-demographics:
     says: "Income and household characteristics"
-    words: [income, demographics, poverty, age, median age, older people, older residents, seniors, elderly, households with, computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer]
+    on_land: true
+    words: [income, demographics, poverty, age, median age, older people, older residents, seniors, elderly, households with, computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer,
+            household income, median income, median household income, poverty rate, wealth, earnings, wages, socioeconomic, unemployment, education level,
+            ethnicity, language spoken at home, household size, older adults, over 65, under 18, working age]
     entries: [statistic.us.acs5.median-income, statistic.us.acs5.table, statistic.us.acs5.computers, statistic.us.acs5.broadband]
     prefer:                                                # 5.25.15 (run 22, item 66): "computer ownership" was no theme, then led with income
     - words: [computer, computers, computer ownership, computing devices, homes with a computer, homes without a computer]
@@ -172,18 +255,24 @@ themes:
     says: "Rivers, lakes, coasts and canals"
     # 5.23.2 (run day 9, item 26): "seas" was no theme though Natural Earth's seas, gulfs and bays (marine-areas.ne50) is an entry here
     words: [water, river, rivers, lake, lakes, stream, streams, canal, canals, coast, coastline, ocean, hydrography, watershed, basin,
-            sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas, reef, reefs, coral reef, coral reefs]
+            sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas, reef, reefs, coral reef, coral reefs,
+            beach, beaches, shore, shores, shoreline, shorelines, reservoir, reservoirs, wetland, wetlands, pond, ponds, creek, creeks, waterway, waterways,
+            river basin, river basins, river network, drainage basins, estuary, estuaries, fjord, fjords, lagoon, lagoons, oceans, inland water, water bodies,
+            streams and rivers]
     entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.watershed.wbd, context.us.water-area.tiger, context.us.water-linear.tiger, "context.world.rivers.*", "context.world.lakes.*",
               "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
     # 5.22.0 (run days 4 and 5, items 13 and 15): a 'rivers' need took WBD's watersheds (polygons) first; river words lead with the river lines,
     # watershed words with the watersheds
     prefer:
-    - words: [river, rivers, stream, streams, creek, creeks, canal, canals, flowline, flowlines, waterway, waterways]
-      entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.water-linear.tiger, "context.world.rivers.*", context.uk.rivers.os-open-rivers]
+    - words: [stream, streams, creek, creeks, brook, brooks, streams and rivers, flowline, flowlines, drainage lines]
+      entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.water-linear.tiger, context.uk.rivers.os-open-rivers, public-service.world.osm.overpass,
+                "context.world.rivers.*"]
+    - words: [river, rivers, canal, canals, waterway, waterways]
+      entries: [context.uk.rivers.os-open-rivers, "context.world.rivers.*", context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.water-linear.tiger]
     - words: [watershed, watersheds, basin, basins, catchment, catchments, drainage, hydrologic unit, hydrologic units]
       entries: [context.us.watershed.wbd]
     - words: [lake, lakes, reservoir, reservoirs, pond, ponds]
-      entries: [context.us.water-area.tiger, "context.world.lakes.*"]
+      entries: ["context.world.lakes.*", context.us.water-area.tiger]
     - words: [sea, seas, named seas, gulf, gulfs, bay, bays, strait, straits, marine areas]
       entries: [context.world.marine-areas.ne50, "context.world.ocean.*"]
     # 5.25.16 (run 23, item 69): "coral reefs" named no theme though the library holds the world's reefs
@@ -195,14 +284,18 @@ themes:
   land-cover:
     # 5.21.5 (run day 7 TODO, item 19): "land cover" chose Overture's ground (the map's background) over ESA WorldCover's classes
     says: "Land cover classes (forest, cropland, built-up, water) as a raster"
-    words: [land cover, landcover, worldcover, nlcd, vegetation, forest, forests, cropland, land use, tree cover, forest loss]
+    on_land: true
+    words: [land cover, landcover, worldcover, nlcd, vegetation, forest, forests, cropland, land use, tree cover, forest loss,
+            farmland, farm land, arable land, agricultural land, agriculture, crops, crop land, grassland, grasslands, woodland, woodlands, deforestation,
+            forest cover, trees, rainforest, desert land, impervious surface, land use classes]
     entries: [context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.forest.global-forest-change, context.world.ground.overture]
     note: "ESA WorldCover (10 m, 11 classes, worldwide, CC BY 4.0) is the land cover map; NLCD is the United States' own (30 m, 16 classes). Overture's ground is the map's background, not a classification."
   land-ground:
     says: "Land, ground and built-up areas"
     words: [land, ground, urban area, built-up, built-up area, built up area, urban extent, settlement extent, green space, green spaces,
             greenspace, greenspaces, parks and gardens, public parks, playing fields, gardens, open space, allotments,
-            playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds]
+            playa, playas, salt flat, salt flats, salt pan, salt pans, dry lake, dry lakes, dry lake beds,
+            built environment, developed land, urban footprint, urban sprawl, city extent, desert, deserts]
     # 5.25.13 (run 20, issue 60-1): "salt flats" found no theme, though Natural Earth's playas and salt flats are an entry of this theme
     entries: [context.world.ground.overture, context.world.land.osm-simplified, context.world.land.ne50, context.world.landcover.esa-worldcover, context.us.landcover.nlcd, context.world.urban.ne10, context.world.urban.grump-extents,
               context.world.forest.global-forest-change, context.uk.greenspace.os-open-greenspace, context.uk.built-up.os-open-built-up-areas, context.uk.basemap.os-open-zoomstack, context.world.glaciers.ne50, context.world.playas.ne50]
@@ -217,7 +310,9 @@ themes:
   reference-lines:
     says: "Time zones, tropics, the equator and the date line"
     words: [time zone, time zones, timezone, equator, tropic, tropics, arctic circle, antarctic circle, polar circle, polar circles, polar lines,
-            geographic lines, date line, graticule]
+            geographic lines, date line, graticule,
+            meridian, meridians, prime meridian, latitude lines, longitude lines, parallels, parallel, international date line, lines of latitude,
+            lines of longitude, tropic of cancer, tropic of capricorn]
     # 5.25.17 (run 24, item 71): "polar circles" found no theme though the entry holds both circles
     entries: [boundary.world.time-zones.ne10, context.world.geographic-lines.ne50]
     prefer:
@@ -225,20 +320,31 @@ themes:
       entries: [context.world.geographic-lines.ne50]
   airports-ports:
     says: "Airports and sea ports"
-    words: [airport, airports, port, ports, harbour, harbor, seaport]
+    words: [airport, airports, port, ports, harbour, harbor, seaport,
+            airfield, airfields, aerodrome, aerodromes, airstrip, airstrips, runways, heliports, container port, container ports, container terminal, sea port,
+            sea ports, ferry ports, harbours, harbors, docks, marinas, shipping ports, cargo ports]
     entries: [infrastructure.world.airport.ne10, infrastructure.world.port.ne10, public-service.world.osm.overpass]
   public-facilities:
     says: "Schools, hospitals, fire and police stations"
+    on_land: true
     words: [schools, school, hospitals, hospital, clinics, fire stations, fire station, police stations, police, public facilities, anchor institutions, structures,
             emergency services, colleges, universities, trauma centres, trauma centers, trauma centre, trauma center, medical centres, medical centers,
-            health facilities, emergency rooms]
+            health facilities, emergency rooms,
+            primary school, primary schools, secondary schools, elementary schools, high schools, kindergartens, college, university, clinic, health centre,
+            health centres, health center, health centers, doctors, gp surgeries, pharmacies, care homes, nursing homes, police station, fire department,
+            fire departments, fire house, fire houses, ambulance stations, town halls, courthouses, libraries, community centres, community centers, prisons,
+            post offices]
     entries: [infrastructure.us.structure.nsd, gazetteer.world.place.overture, public-service.world.osm.overpass, gazetteer.world.place.foursquare-os,
               infrastructure.world.osm.geofabrik]
     compare: true
     note: "In the United States the USGS structures file is the one federal list with addresses; a state education or health agency's own list is fuller. Elsewhere Overture and OpenStreetMap carry what has been mapped: count each in the window before choosing."
   hazards:
     says: "Floods, fires, earthquakes and storms"
-    words: [hazard, hazards, flood, floodplain, fire, wildfire, earthquake, storm, storms, tornado, tornadoes, hail, storm events, storm reports, risk, resilience]
+    words: [hazard, hazards, flood, floodplain, fire, wildfire, earthquake, storm, storms, tornado, tornadoes, hail, storm events, storm reports, risk, resilience,
+            natural disaster, natural disasters, earthquakes, quakes, seismic activity, seismic, epicentre, epicentres, epicenter, epicenters, tsunami, tsunamis,
+            volcanic eruptions, eruptions, landslide, landslides, avalanche, avalanches, hurricane, hurricanes, hurricane track, hurricane tracks, typhoon,
+            typhoons, cyclone, cyclones, wildfires, wildfire perimeters, bushfires, forest fires, fires, burned area, burned areas, floods, flooding, flood alert,
+            flood alert areas, flood risk, flood zones, storm surge, drought, severe weather, tornado report, tornado reports, tornado tracks, lightning]
     entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa,
               context.world.hazard.ndh-hotspots]
     prefer:
@@ -258,24 +364,31 @@ themes:
   weather-climate:
     says: "Weather observations, forecasts and climate records"
     words: [weather, climate, temperature, rain, rainfall, precipitation, wind, forecast, normals, heat, weather stations, weather station,
-            meteorological stations, climate stations, rain gauges, temperature anomaly]
+            meteorological stations, climate stations, rain gauges, temperature anomaly,
+            climate change, warming, heat wave, heat waves, heatwave, heatwaves, wind speed, wind speeds, humidity, snowfall, annual rainfall, sunshine,
+            average temperature, temperatures, frost, monsoon, weather forecast, weather records]
     note: "5.25.9 (run 17, item 49): \"weather stations\" once found rail transit (its word \"stations\"). National services: AEMET (Spain) and Meteo-France need the person's own key (map-credentials add aemet / meteo-france); without one, GHCN-Daily through NOAA CDO covers the same stations' daily records."
     entries: ["public-service.us.weather.*", public-service.world.weather.open-meteo, "public-service.world.weather.*", "public-service.*.weather.*",
               public-service.world.climate.copernicus-cds, "statistic.world.climate.*", statistic.us.climate.noaa-normals]
   satellite-imagery:
     says: "Satellite and aerial pictures of the ground"
     words: [satellite, satellite image, satellite imagery, imagery, aerial, aerial photo, aerial photography, orthophoto, sentinel, landsat, naip, ndvi, true colour, true color,
-            then and now, before and after]
+            then and now, before and after,
+            aerial photograph, aerial photographs, aerial photos, air photos, orthophotos, satellite photo, satellite photos, satellite picture, satellite pictures,
+            view from space, true-colour picture]
     entries: [context.world.imagery.sentinel-2-l2a, context.world.imagery.landsat-c2-l2, context.us.imagery.naip, basemap-provider.nasa-gibs]
     note: "Satellite pictures need their dates (source.dates). Sentinel-2 is 10 m since 2017; Landsat is 30 m since 1982; NAIP is under a metre, United States only, one flight every two or three years. NASA GIBS (5.24.2) serves daily satellite pictures as tiles for a web page's background: no bulk reads."
   night-lights-imagery:
     says: "Night lights, satellite and street-level pictures"
-    words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level]
+    words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level,
+            city lights, night light, light pollution, night-time lights, nighttime lights, street photos, street-level pictures]
     entries: [statistic.world.night-lights.black-marble, public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, public-service.world.street-imagery.mapillary]
     note: "Black Marble and the other NASA Earthdata products need the person's Earthdata token, which is on their computer, not in the cloud workspace."
   public-toilets:
     says: "Public toilets, accessible toilets and changing places"
-    words: [public toilets, public toilet, toilets, toilet, restrooms, restroom, washrooms, accessible toilets, changing places, baby change, public conveniences]
+    on_land: true
+    words: [public toilets, public toilet, toilets, toilet, restrooms, restroom, washrooms, accessible toilets, changing places, baby change, public conveniences,
+            public restrooms, loos, bathrooms, public bathrooms]
     entries: [infrastructure.au.facility.national-public-toilet-map, gazetteer.world.place.overture, public-service.world.osm.overpass, gazetteer.world.place.foursquare-os]
     local_first: true
     compare: true
@@ -284,33 +397,63 @@ themes:
   snow-ice:
     says: "Snow cover, glaciers and sea ice"
     words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice, sea ice concentration, sea ice extent, arctic ice, ice edge,
-            ice cap, ice caps, ice sheet, ice sheets, ice shelf, ice shelves, glaciated areas]
-    entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, context.world.glaciers.ne50, context.antarctica.ice-shelves.ne10]
+            ice cap, ice caps, ice sheet, ice sheets, ice shelf, ice shelves, glaciated areas,
+            glacial ice, pack ice, frozen lakes]
+    entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs, context.world.glaciers.ne50, context.antarctica.ice-shelves.ne10,
+              public-service.world.osm.overpass]
+    osm_tags: ["natural=glacier"]
     # 5.25.17 (run 24, item 71): "glaciers and ice caps" was answered with place names, and "ice shelves" with catalog finds of unstated terms
     prefer:
     - words: [glacier, glaciers, ice cap, ice caps, ice sheet, ice sheets, glaciated areas]
-      entries: [context.world.glaciers.ne50]
+      entries: [context.world.glaciers.ne50, public-service.world.osm.overpass]
     - words: [ice shelf, ice shelves]
       entries: [context.antarctica.ice-shelves.ne10]
+    - words: [snow, snow cover, snowpack, snow line, snowline, sea ice, sea ice concentration, sea ice extent, pack ice, arctic ice, ice edge, lake ice, frozen lakes]
+      entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs]
     note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page. 5.25.9 (run 17, item 50): sea ice concentration is NSIDC-0051 (25 km, daily and monthly since 1978, on the NSIDC polar stereographic grid EPSG:3411 in the north and 3412 in the south) through earthdata_search short_name=NSIDC-0051 and earthdata_fetch; draw it in EPSG:3413 or 3411, never in a lon/lat or Mercator frame."
   energy:
-    says: "Power lines, substations and energy statistics"
-    words: [power, energy, transmission, substation, substations, grid, electricity, power lines]
-    entries: [infrastructure.us.energy.transmission-lines, infrastructure.us.energy.substations, public-service.us.energy.eia-opendata]
+    says: "Power lines, substations, power plants and energy statistics"
+    words: [power, energy, transmission, substation, substations, grid, electricity, power lines,
+            power plant, power plants, power station, power stations, wind farm, wind farms, wind turbine, wind turbines, solar farm, solar farms, solar power,
+            solar panels, hydropower, dams, nuclear plants, nuclear power, power grid, high voltage, high-voltage lines, high voltage lines, transmission line,
+            transmission lines, pylons, electric grid, electricity grid, electricity network, energy generation, coal plants, gas pipelines, oil pipelines,
+            pipelines, renewables]
+    entries: [infrastructure.us.energy.transmission-lines, infrastructure.us.energy.substations, public-service.us.energy.eia-opendata, public-service.world.osm.overpass,
+              infrastructure.world.osm.geofabrik]
+    prefer:
+    - words: [power plant, power plants, power station, power stations, wind farm, wind farms, wind turbine, wind turbines, solar farm, solar farms, solar panels, hydropower, nuclear plants,
+              coal plants, energy generation, renewables]
+      entries: [public-service.us.energy.eia-opendata, public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
+    - words: [power lines, transmission, transmission line, transmission lines, high voltage lines, power grid, electric grid, electricity grid, pylons]
+      entries: [infrastructure.us.energy.transmission-lines, public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
+    - words: [substation, substations]
+      entries: [infrastructure.us.energy.substations, public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
+    osm_tags: ["power=line", "power=substation", "power=plant"]
+    osm_tags_by:
+    - words: [plant, plants, station, stations, farm, farms, turbine, turbines, solar, wind, nuclear, coal, hydropower, dams]
+      tags: ["power=plant", "power=generator"]
+    - words: [pipeline, pipelines]
+      tags: ["man_made=pipeline"]
+    note: "The transmission lines and substations are the United States' own; elsewhere OpenStreetMap's power=* tags are the open source, complete for lines in most of Europe and uneven beyond: count them in the window."
   subsea-cables:
     says: "Submarine cables and landing points"
-    words: [submarine cable, subsea cable, undersea cable, cables, landing point, landing station]
+    words: [submarine cable, subsea cable, undersea cable, cables, landing point, landing station,
+            cable landing, cable landings, landing stations, internet cables, fibre cables under the sea, ocean cables, submarine cables, undersea cables,
+            subsea cables]
     entries: [infrastructure.world.submarine-cable.telegeography]
   heritage-landmarks:
     # 5.20.0 (run day 1, item 3): "world heritage sites" was not a theme of the library though Wikidata (and OpenStreetMap's heritage tags) hold them
     says: "Landmarks, monuments and heritage sites"
     words: [world heritage, world heritage site, world heritage sites, heritage site, heritage sites, unesco, landmark, landmarks, monument, monuments,
-            historic site, historic sites, cultural heritage, natural heritage]
+            historic site, historic sites, cultural heritage, natural heritage,
+            castle, castles, ruins, archaeological sites, archaeological site, memorials, memorial, statues, temples, cathedrals, battlefields, forts, palaces,
+            listed buildings]
     entries: [public-service.world.wikidata, public-service.world.osm.overpass, gazetteer.world.place.geonames, gazetteer.world.place.overture]
     note: "Wikidata lists the UNESCO World Heritage properties (P1435 = Q9259) with their coordinates and inscription year; OpenStreetMap tags some of them (heritage=1). Count what each holds before choosing."
   huts-shelters:
     # 5.21.5 (run day 7 TODO, item 21): "mountain huts" found the place names (the word "mountain") and the data plan offered peak tags
     says: "Mountain huts, alpine huts and shelters"
+    on_land: true
     words: [mountain hut, mountain huts, alpine hut, alpine huts, hut, huts, refuge, refuges, mountain refuge, bothy, bothies, shelter, shelters,
             wilderness hut, wilderness huts, cabin, cabins]
     entries: [public-service.world.osm.overpass, infrastructure.world.osm.geofabrik, gazetteer.world.place.overture, gazetteer.world.place.foursquare-os]
@@ -318,7 +461,8 @@ themes:
     note: "OpenStreetMap tags staffed huts tourism=alpine_hut (with capacity and ele where mapped) and unstaffed ones tourism=wilderness_hut; amenity=shelter adds simple shelters (leave it out with a narrower tag list). ODbL: the credit on the map."
   places-names:
     says: "Place names and landforms"
-    words: [place names, names, gazetteer, cities, towns, populated places, populated place, settlements, villages, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier names, island names, islands, islets]
+    words: [place names, names, gazetteer, cities, towns, populated places, populated place, settlements, villages, landforms, peaks, labels, peak, summit, summits, mountain, mountains, glacier names, island names, islands, islets,
+            volcano, volcanoes, hamlets, town names, city names, mountain ranges, capitals, capital cities]
     entries: [gazetteer.world.place.ne10, gazetteer.world.place.ne110, gazetteer.world.place.geonames-cities1000, gazetteer.world.place.geonames, gazetteer.world.place.overture, gazetteer.world.place.foursquare-os,
               gazetteer.world.place.wof, gazetteer.us.landform.gnis, gazetteer.uk.place.os-open-names, public-service.world.wikidata, gazetteer.world.place.ne50,
               public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
@@ -343,17 +487,22 @@ themes:
     # 5.22.0 (run day 4, items 10 and 11): "address points" found the geocoding need, with the Census geocoder first; a file of address
     # points is data, a geocoder is a tool that makes it
     says: "Address points: each address as a point (OpenAddresses, national address files)"
+    on_land: true
     words: [address points, address point, address file, address files, address data, addresses as points, openaddresses]
     entries: [gazetteer.world.address.openaddresses, gazetteer.us.address-range.tiger, gazetteer.uk.postcode.os-code-point-open]
     note: "OpenAddresses is a file per county, state or country (the person's computer fetches it, or the person brings it). TIGER holds address ranges along streets, not points."
   geocoding:
     says: "Addresses to points"
-    words: [geocode, geocoding, address, addresses]
+    words: [geocode, geocoding, address, addresses,
+            street address, street addresses, address list]
     entries: [public-service.us.geocoder.census, public-service.world.geocoder.nominatim, public-service.world.geocoder.geoapify, gazetteer.world.address.openaddresses,
               gazetteer.us.address-range.tiger, gazetteer.uk.postcode.os-code-point-open]
   routing:
     says: "Travel times and routes"
-    words: [route, routing, travel time, isochrone, drive time, walk time, walkshed, transit time, transit reach]
+    on_land: true
+    words: [route, routing, travel time, isochrone, drive time, walk time, walkshed, transit time, transit reach,
+            walking time, walking distance, driving time, travel times, journey time, journey times, cycling time, bike time, catchment area, reachable in,
+            within reach, isochrones, how far you can get, minutes from]
     entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors, public-service.world.transit.transitland, "public-service.*.transit.*"]
     prefer:
     - words: [transit, public transport, metro, rer, subway, bus, train, rail, by transit, transit time, transit reach, gtfs]

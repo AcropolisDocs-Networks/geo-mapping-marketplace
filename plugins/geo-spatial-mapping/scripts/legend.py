@@ -542,8 +542,13 @@ def apply_groups(block: dict, groups: list) -> list[str]:
 
 def gap_after(blocks: list[dict], i: int) -> float:
     """The space under block i: a row gap when the next block continues it (`legend: {continues: <layer>}`, no heading of its own), so the
-    two read as one list; the block gap otherwise."""
-    return ROW_GAP_MM if i + 1 < len(blocks) and blocks[i + 1].get("continues") else BLOCK_GAP_MM
+    two read as one list; the block gap otherwise, wider before a row with no heading that follows a headed list, so it does not read as
+    one more of its rows."""
+    after = blocks[i + 1] if i + 1 < len(blocks) else None
+    if after and after.get("continues"):
+        return ROW_GAP_MM
+    headed = blocks[i].get("title") or blocks[i].get("continues")
+    return BLOCK_GAP_MM * (1.6 if after and headed and not after.get("title") and len(blocks[i].get("items") or []) > 1 else 1.0)
 
 
 def measure(blocks: list[dict], columns: int = 1, label_pt: float = LABEL_PT, title_pt: float = TITLE_PT, header: str | None = None,

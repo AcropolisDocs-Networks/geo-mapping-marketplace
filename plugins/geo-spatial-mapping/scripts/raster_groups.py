@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import numpy as np
 
+import colorlib as cl
+import limits
+
 SKEW_RATIO = 10.0          # auto stretch: log when the 98th percentile is at least this many times the median (a population count)
 
 
@@ -106,13 +109,27 @@ def apply(a, groups: list, own: dict | None = None, labels: dict | None = None) 
 
 
 # ------------------------------------------------------------------------------------------------ a raster beside a choropleth (page)
+def own_of(a, grouped, labels: dict, groups: list, own: dict | None, tokens: dict) -> dict:
+    """{group number: {label, color}}: the colour the group asks for, else its largest class's own in the publisher's legend, so trees stay green
+    whatever their place in the list. A group with neither has no colour here."""
+    import map_plan as mp
+    asked = {str(i): mp.resolve_color(g["color"], tokens, f"raster.groups '{g['label']}' color") for i, g in enumerate(groups, 1) if g.get("color")}
+    a, out = np.ma.asarray(a), {}
+    for k, lab in labels.items():
+        vals, n = np.unique(a[grouped == float(k)].compressed(), return_counts=True)
+        big = float(vals[int(np.argmax(n))]) if len(vals) else None
+        out[float(k)] = {"label": lab, "color": asked.get(k) or ((own or {}).get(big) or {}).get("color"), "asked": k in asked}
+    return out
+
+
 def shares_ramp_with_choropleth(plan, raster_layer) -> bool:
-    """Whether a polygon layer of the map is coloured on the sequential ramp (a classed choropleth) beside this raster."""
+    """Whether an area layer of the map, whatever its role (a choropleth, buildings by size), is coloured on the sequential ramp beside this
+    raster."""
     for l in getattr(plan, "layers", []) or []:
-        if l is raster_layer or getattr(l, "kind", None) != "polygon" or getattr(l, "role", None) in ("context", "labels"):
-            continue
         spec = getattr(l, "spec", None) or {}
         cls = spec.get("classification") or {}
+        if l is raster_layer or getattr(l, "kind", None) != "polygon" or (getattr(l, "role", None) in ("context", "labels") and not cls.get("field")):
+            continue
         if not (cls.get("field") or spec.get("role") == "choropleth" or getattr(l, "role", None) == "choropleth"):
             continue
         pal = str(spec.get("palette") or "").lower()
@@ -145,15 +162,36 @@ def other_hue_ramp(t: dict) -> list[str] | None:
 
 
 # ------------------------------------------------------------------------------------------------ the stretch
-def stretch_for(cfg: dict, data, ramp_kind: str, page: bool) -> str:
-    """linear or log for a continuous raster: raster.stretch as given; auto is log on a page for a sequential count that is strongly skewed
-    (no value below zero, the 98th percentile SKEW_RATIO times the median or more), else linear (a print map keeps its even stretch)."""
+def speckled(a) -> bool:
+    """Whether a grid's values lie among empty cells (people, sightings), and not as one sheet with a shore (heat, height): at least
+    `raster_speckle_share_min` of its cells have an empty cell beside them."""
+    m = np.ma.getmaskarray(np.ma.asarray(a))
+    m = m[0] if m.ndim == 3 else m
+    if m.ndim != 2 or not m.any() or m.all():
+        return False
+    beside = np.zeros_like(m)
+    beside[1:], beside[:-1] = m[:-1], beside[:-1] | m[1:]
+    beside[:, 1:] |= m[:, :-1]
+    beside[:, :-1] |= m[:, 1:]
+    return float((beside & ~m).sum()) / float((~m).sum()) >= limits.get("raster_speckle_share_min")
+
+
+def off_the_land(ramp: list[str], land: str) -> list[str]:
+    """The ramp from its first step that shows on the land."""
+    at = next((i for i, c in enumerate(ramp) if cl.delta_e(c, land) >= limits.get("class_ground_delta_e_min")), 0)
+    return ramp[at:] if len(ramp) - at >= 2 else ramp
+
+
+def stretch_for(cfg: dict, data, ramp_kind: str, look: str = "standard") -> str:
+    """linear or log for a continuous raster: raster.stretch as given; auto is log for a sequential count that is strongly skewed
+    (no value below zero, the 98th percentile SKEW_RATIO times the median or more), else linear. One answer for every output: a page and a
+    sheet of one map carry one key. The classic look keeps its even stretch."""
     asked = str(cfg.get("stretch") or "auto").lower()
     if asked in ("linear", "log"):
         if asked == "log" and np.asarray(data).size and float(np.nanmin(data)) < 0:
             return "linear"
         return asked
-    if not page or ramp_kind != "sequential" or cfg.get("vmin") is not None or cfg.get("vmax") is not None:
+    if look == "classic" or ramp_kind != "sequential" or cfg.get("vmin") is not None or cfg.get("vmax") is not None:
         return "linear"
     d = np.asarray(data, float)
     d = d[np.isfinite(d)]
@@ -172,6 +210,11 @@ def log_values(a):
 
 def unlog(v: float) -> float:
     return float(10 ** float(v) - 1.0)
+
+
+def on_values(v: float, nice, how: str) -> float:
+    """A stretched value moved to the nice round number beside it: the key names 50, not 49.1."""
+    return float(np.log10(1.0 + max(nice(unlog(v), how), 0.0)))
 
 
 def log_fmt(fmt):

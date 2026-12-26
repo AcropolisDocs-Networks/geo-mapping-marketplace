@@ -36,13 +36,14 @@ import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import svg_draw as sd  # noqa: E402
 import textmeasure as tm  # noqa: E402
+import geom as gk  # noqa: E402
 
 PT = sd.PT
 SIZES = {"letter": (279.4, 215.9, {"title": 20, "sub": 10.5, "label": 7.5, "axis": 8, "note": 6.5}),
          "slide": (338.67, 190.5, {"title": 26, "sub": 13, "label": 10, "axis": 10.5, "note": 9}),
          # a web page's popup (M15 web): 160 x 110 mm is about 600 px wide on screen, so its type is set larger for its size
          "web": (160.0, 110.0, {"title": 12, "sub": 8, "label": 7, "axis": 7.5, "note": 5.5, "m": 6.0, "foot": 19.0, "foot_y": 11.0, "logo": 6.0})}
-CAVEAT = ("Bare earth: buildings, trees and other clutter are not in the DEM, so a clear path is optimistic; a ridge narrower than a cell can be missed.")
+CAVEAT_WORDS = ("Bare earth:", "Not bare earth (", "does not say whether buildings")      # how a caveat on the ground begins (terrain_fetch.clutter)
 
 
 class ChartError(ValueError):
@@ -106,6 +107,7 @@ def subtitle(r: dict, names=("A", "B")) -> str:
 def draw(r: dict, *, brand: str | None = None, title: str | None = None, names=("A", "B"), credit: str | None = None, size: str = "letter",
          chart_id: str = "profile") -> dict:
     """The chart as an SVG master. -> {svg, title, alt, brand, size_mm, findings}."""
+    import terrain_fetch as tf
     import brandlib as bl
     import map_render as mr
     if size not in SIZES:
@@ -180,7 +182,7 @@ def draw(r: dict, *, brand: str | None = None, title: str | None = None, names=(
     out.append("</g>")
     out.append(sd.rect(px0, py0, px1 - px0, py1 - py0, "none", t["frame"], 0.3))
     # ---- key, upper right inside the plot (placed first: the labels below keep off it)
-    items = [("ground", "Ground (bare earth)"), ("ray", f"Line of sight, earth curvature applied (k = {r['k_factor']:.3g})")]
+    items = [("ground", tf.ground_title("Ground", r["ground"])), ("ray", f"Line of sight, earth curvature applied (k = {r['k_factor']:.3g})")]
     if s["f1"] is not None:
         items.append(("fresnel", f"First Fresnel zone, {r['freq_ghz']:g} GHz"))
     kw = max(tm.width_mm(lab, fs["label"], 400) for _, lab in items) + 12.0
@@ -257,7 +259,7 @@ def draw(r: dict, *, brand: str | None = None, title: str | None = None, names=(
     # ---- source line, logo, date
     credit = credit or dem_credit(None, r.get("dem", ""))
     notes = [f"{credit} About {r['dem_resolution_m']:.0f} m cells, sampled along the WGS84 geodesic every {r['spacing_m']:.0f} m.",
-             CAVEAT + f" Earth curvature with k = {r['k_factor']:.3g}: the ray sags {s['bulge_mid']:.1f} m at mid-path against the ground."]
+             f"{r['clutter']}; a ridge narrower than a cell can be missed. Earth curvature with k = {r['k_factor']:.3g}: the ray sags {s['bulge_mid']:.1f} m at mid-path against the ground."]
     tm_line = pack["pack"].get("trademark_line")
     if tm_line:
         notes.append(tm_line)
@@ -292,8 +294,8 @@ def lint_chart(svg: str, slug: str, manifest: dict) -> list[dict]:
     fs = (brand_lint.check_palette(svg, slug) + brand_lint.check_fonts(svg) + brand_lint.check_stamps(svg, slug, manifest)
           + brand_lint.check_hidden_accreditation(svg, slug, manifest) + output_lint.check_svg(svg))
     text = " ".join(re.findall(r'data-role="(?:caveat|credit)"[^>]*>([^<]*)<', svg))
-    if "Bare earth" not in text:
-        fs.append({"id": "MAP-TER-006", "severity": "BLOCK", "message": "the profile chart does not state that the DEM is bare earth (clutter is not modelled)", "detail": None})
+    if not any(w in text for w in CAVEAT_WORDS):
+        fs.append({"id": "MAP-TER-006", "severity": "BLOCK", "message": "the profile chart does not say whether buildings and trees are in its DEM", "detail": None})
     if "Elevation" not in text:
         fs.append({"id": "MAP-TER-006", "severity": "BLOCK", "message": "the profile chart does not credit its DEM in the source line", "detail": None})
     return fs
@@ -312,7 +314,7 @@ def from_spec(spec_path, layer_id: str, link: str):
         raise ChartError(f"layer '{layer_id}' is not drawn by a line_of_sight op")
     op = ops[-1]
     a_id, _, b_id = str(link).partition("-")
-    g = lay.gdf.to_crs("EPSG:4326")
+    g = gk.measure(lay.gdf, "EPSG:4326")
     hit = g[(g["a"].astype(str) == a_id) & (g["b"].astype(str) == b_id)]
     if not len(hit):
         hit = g[(g["a"].astype(str) == b_id) & (g["b"].astype(str) == a_id)]
@@ -396,7 +398,7 @@ def main(argv=None) -> int:
             pa, pb, dem = a.a, a.b, a.dem
             kw = {"h_a_m": a.ha, "h_b_m": a.hb, "k_factor": a.k, "freq_ghz": a.freq}
             names = (a.name_a, a.name_b)
-        r = te.line_of_sight(dem, pa, pb, **kw)
+        r = te.line_of_sight(dem, pa, pb, rec=rec, **kw)
         chart = draw(r, brand=a.brand, title=a.title, names=names, credit=a.dem_credit or dem_credit(rec, dem), size=a.size,
                      chart_id=f"profile-{names[0]}-{names[1]}")
         stem = f"profile_{names[0]}-{names[1]}_{a.size}".replace(" ", "_")

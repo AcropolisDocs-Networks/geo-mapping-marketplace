@@ -66,7 +66,7 @@ feature counts and fetches nothing.
   sites with two short fields make a page of about 6 MB.
 - **Leaflet** draws every feature: above 20,000 MAP-WEB-007 warns; `engine: auto` would use MapLibre instead.
 - **Clusters** are drawn by both engines (Leaflet.markercluster on a Leaflet page). A tiled point layer's clusters are made at build time, one level per zoom; a GeoJSON one uses MapLibre's own.
-  A layer with a time field is never clustered.
+  Points are gathered only where they would not fit the opening view as dots; sized circles, charts, arrows and dot-density dots are never gathered. `webmap.controls: {cluster: true}` or `false` decides it.
 - **Search** covers a tiled layer only up to 50,000 features; above that it covers the other layers and the place names (the notes say so).
 - **Zoom** on a tile provider stops at its last zoom plus two (enlarged tiles), at most 18. With the bundled background the page zooms four
   zooms past the one that fits the data, further on MapLibre when a dense point layer needs it to separate its points. Past zoom 8 its outlines

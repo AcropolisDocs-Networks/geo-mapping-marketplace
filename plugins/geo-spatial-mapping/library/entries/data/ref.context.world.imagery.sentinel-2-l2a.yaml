@@ -1,6 +1,6 @@
 id: ref.context.world.imagery.sentinel-2-l2a
 type: context
-rev: 3
+rev: 4
 status: active
 title: 'Sentinel-2 imagery (Level-2A surface reflectance), 10 m, the whole world since 2017'
 summary: 'Satellite pictures of any place on land every five days since 2017 at 10 m, from the European Copernicus programme. The map''s window is read from the
@@ -32,6 +32,9 @@ distinct_from:
 - id: ref.context.world.imagery.landsat-c2-l2
   why: 30 m, back to 1982
 crs: EPSG:4326
+capability:
+  coverage: world
+  latitudes: [-56, 84]
 delivery:
   mode: fetch
   format: Cloud-Optimized GeoTIFF, one file a band and a scene, uint16 reflectance, in the scene's UTM zone
@@ -101,3 +104,6 @@ maintenance:
   - rev: 3
     date: '2026-11-28'
     note: 'Short credit forms (5.11.0, J11): source.short and license.attribution_short, printed only when the full credit line will not fit the footer.'
+  - rev: 4
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): land from 56 S to 84 N (the mission''s acquisition plan).'

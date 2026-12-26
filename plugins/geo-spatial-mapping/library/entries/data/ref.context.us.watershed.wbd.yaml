@@ -1,6 +1,6 @@
 id: ref.context.us.watershed.wbd
 type: context
-rev: 1
+rev: 2
 status: active
 title: 'Watershed Boundary Dataset, HUC2 to HUC12 (staged products of The National Map)'
 summary: 'The nested watershed boundaries of the United States, from the 22 regions (HUC2) down to about 100,000 subwatersheds (HUC12), each with its code, name
@@ -40,7 +40,7 @@ delivery:
     layer: WBDHU12
     layers: [WBDHU2, WBDHU4, WBDHU6, WBDHU8, WBDHU10, WBDHU12]
     cap_mb: 700
-    max_span_deg: 12
+    max_span_deg: 14
   columns: [tnmid, huc12, name, areasqkm, states, hutype]
   note: 'In a MapSpec: source: {type: ref, id: ref.context.us.watershed.wbd, layer: WBDHU8}. The code column is named for the level (huc8 in WBDHU8). By hand:
     tnm.py plan wbd --bbox=W,S,E,N.'
@@ -71,3 +71,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.4.0, open data portals P4.5). Verified from the build workspace on 2026-11-25: the products API named region 15 (182 MB, published 2025-01-08) for the Gilbert window; downloaded once (12 s), WBDHU12 read 13 subwatersheds and WBDHU8 then read 2 (Middle Gila 15050100, Lower Salt 15060106) from the kept file.'
+  - rev: 2
+    date: '2026-12-26'
+    note: 'Read for windows up to 14 degrees wide, every state of the lower 48: WBDHU8 over Texas (13.1 degrees) was refused as too wide, so rivers were offered for watersheds.'

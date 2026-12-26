@@ -48,9 +48,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 import text_lint  # noqa: E402
 from display import record as display_record  # noqa: E402
+from display import shared as shared_classes  # noqa: E402
 
 DEFAULT_MAX = 60
 HARD_MAX = 300
@@ -78,12 +81,21 @@ def slug(v) -> str:
     return s[:40].rstrip("-") or "map"
 
 
+def values_of(text: str) -> list[str]:
+    """The values of --values: parted by commas, by semicolons when a value holds a comma ("Boston-Cambridge-Newton, MA-NH")."""
+    return [v.strip() for v in str(text).split(";" if ";" in str(text) else ",") if v.strip()]
+
+
+def values_text(vals: list) -> str:
+    """The same values written back so that values_of reads them."""
+    return "; ".join(vals) + ";" if any("," in v for v in vals) else ",".join(vals)
+
+
 def norm_options(opt: dict) -> dict:
     o = dict(opt or {})
     vals = o.get("values")
     if isinstance(vals, str):
-        # 5.25.16 (run 23, item 67): values that hold a comma ("Boston-Cambridge-Newton, MA-NH") are parted by semicolons
-        vals = [v.strip() for v in vals.split(";" if ";" in vals else ",") if v.strip()]
+        vals = values_of(vals)
     mode = str(o.get("mode") or "filter")
     if mode not in ("filter", "focus"):
         raise AtlasError("mode is filter or focus")
@@ -266,8 +278,9 @@ def _discover(spec_path, opt: dict) -> dict:
         values = present
     if len(values) > o["max_maps"]:
         raise AtlasError(f"{len(values)} values would make {len(values)} maps, more than max_maps={o['max_maps']}; name the values you want with values= or raise max_maps", "MAP-ATL-002")
-    counts = {v: int((g[o["field"]].astype(str).str.strip() == v).sum()) for v in values}
-    shared = _shared(o, lay, fs)
+    of = g[o["field"]].astype(str).str.strip()
+    counts = {v: int((of == v).sum()) for v in values}
+    shared = _shared(o, plan, lay, fs, of.isin(values) if o["mode"] == "filter" else None)
     tiles = (plan.spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
     if tiles and not o.get("tiles"):
         fs.append(finding("MAP-ATL-004", "INFO", "a tile basemap is prepared for one extent, so an atlas draws the bundled basemap instead; "
@@ -290,7 +303,7 @@ def _atlas_region(plan, lay, o: dict):
     if mp._BUILD.get("region") is not None:
         return mp._BUILD["region"]
     a0 = region_mod._basemap(region_mod.ADMIN1)
-    pts = lay.gdf.to_crs("EPSG:4326")
+    pts = gk.measure(lay.gdf, "EPSG:4326")
     hit = a0[a0.geometry.intersects(pts.geometry.union_all().envelope)]
     cs = sorted(set(hit["iso_a2"]))
     if not cs:
@@ -304,7 +317,7 @@ def _discover_units(plan, lay, o: dict) -> dict:
     import geopandas as gpd
     import region as region_mod
     fs = []
-    g = lay.gdf.to_crs("EPSG:4326")
+    g = gk.measure(lay.gdf, "EPSG:4326")
     try:
         if o["by"] == "regions":
             names = o["values"] or []
@@ -338,7 +351,8 @@ def _discover_units(plan, lay, o: dict) -> dict:
     if len(values) > o["max_maps"]:
         raise AtlasError(f"{len(values)} areas would make {len(values)} maps, more than max_maps={o['max_maps']}; name the areas with values= or raise max_maps", "MAP-ATL-002")
     names = dict(zip(units["code"].astype(str), units["name"].astype(str), strict=False))
-    shared = _shared(o, lay, fs)
+    paged = units.geometry[units["code"].astype(str).isin(values)]
+    shared = _shared(o, plan, lay, fs, g.geometry.intersects(paged.union_all()) if o["mode"] == "filter" else None)
     tiles = (plan.spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
     return {"options": o, "layer": lay.id, "role": lay.role, "field": None, "values": values, "counts": counts, "shared": shared, "findings": fs, "tiles": tiles,
             "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g, "units": {"level": o["by"], "names": names,
@@ -353,48 +367,25 @@ def _unit_block(level: str, code: str, names: dict) -> dict:
         return {"h3": [code]}
     if level == "regions":
         return code if isinstance(code, dict) else ({"admin": code} if __import__("region").CODE.match(str(code).upper()) else {"place": code})
-    if str(code).isdigit() and len(str(code)) == 5:                    # a US county GEOID: its state and its name
-        import region as region_mod
-        st = region_mod._basemap(region_mod.US_STATES)
-        stu = st.loc[st["STATEFP"] == str(code)[:2], "STUSPS"]
-        return {"admin2": {"in": f"US-{stu.iloc[0]}", "names": [names.get(code, code)]}}
+    if str(code).isdigit():                                            # a county by the code its country's own tables write
+        import resolve_places
+        g = resolve_places.gazetteer()
+        return {"admin2": {"in": g.places[g.by_code[str(code)]].a1, "names": [names.get(code, code)]}}
     parent = str(code).rsplit("-", 1)[0] if "-" in str(code) else None
     return {"admin2": {"in": parent or str(code)[:2], "names": [names.get(code, code)]}}
 
 
-def _apart_from_water(lay) -> bool | None:
-    """5.25.16 (run 23, item 67): whether the map of all the values moved a class apart from the water's colour; every page then does, or none
-    (an inland page kept the brand's tint, a coastal one the darker twin: MAP-CART-014 stopped the atlas). None on a layer it does not hold for."""
-    if getattr(lay, "kind", None) != "polygon":
+def _shared(o: dict, plan, lay, fs: list, shown=None):
+    """The classes every page takes (display.shared), or None with a finding saying why not. `shown`: which rows some page draws."""
+    if not o["shared_classes"]:
         return None
-    return any("apart from the water colour" in str(n) for n in getattr(lay, "notes", None) or [])
-
-
-def _water_answer(lay) -> dict:
-    ans = _apart_from_water(lay)
-    return {} if ans is None else {"apart_from_water": ans}
-
-
-def _shared(o: dict, lay, fs: list):
-    """The class edges every map takes (MAP-CART-014), or None with a finding saying why not. A bivariate layer shares both axes' edges (M15)."""
-    cls = lay.cls
-    if o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "numeric" and cls.edges and any(b <= a for a, b in zip(cls.edges, cls.edges[1:])):
-        fs.append(finding("MAP-ATL-006", "WARN", "the classes include a class of one value, which cannot be reused on a subset; choose another classification method to share classes"))
-    elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "numeric" and cls.edges:
-        return {"layer": lay.id, "field": lay.value_field, "edges": [float(e) for e in cls.edges], "decimals": int(cls.decimals), "integer_data": bool(cls.integer_data),
-                "method": cls.method, **_water_answer(lay)}
-    elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "bivariate":
-        b = (lay.symbol or {}).get("_bivariate") or {}
-        return {"layer": lay.id, "bivariate": {ax: {"edges": b[ax]["edges"], "decimals": b[ax]["decimals"], "integer_data": b[ax]["integer_data"]} for ax in ("x", "y")},
-                "edges": b["x"]["edges"] + b["y"]["edges"], "decimals": max(b["x"]["decimals"], b["y"]["decimals"])}
-    elif o["shared_classes"] and cls is not None and getattr(cls, "kind", "") == "categorical" and cls.categories:
-        # 0.24.0 (TODO M7): a categorical layer shares its categories: one order and one colour each on every page, absent ones included
-        # 5.25.13 (run 20, issue 60-31): an 'Other' the whole data needed is shared too, so every page puts the same leftovers in it
-        cats = list(cls.categories)
-        return {"layer": lay.id, "categorical": {"order": cats}, **_water_answer(lay)}
-    elif o["shared_classes"]:
+    got = shared_classes.of_pages(plan, lay, shown)
+    if got is None:
         fs.append(finding("MAP-ATL-006", "INFO", "no numeric classified layer, so there are no class edges to share; each map keeps the colors and legend of the MapSpec"))
-    return None
+    elif got.get("one_value"):
+        fs.append(finding("MAP-ATL-006", "WARN", "the classes include a class of one value, which cannot be reused on a subset; choose another classification method to share classes"))
+        return None
+    return got
 
 
 def _unchanged_periods(disc: dict) -> dict:
@@ -433,7 +424,6 @@ def _plan_crs_text(plan) -> str | None:
 def _discover_time(plan, lay, o: dict) -> dict:
     """by: time (M15). The pages are the periods of the layer's `time_field` (or `field=`), first to last; the classes come from the whole range
     (every period at once), so a colour means the same in every month; the frame is the whole data's, so the maps do not move between pages."""
-    import numpy as np
     import timekeys as tk
     g = lay.gdf
     fld = o["field"] or lay.spec.get("time_field")
@@ -472,7 +462,7 @@ def _discover_time(plan, lay, o: dict) -> dict:
     at = {v: sorted({r for r, k in zip(raw, per.keys, strict=True) if k == v}) for v in values}
     upto = {v: sorted({r for r, k in zip(raw, per.keys, strict=True) if k is not None and k <= v}) for v in values}
     counts = {v: sum(1 for k in per.keys if k == v) for v in values}
-    shared = _shared(o, lay, fs)
+    shared = _shared(o, plan, lay, fs, [k in counts for k in per.keys])
     if o["cumulative"] and lay.cls is not None:
         fs.append(finding("MAP-ATL-009", "INFO", f"cumulative pages draw '{lay.id}' as planned, earlier and this {per.word}; its classes are not drawn"))
         shared = None
@@ -480,9 +470,9 @@ def _discover_time(plan, lay, o: dict) -> dict:
     if tiles and not o.get("tiles"):
         fs.append(finding("MAP-ATL-004", "INFO", "a tile basemap is prepared for one extent, so an atlas draws the bundled basemap instead; "
                           "tiles=true keeps it (one composite per page extent, inside the provider's tile caps)"))
-    bb = np.array([l.gdf.to_crs("EPSG:4326").total_bounds for l in plan.layers
-                   if l.role not in ("context", "labels", "hillshade", "contour") and l.kind != "raster" and len(l.gdf)])
-    bbox = [float(bb[:, 0].min()), float(bb[:, 1].min()), float(bb[:, 2].max()), float(bb[:, 3].max())] if len(bb) else None
+    bbox = gk.box_of([g for l in plan.layers if l.role not in ("context", "labels", "hillshade", "contour") and l.kind != "raster" and len(l.gdf)
+                      for g in gk.measure(l.gdf, "EPSG:4326").geometry])
+    bbox = list(bbox) if bbox else None
     return {"options": o, "layer": lay.id, "role": lay.role, "kind": lay.kind, "field": fld, "values": values, "counts": counts, "shared": shared, "findings": fs,
             "tiles": tiles, "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g,
             "time": {"unit": per.unit, "word": per.word, "labels": {v: per.label(v) for v in values}, "at": at, "upto": upto, "bbox": bbox,
@@ -791,13 +781,13 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
         if framed:
             g = disc["gdf"]
             sel = g[g[o["field"]].astype(str).str.strip() == v]
-            minx, miny, maxx, maxy = [float(x) for x in sel.to_crs("EPSG:4326").total_bounds]
+            minx, miny, maxx, maxy = gk.box_of(gk.measure(sel, "EPSG:4326"))
             if maxx - minx < 1e-6:
                 minx, maxx = minx - 0.01, maxx + 0.01
             if maxy - miny < 1e-6:
                 miny, maxy = miny - 0.01, maxy + 0.01
             s["extent"] = {"mode": "bbox", "bbox": [minx, miny, maxx, maxy], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 8)}
-        _apply_shared(ly, disc["shared"])
+        shared_classes.give(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         if "{value}" in str(title.get("subtitle") or "") or "{value}" in str(disc["base_title"]):
@@ -845,7 +835,7 @@ def _unit_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             if not any(isinstance(x, dict) and x.get("op") == "clip" and x.get("layer") == "region" for x in ops):
                 ops.append({"op": "clip", "layer": "region"})
             ly["ops"] = ops
-        _apply_shared(ly, disc["shared"])
+        shared_classes.give(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
         title["text"] = o["title"].format(title=disc["base_title"], value=title_value(names.get(v, v), disc["base_title"]), field=disc["units"]["level"])
@@ -859,35 +849,6 @@ def _unit_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         p.write_text(yaml.safe_dump(s, sort_keys=False, allow_unicode=True), encoding="utf-8")
         maps.append({"value": names.get(v, v), "code": v, "slug": sl, "id": s["id"], "spec": str(p), "title": title["text"], "features": disc["counts"].get(v, 0)})
     return maps
-
-
-def _apply_shared(ly: dict, sh: dict | None) -> None:
-    """Hand the atlas's class edges to one map's copy of the iterated layer (a bivariate layer's edges go on both axes)."""
-    if not sh or sh["layer"] != ly["id"]:
-        return
-    if sh.get("categorical"):
-        c = dict(ly.get("classification") or {"method": "categorical"})
-        c.update({"order": list(sh["categorical"]["order"]), "keep_absent": True})
-        if sh.get("apart_from_water") is not None:
-            c["apart_from_water"] = sh["apart_from_water"]
-        ly["classification"] = c
-        return
-    if sh.get("bivariate"):
-        bv = dict(ly.get("bivariate") or {})
-        for ax, e in sh["bivariate"].items():
-            a = bv.get(ax)
-            a = {"field": a} if isinstance(a, str) else dict(a or {})
-            a.update(e)
-            a.pop("breaks", None)
-            bv[ax] = a
-        ly["bivariate"] = bv
-        return
-    c = dict(ly.get("classification") or {})
-    c.update({"edges": sh["edges"], "decimals": sh["decimals"], "integer_data": sh["integer_data"]})
-    c.pop("breaks", None)
-    if sh.get("apart_from_water") is not None:
-        c["apart_from_water"] = sh["apart_from_water"]
-    ly["classification"] = c
 
 
 TIME_LABELS = {"planned": "Planned", "earlier": "Earlier", "period": "New this {word}"}
@@ -988,7 +949,7 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
             s["layers"][idx:idx + 1] = parts
         elif not disc.get("picture") and not disc.get("stack"):
             with_filter(ly, tm_["at"][v])
-            _apply_shared(ly, disc["shared"])
+            shared_classes.give(ly, disc["shared"])
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
             # 5.25.13 (run 20, issue 58-25): fit_data off, or a map whose region is a named place was framed again on each period's own data
             # (the 00:30 page of a reach-by-hour atlas zoomed to a 2 km circle while the others showed 40 km)
@@ -1037,25 +998,12 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
 # ---------------------------------------------------------------------------------------------------------------- the shared-classes check
 def compare_classes(results: list[dict]) -> list[dict]:
     """MAP-CART-014: every map built for an atlas that asked for shared classes must show the same class edges and the same colors for the iterated layer."""
-    sigs = {}
-    for r in results:
-        obj = r.get("objects") or {}
-        meth = obj.get("methods") or {}
-        plan = obj.get("plan")
-        if not plan:
-            continue
-        sig = []
-        for l, ml in zip(plan.layers, meth.get("layers") or [], strict=True):
-            c = ml.get("classification")
-            if c is not None:
-                sig.append((l.id, tuple(c.get("breaks") or ()), c.get("classes"), tuple(l.colors or ())))
-        sigs[r["value"]] = sig
-    if len(sigs) < 2:
-        return []
-    ref_v = next(iter(sigs))
-    bad = [v for v, s in sigs.items() if s != sigs[ref_v]]
+    plans = {r["value"]: (r.get("objects") or {}).get("plan") for r in results}
+    plans = {v: p for v, p in plans.items() if p}
+    bad = shared_classes.alike(plans)
     if not bad:
         return []
+    ref_v = next(iter(plans))
     return [finding("MAP-CART-014", "BLOCK",
                     f"shared classes were asked for, but {len(bad)} map(s) have different class edges or colors from '{ref_v}' (for example {', '.join(bad[:5])}); a color would mean different things on different pages", bad)]
 
@@ -1540,7 +1488,8 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
     results = []
     pre = prefetch_imagery(maps, template=template, http=http)          # 5.14.0: the pages' picture read once
     fmts = list(dict.fromkeys(["pdf"] + [f for f in formats if f in ("pdf", "png", "svg", "geopdf", "geotiff")]))     # 0.26.0: georeferenced pages too
-    for m in maps:
+    for i, m in enumerate(maps, 1):
+        budget.progress(f"page {i} of {len(maps)}: {m['value']}")
         d = work / "maps" / m["slug"]
         try:
             res = bm.build(m["spec"], str(d), fmts, brand=brand, template=template, strict=False, keep=True)
@@ -1588,7 +1537,7 @@ def nodata_note(results: list[dict], disc: dict) -> None:
         if plan is None:
             continue
         n += 1
-        if any(it.get("nodata") for l in plan.layers if getattr(l, "legend_block", None) for it in (l.legend_block.get("items") or [])):
+        if any(row.get("class") == -1 for row in (getattr(r["objects"].get("rendered"), "report", None) or {}).get("key") or []):
             have.append(str(r["value"]))
     disc["nodata_pages"] = have if 0 < len(have) < n else []
 
@@ -2022,6 +1971,7 @@ def main(argv=None) -> int:
     ap.add_argument("--draft", action="store_true", help="5.24.0: the atlas is a draft (the road's first pages): its record is <id>-atlas_draft.result.json, "
                     "so it never replaces a finished atlas's record")
     a = ap.parse_args(argv)
+    budget.arm("atlas" if a.op == "build" else "op", a.spec)
     opt = {"layer": a.layer, "field": a.field, "mode": a.mode, "values": a.values, "max_maps": a.max_maps,
            "shared_classes": False if a.no_shared_classes else True, "index_page": False if a.no_index else True,
            "by": a.by, "unit": a.unit, "cumulative": a.cumulative, **({"planned": False} if a.no_planned else {}), **({"animate": a.animate} if a.animate else {}),

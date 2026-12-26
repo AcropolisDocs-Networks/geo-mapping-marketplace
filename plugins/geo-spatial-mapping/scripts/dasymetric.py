@@ -20,6 +20,7 @@ density, the empty ground is left blank. Rules (the spec's T7):
 from __future__ import annotations
 
 import numpy as np
+import geom as gk
 
 WORLDCOVER = "ref.context.world.landcover.esa-worldcover"
 BUILT_UP_WEIGHTS = {50: 1.0}               # WorldCover class 50 is built-up
@@ -62,7 +63,7 @@ def mask_polygons(gdf_m, p: dict, ctx, go, crs) -> tuple[object, str, dict]:
         if str(src).startswith("ref."):
             import raster_fetch as rf
             fetch = ctx.raster_fetch or (lambda eid, b: rf.raster_for(eid, b))
-            r = fetch(str(src), go._wgs84_bounds(gdf_m.to_crs(4326), 0.01))
+            r = fetch(str(src), go._wgs84_bounds(gk.measure(gdf_m, 4326), 0.01))
             path, entry, fetch_rec = r["path"], r.get("entry"), r.get("record")
             extra_f = list(r.get("findings") or [])
         else:
@@ -72,7 +73,7 @@ def mask_polygons(gdf_m, p: dict, ctx, go, crs) -> tuple[object, str, dict]:
         wts = _weights(p)
         pieces, wv = [], []
         with rasterio.open(path) as ds:
-            zones_r = gdf_m.to_crs(ds.crs)
+            zones_r = gk.measure(gdf_m, ds.crs)
             try:
                 arr, tr = rmask(ds, list(zones_r.geometry.values), crop=True, filled=True, nodata=0, indexes=1)
             except ValueError:
@@ -86,7 +87,7 @@ def mask_polygons(gdf_m, p: dict, ctx, go, crs) -> tuple[object, str, dict]:
                     pieces.append(shape(geom))
                     wv.append(wgt)
             rcrs = ds.crs
-        g = gpd.GeoDataFrame({"weight": wv}, geometry=pieces, crs=rcrs).to_crs(crs) if pieces else gpd.GeoDataFrame({"weight": []}, geometry=[], crs=crs)
+        g = gk.measure(gpd.GeoDataFrame({"weight": wv}, geometry=pieces, crs=rcrs), crs) if pieces else gpd.GeoDataFrame({"weight": []}, geometry=[], crs=crs)
         name = (entry or {}).get("title") or ("ESA WorldCover" if src == WORLDCOVER else str(src))
         credit = ((entry or {}).get("license") or {}).get("attribution_text")
         what = f"{name}, class{'es' if len(wts) > 1 else ''} {', '.join(f'{k} (weight {v:g})' for k, v in wts.items())}"
@@ -213,7 +214,7 @@ def run(gdf, p: dict, ctx, go):
                                    "and the legend note names the mask" + (f" (credit: {credit})" if credit else "")})
     out = out.drop(columns=["_zone"])
     out = go._back(out, gdf.crs)
-    inhabited = float(out.loc[out["mask_class"] != NO_MASK].to_crs(crs).geometry.area.sum() / 1e6) if len(out) else 0.0
+    inhabited = float(gk.measure(out.loc[out["mask_class"] != NO_MASK], crs).geometry.area.sum() / 1e6) if len(out) else 0.0
     zone_km2 = float(zones.geometry.area.sum() / 1e6)
     note = (f"Dasymetric: {val} of {len(zones)} zone(s) moved onto their inhabited part by the mask ({what}), in proportion to area x weight, "
             f"measured in {crs} ({why}); {inhabited:,.1f} of {zone_km2:,.1f} km2 is inhabited ground; totals per zone kept to {TOTAL_TOL:.1%}."

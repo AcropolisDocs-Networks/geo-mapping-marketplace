@@ -1,10 +1,10 @@
 id: ref.boundary.world.division.overture
 type: boundary
-rev: 3
+rev: 4
 status: active
 title: Overture Maps divisions (administrative areas)
-summary: Countries, regions (states, provinces), counties and localities with names and hierarchy from the Overture divisions theme (division and division_area
-  types), GeoParquet on S3.
+summary: Countries, regions (states, provinces), counties, localities and the neighbourhoods inside a city, with names and hierarchy from the Overture divisions
+  theme (division and division_area types), GeoParquet on S3.
 tags:
   geography:
   - world
@@ -29,6 +29,7 @@ tags:
   - national
   - regional
   - state
+  - metro
   detail:
   - detailed
   audience:
@@ -46,9 +47,11 @@ tags:
 use_when:
 - A consistent world or multi-country admin hierarchy (country > region > county > locality) with one id scheme, for an international atlas.
 - Locality polygons for cities outside the United States where no national file is at hand.
+- The boroughs, quarters and neighbourhoods of a city, anywhere, by subtype macrohood and neighborhood (London's 32 boroughs have 1,600 to 6,400 points each there).
 avoid_when:
 - 'The map is of the United States, Canada or Mexico for a client: the national statistical agencies'' files carry the official codes.'
 - 'Legal boundaries are implied: divisions come from OpenStreetMap and other open sources.'
+- 'The county level of a city map: it is simplified (London''s boroughs have 7 to 29 points there and leave the river). Take the macrohood or neighborhood level.'
 distinct_from:
 - id: ref.boundary.world.country.geoboundaries
   why: geoBoundaries cites an official source per country
@@ -115,6 +118,9 @@ maintenance:
   - rev: 3
     date: '2026-11-25'
     note: 'Fetched for the map''s window (5.4.0, open data portals P4.1 and P2.8): release 2026-11-18.0. Verified from the build workspace on 2026-11-25: Kenya''s box (33.9,-4.7,41.9,5.1) read 2,405 areas of every level (161 MB in 37 requests, 25 s); subtype = ''region'' AND country = ''KE'' kept 50: 48 land areas (the 47 counties and the Elemi Triangle) and 2 maritime ones (Kwale and Lamu; add class = ''land'' to leave those out).'
+  - rev: 4
+    date: '2026-12-25'
+    note: Serves a city map too, by the levels inside a city (macrohood, neighborhood), whose outlines are detailed; says that the county level is simplified, as an earlier map of London found.
 attribution:
   corner: © Overture Maps Foundation
   links:

@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 CMR = "https://cmr.earthdata.nasa.gov/search"
 CMR_HOST = "cmr.earthdata.nasa.gov"
@@ -436,12 +437,12 @@ def hgt_member(zip_path: Path) -> str | None:
 
 def nightlights_tiles(bounds) -> list[tuple[int, int]]:
     """The Black Marble h/v tiles (10 x 10 degrees, h from 180 W, v from 90 N) a window touches."""
-    W, S, E, N = bounds
+    W, S, E, N = gk.held(bounds)
     # 5.20.1 (run day 3, item 9): a window whose edge lies on a tile line (30 N) touches only the tiles it covers: the far edge is exclusive
     # (it took the next tile row too, two extra 95 MB downloads)
     h0, v0 = int(math.floor((W + 180) / 10)), int(math.floor((90 - N) / 10))
-    hs = range(h0, max(h0, int(math.ceil((min(E, 180.0) + 180) / 10)) - 1) + 1)
-    vs = range(v0, max(v0, int(math.ceil((90 - max(S, -90.0)) / 10)) - 1) + 1)
+    hs = range(h0, max(h0, int(math.ceil((E + 180) / 10)) - 1) + 1)
+    vs = range(v0, max(v0, int(math.ceil((90 - S) / 10)) - 1) + 1)
     return [(h, v) for v in vs for h in hs]
 
 

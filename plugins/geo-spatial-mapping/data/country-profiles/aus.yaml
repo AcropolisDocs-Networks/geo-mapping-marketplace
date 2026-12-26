@@ -1,0 +1,16 @@
+# Australia: states and territories, then the areas of the Australian Statistical Geography Standard.
+schema: country-profile/1
+iso3: AUS
+levels:
+- {level: admin1, name: state, words: [state, states, territory, territories, state and territory, states and territories], boundary: bundled}
+- {level: admin2, name: local government area, words: [local government area, local government areas, lga, lgas, council, councils, shire], boundary: ref.boundary.world.country.geoboundaries}
+units:
+- {unit: lga, says: local government areas, words: [local government area, local government areas, lga, lgas, council, councils], boundary: ref.boundary.world.country.geoboundaries}
+- {unit: sa2, says: statistical areas level 2, words: [sa2, statistical area level 2, suburb, suburbs], boundary: null}
+- {unit: poa, says: postal areas, words: [postcode, postcodes, postal area, postal areas], boundary: null}
+census: {publisher: Australian Bureau of Statistics, door: catalog, url: "https://www.abs.gov.au/census", note: tables join by the area code of the statistical geography}
+split: {unit: admin1, says: states and territories}
+languages: [en]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [lga, lgas, poa]

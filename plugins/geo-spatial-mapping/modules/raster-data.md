@@ -70,7 +70,7 @@ fades every nodata edge; `hard` keeps the straight cut.
 
 `terrain_fetch.dem_for(bounds_wgs84, target_m_per_px, source="auto", cache_dir, dem_path=None, purpose="relief"|"analysis")` reads the
 sources in `data/terrain-sources.yaml` by coverage, not by a box (2.5.0): for `relief` 3DEP, then Copernicus, then Terrarium; for
-`analysis` (profiles, line of sight) bare earth first: 3DEP, Terrarium, then Copernicus with its surface-model caveat. A source named in the
+`analysis` (profiles, line of sight) bare earth first: 3DEP, then Terrarium (mixed) and Copernicus (a surface model), each with its caveat. A source named in the
 spec goes first and is never the only one. A window one source covers in part (Washington reaching British Columbia) is a mosaic: each part
 from the first source that covers it, and where that source returned nodata, with a 2-cell feathered seam; the credit names every source
 used, and Terrarium's credit lists only the regional sources the window touches. Large Copernicus windows read COG overviews by range
@@ -86,7 +86,7 @@ recorded with its source as the person's own file (`user`) and nothing is fetche
 2. A raster's credit line goes in the source note like any layer's; the Terrarium block is printed whole.
 3. A map draws a raster through the brand (a ramp or two neutrals); the engine returns numbers and a PNG coloured with what it was given.
 4. Nothing is measured in degrees: a zonal pixel area on a degree grid is converted at the raster's centre latitude and the record says so.
-5. A DEM is bare earth and a cell is an average; every line-of-sight or viewshed statement carries that sentence (terrain-analysis, Caveats).
+5. Say whether a DEM is bare earth, and that a cell is an average, in every line-of-sight or viewshed statement (terrain-analysis, Caveats).
 
 ## On the map (scripts/map_raster.py)
 

@@ -76,15 +76,11 @@ def retrieved_day(l, p: dict, e: dict | None) -> str | None:
     for k in ("retrieved_at", "date"):
         if p.get(k) and _ISO_DAY.match(str(p[k])):
             return str(p[k])[:10]
-    fp = (getattr(l, "raster", None) or {}).get("path") or getattr(l, "src_path", None)
-    if fp:
-        try:
-            import fetch_record
-            rec = fetch_record.read(fp)
-            if rec and rec.get("retrieved_at"):
-                return str(rec["retrieved_at"])
-        except Exception:  # noqa: BLE001 - a record that cannot be read gives no day
-            pass
+    import fetch_record
+    raster = (getattr(l, "raster", None) or {}).get("path")
+    days = [d for fp in ([raster] if raster else getattr(l, "src_paths", None) or []) if (d := fetch_record.day(fp))]
+    if days:
+        return max(days)                                    # several files (a state each): the day the last of them came
     if e and (e.get("delivery") or {}).get("mode") == "bundled":
         return _library_day()
     return None
@@ -423,14 +419,17 @@ def inherited_attribution(p: dict) -> str | None:
 LONG_CREDIT = 300      # 0.24.0 (TODO M12): a credit longer than this (the AWS Terrain Tiles name every source, about 1,100 characters) is shortened
 
 
+SENTENCE_END = re.compile(r"(?:(?<=[^\W_]{4})|(?<=\)))\.\s+(?=[^\W\d_a-z]|©)")      # a full stop after a word: "DLR e.V. 2010" and "U.S. Geological" go on
+
+
 def short_credit(text: str) -> str:
     """A long relief credit as the map prints it: its first sentence and a pointer to the methods note, which prints it in full (the
     provenance record keeps the whole text). A short credit is returned as it is."""
     t = str(text or "").strip()
     if len(t) <= LONG_CREDIT:
         return t
-    first = t.split(". ", 1)[0].rstrip(".")
-    return f"{first} (its sources are credited in full in the methods note)"
+    first = SENTENCE_END.split(t, maxsplit=1)[0]
+    return t if first == t else f"{first} (its sources are credited in full in the methods note)"
 
 
 def credited(l) -> bool:

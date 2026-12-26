@@ -1,6 +1,6 @@
 id: ref.context.us.imagery.naip
 type: context
-rev: 2
+rev: 3
 status: active
 title: 'NAIP aerial photography, 0.3 to 1 m, the conterminous United States (USDA)'
 summary: 'Aerial photographs of every state of the conterminous United States, flown in the growing season every two or three years at 0.3 to 1 m, in red, green,
@@ -31,6 +31,9 @@ distinct_from:
 - id: ref.context.world.imagery.sentinel-2-l2a
   why: satellite, 10 m, the whole world, every five days
 crs: EPSG:4326
+capability:
+  coverage: country:US
+  latitudes: [24.4, 49.5]
 delivery:
   mode: fetch
   format: Cloud-Optimized GeoTIFF, one file a quarter quadrangle, uint8, four bands (red, green, blue, near infrared), UTM
@@ -89,3 +92,6 @@ maintenance:
     date: '2026-11-28'
     note: 'A window wider than 0.5 degrees reads the declared fallback, Sentinel-2 (a median of that summer), with MAP-TER-009 (5.11.0). A short credit form,
       source.short, for a footer the full line will not fit (J11).'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.'

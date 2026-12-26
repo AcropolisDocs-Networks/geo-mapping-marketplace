@@ -22,6 +22,7 @@ import math
 import re
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -145,7 +146,7 @@ def ingest_sites(path, sheet: str | None = None, *, columns: dict | None = None,
         g = geo_io.read(p, layer=layer).gdf
         if g.crs is None:
             raise SiteListError(f"'{p.name}' states no CRS, so its positions cannot be placed; convert it with a CRS first (geo-convert --crs-assume)", "MAP-TEL-010")
-        g = g.to_crs("EPSG:4326")
+        g = gk.measure(g, "EPSG:4326")
         geoms = g.geometry
         empty = geoms.isna() | geoms.is_empty
         kinds = geoms[~empty].geom_type

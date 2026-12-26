@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import budget  # noqa: E402
 import georef  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import map_export as mx  # noqa: E402
@@ -314,7 +315,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         pass
 
     # 5.27.0: what each surface shows, for the job's display.json and the checks of the finished picture
-    from display import record
+    from display import decisions, record
     result["display"] = {**({"web": web.display} if web and web.display else {}), **({"print.sheet": record.of_print(plan, rendered)} if static or not web else {})}
     story = {"message": plan.spec.get("message"), "measures": story_measures}
     result["story"] = story
@@ -330,7 +331,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             result["not_applicable"] = na
         findings[:] = deliver.sort_findings(deliver.normalise(kept))
         result["findings"] = findings
-        result["degraded"] = list(getattr(plan, "degraded", []) or [])
+        result["degraded"] = [decisions.words(d) for d in decisions.of_plan(plan)]
         # 2.5.0 (I-22): a fetched DEM is never part of the hand-back; its request is, so the person's computer fetches it again if it needs it
         result["refetch"] = [{"layer": b.get("layer_id"), **((b.get("record") or {}).get("terrain") or {}).get("request", {})}
                              for b in getattr(plan, "basemap", []) or [] if b.get("kind") == "hillshade"
@@ -370,7 +371,7 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             story["mute_removed"] = info
             story["ask"] = pv.MUTE_QUESTION
         except Exception as ex:  # noqa: BLE001 - a preview that cannot be drawn never stops a build
-            story["mute_error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
+            story["mute_error"] = f"{type(ex).__name__}: {gc.cut(ex, 160)}"
 
     if draft:
         # 1.22.0: the look-and-fix loop. One small picture of the whole sheet and the mute picture; the SVG, the PDF, the full-size PNG,
@@ -575,7 +576,7 @@ def digest_lines(res: dict, result_file: Path | None = None) -> list[str]:
     na = res.get("not_applicable") or {}
     L.append(f"findings: {n['BLOCK']} BLOCK, {n['WARN']} WARN, {n['INFO']} INFO" + (f"; {na['count']} left out as not applicable ({na['why']})" if na.get("count") else ""))
     shown = [f for f in fs if f.get("severity") in ("BLOCK", "WARN")][:DIGEST_FINDINGS]
-    L += [f"  {f.get('id')} {f.get('severity')}: {str(f.get('message') or '')[:200]}" for f in shown]
+    L += [f"  {f.get('id')} {f.get('severity')}: {gc.cut(f.get('message'), 200)}" for f in shown]
     L += [str(x) for x in ((res.get("map_text") or {}).get("callout") or [])[:3]]
     L += [str(x) for x in ((res.get("story") or {}).get("callout") or [])[:3]]
     L = L[:24]
@@ -600,6 +601,7 @@ def main(argv=None) -> int:
     ap.add_argument("--px", help="5.11.0 (J12): the PNG at a multiple of the template's default size, e.g. 2x (sets export.px_scale for this build)")
     mx.add_option_flags(ap)                                                               # M16: --transparent, --bleed, --crop-marks, --pdfa, --inkscape, --outline-text
     a = ap.parse_args(argv)
+    budget.arm("draft" if a.draft else "build", a.spec)
     px_edit = None
     if a.px:
         try:
@@ -628,7 +630,7 @@ def main(argv=None) -> int:
         return gc.EXIT_RUNTIME
     rfile = Path(res["_result_path"]) if res.get("_result_path") else write_result(res, a.out)
     if a.digest:
-        print("\n".join(digest_lines(res, rfile)))
+        print("\n".join([*digest_lines(res, rfile), *([budget.slow()] if budget.slow() else [])]))
         return gc.EXIT_LINT if res["blocked"] else gc.EXIT_OK
     print(json.dumps({k: v for k, v in res.items() if not str(k).startswith("_")}, indent=2, default=str))
     if rfile is not None:

@@ -21,6 +21,7 @@ import io
 import json
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -75,14 +76,13 @@ def pixel_size_m(w: dict, dpi: float) -> float:
 
 def pdf_geo_points(w: dict) -> dict:
     """Corner points of the map window: PDF user-space box, GPTS (lat, lon) and LPTS (0..1 in the box), TL, BL, BR, TR."""
-    from pyproj import Transformer
     crs = _crs(w)
     page_w, page_h = w["page_mm"]
     rx0, ry0, rx1, ry1 = w["rect_mm"]
     k = 72.0 / MM_PER_IN
     bbox = [rx0 * k, (page_h - ry1) * k, rx1 * k, (page_h - ry0) * k]
     ex0, ey0, ex1, ey1 = w["extent"]
-    tr = Transformer.from_crs(crs, crs.geodetic_crs, always_xy=True)
+    tr = gk.transformer(crs, crs.geodetic_crs)
     gpts: list[float] = []
     for x, y in ((ex0, ey1), (ex0, ey0), (ex1, ey0), (ex1, ey1)):
         lon, lat = tr.transform(x, y)

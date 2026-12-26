@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import geom as gk
 
 DEFAULT_SNAP_M = 50.0
 TREE_SPLIT = 0.55          # a branch point stands at this share of the distance to its nearest member
@@ -37,7 +38,7 @@ def destinations(gdf, p: dict, ctx, go, op: str) -> tuple[np.ndarray, np.ndarray
     if p.get("to_id"):
         if p["to_id"] not in gdf.columns:
             raise go.OpsError(f"{op} to_id: '{p['to_id']}' is not a column of the layer")
-        places = ctx.other(p.get("layer"), op).to_crs("EPSG:4326")
+        places = gk.measure(ctx.other(p.get("layer"), op), "EPSG:4326")
         key = p.get("id_field")
         if not key or key not in places.columns:
             raise go.OpsError(f"{op} with to_id needs id_field: the column of the places layer that the ids match")
@@ -97,7 +98,7 @@ def run_assign(gdf, p: dict, ctx, go):
     if not len(ea):
         raise go.OpsError(f"flow_assign: network '{net_name}' has no line with two points")
     o = go._in_measure(gdf, crs).geometry
-    d = dest.to_crs(crs)
+    d = gk.measure(dest, crs)
     try:
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import dijkstra
@@ -291,7 +292,7 @@ def run_tree(gdf, p: dict, ctx, go):
         raise go.OpsError("flow_tree needs a point layer: each row's point is the origin (one place for all rows) and to_x, to_y its destination")
     dx4, dy4 = destinations(gdf, p, ctx, go, "flow_tree")
     vals, val = _values(gdf, p, go, "flow_tree")
-    g4 = gdf.to_crs("EPSG:4326")
+    g4 = gk.measure(gdf, "EPSG:4326")
     ox, oy = g4.geometry.x.round(6), g4.geometry.y.round(6)
     key = list(zip(ox, oy, strict=True))
     from collections import Counter
@@ -307,7 +308,7 @@ def run_tree(gdf, p: dict, ctx, go):
     if len(idx) < 2:
         raise go.OpsError("flow_tree needs at least two destinations with a value above 0 from the one origin")
     crs = CRS.from_proj4(f"+proj=aeqd +lat_0={olat} +lon_0={olon} +datum=WGS84 +units=m +no_defs")       # distances and bearings true from the origin
-    d = gpd.GeoSeries(gpd.points_from_xy(dx4[idx], dy4[idx]), crs="EPSG:4326").to_crs(crs)
+    d = gk.measure(gpd.GeoSeries(gpd.points_from_xy(dx4[idx], dy4[idx]), crs="EPSG:4326"), crs)
     nodes = build_tree(d.x.to_numpy(), d.y.to_numpy(), vals[idx])
     root = len(nodes) - 1
     rows, geoms = [], []
@@ -416,7 +417,7 @@ def run_ends(gdf, p: dict, ctx, go):
             top_ = set(np.argsort(-vals)[: int(p["top"])].tolist())
             keep_ &= np.array([i in top_ for i in range(len(vals))], dtype=bool)
         gdf, vals = gdf[keep_], vals[keep_]
-    g4 = gdf.to_crs("EPSG:4326")
+    g4 = gk.measure(gdf, "EPSG:4326")
     if which == "origin":
         xs, ys = g4.geometry.x.round(6).to_numpy(), g4.geometry.y.round(6).to_numpy()
         col = next((c for c in ([p.get("name_field")] if p.get("name_field") else []) + list(ORIGIN_COLS) if c in gdf.columns), None)
@@ -440,8 +441,8 @@ def run_ends(gdf, p: dict, ctx, go):
         labels = [groups[k_]["name"] or fixed or "Origin" for k_ in keys]
     else:
         labels = [groups[k_]["name"] for k_ in keys]
-    out = gpd.GeoDataFrame({"label": labels, "flow": [round(groups[k_]["flow"], 6) for k_ in keys], "rows": [groups[k_]["rows"] for k_ in keys]},
-                           geometry=gpd.points_from_xy([k_[0] for k_ in keys], [k_[1] for k_ in keys]), crs="EPSG:4326").to_crs(gdf.crs)
+    out = gk.measure(gpd.GeoDataFrame({"label": labels, "flow": [round(groups[k_]["flow"], 6) for k_ in keys], "rows": [groups[k_]["rows"] for k_ in keys]},
+                           geometry=gpd.points_from_xy([k_[0] for k_ in keys], [k_[1] for k_ in keys]), crs="EPSG:4326"), gdf.crs)
     named = sum(1 for v in labels if v)
     find = []
     if which == "origin" and val and not str(p.get("unit") or "").strip() and "unit" in p:

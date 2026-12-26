@@ -1,6 +1,6 @@
 id: ref.terrain.world.bathymetry.gebco
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: GEBCO 2026 grid (sea floor and land, 15 arc seconds)
 summary: 'The General Bathymetric Chart of the Oceans grid, one COG on Source Cooperative read by range: the sea floor under the water when terrain.bathymetry
@@ -44,6 +44,9 @@ use_when:
 avoid_when:
 - 'Land relief: the land keeps its own DEM; GEBCO''s land is coarse.'
 crs: EPSG:4326
+capability:
+  coverage: world
+  resolution_m: 450
 delivery:
   mode: fetch
   url_template: https://data.source.coop/ausantarctic/gebco/GEBCO_2026.tif
@@ -76,3 +79,6 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, T-08): the COG listed on Source Cooperative (3.06 GB) on 2026-11-20.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): the whole world.'

@@ -1,6 +1,6 @@
 id: ref.terrain.ca.dem.mrdem
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: NRCan CanElevation MRDEM-30, Canada's 30 m elevation model (DTM)
 summary: 'The Medium Resolution Digital Elevation Model of Canada (bare earth, 30 m), one Cloud-Optimized GeoTIFF on AWS read by range: the relief and analysis
@@ -46,6 +46,10 @@ use_when:
 avoid_when:
 - 'A window outside Canada: the next source in the chain is used.'
 crs: EPSG:4326
+capability:
+  coverage: country:CA
+  buffer_deg: 0.02
+  resolution_m: 30
 delivery:
   mode: fetch
   url_template: https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif
@@ -82,3 +86,6 @@ maintenance:
     date: '2026-11-20'
     note: 'Added (3.1.0, T-08): the COG answered HEAD 200 from the person''s computer on 2026-11-20 (83,854,027,098 bytes); licence from the open.canada.ca
       record.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Canada.'

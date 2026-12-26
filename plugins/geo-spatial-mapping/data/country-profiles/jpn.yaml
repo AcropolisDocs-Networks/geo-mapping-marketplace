@@ -1,0 +1,14 @@
+# Japan: 47 prefectures, then cities, towns and villages.
+schema: country-profile/1
+iso3: JPN
+levels:
+- {level: admin1, name: prefecture, words: [prefecture, prefectures], boundary: bundled, code: "ISO 3166-2 (JP-13), the two digits of the national code"}
+- {level: admin2, name: municipality, words: [municipality, municipalities, city, cities, ward, wards, town, towns], boundary: ref.boundary.world.country.geoboundaries}
+units:
+- {unit: municipality, says: municipalities, words: [municipality, municipalities, city, cities, town, towns], boundary: ref.boundary.world.country.geoboundaries}
+census: {publisher: Statistics Bureau of Japan, door: catalog, url: "https://www.e-stat.go.jp/en", note: tables join by the five digits of the municipality}
+split: {unit: country, says: one national file}
+languages: [ja]
+script: Jpan
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [prefecture, prefectures]

@@ -1,6 +1,6 @@
 id: ref.terrain.se.dem.lantmateriet-mhm
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: Lantmäteriet Markhöjdmodell, 1 m (Sweden, bare earth)
 summary: Sweden's 1 m bare-earth model as Cloud-Optimized GeoTIFF tiles found through Lantmäteriet's keyless STAC search and read by range with the person's
@@ -45,6 +45,9 @@ use_when:
 avoid_when:
 - 'No login is registered: the chain passes it over (an INFO says so) and uses the Copernicus DEM.'
 crs: EPSG:5845
+capability:
+  coverage: country:SE
+  resolution_m: 1
 delivery:
   mode: fetch
   url_template: https://dl1.lantmateriet.se/hojd/data/grid/mhm/{folder}/m{tile}.tif
@@ -93,3 +96,6 @@ maintenance:
     date: '2026-11-20'
     note: 'Added (3.1.0, a source the 2026-11-07 dive did not reach): the STAC collection and items read on 2026-11-20 (CC-BY-4.0); the files need the Geotorget
       login.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Sweden.'

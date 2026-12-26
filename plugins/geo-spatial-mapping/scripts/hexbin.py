@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geo_io  # noqa: E402
+import geom as gk  # noqa: E402
 
 WGS84 = "EPSG:4326"
 AGGS = ("count", "sum", "mean", "median", "max", "min")
@@ -58,10 +59,11 @@ def _h3():
 
 def _extent_km(gdf) -> float:
     """The longer side of the data's WGS84 box, in km (a great-circle estimate; enough to pick a resolution)."""
-    g = gdf if gdf.crs is None or gdf.crs.equals(WGS84) else gdf.to_crs(WGS84)
-    minx, miny, maxx, maxy = [float(v) for v in g.total_bounds]
-    if not all(math.isfinite(v) for v in (minx, miny, maxx, maxy)):
+    g = gk.lonlat(gdf)
+    box = gk.box_of(g)
+    if box is None:
         return 0.0
+    minx, miny, maxx, maxy = box
     lat = math.radians((miny + maxy) / 2)
     w = (maxx - minx) * 111.32 * math.cos(lat)
     h = (maxy - miny) * 110.57
@@ -139,7 +141,7 @@ def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str =
     res, why = _resolve(resolution, gdf)
     if shape == "points" and str(resolution).lower() == "auto" and res > 0:
         res, why = res - 1, why + ", one coarser for circles, which need room between them"
-    g = gdf if gdf.crs.equals(WGS84) else gdf.to_crs(WGS84)
+    g = gk.measure(gdf, WGS84)
     kinds = {x.geom_type.replace("Multi", "") for x in g.geometry if x is not None and not x.is_empty}
     note_pts = ""
     pts = g.geometry
@@ -188,7 +190,7 @@ def from_polygons(gdf, resolution="auto", value: str | None = None):
     if value and value not in gdf.columns:
         raise HexbinError(f"value field '{value}' is not in the data")
     res, why = _resolve(resolution, gdf)
-    g = gdf if gdf.crs.equals(WGS84) else gdf.to_crs(WGS84)
+    g = gk.measure(gdf, WGS84)
     kinds = {x.geom_type.replace("Multi", "") for x in g.geometry if x is not None and not x.is_empty}
     if kinds - {"Polygon"}:
         raise HexbinError("from_polygons needs a polygon layer")
@@ -214,8 +216,8 @@ def from_polygons(gdf, resolution="auto", value: str | None = None):
         for c in ids:
             ring |= set(h3.grid_disk(c, 1))
         ids = sorted(ids | ring)
-        cell_polys = gpd.GeoSeries([shapely.Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)]) for c in ids], crs=WGS84).to_crs(ea)
-        poly = gpd.GeoSeries([geom], crs=WGS84).to_crs(ea).values[0]
+        cell_polys = gk.measure(gpd.GeoSeries([shapely.Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)]) for c in ids], crs=WGS84), ea)
+        poly = gk.on_sheet(geom, ea, measured=True)
         parea = poly.area
         inter = cell_polys.intersection(poly).area.values
         for c, a in zip(ids, inter, strict=True):

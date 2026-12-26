@@ -74,9 +74,9 @@ entries:
   file: entries/data/ref.basemap-provider.os-maps.yaml
   type: basemap-provider
   status: active
-  rev: 5
+  rev: 6
   tags_digest: da03c72f9051
-  entry_digest: d269aba8fa05
+  entry_digest: a5269ee8f76d
 - id: ref.basemap-provider.osm-standard
   file: entries/data/ref.basemap-provider.osm-standard.yaml
   type: basemap-provider
@@ -123,9 +123,9 @@ entries:
   file: entries/data/ref.basemap-provider.usgs-topo.yaml
   type: basemap-provider
   status: active
-  rev: 5
+  rev: 6
   tags_digest: f3cfccbcfd6f
-  entry_digest: dd594b0171b0
+  entry_digest: 36640c3f82ea
 - id: ref.boundary-derived.us.cbrs-pal.fcc
   file: entries/data/ref.boundary-derived.us.cbrs-pal.fcc.yaml
   type: boundary-derived
@@ -452,9 +452,9 @@ entries:
   file: entries/data/ref.boundary.world.division.overture.yaml
   type: boundary
   status: active
-  rev: 3
-  tags_digest: 87bf1428023f
-  entry_digest: f6c4977f6c2b
+  rev: 4
+  tags_digest: 1a7d93fba30e
+  entry_digest: 25f658e57edf
 - id: ref.boundary.world.historical.awmc
   file: entries/data/ref.boundary.world.historical.awmc.yaml
   type: boundary
@@ -571,16 +571,16 @@ entries:
   file: entries/data/ref.context.us.imagery.naip.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 29b3145d35ae
-  entry_digest: 6ea335275439
+  entry_digest: 10158b8c46aa
 - id: ref.context.us.landcover.nlcd
   file: entries/data/ref.context.us.landcover.nlcd.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 2841e87a69ab
-  entry_digest: 8f5694893dec
+  entry_digest: e30e183609b7
 - id: ref.context.us.water-area.tiger
   file: entries/data/ref.context.us.water-area.tiger.yaml
   type: context
@@ -599,9 +599,9 @@ entries:
   file: entries/data/ref.context.us.watershed.wbd.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 50733778d17e
-  entry_digest: b297f6b5fbae
+  entry_digest: 1c7d788e3c44
 - id: ref.context.world.building.google
   file: entries/data/ref.context.world.building.google.yaml
   type: context
@@ -641,9 +641,9 @@ entries:
   file: entries/data/ref.context.world.forest.global-forest-change.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: be65b210a644
-  entry_digest: 1ce46f8341f9
+  entry_digest: 31b31a2dbf7e
 - id: ref.context.world.geographic-lines.ne50
   file: entries/data/ref.context.world.geographic-lines.ne50.yaml
   type: context
@@ -683,16 +683,16 @@ entries:
   file: entries/data/ref.context.world.imagery.landsat-c2-l2.yaml
   type: context
   status: active
-  rev: 3
+  rev: 4
   tags_digest: bae3e7d1833e
-  entry_digest: c715378cd9c2
+  entry_digest: 8574cea17b39
 - id: ref.context.world.imagery.sentinel-2-l2a
   file: entries/data/ref.context.world.imagery.sentinel-2-l2a.yaml
   type: context
   status: active
-  rev: 3
+  rev: 4
   tags_digest: ce9aa3c9d2c4
-  entry_digest: 15339c88a78f
+  entry_digest: 74284e9d6e75
 - id: ref.context.world.lakes.ne10
   file: entries/data/ref.context.world.lakes.ne10.yaml
   type: context
@@ -732,9 +732,9 @@ entries:
   file: entries/data/ref.context.world.landcover.esa-worldcover.yaml
   type: context
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 3544237d48ae
-  entry_digest: efe48c32283a
+  entry_digest: 2b71266bc0a3
 - id: ref.context.world.marine-areas.ne50
   file: entries/data/ref.context.world.marine-areas.ne50.yaml
   type: context
@@ -788,9 +788,9 @@ entries:
   file: entries/data/ref.context.world.urban.grump-extents.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: be54c66767fd
-  entry_digest: 9377f068d1bb
+  entry_digest: 8180750a9e92
 - id: ref.context.world.urban.ne10
   file: entries/data/ref.context.world.urban.ne10.yaml
   type: context
@@ -991,9 +991,9 @@ entries:
   file: entries/data/ref.infrastructure.us.structure.nsd.yaml
   type: infrastructure
   status: active
-  rev: 1
+  rev: 2
   tags_digest: ba8ba169e1f9
-  entry_digest: 760c62bf9517
+  entry_digest: 1122ecab312e
 - id: ref.infrastructure.us.tower.fcc-asr
   file: entries/data/ref.infrastructure.us.tower.fcc-asr.yaml
   type: infrastructure
@@ -1740,9 +1740,9 @@ entries:
   file: entries/data/ref.statistic.us.acs5.broadband.yaml
   type: statistic
   status: active
-  rev: 3
+  rev: 4
   tags_digest: 58004ac31709
-  entry_digest: aefd71c8873e
+  entry_digest: 8503a6747580
 - id: ref.statistic.us.acs5.computers
   file: entries/data/ref.statistic.us.acs5.computers.yaml
   type: statistic
@@ -1943,139 +1943,139 @@ entries:
   file: entries/data/ref.terrain.antarctica.dem.rema.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 1100033a1049
-  entry_digest: 8a25e4a50e85
+  entry_digest: c5488308b375
 - id: ref.terrain.arctic.dem.arcticdem
   file: entries/data/ref.terrain.arctic.dem.arcticdem.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 1cb9daac4e96
-  entry_digest: a0613de01410
+  entry_digest: 951a7929484b
 - id: ref.terrain.au.dem.ga-lidar-5m
   file: entries/data/ref.terrain.au.dem.ga-lidar-5m.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 480643c8b0c0
-  entry_digest: 34221a3eb9f7
+  entry_digest: 3cd5046d7760
 - id: ref.terrain.be-vlg.dem.dhmv
   file: entries/data/ref.terrain.be-vlg.dem.dhmv.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 631f9eda132b
-  entry_digest: 45ba78ff87df
+  entry_digest: 8bc49ee9c7e6
 - id: ref.terrain.be-vlg.lidar.dhmv-openlidar
   file: entries/data/ref.terrain.be-vlg.lidar.dhmv-openlidar.yaml
   type: terrain
   status: active
   rev: 2
   tags_digest: 2ce062397abf
-  entry_digest: 0a1952f82140
+  entry_digest: 2f085af91624
 - id: ref.terrain.ca.dem.mrdem
   file: entries/data/ref.terrain.ca.dem.mrdem.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 9857cbaa2b78
-  entry_digest: 91684f98fb01
+  entry_digest: a76ede971b16
 - id: ref.terrain.fr.dem.rge-alti
   file: entries/data/ref.terrain.fr.dem.rge-alti.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: db2af36d7bba
-  entry_digest: dddd7b90ca76
+  entry_digest: dcfb32bfb5f9
 - id: ref.terrain.jp.dem.gsi
   file: entries/data/ref.terrain.jp.dem.gsi.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 77944bfcca0b
-  entry_digest: 0533fb0238aa
+  entry_digest: ca43f2766bd9
 - id: ref.terrain.se.dem.lantmateriet-mhm
   file: entries/data/ref.terrain.se.dem.lantmateriet-mhm.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: e8b8582d6251
-  entry_digest: 7ee7fb2bfbca
+  entry_digest: 556232a8303a
 - id: ref.terrain.uk.dem.os-terrain-50
   file: entries/data/ref.terrain.uk.dem.os-terrain-50.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: c3668e166ed4
-  entry_digest: 875d4f5cbb10
+  entry_digest: ca7283f07d58
 - id: ref.terrain.us.dem.3dep
   file: entries/data/ref.terrain.us.dem.3dep.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: e5c1c8f771f4
-  entry_digest: a12b98c9af63
+  entry_digest: a7b80af93c81
 - id: ref.terrain.us.dem.3dep-1m
   file: entries/data/ref.terrain.us.dem.3dep-1m.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 17cd134092e1
-  entry_digest: 803349e60c92
+  entry_digest: 436432b43c42
 - id: ref.terrain.us.lidar.3dep-ept
   file: entries/data/ref.terrain.us.lidar.3dep-ept.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 3952a8b160f5
-  entry_digest: 278c2c5036eb
+  entry_digest: a7c36981a00d
 - id: ref.terrain.world.bathymetry.gebco
   file: entries/data/ref.terrain.world.bathymetry.gebco.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: b53838087226
-  entry_digest: 5abd0d5dfd5d
+  entry_digest: 76878c8713cc
 - id: ref.terrain.world.dem.copernicus-glo30
   file: entries/data/ref.terrain.world.dem.copernicus-glo30.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 1bd49d2988ce
-  entry_digest: 709fd4f500bf
+  entry_digest: eb9de0792c2e
 - id: ref.terrain.world.dem.nasadem
   file: entries/data/ref.terrain.world.dem.nasadem.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 5431e84da762
-  entry_digest: 6b6baad99a5f
+  entry_digest: b036119dea2b
 - id: ref.terrain.world.dem.opentopography
   file: entries/data/ref.terrain.world.dem.opentopography.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: c6dddac3cb0a
-  entry_digest: cbd0196c0da0
+  entry_digest: 8a8d58d23a6a
 - id: ref.terrain.world.dem.terrarium
   file: entries/data/ref.terrain.world.dem.terrarium.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: a0291820f14f
-  entry_digest: d3cf7302cac8
+  entry_digest: dd292c30206d
 - id: ref.terrain.world.relief.ne50-hypsometric
   file: entries/data/ref.terrain.world.relief.ne50-hypsometric.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 320ee89e9278
-  entry_digest: f8b65a62f1fd
+  entry_digest: a62398437965
 - id: ref.terrain.world.relief.ne50-shaded
   file: entries/data/ref.terrain.world.relief.ne50-shaded.yaml
   type: terrain
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 320ee89e9278
-  entry_digest: 2c1e5fba655d
+  entry_digest: 4a92c6d063a7

@@ -88,8 +88,8 @@ Each row is a MapSpec key: on the job `gmap.py set KEY=VALUE [--asked "..."]`, a
 | show two measures at once, compare X with Y on one map | `LAYER: "bivariate={x: {field: X}, y: {field: Y}}"` (3 x 3; `classes: 2` for 2 x 2); back: `--unset bivariate`, then `value_field=FIELD` |
 | hatch the classes, it must work in black and white / for colour-blind readers | `LAYER: classification.patterns=true` (`auto`: only when colours alone fail the check) |
 | thicker lines / bigger points for bigger values | `LAYER: symbol.graduated=true` (a classed layer; `symbol.widths_mm`, `symbol.sizes` in points set each class) |
-| no dots at the ends of the lines | `LAYER: symbol.nodes=false` |
-| draw the roads over the zones | `gmap.py order zones roads` (bottom to top) |
+| dots / no dots at the ends of the lines | `LAYER: symbol.nodes=true` / `false` |
+| draw the roads over the zones | `gmap.py order zones roads` (bottom to top; `LAYER: keep_order=true` keeps a line under what hides it) |
 | centre the map on the Pacific / on a meridian | `crs.center_lon=180` |
 | nested circles in the size key | `LAYER: legend.nested=true` |
 | larger sheet, slide size, square for social | `template=tabloid-landscape` / `16x9-slide` / `square-social` |

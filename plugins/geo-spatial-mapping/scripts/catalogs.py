@@ -93,15 +93,8 @@ def roots() -> dict:
 
 
 def _covers(cov: list, geography: str | None) -> bool:
-    if not geography or not cov or "world" in cov:
-        return True
-    try:
-        import ref_select as rs
-        import themes
-        return rs.geo_cover([str(c) for c in cov], geography.lower(), themes._regions()) is not None
-    except Exception:  # noqa: BLE001 - without the vocabulary, the country code decides
-        g = geography.lower()
-        return any(g == c or g.startswith(str(c) + "-") for c in cov)
+    import resolve_needs
+    return not cov or "world" in cov or resolve_needs.covers({"geography": [str(c) for c in cov]}, geography)
 
 
 def roots_for(geography: str | None, *, with_user: bool = True) -> list[str]:
@@ -126,14 +119,14 @@ def roots_for(geography: str | None, *, with_user: bool = True) -> list[str]:
 def geography_of(region: str | None = None, bbox=None) -> str | None:
     """The library's geography term for a place named in words or codes, or for a box (us-az, fr, uk): what picks the catalogs to ask."""
     try:
-        import gmap
+        import brief_place
         import recipe
         brief = {}
         if region:
             brief["region"] = recipe.region_block(region)
         if bbox:
             brief["bbox"] = [float(v) for v in bbox]
-        return gmap.geography_of(brief) if brief else None
+        return brief_place.geography_of(brief) if brief else None
     except Exception:  # noqa: BLE001 - no place: every world catalog is asked
         return None
 
@@ -648,14 +641,14 @@ def remove_portal(name: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the check
-def check(http=None, with_states: bool = False, only: list | None = None) -> dict:
-    """Ask every shipped root (and each state's portal) one small question. -> {rows: [{name, platform, ok, count, error}], ok, failed}."""
+def check(http=None, regional: bool = False, only: list | None = None) -> dict:
+    """Ask every shipped root (with `regional`, each state's portal too) one small question. -> {rows: [{name, platform, ok, count, error}], ok, failed}."""
     cs = _cs()
     if http is None and _offline():
         return {"rows": [], "ok": False, "failed": [], "offline": True, "message": _OFFLINE_SAYS}
     h = http or cs.oh.SafeHTTP(limits=SLOW_LIMITS)
     rows = []
-    todo = {**shipped(), **(states() if with_states else {})}
+    todo = {**shipped(), **(states() if regional else {})}
     for name, root in todo.items():
         if only and name not in only:
             continue
@@ -717,7 +710,7 @@ def main(argv=None, http=None) -> int:
         res = remove_portal(a.name)
         print(json.dumps(res, indent=2))
         return gc.EXIT_OK if res["ok"] else gc.EXIT_USAGE
-    res = check(http=http, with_states=a.states, only=[x.strip() for x in a.only.split(",")] if a.only else None)
+    res = check(http=http, regional=a.states, only=[x.strip() for x in a.only.split(",")] if a.only else None)
     for row in res["rows"]:
         print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['name']:<14} {row['platform'] or '-':<14} {row.get('count') if row['ok'] else row.get('error')}")
     print(f"{res['ok']} of {len(res['rows'])} answered")

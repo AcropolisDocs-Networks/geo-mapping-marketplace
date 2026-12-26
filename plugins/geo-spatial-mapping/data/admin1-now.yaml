@@ -2,8 +2,19 @@
 # that joined Hedmark in Innlandet on 2020-01-01. Read by admin1_now.current: the old units are joined into the new one, under its name and code.
 # Keyed by ISO 3166-2. Norway's 2020 mergers that were undone on 2024-01-01 (Viken, Vestfold og Telemark, Troms og Finnmark) are not here.
 schema: admin1-now/1
+# A unit that only took a new name and code (Mexico's federal district became Mexico City) is a merger of one.
 merged:
+- {code: MX-CMX, name: Ciudad de México, since: 2016-01-29, from: [MX-DIF]}
 - {code: NO-34, name: Innlandet, since: 2020-01-01, from: [NO-04, NO-05]}
 - {code: NO-46, name: Vestland, since: 2020-01-01, from: [NO-12, NO-14]}
 - {code: NO-42, name: Agder, since: 2020-01-01, from: [NO-09, NO-10]}
 - {code: NO-50, name: Trøndelag, since: 2018-01-01, from: [NO-16, NO-17]}
+# Units a reform divided or redrew, whose old shapes are all the bundled table has: no map names them, and the areas of such a country come from
+# geoBoundaries (scripts/region.py). `from` lists the old units, or a country whose every unit was replaced.
+replaced:
+- {from: [KE], since: 2013-03-04, into: 47 counties}
+- {from: [NP], since: 2015-09-20, into: 7 provinces}
+- {from: [MA], since: 2015-09-04, into: 12 regions}
+- {from: [CI], since: 2011-09-28, into: 14 districts}
+- {from: [CD-EQ, CD-BN, CD-OR, CD-KA, CD-KW, CD-KE], since: 2015-07-01, into: 21 provinces}
+- {from: [GH-BA], since: 2019-02-12, into: "Bono, Bono East and Ahafo"}

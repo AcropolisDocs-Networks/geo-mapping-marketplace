@@ -44,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 NODATA = -9999.0
 CHUNK = 2_000_000
@@ -279,11 +280,10 @@ def flanders_tiles(bbox_lambert, http) -> list[dict]:
 
 def flanders(bounds_wgs84, out: Path, *, cell: float = 1.0, surface: str = "dtm", http=None, cache_dir=None) -> dict:
     """Flanders' DHMV II point cloud for a lon/lat window, gridded to `out` (EPSG:31370). -> the fetch record."""
-    from pyproj import Transformer
     if http is None:
         import terrain_fetch as tf
         http = tf.safe_http()
-    t = Transformer.from_crs("EPSG:4326", FLANDERS_CRS, always_xy=True)
+    t = gk.transformer("EPSG:4326", FLANDERS_CRS)
     W, S, E, N = bounds_wgs84
     xs, ys = zip(*[t.transform(W + (E - W) * i / 4, S + (N - S) * j / 4) for i in range(5) for j in range(5)])
     box = (min(xs), min(ys), max(xs), max(ys))
@@ -334,7 +334,7 @@ def ground_plus_buildings(paths, footprints, *, cell: float = 1.0, crs: str | No
         fp = geo_io.read(fp).gdf
     if fp.crs is None:
         raise LidarError("the building footprints have no CRS", 3)
-    fp = fp.to_crs(g["crs"])
+    fp = gk.measure(fp, g["crs"])
     fp = fp[fp.geometry.notna() & fp.geometry.geom_type.isin(["Polygon", "MultiPolygon"])].reset_index(drop=True)
     ground = g["array"]
     rows, cols = ground.shape
@@ -467,7 +467,6 @@ def ept_nodes(base: str, ept: dict, box_srs, depth: int, http) -> list[dict]:
 def usgs_plan(bounds_wgs84, *, cell: float = 1.0, resource: str | None = None, depth: int | None = None, http=None, index=None) -> dict:
     """What a 3DEP point-cloud read of a window would download: the resource, the depth, the nodes, the points and about how many MB.
     Nothing but the index, ept.json and the hierarchy pages is read."""
-    from pyproj import Transformer
     if http is None:
         import terrain_fetch as tf
         http = tf.safe_http(timeout_s=90, max_bytes=100_000_000)
@@ -485,7 +484,7 @@ def usgs_plan(bounds_wgs84, *, cell: float = 1.0, resource: str | None = None, d
     if str(ept.get("dataType") or "laszip") != "laszip":
         raise LidarError(f"{res['name']}: the EPT holds {ept.get('dataType')} nodes; only laszip is read", 3, "MAP-TER-003")
     srs = ept_srs(ept)
-    t = Transformer.from_crs("EPSG:4326", srs, always_xy=True)
+    t = gk.transformer("EPSG:4326", srs)
     W, S, E, N = bounds_wgs84
     xs, ys = zip(*[t.transform(W + (E - W) * i / 4, S + (N - S) * j / 4) for i in range(5) for j in range(5)])
     box_srs = (min(xs), min(ys), max(xs), max(ys))

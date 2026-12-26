@@ -44,6 +44,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 ENTRY = "ref.boundary.world.historical.ohm"
@@ -264,6 +265,7 @@ def plan_features(as_of: str, bbox, features) -> dict:
             "credit": CREDIT}
 
 
+@fetch_result.door
 def fetch_features(as_of: str, bbox, features, out: str | Path, *, http=None, sleep=time.sleep, open_start: bool = False) -> dict:
     """5.16.0: a town's historical features as of a date (see the module note), as a GeoPackage of points, lines and polygons."""
     import ogc_http as oh
@@ -374,6 +376,7 @@ def _system():
     return dcl.System(ENTRY, "overpass-api.openhistoricalmap.org", [dcl.Declared("GET", "/api/interpreter")], kind="entry")
 
 
+@fetch_result.door
 def fetch(as_of: str, bbox, admin_level, out: str | Path, tags=None, *, http=None, sleep=time.sleep) -> dict:
     import ogc_http as oh
     p = plan(as_of, bbox, admin_level, tags)

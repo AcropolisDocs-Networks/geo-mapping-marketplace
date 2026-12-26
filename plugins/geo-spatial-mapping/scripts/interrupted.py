@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import geom as gk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -64,10 +65,10 @@ def split_lines(gdf, crs, width: float, *, densify_deg: float = DENSIFY_DEG, sha
     import geopandas as gpd
     import shapely
     from shapely.geometry import LineString, MultiLineString
-    g = gdf.to_crs(4326) if gdf.crs is not None and not gdf.crs.is_geographic else gdf
+    g = gk.lonlat(gdf)
     g = g.copy()
     g["geometry"] = shapely.segmentize(np.asarray(g.geometry.values, dtype=object), densify_deg)
-    p = g.to_crs(crs)
+    p = gk.measure(g, crs)
     lim = share * float(width)
     out, cut = [], 0
     for geom in p.geometry:
@@ -105,7 +106,7 @@ def ocean_mask(res_deg: float = OCEAN_RES_DEG):
     from rasterio import features
     from rasterio.transform import from_origin
     oc, _e = mp.load_ref_layer(mp.BASEMAP_REFS["ocean"])
-    oc = oc.to_crs(4326) if oc.crs is not None and not oc.crs.is_geographic else oc
+    oc = gk.lonlat(oc)
     w, h = int(round(360 / res_deg)), int(round(180 / res_deg))
     m = features.rasterize(((g, 1) for g in oc.geometry if g is not None and not g.is_empty), out_shape=(h, w),
                            transform=from_origin(-180, 90, res_deg, res_deg), fill=0, dtype="uint8").astype(bool)
@@ -116,19 +117,18 @@ def ocean_mask(res_deg: float = OCEAN_RES_DEG):
 def ground_image(crs, bbox, px_w: int, land: str, water: str, *, res_deg: float = OCEAN_RES_DEG) -> dict:
     """{png, bbox}: the window drawn by inverse projection, land and water from the 1:10m ocean, outside the projection transparent."""
     from PIL import Image
-    from pyproj import Transformer
     x0, y0, x1, y1 = (float(v) for v in bbox)
     W = int(max(200, min(MAX_PX, px_w)))
     H = int(max(100, round(W * (y1 - y0) / max(x1 - x0, 1e-9))))
     xs = x0 + (np.arange(W) + 0.5) * (x1 - x0) / W
     ys = y1 - (np.arange(H) + 0.5) * (y1 - y0) / H
     X, Y = np.meshgrid(xs, ys)
-    tr = Transformer.from_crs(crs, 4326, always_xy=True)
+    tr = gk.transformer(crs, 4326)
     lon, lat = tr.transform(X.ravel(), Y.ravel())
     lon, lat = np.asarray(lon), np.asarray(lat)
     ok = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lon) <= 180) & (np.abs(lat) <= 90)
     # a point outside the projection comes back as another place: a forward round trip within a pixel keeps only real ones
-    fw = Transformer.from_crs(4326, crs, always_xy=True)
+    fw = gk.transformer(4326, crs)
     bx, by = fw.transform(np.where(ok, lon, 0.0), np.where(ok, lat, 0.0))
     px = (x1 - x0) / W
     ok &= np.hypot(np.asarray(bx) - X.ravel(), np.asarray(by) - Y.ravel()) < 2.0 * px
@@ -152,9 +152,8 @@ def ground_image(crs, bbox, px_w: int, land: str, water: str, *, res_deg: float 
 
 def world_width(crs) -> float:
     """The width of the whole world in this projection (from a 2 degree grid), to measure a jump against before the map's extent is known."""
-    from pyproj import Transformer
     lon, lat = np.meshgrid(np.arange(-180, 180.01, 2.0), np.arange(-88, 88.01, 2.0))
-    x, y = Transformer.from_crs(4326, crs, always_xy=True).transform(lon.ravel(), lat.ravel())
+    x, y = gk.transformer(4326, crs).transform(lon.ravel(), lat.ravel())
     x, y = np.asarray(x), np.asarray(y)
     ok = np.isfinite(x) & np.isfinite(y)
     return float(max(np.ptp(x[ok]), np.ptp(y[ok]))) if ok.any() else 4.0e7

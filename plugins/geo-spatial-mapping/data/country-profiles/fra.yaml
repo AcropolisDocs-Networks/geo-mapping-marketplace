@@ -1,0 +1,16 @@
+# France: regions, departments and communes by the IGN's Admin Express; the first level of the bundled table is the departments.
+schema: country-profile/1
+iso3: FRA
+levels:
+- {level: admin1, name: department, words: [department, departments, departement, departements, département, départements], boundary: ref.boundary.fr.department.ign-adminexpress}
+- {level: admin2, name: commune, words: [commune, communes, municipality, municipalities, town, towns], boundary: ref.boundary.world.admin.gadm41}
+units:
+- {unit: region, says: regions, words: [region, regions, région, régions], boundary: ref.boundary.fr.region.ign-adminexpress}
+- {unit: commune, says: communes, words: [commune, communes, municipality, municipalities, town, towns], boundary: ref.boundary.world.admin.gadm41}
+- {unit: iris, says: IRIS statistical blocks, words: [iris, statistical block], boundary: null}
+census: {publisher: Insee, door: catalog, url: "https://www.insee.fr/fr/statistiques", note: "tables join by the department, commune or IRIS code"}
+split: {unit: country, says: one national file}
+languages: [fr]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [iris, insee, departement, departements]

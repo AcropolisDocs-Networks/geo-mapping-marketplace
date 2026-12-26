@@ -32,6 +32,7 @@ import ogc_http as oh  # noqa: E402
 import ogc_client as oc  # noqa: E402
 import arcgis_client as ac  # noqa: E402
 import service_registry as sr  # noqa: E402
+import geom as gk  # noqa: E402
 from ogc_http import ServiceError, Refusal  # noqa: E402
 
 PROTOCOLS = ("wfs", "ogcapi", "arcgis")
@@ -276,7 +277,7 @@ def merge(res: oc.FetchResult, outdir: Path, name: str, fmt: str = "gpkg", srs: 
     if fmt == "gpkg":
         geo_io.gpkg_write(g, out, layer=slug(name))
     else:
-        w = g if _is_geographic(srs) else g.to_crs("EPSG:4326")
+        w = g if _is_geographic(srs) else gk.measure(g, "EPSG:4326")
         if w is not g:
             res.notes.append(f"the GeoJSON result is written in EPSG:4326 (RFC 7946); the capture was requested in {srs}")
         w.to_file(out, driver="GeoJSON")
@@ -343,14 +344,18 @@ def crs_check(g, declared_bbox, srs: str = "EPSG:4326") -> dict:
         return {"ok": True, "checked": False}
     if not _is_geographic(srs):
         try:
-            gg = g.to_crs("EPSG:4326")
+            gg = gk.measure(g, "EPSG:4326")
         except Exception as ex:  # noqa: BLE001
-            return {"checked": True, "ok": False, "bbox": [float(v) for v in g.total_bounds], "crs": srs, "reason": f"the capture is labelled {srs}, which could not be reprojected to degrees: {str(ex)[:80]}"}
+            return {"checked": True, "ok": False, "bbox": list(gk.box_of(g) or ()), "crs": srs, "reason": f"the capture is labelled {srs}, which could not be reprojected to degrees: {str(ex)[:80]}"}
         out = crs_check(gg, declared_bbox, "EPSG:4326")
         out["crs"] = srs
-        out["bbox_native"] = [float(v) for v in g.total_bounds]
+        out["bbox_native"] = list(gk.box_of(g) or ())
         return out
-    b = [float(v) for v in g.total_bounds]
+    return box_check(list(gk.box_of(g) or [float("nan")] * 4), declared_bbox, srs)
+
+
+def box_check(b: list, declared_bbox, srs: str = "EPSG:4326") -> dict:
+    """crs_check for the box of a capture that is read without its shapes."""
     out = {"checked": True, "bbox": b, "ok": True, "crs": srs}
     if not (-180.0001 <= b[0] and b[2] <= 180.0001 and -90.0001 <= b[1] and b[3] <= 90.0001):
         out.update(ok=False, reason=f"coordinates are not longitude and latitude in degrees although the request asked for {srs} (a projected CRS came back, or swapped axes)")
@@ -481,7 +486,7 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
             if fmt == "gpkg":
                 geo_io.gpkg_write(g, result_path, layer=slug(plan.layer.split(":")[-1]))
             else:
-                (g if _is_geographic(plan.srs or "EPSG:4326") else g.to_crs("EPSG:4326")).to_file(result_path, driver="GeoJSON")
+                (g if _is_geographic(plan.srs or "EPSG:4326") else gk.measure(g, "EPSG:4326")).to_file(result_path, driver="GeoJSON")
             res.notes.append(f"{mended} shape(s) the server's generalization ({plan.generalize_m:g} m) left invalid were mended (make_valid, "
                              "polygon parts kept)")
     if plan.protocol == "arcgis" and plan.cql_filter and g is not None:
@@ -497,7 +502,7 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
             elif fmt == "gpkg":
                 geo_io.gpkg_write(g, result_path, layer=slug(plan.layer.split(":")[-1]))
             else:
-                (g if _is_geographic(plan.srs or "EPSG:4326") else g.to_crs("EPSG:4326")).to_file(result_path, driver="GeoJSON")
+                (g if _is_geographic(plan.srs or "EPSG:4326") else gk.measure(g, "EPSG:4326")).to_file(result_path, driver="GeoJSON")
     declared =(mp["layer_caps"] or {}).get("bbox") if mp["layer_caps"] else None
     if declared is None and plan.protocol == "arcgis" and mp["schema"].get("extent") and mp["schema"].get("extent_wkid") in (4326, 4269):
         declared = mp["schema"]["extent"]

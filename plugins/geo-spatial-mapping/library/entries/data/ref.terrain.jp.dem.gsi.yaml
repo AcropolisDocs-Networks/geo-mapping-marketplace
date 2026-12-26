@@ -1,6 +1,6 @@
 id: ref.terrain.jp.dem.gsi
 type: terrain
-rev: 1
+rev: 2
 status: active
 title: GSI Japan elevation tiles (dem_png, about 10 m)
 summary: 'The Geospatial Information Authority of Japan''s elevation tiles, 256 px PNGs at zoom 14 (about 10 m), decoded as GSI documents: the relief and
@@ -46,6 +46,9 @@ use_when:
 avoid_when:
 - 'A window outside Japan: the next source in the chain is used.'
 crs: EPSG:4326
+capability:
+  coverage: country:JP
+  resolution_m: 10
 delivery:
   mode: fetch
   url_template: https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png
@@ -80,3 +83,6 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, T-08): one tile answered 200 on 2026-11-20; the decoding rule from GSI''s tile documentation.'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): Japan.'

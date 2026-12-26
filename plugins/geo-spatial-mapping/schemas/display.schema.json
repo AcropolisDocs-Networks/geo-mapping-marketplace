@@ -20,6 +20,26 @@
   },
   "$defs": {
     "sha": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "ink": {"type": "array", "items": {"type": "number"}, "description": "a quiet or held-back point is drawn solid: the strengths at which its own colour was mixed with the land, in turn"},
+    "decision": {
+      "type": "object", "required": ["status", "asked", "served", "why", "part"], "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["fallback", "degraded"], "description": "fallback: another source was read, and is credited; degraded: the map does not draw what was asked for"},
+        "asked": {"$ref": "#/$defs/source"},
+        "served": {"$ref": "#/$defs/source"},
+        "why": {"type": "string"},
+        "part": {"enum": ["relief", "ground", "layer"]},
+        "layer": {"type": "string"}
+      }
+    },
+    "source": {
+      "type": ["object", "null"], "required": ["source"], "additionalProperties": false,
+      "properties": {
+        "source": {"type": "string", "description": "a library entry's id, a file's name or the words of the ask"},
+        "title": {"type": "string"},
+        "holders": {"type": "array", "items": {"type": "string"}, "description": "the ids its holders have in the credits"}
+      }
+    },
     "surface": {
       "type": "object",
       "required": ["surface", "layers", "credits"],
@@ -28,6 +48,14 @@
         "surface": {"type": "string"},
         "sha256": {"$ref": "#/$defs/sha"},
         "layers": {"type": "array", "items": {"type": "string"}, "description": "the ids of the layers it shows (a page: at its opening)"},
+        "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}, "description": "what was read or left out in place of what was asked, each with its reason (scripts/display/decisions.py)"},
+        "read": {
+          "type": "array", "description": "each source the MapSpec names for a layer or the relief, and what it was read from",
+          "items": {
+            "type": "object", "required": ["layer", "part", "asked", "served"], "additionalProperties": false,
+            "properties": {"layer": {"type": "string"}, "part": {"type": "string"}, "asked": {"type": "string"}, "served": {"type": "array", "items": {"type": "string"}}}
+          }
+        },
         "hidden": {
           "type": "array",
           "description": "the layers the MapSpec keeps but switches off, with the names a key could give them",
@@ -42,7 +70,72 @@
           "description": "a page as opened in a browser, at each size: the layers on the map, the key's blocks, the corner's credits, the note's lines",
           "items": {"type": "object", "required": ["size", "state"], "properties": {"size": {"type": "string"}, "state": {"type": "object"}}}
         },
+        "torn": {
+          "type": "array",
+          "description": "a layer or the ground whose shapes cannot be drawn as they are, and how many of them",
+          "items": {"type": "object", "required": ["layer"], "additionalProperties": {"type": "integer"}, "properties": {"layer": {"type": "string"}}}
+        },
+        "ground": {"type": "object", "additionalProperties": {"type": "string"}, "description": "the colours of the land and the water the marks are seen on"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "the key: each entry with the layer and class it stands for and the look of its swatch"},
+        "classes": {"type": "array", "items": {"$ref": "#/$defs/classes"}, "description": "each data layer's classes as this surface draws them"},
+        "swatches": {
+          "type": "array",
+          "description": "a sheet's swatches as drawn, each beside the strength and the line width the map's own groups draw that colour at (map: null when the layer draws nothing in it)",
+          "items": {
+            "type": "object",
+            "required": ["of", "kind", "strength", "map"],
+            "additionalProperties": false,
+            "properties": {"of": {"type": "string"}, "kind": {"type": "string"}, "color": {"type": ["string", "null"]}, "strength": {"type": "number"}, "mm": {"type": "number"},
+                           "map": {"type": ["number", "null"]}, "map_mm": {"type": "number"}}
+          }
+        },
         "years": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}, "description": "a layer: the first and last year of the rows drawn"}
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["layer", "label", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "layer": {"type": "string"},
+        "title": {"type": "string"},
+        "label": {"type": "string"},
+        "kind": {"type": "string"},
+        "class": {"type": "integer", "description": "the class it stands for; -1 is no data"},
+        "color": {"type": "string"},
+        "strength": {"type": "number"},
+        "shape": {"type": "string"},
+        "size_mm": {"type": "number"},
+        "dash": {"type": "string"},
+        "pattern": {"type": "string"},
+        "covers": {"type": "array", "items": {"type": "string"}, "description": "the classes one entry stands for together"},
+        "dot": {"type": "boolean", "description": "the row of the dots drawn for areas too small to show"},
+        "several": {"type": "boolean", "description": "a neutral swatch for a layer drawn in several colours"},
+        "ink": {"$ref": "#/$defs/ink"},
+        "zoom": {"enum": ["said", "not said"], "description": "a layer drawn only at closer zooms: whether its entry says so"}
+      }
+    },
+    "classes": {
+      "type": "object",
+      "required": ["layer", "mark", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "layer": {"type": "string"},
+        "mark": {"enum": ["polygon", "line", "point"]},
+        "kind": {"type": "string", "description": "numeric, categorical, bivariate, sized or one symbol"},
+        "field": {"type": "string"},
+        "drawn": {"type": "array", "items": {"type": ["integer", "null"]}, "description": "the classes with a mark in view; null is the one symbol of a layer without classes"},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "colors": {"type": "array", "items": {"type": "string"}},
+        "strength": {"type": "array", "items": {"type": "number"}},
+        "seen": {"type": "array", "items": {"type": "string"}, "description": "each colour as a reader sees it over the land"},
+        "edges": {"type": "array", "items": {"type": "number"}},
+        "ramp": {"type": "string"},
+        "ground": {"type": "array", "items": {"type": "integer"}, "description": "the classes the MapSpec draws as ground"},
+        "ink": {"$ref": "#/$defs/ink"},
+        "shared": {"type": "boolean", "description": "the classes are shared with other maps, so each keeps them all"},
+        "wet": {"type": "boolean", "description": "water lies beside its areas"},
+        "keyed": {"type": "string", "description": "why the key needs no entry for it"}
       }
     },
     "holder": {

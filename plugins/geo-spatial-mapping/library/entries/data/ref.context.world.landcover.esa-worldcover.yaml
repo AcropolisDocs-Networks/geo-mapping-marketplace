@@ -1,6 +1,6 @@
 id: ref.context.world.landcover.esa-worldcover
 type: context
-rev: 1
+rev: 2
 status: active
 title: ESA WorldCover 2021 land cover, 10 m, the whole world
 summary: 'Eleven land cover classes (tree cover, shrubland, grassland, cropland, built-up, bare, snow and ice, water, wetland, mangroves, moss and lichen) for
@@ -31,6 +31,10 @@ avoid_when:
 pairs_with: [ref.statistic.world.population.ghsl]
 distinct_from: [ref.context.us.landcover.nlcd]
 crs: EPSG:4326
+capability:
+  coverage: world
+  latitudes: [-60, 82.75]
+  resolution_m: 10
 delivery:
   mode: fetch
   format: Cloud-Optimized GeoTIFF, uint8, EPSG:4326, cells of 1/12000 degree (about 10 m), nodata 0, overviews to 1/128, class palette embedded
@@ -90,3 +94,6 @@ maintenance:
     note: 'New (5.2.0, open data portals P2.1). Verified from the build workspace on 2026-11-25: HEAD of tile N06E003 answered 200 (123,693,004 bytes,
       Accept-Ranges bytes) and a window over Lagos was read by byte range through the generic COG reader (see the release note for the bytes and the
       classes found).'
+  - rev: 2
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 82.75 N.'

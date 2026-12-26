@@ -24,6 +24,7 @@ import os
 import re
 import sys
 from pathlib import Path
+import geom as gk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -287,7 +288,7 @@ def fetch(conn, cred, name: str, out: Path, *, default_schema: str = "public", c
     gdf.to_file(out, driver="GPKG", layer=t["name"])
     bb = None
     if len(gdf) and gdf.crs is not None:
-        bb = [round(v, 6) for v in gdf.to_crs("EPSG:4326").total_bounds]
+        bb = [round(v, 6) for v in gk.box_of(gk.measure(gdf, "EPSG:4326"))]
     rec = {"capture_version": 1, "kind": "postgis", "route": "database", "mode": "capture", "started_at": started, "finished_at": now(), "captured_at": now(),
            "host": cred.host, "database": cred.inject["postgres"]["database"], "auth": cred.record(), "protocol": "postgis",
            "request": {"table": t["table"], "columns": sel, "conditions": conditions or None, "bbox": list(bbox) if bbox else None, "max_features": cap},

@@ -2,12 +2,48 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-26
+
+- `ref.context.us.watershed.wbd` rev 2: Read for windows up to 14 degrees wide, every state of the lower 48: WBDHU8 over Texas (13.1 degrees) was refused as too wide, so rivers were offered for watersheds.
+- `ref.infrastructure.us.structure.nsd` rev 2: Read for windows up to 14 degrees wide, every state of the lower 48: a map of Texas (13.1 degrees) was refused as too wide, though the file is the one of that state.
+
 ## 2026-12-25
 
+- `ref.basemap-provider.os-maps` rev 6: What the source can give, as fields the source sheet and the build read (capability): Great Britain.
+- `ref.basemap-provider.usgs-topo` rev 6: What the source can give, as fields the source sheet and the build read (capability): the United States and its territories.
+- `ref.boundary.world.division.overture` rev 4: Serves a city map too, by the levels inside a city (macrohood, neighborhood), whose outlines are detailed; says that the county level is simplified, as an earlier map of London found.
+- `ref.context.us.imagery.naip` rev 3: What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.
+- `ref.context.us.landcover.nlcd` rev 2: What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.
+- `ref.context.world.forest.global-forest-change` rev 2: What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 80 N.
+- `ref.context.world.imagery.landsat-c2-l2` rev 4: What the source can give, as fields the source sheet and the build read (capability): the satellites' orbit ends at 82.7 degrees.
+- `ref.context.world.imagery.sentinel-2-l2a` rev 4: What the source can give, as fields the source sheet and the build read (capability): land from 56 S to 84 N (the mission's acquisition plan).
+- `ref.context.world.landcover.esa-worldcover` rev 2: What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 82.75 N.
+- `ref.context.world.urban.grump-extents` rev 3: What the source can give, as fields the source sheet and the build read (capability): the grid runs from 56 S to 84 N.
 - `ref.statistic.us.acs5.broadband` rev 3: A second measure, households with no internet access (B28002_013E over B28002_001E), taken when the ask's own words name it.
+- `ref.statistic.us.acs5.broadband` rev 4: The measures an ask can name moved to data/census-measures.yaml, which serves every table of the survey.
 - `ref.statistic.us.broadband.bead-ntia` rev 2: What each code of served_lvl means and the words that ask for it (`categories:`).
 - `ref.statistic.world.population.kontur` rev 2: The address carries the release (20231101), so a country code alone completes it.
+- `ref.terrain.antarctica.dem.rema` rev 2: What the source can give, as fields the source sheet and the build read (capability): land south of 60 S.
+- `ref.terrain.arctic.dem.arcticdem` rev 2: What the source can give, as fields the source sheet and the build read (capability): land north of 60 N.
+- `ref.terrain.au.dem.ga-lidar-5m` rev 2: What the source can give, as fields the source sheet and the build read (capability): parts of Australia.
+- `ref.terrain.be-vlg.dem.dhmv` rev 2: What the source can give, as fields the source sheet and the build read (capability): Flanders.
 - `ref.terrain.be-vlg.lidar.dhmv-openlidar` rev 2: The fetch limit said as it is: 64 files or 600 MB a map, a file being one flight line over a 500 m square.
+- `ref.terrain.be-vlg.lidar.dhmv-openlidar` rev 2: What the source can give, as fields the source sheet and the build read (capability): Flanders.
+- `ref.terrain.ca.dem.mrdem` rev 2: What the source can give, as fields the source sheet and the build read (capability): Canada.
+- `ref.terrain.fr.dem.rge-alti` rev 3: What the source can give, as fields the source sheet and the build read (capability): France.
+- `ref.terrain.jp.dem.gsi` rev 2: What the source can give, as fields the source sheet and the build read (capability): Japan.
+- `ref.terrain.se.dem.lantmateriet-mhm` rev 2: What the source can give, as fields the source sheet and the build read (capability): Sweden.
+- `ref.terrain.uk.dem.os-terrain-50` rev 3: What the source can give, as fields the source sheet and the build read (capability): Great Britain.
+- `ref.terrain.us.dem.3dep` rev 2: What the source can give, as fields the source sheet and the build read (capability): the lower 48, Alaska, Hawaii, Puerto Rico and the Virgin Islands, reaching a little over the borders.
+- `ref.terrain.us.dem.3dep-1m` rev 2: What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.
+- `ref.terrain.us.lidar.3dep-ept` rev 3: What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.
+- `ref.terrain.world.bathymetry.gebco` rev 2: What the source can give, as fields the source sheet and the build read (capability): the whole world.
+- `ref.terrain.world.dem.copernicus-glo30` rev 3: What the source can give, as fields the source sheet and the build read (capability): all land, pole to pole.
+- `ref.terrain.world.dem.nasadem` rev 2: What the source can give, as fields the source sheet and the build read (capability): the shuttle radar's band, 56 S to 60 N.
+- `ref.terrain.world.dem.opentopography` rev 3: What the source can give, as fields the source sheet and the build read (capability): the whole world.
+- `ref.terrain.world.dem.terrarium` rev 3: What the source can give, as fields the source sheet and the build read (capability): tiles in Web Mercator, which ends at 85.05 degrees.
+- `ref.terrain.world.relief.ne50-hypsometric` rev 2: What the source can give, as fields the source sheet and the build read (capability): the whole world, for small scales.
+- `ref.terrain.world.relief.ne50-shaded` rev 2: What the source can give, as fields the source sheet and the build read (capability): the whole world, for small scales.
 
 ## 2026-12-24
 

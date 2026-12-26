@@ -16,6 +16,8 @@ plugin:
 - each frame looks the ids up in a colour table built from the times: transparent before a feature's time (or after its end), the flash
   colour fading into its class colour over `flash_s` seconds after it, its class colour after that; features of the class named `before`
   are there from the first frame;
+- points are drawn as dots, whole, each frame, at the size and in the drawing order of the sheet (an id image can hold one feature a pixel,
+  so a dot was cut by the shape of later ones that had not appeared yet);
 - the picture is averaged down to the frame, so the edges are smooth, and composited over the base map; with `glow`, the flashing
   features get a soft halo.
 
@@ -28,6 +30,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
+
+import limits
 
 
 class RevealError(ValueError):
@@ -60,7 +64,8 @@ def times_of(values, clock) -> np.ndarray:
 
 
 class Reveal:
-    def __init__(self, gdf, cfg: dict, clock, to_px, size: tuple[int, int], tokens: dict, resolve_colour):
+    def __init__(self, gdf, cfg: dict, clock, to_px, size: tuple[int, int], tokens: dict, resolve_colour, dots: dict | None = None, ppm: float = 1.0):
+        """`dots` is display.symbols.each_point of a point layer, `ppm` the frame's pixels to a millimetre of the sheet."""
         from PIL import Image, ImageDraw
         if cfg["time_field"] not in gdf.columns:
             raise RevealError(f"reveal: time_field '{cfg['time_field']}' is not a column of '{cfg['layer']}'")
@@ -93,6 +98,13 @@ class Reveal:
         self.ss = int(cfg.get("supersample", 3))
         W, H = size
         self.size = (W, H)
+        self.points = None
+        if dots is not None and all(q is None or q.is_empty or q.geom_type in ("Point", "MultiPoint") for q in g.geometry):
+            rows = [(int(i), to_px(p.x, p.y), max(limits.get("video_dot_radius_min_px"), float(dots["mm"][i]) * ppm / 2)) for i in np.lexsort((self.born, dots["rank"]))
+                    if g.geometry.iloc[int(i)] is not None for p in getattr(g.geometry.iloc[int(i)], "geoms", [g.geometry.iloc[int(i)]]) if not p.is_empty]
+            self.edge, self.strength = _hex_rgb(tokens.get("background")), np.broadcast_to(dots.get("strength", 1.0), (self.n,))
+            self.points, self.drawn = rows, len({i for i, _at, _r in rows})
+            return
         big = Image.new("I", (W * self.ss, H * self.ss), 0)
         d = ImageDraw.Draw(big)
         order = np.argsort(np.where(np.isfinite(self.born), self.born, -1e18), kind="stable")
@@ -110,10 +122,6 @@ class Reveal:
                         hr = [tuple(v * self.ss for v in to_px(x, y)) for x, y in hole.coords]
                         if len(hr) >= 3:
                             d.polygon(hr, fill=0)
-                elif part.geom_type == "Point":
-                    cx, cy = (v * self.ss for v in to_px(part.x, part.y))
-                    r = 1.5 * self.ss
-                    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fid)
         self.ids = np.asarray(big, dtype=np.int32)
         self.drawn = int(len(np.unique(self.ids)) - (1 if (self.ids == 0).any() else 0))
 
@@ -139,8 +147,34 @@ class Reveal:
             out[name] = int((alive & (self.cls == k)).sum())
         return out
 
+    def _dots(self, base, t: float):
+        from PIL import Image, ImageDraw, ImageFilter
+        lut, (W, H), ss = self.table(t), self.size, self.ss
+        over, halo = Image.new("RGBA", (W * ss, H * ss), (0, 0, 0, 0)), Image.new("L", (W, H), 0)
+        d, dh = ImageDraw.Draw(over), ImageDraw.Draw(halo)
+        for i, (x, y), r in self.points:
+            c = lut[i + 1]
+            if c[3] <= 0:
+                continue
+            alpha = int(round(255 * c[3] * self.strength[i]))
+            d.ellipse([(x - r) * ss, (y - r) * ss, (x + r) * ss, (y + r) * ss], fill=(*(int(v) for v in c[:3]), alpha), outline=(*self.edge, alpha), width=max(1, round(ss * 0.6)))
+            if self.glow and t - self.born[i] < self.flash_s:
+                dh.ellipse([x - r, y - r, x + r, y + r], fill=int(160 * (1.0 - (t - self.born[i]) / self.flash_s)))
+        im = base.convert("RGBA")
+        if halo.getbbox():
+            layer = Image.new("RGBA", im.size, tuple(int(v) for v in self.flash_rgb) + (0,))
+            layer.putalpha(halo.filter(ImageFilter.GaussianBlur(radius=max(1.5, H / 400))))
+            im.alpha_composite(layer)
+        import motion
+        part, at = motion._shrunk(over, (W, H), ss=ss)
+        if part is not None:
+            im.alpha_composite(part, at)
+        return im.convert("RGB")
+
     def draw(self, base, t: float):
         from PIL import Image, ImageFilter
+        if self.points is not None:
+            return self._dots(base, t)
         lut = self.table(t)
         px = lut[self.ids]                                        # (H*ss, W*ss, 4)
         H, W = self.size[1], self.size[0]

@@ -56,6 +56,7 @@ if str(HERE) not in sys.path:
 import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import raster_io as rio  # noqa: E402
+import geom as gk  # noqa: E402
 
 GHSL = "ref.statistic.world.population.ghsl"
 WORLDPOP = "ref.statistic.world.population.worldpop"
@@ -161,8 +162,10 @@ def terrain_window(entry_id: str, source: str, bounds_wgs84, *, cache_dir=None, 
     if not r.get("ok"):
         raise RasterFetchError("; ".join(f["message"] for f in r.get("findings") or [] if f.get("severity") == "BLOCK") or f"'{entry_id}' could not be read")
     rec = dict(tf.public_record(r["record"]))
+    if rec.get("fallback_from"):                           # another source was read: the raster is that one's, in its credit and its licence
+        e = library_entry(rec["entry"])
     lic = e.get("license") or {}
-    rec.update({"entry": entry_id, "source": source, "files": [], "attribution": rec.get("attribution") or lic.get("attribution_text"),
+    rec.update({"entry": e["id"], "files": [], "attribution": rec.get("attribution") or lic.get("attribution_text"),
                 "license": lic.get("class") or rec.get("license"), "path": r["path"], "bounds_wgs84": [float(v) for v in bounds_wgs84],
                 "cached": bool(r["record"].get("cached")), "retrieved_at": r["record"].get("retrieved_at") or today()})
     return {"path": r["path"], "record": rec, "findings": list(r.get("findings") or []), "entry": e}
@@ -227,9 +230,8 @@ def cog_tiles(block: dict, bounds_wgs84, variant: str | None = None) -> list[tup
 # --------------------------------------------------------------------------------------------------------------- GHSL tiles
 def ghsl_tiles(bounds_wgs84) -> list[tuple[int, int]]:
     """(row, col) of the 1,000 km Mollweide tiles a lon/lat window touches (its corners and edge midpoints, projected)."""
-    from pyproj import Transformer
     x0, y0, x1, y1 = (float(v) for v in bounds_wgs84)
-    t = Transformer.from_crs("EPSG:4326", "ESRI:54009", always_xy=True)
+    t = gk.transformer("EPSG:4326", "ESRI:54009")
     lons = [x0, (x0 + x1) / 2, x1]
     lats = [y0, (y0 + y1) / 2, y1]
     out = set()
@@ -256,7 +258,7 @@ def worldpop_iso3(bounds_wgs84) -> tuple[str, list[str]]:
     import geopandas as gpd
     from shapely.geometry import Point, box
     g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_110m_countries.parquet")
-    g = g.to_crs("EPSG:4326") if g.crs is not None and not g.crs.equals("EPSG:4326") else g
+    g = gk.lonlat(g)
     col = next((c for c in ("ADM0_A3", "ISO_A3", "SOV_A3") if c in g.columns), None)
     if col is None:
         raise RasterFetchError("the bundled countries layer has no ISO3 column")
@@ -620,6 +622,28 @@ def analysis_max_px(bounds_wgs84, *, max_px: int | None = None, res_m: float | N
 
 def raster_for(entry_id: str, bounds_wgs84, *, cache_dir=None, http=None, variant: str | None = None, params: dict | None = None,
                max_px: int | None = None) -> dict:
+    """The raster of an entry for a window (_raster_for), or, when it cannot be fetched, one kept from an earlier read that covers the window: a source
+    whose host is closed today is still drawn from what is here."""
+    import ogc_http as oh
+    try:
+        return _raster_for(entry_id, bounds_wgs84, cache_dir=cache_dir, http=http, variant=variant, params=params, max_px=max_px)
+    except (RasterFetchError, oh.ServiceError, OSError) as ex:
+        import at_hand
+        kept = None if (params or {}).get("dates") else at_hand.raster(entry_id, bounds_wgs84, share_min=at_hand.enough(), variant=variant)
+        if kept is None:
+            raise
+        rec = {**at_hand.record_of(kept.path), "entry": entry_id, "path": kept.path, "cached": True, "request_count": 0, "request_bytes": 0, "covers": kept.covers,
+               "bounds_wgs84": [float(v) for v in bounds_wgs84]}
+        e = library_entry(entry_id)
+        rec.setdefault("attribution", (e.get("license") or {}).get("attribution_text"))
+        rec.setdefault("license", (e.get("license") or {}).get("class"))
+        rec.setdefault("sha256", _sha(Path(kept.path)))
+        return {"path": kept.path, "record": rec, "entry": e, "findings": [
+            {"id": "MAP-TER-002", "severity": "INFO", "detail": None, "message": f"{entry_id} was not fetched ({str(ex)[:160]}); the window kept from an earlier read is drawn: {kept.says}"}]}
+
+
+def _raster_for(entry_id: str, bounds_wgs84, *, cache_dir=None, http=None, variant: str | None = None, params: dict | None = None,
+                max_px: int | None = None) -> dict:
     """A local GeoTIFF of the library raster covering the window. -> {path, record, findings, entry}.
     `params` (5.3.0) is the layer's own source block: imagery reads its dates, cloud limit, product and pick from it."""
     if entry_id not in ENTRIES and stac_block(entry_id) is not None:

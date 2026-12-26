@@ -48,8 +48,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 import text_lint  # noqa: E402
 
+CELL_OF = {"hexagon": "HEXAGON", "square": "RECTANGLE"}      # the cell a key draws for a binned layer
 EMU_PER_MM = 36000
 PT_MM = 25.4 / 72.0
 DEFAULT_TEMPLATE = "16x9-slide"
@@ -97,7 +99,6 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
     if full["blocked"]:
         raise AdapterError("the map has blocking findings: " + "; ".join(f"{f['id']} {f['message'][:120]}" for f in fs if f["severity"] == "BLOCK")[:600])
     fplan = obj["plan"]
-    blocks = [l.legend_block for l in fplan.layers if l.legend_block]
     # 5.24.0 (spec one-contract W4; audits RM-08, BLD-12): the slide's picture is planned through the same rules as the map it shows (the
     # intent's settings, and on the road or for a job's MapSpec every default put back), then without its title, legend and notes; it was
     # planned with none, so an art map's slide drew the ground, the names and the furniture its print map leaves out
@@ -107,11 +108,14 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
     tpl["footer_fit"] = False             # the slide's source lines go in a text box in the template's footer band, so it keeps its height (M16)
     m = tpl["map"]
     legend_w = 0.0
+    from display import key as mapkey
+    blocks = mapkey.blocks(plan) if (fplan.spec.get("elements") or {}).get("legend", {}).get("on", True) is not False else []
     if blocks:
         ms = lg.measure(blocks, 1, float(tpl["fonts"]["legend"]), float(tpl["fonts"]["legend_title"]))
         legend_w = min(max(float(ms.get("width", LEGEND_MIN_W_MM)), LEGEND_MIN_W_MM), float(tpl.get("legend_max", {}).get("w", 92)))
         tpl["map"] = {**m, "w": float(m["w"]) - legend_w - LEGEND_GAP_MM}
     rendered = mr.render(plan)
+    blocks = mapkey.held(plan, blocks, rendered.report)       # the key of the picture on the slide: its marks, and no row it does not hold
     import credits
     from display import record
     els = fplan.spec.get("elements") or {}
@@ -137,7 +141,7 @@ def render_parts(spec_path, template: str = DEFAULT_TEMPLATE, brand: str | None 
     text = {"title": title, "subtitle": title_el.get("subtitle"), "tagline": title_el.get("tagline"), "message": fplan.spec["message"],
             "footer": foot, "date": date, "legend": blocks, "legend_width_mm": legend_w, "alt": slide_alt(rendered.alt_text, title, fplan.spec["message"]),
             "fonts": dict(tpl["fonts"]), "label_color": plan.tokens["label"], "template": tpl, "brand": plan.brand,
-            "tokens": {k_: plan.tokens[k_] for k_ in ("label", "background", "legend_frame", "legend_bg", "label_halo") if k_ in plan.tokens},
+            "tokens": {k_: plan.tokens[k_] for k_ in ("label", "background", "legend_frame", "legend_bg", "label_halo", "land") if k_ in plan.tokens},
             "_build": {"checks": full.get("checks") or {}, "records": list(obj.get("records") or []), "plan": fplan, "spec": str(spec_path),
                        "svg": rendered.svg,
                        "display": {"slides": record.of_print(plan, rendered, "slides", foot, [str(x) for b in blocks for x in (b.get("title"), *(i.get("label") for i in b.get("items") or [])) if x])}}}
@@ -222,32 +226,66 @@ def _textbox(slide, x, y, w, h, lines: list[str], size: float, color: str, bold:
     return tb
 
 
-def _swatch(slide, kind: str, item: dict, x: float, y: float, w: float, h: float, label_color: str, k: float = 1.0, ink: str | None = None):
-    """One legend key: a native line at the class's own width (graduated widths), a symbol shape at its own size, or a box; a hatched class
-    gets a native pattern fill over its colour (PATTERN_OF)."""
+def _swatch(slide, b: dict, it: dict, x: float, y: float, w: float, h: float, tokens: dict, k: float = 1.0):
+    """One row's swatch as native shapes, from the row's own look (display.key): the map's mark at its size, dash and casing, in the colour
+    a reader sees it in on the map. A hatched class gets a native pattern fill over its colour (PATTERN_OF)."""
+    import legend_draw as ld
     from pptx.enum.shapes import MSO_SHAPE
-    shp_name = SHAPE_OF.get(item.get("shape") or "", None)
-    if kind == "lines":
-        ln = _plain(slide.shapes.add_connector(1, _mm(x), _mm(y + h / 2), _mm(x + w), _mm(y + h / 2)))
-        ln.line.color.rgb = _hex(item.get("stroke") or label_color)
-        ln.line.width = _mm(max(0.1, float(item.get("width_mm") or 0.5) * k))
-        if item.get("dash"):
-            from pptx.enum.dml import MSO_LINE
-            ln.line.dash_style = MSO_LINE.DASH
-        return ln
-    if shp_name:
-        d = float(item.get("size_mm") or 3.0) * k if kind == "proportional" else min(h, max(float(item.get("size_mm") or 3.0) * k, 2.5 * k))
-        sh = slide.shapes.add_shape(getattr(MSO_SHAPE, shp_name), _mm(x + (w - d) / 2), _mm(y + (h - d) / 2), _mm(d), _mm(d))
-    else:
-        sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, _mm(x), _mm(y), _mm(w), _mm(h))
-    _fill(sh, item.get("fill") or label_color, item.get("pattern"), ink or label_color, alpha=__import__("legend").PROPORTIONAL_OPACITY if kind == "proportional" else None)
-    if item.get("stroke"):
-        sh.line.color.rgb = _hex(item["stroke"])
-        sh.line.width = _mm(0.15)
-    else:
-        sh.line.fill.background()
+    import patterns as pt_
+    kind = ld.swatch_kind(b, it)
+    seen = ld.seen_color(b, it, tokens)
+    mid = y + h / 2
+    if kind == ld.LINE:
+        wide = max(float(it.get("width_mm") or 0.0), limits.get("key_line_min_mm"))
+        cas = it.get("casing")
+        if cas and not ld.faint(cas["color"], tokens.get("background") or "white"):
+            _stroke(slide, x, x + w, mid, cas["color"], (wide + float(cas["extra_mm"])) * k, it.get("dash"))
+        return _stroke(slide, x, x + w, mid, seen, wide * k, it.get("dash"))
+    edge, edge_mm = it.get("stroke"), float(it.get("width_mm") or 0.0)
+    if kind == ld.SYMBOL:
+        d = float(it.get("size_mm") or 1.0)
+        step = max(d * 1.4, 1.0) * k
+        spots = [(0.0, 0.0)] if d >= limits.get("key_dot_alone_mm") or it.get("hollow") else [(-step, 0.35 * k), (0.0, -0.45 * k), (step, 0.35 * k)]
+        made = None
+        for dx, dy in spots:
+            made = slide.shapes.add_shape(getattr(MSO_SHAPE, SHAPE_OF.get(it.get("shape") or "circle", "OVAL")), _mm(x + w / 2 + dx - d * k / 2), _mm(mid + dy - d * k / 2),
+                                          _mm(d * k), _mm(d * k))
+            made.shadow.inherit = False
+            if it.get("hollow"):
+                _plain(made).fill.background()
+                _edge(made, seen, float(it.get("ring_mm") or 0.35) * k, None)
+                continue
+            _fill(made, seen, it.get("pattern"), pt_.ink_for(it["fill"], tokens))
+            _edge(made, None if it.get("edge_under") else edge, edge_mm * k, None)
+        return made
+    bw, bh = ld.swatch_size(b, it)
+    cell = CELL_OF.get(it.get("shape") or b.get("swatch") or "", "RECTANGLE")
+    sh = slide.shapes.add_shape(getattr(MSO_SHAPE, cell), _mm(x + (w - bw * k) / 2), _mm(mid - bh * k / 2), _mm(bw * k), _mm(bh * k))
     sh.shadow.inherit = False
+    if it.get("outline") or not it.get("fill"):
+        _plain(sh).fill.background()
+    else:
+        _fill(sh, seen, it.get("pattern"), pt_.ink_for(it["fill"], tokens))
+    ink, own = ld.key_edge(it.get("fill"), edge, tokens.get("background") or "white", tokens)
+    _edge(sh, ink, (min(edge_mm, limits.get("key_edge_max_mm")) if own and edge_mm else 0.15) * k, it.get("dash"))
     return sh
+
+
+def _edge(sh, color: str | None, w_mm: float, dash: str | None) -> None:
+    if color in (None, "", "none") or w_mm <= 0:
+        sh.line.fill.background()
+        return
+    sh.line.color.rgb = _hex(color)
+    sh.line.width = _mm(w_mm)
+    if dash:
+        from pptx.enum.dml import MSO_LINE
+        sh.line.dash_style = MSO_LINE.DASH
+
+
+def _stroke(slide, x0: float, x1: float, y: float, color: str, w_mm: float, dash: str | None):
+    ln = _plain(slide.shapes.add_connector(1, _mm(x0), _mm(y), _mm(x1), _mm(y)))
+    _edge(ln, color, w_mm, dash)
+    return ln
 
 
 # ---------------------------------------------------------------------------------------------------------------- M16: legend parity
@@ -278,7 +316,7 @@ def _fill(sh, color: str, pattern: str | None = None, ink: str | None = None, al
         return
     sh.fill.solid()
     sh.fill.fore_color.rgb = _hex(color)
-    if alpha is not None:
+    if alpha is not None and alpha < 1:
         from pptx.oxml.ns import qn
         clr = sh.fill._xPr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
         a = clr.makeelement(qn("a:alpha"), {"val": str(int(round(alpha * 100000)))})
@@ -367,17 +405,15 @@ def legend_block(slide, b: dict, lx: float, y: float, lw: float, k: float, fonts
         sw_w, sw_h = S(lg.SWATCH_W_MM), S(lg.SWATCH_H_MM)
         for it in b["items"]:
             size = float(it.get("size_mm") or 0.0)
-            row_h = max(sw_h, S(tm.line_height_mm(lpt)), S(size + 0.8) if kind in ("proportional", "points") else 0.0)
-            icon_w = max(sw_w, S(size)) if kind == "proportional" else sw_w
+            row_h = max(sw_h, S(tm.line_height_mm(lpt)), S(size + 0.8))
+            icon_w = max(sw_w, S(size))
             if kind == "swatches" and it.get("href"):
                 img = _data_image(it["href"])
                 d = S(float(it.get("size_mm") or lg.SWATCH_IMG_MM))
                 if img is not None:
                     slide.shapes.add_picture(img, _mm(lx + (icon_w - d) / 2), _mm(y + (row_h - d) / 2), _mm(d), _mm(d)).name = f"Legend swatch: {it['label']}"
             else:
-                import patterns as pt_
-                ink = pt_.ink_for(it.get("fill") or lc, tokens) if it.get("pattern") else None
-                _swatch(slide, "lines" if kind == "lines" else kind, it, lx, y, icon_w, row_h, lc, k, ink)
+                _swatch(slide, b, it, lx, y, icon_w, row_h, tokens, k)
             _textbox(slide, lx + icon_w + S(2.0), y, lw - icon_w - S(2.0), row_h, [str(it["label"])], lp, lc, name=f"Legend: {it['label']}", anchor_top=False)
             y += row_h + S(lg.ROW_GAP_MM)
         if any(it.get("pattern") not in (None, "none") for it in b["items"]):

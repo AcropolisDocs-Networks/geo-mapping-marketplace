@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 DATE_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?:[-_.]?(0[1-9]|1[0-2]))?(?:[-_.]?(0[1-9]|[12]\d|3[01]))?(?!\d)")
 FIT_RATIO = 1.4              # a frame this many times wider (or taller) than the box leaves a box-sized picture a strip
@@ -212,7 +213,7 @@ def box_aspect(spec: dict) -> float | None:
     W, S, E, N = (float(v) for v in b)
 
     def my(lat):
-        lat = max(min(lat, 85.0), -85.0)
+        lat = gk.clamp_lat(lat, 85.0)
         return math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
     h = my(N) - my(S)
     return (math.radians(E - W)) / h if h > 0 else None

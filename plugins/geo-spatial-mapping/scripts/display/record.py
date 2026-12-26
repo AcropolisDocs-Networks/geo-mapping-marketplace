@@ -22,8 +22,9 @@ import json
 import re
 from pathlib import Path
 
-from display import DISPLAY_VERSION, visibility
+from display import DISPLAY_VERSION, decisions, visibility
 from display import credits as ledger
+from display import drawn as drawn_
 
 FILE = "display.json"
 PAGE_KINDS = ("web", "cube", "story.page", "video.flythrough")          # what is drawn from the web page, with its hidden layers in it
@@ -31,20 +32,6 @@ YEAR_FIELD = re.compile(r"(?:^|_)(?:year|yr|jahr|annee|anio|ano)$", re.I)
 
 
 # ------------------------------------------------------------------------------------------------------------- the parts
-def _texts(svg: str, cls: str) -> list[str]:
-    """The words of each text in a drawn group (`<g class="gm-legend">`), as a reader reads them."""
-    from lxml import etree
-    try:
-        root = etree.fromstring(svg.encode("utf-8"), etree.XMLParser(huge_tree=True, recover=True))
-    except (etree.XMLSyntaxError, ValueError):
-        return []
-    out = []
-    for g in root.iter("{*}g"):
-        if cls in (g.get("class") or "").split():
-            out += [" ".join("".join(t.itertext()).split()) for t in g.iter("{*}text")]
-    return [x for x in out if x]
-
-
 def _hidden(spec: dict) -> list[dict]:
     """The layers the MapSpec keeps but switches off, by every name a key could give them."""
     out = []
@@ -69,32 +56,99 @@ def drawn_years(l) -> list[int] | None:
     return None
 
 
-def _part(surface: str, plan, layers: list[str], rows: list, printed: list[str], key: list[str]) -> dict:
+def classes(plan, medium: str, drawn: dict) -> list[dict]:
+    """The classes of each data layer as a surface draws them, each colour with its strength and as a reader sees it over the map's ground.
+    `drawn` is {layer: the class numbers with a mark on it}."""
+    import colorlib as cl
+    from display import class_colours, key, symbols
+    land, out = plan.tokens.get("land") or plan.tokens.get("background"), []
+    for l in plan.layers:
+        lid = str(l.id)
+        if lid not in drawn or l.kind not in symbols.DRAWN:
+            continue
+        marks = symbols.marks(plan, l, medium)
+        order = [c for c in symbols.class_indices(l) if c in marks and c != -1]
+        row: dict = {"layer": lid, "mark": l.kind, "kind": getattr(l.cls, "kind", None) or "classes" if symbols.classed(l) else "one symbol", "drawn": sorted(drawn[lid], key=str)}
+        row["ink"] = list(getattr(l, "flat_at", ()))
+        if symbols.classed(l):
+            c = (l.spec or {}).get("classification") or {}
+            strength = [round(marks[i].strength * (marks[i].stroke_opacity if l.kind == "line" else marks[i].opacity), 3) for i in order]
+            colors = [str(marks[i].color) for i in order]
+            row.update(field=l.value_field or c.get("field"), labels=[str(x) for x in l.cls.labels], colors=colors, strength=strength,
+                       seen=[cl.mix(land, x, s) if s < 1 and x.startswith("#") else x for x, s in zip(colors, strength, strict=True)],
+                       edges=[float(e) for e in getattr(l.cls, "edges", None) or []], ramp=str(getattr(l, "palette_kind", "") or ""), ground=sorted(class_colours.backgrounds(l)),
+                       shared=bool(getattr(l.cls, "fixed", False) or c.get("keep_absent")), wet=bool(l.kind == "polygon" and class_colours.wet(plan, l)))
+        elif l.role == "proportional":
+            row["kind"] = "sized"
+        if key.left_out(l) or key.legend_of(l).get("single"):
+            row["keyed"] = "the MapSpec asks for no rows"
+        elif l.role == "context":
+            row["keyed"] = "part of the ground"
+        elif getattr(l, "direct_texts", None) or getattr(l, "direct_block", None) is not None:
+            row["keyed"] = "named on the map"
+        out.append({k: v for k, v in row.items() if v not in (None, [], "", False)})
+    return out
+
+
+def _part(surface: str, plan, layers: list[str], rows: list, printed: list[str], key: list[str], **more) -> dict:
     years = {str(l.id): y for l in plan.layers if str(l.id) in layers and (y := drawn_years(l))}
+    t = plan.tokens
     out = {"surface": surface, "layers": layers, "hidden": _hidden(plan.spec or {}), "credits": ledger.public(rows), "notices": ledger.notices(plan),
-           "printed": printed, "key": key, "years": years}
+           "printed": printed, "key": key, "years": years, "ground": {k: t[k] for k in ("land", "water") if t.get(k)},
+           "decisions": decisions.of_plan(plan), "read": decisions.pairs(plan), **more}
     return {k: v for k, v in out.items() if v or k in ("surface", "layers", "credits")}
+
+
+def torn(plan) -> list[dict]:
+    """The layers and the ground of a sheet whose shapes cannot be drawn as they are: [{layer, nan, invalid, long}] (geom.faults)."""
+    import geom as gk
+    if getattr(plan, "extent", None) is None:
+        return []
+    wide = float(plan.extent[2]) - float(plan.extent[0])
+    rows = [*((str(l.id), l.gdf) for l in plan.layers), *((f"ground: {b.get('kind')}", b.get("gdf")) for b in plan.basemap or [])]
+    return [{"layer": name, **f} for name, gdf in rows if gdf is not None and len(gdf) and (f := gk.faults(gdf, wide))]
 
 
 def of_print(plan, rendered, surface: str = "print.sheet", printed: list | None = None, key: list | None = None) -> dict:
     """`printed` and `key` where the source note and the key are not in the drawing (a slide's text boxes)."""
-    note = printed if printed is not None else ((rendered.report or {}).get("footer") or {}).get("text") or _texts(rendered.svg, "gm-footer")
-    return _part(surface, plan, [r["id"] for r in visibility.layers(plan) if r["print"]], ledger.ledger(plan), [str(x) for x in note],
-                 key if key is not None else _texts(rendered.svg, "gm-legend"))
+    rep, got = rendered.report or {}, drawn_.read(rendered.svg)
+    note = printed if printed is not None else (rep.get("footer") or {}).get("text") or got["words"].get("gm-footer") or []
+    part = _part(surface, plan, [r["id"] for r in visibility.layers(plan) if r["print"]], ledger.ledger(plan), [str(x) for x in note],
+                 key if key is not None else got["words"].get("gm-legend") or [], entries=rep.get("key") or [], classes=classes(plan, "sheet", rep.get("drawn_classes") or {}),
+                 swatches=drawn_.compare(got))
+    bad = torn(plan)
+    return {**part, "torn": bad} if bad else part
 
 
-def of_sheet(plans: list, svg: str) -> dict:
+def of_sheet(plans: list, svg: str, rendered: list) -> dict:
     """Several maps on one sheet under one source note and one key."""
-    parts = [_part("sheet", p, [r["id"] for r in visibility.layers(p) if r["print"]], [], [], []) for p in plans]
+    got = drawn_.read(svg)
+    parts = [_part("sheet", p, [r["id"] for r in visibility.layers(p) if r["print"]], [], [], [], entries=(r.report or {}).get("key") or [],
+                   classes=classes(p, "sheet", (r.report or {}).get("drawn_classes") or {})) for p, r in zip(plans, rendered, strict=True)]
     out = {k: list(dict.fromkeys(x for p in parts for x in p.get(k) or [])) for k in ("layers", "notices")}
+    out.update({k: v for k in ("decisions", "read") if (v := [x for i, p in enumerate(parts) for x in p.get(k) or [] if not any(x in (q.get(k) or []) for q in parts[:i])])})
     hidden = {h["id"]: h for p in parts for h in p.get("hidden") or [] if h["id"] not in out["layers"]}
+    entries, looks = [], {}
+    for p in parts:
+        entries += [e for e in p.get("entries") or [] if e not in entries]
+        for c in p.get("classes") or []:                 # a layer on several panels is one row, with the classes any of them draws
+            same = looks.setdefault(json.dumps({**c, "drawn": None}, sort_keys=True), c)
+            same["drawn"] = sorted({*(same.get("drawn") or []), *(c.get("drawn") or [])}, key=str)
     return {"surface": "sheet", **out, "hidden": list(hidden.values()), "credits": ledger.public(ledger.fold(ledger.merge([c for p in plans for c in ledger.claims(p)]))),
-            "printed": _texts(svg, "gm-footer"), "key": _texts(svg, "gm-legend")}
+            "printed": got["words"].get("gm-footer") or [], "key": got["words"].get("gm-legend") or [], "entries": entries, "classes": list(looks.values()),
+            "ground": parts[0].get("ground") or {}, "swatches": drawn_.compare(got)}
 
 
-def of_page(plan, defs: list[dict], rows: list) -> dict:
+def of_page(plan, defs: list[dict], rows: list, blocks: list) -> dict:
     """The page's part. What it prints is read where a reader reads it, in the opened page (lints/web_layout_check.py)."""
-    return _part("web", plan, [str(d["id"]) for d in defs if d.get("visible", True) is not False], ledger.fold(rows), [], [])
+    from display import key as mapkey
+    from display import symbols
+    on = [str(d["id"]) for d in defs if d.get("visible", True) is not False]
+    held = {str(l.id): ({int(x) for x in l.cls.assigned} if symbols.classed(l) else {None} if l.gdf is not None and len(l.gdf) else set())
+            for l in plan.layers if str(l.id) in {str(d["id"]) for d in defs} and l.role not in ("context", "contour", "labels")}
+    zooms = {str(d["id"]) for d in defs if d.get("zoomRange")}
+    entries = [{**r, **({"zoom": "said" if b.get("zoomed") else "not said"} if r["layer"] in zooms else {})} for b in blocks for r in mapkey.rows([b])]
+    return _part("web", plan, on, ledger.fold(rows), [], [], entries=entries, classes=classes(plan, "page", held))
 
 
 def pictures(kind: str, parts) -> dict:
@@ -212,7 +266,7 @@ def stale(doc: dict) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------------- in words
-PARTS = ("layers", "credits")
+PARTS = ("layers", "classes", "key", "credits", "decisions")
 
 
 def words(rec: dict, part: str | None = None, surface: str | None = None) -> list[str]:
@@ -226,10 +280,20 @@ def words(rec: dict, part: str | None = None, surface: str | None = None) -> lis
             out.append("  layers: " + (", ".join(p.get("layers") or []) or "none"))
             if p.get("hidden"):
                 out.append("  switched off: " + ", ".join(h["id"] for h in p["hidden"]))
+        if part in (None, "classes"):
+            for c in p.get("classes") or []:
+                rows = [f"{lab} {color}" + (f" at {k:.0%}" if k < 1 else "") for lab, color, k in zip(c.get("labels") or [], c.get("colors") or [], c.get("strength") or [], strict=False)]
+                out.append(f"  classes of {c['layer']}: " + ("; ".join(rows) if rows else c["kind"]) + (f" ({c['ramp']})" if c.get("ramp") else ""))
+        if part in (None, "key"):
+            for e in p.get("entries") or []:
+                look = [str(e[k]) for k in ("shape", "color", "dash", "pattern") if e.get(k)] + ([f"{float(e['size_mm']):g} mm"] if e.get("size_mm") else [])
+                out.append(f"  key: {e.get('label') or e.get('title')}" + (f" ({e['title']})" if e.get("title") and e.get("label") else "") + (f", {', '.join(look)}" if look else ""))
         if part in (None, "credits"):
             for r in p.get("credits") or []:
                 head = "; ".join(r.get("wording") or []) or r["holder"]
                 of = ", ".join(r.get("layers") or []) or "the ground"
                 out.append(f"  credit: {head}" + (" (required)" if r.get("required") else "") + f", for {of}")
             out += [f"  note: {n}" for n in p.get("notices") or []]
+        if part in (None, "decisions"):
+            out += [f"  {decisions.words(d)}" for d in p.get("decisions") or []]
     return out or [f"the record has no surface {surface}" if surface else "no surface has been drawn yet: gmap.py draft or build writes the record"]

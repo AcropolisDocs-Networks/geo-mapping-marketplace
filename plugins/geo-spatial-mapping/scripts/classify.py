@@ -27,7 +27,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import colorlib as cl  # noqa: E402
+import limits  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 METHODS = ("quantile", "equal_interval", "pretty", "geometric", "jenks", "std_dev", "log", "head_tail", "manual", "categorical", "discrete")
 DISCRETE_MAX = 12          # 2.4.0 (V-01): one class per distinct value, up to this many
@@ -96,6 +98,18 @@ def _decimals_exact(edges: list[float], cap: int = 4) -> int:
         if all(abs(round(e, d) - e) < 1e-9 for e in edges):
             return d
     return cap
+
+
+def _figures(v: float, d: int) -> int:
+    """How many figures a number is written with at `d` decimals, trailing zeros not counted (250,000: 2; 494,474: 6; 60.6: 3)."""
+    return len(f"{abs(float(v)):.{max(int(d), 0)}f}".replace(".", "").strip("0")) or 1
+
+
+def ragged_end(end: float, breaks, d: int = 0) -> bool:
+    """Whether the data's own extreme reads as a stray figure beside the breaks (1,092 beside 5,000; 10,619 beside 8,000): the end class is
+    then named by its break alone, since the extreme changes with the box, the date and the grid while the class does not."""
+    inner = [float(b) for b in breaks]
+    return bool(inner) and _figures(end, d) >= max(_figures(b, d) for b in inner) + int(limits.get("end_figures_more_min"))
 
 
 def _decimals_needed(edges: list[float], cap: int = 4) -> int:
@@ -422,7 +436,8 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
     elif method == "manual" and len(edges) > 2:
         # 1.19.0: manual breaks are shown at their own precision (5, 10, 20, 35 read 5–10, not 5.0–10.0, whatever the
         # data's own decimals); a numeric `rounding` step sets it instead when given
-        d = _decimals_exact([float(rounding)]) if isinstance(rounding, (int, float)) and not isinstance(rounding, bool) else _decimals_exact(edges[1:-1])
+        d = _decimals_exact([float(rounding)]) if isinstance(rounding, (int, float)) and not isinstance(rounding, bool) else \
+            _decimals_exact([e for i, e in enumerate(edges) if 0 < i < len(edges) - 1 or e in mb])        # a break given at the data's end is written too
     elif method == "pretty" or any("rounded to round" in n for n in res.notes):
         d = _decimals_exact(edges if method == "pretty" else edges[1:-1])
     else:                                    # fine enough that rounding moves a break by under a hundredth of a class width
@@ -522,17 +537,22 @@ def dash(a: str, b: str) -> str:
 
 def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bool, style: str = "auto") -> list[str]:
     """Labels that never overlap. Integer data: 'a–b' with b = next edge - 1. Continuous data: 'Under b', 'a–b', ..., 'a–b' (1.2.0, the classes are still half-open, which the methods note says once). 1.13.0: every range is
-    written the one way the map-text rule asks, an en dash ('5–8'), where 1.12 mixed '5 to 8' with '11 – 17' in one legend. The classic look
-    keeps the old words (map_plan.classic_range_labels)."""
+    written the one way the map-text rule asks, an en dash ('5–8'), where 1.12 mixed '5 to 8' with '11 – 17' in one legend. An end class is
+    closed at the data's own extreme unless that reads as a stray figure beside the breaks (`ragged_end`): 'Under 5,000', '250,000 and over'."""
     k = len(edges) - 1
     if k == 1 and edges[0] == edges[1]:
         return [fmt.fmt(edges[0], d)]
+    low, high = (k > 1 and edges[i] != edges[j] and ragged_end(edges[i], edges[1:-1], d) for i, j in ((0, 1), (-1, -2)))
     style = ("integer" if integer_data and d == 0 else "continuous") if style == "auto" else style
     out = []
     for i in range(k):
         lo, hi = edges[i], edges[i + 1]
         last = i == k - 1
-        if style == "integer":
+        if i == 0 and low:
+            out.append(f"Under {_true_minus(fmt.fmt(hi, d))}")
+        elif last and high:
+            out.append(f"{_true_minus(fmt.fmt(lo, d))} and over")
+        elif style == "integer":
             top = hi if last else hi - 1
             out.append(fmt.fmt(lo, 0) if lo == top else dash(fmt.fmt(lo, 0), fmt.fmt(top, 0)))
         else:
@@ -854,7 +874,7 @@ def extended_pool(tokens: dict) -> list[str]:
 
 def extended_categorical(tokens: dict, n: int, partial: bool = False) -> list[str] | None:
     """n categorical colours when n is more than the categorical palette holds: the palette in hand-out order, then each declared brand
-    colour (extended_pool) that stands EXTEND_MIN_DE from every colour taken and from the land. None when the brand has too few."""
+    colour (extended_pool) that stands EXTEND_MIN_DE from every colour taken and off the land. None when the brand has too few."""
     import colorlib as cl
     import map_look
     cat = list(tokens.get("categorical") or [])
@@ -863,7 +883,7 @@ def extended_categorical(tokens: dict, n: int, partial: bool = False) -> list[st
     for c in extended_pool(tokens):
         if len(cols) >= n:
             break
-        if all(cl.delta_e(c, x) >= EXTEND_MIN_DE for x in cols) and (not land or cl.delta_e(c, land) >= 8):
+        if all(cl.delta_e(c, x) >= EXTEND_MIN_DE for x in cols) and (not land or cl.delta_e(c, land) >= limits.get("category_ground_delta_e_min")):
             cols.append(c)
     return cols[:n] if len(cols) >= n or partial else None
 
@@ -946,7 +966,7 @@ def geodesic_area(gdf):
     from pyproj import Geod
     if gdf.crs is None:
         raise ClassifyError("the layer has no CRS, so its areas cannot be measured; state the CRS first")
-    g = gdf if gdf.crs.is_geographic else gdf.to_crs("EPSG:4326")
+    g = gk.measure(gdf, "EPSG:4326")
     geod = Geod(ellps="WGS84")
     out = np.full(len(g), np.nan)
     for i, geom in enumerate(g.geometry):
@@ -981,20 +1001,6 @@ def palette_report(colors: list[str], ground: str) -> dict:
     return {"adjacent": pairs, "min_normal": min((p["normal"] for p in pairs), default=None),
             "min_cvd": min((p["min_cvd"] for p in pairs), default=None),
             "contrast_with_ground": [round(cl.contrast(c, ground), 2) for c in colors]}
-
-
-def drawn_fill(fill: str, opacity: float, ground: str) -> str:
-    """The colour a reader sees where `fill` is drawn at `opacity` over `ground`. Only for measuring contrast: a map
-    never writes it (it is not a brand colour)."""
-    a = max(0.0, min(1.0, float(opacity)))
-    if a >= 1 or not all(str(c).startswith("#") and len(str(c)) == 7 for c in (fill, ground)):
-        return fill
-    return "#" + "".join(f"{round(a * int(fill[i:i + 2], 16) + (1 - a) * int(ground[i:i + 2], 16)):02X}" for i in (1, 3, 5))
-
-
-def text_on(fill: str, dark: str, light: str) -> str:
-    """The label color (a declared token) that reads better on this fill."""
-    return dark if cl.contrast(dark, fill) >= cl.contrast(light, fill) else light
 
 
 # ---------------------------------------------------------------------------------------------------------------- CLI
@@ -1083,7 +1089,7 @@ def main(argv=None) -> int:
             areas = None
             try:
                 import crs_engine as ce
-                areas = g.to_crs(ce.choose_display(g, "thematic")["crs"]).area.to_numpy() if g.crs is not None else None
+                areas = gk.measure(g, ce.choose_display(g, "thematic")["crs"]).area.to_numpy() if g.crs is not None else None
             except Exception:  # noqa: BLE001
                 pass
             print(json.dumps(normalization_check(a.field, g[a.field].to_numpy(dtype="float64", na_value=np.nan), areas), indent=2))

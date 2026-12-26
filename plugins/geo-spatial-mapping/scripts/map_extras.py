@@ -15,6 +15,7 @@ import numpy as np
 
 import svg_draw as sd
 import textmeasure as tm
+import geom as gk
 from label_engine import Rect
 
 PT = 25.4 / 72.0
@@ -69,15 +70,14 @@ def callout_xy(plan, item: dict) -> tuple[float, float] | None:
     """5.15.0 (R10): a callout's anchor in the map's CRS (plan.crs), or None: the one lookup the print callout and the camera tour share."""
     if item.get("at") is not None:
         lon, lat = (float(v) for v in item["at"])
-        from pyproj import Transformer
-        x, y = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True).transform(lon, lat)
+        x, y = gk.transformer("EPSG:4326", plan.crs).transform(lon, lat)
     elif item.get("layer"):
         l = next((x for x in list(plan.layers) + list(getattr(plan, "helpers", None) or []) if x.id == item["layer"]), None)
         if l is None:
             return None
         g = l.gdf
         if g.crs is not None and plan.crs is not None and not g.crs.equals(plan.crs):      # a helper is not reprojected with the drawn layers
-            g = g.to_crs(plan.crs)
+            g = gk.measure(g, plan.crs)
         for k, v in (item.get("where") or {}).items():
             if k not in g.columns:
                 return None
@@ -119,8 +119,7 @@ def _into_detail_window(plan, frame, ax: float, ay: float) -> tuple[float, float
     if not bb or len(bb) != 4:
         return ax, ay
     try:
-        from pyproj import Transformer
-        tr = Transformer.from_crs("EPSG:4326", plan.crs, always_xy=True)
+        tr = gk.transformer("EPSG:4326", plan.crs)
         xs, ys = tr.transform([bb[0], bb[2]], [bb[3], bb[1]])
         mx, my = frame.to_mm(np.array(xs), np.array(ys))
     except Exception:  # noqa: BLE001 - the snap never stops a callout

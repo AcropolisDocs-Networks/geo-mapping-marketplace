@@ -24,6 +24,7 @@ Pure geometry; nothing reads the network.
 from __future__ import annotations
 
 import numpy as np
+import geom as gk
 
 FOCUS_ROLES = ("choropleth", "grid")           # a classed fill that covers a region (a hexbin covers where the samples are, not a region)
 MASK_OPACITY = 0.6
@@ -34,6 +35,7 @@ LIFT_OFFSET_MM = (0.45, 0.6)
 LIFT_OPACITY = 0.18
 LIFT_REACH_MM = 2 * LIFT_SIGMA_MM            # how far the shadow fades out past the outline (about two sigma of the blur it stands for)
 LIFT_STEPS = 5
+MANY_PARTS = 500                             # a study area in more pieces than this is outlined piece by piece
 SIMPLIFY_MM = 0.15
 REACH_MM = 6.0                                # 2.3.0: the default reach round a point or line subject
 
@@ -81,9 +83,10 @@ def is_bare_box(plan) -> bool:
     return isinstance(blk, dict) and "bbox" in blk and not any(k in blk for k in ("place", "admin", "admin2", "file", "h3"))
 
 
-def study_area(plan, cfg: dict):
+def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
     """The study area in display coordinates, or None: the named layer, else the union of the choropleth and grid layers (auto), else (2.3.0,
-    mask: true) the primary point and line layers. A point or line subject is returned as its geometry; to_sheet_geom gives it its reach."""
+    mask: true) the primary point and line layers. A point or line subject is returned as its geometry; to_sheet_geom gives it its reach.
+    `unit_per_mm`: the sheet's scale, so a layer of thousands of islands is taken as the sheet shows it."""
     import shapely
     if cfg["mask"] is False:
         return None
@@ -96,10 +99,7 @@ def study_area(plan, cfg: dict):
         # 3.4.0 (#21): a map of a region is about the region: the mask is cut from it, not from the union of the data layer, so
         # the relief inside the region stays clear where the cells do not reach, and the region's own towns keep the inside ink
         try:
-            import geopandas as gpd
-            import shapely
-            # 5.22.0: densified to a degree first, so a box's edges follow the projection's curves (a skewed quadrilateral before)
-            g = gpd.GeoSeries([shapely.segmentize(reg.geometry, 1.0)], crs="EPSG:4326").to_crs(plan.crs).iloc[0]
+            g = gk.on_sheet(reg.geometry, plan.crs)
             if g is not None and not g.is_empty:
                 return g
         except Exception:  # noqa: BLE001 - the data layers stand in
@@ -107,7 +107,7 @@ def study_area(plan, cfg: dict):
     ls = _subject_layers(plan, cfg)
     geoms = []
     for l in ls:
-        vals = l.gdf.geometry.values
+        vals = (gk.to_scale(l.gdf, unit_per_mm) if l.kind == "polygon" else l.gdf).geometry.values
         hl = getattr(l, "highlight", None)
         if hl is not None and len(hl) == len(vals) and np.asarray(hl, dtype=bool).any():
             vals = vals[np.asarray(hl, dtype=bool)]           # the highlighted features are what the map is about
@@ -147,8 +147,16 @@ def to_sheet_geom(area, frame, reach_mm: float = REACH_MM):
         g = g.buffer(r * 1.5, quad_segs=8).buffer(-r * 0.5, quad_segs=8)          # rounded, with the gaps between close features filled
         rect = frame.rect
         g = shapely.clip_by_rect(g, rect.x0, rect.y0, rect.x1, rect.y1)
-    g = g.simplify(SIMPLIFY_MM, preserve_topology=True)
+    g = outline(g)
     return None if g.is_empty else g
+
+
+def outline(g):
+    """A shape in sheet millimetres simplified for a mask or a shadow; one in very many pieces part by part, without the pieces a shadow would hide."""
+    import shapely
+    if int(shapely.get_num_geometries(g)) <= MANY_PARTS:
+        return g.simplify(SIMPLIFY_MM, preserve_topology=True)
+    return gk.thin([g], SIMPLIFY_MM, LIFT_SIGMA_MM)[0][0]
 
 
 def _rings(g):
@@ -189,16 +197,17 @@ def lift_opacity_for(plan, land: str, shadow: str, area=None) -> tuple[float, st
     made lighter until it does; when even a faint one does not, it is left out. -> (opacity, a note or None).
 
     The shadow shows only round the study area's edge, so it is checked when that edge runs between the classes: a study area of more than
-    LIFT_CHECK_PARTS pieces (Gilbert's 3,426 dips, each with its shadow beside it). One region, or a few (a state and its islands), keeps it."""
+    LIFT_CHECK_PARTS pieces (Gilbert's 3,426 dips, each with its shadow beside it). One region, or a few (a state and its islands), keeps it,
+    but for the No data grey: in a lake or a bay between areas the shadow would read as an area without data."""
     import colorlib
-    if area is not None:
-        parts = len(getattr(area, "geoms", [area]))
-        if parts <= LIFT_CHECK_PARTS:
-            return LIFT_OPACITY, None
+    from display import symbols
+    many = area is None or len(getattr(area, "geoms", [area])) > LIFT_CHECK_PARTS
     cols = []
     for l in getattr(plan, "layers", []) or []:
-        if l.role in FOCUS_ROLES or (getattr(l, "cls", None) is not None and l.kind == "polygon"):
-            cols += [c for c in (getattr(l, "colors", None) or []) if isinstance(c, str) and c.startswith("#")]
+        if l.kind == "polygon" and (l.role in FOCUS_ROLES or getattr(l, "cls", None) is not None):
+            seen = symbols.marks(plan, l)
+            empty = symbols.classed(l) and bool((np.asarray(l.cls.assigned) < 0).any())
+            cols += [m.fill for ci, m in seen.items() if (empty if ci == -1 else many) and str(m.fill or "").startswith("#")]
     if not cols or not str(land).startswith("#") or not str(shadow).startswith("#"):
         return LIFT_OPACITY, None
     for op in (LIFT_OPACITY, 0.12, 0.08, 0.05):
@@ -217,7 +226,7 @@ def lift_markup(sheet_area, rect, color: str, opacity: float = LIFT_OPACITY) -> 
     import shapely
     from shapely import affinity
     dx, dy = LIFT_OFFSET_MM
-    base = affinity.translate(sheet_area, dx, dy).simplify(SIMPLIFY_MM)
+    base = outline(affinity.translate(sheet_area, dx, dy))
     if base.is_empty:
         return ""
     clip = shapely.box(rect.x0, rect.y0, rect.x1, rect.y1)

@@ -46,7 +46,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 ROLES = ("establish", "evidence", "turn", "so-what", "close")
 OUTPUTS = ("web", "video", "sheet", "slides", "carousel")
@@ -198,19 +200,8 @@ def lint(spec: dict) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------------------- resolving against the data
 def _wgs_box(plan, b) -> list[float]:
-    from pyproj import Transformer
-    tr = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
-    xs = [b[0], b[2], b[0], b[2], (b[0] + b[2]) / 2, (b[0] + b[2]) / 2, b[0], b[2]]
-    ys = [b[1], b[1], b[3], b[3], b[1], b[3], (b[1] + b[3]) / 2, (b[1] + b[3]) / 2]
-    lon, lat = tr.transform(xs, ys)
-    # 5.25.13 (run 20, issue 60-21): a box past the projection's edge came back as Infinity and the page's JSON did not parse (a blank map);
-    # points off the globe are left out and the box is held to the world
-    import math
-    pts = [(x, y) for x, y in zip(lon, lat) if math.isfinite(x) and math.isfinite(y)]
-    if not pts:
-        return [-180.0, -85.0, 180.0, 85.0]
-    return [round(max(-180.0, min(p[0] for p in pts)), 6), round(max(-85.0, min(p[1] for p in pts)), 6),
-            round(min(180.0, max(p[0] for p in pts)), 6), round(min(85.0, max(p[1] for p in pts)), 6)]
+    w = gk.Bounds.from_window(b, plan.crs) or gk.Bounds.world()
+    return [round(v, 6) for v in gk.held(w.plain(), 85.0)]
 
 
 def _padded(b, all_b, pad: float = VIEW_PAD) -> tuple:
@@ -268,7 +259,7 @@ def resolve(spec: dict, plan) -> tuple[list[dict], list[dict]]:
             hl_block = {k: v for k, v in hl.items() if k not in ("layer", "auto")}
         if hl_block is not None:
             try:
-                m, _what = mp.highlight_mask(hl_layer, hl_block)
+                m, _what = me.highlight_mask(hl_layer, hl_block)
                 if not m.any():
                     fs.append(finding("MAP-STORY-024", "WARN", f"{where}: its highlight matches no feature of '{hl_layer.id}'; the beat is drawn like the map",
                                       {"beat": b["n"], "suggest": "values the layer holds"}))
@@ -289,9 +280,9 @@ def resolve(spec: dict, plan) -> tuple[list[dict], list[dict]]:
             if sh["focus"] is not None and str(sh["focus"]) in by_id:
                 fl = by_id[str(sh["focus"])]
                 g = fl.gdf if not (hl_layer is fl and mask is not None) else fl.gdf[mask]
-                box = _padded(tuple(g.total_bounds), all_b)
+                box = _padded(gk.box_of(g), all_b)
             elif mask is not None:
-                box = _padded(tuple(hl_layer.gdf[mask].total_bounds), all_b)
+                box = _padded(gk.box_of(hl_layer.gdf[mask]), all_b)
             else:
                 box = _padded(tuple(all_b), all_b, pad=0.04)
             bbox = _wgs_box(plan, box)
@@ -469,8 +460,7 @@ def timeline(resolved: list[dict], *, size=(1280, 720), fly_s: float = FLY_S, en
         else:
             b = r["bbox"]
             # 5.21.3 (run day 7, item 20): a whole-world beat's padded frame is held to the globe before the camera is placed on it
-            b = [max(-180.0, min(180.0, b[0])), max(-85.0, min(85.0, b[1])), max(-180.0, min(180.0, b[2])), max(-85.0, min(85.0, b[3]))] \
-                if all(isinstance(x, (int, float)) for x in b) else b
+            b = list(gk.held(b, 85.0)) if all(isinstance(x, (int, float)) for x in b) else b
             # 5.20.0 (run day 2, item 5): a keyframe's zoom is in the page's terms (MapLibre's plus one); zoom_for_bbox gives MapLibre's, so
             # the first beat framed twice the region (the state small in the middle). The box goes with it, so the flythrough fits it again
             # at the video's own size
@@ -865,6 +855,7 @@ def main(argv=None) -> int:
     ap.add_argument("--digest", action="store_true", help="5.24.0: print each output in at most 25 lines, the last one `result file: <path>` "
                                                           "of the last output built, in place of the whole report (story.json and the records keep it)")
     a = ap.parse_args(argv)
+    budget.arm("story", a.spec)
     import map_plan as mp
     try:
         if a.op == "plan":

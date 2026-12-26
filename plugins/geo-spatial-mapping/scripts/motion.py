@@ -35,6 +35,7 @@ Colours come from the layer as the map draws it: its classes (values) or its lin
 from __future__ import annotations
 
 import numpy as np
+import geom as gk
 
 SS = 2                       # drawn at twice the size and reduced, so edges are smooth
 
@@ -282,7 +283,6 @@ class Flow:
     def __init__(self, layer, cfg: dict, plan, to_px, size, tokens: dict, ppm: float, other_layers: dict | None = None):
         import geopandas as gpd
         import network_measure as nm
-        from pyproj import Transformer
         gdf = layer.gdf
         self.cfg, self.size, self.ppm = cfg, size, ppm
         crs_disp = gdf.crs
@@ -291,7 +291,7 @@ class Flow:
                 raise MotionError(f"flow: layer '{cfg['layer']}' has no column '{cfg['measure_field']}'")
             parts = []
             m0 = np.asarray(gdf[cfg["measure_field"]], dtype=float)
-            g_m = gdf.to_crs(gdf.estimate_utm_crs())
+            g_m = gk.measure(gdf, gdf.estimate_utm_crs())
             for i, (g, gm) in enumerate(zip(gdf.geometry, g_m.geometry)):
                 for p, pm in zip(getattr(g, "geoms", [g]), getattr(gm, "geoms", [gm])):
                     c, cm = np.asarray(p.coords)[:, :2], np.asarray(pm.coords)[:, :2]
@@ -302,20 +302,20 @@ class Flow:
         else:
             src = cfg["from"]
             metric = gdf.estimate_utm_crs() if (gdf.crs is None or gdf.crs.is_geographic) else gdf.crs
-            lines = gdf.to_crs(metric)
+            lines = gk.measure(gdf, metric)
             if isinstance(src, str):
                 other = (other_layers or {}).get(src)
                 if other is None:
                     raise MotionError(f"flow.from names '{src}', which is not a layer of the map")
-                pts = [(g.x, g.y) for g in other.gdf.to_crs(metric).geometry.representative_point()]
+                pts = [(g.x, g.y) for g in gk.measure(other.gdf, metric).geometry.representative_point()]
             else:
-                p = gpd.GeoSeries.from_xy([float(src[0])], [float(src[1])], crs="EPSG:4326").to_crs(metric)
+                p = gk.measure(gpd.GeoSeries.from_xy([float(src[0])], [float(src[1])], crs="EPSG:4326"), metric)
                 pts = [(p.iloc[0].x, p.iloc[0].y)]
             try:
                 res = nm.measure(lines.geometry.values, pts, snap_m=cfg["snap_m"], densify_m=cfg["densify_m"], gap_m=cfg["gap_m"])
             except nm.NetworkError as ex:
                 raise MotionError(f"flow: {ex}") from None
-            back = Transformer.from_crs(metric, crs_disp, always_xy=True)
+            back = gk.transformer(metric, crs_disp)
             parts = []
             for i, c, d in res["parts"]:
                 x, y = back.transform(c[:, 0], c[:, 1])
@@ -418,7 +418,6 @@ class Flow:
                 vs += [col[i]] * int(ok.sum())
         elif raster:
             import rasterio
-            from pyproj import Transformer
             allp = np.concatenate([np.c_[c[np.isfinite(d)], d[np.isfinite(d)]] for _i, c, d in self.parts_xy]) if self.parts_xy else np.zeros((0, 3))
             if not len(allp):
                 raise MotionError("chart: the flow has no measured line to sample")
@@ -429,7 +428,7 @@ class Flow:
                 crs_from = getattr(self, "crs_display", None)
                 import water_ops as _wo
                 if crs_from is not None and src.crs is not None and not _wo._same_crs(src.crs, crs_from):
-                    xs, ys = Transformer.from_crs(crs_from, src.crs, always_xy=True).transform(xs, ys)
+                    xs, ys = gk.transformer(crs_from, src.crs).transform(xs, ys)
                 vals = np.array([v[0] for v in src.sample(zip(xs, ys))], dtype=float)
                 if src.nodata is not None:
                     vals[vals == src.nodata] = np.nan

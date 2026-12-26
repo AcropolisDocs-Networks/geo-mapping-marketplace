@@ -45,13 +45,18 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 import timeline as tlm  # noqa: E402
+import geom as gk  # noqa: E402
+import video_key  # noqa: E402
+from display import symbols  # noqa: E402
 
 POP_S = 0.35                 # seconds an event takes to grow in
 RIPPLE_S = 1.6               # seconds a highlighted event's rings take to spread and fade
 RIPPLE_RINGS = 2
 SS = 2                       # supersampling of the overlay
 DRAFT = {"fps": 12.5, "scale": 0.5}
+EVENT_LOOK = ("color", "mm", "rank", "strength")       # what display.symbols.each_point says of an event
 RESUME_FILE = "resume.json"  # 5.22.0: beside the frames, what they were drawn from (resume_key)
 ENCODE_S_PER_FRAME = 0.02    # a generous guess of the encode's time per frame, so a budgeted run leaves the encode to the next call
 
@@ -232,6 +237,7 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
     are more values for the counter's text ({period}). 5.20.0: `names` (names_layer) are drawn again over the dots, where there are dots."""
     from PIL import Image, ImageChops, ImageDraw
     w, h = base.size
+    events = sorted(events, key=lambda e: (e["hl"], e.get("rank", 0)))       # the sheet's order; events of one symbol stay in the order of time
     over = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(over)
     pop_n, rip_n = max(1, round(POP_S * fps)), max(1, round(RIPPLE_S * fps))
@@ -255,7 +261,7 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
             for j in range(RIPPLE_RINGS):
                 f = age / rip_n - j * 0.25
                 if 0 <= f <= 1:
-                    rr = r_px * SS * (1.5 + 5.0 * f)
+                    rr = max(e.get("r", r_px), r_px) * SS * (1.5 + 5.0 * f)
                     alpha = int(220 * (1 - f) * fade)
                     d.ellipse([x - rr, y - rr, x + rr, y + rr], outline=(*col, alpha), width=max(1, round(SS * 1.6)))
         scale = _ease_pop(age / pop_n) if age < pop_n else 1.0
@@ -263,12 +269,12 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
             import chart_symbols                   # 5.23.0 (map-types spec T2): the chart grows from nothing over its pop, as its total
             chart_symbols.draw_pil(d, e["chart"], x, y, ppm_ss, min(1.0, max(0.0, scale)), alpha=int(235 * fade))
             continue
-        rr = r_px * SS * (1.4 if e["hl"] else 1.0) * scale
+        rr = e.get("r", r_px) * SS * (1.4 if e["hl"] else 1.0) * scale
         if rr > 0 and glow:                              # 5.23.0 (map-types spec T4): the map's glow, as soft rings under the dot
             import glow as glow_mod
             glow_mod.draw_video_glow(d, x, y, rr, col, glow, fade * scale, SS)
         if rr > 0:
-            d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(*col, int(235 * fade)), outline=(*colours["edge"], int(255 * fade)),
+            d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(*col, int(255 * e.get("strength", 1.0) * fade)), outline=(*colours["edge"], int(255 * fade)),
                       width=max(1, round(SS * 0.6)))
     im = base.copy().convert("RGBA")
     import motion
@@ -473,10 +479,9 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
             if lp is None or lp.kind != "point":
                 raise EventsError(f"layer '{layer}' must be a point layer that the map draws")
             events_gdf, layer_colour = lp.gdf.copy(), lp.fill
-            # 5.21.7 (run day 8): a classed layer keeps its class colours on the video (one colour per event, the map's own)
-            asg = getattr(lp.cls, "assigned", None) if lp.cls is not None else None
-            if asg is not None and lp.colors and len(asg) == len(events_gdf):
-                events_gdf["_gm_colour"] = [lp.colors[int(a)] if 0 <= int(a) < len(lp.colors) else None for a in asg]
+            # each event as the sheet and its key draw it: its class's colour, its size and its place in the drawing order
+            look = symbols.each_point(plan, lp)
+            events_gdf = events_gdf.assign(**{f"_gm_{k_}": look[k_] for k_ in EVENT_LOOK})
             if highlight:                                 # 5.21.7: the highlight's colour is keyed in the legend, a row of its own
                 tk_ = plan.tokens
                 lg_ = lay.setdefault("legend", {})
@@ -602,8 +607,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     also = tuple(dict.fromkeys(([feats["layer"]] if feats else []) + ([vcfg["layer"]] if vcfg else []) + ([fcfg["layer"]] if fcfg else [])))
     heat_note = None
     if trail == "settle" or periods:
-        km = f" over about {float(bandwidth) / 1000:,.3g} km ({float(bandwidth) / 1609.344:,.2g} miles)" if bandwidth else ""
-        heat_note = f"The shading is a density surface, smoothed{km} from the points; it is not a value for each area."
+        km = f" {video_key.smoothed_words(bandwidth)}." if bandwidth else ""
+        heat_note = f"The shading is a density surface made from the points; it is not a value for each area.{km}"
     base, report, plan, gdf, layer_colour, dpi, extra = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg,
                                                                    highlight=highlight, by_period=bool(periods), heat_note=heat_note)
     n = int(frames or max(2, round(duration * fps)))
@@ -656,7 +661,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                                                   "end the clock with the last event's time at the video's last second"})
         xs, ys = gdf.geometry.x.to_numpy(), gdf.geometry.y.to_numpy()
         pv = gdf[periods].tolist() if periods else [None] * len(gdf)
-        ec = gdf["_gm_colour"].tolist() if "_gm_colour" in gdf.columns else [None] * len(gdf)
+        ec, mm_, rank_, strength_ = (gdf[f"_gm_{c}"].tolist() for c in EVENT_LOOK)
         import chart_symbols                       # 5.23.0 (map-types spec T2): a charts layer's events grow as their charts
         charts_ = chart_symbols.video_parts(plan, layer, len(gdf))
         for i in range(len(gdf)):
@@ -667,7 +672,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                 clipped += 1
                 continue
             events.append({"px": px_, "row": i, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
-                           "period": pv[i], "colour": _rgb(ec[i]) if ec[i] else None, **({"chart": charts_[i]} if charts_ else {})})
+                           "period": pv[i], "colour": _rgb(ec[i]) if str(ec[i] or "").startswith("#") else None, "rank": rank_[i], "strength": strength_[i],
+                           "r": max(limits.get("video_dot_radius_min_px"), mm_[i] * ppm / 2), **({"chart": charts_[i]} if charts_ else {})})
     else:
         tf, counter = None, None
     events.sort(key=lambda e: (e["frame"], e["hl"]))                    # highlighted events are drawn over the others of their frame
@@ -694,7 +700,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         import reveal as rvm
         try:
             rv = rvm.Reveal(extra[rv_cfg["layer"]].gdf, rv_cfg, tl.get("clock"), lambda x_, y_: to_px(x_, y_, win, ppm), base.size, plan.tokens,
-                            lambda ref: _token(plan.tokens, ref))
+                            lambda ref: _token(plan.tokens, ref), dots=symbols.each_point(plan, extra[rv_cfg["layer"]]), ppm=ppm)
         except (rvm.RevealError, tlm.TimelineError) as ex:
             raise EventsError(str(ex)) from None
         for c in tl.get("counters") or []:            # `source: reveal` counters count the features on the map (or one class's) at each moment
@@ -756,6 +762,16 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     chart_avoid = frame_avoid(report, ppm, base.size, tl)
     if counter and (events or heat):                       # 5.25.17 (run 24, item 72): the running count at the lower left, which the panel covered
         chart_avoid.append([at[0], at[1] - font.size * 0.3, at[0] + font.size * 0.62 * 26, at[1] + font.size * 1.5])
+    heat_key, heat_key_at = None, (0, 0)
+    if heat and not (chart and chart.get("key") and chart.get("kind") != "profile"):       # a chart carries the surface's key; without one it has its own
+        key_rows = heat_key_rows(heat, plan, win, ppm, layer)
+        heat_key = video_key.panel(key_rows, t, base.size[1], face=str(fl.face_ttf(style_, "label", 400)), face_bold=font_tl, room_px=base.size)
+        taken = chart_avoid + ([list(ha.paint_chart(base, 0.0, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=None, frame=frame_px)[1])] if chart else [])
+        heat_key_at = ha.place_panel(base.size, heat_key.width, heat_key.height, taken, frame=frame_px, busy=chart["_busy"] if chart and chart.get("_busy") else
+                                     ha.busy_heat(heat.get("grids") or [heat["field"].grid(np.ones(len(events), bool))], base.size, heat["field"].peak))
+        heat["key"] = {"rect_px": [*heat_key_at, heat_key_at[0] + heat_key.width, heat_key_at[1] + heat_key.height], "rows": key_rows}
+        avoid.append(heat["key"]["rect_px"])
+        chart_avoid = chart_avoid + [heat["key"]["rect_px"]]
     if tl["story"] and mo and mo.get("flow") is not None:
         tl["story_course"] = mo["flow"].boxes_px(base.size[1] * FLOW_CLEAR)
     if chart and mo and mo.get("flow") is not None:        # 5.25.16 (run 23, item 69): the profile's panel hid the section where it crossed the trench
@@ -775,6 +791,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         probe_rect = None
         if chart:
             _im, probe_rect = ha.paint_chart(base, 0.0, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=None, frame=frame_px)
+        if heat_key is not None:
+            boxes.append(heat["key"]["rect_px"])
         for b_ in tl["story"]:
             _im, pl_ = tlm.paint(base, (b_["start"] + min(b_["end"] if b_["end"] is not None else n / fps, n / fps)) / 2, tl, t, font_path=font_tl, logo=None, bottom_px=bottom_px,
                                  top_px=round(win["rect_mm"][1] * ppm), avoid=avoid + ([probe_rect] if probe_rect else []), frame_px=frame_px)
@@ -792,7 +810,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     # the same map, events and options are kept and only the missing ones are drawn
     key = resume_key(base, small_base, events, {"n": n, "fps": fps, "intro_f": intro_f, "counter": counter, "highlight": highlight, "trail": trail,
                                                 "periods": periods, "bandwidth": bandwidth, "fade": fade, "date_format": date_format, "size": size,
-                                                "quality": quality, "poster": poster}, timeline)
+                                                "quality": quality, "poster": poster, "heat_key": heat and heat.get("key")}, timeline)
     rec = resume_record(fdir, key, n)
     outside_seen: dict = dict(rec.get("outside_seen") or {})
     kept = 0
@@ -820,8 +838,10 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         im = draw_frame(b, shown, k, fps, r_px=r_px, colours=colours, counter=counter, font=font, date_text=date_text, at=at,
                         flash_n=heat and heat.get("flash_n"), fields=fields, names=names_top, ppm=ppm, glow=glow_v)
         if chart:
-            im, chart_rect = ha.paint_chart(im, tk, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=heat["field"].ramp if heat else None,
+            im, chart_rect = ha.paint_chart(im, tk, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=heat["field"].key_colours(t["land"]) if heat else None,
                                             frame=frame_px)
+        if heat_key is not None:
+            im = video_key.lay(im, heat_key, heat_key_at)
         if tl["story"] or tl["counters"]:
             im, _pl = tlm.paint(im, tk, tl, t, font_path=font_tl, logo=None, bottom_px=bottom_px, top_px=round(win["rect_mm"][1] * ppm),
                                 avoid=avoid + ([chart_rect] if chart_rect else []) + ([mo["panel"]] if mo and mo.get("panel") else []),
@@ -870,7 +890,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
            "intro_s": intro_f / fps, "time_field": tf, "files": [], "findings": findings, "frames_dir": str(fdir),
            "pieces": len(pieces.ids) if pieces else 0, "trail": trail,
            "reveal": ({"layer": rv_cfg["layer"], "features": rv.n, "drawn": rv.drawn, "end": rv.counts((n - 1) / fps)} if rv is not None else None),
-           "heat": {k_: v for k_, v in (heat or {}).items() if k_ in ("scale_peak", "sigma_px", "masked", "bandwidth_m", "periods")} or None,
+           "heat": {k_: v for k_, v in (heat or {}).items() if k_ in ("scale_peak", "sigma_px", "masked", "bandwidth_m", "periods", "key")} or None,
            "chart": chart_rect, "legend_reduced": ({"after_s": tl["legend"]["at"], "scale": tl["legend"]["scale"], "rect_px": small_key}
                                                     if small_base is not None else None), "motion": ({"notes": mo["notes"], "top": mo["top"] is not None, "overflow": mo.get("overflow")} if mo else None),
            "notes": [f"{len(events):,} events over {n / fps:.1f} s; the map built once at {size} ({base.size[0]} x {base.size[1]} px)"]
@@ -1204,16 +1224,23 @@ def _heat_setup(ha, plan, gdf, events, win, ppm, size, tokens, *, trail, periods
         raise EventsError(f"heat: {ex}") from None
 
 
+def heat_key_rows(heat: dict, plan, win: dict, ppm: float, layer: str) -> list[dict]:
+    """The rows of the key a density surface is drawn with when no chart panel carries it."""
+    import legend as lg
+    ly = next((x for x in plan.spec.get("layers") or [] if x.get("id") == layer), {"id": layer})
+    return video_key.density_rows(lg._layer_title(ly), heat["field"].key_colours(plan.tokens["land"]), heat_key_ends(heat, plan, win, ppm), heat["bandwidth_m"])
+
+
 def heat_key_ends(heat: dict, plan, win: dict, ppm: float) -> tuple[str, str] | None:
     """5.25.17 (run 24, item 72): the heat key's two ends as numbers ("0", "12 per 1,000 sq mi") in place of Fewer and More: the peak of the
     smoothed count over the ground area of one grid cell, measured on the ellipsoid at the map's centre. None when it cannot be measured."""
     try:
         import heat_anim as ha
-        from pyproj import Geod, Transformer
+        from pyproj import Geod
         ex, rc = win["extent"], win["rect_mm"]
         u = (ex[2] - ex[0]) / ((rc[2] - rc[0]) * ppm) * ha.CELL_PX
         cx, cy, k = (ex[0] + ex[2]) / 2, (ex[1] + ex[3]) / 2, 5
-        t = Transformer.from_crs(plan.crs, "EPSG:4326", always_xy=True)
+        t = gk.transformer(plan.crs, "EPSG:4326")
         xs, ys = t.transform([cx - k * u, cx + k * u, cx + k * u, cx - k * u], [cy - k * u, cy - k * u, cy + k * u, cy + k * u])
         km2 = abs(Geod(ellps="WGS84").polygon_area_perimeter(xs, ys)[0]) / 1e6 / (2 * k) ** 2
         import scalebar

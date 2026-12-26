@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
+import functools
 import hashlib
 import json
 import os
@@ -40,6 +41,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 API = "https://api.census.gov/data"
@@ -64,26 +66,28 @@ LEVEL_ALIASES = {"block-group": "block group", "bg": "block group", "cousub": "c
                  "school-district": "school district (unified)", "school district": "school district (unified)",
                  "public use microdata area": "puma", "zip code tabulation area": "zcta", "zip": "zcta",
                  "metropolitan statistical area/micropolitan statistical area": "cbsa"}
-# 5.25.16 (run 23, item 67): the measures a map asks the any-table entry for in plain words, with the detailed table that answers each
-_OLDER = "+".join(f"B01001_{i:03d}E" for i in (*range(20, 26), *range(44, 50)))
-_YOUNG = "+".join(f"B01001_{i:03d}E" for i in (*range(3, 7), *range(27, 31)))
-MEASURES = (
-    (("median age",), {"variables": ["B01002_001E"], "field": "B01002_001E", "label": "Median Age", "unit": "years"}),
-    (("65 and over", "aged 65", "older people", "older residents", "seniors", "elderly"),
-     {"variables": ["B01001_001E", *_OLDER.split("+")], "derive": {"older_pct": f"({_OLDER})/B01001_001E*100"}, "field": "older_pct",
-      "label": "People Aged 65 and Over", "unit": "%"}),
-    (("under 18", "children"),
-     {"variables": ["B01001_001E", *_YOUNG.split("+")], "derive": {"under18_pct": f"({_YOUNG})/B01001_001E*100"}, "field": "under18_pct",
-      "label": "People Under 18", "unit": "%"}),
-    (("poverty",), {"variables": ["B17001_001E", "B17001_002E"], "derive": {"poverty_pct": "B17001_002E/B17001_001E*100"}, "field": "poverty_pct",
-                    "label": "People Below the Poverty Line", "unit": "%"}),
-)
+
+
+@functools.lru_cache(maxsize=1)
+def _measures() -> list[dict]:
+    """The measures a map asks a detailed table for in plain words (data/census-measures.yaml), each sum of columns written out."""
+    rows = gc.load_yaml(Path(__file__).resolve().parent.parent / "data" / "census-measures.yaml")["measures"]
+    for r in rows:
+        sums = {k: "+".join(f"{r['table']}_{int(i):03d}E" for i in v) for k, v in (r.pop("sums", None) or {}).items()}
+        table = r.pop("table")
+        r["derive"] = {k: re.sub(r"\bc(\d{3})\b", rf"{table}_\1E", v.format(**{n: f"({x})" for n, x in sums.items()})) for k, v in (r.get("derive") or {}).items()}
+        r["variables"] = [f"{table}_{v}E" for v in r["variables"]] + [v for x in sums.values() for v in x.split("+")]
+        if not r["derive"]:
+            del r["derive"]
+            r["field"] = r["variables"][0]
+    return rows
 
 
 def measure_named(words: str | None) -> dict | None:
-    """The measure a need's words name (MEASURES), or None."""
-    w = f" {' '.join(re.findall(r'[a-z0-9]+', str(words or '').lower()))} "
-    return next((dict(m) for keys, m in MEASURES if any(f" {k} " in w for k in keys)), None)
+    """The measure a need's words name, or None."""
+    from resolve_text import words as stems
+    said = " " + " ".join(stems(words or "")) + " "
+    return next(({k: v for k, v in r.items() if k != "words"} for r in _measures() if any(f" {' '.join(stems(w))} " in said for w in r["words"])), None)
 
 
 NATIONAL_LEVELS = ("zcta", "cbsa")             # the API answers these for the whole country only; a state is not a part of them
@@ -160,9 +164,11 @@ def variables(dataset: str, year: int, group: str, *, http=None, store=None, ref
     check_args(dataset, year)
     if not GROUP.match(str(group)):
         raise QueryError(f"group '{group}' is not an ACS table id such as B28002", "MAP-ACS-001")
-    cp = cache_dir() / f"{year}-{dataset.replace('/', '_')}-{group}.json"
-    if cp.is_file() and not refresh:
-        return json.loads(cp.read_text(encoding="utf-8"))
+    name = f"{year}-{dataset.replace('/', '_')}-{group}.json"
+    cp = cache_dir() / name
+    kept = None if refresh else gc.find_cached("cache", "census", name)
+    if kept:
+        return json.loads(kept.read_text(encoding="utf-8"))
     url = f"{API}/{int(year)}/{dataset}/groups/{group}.json"
     import ogc_http as oh
     h = _http(http)
@@ -439,6 +445,7 @@ def choose_route(route: str, store=None) -> tuple[str, str]:
     return ("api", "a census key is registered") if ok else ("summary-file", "no census key is registered, so the keyless Summary File")
 
 
+@fetch_result.door
 def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract", within=None, moe=False, route="auto", derive=None,
           refresh=False, store=None, http=None) -> dict:
     """The table cached as Parquet with a GEOID column (and derived measures with their MOE and CV), a record beside it. -> summary, never rows."""
@@ -449,23 +456,15 @@ def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract"
     if level in NATIONAL_LEVELS and within:
         fs.append(finding("MAP-ACS-001", "INFO", f"{level} tables come for the whole country; '{within}' was not applied (clip the joined areas to the state)"))
         within = None
+    kept = None if refresh else kept_table(dataset, year, group=group, names=variables_, level=level, within=within, moe=moe or bool(derive), derive=derive)
+    if kept:                                                  # before anything is planned: the plan asks the service what the group holds
+        rec = kept[1]
+        return {"ok": True, "path": str(kept[0]), "record": str(kept[0].with_suffix(".json")), "cached": True, "rows": rec["rows"], "columns": rec["columns"],
+                "route": rec.get("route"), "findings": rec.get("findings", fs)}
     p = plan(dataset, year, group=group, variables_=variables_, level=level, within=within, moe=moe or bool(derive), route=route, derive=derive, store=store, http=http)
     names = p["variables"]
     fs.append(finding("MAP-ACS-005", "INFO", f"route: {p['route']} ({p['why']})"))
-
-    def kept(by: str) -> Path:
-        key = hashlib.sha256(json.dumps([dataset, year, names, level, within, by, derive], sort_keys=True).encode()).hexdigest()[:16]
-        return cache_dir() / (f"acs-{year}-{(group or names[0].split('_')[0])}-{re.sub(r'[^a-z]+', '-', level).strip('-')}-"
-                              f"{(within or 'us').replace(':', '')}-{key}.parquet")
-    out = kept(p["route"])
-    if not out.is_file() and route == "auto" and not refresh:
-        # 5.25.16 (run 23, item 67): the same table read by the other route (with a key on one computer, without one here) is the same table
-        other = kept("summary-file" if p["route"] == "api" else "api")
-        out = other if other.is_file() else out
-    if out.is_file() and not refresh:
-        rec = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
-        return {"ok": True, "path": str(out), "record": str(out.with_suffix(".json")), "cached": True, "rows": rec["rows"], "columns": rec["columns"],
-                "route": rec.get("route") or p["route"], "findings": rec.get("findings", fs)}
+    out = cache_dir() / kept_name(dataset, year, names, group=group, level=level, within=within, route=p["route"], derive=derive)
     if p["route"] == "api":
         df, calls, auth_rec = via_api(dataset, year, names, level, within, http=http, store=store, fs=fs)
     else:
@@ -509,6 +508,36 @@ def fetch(dataset: str, year: int, *, group=None, variables_=None, level="tract"
             "route": p["route"], "findings": fs, "join": "a table without geometry: join it to a boundary layer on GEOID"}
 
 
+def kept_name(dataset: str, year: int, names: list, *, group, level: str, within: str | None, route: str, derive: dict | None) -> str:
+    """The cache file of a table: its year, group, level and place in words, and the whole request in its key."""
+    key = hashlib.sha256(json.dumps([dataset, year, names, level, within, route, derive], sort_keys=True).encode()).hexdigest()[:16]
+    return (f"acs-{year}-{(group or names[0].split('_')[0])}-{re.sub(r'[^a-z]+', '-', level).strip('-')}-"
+            f"{(within or 'us').replace(':', '')}-{key}.parquet")
+
+
+def kept_table(dataset: str, year: int, *, group, names, level: str, within: str | None, moe: bool, derive: dict | None) -> tuple[Path, dict] | None:
+    """(file, record) of a table read before that holds what is asked, whichever route read it (with a key on one computer, without one here) and
+    whichever folder it is kept in (the job's, the project's, the person's home); None when there is none. Decided from the records alone."""
+    want = {n.strip() for n in names or [] if n.strip()}
+    want |= {n[:-1] + "M" for n in want if n.endswith("E")} if moe else set()
+    pat = f"acs-{int(year)}-*-{re.sub(r'[^a-z]+', '-', level).strip('-')}-{(within or 'us').replace(':', '')}-*.json"
+    best = None
+    for root in gc.cache_roots():
+        for rp in (root / "cache" / "census").glob(pat):
+            try:
+                rec = json.loads(rp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            have = set(rec.get("variables") or [])
+            if (rec.get("dataset") != dataset or rec.get("level") != level or (rec.get("in") or None) != within or (rec.get("derive") or {}) != (derive or {})
+                    or not rp.with_suffix(".parquet").is_file() or not (want <= have if want else rec.get("group") == group)
+                    or moe and not any(v.endswith("M") for v in have)):
+                continue
+            if best is None or str(rec.get("retrieved_at") or "") > str(best[1].get("retrieved_at") or ""):
+                best = rp.with_suffix(".parquet"), rec
+    return best
+
+
 def from_library(entry_: dict, params: dict, *, refresh=False, store=None, http=None) -> dict:
     """A curated entry (ref.statistic.us.acs5.broadband and the rest) fetched with its own group and the caller's params {level, state | in, year,
     route, moe, derive}: the route `ref_fetch` and a MapSpec join use."""
@@ -521,27 +550,19 @@ def from_library(entry_: dict, params: dict, *, refresh=False, store=None, http=
                  within=within, moe=bool(q.get("moe", True)), route=q.get("route", "auto"), derive=q.get("derive"), refresh=refresh, store=store, http=http)
 
 
-STATES = {"AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06", "CO": "08", "CT": "09", "DE": "10", "DC": "11", "FL": "12", "GA": "13", "HI": "15",
-          "ID": "16", "IL": "17", "IN": "18", "IA": "19", "KS": "20", "KY": "21", "LA": "22", "ME": "23", "MD": "24", "MA": "25", "MI": "26", "MN": "27",
-          "MS": "28", "MO": "29", "MT": "30", "NE": "31", "NV": "32", "NH": "33", "NJ": "34", "NM": "35", "NY": "36", "NC": "37", "ND": "38", "OH": "39",
-          "OK": "40", "OR": "41", "PA": "42", "RI": "44", "SC": "45", "SD": "46", "TN": "47", "TX": "48", "UT": "49", "VT": "50", "VA": "51", "WA": "53",
-          "WV": "54", "WI": "55", "WY": "56", "PR": "72"}
-
-
-STATE_NAMES = dict(zip(STATES, ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "District of Columbia",
-                                 "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
-                                 "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
-                                 "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
-                                 "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia",
-                                 "Washington", "West Virginia", "Wisconsin", "Wyoming", "Puerto Rico"], strict=True))
+def states() -> dict[str, str]:
+    """The FIPS code of each state by its two letters, from the country's profile."""
+    import country_profile
+    land = country_profile.land_of("census_query")
+    return {**{area.split("-")[1]: code for area, code in country_profile.profile(land)["split"]["codes"].items()}, **country_profile.territories(land)}
 
 
 def fips(state) -> str:
     s = str(state).strip().upper()
     if re.fullmatch(r"\d{2}", s):
         return s
-    if s in STATES:
-        return STATES[s]
+    if s in states():
+        return states()[s]
     raise QueryError(f"state '{state}' is not a two-letter code or a FIPS code", "MAP-ACS-001")
 
 

@@ -25,6 +25,7 @@ import crs_engine as ce  # noqa: E402
 import data_lint as dl  # noqa: E402
 import geo_io  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 THUMB_MAX_FEATURES = 20_000
 SAMPLE_VALUES = 3
@@ -60,7 +61,7 @@ def inspect_raster(path, thumbnail=None) -> dict:
     Optimized GeoTIFF. The skill said it answers what is in a geodata file, and a GeoTIFF was refused."""
     import numpy as np
     import raster_io as rio
-    from pyproj import CRS, Transformer
+    from pyproj import CRS
     p = Path(path)
     try:
         info = rio.open_info(p)
@@ -92,7 +93,7 @@ def inspect_raster(path, thumbnail=None) -> dict:
         c = CRS.from_user_input(info["crs"])
         crs["name"], crs["units"] = c.name, (c.axis_info[0].unit_name if c.axis_info else None)
         try:
-            rep["bbox_wgs84"] = [float(v) for v in Transformer.from_crs(c, 4326, always_xy=True).transform_bounds(*info["bounds"], densify_pts=41)]
+            rep["bbox_wgs84"] = [float(v) for v in gk.transformer(c, 4326).transform_bounds(*info["bounds"], densify_pts=41)]
         except Exception as e:  # noqa: BLE001 - a raster past its projection's edge has no box in degrees
             rep["bbox_wgs84_note"] = str(e)[:100]
     else:
@@ -131,10 +132,10 @@ def inspect(path, layer=None, crs_assume=None, thumbnail=None, **read_kw) -> dic
         "crs": ce.describe(g) | {"assumed": r.crs_assumed},
         "attributes": _schema(g),
     }
-    if len(g) and not any(map(lambda v: v != v, g.total_bounds)):
-        rep["bbox_native"] = [float(v) for v in g.total_bounds]
+    if gk.box_of(g):
+        rep["bbox_native"] = list(gk.box_of(g))
         if g.crs is not None and not g.crs.equals("EPSG:4326"):
-            rep["bbox_wgs84"] = [float(v) for v in g.to_crs("EPSG:4326").total_bounds]
+            rep["bbox_wgs84"] = list(gk.box_of(gk.measure(g, "EPSG:4326")) or ())
         elif g.crs is not None:
             rep["bbox_wgs84"] = rep["bbox_native"]
     findings = dl.lint_data(g, assumed=r.crs_assumed) + row_checks(g)
@@ -206,7 +207,7 @@ def make_thumbnail(gdf, out) -> str | None:
         g = g.sample(THUMB_MAX_FEATURES, random_state=0)
     if g.crs is not None and not g.crs.is_projected:
         try:
-            g = g.to_crs(ce.choose_display(g, "reference")["crs"])
+            g = gk.measure(g, ce.choose_display(g, "reference")["crs"])
         except Exception:
             pass
     fig, ax = plt.subplots(figsize=(6.4, 4.0), dpi=100)

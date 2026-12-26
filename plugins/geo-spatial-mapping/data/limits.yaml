@@ -13,7 +13,8 @@
 # holds its own number: listed until it reads the file; `check --strict` fails while one differs).
 #
 #   says        what the limit is, in a sentence a person can read
-#   unit        pt | px | ratio (a contrast ratio, n:1) | delta_e (CIELAB) | delta_l (CIELAB lightness) | percent
+#   unit        pt | px | mm (on the sheet) | deg (degrees of longitude or latitude) | km | km2 | ratio (a contrast ratio, n:1; pixels to a unit) |
+#               share (0 to 1) | times | count | people | year | delta_e (CIELAB) | delta_l (CIELAB lightness) | percent
 #   value       the limit in every medium, or
 #   by_medium   the limit for each medium: print (a sheet at a print template), slide, social, web (a page), video (a frame)
 #   side        min: a measurement under it is flagged; max: one over it
@@ -128,7 +129,7 @@ limits:
     side: min
     value: 10.0
     rule: MAP-STORY-004
-    read_by: [story_lint.KEY_DELTA_E, map_plan.CLASS_TWIN_DE]
+    read_by: [story_lint.KEY_DELTA_E]
 
   layers_delta_e_min:
     says: Two data layers of one map, under the worst colour-vision type.
@@ -206,3 +207,1029 @@ limits:
     value: 60
     rule: MAP-WEB-039
     read_by: [web_layout_check.PHONE_MAP_SHARE_MIN_PCT]
+
+  # ---------------------------------------------------------------------------------------------------------------- the marks and their swatches
+  page_px_per_mm:
+    says: CSS pixels to a millimetre of the sheet, by which a print width becomes a page width.
+    unit: ratio
+    side: min
+    value: 3.78
+
+  page_px_per_pt:
+    says: CSS pixels to a point, by which a symbol size of the MapSpec becomes a page size.
+    unit: ratio
+    side: min
+    value: 1.333
+
+  page_point_strength_max:
+    says: The strongest fill of a page's points, so that points that overlap at a far zoom show through.
+    unit: share
+    side: max
+    value: 0.85
+
+  page_line_min_px:
+    says: The thinnest line, area edge or point casing a page draws.
+    unit: px
+    side: min
+    value: 0.5
+
+  page_radius_min_px:
+    says: The smallest radius of a data point on a page when the MapSpec gives no size, so a finger can find it.
+    unit: px
+    side: min
+    value: 4.5
+
+  page_radius_min_px_asked:
+    says: The smallest radius of a point whose size the MapSpec gives; under this a dot is not on the screen.
+    unit: px
+    side: min
+    value: 0.75
+
+  page_pointer_min_px:
+    says: The narrowest body of a symbol that points a direction on a page, so its nose reads.
+    unit: px
+    side: min
+    value: 12
+
+  page_sized_radius_min_px:
+    says: The smallest radius of a symbol sized by its value on a page.
+    unit: px
+    side: min
+    value: 2.5
+
+  raised_strength:
+    says: The strength of the blocks a page raises areas into.
+    unit: share
+    side: min
+    value: 0.92
+
+  page_largest_radius_min_px:
+    says: The largest symbol of a layer sized by value is at least this in radius on a page.
+    unit: px
+    side: min
+    value: 6.0
+
+  sized_symbol_min_mm:
+    says: The smallest symbol sized by its value on a sheet.
+    unit: mm
+    side: min
+    value: 0.8
+
+  cell_edge_full_mm:
+    says: Hexbin and grid cells at least this wide on the sheet keep their full edge.
+    unit: mm
+    side: min
+    value: 1.0
+
+  cell_edge_none_mm:
+    says: Hexbin and grid cells under this width are drawn without an edge.
+    unit: mm
+    side: min
+    value: 0.6
+
+  cell_edge_max_mm:
+    says: The widest edge of an H3 cell (a quarter of a point).
+    unit: mm
+    side: max
+    value: 0.0882
+
+  cell_own_edge_mm:
+    says: H3 cells narrower than this take their edge in their own colour, so a light edge does not pale the fill.
+    unit: mm
+    side: min
+    value: 2.0
+
+  dense_area_mm:
+    says: Areas whose middle size is under this on the sheet get an edge sized to them.
+    unit: mm
+    side: min
+    value: 2.0
+
+  outline_edge_min_mm:
+    says: The thinnest edge a layer drawn as an outline keeps on the sheet, where its areas are small.
+    unit: mm
+    side: min
+    value: 0.12
+
+  outline_edge_min_px:
+    says: The thinnest edge a layer drawn as an outline keeps on a page, at any zoom.
+    unit: px
+    side: min
+    value: 0.5
+
+  area_edge_share_max:
+    says: The widest edge of a small area, as a share of its width.
+    unit: share
+    side: max
+    value: 0.06
+
+  area_edge_min_mm:
+    says: The thinnest edge small areas keep on the sheet.
+    unit: mm
+    side: min
+    value: 0.03
+
+  ragged_area_max:
+    says: Small areas less compact than this (a square is 1, the reach of a drive along its roads under 0.3) take their edge in their own colour.
+    unit: ratio
+    side: max
+    value: 0.4
+
+  empty_class_tint:
+    says: The tint inside the class of zeros of a complete grid, as a share of its outline's strength.
+    unit: share
+    side: max
+    value: 0.45
+
+  empty_class_tint_page:
+    says: The same class on a page, as a share of the frame colour over the land.
+    unit: share
+    side: max
+    value: 0.22
+
+  compact_layer_features:
+    says: A layer of more marks than this is drawn in the compact forms of the sheet, round symbols as dots and equal shapes as one path.
+    unit: count
+    side: max
+    value: 5000
+
+  dot_casing_from_mm:
+    says: Points smaller than this have no casing over their edge, which would cover them.
+    unit: mm
+    side: min
+    value: 1.2
+
+  highlight_edge_mm:
+    says: The outline that lifts the highlighted areas of a classed map.
+    unit: mm
+    side: min
+    value: 0.6
+
+  small_area_mm:
+    says: A data area smaller than this across is also drawn as a dot.
+    unit: mm
+    side: min
+    value: 0.8
+
+  small_area_dot_mm:
+    says: The dot drawn for an area too small to see.
+    unit: mm
+    side: min
+    value: 1.6
+
+  small_area_share_max_pct:
+    says: More tiny areas than this share of those drawn are the data's grain, not islands.
+    unit: percent
+    side: max
+    value: 20
+
+  small_area_grain_min:
+    says: ... and more than this many.
+    unit: count
+    side: max
+    value: 50
+
+  small_area_features_max:
+    says: A plain polygon layer of more features than this is not a set of named places.
+    unit: count
+    side: max
+    value: 500
+
+  swatch_strength_off_max:
+    says: How far a swatch's strength may lie from its mark's on the map before the two read as two marks.
+    unit: share
+    side: max
+    value: 0.03
+
+  swatch_width_off_max_mm:
+    says: How far a line sample's width in the key may lie from its line's on the map.
+    unit: mm
+    side: max
+    value: 0.05
+
+  sized_steps_apart_mm:
+    says: Two circles of a size key closer than this in diameter read as one size, so their values share an entry.
+    unit: mm
+    side: min
+    value: 0.12
+
+  video_key_rows:
+    says: The most entries the key of a video made from a page shows; past it a layer with many classes keeps its first and its last.
+    unit: count
+    side: max
+    value: 12
+
+  key_line_min_mm:
+    says: The thinnest line sample in a key; a wider line is keyed at its own width.
+    unit: mm
+    side: min
+    value: 0.25
+
+  key_edge_max_mm:
+    says: The widest edge drawn on an area's swatch.
+    unit: mm
+    side: max
+    value: 0.8
+
+  names_in_a_row_max:
+    says: Values a highlight names out of a leftover class are written into the key's row up to this many.
+    unit: count
+    side: max
+    value: 3
+
+  key_dot_least_mm:
+    says: The dots of a key are drawn at least this wide. On the map a finer dot is seen by its number; three of them in a key are not.
+    unit: mm
+    side: min
+    value: 0.5
+
+  key_dot_alone_mm:
+    says: A point smaller than this is keyed as a few dots at their own size, not as one speck.
+    unit: mm
+    side: min
+    value: 1.0
+
+  key_ground_contrast_min:
+    says: A swatch as light as the key's ground, and near it in hue, is outlined.
+    unit: ratio
+    side: min
+    value: 1.35
+
+  key_ground_delta_e_min:
+    says: A swatch at least this far in colour from the key's ground is seen on it however light it is.
+    unit: delta_e
+    side: min
+    value: 10
+
+  swatch_ground_share_min:
+    says: A see-through area is keyed over another layer, or over the water, when at least this share of it lies there.
+    unit: share
+    side: min
+    value: 0.5
+
+  areas_overlaid_max:
+    says: A layer of more areas than this is not overlaid on another to find what it lies on.
+    unit: count
+    side: max
+    value: 20000
+
+  key_joined_label_chars:
+    says: Key rows that draw one swatch are named together up to this many characters.
+    unit: count
+    side: max
+    value: 48
+
+  # ---------------------------------------------------------------------------------------------------------------- classes and their colours
+  class_ground_delta_e_min:
+    says: A class of a layer as it is drawn (its strength over the land counts) against the land.
+    unit: delta_e
+    side: min
+    value: 6.0
+
+  category_ground_delta_e_min:
+    says: A colour taken for one more category, beyond the categorical palette, as it is drawn against the land. A tint nearer than this reads as the land itself.
+    unit: delta_e
+    side: min
+    value: 15
+
+  class_water_delta_e_min:
+    says: A class of an area layer as it is drawn against the water it lies beside, so it does not read as a lake.
+    unit: delta_e
+    side: min
+    value: 10.0
+    read_by: [map_look.WATER_MIN_DE]
+
+  largest_classes_delta_e_min:
+    says: The two largest categories of a layer, which meet most on the map, and two point layers that name no colour.
+    unit: delta_e
+    side: min
+    value: 20.0
+    rule: MAP-CART-044
+
+  area_strength_max:
+    says: The strongest a see-through area is made to hold its classes apart from the land, the water and one another.
+    unit: share
+    side: max
+    value: 0.85
+
+  strength_step:
+    says: The step by which a see-through layer is made stronger.
+    unit: share
+    side: min
+    value: 0.05
+
+  no_data_lightness_min:
+    says: The No data grey from every class colour and from the ground, in OKLab lightness.
+    unit: share
+    side: min
+    value: 0.06
+
+  ordered_area_contrast_min:
+    says: The lightest of a scale of ordered areas against the ground.
+    unit: ratio
+    side: min
+    value: 1.15
+
+  thin_class_contrast_min:
+    says: The lightest of a scale of ordered lines or points against the ground.
+    unit: ratio
+    side: min
+    value: 1.6
+
+  thin_ramp_classes_min:
+    says: From this many ordered classes lines and points take the thin-mark ramp.
+    unit: count
+    side: min
+    value: 4
+
+  thin_ramp_dark_oklab_l:
+    says: The darkest step of the thin-mark ramp, in OKLab lightness.
+    unit: share
+    side: min
+    value: 0.22
+
+  categories_drawn_max:
+    says: Up to this many categories each has a class of its own when the brand can colour them all; past it the smallest are gathered as Other.
+    unit: count
+    side: max
+    value: 10
+
+  nested_share_min:
+    says: A category counts as nested when at least this share of its area lies inside another category's.
+    unit: share
+    side: min
+    value: 0.5
+
+  nested_features_max:
+    says: A layer of more features than this is not tested for nested categories.
+    unit: count
+    side: max
+    value: 5000
+
+  tail_class_from:
+    says: The quantile from which the top of a long-tailed spread has a class of its own.
+    unit: share
+    side: min
+    value: 0.95
+
+  tail_areas_min:
+    says: Fewer areas than this have no class of their own for the top of the spread.
+    unit: count
+    side: min
+    value: 40
+
+  # ---------------------------------------------------------------------------------------------------------------- the marks a look gives
+  nested_area_strength:
+    says: The strength of areas whose categories lie one inside another.
+    unit: share
+    side: min
+    value: 0.9
+
+  nested_edge_mm:
+    says: The edge of areas whose categories lie one inside another.
+    unit: mm
+    side: max
+    value: 0.1
+
+  outline_edge_mm:
+    says: The edge of an area layer drawn as an outline.
+    unit: mm
+    side: min
+    value: 0.4
+
+  area_edge_mm:
+    says: The edge of classed areas and of context areas.
+    unit: mm
+    side: max
+    value: 0.12
+
+  polygon_edge_mm:
+    says: The edge of a plain area layer.
+    unit: mm
+    side: max
+    value: 0.2
+
+  context_line_neutral:
+    says: The step of the brand's neutral ramp a context line takes when it names no colour.
+    unit: count
+    side: min
+    value: 2
+
+  context_line_mm:
+    says: The width of a context line that names none.
+    unit: mm
+    side: max
+    value: 0.25
+
+  hollow_ring_mm:
+    says: The ring of a hollow point that names no width.
+    unit: mm
+    side: min
+    value: 0.35
+
+  raster_speckle_share_min:
+    says: The share of a grid's cells beside an empty one from which its empty cells are read as places without the thing.
+    unit: share
+    side: min
+    value: 0.2
+
+  video_note_min_px:
+    says: The smallest letter size of a note a tour lays over its frames, in the smallest draft too.
+    unit: px
+    side: min
+    value: 13
+
+  video_dot_radius_min_px:
+    says: The smallest radius of a point a video draws one by one, whatever its size on the sheet.
+    unit: px
+    side: min
+    value: 1.5
+
+  end_figures_more_min:
+    says: How many more figures than the breaks the data's own extreme is written with before the end class is named by its break alone.
+    unit: count
+    side: min
+    value: 2
+
+  stack_slices:
+    says: Into how many slices each class of points is cut when a layer's classes are drawn shuffled (symbol.stack).
+    unit: count
+    side: max
+    value: 8
+
+  point_ink_share_max:
+    says: The share of the map frame the dots of one layer may cover before they are drawn smaller.
+    unit: share
+    side: max
+    value: 0.3
+
+  cluster_points_min:
+    says: A page may gather the points of a layer with more of them than this into numbered circles.
+    unit: count
+    side: min
+    value: 300
+
+  cluster_peer_points_min:
+    says: Beside a gathered layer, a second point layer of at least this many points is gathered too, so the two counts compare.
+    unit: count
+    side: min
+    value: 30
+
+  page_view_w_px:
+    says: The width of the view a page's opening is judged on.
+    unit: px
+    side: min
+    value: 1280
+
+  page_view_h_px:
+    says: The height of the view a page's opening is judged on.
+    unit: px
+    side: min
+    value: 720
+
+  point_min_mm:
+    says: The smallest a layer's dots are made to leave the frame clear.
+    unit: mm
+    side: min
+    value: 0.25
+
+  auto_line_share:
+    says: The width of a line of a dense network, as a share of the gap between neighbouring lines on the sheet.
+    unit: share
+    side: max
+    value: 0.25
+
+  auto_line_min_mm:
+    says: The thinnest line of a dense network (a slide's template raises it).
+    unit: mm
+    side: min
+    value: 0.15
+
+  auto_line_max_mm:
+    says: The widest line of a dense network.
+    unit: mm
+    side: max
+    value: 0.8
+
+  auto_line_reach_mm:
+    says: How far on the sheet a line's nearest neighbour is looked for.
+    unit: mm
+    side: max
+    value: 12
+
+  named_class_wider:
+    says: The class of a line layer the message names is drawn this much wider.
+    unit: ratio
+    side: min
+    value: 1.5
+
+  other_classes_strength:
+    says: The strength of the other classes beside it.
+    unit: share
+    side: max
+    value: 0.8
+
+  casing_on_picture_mm:
+    says: The casing of points that lie on a picture of nearly their own colour.
+    unit: mm
+    side: min
+    value: 0.35
+
+  line_casing_on_picture_share:
+    says: The strength of a line's casing over a picture.
+    unit: share
+    side: max
+    value: 0.55
+
+  casing_on_line_mm:
+    says: The casing of points that lie on a data line.
+    unit: mm
+    side: min
+    value: 0.45
+
+  casing_line_width_share:
+    says: A line this wide against the points on it hides them.
+    unit: share
+    side: min
+    value: 0.4
+
+  casing_points_share_min:
+    says: The share of a layer's points that lie on such a line before the layer takes a casing.
+    unit: share
+    side: min
+    value: 0.2
+
+  order_buried_max:
+    says: A line, an outline or a point layer the key names is drawn over a layer that hides at least this much of it.
+    unit: share
+    side: max
+    value: 0.5
+
+  ground_share_min:
+    says: Areas that hold at least this share of another layer's marks are the ground that layer lies on, not what the map is about.
+    unit: share
+    side: min
+    value: 0.5
+
+  order_solid_min:
+    says: From this strength a fill hides what lies under it.
+    unit: share
+    side: min
+    value: 0.85
+
+  order_places_max:
+    says: At how many places along a layer its cover is read.
+    unit: count
+    side: max
+    value: 500
+
+  road_full_scale:
+    says: The scale (1 to this) down to which streets drawn by road group keep their full width.
+    unit: ratio
+    side: max
+    value: 50000
+
+  road_width_share_min:
+    says: The thinnest streets are drawn on a map of a country, as a share of their full width.
+    unit: share
+    side: min
+    value: 0.25
+
+  road_least_mm:
+    says: The thinnest street.
+    unit: mm
+    side: min
+    value: 0.12
+
+  road_motorway_mm:
+    says: Motorways and trunk roads at full width.
+    unit: mm
+    side: max
+    value: 1.6
+
+  road_main_mm:
+    says: Primary and secondary roads.
+    unit: mm
+    side: max
+    value: 1.1
+
+  road_tertiary_mm:
+    says: Tertiary roads.
+    unit: mm
+    side: max
+    value: 0.75
+
+  road_local_mm:
+    says: Local streets.
+    unit: mm
+    side: max
+    value: 0.45
+
+  road_path_mm:
+    says: Paths, tracks and other ways.
+    unit: mm
+    side: max
+    value: 0.3
+
+  # ---------------------------------------------------------------------------------------------------------------- the page's small keys
+  phone_key_rows:
+    says: The most rows of the small key a phone shows while its sheet is down.
+    unit: count
+    side: max
+    value: 6
+
+  phone_key_rows_all:
+    says: A phone key of up to this many rows in all is not cut.
+    unit: count
+    side: max
+    value: 9
+
+  phone_key_classes:
+    says: A classed key of up to this many classes is shown whole on a phone.
+    unit: count
+    side: max
+    value: 9
+
+  phone_key_label_chars:
+    says: The longest label of a phone key's row.
+    unit: count
+    side: max
+    value: 48
+
+  phone_key_title_chars:
+    says: The longest title of a phone key's block, which wraps in two lines.
+    unit: count
+    side: max
+    value: 56
+
+  layer_strip_classes:
+    says: The most classes in a layer's strip in the Layers tab.
+    unit: count
+    side: max
+    value: 6
+
+  shape_icon_px:
+    says: The radius a point shape's picture is drawn at before the page sizes it.
+    unit: px
+    side: min
+    value: 5
+
+  # ---------------------------------------------------------------------------------------------------------------- the shapes a page carries
+  page_layer_vertices:
+    says: A layer of more vertices than this is cut to the page's window and lightened until it fits.
+    unit: count
+    side: max
+    value: 100000
+
+  page_layer_features:
+    says: So is a layer of more features than this.
+    unit: count
+    side: max
+    value: 2000
+
+  page_window_pad_share:
+    says: The room round the opening view the page carries, as a share of its width and height on each side.
+    unit: share
+    side: min
+    value: 0.5
+
+  page_step_finer:
+    says: Lines are first lightened by this part of a pixel of the opening view, then by twice as much each time until the layer fits, at most by a pixel.
+    unit: ratio
+    side: min
+    value: 16
+
+  # ---------------------------------------------------------------------------------------------------------------- geometry (geom.py)
+  cross_180_gain_deg:
+    says: How much more empty longitude a window across 180 degrees must leave out than the ordinary one from -180 to 180, to be taken in its place. Data all round the world keeps the ordinary reading; data on both sides of the Pacific does not.
+    unit: deg
+    side: min
+    value: 60
+    rule: MAP-DATA-009
+
+  edge_stray_max_pct:
+    says: How far a straight edge of a file may stray from its true curve on the sheet, as a share of the layer's width. Past it vertices are added, so two neighbours with different vertices do not come apart along a parallel.
+    unit: percent
+    side: max
+    value: 0.005
+    rule: MAP-DATA-009
+
+  simplify_max_mm:
+    says: How far an edge may move when a layer with too many vertices is thinned to the scale it is drawn at.
+    unit: mm
+    side: max
+    value: 0.05
+    rule: MAP-DATA-008
+
+  drawn_parts_max:
+    says: The separate pieces of one layer (islands, ponds) a sheet has use for beyond one for each feature. A layer with more is thinned to the scale
+      it is drawn at.
+    unit: count
+    side: max
+    value: 5000
+    rule: MAP-DATA-008
+
+  pen_speck:
+    says: The smallest hole, island or creek an outline keeps, in widths of the pen that draws it. Under it the two strokes meet and leave a black dot.
+    unit: ratio
+    side: min
+    value: 4
+    rule: MAP-DATA-008
+
+  coarse_ground_decimals:
+    says: The decimals of a degree the coarse ground past a page's own window is written with. 0.01 degree is under two pixels at the zoom where that ground is
+      faded, and a third less to load than the finer figures of its file.
+    unit: count
+    side: max
+    value: 2
+    rule: MAP-DATA-008
+
+  drawn_vertices_max:
+    says: The vertices of one layer a sheet has use for. A layer with more is thinned to the scale it is drawn at.
+    unit: count
+    side: max
+    value: 400000
+    rule: MAP-DATA-008
+
+  # ---------------------------------------------------------------------------------------------------------------- reading an ask (the resolver)
+  place_confidence:
+    says: A place's share of the claim to its name, against the next place of that name, for the name to be taken as it. Under it the answer is "no confident match" with the three nearest.
+    unit: share
+    side: min
+    value: 0.78
+    rule: MAP-REG-001
+
+  need_confidence:
+    says: The share of a need's words that one theme's words cover, each word by how rare it is, for the need to be taken as that theme.
+    unit: share
+    side: min
+    value: 0.6
+    rule: MAP-REQ-005
+
+  place_unlisted_people:
+    says: The people a town the gazetteer lacks may well have (it holds every town of 50,000). A bare name that only a small town answers to is weighed against it.
+    unit: people
+    side: min
+    value: 25000
+
+  place_other_name:
+    says: How much of its claim a place keeps when the name asked for is not the one it goes by but another of its names.
+    unit: share
+    side: max
+    value: 0.5
+
+  place_lead:
+    says: How many times the claim of an area a mountain of its name must have to be the one meant (Kilimanjaro is the mountain before the region round it).
+    unit: times
+    side: min
+    value: 3
+
+  place_city_people:
+    says: The people a town has for a small area of its name to give way to it, and for its name in a sentence to be read as a place.
+    unit: people
+    side: min
+    value: 100000
+
+  place_metro_people:
+    says: The people round a city for its whole built-up area to be its shape; a smaller city is framed round its point.
+    unit: people
+    side: min
+    value: 1000000
+
+  place_box_one_country:
+    says: The share of a box's land one country holds for the box to be of that country, not across a border (the lower 48 states touch two others).
+    unit: share
+    side: min
+    value: 0.6
+
+  place_city_over_area_km2:
+    says: The largest first-level area that gives way to the city it is named after (a province round its capital, never a state).
+    unit: km2
+    side: max
+    value: 20000
+
+  place_same_area:
+    says: How many times a place's claim counts when the ask names the first-level area it lies in, or a place there.
+    unit: times
+    side: min
+    value: 30
+
+  place_same_country:
+    says: How many times a place's claim counts when the ask names its country, or a place in it.
+    unit: times
+    side: min
+    value: 10
+
+  place_near:
+    says: How many times a place's claim counts when the ask names a place near it.
+    unit: times
+    side: min
+    value: 5
+
+  place_near_km:
+    says: How near a place in the same ask is near.
+    unit: km
+    side: max
+    value: 500
+
+  past_year:
+    says: The first year that is not the past on its own. A need or a message that names an earlier one asks for things as they were.
+    unit: year
+    side: min
+    value: 1950
+
+  word_slip_alike:
+    says: How alike two words are spelled for one to be read as a slip of the other ("earthqauke"), by the groups of three letters they share.
+    unit: share
+    side: min
+    value: 0.75
+
+  entry_title_share:
+    says: The share of a need's words that a library entry's title and text hold for the entry to speak for the theme it is in.
+    unit: share
+    side: min
+    value: 0.5
+
+  place_name_alike:
+    says: How alike a name is spelled to the one asked for to be among the nearest places said with "no confident match".
+    unit: share
+    side: min
+    value: 0.3
+
+  message_phrase_weight:
+    says: How rare a theme's phrase has to be, by the weights of its words in the resolver's index, for a whole sentence that holds it to be asking for that theme.
+    unit: ratio
+    side: min
+    value: 3.5
+
+  # ---------------------------------------------------------------------------------------------------------------- sources and steps
+  held_cover_min_pct:
+    says: How much of the map's window a kept part of a source (a state's file, an earlier window) covers before it stands for the source here.
+    unit: percent
+    side: min
+    value: 90
+    notes: A frame's margins reach over a border or a coast; under this share the map would have a hole its reader sees.
+
+  grid_cells_across_min:
+    says: How many cells of a grid lie across the map before the source is too coarse for it.
+    unit: count
+    side: min
+    value: 120
+    notes: Under it the picture is squares, whatever the resampling; a finer source is offered first.
+
+  route_result_days_max:
+    says: How many days the result of a source's last check is believed.
+    unit: count
+    side: max
+    value: 14
+
+  held_records_max:
+    says: How many records are read in one folder while looking for a source's kept data; a folder holds a few.
+    unit: count
+    side: max
+    value: 600
+
+  crash_traces_max:
+    says: How many traces of unexpected faults are kept in a work folder; the oldest goes first.
+    unit: count
+    side: max
+    value: 40
+
+  draft_cpu_seconds_max:
+    says: The processor time a draft may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 900
+    rule: MAP-RUN-008
+    notes: A draft of an ordinary map takes one to three minutes. Processor time does not run while a busy machine makes the step wait.
+
+  draft_seconds_max:
+    says: The time on the clock a draft may take, waiting included.
+    unit: seconds
+    side: max
+    value: 1800
+    rule: MAP-RUN-008
+
+  build_cpu_seconds_max:
+    says: The processor time the build of one map or page may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 1800
+    rule: MAP-RUN-008
+
+  build_seconds_max:
+    says: The time on the clock the build of one map or page may take, waiting included.
+    unit: seconds
+    side: max
+    value: 3600
+    rule: MAP-RUN-008
+
+  atlas_cpu_seconds_max:
+    says: The processor time the build of an atlas may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 7200
+    rule: MAP-RUN-008
+
+  atlas_seconds_max:
+    says: The time on the clock the build of an atlas may take, waiting included.
+    unit: seconds
+    side: max
+    value: 14400
+    rule: MAP-RUN-008
+
+  story_cpu_seconds_max:
+    says: The processor time the build of a story or a video may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 7200
+    rule: MAP-RUN-008
+
+  story_seconds_max:
+    says: The time on the clock the build of a story or a video may take, waiting included.
+    unit: seconds
+    side: max
+    value: 14400
+    rule: MAP-RUN-008
+
+  ground_cpu_seconds_max:
+    says: The processor time reading the ground of a window may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 600
+    rule: MAP-RUN-008
+
+  ground_seconds_max:
+    says: The time on the clock reading the ground of a window may take, waiting included.
+    unit: seconds
+    side: max
+    value: 1800
+    rule: MAP-RUN-008
+
+  op_cpu_seconds_max:
+    says: The processor time a step on data (an op, a compose, a source sheet) may take before it stops and says what to make lighter.
+    unit: seconds
+    side: max
+    value: 900
+    rule: MAP-RUN-008
+
+  op_seconds_max:
+    says: The time on the clock a step on data (an op, a compose, a source sheet) may take, waiting included.
+    unit: seconds
+    side: max
+    value: 1800
+    rule: MAP-RUN-008
+
+  step_grace_seconds_max:
+    says: How long a step past its budget has to end by itself before the process is ended.
+    unit: seconds
+    side: max
+    value: 20
+    rule: MAP-RUN-008
+
+  feed_kept_mb_min:
+    says: The size of a transit feed from which a layer read from it is kept for the next draft.
+    unit: mb
+    side: min
+    value: 5
+    notes: A lighter feed is read in under a second.
+
+  pages_named_max:
+    says: How many pages of an atlas are given with their own words in its methods before the rest are counted.
+    unit: count
+    side: max
+    value: 3
+
+  same_sentence_min:
+    says: The share of words two pages' lines have in common from which they are one sentence with two values.
+    unit: ratio
+    side: min
+    value: 0.6
+
+  slow_after_cpu_max:
+    says: The processor time after which a step that ended says that it was slow and what made it heavy.
+    unit: seconds
+    side: max
+    value: 90
+    rule: MAP-RUN-008
+    notes: An ordinary draft takes under a minute of it.
+
+  step_poll_seconds_max:
+    says: How often a step looks at what it has used.
+    unit: seconds
+    side: max
+    value: 1
+    rule: MAP-RUN-008
+
+  step_memory_max_pct:
+    says: The share of the machine's memory one step may hold; past it the system would end the step with nothing said.
+    unit: percent
+    side: max
+    value: 85
+    rule: MAP-RUN-008
+
+  layer_file_heavy_mb:
+    says: The size of a layer's file from which a step that ran past its budget names it as one to make lighter.
+    unit: mb
+    side: min
+    value: 3

@@ -43,6 +43,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import tile_registry as tr  # noqa: E402
+import geom as gk
 
 R = 6378137.0
 ORIGIN = math.pi * R
@@ -69,7 +70,7 @@ def blocked(fs) -> bool:
 
 # ---------------------------------------------------------------------------------------------------------------- Web Mercator tiles
 def lonlat_to_merc(lon: float, lat: float) -> tuple[float, float]:
-    lat = max(min(lat, 85.0511287798), -85.0511287798)
+    lat = gk.clamp_lat(lat)
     return lon * ORIGIN / 180.0, math.log(math.tan((90.0 + lat) * math.pi / 360.0)) * R
 
 
@@ -238,8 +239,7 @@ def spec_extent(spec_path, inset: str | None = None):
         win = mp.box_to_crs(win, plan.crs, "EPSG:3857")
         if win is None:
             raise ValueError(f"the map window in {plan.crs} has no Web Mercator image (it reaches a pole or the far side of the projection)")
-    from pyproj import Transformer
-    t = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
+    t = gk.transformer("EPSG:3857", "EPSG:4326")
     lo_, la_ = t.transform([win[0], win[2]], [win[1], win[3]])
     # 5.21.6 (run day 8, item 23): a window padded past 180 degrees (Kamchatka on a slide) came back wrapped (-177 to 139) and the build
     # refused the prepared tiles as not covering the map; longitude is read straight off Web Mercator x, unwrapped
@@ -772,6 +772,38 @@ def load_prepared(map_id: str, root: Path | None = None) -> dict | None:
         return {"error": "the composite image changed after it was written; render it again"}
     rec["path"] = str(p)
     return rec
+
+
+def prepared_tiles(spec: dict, wgs) -> tuple[dict | None, list[str]]:
+    """The prepared tile composite for this map (written by basemap_render), if the map asks for a tile basemap and the composite covers it.
+    The build never fetches a tile; without a usable composite it draws the bundled basemap and says why. A web page loads its own tiles, and a
+    vector tile file is read as the ground itself (map_plan.vector_source), so neither asks."""
+    bm = spec.get("basemap") or {}
+    prov = bm.get("provider", "none")
+    if prov in ("none", "bundled"):
+        return None, []
+    crs_req = (spec.get("crs") or {}).get("display")
+    own = bool(crs_req) and crs_req not in ("auto", "EPSG:3857")     # 1.11.0: the composite is warped to the map's own projection
+    if own:
+        try:
+            import rasterio  # noqa: F401
+        except ImportError:
+            return None, [f"basemap provider '{prov}': warping tiles to {crs_req} needs the rasterio package; drawing the bundled basemap instead"]
+    rec = load_prepared(bm.get("prepared_as") or spec.get("id", ""))     # 1.12.0: an atlas page reads the composite its extent shares
+    hint = f"run basemap_render.py render --spec <map>.yaml to prepare the '{prov}' tiles"
+    if rec is None:
+        return None, [f"basemap provider '{prov}' has no prepared tiles yet ({hint}); drawing the bundled basemap instead"]
+    if "error" in rec:
+        return None, [f"basemap provider '{prov}': {rec['error']}; drawing the bundled basemap instead"]
+    if rec.get("provider") != prov:
+        return None, [f"the prepared tiles are from '{rec.get('provider')}', not '{prov}' ({hint}); drawing the bundled basemap instead"]
+    if (bm.get("style") and rec.get("style") and bm["style"] != rec["style"]):
+        return None, [f"the prepared tiles use style '{rec['style']}', not '{bm['style']}' ({hint}); drawing the bundled basemap instead"]
+    cb = rec["bbox_wgs84"]
+    eps = 1e-6                                           # 5.21.7: a world composite (-180 to 180) covers a world map's -180.0000001
+    if not (cb[0] <= wgs[0] + eps and cb[1] <= wgs[1] + eps and cb[2] >= wgs[2] - eps and cb[3] >= wgs[3] - eps):
+        return None, [f"the prepared tiles do not cover this map's extent any more ({hint}); drawing the bundled basemap instead"]
+    return rec, []
 
 
 def public_plan(p: dict) -> dict:

@@ -48,6 +48,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import failure  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import redact  # noqa: E402
 import shell_calls  # noqa: E402
@@ -73,34 +74,24 @@ DISPOSITION = {"plugin-moved": "host", "shell-tail": "shell", "inline-script": "
 
 
 SESSION_SIDE = ("shell-tail", "inline-script", "session-script")     # 1.21.0: classes whose failure the session's own command set; 4.1.0: + its scripts
-# 5.26.0: what a failed call says about the plugin, in three kinds. usage: what the call gave was refused (an option, a name, a MapSpec, data);
-# route: something outside did not serve (a service, the network, a package, the machine, the host); internal: the plugin's own fault, and a
-# failure that says nothing about itself, which counts as one until it is explained. A failure the session's own command set has no kind.
-KINDS = ("usage", "route", "internal")
-KIND_OF = {"input": "usage", "environment": "route", "dependency": "route", "host": "route", "product": "internal", "unclassified": "internal"}
-
-
-def failure_kind(error_class: str | None) -> str | None:
-    """The kind of a failed call from its error class; None for one that the session's own command set."""
-    if error_class in SESSION_SIDE:
-        return None
-    return KIND_OF.get(DISPOSITION.get(error_class or "failed", "unclassified"), "internal")
 
 
 def failed_by_kind(failed: list[dict], counted: int) -> dict:
-    """{kind: {calls, share}} of the failed calls that count in the error rate; the shares add up to it."""
-    n = {k: 0 for k in KINDS}
+    """{kind: {calls, share}} of the failed calls that count in the error rate; the shares add up to it. The kind is what the step wrote of itself
+    in its ledger line (or its result), else what its error class says (failure.py)."""
+    n = {k: 0 for k in failure.KINDS}
     for e in failed:
-        k = failure_kind(e.get("error_class"))
+        k = failure.of_class(e.get("error_class"))
         if k:
-            n[k] += 1
+            n[e.get("failed_kind") or k] += 1
     return {k: {"calls": v, "share": round(v / counted, 4) if counted else 0.0} for k, v in n.items()}
 
 
 def kinds_line(o: dict) -> str:
     """'9 usage, 3 route, 1 internal', or an empty string when nothing failed or the trace is an older one."""
     fk = o.get("failed_by_kind") or {}
-    return ", ".join(f"{fk[k]['calls']} {k}" for k in KINDS if (fk.get(k) or {}).get("calls"))
+    return ", ".join(f"{fk[k]['calls']} {k}" for k in failure.KINDS if (fk.get(k) or {}).get("calls"))
+
 
 READING = {"input": "a gate or the input stopped the run (the spec, the data or the arguments); fix the input, not the plugin.",
            "dependency": "a package or native library is missing; run the map doctor (`doctor.py --fix --all`).",
@@ -596,7 +587,7 @@ def json_result(t: str | None) -> dict | None:
 
 JSON_KIND = {"lint": "lint-block", "usage": "usage", "input": "usage", "refused": "refused", "service": "service", "network": "network",
              "timeout": "timeout", "credential": "service", "environment": "environment", "brand": "brand",
-             "runtime": "crash"}          # 4.1.0 (T-02): MAP-SVC-013 is an exception inside the data server (KeyError: 'mcc'): the plugin's
+             "runtime": "crash"}          # an exception inside the data server (MAP-RUN-007): the plugin's
 
 
 def status_of(call: dict, is_last_map_trace: bool) -> str:
@@ -703,11 +694,13 @@ def error_class(text: str) -> tuple[str, str | None, str | None]:
     jr = json_result(t)
     if jr is not None and jr.get("ok") is False:          # 2.4.0 (X-01): the class comes from the result's own error_kind
         k = str(jr.get("error_kind") or "lint")
-        if k == "runtime":                                  # 4.1.0 (T-02): the exception's name from the message ("KeyError: 'mcc'")
-            msg = jr.get("message") or next((f.get("message") for f in (jr.get("findings") or []) if isinstance(f, dict)), "") or ""
-            m = re.match(r"\s*([A-Za-z_]\w*(?:Error|Exception))\b", str(msg))
-            return "crash", site or "mcp/ogc_server.py (data server)", exc or (m.group(1) if m else None)
+        if k == "runtime":                                  # 4.1.0 (T-02): the exception's name from the crash sentence
+            exc, at = failure.read(" ".join(str(f.get("message")) for f in jr.get("findings") or [] if isinstance(f, dict)))
+            return "crash", at or "mcp/ogc_server.py (data server)", exc
         return JSON_KIND.get(k, "lint-block"), site, exc
+    if failure.RULE in t:                                  # the top-level handler of every script: the sentence names what broke and where
+        said, at = failure.read(t)
+        return "crash", at or site, said or exc
     if HOOK_STOP in t:                                     # 1.17.2: the plugin's own pre-export hook stopped the build before it ran
         return "lint-block", None, None
     misnamed = misnamed_file(t)
@@ -910,6 +903,11 @@ def ledger_dirs(records: list[dict], extra: list[str] | None = None) -> list[Pat
 
 def read_ledger(records: list[dict], lo: dt.datetime | None = None, hi: dt.datetime | None = None, extra: list[str] | None = None) -> tuple[list[dict], list[str]]:
     rows, files, seen = [], [], set()
+    own = [d["ledger_row"] for d in records if isinstance(d.get("ledger_row"), dict)]
+    for r in own:                                            # a transcript written from the records holds its lines, wherever their folder is now
+        r["_start"], r["_end"] = parse_ts(r["start"]), parse_ts(r.get("end")) or parse_ts(r["start"])
+    if own:
+        return own, []
     for d in ledger_dirs(records, extra):
         for f in sorted(d.glob("*.ndjson")):
             files.append(str(f))
@@ -989,6 +987,8 @@ def apply_ledger(events: list[dict], rows: list[dict]) -> int:
             continue
         hi = (e.get("_end") or e["_start"]) + slack
         mine = [i for i, r in enumerate(rows) if i not in used and r.get("script") in e["scripts"] and e["_start"] - slack <= r["_start"] <= hi]
+        # a trace of the records alone has one call a line: a call takes its own line and not a neighbour's a moment later (each failure counted twice)
+        mine = [i for i in mine if rows[i]["_start"] == e["_start"]] or mine
         if not mine:
             continue
         n += 1
@@ -1000,6 +1000,8 @@ def apply_ledger(events: list[dict], rows: list[dict]) -> int:
         e["_ledger_specs"] = [r.get("spec") for r in mrows if r.get("spec")]
         e["_ledger_outs"] = [r.get("out") for r in mrows if r.get("out")]
         bad = [r for r in mrows if r.get("exit") not in (0, None)]
+        if bad and bad[-1].get("failed_kind"):
+            e["failed_kind"] = bad[-1]["failed_kind"]
         if bad and e["status"] in ("ok", "degraded"):
             r = bad[-1]
             code = int(r["exit"]) if isinstance(r["exit"], int) else 1
@@ -1174,6 +1176,9 @@ def build(path: Path, how: str, *, since: str | None = None, until: str | None =
                     # plugin's output, a JSONDecodeError on an empty line): not a crash of the script the call is named after
                     cls = "inline-script"
                 e.update(error_class=cls, crash_site=site, exception=exc, exit_code=int(code.group(1)) if code else None, evidence=evidence(c["result"] or ""))
+                kind = (json_result(c["result"] or "") or {}).get("failed_kind")
+                if kind in failure.KINDS:
+                    e["failed_kind"] = kind
                 if HOOK_STOP in (c["result"] or ""):
                     e.update(stopped_by="pre-export hook", exit_code=2)
             elif st == "blocked":
@@ -2138,6 +2143,8 @@ def records_transcript(folders: list[str], since: str | None = None, until: str 
     if not rows:
         raise TraceError("no run records under " + "; ".join(folders) + " (.geo-mapping/traces/runs/*.ndjson)")
     rows.sort(key=lambda r: parse_ts(r["start"]))
+    ids = {r["pid"]: r["start"] for r in rows if r.get("pid")}
+    rows = [r for r in rows if not (r.get("parent") in ids and ids[r["parent"]] <= r["start"])]        # what a step ran itself is part of that step
     lo = parse_ts(since) if since and "T" in since else None
     hi = parse_ts(until) if until else None
     rows = [r for r in rows if (not lo or parse_ts(r["start"]) >= lo) and (not hi or parse_ts(r["start"]) <= hi)]
@@ -2151,7 +2158,7 @@ def records_transcript(folders: list[str], since: str | None = None, until: str 
                              f"Exit code {int(r.get('exit') or 0)}"])
             fh.write(json.dumps({"type": "assistant", "timestamp": r["start"], "cwd": r.get("cwd"),
                                  "message": {"content": [{"type": "tool_use", "id": cid, "name": "Bash", "input": {"command": cmd}}]}}) + "\n")
-            fh.write(json.dumps({"type": "user", "timestamp": r.get("end") or r["start"], "cwd": r.get("cwd"),
+            fh.write(json.dumps({"type": "user", "timestamp": r.get("end") or r["start"], "cwd": r.get("cwd"), "ledger_row": r,
                                  "message": {"content": [{"type": "tool_result", "tool_use_id": cid, "content": res,
                                                           "is_error": bool(r.get("exit"))}]}}) + "\n")
     return out

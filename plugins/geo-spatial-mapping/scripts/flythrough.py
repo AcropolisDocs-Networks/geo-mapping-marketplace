@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import timeline as tlm  # noqa: E402
+import video_key  # noqa: E402
 from display import visibility  # noqa: E402
 
 SIZES = {"1280x720": (1280, 720), "1920x1080": (1920, 1080), "1080x1350": (1080, 1350)}
@@ -571,75 +572,6 @@ def face_note(style) -> str | None:
             "in Inter there, the map's own words in the pack's face")
 
 
-LEGEND_MAX_ROWS = 6
-
-
-def legend_rows(cfg: dict, unseen=()) -> list[tuple[str, str]]:
-    """5.25.7 (run 16, item 48.24): the page's key as (label, colour) rows for the video, which hides the page's panels when it captures
-    (a flythrough had no key at all). The first LEGEND_MAX_ROWS entries of the page's legend blocks, without those of the layers this
-    frame leaves out (`unseen`); a ramp gives its two ends."""
-    blocks: list[list[tuple[str, str]]] = []
-    for b in visibility.key((cfg or {}).get("legend"), unseen):
-        rows: list[tuple[str, str]] = []
-        if b.get("kind") == "ramp":
-            st = [x for x in b.get("stops") or [] if isinstance(x, str)]
-            if st:
-                rows.append((str(b.get("title") or "low") + " (low)", st[0]))
-                rows.append((str(b.get("title") or "high") + " (high)", st[-1]))
-        else:
-            for it in b.get("items") or []:
-                col = it.get("fill") if it.get("fill") not in (None, "none") else it.get("stroke")
-                lab = it.get("label") or b.get("title")
-                if isinstance(col, str) and col.startswith("#") and lab:
-                    rows.append((str(lab), col))
-        if rows:
-            blocks.append(rows)
-    # 5.25.10 (run day 18, issue 54-24): five slope classes and the peaks filled the six rows and the lifts were left out of the key; when
-    # the rows do not fit, a block of classes keeps its two ends, so every layer keeps a row
-    while sum(len(r) for r in blocks) > LEGEND_MAX_ROWS:
-        big = max(range(len(blocks)), key=lambda i: len(blocks[i]), default=None)
-        if big is None or len(blocks[big]) <= 2:
-            break
-        blocks[big] = [blocks[big][0], blocks[big][-1]]
-    out: list[tuple[str, str]] = []
-    for r in (x for rows in blocks for x in rows):
-        if r not in out:
-            out.append(r)
-    return out[:LEGEND_MAX_ROWS]
-
-
-def legend_panel(img, rows: list, tokens: dict, bottom_px: int = 0):
-    """The key drawn bottom right, above the credits band, in the HUD's faces: a swatch and a label a row."""
-    if not rows:
-        return img
-    from PIL import Image, ImageDraw, ImageFont
-    W, H = img.size
-    k = H / 720.0
-    f = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "body", 500)), max(10, int(15 * k)))
-    im = img.convert("RGBA")
-    over = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
-
-    def rgb(hx, a=255):
-        hx = str(hx).lstrip("#")
-        return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4)) + (a,)
-    lab_c, bg_c = tokens.get("label") or tokens.get("emphasis"), tokens.get("background") or tokens.get("legend_bg")
-    ink = rgb(lab_c) if lab_c else (34, 34, 34, 255)
-    bg = rgb(bg_c, 215) if bg_c else (255, 255, 255, 215)
-    sw, gap, lh = int(16 * k), int(8 * k), int(f.size * 1.45)
-    wmax = max(d.textlength(lab, font=f) for lab, _c in rows)
-    pw, ph = int(sw + gap + wmax + 24 * k), int(lh * len(rows) + 14 * k)
-    x1, y1 = W - int(18 * k), H - int(bottom_px) - int(12 * k)
-    x0, y0 = x1 - pw, y1 - ph
-    d.rounded_rectangle([x0, y0, x1, y1], radius=int(6 * k), fill=bg)
-    y = y0 + int(7 * k)
-    for lab, col in rows:
-        d.rectangle([x0 + int(12 * k), y + (lh - sw) // 2, x0 + int(12 * k) + sw, y + (lh - sw) // 2 + sw], fill=rgb(col))
-        d.text((x0 + int(12 * k) + sw + gap, y + (lh - f.size) // 2 - int(1 * k)), lab, font=f, fill=ink)
-        y += lh
-    return Image.alpha_composite(im, over).convert(img.mode)
-
-
 def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict, info: dict | None = None, date_text: str | None = None):
     """The overlay drawn on a frame: the title top left, the clock and distance lines under it, the credits along the bottom on a band, and
     (1.19.0) the date at the band's right end in the credits' face, as the print map's footer carries it.
@@ -1126,7 +1058,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         def key_of(shown):
             sid = json.dumps(shown)
             if sid not in keys:
-                rows_ = legend_rows(ctx["cfg"], visibility.unseen(page_layers, shown)) if (hud_on and legend) else []
+                rows_ = video_key.rows_of(visibility.key(ctx["cfg"].get("legend"), visibility.unseen(page_layers, shown))) if (hud_on and legend) else []
                 keys[sid] = rows_, hud_hash(title=title, credits=band_credits + ("|key:" + json.dumps(rows_) if rows_ else ""), date_text=date_text,
                                             hud_on=hud_on, logo=logo, tl=tl, wh=wh, tokens=tokens)
             return keys[sid]
@@ -1174,7 +1106,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             if hud_on and abs(float(cams[i].get("bearing") or 0.0)) > 0.5 or (hud_on and mode == "orbit"):
                 im = north_arrow(im, float(cams[i].get("bearing") or 0.0), tokens)   # 5.25.11 (run 18, issue 54-24)
             if key_rows:                                # 5.25.7 (run 16, item 48.24): the page's key, which the capture hides
-                im = legend_panel(im, key_rows, tokens, bottom_px=info["band_px"])
+                im = video_key.draw(im, key_rows, tokens, face=str(face_ttf(_HUD_STYLE, "body", 500)), face_bold=str(face_ttf(_HUD_STYLE, "title", 700)),
+                                    bottom_px=info["band_px"])
             if hud_on:                                  # 1.16.0: the logo, the story line and the counters
                 im, _pl = tlm.paint(im, i / fps, tl, tokens, font_path=font_tl, logo=logo, bottom_px=info["band_px"], top_px=info["top_px"])
             errs = cap.errors() if hasattr(cap, "errors") else []

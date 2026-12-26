@@ -1,6 +1,6 @@
 id: ref.terrain.world.dem.copernicus-glo30
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: Copernicus DEM GLO-30 Public (with GLO-90), world elevation, keyless from AWS Open Data
 summary: 'The Copernicus 30 m digital surface model (buildings and trees included) for every land area, as 1-degree Cloud Optimized GeoTIFFs in the
@@ -31,6 +31,9 @@ distinct_from:
 - {id: ref.terrain.world.dem.terrarium, why: 'resampled SRTM-class bare-ish terrain in web tiles, any zoom, a long credit block'}
 - {id: ref.terrain.us.dem.3dep, why: 'US only, bare earth, 10 m or finer'}
 crs: EPSG:4326
+capability:
+  coverage: world
+  resolution_m: [30, 90]
 delivery:
   mode: fetch
   url_template: https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{northing}_{easting}_DEM/Copernicus_DSM_COG_10_{northing}_{easting}_DEM.tif
@@ -76,6 +79,9 @@ maintenance:
     date: '2026-11-29'
     note: 'The cap corrected (5.15.0): up to 16 tiles are read whole and a wider window, up to 400 tiles, as COG overviews; Terrarium only past 400.
       The entry had said 16, and a country-scale window was passed over for that reason.'
+  - rev: 3
+    date: '2026-12-25'
+    note: 'What the source can give, as fields the source sheet and the build read (capability): all land, pole to pole.'
 attribution:
   corner: 'Elevation: Copernicus DEM (© DLR, © Airbus, ESA)'
   required_on_map: true

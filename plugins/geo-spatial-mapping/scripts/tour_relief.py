@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import geom as gk
 
 TOUR_DEM_MAX_PX = 4096       # the tour's one DEM is at most this many cells a side (the relief under a 1920-pixel video)
 GROW = 1.15                  # each window grown this much past its oversize: the build reads a tenth round the frame
@@ -52,7 +53,7 @@ def tour_window(windows_ll: list) -> list[float]:
     E = max(float(b[2]) for b in windows_ll)
     N = max(float(b[3]) for b in windows_ll)
     cx, cy, w, h = (W + E) / 2, (S + N) / 2, (E - W) * GROW, (N - S) * GROW
-    return [max(-180.0, cx - w / 2), max(-85.0, cy - h / 2), min(180.0, cx + w / 2), min(85.0, cy + h / 2)]
+    return list(gk.held((cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), 85.0))
 
 
 def tour_resolution(windows_ll: list, px_across: list[int], union) -> tuple[float, bool]:

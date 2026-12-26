@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import classify as cf  # noqa: E402
 import colorlib as cl  # noqa: E402
 import limits  # noqa: E402
+import geom as gk  # noqa: E402
 
 MIN_JUSTIFICATION_CHARS = 12
 
@@ -42,7 +43,7 @@ def _gate(out: list, layer, rule: str, sev: str, message: str, detail=None):
 
 def _areas(layer, crs: str):
     try:
-        return layer.gdf.to_crs(crs).geometry.area.to_numpy()
+        return gk.measure(layer.gdf, crs).geometry.area.to_numpy()
     except Exception:  # noqa: BLE001
         return None
 
@@ -396,9 +397,8 @@ def full_bleed(plan, report) -> bool:
     for l in getattr(plan, "layers", []) or []:
         if getattr(l, "kind", None) != "line" or getattr(l, "gdf", None) is None or not len(l.gdf):
             continue
-        try:
-            b = l.gdf.total_bounds
-        except Exception:  # noqa: BLE001
+        b = gk.box_of(l.gdf)
+        if b is None:
             continue
         if (min(b[2], win[2]) - max(b[0], win[0])) >= 0.9 * w and (min(b[3], win[3]) - max(b[1], win[1])) >= 0.9 * h:
             return True

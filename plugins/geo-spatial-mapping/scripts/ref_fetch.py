@@ -49,7 +49,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_result  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 MAX_BYTES = 400 * 1024 * 1024
 MAX_DECOMPRESSED = 1024 * 1024 * 1024     # a gzip or zip member is read up to 1 GB uncompressed (decompression-bomb guard)
@@ -129,6 +131,12 @@ def normalise_variant(entry: dict, variant: str | None, level: str | None) -> tu
         n = re.sub(r"\D", "", str(level))
         if n:
             return f"{v}-adm{int(n)}", None
+    if v and v.isdigit() and "{st}" in str(d.get("url_template")):
+        # an address that spells an area by its letters: the code its country's files number it by is turned into them (04 is az)
+        import country_profile as cp
+        import resolve_needs
+        lands = [c for g in resolve_needs.tagged(entry)["geography"] for c in [cp.iso2(g)] if c]
+        v = next((a.split("-")[1].lower() for a in [cp.area_of(c, v) for c in lands] if a), v)
     return v, level
 
 
@@ -560,6 +568,7 @@ def fetch_for_layer(entry: dict, variant: str | None, refresh: bool = False, htt
     return fetch(entry, variant, refresh, http=http, store=store)
 
 
+@fetch_result.door
 def fetch_by_tool(entry: dict, params: dict, *, refresh: bool = False, http=None, store=None) -> dict:
     """1.3.0: an entry whose delivery names a tool (`delivery.tool`) is fetched by that tool: census_query (ACS tables by variable), fcc_bdc (the BDC
     summary). `params` are the tool's ({level, state, ...}); the answer is the tool's (a cached table's path, rows, columns, findings)."""
@@ -618,6 +627,7 @@ def service_route(entry: dict, bbox=None) -> str | None:
             "which reads it for the map's window")
 
 
+@fetch_result.door
 def fetch_route(e: dict, *, variant: str | None = None, bbox=None, refresh: bool = False, http=None, time_budget_s: float | None = None) -> dict:
     """5.22.0: an entry with `delivery.route` (fetch_routes.py: OS Downloads, Who's On First per country, Google Open Buildings by S2 cell),
     one bounded call; `done` says whether the file is whole, `next` how to continue."""
@@ -669,11 +679,12 @@ def _raster_route(e: dict, variant: str | None) -> dict | None:
         bounds = tuple(float(x) for x in v.split(","))
     elif v:
         try:
+            import country_profile
             import region as rg
-            code = rg._country_of(v) or (v.upper() if len(v) == 3 and v.isalpha() else None)
-            cs = rg._basemap("ne_110m_countries.parquet")
-            col = "ISO_A3_EH" if code and len(code) == 3 else "ISO_A2_EH"
-            hit = cs[cs[col].astype(str).str.upper() == str(code or "").upper()] if code and col in cs.columns else cs.iloc[0:0]
+            import resolve_places
+            code = country_profile.iso2(v) if len(v) == 3 else resolve_places.country_of(v)
+            cs = rg._basemap(rg.COUNTRIES)
+            hit = cs[cs["ISO_A2_EH"] == code]
             if len(hit):
                 bounds = tuple(float(x) for x in hit.geometry.iloc[0].bounds)
         except Exception:  # noqa: BLE001
@@ -689,6 +700,7 @@ def _raster_route(e: dict, variant: str | None) -> dict | None:
             "findings": r.get("findings") or []}
 
 
+@fetch_result.door
 def fetch_entry(entry_id: str, variant: str | None = None, level: str | None = None, refresh: bool = False, http=None, store=None) -> dict:
     """One library fetch by id, whatever its mode (the host-side MCP tool and the CLI share this)."""
     e = find_entry(entry_id)
@@ -981,7 +993,7 @@ def quadkey_prefixes(bbox, max_tiles: int = 64) -> list[str]:
     import math
 
     def tile(lon, lat, z):
-        lat = max(-85.0511, min(85.0511, lat))
+        lat = gk.clamp_lat(lat)
         n = 2 ** z
         x = int((lon + 180.0) / 360.0 * n)
         y = int((1.0 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2.0 * n)
@@ -1120,7 +1132,6 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
         if bbox and suffix in (".gpkg", ".fgb", ".zip"):          # 5.2.0: a national GeoPackage is read for the box only, never whole
             try:
                 import pyogrio
-                from pyproj import Transformer
                 if suffix == ".zip":                                 # the one GeoPackage inside a publisher's zip: unpacked once beside it, then read by its index
                     import zipfile
                     with zipfile.ZipFile(path) as z:
@@ -1133,13 +1144,13 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
                             crs = info.get("crs")
                             own_box = None
                             if crs:
-                                t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+                                t = gk.transformer("EPSG:4326", crs)
                                 own_box = t.transform_bounds(*[float(v) for v in bbox], densify_pts=21)
                             g = pyogrio.read_dataframe(vsi, layer=lay, bbox=tuple(own_box) if own_box else None)
                             notes.append(f"read layer {lay or '(the first)'} of {inner[0].filename} inside the zip, for the box only ({len(g)} feature(s))")
                             import shapely as _sh
                             box_ = _sh.box(*[float(v) for v in bbox])
-                            gg = g if g.crs is None or g.crs.equals("EPSG:4326") else g.to_crs("EPSG:4326")
+                            gg = gk.lonlat(g)
                             keep = gg.geometry.notna() & gg.geometry.intersects(box_)
                             notes.append(f"kept {int(keep.sum())} of {len(g)} feature(s) inside the box")
                             return g[keep.to_numpy()].copy(), notes
@@ -1172,7 +1183,7 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
                 if suffix != ".zip":
                     crs = pyogrio.read_info(str(path), layer=lay).get("crs")
                     if crs:
-                        t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+                        t = gk.transformer("EPSG:4326", crs)
                         own = t.transform_bounds(*[float(v) for v in bbox], densify_pts=21)
             except FetchError:
                 raise
@@ -1185,7 +1196,7 @@ def read_user_file(entry: dict, path: Path, bbox=None, placetype: str | None = N
     if bbox and not table_only:
         import shapely
         box = shapely.box(*[float(v) for v in bbox])
-        gg = g if g.crs is None or g.crs.equals("EPSG:4326") else g.to_crs("EPSG:4326")
+        gg = gk.lonlat(g)
         keep = gg.geometry.notna() & gg.geometry.intersects(box)
         notes.append(f"kept {int(keep.sum())} of {len(g)} feature(s) inside the box")
         g = g[keep.to_numpy()].copy()

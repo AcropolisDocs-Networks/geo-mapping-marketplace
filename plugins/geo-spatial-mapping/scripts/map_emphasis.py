@@ -21,6 +21,9 @@ import re
 
 import numpy as np
 
+import limits
+
+
 EMPHASIS = ("auto", "primary", "supporting", "background")
 SUPPORTING_OPACITY = 0.55
 BACKGROUND_OPACITY = 0.3
@@ -49,10 +52,18 @@ def stem(w: str) -> str:
     return w
 
 
+# a name made of letters and a figure (5G, M4, PM2.5) says which thing is meant; a figure with its unit (30m, 100MW, 1990s) says how much of it
+NAMED_WITH_A_FIGURE = re.compile(r"[A-Za-z]+-?\d+|\d[A-Z]")
+
+
 def words(text) -> set[str]:
-    """The content words of a text, stemmed (plural s and ies): 'Hydro dams, 100 MW' -> {hydro, dam}. Numbers and short words are left out."""
+    """The content words of a text, stemmed (plural s and ies): 'Hydro dams, 100 MW' -> {hydro, dam}. Numbers and short words are left out, names such as
+    5G are not."""
     out = set()
     for w in re.split(r"[^\w’']+", str(text or "")):
+        if NAMED_WITH_A_FIGURE.fullmatch(w):
+            out.add(w.lower())
+            continue
         if len(w) < 3 or w.isdigit() or any(c.isdigit() for c in w):
             continue
         s = stem(w)
@@ -103,6 +114,22 @@ def subject_layers(spec: dict, layers) -> list:
     return marked
 
 
+def subject_area(plan, l) -> bool:
+    """Whether an area layer that names no fill is what the map is about, so its areas are shaded: marked primary, or named by the message while
+    it is not the ground another layer lies on (the outline of a state round its sites stays an outline)."""
+    import map_types
+    ly, sym = l.spec, l.spec.get("symbol") or {}
+    if sym.get("fill") or sym.get("stroke") or map_types.carried_by_names(plan, l):          # a typographic map's names carry it, not its fills
+        return False
+    if (ly.get("emphasis") or "auto") != "auto":
+        return ly["emphasis"] == "primary"
+    lg, said = ly.get("legend"), words(plan.spec.get("message"))
+    from display import symbols
+    if l.kind != "polygon" or lg is False or (isinstance(lg, dict) and lg.get("include") is False) or not layer_words(l) & said:
+        return False
+    return not any(symbols.lies_on(o, l) for o in candidates(plan) if o is not l and (o.kind != "line" or layer_words(o) & said))
+
+
 ANSWER_OPS = ("viewshed", "line_of_sight", "isochrone", "coverage_share", "population_covered")
 
 
@@ -115,6 +142,18 @@ def _answers_from(l) -> bool:
         ops += [o for o in (src.get("ops") or []) if isinstance(o, dict)]
     ops += [o for o in ((getattr(l, "spec", None) or {}).get("ops") or []) if isinstance(o, dict)]
     return any(str(o.get("op") or "").split(":")[-1] in ANSWER_OPS for o in ops)
+
+
+def least_strength(plan, l) -> float:
+    """The strength from which the lines of a layer, or the edges of one drawn in outline, are told from the land; 0 for one drawn in areas or points."""
+    if not (l.kind == "line" or (l.kind == "polygon" and getattr(l, "outline", False))):
+        return 0.0
+    import colorlib as cl
+    land, inks = plan.tokens.get("land"), [c for c in ((l.colors if l.cls is not None else None) or [l.stroke]) if str(c or "").startswith("#")]
+    own, need = float(getattr(l, "stroke_opacity", 1.0) or 1.0), limits.get("thin_class_contrast_min")
+    if not inks or not str(land or "").startswith("#"):
+        return 0.0
+    return next((s / 100 for s in range(5, 100, 5) if min(cl.contrast(cl.mix(land, c, s / 100 * own), land) for c in inks) >= need), 1.0)
 
 
 def assign(plan) -> dict:
@@ -149,6 +188,7 @@ def assign(plan) -> dict:
     picture = any(getattr(x, "role", None) == "raster" and (x.spec or {}).get("visible", True) is not False for x in plan.layers)
     lifted_pts = []
     own_strength: dict[str, float] = {}
+    faint: dict[str, float] = {}
     for l in layers:
         tier = tiers.get(l.id, "primary")
         l.emphasis = tier
@@ -170,15 +210,12 @@ def assign(plan) -> dict:
             # 5.27.0 (first pass 64-57): symbol.opacity: 1 on the lochs was drawn at 0.55, because the message does not name them; the strength
             # the MapSpec gives is the layer's strength, and only an emphasis it asks for makes it quieter
             k, own_strength[l.id] = 1.0, float(own)
+        if k < SUPPORTING_OPACITY and (least := least_strength(plan, l)) > k:
+            k, faint[l.id] = min(least, SUPPORTING_OPACITY), min(least, SUPPORTING_OPACITY)
         if k < 1:
             l.group_opacity = float(getattr(l, "group_opacity", 1.0)) * k
-            if isinstance(l.legend_block, dict):
-                l.legend_block = {**l.legend_block, "key_opacity": k * float(l.legend_block.get("key_opacity", 1.0) or 1.0)}
         if mode != "off" and l.cls is not None and getattr(l.cls, "nodata", 0) and l.kind == "polygon":
             l.nodata_opacity = NODATA_OPACITY
-            if isinstance(l.legend_block, dict):
-                l.legend_block = {**l.legend_block, "items": [({**it, "opacity": NODATA_OPACITY * float(it.get("opacity", 1.0))} if it.get("nodata") else it)
-                                                              for it in l.legend_block.get("items") or []]}
     plan.emphasis = {l.id: l.emphasis for l in layers}
     quiet = [l for l in layers if l.emphasis != "primary"]
     if quiet:
@@ -188,7 +225,9 @@ def assign(plan) -> dict:
         if lifted_pts:
             plan.notes.append("emphasis: " + ", ".join(lifted_pts) + f" are background points over a raster, so they are drawn at {SUPPORTING_OPACITY:.0%}, "
                               f"not {BACKGROUND_OPACITY:.0%}, to stay visible over its colours")
-        plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({own_strength.get(l.id, OPACITY[l.emphasis]):.0%}{', its own opacity' if l.id in own_strength else ''})" for l in quiet)
+        if faint:
+            plan.notes.append("emphasis: " + ", ".join(f"{i} at {v:.0%}" for i, v in faint.items()) + f", not {BACKGROUND_OPACITY:.0%}: a thin line is seen on the land, and in the key, from there on")
+        plan.notes.append("emphasis: " + "; ".join(f"{l.id} {l.emphasis} ({own_strength.get(l.id, faint.get(l.id, OPACITY[l.emphasis])):.0%}{', its own opacity' if l.id in own_strength else ''})" for l in quiet)
                           + f"; primary at full strength: {', '.join(l.id for l in layers if l.emphasis == 'primary') or 'none'}"
                           + (f" ({why})" if why else "") + ". A layer's `emphasis:` sets it by hand.")
     elif len(layers) >= FULL_STRENGTH_WARN and mode != "off" and autos:
@@ -256,9 +295,6 @@ def stations_on_lines(plan, subj) -> list[str]:
         l.symbol["_stroke_mm"] = 0.3
         l.fill, l.stroke = t["background"], t["label"]
         l.symbol["_color"] = t["background"]
-        if isinstance(l.legend_block, dict) and l.legend_block.get("kind") == "points":
-            l.legend_block = {**l.legend_block, "items": [{**it, "fill": t["background"], "stroke": t["label"], "size_mm": size}
-                                                          for it in l.legend_block.get("items") or []]}
         out.append(f"{l.id} drawn as stations ({size:g} mm page-coloured dots ringed in the label colour), so the lines keep their colours")
     return out
 
@@ -295,8 +331,6 @@ def subject_boost(plan) -> list[str]:
                 l.stroke_w_mm = w
                 sym["_width_mm"] = w
                 l.casing = {"color": t["background"], "extra_mm": BOOST_CASING_MM, "opacity": 1.0}
-                if isinstance(l.legend_block, dict) and l.legend_block.get("kind") == "lines":
-                    l.legend_block = {**l.legend_block, "items": [{**it, "width_mm": max(float(it.get("width_mm") or 0), w)} for it in l.legend_block["items"]]}
                 done.append(f"{l.id} widened to {w:g} mm and cased in the page colour")
     for l in plan.layers:
         if l.role == "raster" and l not in subj:
@@ -551,3 +585,42 @@ def suggest_highlight(message: str, l, region: str | None = None) -> dict | None
     if high and not low:
         return {"highlight": {"column": vf, "min": edges[-2], "rest": "fade"}, "why": f"the message speaks of the {sorted(high)[0]} values"}
     return None
+
+
+def highlight_mask(l, hl: dict):
+    """The features a `highlight:` keeps at full strength. -> (mask, a short description).
+    column with in: [values] (those values); min / max (numbers at or above / at or below, both for a range); top: N (the N largest)."""
+    import gmap_common as gc
+    import map_plan as mp
+    col = hl.get("column")
+    cols = [c for c in l.gdf.columns if c != l.gdf.geometry.name]
+    keys = [k for k in ("in", "min", "max", "top") if hl.get(k) is not None]
+    if col not in l.gdf.columns or not keys:
+        raise mp.PlanError(f"layer '{l.id}': highlight needs column (one of {', '.join(cols)}) and in: [values], min:, max: or top:", gc.EXIT_USAGE)
+    if "in" in keys:
+        vals = hl["in"]
+        if not isinstance(vals, list) or not vals:
+            raise mp.PlanError(f"layer '{l.id}': highlight in: needs a list of values", gc.EXIT_USAGE)
+        return l.gdf[col].astype(str).isin([str(v) for v in vals]).to_numpy(), f"{col} in {vals}"
+    import pandas as pd
+    v = pd.to_numeric(l.gdf[col], errors="coerce").to_numpy(dtype="float64")
+    if not np.isfinite(v).any():
+        raise mp.PlanError(f"layer '{l.id}': highlight min, max or top needs a numeric column; '{col}' holds no numbers", gc.EXIT_USAGE)
+    if "top" in keys:
+        n = int(hl["top"])
+        if n < 1:
+            raise mp.PlanError(f"layer '{l.id}': highlight top: needs a whole number of at least 1", gc.EXIT_USAGE)
+        ok = np.isfinite(v)
+        order = np.argsort(-np.where(ok, v, -np.inf), kind="stable")
+        m = np.zeros(len(v), dtype=bool)
+        m[order[:n]] = True
+        return m & ok, f"the {n} largest by {col}"
+    m = np.isfinite(v)
+    parts = []
+    if hl.get("min") is not None:
+        m &= v >= float(hl["min"])
+        parts.append(f"{col} >= {hl['min']:g}" if isinstance(hl["min"], (int, float)) else f"{col} >= {hl['min']}")
+    if hl.get("max") is not None:
+        m &= v <= float(hl["max"])
+        parts.append(f"{col} <= {hl['max']:g}" if isinstance(hl["max"], (int, float)) else f"{col} <= {hl['max']}")
+    return m, " and ".join(parts)

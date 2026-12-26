@@ -38,6 +38,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+import geom as gk
 
 ANGLE_TOL_DEG = 1.0          # an edge within this of its direction is octilinear
 SNAP_M = 150.0               # a stop further than this from every line is left out (MAP-SCH-004)
@@ -586,11 +587,11 @@ def compute(lines_gdf, stops_gdf, p: dict, ctx) -> dict:
     if key in _MEMO:
         return _MEMO[key]
     crs, why = go.measure_crs(lines_gdf, "distance", [stops_gdf] if stops_gdf is not None else None, ctx=ctx)
-    L = lines_gdf.to_crs(crs)
+    L = gk.measure(lines_gdf, crs)
     names = [str(v) for v in L[lf].tolist()] if lf else ["line"] * len(L)
     S, snames, nf = None, None, None
     if stops_gdf is not None and len(stops_gdf):
-        S = stops_gdf.to_crs(crs)
+        S = gk.measure(stops_gdf, crs)
         nf = _pick(S.columns, NAME_FIELDS, p.get("name_field"), "name_field")
         snames = [str(v) if v is not None else None for v in (S[nf].tolist() if nf else [None] * len(S))]
         pts = [g if (g is not None and g.geom_type == "Point") else (g.representative_point() if g is not None and not g.is_empty else None) for g in S.geometry]
@@ -692,7 +693,7 @@ def op(gdf, p: dict, ctx):
             row["sch_stations"] = len({n for e in net["edges"] if name in e["lines"] for n in (e["u"], e["v"]) if net["nodes"][n]["kind"] == "station"})
             row["geometry"] = merged
             rows.append(row)
-        out = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs).to_crs(lines_gdf.crs)
+        out = gk.measure(gpd.GeoDataFrame(rows, geometry="geometry", crs=crs), lines_gdf.crs)
         note = (f"drawn as a schematic: {len(rows)} line(s) at 0, 45 and 90 degrees, {res['spacing']} spacing between stations and junctions, "
                 f"laid out in {crs} near their true places; not to scale")
     else:
@@ -719,7 +720,7 @@ def op(gdf, p: dict, ctx):
             row["sch_rank"] = 3 if row["sch_kind"] == "interchange" else 2 if deg_ <= 1 else 1
             row["geometry"] = Point(float(pos[nd["id"]][0]), float(pos[nd["id"]][1]))
             rows.append(row)
-        out = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs).to_crs(stops_gdf.crs) if rows else stops_gdf.iloc[0:0].copy()
+        out = gk.measure(gpd.GeoDataFrame(rows, geometry="geometry", crs=crs), stops_gdf.crs) if rows else stops_gdf.iloc[0:0].copy()
         note = f"stations moved to their places on the schematic: {len(rows)} of {len(S)} stop(s)"
     ck = lay["check"]
     prov = go._prov("schematize", p, len(gdf), len(out), crs, output=output, spacing=res["spacing"], mode=res["mode"], settled=lay["settled"],

@@ -56,8 +56,8 @@ SIZES = {"1920x1080": (1920, 1080), "1280x720": (1280, 720), "3840x2160": (3840,
 
 # The default order, as a person draws a map: page, pencil guides, frame, the shore and ground, context, the data layers in the order the
 # sheet stacks them, then the names; the title and legend, then the north arrow, scale bar and locator, and the logo and credits close it.
-# `layers` is filled in from the sheet (every gm-layer-* group, in order). 5.22.0 (run day 5, item 14): the furniture is drawn last, by the
-# standing rule (5.17.0 drew the north arrow, scale bar and locator right after the frame, so they were on screen from the first seconds), and
+# `ground` and `layers` are filled in from the sheet: the map's groups up to its first layer, and every gm-layer-* group with what lies among them,
+# in order. The furniture is drawn last (north arrow, scale bar and locator right after the frame would stand on screen from the first seconds), and
 # the paper's instant phase never takes a piece of the furniture (a locator's own background).
 FURNITURE_SELECT = ".gm-north, .gm-scalebar, .gm-inset"
 _NOT_FURNITURE = ":not(.gm-north *):not(.gm-scalebar *):not(.gm-inset *):not(.gm-legend *):not(.gm-title *)"
@@ -66,7 +66,7 @@ DEFAULT_PHASES = [
      "kind": "instant"},
     {"name": "pencil", "select": ".gm-grid, [class*='gm-grid']", "kind": "fade", "seconds": 1.2},
     {"name": "frame", "select": ".gm-neatline, .gm-border", "kind": "stroke", "seconds": 1.2},
-    {"name": "ground", "select": ".gm-base", "kind": "stroke", "weight": 1.2},
+    {"name": "ground", "select": "@ground", "kind": "stroke", "weight": 1.2},
     {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.0},
     {"name": "names", "select": ".gm-names, .gm-labels", "kind": "wipe", "weight": 0.9},
     {"name": "callouts", "select": ".gm-callout", "kind": "wipe", "weight": 0.4},
@@ -204,7 +204,15 @@ const pg = svg.querySelector('.gm-page'); if (pg) document.documentElement.style
 penR.setAttribute('transform', 'scale(' + (vb.width / 340 * CFG.pen_scale) + ')');
 const rootInv = svg.querySelector('#gm-pen').getCTM().inverse();
 function sel(s){
-  if (s === '@layers') return CFG.layers.map(id => svg.getElementById(id)).filter(Boolean);
+  if (s === '@ground' || s === '@layers'){             // the map's own groups in the sheet's order, but those another phase names: whatever a
+    const map = svg.getElementById('gm-map');           // treatment adds (an inked shore, hills) is drawn with what it lies among
+    const named = CFG.phases.map(p => p.select).filter(x => x[0] !== '@').join(', ') || 'none';
+    const kids = map ? Array.from(map.children).filter(e => e.matches('g, svg') && !e.matches(named)) : [];
+    const own = CFG.layers.map(id => svg.getElementById(id)).filter(Boolean);
+    const first = kids.findIndex(e => own.includes(e));
+    if (s === '@ground') return first < 0 ? kids : kids.slice(0, first);
+    return own.concat(first < 0 ? [] : kids.slice(first).filter(e => !own.includes(e))).sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+  }
   try { return Array.from(svg.querySelectorAll(s)); } catch(e) { return []; }
 }
 const claimed = new Set();
@@ -502,19 +510,29 @@ def _esc(s: str) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def keep_for(frames_dir: Path, html_path: Path) -> int:
+    """How many frames of this very page are kept in the folder; the frames of another page are deleted. What the frames are of is written
+    before the first one is drawn, so a run cut off half way goes on from where it stopped."""
+    import hashlib
+    key = hashlib.sha256(html_path.read_bytes()).hexdigest()[:16]
+    man = frames_dir / "manifest.json"
+    try:
+        old = json.loads(man.read_text(encoding="utf-8")).get("key")
+    except (OSError, ValueError, AttributeError):
+        old = None
+    if old != key:
+        for f in frames_dir.glob("f*.png"):
+            f.unlink()
+        man.write_text(json.dumps({"key": key}), encoding="utf-8")
+    return len(list(frames_dir.glob("f*.png")))
+
+
 def capture(html_path: Path, frames_dir: Path, size: tuple[int, int], duration: float, fps: int = FPS, progress=None) -> dict:
     """One PNG a frame from the page in capture mode (Playwright Chromium). Frames already in frames_dir for the same page are kept."""
     gc.use_plugin_browsers()  # 5.20.0 (run day 2, platform item 4): Chromium from the plugin's folder on Windows
     from playwright.sync_api import sync_playwright
     frames_dir.mkdir(parents=True, exist_ok=True)
-    import hashlib
-    key = hashlib.sha256(html_path.read_bytes()).hexdigest()[:16]
-    man_p = frames_dir / "manifest.json"
-    man = json.loads(man_p.read_text(encoding="utf-8")) if man_p.is_file() else {}
-    if man.get("key") != key:
-        for f in frames_dir.glob("f*.png"):
-            f.unlink()
-        man = {"key": key}
+    keep_for(frames_dir, html_path)
     n = int(round(duration * fps))
     w, h = size
     t0 = time.time()
@@ -535,13 +553,13 @@ def capture(html_path: Path, frames_dir: Path, size: tuple[int, int], duration: 
             if fp.is_file():
                 continue
             pg.evaluate(f"gmSeek({i / fps:.4f})")
-            pg.screenshot(path=str(fp), type="png")
+            part = fp.with_name("part.png")                 # written whole, then named: a run cut off leaves no half frame
+            pg.screenshot(path=str(part), type="png")
+            part.replace(fp)
             done += 1
             if progress and i % 50 == 0:
                 progress(i, n)
         b.close()
-    man["frames"] = n + 1
-    man_p.write_text(json.dumps(man), encoding="utf-8")
     return {"frames": n + 1, "drawn": done, "seconds": round(time.time() - t0, 1), "info": info}
 
 

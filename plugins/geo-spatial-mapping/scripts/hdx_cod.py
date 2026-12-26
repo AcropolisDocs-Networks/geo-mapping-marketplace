@@ -29,6 +29,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 ENTRY = "ref.boundary.world.admin.cod-ab"
 API = "https://data.humdata.org/api/3/action/package_show"
@@ -144,7 +145,7 @@ def fetch(iso3: str, level: str = "adm1", *, entry_id: str = ENTRY, http=None, r
                     raise CODError(f"{m} is larger than 1 GB uncompressed; not read")
                 z.extract(m, td)
         g = gpd.read_file(Path(td) / want)
-    g = g.set_crs("EPSG:4326", allow_override=True) if g.crs is None else g.to_crs("EPSG:4326")
+    g = gk.lonlat(g)
     out.parent.mkdir(parents=True, exist_ok=True)
     g.to_parquet(out)
     pcode = next((c for c in g.columns if c.lower() in (f"adm{n}_pcode", f"admin{n}pcode")), None)

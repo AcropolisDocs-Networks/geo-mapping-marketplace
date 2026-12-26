@@ -43,6 +43,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import gmap_common as gc  # noqa: E402
 
 KEYS = ("source", "source_url", "license", "attribution", "retrieved_at", "sha256", "tool", "entry", "capture_id", "catalog_page")
 _DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
@@ -339,6 +340,63 @@ def read(path) -> dict | None:
         if any(out.get(k) for k in ("source", "license", "attribution", "entry", "retrieved_at")):
             return out
     return _from_cache(p) or _from_lineage(p)
+
+
+def day(path) -> str | None:
+    """The day a file was fetched, from the record beside it; None when nothing says."""
+    try:
+        return (read(path) or {}).get("retrieved_at")
+    except Exception:  # noqa: BLE001 - a record that cannot be read gives no day
+        return None
+
+
+def thinned(path) -> dict | None:
+    """{every, cell_m, native_m} of a raster whose fetch kept one cell in several, from the record beside it; None when it is whole or silent."""
+    for shape, q in candidates(Path(path).expanduser()):
+        d = _load(q) if shape == "fetch" else None
+        every = int((d or {}).get("factor") or 1) if str((d or {}).get("factor") or 1).isdigit() else 1
+        if every > 1:
+            return {"every": every, "entry": d.get("entry")}
+    return None
+
+
+# ------------------------------------------------------------------------------------------------ the files a layer was read from
+def files_of(layer_spec: dict, entry: dict | None, base: Path, read_: dict | None = None) -> list[Path]:
+    """Every file a layer's rows came from: the person's own, the entry's bundled or kept file (one for each variant), or the one a door read for
+    the map's window and named itself (`read_`: {layer id: files})."""
+    src = layer_spec.get("source") or {}
+    named = (read_ or {}).get(layer_spec.get("id"))
+    if named:
+        found = [Path(p) for p in named]
+    elif src.get("type") == "file":
+        found = [base / Path(src["path"])]                  # an absolute path stands as it is
+    elif src.get("type") == "ref" and entry:
+        d = entry.get("delivery") or {}
+        found = []
+        if d.get("mode") == "bundled":
+            found = [(gc.plugin_root() if entry["_scope"] == "shipped" else gc.workdir()) / d["path"]]
+        elif d.get("mode") == "fetch":
+            import ref_fetch
+            v = src.get("variant")
+            found = [ref_fetch.cached_path(entry, str(x)) for x in v] if isinstance(v, (list, tuple)) and v else [ref_fetch.cached_path(entry, v)]
+    else:
+        found = []
+    return found if found and all(p is not None and p.is_file() for p in found) else []
+
+
+def mark(layer, files: list) -> None:
+    """The layer's files, their names and one hash over them in order."""
+    import hashlib
+    layer.src_paths = list(files)
+    if not files:
+        layer.src_file = layer.src_sha256 = None
+        return
+    h = hashlib.sha256()
+    for p in files:
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    layer.src_file, layer.src_sha256 = " + ".join(p.name for p in files), h.hexdigest()
 
 
 def disagreement(rec: dict | None, source: str | None, licence: str | None) -> str | None:

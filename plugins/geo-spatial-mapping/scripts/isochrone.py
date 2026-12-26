@@ -50,6 +50,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "mcp"))
 import gmap_common as gc  # noqa: E402
+import geom as gk  # noqa: E402
 
 WGS84 = "EPSG:4326"
 MODES = ("walk", "bike", "drive", "transit")
@@ -163,10 +164,10 @@ def read_origins(path: str | Path | None = None, *, layer: str | None = None, id
         g = r.gdf
         if g.crs is None:
             raise IsoError("the origin file has no coordinate system; say which (crs) before asking for travel times")
-        g = g[~g.geometry.is_empty & g.geometry.notna()].to_crs(WGS84)
+        g = gk.measure(g[~g.geometry.is_empty & g.geometry.notna()], WGS84)
         if id_field and id_field not in g.columns:
             raise IsoError(f"'{id_field}' is not a column; columns: {', '.join(c for c in g.columns if c != g.geometry.name)}")
-        gm = g.to_crs(g.estimate_utm_crs()) if entry in ("edge", "auto") else None
+        gm = gk.measure(g, g.estimate_utm_crs()) if entry in ("edge", "auto") else None
         if entry == "auto" and edge_budget is not None and gm is not None:
             n_pts = len(out)
             for geom in gm.geometry:
@@ -188,7 +189,7 @@ def read_origins(path: str | Path | None = None, *, layer: str | None = None, id
                 n = int(min(EDGE_ORIGINS_MAX, max(3, ring.length // max(edge_spacing_m, 1.0))))
                 import geopandas as gpd
                 import numpy as np
-                pts = gpd.GeoSeries([ring.interpolate(f, normalized=True) for f in np.linspace(0, 1, n, endpoint=False)], crs=gm.crs).to_crs(WGS84)
+                pts = gk.measure(gpd.GeoSeries([ring.interpolate(f, normalized=True) for f in np.linspace(0, 1, n, endpoint=False)], crs=gm.crs), WGS84)
                 for k, p in enumerate(pts):
                     out.append({"id": f"{nm}#{k + 1}", "name": nm, "group": nm, "lon": round(p.x, 7), "lat": round(p.y, 7)})
                 continue
@@ -519,11 +520,10 @@ def active_services(feed, date: dt.date) -> set:
 
 def _metric_points(lonlats: dict):
     """{id: (lon, lat)} -> ({id: (x, y)} in a local azimuthal equidistant projection, the transformer)."""
-    from pyproj import Transformer
     lons = [p[0] for p in lonlats.values()]
     lats = [p[1] for p in lonlats.values()]
     lon0, lat0 = statistics.median(lons), statistics.median(lats)
-    tf = Transformer.from_crs(WGS84, f"+proj=aeqd +lat_0={lat0} +lon_0={lon0} +datum=WGS84 +units=m", always_xy=True)
+    tf = gk.transformer(WGS84, f"+proj=aeqd +lat_0={lat0} +lon_0={lon0} +datum=WGS84 +units=m")
     xs, ys = tf.transform(lons, lats)
     return {k: (x, y) for k, x, y in zip(lonlats, xs, ys, strict=True)}, tf
 

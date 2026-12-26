@@ -10,7 +10,7 @@ Clusters on the time slider (1.11.0). A tiled point layer on the slider gets one
 tagged with its period; the page shows the set of the period the slider is on. A GeoJSON layer on the slider (1.12.0) gets the same sets
 as a small collection of its own (`<layer>__pc`: a cluster carries its period and its zoom).
 
-Clusters. A point layer with more than CLUSTER_MIN_POINTS points is clustered while the control `cluster` is on. A GeoJSON layer uses
+Clusters. Which point layers are gathered is decided in display/clusters.py. A GeoJSON layer uses
 MapLibre's own clustering. A tiled layer cannot be clustered in the browser, so its clusters are made here the way MapLibre's clustering
 (supercluster) makes them: from the zoom below the points down, every item not yet taken gathers the items within 50 pixels, the cluster sits
 at their weighted mean, and each zoom is built from the one above, so clusters nest. One source layer per zoom carries them, with
@@ -29,12 +29,14 @@ import re
 from pathlib import Path
 
 import gmap_common as gc
+import geom as gk
+import limits
+from display.symbols import POINT_OPACITY
 
 MAPLIBRE_VERSION = "5.24.0"
 PMTILES_VERSION = "4.5.0"
 TILE_LAYER_FEATURES = 20_000            # a layer above this many features goes into the page as PMTiles
 TILE_LAYER_BYTES = 3 * 1024 * 1024      # ...or above this much GeoJSON
-CLUSTER_MIN_POINTS = 300                # a point layer with more points than this is clustered (control `cluster`)
 CLUSTER_RADIUS_PX = 50                  # the cluster radius in screen pixels
 CLUSTER_SINGLE_SHARE = 0.6              # the points show on their own from the first zoom at which this share of them stands alone
 POINTS_EXTRA_ZOOMS = 2                  # a tiled point layer is cut at its first zoom and up to this many more (MapLibre enlarges past that)
@@ -43,10 +45,6 @@ GLYPH_STACKS = {"Inter Regular": "inter-regular", "Inter SemiBold": "inter-semib
 BASEMAP_GLYPH_RANGES = ("0-255", "256-511", "512-767", "8192-8447")     # a vector basemap's names are unknown when the page is built
 PMTILES_EMBED_MAX = 40 * 1024 * 1024    # a basemap file larger than this is not embedded: it is served beside the page
 FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the page (MapLibre refuses text of 255 px or more)
-# 5.24.0 (spec one-contract W6; audit PAR-20): a page's points (both engines, live layers, clusters) let the ground through where they
-# overlap, at this strength; print draws them solid on a fixed sheet. It stood as a literal in seven places; webmap and webmap_live read it
-# from here, the module the others import without a cycle.
-POINT_OPACITY = 0.85
 NAME_TIERS = ("hood", "village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
 
 
@@ -157,7 +155,7 @@ def ml_zoom(page_zoom: float) -> float:
 def _merc(lon, lat):
     import numpy as np
     lon = np.asarray(lon, dtype="float64")
-    lat = np.clip(np.asarray(lat, dtype="float64"), -85.0511, 85.0511)
+    lat = gk.clamp_lat(np.asarray(lat, dtype="float64"))
     x = np.radians(lon) * 6378137.0
     y = np.log(np.tan(np.pi / 4 + np.radians(lat) / 2)) * 6378137.0
     return x, y
@@ -388,7 +386,7 @@ def line_lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: P
     import lod
     import tiles_out as to
     gdf = collection_gdf(col)
-    g3 = gdf.to_crs("EPSG:3857")
+    g3 = gk.measure(gdf, "EPSG:3857")
     top, _worst = to.dense_minzoom(g3, "line", zmin, zmax)
     if top <= zmin:
         return None
@@ -500,7 +498,7 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
     if kind == "point":
         lon = np.asarray(gdf.geometry.x)
         lat = np.asarray(gdf.geometry.y)
-        g3 = gdf.to_crs("EPSG:3857")
+        g3 = gk.measure(gdf, "EPSG:3857")
         pz = points_zoom(lon, lat, zmin, zmax) if cluster else zmin
         dz, _worst = to.dense_minzoom(g3, "point", pz, zmax)
         if dz > pz:
@@ -554,8 +552,9 @@ def _scaled(v, k: float):
 
 
 def highlight_passes(layers: list[dict], hl: dict) -> list[dict]:
-    """Each drawn layer twice: the rest (`_hl` 0) faded to hl.rest of its opacity, then the highlighted features (`_hl` 1) with widths and radii
-    hl.size larger. Both keep the layer's metadata, so the opacity slider still moves both; a numeric opacity stays numeric for it."""
+    """Each drawn layer twice: the rest (`_hl` 0) faded to hl.rest of its opacity, or in its held-back colour (`_cr`), then the highlighted features (`_hl` 1) with widths and radii
+    hl.size larger, or, where the rest is kept as it is, with the edge hl.edge names. Both keep the layer's metadata, so the opacity slider
+    still moves both; a numeric opacity stays numeric for it."""
     import copy
     rest, top = [], []
     for L in layers:
@@ -566,14 +565,22 @@ def highlight_passes(layers: list[dict], hl: dict) -> list[dict]:
         for prop, v in list(r.get("paint", {}).items()):
             if prop.endswith("-opacity"):
                 r["paint"][prop] = round(float(v) * hl["rest"], 3) if isinstance(v, (int, float)) else ["*", v, hl["rest"]]
+            elif hl.get("ink") and isinstance(v, list) and v[:2] == ["coalesce", ["get", "_c"]]:
+                r["paint"][prop] = ["coalesce", ["get", "_cr"], *v[1:]]                # solid in the colour it has when it is held back
         if r.get("paint") and not any(p.endswith("-opacity") for p in r["paint"]):
             key = {"line": "line-opacity", "fill": "fill-opacity", "circle": "circle-opacity"}.get(r.get("type"))
             if key:
                 r["paint"][key] = hl["rest"]
-        if hl.get("size", 1) != 1:
-            for prop in ("line-width", "circle-radius"):
-                if prop in t.get("paint", {}):
-                    t["paint"][prop] = _scaled(t["paint"][prop], hl["size"])
+        areas = (L.get("metadata") or {}).get("gm:edge")
+        if hl.get("size", 1) != 1 and not areas:
+            for part, prop in (("paint", "line-width"), ("paint", "circle-radius"), ("layout", "icon-size")):
+                if prop in t.get(part, {}):
+                    t[part][prop] = _scaled(t[part][prop], hl["size"])
+        if hl.get("edge") and areas:
+            t["paint"].update({"line-color": hl["edge"]["color"], "line-width": _num(hl["edge"]["weight"])})
+        if L["id"].endswith("--casing"):          # what is held back has no casing
+            top.append(t)
+            continue
         rest.append(r)
         top.append(t)
     return rest + top
@@ -594,7 +601,41 @@ def zoom_ranged(layers: list[dict], zr: dict | None) -> list[dict]:
     return out
 
 
-POINTER_MIN_PX = 12          # 1.14.0: a direction pointer's body is at least this wide, so its nose reads
+SHAPE_ICON_PX = limits.get("shape_icon_px")            # at icon-size 1 (engine-maplibre.js, images)
+
+
+def edge_width(s: dict):
+    """The width of an area's edge: from its width at zoom 0 (this engine's zoom 0 is a world twice as wide) it doubles with the zoom up to its
+    full width; an outline never gets thinner than `edgeMin`."""
+    full, at0, least = float(s["weight"]), 2 * float(s.get("edge0") or 0), float(s.get("edgeMin") or 0)
+    if not 0 < at0 < full or least >= full:
+        return _num(full)
+    start = max(at0, least)
+    return ["interpolate", ["exponential", 2], ["zoom"], _num(math.log2(start / at0), 4), round(start, 5), _num(math.log2(full / at0), 4), _num(full)]
+
+
+def dashes(px: str, width) -> list:
+    """A dash list in CSS pixels in the unit of MapLibre's line-dasharray, the line's width."""
+    w = max(float(width), 0.1)
+    return [_num(float(v) / w, 2) for v in str(px).split()]
+
+
+def by_value(layer: dict, prop: str, values: list, change) -> list[dict]:
+    """A style layer for the features without a property and one for each value of it, where a paint takes a plain number and not an
+    expression (a strength the opacity slider multiplies, a dash list). `change(layer, value)` sets what the value changes."""
+    import copy
+    if not values:
+        return [layer]
+
+    def only(lay, cond):
+        lay["filter"] = ["all", lay["filter"], cond] if lay.get("filter") else cond
+        return lay
+    out = [only(copy.deepcopy(layer), ["!", ["has", prop]])]
+    for i, v in enumerate(values):
+        one = only({**copy.deepcopy(layer), "id": f"{layer['id']}{prop}{i}"}, ["==", ["get", prop], v])
+        change(one, v)
+        out.append(one)
+    return out
 
 
 def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible: bool, cluster: dict | None, label_field: str | None, label_zoom: float = 0,
@@ -610,25 +651,19 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
     if d["kind"] == "polygon":
         fill = {"id": f"{lid}--fill", "type": "fill", "source": src, **sl, "layout": dict(vis), "metadata": _meta(lid, "data"),
                 "paint": {"fill-color": ["coalesce", ["get", "_c"], s["fill"]], "fill-opacity": _num(s.get("fillOpacity", 1))}}
-        nd = s.get("nodataOpacity")
-        if nd is not None and float(nd) < 1:
-            # 5.24.0 (spec one-contract W6; audit PAR-06): No data recedes as on print. The no-data features (they carry `_o`) are a layer
-            # of their own at the receded strength; both strengths stay plain numbers, which the opacity slider multiplies
-            fill["filter"] = ["!", ["has", "_o"]]
-            base.append(fill)
-            base.append({**fill, "id": f"{lid}--fill-nd", "filter": ["has", "_o"], "layout": dict(vis), "metadata": _meta(lid, "data"),
-                         "paint": {"fill-color": fill["paint"]["fill-color"], "fill-opacity": _num(float(s.get("fillOpacity", 1)) * float(nd))}})
-        else:
-            base.append(fill)
+
+        def fainter(lay, v):
+            lay["paint"]["fill-opacity"] = _num(float(s.get("fillOpacity", 1)) * float(v))
+        base += by_value(fill, "_o", s.get("strengths") or [], fainter)
         if d.get("poleEdges"):
             # 5.25.11 (run 17, item 50 issue an): an area round a pole is filled from its plane polygon, cut along 180 and closed on the pole;
             # its outline is its own rings (the `_pe` line features), so neither cut is drawn
             for f in base:
-                if f.get("type") == "fill" and f.get("id", "").startswith(f"{lid}--fill"):
-                    f["filter"] = ["all", ["!", ["has", "_pe"]], f["filter"]] if f.get("filter") else ["!", ["has", "_pe"]]
+                f["filter"] = ["all", ["!", ["has", "_pe"]], f["filter"]] if f.get("filter") else ["!", ["has", "_pe"]]
         if s.get("weight", 0) > 0:
-            ln = {"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data"),
-                  "paint": {"line-color": s["stroke"], "line-width": _num(s["weight"]), "line-opacity": op}}
+            ln = {"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round"}, "metadata": _meta(lid, "data", **{"gm:edge": 1}),
+                  "paint": {"line-color": ["coalesce", ["get", "_c"], s["stroke"]] if s.get("edgeInFill") else s["stroke"], "line-width": edge_width(s), "line-opacity": op,
+                            **({"line-dasharray": dashes(s["dash"], s["weight"])} if s.get("dash") else {})}}
             if d.get("poleEdges"):
                 ln["filter"] = ["!=", ["get", "_pc"], 1]
             base.append(ln)
@@ -650,7 +685,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         lw = ["coalesce", ["get", "_w"], _num(s["weight"])] if s.get("graduated") else _num(s["weight"])
         paint = {"line-color": ["coalesce", ["get", "_c"], s["stroke"]], "line-width": lw, "line-opacity": op}
         if s.get("dash"):
-            paint["line-dasharray"] = [3, 2]
+            paint["line-dasharray"] = dashes(s["dash"], s["weight"])
         if d.get("contour"):                         # index contours heavier and darker, as on paper (TODO M12)
             c = d["contour"]
             paint["line-color"] = ["case", ["==", ["get", "_i"], 1], c["index_stroke"], s["stroke"]]
@@ -661,8 +696,11 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                   else _num(c_["weight"]))
             base.append({"id": f"{lid}--casing", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
                          "metadata": _meta(lid, "data"), "paint": {"line-color": c_["color"], "line-width": cw, "line-opacity": _num(c_["opacity"])}})
-        base.append({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
-                     "metadata": _meta(lid, "data"), "paint": paint})
+
+        def dashed(lay, v):
+            lay["paint"]["line-dasharray"] = dashes(v, s["weight"])
+        base += by_value({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
+                          "metadata": _meta(lid, "data"), "paint": paint}, "_d", s.get("dashes") or [], dashed)
         if d.get("contour") and d["contour"].get("labels"):
             syms.append({"id": f"{lid}--elev", "type": "symbol", "source": src, **sl, "minzoom": ml_zoom(d["contour"]["label_zoom"]),
                          "filter": ["==", ["get", "_i"], 1], "metadata": _meta(lid, "label"),
@@ -673,10 +711,13 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         unclustered = ["!", ["has", "point_count"]]
         radius = ["coalesce", ["get", "_r"], _num(s["radius"])]
         pt_filter = unclustered if cluster else None
+        rim = float(s.get("pointWeight", 1))            # a circle's stroke lies outside its radius here, and half inside it on the sheet and in the key
+        edge = ["coalesce", ["get", "_c"], s["stroke"]] if s.get("edgeInFill") else s["stroke"]
+        inner = ["max", ["-", radius, _num(rim / 2)], 0.3] if rim else radius
         circ = {"id": f"{lid}--pt", "type": "circle", "source": src, **sl, "layout": dict(vis), "metadata": _meta(lid, "data"),
                 # 5.24.0 (audit PAR-05): the outline at the layer's own strength (a supporting layer's points are quiet all through)
-                "paint": {"circle-radius": radius, "circle-color": ["coalesce", ["get", "_c"], s["fill"]], "circle-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
-                          "circle-stroke-color": s["stroke"], "circle-stroke-width": _num(s.get("pointWeight", 1)),
+                "paint": {"circle-radius": inner, "circle-color": ["coalesce", ["get", "_c"], s["fill"]], "circle-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
+                          "circle-stroke-color": edge, "circle-stroke-width": _num(rim),
                           "circle-stroke-opacity": op}}
         if pt_filter:
             circ["filter"] = pt_filter
@@ -694,7 +735,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             circ["filter"] = ["all", ["!", has], circ["filter"]] if circ.get("filter") else ["!", has]
             ptr = {"id": f"{lid}--dir", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "data"),
                    "filter": ["all", has, pt_filter] if pt_filter else has,
-                   "layout": {**vis, "icon-image": "gm-pointer", "icon-size": ["/", ["max", ["*", 2, radius], POINTER_MIN_PX], 11], "icon-rotate": ["get", "_rot"],
+                   "layout": {**vis, "icon-image": "gm-pointer", "icon-size": ["/", ["*", 2, radius], 11], "icon-rotate": ["get", "_rot"],
                               "icon-rotation-alignment": "map", "icon-pitch-alignment": "map", "icon-allow-overlap": True,
                               "icon-ignore-placement": True, "icon-anchor": "center"},
                    "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
@@ -728,10 +769,10 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             circ["filter"] = ["all", ["!", hs_], circ["filter"]] if circ.get("filter") else ["!", hs_]
             shp = {"id": f"{lid}--shape", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "data"),
                    "filter": ["all", hs_, pt_filter] if pt_filter else hs_,
-                   "layout": {**vis, "icon-image": ["concat", "gm-shape-", ["get", "_s"]], "icon-size": ["/", ["*", 2, radius], 10],
+                   "layout": {**vis, "icon-image": ["concat", "gm-shape-", ["get", "_s"]], "icon-size": ["/", inner, SHAPE_ICON_PX],
                               "icon-allow-overlap": True, "icon-ignore-placement": True, "icon-anchor": "center"},
                    "paint": {"icon-color": ["coalesce", ["get", "_c"], s["fill"]], "icon-opacity": _num(s.get("fillOpacity", POINT_OPACITY)),
-                             "icon-halo-color": s["stroke"], "icon-halo-width": _num(max(0.5, float(s.get("pointWeight", 1)) * 0.75))}}
+                             "icon-halo-color": edge, "icon-halo-width": _num(rim)}}
             if "minzoom" in circ:
                 shp["minzoom"] = circ["minzoom"]
             base.append(shp)
@@ -816,21 +857,6 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
 
 
 CLUSTER_CLASSES_MAX = 8                 # 5.20.0: a classed point layer's clusters are coloured by class up to this many class colours
-
-
-def class_cluster_sources(src: dict, cluster: dict) -> list[tuple[dict, dict]]:
-    """5.24.4 (run 11, item 32.14): one clustered GeoJSON source per class colour of a point layer (the layer's data, filtered to the points of
-    that class by `_c`), each with the cluster settings of its one class. -> [(source, cluster)], in the classes' order."""
-    out = []
-    cls_ = cluster.get("classes") or []
-    for i, c in enumerate(cls_):
-        one = {**cluster, "classes": [c]}
-        if i < len(cls_) - 1:
-            flt = ["==", ["coalesce", ["get", "_c"], ""], c["color"]]
-        else:                                   # the last class also takes a point whose colour is no class's (a dimmed one): none is lost
-            flt = ["!", ["in", ["coalesce", ["get", "_c"], ""], ["literal", [x["color"] for x in cls_[:-1]]]]]
-        out.append(({**src, "filter": flt, "clusterProperties": cluster_properties([c])}, one))
-    return out
 
 
 def cluster_properties(classes: list[dict]) -> dict:
@@ -1022,11 +1048,12 @@ def bundled_layers(bdefs: list[dict], detail_zoom: int) -> list[dict]:
         st = b["style"]
         # 1.14.0: the fills keep their strength past the detail zoom and only the outlines fade. A faded land fill let the
         # page's water colour through, so land read as water. Detailed ground (b["detail"]) never fades.
+        # An area with a cut edge (page_ground.features) is filled whole and stroked along its own outline only.
         if not b.get("lines"):
-            out.append({"id": f"{b['id']}--fill", "type": "fill", "source": b["id"], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
+            out.append({"id": f"{b['id']}--fill", "type": "fill", "source": b["id"], "filter": ["!", ["has", "_pe"]], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
                         "metadata": _meta("bundled", "bundled")})
         if st.get("weight", 0) > 0:
-            out.append({"id": f"{b['id']}--line", "type": "line", "source": b["id"],
+            out.append({"id": f"{b['id']}--line", "type": "line", "source": b["id"], "filter": ["!", ["has", "_pc"]],
                         "paint": {"line-color": st["color"], "line-width": st["weight"], "line-opacity": 1 if b.get("detail") else fade},
                         "metadata": _meta("bundled", "bundled")})
     return out
@@ -1041,7 +1068,7 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
     layers: list[dict] = [{"id": "gm-water", "type": "background", "paint": {"background-color": t["water"]}, "metadata": _meta("bundled", "bundled")}]
     for b in bdefs:
         # 5.25.17 (run 24, item 70): MapLibre's own simplifying crossed a marsh coast with itself, and a wedge of James Island was drawn as water; the
-        # ground is generalized for the page already (GROUND_PAGE_MAX_KB), so it is drawn as it is
+        # ground is generalized for the page already (page_ground.DETAIL_MAX_KB), so it is drawn as it is
         sources[b["id"]] = {"type": "geojson", "data": {"gm": b["id"]}, "attribution": "", "maxzoom": 12, "tolerance": 0}
     layers += bundled_layers(bdefs, detail_zoom)
     first = base_defs[0]["id"] if base_defs else "bundled"
@@ -1105,16 +1132,6 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
             elif clusters.get(d["id"]):
                 c = clusters[d["id"]]
                 src.update({"cluster": True, "clusterRadius": CLUSTER_RADIUS_PX, "clusterMaxZoom": max(0, int(c["points_zoom"]) - 1)})
-                if len(c.get("classes") or []) > 1:
-                    # 5.24.4 (run 11, item 32.14): MapLibre's own clustering gathered in-zone and outside points into one cluster; each class
-                    # is now a clustered source of its own (the same data, filtered to the class), so a cluster holds one class only
-                    for i, (k_src, k_c) in enumerate(class_cluster_sources(src, c)):
-                        sources[f"{sid}--k{i}"] = k_src
-                        b, s = data_layers(d, f"{sid}--k{i}", None, t, visible=d["visible"], cluster=k_c, label_field=label_fields.get(d["id"]),
-                                           label_zoom=label_zoom, tiled=None)
-                        layers += [{**x, "id": f"{x['id']}--k{i}"} for x in zoom_ranged(b, d.get("zoomRange"))]
-                        syms += [{**x, "id": f"{x['id']}--k{i}"} for x in zoom_ranged(s, d.get("zoomRange"))]
-                    continue
                 if c.get("classes"):                  # 5.20.0: each class counted in every cluster, so a cluster takes its points' colour
                     src["clusterProperties"] = cluster_properties(c["classes"])
             sources[sid] = src

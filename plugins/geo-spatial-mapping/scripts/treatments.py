@@ -24,6 +24,7 @@ import re
 import numpy as np
 
 import svg_draw as sd
+import geom as gk
 
 PAPER_DPI = 150
 SMALL_MARK_MM = 4.0          # 5.23.0: a closed mark smaller than this is jittered less (jitter_d), so an arrowhead stays an arrowhead
@@ -266,7 +267,6 @@ def hill_glyphs(plan, frame, cfg: dict, t: dict, avoid: list, land=None) -> tupl
         fs.append({"id": "MAP-STYLE-007", "severity": "INFO", "message": "hill glyphs: the map has no elevation model (terrain off and no `dem:` given), so none are drawn"})
         return "", [], fs, notes
     import rasterio
-    from pyproj import Transformer
     sp = float(cfg.get("spacing_mm", 6.0))
     r = frame.rect
     xs = np.arange(r.x0 + sp / 2, r.x1, sp)
@@ -274,7 +274,7 @@ def hill_glyphs(plan, frame, cfg: dict, t: dict, avoid: list, land=None) -> tupl
     X, Y = np.meshgrid(xs, ys)
     dx, dy = frame.to_display(X.ravel(), Y.ravel())
     with rasterio.open(dem) as ds:
-        tr = Transformer.from_crs(plan.crs, ds.crs, always_xy=True)
+        tr = gk.transformer(plan.crs, ds.crs)
         ex, ey = tr.transform(dx, dy)
         vals = np.array([np.nan if np.ma.is_masked(v[0]) else float(v[0]) for v in ds.sample(zip(ex, ey, strict=True), masked=True)], dtype="float64")
         nod = ds.nodata

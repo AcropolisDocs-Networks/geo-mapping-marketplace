@@ -1,0 +1,14 @@
+# Kenya: 47 counties since 2013. The bundled first level still draws the eight provinces they replaced, so a county map takes geoBoundaries.
+schema: country-profile/1
+iso3: KEN
+levels:
+- {level: admin1, name: county, words: [county, counties], boundary: ref.boundary.world.country.geoboundaries, code: "ISO 3166-2 (KE-30)", note: the bundled table holds the eight provinces of before 2013}
+- {level: admin2, name: sub-county, words: [sub-county, sub-counties, subcounty, constituency, constituencies, district], boundary: ref.boundary.world.admin.cod-ab}
+units:
+- {unit: ward, says: wards, words: [ward, wards], boundary: null}
+census: {publisher: Kenya National Bureau of Statistics, door: file, url: "https://www.knbs.or.ke", note: the 2019 census tables are published by county and sub-county}
+split: {unit: country, says: one national file}
+languages: [en, sw]
+script: Latn
+# the words an argument of a function is made of when it takes one of the country's units or their codes
+arguments: [subcounty, subcounties]

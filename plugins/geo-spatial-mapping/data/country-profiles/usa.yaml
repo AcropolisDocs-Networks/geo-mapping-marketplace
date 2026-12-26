@@ -1,0 +1,37 @@
+# The United States: states and counties by the Census Bureau's files, and the units its tables come by.
+schema: country-profile/1
+iso3: USA
+levels:
+- {level: admin1, name: state, words: [state, states], boundary: ref.boundary.us.state.cb5m, code: "ISO 3166-2 (US-AZ); the Census writes two digits (split.codes)"}
+- {level: admin2, name: county, words: [county, counties, parish, parishes, borough, boroughs], boundary: ref.boundary.us.county.cb500k, code: "five digits, the state's two first"}
+units:
+- {unit: tract, says: census tracts, words: [census tract, census tracts, tract, tracts], boundary: ref.boundary.us.tract.cb500k}
+- {unit: block-group, says: census block groups, words: [block group, block groups, census block group], boundary: ref.boundary.us.block-group.cb500k}
+- {unit: zcta, says: ZIP code areas (ZCTA), words: [zip code, zip codes, zip, zips, zipcode, zcta, postal code, postcode], boundary: ref.boundary.us.zcta.cb2020-500k}
+- {unit: cbsa, says: metropolitan and micropolitan areas, words: [metro area, metro areas, metropolitan area, metro, metros, cbsa, msa], boundary: ref.boundary.us.cbsa.cb500k}
+# in these states the town is the unit people live by and it covers all the land: the Census files it as a county subdivision
+- {unit: county-subdivision, says: towns (county subdivisions), words: [town, towns, township, townships, municipality, municipalities, city, city and town, county subdivision],
+   boundary: ref.boundary.us.cousub.tiger, in: [US-CT, US-ME, US-MA, US-NH, US-RI, US-VT]}
+- {unit: place, says: towns and cities (places), words: [town, towns, city, cities, place, places, municipality, municipalities, village], boundary: ref.boundary.us.place.cb500k}
+- {unit: puma, says: public use microdata areas, words: [puma, pumas, microdata area], boundary: ref.boundary.us.puma.tiger2025}
+- {unit: congressional-district, says: congressional districts, words: [congressional district, congressional districts], boundary: ref.boundary.us.congressional.cb500k}
+- {unit: school-district, says: school districts, words: [school district, school districts], boundary: ref.boundary.us.school-unified.cb500k}
+census: {publisher: US Census Bureau, door: data tool, tool: census_query, entry: ref.statistic.us.acs5.table, url: "https://data.census.gov"}
+split:
+  unit: admin1
+  says: the federal files come one a state, named by the state's two digits
+  codes: {
+    US-AL: "01", US-AK: "02", US-AZ: "04", US-AR: "05", US-CA: "06", US-CO: "08", US-CT: "09", US-DE: "10", US-DC: "11", US-FL: "12", US-GA: "13",
+    US-HI: "15", US-ID: "16", US-IL: "17", US-IN: "18", US-IA: "19", US-KS: "20", US-KY: "21", US-LA: "22", US-ME: "23", US-MD: "24", US-MA: "25",
+    US-MI: "26", US-MN: "27", US-MS: "28", US-MO: "29", US-MT: "30", US-NE: "31", US-NV: "32", US-NH: "33", US-NJ: "34", US-NM: "35", US-NY: "36",
+    US-NC: "37", US-ND: "38", US-OH: "39", US-OK: "40", US-OR: "41", US-PA: "42", US-RI: "44", US-SC: "45", US-SD: "46", US-TN: "47", US-TX: "48",
+    US-UT: "49", US-VT: "50", US-VA: "51", US-WA: "53", US-WV: "54", US-WI: "55", US-WY: "56"}
+  territories: {PR: "72"}
+languages: [en]
+script: Latn
+# the script that holds its states, counties, metropolitan areas and towns as shapes, finer than the world's tables
+shapes: us_geo
+# scripts that read United States sources only: a state, a county or a census table in them is always a US one (tools/wiring_check.py, countries)
+modules: [us_geo, us_statistics, census_query, fcc_bdc, fcc_uls, noaa_normals, tnm]
+# the words an argument of a function is made of when it takes a state, a county, one of their codes, a unit or a table of the Census
+arguments: [state, states, county, counties, fips, statefp, countyfp, geoid, geoids, tract, tracts, zcta, zctas, cbsa, puma, cousub, acs]

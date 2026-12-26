@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmap_common as gc  # noqa: E402
+import geom as gk
 
 BUILD_HOST = "build.protomaps.com"
 BUILD_URL = "https://build.protomaps.com/{date}.pmtiles"
@@ -199,7 +200,7 @@ def tile_range(bbox, z: int) -> tuple[int, int, int, int]:
         return int(math.floor((lon + 180.0) / 360.0 * (1 << z)))
 
     def ty(lat):
-        lat = max(min(lat, 85.0511), -85.0511)
+        lat = gk.clamp_lat(lat)
         r = math.radians(lat)
         return int(math.floor((1.0 - math.log(math.tan(r) + 1.0 / math.cos(r)) / math.pi) / 2.0 * (1 << z)))
     hi = (1 << z) - 1
