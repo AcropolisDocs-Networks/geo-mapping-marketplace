@@ -1,5 +1,5 @@
 # The invariants of a finished map (5.27.0; docs/spec-fix-the-class-2026-12-24.md 5.3): sentences that hold on every surface of every map,
-# checked on what was drawn, not on what was planned. scripts/invariants.py and invariants_key.py measure them; each finding is MAP-INV-nnn.
+# checked on what was drawn, not on what was planned. scripts/invariants.py, invariants_frame.py and invariants_key.py measure them; each finding is MAP-INV-nnn.
 #
 #   says       the invariant in a sentence
 #   surfaces   print (a sheet, an atlas page, a sheet's panel, a video's or a slide's picture of the map) | page
@@ -12,6 +12,54 @@
 invariants_version: 1
 
 invariants:
+  MAP-INV-001:
+    says: "What was to be shown, an asked box or a region, is whole in the opening frame."
+    surfaces: [print, page]
+    measured: "The window drawn against the box, the region's outline or the data it was made from, side by side; on a page at every size."
+    guards: frame-asked
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-002:
+    says: "Most of what the map shows lies in its frame."
+    surfaces: [print]
+    measured: "The share of the map's own features in the window drawn, where the data or a town's name decided the frame."
+    guards: frame-asked
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-003:
+    says: "A map cut to a box draws no ground outside it."
+    surfaces: [print]
+    measured: "The window drawn against the box, side by side, where extent.crop is on."
+    guards: frame-asked
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-004:
+    says: "An asked box is not drawn smaller than its limit to make room for the map's elements."
+    surfaces: [print]
+    measured: "The map's size against the size the sheet would give the box alone, held to frame_asked_growth_max."
+    guards: frame-asked
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-005:
+    says: "The pages of one series share one window."
+    surfaces: [print]
+    measured: "The windows drawn of a time atlas's pages against each other."
+    guards: frame-asked
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-006:
+    says: "The locator shows the map's window whole, with its north as the map's."
+    surfaces: [print]
+    measured: "The share of the map's window that lies on the locator, and the angle between the two norths at the map's middle."
+    guards: ground
+    since: 5.29.0
+    mode: observe
+    severity: WARN
   MAP-INV-101:
     says: "Every entry of the key has a mark on the map at the opening view, or says at which zoom it comes."
     surfaces: [print, page]
@@ -130,6 +178,118 @@ invariants:
     measured: The range of years in the layer's source or vintage against the first and last year of the rows drawn.
     guards: credit-missing
     since: 5.27.0
+    mode: observe
+    severity: WARN
+  MAP-INV-401:
+    says: No place is named twice in one view.
+    surfaces: [print, page]
+    measured: Every pair of names on the finished drawing, or in the page's own state, that say one place (display.names.same_place) within 40 mm or 220 pixels.
+    guards: name-twice
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-402:
+    says: The capital, the seat and the largest places of what a map shows are named on every surface.
+    surfaces: [print, page]
+    measured: The must-names of the window against the names drawn, and against those a page shows as it opens at each size.
+    guards: name-outside
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-403:
+    says: No name lies over another name, under an element or past the edge of the map.
+    surfaces: [print]
+    measured: Each name's box as drawn against the other names, the elements' boxes and the map's border.
+    guards: name-over-data
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-404:
+    says: Names of places outside what the map shows stay under their share.
+    surfaces: [print, page]
+    measured: Place names outside the subject against all of them, with the limits names_outside_share and names_outside_min.
+    guards: name-outside
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-405:
+    says: Every name stands out from the colour under it.
+    surfaces: [print]
+    measured: The contrast of a name's ink with the ground under it, or with its halo when it has one, against graphic_contrast_min.
+    guards: ground
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-406:
+    says: Names a MapSpec adds, and the lands and waters its message names, are on every surface; names it leaves out are on none.
+    surfaces: [print, page]
+    measured: names.add, names.exclude and the message against the names of the finished surface.
+    guards: output-parity
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-501:
+    says: No element hides a whole piece of the data.
+    surfaces: [print]
+    measured: The pieces of the map's data at least half under the box of the key, the locator, the detail map, the scale bar or the north arrow.
+    guards: sheet-layout
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-502:
+    says: No element lies over another.
+    surfaces: [print]
+    measured: The shared area of each pair of elements' boxes.
+    guards: sheet-layout
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-503:
+    says: Every element of an in-map layout is inside the map's border.
+    surfaces: [print]
+    measured: Each element's box against the map's window.
+    guards: sheet-layout
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-504:
+    says: An element away from its place says why.
+    surfaces: [print]
+    measured: The elements that were moved, and the reason in the build report.
+    guards: sheet-layout
+    since: 5.29.0
+    mode: observe
+    severity: INFO
+  MAP-INV-601:
+    says: "The title and subtitle are the MapSpec's own on every surface."
+    surfaces: [print, page]
+    measured: "The words of the title drawn, on a page at every size, against those of the MapSpec, case and spaces aside."
+    guards: output-parity
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-602:
+    says: "Every number in the map's words is one its data gives."
+    surfaces: [print, page]
+    measured: "The measures in the title, subtitle, message and callouts, and in a video's captions, against the values, counts, shares, totals and means of the layers, as far as they are rounded."
+    guards: raw-words
+    since: 5.29.0
+    mode: observe
+    severity: WARN
+  MAP-INV-701:
+    says: "Land and water are drawn as their outlines say at every zoom."
+    surfaces: [page]
+    measured: "The opened page's ground alone, at its opening view and two closer zooms: the colour of points clear of every coast against the outlines in the page."
+    guards: ground
+    since: 5.29.0
+    mode: observe
+    severity: BLOCK
+  MAP-INV-702:
+    says: "A click on a feature answers in the reader's words."
+    surfaces: [page]
+    measured: "What the page answers for a feature of each layer: no empty popup, no undefined value, no column name."
+    guards: raw-words
+    since: 5.29.0
     mode: observe
     severity: WARN
   MAP-INV-901:

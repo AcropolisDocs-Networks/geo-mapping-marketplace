@@ -69,7 +69,7 @@
       var last = foot && foot.childNodes.length ? foot : panel.querySelector(".gm-ph");
       if (!last) return;
       var h = last.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
-      root.style.setProperty("--gm-peek", Math.max(96, Math.min(220, Math.round(h + 6))) + "px");
+      root.style.setProperty("--gm-peek", Math.max(96, Math.min(cfg.story ? 300 : 220, Math.round(h + 6))) + "px");
     }
     if (handle) {
       handle.addEventListener("click", function () { if (dragged) return; setSheet(sheet === "peek" ? "half" : sheet === "half" ? "full" : "peek"); });
@@ -126,6 +126,13 @@
     // ---- the control rail: page buttons calling the engine, so both engines look the same
     on("gm-zoom-in", "click", function () { E.zoomBy(1); });
     on("gm-zoom-out", "click", function () { E.zoomBy(-1); });
+    // a button that can do nothing says so: the ends of the page's zoom
+    function zoomEnds() {
+      var e = E.zoomEnds && E.zoomEnds();
+      if (e) [["gm-zoom-in", e.near], ["gm-zoom-out", e.far]].forEach(function (v) { var b = $(v[0]); if (b) b.setAttribute("aria-disabled", v[1] ? "true" : "false"); });
+    }
+    if (E.onMove) E.onMove(zoomEnds);
+    zoomEnds();
     var compass = $("gm-compass");
     function rotated() {
       if (!compass || !E.getBearingPitch) return;
@@ -409,16 +416,22 @@
     };
 
     // ---- details: a click fills the Details tab while the panel is open; a popup when it is collapsed or off (frame.popups: auto)
-    F.claimFeature = function (def, p) {
+    F.claimFeature = function (def, p, node) {
       var mode = fr.popups || "auto", tab = $("gm-tab-details");
       if (mode === "popup" || !tab) return false;
       if (mode === "off") return true;
       if (mode === "auto" && (!F.open || !hasPanel || (mqPhone.matches && sheet === "peek"))) return false;
       var box = $("gm-details-feature");
-      if (box) { box.textContent = ""; box.appendChild(x.popupContent(def, p)); }
+      if (box) { box.textContent = ""; box.appendChild(node || x.popupContent(def, p)); }
       var hint = $("gm-details-hint"); if (hint) hint.hidden = true;
       openTab("details");
       return true;
+    };
+    // an empty place, a new search or another period: the tab no longer tells of a thing that is not the one looked at
+    F.clearFeature = function () {
+      var box = $("gm-details-feature"), hint = $("gm-details-hint");
+      if (box) box.textContent = "";
+      if (hint) hint.hidden = false;
     };
 
     // ---- playback: one row; Play is the only filled button on the map
@@ -494,6 +507,12 @@
         cap.classList.add("gm-has");
         $("gm-cap-title").textContent = (i + 1) + " of " + S.chapters.length + " · " + ch.title;
         $("gm-cap-text").textContent = txt ? txt.textContent.trim() : "";
+      }
+      var pk = $("gm-peek-ch");                             // the phone's sheet, drawn down, still says what the open chapter says
+      if (pk && S) {
+        var said = cards[i] ? cards[i].querySelector(".gm-ch-body") : null, sums = cards[i] ? cards[i].querySelector(".gm-ch-kpi") : null;
+        pk.querySelector("strong").textContent = S.chapters[i].title;
+        pk.querySelector("span").textContent = [sums ? sums.innerText : "", said ? said.textContent : ""].join(" ").replace(/\s+/g, " ").trim();
       }
       if (cards[i] && body && how !== "scroll") {
         scrollLock = true;

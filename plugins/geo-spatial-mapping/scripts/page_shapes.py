@@ -63,12 +63,40 @@ def lighter(geoms: np.ndarray, kind: str, step: float) -> np.ndarray:
     return np.where(shapely.is_valid(held) & ~shapely.is_empty(held), held, alone)
 
 
+def own_edges(l, shapes: list, did: dict) -> dict:
+    """{row: its outline as lines} of the areas that were cut, on the sheet's frame (`l.cut_on`) or to the page's room, without the cut itself: a phone's view is
+    wider than the sheet's, and the frame ran across it as a slanted line. Rows the cut does not touch are left out: their own rings are their outline."""
+    rims = [did["edge"]] if did.get("edge") is not None else []
+    on = getattr(l, "cut_on", None)
+    if on is not None and l.gdf is not None and l.gdf.crs is not None:
+        x0, y0, x1, y1 = on.bounds
+        rims.append(gk.on_sheet(shapely.segmentize(on.boundary, max(x1 - x0, y1 - y0) / 200), "EPSG:4326", src=l.gdf.crs))
+    if not rims or l.kind != "polygon":
+        return {}
+    reach = shapely.union_all(rims).buffer(max(did.get("step") or 0.0, CUT_REACH_DEG))
+    shapely.prepare(reach)
+    out = {}
+    for i, g in shapes:
+        if shapely.intersects(reach, g):
+            lines = gk.of_dim(shapely.difference(g.boundary, reach), 1)
+            if lines is not None and lines.length < g.boundary.length - 1e-6:
+                out[i] = lines
+    return out
+
+
+CUT_REACH_DEG = limits.get("page_cut_reach_max")   # how far from the cut a corner may stand and be the cut's: the curve of the frame is drawn from 200 points a side
+
+
 def carried(l, geoms: list, view: tuple) -> tuple[list, dict]:
     """The shapes are all carried as they are while the layer is small; past that only those near the view, and lines and areas cut to it and
     lightened. -> ([(row, shape)], {cut, left_out, step})."""
     most = int(limits.get("page_layer_vertices"))
     whole = [(i, g) for i, g in enumerate(geoms) if g is not None and not g.is_empty]
     flat = np.array([g for _i, g in whole], dtype=object)
+    if l.kind in DIMENSION and len(flat):                  # an area cut at the frame may keep a stray edge or corner beside it
+        flat = of_kind(flat, l.kind)
+        whole = [(i, g) for (i, _g), g in zip(whole, flat, strict=True) if not g.is_empty]
+        flat = np.array([g for _i, g in whole], dtype=object)
     if len(geoms) <= limits.get("page_layer_features") and (l.kind == "point" or vertices(flat) <= most):
         return whole, {}
     seen = gk.Bounds.parse(view)                             # over 180 degrees too: its width there is not the whole turn
@@ -82,7 +110,7 @@ def carried(l, geoms: list, view: tuple) -> tuple[list, dict]:
     over = np.flatnonzero(~shapely.contains(box, flat))
     if len(over):
         flat[over] = shapely.intersection(flat[over], box)
-        did["cut"] = len(over)
+        did["cut"], did["edge"] = len(over), box.boundary
     coarsest = seen.span / limits.get("page_view_w_px")
     flat = sound(of_kind(flat, l.kind), l.kind)
     step, out = coarsest / limits.get("page_step_finer"), flat

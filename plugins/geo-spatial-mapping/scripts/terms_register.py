@@ -46,6 +46,7 @@ HEADER = ("A record of the terms the plugin read for each source and how this de
 NO_CREDIT_NEEDED = licences.NO_CREDIT_NEEDED
 SHARE_ALIKE = licences.SHARE_ALIKE
 _NOTICE_RE = re.compile(r"(?i)[^.]*\bnot endorsed or certified\b[^.]*\.")
+_ABOUT_NOTICE_RE = re.compile(r"(?i)\b(?:terms|licen[cs]e|agreement)\b[^.]*\b(?:asks?|requires?|says?)\b|\bcertified (?:notice|statement|wording)\b")
 STATUSES = ("met", "not met", "person to confirm")
 USES = ("drawn", "embedded data", "derived", "tiles", "API")
 DELIVERABLES = ("map", "web map", "atlas", "sheet", "export", "data package", "video")
@@ -71,7 +72,9 @@ def norm(s: str) -> str:
 
 def api_notices(text) -> list[str]:
     """The notice sentences an API's terms ask the deliverable to display (the Census Data API's 'not endorsed or certified')."""
-    return [m.group(0).strip() for m in _NOTICE_RE.finditer(str(text or ""))]
+    # 5.29.0 (first pass 67-1): the library's own words about the notice ("The API terms ask services that use it to display the not endorsed or
+    # certified notice.") are not the notice, and stopped a page that showed it
+    return [m.group(0).strip() for m in _NOTICE_RE.finditer(str(text or "")) if not _ABOUT_NOTICE_RE.search(m.group(0))]
 
 
 # ------------------------------------------------------------------------------------------------------------- what the outputs show

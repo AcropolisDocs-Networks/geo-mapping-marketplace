@@ -1,6 +1,6 @@
 id: ref.context.world.ground.overture
 type: context
-rev: 2
+rev: 3
 status: active
 title: Overture Maps land and water (base theme), for detailed ground anywhere
 summary: Land (OSM coastline-derived land, islands and islets) and water areas (sea inlets, lakes, reservoirs, rivers and canals as polygons) from
@@ -32,7 +32,7 @@ delivery:
   release: 2026-11-18.0
   format: GeoParquet (S3, read by HTTPS range requests through SafeHTTP; row groups chosen by the bbox column statistics)
   url_template: https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/{release}/theme=base/type={type}/
-  cap_mb: 300
+  cap_mb: 1000
   cache: .geo-mapping/cache/ground/global-overture/<release>/<quadkey>.parquet
   note: 'One z8 quadkey tile a variant (ref_fetch.py fetch ref.context.world.ground.overture --variant 12022011; ground_detail.py prepare names
     them for a window). Land: type=land, subtype land (class land, island, islet). Water: type=water polygons except swimming and reflecting
@@ -73,6 +73,10 @@ maintenance:
     note: 'Release 2026-11-18.0 pinned (5.25.14, run 21 item 63): the bucket no longer lists 2026-10-21.0 (it holds 2026-11-18.0 and 2026-12-16.0,
       read 2026-12-21), so every ground read was refused; 2026-11-18.0 is the release the other Overture entries pin, and its base theme lists
       land (64 files), water, land_cover, land_use, infrastructure and bathymetry.'
+  - rev: 3
+    date: '2026-12-25'
+    note: A call may read 1,000 MB instead of 300. A window of a large sound or coast needs 400 to 800 MB, and the 300 MB cap ended the read twice
+      before the ground was whole; the call's time budget (140 seconds) is what holds a read now, and what was read is kept either way.
 attribution:
   corner: © Overture Maps Foundation
   links:

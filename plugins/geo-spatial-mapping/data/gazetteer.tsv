@@ -1601,7 +1601,7 @@ Dytiki Ellada	GR-G	21.7	38	470	West Greece|Δυτικής Ελλάδος|Περ�
 Dytiki Makedonia	GR-C	21.5	40.4	144	West Macedonia|Δυτικής Μακεδονίας|Περιφέρεια Δυτικής Μακεδονίας	9706
 Ionioi Nisoi	GR-F	20.6	38.2	69	Ionian Islands|Ιόνια νησιά|Περιφέρεια Ιονίων Νήσων	2211
 Ipeiros	GR-D	20.7	39.6	179	Epirus|Ήπειρος|Περιφέρεια Ηπείρου	8704
-Kentriki Makedonia	GR-B	22.9	40.9	1847	Centre Macedonia|Κεντρική Μακεδονία|Περιφέρεια Κεντρικής Μακεδονίας	19255
+Kentriki Makedonia	GR-B	22.9	40.9	1847	Central Macedonia|Κεντρική Μακεδονία|Περιφέρεια Κεντρικής Μακεδονίας	19255
 Kriti	GR-M	25.1	35.2	383	Crete|Κρήτη	8399
 Notio Aigaio	GR-L	25.5	37.1	129	South Aegean|Νοτίου Αιγαίου|Περιφέρεια Νοτίου Αιγαίου	4804
 Peloponnisos	GR-J	22.4	37.3	256	Peloponnese|ΙΠελοπόννησος|Περιφέρεια Πελοποννήσου	15624
@@ -1732,29 +1732,29 @@ Sud-Est	HT-SE	-72.4	18.3	328		1976
 @admin1	HU	-
 Baranya	HU-BA	18	46	83		4343
 Borsod-Abaúj-Zemplén	HU-BZ	21.1	48.2	210		6765
-Budapest	HU-BU	19.1	47.5	3159		528
-Bács-Kiskun	HU-BK	19.5	46.6	439		8222
+Budapest	HU-BU	19.1	47.5	3168		528
+Bács-Kiskun	HU-BK	19.5	46.6	440		8222
 Békés	HU-BE	20.8	46.6	176		5349
 Békéscsaba	HU-BC	21.1	46.7	147		264
 Csongrád	HU-CS	20.1	46.6	130	Csongrád-Csanád	3414
-Debrecen	HU-DE	21.6	47.5	425		730
+Debrecen	HU-DE	21.6	47.5	426		730
 Dunaújváros	HU-DU	18.9	46.9	91		129
 Eger	HU-EG	20.4	47.9	98		211
 Fejér	HU-FE	18.7	47	0		3954
 Gyor-Moson-Sopron	HU-GS	17.2	47.7	55		3831
 Gyôr	HU-GY	17.7	47.7	235		215
 Hajdú-Bihar	HU-HB	21.4	47.3	138		5534
-Heves	HU-HE	20.2	47.9	96		3357
+Heves	HU-HE	20.2	47.9	97		3357
 Hódmezôvásárhely	HU-HV	20.4	46.4	80		716
-Jász-Nagykun-Szolnok	HU-JN	20.5	47.2	296		5215
+Jász-Nagykun-Szolnok	HU-JN	20.5	47.2	297		5215
 Kaposvár	HU-KV	17.8	46.4	117		224
 Kecskemét	HU-KM	19.7	46.9	0		227
-Komárom-Esztergom	HU-KE	18.2	47.7	285		2332
-Miskolc	HU-MI	20.7	48.1	280		444
+Komárom-Esztergom	HU-KE	18.2	47.7	286		2332
+Miskolc	HU-MI	20.7	48.1	281		444
 Nagykanizsa	HU-NK	17	46.5	86		155
 Nyíregyháza	HU-NY	21.8	47.9	214		315
-Nógrád	HU-NO	19.5	48	27		2351
-Pest	HU-PE	19.4	47.4	1136		6238
+Nógrád	HU-NO	19.5	48	0		2351
+Pest	HU-PE	19.4	47.4	1139		6238
 Pécs	HU-PS	18.2	46.1	264		229
 Salgótarján	HU-ST	19.8	48.1	63		110
 Somogy	HU-SO	17.5	46.4	42		5812
@@ -1764,14 +1764,14 @@ Szeged	HU-SD	20.1	46.3	292		269
 Szekszárd	HU-SS	18.7	46.4	62		90
 Szolnok	HU-SK	20.2	47.2	0		336
 Szombathely	HU-SH	16.6	47.2	142		135
-Székesfehérvár	HU-SF	18.5	47.2	184		313
+Székesfehérvár	HU-SF	18.5	47.2	185		313
 Tatabánya	HU-TB	18.4	47.6	0		84
 Tolna	HU-TO	18.5	46.5	75		3541
 Vas	HU-VA	16.8	47.2	28		3388
-Veszprém	HU-VE	17.7	47.1	326		4742
+Veszprém	HU-VE	17.7	47.1	327		4742
 Veszprém	HU-VM	17.9	47.1	0		225
 Zala	HU-ZA	16.8	46.7	0		3113
-Zalaegerszeg	HU-ZE	16.8	46.8	112		106
+Zalaegerszeg	HU-ZE	16.8	46.8	113		106
 Érd	HU-ED	18.9	47.4	0		84
 @admin1	ID	-
 Aceh	ID-AC	97	4.4	3301		55859
@@ -1852,42 +1852,42 @@ Tel Aviv	IL-TA	34.8	32.1	1748	מחוז תל אביב	171
 @admin1	IM	-
 Isle of Man	IM-X01~	-4.5	54.2	85		573
 @admin1	IN	-
-Andaman and Nicobar	IN-AN	93.8	6.8	825	Andaman and Nicobar Islands|अण्डमान और निकोबार द्वीपसमूह	6895
-Andhra Pradesh	IN-AP	79.2	16.5	63851	आन्ध्र प्रदेश	160692
-Arunachal Pradesh	IN-AR	94.5	28.4	746	अरुणाचल प्रदेश	80719
-Assam	IN-AS	93	26.3	12295	असम	79562
-Bihar	IN-BR	85.8	25.7	45761	बिहार	94567
-Chandigarh	IN-CH	76.8	30.7	3677	चण्डीगढ़	110
-Chhattisgarh	IN-CT	82.3	21.8	18931	छत्तीसगढ़	134455
-Dadra and Nagar Haveli and Daman and Diu	IN-DH	73	20.2	992	दादरा और नगर हवेली और दमन और दीव	519
-Delhi	IN-DL	77.1	28.7	66163	दिल्ली	1476
-Goa	IN-GA	74	15.3	2271	गोआ	3421
-Gujarat	IN-GJ	71.3	22.8	100765	गुजरात	184299
-Haryana	IN-HR	76.3	29.1	31773	हरियाणा	43992
-Himachal Pradesh	IN-HP	77.3	31.7	1877	हिमाचल प्रदेश	55467
-Jammu and Kashmir	IN-JK	76.6	34	27389	जम्मू और कश्मीर	42556
-Jharkhand	IN-JH	85.1	23.5	30143	झारखण्ड	77975
-Karnataka	IN-KA	75.7	14.4	87337	कर्नाटक	191777
-Kerala	IN-KL	76.5	10.4	58229	केरल	37916
-Ladakh	IN-LA	77.5	34	299	लद्दाख़	64117
+Andaman and Nicobar	IN-AN	93.8	6.8	828	Andaman and Nicobar Islands|अण्डमान और निकोबार द्वीपसमूह	6895
+Andhra Pradesh	IN-AP	79.2	16.5	64110	आन्ध्र प्रदेश	160692
+Arunachal Pradesh	IN-AR	94.5	28.4	749	अरुणाचल प्रदेश	80719
+Assam	IN-AS	93	26.3	12345	असम	79562
+Bihar	IN-BR	85.8	25.7	45946	बिहार	94567
+Chandigarh	IN-CH	76.8	30.7	3692	चण्डीगढ़	110
+Chhattisgarh	IN-CT	82.3	21.8	19008	छत्तीसगढ़	134455
+Dadra and Nagar Haveli and Daman and Diu	IN-DH	73	20.2	996	दादरा और नगर हवेली और दमन और दीव	519
+Delhi	IN-DL	77.1	28.7	66431	दिल्ली	1476
+Goa	IN-GA	74	15.3	2280	गोआ	3421
+Gujarat	IN-GJ	71.3	22.8	101174	गुजरात	184299
+Haryana	IN-HR	76.3	29.1	31902	हरियाणा	43992
+Himachal Pradesh	IN-HP	77.3	31.7	1885	हिमाचल प्रदेश	55467
+Jammu and Kashmir	IN-JK	76.6	34	21963	जम्मू और कश्मीर	42556
+Jharkhand	IN-JH	85.1	23.5	30265	झारखण्ड	77975
+Karnataka	IN-KA	75.7	14.4	87691	कर्नाटक	191777
+Kerala	IN-KL	76.5	10.4	58465	केरल	37916
+Ladakh	IN-LA	77.5	34	300	लद्दाख़	64117
 Lakshadweep	IN-LD	72.8	11.2	0	लक्षद्वीप	21
-Madhya Pradesh	IN-MP	78.4	22.9	68230	मध्य प्रदेश	309674
-Maharashtra	IN-MH	75.5	19.5	196615	महाराष्ट्र	306719
-Manipur	IN-MN	93.8	24.7	2234	मणिपुर	21663
-Meghalaya	IN-ML	91.3	25.5	2053	मेघालय	23002
-Mizoram	IN-MZ	92.8	23.2	1800	मिज़ोरम	21267
-Nagaland	IN-NL	94.6	26.1	1803	नागालैण्ड	16276
-Odisha	IN-OR	84.4	20.6	27811	ओडिशा	155333
-Puducherry	IN-PY	79.8	10.9	3329	पुदुच्चेरी	527
-Punjab	IN-PB	75.4	31	36731	पंजाब	50294
-Rajasthan	IN-RJ	73.9	26.7	62962	राजस्थान	343075
-Sikkim	IN-SK	88.4	27.6	380	सिक्किम	6907
-Tamil Nadu	IN-TN	78.3	11	136258	तमिल नाडु	130858
-Telangana	IN-TG	78.5	17.4	58075	तेलंगाना	114760
-Tripura	IN-TR	91.7	23.9	2637	त्रिपुरा	10825
-Uttar Pradesh	IN-UP	81	26.7	129596	उत्तर प्रदेश	240130
-Uttarakhand	IN-UT	79.3	30.1	7143	उत्तराखण्ड	52541
-West Bengal	IN-WB	87.7	23.1	75439	पश्चिम बंगाल	86215
+Madhya Pradesh	IN-MP	78.4	22.9	68506	मध्य प्रदेश	309674
+Maharashtra	IN-MH	75.5	19.5	197412	महाराष्ट्र	306719
+Manipur	IN-MN	93.8	24.7	2243	मणिपुर	21663
+Meghalaya	IN-ML	91.3	25.5	2061	मेघालय	23002
+Mizoram	IN-MZ	92.8	23.2	1808	मिज़ोरम	21267
+Nagaland	IN-NL	94.6	26.1	1810	नागालैण्ड	16276
+Odisha	IN-OR	84.4	20.6	27924	ओडिशा	155333
+Puducherry	IN-PY	79.8	10.9	3342	पुदुच्चेरी	527
+Punjab	IN-PB	75.4	31	36880	पंजाब	50294
+Rajasthan	IN-RJ	73.9	26.7	63217	राजस्थान	343075
+Sikkim	IN-SK	88.4	27.6	381	सिक्किम	6907
+Tamil Nadu	IN-TN	78.3	11	136810	तमिल नाडु	130858
+Telangana	IN-TG	78.5	17.4	58311	तेलंगाना	114760
+Tripura	IN-TR	91.7	23.9	2648	त्रिपुरा	10825
+Uttar Pradesh	IN-UP	81	26.7	130121	उत्तर प्रदेश	240130
+Uttarakhand	IN-UT	79.3	30.1	7172	उत्तराखण्ड	52541
+West Bengal	IN-WB	87.7	23.1	75745	पश्चिम बंगाल	86215
 @admin1	IO	-
 British Indian Ocean Territory	IO-X01~	71.7	-5.3	0		31
 @admin1	IQ	-
@@ -2434,7 +2434,7 @@ Krimuldas	LV-048	24.8	57.3	0	Krimulda	367
 Krustpils	LV-049	26.2	56.6	0		839
 Kuldigas	LV-050	22	57	0	Kuldīga	1738
 Lielvardes	LV-053	25	56.7	0	Lielvārde	199
-Liepāja	LV-LPX	21	56.6	108		54
+Liepāja	LV-LPX	21	56.6	108	Liepaga	54
 Ligatnes	LV-055	25.1	57.2	0	Valmiera	160
 Limbaži	LV-054	24.7	57.6	0		1188
 Livanu	LV-056	26.3	56.4	0	Līvāni	606
@@ -4380,7 +4380,7 @@ Kirovohrad	UA-35	31.8	48.4	711		24488
 L'viv	UA-46	24	49.8	2608		21753
 Luhans'k	UA-09	39	48.9	2354		26290
 Mykolayiv	UA-48	31.6	47.1	1066	Mykolaiv	23579
-Odessa	UA-51	29.8	46	2407		33278
+Odesa	UA-51	29.8	46	2407	Odessa	33278
 Poltava	UA-53	33.8	49.7	1168		28363
 Rivne	UA-56	26.4	51	719		20293
 Sumy	UA-59	34.3	50.8	1085		23491
@@ -6833,7 +6833,7 @@ Montréal-Nord		-73.631	45.602	87
 Pembroke		-77.117	45.85	16
 Pierrefonds		-73.893	45.46	59
 Pierrefonds-Roxboro		-73.842	45.502	73
-Québec		-71.215	46.812	576	Quebec City
+Québec		-71.215	46.812	576	Québec City
 Repentigny		-73.45	45.742	85
 Rimouski		-68.517	48.434	36
 Rivière-des-Prairies–Pointe-aux-Trembles		-73.585	45.641	114
@@ -8939,7 +8939,7 @@ Olomouc		17.252	49.596	99
 Pardubice		15.777	50.041	89
 @city	CZ	CZ-PL
 Pilsen		13.378	49.747	188
-Pizen		13.36	49.74	164
+Plzeň		13.36	49.74	164	Pizen
 @city	CZ	CZ-PR
 Chodov		14.504	50.037	50
 Prague		14.421	50.088	1164	براغ|প্রাগ|Prag|Πράγα|Praga|پراگ|פראג|प्राग|Praha|プラハ|프라하|Praag|Прага|布拉格
@@ -11974,8 +11974,9 @@ Saunda		85.327	23.665	82
 Sāhibganj		87.635	25.244	96
 @city	IN	IN-JK
 Anantnag		75.154	33.731	151
+Bunagam Pohru Pet		74.365	34.388	1431
 Bāramūla		74.343	34.209	77
-Hanjishart		74.34	34.393	1440
+Hanjishart		74.34	34.393	1431
 Jammu		74.862	32.735	675	जम्मू
 Kathua		75.525	32.369	60
 Sopore		74.467	34.3	63
@@ -12668,7 +12669,7 @@ Obra		82.988	24.419	56
 Orai		79.453	25.99	158
 Pandit Deen Dayal Upadhyaya Nagar		83.12	25.283	110
 Pilkhua		77.656	28.713	74
-Prayagraj		81.843	25.445	1135	Allahabad|الله أباد|এলাহাবাদ|Πραγιαγκράτζ|اللهآباد|אללהאבאד|प्रयागराज|イラーハーバード|알라하바드|Праяградж|Аллахабад|الہ آباد|安拉阿巴德
+Prayagraj		81.843	25.445	1135	الله أباد|এলাহাবাদ|Πραγιαγκράτζ|Allahabad|اللهآباد|אללהאבאד|प्रयागराज|イラーハーバード|알라하바드|Праяградж|Аллахабад|الہ آباد|安拉阿巴德
 Pīlibhīt		79.804	28.631	131	पीलीभीत जिला
 Raebareli		81.233	26.231	186
 Renukūt		83.036	24.216	62
@@ -14392,7 +14393,7 @@ Taldyqorghan		78.4	45	88
 Ushtobe		77.97	45.265	20
 Zharkent		79.98	44.162	36
 @city	KZ	KZ-AST
-Astana		71.446	51.18	772	Nur-Sultan|نور سلطان|নুর-সুলতান|Νουρσουλτάν|نورسلطان|Noursoultan|נור-סולטן|नूर्सुल्तान|Nur-Szultan|ヌル-スルタン|누르술탄|Nur-Sultã|Нур-Султан|Nursultan|努尔苏丹|努爾蘇丹
+Astana		71.446	51.18	772	نور سلطان|নুর-সুলতান|Nur-Sultan|Νουρσουλτάν|نورسلطان|Noursoultan|נור-סולטן|नूर्सुल्तान|Nur-Szultan|ヌル-スルタン|누르술탄|Nur-Sultã|Нур-Султан|Nursultan|努尔苏丹|努爾蘇丹
 @city	KZ	KZ-ATY
 Atyrau		51.884	47.105	230	Atyraou|Атырау
 Balyqshy		51.867	47.067	32
@@ -14631,8 +14632,7 @@ Jēkabpils		25.857	56.499	21
 @city	LV	LV-JUR
 Jūrmala		23.77	56.968	52
 @city	LV	LV-LPX
-Liepaga		21.01	56.51	85
-Liepāja		21.011	56.505	67
+Liepāja		21.011	56.505	67	Liepaga
 @city	LV	LV-REZ
 Rēzekne		27.34	56.51	26
 @city	LV	LV-RIX
@@ -17370,8 +17370,7 @@ Iaşi		27.6	47.167	351
 @city	RO	RO-MM
 Baia Mare		23.568	47.657	122
 @city	RO	RO-MS
-Tirgu Mures		24.558	46.558	149
-Târgu Mureş		24.557	46.542	213
+Târgu Mureş		24.557	46.542	178	Tirgu Mures|Neumarkt am Mieresch
 @city	RO	RO-NT
 Piatra Neamţ		26.333	46.917	103
 Roman		26.926	46.921	68
@@ -19534,11 +19533,9 @@ Pervomaysk		30.848	48.045	62
 Voznesensk		31.333	47.55	44
 @city	UA	UA-51
 Cheremushky		30.712	46.433	120
-Chornomors’k		30.655	46.299	58
-Illichivsk		30.667	46.3	54
+Chornomors’k		30.655	46.299	58	Illichivsk
 Izmayil		28.838	45.351	70
-Odesa		30.744	46.486	907
-Odessa		30.708	46.492	991
+Odesa		30.744	46.486	948	Odessa
 @city	UA	UA-53
 Kremenchuk		33.405	49.063	229	Krementschuk|Krementchouk
 Poltava		34.554	49.589	298	Poltawa
@@ -21434,7 +21431,7 @@ Butterworth		28.15	-32.331	53
 Cradock		25.61	-32.2	33
 East London		27.912	-33.015	403
 Fort Beaufort		26.634	-32.775	58
-Gqeberha		25.615	-33.961	1050
+Gqeberha		25.615	-33.961	1035	بورت إليزابيث|পোর্ট এলিজাবেথ|Πορτ Ελίζαμπεθ|Puerto Elizabeth|پورت الیزابت|Port Elizabeth|פורט אליזבת|पोर्ट एलिज़ाबेथ|ポート・エリザベス|포트엘리자베스|Porto Elizabeth|Порт-Элизабет|Порт-Елізабет|پورٹ الزبتھ|伊莉莎白港
 Graaff Reinet		24.531	-32.252	63
 Grahamstown		26.533	-33.304	92
 Kariega		25.401	-33.756	258	Uitenhage
@@ -21442,10 +21439,9 @@ Mdantsane		27.777	-32.933	206
 Motherwell		25.586	-33.794	140
 Mthatha		28.784	-31.589	151	Umtata
 Port Alfred		26.88	-33.599	18
-Port Elizabeth		25.598	-33.968	1021
 Qacha's Nek		28.702	-30.117	26
 Qonce		27.394	-32.881	93
-Queenstown		26.875	-31.898	112
+Queenstown		26.875	-31.898	112	Komani
 @city	ZA	ZA-FS
 Bethlehem		28.307	-28.231	91
 Bloemfontein		26.214	-29.121	508

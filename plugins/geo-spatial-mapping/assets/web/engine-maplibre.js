@@ -27,7 +27,7 @@
   function create(ctx) {
     var cfg = ctx.cfg, data = ctx.data, reduce = ctx.reduce, tk = cfg.tokens || {}, ml = cfg.ml || {};
     var defs = {}, vis = {}, factor = {}, namesOn = true, measuring = false, clickFns = [], moveFns = [];
-    var cmp = cfg.compare, cmpX = null, maps = [], map = null, mapB = null, style = null, timeFilter = null, mPts = [], mClosed = false;
+    var cmp = cfg.compare, cmpX = null, cmpSoon = 0, atRest = false, maps = [], map = null, mapB = null, style = null, timeFilter = null, mPts = [], mClosed = false;
     var V = cfg.view3d || null, mode3d = !!(V && V.start === "3d"), profiles = {}, btn3d = null, scales = [];
     var E = { name: "maplibre" };
     cfg.layers.forEach(function (d) { defs[d.id] = d; vis[d.id] = !!d.visible; });
@@ -138,7 +138,9 @@
         });
       });
       add("gm-box", 8, 8, 1, null);                                    // an invisible box: the room a data symbol takes, so names avoid it
-      add("gm-dot", 10, 10, 2, function (g) { g.fillStyle = tk.label; g.beginPath(); g.arc(5, 5, 4, 0, 2 * Math.PI); g.fill(); });
+      add("gm-dot", 12, 12, 2, function (g) {               // with the ring of the land's colour that its name has round it: read on a dark class too
+        [[tk.land || tk.background, 5.7], [tk.label, 4]].forEach(function (d) { g.fillStyle = d[0]; g.beginPath(); g.arc(6, 6, d[1], 0, 2 * Math.PI); g.fill(); });
+      });
       add("gm-dot-capital", 14, 14, 2, function (g) {
         g.fillStyle = tk.legend_bg; g.strokeStyle = tk.label; g.lineWidth = 3; g.beginPath(); g.arc(7, 7, 5, 0, 2 * Math.PI); g.fill(); g.stroke();
       });
@@ -171,6 +173,19 @@
       style.layers.forEach(function (l) {
         if ((l.metadata || {})["gm:role"] === "names" && m.getLayer(l.id)) m.setLayoutProperty(l.id, "visibility", namesOn ? "visible" : "none");
       });
+      groundOf(m);
+    }
+    // the ground a view is drawn on: the finer outlines while all of it lies in their window, the whole coarse world in any other
+    var tilesOn = false;
+    function groundOf(m) {
+      var c = m.getCenter(), el = m.getContainer(), turn = 512 * Math.pow(2, m.getZoom());
+      style.layers.forEach(function (l) {
+        var md = l.metadata || {}, g = md["gm:ground"], of = md["gm:over"];
+        if ((!g && !of) || !m.getLayer(l.id)) return;
+        // what lies over the data goes with it, and under a tile basemap the tiles are the ground
+        var on = (!of || (vis[of] && sideOk(m, of) && !tilesOn)) && gmapView.ground(g || {}, c.lng, c.lat, el.clientWidth, el.clientHeight, turn, openZoom == null ? 0 : openZoom - 1 - m.getZoom()) ? "visible" : "none";
+        if (m.getLayoutProperty(l.id, "visibility") !== on && !(on === "visible" && m.getLayoutProperty(l.id, "visibility") == null)) m.setLayoutProperty(l.id, "visibility", on);
+      });
     }
     function prepStyle(side) {
       var s = JSON.parse(document.getElementById("gmap-style").textContent);
@@ -198,6 +213,7 @@
       }
       return { center: [g.center[0], lat], zoom: Math.min(z, 6) };
     }
+    function map_el(c) { return typeof c === "string" ? document.getElementById(c) : c; }
     function newMap(container, s) {
       var b = cfg.bounds, mb = cfg.maxBounds;
       // 5.20.0 (run day 1, item 3): limits that span the whole world from -180 to 180 made MapLibre's transform singular ("Cannot read
@@ -240,8 +256,10 @@
       if (cfg.globe) {                                   // 5.25.11 (run 17, item 50 issue an): a map round a pole opens on the globe
         delete opts.bounds; delete opts.fitBoundsOptions;
         var gv = globeFit(typeof container === "string" ? document.getElementById(container) : container);
-        opts.center = gv.center; opts.zoom = gv.zoom; opts.maxBounds = null; opts.minZoom = 0;
+        opts.center = gv.center; opts.zoom = gv.zoom; opts.maxBounds = null;
+        opts.minZoom = Math.max(0, gv.zoom - 0.6);       // the sphere stays the size of a map: farther out there is nothing to read on it
         s.projection = { type: "globe" };
+        map_el(container).classList.add("gm-globe");     // what lies round the sphere is not sea
       }
       var m = new maplibregl.Map(opts);
       if (capture && !window.__gmMap) window.__gmMap = m;
@@ -273,44 +291,35 @@
     // 5.23.0 (cold read of the golden space-time cube): the opening 3D camera; a page that stands tall (a cube) also says where to centre and how
     // far to step back, so the whole of it is in view once tilted
     var PHONE_PITCH = 40, TALL = 1.2;
-    function labelRoom() {
-      // 5.25.11 (run 18, issue 54-20): a point's name runs to the right of it; a point near the right edge of the data had its name cut off
-      // at the first view ('Mount Pa'). The fit keeps room on the right for the longest name of a point in the data's right-hand tenth
-      var b = cfg.bounds, x0 = b[2] - 0.1 * (b[2] - b[0]), w = 0;
-      labelled(function (g, v) { if (g.coordinates[0] >= x0) w = Math.max(w, 6.4 * String(v).length + 14); });
-      return Math.min(w, 180);
+    function flat(cv) {
+      var r = gmapView.room(cv, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds);
+      r.right += l.label;
+      var o = gmapView.opening(l.box, r, [Math.max(1, cfg.minZoom), cfg.maxZoom]);
+      return { center: o.center, zoom: o.zoom - 1 };
     }
-    function labelled(fn) {
-      (cfg.featureLabels || []).forEach(function (fl) {
-        var fc = data[fl.layer];
-        ((fc && fc.features) || []).forEach(function (f) {
-          var g = f.geometry, v = (f.properties || {})[fl.field];
-          if (g && g.type === "Point" && v != null) fn(g, v);
+    // the marks of a small screen (view.js marks): each data layer's radius, line width and icon size, times one number
+    var openZoom = null, markK = 1;
+    function times(v, k) {                                             // a zoom curve stays the outermost expression, as the style needs it
+      if (typeof v === "number") return v * k;
+      if (!Array.isArray(v)) return v;
+      if (/^interpolate/.test(v[0])) return v.map(function (x, i) { return i >= 4 && i % 2 === 0 ? times(x, k) : x; });
+      if (v[0] === "step") return v.map(function (x, i) { return i >= 2 && i % 2 === 0 ? times(x, k) : x; });
+      return ["*", k, v];
+    }
+    function sizeMarks() {
+      if (!map || !style) return;
+      var k = Math.round(20 * gmapView.marks(map.getContainer().clientWidth || 1000, map.getZoom() + 1, openZoom == null ? map.getZoom() + 1 : openZoom)) / 20;
+      if (k === markK) return;
+      markK = k;
+      style.layers.forEach(function (l) {
+        var md = l.metadata || {}, d = defs[md["gm:layer"]];
+        if (!d || d.kind === "polygon" || md["gm:role"] === "names" || md["gm:role"] === "extrusion") return;
+        [["paint", "circle-radius"], ["paint", "line-width"], ["layout", "icon-size"]].forEach(function (w) {
+          var v = (l[w[0]] || {})[w[1]];
+          if (v == null) return;
+          maps.forEach(function (m) { if (m.getLayer(l.id)) m[w[0] === "paint" ? "setPaintProperty" : "setLayoutProperty"](l.id, w[1], times(v, k)); });
         });
       });
-    }
-    function fitBox(base) {
-      // ...and a labelled point just past the data's box (a peak at the window's edge) is brought inside the first view with its name
-      var b = base || cfg.bounds, dw = b[2] - b[0], dh = b[3] - b[1], o = [b[0], b[1], b[2], b[3]];
-      labelled(function (g) {
-        var x = g.coordinates[0], y = g.coordinates[1];
-        if (y < b[1] || y > b[3]) return;
-        if (x > b[2] && x <= b[2] + 0.15 * dw) o[2] = Math.max(o[2], x);
-        if (x < b[0] && x >= b[0] - 0.15 * dw) o[0] = Math.min(o[0], x);
-      });
-      return dh > 0 ? o : b;
-    }
-    function creditRoom(m) {
-      var c = document.getElementById("gm-credits");
-      if (!c || c.offsetParent === null || !m) return 0;
-      var r = c.getBoundingClientRect(), mr = m.getBoundingClientRect();
-      return r.width > 0.3 * mr.width && r.bottom >= mr.bottom - 2 ? Math.round(r.height) + 4 : 0;
-    }
-    function keyRoom(w) {
-      // 5.25.11 (run 18, issue 54-21): on a phone the small key sits in the map's top-left corner; the first view starts below it
-      if (w >= 640) return 0;
-      var k = document.querySelector(".gm-minikey");
-      return k && k.offsetParent !== null ? k.offsetTop + k.offsetHeight + 4 : 0;
     }
     function open3d(m) {
       var c = { pitch: V.pitch, bearing: V.bearing };
@@ -321,15 +330,15 @@
       var cv = m.getContainer(), w = cv.clientWidth || 800, h = cv.clientHeight || 600;
       if (V.fit && !V.center && h <= TALL * w) {
         // 5.25.11 (run 18, issue 54-14): a picture draped on the terrain fills the tilted view; the relief round it stays in the distance
-        var fb = fitBox(V.fit), ff = m.cameraForBounds([[fb[0], fb[1]], [fb[2], fb[3]]], { bearing: c.bearing || 0, padding: Math.round(0.04 * Math.min(w, h)) });
+        var fb = gmapView.withLabels(cfg, data, V.fit).box, ff = m.cameraForBounds([[fb[0], fb[1]], [fb[2], fb[3]]], { bearing: c.bearing || 0, padding: Math.round(0.04 * Math.min(w, h)) });
         // a tilted camera foreshortens the far half: the picture is brought a little nearer, by half the zooms the tilt costs it
         var lift = 0.5 * Math.log(1 / Math.max(0.3, Math.cos((c.pitch || 0) * Math.PI / 180))) / Math.LN2;
         if (ff) { c.center = ff.center; c.zoom = Math.max(0, ff.zoom + lift - (V.zoomOut || 0)); }
       }
       if (h > TALL * w) {
         c.pitch = Math.min(c.pitch, PHONE_PITCH);
-        var b = fitBox(V.fit || cfg.bounds), p0 = Math.max(4, Math.round(0.04 * w)), bb = [[b[0], b[1]], [b[2], b[3]]];
-        var pd = { top: p0 + keyRoom(w), left: p0, right: p0, bottom: p0 };
+        var b = gmapView.withLabels(cfg, data, V.fit || cfg.bounds).box, p0 = Math.max(4, Math.round(0.04 * w)), bb = [[b[0], b[1]], [b[2], b[3]]];
+        var pd = { top: Math.max(p0, gmapView.room(cv, cfg).top), left: p0, right: p0, bottom: p0 };
         var b0 = c.bearing || 0, f = m.cameraForBounds(bb, { bearing: b0, padding: pd });
         if (!V.center) {
           // a wide subject on an upright screen is turned a quarter round (the way nearer the page's own bearing), or set north up, when
@@ -359,12 +368,13 @@
     }
 
     function scaleNote() {
-      // 5.25.11 (run 18, issue 54-22): on a pitched view the bar holds across the middle of the view only, and says so
-      var tilted = !!(map && map.getPitch() > 5);
+      // on a pitched view the bar holds across the middle of the view only, and says so; ground drawn steeper than it is says by how much
+      var tilted = !!(map && map.getPitch() > 5), steep = mode3d && V.terrain && ml.dem && V.terrainOn !== false && V.exaggeration > 1;
       scales.forEach(function (s) {
         var el = s._container;
         if (!el) return;
         el.classList.toggle("gm-scale-mid", tilted);
+        if (steep) el.setAttribute("data-steep", ", heights ×" + (+V.exaggeration).toFixed(1).replace(".0", "")); else el.removeAttribute("data-steep");
         el.title = tilted ? "Scale across the middle of the tilted view" : "";
       });
     }
@@ -378,7 +388,7 @@
         scales = [];                                   // 5.24.0 (audit PAR-18): the system or systems the print scale bar shows
         if (cfg.metric !== false) scales.push(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 120 }));
         if (cfg.imperial) scales.push(new maplibregl.ScaleControl({ unit: "imperial", maxWidth: 120 }));
-        if (!mode3d || cfg.controls.scale_3d) scales.forEach(function (s) { map.addControl(s, "bottom-left"); });
+        scales.forEach(function (s) { map.addControl(s, "bottom-left"); });
         scaleNote();
         map.on("pitchend", scaleNote);
       }
@@ -418,12 +428,21 @@
       }
       maps.forEach(function (m) {
         m.on("load", function () {
+          markLayers(m);
           measureLayers(m);
+          groundOf(m);
+          m.on("zoom", function () { groundOf(m); });
+          m.on("moveend", function () { groundOf(m); });
+          m.on("resize", function () { groundOf(m); });
           addLinkLayers(m);
           applyLinks(m);
           detailsProfile();
           if (--pending === 0) {
             map.on("moveend", function () { moveFns.forEach(function (fn) { fn(); }); });
+            map.on("zoomend", sizeMarks);
+            map.on("resize", sizeMarks);
+            map.on("moveend", wholeNames);
+            map.once("idle", function () { atRest = true; wholeNames(); });
             ready();
           }
         });
@@ -724,7 +743,7 @@
           var z = m.getZoom();
           if ((l.minzoom != null && z < l.minzoom) || (l.maxzoom != null && z >= l.maxzoom)) return;
           function paint(n, dflt) { var v = m.getPaintProperty(l.id, n); return v == null ? dflt : v; }
-          function num(v, dflt) { return typeof v === "number" ? v : dflt; }
+          function num(v, dflt) { return typeof v === "number" ? v : Array.isArray(v) && v[0] === "interpolate" ? v[4] : dflt; }
           var src = l.source && style.sources[l.source], md = l.metadata || {}, flt = JSON.stringify(l.filter || "");
           x.setLineDash([]);
           if (l.type === "background") {
@@ -864,6 +883,22 @@
       return ll ? ll.screen(key, share) : null;
     };
 
+    // what a click means, the first the one meant: a dot or a line right under the pointer, then one a few pixels off, then the areas from the top
+    // down, an area drawn as an outline only last (it lies over everything inside it)
+    function hitsAt(m, pt) {
+      var ids = interactive(m), tol = ctx.tolerance(), seen = {}, marks = [], areas = [], rims = [];
+      if (!ids.length) return [];
+      var area = function (f, d) { return f.layer.type === "fill" || f.layer.type === "fill-extrusion" || d.kind === "polygon"; };
+      var take = function (f, near) {
+        var md = f.layer.metadata || {}, d = defs[md["gm:layer"]], p = f.properties || {}, key = md["gm:layer"] + JSON.stringify(p);
+        if (!d || seen[key] || p._pe || (near && area(f, d)) || (area(f, d) && f.layer.type === "line")) return;
+        seen[key] = 1;
+        (!area(f, d) ? marks : d.style && d.style.fillOpacity === 0 ? rims : areas).push({ def: d, p: p, g: f.geometry, from: f });
+      };
+      m.queryRenderedFeatures(pt, { layers: ids }).forEach(function (f) { take(f, false); });
+      m.queryRenderedFeatures([[pt.x - tol, pt.y - tol], [pt.x + tol, pt.y + tol]], { layers: ids }).forEach(function (f) { take(f, true); });
+      return marks.concat(areas, rims);
+    }
     function wireClicks(m) {
       m.on("click", function (e) {
         clickFns.forEach(function (fn) { fn(e.lngLat.lng, e.lngLat.lat); });
@@ -879,9 +914,9 @@
           }
           return;
         }
-        var hits = m.queryRenderedFeatures(e.point, { layers: interactive(m) });
-        if (!hits.length) return;
-        var f = hits[0], md = f.layer.metadata || {}, d = defs[md["gm:layer"]];
+        var hits = hitsAt(m, e.point);
+        if (!hits.length) { ctx.clicked([], e.lngLat.lng, e.lngLat.lat); return; }
+        var f = hits[0].from, md = f.layer.metadata || {}, d = hits[0].def;
         if (ctx.onFeature && d) ctx.onFeature(d, f.properties || {});
         if (f.properties && f.properties._p && profiles[f.properties._p] && cfg.controls.popups) {
           new maplibregl.Popup({ maxWidth: "min(640px, 94vw)", className: "gm-link-popup" }).setLngLat(e.lngLat).setDOMContent(linkPopup(d, f.properties)).addTo(m);
@@ -895,39 +930,22 @@
           } else m.easeTo({ center: c, zoom: Math.min(pz != null ? pz : m.getZoom() + 2, m.getZoom() + 3), animate: !reduce });
           return;
         }
-        if (!cfg.controls.popups || !d || !d.popup) return;
-        if (ctx.claimFeature && ctx.claimFeature(d, f.properties || {})) return;
-        new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(e.lngLat).setDOMContent(ctx.popupContent(d, f.properties || {})).addTo(m);
+        ctx.clicked(hits, e.lngLat.lng, e.lngLat.lat);
       });
       m.on("mousemove", function (e) {
         if (measuring) { m.getCanvas().style.cursor = "crosshair"; return; }
-        var n = pickLink(m, e.point) ? 1 : m.queryRenderedFeatures(e.point, { layers: interactive(m) }).length;
+        var n = pickLink(m, e.point) ? 1 : hitsAt(m, e.point).length;
         m.getCanvas().style.cursor = n ? "pointer" : "";
       });
     }
 
     E.resetView = function () {
-      var b = fitBox(), cv = map.getContainer();
-      // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) at most 4% of the map's shorter side as the margin, so its
-      // first view fits the data closely
-      var cw = cv.clientWidth || 800, pd = cw < 640 ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(cw, cv.clientHeight || 600)))) : cfg.padding;
-      // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
-      var sr = cw < 640 ? document.querySelector("[data-sheet]") : null;
-      var pk = sr && sr.getAttribute("data-sheet") === "peek" ? (parseFloat(getComputedStyle(sr).getPropertyValue("--gm-peek")) || 0) : 0;
+      // the page's opening view (view.js): the box whole in the part of the map that nothing lies over
+      var cv = map.getContainer();
       if (cfg.globe) { var gr = globeFit(cv); map.jumpTo({ center: gr.center, zoom: gr.zoom, bearing: 0 }); }
-      else {
-        // 5.25.12 (run 19, issue 55-25): the credit bar lies over the map's foot on the right; the first view keeps the data above it
-        var kr = keyRoom(cw), cb = cw < 640 ? 0 : creditRoom(cv);
-        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pd + kr, left: pd, right: pd + labelRoom(), bottom: pd + Math.max(pk, cb) }, animate: false, bearing: 0 });
-        // 5.25.12 (run 19, issues 55-25 / 57-40): a box far wider than a phone's map opened as a thin strip; the phone zooms in (at most
-        // two steps) until the data fills about 60% of the map's height, on the box's centre
-        if (cw < 640) {
-          var p0 = map.project([b[0], b[3]]), p1 = map.project([b[2], b[1]]), room = (cv.clientHeight || 600) - kr - pk - 2 * pd, dh = Math.abs(p1.y - p0.y);
-          var most = Math.log2(0.98 * cw / Math.max(1, Math.abs(p1.x - p0.x)));      // 5.25.17 (run 24, item 72): the data stays in the width (Tulsa left it)
-          if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0)
-            map.jumpTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)) });
-        }
-      }
+      else map.jumpTo(Object.assign(flat(cv), { bearing: 0, pitch: 0 }));
+      openZoom = map.getZoom() + 1;
+      sizeMarks();
       if (V && mode3d) map.jumpTo(open3d(map));
     };
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom() + 1, lat: c.lat, lng: c.lng, pitch: map.getPitch(), bearing: map.getBearing() }; };
@@ -948,9 +966,6 @@
         rotation(m, mode3d);
       });
       linkLayers.concat(underLayers).forEach(function (ll) { ll.rebuild(); });          // the links follow the terrain on or off
-      // a pitched view has no one scale: the scale bar is shown in 2D only
-      var keep = cfg.controls.scale_3d;
-      scales.forEach(function (s) { if (mode3d && !keep && s._map) map.removeControl(s); else if ((!mode3d || keep) && !s._map) map.addControl(s, "bottom-left"); });
       scaleNote();
       label3d();
       var cam = mode3d ? { pitch: (opts && opts.pitch != null) ? opts.pitch : V.pitch, bearing: (opts && opts.bearing != null) ? opts.bearing : V.bearing } : { pitch: 0, bearing: 0 };
@@ -966,7 +981,11 @@
       var cam = {}, off = [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2];
       if (V && mode3d) { cam.pitch = v.pitch != null ? v.pitch : V.pitch; cam.bearing = v.bearing != null ? v.bearing : V.bearing; }
       else { cam.pitch = 0; cam.bearing = 0; }
-      if (v.bbox) {
+      gmapView.asked = null;
+      if (v.bbox && !cam.pitch && !cam.bearing) {                       // a flat chapter opens as the page does (view.js)
+        var vo = gmapView.opening(v.bbox, gmapView.room(map.getContainer(), cfg, pad), [Math.max(1, cfg.minZoom), cfg.maxZoom]);
+        cam.center = vo.center; cam.zoom = vo.zoom - 1; off = [0, 0];
+      } else if (v.bbox) {
         var ph = (pad.left + pad.right) / 2 + 30, pv = (pad.top + pad.bottom) / 2 + 30;      // sized for the room left, centred by the offset
         var c = map.cameraForBounds([[v.bbox[0], v.bbox[1]], [v.bbox[2], v.bbox[3]]], { bearing: cam.bearing, padding: { top: pv, bottom: pv, left: ph, right: ph } });
         if (!c) return;
@@ -1013,14 +1032,24 @@
         });
         var mz = b && b.mode !== "bundled" ? Math.min(cfg.maxZoom, b.maxZoom) : Math.min(cfg.maxZoom, cfg.bundledMaxZoom);
         m.setMaxZoom(mz - 1);
+        tilesOn = !!b && b.mode !== "bundled";
+        groundOf(m);
       });
     };
     // ---- 1.1.0: what the frame's rail and corner need from the engine
+    E.zoomEnds = function () { var z = map.getZoom(); return { near: z >= map.getMaxZoom() - 0.01, far: z <= map.getMinZoom() + 0.01 }; };
     E.zoomBy = function (d) { map.easeTo({ zoom: map.getZoom() + d, duration: reduce ? 0 : 250 }); };
     E.getBearingPitch = function () { return { bearing: map.getBearing(), pitch: map.getPitch() }; };
     E.resetNorth = function () { map.easeTo({ bearing: 0, pitch: 0, duration: reduce ? 0 : 500 }); };
     E.onRotate = function (fn) { map.on("rotate", fn); map.on("pitch", fn); };
     E.resize = function () { maps.forEach(function (m) { m.resize(); }); };
+    E.namesShown = function () {                                          // the place names in view, each once, for the page's own state
+      var ids = map.getStyle().layers.map(function (l) { return l.id; }).filter(function (id) { return id.indexOf("gm-names") === 0; }), seen = {};
+      return (ids.length ? map.queryRenderedFeatures({ layers: ids }) : []).map(function (f) {
+        var g = f.geometry, p = g.type === "Point" ? map.project(g.coordinates) : { x: 0, y: 0 }, q = f.properties;
+        return { t: q.name, place: q.kind === "place", must: !!q.must, out: !!q.out, x: Math.round(p.x), y: Math.round(p.y) };
+      }).filter(function (n) { var k = n.t + "|" + n.x + "|" + n.y; return n.t && !seen[k] && (seen[k] = true); });
+    };
     E.getBounds = function () { var b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
     E.setTerrainOpts = function (o) {
       if (!V || !V.terrain || !ml.dem) return;
@@ -1029,10 +1058,52 @@
       var want = mode3d && V.terrainOn !== false;
       maps.forEach(function (m) { m.setTerrain(want ? { source: "gm-dem", exaggeration: V.exaggeration } : null); });
       linkLayers.concat(underLayers).forEach(function (ll) { ll.rebuild(); });
+      scaleNote();
     };
 
     E.setLayerVisible = function (id, on) { vis[id] = !!on; maps.forEach(apply); };
     E.isLayerVisible = function (id) { return !!vis[id]; };
+    // a name cut by the map's edge, or half under the key, the sheet or a button, is not shown: a reader takes 'eham' for a name
+    // A town whose name would be cut on the right of its dot takes it on the left, and the other way round; a district's stays on its middle there.
+    var cutNow = "", WIDE = { hood: 4.3, admin: 4.8, capital: 4.8, country: 4.6 };
+    function wholeNames() {
+      if (!map || !style || !cfg.names) return;
+      var ids = style.layers.filter(function (l) { return (l.metadata || {})["gm:role"] === "names" && l.type === "symbol" && map.getLayer(l.id); });
+      if (!ids.length) return;
+      var cv = map.getContainer(), w = cv.clientWidth, h = cv.clientHeight, boxes = gmapView.over(cv), gone = {}, turn = {}, keep = {};
+      ((data[cfg.names.id] || {}).features || []).forEach(function (f) {
+        var g = f.geometry, p = f.properties || {}, words = String(p.name || "");
+        if (!g || g.type !== "Point" || !words) return;
+        var q = map.project(g.coordinates), half = (WIDE[p.tier] || 3.4) * Math.max.apply(null, words.split("\n").map(function (x) { return x.length; }));
+        function out(x) { return gmapView.cut({ left: x - half, right: x + half, top: q.y - 9, bottom: q.y + 9 }, w, h, boxes); }
+        if (!/^(capital|city|town|village)$/.test(p.tier)) {
+          if (out(q.x)) gone[words] = 1; else if (out(q.x - half - 11) || out(q.x + half + 11)) turn[words] = 1;
+          return;
+        }
+        if (q.x < 0 || q.x > w) { if (q.x + 2 * half + 5 > 0 && q.x - 2 * half - 5 < w) gone[words] = 1; return; }
+        if (!out(q.x + half + 5)) { if (out(q.x - half - 5)) keep[words] = 1; return; }
+        if (!out(q.x - half - 5)) turn[words] = 1; else if (out(q.x)) gone[words] = 1;
+      });
+      var list = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), key = [list, left, right].map(function (v) { return v.join("|"); }).join("||"), no = ["!", ["in", ["get", "name"], ["literal", list]]];
+      if (key === cutNow) return;
+      cutNow = key;
+      ids.forEach(function (l) {
+        maps.forEach(function (m) { if (m.getLayer(l.id)) m.setFilter(l.id, list.length ? (l.filter ? ["all", l.filter, no] : no) : (l.filter || null)); });
+        var at = beside(l.layout || {});
+        if (at) maps.forEach(function (m) {
+          if (m.getLayer(l.id)) m.setLayoutProperty(l.id, "text-variable-anchor-offset", left.length + right.length ? ["case",
+            ["in", ["get", "name"], ["literal", left]], ["literal", only(at, at[0] === "left" ? /right/ : /^(center|top|bottom)$/)],
+            ["in", ["get", "name"], ["literal", right]], ["literal", only(at, at[0] === "left" ? /left/ : /./)], ["literal", at]] : at);
+        });
+      });
+    }
+    function only(at, kind) { return at.filter(function (v, i) { return kind.test(at[i - i % 2]); }); }      // of the places about a dot, those of a kind
+    function beside(lay) {                                // where a layer's names may stand about their dots, or null
+      var o = lay["text-variable-anchor-offset"], a = lay["text-variable-anchor"], r = lay["text-radial-offset"];
+      if (o || !a) return o || null;
+      var to = { left: [r, 0], right: [-r, 0], top: [0, r], bottom: [0, -r], center: [0, 0] };
+      return a.reduce(function (s, k) { return s.concat([k, to[k]]); }, []);
+    }
     E.setNamesVisible = function (on) { namesOn = !!on; maps.forEach(apply); };
     E.namesVisible = function () { return namesOn; };
     var OPACITY = { fill: ["fill-opacity"], line: ["line-opacity"], circle: ["circle-opacity", "circle-stroke-opacity"], symbol: ["text-opacity", "icon-opacity"], raster: ["raster-opacity"],
@@ -1077,6 +1148,19 @@
         var d = defs[id], g = d && d.time && timeFilter ? (f ? ["all", f, timeFilter] : timeFilter) : f;
         maps.forEach(function (m) { if (m.getLayer(l.id)) m.setFilter(l.id, g); });
       });
+      // the names: what this chapter singles out; and a name that is light for the dark fill under it is dark again while that fill is faded
+      var faded = !!lid && (defs[lid] || {}).kind === "polygon", tk = cfg.tokens || {};
+      style.layers.forEach(function (l) {
+        if (l.source !== "gm-names") return;
+        if (l.id === "gm-names-chapter") { l.filter = ["in", key, ["coalesce", ["get", "ch"], ""]]; cutNow = null; wholeNames(); }
+        else if (!l.paint || !tk.label) return;
+        else ["text-color", "text-halo-color"].forEach(function (k) {
+          var own = l.paint[k], dark = k === "text-color" ? tk.label : tk.land || tk.background;
+          if (!Array.isArray(own) || own[0] !== "case" || JSON.stringify(own[1]) !== '["==",["get","on"],2]') return;
+          var now = faded ? own.slice(0, 2).concat([dark], own.slice(3)) : own;
+          maps.forEach(function (m) { if (m.getLayer(l.id)) m.setPaintProperty(l.id, k, now); });
+        });
+      });
     };
     E.setTime = function (i, mode) {
       var tf = mode === "cumulative" ? ["all", [">=", ["get", "_t"], 0], ["<=", ["get", "_t"], i]] : ["==", ["get", "_t"], i];
@@ -1101,10 +1185,13 @@
         var c = mapB.getContainer(), off = stageLeft == null ? 0 : stageLeft - c.getBoundingClientRect().left;
         c.style.clipPath = "inset(0 0 0 " + Math.round(x + off) + "px)";
       }
+      clearTimeout(cmpSoon); cmpSoon = setTimeout(function () { if (atRest) wholeNames(); }, 200);       // the names under the divider's tags give way where it comes to rest
     };
 
     // ---- popups, search, measure
-    E.popup = function (lng, lat, node) { new maplibregl.Popup({ maxWidth: "280px" }).setLngLat([lng, lat]).setDOMContent(node).addTo(map); };
+    var pop = null;
+    E.popup = function (lng, lat, node) { E.closePopup(); pop = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat([lng, lat]).setDOMContent(node).addTo(map); };
+    E.closePopup = function () { if (pop) { pop.remove(); pop = null; } };
     E.goTo = function (t) {
       if (t.bbox) map.fitBounds([[t.bbox[0], t.bbox[1]], [t.bbox[2], t.bbox[3]]], { maxZoom: (t.maxZoom || 9) - 1, padding: 40, animate: !reduce });
       else map.jumpTo({ center: [t.lng, t.lat], zoom: Math.min(cfg.maxZoom, t.zoom || 12) - 1 });
@@ -1117,6 +1204,21 @@
       m.addLayer({ id: "gm-measure-pt", type: "circle", source: "gm-measure", filter: ["==", ["geometry-type"], "Point"],
                    paint: { "circle-radius": 4, "circle-color": tk.legend_bg, "circle-stroke-color": tk.emphasis, "circle-stroke-width": 2 } });
     }
+    // the thing clicked or found: its own outline, light under dark, over the data and under the names; a piece of a tile is tinted, its cut has no line
+    function markLayers(m) {
+      var src = function (id) { m.addSource(id, { type: "geojson", data: { type: "FeatureCollection", features: [] } }); };
+      src("gm-mark"); src("gm-mark-cut");
+      var over = style.layers.filter(function (l) { return l.type === "symbol" && m.getLayer(l.id); })[0], before = over ? over.id : undefined;
+      m.addLayer({ id: "gm-mark-tint", type: "fill", source: "gm-mark-cut", paint: { "fill-color": tk.emphasis, "fill-opacity": 0.35 } }, before);
+      m.addLayer({ id: "gm-mark-case", type: "line", source: "gm-mark", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": tk.legend_bg, "line-width": 6, "line-opacity": 0.9 } }, before);
+      m.addLayer({ id: "gm-mark-line", type: "line", source: "gm-mark", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": tk.emphasis, "line-width": 2.5 } }, before);
+      m.addLayer({ id: "gm-mark-dot", type: "circle", source: "gm-mark", filter: ["==", ["geometry-type"], "Point"],
+                   paint: { "circle-radius": 11, "circle-opacity": 0, "circle-stroke-color": tk.emphasis, "circle-stroke-width": 3 } });
+    }
+    E.mark = function (whole, cut) {
+      var put = function (m, id, fs) { var s = m.getSource(id); if (s) s.setData({ type: "FeatureCollection", features: fs.map(function (f) { return { type: "Feature", properties: {}, geometry: f.geometry }; }) }); };
+      maps.forEach(function (m) { put(m, "gm-mark", whole); put(m, "gm-mark-cut", cut); });
+    };
     E.drawMeasure = function (pts, closed) {
       mPts = pts; mClosed = closed;
       var fs = pts.map(function (p) { return { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: p } }; });

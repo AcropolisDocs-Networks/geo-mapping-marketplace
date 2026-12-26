@@ -1,7 +1,8 @@
 """The ground a web page carries itself, under the tiles and the data: land, lakes and borders from the bundled library entries at the page's scale, and the
-detailed land and water the print map drew. Two rules hold it together: the finer outlines are cut to a window round the map and the coarse ones go on past it,
-so the ground has no end the reader can zoom out to; and an edge that a cut makes (that window, 180 degrees, the end of the sheet round a pole, two pieces of
-one river) is filled across and never drawn as a line."""
+detailed land and water the print map drew. Three rules hold it together. A view is drawn in one resolution: the finer outlines are cut to a window round the
+map and shown while the whole view lies in it (`within`), and the whole coarse world takes their place in any other (`past`), so no reader meets the edge where
+two coasts do not join; the detailed land and water, read for the map's own sheet, are drawn over the finer outlines in the view the page opens on and closer ones (`near`). The ground has no end the reader can zoom out to. And an edge that a cut makes (that window, 180 degrees, the end of the sheet round a pole,
+two pieces of one river) is filled across and never drawn as a line."""
 from __future__ import annotations
 
 import json
@@ -13,12 +14,12 @@ import map_plan as mp
 import page_shapes
 
 MAX_ZOOM = 8                # the zoom past which 1:110m outlines are no position reference any more
-FIT_50M = 4                 # from this fit zoom (a window of about 40 degrees or less) the ground is Natural Earth 1:50m
+FIT_50M = 3                 # from this fit zoom (a window of about 80 degrees or less) the ground is Natural Earth 1:50m
 FIT_10M = 7                 # and from this one (about 5 degrees or less) 1:10m, when its file is here (it is fetched on demand)
 DETAIL_ZOOM = {"110m": MAX_ZOOM, "50m": 9, "10m": 11}    # the zoom past which each is faded as approximate
-WINDOW_PAD = 1.5            # the finer outlines are cut to the map's window plus this share of its width and height on each side
+WIDE, TALL = 2.4, 2.2       # the widest and the tallest screen a map is fitted to, as the shape of the view it opens on
+VIEW_ROOM = limits.get("page_detail_views_min")   # the finer outlines reach this many opening views across, on any screen: room to pan, or for one step out
 DETAIL_PAD = 0.6            # and the detailed land and water to this much
-LAP = 0.004                 # the coarse ground reaches this share of the window into it, so no hairline of sea shows between the two
 DETAIL_MAX_KB = 3000        # detailed ground carried by a page; past it the tolerance is doubled until it fits, or the ground is left out
 SHORE_MIN_DL = 0.08         # land and water closer than this in OKLab lightness get a shore line
 SHORE_PX, SHORE_OPACITY = 0.7, 0.8
@@ -121,13 +122,15 @@ def borders(shapes):
     return shapely.line_merge(shapely.multilinestrings(shapely.linestrings(u.reshape(-1, 2, 2)))) if len(u) else None
 
 
-def shore(land, water, window):
-    """Where dry land ends, as lines: coasts, lake shores and river banks, with no line where one water runs into another and none along the window's edge."""
+def shore(land, water, window, cut=None):
+    """Where dry land ends, as lines: coasts, lake shores and river banks, with no line where one water runs into another and none along the window's edge
+    or along `cut`, the edge the sheet's own ground was cut to (straight on the sheet, a slant across the page of a phone)."""
     import shapely
     dry = gk.valid(shapely.intersection(land, window))
     if water is not None:
         dry = shapely.difference(dry, gk.valid(water))
-    return gk.of_dim(shapely.difference(dry.boundary, window.boundary.buffer(1e-7)), 1)
+    edge = window.boundary.buffer(1e-7)
+    return gk.of_dim(shapely.difference(dry.boundary, edge if cut is None else shapely.union(edge, cut)), 1)
 
 
 # ---------------------------------------------------------------------------------------------------------------- what the page carries
@@ -148,27 +151,33 @@ def carried(plan) -> tuple[list[dict], dict, list[dict]]:
     import map_render as _mr
     # a historical map's page has land without today's borders, as its print has
     past = _mr.historical_map(plan) and mp.bundled_mode(plan.spec) in ("auto", "land")
-    near = far = wider = None
+    near = wider = held = None
     if res != "110m":
-        near = window.pad(share=WINDOW_PAD).to_geometry()
-        wider = window.pad(share=WINDOW_PAD + 1.0)                # what is read of the finer outlines: past `near`, so cut() still finds the edge it makes
-        far = window.pad(share=WINDOW_PAD - LAP).to_geometry()
-        plan.notes.append(f"background on the page: Natural Earth 1:{res[:-1]}m countries and lakes in a window round the map, 1:110m past it")
+        held = view_room(window)
+        near = held.to_geometry()
+        wider = held.pad(share=0.25)                              # what is read of the finer outlines: past `near`, so cut() still finds the edge it makes
+        plan.notes.append(f"background on the page: Natural Earth 1:{res[:-1]}m countries and lakes in views of the map's own ground, 1:110m in wider ones")
     ground = detailed(plan)
     if ground and getattr(plan, "_page_over_tiles", False):
         plan.notes.append(f"ground on the page: {ground['provider']} land and water left out under the tile basemap (the tiles are the ground)")
         # what the page does not carry has no record on it: the register asked for OpenStreetMap's credit for land only the print map draws
         plan._not_on_page = {"land", "lake"} if ground["water"] is not None else {"land"}
         ground = None
+    plan._web_bundled["detailed"] = bool(ground)
     R = mp.BASEMAP_REFS
     land_style = {"fillColor": t["land"], "fillOpacity": 1, "color": t["land"] if past else t["frame"], "opacity": 1}
     todo = [("countries", cref, R["countries"], {**land_style, "weight": 0.8})]
     if US.covers(window) and not past:
         todo.append(("states", sref, R["states"], {**land_style, "color": t["frame"], "weight": 0.6}))
     todo.append(("lakes", lref, R["lakes"], {"fillColor": t["water"], "fillOpacity": 1, "color": t["water"], "weight": 0.5, "opacity": 1}))
-    defs, cols, recs, shared, coast = [], {}, [], [], None
+    from display import ground_over
+    again = any(p.borders for p in ground_over.pieces(plan))
+    defs, cols, recs, shared, coast, world = [], {}, [], [], None, []
     for name, ref, coarse, style in todo:
         gdf, e = mp.load_ref_layer(ref)
+        if name == "lakes":
+            from display import past
+            gdf = past.lakes(plan, gdf)
         gdf = gk.degrees(gdf, window=wider)
         seen = np.asarray(gdf.geometry.values, dtype=object)
         if near is not None:
@@ -180,23 +189,21 @@ def carried(plan) -> tuple[list[dict], dict, list[dict]]:
         if name == "countries":
             coast = seen
         if name != "lakes":
-            line = borders(seen) if ground and not past else None
+            line = borders(seen) if (ground or again) and not past else None
             if line is not None:
                 shared.append(line)
         if name == "states" and res == "50m":
             # the generalised states hold sounds and bays as land: they end at the countries' coast
             dry = shapely.union_all(gk.valid(coast))
             gdf = gdf.assign(geometry=[gk.of_dim(shapely.intersection(gk.valid(g), dry), 2) for g in seen])
-        # the detailed water takes the place of the lakes where it was read (one resolution for both); past that the lakes stay
-        read = ground["window"] if ground and name == "lakes" and ground["water"] is not None else None
-        pieces = cut(gdf, inside=near, outside=read)
-        if far is not None:
+        if held is not None:
             wide, _e = mp.load_ref_layer(coarse)
-            wide, places = gk.degrees(wide), int(limits.get("coarse_ground_decimals"))
+            wide, places = gk.degrees(wide), limits.get("coarse_ground_decimals")
             wide = wide.set_geometry(list(gk.valid(shapely.transform(wide.geometry.values, lambda a, places=places: np.round(a, places)))), crs=wide.crs)
-            pieces = cut(wide, outside=far) + pieces
-        defs.append({"id": f"base-{name}", "style": style})
-        cols[f"base-{name}"] = {"type": "FeatureCollection", "features": features(pieces, nd)}
+            world.append({"id": f"base-{name}-far", "style": style, "past": _window(held)})
+            cols[f"base-{name}-far"] = {"type": "FeatureCollection", "features": features(cut(wide), nd)}
+        defs.append({"id": f"base-{name}", "style": style, **({"within": _window(held)} if held is not None else {})})
+        cols[f"base-{name}"] = {"type": "FeatureCollection", "features": features(cut(gdf, inside=near), nd)}
         recs.append(e)
     if ground:
         # the print map's detailed land and water on the page too, at full strength past the zoom where the bundled outlines fade, and their sources in the
@@ -204,7 +211,7 @@ def carried(plan) -> tuple[list[dict], dict, list[dict]]:
         parts = [("ground-sea", ground.get("sea"), t["water"], False), ("ground-land", ground["land"], t["land"], False), ("ground-water", ground["water"], t["water"], False)]
         if ground["water"] is not None and ground["land"] is not None and shore_needed(t):
             # where the brand's land and water are close in lightness, the shore takes a thin frame-grey line
-            parts.append(("ground-shore", shore(ground["land"], ground["water"], ground["window"]), t["frame"], True))
+            parts.append(("ground-shore", shore(ground["land"], ground["water"], ground["window"], ground.get("cut")), t["frame"], True))
         # the detailed land lies over the bundled states and countries and would hide their borders past the first zooms: the borders two areas share are drawn again on top; the coast stays the ground's own
         lines = [shapely.intersection(x, near) if near is not None else x for x in shared]
         for name, g, colour, line in [*parts, ("borders", shapely.union_all(lines) if lines else None, t["frame"], True)]:
@@ -213,12 +220,61 @@ def carried(plan) -> tuple[list[dict], dict, list[dict]]:
                 continue
             px, op = (0, 0) if not line else (0.8, 1) if name == "borders" else (SHORE_PX, SHORE_OPACITY)
             d = {"id": f"base-{name}", "style": {"fillColor": colour, "fillOpacity": 0 if line else 1, "color": colour, "weight": px, "opacity": op}}
-            defs.append({**d, **({"lines": True} if line else {}), **({"detail": True} if name != "borders" else {})})
+            defs.append({**d, **({"lines": True} if line else {}), **({"detail": True} if name != "borders" else {}), "near": [round(v, 4) for v in ground["window"].bounds],
+                         **({"within": _window(held)} if held is not None else {})})
             cols[d["id"]] = {"type": "FeatureCollection", "features": [_feature(g, 5)]}
         recs += [e for e in ground["entries"] if e and all(e is not r for r in recs)]
         plan.notes.append(f"ground on the page: {ground['provider']} land and water ({ground['kb']:,} KB, simplified to {ground['tol_m']:,.0f} m), "
                           "the same ground as the print map")
-    return defs, cols, recs
+    defs = world + defs
+    if not past and "base-borders" not in cols and shared:
+        lines = shapely.union_all([shapely.intersection(x, near) if near is not None else x for x in shared])
+        if not lines.is_empty:
+            cols["base-borders"] = {"type": "FeatureCollection", "features": [_feature(gk.of_dim(lines, 1), nd)]}
+            defs.append({"id": "base-borders", "lines": True, "style": {"fillColor": t["frame"], "fillOpacity": 0, "color": t["frame"], "weight": 0.8, "opacity": 1},
+                         **({"within": _window(held)} if held is not None else {})})
+    return defs + over_data(plan, defs), cols, recs
+
+
+WATERS = ("base-lakes-far", "base-lakes", "base-ground-water")
+
+
+def over_data(plan, defs: list[dict]) -> list[dict]:
+    """The page's lakes, rivers and borders again, over each layer that hides them (display.ground_over): `over` names the layer and `data` the outlines, which
+    the page carries once."""
+    from display import ground_over
+    out, wet, detailed_ = [], False, any(d["id"] == "base-ground-land" for d in defs)
+
+    def lines(p) -> tuple:
+        if p.shore and not detailed_:                  # an outline of the countries is their coast and their borders
+            return ("base-countries-far", "base-countries", *(("base-states",) if p.borders else ()))
+        return (*(("base-borders",) if p.borders else ()), *(("base-ground-shore",) if p.shore else ()))
+    pieces = {p.after: p for p in ground_over.pieces(plan)}
+    for l in ground_over.order_of(plan) if pieces else []:
+        p = pieces.get(l.id)
+        if p is None or not p.water:
+            wet = wet or l.kind == "polygon" and ground_over.about_water(plan, l)      # a quay in the harbour drawn before it would go under the water
+        if p is None:
+            continue
+        for d in defs:
+            if d["id"] in WATERS and p.water and not wet:
+                out.append({**d, "id": f"over-{l.id}-{d['id']}", "data": d["id"], "over": l.id, "style": {**d["style"], "weight": 0}})
+            elif d["id"] in lines(p):
+                out.append({**d, "id": f"over-{l.id}-{d['id']}", "data": d["id"], "over": l.id, "lines": True})
+    return out
+
+
+def view_room(window: gk.Bounds) -> gk.Bounds:
+    """The window the finer outlines are cut to: every view a page of this map opens on lies in it, on a wide screen or a phone, with room to pan."""
+    k = max(0.05, math.cos(math.radians(window.center[1])))
+    wide, tall = window.span * k, window.height
+    w, h = max(wide, tall * WIDE) * VIEW_ROOM, max(tall, wide * TALL) * VIEW_ROOM
+    return gk.Bounds.about(*window.center, w / k / 2, h / 2)
+
+
+def _window(b: gk.Bounds) -> list[float]:
+    """A window as the page tests a view against it: west, south, east, north, east past 180 when it crosses it."""
+    return [round(v, 4) for v in b.unrolled()]
 
 
 def detailed(plan) -> dict | None:
@@ -253,7 +309,10 @@ def detailed(plan) -> dict | None:
                 # the background's coarse land shows through where the detailed coast has a firth narrower than it draws: inside the detailed
                 # window what is not land is sea
                 sea = gk.of_dim(shapely.make_valid(shapely.difference(clip, shapely.make_valid(ls))), 2)
-            return {"land": ls, "water": ws, "sea": sea, "window": clip, "provider": prov or "detailed", "kb": kb,
+            sheet = gk.box_of(land["gdf"])
+            rim = shapely.segmentize(shapely.box(*sheet).boundary, max(sheet[2] - sheet[0], 1e-9) / 200)
+            cut = gk.on_sheet(rim, "EPSG:4326", src=land["gdf"].crs).buffer(2 * tol)
+            return {"cut": cut, "land": ls, "water": ws, "sea": sea, "window": clip, "provider": prov or "detailed", "kb": kb,
                     "tol_m": tol * 111_320 * math.cos(math.radians(w.center[1])), "entries": [land.get("entry"), (water or {}).get("entry")]}
         tol *= 2
     plan.notes.append("ground on the page: the detailed land and water are too large to carry even simplified; the page draws the bundled ground")

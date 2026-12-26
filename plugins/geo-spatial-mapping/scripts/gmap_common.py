@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import json
 import os
 import re
@@ -66,6 +67,18 @@ def is_edition_name(name: str) -> bool:
 def plugin_root() -> Path:
     """The built edition's root: the parent of scripts/, resolved from this file."""
     return Path(__file__).resolve().parent.parent
+
+
+@functools.lru_cache(maxsize=16)
+def code_state(*modules: str) -> str:
+    """The code a picture is drawn by, as one hash: the named modules ("timeline", "display.over"), or with none every script of the plugin.
+    A picture kept between runs carries it, so that a correction draws the picture again and a change elsewhere does not (5.29.0)."""
+    import hashlib
+    d = Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for p in [d / (m.replace(".", "/") + ".py") for m in sorted(modules)] or sorted([*d.glob("*.py"), *d.glob("display/*.py")]):
+        h.update(p.relative_to(d).as_posix().encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()
 
 
 def build_manifest() -> dict:
@@ -621,6 +634,8 @@ def denormalize_roles(spec):
 
 
 def load_mapspec(path: Path):
+    if not Path(path).is_file():
+        raise NoMapSpec(f"there is no MapSpec at {Path(path).absolute()}; name the job's .yaml file, or run the command in the job's own folder")
     return load_mapspec_text(Path(path).read_text(encoding="utf-8"))
 
 
@@ -630,6 +645,10 @@ class JobError(Exception):
     def __init__(self, msg: str, code: int = EXIT_USAGE):
         super().__init__(msg)
         self.code = code
+
+
+class NoMapSpec(JobError, FileNotFoundError):
+    """The MapSpec that was named is not there."""
 
 
 def slug(text: str, n: int = 48) -> str:

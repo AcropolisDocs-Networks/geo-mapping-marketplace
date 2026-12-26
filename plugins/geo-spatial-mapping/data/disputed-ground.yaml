@@ -1,0 +1,11 @@
+# Ground one state holds and another claims, where the bundled Natural Earth tables name it as the holder writes it (first pass 36-50: a page of the Balkans
+# wrote Евпатория in Russian beside a Ukraine in Ukrainian, and filed Crimea with Russia's regions without a word). Read by display.disputed: a place here is
+# named in English, a region of the holder's here is not named as one of its regions, and a map of this ground says whose view its borders take.
+# box: west, south, east, north, in degrees. held_by and claimed_by are ISO 3166-1 codes as the tables use them.
+schema: disputed-ground/1
+areas:
+- {name: Crimea, box: [32.4, 44.3, 36.7, 46.1], held_by: RU, claimed_by: UA, regions: [Crimea, Sevastopol]}
+- {name: Golan Heights, box: [35.6, 32.68, 35.95, 33.4], held_by: IL, claimed_by: SY}
+- {name: Western Sahara, box: [-17.2, 20.7, -8.6, 27.7], held_by: MA, claimed_by: EH}
+- {name: Abkhazia, box: [40.0, 42.4, 42.2, 43.6], held_by: GE, claimed_by: GE}
+- {name: Kashmir, box: [73.0, 32.2, 80.4, 37.1], held_by: IN, claimed_by: PK}

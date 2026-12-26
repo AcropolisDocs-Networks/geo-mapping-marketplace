@@ -1,0 +1,12 @@
+# What the columns of an OpenStreetMap or OpenHistoricalMap file say a feature is. compose draws a file that holds several of these kinds as one
+# layer a kind (compose_ask.kinds_apart), so streets, streetcar tracks and railroads are never one plain line layer. First match wins, top down.
+# words: the brief's own word for the kind, and the key's title when the brief uses it; the first is the title when it does not.
+kinds:
+- {id: tracks, geometry: line, column: railway, in: [tram, light_rail], words: {tram: Tram lines, streetcar: Streetcar lines, trolley: Trolley lines}}
+- {id: subway, geometry: line, column: railway, in: [subway], words: {subway: Subway lines, metro: Metro lines, underground: Underground lines}}
+- {id: railroads, geometry: line, column: railway, not_in: ['no', abandoned, razed], words: {railway: Railways, railroad: Railroads, rail: Railways}}
+- {id: streets, geometry: line, column: highway, not_in: ['no'], words: {street: Streets, road: Roads, highway: Roads}}
+- {id: waterways, geometry: line, column: waterway, not_in: ['no'], words: {waterway: Waterways, river: Rivers, canal: Canals}}
+- {id: water, geometry: polygon, column: natural, in: [water], words: {water: Water, lake: Lakes}}
+- {id: piers, geometry: polygon, column: man_made, in: [pier, breakwater, quay], words: {pier: Piers, wharf: Wharves, wharves: Wharves, dock: Docks}}
+- {id: buildings, geometry: polygon, column: building, not_in: ['no'], words: {building: Buildings}}

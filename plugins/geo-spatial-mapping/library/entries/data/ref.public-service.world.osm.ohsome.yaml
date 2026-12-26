@@ -1,10 +1,10 @@
 id: ref.public-service.world.osm.ohsome
 type: public-service
-rev: 2
+rev: 3
 status: active
 title: ohsome API (OpenStreetMap full history, HeiGIT)
 summary: HeiGIT's ohsome API answers questions about OpenStreetMap's history - counts per period, every contribution with its time, the features as they
-  stood on a date, and how many mappers edited an area - for any box or polygon. Since 5.25.1 the API is v2 at api.heigit.org and needs the person's own free HeiGIT key.
+  stood on a date, and how many mappers edited an area - for any box or polygon. The API is v2 at api.heigit.org and needs the person's own free HeiGIT key.
 tags:
   geography:
   - world
@@ -88,7 +88,7 @@ delivery:
     signup_url: https://account.heigit.org/signup
     free: true
     limits: 'Free key from HeiGIT (ohsome API v2 migration guide, read 2026-12-14); no quota is published; stats requests time out at 180 s, extraction at 240 s.'
-  note: '5.25.1: ohsome API v2 (JSON bodies, aoi, a time object; extraction answers GeoParquet), the key sent raw in Authorization. The map server''s
+  note: 'ohsome API v2 (JSON bodies, aoi, a time object; extraction answers GeoParquet), the key sent raw in Authorization. The map server''s
     osm_history tool (scripts/osm.py history): counts, born (creation and deletion per feature with its last shape), snapshot (features valid at
     the date) and users, boxes over 0.1 square degrees tiled.'
 source:
@@ -119,3 +119,6 @@ maintenance:
     date: '2026-11-21'
     note: 'Active: used live for an Antakya mapping-history video from both machines (ohsome 1.10.4): contributions/geometry, elementsFullHistory/geometry,
       users/count and elements/count answered; elements/geometry and elements/centroid answered 403.'
+  - rev: 3
+    date: '2026-12-25'
+    note: Notes about the plugin's own versions are out of the text a person reads.

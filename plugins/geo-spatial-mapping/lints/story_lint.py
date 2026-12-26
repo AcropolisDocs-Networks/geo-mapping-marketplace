@@ -23,6 +23,7 @@ with the title, the legend's words and the callouts taken off, for the one test 
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import colorlib as cl
 import limits
@@ -31,7 +32,7 @@ import geom as gk
 SUBJECT_SPAN_MIN = 0.25          # 001: the subject's longer span as a share of the frame
 POINT_SPAN = 0.02                # 001: under this the subject is a point on the sheet, not an area that could fill it
 SUBJECT_WEIGHT_MIN = 0.40        # 002: the subject's share of the data's ink, when a supporting layer outweighs it
-LEGEND_WIDTH_MAX = 0.22          # 003: the legend's width as a share of the map's
+LEGEND_WIDTH_MAX = limits.get("legend_width_share_max")      # 003: the legend's width as a share of the map's
 LEGEND_AREA_MAX = 0.12           # 003: its area as a share of the map's
 KEY_DELTA_E = limits.get("key_delta_e_min")   # 004: two categorical keys closer than this, as drawn over the land, read as one (5.24.0: data/limits.yaml)
 CALLOUTS_MAX = 2                 # 005
@@ -142,7 +143,8 @@ def legend_share(report: dict) -> dict | None:
     mr = (report.get("map_window") or {}).get("rect_mm")
     if not lg or not mr:
         return None
-    lw, lh = float(lg[2]) - float(lg[0]), float(lg[3]) - float(lg[1])
+    # what of it lies on the map: a key in the band beside a sheet's panels takes nothing of them (5.29.0, first pass 68-20)
+    lw, lh = min(float(lg[2]), float(mr[2])) - max(float(lg[0]), float(mr[0])), min(float(lg[3]), float(mr[3])) - max(float(lg[1]), float(mr[1]))
     mw, mh = float(mr[2]) - float(mr[0]), float(mr[3]) - float(mr[1])
     if min(lw, lh, mw, mh) <= 0:
         return None
@@ -311,6 +313,12 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
     framed_point = mode == "fit_message" and share is not None and share["span"] < POINT_SPAN
     # 5.15.0 (R6): a subject made only of label anchors (symbol shape none) has no extent of its own to span
     framed_point = framed_point or point_subject(subj)
+    # ...and the deepest point is seen on the sea floor it was found in: a picture of values that fills the frame is its place
+    if share is not None and share["span"] < POINT_SPAN and all(l.kind == "point" for l, _m in subj):
+        framed_point = framed_point or any(l.kind == "raster" and l.role == "raster" and getattr(l, "emphasis", "primary") == "primary" for l in plan.layers)
+    # ...and a map of a place the person named (region: the world) keeps that place: one earthquake of a hundred is seen among the others
+    if share is not None and share["span"] < POINT_SPAN and plan.spec.get("region"):
+        framed_point = framed_point or all(l.kind == "point" and m is not None for l, m in subj)
     closer = bool(report.get("detail"))                   # 2.0.0: a detail inset draws part of the map closer, so a small subject is still seen
     measures["detail_inset"] = closer
     if share and singled and share["span"] < SUBJECT_SPAN_MIN and not framed_point and not closer:
@@ -329,7 +337,11 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
                "draw it thinner (symbol: {width: ...})" if ol is not None and ol.kind == "line" else "draw it smaller (symbol: {size: ...})")
         # 5.20.0 (run day 2, item 6): a layer already at emphasis: background is not told to take it again; the other ways are named
         already = ol is not None and (str(getattr(ol, "emphasis", "") or "") == "background" or str((getattr(ol, "spec", None) or {}).get("emphasis") or "") == "background")
-        if already:
+        if ol is not None and str(getattr(ol, "emphasis", None) or "auto") not in ("supporting", "background") and in_the_message(plan, ol):
+            pass                                           # the message is about this layer too: it may lead
+        elif already and (ol.kind == "line" or ol.kind == "polygon" and _ll._no_fill(ol)):
+            pass                                           # 5.29.0 (first pass 7-33): outlines already at the back, as faint as a layer is drawn
+        elif already:
             fs.append(finding("MAP-STORY-002", "WARN", f"what the map is about ({names}) carries {w['subject_share']:.0%} of the data's visual weight; layer "
                               f"'{o}' carries {w['heaviest_other_share']:.0%} and draws the eye first, although it is already at emphasis: background. "
                               f"{how[:1].upper() + how[1:]}, or strengthen the subject", {**w, "suggest": how}))
@@ -345,18 +357,21 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
         # layer, which the rules then put back (MAP-POL-001); it names only the ways still open
         lg_el = ((plan.spec.get("elements") or {}).get("legend") or {}) if isinstance(plan.spec.get("elements"), dict) else {}
         ways = []
-        if str(lg_el.get("direct") or "") not in ("auto", "on", "true", "True"):
+        shades = [l for l in plan.layers if l.legend_block and getattr(l.cls, "kind", None) == "numeric"]
+        if str(lg_el.get("direct") or "") not in ("auto", "on", "true", "True") and any(l.legend_block and l not in shades for l in plan.layers):
             ways.append("name lines and categories on the map (elements.legend: {direct: auto})")
-        many = [l for l in plan.layers if l.legend_block and len((l.legend_block or {}).get("items") or []) > 1]
+        many = [l for l in plan.layers if l.legend_block and l not in shades and len((l.legend_block or {}).get("items") or []) > 1]
         if many:
             ways.append(f"key layer '{many[0].id}' as one entry (legend: {{single: true}})")
         quiet = [l.id for l in plan.layers if l.legend_block and str(getattr(l, "emphasis", "") or "") in ("background", "supporting")]
         if quiet:
             ways.append(f"drop the key of layer '{quiet[0]}', which the map does not need to decode (legend: {{include: false}})")
+        only_shades = not ways and ls["area"] <= LEGEND_AREA_MAX        # 5.29.0 (first pass 67-38): a shaded map's key is what makes it readable
         ways.append("use a larger sheet, where the same key takes less of the map")
-        fs.append(finding("MAP-STORY-003", "WARN", f"the legend takes {ls['width']:.0%} of the map's width and {ls['area']:.0%} of its area: the reader "
-                          "decodes before seeing. " + "; or ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(ways)),
-                          {**ls, "suggest": ways[0]}))
+        if not only_shades:
+            fs.append(finding("MAP-STORY-003", "WARN", f"the legend takes {ls['width']:.0%} of the map's width and {ls['area']:.0%} of its area: the reader "
+                              "decodes before seeing. " + "; or ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(ways)),
+                              {**ls, "suggest": ways[0]}))
     alike = lookalike_keys(plan)
     measures["lookalike_keys"] = alike
     for a in alike:
@@ -397,7 +412,8 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
         fs.append(finding("MAP-STORY-029", "INFO", f"layer(s) {', '.join(repr(x) for x in hedge[:3])} are modelled (certainty: modelled), but the title "
                           "states what they show as fact; say it as a model ('where rain would pool') or name the method in the subtitle",
                           {"layers": hedge, "suggest": "a title that says it is modelled"}))
-    off = off_message_layers(plan)
+    import map_emphasis as _me
+    off = off_message_layers(plan, {l.id for l in _me.subject_layers(plan.spec, data_layers(plan)) or []})
     measures["off_message"] = off
     if off:
         fs.append(finding("MAP-STORY-027", "INFO", f"layer(s) {', '.join(repr(x) for x in off[:4])} are drawn as data, but the message, title and subtitle "
@@ -409,7 +425,7 @@ def lint(plan, report: dict) -> tuple[list[dict], dict]:
 OFF_MESSAGE_ROLES = ("points", "lines", "polygons", "proportional", "choropleth", "hexbin", "grid")
 
 
-HEDGES = ("would", "could", "may", "might", "likely", "model", "modelled", "modeled", "estimate", "estimated", "simulated", "predicted", "expected",
+HEDGES = ("routing service", "routing engine", "computed", "calculated", "would", "could", "may", "might", "likely", "model", "modelled", "modeled", "estimate", "estimated", "simulated", "predicted", "expected",
           "probable", "possible", "reconstructed",
           # 5.21.7 (run day 8, item 24): a subtitle that names the method ("along straight legs between the towns") says it is not the thing itself
           "approximate", "approximately", "straight legs", "straight line", "straight-line", "as the crow flies", "simplified", "schematic", "interpolated")
@@ -424,19 +440,30 @@ def modelled_stated_as_fact(plan) -> list[str]:
     return [l.id for l in plan.layers if str((l.spec or {}).get("certainty") or "").lower() == "modelled"]
 
 
-def off_message_layers(plan) -> list[str]:
+def _fold(t: str) -> str:
+    """Plain lower-case letters: "métro" in a message names the metro layer."""
+    return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c)).lower()
+
+
+def _words(plan) -> str:
+    el = (plan.spec.get("elements") or {}).get("title") or {}
+    return _fold(" ".join(str(x or "") for x in (plan.spec.get("message"), el.get("text"), el.get("subtitle"))))
+
+
+def in_the_message(plan, l, unsaid: bool = False) -> bool:
+    """Whether the message, title or subtitle names a layer, by a word of its id, its name or its key's title, or by one of its features.
+    `unsaid`: what a layer with no word of its own counts as."""
+    words = _words(plan)
+    title = " ".join(str(x or "") for x in ((l.spec.get("legend") or {}).get("title"), getattr(l, "title", ""), l.spec.get("name")))
+    stems = {w[:-1] if w.endswith("s") else w for w in re.findall(r"[a-z]{4,}", _fold(l.id.replace("_", " ") + " " + title))}
+    return unsaid if not stems else any(st in words for st in stems) or names_a_feature(l, words)
+
+
+def off_message_layers(plan, named: set | None = None) -> list[str]:
     """3.4.0 (eval INFO-3): data layers drawn at full strength that nothing in the message, title
     or subtitle names, by their id or legend title words. Context, supporting and background layers, legend-only and label-only layers are
-    never counted, and a map with one data layer has none."""
-    import re as _re
-    el = (plan.spec.get("elements") or {}).get("title") or {}
-    import unicodedata as _ud
-
-    def _fold(t: str) -> str:
-        # 5.25.6 (run 14, item 38): "métro" in the message did not name the metro layer
-        return "".join(c for c in _ud.normalize("NFKD", t) if not _ud.combining(c)).lower()
-    words = _fold(" ".join(str(x or "") for x in (plan.spec.get("message"), el.get("text"), el.get("subtitle"))))
-    if not words.strip():
+    never counted, and a map with one data layer has none. `named`: the layers the message was already read to name (map_emphasis)."""
+    if not _words(plan).strip():
         return []
     data = [l for l in plan.layers if l.role in OFF_MESSAGE_ROLES and not getattr(l, "legend_only", False)
             and str((l.spec.get("symbol") or {}).get("shape") or "").lower() != "none"]
@@ -451,10 +478,9 @@ def off_message_layers(plan) -> list[str]:
             # 5.25.13 (run 20, issue 60-18): a layer marked emphasis: primary is what the map is about by the person's own word; the realms of a
             # Silk Road map ("Parthia held the ground", the data in Persian) were told to step back after the check had asked for primary
             continue
-        title = str((l.spec.get("legend") or {}).get("title") or getattr(l, "title", "") or "")
-        terms = {w for w in _re.findall(r"[a-z]{4,}", _fold(l.id.replace("_", " ") + " " + title))}
-        stems = {w[:-1] if w.endswith("s") else w for w in terms}
-        if stems and not any(st in words for st in stems) and not names_a_feature(l, words):
+        if l.id in (named or ()):
+            continue                                       # 5.29.0 (first pass 7-32): the build took the layer as named, and this check as not
+        if not in_the_message(plan, l, unsaid=True):
             out.append(l.id)
     return out
 
@@ -468,7 +494,7 @@ def names_a_feature(l, text: str) -> bool:
         for c in [c for c in g.columns if c != g.geometry.name][:me.NAMED_MAX_COLUMNS]:
             if str(g[c].dtype) not in ("object", "string", "str"):
                 continue
-            vals = g[c].dropna().astype(str).unique()
+            vals = ["".join(ch for ch in unicodedata.normalize("NFKD", str(v)) if not unicodedata.combining(ch)) for v in g[c].dropna().unique()]
             if 0 < len(vals) <= me.NAMED_MAX_UNIQUE and me.named_in(text, vals):
                 return True
     except Exception:  # noqa: BLE001 - the id and title test stands alone

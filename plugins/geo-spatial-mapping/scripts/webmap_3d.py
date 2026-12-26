@@ -304,6 +304,31 @@ def extrude_heights(lid: str, ex: dict, gdf) -> tuple[list, list, list, dict]:
     return hs, bs, notes, stats
 
 
+def flat_when_guessed(specs: list[dict], layers) -> list[str]:
+    """Footprints stand up on a page by the role's default only when the data knows how tall most of them are: a tilted city of blocks at one
+    assumed height says something the data does not. A height, a pitch or 3D written in the MapSpec is kept. -> the notes."""
+    import gmap_common as gc
+    notes = []
+    if any((sp.get("webmap") or {}).get("3d") or any(((sp.get("webmap") or {}).get("view") or {}).get(k) for k in ("pitch", "bearing")) for sp in specs):
+        return notes
+    for l in layers:
+        if l.spec.get("_role_asked") != "buildings" or l.spec.get("extrude") != gc.BUILDING_EXTRUDE or l.gdf is None or not len(l.gdf):
+            continue
+        n = len(l.gdf)
+        ex = {k: v for k, v in gc.BUILDING_EXTRUDE.items() if not k.endswith("_field") or v in l.gdf.columns}
+        known = 0
+        if any(k.endswith("_field") for k in ex):
+            st = extrude_heights(l.id, ex, l.gdf)[3]
+            known = st["from_field"] + st["from_floors"]
+        if known >= limits.get("known_heights") * n:
+            continue
+        for ly in [l.spec, *(x for sp in specs for x in sp.get("layers") or [] if isinstance(x, dict) and x.get("id") == l.id)]:
+            ly.pop("extrude", None)
+        notes.append(f"layer '{l.id}': drawn flat, the data gives a height or a floor count for {known:,} of {n:,} buildings; "
+                     "webmap.3d: true stands them up, the rest at an assumed height")
+    return notes
+
+
 def height_note(ex: dict, stats: dict, n: int) -> str | None:
     """5.25.11 (run 18, issue 53-6): the key's sentence when some heights are not in the data: how many were measured, how many stand on
     their floor count and how many at the default height (a reader saw grey blocks of one height and was told nothing)."""

@@ -15,8 +15,10 @@ Names only: word clouds inside areas are not built (decision D8). For art and ev
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
+import shapely
 
 import svg_draw as sd
 import textmeasure as tm
@@ -143,6 +145,15 @@ def _num(x: float) -> str:
     return f"{x:,.0f}" if abs(x) >= 100 or float(x).is_integer() else f"{x:,.1f}"
 
 
+SEA_WORDS = {"sea", "seas", "ocean", "gulf", "bay", "sound", "strait", "straits", "channel", "lake", "lakes", "mare", "mer", "golfe", "lac", "mar", "golfo", "lago", "meer"}
+
+
+def of_waters(names) -> bool:
+    """Whether a layer's names are names of seas and lakes: most of them say so. They are written as the map writes its own (first pass 26-40)."""
+    said = [set(re.findall(r"[^\W\d_]+", str(n).lower())) for n in names if n is not None and n == n and str(n).strip()]
+    return bool(said) and sum(bool(w & SEA_WORDS) for w in said) * 2 > len(said)
+
+
 def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -> tuple[str, list, dict]:
     """The fitted names of one area layer. -> (svg, the rects they take, stats in draw_labels' form with `fitted` details)."""
     import colorlib
@@ -159,6 +170,8 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
     weight = type_["weight"] or 600
     max_pt = float(lb.get("max_size", MAX_PT))
     assigned = np.asarray(l.cls.assigned) if (l.cls is not None and len(l.cls.assigned) == len(gdf)) else None
+    waters = getattr(plan, "look", "classic") != "classic" and of_waters(vals)
+    strength = 1.0 if getattr(plan, "look", "classic") == "classic" else float(getattr(l, "fill_opacity", 1.0) or 0.0) * float(getattr(l, "group_opacity", 1.0) or 1.0)
     rows = [i for i in np.where(keep)[0].tolist() if vals[i] is not None and not (isinstance(vals[i], float) and vals[i] != vals[i])
             and str(vals[i]).strip()]
     # 5.23.3 (run day 9, item 26): a name fitted to a polygon that runs past the map's edge ran past the frame ("Arabs", "Red Sea" cut off);
@@ -166,7 +179,7 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
     from shapely.geometry import box as _box
     fr = frame.rect
     win = _box(fr.x0 + PAD_MM, fr.y0 + PAD_MM, fr.x1 - PAD_MM, fr.y1 - PAD_MM)
-    parts = {i: _largest_part(geoms[i].intersection(win) if geoms[i] is not None and not geoms[i].is_empty else geoms[i]) for i in rows}
+    parts = {i: _largest_part(shapely.make_valid(geoms[i]).intersection(win) if geoms[i] is not None and not geoms[i].is_empty else geoms[i]) for i in rows}
     rows = [i for i in rows if parts[i] is not None and parts[i].area > 0]
     holds = {}
     for i in rows:                                          # what each area holds on its own
@@ -225,15 +238,15 @@ def draw(plan, l, lb: dict, gdf, frame, taken: list, floor: float, field: str) -
         elif l.fill and str(l.fill).startswith("#") and float(getattr(l, "fill_opacity", 1.0) or 1.0) >= 0.5:
             fill = l.fill                                   # 5.23.0: a faint footprint (map_types.faint_named_areas) is no ground for the ink
         fg, halo = t["label"], t["label_halo"]
-        if fill:
-            fg = colorlib.text_on(fill, t["label"], t["background"])
+        if fill:                                            # 5.29.0 (first pass 26-34): the colour as drawn; a dark class at 40 percent is a pale one
+            fg = colorlib.text_on(colorlib.drawn_fill(fill, strength, t["land"]), t["label"], t["background"])
             halo = t["background"] if fg == t["label"] else t["label"]
-        fg = type_["color"] or fg
+        fg = type_["color"] or (mr.water_label_color(t) if waters and fg == t["label"] else fg)
         a = math.radians(f["angle"])
         off = f["pt"] * sd.PT * 0.34                    # the baseline, a third of the letters' height under the centre, in the turned frame
         x, y = f["x"] - off * math.sin(a), f["y"] + off * math.cos(a)
         out.append(sd.text(x, y, text, f["pt"], fg, anchor="middle", halo=halo, halo_w=max(0.3, f["pt"] * sd.PT * 0.16), weight=weight,
-                           rotate=f["angle"] if abs(f["angle"]) > 0.5 else None))
+                           rotate=f["angle"] if abs(f["angle"]) > 0.5 else None, slant=mr.WATER_SLANT_DEG if waters else 0.0))
         rects.append(rr.grown(PAD_MM))
         fitted.append({"text": text, "pt": round(f["pt"], 1), "angle": round(f["angle"], 1)})
         texts.append(text)
@@ -399,6 +412,7 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
         share, _v, vmax_ = shares(g, by if by and by in g.columns else None)
         weight = _label_type(lb, plan.tokens, f"labels: layer '{l.id}'")["weight"] or 600
         max_pt = float(lb.get("max_size", MAX_PT))
+        waters = of_waters(g[field].tolist())
         todo = []
         for i, (nm, geom) in enumerate(zip(g[field], merc.geometry, strict=True)):
             if nm is None or (isinstance(nm, float) and nm != nm) or not str(nm).strip():
@@ -424,6 +438,6 @@ def page_names(plan, fit_zoom: float) -> list[dict]:
             out.append({"type": "Feature", "properties": {"name": nm, "tier": "fit", "min_zoom": round(float(fit_zoom) - 2, 1),
                                                           "prio": round(3e6 + f["pt"] * 100),          # the largest placed first
                                                           "kind": "fit", "fs": round(f["pt"] * 4 / 3, 2), "fz": round(float(fit_zoom), 2),
-                                                          "rot": round(float(f["angle"]), 1), "w": weight},
+                                                          "rot": round(float(f["angle"]), 1), "w": weight, **({"wet": 1} if waters else {})},
                         "geometry": {"type": "Point", "coordinates": [round(float(lon), 6), round(float(lat), 6)]}})
     return out

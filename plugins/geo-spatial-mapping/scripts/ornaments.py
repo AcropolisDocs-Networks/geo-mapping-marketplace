@@ -181,7 +181,7 @@ def cartouche(x: float, y: float, w: float, h: float, t: dict, *, fill: str | No
     stretch along each edge, over a panel in the ground colour."""
     ink = t.get("ornament") or t["label"]
     c = min(corner, w / 3, h / 3)
-    out = ['<g class="gm-cartouche">', sd.rect(x, y, w, h, fill or t["background"], "none", 0, 'fill-opacity="0.94"')]
+    out = ['<g class="gm-cartouche">', sd.rect(x, y, w, h, fill or t["background"], "none", 0)]
     d = []
     inset = c * 0.22
     for (cx, cy, sx, sy) in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
@@ -210,7 +210,7 @@ def title_block_size(title: str, pt: float) -> tuple[float, float]:
 def title_block(x: float, y: float, w: float, h: float, title: str, pt: float, cells: list[tuple[str, str]], t: dict) -> str:
     """An engineering drawing block: the title across the top, then two rows of three cells (a small caption over its value)."""
     ink = t.get("ornament") or t["label"]
-    out = ['<g class="gm-title gm-title-block">', sd.rect(x, y, w, h, t["background"], ink, 0.35, 'fill-opacity="0.96"')]
+    out = ['<g class="gm-title gm-title-block">', sd.rect(x, y, w, h, t["background"], ink, 0.35)]
     th = pt * PT * 1.6
     with tm.role("title"):
         out.append(sd.text(x + 3.0, y + th * 0.72, title, pt, t["label"], weight=700, extra=' id="gm-title-text"'))
@@ -236,7 +236,7 @@ def tm_fit(s: str, w: float, pt: float) -> str:
 def legend_frame(style: str, x: float, y: float, w: float, h: float, t: dict) -> str:
     if style == "ruled":
         ink = t.get("ornament") or t["label"]
-        panel = sd.rect(x, y, w, h, t["legend_bg"], "none", 0, 'fill-opacity="0.9"')
+        panel = sd.rect(x, y, w, h, t["legend_bg"], "none", 0)
         return (f'<g class="gm-legend-frame" data-style="ruled">{panel}'
                 f'<path d="M{sd.num(x)} {sd.num(y)}H{sd.num(x + w)}M{sd.num(x)} {sd.num(y + 0.9)}H{sd.num(x + w)}M{sd.num(x)} {sd.num(y + h)}H{sd.num(x + w)}" '
                 f'stroke="{ink}" stroke-width="0.25"/></g>')

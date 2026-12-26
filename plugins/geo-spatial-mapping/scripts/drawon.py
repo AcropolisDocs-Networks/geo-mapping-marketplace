@@ -233,6 +233,11 @@ function drawables(groups, kind){
   }
   return out;
 }
+const PALE = 75;       // how far a wash stands from the paper, in 8-bit steps of the three channels together (a lavender sea on a warm page: 53)
+function apart(a, b, strength){
+  const n = c => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number), x = n(a), y = n(b);
+  return x.length < 3 || y.length < 3 ? 999 : Math.round(x.reduce((t, v, i) => t + Math.abs(v - y[i]), 0) * strength);
+}
 function bbox(e){ try { return e.getBBox(); } catch(_) { return {x:0,y:0,width:0,height:0}; } }
 function toRoot(e, x, y){
   const m = rootInv.multiply(e.getCTM());
@@ -294,7 +299,7 @@ for (const ph of CFG.phases){
     const cs = getComputedStyle(e);
     if (cs.display === 'none') continue;
     let kind = ph.kind;
-    let len = 0, b = null;
+    let len = 0, b = null, pale = false;
     const stroked = cs.stroke && cs.stroke !== 'none' && parseFloat(cs.strokeWidth) > 0;
     const filled = cs.fill && cs.fill !== 'none';
     if (kind === 'stroke' && !stroked) kind = filled ? 'fill' : 'skip';
@@ -322,13 +327,16 @@ for (const ph of CFG.phases){
       box = clipBox(e);
       vis = [Math.max(rx, box[0]), Math.max(ry, box[1]), Math.min(rx + w, box[2]), Math.min(ry + h, box[3])];
       // a wash in the paper's own colour shows nothing: it takes no time (the bundled ground's land under an ink map)
-      if (!(vis[2] > vis[0] && vis[3] > vis[1]) || (pg && cs.fill === getComputedStyle(pg).fill)) kind = 'fade';
+      const from = pg ? apart(cs.fill, getComputedStyle(pg).fill, (parseFloat(cs.fillOpacity) || 0) * (parseFloat(cs.opacity) || 0)) : 999;
+      if (!(vis[2] > vis[0] && vis[3] > vis[1]) || from === 0) kind = 'fade';
+      else if (from < PALE) { kind = 'fade'; pale = true; }      // a pen sweeping over a wash this pale draws nothing a viewer sees: it comes up by itself, soon
       else { fa = (vis[0] - rx) / w; fz = (vis[2] - rx) / w; }
     }
     let size;
     if (kind === 'stroke') size = (lz - la) * sc;
     else if (kind === 'wipe') size = w + 2;
     else if (kind === 'fill') size = Math.sqrt((vis[2] - vis[0]) * (vis[3] - vis[1])) * 2;
+    else if (pale) size = 2;
     else size = (ph.kind === 'stroke' && !dot) ? 0 : 1;
     let sx = rx, sy = ry, ex = rx + w, ey = ry + h;
     if (kind === 'stroke'){

@@ -30,7 +30,6 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import a11y_lint  # noqa: E402
 import brand_lint  # noqa: E402
 import cartographic_lint  # noqa: E402
-import credits  # noqa: E402
 import map_plan as mp  # noqa: E402
 import map_render as mr  # noqa: E402
 import output_lint  # noqa: E402
@@ -112,7 +111,7 @@ def text_findings(plan: mp.Plan, rendered: mr.Rendered) -> list[dict]:
     legends = [str((l.legend_block or {}).get("title") or "") for l in plan.layers if l.legend_block]
     dt_cfg = els.get("data_table") or {}
     fs = text_lint.lint(text_lint.title_text(plan.spec), el.get("subtitle"), tagline=el.get("tagline"), legend_titles=[x for x in legends if x],
-                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None, source=" ".join(credits.detailed(plan)),
+                        table_title=dt_cfg.get("title") if dt_cfg.get("on") else None,
                         message=(plan.spec or {}).get("message"))
     fs += text_lint.numbers_inside_classes(el.get("subtitle"), class_edges(plan))
     # 4.2.0: text the person supplied is drawn as written and not marked. elements.title.supplied: true (the title and the
@@ -258,7 +257,7 @@ def text_checks(texts: dict, brand, *, checks, client: bool = False) -> list[dic
         fs = []
         if texts.get("title") or texts.get("subtitle"):
             for f in text_lint.lint(texts.get("title"), texts.get("subtitle"), tagline=texts.get("tagline"),
-                                    legend_titles=[x for x in texts.get("legend_titles") or [] if x], source=str(texts.get("source") or "")):
+                                    legend_titles=[x for x in texts.get("legend_titles") or [] if x]):
                 d = dict(f.get("detail") or {})
                 d["element"] = named(str(d.get("element") or "map text"))
                 fs.append({**f, "message": f"{where}: {f['message']}" if where else f["message"], "detail": d})
@@ -334,7 +333,7 @@ def page_checks(page, *, checks, layout: bool = True, report: dict | None = None
         return []
     sizes = [s for s in (r.get("report") or {}).get("sizes") or [] if isinstance(s, dict)]
     rep.update(sizes=[s.get("size") for s in sizes], states=sum(len(s.get("states") or []) for s in sizes), findings=len(r["findings"]),
-               seen=(r.get("report") or {}).get("seen") or [])
+               seen=(r.get("report") or {}).get("seen") or [], used={k: v for k, v in (("popups", (r.get("report") or {}).get("popups")), ("ground_drawn", (r.get("report") or {}).get("ground"))) if v})
     checks.ran("web_layout", len(r["findings"]))
     return list(r["findings"])
 

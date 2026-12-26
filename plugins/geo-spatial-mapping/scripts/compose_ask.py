@@ -6,6 +6,8 @@ Kept apart from gmap.py, as compose_rules is. Each rule reads the job record (jo
 - `handed_file`: whether the person already gave the file a source would be fetched for.
 - `asked_category` / `named_number`: which column of a file the ask, the title or the message is about.
 - `state_only`: a state's map keeps that state's areas.
+- `one_level`: a source of every level of areas is drawn at one level.
+- `kinds_apart`: a file of streets, tracks and buildings is one layer a kind.
 - `crowded_points`: more points than a sheet can show become circles sized by their count.
 - `only_layer_leads`: the map's one layer is its subject.
 """
@@ -33,16 +35,37 @@ def road():
     return gmap
 
 
+NOT_A_MEASURE = re.compile(r"^(fid|ogc_fid|objectid|gid|id|index|geoid|code|zip|zipcode|postcode|year|month|day|hour|lon|lat|longitude|latitude|x|y|n|rank|"
+                           r"shape_?(area|leng(th)?)|(shape__)?(area|length)|aland|awater)$|(_id|_code|fips)$", re.I)
+
+
+def _numbers(g) -> list[str]:
+    """The columns of a file that measure something: numbers that vary, not ids, codes, dates or places."""
+    return [c for c in g.columns if c != g.geometry.name and g[c].dtype.kind in "iuf" and g[c].nunique() >= 3 and not NOT_A_MEASURE.search(str(c))]
+
+
+def _drawn_by(job: dict, ly: dict, col: str, why: str) -> None:
+    words = str(col).replace("-", "_").split("_")
+    unit = UNIT_ENDS.get(words[-1].lower()) if len(words) > 1 else None
+    title = " ".join(words[:-1] if unit else words).strip()
+    ly.update(role="choropleth", value_field=col, classification={"method": "auto"}, why=f"compose: {why}")
+    ly.setdefault("legend", {}).setdefault("title", title[:1].upper() + title[1:] + (f" ({unit})" if unit else ""))
+    road().log(job, "compose", f"layer {ly['id']}: drawn by {col}, {why}")
+
+
 def named_number(job: dict, layers: list[dict], spec_dir: Path) -> None:
     """The map's one polygon layer is drawn by the number the title or the message is about: a file of buildings with height_m on a map called
-    Building Heights came out in one plain colour. Only when one number column alone has its word there."""
+    Building Heights came out in one plain colour. On a map asked for as areas coloured by a number, the file's only number is that number, and where
+    it has several the choice is said with their names: the areas came out in one colour, and the road had nothing to say of it."""
     data_ = [x for x in layers if x.get("role") not in ("context", "hillshade", "contour", "raster") and x.get("draw") is not False]
     br = job.get("brief") or {}
-    said = set(_said([br.get(k) for k in ("title", "subtitle", "message")]).split())
-    said |= {w[:-1] for w in said if w.endswith("s")}
-    if len(data_) != 1 or data_[0].get("role") != "polygons" or data_[0].get("value_field") or data_[0].get("join") or data_[0].get("classification"):
+    asked = str(br.get("intent") or "") == "choropleth"
+    if any(x.get("value_field") or x.get("join") for x in data_):
         return
-    ly = data_[0]
+    plain = [x for x in data_ if x.get("role") == "polygons" and not x.get("classification")]
+    if len(plain) != 1 or (len(data_) != 1 and not asked):
+        return
+    ly = plain[0]
     src = ly.get("source") or {}
     if src.get("type") != "file" or not src.get("path"):
         return
@@ -52,20 +75,56 @@ def named_number(job: dict, layers: list[dict], spec_dir: Path) -> None:
         g = geo_io.read(p if p.is_absolute() else spec_dir / p, layer=src.get("layer")).gdf
     except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
         return
-    hits = []
-    for c in g.columns:
-        if c == g.geometry.name or g[c].dtype.kind not in "iuf" or g[c].nunique() < 5:
-            continue
+    said = set(_said([br.get(k) for k in ("title", "subtitle", "message")]).split())
+    said |= {w[:-1] for w in said if w.endswith("s")}
+    numbers, hits = _numbers(g), []
+    for c in numbers:
         words = str(c).lower().split("_")
-        unit = UNIT_ENDS.get(words[-1]) if len(words) > 1 else None
-        words = words[:-1] if unit else words
-        if words and all(w in said for w in words):
-            hits.append((c, " ".join(words).capitalize(), unit))
+        words = words[:-1] if len(words) > 1 and words[-1] in UNIT_ENDS else words
+        if g[c].nunique() >= 5 and all(w in said for w in words):
+            hits.append(c)
     if len(hits) == 1:
-        c, title, unit = hits[0]
-        ly.update(role="choropleth", value_field=c, classification={"method": "auto"}, why=f"compose: the title or the message is about {title.lower()}, the file's {c}")
-        ly.setdefault("legend", {}).setdefault("title", title + (f" ({unit})" if unit else ""))
-        road().log(job, "compose", f"layer {ly['id']}: drawn by {c}, the number the title or the message is about")
+        _drawn_by(job, ly, hits[0], "the number the title or the message is about")
+    elif asked and len(numbers) == 1:
+        _drawn_by(job, ly, numbers[0], "the only number its file has, on a map of areas coloured by a number")
+    elif asked:
+        road().log(job, "compose", f"layer {ly['id']} is drawn in one colour: this map is asked for as areas coloured by a number, and "
+                   + (f"its file has {len(numbers)} ({', '.join(numbers[:8])}). Name one: gmap.py set value_field={numbers[0]} role=choropleth --layer {ly['id']}"
+                      if numbers else "its file has none to colour them by. Bring the table with the number: gmap.py data add NEED --file TABLE"))
+
+
+def one_level(job: dict, layers: list[dict]) -> None:
+    """A source that holds every level of a country's areas in one file is drawn at one level: the level the words of the brief name, else the one that
+    suits the width of the map. All of them were drawn on top of each other, 1,176 areas in one city, and nothing was said."""
+    br = job.get("brief") or {}
+    box = _box(br)
+    for ly in layers:
+        src = ly.get("source") or {}
+        lv = (((road()._entry(str(src.get("id"))) or {}).get("delivery") or {}).get("window") or {}).get("levels") if src.get("type") == "ref" else None
+        if not lv or src.get("where"):
+            continue
+        need = next((n for n in job.get("needs") or [] if n.get("chosen") == src["id"]), {})
+        said = _said([need.get("asked_as"), need.get("unit"), *(br.get(k) for k in ("needs", "title", "subtitle", "message") if isinstance(br.get(k), str)),
+                      *[x for x in br.get("needs") or [] if isinstance(x, str)]])
+        named = next((k for k, words in lv["words"].items() if any(f" {w} " in said for w in words)), None)
+        if not named and not box:
+            continue
+        level = named or next(k for deg, k in lv["by_span_deg"] if max(box[2] - box[0], box[3] - box[1]) >= deg)
+        cs = (br.get("region_resolved") or {}).get("countries") or []
+        src["where"] = " AND ".join([f"{lv['column']} = '{level}'", *([lv["also"]] if lv.get("also") else []),
+                                     *([f"{lv['country']} = '{cs[0]}'"] if len(cs) == 1 and lv.get("country") else [])])
+        others = ", ".join(k for k in lv["words"] if k != level)
+        road().log(job, "compose", f"layer {ly['id']}: its source holds every level of areas; drawn at the level {level} ({'named in the brief' if named else 'by the width of the map'}). "
+                   f"Another ({others}): gmap.py set \"source.where={lv['column']} = 'LEVEL'\" --layer {ly['id']}")
+
+
+def _box(br: dict):
+    r = br.get("region_resolved") or {}
+    b = br.get("bbox") or r.get("bbox") or (r.get("place") or {}).get("bbox")
+    if not b or len(b) != 4:
+        return None
+    w, s, e, n = (float(v) for v in b)
+    return w, s, e + (360.0 if e < w else 0.0), n
 
 
 def _said(parts) -> str:
@@ -161,6 +220,50 @@ def _rows(d: dict) -> int:
         return int(pyogrio.read_info(d["path"], layer=d.get("layer")).get("features") or 0)
     except Exception:  # noqa: BLE001 - a file that does not say how many is not called crowded
         return 0
+
+
+def _kind_rows() -> list[dict]:
+    import yaml
+    return yaml.safe_load((Path(__file__).resolve().parent.parent / "data" / "tag-kinds.yaml").read_text(encoding="utf-8"))["kinds"]
+
+
+def kinds_apart(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """A tagged file's lines came out as one plain layer of streets, streetcar tracks and railroads, and its wharves inside its buildings, though the
+    brief named each (first pass 70-40). Where the columns say the features are of several kinds, each kind is a layer with its own name in the key; a
+    file with features of no known kind, a layer drawn by a field and a layer with a filter of its own stay as they are."""
+    import geopandas as gpd
+    said = _said([(job.get("brief") or {}).get(k) for k in ("title", "subtitle", "message", "outcome")]
+                 + [a.get("words") if isinstance(a, dict) else a for a in job.get("asks") or []] + [n.get("asked_as") for n in job.get("needs") or []])
+    for ly in list(layers):
+        src = ly.get("source") or {}
+        shape = {"lines": "line", "polygons": "polygon", "context": None}.get(ly.get("role"))
+        if not shape or src.get("type") != "file" or not src.get("path") or any(ly.get(k) for k in ("filter", "value_field", "classification", "ops")):
+            continue
+        p = Path(src["path"])
+        try:
+            g = gpd.read_file(p if p.is_absolute() else spec_dir / p, **({"layer": src["layer"]} if src.get("layer") else {}), ignore_geometry=True)
+        except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+            continue
+        rest, got = g.index, []
+        for k in _kind_rows():
+            if k["geometry"] != shape or k["column"] not in g.columns:
+                continue
+            v = g.loc[rest, k["column"]].dropna().astype(str)
+            own = v[v.isin(k["in"]) if k.get("in") else ~v.isin(k["not_in"])]
+            if len(own):
+                got.append((k, own))
+                rest = rest.difference(own.index)
+        if len(got) < 2 or len(rest):
+            continue
+        new, columns = [], [k["column"] for k, _own in got]
+        for k, own in got:
+            title = next((t for w, t in k["words"].items() if f" {w} " in said or f" {w}s " in said), next(iter(k["words"].values())))
+            keep = {"column": k["column"], "in": sorted(own.unique())} if columns.count(k["column"]) > 1 or k.get("in") else {"column": k["column"], "not_in": k["not_in"]}
+            new.append({**ly, "id": f"{ly['id']}_{k['id']}", "name": title, "filter": keep, "why": f"compose: the file's {k['column']} column says what each is"})
+        i = layers.index(ly)
+        layers[i:i + 1] = new
+        road().log(job, "compose", f"layer {ly['id']}: its features are of {len(new)} kinds, so each is a layer: "
+                   + ", ".join(f"{x['name']} ({len(own)})" for x, (_k, own) in zip(new, got, strict=True)))
 
 
 def crowded_points(job: dict, layers: list[dict], spec_dir: Path) -> None:

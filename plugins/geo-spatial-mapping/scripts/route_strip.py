@@ -137,7 +137,7 @@ def svg(plan, cfg: dict, w_mm: float, h_mm: float, label_pt: float) -> tuple[str
     x0, x1 = pad + 2.0, w_mm - pad - 2.0
     step = (x1 - x0) / max(n - 1, 1)
     bw = max(0.6, min(step * 0.62, 6.0))
-    out = [f'<rect x="0" y="0" width="{sd.num(w_mm)}" height="{sd.num(h_mm)}" fill="{bg}" fill-opacity="0.94" rx="1.2"/>']
+    out = [f'<rect x="0" y="0" width="{sd.num(w_mm)}" height="{sd.num(h_mm)}" fill="{bg}" rx="1.2"/>']
     if cfg.get("title"):
         out.append(sd.text(pad, pad + label_pt * PT, str(cfg["title"]), label_pt, ink, weight=600))
     # 5.24.2 (run 11, item 31.12): one class normalized drew every bar full height (six equal bars); a single class is drawn by count

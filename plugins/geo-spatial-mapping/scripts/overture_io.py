@@ -608,7 +608,8 @@ def ground_features(land, water):
         sub = water["subtype"] if "subtype" in water.columns else pd.Series(["water"] * len(water), index=water.index)
         cls = water["class"] if "class" in water.columns else pd.Series(["water"] * len(water), index=water.index)
         m = sub.isin(WATER_SUBTYPES) & ~cls.isin(WATER_CLASS_SKIP) & water.geometry.geom_type.isin(["Polygon", "MultiPolygon"])
-        parts.append(gpd.GeoDataFrame({"kind": "water", "class": cls[m].values}, geometry=water.geometry[m].values, crs="EPSG:4326"))
+        called = water["name"][m].values if "name" in water.columns else None             # so a map can name its largest water (display.names)
+        parts.append(gpd.GeoDataFrame({"kind": "water", "class": cls[m].values, "name": called}, geometry=water.geometry[m].values, crs="EPSG:4326"))
     parts = [p for p in parts if len(p)]
     if not parts:
         return gpd.GeoDataFrame({"kind": [], "class": []}, geometry=[], crs="EPSG:4326")

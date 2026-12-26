@@ -1,0 +1,53 @@
+# What each check advises, where it is valid, and which check speaks when two disagree (docs/spec-fix-the-class-2026-12-24.md 5.9).
+#
+# A check that is valid on every surface, advises no change of a MapSpec key and contradicts no other needs no record here: its words are in
+# the rule tables of docs/geo-mapping-plugin-spec.md, its family and where the family runs in data/deliverables.yaml.
+#
+#   media       the surfaces it is valid on, when not all: print (what is measured on a sheet: its scale, its frame, ink in square millimetres)
+#   advises     the MapSpec keys its message tells a person to change, each with what to do: up, down, off, auto, set, or the value.
+#               A layer's key is written bare (symbol.size); `person: true` when it is a standing default, which only the person's words change
+#   yields_to   the checks that speak in its place when both are raised on one layer (one about the whole map gives way to any): their advice is
+#               the opposite, or sets the same key
+#   mode        hold (its severity is as raised) or note (a warning of it is an INFO until its false alarms are repaired)
+#
+# scripts/rules.py reads it; tools/rule_conflicts.py proves it (each key exists; opposites are ordered; no advice is put back by the rules)
+# and holds the panel's findings against panel/expected_findings.yaml.
+rules_version: 1
+rules:
+  MAP-A11Y-001: {advises: {classification.patterns: auto, classification.classes: down}}
+  MAP-A11Y-007: {advises: {symbol.color: set}, yields_to: [MAP-CART-015, MAP-CART-016, MAP-CART-048]}
+  MAP-CART-007: {media: [print], advises: {labels.size: set, template: up}}
+  MAP-CART-009: {media: [print], advises: {extent.bbox: down, template: shape}, yields_to: [MAP-SPEC-010]}
+  MAP-CART-011: {media: [print], advises: {symbol.size: down, role: hexbin}}
+  MAP-CART-015: {advises: {symbol.color: set}, yields_to: [MAP-CART-016, MAP-CART-048]}
+  MAP-CART-016: {advises: {symbol.color: set}, yields_to: [MAP-CART-048]}
+  MAP-CART-017: {advises: {names.max: down, names.on: "off", template: up}, person: true}
+  MAP-CART-018: {advises: {bivariate.classes: down}}
+  MAP-CART-020: {media: [print]}
+  MAP-CART-029: {media: [print], advises: {symbol.width: up, context.roads: "off", context.water: "off"}, person: true}
+  MAP-CART-030: {advises: {context.opacity: down}}
+  MAP-CART-031: {media: [print], advises: {symbol.size: up}, yields_to: [MAP-CART-011, MAP-CART-032]}
+  MAP-CART-032: {advises: {role: hexbin, thin: "on", webmap.controls.cluster: "on"}, yields_to: [MAP-CART-011]}
+  MAP-CART-033: {advises: {palette: auto}, yields_to: [MAP-STORY-008]}
+  MAP-CART-035: {media: [print], advises: {context.opacity: down, context.preset: down}, person: true}
+  MAP-CART-038: {advises: {emphasis: down}, yields_to: [MAP-STORY-002, MAP-STORY-004]}
+  MAP-CART-039: {media: [print]}
+  MAP-CART-043: {advises: {symbol.fill: set}, yields_to: [MAP-STORY-002]}
+  MAP-CART-044: {advises: {classification.max_categories: up}, yields_to: [MAP-STORY-004]}
+  MAP-CART-045: {media: [print], advises: {elements.title.position: set}, person: true}
+  MAP-CART-048: {advises: {symbol.color: set}}
+  MAP-CART-050: {advises: {chart.size.max_mm: down}}
+  MAP-CRS-003: {media: [print]}
+  MAP-LOC-005: {advises: {names.script: latin}}
+  MAP-OUT-012: {media: [print]}
+  MAP-SPEC-009: {media: [print]}
+  MAP-SPEC-010: {advises: {elements.inset_map.on: "off", extent.bbox: up}, person: true}
+  MAP-SPEC-013: {advises: {extent.fit: overlay}, person: true, yields_to: [MAP-SPEC-010]}
+  MAP-STORY-001: {media: [print], advises: {extent.mode: fit_message, extent.padding_pct: down, extent.bbox: down}, yields_to: [MAP-SPEC-010]}
+  MAP-STORY-002: {advises: {emphasis: down, symbol.fill: "off"}}
+  MAP-STORY-003: {media: [print], advises: {elements.legend.direct: auto, legend.single: "on", template: up}, yields_to: [MAP-STORY-007]}
+  MAP-STORY-004: {advises: {emphasis: up, classification.max_categories: down}, yields_to: [MAP-STORY-002]}
+  MAP-STORY-006: {advises: {highlight: set}}
+  MAP-STORY-007: {advises: {legend.direct: "off"}}
+  MAP-STORY-008: {advises: {elements.marks: set, palette.reverse: "on"}}
+  MAP-STORY-027: {advises: {emphasis: down}, yields_to: [MAP-STORY-004]}

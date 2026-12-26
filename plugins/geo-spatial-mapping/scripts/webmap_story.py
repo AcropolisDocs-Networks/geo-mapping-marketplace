@@ -326,6 +326,7 @@ def chapter_highlights(plan, story: dict | None) -> list[dict]:
     mask}`), set before the page's features are made so every feature carries the chapters it stands out in. A highlight that matches
     nothing, or cannot be read, is reported and left off. -> findings."""
     import map_plan as mp
+    import story as story_mod
     fs = []
     by_id = {l.id: l for l in plan.layers}
     for i, ch in enumerate((story or {}).get("chapters") or []):
@@ -343,10 +344,22 @@ def chapter_highlights(plan, story: dict | None) -> list[dict]:
         if not m.any():
             fs.append(finding("MAP-WEB-026", "WARN", f"chapter {i + 1}: its highlight ({what}) matches no feature of '{l.id}'; the chapter is drawn without it"))
             continue
+        ch["singled"] = story_mod.singled(plan.spec, l, m, hl)
         cur = dict(getattr(l, "chapter_hl", None) or {})
         cur[i] = m
         l.chapter_hl = cur
     return fs
+
+
+def chapter_name_features(story: dict | None) -> list[dict]:
+    """The names of what the chapters single out, as features of the page's names: `ch` lists the chapters a name is shown in (",1,3,")."""
+    at: dict[tuple, dict] = {}
+    for i, ch in enumerate((story or {}).get("chapters") or []):
+        for q in (ch.get("singled") if isinstance(ch, dict) else None) or []:
+            f = at.setdefault((q["text"], *q["at"]), {"type": "Feature", "geometry": {"type": "Point", "coordinates": list(q["at"])}, "properties": {
+                "name": q["text"], "tier": "chapter", "min_zoom": 0.0, "prio": 1e8, "kind": "said", "ch": ",", **({"beside": 1} if q.get("beside") else {})}})
+            f["properties"]["ch"] += f"{i},"
+    return list(at.values())
 
 
 def _touches(g: dict, bb) -> bool:

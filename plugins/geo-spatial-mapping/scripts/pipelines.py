@@ -1195,7 +1195,7 @@ def stage_flythrough(c: Ctx) -> dict:
         return {"ok": False, "summary": "the final render runs after the draft has been looked at: set confirm_final to run it",
                 "findings": [finding("MAP-RUN-001", "BLOCK", "the final flythrough was not confirmed after the draft")]}
     out = Path(c.options.get("out") or c.outdir or Path(c.inputs["page"]).parent)
-    r = fl.run(c.inputs["page"], out, mode=_fly_mode(c.options), layer=c.options.get("path"), duration=float(c.options.get("duration") or 32),
+    r = fl.run(c.inputs["page"], out, mode=_fly_mode(c.options), layer=c.options.get("path"), duration=float(c.options["duration"]) if c.options.get("duration") else None,
                fps=float(c.options.get("fps") or 25), size=str(c.options.get("size") or "1280x720"), marker=c.options.get("marker"),
                hud_on=str(c.options.get("hud") or "on") != "off", quality=q, resume=bool(c.options.get("resume", True)), gl=str(c.options.get("gl") or "auto"),
                camera=c.options.get("camera"), lookahead_m=c.options.get("lookahead_m"), smooth_m=c.options.get("smooth_m"), rail_m=c.options.get("rail_m"),

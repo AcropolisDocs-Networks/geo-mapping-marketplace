@@ -111,7 +111,7 @@
   surface: bare earth (DTM)
   licence: public domain
   credit: USGS 3DEP
-  fetch: '5.20.0: the boundaries index (hobuinc/usgs-lidar), the resource''s ept.json and hierarchy, then the octree nodes that meet the window (LAZ, at most 4,000 nodes and 600 MB a read), gridded by lidar.py; only when named. lidar.py usgs --surface ground+buildings adds building roofs from footprints'
+  fetch: 'The boundaries index (hobuinc/usgs-lidar), the resource''s ept.json and hierarchy, then the octree nodes that meet the window (LAZ, at most 4,000 nodes and 600 MB a read), gridded by lidar.py; only when named. lidar.py usgs --surface ground+buildings adds building roofs from footprints'
 - id: lantmateriet
   title: Lantmäteriet Markhöjdmodell, 1 m (Sweden)
   entry: ref.terrain.se.dem.lantmateriet-mhm

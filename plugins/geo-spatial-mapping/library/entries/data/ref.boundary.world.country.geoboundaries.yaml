@@ -1,10 +1,10 @@
 id: ref.boundary.world.country.geoboundaries
 type: boundary
-rev: 4
+rev: 5
 status: active
 title: geoBoundaries (administrative boundaries worldwide)
 summary: Open administrative boundaries (ADM0 to ADM2 and deeper) for every country, each with its source and licence stated per country in the geoBoundaries
-  API; from 1.5.0 the ADM1 and ADM2 of one country are fetched by geoboundaries.py (gbOpen, CC BY 4.0 or more open, or the ODbL, credited and carried like OSM from 5.20.0).
+  API; the ADM1 and ADM2 of one country are fetched by geoboundaries.py (gbOpen, CC BY 4.0 or more open, or the ODbL, credited and carried like OSM).
 tags:
   geography:
   - world
@@ -69,7 +69,7 @@ delivery:
   tool: geoboundaries
   format: GeoJSON per country and level, linked from the API; cached as GeoParquet with a record (source, licence, year, commit, SHA-256)
   note: 'ref_fetch.py fetch ref.boundary.world.country.geoboundaries --variant nga --level adm1 (alpha-3 code; adm1 or adm2). GET
-    https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/ and read boundaryLicense first: CC BY 4.0 or more open, or the ODbL (5.20.0), is used, anything else refused. The download link
+    https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/ and read boundaryLicense first: CC BY 4.0 or more open, or the ODbL, is used, anything else refused. The download link
     is a github.com file kept in Git LFS; where github.com refuses (HTTP 403 in the cloud workspace) the same file is read from media.githubusercontent.com
     (verified 2026-11-10: NGA ADM1, 37 units, CC BY 4.0, GRID3 2022).'
   api: https://www.geoboundaries.org/api/current/gbOpen/{ISO3}/{ADM}/
@@ -88,7 +88,7 @@ license:
   bulk_ok: true
   attribution_text: Boundaries from geoBoundaries (geoboundaries.org); per-country licence as stated by the API.
   note: 'The gbOpen release holds only openly licensed boundaries (CC BY 4.0, an open government licence or the ODbL per country, named in boundaryLicense).
-    From 5.20.0 an ODbL country is accepted and treated like OpenStreetMap: its credit names the ODbL (Open Database License, ODbL 1.0), the fetched
+    An ODbL country is accepted and treated like OpenStreetMap: its credit names the ODbL (Open Database License, ODbL 1.0), the fetched
     record and the build''s provenance say ODbL-1.0, and a web page or data export that carries its features carries the share-alike notice
     (MAP-LIC-016, LICENSE-SHARE-ALIKE.txt); a print map is a Produced Work and needs the credit only.'
 maintenance:
@@ -115,3 +115,6 @@ maintenance:
     date: '2026-12-02'
     note: 'ODbL accepted (decided 2026-12-01): an ODbL country is fetched, credited with the ODbL line and carried with the share-alike notice (MAP-LIC-016)
       like OSM. Tested with a mocked API record; no ODbL country was fetched live from the build environment.'
+  - rev: 5
+    date: '2026-12-25'
+    note: Notes about the plugin's own versions are out of the text a person reads.

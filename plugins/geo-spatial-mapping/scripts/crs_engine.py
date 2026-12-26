@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geom as gk  # noqa: E402
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 
 WEB_MERCATOR = "EPSG:3857"
 EQUAL_AREA_METHODS = ("equal area", "equal earth", "albers", "mollweide", "sinusoidal", "eckert iv", "eckert vi")
@@ -257,6 +258,22 @@ def _inside(box, aou, mx, my) -> bool:
     return box[0] >= w - mx and box[2] <= e + mx and box[1] >= s - my and box[3] <= n + my
 
 
+def _stands_inside(gdf, c, area, mx: float, my: float, sample: int = 2000) -> bool:
+    """Whether the layer's own coordinates, and not the corners of their box, lie in the area."""
+    import numpy as np
+    import shapely
+    from pyproj import Transformer
+    xy = shapely.get_coordinates(gdf.geometry.values)
+    xy = xy[:: max(1, len(xy) // sample)]
+    if not len(xy):
+        return False
+    lon, lat = Transformer.from_crs(c, 4326, always_xy=True).transform(xy[:, 0], xy[:, 1])
+    ok = np.isfinite(lon) & np.isfinite(lat)
+    w, s, e, n = area
+    held = ok & (lon >= w - mx) & (lon <= e + mx) & (lat >= s - my) & (lat <= n + my)
+    return bool(held.mean() >= limits.get("crs_area_holds_min"))
+
+
 def area_of_use_problem(gdf) -> dict | None:
     """MAP-CRS-006: a layer whose coordinates, read in the CRS it states, fall outside the area that CRS is defined for.
 
@@ -281,6 +298,10 @@ def area_of_use_problem(gdf) -> dict | None:
     box = _ground_of((minx, miny, maxx, maxy), c)
     if box is not None and _inside(box, (w, s, e, n), mx, my):
         return None
+    if box is not None and max(abs(s), abs(n)) == 90 and minx < 0 < maxx and miny < 0 < maxy and (box[1] > 0 or box[3] < 0):
+        return None                                      # a grid laid round the pole in the pole's own CRS reaches farther out than the CRS says it is for
+    if _stands_inside(gdf, c, (w, s, e, n), mx, my):
+        return None                                      # 5.29.0 (first pass 50-35): the corners of a polar box lie outside a disc its data fills
     out = {"crs": c.name, "area": aou.name, "area_bounds": [round(v, 2) for v in (w, s, e, n)],
            "layer_lonlat": [round(v, 2) for v in box] if box else None,
            "disjoint": box is None or box[2] < w - mx or box[0] > e + mx or box[3] < s - my or box[1] > n + my,

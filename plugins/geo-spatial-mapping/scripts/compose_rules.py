@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 import lineage
+import limits  # noqa: E402
 
 # ops whose second input (--other) stands beside the result: the points a count over areas counted. 5.24.2 (run day 10, item 28): the
 # population a band or coverage share was measured with (census tracts) is a denominator, not a layer of the map; population_covered and
@@ -101,6 +102,30 @@ def same_file_as_step(job: dict, d: dict) -> dict | None:
     rp = norm(d["path"])
     return next((x for x in job.get("data") or [] if x is not d and x.get("door") in DERIVED_DOORS and not x.get("sidecar")
                  and norm(x.get("path") or "") == rp), None)
+
+
+SAME_PLACE = limits.get("same_outline_off_max")   # of the layer's own width: the same outline written by another tool, or moved to another CRS and back
+
+
+def same_features_in(job: dict, d: dict, derives_new) -> dict | None:
+    """The later item that holds the same features as `d` with something added (a column of labels): the same kind, count and ground. A part cut out of it,
+    or a buffer round it, is another layer. The labelled copy of a map's boroughs was filled over the boroughs a person had styled."""
+    by = replaced_by(job, d, derives_new)
+    if not by or by.get("sidecar") or not by.get("path") or not d.get("path"):
+        return None
+    try:
+        import geo_io
+        import geom as gk
+        import numpy as np
+        import shapely
+        a, b = (geo_io.read(Path(x["path"]), layer=x.get("layer")).gdf for x in (d, by))
+        if len(a) != len(b) or a.crs is None or b.crs is None or set(a.geom_type) != set(b.geom_type):
+            return None
+        ba, bb = (np.sort(shapely.bounds(np.asarray(gk.degrees(g).geometry)), axis=0) for g in (a, b))
+    except Exception:  # noqa: BLE001 - a file that cannot be read here is compared by nobody: both are drawn
+        return None
+    size = max(float(np.nanmax(bb[:, 2:]) - np.nanmin(bb[:, :2])), 1e-9)
+    return by if bool(np.nanmax(np.abs(ba - bb)) <= size * SAME_PLACE) else None
 
 
 def _words_of_entry(e: dict) -> list[str]:

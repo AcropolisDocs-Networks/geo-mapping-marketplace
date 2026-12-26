@@ -25,6 +25,8 @@ import copy
 import html as htmllib
 import re
 
+import textmeasure as tm
+
 FRAME_KEYS = ("preset", "panel", "title_chip", "controls", "playback", "legend", "brand", "attribution", "scale_bar", "locator", "search",
               "popups", "tools", "shortcuts")
 PRESETS = ("auto", "standard", "story", "minimal", "presentation", "embed")
@@ -610,13 +612,14 @@ FRAME_CSS = """
 .gm-side-right #gm-panel{border-right:0;border-left:1px solid @@line@@}
 .gm-collapsed #gm-panel,.gm-nopanel #gm-panel{width:0;border:0}
 .gm-collapsed #gm-panel>*,.gm-nopanel #gm-panel>*{visibility:hidden}
-.gm-ph{flex:none;display:flex;gap:10px;align-items:flex-start;padding:14px 12px 10px 16px;border-bottom:1px solid @@line@@}
+.gm-ph{flex:none;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:flex-start;padding:14px 12px 10px 16px;border-bottom:1px solid @@line@@}
 .gm-ph .gm-logo{flex:none;margin-top:2px}
-.gm-ph-t{flex:1 1 auto;min-width:0}
+.gm-ph-t{flex:1 1 210px;min-width:0}
 .gm-ph h1{margin:0;font-size:17px;line-height:1.3;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media (min-width:1024px){.gm-ph h1{display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}}
 .gm-ph p{margin:2px 0 0;font-size:13px;line-height:1.4}.gm-ph .gm-tagline{font-size:12px;font-style:italic}
-.gm-ph-btns{flex:none;display:flex;gap:2px;margin:-4px -4px 0 0}
+.gm-ph-btns{flex:none;display:flex;gap:2px;margin:-4px -4px 0 auto}
+.gm-rb[aria-disabled=true]{opacity:.4;cursor:default}
 .gm-ib,.gm-rb,.gm-db{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--gm-r);background:transparent;
   color:@@label@@;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .gm-ib:hover,.gm-rb:hover,.gm-db:hover{background:@@bg@@}
@@ -629,6 +632,8 @@ FRAME_CSS = """
 #gm-search-results{position:absolute;z-index:40;left:12px;right:12px;top:100%;margin:0;padding:0;list-style:none;background:@@panel@@;border:1px solid @@line@@;border-radius:var(--gm-r);max-height:240px;overflow:auto;box-shadow:0 2px 8px @@frame@@}
 #gm-search-results button{display:block;width:100%;text-align:left;border:0;background:transparent;color:@@label@@;font:inherit;font-size:13px;padding:7px 9px;min-height:32px;cursor:pointer}
 #gm-search-results button:hover,#gm-search-results button:focus-visible{background:@@bg@@}
+.gm-pager{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:12.5px;color:@@label@@}
+.gm-pager button{width:28px;height:28px;border:1px solid @@line@@;border-radius:var(--gm-r);background:@@bg@@;color:@@label@@;font:inherit;font-size:16px;line-height:1;cursor:pointer}
 #gm-search-results .gm-nomatch{font-size:13px;padding:7px 9px;color:@@label@@;opacity:.75}
 .gm-tabs{flex:none;display:flex;height:40px;border-bottom:1px solid @@line@@;padding:0 8px}
 .gm-tab{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;border-bottom:2px solid transparent;background:transparent;
@@ -641,7 +646,7 @@ FRAME_CSS = """
 .gm-tp p{margin:0 0 8px;font-size:13px;line-height:1.45}
 .gm-tp ul{list-style:none;margin:0;padding:0}
 .gm-pfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-top:1px solid @@line@@}
-.gm-pfoot:empty{display:none}
+.gm-pfoot:empty,.gm-peek-ch{display:none}
 .gm-dots{display:flex;gap:6px;align-items:center}
 .gm-dots{gap:0}
 .gm-dot{position:relative;width:32px;height:32px;border:0;background:transparent;padding:0;cursor:pointer;border-radius:50%}
@@ -669,7 +674,7 @@ FRAME_CSS = """
 .gm-lrow{display:flex;align-items:center;gap:8px;min-height:32px;font-size:13px}
 .gm-lrow label{flex:1 1 auto;display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0}
 .gm-lrow input[type=checkbox],.gm-lrow input[type=radio]{width:16px;height:16px;accent-color:@@accent@@;flex:none}
-.gm-lrow .gm-lname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gm-lrow .gm-lname{overflow-wrap:anywhere;line-height:1.3}
 .gm-lrow .gm-lsw{flex:none;min-width:19px}
 .gm-lrow .gm-lsub{font-size:11.5px}
 .gm-lop{display:block;width:calc(100% - 24px);margin:0 0 6px 24px;accent-color:@@accent@@}
@@ -728,7 +733,7 @@ FRAME_CSS = """
 .gm-speed select{height:32px;font:inherit;font-size:12px;color:@@label@@;background:@@panel@@;border:1px solid @@line@@;border-radius:var(--gm-r);padding:0 4px}
 #gm-time-loop[aria-pressed=true]{color:@@accent@@;background:@@bg@@}
 #gm-credits{position:absolute;right:0;bottom:0;z-index:25;display:flex;align-items:flex-end;gap:2px;max-width:60%;padding:2px 2px 2px 6px;
-  background:color-mix(in srgb,@@panel@@ 88%,transparent);color:@@label@@;font-size:11.5px;line-height:1.35;border-top-left-radius:var(--gm-r)}
+  background:@@panel@@;color:@@label@@;font-size:11.5px;line-height:1.35;border-top-left-radius:var(--gm-r)}
 .gm-cr-list{display:block;margin:0;padding:2px 0;list-style:none}
 .gm-cr{display:inline}.gm-cr+.gm-cr::before{content:" \\00b7\\00a0";white-space:pre}.gm-cr[hidden]{display:none}
 .gm-cr-logo-wrap{display:inline-block;vertical-align:-1px;margin-right:4px;line-height:0;color:inherit}.gm-cr-logo{display:inline-block}
@@ -784,7 +789,7 @@ FRAME_CSS = """
   .gm-ph .gm-logo,.gm-ph .gm-tagline,#gm-collapse{display:none}
   .gm-ph #gm-subtitle{font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}  /* 5.25.2 (run 15, item 44.18): the subtitle on a phone; 5.25.11 (run 17, 51 bn): up to three lines, the peek grows to hold them */
   #gm-banners{top:auto;bottom:40px;left:12px;transform:none;width:calc(100% - 76px)}  /* 5.25.2 (item 44.18): off the legend chip and the zoom rail */
-  .gm-ph h1{font-size:15px;-webkit-line-clamp:2}
+  .gm-ph h1{font-size:15px;-webkit-line-clamp:4}
   .gm-pfoot .gm-dock .gm-speed{display:none}
   .gm-pfoot #gm-time-label{min-width:0;font-size:12px}
   .gm-ph-t{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:6px;min-width:0}
@@ -795,6 +800,8 @@ FRAME_CSS = """
   #gm-brand{display:none}
   #gm-root[data-sheet=peek] .gm-tabs,#gm-root[data-sheet=peek] .gm-pbody,#gm-root[data-sheet=peek] .gm-search-box{display:none}
   #gm-root[data-sheet=peek] .gm-pfoot{border:0}
+  #gm-root[data-sheet=peek] .gm-peek-ch{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;order:-2;flex:1 1 100%;margin:0;font-size:13px;line-height:1.35}
+  .gm-story-page[data-sheet=peek] .gm-ph #gm-subtitle{display:none}
   .gm-collapsed .gm-chipbar,.gm-collapsed .gm-caption.gm-has{display:none}
   .gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}
   .gm-tab span{display:none}.gm-tab{min-height:44px}
@@ -810,6 +817,8 @@ FRAME_CSS = """
 .gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .gm-tot-l{font-size:12px;opacity:.85}
 .gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey>div+div:not([hidden]){margin-top:5px}.gm-minikey>div[hidden]:first-child+div{margin-top:0}.gm-minikey .gm-mk-more{opacity:.75}
+.gm-minikey li.gm-mk-ramp{display:block}.gm-minikey li.gm-mk-ramp[hidden]{display:none}.gm-mk-strip{display:block;width:100%;height:9px}
+.gm-mk-ends{display:flex;justify-content:space-between;gap:12px;margin-top:2px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}
 @media print{
@@ -864,7 +873,7 @@ def story_tab(story: dict, *, message: str, cards: str, time_display: list | Non
             chip = f'<span class="gm-ch-chip">{esc(time_display[ch["time"]])}</span>'
         body = "".join(f"<p>{esc(p.strip())}</p>" for p in str(ch.get("text") or "").split("\n\n") if p.strip())
         out.append(f'<li class="gm-chapter" id="{ch["id"]}" tabindex="0" role="button" aria-expanded="false" aria-labelledby="{ch["id"]}-h">'
-                   f'<div class="gm-ch-row"><span class="gm-ch-n">{i + 1}</span><h3 id="{ch["id"]}-h">{esc(ch["title"])}</h3></div>{chip}'
+                   f'<div class="gm-ch-row"><span class="gm-ch-n">{i + 1}</span><h3 id="{ch["id"]}-h">{esc(tm.held(ch["title"]))}</h3></div>{chip}'
                    f'<div class="gm-ch-body">{body}{"<div class=gm-ch-kpi></div>" if ch.get("select") else ""}</div></li>')
     out.append('</ol><div class="gm-story-spacer" aria-hidden="true"></div><p id="gm-story-live" class="gm-sr" aria-live="polite"></p>')
     return "".join(out)
@@ -915,7 +924,7 @@ def layers_tab(defs: list[dict], signs: dict[str, str], bases: list[dict], *, na
     return "".join(out)
 
 
-def about_tab(plan, *, message: str, rows: list, notes_lines: list[str], base_defs: list[dict], brand: dict, house: bool, made: str, date: str, shortcuts: bool) -> str:
+def about_tab(plan, *, message: str, rows: list, notes_lines: list[str], base_defs: list[dict], brand: dict, house: bool, made: str, date: str, keys: str = "") -> str:
     """The About tab. Its credits come from the page's credit rows: one line naming each holder once, what each layer was made from, and one
     licence line a holder."""
     import credits
@@ -964,38 +973,41 @@ def about_tab(plan, *, message: str, rows: list, notes_lines: list[str], base_de
         acc = (f' · <a href="{esc(brand["acc_href"])}" target="_blank" rel="noopener">{esc(brand["accreditation"])}</a>' if brand.get("acc_href")
                else f" · {esc(brand['accreditation'])}")
     out.append(f'<h2 class="gm-h">Made with</h2><p class="gm-made">{made_line}{acc}</p>')
-    if shortcuts:
-        out.append('<h2 class="gm-h">Keyboard</h2>' + KEYS_DL)
+    if keys:
+        out.append('<h2 class="gm-h">Keyboard</h2>' + keys)
     return "".join(out)
 
 
-KEYS_DL = ('<dl class="gm-keys"><dt>[</dt><dd>Collapse or open the panel</dd><dt>1–5</dt><dd>Open a panel tab</dd><dt>← →</dt><dd>Previous or next chapter; '
-           'a step of time when the time bar has focus</dd><dt>Space</dt><dd>Play or pause</dd><dt>+ −</dt><dd>Zoom</dd><dt>0</dt><dd>Reset the view</dd>'
-           '<dt>f</dt><dd>Full screen</dd><dt>?</dt><dd>These keys</dd></dl>')
+def keys_dl(*, chapters: bool, playing: bool) -> str:
+    """The page's keys, those it has (5.29.0, first pass 6-34, 68-29, 71-71: a page with no chapters and no time bar listed keys for both)."""
+    arrows = "; ".join(w for w, on in (("previous or next chapter", chapters), ("a step of time" + (" when the time bar has focus" if chapters else ""), playing)) if on)
+    rows = [("[", "Collapse or open the panel"), ("1–5", "Open a panel tab"), ("← →", arrows[:1].upper() + arrows[1:] if arrows else ""),
+            ("Space", "Play or pause" if chapters or playing else ""), ("+ −", "Zoom"), ("0", "Reset the view"), ("f", "Full screen"), ("?", "These keys")]
+    return '<dl class="gm-keys">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows if v) + "</dl>"
 
 
 def markup(*, fc: dict, tabs: list[str], panes: dict, default_tab: str, title: str, subtitle: str, tagline: str, logo: str, small_logo: str, brand: dict,
-           items: list[dict], tools: list[str], search: bool, search_field: str | None, names_on: bool, three_d: bool, engine: str, story: dict | None,
+           items: list[dict], tools: list[str], search: bool, search_things: bool, names_on: bool, three_d: bool, engine: str, story: dict | None,
            time_cfg: dict | None, tdisp: list | None, float_legend: str, has_wordmark: bool, share: bool) -> dict:
     """The frame's HTML: the panel, the overlays on the map (title chip, caption card, rail, floating legend, brand chip, dock, credits) and the
     menus that float over everything."""
     show_panel = fc["panel"]["show"] != "off"
     more_btn = (f'<button type="button" class="gm-ib" data-menu="tools" aria-haspopup="menu" aria-expanded="false" aria-controls="gm-tools-menu" '
                 f'aria-label="More tools" title="More tools">{icon("more")}</button>') if tools else ""
-    search_btn = (f'<button type="button" class="gm-ib" id="gm-search-btn" aria-expanded="false" aria-label="Find a place on the map" title="Find">{icon("search")}</button>'
+    search_btn = (f'<button type="button" class="gm-ib" id="gm-search-btn" aria-expanded="false" aria-label="Find on the map" title="Find">{icon("search")}</button>'
                   if search else "")
     share_btn = (f'<button type="button" class="gm-ib" id="gm-share" aria-label="Copy a link to this view" title="Copy link">{icon("share")}</button>'
                  if share and "copy_link" in tools else "")
     head = (f'<header class="gm-ph">{logo}<div class="gm-ph-t">{brand_chip_html(brand, where="sheet") if brand["show"] != "off" else ""}'
-            f'<h1 id="gm-title">{esc(title)}</h1>'
-            + (f'<p id="gm-subtitle">{esc(subtitle)}</p>' if subtitle else "") + (f'<p class="gm-tagline">{esc(tagline)}</p>' if tagline else "")
+            f'<h1 id="gm-title">{esc(tm.held(title))}</h1>'
+            + (f'<p id="gm-subtitle">{esc(tm.held(subtitle))}</p>' if subtitle else "") + (f'<p class="gm-tagline">{esc(tagline)}</p>' if tagline else "")
             + f'</div><div class="gm-ph-btns">{search_btn}{share_btn}{more_btn}'
             f'<button type="button" class="gm-ib" id="gm-collapse" aria-controls="gm-panel" aria-expanded="true" aria-label="Collapse the panel ([)" title="Collapse ([)">'
             f'{icon("collapse" if fc["panel"]["side"] == "left" else "expand")}</button></div></header>')
     sbox = ""
     if search:
-        what = f"{search_field.replace('_', ' ').lower()} or place" if search_field and names_on else (search_field.replace("_", " ").lower() if search_field else "place name")
-        sbox = (f'<div class="gm-search-box" hidden><input id="gm-search" type="search" placeholder="Find by {esc(what)}" aria-label="Find a place on the map" '
+        what = "Find a name or a place" if search_things and names_on else "Find by name" if search_things else "Find a place"
+        sbox = (f'<div class="gm-search-box" hidden><input id="gm-search" type="search" placeholder="{esc(what)}" aria-label="{esc(what)} on the map" '
                 f'autocomplete="off"><ul id="gm-search-results" hidden></ul></div>')
     bodies = "".join(f'<section class="gm-tp" role="tabpanel" id="gm-tp-{k}" aria-labelledby="gm-tab-{k}" tabindex="0"{"" if k == default_tab else " hidden"}>{panes.get(k, "")}</section>'
                      for k in tabs)
@@ -1004,7 +1016,7 @@ def markup(*, fc: dict, tabs: list[str], panes: dict, default_tab: str, title: s
         n = len(story["chapters"])
         dots = "".join(f'<button type="button" class="gm-dot" aria-label="Chapter {i + 1}: {esc(c["title"])}" title="{esc(c["title"])}"></button>'
                        for i, c in enumerate(story["chapters"]))
-        foot = (f'<button type="button" class="gm-tb" id="gm-ch-prev" aria-label="Previous chapter">‹ Previous</button><div class="gm-dots" role="group" '
+        foot = (f'<p class="gm-peek-ch" id="gm-peek-ch"><strong></strong> <span></span></p><button type="button" class="gm-tb" id="gm-ch-prev" aria-label="Previous chapter">‹ Previous</button><div class="gm-dots" role="group" '
                 f'aria-label="Chapters, {n} in all">{dots}</div><button type="button" class="gm-tb" id="gm-ch-next" aria-label="Next chapter">Next ›</button>')
     dock = ""
     pb = fc["playback"]
@@ -1026,7 +1038,7 @@ def markup(*, fc: dict, tabs: list[str], panes: dict, default_tab: str, title: s
     if chip_ok:
         exp = (f'<button type="button" class="gm-ib" id="gm-expand" aria-controls="gm-panel" aria-expanded="false" aria-label="Open the panel ([)" title="Open the panel ([)">'
                f'{icon("expand" if fc["panel"]["side"] == "left" else "collapse")}</button>') if show_panel else ""
-        chip = (f'<div class="gm-chipbar gm-float" title="{esc(title)}">{exp}{small_logo}<span class="gm-ct">{esc(title)}</span>{leg_btn}{more_btn if not show_panel else ""}</div>')
+        chip = (f'<div class="gm-chipbar gm-float" title="{esc(title)}">{exp}{small_logo}<span class="gm-ct">{esc(tm.held(title))}</span>{leg_btn}{more_btn if not show_panel else ""}</div>')
     caption = ""
     if story and show_panel:
         caption = ('<div class="gm-caption gm-float" id="gm-caption" aria-live="polite"><h3 id="gm-cap-title"></h3><p id="gm-cap-text"></p><div class="gm-cap-nav">'
@@ -1046,6 +1058,6 @@ def markup(*, fc: dict, tabs: list[str], panes: dict, default_tab: str, title: s
         mitems += '<button type="button" role="menuitem" id="gm-keys">Keyboard shortcuts</button>'
     menus = (f'<div class="gm-menu" id="gm-tools-menu" role="menu" aria-label="Tools" hidden>{mitems}</div>' if mitems else "")
     if fc.get("shortcuts"):
-        menus += (f'<div id="gm-help" role="dialog" aria-label="Keyboard shortcuts" hidden><h2 class="gm-h">Keyboard shortcuts</h2>{KEYS_DL}'
+        menus += (f'<div id="gm-help" role="dialog" aria-label="Keyboard shortcuts" hidden><h2 class="gm-h">Keyboard shortcuts</h2>{keys_dl(chapters=bool(story), playing=bool(time_cfg))}'
                   f'<button type="button" class="gm-tb" id="gm-help-close" style="margin-top:10px">Close</button></div>')
     return {"panel": panel, "overlays": overlays, "menus": menus}

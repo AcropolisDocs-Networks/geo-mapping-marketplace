@@ -541,20 +541,37 @@ def _add(r: Row, c: Claim) -> None:
         r.blocks.sort(key=lambda x: ("own", "tiles", "entry").index(x[0]))
 
 
+_ONLY_A_KIND = re.compile(r"(?:data|dataset|data set|feed|file|layer|service)?s?", re.I)
+
+
+def past_wording(name: str, wording: str) -> str | None:
+    """What a source's own words add to the wording they begin with: "2024 edition" of "Roads of Kenya, 2024 edition" credited "Roads of Kenya", and
+    nothing of a feed credited by its name ("Transit times from the agency GTFS (Transit times from the agency GTFS feed)")."""
+    head = wording.strip(" .;,")
+    if not re.match(re.escape(head) + r"\b", name, re.I):
+        return name
+    rest = name[len(head):].strip(" .;,:-()")
+    return None if _ONLY_A_KIND.fullmatch(rest) else rest
+
+
 def _own_product(c: Claim, r: Row) -> str | None:
     p = c.product
     if p is None and c.wording and not c.party.startswith("p:") and c.name and not said_in(c.name, c.wording):
-        p = c.name                                         # a wording that replaces a source's own words keeps them as what is drawn from it
+        p = past_wording(c.name, c.wording)           # a wording that replaces a source's own words keeps them as what is drawn from it
     return None if p and _FILE_NAME.search(str(p)) else p
 
 
-def fold(rows: list[Row]) -> list[Row]:
+def fold(rows: list[Row], covered: bool = True) -> list[Row]:
     """The rows with each holder that another row's wording credits put into that row, its makers and products with it ("© MapTiler
     © OpenStreetMap contributors" beside a layer from OpenStreetMap). Only a holder others build on is credited so in passing: "Meta and CIESIN"
-    beside CIESIN's own grids stays two credits."""
+    beside CIESIN's own grids stays two credits. A row that knows nothing but a name another holder's name says goes there too: "HeiGIT" beside
+    "openrouteservice by HeiGIT". `covered` False leaves the first kind standing: a page's corner tells it from the layers and the background
+    that are on."""
+    def told_by(r, x) -> bool:
+        return covered and r.party in x.covers or (not r.wordings and not any(u.get("source") or u.get("product") for u in r.uses) and said_in(r.name, x.name))
     rows, out = [replace(r, uses=list(r.uses), vias=list(r.vias)) for r in rows], []
     for r in rows:
-        o = next((x for x in rows if x is not r and r.party in x.covers), None)
+        o = next((x for x in rows if x is not r and told_by(r, x)), None)
         if o is None:
             out.append(r)
             continue
@@ -601,6 +618,9 @@ def page_claims(plan, defs: list[dict], bases: list[tuple], records: list[dict],
         if p.get("credit") is False and not (p.get("attribution") and _needs(p.get("license"))):
             continue
         out += _of_layer(l, "context" if l.role == "context" else "data", pv) + _of_tables(l)
+    for l in getattr(plan, "helpers", None) or []:           # dots counted from a table of locations that is not drawn itself: the table is a source of the page too
+        if pv.credited(l):
+            out += _of_layer(l, "data", pv) + _of_tables(l)
     if terrain and not any(c.kind == "relief" for c in out):
         out += [c for b in getattr(plan, "basemap", None) or [] if b.get("kind") == "hillshade" for c in _of_ground(b, "relief", layer="terrain")]
     for bid, e in bases:

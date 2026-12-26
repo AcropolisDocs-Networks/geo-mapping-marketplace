@@ -46,6 +46,7 @@ import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import layout as lo  # noqa: E402
 import legend_draw as ld  # noqa: E402
+from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import record as display_record  # noqa: E402
 import geom as gk  # noqa: E402
@@ -117,6 +118,7 @@ def load(path) -> dict:
         jsonschema.validate(d, schema)
     except jsonschema.ValidationError as ex:
         raise SheetError(f"the SheetSpec is malformed at {'/'.join(str(p) for p in ex.absolute_path) or 'top'}: {ex.message}", "MAP-PNL-001") from None
+    d["_locator_asked"] = "locator" in (d.get("shared") or {})
     d["shared"] = {**SHARED_DEFAULTS, **{k: ("none" if v is False else v) for k, v in (d.get("shared") or {}).items()}}     # 5.24.0: false reads as none
     d["arrangement"] = {"gap_mm": 6, "caption": "below", **(d.get("arrangement") or {})}
     return d
@@ -370,8 +372,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     sh = sheet["shared"]
     fs: list[dict] = []
     plans = [p["plan"] for p in panels]
-    p0 = plans[0]
-    t = p0.tokens
+    one_place(sheet, plans)
+    p0, t = plans[0], plans[0].tokens
     W, H = (float(v) for v in tpl["size_mm"])
     fonts = dict(tpl["fonts"])
     area = lo.rect_of(tpl["map"])
@@ -410,7 +412,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                           f"(at least {PANEL_MIN_MM:g} mm a side); use a larger template or fewer panels"))
         return {"svg": None, "report": {}, "findings": fs, "rendered": [], "frames": []}
     # ---- one frame (or one per panel with extent: each)
-    pad = float((p0.spec.get("extent") or {}).get("padding_pct", 5))
+    pad = framing.padding(p0.spec)
     local = lo.Rect(0.0, 0.0, grid.pw, grid.ph)
     reserve = (0.0, 0.0, 0.0, 0.0)
     if sh.get("legend") == "each" and not contact:
@@ -485,6 +487,14 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         if panel_findings:                   # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line (carry)
             said.setdefault(k, []).extend(g_ for g_ in (carry(f_, k, sh, bool((sheet.get("title") or {}).get("text"))) for f_ in r.findings) if g_ is not None)
     rend = [by_panel[k] for k in range(n)]
+    frames = [r.report.get("frame") or {} for r in rend]
+    if n > 1 and getattr(plans[0], "look", "classic") != "classic" and len({(f_.get("scale"), f_.get("cx"), f_.get("cy")) for f_ in frames}) == 1:
+        from display import same_names
+        texts, gone = same_names.alike([r.svg for r in rend])         # 5.29.0 (first pass 68-5): two panels of one frame name the same places
+        for r, svg_ in zip(rend, texts, strict=True):
+            r.svg = svg_
+        if gone:
+            plans[0].notes.append(f"{len(gone)} name(s) that not every panel had room for are left off all of them, so the panels name the same places: {', '.join(gone[:8])}")
     fs += [f_ for k in range(n) for f_ in said.get(k, [])]
     # ---- the sheet
     out = [sd.rect(0, 0, W, H, t["background"], extra='class="gm-page"')]
@@ -718,9 +728,22 @@ def _file_checks(path, plan, *, checks, size_mm=None, dpi=None) -> list[dict]:
     return []
 
 
+def one_place(sheet: dict, plans: list) -> None:
+    """5.29.0 (panel): a sheet of France, Germany and Australia had one locator, with a box on France. Panels that each show ground of their
+    own and do not meet have no locator together, unless the person asked for one; each caption says where its map is."""
+    sh = sheet["shared"]
+    if sh.get("extent") != "each" or sh.get("locator") not in ("one", "shared") or sheet.get("_locator_asked"):
+        return
+    import map_plan as mp
+    a, *rest = [mp.ground_window(p).plain() for p in plans]
+    if any(b[0] > a[2] or b[2] < a[0] or b[1] > a[3] or b[3] < a[1] for b in rest):
+        sh["locator"] = "none"
+
+
 def shared_frame(sheet: dict, first: list, tpl: dict) -> tuple[list, list, str]:
     """What the second planning pass needs: the extent the panels share (display CRS), the same as a lon/lat box, and a template of the panels'
     own shape. Writes the grid chosen from the panels' shapes to sheet["_grid"]. `first`: the panels planned as written."""
+    one_place(sheet, first)
     sh, crs0, n = sheet["shared"], first[0].crs, len(first)
     tx = gk.transformer(crs0, "EPSG:4326")
     exts = [[float(v) for v in p.extent] for p in first]

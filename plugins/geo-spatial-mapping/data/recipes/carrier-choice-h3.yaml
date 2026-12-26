@@ -27,7 +27,7 @@ mapspec:
     role: choropleth
     value_field: carriers
     classification: {method: discrete}
-    why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers (5.24.3, run day 12, i035.59)"
+    why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers"
     empty: outline
     legend:
       note: "A carrier counts in a hexagon when it covers at least half of it (outdoor stationary)"
@@ -46,7 +46,7 @@ variants:
       role: choropleth
       value_field: carriers
       classification: {method: discrete}
-      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers (5.24.3, run day 12, i035.59)"
+      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers"
       empty: outline
       legend:
         note: "Operators per 100 m cell (Bundesnetzagentur Mobilfunk-Monitoring), the most in each hexagon"
@@ -61,7 +61,7 @@ variants:
       role: choropleth
       value_field: carriers
       classification: {method: discrete}
-      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers (5.24.3, run day 12, i035.59)"
+      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers"
       empty: outline
       legend:
         note: "An operator counts in a hexagon when its good or very good theoretical coverage reaches half of it (Arcep)"
@@ -76,7 +76,7 @@ variants:
       role: choropleth
       value_field: carriers
       classification: {method: discrete}
-      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers (5.24.3, run day 12, i035.59)"
+      why: "a count of networks: each count is its own class (discrete), so 0 to 4 read as numbers"
       empty: outline
       legend:
         note: "A carrier counts in a hexagon when its outdoor coverage reaches half of it (ACCC data release)"

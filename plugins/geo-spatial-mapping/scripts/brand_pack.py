@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import colorlib as cl  # noqa: E402
+import limits  # noqa: E402
 
 SCHEMA = HERE.parent / "schemas" / "brand.schema.json"
 SLUG = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
@@ -48,18 +49,18 @@ def validate(brand: dict) -> list[str]:
 MODES = ("print", "screen")
 
 # Contrast floors: WCAG text 4.5:1, graphical objects 3:1.
-LABEL_MIN = 4.5
-CLASS_MIN = 3.0
+LABEL_MIN = limits.get("text_contrast_min")
+CLASS_MIN = limits.get("graphic_contrast_min")
 CVD_DISTINCT_MIN = 15.0
 CATEGORICAL_N = 8
 # Dark (screen) map grounds (0.2.1). A brand's near-black is right for a page of text and wrong for a map: land, water and the
 # locator disappear into it. The map lifts its own grounds and keeps them apart; the lint re-checks them (MAP-A11Y-006).
 DARK_GROUND_MIN_L = 0.10      # HLS lightness: the page is never darker than a very dark grey (about 10% lightness), not black
-DARK_LAND_MIN = 1.25          # land is at least this contrast lighter than the page, so the map's shapes read on it
-DARK_WATER_DE_MIN = 12.0      # water differs from both page and land by at least this CIE delta E (it sits between them in lightness)
+DARK_LAND_MIN = limits.get("dark_land_contrast_made")          # land is at least this contrast lighter than the page, so the map's shapes read on it
+DARK_WATER_DE_MIN = limits.get("dark_water_delta_e_made")      # water differs from both page and land by at least this CIE delta E (it sits between them in lightness)
 DARK_PANEL_MIN = 1.15         # legend and locator panels stand off the page
 DARK_PANEL_FRAME_MIN = 1.6    # panel outlines against the panel
-DARK_FRAME_MIN = 2.0          # the map frame and the locator outline against the page
+DARK_FRAME_MIN = limits.get("dark_frame_contrast_made")          # the map frame and the locator outline against the page
 
 
 # ---------------------------------------------------------------- token derivation

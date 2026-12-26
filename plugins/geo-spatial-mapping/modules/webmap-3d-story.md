@@ -13,7 +13,8 @@ terrain: {on: true}                    # the same DEM as the print relief: the s
 layers:
   - {id: buildings, role: buildings, source: {type: file, path: buildings.parquet, bbox: [-118.37, 33.93, -118.25, 34.06]}}
      # the person's own Overture or Microsoft file. role: buildings is polygons extruded from height, then num_floors x 3.5 m, then 9 m,
-     # with the legend title "Buildings"; an extrude: block of its own overrides that
+     # with the legend title "Buildings"; an extrude: block of its own overrides that. When the file knows the height or the floors of
+     # fewer than half of them the page draws them flat and says so; webmap.3d: true stands them up
   - {id: masts, role: points, mast: {height_field: antenna_m}}                                    # a column to the antenna height
   - {id: sectors, role: polygons, wedges: {azimuth: azimuth, radius_m: 150}, extrude: {at_field: antenna_m, slab_m: 3}}
   - {id: links, role: lines, ops: [{op: line_of_sight, to: masts, ...}]}                          # drawn between antenna tops in 3D

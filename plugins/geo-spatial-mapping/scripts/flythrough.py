@@ -33,6 +33,7 @@ The hidden accreditation goes into the MP4 metadata, never into a frame.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -47,6 +48,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import timeline as tlm  # noqa: E402
+import video_text  # noqa: E402
 import video_key  # noqa: E402
 from display import visibility  # noqa: E402
 
@@ -576,7 +578,7 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     """The overlay drawn on a frame: the title top left, the clock and distance lines under it, the credits along the bottom on a band, and
     (1.19.0) the date at the band's right end in the credits' face, as the print map's footer carries it.
     -> (image, placed: {title, lines, credits, date: bool})."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
     W, H = img.size
     k = H / 720.0
     big = ImageFont.truetype(str(face_ttf(_HUD_STYLE, "title", 700)), max(12, int(30 * k)))      # 5.24.0 (audit PAR-13): the pack's faces
@@ -584,7 +586,7 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     cred_size = max(9, int(13 * k))
     im = img.convert("RGBA")
     over = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
 
     def rgb(hx, a=255):
         hx = hx.lstrip("#")
@@ -655,7 +657,7 @@ def north_arrow(img, bearing: float, tokens: dict):
     """5.25.11 (run 18, issue 54-24): an orbit turns the map under the camera, so the frame carries a north arrow, top right, turned with it
     (a bearing of 90 looks east: north points left)."""
     import math
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
     W, H = img.size
     k = H / 720.0
     r = 18 * k
@@ -667,7 +669,7 @@ def north_arrow(img, bearing: float, tokens: dict):
     ink, bg = rgb(tokens.get("label") or tokens.get("emphasis")), rgb(tokens.get("background") or tokens.get("legend_bg"), 215)
     im = img.convert("RGBA")
     over = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     d.ellipse([cx - r - 6 * k, cy - r - 6 * k, cx + r + 6 * k, cy + r + 6 * k], fill=bg)
     a = math.radians(-bearing)                      # screen angle of north, clockwise from up
 
@@ -946,7 +948,7 @@ def _finish(rep: dict, page_html: Path, out: Path, side, style_, kw: dict) -> di
     return rep
 
 
-def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, duration: float = 32.0, fps: float = 25.0, size: str = "1280x720",
+def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, duration: float | None = None, fps: float = 25.0, size: str = "1280x720",
          marker: str | None = None, hud_on: bool = True, quality: str = "final", resume: bool = False, gl: str = "auto", frames: int | None = None,
          title: str | None = None, warmup_only: bool = False, capture_factory=None, steady_s: float = STEADY_S, max_turn: float = MAX_TURN,
          timeline=None, poster: str | None = None, web_mb: float = WEB_MB, hooks: dict | None = None, audio=None,
@@ -963,6 +965,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
     if mode == "path" and not layer:
         raise FlyError("--path needs the line layer to follow", gc.EXIT_USAGE)
     try:                                               # 1.16.0: the timeline (story line, counters, keyframes, poster, end hold)
+        duration = tlm.length(timeline, duration, 32.0, by_events=mode == "slider")
         tl = tlm.load(timeline, duration=duration)
     except (tlm.TimelineError, OSError) as ex:
         raise FlyError(f"timeline: {ex}", gc.EXIT_USAGE) from None
@@ -970,8 +973,6 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         tl["poster"] = poster
     if mode != "keyframes" and tl["keyframes"]:
         mode = "keyframes" if mode == "orbit" else mode
-    if tl["duration"] and timeline is not None:
-        duration = tl["duration"]
     if mode == "slider" and '"engine": "leaflet"' in page_html.read_text(encoding="utf-8", errors="replace")[:400000].replace('"engine":"leaflet"', '"engine": "leaflet"'):
         raise FlyError("a time-lapse of the slider is captured from a MapLibre page: build it with webmap.engine: maplibre", gc.EXIT_USAGE)
     if quality == "draft":
@@ -1064,6 +1065,12 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             return keys[sid]
         from PIL import Image
         import io
+
+        @functools.lru_cache(maxsize=None)
+        def key_room(band_px: int):
+            every = {json.dumps(r_): r_ for r_ in (key_of(c_.get("layers"))[0] for c_ in cams)}
+            return video_key.room(tuple(wh), list(every.values()), tokens, face=str(face_ttf(_HUD_STYLE, "body", 500)),
+                                  face_bold=str(face_ttf(_HUD_STYLE, "title", 700)), bottom_px=band_px)
         for i in range(upto):
             cam_h = camera_hash(cams[i])
             key_rows, hud_key = key_of(cams[i].get("layers"))
@@ -1109,7 +1116,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                 im = video_key.draw(im, key_rows, tokens, face=str(face_ttf(_HUD_STYLE, "body", 500)), face_bold=str(face_ttf(_HUD_STYLE, "title", 700)),
                                     bottom_px=info["band_px"])
             if hud_on:                                  # 1.16.0: the logo, the story line and the counters
-                im, _pl = tlm.paint(im, i / fps, tl, tokens, font_path=font_tl, logo=logo, bottom_px=info["band_px"], top_px=info["top_px"])
+                im, _pl = tlm.paint(im, i / fps, tl, tokens, font_path=font_tl, logo=logo, bottom_px=info["band_px"], top_px=info["top_px"],
+                                    avoid=[k_room] if (k_room := key_room(info["band_px"])) else None)
             errs = cap.errors() if hasattr(cap, "errors") else []
             if errs and not any(f.get("detail") == "maplibre" for f in findings):
                 findings.append({"id": "MAP-OUT-013", "severity": "WARN", "detail": "maplibre",
@@ -1181,7 +1189,7 @@ def main(argv=None) -> int:
     g.add_argument("--orbit", action="store_true")
     g.add_argument("--slider", action="store_true", help="1.14.0: a time-lapse of the page's time slider from its own view")
     g.add_argument("--keyframes", metavar="CAM.yaml", help="1.16.0: fly the camera keyframes of a timeline file (free camera, fov, pitch to 115)")
-    ap.add_argument("--duration", type=float, default=32.0)
+    ap.add_argument("--duration", type=float, help="seconds before the last frame is held (default: the timeline's own last moment, else 32)")
     ap.add_argument("--fps", type=float, default=25.0)
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--marker")

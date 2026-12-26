@@ -1,6 +1,6 @@
 id: ref.context.world.imagery.landsat-c2-l2
 type: context
-rev: 4
+rev: 5
 status: active
 title: 'Landsat imagery (Collection 2 Level-2 surface reflectance), 30 m, the whole world since 1982'
 summary: 'Forty years of satellite pictures of any place on land at 30 m, from Landsat 4, 5, 7, 8 and 9 (USGS and NASA). The map''s window is read from the least
@@ -64,7 +64,7 @@ delivery:
     fill_days: 16
   note: 'Earth Search lists Landsat too, but its files are in a requester-pays bucket (storage:requester_pays): that route is refused and said, and the
     picture is read from Planetary Computer, which is free to read (decision D5: no cloud keys are held). In a MapSpec: source: {type: ref, id:
-    ref.context.world.imagery.landsat-c2-l2, dates: 1989-06-01/1989-09-30, product: true-color, cloud_max: 10, stretch: [0, 0.5]}. 5.9.0: a scene of
+    ref.context.world.imagery.landsat-c2-l2, dates: 1989-06-01/1989-09-30, product: true-color, cloud_max: 10, stretch: [0, 0.5]}. A scene of
     the next path a few days away fills an edge the dates leave (fill_days: 16, one revisit); platforms: [landsat-5] or exclude_platforms:
     [landsat-7] say which satellites; imagery.py plan lists the candidates by satellite, path and row.'
 style:
@@ -115,3 +115,6 @@ maintenance:
   - rev: 4
     date: '2026-12-25'
     note: 'What the source can give, as fields the source sheet and the build read (capability): the satellites'' orbit ends at 82.7 degrees.'
+  - rev: 5
+    date: '2026-12-25'
+    note: Notes about the plugin's own versions are out of the text a person reads.

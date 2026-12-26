@@ -15,6 +15,7 @@ A drawer lays the rows out and draws each swatch with legend_draw.swatch; it add
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -240,6 +241,8 @@ def settle(plan, l, medium: str = "sheet", block: dict | None = None, grounded: 
     out = {**{k: v for k, v in blk.items() if k != "key_opacity"}, **({"key_opacity": round(k0, 4)} if k0 < 1 else {})}
     if page and blk.get("own", blk.get("kind") not in LISTS) and float(getattr(l, "group_opacity", 1.0)) < 1:
         out["key_opacity"] = round(float(l.group_opacity), 4)
+    if blk.get("kind") == "bivariate":
+        return _two_measures(plan, l, medium, out, grounded)
     if blk.get("kind") not in LISTS or blk.get("own"):
         return out
     marks = symbols.marks(plan, l, medium)
@@ -259,6 +262,23 @@ def settle(plan, l, medium: str = "sheet", block: dict | None = None, grounded: 
     out["items"] = items
     if seen is not None:
         _shape_block(out, seen, l)
+    return out
+
+
+def _two_measures(plan, l, medium: str, out: dict, grounded: bool) -> dict:
+    """The grid of two measures and its row for no data at the strength the map draws them: the areas without data were drawn at half strength and
+    keyed at full."""
+    marks, n = symbols.marks(plan, l, medium), int(out["n"])
+    under = (symbols.ground(plan, l) or {}) if l.kind == "polygon" and grounded else {}
+
+    def seen(it: dict, ci: int) -> dict:
+        m = marks.get(ci)
+        faint = m is not None and m.kind == "area" and m.fill and m.opacity < 1
+        return {**{k: v for k, v in it.items() if k != "opacity"}, **({"opacity": round(m.opacity, 3), **under} if faint else {})}
+    out["cells"] = [[seen(c, j * n + i) for i, c in enumerate(row)] for j, row in enumerate(out["cells"])]
+    out["items"] = [seen(it, _index(it, i)) for i, it in enumerate(out.get("items") or [])]
+    if out.get("nodata"):
+        out["nodata"] = {**seen(out["nodata"], -1), "nodata": True}
     return out
 
 
@@ -356,8 +376,8 @@ def _small_areas(plan, frame, found: list[dict]) -> list[dict]:
         n = symbols.small_area_count(l, frame)
         if not n:
             continue
-        col = (l.colors[0] if getattr(l, "colors", None) else None) or l.fill or plan.tokens["emphasis"]
         classes = l.cls is not None and len({str(c) for c in l.colors or []}) > 1
+        col = symbols.dot_colour(plan, next(iter(symbols.marks(plan, l).values())))
         i = at.get(l.id)
         if i is not None and not classes and n >= len(l.gdf):
             b = found[i] = {**found[i], "items": [_dot_row(plan, str(l.title or l.id), col)]}
@@ -418,9 +438,40 @@ def _look_of(block: dict) -> str:
     return json.dumps({k: v for k, v in block.items() if k != "layer"}, sort_keys=True, default=str)
 
 
-def smoothed_words(metres: float) -> str:
-    """The distance a density surface is smoothed over, in both units a reader may think in."""
-    return f"Smoothed over about {float(metres) / 1000:,.3g} km ({float(metres) / 1609.344:,.2g} miles)"
+def smoothed_words(metres: float, miles: bool = False) -> str:
+    """The distance a density surface is smoothed over, in both units a reader may think in, the map's own first."""
+    km, mi = f"{float(metres) / 1000:,.3g} km", f"{float(metres) / 1609.344:,.2g} miles"
+    return f"Smoothed over about {mi} ({km})" if miles else f"Smoothed over about {km} ({mi})"
+
+
+def reads_miles(spec: dict | None, plan=None) -> bool:
+    """Whether the map's distances are in miles: its scale bar's units, else those of its country."""
+    asked = str((((spec or {}).get("elements") or {}).get("scale_bar") or {}).get("units") or "auto")
+    if asked != "auto":
+        return asked in ("mi", "ft", "miles", "imperial")
+    import geo_locale
+    iso = geo_locale.plan_country(plan) if plan is not None else None
+    if plan is None:
+        b = ((spec or {}).get("extent") or {}).get("bbox")
+        iso = geo_locale.country_at((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) if b and len(b) == 4 else None
+    return ((geo_locale.country(iso) or {}).get("units") if iso else "km") == "mi"
+
+
+UNIT_IN_TITLE = re.compile(r"\(([^()\d]{1,14})\)\s*$")
+
+
+def unit_once(block: dict) -> dict:
+    """The key with its unit in the title alone (5.29.0, first pass 68-26, 28-40, 69-18): "Travel time (min)" over "0–15", not over "0-15 min"; and
+    "Depth below sea level (m)" over "8,000 to 10,921", not over "8,000 to 10,921 m deep"."""
+    m, items = UNIT_IN_TITLE.search(str(block.get("title") or "")), block.get("items") or []
+    rows = [str(x.get("label") or "") for x in items if not x.get("nodata")]
+    if not m or not rows or block.get("kind") not in LISTS:
+        return block
+    tails = {t.group(1) if (t := re.search(rf"\d\+?(\s*{re.escape(m.group(1).strip())}(?:\s+[^\W\d]+)?)$", r)) else None for r in rows}
+    if len(tails) != 1 or None in tails:
+        return block
+    n = len(tails.pop())
+    return {**block, "items": [x if x.get("nodata") else {**x, "label": re.sub(r"(?<=\d)\s?-\s?(?=\d)", "\u2013", str(x["label"])[:-n].rstrip())} for x in items]}
 
 
 def _noted(b: dict, note: str) -> dict:
@@ -436,11 +487,13 @@ def _of_layer(plan, l, medium: str) -> list[dict]:
     if not l.legend_block or (l.kind in symbols.DRAWN and not l.legend_block.get("own") and not any(symbols.seen(m) for m in symbols.marks(plan, l, medium).values())):
         return []                                           # a layer that puts no ink on the map (it carries names, or cuts another) has no entry
     out = [_same_look(settle(plan, l, medium))]
+    if not ((getattr(l, "spec", None) or {}).get("classification") or {}).get("labels"):       # labels written by hand stay as written
+        out[0] = unit_once(out[0])
     if l.kind == "line" and medium != "page" and symbols.nodes_on(plan, l):
         out[0] = _noted(out[0], NODE_NOTE)
     spread = next((r["bandwidth_m"] for r in getattr(l, "ops_provenance", None) or [] if r.get("bandwidth_m")), None)
     if spread and "smooth" not in str(out[0].get("note") or "").lower():       # a surface made of points says so where it is read, on every output
-        out[0] = _noted(out[0], smoothed_words(spread))
+        out[0] = _noted(out[0], smoothed_words(spread, miles=reads_miles(getattr(plan, "spec", None), plan)))
     if l.role == "charts" and getattr(l, "chart", None) is not None:
         import chart_symbols
         out += [b for b in [chart_symbols.size_block(l, plan.tokens, lg)] if b]

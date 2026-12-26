@@ -19,6 +19,21 @@
     "surfaces": {"type": "object", "propertyNames": {"pattern": "^[a-z]+(\\.[a-z0-9-]+)*$"}, "additionalProperties": {"$ref": "#/$defs/surface"}}
   },
   "$defs": {
+    "frame": {"type": "object", "required": ["by"], "additionalProperties": false, "description": "the window of the surface and what it was to show (display/frame.py)", "properties": {
+      "by": {"enum": ["asked", "set", "region", "data"], "description": "who decided it: a person's words, a hand on the MapSpec, the region, the map's data"},
+      "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "the box in degrees that was to be shown whole"},
+      "keep": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "what was to be shown whole, on the sheet's ground"},
+      "drawn": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "the window drawn, on the sheet's ground"},
+      "degrees": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "the window drawn, in degrees"},
+      "growth": {"type": "object", "additionalProperties": {"type": "number"}, "description": "ground drawn past `keep` by side, as a share of its width or height; below zero where it is cut"},
+      "scale": {"type": "number", "description": "the size the map is drawn at, of the size it could have without its elements"},
+      "exact": {"type": "boolean", "description": "the box is the frame"},
+      "crop": {"type": "boolean", "description": "nothing outside the box is to be drawn"},
+      "shared": {"type": "boolean", "description": "a page of a series that keeps one window"},
+      "holds": {"type": "number", "description": "the share of the map's own features in the window"},
+      "locator": {"type": "object", "additionalProperties": false, "description": "the locator: the share of the map's window that lies on it, and how many degrees its north is turned from the map's",
+        "properties": {"holds": {"type": "number"}, "turned": {"type": "number"}}}
+    }},
     "sha": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "ink": {"type": "array", "items": {"type": "number"}, "description": "a quiet or held-back point is drawn solid: the strengths at which its own colour was mixed with the land, in turn"},
     "decision": {
@@ -40,6 +55,7 @@
         "holders": {"type": "array", "items": {"type": "string"}, "description": "the ids its holders have in the credits"}
       }
     },
+    "pair": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
     "surface": {
       "type": "object",
       "required": ["surface", "layers", "credits"],
@@ -48,6 +64,36 @@
         "surface": {"type": "string"},
         "sha256": {"$ref": "#/$defs/sha"},
         "layers": {"type": "array", "items": {"type": "string"}, "description": "the ids of the layers it shows (a page: at its opening)"},
+        "title": {
+          "type": "object", "required": ["asked"], "additionalProperties": false, "description": "the title and subtitle the MapSpec gives, and the words drawn",
+          "properties": {"asked": {"type": "array", "items": {"type": "string"}}, "drawn": {"type": "array", "items": {"type": "string"}}}
+        },
+        "numbers": {"type": "array", "items": {"type": "string"}, "description": "the numbers of the map's words that its data does not give (scripts/display/text.py)"},
+        "names": {
+          "type": "object", "additionalProperties": false, "description": "the names drawn on the map (scripts/display/named.py)",
+          "properties": {
+            "n": {"type": "integer"},
+            "must": {"type": "array", "items": {"type": "string"}, "description": "the places the map is of"},
+            "missing": {"type": "array", "items": {"type": "string"}, "description": "those of them it does not name"},
+            "added_missing": {"type": "array", "items": {"type": "string"}, "description": "names the MapSpec adds that are not drawn"},
+            "left_out_shown": {"type": "array", "items": {"type": "string"}, "description": "names the MapSpec leaves out that are drawn"},
+            "twice": {"type": "array", "items": {"$ref": "#/$defs/pair"}},
+            "over": {"type": "array", "items": {"$ref": "#/$defs/pair"}},
+            "under": {"type": "array", "items": {"$ref": "#/$defs/pair"}, "description": "a name and the box over it"},
+            "cut": {"type": "array", "items": {"type": "string"}},
+            "faint": {"type": "array", "items": {"type": "array"}, "description": "a name and its contrast"},
+            "outside": {"type": "array", "items": {"type": "integer"}, "description": "names outside what the map is of, and all names placed"}
+          }
+        },
+        "placed": {
+          "type": "object", "additionalProperties": false, "description": "where the boxes of the layout stand",
+          "properties": {
+            "hides": {"type": "object", "additionalProperties": {"type": "number"}, "description": "the map's own marks a box covers"},
+            "meet": {"type": "array", "items": {"$ref": "#/$defs/pair"}},
+            "out": {"type": "array", "items": {"type": "string"}, "description": "outside the map's border"},
+            "moved": {"type": "array", "items": {"type": "string"}, "description": "moved from the place asked, with no reason said"}
+          }
+        },
         "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}, "description": "what was read or left out in place of what was asked, each with its reason (scripts/display/decisions.py)"},
         "read": {
           "type": "array", "description": "each source the MapSpec names for a layer or the relief, and what it was read from",
@@ -65,10 +111,19 @@
         "notices": {"type": "array", "items": {"type": "string"}},
         "printed": {"type": "array", "items": {"type": "string"}, "description": "the lines of the source note as drawn"},
         "key": {"type": "array", "items": {"type": "string"}, "description": "the words of the key as drawn"},
+        "frame": {"$ref": "#/$defs/frame"},
         "seen": {
           "type": "array",
           "description": "a page as opened in a browser, at each size: the layers on the map, the key's blocks, the corner's credits, the note's lines",
           "items": {"type": "object", "required": ["size", "state"], "properties": {"size": {"type": "string"}, "state": {"type": "object"}}}
+        },
+        "ground_drawn": {
+          "type": "array", "description": "a page's ground as drawn, at each zoom tried: the points tried and those of another colour than their outline says",
+          "items": {"type": "object", "required": ["zoom", "of", "wrong"], "properties": {"zoom": {"type": "number"}, "of": {"type": "integer"}, "wrong": {"type": "array"}}}
+        },
+        "popups": {
+          "type": "array", "description": "what a page answers for a feature of each layer",
+          "items": {"type": "object", "required": ["layer", "words"], "properties": {"layer": {"type": "string"}, "words": {"type": "array", "items": {"type": "string"}}}}
         },
         "torn": {
           "type": "array",

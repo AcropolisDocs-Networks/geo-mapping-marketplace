@@ -28,6 +28,7 @@ Mexican border) is not TIGER's: it takes the next provider that covers it whole.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import sys
@@ -38,6 +39,7 @@ sys.path.insert(0, str(HERE))
 import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
+import limits  # noqa: E402
 
 DETAIL_MAX_DENOMINATOR = 1_500_000
 LAND_REF = "ref.boundary.us.cousub.tiger"                # per state (variant = two-digit FIPS); 0.11.0 used the 1:500,000 counties
@@ -68,6 +70,8 @@ def too_large(window_ll, download_mb: float = 0.0) -> str | None:
 OSM_FALLBACK_MIN_DEN = 500_000                            # 5.22.0: the OSM simplified land stands in for partly read Overture ground from this scale
 CALL_BUDGET_S = 140.0                                     # 5.22.0: a prepare call stops in time for a shell with a 170-180 s limit, and continues next call
 MIN_WATER_MM2 = 0.8                                       # a pond smaller than this on the page is left out
+NAMED_WATER_MM = limits.get("named_water_side_min")       # ...and one as large as a square of this side carries its name
+STANDING_WATER = ("lake", "lagoon", "reservoir", "bay")   # a river's banks are named along the river, not here
 
 
 class DetailError(Exception):
@@ -324,6 +328,9 @@ def load_overture(window_ll, plan_crs, map_width_mm: float, visible_width_m: flo
         w = gk.project(w[~w.geometry.is_empty], plan_crs)
         mm_per_m = map_width_mm / max(visible_width_m, 1e-9)
         w = w[w.geometry.area * mm_per_m ** 2 >= MIN_WATER_MM2]
+        if "name" in w.columns:                          # a tile read before names were kept has none
+            named = w[w["name"].notna() & w["class"].isin(STANDING_WATER)][["name", "geometry"]].dissolve(by="name", as_index=False)
+            out["named"] = named[named.geometry.area * mm_per_m ** 2 >= NAMED_WATER_MM ** 2]
     merged = shapely.make_valid(shapely.union_all(w.geometry.values)) if len(w) else None
     out["water"] = gpd.GeoDataFrame({"geometry": [merged] if merged is not None and not merged.is_empty else []}, crs=plan_crs)
     e = _entry(OVERTURE_REF)
@@ -351,8 +358,47 @@ def load_osm(window_ll) -> dict:
     return out
 
 
-def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=None, provider: str | None = None, cap_bytes: int | None = None,
-                   time_budget_s: float | None = None) -> dict:
+def _tried_file() -> Path:
+    import ref_fetch as rf
+    return rf.cache_dir() / "ground-tried.json"
+
+
+def tried(provider: str, window_ll) -> dict | None:
+    """{at, why} when a read of this provider's ground for this window was tried within limits.get("ground_tried_hours") and could not be done."""
+    try:
+        row = json.loads(_tried_file().read_text(encoding="utf-8")).get(_try_key(provider, window_ll))
+        old = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(row["at"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return row if old < dt.timedelta(hours=limits.get("ground_tried_hours")) else None
+
+
+def _try_key(provider: str, window_ll) -> str:
+    return provider + ":" + ",".join(f"{v:.2f}" for v in window_ll)
+
+
+def _note_try(provider: str, window_ll, why: str) -> None:
+    p = _tried_file()
+    try:
+        rows = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        rows[_try_key(provider, window_ll)] = {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "why": why}
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(dict(list(rows.items())[-50:])), encoding="utf-8")
+    except (OSError, ValueError):
+        pass                                              # a note for the next build's words; the read's own error is what matters
+
+
+def prepare_window(window_ll, den: float | None, *, provider: str | None = None, **kw) -> dict:
+    """_prepare_window; a read that fails is noted for the build that follows, so it does not send anybody to the step that has just failed."""
+    try:
+        return _prepare_window(window_ll, den, provider=provider, **kw)
+    except Exception as ex:
+        _note_try(provider or choose(window_ll, den, cached_only=False)["provider"], window_ll, gc.cut(ex, 160))
+        raise
+
+
+def _prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=None, provider: str | None = None, cap_bytes: int | None = None,
+                    time_budget_s: float | None = None) -> dict:
     """Fetch, once, what the window's provider needs: the finest provider that covers the whole window at this scale (not only what is cached).
     Overture tiles are read one at a time through ref_fetch (host-side through the MCP tool, as every fetch), within the window's byte cap.
     5.22.0: the Overture read is resumable (_prepare_overture): `done` says whether the window is whole, and a call that stops (its time or
@@ -369,6 +415,7 @@ def prepare_window(window_ll, den: float | None, *, refresh: bool = False, http=
             # provider of this scale (the Overture ground, anywhere in the world) is read instead, unless TIGER was asked for by name
             if provider == "us-tiger":
                 raise
+            _note_try("us-tiger", window_ll, gc.cut(ex, 160))
             out = prepare_window(window_ll, den, refresh=refresh, http=http, provider="global-overture", cap_bytes=cap_bytes, time_budget_s=time_budget_s)
             out["why"] = f"TIGER/Line could not be read ({gc.cut(ex, 160)}); {out['why']}"
             out["skipped"] = [{"provider": "us-tiger", "why": f"could not be downloaded ({gc.cut(ex, 160)})"}] + list(out.get("skipped") or [])
@@ -448,7 +495,7 @@ def cap_for_call(cap_bytes: int | None = None) -> int:
             return int(float(env) * 1e6)
     except ValueError:
         pass
-    return int(float((_entry(OVERTURE_REF).get("delivery") or {}).get("cap_mb", 300)) * 1e6)
+    return int(float((_entry(OVERTURE_REF).get("delivery") or {}).get("cap_mb", 1000)) * 1e6)
 
 
 def _prepare_overture(window_ll, den, *, refresh: bool = False, http=None, cap_bytes: int | None = None, time_budget_s: float | None = None) -> dict:
@@ -584,7 +631,7 @@ def main(argv=None) -> int:
     ap.add_argument("--scale", type=float, help="the map's scale denominator with --bbox (default: none, every provider is considered)")
     ap.add_argument("--provider", help="a provider id from data/ground-providers.yaml (default: the finest that covers the window)")
     ap.add_argument("--layers-only", action="store_true", help="5.0.1: with prepare --spec, fetch the library layers the MapSpec uses and leave the ground alone")
-    ap.add_argument("--cap-mb", type=float, help="1.14.0: the most Overture data to read for the window, in MB (default: the library entry's, 300); "
+    ap.add_argument("--cap-mb", type=float, help="1.14.0: the most Overture data to read for the window, in MB (default: the library entry's, 1000); "
                                                  "a large sound or coast may need more (Puget Sound read about 400). 5.22.0: a cap for this call; "
                                                  "what it read is kept and the next call continues")
     ap.add_argument("--time-budget-s", type=float, help="5.22.0: the seconds this call may read for (default 140, or GEO_MAPPING_CALL_BUDGET_S; "

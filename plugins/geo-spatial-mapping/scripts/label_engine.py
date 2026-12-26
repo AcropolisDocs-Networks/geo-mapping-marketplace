@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import math
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 import textmeasure as tm  # noqa: E402
 
 PAD_MM = 0.35
@@ -60,6 +61,9 @@ class Candidate:
     tracking: float = 0.0           # extra letter-spacing in mm (admin names are set loose), counted in the width
     style: dict | None = None       # free-form styling the renderer reads back (tier, slant, colour); carried to Placed untouched
     keep_off: object = None         # 5.25.11: a test of a label box (mm) this label may not sit on (a neighbour's name off the map's own country)
+    shape: object = None            # 5.29.0: the area on the sheet, so its name may stand anywhere on it (display.label_place)
+    on_shape: bool = False          # ...and nowhere else: a country's name off its own land reads as its neighbour's
+    far: bool = False               # 5.29.0: a place the map may not leave unnamed looks a step farther out from its dot
 
 
 @dataclass
@@ -72,6 +76,11 @@ class Placed:
     fill: str | None = None
     style: dict | None = None
     weight: int | None = None
+
+    @property
+    def name(self) -> str:
+        """The name on one line, however it was set."""
+        return self.text.replace("\n", " ")
 
 
 @dataclass
@@ -180,11 +189,34 @@ def reads_as_other(r: Rect, own: tuple, dots: list, margin: float = MISREAD_MARG
     return any(rect_gap(r, x, y) + margin < mine for x, y in dots if (x, y) != tuple(own))
 
 
+def _area_offers(c: Candidate, size_pt: float, wt: int, frame: Rect) -> list[tuple]:
+    """5.29.0: [(text, x, baseline, box)] for the name of an area that knows its shape: whole on it in one line, whole on it in two, then the
+    places where most of it is."""
+    from display import label_place as lp
+    h = size_pt * tm.PT_MM
+    step = 1.12
+    words_ = tm.words(c.text)
+    rows = [c.text]
+    if len(words_) > 1:
+        cuts = [(" ".join(words_[:k]), " ".join(words_[k:])) for k in range(1, len(words_))]
+        rows.append("\n".join(min(cuts, key=lambda q: max(len(q[0]), len(q[1])))))
+    offers = []
+    for order, txt in enumerate(rows):
+        lines = txt.split("\n")
+        w = max(tm.width_mm(q, size_pt, wt) + c.tracking * max(len(q) - 1, 0) for q in lines)
+        hh = h * (1.12 + step * (len(lines) - 1))
+        for x, y, share in lp.in_area(c.shape, w, hh, frame=frame):
+            offers.append((0 if share >= lp.WHOLE else 1, order if share >= lp.WHOLE else 1 - share, txt, x, y - hh / 2 + h * 0.78, Rect(x - w / 2, y - hh / 2, x + w / 2, y + hh / 2)))
+    offers.sort(key=lambda o: (o[0], o[1]))
+    return [o[2:] for o in offers]
+
+
 def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: float, weight: int = 400, min_pt: float = 6.0,
-          max_candidates: int = MAX_CANDIDATES, avoid=None) -> Result:
+          max_candidates: int = MAX_CANDIDATES, avoid=None, cost=None) -> Result:
     """Place labels in priority order. Area labels sit centered on the anchor (nudged up to 2 label-heights to fit); point labels try
     right, left, above and below the symbol, then the diagonals. At most `max_candidates` are tried, and every test is against a spatial
-    index of what is already taken, so a large layer costs its candidates, not their square (M16)."""
+    index of what is already taken, so a large layer costs its candidates, not their square (M16). 5.29.0: `cost(box)` is how much of the
+    data a name there would lie on: of the free places the one with the least is taken, the first of equals."""
     res = Result()
     if size_pt < min_pt:
         res.dropped_size = len(cands)
@@ -194,25 +226,33 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
     for c in sorted(cands, key=lambda c: -c.priority)[:max_candidates]:
         wt = c.weight if c.weight is not None else weight
         w = tm.width_mm(c.text, size_pt, wt) + c.tracking * max(len(c.text) - 1, 0)
-        if c.kind == "area" and c.avail_w is not None and w > c.avail_w * 1.6 and c.avail_w < 20:
+        offers = _area_offers(c, size_pt, wt, frame) if c.shape is not None and c.kind == "area" else []
+        if c.on_shape and not offers:
+            res.dropped_size += 1
+            res.dropped_texts.append(c.text)
+            continue
+        if not offers and c.kind == "area" and c.avail_w is not None and w > c.avail_w * 1.6 and c.avail_w < 20:
             res.dropped_size += 1
             res.dropped_texts.append(c.text)
             continue
         tries: list[tuple[float, float, str]] = []
         if c.kind == "area":
             hh = size_pt * tm.PT_MM
-            tries = [(c.x, c.y + hh * 0.35, "middle")] + [(c.x, c.y + hh * (0.35 + d), "middle") for d in (-0.9, 0.9, -1.8, 1.8)]
+            tries = [] if c.on_shape else [(c.x, c.y + hh * 0.35, "middle")] + [(c.x, c.y + hh * (0.35 + d), "middle") for d in (-0.9, 0.9, -1.8, 1.8)]
         else:
-            o = c.radius + POINT_OFFSET_MM
-            hh = size_pt * tm.PT_MM
-            tries = [(c.x + o, c.y + hh * 0.35, "start"), (c.x - o, c.y + hh * 0.35, "end"), (c.x, c.y - o - hh * 0.2, "middle"),
-                     (c.x, c.y + o + hh * 0.9, "middle"), (c.x + o * 0.8, c.y - o * 0.8, "start"), (c.x - o * 0.8, c.y - o * 0.8, "end"),
-                     (c.x + o * 0.8, c.y + o * 0.8 + hh * 0.6, "start"), (c.x - o * 0.8, c.y + o * 0.8 + hh * 0.6, "end")]
+            from display import label_place as lp
+            tries = lp.by_point(c.x, c.y, c.radius + POINT_OFFSET_MM, size_pt * tm.PT_MM, far=c.far)
         outside_only = True
         done = False
         line_blocked = False
-        for tx, ty, anchor in tries:
-            r, x0, base = _text_rect(c.text, size_pt, wt, tx, ty, anchor, c.tracking)
+        best = None
+        boxed = [(txt, x, y, "middle", r) for txt, x, y, r in offers]
+        ring = len(tries) // 2 if c.kind != "area" and c.far else 0
+        for k, (txt, tx, ty, anchor, r) in enumerate(boxed + [(c.text, tx_, ty_, an_, None) for tx_, ty_, an_ in tries]):
+            if ring and k == ring and best is not None:     # a free place at the dot is better than an emptier one farther off
+                break
+            if r is None:
+                r, _x0, _base = _text_rect(txt, size_pt, wt, tx, ty, anchor, c.tracking)
             if not r.inside(frame):
                 continue
             outside_only = False
@@ -226,11 +266,16 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
             if avoid is not None and avoid(r):          # 1.0.0: a shape the label may not sit on (a data line, for place names)
                 line_blocked = True
                 continue
-            ax = tx
-            res.placed.append(Placed(c.text, ax, base, anchor, r, c.fill, c.style, wt))
+            worth = float(cost(r)) if cost is not None else 0.0
+            if best is None or worth < best[0] - 1e-9:
+                best = (worth, txt, tx, ty, anchor, r)
+            if worth <= 0:
+                break
+        if best is not None:
+            _w, txt, tx, ty, anchor, r = best
+            res.placed.append(Placed(txt, tx, ty, anchor, r, c.fill, c.style, wt))
             taken.add(r.grown(PAD_MM))
             done = True
-            break
         if not done:
             if outside_only:
                 res.dropped_outside += 1
@@ -240,3 +285,15 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
                 if line_blocked:
                     res.dropped_lines.append(c.text)
     return res
+
+
+BESIDE_MM = limits.get("beside_land_reach")   # a land's name that finds no room on its middle stands this far beside it
+
+
+def beside_middle(lands: list, res, map_rect, taken: list, size: float, floor: float, cost) -> None:
+    """The names of `lands` that found no room on their own middle, set beside it: added to `res`, the placement of the lands."""
+    lost = [replace(c, kind="point", radius=BESIDE_MM, far=True) for c in lands if c.text not in {p.text for p in res.placed}]
+    if lost:
+        more = place(lost, map_rect, taken + [p.rect.grown(PAD_MM) for p in res.placed], size, 400, floor, cost=cost)
+        res.placed = list(res.placed) + list(more.placed)
+        res.dropped_texts = [x for x in res.dropped_texts if x not in {p.text for p in more.placed}]

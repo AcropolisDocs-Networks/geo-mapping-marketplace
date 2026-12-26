@@ -15,7 +15,8 @@ import io
 import re
 
 import limits
-from display.key import smoothed_words
+import video_text
+from display.key import reads_miles, smoothed_words  # noqa: F401 - reads_miles is the videos' too
 
 TITLE, SWATCH, RAMP, GRID, PICTURE, NOTE = "title", "swatch", "ramp", "grid", "picture", "note"
 
@@ -53,11 +54,11 @@ def rows_of(blocks: list[dict]) -> list[dict]:
     return out
 
 
-def density_rows(title: str, stops: list[str], ends: tuple[str, str] | None, metres: float) -> list[dict]:
+def density_rows(title: str, stops: list[str], ends: tuple[str, str] | None, metres: float, miles: bool = False) -> list[dict]:
     """The key of a density surface: its colours as the frames show them, what the two ends are, and how far a point's weight is spread."""
     low, high = ends or ("Fewer", "More")
     return [{"as": TITLE, "label": f"{title}: density"}, {"as": RAMP, "label": "", "stops": list(stops), "low": low, "high": high, "opacity": 1.0},
-            {"as": NOTE, "label": smoothed_words(metres)}]
+            {"as": NOTE, "label": smoothed_words(metres, miles)}]
 
 
 _PICTURES: dict = {}
@@ -88,13 +89,13 @@ def panel(rows: list[dict], tokens: dict, height: int, *, face: str, face_bold: 
     import base64
 
     import colorlib as cl
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
     H = int(height)
     W = int((room_px or (H * 16 / 9, H))[0])
     k = H / 720.0
     size = max(10, int(15 * k))
     f, fb = ImageFont.truetype(face, size), ImageFont.truetype(face_bold, size)
-    d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    d = video_text.pen(Image.new("RGBA", (1, 1)))
     ink, ground = _rgb(tokens["label"]), _rgb(tokens.get("legend_bg") or tokens["background"], 215)
     lh, gap, bar, cell = int(size * 1.45), int(8 * k), int(120 * k), int(14 * k)
     laid, icon = [], 0
@@ -120,7 +121,7 @@ def panel(rows: list[dict], tokens: dict, height: int, *, face: str, face_bold: 
     rooms = [room(r, p) for r, p in laid]
     pw, ph = max(w for w, _h in rooms) + int(24 * k), sum(h for _w, h in rooms) + int(14 * k)
     over = Image.new("RGBA", (int(pw), int(ph)), (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     x0, y = int(12 * k), int(7 * k)
     d.rounded_rectangle([0, 0, int(pw) - 1, int(ph) - 1], radius=int(6 * k), fill=ground)
     for (r, pic), (_w, h) in zip(laid, rooms, strict=True):
@@ -166,4 +167,19 @@ def draw(img, rows: list[dict], tokens: dict, *, face: str, face_bold: str, bott
         return img
     W, H = img.size
     pic = panel(rows, tokens, H, face=face, face_bold=face_bold, room_px=(W, H))
-    return lay(img, pic, (W - int(18 * H / 720) - pic.width, H - int(bottom_px) - int(12 * H / 720) - pic.height))
+    return lay(img, pic, _corner(img.size, pic.size, bottom_px))
+
+
+def _corner(size: tuple[int, int], pic: tuple[int, int], bottom_px: int) -> tuple[int, int]:
+    W, H = size
+    return W - int(18 * H / 720) - pic[0], H - int(bottom_px) - int(12 * H / 720) - pic[1]
+
+
+def room(size: tuple[int, int], keys: list[list[dict]], tokens: dict, *, face: str, face_bold: str, bottom_px: int = 0) -> list[int] | None:
+    """The room (px) the keys of a whole video take in their corner, the largest of them: the story line keeps clear of it in every frame, so it neither
+    covers the last classes of a key nor moves when the key changes (5.29.0)."""
+    pics = [panel(rows, tokens, size[1], face=face, face_bold=face_bold, room_px=size).size for rows in keys if rows]
+    if not pics:
+        return None
+    x, y = _corner(size, (max(p[0] for p in pics), max(p[1] for p in pics)), bottom_px)
+    return [x, y, size[0], size[1]]

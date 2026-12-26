@@ -74,11 +74,9 @@ def widen_window(win, crs: str, aspect: float | None = None) -> tuple:
         if ground is None or ground.whole_turn:
             return tuple(win)
         v = view(ground, aspect)
-        if aspect is None:                       # 5.25.15 (run 22, item 64): the phone's upright view too, never taller than the picture is wide
-            p = view(ground, PHONE_ASPECT)       # (so the picture keeps its detail): a phone saw the terrain end in straight edges
-            mid = (v.south + v.north) / 2
-            sq = view(gk.Bounds(v.west, mid - 1e-6, v.west + v.span, mid + 1e-6), 1.0)
-            v = gk.Bounds(v.west, min(v.south, max(p.south, sq.south)), v.west + v.span, max(v.north, min(p.north, sq.north)))
+        if aspect is None:                       # 5.25.15, 5.29.0 whole: the phone's upright view too; it saw the terrain end in straight edges
+            p = view(ground, PHONE_ASPECT)
+            v = gk.Bounds(v.west, min(v.south, p.south), v.west + v.span, max(v.north, p.north))
         x0, y0, x1, y1 = gk.sheet_box(v, crs)
         return (min(float(win[0]), x0), min(float(win[1]), y0), max(float(win[2]), x1), max(float(win[3]), y1))
     except Exception:  # noqa: BLE001 - the print window is a safe fallback

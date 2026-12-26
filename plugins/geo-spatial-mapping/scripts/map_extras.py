@@ -235,12 +235,13 @@ def _covers_strong(r: Rect, strong) -> bool:
     return strong.intersects(b) and strong.intersection(b).area > STRONG_OVERLAP * b.area
 
 
-def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong_data=None) -> tuple[str, list[Rect], list[dict], list[dict]]:
+def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong_data=None, symbols_: list | None = None) -> tuple[str, list[Rect], list[dict], list[dict]]:
     """elements.callouts: {on, items: [{text, figure?, at | layer+where, direction?}]} (figure, 1.13.0: a key number set large and bold above
     the words). Each box is tried around its anchor (the direction asked for
     first, then the eight directions at growing distances) and joined to it by a leader line; boxes avoid the overlays, the other callouts and
     each other. Returns (svg, rects taken, records, findings)."""
     t = plan.tokens
+    modern = getattr(plan, "look", "classic") != "classic"
     strong = cfg.get("weight") == "strong"                # 1.4.0 (editorial pack): callouts carry more weight
     pt = float(fonts["label"]) + (1.0 if strong else 0.0)
     wt = 600 if strong else 400
@@ -298,8 +299,14 @@ def draw_callouts(plan, frame, cfg: dict, taken: list[Rect], fonts: dict, strong
             continue
         ex, ey = _edge_point(box, ax, ay)
         out.append(f'<g class="gm-callout" data-callout="{i + 1}">')
-        out.append(_leader(ax, ay, ex, ey, t["label"], t["label_halo"]))
-        out.append(f'<circle cx="{sd.num(ax)}" cy="{sd.num(ay)}" r="0.7" fill="{t["label"]}" stroke="{t["label_halo"]}" stroke-width="0.3"/>')
+        # 5.29.0 (first pass 7-31): the leader to a symbol ends at its edge; a dot of its own on top hid the class of the one venue the callout is about
+        on = next((r for r in symbols_ or [] if r.x0 <= ax <= r.x1 and r.y0 <= ay <= r.y1), None) if modern else None
+        reach = min(on.w, on.h) / 2 + 0.3 if on is not None else 0.0
+        far = math.hypot(ex - ax, ey - ay)
+        sx, sy = (ax + (ex - ax) * reach / far, ay + (ey - ay) * reach / far) if far > reach else (ax, ay)
+        out.append(_leader(sx, sy, ex, ey, t["label"], t["label_halo"]))
+        if on is None:
+            out.append(f'<circle cx="{sd.num(ax)}" cy="{sd.num(ay)}" r="0.7" fill="{t["label"]}" stroke="{t["label_halo"]}" stroke-width="0.3"/>')
         out.append(sd.rect(box.x0, box.y0, box.w, box.h, t["legend_bg"], t["label"] if strong else t["legend_frame"], 0.45 if strong else 0.2))
         y = box.y0 + CALLOUT_PAD_MM + pt * PT * 0.85
         if fig:
@@ -458,18 +465,20 @@ def short_street(text: str) -> str:
     return " ".join(words[:-1] + [short]) if short else str(text)
 
 
-def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: float, sheet_geoms, avoid=None) -> tuple[str, list[Rect], dict]:
+def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: float, sheet_geoms, avoid=None, rows=None) -> tuple[str, list[Rect], dict]:
     """Labels that follow their line (a road, a river, a fibre route): each letter set along the line, upright, at the line's middle (then
     at a third and two thirds), one label per feature, highest priority first. A label is skipped where the line is shorter than the text
-    or bends too sharply, or where it would touch another label or an overlay. Returns (svg, glyph rects, stats)."""
+    or bends too sharply, or where it would touch another label or an overlay. `rows`: the features `sheet_geoms` are of, where labels[].where
+    keeps some of the layer's alone. Returns (svg, glyph rects, stats)."""
     import shapely
     t = plan.tokens
     import map_plan as mp
     type_ = mp.label_type(lb, t, f"labels: layer '{l.id}'")
     field_ = lb.get("field")
-    vals = l.gdf[field_].to_numpy(dtype=object)
+    rows = l.gdf if rows is None else rows
+    vals = rows[field_].to_numpy(dtype=object)
     pr = lb.get("priority_field")
-    prio = np.asarray(l.gdf[pr], dtype="float64") if pr and pr in l.gdf.columns else None
+    prio = np.asarray(rows[pr], dtype="float64") if pr and pr in rows.columns else None
     order = list(range(len(vals)))
     if prio is not None:
         order.sort(key=lambda i: -(prio[i] if np.isfinite(prio[i]) else -1e18))
@@ -481,6 +490,11 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
     seen: set = set()
     missed: list = []
     halo_w = max(0.3, size_pt * PT * 0.22)
+    modern = getattr(plan, "look", "classic") != "classic"
+    half_ = 0.0
+    if modern and hasattr(l, "symbol"):
+        from display import symbols
+        half_ = float(max(symbols.widths(plan, l), default=0.0)) / 2
     for i in order[:400]:
         v = vals[i]
         if v is None or (isinstance(v, float) and v != v):
@@ -508,6 +522,23 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
         a, b = line.coords[0], line.coords[-1]
         if b[0] < a[0]:                                   # read left to right
             line = shapely.LineString(list(line.coords)[::-1])
+        if modern:
+            # 5.29.0: beside its line, on a gentle curve (label_place.along); the line's own bends dropped 85 of the 125 rivers of a map of rivers
+            got = next((q for q in (beside_line(pt_, txt, size_pt, frame, taken + rects, weight=w_, gap=half_ + 0.35, avoid=avoid)
+                                    for pt_ in sorted(parts, key=lambda q: -q.length)[:3]) if q), None)
+            if got is None:
+                missed.append((str(v), "too_bent"))
+                continue
+            gl, grs = got
+            out.append(f'<g class="gm-line-label" data-layer="{sd.esc(l.id)}" data-line-name="{sd.esc(txt)}">')
+            out += [_glyph(x, y, ch, size_pt, type_["color"] or t["label"], ang, t["label_halo"], halo_w, w_) for ch, x, y, ang, _w in gl if ch.strip()]
+            out.append("</g>")
+            rects += grs
+            seen.add(txt)
+            if full_:
+                seen.add(full_)
+            stats["placed"] += 1
+            continue
         placed = None
         bent = False
         for frac in (0.5, 0.33, 0.67):
@@ -566,6 +597,19 @@ def line_label_markup(plan, l, lb: dict, frame, taken: list[Rect], size_pt: floa
     return "".join(out), rects, stats
 
 
+def beside_line(line, text: str, size_pt: float, frame, taken: list[Rect], *, weight: int = 500, gap: float = 0.4, avoid=None):
+    """5.29.0: a name set beside its line on a gentle curve, clear of the line and of everything already there: [(character, x, y, degrees,
+    width)] and the letters' boxes, or None. A river's name lay across the river in the river's own blue, and the band under a name along a
+    streetcar line rubbed the line out for the length of the name."""
+    from display import label_place as lp
+    h = size_pt * PT
+    for gl in lp.along(line, text, size_pt, weight=weight, gap=gap):
+        boxes = [Rect(x - max(w, h * 0.5) / 2, y - h * 0.5, x + max(w, h * 0.5) / 2, y + h * 0.5) for _c, x, y, _a, w in gl]
+        if all(_free(r, frame.rect, taken, 0.3) for r in boxes) and not (avoid is not None and any(avoid(r) for r in boxes)):
+            return gl, boxes
+    return None
+
+
 def _glyph(cx, cy, ch, size_pt, fill, ang, halo, halo_w, weight: int = 500) -> str:
     size = size_pt * PT
     tr = f'transform="rotate({sd.num(ang)} {sd.num(cx)} {sd.num(cy)})"'
@@ -583,9 +627,11 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
     t = plan.tokens
     out, rects, drawn = [], [], []
     h = size_pt * PT
+    modern = getattr(plan, "look", "classic") != "classic"
+    segs: list = []
     for c in cands:
         w = tm.width_mm(c.text, size_pt, weight)
-        done = False
+        offers = []
         for dist in LEADER_RINGS_MM:
             for dx, dy in DIRECTIONS:
                 cx, cy = c.x + dx * (dist + c.radius), c.y + dy * (dist + c.radius)
@@ -597,16 +643,39 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
                 lr = Rect(min(c.x, ex), min(c.y, ey), max(c.x, ex), max(c.y, ey))
                 if any(lr.grown(0.2).hits(q) for q in rects):
                     continue
-                out.append('<g class="gm-leader-label">' + _leader(c.x + (ex - c.x) * (c.radius / max(dist, 1e-6)), c.y + (ey - c.y) * (c.radius / max(dist, 1e-6)),
-                                                                   ex, ey, t["label"], t["label_halo"], 0.18)
-                           + sd.text(x0, cy + h * 0.35, c.text, size_pt, color or t["label"], weight=weight, halo=t["label_halo"], halo_w=max(0.3, h * 0.22)) + "</g>")
-                rects.append(r)
-                drawn.append(c)
-                done = True
+                if not modern:
+                    offers.append((0, r, x0, cy, ex, ey, dist))
+                    break
+                # 5.29.0: a leader ran through other names and over the next station's dot on the way to its own; the shortest that crosses
+                # no other leader and no name is taken, and one that only a name or a dot stands in the way of is not drawn at all
+                seg = ((c.x, c.y), (ex, ey))
+                if any(_cross(seg, q) for q in segs) or any(_through(seg, q) for q in taken if not _holds(q, c.x, c.y)):
+                    continue
+                offers.append((dist, r, x0, cy, ex, ey, dist))
+            if offers:
                 break
-            if done:
-                break
+        if not offers:
+            continue
+        _d, r, x0, cy, ex, ey, dist = min(offers, key=lambda o: o[0])
+        out.append('<g class="gm-leader-label">' + _leader(c.x + (ex - c.x) * (c.radius / max(dist, 1e-6)), c.y + (ey - c.y) * (c.radius / max(dist, 1e-6)),
+                                                           ex, ey, t["label"], t["label_halo"], 0.18)
+                   + sd.text(x0, cy + h * 0.35, c.text, size_pt, color or t["label"], weight=weight, halo=t["label_halo"], halo_w=max(0.3, h * 0.22)) + "</g>")
+        rects.append(r)
+        segs.append(((c.x, c.y), (ex, ey)))
+        drawn.append(c)
     return "".join(out), rects, drawn
+
+
+def _holds(r: Rect, x: float, y: float) -> bool:
+    return r.x0 - 0.1 <= x <= r.x1 + 0.1 and r.y0 - 0.1 <= y <= r.y1 + 0.1
+
+
+def _through(seg, r: Rect) -> bool:
+    """Whether a leader runs through a box."""
+    if _holds(r, *seg[1]):
+        return True
+    c = ((r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1))
+    return any(_cross(seg, (c[i], c[(i + 1) % 4])) for i in range(4))
 
 
 STACK_CLUSTER_MM = 10.0           # 5.6.0 (Q-06): labels left out within this distance of each other form one cluster
@@ -910,7 +979,7 @@ def place_figures(plan, map_rect: Rect, placed: dict, cfg: dict, base: Path) -> 
                    f'height="{sd.num(r.h)}" viewBox="{" ".join(sd.num(v) for v in box)}" preserveAspectRatio="xMidYMid meet" overflow="hidden">'
                    f"<title>{sd.esc(str(title))}</title>{inner}</svg></g>")
         rects.append(r)
-        it["_placed"] = True
+        it["_placed"], it["_rect"] = True, r
         notes.append(f"figure '{title}' at {r.x0:.1f}, {r.y0:.1f} mm, {r.w:.1f} x {r.h:.1f} mm")
     return "".join(out), rects, fs, notes
 

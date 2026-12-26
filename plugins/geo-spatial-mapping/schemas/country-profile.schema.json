@@ -9,6 +9,8 @@
     "schema": {"const": "country-profile/1"},
     "iso3": {"type": "string", "pattern": "^([A-Z]{3}|any)$"},
     "note": {"type": "string"},
+    "frame": {"type": "object", "additionalProperties": false, "required": ["box", "says"], "description": "the part of the country a map of all of it is framed on",
+      "properties": {"box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "says": {"type": "string"}}},
     "levels": {
       "type": "array", "minItems": 1,
       "items": {

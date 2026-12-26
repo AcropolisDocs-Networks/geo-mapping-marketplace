@@ -39,6 +39,24 @@ def standing(gdf):
     return out if out is None or "iso_3166_2" not in out.columns else out[~out["iso_3166_2"].astype(str).map(replaced)]
 
 
+def for_names(gdf):
+    """The units as names are placed in them: standing(), each without the ground it has given to a neighbour (first pass 68-27: INNLANDET over Lunner)."""
+    out = standing(gdf)
+    if out is None or not len(out) or "iso_3166_2" not in out.columns:
+        return out
+    import shapely
+    from display import disputed
+    if "name" in out.columns:                              # ground another state claims is not named as a region of its holder (first pass 36-50)
+        iso2 = out["iso_a2"].astype(str) if "iso_a2" in out.columns else [""] * len(out)
+        out = out[[not disputed.region(n, i) for n, i in zip(out["name"], iso2)]]
+    for m in _doc().get("moved") or []:
+        hit = (out["iso_3166_2"].astype(str) == str(m["from"])).to_numpy()
+        if hit.any() and (out.crs is None or out.crs.is_geographic):
+            out = out.copy()
+            out.loc[hit, out.geometry.name] = shapely.difference(out.geometry.to_numpy()[hit], shapely.box(*m["box"]))
+    return out
+
+
 def now_code(code: str) -> str:
     return next((str(m["code"]) for m in table() if str(code).strip().upper() in [str(x) for x in m["from"]]), str(code))
 

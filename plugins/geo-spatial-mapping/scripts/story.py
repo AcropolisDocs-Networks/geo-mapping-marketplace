@@ -297,7 +297,8 @@ def resolve(spec: dict, plan) -> tuple[list[dict], list[dict]]:
             last[i] = round(v_, 6)
         r = {**b, "heading": heading(b), "bbox": [round(float(x), 6) for x in bbox], "view": view, "layers": layers,
              "highlight": ({"layer": hl_layer.id, **hl_block} if hl_block is not None else None),
-             "highlighted": int(mask.sum()) if mask is not None else None, "seconds": hold_s(b), "counts": list(last)}
+             "highlighted": int(mask.sum()) if mask is not None else None, "seconds": hold_s(b), "counts": list(last),
+             "singled": singled(spec, hl_layer, mask, hl_block) if mask is not None and hl_block is not None else []}
         sig = (tuple(round(x, 4) for x in r["bbox"]), json.dumps(r["highlight"], sort_keys=True, default=str), tuple(layers or ()), str(sh["time"]))
         if prev is not None and sig == prev:
             fs.append(finding("MAP-STORY-025", "WARN", f"{where} shows what the beat before it shows: the same frame, emphasis and layers. A beat is a change in "
@@ -348,6 +349,31 @@ def figure_first(figure: str, say: str) -> str:
     return f"{str(figure).rstrip('.')}. {say}"
 
 
+def named_layers(spec: dict) -> set[str]:
+    """The layers whose features the map's own labels name."""
+    asked = spec.get("labels")
+    return {str(b.get("layer")) for b in (asked if isinstance(asked, list) else [asked]) if isinstance(b, dict)}
+
+
+def singled(spec: dict, l, mask, hl: dict) -> list[dict]:
+    """The names of the features a step of the story singles out on layer `l` (map_emphasis.singled_names); none where the map's own labels
+    name them, or where its names are turned off."""
+    import map_emphasis as me
+    names = spec.get("names")
+    if names is False or isinstance(names, dict) and names.get("on") is False or str(l.id) in named_layers(spec):
+        return []
+    return [{**q, "beside": l.kind == "point"} for q in me.singled_names(l, mask, hl)]
+
+
+def names_with(names, singled: list[dict]) -> dict | None:
+    """The map's `names` with those of the features a beat singles out; None where nothing is added."""
+    if not singled:
+        return None
+    have = names if isinstance(names, dict) else {}
+    said = {str(a.get("text")) for a in have.get("add") or [] if isinstance(a, dict)}
+    return {**have, "add": [*(have.get("add") or []), *({"text": s["text"], "at": s["at"], "kind": "place"} for s in singled if s["text"] not in said)]}
+
+
 def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None, mode: str = "picture"):
     """An edit of the loaded MapSpec that makes it this beat's map (map_plan.prepare's `spec_edit`): the frame, the emphasis, the layers, and
     the beat's line where a single map carries one. The title stays the map's own (subject-led); the line is the subtitle.
@@ -371,6 +397,8 @@ def beat_edit(spec: dict, beat: dict, *, total: int, template: str | None = None
             for ly in sp.get("layers") or []:
                 if isinstance(ly, dict) and isinstance(ly.get("time"), dict):
                     ly["time"] = {**ly["time"], "at": beat["show"]["time"]}
+        if (names := names_with(sp.get("names"), beat.get("singled") or [])) is not None:
+            sp["names"] = names
         if template:
             sp["template"] = template
         if hl is not None or beat.get("layers") is not None:
@@ -609,6 +637,8 @@ def sheet_specs(spec_path: Path, spec: dict, resolved: list[dict]) -> list[dict]
                 over["layers"] = layers
             if r.get("highlight") is not None or r.get("layers") is not None:
                 over["message"] = r["say"] or r["heading"]
+            if (names := names_with(spec.get("names"), r.get("singled") or [])) is not None:
+                over["names"] = {"_replace": True, **names}
             over["elements"] = {"callouts": {"_replace": True, "on": False}}
             if r["show"].get("marks"):                    # 2.0.1: the beat's own marks on its panel too, as on its carousel picture and its slide
                 over["elements"]["marks"] = {"_replace": True, "on": True, "items": copy.deepcopy(r["show"]["marks"])}

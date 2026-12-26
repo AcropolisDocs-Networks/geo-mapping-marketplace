@@ -193,7 +193,8 @@ def _window(e: dict, frame) -> Held | None:
 
 
 def raster(entry_id: str, frame, *, share_min: float | None = None, variant: str | None = None) -> Held | None:
-    """A kept raster of an entry (or an elevation source's id) that covers the frame, the one with the smallest cells first."""
+    """A kept raster of an entry (or an elevation source's id) that covers the frame, the one with the smallest cells first. A mosaic the source
+    leads comes before the source's own grid: what the source lacks is filled there (the round hole of the Antarctic model at the pole)."""
     if not frame:
         return None
     try:
@@ -203,17 +204,20 @@ def raster(entry_id: str, frame, *, share_min: float | None = None, variant: str
         return None
     need, found = 1.0 - 1e-6 if share_min is None else share_min, []
     for root in gc.cache_roots():
-        for folder in ([root / "terrain" / sid] if sid else []) + [root / "fetch" / "rasters" / entry_id / (variant or "")]:
+        for folder in ([root / "terrain" / sid, root / "terrain" / "mosaic"] if sid else []) + [root / "fetch" / "rasters" / entry_id / (variant or "")]:
             for p in sorted(folder.rglob("*.tif")) if folder.is_dir() else []:
                 if "parts" in p.parts or (sid and not _in_metres(p)):
                     continue                                                   # a source's own working file: its reader cuts the window and writes the metres
+                mixed = p.parent.name == "mosaic" and sid
+                if mixed and next((x.get("source") for x in record_of(p).get("sources") or []), None) != sid:
+                    continue
                 box = _extent(p)
                 got = share(box, frame) if box else 0.0
                 if got >= need:
-                    found.append((round(-got, 2), _cell(p), str(p), got))
+                    found.append((round(-got, 2), not mixed, _cell(p), str(p), got))
     if not found:
         return None
-    _c, _cell_, path, got = min(found)
+    _c, _mixed, _cell_, path, got = min(found)
     return _held(Path(path), "grid" if sid else "raster", got)
 
 

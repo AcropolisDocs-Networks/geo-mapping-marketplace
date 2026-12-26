@@ -410,9 +410,9 @@ entries:
   file: entries/data/ref.boundary.world.country.geoboundaries.yaml
   type: boundary
   status: active
-  rev: 4
+  rev: 5
   tags_digest: 80c08418ee5d
-  entry_digest: 86aca1c3b9d5
+  entry_digest: 1cf583469d85
 - id: ref.boundary.world.country.ne10
   file: entries/data/ref.boundary.world.country.ne10.yaml
   type: boundary
@@ -454,7 +454,7 @@ entries:
   status: active
   rev: 4
   tags_digest: 1a7d93fba30e
-  entry_digest: 25f658e57edf
+  entry_digest: ec9aecec3b10
 - id: ref.boundary.world.historical.awmc
   file: entries/data/ref.boundary.world.historical.awmc.yaml
   type: boundary
@@ -494,9 +494,9 @@ entries:
   file: entries/data/ref.boundary.world.state.ne10-locator.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: b170098be83d
-  entry_digest: e6c77521cb81
+  entry_digest: fe2fdbd8eee4
 - id: ref.boundary.world.state.ne50
   file: entries/data/ref.boundary.world.state.ne50.yaml
   type: boundary
@@ -613,9 +613,9 @@ entries:
   file: entries/data/ref.context.world.building.microsoft.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 299aeac70643
-  entry_digest: 1268e2add483
+  entry_digest: d88472c08a67
 - id: ref.context.world.building.overture
   file: entries/data/ref.context.world.building.overture.yaml
   type: context
@@ -662,9 +662,9 @@ entries:
   file: entries/data/ref.context.world.ground.overture.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: fdfe07632dcd
-  entry_digest: 4266b706afe5
+  entry_digest: 9222babf1e7f
 - id: ref.context.world.hazard.ndh-hotspots
   file: entries/data/ref.context.world.hazard.ndh-hotspots.yaml
   type: context
@@ -683,9 +683,9 @@ entries:
   file: entries/data/ref.context.world.imagery.landsat-c2-l2.yaml
   type: context
   status: active
-  rev: 4
+  rev: 5
   tags_digest: bae3e7d1833e
-  entry_digest: 8574cea17b39
+  entry_digest: 4a82b35b4ace
 - id: ref.context.world.imagery.sentinel-2-l2a
   file: entries/data/ref.context.world.imagery.sentinel-2-l2a.yaml
   type: context
@@ -774,16 +774,16 @@ entries:
   file: entries/data/ref.context.world.rivers.ne10.yaml
   type: context
   status: active
-  rev: 1
+  rev: 3
   tags_digest: f5358af672c0
-  entry_digest: 743ab9cb3ca5
+  entry_digest: daaffcd28ff5
 - id: ref.context.world.rivers.ne50
   file: entries/data/ref.context.world.rivers.ne50.yaml
   type: context
   status: active
-  rev: 1
+  rev: 3
   tags_digest: ca257df2bcf3
-  entry_digest: f71c51fd02f9
+  entry_digest: 74c647b6fa6e
 - id: ref.context.world.urban.grump-extents
   file: entries/data/ref.context.world.urban.grump-extents.yaml
   type: context
@@ -865,16 +865,16 @@ entries:
   file: entries/data/ref.gazetteer.world.place.ne10.yaml
   type: gazetteer
   status: active
-  rev: 1
+  rev: 3
   tags_digest: 2d30da6748ff
-  entry_digest: 665677b79db1
+  entry_digest: 9b8f24449a9d
 - id: ref.gazetteer.world.place.ne110
   file: entries/data/ref.gazetteer.world.place.ne110.yaml
   type: gazetteer
   status: active
-  rev: 1
+  rev: 3
   tags_digest: f86a1f0ecd96
-  entry_digest: 4c3f8e2623d3
+  entry_digest: 4b59226b678d
 - id: ref.gazetteer.world.place.ne50
   file: entries/data/ref.gazetteer.world.place.ne50.yaml
   type: gazetteer
@@ -907,9 +907,9 @@ entries:
   file: entries/data/ref.infrastructure.ca.license.ised-spectrum.yaml
   type: infrastructure
   status: active
-  rev: 4
+  rev: 5
   tags_digest: 49d3c1c245ed
-  entry_digest: 0a5978efd2e7
+  entry_digest: a2b3700f8e97
 - id: ref.infrastructure.na.road.ne10
   file: entries/data/ref.infrastructure.na.road.ne10.yaml
   type: infrastructure
@@ -1061,9 +1061,9 @@ entries:
   file: entries/data/ref.infrastructure.world.road.overture.yaml
   type: infrastructure
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 5317dbd05dae
-  entry_digest: e9bd81c5a604
+  entry_digest: 4bfa02f9acbf
 - id: ref.infrastructure.world.submarine-cable.telegeography
   file: entries/data/ref.infrastructure.world.submarine-cable.telegeography.yaml
   type: infrastructure
@@ -1579,9 +1579,9 @@ entries:
   file: entries/data/ref.public-service.world.earthquake.usgs.yaml
   type: public-service
   status: active
-  rev: 2
+  rev: 3
   tags_digest: fc950021a10c
-  entry_digest: f5ffcab6a5e1
+  entry_digest: f62b98d57ffb
 - id: ref.public-service.world.geocoder.geoapify
   file: entries/data/ref.public-service.world.geocoder.geoapify.yaml
   type: public-service
@@ -1607,9 +1607,9 @@ entries:
   file: entries/data/ref.public-service.world.osm.ohsome.yaml
   type: public-service
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 93badb659e8d
-  entry_digest: '994414168980'
+  entry_digest: 4d4e95f6491a
 - id: ref.public-service.world.osm.overpass
   file: entries/data/ref.public-service.world.osm.overpass.yaml
   type: public-service
@@ -1691,9 +1691,9 @@ entries:
   file: entries/data/ref.public-service.world.wikidata.yaml
   type: public-service
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 48f58f8cb272
-  entry_digest: bac8aab96d60
+  entry_digest: 96821e27dc6d
 - id: ref.statistic.au.coverage.accc-mobile
   file: entries/data/ref.statistic.au.coverage.accc-mobile.yaml
   type: statistic
@@ -2027,9 +2027,9 @@ entries:
   file: entries/data/ref.terrain.us.lidar.3dep-ept.yaml
   type: terrain
   status: active
-  rev: 3
+  rev: 4
   tags_digest: 3952a8b160f5
-  entry_digest: a7c36981a00d
+  entry_digest: 2c0d1ba0dd4e
 - id: ref.terrain.world.bathymetry.gebco
   file: entries/data/ref.terrain.world.bathymetry.gebco.yaml
   type: terrain

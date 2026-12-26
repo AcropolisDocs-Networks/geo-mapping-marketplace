@@ -1,6 +1,6 @@
 id: ref.gazetteer.world.place.ne110
 type: gazetteer
-rev: 1
+rev: 3
 status: active
 title: World populated places, 110m (Natural Earth)
 summary: Major cities with a label rank, for labelling world and continental maps.
@@ -25,7 +25,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_110m_places.parquet
-  sha256: 2b0cc7561baa45ea72b147dbf292885e5c906d31389b7f61ba15e9f2f6d43b9a
+  sha256: 9447ce0da4dc1973d0eba3b48434427acb13ada3707e0cd9e6b5722a8fececcf
   size_mb: 0.03
   format: GeoParquet (zstd)
   features: 243
@@ -43,3 +43,5 @@ maintenance:
   check: {kind: feature_count_and_hash, features: 243, against: the source archive's SHA-256 above}
   changelog:
   - {rev: 1, date: 2026-11-02, note: Bundled payload built and verified (M1).}
+  - {rev: 2, date: 2026-12-25, note: "Names corrected in the bundled file: Nur-Sultan to Astana."}
+  - {rev: 3, date: 2026-12-25, note: "Names corrected in the bundled file: Dodoma (adm0cap); Dar es Salaam (adm0cap); Porto-Novo (adm0cap); Cotonou (adm0cap)."}

@@ -1,6 +1,6 @@
 id: ref.boundary.world.state.ne10-locator
 type: boundary
-rev: 1
+rev: 2
 status: active
 title: World first-level divisions for locators and country lookup, 10m simplified (Natural Earth)
 summary: 4,596 states, provinces, regions and prefectures worldwide, simplified at 0.02 degrees, bundled so a map anywhere gets an admin-1
@@ -30,7 +30,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_admin1_loc.parquet
-  sha256: 03f152e47b28bcf6165a4a7aa23b108d401f855a3091d79d4f9d1779313e3774
+  sha256: f6f04a1faaa9ea52efa5520e871989c38f84ee6ea3fc07070a9ea9e19fb1d62e
   size_mb: 2.00
   format: GeoParquet (zstd)
   features: 4596
@@ -48,3 +48,4 @@ maintenance:
   check: {kind: feature_count_and_hash, features: 4596, against: the source archive's SHA-256 above}
   changelog:
   - {rev: 1, date: 2026-11-10, note: Bundled payload built and verified (M1).}
+  - {rev: 2, date: 2026-12-25, note: "Names corrected in the bundled file: Nur-Sultan to Astana; Centre Macedonia to Central Macedonia; Odessa to Odesa."}

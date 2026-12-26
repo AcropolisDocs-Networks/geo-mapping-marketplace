@@ -18,16 +18,19 @@ map. It carries its own scale bar; the title, legend, north arrow, logo and loca
 from __future__ import annotations
 
 import copy
+import html
+import re
 
-import layout as lo
 import geom as gk
+import layout as lo
+import textmeasure as tm
 
 WIDTH_MM = 70.0
 ASPECT = 0.75                      # height to width
 PAD = 0.25                         # the room round the features, as a share of their span
 MIN_SHARE = 0.03                   # a window narrower than this share of the map's is widened to it (one point has no span)
 OFF = ("title", "legend", "inset_map", "north_arrow", "logo")
-DROP_KEYS = ("detail", "figures", "section", "callouts", "marks", "data_table", "methods_page")
+DROP_KEYS = ("detail", "figures", "section", "callouts", "data_table", "methods_page")
 TILE_DROP = ("gm-title", "gm-legend", "gm-inset", "gm-logo", "gm-north", "gm-footer", "gm-page")
 
 
@@ -90,15 +93,34 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
     return _draw(plan, cfg, sub, w_mm, h_mm, mr, atlas, sheet)
 
 
-def sub_spec(plan, cfg: dict, legend_w: float | None = None):
-    """(the edit that makes the detail's own MapSpec from the map's, its width in mm, its height in mm). 5.20.0: split from for_map, so
-    basemap_render prepares the inset's tile ground for the same window and width the inset is drawn at."""
-    box = window(plan, cfg)
+def size(cfg: dict, box: tuple, legend_w: float | None = None) -> tuple[float, float]:
+    """The inset's width and height (mm) for the window `box` (display coordinates)."""
     if str(cfg.get("width") or "") == "legend" and legend_w:
         w_mm = min(max(float(legend_w), 30.0), 140.0)
     else:
         w_mm = min(max(float(cfg.get("w_mm") or WIDTH_MM), 40.0), 140.0)
-    h_mm = round(w_mm * float(cfg.get("aspect") or ASPECT), 2)
+    # an asked box gives the inset its shape, so the inset shows that box and no more; what is found on the map takes the usual one
+    shape = min(max((box[3] - box[1]) / max(box[2] - box[0], 1e-9), 0.4), 1.6) if cfg.get("bbox") else ASPECT
+    return w_mm, round(w_mm * float(cfg.get("aspect") or shape), 2)
+
+
+def marks_here(marks, wgs: list) -> dict:
+    """The map's own marks that lie in the inset's window, ringed there too: a start ringed on the map stood unmarked in the closer look at it."""
+    if not isinstance(marks, dict) or not marks.get("items"):
+        return {"marks": marks} if isinstance(marks, dict) else {}
+
+    def inside(it: dict) -> bool:
+        at = [p for p in (it.get(k) for k in ("at", "to", "from")) if isinstance(p, (list, tuple)) and len(p) == 2]
+        return bool(at) and all(wgs[0] <= float(x) <= wgs[2] and wgs[1] <= float(y) <= wgs[3] for x, y in at) or (not at and bool(it.get("layer") or it.get("to")))
+    items = [it for it in marks["items"] if isinstance(it, dict) and inside(it)]
+    return {"marks": {**marks, "items": items} if items else {"on": False}}
+
+
+def sub_spec(plan, cfg: dict, legend_w: float | None = None):
+    """(the edit that makes the detail's own MapSpec from the map's, its width in mm, its height in mm). 5.20.0: split from for_map, so
+    basemap_render prepares the inset's tile ground for the same window and width the inset is drawn at."""
+    box = window(plan, cfg)
+    w_mm, h_mm = size(cfg, box, legend_w)
     tr = gk.transformer(plan.crs, "EPSG:4326")
     lon, lat = tr.transform([box[0], box[2], box[0], box[2]], [box[1], box[1], box[3], box[3]])
     wgs = [min(lon), min(lat), max(lon), max(lat)]
@@ -108,14 +130,22 @@ def sub_spec(plan, cfg: dict, legend_w: float | None = None):
         sp.clear()
         sp.update(copy.deepcopy(base))                      # the map as it is being drawn (a story beat's edits included), not the file's
         sp["id"] = f"{base.get('id') or 'map'}-detail"
-        sp["extent"] = {"mode": "bbox", "bbox": wgs, "padding_pct": 0}
+        sp["extent"] = {"mode": "bbox", "bbox": wgs, "display_bbox": [float(v) for v in box], "padding_pct": 0, "fit": "fixed"}     # the box as it lies on this map's sheet: read back from degrees it grew again
         sp["crs"] = {**(sp.get("crs") or {}), "display": plan.crs}
         els = sp.setdefault("elements", {})
         for k in DROP_KEYS:
             els.pop(k, None)
-        els["scale_bar"] = {**(els.get("scale_bar") or {}), "on": True}
+        els.update(marks_here((base.get("elements") or {}).get("marks"), wgs))
+        # 5.29.0 (first pass 55-58, 23-22): in the corner of the inset with the least data under it, unless the map says where
+        els["scale_bar"] = {"position": "auto", **(els.get("scale_bar") or {}), "on": True}
         sp.pop("story", None)
         ttl = str(cfg.get("title") or "").strip()
+        if ttl:                                             # ...and the names keep off the inset's title
+            lpt = float((plan.tpl.get("fonts") or {}).get("label") or 7.0)
+            lines, pt, _cut = title_lines(ttl, w_mm - 4.0, lpt)
+            kc = els.setdefault("keep_clear", {})
+            kc["elements"] = True
+            kc["rects_mm"] = list(kc.get("rects_mm") or []) + [[0.0, 0.0, 3.0 + max(tm.width_mm(x, pt, weight=600) for x in lines), 2.4 + len(lines) * pt * 0.3528 * 1.2]]
         if ttl and ttl != "Detail":
             # 5.25.7 (run 16, issue 47-14): the inset's title names its place (Tucson); the inset's own place names left it out, or Tucson was
             # written on the map, on the window, over the inset and in the inset (four times in the pen video)
@@ -223,7 +253,8 @@ def _draw(plan, cfg: dict, sub, w_mm: float, h_mm: float, mr, atlas, sheet) -> d
     fig = {"_svg": inner, "_box": [0.0, 0.0, w_mm, h_mm], "title": title, "position": str(cfg.get("position") or "lower-left"), "w_mm": w_mm, "h_mm": h_mm}
     vis = frame.visible
     den = (r.report.get("scale") or {}).get("ratio")
-    return {"figure": fig, "window": tuple(float(v) for v in vis), "findings": findings, "credit_layers": credit_layers, "credit_basemap": credit_basemap,
+    drawn = {html.unescape(x).strip() for x in re.findall(r">([^<>]+)</t(?:ext|span)>", r.svg)}
+    return {"figure": fig, "window": tuple(float(v) for v in vis), "names": drawn, "findings": findings, "credit_layers": credit_layers, "credit_basemap": credit_basemap,
             "notes": [f"detail inset '{title}': {w_mm:g} x {h_mm:g} mm" + (f" at {den}" if den else "") + ", its window outlined on the map"] + tile_notes(cfg, sub)}
 
 
@@ -239,20 +270,11 @@ def tile_notes(cfg: dict, sub) -> list[str]:
 
 def title_lines(title: str, room_mm: float, pt: float) -> tuple[list[str], float, bool]:
     """5.5.0: the inset title in its room: as set, then up to 15% smaller, then on two lines, then shortened (said). -> (lines, pt, shortened)."""
-    import textmeasure as tm
     for size in (pt, round(pt * 0.92, 2), round(pt * 0.85, 2)):
         if tm.width_mm(title, size, weight=600) <= room_mm:
             return [title], size, False
     size = round(pt * 0.92, 2)
-    words, lines, cur = title.split(), [], ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if cur and tm.width_mm(trial, size, weight=600) > room_mm:
-            lines.append(cur)
-            cur = w
-        else:
-            cur = trial
-    lines.append(cur)
+    lines = tm.wrap(title, room_mm, size, weight=600)
     if len(lines) <= 2 and all(tm.width_mm(x, size, weight=600) <= room_mm for x in lines):
         return lines, size, False
     first = lines[0]
@@ -262,7 +284,7 @@ def title_lines(title: str, room_mm: float, pt: float) -> tuple[list[str], float
     return [first, rest.rstrip() + "…"], size, True
 
 
-LAST_NAME_RECT: dict = {"rect": None}       # where the last window name was put, for the labels drawn after it
+LAST_NAME_RECT: dict = {"rect": None, "lines": []}       # where the last window name was put and the outline's four lines, for the labels drawn after it
 
 
 def window_outline(frame, win: tuple, t: dict, title: str | None = None, label_pt: float = 7.0, avoid: list | None = None) -> str:
@@ -279,11 +301,10 @@ def window_outline(frame, win: tuple, t: dict, title: str | None = None, label_p
         x0, x1, y0, y1 = cx - 0.6, cx + 0.6, cy - 0.6, cy + 0.6
     box = f'x="{x0:.2f}" y="{y0:.2f}" width="{x1 - x0:.2f}" height="{y1 - y0:.2f}"'
     name = ""
-    LAST_NAME_RECT["rect"] = None
+    LAST_NAME_RECT.update(rect=None, lines=[lo.Rect(x0, y0, x1, y0), lo.Rect(x0, y1, x1, y1), lo.Rect(x0, y0, x0, y1), lo.Rect(x1, y0, x1, y1)])
     if title and str(title).strip() and str(title).strip() != "Detail":
         import layout as lo_
         import svg_draw as sd
-        import textmeasure as tm
         size = max(5.0, label_pt * 0.85)
         txt = str(title).strip()
         tw = tm.width_mm(txt, size, weight=600)

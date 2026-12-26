@@ -504,3 +504,26 @@ def hatch_pattern(pid: str, color: str, seed: int, spacing: float = 1.7) -> str:
     return (f'<pattern id="{pid}" patternUnits="userSpaceOnUse" width="{sd.num(w)}" height="{sd.num(w)}" patternTransform="rotate(45)">'
             f'<rect width="{sd.num(w)}" height="{sd.num(w)}" fill="{color}" fill-opacity="0.45"/>'
             f'<path d="{"".join(lines)}" stroke="{color}" stroke-width="0.24" fill="none" stroke-linecap="round"/></pattern>')
+
+
+def hatch_of(plan, l, fill: str, pid: str = "gm-sk") -> str | None:
+    """The pattern a pack's pen draws a data layer's fill as, None where the fill is plain."""
+    lc = (getattr(plan, "treatments", None) or {}).get("line_character") or {}
+    if lc.get("style") not in LINE_STYLES or lc.get("hatch_fills", True) is False or l.role == "context" or not str(fill).startswith("#"):
+        return None
+    if ((getattr(l, "spec", None) or {}).get("symbol") or {}).get("hatch") is False:      # 5.16.0: a solid fill asked for (a wharf's deck over water)
+        return None
+    seed = _seed(plan.spec["id"], fill)
+    if lc.get("style") == "ink":                             # 5.16.0: pen hatching, cross-hatched on the darker colours
+        return ink_hatch_pattern(pid, fill, seed, float(lc.get("hatch_spacing_mm") or 1.1), None if lc.get("crosshatch", True) else False)
+    return hatch_pattern(pid, fill, seed)
+
+
+def hatch_strength(pattern: str) -> float:
+    """How much of the ground a hatch covers with its colour, its wash and its strokes together: the strength of the plain fill it reads as."""
+    wash = float(re.search(r'fill-opacity="([0-9.]+)"', pattern)[1])
+    apart = float(re.search(r' width="([0-9.]+)"', pattern)[1]) / 6      # both hatches repeat after six strokes
+    free = 1.0 - wash
+    for w in re.findall(r'stroke-width="([0-9.]+)"', pattern):
+        free *= 1.0 - float(w) / apart
+    return 1.0 - free

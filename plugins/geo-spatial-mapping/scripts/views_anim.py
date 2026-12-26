@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import itertools
 import json
 import math
 import re
@@ -49,9 +50,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import video_text  # noqa: E402
 import geom as gk
 import limits  # noqa: E402
-from display import symbols  # noqa: E402
+import textmeasure as _tm  # noqa: E402
+from display import over, symbols  # noqa: E402
 
 SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
 OVERSIZE = 1.6               # a stop is rendered this much wider than its view, so the camera can pull back from it
@@ -250,10 +253,11 @@ def caption_room(b, view: dict, mw: float, mh: float, s: float) -> tuple:
     return (x0, y0, x1, y1 + grow) if where.startswith("top") else (x0, y0 - grow, x1, y1)
 
 
-CLEAR_ZOOM_MAX = 3.0         # 5.25.11: a view is zoomed out at most this far to clear the furniture...
-CLEAR_ZOOM_STEP = 1.04       # ...in steps of this factor...
-CLEAR_SHIFTS = (0.0, -0.12, 0.12, -0.24, 0.24)   # ...each tried at these shifts (share of the window's width, then height)
-CLEAR_OVERLAP = 0.015        # ...and the view's box may lie this share of its area under them
+CLEAR_ZOOM_MAX = 1.8         # 5.25.11: a view is zoomed out at most this far to clear the furniture...
+CLEAR_ZOOM_STEP = 0.05       # ...in steps of this much...
+CLEAR_SHIFTS = (0.0, -0.05, 0.05, -0.1, 0.1, -0.15, 0.15, -0.2, 0.2)   # ...each tried at these shifts (share of the window's width, then height)
+CLEAR_OVERLAP = 0.015        # ...and the view's box may lie this share of its area under them at no cost
+CLEAR_COST = (1.0, 1.5, 6.0)     # 5.29.0: what a stop pays for being drawn smaller, pushed off the middle (more) and covered (most)
 
 
 def caption_box_px(view: dict, mrect: list, s: float) -> list | None:
@@ -272,8 +276,9 @@ def caption_box_px(view: dict, mrect: list, s: float) -> list | None:
 
 
 def clear_window(own, view: dict, boxes: list, mrect: list, aspect: float, s: float):
-    """The window (display units, the frame's shape) that shows a view's own box whole and off the furniture and its caption, at the least
-    zoom-out and the smallest shift; None when none within CLEAR_ZOOM_MAX does."""
+    """The window (display units, the frame's shape) that shows a view's own box whole, as large, as near the middle and as clear of the
+    furniture and its caption as it goes. 5.29.0 (issue 28-60): the first window that cleared them was taken, so a state asked for by its own
+    box was drawn 17 degrees wide with a quarter of the frame's width of push to the right; each now has a price and the cheapest wins."""
     mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
     if mw <= 0 or mh <= 0:
         return None
@@ -281,28 +286,26 @@ def clear_window(own, view: dict, boxes: list, mrect: list, aspect: float, s: fl
     cb = caption_box_px(view, mrect, s)
     if cb is not None:
         obst.append(cb)
-    base = fit_aspect(own, aspect)
-    cx, cy, w0, h0 = _cwh(base)
-    z = 1.0
-    while z <= CLEAR_ZOOM_MAX + 1e-9:
+    cx, cy, w0, h0 = _cwh(fit_aspect(own, aspect))
+    best = None
+    for step in range(int(round((CLEAR_ZOOM_MAX - 1.0) / CLEAR_ZOOM_STEP)) + 1):
+        z = 1.0 + step * CLEAR_ZOOM_STEP
+        if best is not None and CLEAR_COST[0] * (z - 1.0) >= best[0]:
+            break
         w, h = w0 * z, h0 * z
-        for sx_ in CLEAR_SHIFTS:
-            for sy_ in CLEAR_SHIFTS:
-                wx0 = cx - w / 2 + sx_ * w
-                wy0 = cy - h / 2 + sy_ * h
-                win = (wx0, wy0, wx0 + w, wy0 + h)
-                if own[0] < win[0] or own[2] > win[2] or own[1] < win[1] or own[3] > win[3]:
-                    continue
-                px0 = mrect[0] + (own[0] - win[0]) / w * mw
-                px1 = mrect[0] + (own[2] - win[0]) / w * mw
-                py0 = mrect[1] + (win[3] - own[3]) / h * mh
-                py1 = mrect[1] + (win[3] - own[1]) / h * mh
-                area = max(1e-9, (px1 - px0) * (py1 - py0))
-                hit = sum(max(0.0, min(px1, b[2]) - max(px0, b[0])) * max(0.0, min(py1, b[3]) - max(py0, b[1])) for b in obst)
-                if hit <= CLEAR_OVERLAP * area:
-                    return win
-        z *= CLEAR_ZOOM_STEP
-    return None
+        for sx_, sy_ in itertools.product(CLEAR_SHIFTS, CLEAR_SHIFTS):
+            wx0, wy0 = cx - w / 2 + sx_ * w, cy - h / 2 + sy_ * h
+            win = (wx0, wy0, wx0 + w, wy0 + h)
+            if own[0] < win[0] or own[2] > win[2] or own[1] < win[1] or own[3] > win[3]:
+                continue
+            px0, px1 = mrect[0] + (own[0] - win[0]) / w * mw, mrect[0] + (own[2] - win[0]) / w * mw
+            py0, py1 = mrect[1] + (win[3] - own[3]) / h * mh, mrect[1] + (win[3] - own[1]) / h * mh
+            area = max(1e-9, (px1 - px0) * (py1 - py0))
+            hit = sum(max(0.0, min(px1, b[2]) - max(px0, b[0])) * max(0.0, min(py1, b[3]) - max(py0, b[1])) for b in obst) / area
+            cost = CLEAR_COST[0] * (z - 1.0) + CLEAR_COST[1] * math.hypot(sx_, sy_) + CLEAR_COST[2] * max(0.0, hit - CLEAR_OVERLAP)
+            if best is None or cost < best[0] - 1e-9:
+                best = (cost, win)
+    return best[1] if best else None
 
 
 FURNITURE_ROOM_MAX = 0.3      # 5.24.3: a stop is grown by at most this share of its width (or height) on a side the furniture takes
@@ -644,6 +647,11 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
             # the camera moves, so the cut drifted off the line it measures, and the box sat over the data on the video's sheet
             for k in ("scale_bar", "callouts", "detail", "marks", "figures", "section"):
                 els[k] = {**(els.get(k) or {}), "on": False}
+            els["title"] = {"halo": "plate", **(els.get("title") or {})}           # 5.29.0 (28-59): the stops bring every colour of the map under it
+            # 5.29.0 (74-20): one key stands over every stop, and an area too small to see at the first is large at the next: no note on a dot
+            for ly in spec.get("layers") or []:
+                if isinstance(ly, dict) and isinstance(ly.get("legend", {}), dict):
+                    ly["legend"] = {**(ly.get("legend") or {}), "small_points": False}
         else:
             for k in OFF:
                 els[k] = {**(els.get(k) or {}), "on": False}
@@ -723,7 +731,7 @@ KEPT_RENDER = "render.kept.json"
 
 
 def _render_key(spec_path: Path, view_ll, dpi, **kw) -> str:
-    """What a render is drawn from: the MapSpec's bytes, the files it names (size and time), the window and every option, and the plugin."""
+    """What a render is drawn from: the MapSpec's bytes, the files it names (size and time), the window and every option, and the plugin's code."""
     import hashlib
     h = hashlib.sha256()
     sp = Path(spec_path)
@@ -739,18 +747,8 @@ def _render_key(spec_path: Path, view_ll, dpi, **kw) -> str:
             if q.is_file():
                 st = q.stat()
                 h.update(f"{q}:{st.st_size}:{st.st_mtime_ns}".encode())
-    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "footer_mm": _KEYS.get("footer_mm"), "polar_cap": _KEYS.get("polar_cap"), "plugin": _plugin_version()}, sort_keys=True, default=str).encode())
+    h.update(json.dumps({"view": list(view_ll), "dpi": dpi, **kw, "footer_mm": _KEYS.get("footer_mm"), "polar_cap": _KEYS.get("polar_cap"), "code": gc.code_state()}, sort_keys=True, default=str).encode())
     return h.hexdigest()
-
-
-def _plugin_version() -> str:
-    """The plugin's version (VERSION in the source tree, the manifest in an edition), so a new release draws every stop again."""
-    root = gc.plugin_root()
-    for f in (root / "VERSION", root / ".claude-plugin" / "plugin.json"):
-        if f.is_file():
-            t = f.read_text(encoding="utf-8")
-            return t.strip() if f.name == "VERSION" else str((json.loads(t) or {}).get("version") or "")
-    return ""
 
 
 def _kept_render(spec_path: Path, out_dir: Path, view_ll, dpi, **kw) -> tuple:
@@ -817,122 +815,24 @@ def missing_credits(have: list[dict], others: list[list[dict]]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- 5.20.0: the names apart
-NAME_GROUPS = ("gm-names", "gm-labels")      # the place names and the data labels: drawn once a frame, at the print map's size
-
-
-def _in_names(el) -> bool:
-    p = el.getparent()
-    while p is not None:
-        if any(c.startswith(NAME_GROUPS) for c in (p.get("class") or "").split()):
-            return True
-        p = p.getparent()
-    return False
-
-
-def _name_units(root) -> list:
-    """The names of a sheet as elements: every <text> of the names and data labels, and 5.22.0 (run day 7, items 19 to 21; the open list's
-    outlined names) every name drawn as outlines in its script's face (a halo path and a glyph group carrying data-gm-at): HÀ NỘI stayed in
-    the map picture, grew with the zoom and was drawn huge."""
-    ns = "{http://www.w3.org/2000/svg}"
-    out = []
-    for el in root.iter(f"{ns}text", f"{ns}path", f"{ns}g"):
-        if not _in_names(el):
-            continue
-        if el.tag == f"{ns}g" and LINE_LABEL in (el.get("class") or "").split():
-            out.append(el)                                # 5.24.0: a name set along its line is one name (see line_name)
-        elif el.tag == f"{ns}text":
-            if not any(LINE_LABEL in (a.get("class") or "").split() for a in el.iterancestors()):
-                out.append(el)
-        elif el.get("data-gm-at") and not any(a.get("data-gm-at") for a in el.iterancestors()):
-            out.append(el)
-    return out
-
-
-LINE_LABEL = "gm-line-label"     # map_extras.line_label_markup: one group per name along a line, a halo and an ink <text> per letter
-
-
-def line_name(el) -> dict | None:
-    """5.24.0 (spec one-contract W6; audit PAR-12): a name set along its line (a road, a river: one <text> per letter, each turned to the
-    line) read as one name. The tour took every <text> of the names for a name of its own and placed them one at a time, so "Highway 10"
-    reached the video as "Highway", "1", "0", or as a few of its letters. -> {text, x, y (the name's middle, sheet mm), size, glyphs:
-    [(x, y, angle)], halo, ...}; the words are the letters in order, a space where the gap between two letters is a space wide."""
-    import re
-    ns = "{http://www.w3.org/2000/svg}"
-    num = lambda v, d=0.0: float(v) if v not in (None, "") else d     # noqa: E731
-    glyphs, halo, size, weight = [], 0.0, 3.5, 500
-    for t in el.iter(f"{ns}text"):
-        ch = "".join(t.itertext())
-        if t.get("stroke"):                               # the halo's copy of the letter
-            halo = max(halo, num(t.get("stroke-width")))
-            continue
-        if not ch.strip():
-            continue
-        rot = re.search(r"rotate\(\s*(-?[0-9.]+)", t.get("transform") or "")
-        size = num(t.get("font-size"), size)
-        weight = int(num(t.get("font-weight"), weight))
-        glyphs.append((ch, num(t.get("x")), num(t.get("y")) - size * 0.35, float(rot.group(1)) if rot else 0.0))
-    if not glyphs:
-        return None
-    import textmeasure as tm
-    pt = size * 72.0 / 25.4
-
-    def wide(ch: str) -> float:
-        try:
-            return float(tm.width_mm(ch, pt, 500))
-        except Exception:  # noqa: BLE001 - a letter the face cannot measure: an average one
-            return 0.55 * size
-    words = glyphs[0][0]
-    for (c0, x0, y0, _a0), (c1, x1, y1, _a1) in zip(glyphs, glyphs[1:]):
-        # the print map steps a space 0.28 of the size along the line and draws no letter for it: a gap half of that wider than the two
-        # letters' own halves is a space
-        words += (" " if math.hypot(x1 - x0, y1 - y0) > (wide(c0) + wide(c1)) / 2 + 0.14 * size else "") + c1
-    cx = sum(g[1] for g in glyphs) / len(glyphs)
-    cy = sum(g[2] for g in glyphs) / len(glyphs)
-    return {"text": words, "x": cx, "y": cy, "size": size, "anchor": "middle", "weight": weight, "tracking": 0.0, "rotate": 0.0, "halo": halo,
-            "glyphs": [(g[1], g[2], g[3]) for g in glyphs]}
-
-
 def split_names(svg_text: str) -> tuple[str, str, list[dict]]:
     """5.20.0 (run day 1, item 2; run day 2, item 4): a render's SVG as (the map without its names, the names alone on a see-through page,
     the names [{text, x, y (sheet mm), size (mm), anchor, weight, rotate, tracking, halo (mm)}]). Every <text> of the names and the data
     labels is one name with its halo passes; what is not a <text> (a name outlined in its script's face, a place's dot) stays in the map."""
-    import re
     from lxml import etree
     import map_preview as pv
+    from display import drawn
     ns = "{http://www.w3.org/2000/svg}"
-    num = lambda v, d=0.0: float(v) if v not in (None, "") else d     # noqa: E731
     root = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
-    texts = _name_units(root)
-    names: dict = {}
-    for el in texts:
-        at = (el.get("data-gm-at") or "").split()
-        if LINE_LABEL in (el.get("class") or "").split():
-            ln = line_name(el)
-            if ln:
-                names[("line", round(ln["x"], 3), round(ln["y"], 3), ln["text"])] = ln
-            continue
-        if len(at) == 6:          # 5.22.0: an outlined name (script_text.svg_label): its words, place and size are on the element
-            s = (el.get("aria-label") or el.get("data-gm-text") or "").strip()
-            key = (at[0], at[1], s, el.get("transform"))
-            info = {"x": num(at[0]), "y": num(at[1]), "size": num(at[2], 3.5), "w_mm": num(at[3]), "anchor": at[4], "weight": int(num(at[5], 400)),
-                    "tracking": 0.0}
-        else:
-            s = "".join(el.itertext()).strip()
-            key = (el.get("x"), el.get("y"), s, el.get("transform"))
-            info = {"x": num(el.get("x")), "y": num(el.get("y")), "size": num(el.get("font-size"), 3.5), "anchor": el.get("text-anchor") or "start",
-                    "weight": int(num(el.get("font-weight"), 400)), "tracking": num(el.get("letter-spacing"))}
-        if not s:
-            continue
-        rot = re.search(r"rotate\(\s*(-?[0-9.]+)", el.get("transform") or "")
-        n = names.setdefault(key, {"text": s, **info, "rotate": float(rot.group(1)) if rot else 0.0, "halo": 0.0})
-        n["halo"] = max(n["halo"], num(el.get("stroke-width")) if el.get("stroke") else 0.0)
+    texts = drawn.name_units(root, insets=False)
+    names = drawn.names(texts)
     keep = set()
     for el in texts:
         keep.add(el)
         keep.update(el.iterancestors())
         keep.update(el.iterdescendants())         # an outlined name's <title> and glyph path go with it
     base = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
-    for el in _name_units(base):
+    for el in drawn.name_units(base, insets=False):
         el.getparent().remove(el)
     # the names alone: everything that is neither a name, a group holding one, nor the defs and styles (fonts, clips) is taken out
     for el in list(root.iter()):
@@ -943,7 +843,21 @@ def split_names(svg_text: str) -> tuple[str, str, list[dict]]:
         p = el.getparent()
         if p is not None and (p is root or p in keep):
             p.remove(el)
-    return etree.tostring(base, encoding="unicode"), etree.tostring(root, encoding="unicode"), list(names.values())
+    return etree.tostring(base, encoding="unicode"), etree.tostring(root, encoding="unicode"), names
+
+
+def whole_names(names: list[dict]) -> list[list[int]]:
+    """The positions of `names` that make up one name: a name on two lines is drawn whole or not at all (a tour of the Balkans lost the
+    first line of СЕВЕРНА МАКЕДОНИЈА to a town beside it, and named another country)."""
+    out: list[list[int]] = []
+    for i, n in enumerate(names):
+        last = names[out[-1][-1]] if out else {}
+        same = n.get("whole") and last.get("whole") == n["whole"] and abs(last["x"] - n["x"]) < n["size"] and 0 < n["y"] - last["y"] < 2 * n["size"]
+        if same:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
 
 
 def draw_apart(svg_path: Path, dpi: float) -> dict:
@@ -1006,8 +920,9 @@ def draw_apart(svg_path: Path, dpi: float) -> dict:
                 best, bd = i, d
         if best >= 0 and bd <= 0.6 * k:
             owner[j] = box_of[best]
-    for i, n in enumerate(names):
-        js = np.where(owner == i)[0]
+    for lines in whole_names(names):
+        i, n = lines[0], names[lines[0]]
+        js = np.where(np.isin(owner, lines))[0]
         if not len(js):
             continue
         tx0, ty0 = min(objs[j - 1][1].start for j in js), min(objs[j - 1][0].start for j in js)
@@ -1017,7 +932,7 @@ def draw_apart(svg_path: Path, dpi: float) -> dict:
         a_ = np.asarray(im.getchannel("A")) * m
         im.putalpha(Image.fromarray(a_.astype("uint8")))
         # the name is pinned by its anchor (the point the label engine set it from, beside its place's dot), its picture kept at its offset
-        out["labels"].append({"text": n["text"], "image": im, "ax": n["x"] * k, "ay": n["y"] * k, "ox": tx0 - n["x"] * k, "oy": ty0 - n["y"] * k})
+        out["labels"].append({"text": n.get("whole") or n["text"], "image": im, "ax": n["x"] * k, "ay": n["y"] * k, "ox": tx0 - n["x"] * k, "oy": ty0 - n["y"] * k})
     return out
 
 
@@ -1175,16 +1090,29 @@ def sources_for(recs: list[dict], win: tuple) -> list[tuple[int, float]]:
     if not hold:
         widest = max(range(len(recs)), key=lambda i: recs[i]["visible"][2] - recs[i]["visible"][0])
         return [(widest, 1.0)]
-    fine = hold[0]
-    fw = recs[fine]["visible"][2] - recs[fine]["visible"][0]
-    share = (win[2] - win[0]) / fw
-    if share <= FADE_FROM or len(hold) == 1 or (recs[hold[1]].get("nominal") and _nominal(recs[hold[1]]) / (win[2] - win[0]) > FADE_MAG_MAX):
+    ww = win[2] - win[0]
+    # 5.29.0 (38-37): of the renders that hold it, the pair whose marks are just under and just over their print size; the finest alone drew a railway at
+    # 0.6 of its width until the window left it, so its lines turned thin and broke up in every move
+    k = max((n for n, i in enumerate(hold) if recs[i].get("nominal") and _nominal(recs[i]) <= ww), default=0)
+    fine = hold[k]
+    if k + 1 >= len(hold):
         return [(fine, 1.0)]
-    u = ease((share - FADE_FROM) / (1.0 - FADE_FROM))
-    return [(fine, 1.0 - u), (hold[1], u)]
+    nxt = hold[k + 1]
+    nf, nc = _nominal(recs[fine]), _nominal(recs[nxt])
+    if recs[nxt].get("nominal") and nc / ww > FADE_MAG_MAX:
+        return [(fine, 1.0)]
+    share = ww / (recs[fine]["visible"][2] - recs[fine]["visible"][0])
+    u = ease(min(1.0, max(0.0, (share - FADE_FROM) / (1.0 - FADE_FROM))))
+    if recs[fine].get("nominal") and recs[nxt].get("nominal") and nf < ww < nc:
+        at, a0 = math.log(ww / nf) / math.log(nc / nf), min(FADE_AT[1], max(FADE_AT[0], 1.0 - math.log(MAG_MAX) / math.log(nc / nf)))
+        u = max(u, ease(min(1.0, max(0.0, (at - a0) / FADE_OVER))))
+    return [(fine, 1.0 - u), (nxt, u)] if 0.0 < u < 1.0 else [(nxt if u else fine, 1.0)]
 
 
 MAG_MAX = 1.3                # 5.22.0: a frame is drawn from a render whose marks are at most this many times the print map's size
+MAG_AIM = limits.get("tour_render_zoom_aim")   # a render added for a move is planned to this, so its drawn sheet, a few pixels off the plan, stays within MAG_MAX
+FADE_AT = (0.35, 0.5)        # between two renders the picture starts to pass from one to the other this far along their scales: as soon as the coarser one's
+FADE_OVER = limits.get("tour_fade_share")   # marks are near enough to their print size, at the middle at the latest, and over this part of the way
 FADE_MAG_MAX = 2.0           # a coarser render is faded in only while its marks are at most this many times the print size
 RES_MIN = 0.72               # a frame is drawn from a render with at least this many of its pixels to one of the video's
 LADDER_MAX = 16              # at most this many renders are added between stops for a tour
@@ -1199,14 +1127,14 @@ def _nominal(rec: dict) -> float:
 
 
 def frame_ok(metas: list[dict], win: tuple, mw: float) -> bool:
-    """Whether some render holds `win` with its marks at most MAG_MAX times their print size and at least RES_MIN of its pixels to one of
+    """Whether some render holds `win` with its marks within MAG_MAX of their print size, larger or smaller, and at least RES_MIN of its pixels to one of
     the video's: [{visible, nominal, ppu (render pixels per display unit)}]."""
     ww = win[2] - win[0]
     hold = [m for m in metas if contains(m["visible"], win)]
     if not hold:
         return False
-    m = min(hold, key=_nominal)
-    return _nominal(m) / ww <= MAG_MAX and (m.get("ppu") is None or m["ppu"] * ww / mw >= RES_MIN)
+    m = min(hold, key=lambda m: abs(math.log(_nominal(m) / ww)))
+    return 1.0 / MAG_MAX - 1e-9 <= _nominal(m) / ww <= MAG_MAX + 1e-9 and (m.get("ppu") is None or m["ppu"] * ww / mw >= RES_MIN)
 
 
 def plan_ladder(wins: list[tuple], metas: list[dict], aspect: float, mw: float, cap: int = LADDER_MAX) -> tuple[list[dict], int]:
@@ -1228,13 +1156,15 @@ def plan_ladder(wins: list[tuple], metas: list[dict], aspect: float, mw: float, 
             poor += 1
             i += 1
             continue
-        ww = w[2] - w[0]
-        box = fit_aspect(_grown(w, OVERSIZE), aspect)
+        # its own scale lies as far along the move as window i allows, so one render serves the windows before it and after it
+        w0, nxt = w[2] - w[0], next((x for x in wins[i + 1:] if abs((x[2] - x[0]) / (w[2] - w[0]) - 1.0) > limits.get("tour_same_scale_max")), w)
+        ww = w0 * (MAG_AIM if nxt[2] - nxt[0] > w0 * 1.01 else 1.0 / MAG_AIM if nxt[2] - nxt[0] < w0 / 1.01 else 1.0)
+        box = fit_aspect(_grown(w, max(1.02, OVERSIZE * ww / w0)), aspect)
         j = i + 1
         while j < len(wins):
             cand = fit_aspect(_union([box, _grown(wins[j], 1.02)]), aspect)
             wj = wins[j][2] - wins[j][0]
-            if cand[2] - cand[0] > LADDER_MAX_K * ww or ww / wj > MAG_MAX:
+            if cand[2] - cand[0] > LADDER_MAX_K * ww or not 1.0 / MAG_MAX - 1e-9 <= ww / wj <= MAG_MAX + 1e-9:
                 break
             box = cand
             j += 1
@@ -1330,7 +1260,6 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     first = render(spec_path, v0["bbox"], work / "overlay", 96.0, furniture=True, template=template, brand=brand, crs=pinned, display_bbox=v0.get("disp"))
     # 5.25.15 (run 22, item 66): the stops' names (GeoNames) brought a third credit line after the map was filmed; the frame of the redrawn
     # sheet was shorter than the map under it, which ran over the credits. The footer keeps a line for them from the start
-    import textmeasure as _tm
     need_ = float(((first.get("report") or {}).get("footer") or {}).get("need_mm") or 0.0)
     _KEYS["footer_mm"] = round(need_ + FOOTER_SPARE_LINES * _tm.line_height_mm(FOOTER_NOTE_PT), 2) if need_ else None
     tpl_w_px = Image.open(first["png"]).size[0]
@@ -1377,11 +1306,27 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # 5.24.3 (run day 12, i035.82): and clear of the legend, the locator and the north arrow, which sat over the cells of zoomed stops
     # 5.25.11 (run 18, items 52 issue 27, 53 issue 15): a view is framed at the least zoom-out (and a small shift) that keeps its own box off
     # the furniture and the caption; growing the box by every side's furniture first made France a quarter of a 16:9 frame
-    views_disp = [clear_window(view_box(v, crs), v, furn_boxes, mrect, aspect, W / 1920)
-                  or fit_aspect(furniture_room(caption_room(view_box(v, crs), v, mw, mh, W / 1920), furn_boxes, mrect), aspect)
-                  for v in doc["views"]]
-    views_disp, notes_cut = tall_cut(views_disp, [view_box(v, crs) for v in doc["views"]], doc["views"], aspect)
     views_own = [view_box(v, crs) for v in doc["views"]]
+
+    def stop_windows(boxes: list) -> tuple[list, list]:
+        wins = [clear_window(own, v, boxes, mrect, aspect, W / 1920)
+                or fit_aspect(furniture_room(caption_room(own, v, mw, mh, W / 1920), boxes, mrect), aspect) for own, v in zip(views_own, doc["views"], strict=True)]
+        return tall_cut(wins, views_own, doc["views"], aspect)
+    views_disp, notes_cut = stop_windows(furn_boxes)
+    # 5.29.0 (first pass 2-35, 2-36): the chart took the bottom left corner over the scale bar and the key, and the stops were framed clear of the
+    # title and the key and not of it: it is placed first, where the stops show least of what the map is about, and the stops then clear it too
+    about_ = over.shapes(plan0, crs)
+    panel, panel_font, panel_avoid = None, None, []
+    if chart:
+        import flythrough as _fl
+        import heat_anim as _ha
+        panel = chart_panel(chart)
+        panel_font = str(_fl.face_ttf(getattr(plan0, "style", None), "body", 600))
+        s_c = W / 1920
+        panel_avoid = [list(r) for r in furn_boxes] + [[mrect[0], mrect[3] - 72 * s_c, mrect[0] + mw * 0.32 + 80 * s_c, mrect[3]]]
+        panel["_busy"] = over.ground(about_, [views_disp[i] for i, v in enumerate(doc["views"]) if v["stop"]], mrect, (W, H))
+        panel_rect = [float(v) for v in _ha.paint_chart(Image.new("RGB", (W, H)), 0.0, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect, current=-1)[1]]
+        views_disp, notes_cut = stop_windows(furn_boxes + [panel_rect])
     # 2. the renders the camera crops from: each stop OVERSIZE wider, and one wide picture of every view. 5.22.0 (run days 4 to 7, tour
     # frames): each on the template's sheet scaled to its window (so a stop's view has the print map's own millimetres: marks at the print
     # size, never 1.6 times it), framed on its window in the display CRS (run day 4, item 12: a lon/lat box of a skewed Equal Earth window
@@ -1501,17 +1446,11 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     fa[max(0, mh - int(72 * s_)):, :min(mw, int(mw * 0.32 + 80 * s_))] = True       # the scale bar's corner (_scale_bar), drawn each frame
     for r in keep_clear:
         fa[max(0, int(r[1] - my0)):max(0, int(math.ceil(r[3] - my0))), max(0, int(r[0] - mx0)):max(0, int(math.ceil(r[2] - mx0)))] = True
-    panel, panel_font, panel_avoid = None, None, []
     if chart:
         # 5.24.0 (audit PAR-13): the chart is the videos' one chart panel, placed once for the whole run, inside the map frame and clear of
         # the furniture and the scale bar's corner; the names and the captions keep clear of it as of any other element
-        import flythrough as _fl
-        import heat_anim as _ha
-        panel = chart_panel(chart)
-        panel_font = str(_fl.face_ttf(style0, "body", 600))
-        panel_avoid = [list(r) for r in keep_clear] + [[mrect[0], mrect[3] - 72 * s_, mrect[0] + mw * 0.32 + 80 * s_, mrect[3]]]
-        prect = _ha.paint_chart(Image.new("RGB", (W, H)), 0.0, panel, tokens, font_path=panel_font, avoid=panel_avoid, frame=mrect, current=-1)[1]
-        keep_clear = keep_clear + [[float(v) for v in prect]]
+        prect = panel_rect
+        keep_clear = keep_clear + [prect]
         fa[max(0, int(prect[1] - my0)):max(0, int(math.ceil(prect[3] - my0))), max(0, int(prect[0] - mx0)):max(0, int(math.ceil(prect[2] - mx0)))] = True
     table = blocked_table(fa)
     sprites = [name_sprites(r, (dpi_out / r["dpi"]) * kx) for r in recs]
@@ -1547,7 +1486,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                                                           [(d["box"][0] + mx0, d["box"][1] + my0, d["box"][2] + mx0, d["box"][3] + my0) for d in drawn_c],
                                                           lambda b: _box_hits(table, (b[0] - mx0, b[1] - my0, b[2] - mx0, b[3] - my0)),
                                                           subject=subject_boxes(subj_pts, win_c, [mx0, my0, mx0 + mw, my0 + mh], W / 1920) + said_boxes,
-                                                          stay=stay, keep_off=[veil_key_box(mrect, W, font_r, furn_boxes, veil_words(veil_grey))])
+                                                          stay=stay, keep_off=[veil_key_box(mrect, W, font_r, furn_boxes, veil_words(veil_grey))],
+                                                          ground=over.ground(about_, [win_c], mrect, (W, H)))
         stay = c["where"]
     t_f = _time.time()
     # 3. the frames, piped to ffmpeg as raw pictures (5.20.0, run day 2, item 4: a 40 s tour took 8 min 47 s writing and reading a PNG a frame);
@@ -1627,8 +1567,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                 named[d_["text"]] = named.get(d_["text"], 0) + 1
                 if cap is not None:
                     cap.setdefault("_shown", set()).add(d_["text"])
-            frame = sheet_b.convert("RGB").copy()
-            frame.paste(pic, (mx0, my0))
+            frame = under_map(sheet_b, pic, (mx0, my0), mrect)
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay)
             _locator_box(frame, inset, win, crs, first["dpi"] / 25.4 * kx, first["dpi"] / 25.4 * ky, tokens)
             _u = _frame_units(crs, win, units) if units_by_frame else units
@@ -1785,6 +1724,22 @@ def furniture_overlay(first: dict, size: tuple):
     return Image.open(io.BytesIO(png)).convert("RGBA").resize(size, Image.Resampling.LANCZOS)
 
 
+def under_map(sheet, pic, at: tuple, rect: list):
+    """The sheet with one frame of the moving map on it. A map's edge falls between two pixels, so the frame is a pixel short of it on a side,
+    where the still map under it stayed in view (half a hospital's dot stood on the lower edge of every stop): the last row and column of the
+    frame are drawn on to the edge."""
+    out = sheet.convert("RGB").copy()
+    x1, y1 = at[0] + pic.width, at[1] + pic.height
+    right, low = max(0, math.ceil(rect[2]) - x1), max(0, math.ceil(rect[3]) - y1)
+    left, top = max(0, at[0] - math.floor(rect[0])), max(0, at[1] - math.floor(rect[1]))
+    pic = pic.convert("RGB")
+    if left or top or right or low:
+        w, h = pic.size
+        out.paste(pic.resize((w + left + right, h + top + low), box=(0, 0, w, h), resample=0), (at[0] - left, at[1] - top))
+    out.paste(pic, at)
+    return out
+
+
 def callout_pins(plan) -> list[dict]:
     """5.15.0 (R10): the print map's callouts as pins the camera carries: [{x, y (map CRS), figure, text}]; one that cannot be found is left out."""
     import map_extras as mex
@@ -1821,13 +1776,13 @@ def pin_px(pin: dict, win: tuple, mrect: list, mwh: tuple) -> tuple[float, float
 
 def _pins(frame, pins: list[dict], win: tuple, seg: dict, t: float, mrect: list, mwh: tuple, tk: dict, font, font_r) -> None:
     """The callouts on this frame: a dot at the anchor and a chip with the figure and the words, beside it, while the camera holds."""
-    from PIL import Image, ImageDraw
+    from PIL import Image
     a = pin_alpha(seg, t)
     if a <= 0:
         return
     s = frame.size[0] / 1920
     layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
+    d = video_text.pen(layer)
     fb, fr = font(int(26 * s)), font_r(int(20 * s))
     for p in pins:
         xy = pin_px(p, win, mrect, mwh)
@@ -1839,7 +1794,7 @@ def _pins(frame, pins: list[dict], win: tuple, seg: dict, t: float, mrect: list,
         d.ellipse([x - r, y - r, x + r, y + r], fill=_hex(tk["label"], int(255 * a)))
         maxw = (mrect[2] - mrect[0]) * 0.3
         lines, cur = [], ""
-        for wd in p["text"].split():                     # the words in two lines at most, the chip a third of the map wide at most
+        for wd in _tm.words(p["text"]):                     # the words in two lines at most, the chip a third of the map wide at most
             nxt = (cur + " " + wd).strip()
             if d.textlength(nxt, font=fr) > maxw and cur:
                 lines.append(cur)
@@ -1902,7 +1857,6 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     """C3: the locator keeps its one extent; the camera's window is a box that moves over it."""
     if not inset.get("frame") or not inset.get("rect_mm"):
         return
-    from PIL import ImageDraw
     import layout as lo
     fr = inset["frame"]
     f = lo.Frame(lo.Rect(*fr["rect_mm"]), fr["scale"], fr["cx"], fr["cy"], lo.Rect(*fr["inner_mm"]))
@@ -1921,7 +1875,7 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     bx = [min(p_[0] for p_ in pts), min(p_[1] for p_ in pts), max(p_[0] for p_ in pts), max(p_[1] for p_ in pts)]
     if (bx[2] - bx[0]) * (bx[3] - bx[1]) >= LOCATOR_ALL_IN_VIEW * max(1e-9, (r[2] - r[0]) * (r[3] - r[1])):
         return
-    d = ImageDraw.Draw(frame)
+    d = video_text.pen(frame)
     xs_, ys_ = [p[0] for p in poly], [p[1] for p in poly]
     # 5.25.14 (run 21, item 61): a street-level view on a province's locator was a 3 px sliver the graders could not find; the box keeps
     # LOCATOR_MIN_BOX_PX a side round its centre
@@ -1932,7 +1886,7 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
     d.rectangle(box, outline=_hex(t["status"]["danger"]), width=max(2, int(frame.size[0] / 640)))
     # 5.25.6 (run 13 item 37): the locator showed two boxes and nothing said which was which; the camera's box is named
     try:
-        f_ = _font(500)(max(10, int(14 * frame.size[0] / 1920)))
+        f_ = _font(500)(_note_px(frame.size[0]))
     except Exception:  # noqa: BLE001
         f_ = None
     if f_ is not None:
@@ -1942,14 +1896,16 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
         # over "LUSAKA"); it takes the side, right, below, left or above, inside the locator, where the picture is plainest
         cands = [(box[2] + 4, box[1]), (box[0], box[3] + 3), (box[0] - 4 - tw, box[1]), (box[0], box[1] - 3 - th)]
         inside = [(x, y) for x, y in cands if ix0 <= x and x + tw <= ix1 and iy0 <= y and y + th <= iy1] or \
-                 [(x, y) for x, y in cands if 0 <= x and x + tw <= frame.size[0] - 4] or cands[:1]
+                 [(min(max(x, ix0 + 3), ix1 - 3 - tw), min(max(y, iy0 + 3), iy1 - 3 - th)) for x, y in cands]          # never over the locator's own edge
+        if tw + 6 > ix1 - ix0:
+            return
 
         def _ink(xy):
             import numpy as np
             a = np.asarray(frame.crop((int(xy[0]), int(xy[1]), int(xy[0] + tw), int(xy[1] + th))).convert("L"), dtype=float)
             return float(a.std()) if a.size else 1e9
         at = min(inside, key=_ink)
-        d.text(at, "In view", font=f_, anchor="lt", fill=_hex(t["status"]["danger"]),
+        d.text(at, "In view", font=f_, anchor="lt", fill=_hex(t["label"]),
                stroke_width=max(1, int(frame.size[0] / 960)), stroke_fill=_hex(t.get("label_halo") or t["background"]))
 
 
@@ -1995,9 +1951,8 @@ VEIL_SWATCH_PX = 30      # the swatch before the note, at 1920 px
 
 def _veil_key(frame, mrect: list, t: dict, font, avoid: list | None = None, swatch: tuple | None = None, words: str = "") -> None:
     """The ground outside a stop said in words, above the scale bar, beside a swatch of it, so it is not read as data."""
-    from PIL import ImageDraw
     s, words = _note_px(frame.size[0]) / 17, words or veil_words(False)
-    d = ImageDraw.Draw(frame)
+    d = video_text.pen(frame)
     bx = veil_key_box(mrect, frame.size[0], font, avoid, words)
     x0, base = bx[0] + 6 * s, bx[3] - 6 * s
     try:                                               # the swatch: the land as the veil leaves it
@@ -2084,7 +2039,6 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
                frame_mm: float | None = None, keep: float | None = None, style: str = "alternating") -> None:
     """A scale bar for this frame's window, in the lower left of the map (drawn each frame, never twice): the print map's bar
     (scale_bar_model) in the print map's manner, filled and open segments with haloed labels and no box behind them."""
-    from PIL import ImageDraw
     import scalebar as sb
     bar = scale_bar_model(win, crs, frame_mm or 250.0, units, keep=keep)
     if not bar or not bar.get("ticks"):
@@ -2095,7 +2049,7 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
     x0, y1 = mrect[0] + 26 * s, mrect[3] - 26 * s
     if after and after[0] < x0 + px + 50 * s and after[2] > x0 - 6 * s and after[1] < y1 + 6 * s and after[3] > y1 - 40 * s:
         x0 = after[2] + 16 * s                 # 5.21.5 (run days 4 to 7 TODO): the bar hid the logo in the same corner; it starts after it
-    d = ImageDraw.Draw(frame)
+    d = video_text.pen(frame)
     ink = _hex(t["label"])
     paper = _hex(t["background"])
     halo = _hex(t.get("label_halo") or t["background"])
@@ -2120,23 +2074,16 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
 
 CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right")
 FOCUS_VEIL = 0.38            # 5.23.3 (run day 9, item 27): how far the land outside a stop's own box recedes while the camera rests on it
-FOCUS_MIN_GROWTH = 1.3       # ... when fitting the box to the video's shape grew it by this much or more (a tall state on a 16:9 frame)
 
 
 def focus_veil_alpha(views: list, own: list, disp: list, seg: dict, t: float) -> float:
-    """5.23.3 (run day 9, item 27; graders LAYOUT-3): the first view of Western Australia, fitted to 16:9, framed half the Northern Territory
-    and South Australia as well, and nothing said which was the stop. While the camera rests on a stop whose own box had to grow by
-    FOCUS_MIN_GROWTH or more, the rest of the frame recedes under a veil of the page colour; `focus: false` on a
-    view keeps the frame as drawn. -> the veil's strength now (0 to FOCUS_VEIL)."""
+    """What lies outside a stop recedes under a veil of the page colour while the camera rests there, on a view that says what it is about
+    (`about: {region: [Utah]}`) or asks for it (`focus: true`). 5.29.0 (issue 67-27): it also came by itself where the video's shape widened a
+    stop's box by a third, so three stops of a tour greyed their neighbours and two did not. -> the veil's strength now (0 to FOCUS_VEIL)."""
     if seg.get("kind") != "hold":
         return 0.0
-    i = seg["a"]
-    v = views[i] if i < len(views) else {}
-    if v.get("focus") is False:
-        return 0.0
-    a, b = own[i], disp[i]
-    grow = ((b[2] - b[0]) * (b[3] - b[1])) / max(1e-12, (a[2] - a[0]) * (a[3] - a[1]))
-    if grow < FOCUS_MIN_GROWTH and v.get("focus") is not True and not v.get("about"):
+    v = views[seg["a"]] if seg["a"] < len(views) else {}
+    if v.get("focus") is False or not (v.get("focus") is True or v.get("about")):
         return 0.0
     return FOCUS_VEIL                                 # whole for the hold, so its frames stay one picture (held frames are reused)
 
@@ -2166,6 +2113,8 @@ def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None 
     if not shapes:
         return []
     arr = shapely.bounds(np.asarray(shapes, dtype=object))
+    seen = drawn_bounds(plan, crs)                     # every layer a viewer sees fills the frame, not the areas alone: the lines, the boroughs
+    seen = arr if seen is None else np.vstack([arr, seen])
     out: list[dict] = []
     for j, (w, v) in enumerate(zip(windows, views)):
         if not v.get("stop", True):
@@ -2175,7 +2124,7 @@ def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None 
             fb = fit_aspect(owns[j], aspect)
             z2 = max(1.0, ((w[2] - w[0]) * (w[3] - w[1])) / max(1e-12, (fb[2] - fb[0]) * (fb[3] - fb[1])))
         wb = _box(*w)
-        sel = arr[(arr[:, 2] > w[0]) & (arr[:, 0] < w[2]) & (arr[:, 3] > w[1]) & (arr[:, 1] < w[3])]
+        sel = seen[(seen[:, 2] > w[0]) & (seen[:, 0] < w[2]) & (seen[:, 3] > w[1]) & (seen[:, 1] < w[3])]
         if not len(sel):
             continue
         d = _box(sel[:, 0].min(), sel[:, 1].min(), sel[:, 2].max(), sel[:, 3].max()).intersection(wb)
@@ -2229,6 +2178,19 @@ def about_opening(plan, crs, about: dict, vid: str):
         raise ViewsError(f"view '{vid}' is about {said}, and no area of the map " + (f"has a column {', '.join(gone)} (it has {', '.join(sorted(columns)[:12])})"
                                                                                      if gone else "holds that value"))
     return shapely.union_all(held)
+
+
+def drawn_bounds(plan, crs):
+    """The boxes of every feature of the map's own vector layers, in the display CRS; None when there are none."""
+    import numpy as np
+    out = []
+    for l in getattr(plan, "layers", []) or []:
+        g = getattr(l, "gdf", None)
+        if g is None or not len(g) or getattr(l, "context_kind", None) or getattr(l, "role", None) == "context" or (getattr(l, "spec", None) or {}).get("visible") is False:
+            continue
+        b = (gk.project(g, crs) if g.crs is not None and str(g.crs) != str(crs) else g).geometry.bounds.to_numpy()
+        out.append(b[np.isfinite(b).all(axis=1)])
+    return np.vstack(out) if out else None
 
 
 def focus_shapes(plan, crs) -> list:
@@ -2309,7 +2271,7 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
     5.25.11 (run 18, issues 52-23, 53-16, 52-28): with `opening` (the stop's areas, stop_opening) the veil follows those areas, not a box that
     tinted half of each neighbour, their outline is drawn, and the grey is lifted toward the page colour so faded dark areas stop pulling
     the eye."""
-    from PIL import Image, ImageDraw, ImageFilter
+    from PIL import Image, ImageFilter
     w, h = pic.size
     sx, sy = w / max(1e-12, win[2] - win[0]), h / max(1e-12, win[3] - win[1])
     if opening is not None and not opening.is_empty:
@@ -2318,7 +2280,7 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
         def px(ring):
             return [((x - win[0]) * sx, (win[3] - y) * sy) for x, y in ring.coords]
         mask = Image.new("L", (w, h), int(255 * alpha))
-        dm = ImageDraw.Draw(mask)
+        dm = video_text.pen(mask)
         polys = [p for p in shapely.get_parts(opening) if p.geom_type == "Polygon"]
         blur = max(1.0, w / 960)
         # 5.25.11 (run 18, item 53 tour): the opening is grown by the blur before it is softened; a footprint 2 or 3 px across lost its
@@ -2337,7 +2299,7 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
             _veil_sample(faded, mask, bg.getpixel((0, 0)), sample)
         else:
             out = Image.composite(bg, base, mask)
-        d = ImageDraw.Draw(out)
+        d = video_text.pen(out)
         ink = _hex(t["label"])[:3]
         lw = max(1, int(round(FOCUS_EDGE_PX * w / 1920)))
         for p in polys:
@@ -2348,7 +2310,7 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
         return out
     box = [(own[0] - win[0]) * sx, (win[3] - own[3]) * sy, (own[2] - win[0]) * sx, (win[3] - own[1]) * sy]
     mask = Image.new("L", (w, h), int(255 * alpha))
-    ImageDraw.Draw(mask).rectangle(box, fill=0)
+    video_text.pen(mask).rectangle(box, fill=0)
     # 5.25.2 (run 15, item 44.24): a wide feather, so the veil reads as a vignette round the stop; its edge at a 7 px blur read to graders as a
     # rectangular data seam in the relief ("a square patch in the shaded relief")
     r = max(2, w // 24)
@@ -2357,9 +2319,9 @@ def _focus_veil(pic, own: tuple, win: tuple, t: dict, alpha: float, grey: bool =
     cx_, cy_ = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     ex, ey = (box[2] - box[0]) / 2 * 1.3, (box[3] - box[1]) / 2 * 1.3
     mask = Image.new("L", (w, h), int(255 * alpha))
-    ImageDraw.Draw(mask).ellipse([cx_ - ex, cy_ - ey, cx_ + ex, cy_ + ey], fill=0)
+    video_text.pen(mask).ellipse([cx_ - ex, cy_ - ey, cx_ + ex, cy_ + ey], fill=0)
     mask = mask.filter(ImageFilter.GaussianBlur(r * 1.5))
-    ImageDraw.Draw(mask).rectangle(box, fill=0)        # the stop's own box is untouched; the feather runs across the oval's rim
+    video_text.pen(mask).rectangle(box, fill=0)        # the stop's own box is untouched; the feather runs across the oval's rim
     veil = Image.new("RGB", (w, h), (_hex(t["background"])[:3] if t.get("background") else (255, 255, 255)))
     if grey:
         base = pic.convert("RGB")
@@ -2380,12 +2342,12 @@ def _mid_map(b: tuple, mrect: list) -> bool:
 def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: str = "bottom") -> dict:
     """The caption's lines and box (video pixels) for a place on the map: bottom (centred, above any element it would touch, 5.15.0), top
     (centred, below any element), bottom-left or bottom-right (5.22.0). -> {box, lines, cx, lh, size, s}."""
-    from PIL import Image, ImageDraw
+    from PIL import Image
     s = size[0] / 1920
     f = font(int(30 * s))
-    d = ImageDraw.Draw(Image.new("L", (4, 4)))
+    d = video_text.pen(Image.new("L", (4, 4)))
     maxw = (mrect[2] - mrect[0]) * 0.62
-    words = str(line).split()
+    words = _tm.words(str(line))
 
     def wrap(width):
         out, cur = [], ""
@@ -2439,6 +2401,7 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
 CAPTION_BALANCE = 1.08       # 5.25.12: a wrapped caption's lines are aimed at this share over an even split of its width
 CAPTION_STAY = 2             # 5.25.11 (run 17, item 51 issue bq): names more a caption may cover to keep the last caption's place
 SUBJECT_HIT = 5              # 5.24.3 (run day 12, i034.28): a caption over one of the message's own marks counts as covering this many names
+GROUND_HIT = int(limits.get("caption_on_subject_cost"))   # 5.29.0: a caption that lies wholly on the ground the map is about counts as covering this many names
 SUBJECT_R_PX = 14            # the half-size (video pixels at 1920 wide) of the box a subject mark keeps clear of a caption
 
 
@@ -2480,9 +2443,28 @@ def caption_names_unseen(caps: list[dict], always: set | None = None) -> list[di
 
 def said_names(line: str, texts) -> list[str]:
     """5.24.3 (run day 12, i034.30): the map's names a caption says (whole words, any case): Fira, Thirasia."""
+    line = str(line or "")
+    said = sorted({str(t) for t in texts if t and len(t) > 2 and _says(line, str(t))}, key=len, reverse=True)
+    out, rest = [], line
+    for t in said:                                         # the longest first: "Red Mesa" and "Lake Havasu City" say neither Mesa nor Lake
+        if _says(rest, t):
+            out.append(t)
+            rest = re.sub(r"(?<!\w)" + re.escape(t) + r"(?!\w)", "\u2026", rest, flags=re.IGNORECASE)
+    return sorted(out)
+
+
+def _says(line: str, name: str) -> bool:
+    """Whether a line says this name, and not a longer one that holds it: "the Colorado River" is not Colorado, and "Cuajimalpa de Morelos"
+    not Morelos (5.29.0, first pass 28-62 and 2-38)."""
     import re
-    low = str(line or "").lower()
-    return sorted({t for t in texts if t and len(t) > 2 and re.search(r"(?<!\w)" + re.escape(t.lower()) + r"(?!\w)", low)})
+    from display import names as dn
+    for m in re.finditer(r"(?<!\w)" + re.escape(name) + r"(?!\w)", line, re.IGNORECASE):
+        after = re.match(r"\s+([^\W\d_][\w'\u2019-]*)", line[m.end():])
+        before = re.search(r"([^\W\d_][\w'\u2019-]*)\s+(?:de|del|de la|do|da|du|of)\s+$", line[:m.start()])
+        kind = after and after.group(1)[:1].isupper() and dn.key(after.group(1)) in dn.KIND_WORDS
+        if not kind and not (before and before.group(1)[:1].isupper() and dn.key(before.group(1)) not in dn.KIND_WORDS):
+            return True
+    return False
 
 
 def subject_points(plan, crs: str) -> list[tuple]:
@@ -2533,12 +2515,14 @@ def tour_kbps(w: int, h: int) -> int:
 
 
 def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: list, on_furniture=None, subject: list | None = None,
-                  stay: str | None = None, keep_off: list | None = None) -> tuple[str, tuple, int]:
+                  stay: str | None = None, keep_off: list | None = None, ground=None) -> tuple[str, tuple, int]:
     """5.22.0 (run day 8, items 22 and 23): the place of CAPTION_PLACES where the caption covers the fewest of its view's names (video
     pixels), in that order on a tie, never one over the furniture or out of the map. -> (place, box, names it still covers).
     5.24.3 (run day 12, i034.28): a mark of the message's own (`subject`, subject_boxes) under the box counts SUBJECT_HIT names.
     5.25.11 (run 17, item 51 issue bq): `stay`, the place the tour's last caption took, is kept while it covers at most CAPTION_STAY names more
-    than the best place (a caption that hops corner to corner from stop to stop is read as a new kind of note)."""
+    than the best place (a caption that hops corner to corner from stop to stop is read as a new kind of note).
+    5.29.0 (first pass 28-58, 67-31, 73-16): a box that lies on what the map is about (`ground`, display.over) counts up to GROUND_HIT names:
+    the caption of a tour lay on the hospitals of Nogales with the Pacific empty."""
     best = None
     subject = subject or []
     keep_off = list(keep_off or [])                   # 5.25.11 (run 18, 53-18): boxes a caption never covers (the Faded note)
@@ -2551,6 +2535,7 @@ def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: 
             continue
         hits = sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
         hits += SUBJECT_HIT * sum(1 for n in subject if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
+        hits += round(GROUND_HIT * over.under(ground, b))
         seen[where] = (where, b, hits)
         if best is None or hits < best[2]:
             best = (where, b, hits)
@@ -2573,12 +2558,12 @@ def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: 
 
 
 def _caption(frame, line: str, mrect: list, t: dict, font, fade: float, avoid=(), where: str = "bottom") -> None:
-    from PIL import Image, ImageDraw
+    from PIL import Image
     lay = caption_layout(frame.size, line, mrect, font, avoid, where)
     s, f, lh = lay["s"], lay["font"], lay["lh"]
     x0, y0, x1, y1 = lay["box"]
     layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
+    d = video_text.pen(layer)
     a = int(235 * max(0.0, min(1.0, fade)))
     d.rounded_rectangle([x0, y0, x1, y1], radius=6 * s, fill=_hex(t["legend_bg"], a))
     for i, x in enumerate(lay["lines"]):

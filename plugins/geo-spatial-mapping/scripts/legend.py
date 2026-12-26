@@ -18,9 +18,9 @@ The model is data; `layout.py` draws it. `fit_legend` sizes it against the room 
 """
 from __future__ import annotations
 
-import re
-
+import contextvars
 import functools
+import re
 import math
 
 import sys
@@ -59,10 +59,13 @@ class LegendError(ValueError):
     pass
 
 
+SAID: contextvars.ContextVar[str] = contextvars.ContextVar("said", default="")       # the words of the map being planned: its message, title and subtitle
+
+
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
-    return str(lg.get("title") or layer.get("title") or layer.get("name") or _ref_title(layer) or _id_words(layer["id"]))
+    return str(lg.get("title") or layer.get("title") or layer.get("name") or short_ref_title(layer) or _id_words(layer["id"]))
 
 
 def short_ref_title(layer: dict) -> str | None:
@@ -75,6 +78,7 @@ def short_ref_title(layer: dict) -> str | None:
     t = re.sub(r",\s*(generalized|generalised|simplified|cartographic|[0-9:,]+)\b.*$", "", t, flags=re.I).strip(" ,")
     # 5.25.13 (run 20, issue 60-9): 'World playas and salt flats, 50m' kept its scale ('50m' is no word boundary) and its 'World'
     t = re.sub(r",\s*1?[0-9]+\s*m\b.*$", "", t, flags=re.I).strip(" ,")
+    t = re.sub(r"\s+by\s+(state|county|country|source|geography|collection)\b.*$", "", t, flags=re.I).strip(" ,")             # 5.29.0: how its files are cut is no part of its name
     t = re.sub(r"^(world|global)\s+(?=[a-z])", "", t, flags=re.I)
     t = t[:1].upper() + t[1:] if t else t
     return t or None
@@ -108,7 +112,11 @@ def _id_words(lid: str) -> str:
     parts = w.split()
     if len(parts) > 1 and parts[-1].lower() == "names":
         parts = parts[:-1]
-    return " ".join(parts).capitalize()
+    out = " ".join(parts).capitalize()
+    # 5.29.0 (first pass 38-17): the map's own words say how a short name is written ("RER", not "Rer")
+    for w_ in set(re.findall(r"\b[A-Z][A-Z0-9]{1,5}\b", SAID.get())):
+        out = re.sub(rf"(?i)\b{re.escape(w_)}\b", w_, out)
+    return out
 
 
 SWATCHES = ("rect", "hexagon", "square")

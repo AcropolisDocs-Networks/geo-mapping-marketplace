@@ -32,8 +32,10 @@ import mapspec_lint as ml  # noqa: E402
 import policy as _policy  # noqa: E402
 import geom as gk
 from display import casing, class_colours, edges, layer_style, order, roads as street_groups  # noqa: E402
+from display import frame as framing, names  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import shared as shared_classes  # noqa: E402
+import limits  # noqa: E402
 
 
 def _pdef(key: str, fallback):
@@ -51,11 +53,6 @@ def default_template() -> str:
     return str(_pdef("template", "letter-landscape"))
 
 
-def default_padding() -> float:
-    """The room round the data, in percent of the frame, when extent.padding_pct is not written."""
-    return float(_pdef("extent.padding_pct", 5))
-
-
 PRESET_BBOX = {          # WGS84 lon/lat boxes for extent.preset
     "conus": (-125.0, 24.3, -66.7, 49.6), "us": (-171.0, 15.5, -65.0, 71.6), "us_states": (-171.0, 15.5, -65.0, 71.6),
     "alaska": (-170.0, 51.0, -129.0, 71.6), "hawaii": (-160.6, 18.8, -154.7, 22.4), "world": (-180.0, -58.0, 180.0, 84.0),
@@ -69,7 +66,7 @@ BASEMAP_REFS = {"countries": "ref.boundary.world.country.ne110", "states": "ref.
                 "lakes50": "ref.context.world.lakes.ne50", "rivers50": "ref.context.world.rivers.ne50"}                # 5.2.0: the 1:50m ground tier
 NE10, NE110 = "Natural Earth 1:10m", "Natural Earth 1:110m"   # ground resolutions (MAP-CART-024: land and water always share one)
 NE50 = "Natural Earth 1:50m"
-MID_GROUND_MAX_DENOMINATOR = 50_000_000   # 5.2.0: from 1:10M to 1:50M the ground is the 50m countries and lakes; smaller scales keep the 110m
+MID_GROUND_MAX_DENOMINATOR = 80_000_000   # from 1:10M to 1:80M the ground is the 50m countries and lakes; smaller scales keep the 110m, which is angular in print above it
 FINE_GROUND_MAX_DENOMINATOR = 10_000_000  # finer than this the ground is the 10m ocean cut from the window, not the 110m countries (0.3.0)
 CONTEXT_REFS = {"urban": "ref.context.world.urban.ne10", "lakes": "ref.context.world.lakes.ne10", "rivers": "ref.context.world.rivers.ne10",
                 "roads": "ref.infrastructure.na.road.ne10"}                                  # the bundled context pack (M10, P0-2)
@@ -245,11 +242,19 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
 _COUNTRY_LOCAL: dict | None = None
 
 
+COMMON_COUNTRIES = {"GB": "United Kingdom", "KR": "South Korea", "KP": "North Korea", "CD": "DR Congo", "RU": "Russia", "SY": "Syria", "LA": "Laos", "VN": "Vietnam", "BN": "Brunei"}
+
+
+def common_country(iso, name: str) -> str:
+    """5.29.0: a country's name as a map writes it, not as the standard's list files it ("Bolivia, Plurinational State of" is Bolivia)."""
+    return COMMON_COUNTRIES.get(str(iso or "").upper()) or re.sub(r"\s*\(.*?\)", "", str(name).split(",")[0]).strip()
+
+
 def country_name(iso, cfg: dict | None = None) -> str:
     """5.22.0 (run day 5, item 14): a country's name as the names config asks: its own name in its own script under names.script: local
     (or names.language: local) when this plugin can draw that script (data/country-local-names.yaml), the English name otherwise."""
     import geo_locale as gl
-    en = str((gl.country(iso) or {}).get("name") or iso or "")
+    en = common_country(iso, str((gl.country(iso) or {}).get("name") or iso or ""))
     if str((cfg or {}).get("language") or "auto") != "local":
         return en
     global _COUNTRY_LOCAL
@@ -287,7 +292,8 @@ def is_latin(s) -> bool:
 
 
 _PLACE_LOCAL: dict | None = None
-PLACE_LANG_EXTRA = {"XK": "sq"}          # 5.24.3: Kosovo is not in data/countries.yaml; its places' names are in Albanian and Serbian
+PLACE_LANG_EXTRA = {"XK": "sq", "CZ": "cs", "DK": "da", "LV": "lv"}      # languages data/countries.yaml does not hold: Kosovo (5.24.3); Czech, Danish and
+# Latvian (5.29.0, first pass 50-42: Prague and Copenhagen stood beside Warszawa and Wien on one map)
 
 
 def _int(v):
@@ -307,6 +313,11 @@ def place_local_names() -> dict:
         except OSError:
             _PLACE_LOCAL = {}
     return _PLACE_LOCAL
+
+
+def _plain(t) -> str:
+    import unicodedata as ud
+    return "".join(c for c in ud.normalize("NFKD", str(t)) if not ud.combining(c))
 
 
 def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
@@ -331,6 +342,11 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
     # 5.24.3 (run day 12, i036.37): Kosovo's places carry iso_a2 -99 in Natural Earth; their own languages are Albanian and Serbian
     isos = ["XK" if x == "-99" and str(g["adm0name"].iloc[i] if "adm0name" in g.columns else "").startswith("Kosovo") else x for i, x in enumerate(isos)]
     out, alt, left = [], [], set()
+    from display import disputed
+    hold = {a["held_by"] for a in disputed.areas()}
+    ask = [i for i, x in enumerate(isos) if x in hold] if hasattr(g, "geometry") and g.crs is not None else []
+    spots = gk.degrees(g.geometry.iloc[ask]) if ask else []
+    neither = {i for i, p in zip(ask, spots) if p is not None and not p.is_empty and disputed.held(p.x, p.y, isos[i])}
     for i, en in enumerate(names):
         en_name = m["name_en"].iloc[i] if "name_en" in m.columns and isinstance(m["name_en"].iloc[i], str) else en
         clang = (gl.country(isos[i]) or {}).get("lang") or PLACE_LANG_EXTRA.get(isos[i])
@@ -341,7 +357,9 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
         script = st.LANG_SCRIPT.get(want or "", "Latn")
         if local is None and want and script == "Latn" and lang_cfg in ("auto", "local") and en != en_name:
             local = en                             # the bundled name is the place's own Latin spelling (Sarandë, not Saranda)
-        if lang_cfg == "en" or not local:
+        if i in neither:                               # 5.29.0 (first pass 36-50): ground two states claim is named in neither's own words
+            first, other, local = en_name, None, None
+        elif lang_cfg == "en" or not local:
             first, other = en_name, local
         elif lang_cfg == "auto" and script not in LATIN_GREEK_CYRILLIC:
             first, other = en_name, local
@@ -349,6 +367,8 @@ def choose_place_names(g, cfg: dict) -> tuple[list[str], list[str | None], set]:
             first, other = en_name, local          # 5.22.0: Cyrillic and Greek on their own country's map only
         else:
             first, other = local, en_name
+        # 5.29.0 (first pass 41-23, 55-70): where the English name is the local one without its marks, the marks stay: Montréal beside QUÉBEC
+        first = next((x for x in (other, en) if x and _plain(first) == first != x and _plain(x) == first and is_latin(x)), first)
         if cfg.get("script") == "latin" and not is_latin(first) and is_latin(en_name):     # 5.15.0 (R9): one script on the map
             first, other = en_name, (local if local != en_name else None)
         st.use_lang(want)
@@ -957,7 +977,7 @@ def known_window(spec: dict, tpl: dict | None) -> tuple | None:
     None when the frame is fitted to the layers."""
     import map_sources as ms
     ext = spec.get("extent") or {}
-    pad = float(ext.get("padding_pct", default_padding()))
+    pad = framing.padding(spec)
     mode = ext.get("mode", extent_default_mode(ext, _BUILD.get("region") is not None))
     try:
         if mode == "region" and _BUILD.get("region") is not None:
@@ -1367,10 +1387,12 @@ CLEAN_EDGE_OVER = 0.01      # 5.25.6: share of the box's size a polygon layer mu
 CLEAN_EDGE_MANY = 60       # 5.25.16: a layer of this many polygons that meets the frame on some sides only is taken as units read for the box
 
 
-def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, pad_pct: float = 0.0) -> list:
+def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, pad_pct: float = 0.0, least: float = 1.0) -> list:
     """5.25.6 (run 13 item 37): a polygon layer read for a lon/lat box keeps every feature the box touches whole, so its edge frayed past the
     box in tile-shaped teeth. A file polygon layer that reaches past the box by more than 1% of its size is cut on the box (extent.clip:
-    false keeps it whole). A choropleth's units stay whole: its colour is a rate for the whole unit, and a cut unit reads as a smaller one. -> notes."""
+    false keeps it whole). A choropleth's units stay whole: its colour is a rate for the whole unit, and a cut unit reads as a smaller one.
+    5.29.0: `least` is the smallest share of its size the map may be drawn at for its elements; a layer cut on the frame is cut where that
+    frame can still reach, and on a side where the file goes on past the box it is never cut at the box. -> notes."""
     from shapely.geometry import box as _box
     notes = []
     try:
@@ -1400,11 +1422,19 @@ def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, p
         on, what = poly, "the extent's box"
         if frame is not None:
             fx0, fy0, fx1, fy1 = frame.bounds
+            k = 1.0 / max(float(least), 0.4) - 1.0 if frame_mm else 0.0
+            gx, gy = k * (fx1 - fx0), k * (fy1 - fy0)
+            reach = (fx0 - gx, fy0 - gy, fx1 + gx, fy1 + gy)
+            u = l.gdf.geometry.bounds
+            past = (bool((u["maxx"] < bx0).any()), bool((u["maxy"] < by0).any()), bool((u["minx"] > bx1).any()), bool((u["miny"] > by1).any()))
+            if any(past):                                # buildings of the whole town in the file: the sheet's strip past the box is theirs too
+                on = _box(*(r if p_ else b_ for r, p_, b_ in zip(reach, past, (bx0, by0, bx1, by1))))
+                what = "the map's frame" if all(past) else "the extent's box, and the map's frame where the file goes on past it"
             meets = (x0 <= fx0 + 0.01 * w, y0 <= fy0 + 0.01 * h, x1 >= fx1 - 0.01 * w, y1 >= fy1 - 0.01 * h)
             # 5.25.16 (run 23, item 68): a layer that runs past the frame on some sides and ends by itself on the others (an hour's travel round
             # Oslo) was not read for the box, and cut on it the area stopped on a straight line inside the frame
             if all(meets) or (any(meets) and len(l.gdf) < CLEAN_EDGE_MANY):
-                on, what = frame, "the map's frame"
+                on, what = _box(*reach), "the map's frame"
         try:
             cut = l.gdf.clip(on)
         except Exception:  # noqa: BLE001
@@ -1412,7 +1442,7 @@ def clean_edge(data_layers: list, wgs, display, frame_mm: tuple | None = None, p
         cut = cut[~cut.geometry.is_empty & cut.geometry.notna()]
         if not len(cut):
             continue
-        l.gdf = cut
+        l.gdf, l.cut_on = cut, on                          # the page does not draw the edge this makes (page_shapes.own_edges)
         l.transformations.append(f"cut on {what}, so the edge runs straight (extent.clip: false keeps features whole)")
         notes.append(f"layer '{l.id}' reached past the extent's box by {100 * max(over):.0f}% and was cut on {what} for a clean edge")
     return notes
@@ -1796,6 +1826,36 @@ def _bounds_text(lo_, hi_) -> str:
 LABEL_WEIGHTS = {"light": 300, "regular": 400, "normal": 400, "medium": 500, "semibold": 600, "semi-bold": 600, "bold": 700}
 
 
+def label_rows(lb: dict, gdf, lid: str):
+    """Which rows of a layer `labels[].where` names, as a mask; the sheet and the page read it alike. A dict is field: value (or a list of values) or
+    the layer's own filter form ({column:, in:}), and a list of those; a string is SQL, as a source's `where` is read."""
+    import geo_io
+    import numpy as np
+    wh = lb.get("where")
+    keep = np.ones(len(gdf), dtype=bool)
+    if not wh:
+        return keep
+    try:
+        if isinstance(wh, dict) and not ("column" in wh and "column" not in gdf.columns):
+            for k, v in wh.items():
+                if k not in gdf.columns:
+                    raise PlanError(f"labels: layer '{lid}': where names the column '{k}', which the layer does not have" + near_column(k, gdf.columns), gc.EXIT_USAGE)
+                keep &= gdf[k].astype(str).isin({str(x) for x in (v if isinstance(v, list) else [v])}).to_numpy()
+            return keep
+        numbered = gdf.assign(_row_=np.arange(len(gdf)))
+        if isinstance(wh, (dict, list)):                  # written as the layer's own filter is
+            kept = _filter_rows(numbered, wh if isinstance(wh, list) else [wh], {}, lid, {"steps": [], "notes": []})
+        else:
+            kept = geo_io._post_filter(numbered, str(wh), None, None, [])
+        keep[:] = False
+        keep[np.asarray(kept["_row_"], dtype=int)] = True
+    except PlanError:
+        raise
+    except Exception as ex:  # noqa: BLE001 - a filter that cannot be read is the person's to fix
+        raise PlanError(f"labels: layer '{lid}': where could not be read ({str(ex).splitlines()[0][:160]})", gc.EXIT_USAGE) from None
+    return keep
+
+
 def label_type(lb: dict, tokens: dict, who: str) -> dict:
     """5.27.0 (first pass 41-20): the type a labels entry asks for: {weight: 300..700 or None, color: hex or None}. Station names and town names
     stood in one type and could not be told apart, because labels.weight and labels.color were in the schema and read for one kind of label."""
@@ -1938,7 +1998,7 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
                                                "Check the clip or join layer lies in the same place, the distance and the predicate (a helper layer, draw: false, may be empty)"})
     if layer.get("centroids"):
         gdf = gdf.copy()
-        gdf.geometry = gdf.geometry.representative_point()
+        gdf.geometry = gk.inside_points(gdf)
         out["steps"].append("each area is drawn as a point inside it (symbols sized by value)")
     if layer.get("privacy"):
         import site_privacy as sp
@@ -2360,6 +2420,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     if missing:
         raise PlanError(uncached_message(missing), gc.EXIT_REFUSED)
     import map_sources                        # M13: library service layers load after the layers their window is fitted to
+    lg.SAID.set(spec_texts(spec))                       # how the map's own words write a short name (RER)
     for ly in map_sources.defer(load_order(spec["layers"]), spec):     # a layer named by another layer's ops loads first
         lid = ly["id"]
         draw = ly.get("draw", True) is not False
@@ -2718,14 +2779,18 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             if ext.get("clip", True) is not False:
                 _fr = tpl.get("map_full") or tpl.get("map") or {}
                 pre_notes += clean_edge(data_layers, ground, display, (float(_fr["w"]), float(_fr["h"])) if _fr.get("w") and _fr.get("h") else None,
-                                        float(ext.get("padding_pct", default_padding())))
+                                        framing.padding(spec), framing.least_size(spec, 0.6))
             import map_types as _mt                   # 5.23.0 (cold reads of the golden isolines and typographic maps): framed on the data
             _fore = [l for l in data_layers if str((l.spec or {}).get("emphasis") or "") != "background" and len(l.gdf)]
-            extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(_fore or data_layers),
-                                               from_place=bool((spec.get("region") or {}).get("place") if isinstance(spec.get("region"), dict) else False))
+            extent, fit_note = _mt.fit_to_data(spec, extent, _bounds_of(_fore or data_layers))
             if fit_note:
                 pre_notes.append(fit_note)
     top_box = None
+    if mode_e == "region" and str((_BUILD["region"].place or {}).get("kind")) in framing.POINT_PLACES and not framing.given(spec):
+        extent, place_note = framing.reach_data(extent, data_layers, _BUILD["region"].name)
+        if place_note:
+            pre_notes.append(place_note)
+            top_box = extent
     if mode_e == "region" and ext.get("reach_top", True) is not False:
         extent, top_note = reach_top_features(spec, extent, data_layers)        # 5.25.14 (run 21, issue 63-9): the busiest lines whole
         if top_note:
@@ -2786,6 +2851,8 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     map_emphasis.assign(plan)                 # 1.13.0: the layers the message names at full strength, the others quieter
     map_emphasis.subject_boost(plan)          # 5.5.0 (Q-01): a line or point subject made the strongest mark
     class_colours.hold_layers(plan)           # each layer's colours measured as they are drawn, at the strength its emphasis leaves it
+    if look != "classic":
+        names.label_what_is_said(plan)         # a river the message names has its name on the map
     if direct_labels:
         apply_direct_labels(plan)             # 1.22.0: lines and categories named on the map leave the legend (legend.direct)
     plan.notes += tiles_notes
@@ -2793,6 +2860,11 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     from display import decisions
     decisions.ground(plan, tiles_notes, use_tiles)
     clip_units_to_land(plan)
+    from display import past
+    for b_ in plan.basemap or []:
+        if b_.get("kind") == "lake":
+            b_["gdf"] = past.lakes(plan, b_.get("gdf"))
+    past.to_coast(plan)
     add_context(plan)
     edges.settle(plan)                        # an edge never covers the areas it goes round
     order.settle(plan)                        # a layer another would bury is drawn over it
@@ -2888,7 +2960,7 @@ def scale_denominator(plan: Plan) -> float:
     """The main map's scale denominator as the frame will fit it (before any strip is reserved for overlays): what the tiers are read against."""
     import scalebar as sb
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
+    fr = lo.Frame.fit(rect, plan.extent, framing.padding(plan.spec))
     try:
         den = sb.scale_info(plan.crs, fr.visible, rect.w).get("scale_denominator")
     except Exception:  # noqa: BLE001 - an exotic CRS without factors still gets context, at the world tier
@@ -3157,6 +3229,16 @@ def water_polygons(l) -> bool:
     if g is not None and "featurecla" in g.columns and len(g):
         return bool(g["featurecla"].astype(str).str.lower().str.contains("lake|reservoir").mean() > 0.5)
     return False
+
+
+OPEN_WATER = frozenset(("ocean", "sea", "gulf", "bay", "strait", "channel", "sound", "fjord", "inlet"))
+
+
+def named_seas(l) -> bool:
+    """Whether an area layer is parts of the sea, by Natural Earth's featurecla: their limits were agreed on paper, and no line lies in the water there."""
+    g = getattr(l, "gdf", None)
+    return getattr(l, "kind", None) == "polygon" and g is not None and "featurecla" in g.columns and len(g) > 0 \
+        and bool(g["featurecla"].astype(str).str.lower().isin(OPEN_WATER).mean() > limits.get("named_seas_share_min"))
 
 
 def _is_outline(ly: dict) -> bool:
@@ -3473,7 +3555,7 @@ def load_vector_ground(plan: Plan, path: Path) -> bool:
     name = Path(path).name
     den = scale_denominator(plan)
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
+    fr = lo.Frame.fit(rect, plan.extent, framing.padding(plan.spec))
     seen = _wgs84_of_box(plan, fr.visible)
     window = _wgs84_of_box(plan, plan_visible_pad(plan))
     partial = None
@@ -3649,7 +3731,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
         plan.notes.append("ground: the bundled land and water are drawn under the " + ("context pack" if kinds else "relief") + " (basemap provider is none"
                           + ("; no boundary lines, basemap.bundled: land)" if mode == "land" else "; basemap.bundled: none leaves them out)"))
     if tiles_rec:
-        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding()))).visible
+        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, framing.padding(plan.spec)).visible
         bb = tiles_rec["bbox_3857"]
         vis_m = vis if plan.crs == "EPSG:3857" else box_to_crs(vis, plan.crs, "EPSG:3857")
         item = None
@@ -3718,7 +3800,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
                     continue                     # 5.20.0 (run day 1, item 2): no US state in sight (Mexico City is inside the US box), no Census credit
                 plan.basemap.append({"kind": kind, "gdf": gdf, "entry": e})
             if detail and detail.get("water") is not None:
-                plan.basemap.append({"kind": "lake", "gdf": detail["water"], "entry": detail["water_entry"]})
+                plan.basemap.append({"kind": "lake", "gdf": detail["water"], "entry": detail["water_entry"], "named": detail.get("named")})
                 return
             lakes, le = load_ref_layer(BASEMAP_REFS["lakes10"])
             lakes = gk.project(lakes, plan.crs, window=window)
@@ -3741,6 +3823,7 @@ def _load_basemap(plan: Plan, tiles_rec: dict | None = None, explained: bool = F
     if in_us:
         layers.append(("state", BASEMAP_REFS["states"]))
     layers.append(("lake", BASEMAP_REFS["lakes50" if mid else "lakes"]))
+    window = (gk.Bounds.from_window(plan_visible_pad(plan), plan.crs) or seen).pad(GROUND_PAD_DEG)      # 5.29.0: the sheet of a world map shows far past its data
     for kind, ref in layers:
         gdf, e = load_ref_layer(ref)
         gdf = gk.project(gdf, plan.crs, window=window)
@@ -3803,6 +3886,11 @@ def choose_ground(plan: Plan, land_ne_ll):
     if den < gd.DETAIL_MAX_DENOMINATOR:
         for k in sel["skipped"]:
             if k.get("missing"):
+                was = gd.tried(k["provider"], win)
+                if was:
+                    plan.findings.append({"id": "MAP-GND-002", "severity": "INFO", "message": f"detailed ground ({k['provider']}) could not be read for this window ({was['why']}, "
+                                          f"tried {was['at'][:16].replace('T', ' ')} UTC); {pid} is drawn", "detail": {"provider": k["provider"], "tried": was["at"]}})
+                    break
                 # 5.25.17 (run 24, item 70): the Overture ground is as fine as TIGER's here: nothing is lost by drawing it
                 plan.findings.append({"id": "MAP-GND-002", "severity": "INFO" if pid == "global-overture" else "WARN",
                                       "message": (f"detailed ground ({k['provider']}) is not cached for this window; run ground_detail.py prepare --spec on this "
@@ -3854,7 +3942,7 @@ def choose_ground(plan: Plan, land_ne_ll):
     plan.crs_info["ground_resolution"] = {"land": got["resolution"], "water": got["resolution"]}
     if pid == "global-overture":
         plan.crs_info.setdefault("ground_detail", {})["drawn"] = True
-    return {"water": got.get("water"), "water_entry": e if got.get("water") is not None else None,
+    return {"water": got.get("water"), "named": got.get("named"), "water_entry": e if got.get("water") is not None else None,
             "land_ll": shapely.make_valid(shapely.union(shapely.difference(land_ne_ll, wbox), got["land_ll"])),
             "land_entry": e, "resolution": got["resolution"]}
 
@@ -4128,14 +4216,17 @@ def polar_cap_of(ext: dict, wgs, crs) -> dict | None:
     return {"lat": lat, "radius_m": r, "centre": (float(cx), float(cy))} if np.isfinite(r) and r > 0 else None
 
 
-def crop_extent(plan: Plan) -> None:
+def crop_extent(plan: Plan, size_mm: tuple | None = None) -> None:
     """1.14.0: `extent.crop: true`: the map shows the extent's box cut to the map frame's shape, so nothing outside the box
     is drawn. Without it the frame grows the box to its own shape (a world box ending at 58 degrees south on a 16:9 slide grew down to show
-    Antarctica). The longer side of the box is trimmed about its centre, and the padding is set to 0 for this build (the file is unchanged)."""
+    Antarctica). The longer side of the box is trimmed about its centre, and the padding is set to 0 for this build (the file is unchanged).
+    `size_mm` is the map's own size once a border or a title band has taken its room; the box is cut to it again, from the whole of it."""
     rect = lo.rect_of(plan.tpl["map"])
-    x0, y0, x1, y1 = (float(v) for v in plan.extent)
+    again = getattr(plan, "crop_box", None)
+    plan.crop_box = tuple(again or (float(v) for v in plan.extent))
+    x0, y0, x1, y1 = plan.crop_box
     w, h = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
-    want = rect.w / max(rect.h, 1e-9)
+    want = size_mm[0] / max(size_mm[1], 1e-9) if size_mm else rect.w / max(rect.h, 1e-9)
     if w / h > want:
         nw = h * want
         cx = (x0 + x1) / 2
@@ -4147,6 +4238,7 @@ def crop_extent(plan: Plan) -> None:
         plan.extent = (x0, cy - nh / 2, x1, cy + nh / 2)
         cut = f"trimmed at the top and bottom ({1 - nh / h:.0%} of its height)"
     plan.spec.setdefault("extent", {})["padding_pct"] = 0
+    plan.notes = [n for n in plan.notes if not str(n).startswith("extent.crop: ")]
     plan.notes.append(f"extent.crop: the box is cut to the map's shape, {cut}; nothing outside it is drawn")
 
 
@@ -4205,7 +4297,7 @@ def world_crop(plan: Plan) -> None:
 def plan_visible_pad(plan: Plan):
     """The frame the map is fitted to, plus a tenth of its longer side all round: what rasters and the ground are read for. 1.21.0: with a window override (the build's second pass, after the fit moved the frame) the union of the two."""
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", default_padding())))
+    fr = lo.Frame.fit(rect, plan.extent, framing.padding(plan.spec))
     x0, y0, x1, y1 = fr.visible
     pad = 0.1 * max(x1 - x0, y1 - y0)
     out = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)

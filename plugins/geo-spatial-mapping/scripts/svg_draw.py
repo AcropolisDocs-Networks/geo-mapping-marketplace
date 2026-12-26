@@ -15,6 +15,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import textmeasure as tm  # noqa: E402
+import limits  # noqa: E402
 
 PT = tm.PT_MM
 
@@ -272,6 +273,16 @@ def dot_path(xs, ys) -> str:
 SCRIPT_FALLBACK: set = set()   # 5.21.1 (item 14): scripts of text drawn this render without the plugin's own face (render() reads and clears it)
 
 
+TWO_LINES = limits.get("name_two_lines_step")   # the step between the lines of a name on two lines, in letter heights
+
+
+def _turned(x: float, y: float, rotate: float | None, slant: float) -> str:
+    """The transform of a turned name, a slanted one (Inter ships no italic face: a true slant about the baseline point), or one that is both."""
+    turn = f"rotate({num(rotate)} {num(x)} {num(y)})" if rotate else ""
+    lean = f"translate({num(x)} {num(y)}) skewX({num(-slant)}) translate({num(-x)} {num(-y)})" if slant else ""
+    return " ".join(p for p in (turn, lean) if p)
+
+
 def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int = 400, anchor: str = "start", num_cls: bool = False,
          halo: str | None = None, halo_w: float = 0.0, rotate: float | None = None, slant: float = 0.0, extra: str = "", tracking: float = 0.0,
          glow: list | None = None) -> str:
@@ -280,6 +291,11 @@ def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int =
     `glow` (1.13.0): [(width_mm, opacity), ...], wide see-through passes in the halo colour drawn first, widest first, under the crisp halo, so the
     text sits on a soft cloud of the page colour over a busy map. No blur filter: the PDF stays small and every renderer draws it the same."""
     size = size_pt * PT
+    if "\n" in str(s):                                  # 5.29.0: a name on two lines (an area's), read back as one by its data-lines
+        rows = str(s).split("\n")
+        return f'<g data-lines="{esc(" ".join(rows))}">' + "".join(
+            text(x, y + size * TWO_LINES * i, row, size_pt, fill, weight=weight, anchor=anchor, num_cls=num_cls, halo=halo, halo_w=halo_w, rotate=rotate, slant=slant,
+                 extra=extra, tracking=tracking, glow=glow) for i, row in enumerate(rows)) + "</g>"
     if not str(s).isascii():                          # 1.5.0 (R3-SCRIPT): outlined in the script's Noto face, the words in <title>
         import script_text as st
         if st.needs_font(s) and not tm.pack_face_covers(s):   # 5.23.3: the pack's own face draws Latin letters it has (Chişinău)
@@ -287,8 +303,7 @@ def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int =
             if not k:                                  # 5.21.1 (item 14): a renderer's fallback face draws it; the render says so (MAP-LOC-003)
                 SCRIPT_FALLBACK.update(_missing or st.scripts_in(s) or ["unknown"])
             if k:
-                tr = (f"rotate({num(rotate)} {num(x)} {num(y)})" if rotate else
-                      f"translate({num(x)} {num(y)}) skewX({num(-slant)}) translate({num(-x)} {num(-y)})" if slant else "")
+                tr = _turned(x, y, rotate, slant)
                 pre = ""
                 for gw, gop in (glow or []) if halo else []:
                     pre += (f'<g opacity="{num(gop)}" data-halo="glow">'
@@ -302,10 +317,8 @@ def text(x: float, y: float, s: str, size_pt: float, fill: str, *, weight: int =
     attrs = f'class="{cls}" x="{num(x)}" y="{num(y)}" font-size="{num(size)}" font-weight="{weight}" text-anchor="{anchor}"'
     if tracking:
         attrs += f' letter-spacing="{num(tracking)}"'
-    if rotate:
-        attrs += f' transform="rotate({num(rotate)} {num(x)} {num(y)})"'
-    elif slant:                                            # Inter ships no italic face: a true slant about the baseline point
-        attrs += f' transform="translate({num(x)} {num(y)}) skewX({num(-slant)}) translate({num(-x)} {num(-y)})"'
+    if rotate or slant:
+        attrs += f' transform="{_turned(x, y, rotate, slant)}"'
     body = esc(s)
     out = ""
     for gw, gop in (glow or []) if halo else []:
@@ -334,13 +347,18 @@ def rect(x, y, w, h, fill="none", stroke="none", sw=0.0, extra="") -> str:
 NORTH_STYLES = ("needle", "arrow", "triangle", "compass", "compass-rose")    # 0.15.0: elements.north_arrow.style (1.4.0: compass-rose, ornaments.py)
 
 
-def north_arrow(cx: float, cy: float, size: float, rotation: float, fill: str, bg: str, text_color: str, size_pt: float, style: str = "needle") -> str:
+HALO_RIM_MM = limits.get("element_rim")               # the rim round an element set on the map (north arrow, scale bar and its numbers)
+
+
+def north_arrow(cx: float, cy: float, size: float, rotation: float, fill: str, bg: str, text_color: str, size_pt: float, style: str = "needle", *,
+                halo: str | None = None) -> str:
     """A north arrow, drawn upright and rotated about its center. `needle` (the default): a half-filled needle over an N. `arrow`: a plain
     arrow with an open head and the N above. `triangle`: a filled triangle with the N inside its base line. `compass`: a four-point star,
-    north half filled, with the N above."""
+    north half filled, with the N above. `halo` (5.29.0): a rim in that colour round the arrow and its N, as the scale bar and the names have,
+    so its dark half and its N are seen on dark ground too."""
     h = size
     top, bot = cy - h / 2 + size_pt * PT * 1.1, cy + h / 2
-    n_text = text(cx, cy - h / 2 + size_pt * PT * 0.85, "N", size_pt, text_color, weight=600, anchor="middle")
+    n_text = text(cx, cy - h / 2 + size_pt * PT * 0.85, "N", size_pt, text_color, weight=600, anchor="middle", halo=halo, halo_w=HALO_RIM_MM)
     if style == "arrow":
         hw = size * 0.22
         body = (f'<path d="M{num(cx)} {num(bot)}V{num(top + 0.4)}" stroke="{fill}" stroke-width="{num(max(0.35, size * 0.04))}" fill="none" stroke-linecap="round"/>'
@@ -363,7 +381,12 @@ def north_arrow(cx: float, cy: float, size: float, rotation: float, fill: str, b
         needle_l = f"M{num(cx)} {num(top)}L{num(cx - w / 2)} {num(bot)}L{num(cx)} {num(bot - h * 0.22)}Z"
         needle_r = f"M{num(cx)} {num(top)}L{num(cx + w / 2)} {num(bot)}L{num(cx)} {num(bot - h * 0.22)}Z"
         body = f'<path d="{needle_l}" fill="{fill}"/><path d="{needle_r}" fill="{bg}" stroke="{fill}" stroke-width="0.2" stroke-linejoin="round"/>'
-    return f'<g class="gm-north" data-style="{esc(style)}" transform="rotate({num(rotation)} {num(cx)} {num(cy)})">' + body + n_text + "</g>"
+    under = ""
+    if halo:                                           # the same outlines once more, wider, under the arrow
+        lw = 2 * HALO_RIM_MM + (max(0.35, size * 0.04) if style == "arrow" else 0.2)
+        under = "".join(f'<path d="{d}" fill="{"none" if style == "arrow" else halo}" stroke="{halo}" stroke-width="{num(lw)}" stroke-linecap="round" stroke-linejoin="round"/>'
+                        for d in re.findall(r' d="([^"]+)"', body))
+    return f'<g class="gm-north" data-style="{esc(style)}" transform="rotate({num(rotation)} {num(cx)} {num(cy)})">' + under + body + n_text + "</g>"
 
 
 def circle_for_area(area_mm2: float) -> float:

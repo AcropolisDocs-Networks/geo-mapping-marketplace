@@ -52,6 +52,7 @@ import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
 import text_lint  # noqa: E402
+from display import frame as framing  # noqa: E402
 from display import record as display_record  # noqa: E402
 from display import shared as shared_classes  # noqa: E402
 
@@ -200,7 +201,7 @@ def _job_tiles(spec_path, d: dict) -> None:
     import map_plan as mp
     try:                                                 # the draft's own frame: what the composite was made round (with a tenth to spare)
         plan = mp.prepare(str(spec_path))
-        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5))).visible
+        vis = lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, framing.padding(plan.spec)).visible
         win = list(mp._wgs84_of_box(plan, vis))
     except Exception:  # noqa: BLE001 - the composite's own window, less the tenth it was read with
         b = [float(x) for x in rec["bbox_wgs84"]]
@@ -476,7 +477,7 @@ def _discover_time(plan, lay, o: dict) -> dict:
     return {"options": o, "layer": lay.id, "role": lay.role, "kind": lay.kind, "field": fld, "values": values, "counts": counts, "shared": shared, "findings": fs,
             "tiles": tiles, "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g,
             "time": {"unit": per.unit, "word": per.word, "labels": {v: per.label(v) for v in values}, "at": at, "upto": upto, "bbox": bbox,
-                     "crs": _plan_crs_text(plan),
+                     "crs": _plan_crs_text(plan), "frame": [float(v) for v in plan.extent],
                      "cumulative_counts": {v: sum(1 for k in per.keys if k is not None and k <= v) for v in values}}}
 
 
@@ -745,6 +746,18 @@ def _abs_paths(spec: dict, base: Path) -> None:
             it["svg"] = str((base / it["svg"]).resolve())
 
 
+def _one_locator(s: dict, disc: dict) -> None:
+    """Every page of an atlas by place has the same locator, the whole atlas with the page's box on it; a page chose its own from its own frame,
+    so one showed a state with its name and the next a coast with none. A locator the person set stays."""
+    if disc.get("gdf") is None or not len(disc["gdf"]):
+        return
+    im = (s.get("elements") or {}).get("inset_map")
+    im = dict(im) if isinstance(im, dict) else ({} if im in (None, True, "auto") else None)
+    if im is None or im.get("on") is False or any(k in im for k in ("extent", "place", "state_outline", "max_zoom_out")):
+        return
+    s.setdefault("elements", {})["inset_map"] = {**im, "extent": [round(float(v), 5) for v in gk.box_of(gk.measure(disc["gdf"], "EPSG:4326"))]}
+
+
 def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
     """Write one MapSpec per value into out_dir; returns [{value, slug, id, spec, title, features}]."""
     import yaml
@@ -786,7 +799,10 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
                 minx, maxx = minx - 0.01, maxx + 0.01
             if maxy - miny < 1e-6:
                 miny, maxy = miny - 0.01, maxy + 0.01
-            s["extent"] = {"mode": "bbox", "bbox": [minx, miny, maxx, maxy], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 8)}
+            # 5.29.0 (issue 67-18): the page's own area is its frame, and on a page that keeps the neighbours it is the one at full strength
+            s["extent"] = {"mode": "bbox", "bbox": [minx, miny, maxx, maxy], "padding_pct": framing.padding(base_spec, 8) or 8, "fit_data": False}
+            if o["mode"] == "focus" and not ly.get("highlight"):
+                ly["highlight"] = {"column": o["field"], "in": [v], "rest": "fade"}
         shared_classes.give(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
@@ -798,6 +814,8 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
             title["text"] = o["title"].format(title=disc["base_title"], value=title_value(v, disc["base_title"]), field=o["field"])
         _value_in_subtitle(title, o, v)
         s.setdefault("elements", {})["title"] = title
+        if framed:
+            _one_locator(s, disc)
         if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
             pass
         elif disc["tiles"] and not o.get("tiles"):
@@ -841,6 +859,7 @@ def _unit_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         title["text"] = o["title"].format(title=disc["base_title"], value=title_value(names.get(v, v), disc["base_title"]), field=disc["units"]["level"])
         _value_in_subtitle(title, o, names.get(v, v))
         s.setdefault("elements", {})["title"] = title
+        _one_locator(s, disc)
         if disc["tiles"] and not o.get("tiles"):
             s["basemap"] = {"provider": "bundled"}
         elif disc["tiles"]:
@@ -953,7 +972,8 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         if tm_["bbox"] and (base_spec.get("extent") or {}).get("mode", "fit_layers") == "fit_layers":
             # 5.25.13 (run 20, issue 58-25): fit_data off, or a map whose region is a named place was framed again on each period's own data
             # (the 00:30 page of a reach-by-hour atlas zoomed to a 2 km circle while the others showed 40 km)
-            s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": float((base_spec.get("extent") or {}).get("padding_pct") or 5), "fit_data": False}
+            # 5.29.0 (issue 50-28): the frame is the map's own, as it lies on the sheet: a box in degrees round a pole came back as every longitude
+            s["extent"] = {"mode": "bbox", "bbox": tm_["bbox"], "padding_pct": framing.padding(base_spec), "fit_data": False, **({"display_bbox": tm_["frame"]} if tm_.get("frame") and not framing.classic(base_spec) else {})}
         if tm_.get("crs"):
             # 5.25.12 (run 19, issue 55-42): the projection was chosen again for each period's data; when 2015's coverage reached Alaska the
             # national projection gave way to a centred one and the camera jumped. Every period keeps the whole job's projection
@@ -1041,7 +1061,7 @@ def index_pages(plan, rows: list[dict], disc: dict, first_page: int, shared_note
         y += 3.0
         out.append(sd.text(mx_, y + 9 * pv.PT * 0.85, "Map", 9, t["label"], weight=700))
         if show_n:
-            out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, "Features", 9, t["label"], weight=700, anchor="end"))
+            out.append(sd.text(mx_ + cw - 22, y + 9 * pv.PT * 0.85, index_noun(disc), 9, t["label"], weight=700, anchor="end"))
         out.append(sd.text(mx_ + cw, y + 9 * pv.PT * 0.85, "Page", 9, t["label"], weight=700, anchor="end"))
         y += tm.line_height_mm(9) + 1.5
         for r in chunk:
@@ -1084,22 +1104,22 @@ def shared_note(disc: dict) -> str:
     how = f"One map for each {what}." if o["mode"] == "filter" else f"One map for each {what}, framed on it; the others stay as context."
     if o.get("by") == "time":
         w = disc["time"]["word"]
-        how = (f"One page per {w} of {disc['field']}, in time order, all on the same frame. "
-               + (f"Each page shows every feature up to its {w}; that {w}'s own features are larger and in the second colour"
+        how = (f"One page per {w}, in time order, all on the same frame. "
+               + (f"Each page shows every feature up to its {w}; that {w}'s own features are larger and in the second color"
                   + ((", and the features still planned are small grey dots." if later_label(o, disc["time"]["unit"], disc["values"]) == "Planned"
                       else ", and the later features are small grey dots.") if o.get("planned") else ".")     # 5.20.0: a past series has none planned
-                  if o["cumulative"] else f"Each page shows the features of its {w} only."))
+                  if o["cumulative"] else f"Each page shows its own {w} only."))
     sh = disc["shared"]
     if sh and sh.get("bivariate"):
         b = sh["bivariate"]
         ex = ", ".join(f"{e:,.{b['x']['decimals']}f}" for e in b["x"]["edges"])
         ey = ", ".join(f"{e:,.{b['y']['decimals']}f}" for e in b["y"]["edges"])
-        return f"{how} All maps use the same bivariate classes (x edges {ex}; y edges {ey}), so a colour means the same thing on every page."
+        return f"{how} All maps use the same bivariate classes (x edges {ex}; y edges {ey}), so a color means the same thing on every page."
     nd = disc.get("nodata_pages") or []
-    nd_line = ((" The No data row is in the key of the pages that have features with no data: " + ", ".join(nd[:8])
+    nd_line = ((" Some places have no data, and the key says so, on: " + ", ".join(nd[:8])
                 + (f" and {len(nd) - 8} more" if len(nd) > 8 else "") + ".") if nd else "")
     if sh and sh.get("categorical"):
-        return (f"{how} All maps use the same categories in the same colours, in one order, so a category missing from a page keeps its colour on "
+        return (f"{how} All maps use the same categories in the same colors, in one order, so a category missing from a page keeps its color on "
                 f"the others.{nd_line}")
     if sh:
         edges = ", ".join(f"{e:,.{sh['decimals']}f}" for e in sh["edges"])
@@ -1482,12 +1502,33 @@ def prefetch_imagery(maps: list[dict], *, template=None, http=None) -> list[dict
 
 
 # ---------------------------------------------------------------------------------------------------------------- the whole run (the pipeline calls the pieces; this is the CLI path)
+def index_noun(disc: dict) -> str:
+    """What the index page counts, in the reader's words: the key's own noun where it is known ("ZIP codes"), else areas, places or lines."""
+    noun = str(disc.get("noun") or "").strip()
+    if noun:
+        return noun[:1].upper() + noun[1:]
+    g = disc.get("gdf")
+    dim = int(g.geometry.iloc[0].geom_type.replace("Multi", "") == "Polygon") * 2 + int("Line" in g.geometry.iloc[0].geom_type) if g is not None and len(g) else -1
+    return {2: "Areas", 1: "Lines", 0: "Places"}.get(dim, "Items")
+
+
+def _no_other_sheet(f: dict, one_frame: bool = False) -> str:
+    """5.29.0 (first pass 67-37, 50-36): the pages of an atlas share one sheet, so a page is not told to take another (three pages, three sheets), and
+    in an atlas with one frame for all its pages a page is not told to zoom."""
+    if f["id"] != "MAP-CART-009":
+        return f["message"]
+    if one_frame and "fills only" in f["message"]:
+        return re.sub(r"; zoom the extent or choose a template.*$", " (the pages share one frame)", f["message"])
+    return re.sub(r" or choose a template that fits the shape better(?: \([^)]*\))?|template [\w-]+ suits a subject [\d.]+ times as wide as it is tall, or ", "", f["message"])
+
+
 def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list[str], *, brand=None, template=None, http=None) -> list[dict]:
     import build_map as bm
     import map_plan as mp
     results = []
     pre = prefetch_imagery(maps, template=template, http=http)          # 5.14.0: the pages' picture read once
     fmts = list(dict.fromkeys(["pdf"] + [f for f in formats if f in ("pdf", "png", "svg", "geopdf", "geotiff")]))     # 0.26.0: georeferenced pages too
+    one_frame = len(maps) > 1 and len({json.dumps(gc.load_mapspec(Path(m["spec"])).get("extent"), sort_keys=True, default=str) for m in maps}) == 1
     for i, m in enumerate(maps, 1):
         budget.progress(f"page {i} of {len(maps)}: {m['value']}")
         d = work / "maps" / m["slug"]
@@ -1502,7 +1543,7 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
             g = dict(f)
             if disc["options"]["mode"] == "focus" and f["id"] == "MAP-CART-009" and "cut by the frame" in f["message"]:
                 g["severity"] = "INFO"                  # a focus map is framed on a few features; the rest are context on purpose
-            g["message"] = f"[{m['value']}] {f['message']}"
+            g["message"] = f"[{m['value']}] {_no_other_sheet(f, one_frame)}"
             fs.append(g)
         ok = not res["blocked"]
         results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit"),

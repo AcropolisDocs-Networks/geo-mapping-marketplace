@@ -68,9 +68,13 @@ import math
 import re
 from pathlib import Path
 
+import video_text
+import limits  # noqa: E402
+
 FADE_S = 0.45
 READ_S_PER_CHAR = 0.06       # 5.5.0: a story line with no end stays its reading time (60 ms a character, at least READ_MIN_S)
 READ_MIN_S = 2.5
+LEAST_S = limits.get("timeline_says_length_min")   # a timeline whose last moment comes sooner says nothing of how long the video is
 POSTERS = ("first", "last", "none", "preview")
 MIN_EYE_M = 6.0
 MAX_PITCH = 115.0
@@ -93,7 +97,8 @@ LEGEND_FADE_S = 0.6
 
 def _legend(v, dur: float | None) -> dict:
     """5.6.0 (Q-07): the video's tiers are counter, chart, captions, then the legend: after its first seconds the key steps back to
-    LEGEND_SCALE of its size in its own corner. `legend: {reduce_after_s: 8, scale: 0.6}`; `legend: {reduce: false}` keeps it whole."""
+    LEGEND_SCALE of its size in its own corner, or less far where its words would be too small to read (events_anim.key_scale).
+    `legend: {reduce_after_s: 8, scale: 0.6}`; `legend: {reduce: false}` keeps it whole."""
     if v is not None and not isinstance(v, dict):
         raise TimelineError("legend is a mapping: {reduce_after_s: SECONDS, scale: 0.5 to 1, reduce: false}")
     v = v or {}
@@ -106,7 +111,7 @@ def _legend(v, dur: float | None) -> dict:
     asked = v.get("reduce")
     at = float(v.get("reduce_after_s", LEGEND_FULL_S))
     on = asked is True or (asked is not False and ("reduce_after_s" in v or (dur or 0) >= LEGEND_REDUCE_MIN_S))
-    return {"reduce": bool(on and sc < 1.0), "at": max(0.0, at), "scale": sc, "fade": LEGEND_FADE_S}
+    return {"reduce": bool(on and sc < 1.0), "at": max(0.0, at), "scale": sc, "fade": LEGEND_FADE_S, "asked": "scale" in v}
 
 
 def legend_mix(tl: dict, t: float) -> float:
@@ -117,10 +122,9 @@ def legend_mix(tl: dict, t: float) -> float:
     return min(1.0, max(0.0, (t - lg["at"]) / max(lg["fade"], 1e-6)))
 
 
-def load(src, *, duration: float | None = None) -> dict:
-    """A timeline from a path, a YAML/JSON string or a dict, checked and filled in. -> {duration, story, counters, keyframes, features,
-    end_hold, poster, poster_hold, poster_dissolve, logo, findings}. Raises TimelineError naming the first problem."""
-    _base_dir = None                                  # 5.8.0: the folder a chart's `source:` table is read from (the timeline file's own)
+def _parts(src) -> tuple[dict, Path | None]:
+    """(the timeline as written, the folder a chart's `source:` table is read from), from a path, a YAML/JSON string or a dict."""
+    _base_dir = None
     if src is None:
         d: dict = {}
     elif isinstance(src, dict):
@@ -139,6 +143,39 @@ def load(src, *, duration: float | None = None) -> dict:
         d = d["timeline"]
     if not isinstance(d, dict):
         raise TimelineError("a timeline is a mapping (story, counters, keyframes, features, end_hold, poster)")
+    return d, _base_dir
+
+
+def length(src, given: float | None, default: float, *, by_events: bool = False) -> float:
+    """How long the video runs before its last frame is held: the length asked for (a timeline's own `duration` first), else the timeline's own last moment, else
+    the builder's default. A default kept beside a line that arrives at 18 s held a still picture for 12 more. `by_events`: the length is what a layer's events are spread
+    over, so only a clock gives it."""
+    d, _ = _parts(src)
+    if d.get("duration") or given:
+        return float(d.get("duration") or given)
+    clock = d.get("clock") if isinstance(d.get("clock"), list) else []
+    ends = [p[1] for p in clock if isinstance(p, (list, tuple)) and len(p) == 2]
+
+    def rows(k):
+        v = d.get(k)
+        return [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)]
+    if by_events and not ends:                            # ...but its captions are all shown: one at 38 s had no video under it
+        ends = [default, *(x["end"] for x in rows("story") if isinstance(x.get("end"), (int, float)))]
+    if not by_events:
+        ends += [x["end"] if isinstance(x.get("end"), (int, float)) else x["start"] + max(READ_MIN_S, READ_S_PER_CHAR * len(str(x.get("line") or "")))
+                 for x in rows("story") if isinstance(x.get("start"), (int, float))]
+        ends += [x.get("t") for x in rows("keyframes")] + [x.get("end") for x in rows("grow")]
+        ends += [x.get("arrive_s") for x in rows("flow")]
+        ends += [k[0] for x in rows("counters") for k in x.get("keys") or [] if isinstance(k, (list, tuple)) and k]
+        ends += [float(e["t"]) + float(e.get("dur") or 0) for x in rows("features") for e in x.get("events") or [] if isinstance(e, dict) and isinstance(e.get("t"), (int, float))]
+    ends = [float(v) for v in ends if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0]
+    return max(ends) if ends and max(ends) >= LEAST_S else default
+
+
+def load(src, *, duration: float | None = None) -> dict:
+    """A timeline from a path, a YAML/JSON string or a dict, checked and filled in. -> {duration, story, counters, keyframes, features,
+    end_hold, poster, poster_hold, poster_dissolve, logo, findings}. Raises TimelineError naming the first problem."""
+    d, _base_dir = _parts(src)
     known = {"duration", "story", "counters", "keyframes", "features", "end_hold", "poster", "poster_hold", "poster_dissolve", "logo", "fade_s",
              "min_eye_m", "date", "grow", "chart", "clock", "reveal", "values", "flow", "top", "overflow", "legend"}
     extra = sorted(set(d) - known)
@@ -280,7 +317,7 @@ def to_real(clock, t: float) -> float:
     vs = [p[1] for p in clock]
     if len(set(vs)) < len(vs):                       # a pause in video time: the later real time of a held moment
         pass
-    return _interp(float(t), vs, [p[0] for p in clock])
+    return _interp(min(max(float(t), vs[0]), vs[-1]), vs, [p[0] for p in clock])        # a clock that has ended stands still: the last frame held ran on into days the data has not
 
 
 def _vt(v, clock) -> float:
@@ -492,13 +529,14 @@ def ease(u: float, kind: str = "smooth") -> float:
 
 # ------------------------------------------------------------------------------------------------------------------- story and counters
 def story_at(tl: dict, t: float) -> tuple[str, float] | None:
-    """The story line on screen at t and its opacity (faded in and out over fade_s), or None."""
-    f = max(1e-6, tl.get("fade_s", FADE_S))
+    """The story line on screen at t and its opacity (faded in and out over fade_s), or None. A line that runs to the end of the video does not
+    fade out: its last frame is the one that is held, and the one a video with `poster: last` opens on."""
+    f, last = max(1e-6, tl.get("fade_s", FADE_S)), float(tl.get("duration") or math.inf)
     for r in tl.get("story") or []:
         if r.get("pending"):
             continue
         if r["start"] <= t < r["end"]:
-            a = min(1.0, (t - r["start"]) / f, (r["end"] - t) / f if math.isfinite(r["end"]) else 1.0)
+            a = min(1.0, (t - r["start"]) / f, (r["end"] - t) / f if r["end"] < last - f else 1.0)
             return r["line"], max(0.0, a)
     return None
 
@@ -816,7 +854,9 @@ def story_room(d, text, font_path, size, min_size, y, avoid, pad, W, H, lo, hi, 
         two = wrap_two(d, text, font_path, size, min_size, W - 2 * pad - 28 * k)
         if two:
             s2, f2, lines, tw2 = two
-            return (W - tw2) / 2, y - s2 * 1.3, s2, f2, tw2, lines
+            up = [r[1] for r in avoid or [] if r[1] < y + s2 * 1.3 + 6 * k and r[3] > y - s2 * 1.3 - 8 * k]
+            above = min(up) - 6 * k - s2 * 2.6 - 8 * k if up else pad - 1          # 5.29.0: over what stands on its row, where there is room for it
+            return (W - tw2) / 2, above if above >= pad else y - s2 * 1.3, s2, f2, tw2, lines
     return (W - tw) / 2, y, size, f, tw, [text]
 
 
@@ -860,6 +900,30 @@ def _clear(box, avoid, down: bool):
     return x0, y0, x1, y1
 
 
+STORY_TOP_GAIN = limits.get("story_line_top_gain_min")   # 5.29.0: the story line goes to the top of the map when it lies on so much less of the map's subject there
+
+
+def _top_slot(tl: dict, rooms, y_low: float, avoid, y_first: float, H: int, k: float) -> float | None:
+    """The row under the title where every story line fits clear of the map's elements, when the lines lie on much less of what the map is
+    about there than at the bottom (display.over); None: they stay at the bottom."""
+    from display import over
+
+    def boxes(got):
+        return [(x - 14 * k, y - 8 * k, x + w + 14 * k, y + s * 1.3 * len(ls) + 6 * k) for x, y, s, _f, w, ls in got]
+    g = tl["story_ground"]
+    least = max(9, int(14 * k))
+    low = max((over.under(g, b) for b in boxes(rooms(avoid, least, y_low))), default=0.0)
+    if low < STORY_TOP_GAIN:
+        return None
+    y = y_first + 8 * k
+    while y < 0.4 * H:
+        got = rooms(avoid, least, y)
+        if got and all(q[1] >= y_first - 1.0 and y - q[1] < 1.4 * q[2] for q in got) and not any(_meets(b, avoid) for b in boxes(got)):
+            return y if low - max(over.under(g, b) for b in boxes(got)) >= STORY_TOP_GAIN else None
+        y += 12 * k
+    return None
+
+
 COUNTER_FOLLOW = 0.7          # 3.4.0: the second and later counters of a corner, as a share of the first's size
 COUNTER_MAX_SHARE = 0.04      # 3.4.0 (eval HIER-1): a counter's type at most this share of the frame height
 
@@ -868,12 +932,12 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
     """Draw the timeline's screen elements on a frame at t: the story line (centred, above the credits band of bottom_px), the counters in
     their corners, and the brand logo bottom left above the band. `avoid`: rectangles in pixels (the map's legend, title, inset, logo) a
     counter steps clear of. -> (image, placed: {story, counters, logo})."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
     W, H = img.size
     k = H / 720.0
     im = img.convert("RGBA")
     over = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     ink = _rgb(tokens.get("label") or tokens.get("emphasis")) if (tokens.get("label") or tokens.get("emphasis")) else (0, 0, 0, 255)
     bgc = tokens.get("background") or tokens.get("legend_bg")
     placed = {"story": False, "counters": 0, "logo": False}
@@ -906,7 +970,7 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
         # caption does not jump between heights from beat to beat
         key_ = (W, H, bottom_px, logo_w, round(fx0), round(fx1), tuple(tuple(round(v) for v in a) for a in (avoid or [])))
         if tl.get("_slot_key") != key_:
-            def rooms(avoid_, least):
+            def rooms(avoid_, least, y=y):
                 return [story_room(d, tx_, font_path, max(11, int(22 * k)), least, y, avoid_, pad, W, H, fx0 + pad + logo_w,
                                    fx1 - pad - right, k, centre=(fx0 + fx1) / 2)
                         for tx_ in (str(r_.get("line") or "") for r_ in tl.get("story") or []) if tx_]
@@ -922,8 +986,13 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
             if clear is None:
                 ys_ = [g[1] for g in rooms(avoid, max(9, int(14 * k)))]
             tl["_slot_key"], tl["_slot_y"], tl["_slot_avoid"] = key_, (min(ys_) if ys_ else None), clear
+            tl["_slot_top"] = None
+            if clear is None and tl.get("story_ground") is not None and ys_:
+                tl["_slot_top"] = _top_slot(tl, rooms, min(ys_), avoid, top_px + pad, H, k)
         avoid_line, least_ = (tl["_slot_avoid"], max(9, int(18 * k))) if tl.get("_slot_avoid") else (avoid, max(9, int(14 * k)))
-        if tl.get("_slot_y") is not None:
+        if tl.get("_slot_top") is not None:
+            y = tl["_slot_top"]
+        elif tl.get("_slot_y") is not None:
             y = min(y, tl["_slot_y"])
         # 2.1.0: the line keeps clear of the map's overlays (the locator inset bottom right, the legend) as the
         # counters do: it is centred in the room left between them on its row, made smaller to fit, or moved up past them

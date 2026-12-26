@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 import geom as gk
+import limits  # noqa: E402
 
 FOCUS_ROLES = ("choropleth", "grid")           # a classed fill that covers a region (a hexbin covers where the samples are, not a region)
 MASK_OPACITY = 0.6
@@ -61,6 +62,9 @@ def lift_on(cfg: dict, area, plan=None) -> bool:
     return area is not None and area.geom_type in ("Polygon", "MultiPolygon")
 
 
+SAME_GROUND = limits.get("same_area_shared_min")   # two outlines sharing this much of their union are one area
+
+
 def _subject_layers(plan, cfg: dict) -> list:
     if cfg["area"]:
         return [l for l in plan.layers if l.id == cfg["area"] and l.kind in ("polygon", "point", "line")]
@@ -87,10 +91,13 @@ def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
     """The study area in display coordinates, or None: the named layer, else the union of the choropleth and grid layers (auto), else (2.3.0,
     mask: true) the primary point and line layers. A point or line subject is returned as its geometry; to_sheet_geom gives it its reach.
     `unit_per_mm`: the sheet's scale, so a layer of thousands of islands is taken as the sheet shows it."""
-    import shapely
     if cfg["mask"] is False:
         return None
     reg = getattr(plan, "region", None)
+    if reg is not None and cfg["mask"] == "auto" and any("marine areas" in str(x) for x in [getattr(reg, "definition", ""), *(getattr(reg, "sources", None) or [])]):
+        reg = None                                    # a named sea ends at lines drawn across open water: no shade follows them (first pass 50-29)
+        if not cfg["area"]:
+            return None
     if reg is not None and is_bare_box(plan) and cfg["mask"] == "auto":
         reg = None                                    # 5.5.0: a region given as a bare bbox is a frame, not a study area: no lift, no box
     if reg is not None and str(getattr(reg, "name", "") or "") == "World":
@@ -101,10 +108,27 @@ def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
         try:
             g = gk.on_sheet(reg.geometry, plan.crs)
             if g is not None and not g.is_empty:
-                return g
+                drawn = _drawn_area(plan, cfg, unit_per_mm)
+                return drawn if drawn is not None and same_ground(drawn, g) else g
         except Exception:  # noqa: BLE001 - the data layers stand in
             pass
-    ls = _subject_layers(plan, cfg)
+    return _drawn_area(plan, cfg, unit_per_mm)
+
+
+def same_ground(a, b) -> bool:
+    """Whether two outlines are one area drawn from two sources: a city's boroughs and the city's own coarser outline, whose edge beside theirs
+    showed as wedges of shadow along the border."""
+    import shapely
+    if a.geom_type not in ("Polygon", "MultiPolygon"):
+        return False
+    a, b = shapely.make_valid(a), shapely.make_valid(b)
+    return shapely.intersection(a, b).area >= SAME_GROUND * shapely.union(a, b).area > 0
+
+
+def _drawn_area(plan, cfg: dict, unit_per_mm: float = 0.0):
+    """The union of the layers the map is about, as the sheet draws them; None when there is none."""
+    import shapely
+    ls = [l for l in _subject_layers(plan, cfg) if l.gdf is not None]
     geoms = []
     for l in ls:
         vals = (gk.to_scale(l.gdf, unit_per_mm) if l.kind == "polygon" else l.gdf).geometry.values

@@ -167,8 +167,17 @@ class Region:
         outline keep every part. 5.24.3 (run day 12, i035.65): and without its far overseas parts (drop_remote), so France is framed on
         its metropolitan part as the United States is on the lower 48."""
         if self._framed is None or self._framed[0] is not self.geometry:           # asked for many times in a build
-            self._framed = (self.geometry, drop_remote(drop_specks(self.geometry)))
+            self._framed = (self.geometry, self._usual() or drop_remote(drop_specks(self.geometry)))
         return self._framed[1]
+
+    def _usual(self):
+        """The part of a country its maps are framed on, where the country's profile names one: the lower 48 of the United States."""
+        import country_profile
+        if len(self.members) != 1 or len(self.countries) != 1 or country_profile.iso2(self.members[0]) != self.countries[0] or "-" in str(self.members[0]):
+            return None
+        box = (country_profile.profile(self.countries[0]).get("frame") or {}).get("box")
+        cut = self.geometry.intersection(gk.Bounds.parse(box).to_geometry()) if box else None
+        return cut if cut is not None and not cut.is_empty else None
 
     @property
     def window(self) -> gk.Bounds:
@@ -491,7 +500,8 @@ def town_place(text: str, *, fetch: bool = True) -> dict | None:
             return None
         row = hit.iloc[0]
         cc = str(row.get("country_code") or "")
-        return {"name": str(row["name"]), "lon": float(row.geometry.x), "lat": float(row.geometry.y), "where": _area_at(row.geometry, cc) or cc, "source": "GeoNames (CC BY 4.0)"}
+        return {"name": str(row["name"]), "lon": float(row.geometry.x), "lat": float(row.geometry.y), "where": _area_at(row.geometry, cc) or cc, "source": "GeoNames (CC BY 4.0)",
+                "people": float(row.get("population") or 0) or None}
     return None
 
 
@@ -703,14 +713,14 @@ def shape_of(ans: dict, base: Path | None = None, *, fetch_admin2=None, point: b
 def _beyond(text: str) -> dict | None:
     """A place the bundled gazetteer has not got, from the larger ones: a town of a thousand people or more (GeoNames), a landform with its
     country (GeoNames), a district of a city with its country (OpenStreetMap). Each is read from the cache, else fetched when the network allows."""
+    import resolve_places
     town = town_place(text)
     if town is not None:
         cc, _dash, a1 = str(town.get("where") or "").partition("-")
         return {"kind": "city", "name": town["name"], "cc": cc, "a1": f"{cc}-{a1}" if a1 else "", "code": "", "lon": town["lon"], "lat": town["lat"], "origin": "geonames",
-                "label": f"{town['name']} ({town['where']}, GeoNames)", "reach_km": TOWN_BUFFER_KM, "also": []}
+                "label": f"{town['name']} ({town['where']}, GeoNames)", "reach_km": resolve_places.town_reach(town.get("people"), TOWN_BUFFER_KM), "also": []}
     lf = landform_place(text)
     if lf is not None:
-        import resolve_places
         el = f"{lf['elevation']:,.0f} m" if lf.get("elevation") is not None else ""
         return {"kind": "peak", "name": lf["name"], "cc": lf["country"], "a1": "", "code": el, "lon": lf["lon"], "lat": lf["lat"], "origin": "geonames",
                 "label": f"{lf['name']} ({lf['country']}, GeoNames {lf['code']})", "reach_km": resolve_places.kinds()["peak"]["reach_km"], "also": []}

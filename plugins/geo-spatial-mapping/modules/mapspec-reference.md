@@ -109,7 +109,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 - the picture is a `role: raster` layer, usually a library entry read for the map's window (`source: {type: ref, id: ...}` for land cover, a satellite or aerial picture, night lights); it is drawn as itself and never shaded as relief
 - land cover: `raster: {ramp: categorical}` keeps the producer's classes, names and colours (`colors: publisher`, the default; `brand` for the brand's); `raster.groups: [{label, classes, color}]` merges classes into the few the message needs (`classes: rest` for the others; without `color` a group takes its largest class's own)
 - a satellite or aerial picture: `raster.rgb: true` (or three band numbers, `[4, 3, 2]`) draws the bands as colour with no ramp and no legend; `raster.treatment: natural` keeps its own colours (auto mutes a picture that is ground under other layers)
-- an opaque raster hides the ground: the coast and the borders are stroked again over it (5.25.11); `basemap: {outline_over_raster: false}` leaves the picture on top
+- a filled area or an opaque raster hides the ground: lakes, wide rivers, borders and context roads (over a picture the coast too) are drawn over it, unless the data is about water; `basemap: {over_data: false}` leaves the data on top
 - night lights and other counts: `raster: {ramp: sequential, stretch: log}` for a skewed count; `vmin`, `vmax` fix the range
 - the date: a picture is of one time and one sensor; name its date or season and its source in the subtitle or the source line. One picture per period is an atlas by time (`map-atlas`, `imagery.py series`)
 

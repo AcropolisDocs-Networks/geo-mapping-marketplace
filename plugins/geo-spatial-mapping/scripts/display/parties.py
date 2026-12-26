@@ -208,6 +208,20 @@ def unwrapped(text: str, head: str) -> str:
     return rest if set(_bare(inner).split()) <= have else f"{inner}, {rest}"
 
 
+def beside(text: str, pub: dict | None) -> str:
+    """A product's words without its holder's name in their brackets, where they stand beside that name: "Rivers, 10m (Natural Earth 5.1.2)" is
+    "Rivers, 10m (5.1.2)", and "World land, 50m (Natural Earth)" is "World land, 50m"."""
+    if not pub or pub.get("maker"):
+        return text
+    said = {_bare(x) for x in (pub.get("name"), pub.get("short"), *(pub.get("aka") or [])) if x}
+
+    def left(m) -> str:
+        inner = m[2].strip()
+        rest = "" if _bare(inner) in said else after_name(inner, pub)
+        return m[0] if rest == inner else f"{m[1]}({rest})" if rest else ""
+    return re.sub(r"(\s*)\(([^()]*)\)", left, str(text or "")).strip()
+
+
 def _own_maker(x: str) -> bool:
     return any(p.get("maker") for p in named(x))
 

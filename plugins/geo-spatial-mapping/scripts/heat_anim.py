@@ -24,6 +24,8 @@ import numpy as np
 import geom as gk
 
 import timeline as tlm
+import video_text
+from display import over
 
 CELL_PX = 3                  # the grid the events are counted on, in frame pixels
 LOW_CLEAR = 0.04             # below this share of the scale nothing is drawn
@@ -132,7 +134,7 @@ class Field:
 def land_mask(plan, win: dict, ppm: float, size) -> np.ndarray | None:
     """The map's land in frame pixels (1 on land, 0 on water), from the plan's ground; None when the map has no land ground."""
     import shapely
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
     import events_anim as ea
     land, lakes = [], []
@@ -153,7 +155,7 @@ def land_mask(plan, win: dict, ppm: float, size) -> np.ndarray | None:
         geom = shapely.difference(geom, shapely.union_all(shapely.make_valid(np.asarray(lakes, dtype=object))))
     w, h = int(size[0]), int(size[1])
     im = Image.new("L", (w, h), 0)
-    d = ImageDraw.Draw(im)
+    d = video_text.pen(im)
     for poly in shapely.get_parts(np.asarray([geom], dtype=object)):
         if poly.geom_type != "Polygon":
             continue
@@ -171,7 +173,7 @@ def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None
     """5.25.17 (run 24, item 72): the map's own region in frame pixels, when nearly every event lies in it: the reports of one state spread a glow over
     its neighbours, whose reports the map does not hold. `xy`: the events in the map's CRS. None when the map has no region or the events pass it."""
     import shapely
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
     import events_anim as ea
     reg = getattr(getattr(plan, "region", None), "geometry", None)
@@ -181,7 +183,7 @@ def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None
     if xy is not None and len(xy) and float(shapely.contains_xy(g.buffer(max(g.area, 0) ** 0.5 * 0.02), np.asarray(xy)).mean()) < 0.98:
         return None
     im = Image.new("L", (int(size[0]), int(size[1])), 0)
-    d = ImageDraw.Draw(im)
+    d = video_text.pen(im)
     for p in shapely.get_parts(g):
         for j, r in enumerate([p.exterior, *p.interiors] if p.geom_type == "Polygon" else []):
             c = np.asarray(r.coords)
@@ -421,7 +423,7 @@ PANEL_ALPHA = 255                    # 5.25.16 (run 23, item 68): solid; a place
 MINUS = "\u2212"
 
 
-BUSY_CELL = 8                        # 5.25.16: the frame is read for busy ground in cells of this many pixels
+BUSY_CELL = over.CELL                # 5.25.16: the frame is read for busy ground in cells of this many pixels
 
 
 def busy_ground(frames):
@@ -491,14 +493,18 @@ def _ticks(lo: float, hi: float, n: int = 3) -> list[float]:
         return [lo]
     raw = span / max(1, n - 1)
     mag = 10 ** math.floor(math.log10(raw))
-    step = min((m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw), default=raw)
-    first = math.ceil(lo / step) * step
-    out = []
-    v = first
-    while v <= hi + 1e-9 and len(out) < 4:
-        out.append(round(v, 6))
-        v += step
-    return out[:3] if len(out) > 3 else out
+    best: list[float] = []
+    # 5.29.0 (first pass 69-27): the widest step that gives three values; a depth axis to 10,900 m had 0 and 10,000 alone
+    for m in (10, 5, 2.5, 2, 1, 0.5):
+        step = m * mag
+        first = math.ceil(lo / step - 1e-9) * step
+        got = [round(first + i * step, 6) for i in range(int((hi - first) / step + 1e-9) + 1)] if first <= hi else []
+        if len(got) > n + 2:
+            break
+        best = got if len(got) > len(best) else best
+        if len(best) >= n:
+            break
+    return best or [lo]
 
 
 EVEN_TICKS_FROM = 11           # 5.25.16, 5.25.17 (twelve months read Jan, Mar, May, Jul, Aug): an axis of more labels than this drops them at an even step
@@ -529,7 +535,7 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     the current row, the row labels, the two series' names, and the heat key (Fewer, More) when `ramp` is given (the colours as seen, Field.key_colours); or (5.5.0) a profile along
     the flow with its marker at the flow's front. -> (image, panel rect). 5.24.0 (audit PAR-13): `current` is the current row when the
     caller knows it by something other than the rows' start times (a camera tour: the row of the view the camera is at; -1: no row)."""
-    from PIL import Image, ImageDraw
+    from PIL import Image
     W, H = img.size
     k, f_s, f_t = _fonts(font_path, H, ch)
     pw, ph = panel_size(ch, W, H)
@@ -540,7 +546,7 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     if frame:
         pw, ph = min(pw, int(frame[2] - frame[0] - 32 * k)), min(ph, int(frame[3] - frame[1] - 32 * k))
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     bg = _hex(tokens.get("legend_bg") or tokens["background"])
     ink = _hex(tokens["label"])
     emph = _hex(tokens["emphasis"])
@@ -552,7 +558,7 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     img = img.convert("RGBA")
     img.alpha_composite(over)
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     pad = int(10 * k)
     top = y0 + pad
     if ch["title"]:
@@ -734,12 +740,12 @@ def profile_value_at(ch: dict, u: float) -> float:
     return float(np.interp(x, xs[ok], ys[ok])) if ok.any() else float("nan")
 
 
-def x_text(ch: dict, u: float) -> str:
+def x_text(ch: dict, u: float, label: bool = True) -> str:
     xm = ch.get("x_map")
     if not xm:
         return ""
     v = float(xm["from"]) + (float(xm["to"]) - float(xm["from"])) * float(u)
-    return f"{ch['x_label'] + ' ' if ch.get('x_label') else ''}{tlm.reached(v)}"
+    return f"{ch['x_label'] + ' ' if label and ch.get('x_label') else ''}{tlm.reached(v)}"
 
 
 def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, emph, danger, bg):
@@ -757,7 +763,7 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
     axis_w = int(max([d.textlength(ch["value_format"].format(v), font=f_s) for v in ticks] or [0]) + (6 * k if ticks else 0))
     bottom_lab = int(f_s.size * 1.5) if ch.get("x_map") or ch.get("x_label") else 0
     cx0, cx1 = x0 + pad + axis_w, x0 + pw - pad
-    cy0, cy1 = top + int(f_s.size * 0.2), y0 + ph - pad - bottom_lab
+    cy0, cy1 = top + int(f_s.size * (0.75 if ticks else 0.2)), y0 + ph - pad - bottom_lab      # the top value's label clear of the title
     span = (vhi - vlo) or 1.0
     sx = lambda x: cx0 + (x - xs[0]) / max(xs[-1] - xs[0], 1e-9) * (cx1 - cx0)       # noqa: E731
     sy = (lambda v: cy0 + (v - vlo) / span * (cy1 - cy0)) if inv else (lambda v: cy1 - (v - vlo) / span * (cy1 - cy0))   # noqa: E731
@@ -785,8 +791,8 @@ def _paint_profile(img, over, d, t, ch, x0, y0, pw, ph, top, pad, k, f_s, ink, e
         tw = d.textlength(txt, font=f_s)
         d.text((x0 + pw - pad - tw, y0 + pad), txt, font=f_s, fill=(*ink, 255))
     if bottom_lab:
-        a = x_text(ch, 0.0) if ch.get("x_map") else ""
-        b = x_text(ch, 1.0) if ch.get("x_map") else ""
+        a = x_text(ch, 0.0, label=False) if ch.get("x_map") else ""
+        b = x_text(ch, 1.0, label=False) if ch.get("x_map") else ""
         now = x_text(ch, u) if ch.get("x_map") else ch.get("x_label", "")
         yb = cy1 + int(2 * k)
         # 5.25.16 (run 23, item 69): the axis's name stands under the middle of the axis (it ran with the marker, off the panel at both ends),

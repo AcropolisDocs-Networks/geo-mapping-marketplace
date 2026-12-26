@@ -280,16 +280,18 @@ class Checks:
 
 def apply_not_applicable(findings: list[dict], applies_: dict | None) -> tuple[list[dict], dict | None]:
     """What does not apply to this kind of map is left out and counted, never a BLOCK (policy.applicability: the outcome's and the intent's
-    checks_off). -> (the findings kept, {count, ids, why} or None)."""
+    checks_off), and so is the lesser of two findings whose advice is opposite (rules.settle). -> (the findings kept, {count, ids, why} or None)."""
+    import rules
     off = set((applies_ or {}).get("checks_off") or [])
-    if not off:
-        return findings, None
     gone = [f for f in findings if f.get("id") in off and f.get("severity") != "BLOCK"]
+    kept, less = rules.settle([f for f in findings if f not in gone] if gone else findings)
     if not gone:
-        return findings, None
-    kept = [f for f in findings if f not in gone]
+        return kept, less
     why = "outcome " + str((applies_ or {}).get("outcome")) + (", intent " + str(applies_["intent"]) if (applies_ or {}).get("intent") else "")
-    return kept, {"count": len(gone), "ids": sorted({f["id"] for f in gone}), "why": why}
+    out = {"count": len(gone), "ids": sorted({f["id"] for f in gone}), "why": why}
+    if less:
+        out = {"count": out["count"] + less["count"], "ids": sorted({*out["ids"], *less["ids"]}), "why": f"{why}; {less['why']}"}
+    return kept, out
 
 
 def sort_findings(findings: list[dict]) -> list[dict]:

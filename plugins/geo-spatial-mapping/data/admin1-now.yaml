@@ -9,6 +9,10 @@ merged:
 - {code: NO-46, name: Vestland, since: 2020-01-01, from: [NO-12, NO-14]}
 - {code: NO-42, name: Agder, since: 2020-01-01, from: [NO-09, NO-10]}
 - {code: NO-50, name: Trøndelag, since: 2018-01-01, from: [NO-16, NO-17]}
+# Municipalities that changed to a neighbour: no bundled outline of them, so the name of the unit that gave them up is not written over the box they
+# lie in. Lunner and Jevnaker went from Oppland to Viken on 2020-01-01, and with it to Akershus on 2024-01-01.
+moved:
+- {from: NO-34, what: Lunner and Jevnaker, since: 2020-01-01, box: [10.2, 60.1, 10.9, 60.37]}
 # Units a reform divided or redrew, whose old shapes are all the bundled table has: no map names them, and the areas of such a country come from
 # geoBoundaries (scripts/region.py). `from` lists the old units, or a country whose every unit was replaced.
 replaced:

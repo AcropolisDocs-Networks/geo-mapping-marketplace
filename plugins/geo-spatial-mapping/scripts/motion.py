@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import numpy as np
 import geom as gk
+import video_text
 
 SS = 2                       # drawn at twice the size and reduced, so edges are smooth
 
@@ -231,10 +232,10 @@ class Values:
         return np.stack([np.interp(v, self.mids, self.C[:, k]) for k in range(3)], 1)
 
     def overlay(self, t: float):
-        from PIL import Image, ImageDraw
+        from PIL import Image
         W, H = self.size
         ov = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-        d = ImageDraw.Draw(ov)
+        d = video_text.pen(ov)
         vals = self.values_at(t)
         rgb = self.colours(vals)
         for parts, c, v in zip(self.polys, rgb, vals):
@@ -349,10 +350,10 @@ class Flow:
         self.dry_img = self._dry() if cfg["dry"] else None
 
     def _dry(self):
-        from PIL import Image, ImageDraw
+        from PIL import Image
         W, H = self.size
         im = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
+        d = video_text.pen(im)
         for _, P, dist in self.parts:
             if np.isfinite(dist).any():
                 d.line([tuple(p) for p in P], fill=self.dry + (255,), width=max(1, int(self.w * 0.8)), joint="curve")
@@ -444,11 +445,11 @@ class Flow:
         return (min(self.front_m(t), self.max_m) / 1000.0 / sp) if sp else 0.0
 
     def overlay(self, t: float):
-        from PIL import Image, ImageDraw, ImageFilter
+        from PIL import Image, ImageFilter
         W, H = self.size
         ov = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
         gl = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-        d, g = ImageDraw.Draw(ov), ImageDraw.Draw(gl)
+        d, g = video_text.pen(ov), video_text.pen(gl)
         fm = self.front_m(t)
         done = fm >= self.max_m
         dash = self.cfg["dash"]
@@ -538,7 +539,7 @@ def sparkline_rect(size, rect_px, cfg: dict, avoid=None) -> list[int]:
 
 def paint_sparkline(img, t: float, values: Values, cfg: dict, tokens: dict, font_path: str, rect_px, avoid=None):
     """A small chart of a series over the run, its area filled, a marker at time t, in a panel in a free corner of the map frame."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
     W, H = img.size
     k = H / 720.0
     series = np.asarray(cfg.get("series") or values.series(), dtype=float)
@@ -548,7 +549,7 @@ def paint_sparkline(img, t: float, values: Values, cfg: dict, tokens: dict, font
     PW, PH = PX2 - PX, PY2 - PY
     pad = int(12 * k)
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     bg, fr = _rgb(tokens.get("legend_bg", "ffffff")), _rgb(tokens.get("legend_frame", "cccccc"))
     ink, em = _rgb(tokens.get("label", "222222")), _rgb(tokens.get("emphasis", "444444"))
     d.rounded_rectangle([PX, PY, PX + PW, PY + PH], radius=int(5 * k), fill=bg + (238,), outline=fr, width=1)

@@ -1,6 +1,6 @@
 id: ref.infrastructure.world.road.overture
 type: infrastructure
-rev: 1
+rev: 2
 status: active
 title: Overture Maps transportation segments (roads and rail)
 summary: Worldwide road, path and rail centrelines with their class (motorway to footway, standard gauge, tram) and names, from the Overture
@@ -38,7 +38,7 @@ tags:
   - community
 use_when:
 - Streets and roads by class under a city or site map (arterials, local streets, paths), read for the map's bbox only; filter subtype road (or rail).
-- A city-scale road network from the cloud workspace when Overpass and Geofabrik cannot be reached (run 20, item 58).
+- A city-scale road network from the cloud workspace when Overpass and Geofabrik cannot be reached.
 avoid_when:
 - 'A national or larger extent: a window wider than 0.6 degrees is refused; use the Natural Earth roads (ref.infrastructure.world.road.ne10) there.'
 - 'The derived database is redistributed without the ODbL terms: the transportation theme carries ODbL because it includes OpenStreetMap.'
@@ -97,6 +97,9 @@ maintenance:
   - rev: 1
     date: '2026-12-20'
     note: 'Run 20 (issue 58-8): added so the roads need has a source a cloud workspace reads at city scale; window read verified for central Zürich.'
+  - rev: 2
+    date: '2026-12-25'
+    note: Notes about the plugin's own versions are out of the text a person reads.
 attribution:
   corner: © Overture Maps Foundation
   links:

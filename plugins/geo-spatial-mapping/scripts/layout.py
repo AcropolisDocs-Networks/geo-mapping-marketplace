@@ -497,27 +497,37 @@ HIDDEN_PART_SHARE = 0.5     # 5.25.11 (run 18, item 52 issue 16): a part of the 
 def hides_a_part(frame: Frame, geoms, rect: Rect, tree=None, share: float = HIDDEN_PART_SHARE) -> bool:
     """Whether a box on the sheet hides a whole piece of the data: an island, a département or a point (at least `share` of a part's area or
     length under it, or a point inside it). A locator over 1% of France's cells was within the limit, and it hid Corsica."""
+    return parts_hidden(frame, geoms, rect, tree=tree, share=share, most=1) > 0
+
+
+POINT_MARK_MM = _limits.get("point_mark_half_mm")   # 5.29.0: the half width of a point's mark: a north arrow stood on a town whose centre lay just below it
+
+
+def parts_hidden(frame: Frame, geoms, rect: Rect, tree=None, share: float = HIDDEN_PART_SHARE, most: int = 100) -> int:
+    """How many whole pieces of the data a box on the sheet hides, counted up to `most` (hides_a_part)."""
     import shapely
     from shapely.geometry import box as _box
     if geoms is None or not len(geoms):
-        return False
+        return 0
     x0, y0 = frame.to_display(rect.x0, rect.y1)
     x1, y1 = frame.to_display(rect.x1, rect.y0)
     b = _box(float(min(x0, x1)), float(min(y0, y1)), float(max(x0, x1)), float(max(y0, y1)))
-    idx = tree.query(b) if tree is not None else range(len(geoms))
+    near = _box(*(v + q * abs(x1 - x0) / max(rect.w, 1e-9) * POINT_MARK_MM for v, q in zip(b.bounds, (-1, -1, 1, 1), strict=True)))      # a point is hidden with its mark
+    idx = tree.query(near) if tree is not None else range(len(geoms))
+    n = 0
     for i in idx:
         g = geoms[int(i)]
-        if g is None or g.is_empty or not g.intersects(b):
+        if g is None or g.is_empty or not g.intersects(near):
             continue
         for part in shapely.get_parts(g):
-            if part.is_empty or not part.intersects(b):
+            if part.is_empty or not part.intersects(near if part.geom_type == "Point" else b):
                 continue
-            if part.geom_type == "Point":
-                return True
-            whole = part.area if part.area > 0 else part.length
-            if whole > 0 and (part.intersection(b).area if part.area > 0 else part.intersection(b).length) >= share * whole:
-                return True
-    return False
+            whole = 0.0 if part.geom_type == "Point" else part.area if part.area > 0 else part.length
+            if part.geom_type == "Point" or whole > 0 and (part.intersection(b).area if part.area > 0 else part.intersection(b).length) >= share * whole:
+                n += 1
+                if n >= most:
+                    return n
+    return n
 
 
 def corner_rect(frame_rect: Rect, corner: str, w: float, h: float, inset: float = CORNER_INSET_MM) -> Rect:
@@ -541,12 +551,12 @@ def _stacked(area: Rect, corner: str, w: float, h: float, blockers: list[Rect], 
 BESIDE_GAP_MM = 2.0           # an element set beside another keeps this far from it; an item's gap_mm says otherwise (5.5.0)
 
 
-def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], banner_h: float = 0.0) -> dict:
+def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], banner_h: float = 0.0, blocked=()) -> dict:
     """items: [{name, w, h, prefer, locked, beside?, side?}] in priority order. Returns {name: {rect, corner, moved_from, reason, cover}}.
 
     `prefer` is a corner name. `locked` means the corner was named (by the spec or the default layout): it is kept unless it overlaps another element.
     An element whose corner is taken stacks next to what is there (above it in a lower corner, below it in an upper one) before another corner is tried.
-    `beside` names an element already placed; this one goes on its `side` ('left' or 'right'), aligned with the anchor's top (bottom in a lower corner), when it fits there.
+    `blocked`: boxes no unlocked element takes (elements.keep_clear: the title of a detail inset). `beside` names an element already placed; this one goes on its `side` ('left' or 'right'), aligned with the anchor's top (bottom in a lower corner), when it fits there.
     """
     placed: dict[str, dict] = {}
     area = Rect(frame.rect.x0, frame.rect.y0 + banner_h, frame.rect.x1, frame.rect.y1)
@@ -584,7 +594,7 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
                 if is_pref and pref_issue is None:
                     pref_issue = "does not fit there"
                 continue
-            if any(r.grown(1.0).hits(p["rect"]) for p in placed.values()):
+            if any(r.grown(1.0).hits(p["rect"]) for p in placed.values()) or not it.get("locked") and any(r.hits(b) for b in blocked):
                 if is_pref and pref_issue is None:
                     pref_issue = "is taken by another element"
                 continue
@@ -601,7 +611,7 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
         corner, r, cv = best
         moved = corner != it["prefer"]
         placed[it["name"]] = {"rect": r, "corner": corner, "cover": round(cv, 3), "moved_from": it["prefer"] if moved else None,
-                              "reason": f"{it['prefer']} {pref_issue}" if moved and pref_issue else None}
+                              "reason": (f"{it['prefer']} {pref_issue}" if pref_issue else f"it stands with the {it['beside']}" if anchor is not None else "it hides less there") if moved else None}
     return placed
 
 

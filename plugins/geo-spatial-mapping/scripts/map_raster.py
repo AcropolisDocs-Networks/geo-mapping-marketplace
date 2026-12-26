@@ -38,6 +38,8 @@ import fetch_record  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
 from display import decisions  # noqa: E402
+from display import frame as framing  # noqa: E402
+import limits  # noqa: E402
 
 RASTER_ROLES = ("raster", "hillshade", "contour")
 IMAGE_KIND = "raster"                     # LayerPlan.kind of a layer drawn as a picture
@@ -156,7 +158,7 @@ def raster_cfg(ly: dict) -> dict:
     return {"band": int(r.get("band", 1)), "ramp": ramp, "vmin": r.get("vmin"), "vmax": r.get("vmax"), "classes": r.get("classes"),
             "labels": r.get("labels"), "opacity": max(0.0, min(1.0, op)), "resampling": str(r.get("resampling") or ("nearest" if ramp == "categorical" else "bilinear")),
             "nodata": r.get("nodata"), "midpoint": r.get("midpoint"), "reverse": bool(r.get("reverse")), "unit": r.get("unit"),
-            "sea": r.get("sea", True) is not False,
+            "sea": r.get("sea", True) is not False, "ice": r.get("ice"),
             "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
             "classes_fixed": bool(r.get("classes_fixed")), "groups": r.get("groups"), "stretch": str(r.get("stretch") or "auto").lower(),
             "ramp_asked": "ramp" in r, "edge": _edge_of(ly, r)}
@@ -637,7 +639,7 @@ def window_shape(plan, win, max_px: int | None = None) -> tuple[int, int]:
     if max_px is None:
         max_px = sheet_cap(plan, PRINT_MAX_PX)
     rect = lo.rect_of(plan.tpl["map"])
-    fr = lo.Frame.fit(rect, plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5)))
+    fr = lo.Frame.fit(rect, plan.extent, framing.padding(plan.spec))
     dpi = export_dpi(plan)
     w_mm, h_mm = (win[2] - win[0]) * fr.scale, (win[3] - win[1]) * fr.scale
     W, H = max(8, int(round(w_mm / 25.4 * dpi))), max(8, int(round(h_mm / 25.4 * dpi)))
@@ -752,11 +754,12 @@ def relief_colors(tokens: dict) -> tuple[str, str]:
 RELIEF_STRETCH_MIN = 0.10      # the shade departure that reaches full strength is the window's 98th percentile, never less than this
 
 
-def relief_rgba(hs: np.ndarray, tokens: dict) -> np.ndarray:
+def relief_rgba(hs: np.ndarray, tokens: dict, soft: bool = False) -> np.ndarray:
     """Hillshade (0..1, nan = nodata) to RGBA in two brand neutrals: shadow where the slope faces away from the light, light where it faces it,
     transparent on flat ground (so the land colour shows unchanged) and on nodata. Strength grows with the departure from a flat cell's shade,
     stretched to the window (the 98th percentile is full strength) so gentle and steep country both read; the image's own opacity (30 to 40
-    percent) keeps the strongest shadow well under the data."""
+    percent) keeps the strongest shadow well under the data. `soft`: the steepest slopes keep their form (first pass 4-51): past SHOULDER of full
+    strength the shade eases to it at the window's steepest place, instead of every slope past the 98th percentile being one flat grey."""
     shadow, light = relief_colors(tokens)
     sr, sg, sb = _hex_rgb(shadow)
     lr, lg_, lb = _hex_rgb(light)
@@ -764,8 +767,9 @@ def relief_rgba(hs: np.ndarray, tokens: dict) -> np.ndarray:
     ok = np.isfinite(h)
     d = np.where(ok, h, FLAT_SHADE) - FLAT_SHADE
     s = max(float(np.nanpercentile(np.abs(d[ok]), 98)) if ok.any() else 0.0, RELIEF_STRETCH_MIN)
-    a_dark = np.clip(-d / s, 0.0, 1.0) ** 0.8
-    a_light = np.clip(d / s, 0.0, 1.0) ** 0.8 * 0.6             # highlights are softer than shadows: light from the north-west reads as relief
+    ease = _shoulder if soft else (lambda x: np.clip(x, 0.0, 1.0))
+    a_dark = ease(-d / s) ** 0.8
+    a_light = ease(d / s) ** 0.8 * 0.6             # highlights are softer than shadows: light from the north-west reads as relief
     dark = d < 0
     out = np.zeros((4,) + h.shape, np.uint8)
     out[0] = np.where(dark, sr, lr)
@@ -773,6 +777,15 @@ def relief_rgba(hs: np.ndarray, tokens: dict) -> np.ndarray:
     out[2] = np.where(dark, sb, lb)
     out[3] = np.where(ok, np.round(255 * np.where(dark, a_dark, a_light)), 0).astype(np.uint8)
     return out
+
+
+SHOULDER = limits.get("relief_shade_shoulder")   # up to this share of full strength a slope's shade is what it is; past it the rest of the way is shared by all steeper ones
+
+
+def _shoulder(x: np.ndarray) -> np.ndarray:
+    x = np.clip(x, 0.0, None)
+    top = float(np.nanmax(x)) if np.isfinite(x).any() else 1.0
+    return x if top <= 1.0 else np.where(x <= SHOULDER, x, SHOULDER + (1.0 - SHOULDER) * np.clip((x - SHOULDER) / (top - SHOULDER), 0.0, 1.0) ** 0.7)
 
 
 def _scale_alpha(png: bytes, factor) -> bytes:
@@ -806,7 +819,7 @@ def tinted_relief(shade: np.ndarray, dem, tokens: dict) -> np.ndarray:
     tz = np.where(ok, np.clip((z - p2) / ((p98 - p2) or 1.0), 0.0, 1.0), 0.0)        # nodata: no tint (and no nan in the sums)
     tint_rgb = lo_c[:, None, None] * (1 - tz) + hi_c[:, None, None] * tz
     tint_a = np.where(ok, map_look.RELIEF_TINT_ALPHA * tz, 0.0)
-    sa = np.clip(shade[3].astype(float) / 255.0 * map_look.RELIEF_SHADE_GAIN, 0.0, 1.0)
+    sa = 1.0 - (1.0 - shade[3].astype(float) / 255.0) ** map_look.RELIEF_SHADE_GAIN            # stronger, and still two shades where there were two
     out_a = sa + tint_a * (1 - sa)
     rgb = (shade[:3].astype(float) * sa + tint_rgb * tint_a * (1 - sa)) / np.where(out_a > 0, out_a, 1.0)
     out = np.zeros_like(shade)
@@ -815,7 +828,7 @@ def tinted_relief(shade: np.ndarray, dem, tokens: dict) -> np.ndarray:
     return out
 
 
-RELIEF_WEB_COLORS = 48          # 1.19.0: a relief picture on a page as a 48-colour palette PNG (6.2 MB to 0.8 MB, the same look)
+RELIEF_WEB_COLORS = 160         # 1.19.0: a relief picture on a page as a palette PNG; 48 colours left three or four greys on one valley floor, seen as steps at a close zoom
 
 
 def png_palette_bytes(rgba: np.ndarray, colors: int) -> bytes:
@@ -1034,7 +1047,7 @@ def merge_limits(a: tuple | None, b: tuple | None) -> tuple | None:
 def first_visible(plan) -> tuple:
     """The frame the map is fitted to before the overlays move it (no padding beyond the template's own)."""
     import layout as lo
-    return lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", 5))).visible
+    return lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, framing.padding(plan.spec)).visible
 
 
 def clearable(lim: tuple | None, vis) -> tuple | None:
@@ -1780,6 +1793,10 @@ def dem_from_config(plan, win, shape, cfg: dict, explicit: bool) -> tuple[dict |
             else:
                 fs.append(f)
         return None, pre + fs
+    rec = r["record"]
+    if not rec.get("entry") and not rec.get("sources"):    # 5.29.0: the national grid read whole from the disk was credited as "DEM supplied by the person (....tif)"
+        named = str(rec.get("source") or "") if str(rec.get("source") or "") in tf.SOURCE_NAMES else src
+        rec["entry"] = tf.source_info(named).get("entry") or None
     return r, pre + list(r.get("findings") or [])
 
 
@@ -1972,7 +1989,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
         wm = water_mask(plan, dem, g)
         if wm is not None and wm.any():
             hs[wm] = np.nan
-    rgba = relief_rgba(hs, plan.tokens)
+    rgba = relief_rgba(hs, plan.tokens, soft=getattr(plan, "look", "classic") != "classic")
     if getattr(plan, "look", "classic") != "classic":
         rgba = tinted_relief(rgba, dem, plan.tokens)      # 0.20.0: an elevation tint in the brand's neutrals under a slightly stronger shading
     valid = ~np.ma.getmaskarray(dem)
@@ -2045,7 +2062,7 @@ def relief_item(plan, dem_path: str, rec: dict, win, shape, *, opacity: float, z
                     ee = dict(ee, license=dict(ee.get("license") or {}, attribution_text=s["attribution"]))
                 extra.append(ee)
     return {"kind": "hillshade", "gdf": None, "entry": entry_rec, "layer_id": layer_id, "title": title, "extra_entries": extra,
-            "image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": pic_t, "crs": plan.crs, "opacity": opacity, "shape": [int(rgba.shape[1]), int(rgba.shape[2])],
+            "image": {"png": png, "rgba": rgba, "bbox": list(g.bounds), "transform": pic_t, "crs": plan.crs, "opacity": opacity, "shape": [int(rgba.shape[1]), int(rgba.shape[2])], "cells": [int(native[0]), int(native[1])],
                       "limits": limits, **_kept_mask(valid, g.transform)},
             "record": record, "dem_path": dem_path, "z": z, "sun": sun}
 
@@ -2658,6 +2675,9 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
     n_land = len(breaks) + 1 - n_sea
     sa, la = map_look.hypsometric_parts(t)
     colors = map_look.hypsometric(sa, la, n_sea, n_land, map_look.ground_kind(t))
+    ice = n_land > 1 and getattr(plan, "look", "classic") != "classic" and (cfg.get("ice") if cfg.get("ice") is not None else far_south(plan))
+    if ice:
+        colors = colors[:n_sea] + map_look.ice(sa, n_land, map_look.ground_kind(t))
     if n_land == 1 and n_sea >= 3 and l.raster["sea_share"] < 1 - LAND_AS_GROUND:
         # 5.25.16 (run 23, item 69): a map of the sea floor with its land in one class drew all of Australia in the ramp's strongest land
         # colour, louder than the trenches; land that is only the ground takes the ramp's palest tint (small islands keep the strong one)
@@ -2668,8 +2688,23 @@ def hypsometric_classes(l, cfg: dict, a, t: dict, plan, ends: tuple | None = Non
     if cfg["reverse"]:
         colors = colors[::-1]
     how = (f"{len(breaks) + 1} land-and-sea classes split at {_fmt(mid)} ({n_sea} sea, {n_land} land), each arm stretched over its own "
-           f"classes from the brand's diverging ends")
+           f"classes from " + ("the brand's water hue, the ice lightest on its highest ground" if ice else "the brand's diverging ends"))
     return breaks, lab, colors, how
+
+
+ICE_LAT = limits.get("ice_sheet_south_of")   # south of it all land is the ice sheet's, or its islands'
+
+
+def far_south(plan) -> bool:
+    """Whether everything the map shows lies in the Antarctic."""
+    ext = getattr(plan, "extent", None)
+    if ext is None:
+        return False
+    import geom as gk
+    x0, y0, x1, y1 = ext
+    xs, ys = [x0, x1, (x0 + x1) / 2, x0, x1], [(y0 + y1) / 2, (y0 + y1) / 2, y0, (y0 + y1) / 2, (y0 + y1) / 2]
+    _lon, lat = gk.transformer(plan.crs, "EPSG:4326").transform(xs + [(x0 + x1) / 2], ys + [y1])
+    return bool(max(lat) <= ICE_LAT + 5.0)
 
 
 def _dry_ends(lab: list[str], breaks: list[float], unit: str) -> list[str]:

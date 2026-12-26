@@ -120,11 +120,15 @@ def full(r, uses: list | None = None, sheet: bool = False) -> str:
         head = lead or head_of(r)
         if lead:
             told.remove(lead)
+            if r.pub and P.says(own := P.beside(lead, r.pub), r.pub):
+                head = own
         if lead and r.required and r.licence and not (r.pub or {}).get("base") and not _said(r.licence, head):
             head = f"{head}, {r.licence}"
     rest: list[str] = []
     for x in told if len(head) <= LONG_WORDING else []:
-        w = "" if FILE_NAME.fullmatch(x) else P.unwrapped(P.after_name(x, r.pub), head) if r.pub else x      # a file's name tells a reader nothing
+        w = "" if FILE_NAME.fullmatch(x) else P.beside(P.unwrapped(P.after_name(x, r.pub), head), r.pub) if r.pub else x      # a file's name tells a reader nothing
+        for said in r.wordings:
+            w = ledger_.past_wording(w, said) or ""
         if not w or r.wordings and pv.restated_in(P.label_of(w)[1], head) or _said(w, head) or any(_said(w, y) for y in [*rest, *vias]) or any(_said(v, x) for v in vias):
             continue
         rest = [y for y in rest if not _said(y, w)] + [w]
@@ -183,7 +187,16 @@ def consolidated(plan, label: str = "Sources", short: bool = False, bare: bool =
     for n in ledger_.notices(plan) if notices is None else notices:
         if P.norm(n) not in P.norm(body):
             body = (body + ". " if body else "") + n.rstrip(".")
+    if of is None and (held := contours(plan)):
+        body = (body + ". " if body else "") + "Contours " + held[0].removeprefix("contours ")
     return (f"{label}: " if label else "") + body + ".", {"organizations": [r.name for r in rs], "printed": printed}
+
+
+def contours(plan) -> list[str]:
+    """How far apart the map's contour lines are, in words: said with the sources, however short these are printed."""
+    import provenance as pv
+    every = sorted({float(((l.provenance or {}).get("contours") or {}).get("interval_m") or 0) for l in pv.all_layers(plan) if l.role == "contour"} - {0.0})
+    return [f"contours every {c:g} m" for c in every]
 
 
 def detailed(plan) -> list[str]:
@@ -191,17 +204,16 @@ def detailed(plan) -> list[str]:
     import provenance as pv
     lines: list[str] = []
     left = rows(plan)
-    every = sorted({float(((l.provenance or {}).get("contours") or {}).get("interval_m") or 0) for l in pv.all_layers(plan) if l.role == "contour"} - {0.0})
-    contours = [f"contours every {c:g} m" for c in every]
+    lines_of_height = contours(plan)
     for label, kinds in SECTIONS:
         mine = [r for r in left if any(k in kinds for k in r.kinds)]
         left = [r for r in left if r not in mine]
         said = [pv.short_credit(full(r, sheet=True)).rstrip(".") for r in mine]
         if label == "Relief":
-            if not said and not contours:
+            if not said and not lines_of_height:
                 continue
             lab = next((r.label for r in mine if r.label), None) or ("Elevation" if said else None)
-            text = "; ".join([*said, *contours])
+            text = "; ".join([*said, *lines_of_height])
             lines.append((f"{lab}: {text}" if lab else text[:1].upper() + text[1:]) + ".")
         elif said:
             lines.append(f"{label}: " + "; ".join(said) + ".")

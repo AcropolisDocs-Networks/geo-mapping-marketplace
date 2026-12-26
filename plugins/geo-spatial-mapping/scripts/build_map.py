@@ -493,9 +493,9 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
         findings += [f for f in deliver.file_checks(hpath, web.plan or plan, checks=checks) if (f["id"], f["message"]) not in seen]
         layout_rep: dict = {}
         findings += lint_run.page_checks(hpath, checks=checks, layout=layout, report=layout_rep)
-        seen = layout_rep.pop("seen", None)
+        seen, used = layout_rep.pop("seen", None), layout_rep.pop("used", None)
         if seen and "web" in result["display"]:              # the page's own state at each size, as opened
-            result["display"]["web"].update(seen=seen)
+            result["display"]["web"].update(seen=seen, **(used or {}))
         result["web"]["layout"] = layout_rep                # the sizes and states measured, or why the page was not opened
         if not static:
             findings[:] = tiled_guards(findings, set((web.report.get("tiled") or {}).keys()))

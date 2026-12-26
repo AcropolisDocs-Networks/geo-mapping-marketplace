@@ -113,6 +113,8 @@ def check_003(plan) -> list[dict]:
         # hold the status hues (the classical pack's categorical.0, .2 and .4 are its danger, success and warning) was a false BLOCK.
         if getattr(l, "palette_kind", None) == "categorical" and not str((l.spec.get("classification") or {}).get("method") or "").startswith("status"):
             continue
+        if l.role == "proportional" and not l.colors:
+            continue                                       # 5.29.0 (first pass 5-43): one colour whose circles differ by size says no status
         blk = l.legend_block or {}
         items = [i for i in blk.get("items", []) if i.get("fill") and cl.norm_hex(i["fill"]) in status]
         if len(items) >= 2:
@@ -185,6 +187,21 @@ def _ringed(l, land: str) -> bool:
         return False
 
 
+def _lies_on(plan, l, share: float = 0.95) -> bool:
+    """Whether nearly all of a layer lies on a filled area layer drawn under it, and not on the land."""
+    import shapely
+    g = getattr(l, "gdf", None)
+    if g is None or not len(g):
+        return False
+    under = [q for o in plan.layers if o is not l and o.kind == "polygon" and (o.colors or str(o.fill or "").startswith("#")) and o.gdf is not None
+             and str(o.gdf.crs) == str(g.crs) for q in o.gdf.geometry if q is not None and not q.is_empty]
+    if not under:
+        return False
+    pts = shapely.point_on_surface(g.geometry.values[:: max(1, len(g) // 300)])
+    hit = shapely.STRtree(under).query(pts, predicate="intersects")[0]
+    return len(set(hit.tolist())) >= share * len(pts)
+
+
 def check_007(plan) -> list[dict]:
     """MAP-A11Y-007: a single-symbol line or point layer stands out from the land it is drawn on."""
     out = []
@@ -198,6 +215,8 @@ def check_007(plan) -> list[dict]:
         if not c:
             continue
         r = cl.contrast(c, land)
+        if r < DATA_ON_LAND_MIN and _lies_on(plan, l):
+            continue                                       # 5.29.0 (first pass 28-36): roads clipped to the drive-time bands never touch the land
         if r < DATA_ON_LAND_MIN:
             out.append(finding("MAP-A11Y-007", "WARN", f"layer '{l.id}' ({c}) has {r:.1f}:1 contrast on the land (needs {DATA_ON_LAND_MIN}:1); pick a stronger palette color", round(r, 2)))
     return out

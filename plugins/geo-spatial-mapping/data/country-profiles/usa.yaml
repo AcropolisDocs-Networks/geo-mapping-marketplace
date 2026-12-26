@@ -1,6 +1,7 @@
 # The United States: states and counties by the Census Bureau's files, and the units its tables come by.
 schema: country-profile/1
 iso3: USA
+frame: {box: [-125.5, 24.2, -66.5, 49.8], says: the lower 48 states}
 levels:
 - {level: admin1, name: state, words: [state, states], boundary: ref.boundary.us.state.cb5m, code: "ISO 3166-2 (US-AZ); the Census writes two digits (split.codes)"}
 - {level: admin2, name: county, words: [county, counties, parish, parishes, borough, boroughs], boundary: ref.boundary.us.county.cb500k, code: "five digits, the state's two first"}

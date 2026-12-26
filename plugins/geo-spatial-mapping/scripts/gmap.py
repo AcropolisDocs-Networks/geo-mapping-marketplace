@@ -738,6 +738,10 @@ def cmd_sources(a) -> int:
                 L.append(f"  the nearest themes: {', '.join(n['nearest'])} (gmap.py need add <theme>, if one of them is what is meant)")
             L += brief_needs.catalog_lines(job, n)
             continue
+        state = need_state(job, n)
+        if n.get("status") in ("served", "declined") or not n.get("chosen") and state != "open":
+            L += ["", f"Need: {n['theme']}  ({state}): nothing to choose"]
+            continue
         s = offers.sheet(job, n, all_places=getattr(a, "all", False))      # best first, the first one the default
         if a.count:                                       # 5.20.0 (run day 2, item 4): every candidate, counted or said why not
             for c in s["candidates"]:
@@ -804,7 +808,7 @@ def cmd_sources(a) -> int:
         took = []
         for n in job["needs"]:
             c0 = (n.get("candidates") or [None])[0]
-            if n.get("status") in ("chosen", "declined", "served") or not c0 or c0.get("score", 0) <= 0 or not c0.get("audience_ok", True):
+            if need_state(job, n) != "open" or not c0 or c0.get("score", 0) <= 0 or not c0.get("audience_ok", True):
                 continue
             why = f"the sheet's default: {c0.get('why') or 'first by place and scale'}"
             n.update(chosen=c0["id"], why=why, status="chosen", not_taken=[x["id"] for x in n["candidates"][1:]], needs_computer=bool(c0.get("needs_computer")),
@@ -813,7 +817,7 @@ def cmd_sources(a) -> int:
             took.append(f"  {n['theme']}: {c0['id']} taken ({why})")
         L += ["", "Defaults taken:"] + (took or ["  none: every need is chosen, declined, or has no default here"])
     save(job)
-    out(L + ["", 'Take one for each need: gmap.py choose <need> <entry id> --why "<one phrase>"'] + next_lines("data"))
+    out(L + (["", 'Take one for each need: gmap.py choose <need> <entry id> --why "<one phrase>"'] if open_needs(job) else []) + next_lines("data"))
     return gc.EXIT_OK
 
 
@@ -1114,7 +1118,7 @@ def cmd_choose(a) -> int:
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
         out(L)
         return EXIT_PERSON
-    open_ = [x["theme"] for x in job["needs"] if x.get("status") not in ("chosen", "declined")]     # 5.11.0
+    open_ = open_needs(job)
     out(L + ([f"  still to choose: {', '.join(open_)}"] if open_ else next_lines("data")))
     return gc.EXIT_OK
 
@@ -1746,6 +1750,12 @@ def data_day(retrieved: str | None, parents: list) -> str:
     return given_day(retrieved) if retrieved else max([x for x in days if x] or [_today()])
 
 
+def _own_file(job: dict, p: Path) -> bool:
+    """Is this one of the files the person handed over with the request (or a copy of one)?"""
+    mine = [Path(str(f.get("path"))) for f in job.get("files") or [] if f.get("path")]
+    return any(m == p or (m.is_file() and m.stat().st_size == p.stat().st_size and sha256(m) == sha256(p)) for m in mine)
+
+
 def add_provenance(n: dict | None, p: Path, e: dict | None, rec: dict | None, source: str | None, licence: str | None, tool: str | None,
                    typed: bool = True, credit: str | None = None, retrieved: str | None = None) -> tuple[dict, str | None, list[str]]:
     """What a file brought into a job carries: (its provenance, the library entry it is recorded against, MAP-SRC-015 sentences).
@@ -1850,7 +1860,7 @@ def cmd_data(a) -> int:
         log(job, "data", "the data plan was made")
         save(job)
         L = [f"Data for job {job['id']}"] + [f"  {p['need']}: {p['says']}" for p in plan]
-        for d in job["data"]:
+        for d in in_hand(job):
             L.append(f"  in hand: {d['name']} ({d['door']}) {d.get('path') or d.get('ref') or ''}")
         if any(p.get("blocked") for p in plan):
             gc.ledger_note(failed_kind="route")
@@ -1900,12 +1910,16 @@ def cmd_data(a) -> int:
             return gc.EXIT_OK
         # 5.25.2 (run 15, i044.10): a dropped item another layer was made from stays on the job as an undrawn record, so the credit of what is
         # made from it later still names its sources ("Derived (filter) from towers_comm.gpkg" once the towers it filtered were dropped)
+        it_need = it.get("need")
         if it.get("path") and any(it["path"] in [x.get("path") if isinstance(x, dict) else x for x in (d.get("inputs") or [])]
                                   for d in job["data"] if d is not it):
             it.update(draw=False, sidecar=True, dropped=True)
             it.pop("need", None)
         else:
             job["data"] = [d for d in job["data"] if d is not it]
+        for n in job["needs"]:                                     # what it alone answered is not asked for again
+            if n["theme"] == it_need and not any(d.get("need") == n["theme"] for d in in_hand(job)):
+                n.update(status="declined", why=getattr(a, "why", None) or f"{it['name']} was dropped from the map")
         job.setdefault("dropped", []).append({"name": it["name"], "at": now(), **({"why": a.why} if getattr(a, "why", None) else {})})
         gone = False
         sp = Path(job["spec"]) if job.get("spec") else None
@@ -1940,6 +1954,9 @@ def cmd_data(a) -> int:
             raise JobError(f"no source was taken for {n['theme']} (gmap.py choose): a fetched file is recorded against its library entry or the "
                            "record its tool wrote beside it; a file from elsewhere comes in with --source and --license, as the person or its "
                            "publisher gives them")
+        if not own_words and not (rec and rec.get("source") and rec.get("license")) and _own_file(job, p):      # 5.29.0 (first pass 5-24)
+            raise JobError(f"{p.name} is the person's own file, and nothing in it says it is a copy of {(e or {}).get('id') or 'a library source'}: add it with "
+                           "--source and --license as they give them, so the map does not credit someone else for it", EXIT_PERSON)
         if (a.source or a.license) and not own_words:
             raise JobError("--source and --license go together: give both, as the person or the file's publisher states them (never invent them)", EXIT_PERSON)
         # 5.20.2 (run day 4, item 11): a file that is not the chosen entry's own (a county's addresses under the OpenAddresses need) was
@@ -2284,13 +2301,17 @@ GENERIC_STEMS = {"data", "out", "output", "result", "results", "export", "downlo
                  "overpass", "osm", "extract"}
 
 
+CACHE_KEY = re.compile(r"(?:^|-)(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{8,}(?:-|$)")
+
+
 def add_name(a, n: dict, p: Path) -> str:
     """5.20.0 (run day 2, items 4 and 6): a fetched file is named --as NAME, else after the file (data/peaks.gpkg is `peaks`), else after the
     need. Named after the need, the summits came out as a layer called `water` (Overpass is offered under water)."""
     if getattr(a, "as_name", None):
         return slug(a.as_name, 32)
     st = slug(p.stem, 32)
-    return n["theme"] if st in GENERIC_STEMS or st == slug(n["theme"], 32) or len(st) < 3 else st
+    # a file the plugin keeps under a key of its own (cog-7b2c4d464113.tif) has no name a reader could use
+    return n["theme"] if st in GENERIC_STEMS or st == slug(n["theme"], 32) or len(st) < 3 or CACHE_KEY.search(st) else st
 
 
 def refresh_derived(job: dict) -> list[str]:
@@ -2573,7 +2594,15 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             # written as a layer, and the build then failed on a missing file
             log(job, "compose", f"{d['name']}: its file {Path(d['path']).name} is gone; not drawn (gmap.py data registers it again)")
             continue
-        if _is_input_of_later(job, d) and d["name"] not in (job.get("layer_sets") or {}) and d.get("draw") is not True:
+        kept_by = [k for k in (d["name"], d["name"].replace("-", "_"), d.get("layer_id")) if k in (job.get("layer_sets") or {})]
+        same_ = compose_rules.same_features_in(job, d, DERIVES_NEW) if kept_by and d.get("draw") is not True else None
+        if same_:
+            new_id = same_.get("layer_id") or same_["name"].replace("-", "_")
+            job["layer_sets"][new_id] = {**job["layer_sets"][kept_by[0]], **(job["layer_sets"].get(new_id) or {})}
+            log(job, "compose", f"{d['name']}: {same_['name']} holds the same features and more columns; it is drawn in its place, with what was set on "
+                                f"{d['name']} (gmap.py data keep {d['name']} draws both)")
+            continue
+        if _is_input_of_later(job, d) and not kept_by and d.get("draw") is not True:
             # 5.24.3 (run day 12, i034.7): an input the person styled (`set ... --layer` on it) or kept (`data keep`) stays on the map beside
             # the layer made from it; the light's whole viewshed was dropped once it was clipped to land, and its symbol choices with it
             if d.get("kind") and not d.get("sidecar"):
@@ -2618,11 +2647,13 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
     no_value_choropleth(job, layers)
     isochrone_layers(job, layers, spec_dir)
+    compose_ask.kinds_apart(job, layers, spec_dir)
     holder_categories(job, layers, spec_dir)
     text_categories(job, layers, spec_dir)
     compose_ask.named_number(job, layers, spec_dir)
     compose_ask.asked_category(job, layers, spec_dir)
     compose_ask.state_only(job, layers)
+    compose_ask.one_level(job, layers)
     compose_ask.crowded_points(job, layers, spec_dir)
     compose_ask.only_layer_leads(job, layers)
     for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
@@ -3311,7 +3342,7 @@ def write_spec(path: Path, spec: dict) -> None:
 def cmd_compose(a) -> int:
     job = load(a.job)
     _one_choice_serves(job)
-    open_ = [n["theme"] for n in job["needs"] if n.get("status") not in ("chosen", "declined", "served")]
+    open_ = open_needs(job)
     if open_:
         raise JobError(f"no source is taken for: {', '.join(open_)} (gmap.py sources, then gmap.py choose)", EXIT_PERSON)
     waiting = [e["theme"] for e in job.get("enrich") or [] if not e.get("answer")]
@@ -3562,6 +3593,8 @@ def spec_changes(job: dict) -> list[str]:
     a_ = {k: v for k, v in a_.items() if not k.startswith(("repairs", "asks"))}     # the record of why, not a change of the map
     b_ = {k: v for k, v in b_.items() if not k.startswith(("repairs", "asks"))}
     ch = [f"~{k}" for k in sorted(a_.keys() & b_.keys()) if a_[k] != b_[k]]
+    if "brand" in b_ and "brand" not in a_ and not any(x.get("set") == "brand" for x in job.get("asks") or []):
+        b_.pop("brand")                                                            # the default brand, written into the MapSpec by the build itself
     ch += [f"+{k}" for k in sorted(b_.keys() - a_.keys())] + [f"-{k}" for k in sorted(a_.keys() - b_.keys())]
     return ch
 
@@ -3650,7 +3683,7 @@ def cmd_adopt(a) -> int:
     # itself draws (a `ref` layer from the need's theme, or a file the job registered for it) is served by it.
     _one_choice_serves(job)
     said_served = _served_by_adopted(job, spec if isinstance(spec, dict) else {}, path.resolve().parent)
-    open_ = [n["theme"] for n in job["needs"] if n.get("status") not in ("chosen", "declined", "served")]
+    open_ = open_needs(job)
     if open_:
         raise JobError(f"no source is taken for: {', '.join(open_)} (gmap.py sources, then gmap.py choose; or, when this MapSpec does not need "
                        f"it: gmap.py need decline {' '.join(open_)} --why \"...\")", EXIT_PERSON)
@@ -4017,6 +4050,8 @@ def _set_in(job: dict, a, path: Path) -> list[str]:
             spec["elements"].setdefault(key.split(".")[1], {}).setdefault("on", True)
     for x in compose_rules.carry_join_provenance(job, spec.get("layers") or [], path.resolve().parent):
         L.append(f"  {x}")                                 # 5.22.0 (run day 7, item 17): a join set to a file of the job credits it
+    if any(k in ("extent", "extent.bbox") for k, _v in written) and not a.layer and not framing.given(spec):
+        spec.setdefault("set_by", {})["extent.bbox"] = "set"      # 5.29.0: a box somebody wrote is the frame, not a place to look for the data
     # 5.27.0 (IN-5): a layer's default changed here had no words and no why:, so the build put it back (MAP-POL-001) and drew what nobody
     # chose; who wrote it is kept with it now. Looked at once every pair is in: a class count before role=choropleth is no default yet
     fulls = [f"layers.{a.layer}.{k}" if a.layer else k for k, _v in written]
@@ -4056,7 +4091,7 @@ def _prefetch_admin2(job: dict) -> str | None:
 
 
 def _prefetch_towns(job: dict) -> str | None:
-    """5.21.5 (TODO, left by 5.20.0): a web page at most webmap.LOCAL_TOWNS_MAX_DEG wide names GeoNames' towns as it is zoomed, but only from a
+    """5.21.5 (TODO, left by 5.20.0): a web page at most webmap.PAGE_TOWNS_MAX_DEG wide names GeoNames' towns as it is zoomed, but only from a
     file already on the computer; the road fetches GeoNames cities1000 once, with the ground, for a page job. -> a line, or None."""
     try:
         if build_kind(job) != "web":
@@ -4065,7 +4100,7 @@ def _prefetch_towns(job: dict) -> str | None:
         import ref_fetch
         import map_render as mr
         bb = brief_place.window_of(job)
-        if not bb or (bb[2] - bb[0]) > webmap.LOCAL_TOWNS_MAX_DEG:
+        if not bb or (bb[2] - bb[0]) > webmap.PAGE_TOWNS_MAX_DEG:
             return None
         e = ref_fetch.find_entry(mr.GEONAMES_TOWNS[0])
         if ref_fetch.cached_path(e) is not None:
@@ -4157,6 +4192,7 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
 # as themselves (a cube as a page, a polyhedral map as a map) and makes the others from the job's map (gmap.py make).
 import deliver  # noqa: E402
 import geom as gk
+from display import frame as framing  # noqa: E402
 from display import record as display_record  # noqa: E402
 
 try:
@@ -4556,16 +4592,17 @@ READING_LIMITS = {"min_pt": (">=", 6.0), "key_min_contrast": (">=", 3.0), "furni
 
 def reading_values(m: dict) -> dict:
     """The readings as numbers (from map_evaluate.measure), for the job record and the result file."""
+    from display import drawn
+    sides = drawn.edge_sides(m)
     def g(k, d):
         v = (m.get(k) or {}).get(d)
         return round(float(v), 4) if isinstance(v, (int, float)) else v
-    e = (m.get("M-10") or {}).get("data_at_frame_edge") or (m.get("M-10") or {}).get("edge_ink") or {}
     top = ((m.get("M-01") or {}).get("top_regions") or [{}])[0]
     v = {"first_look_share": round(float(top.get("share") or 0), 3) if top else None, "attention_on_data": g("M-02", "attention_on_data"),
          "data_share": g("M-02", "data_share_of_weight"), "min_pt": g("M-05", "min_pt"), "below_6pt": g("M-05", "below_6pt"),
          "min_contrast": g("M-06", "min_ratio"), "key_min_contrast": g("M-06", "key_min_ratio"), "furniture_cover": g("M-09", "focus_covered_by_furniture"),
          "congestion_mean": g("M-03", "congestion_mean"), "congestion_p90": g("M-03", "congestion_p90"),
-         "edge_sides": sorted(k for k, x in e.items() if isinstance(x, (int, float)) and x > 0.05),
+         "edge_sides": sorted(sides) if sides is not None else None,
          "thumbnail_overlap": g("M-11", "attention_iou"), "legend_de": g("M-07", "min_de_normal"), "legend_de_deutan": g("M-07", "min_de_deutan")}
     return {k: x for k, x in v.items() if x is not None}
 
@@ -4603,9 +4640,8 @@ def reading_lines_for(spec_path, kind: str | None = None) -> dict:
 
 
 READING_DO = {
-    "key_min_contrast": ("the key's text or its lightest swatches read under the line: give the lightest class more weight "
-                         "(gmap.py set classification.classes=<one fewer> --layer <id>), or name darker brand colours for the low classes "
-                         "(classification.colors); on a map without classes, give the pale layer a stronger colour (symbol.fill or symbol.color); then draft again"),
+    "key_min_contrast": ("a name, the title or the key's text is close to the colour behind it: give the names a halo (labels: halo) or a darker "
+                         "ink (labels: color), or a lighter colour to the areas they stand on (symbol.fill, classification.colors, a raster's palette); then draft again"),
     "min_pt": "text is below the smallest size: fewer labels (labels: one field, or names.max) or a larger sheet (template), then draft again",
     "furniture_cover": "the legend, title or inset covers the data: move it (elements.legend.position) or let the fit make room (extent.padding_pct)",
     "legend_de_deutan": "two legend colours look alike to a red-green colour-blind reader: fewer classes, or a palette that varies in lightness",
@@ -4816,9 +4852,10 @@ def readings(picture: Path, svg: Path | None, off: set, m: dict | None = None) -
     if "clutter" not in off and g("M-03", "congestion_mean") is not None:
         L.append(f"  busyness: {g('M-03', 'congestion_mean')} on average, {g('M-03', 'congestion_p90')} in the busiest tenth of the picture")
     if "edge" not in off and g("M-10"):
-        e = g("M-10").get("data_at_frame_edge") or g("M-10").get("edge_ink") or {}
-        big = [k for k, v in e.items() if isinstance(v, (int, float)) and v > 0.05]
-        L.append("  data reaches the frame's edge on: " + (", ".join(big) if big else "no side"))
+        from display import drawn
+        big = drawn.edge_sides(m)
+        if big is not None:
+            L.append("  data reaches the frame's edge on: " + (", ".join(big) if big else "no side"))
     if "thumbnail" not in off and g("M-11", "attention_iou") is not None:
         L.append(f"  at feed size the attention lands in {'the same place' if float(g('M-11', 'attention_iou')) >= 0.5 else 'a different place'} (overlap {g('M-11', 'attention_iou')})")
     if "legend" not in off and g("M-07", "swatches") and g("M-07", "swatches") > 1 and g("M-07", "min_de_deutan") is not None:
@@ -5087,8 +5124,11 @@ def cmd_draft(a) -> int:
             # 5.25.0 (adoption D2): the first picture goes to the person now, not only to the cold reader, with the time still to come
             import road_clock
             tm = job.get("timing") or {}
-            L += [f"First picture: show {pic_p.name} to the person now, marked as a draft, and say the finished map is still due"
-                  + (f" around {road_clock.clock(road_clock.parse(tm['ready_by']))} (in their own time zone)" if tm.get("ready_by") else "") + "."]
+            due = road_clock.parse(tm["ready_by"]) if tm.get("ready_by") else None
+            late = due is not None and due <= road_clock.parse(now())
+            L += [f"First picture: show {pic_p.name} to the person now, marked as a draft, "
+                  + (f"and give a new time for the finished map: the one said ({road_clock.clock(due)}) has passed (gmap.py status --ready-by <ISO time>)." if late else
+                     "and say the finished map is still due" + (f" around {road_clock.clock(due)} (in their own time zone)" if due else "") + ".")]
         # 5.5.0 (E-01): the cold read is made on the draft about to be built. A new picture gets a new packet; a cold read of an
         # earlier picture is marked stale (it used to be made once, on draft 1, and never again).
         prev = last_cold_packet(job)
@@ -5742,12 +5782,16 @@ def _grade_state(q: dict | None, kind: str) -> str:
     return "not graded yet (gmap.py grade" + ("" if kind in BUILD_KINDS else f" --of {kind}") + ")"
 
 
+def _same_name(x) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(x).lower()).strip("_")
+
+
 def road_of(job: dict) -> dict:
     """How this map was made, from the job's own record (the road rubric's measures for one map).
     5.24.0 (spec one-contract W2; audit RM-15, REC-15): the deviations, put-backs and readings are the last build of the MAIN deliverable's
     (a video recorded after it took them over); every other deliverable is listed with its kind, files, blocked state and grade; a cold
     read of an earlier draft is "stale", not "made"."""
-    data = job.get("data") or []
+    data = in_hand(job)
     refs = [n for n in job["needs"] if n.get("status") == "chosen" and not any(d.get("need") == n["theme"] for d in data)]
     doors = [d["door"] for d in data] + ["library layer"] * len(refs)
     steps = [d for d in data if d["door"] == "registered step"]
@@ -5773,6 +5817,8 @@ def road_of(job: dict) -> dict:
             tried.append({"kind": str(b.get("kind") or "?"), "exit": b.get("exit")})
             continue
         k = str(b.get("kind") or "video")
+        files_ = [str(f) for f in b.get("files") or []]
+        made = [m for m in made if not (m["kind"] == k and files_ and m["files"] == files_)]      # made again over itself: one deliverable, its last make
         made.append({"kind": k, "files": [str(f) for f in b.get("files") or []], "blocked": b.get("blocked"), "via": b.get("via") or "record",
                      "grade": _grade_state((job.get("quality_of") or {}).get(_q_key(b) or ""), k if k in deliver.kinds() else "video.timelapse"),
                      # 5.24.0 (audit RM-07): its own cold read: made, said not made, asked and not answered, or none asked
@@ -5800,8 +5846,10 @@ def road_of(job: dict) -> dict:
             "cold_read": _review_cold(job, cr),
             "drafts": len(job.get("drafts") or []), "builds": len(builds),
             # 5.20.0 (audit C4): a draft that BLOCKed is a retry, counted apart from the drafts that could be looked at
-            "drafts_blocked": sum(1 for d in job.get("drafts") or [] if d.get("blocked") or d.get("exit") not in (0, None)),
-            "builds_blocked": sum(1 for b in builds if b.get("blocked") or b.get("exit") not in (0, None)),
+            "drafts_blocked": sum(1 for d in job.get("drafts") or [] if d.get("blocked")),
+            "drafts_failed": sum(1 for d in job.get("drafts") or [] if not d.get("blocked") and d.get("exit") not in (0, None)),
+            "builds_blocked": sum(1 for b in builds if b.get("blocked")),
+            "builds_failed": sum(1 for b in builds if not b.get("blocked") and b.get("exit") not in (0, None)),
             "readings_final": (printed.get("readings") or {}).get("values"),
             "readings_flags": (printed.get("readings") or {}).get("flags") or [],
             "readings_partial": (printed.get("readings") or {}).get("partial"),
@@ -5816,10 +5864,13 @@ def road_of(job: dict) -> dict:
         spec_ = gc.load_mapspec(Path(job["spec"])) if job.get("spec") and Path(job["spec"]).is_file() else {}
     except Exception:  # noqa: BLE001 - a MapSpec that cannot be read is gmap.py check's to say
         spec_ = {}
-    held = {str(d.get("layer") or d.get("name")) for d in data}
+    # compose names a layer after its file or its step with underscores (bead-fiber is drawn as bead_fiber)
+    held = {_same_name(x) for d in data for x in (d.get("layer"), d.get("layer_id"), d.get("name")) if x}
+    # 5.29.0 (first pass 68-21): two layers read from one registered file came through the door with it
+    held_files = {Path(str(d.get("path"))).name for d in data if d.get("path")}
     outside = [str(ly.get("id")) for ly in (spec_ or {}).get("layers") or [] if isinstance(ly, dict) and (ly.get("source") or {}).get("type") == "file"
-               and str(ly.get("id")) not in held
-               and not any(str(d.get("path") or "").endswith(str((ly.get("source") or {}).get("path") or "\0")) for d in data)
+               and _same_name(ly.get("id")) not in held
+               and Path(str((ly.get("source") or {}).get("path") or "\0")).name not in held_files
                and not _tool_record_beside(Path(job["spec"]).parent, (ly.get("source") or {}).get("path"))]
     # 5.25.7 (run 16, 46-8): a library layer the MapSpec draws that no need chose (the lakes compose added under a city map) came through the
     # door too; "1 of 1" was said of a map of 2 layers
@@ -5835,6 +5886,12 @@ def road_of(job: dict) -> dict:
     return out
 
 
+def _stops(r: dict, what: str) -> str:
+    """How many of the drafts or builds a check stopped, and how many ended in an error (no check: the program itself)."""
+    failed = r.get(f"{what}_failed", 0)
+    return f"{r.get(f'{what}_blocked', 0)} stopped by a check" + (f", {failed} ended in an error" if failed else "")
+
+
 def road_lines(r: dict) -> list[str]:
     d = r.get("deviations") or {}
     L = [f"Road (job {r['job']})",
@@ -5843,16 +5900,17 @@ def road_lines(r: dict) -> list[str]:
          f"  sources seen {r['sources_seen']}, taken {len(r['sources_taken'])} for {r['needs']} need(s); also offered {r['enrichment']['offered']} "
          f"(accepted {r['enrichment']['accepted']}, declined {r['enrichment']['declined']})"
          + (f"; needs added after the brief: {', '.join(r['needs_added'])}" if r.get("needs_added") else ""),
-         "  deviations from the defaults: " + (f"asked {d.get('asked', 0) + len(r.get('asked_in_brief') or [])}, intent {d.get('intent', 0)}, "
+         "  deviations from the defaults: " + (f"asked {d.get('asked', 0)}, intent {d.get('intent', 0)}, "      # the build's own count
+                                               + (f"reason {d['reason']}, " if d.get("reason") else "")
                                                + (f"repair {d['repair']}, " if d.get("repair") else "")       # 5.24.0 (audit RUB-02): repairs were not in the line
                                                + f"unexplained {d.get('unexplained', 0)}" if d else "not known yet")
-         + (f" (asked in the brief: {', '.join(r['asked_in_brief'])})" if d and r.get("asked_in_brief") else "")
+         + (f"; asked in the brief, with no default behind it: {', '.join(r['asked_in_brief'])}" if d and r.get("asked_in_brief") else "")
          + (f"; put back: {', '.join(r['put_back'])}" if r["put_back"] else ""),
          f"  registered steps (candidate ops): {len(r['registered_steps'])}" + (": " + ", ".join(s["name"] for s in r["registered_steps"]) if r["registered_steps"] else ""),
          "  cold read: " + {True: "made", False: "not made (no fresh agent here)", None: "not made yet",
                             "stale": "made, but on an earlier draft (stale): gmap.py draft --cold asks for one on the latest",
                             "grade": "made by the grade step on the finished map"}.get(r["cold_read"], str(r["cold_read"])),
-         f"  drafts: {r['drafts']} ({r.get('drafts_blocked', 0)} stopped by a BLOCK); builds: {r['builds']} ({r.get('builds_blocked', 0)} stopped)"
+         f"  drafts: {r['drafts']} ({_stops(r, 'drafts')}); builds: {r['builds']} ({_stops(r, 'builds')})"
          + (f", of them {r['videos']} video(s) made from the MapSpec" if r.get("videos") else "")
          + (f"; {len(r['made']) - r.get('videos', 0)} other deliverable(s) made from it" if len(r.get("made") or []) > r.get("videos", 0) else "")]
     if r.get("readings_flags"):
@@ -6389,10 +6447,20 @@ def cmd_review(a) -> int:
     return gc.EXIT_OK
 
 
+def open_needs(job: dict) -> list[str]:
+    """The needs nothing answers yet: no source chosen, no file or step that serves them, not declined."""
+    return [n["theme"] for n in job["needs"] if need_state(job, n) == "open"]
+
+
+def in_hand(job: dict) -> list[dict]:
+    """The data items of the job that can be on its map: a dropped one is kept only for the credit of what was made from it."""
+    return [d for d in job.get("data") or [] if not d.get("dropped")]
+
+
 def need_state(job: dict, n: dict) -> str:
     """5.24.3 (run day 12, i034.16): status said a need was "open" when a step or a file served it, or its file was in hand, because it read
     only the choice; it says what closed it."""
-    got = next((d["name"] for d in job.get("data") or [] if d.get("need") == n["theme"]), None)
+    got = next((d["name"] for d in in_hand(job) if d.get("need") == n["theme"]), None)
     if n.get("chosen"):
         return n["chosen"] + (f", in hand as {got}" if got else "")
     if n.get("status") == "served":

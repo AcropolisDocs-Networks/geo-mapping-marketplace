@@ -212,6 +212,11 @@ def _leaders_or(s: dict) -> str:
     return "take a larger sheet (template)" if s.get("leaders") else "turn on leaders (labels: leaders: true)"
 
 
+def _first(texts: list, n: int = 5) -> str:
+    """The first names of a list, and how many more there are."""
+    return ", ".join(f"'{x}'" for x in texts[:n]) + (f" and {len(texts) - n} more" if len(texts) > n else "")
+
+
 def check_007(report: dict) -> list[dict]:
     lab = (report or {}).get("labels") or {}
     out = []
@@ -219,20 +224,24 @@ def check_007(report: dict) -> list[dict]:
         sheet = "slide" if r.get("sheet") != "print" else "print"
         out.append(finding("MAP-CART-007", "WARN", f"labels for '{lid}': size {r['asked_pt']:g} is below the {r['drawn_pt']:g} pt {sheet} minimum, so they are "
                            f"drawn at {r['drawn_pt']:g}; set size: {r['drawn_pt']:g} (or more) to say so in the MapSpec", r))
+    inset = {str(x) for x in ((report or {}).get("detail") or {}).get("names") or []}
     for lid, s in (lab.get("layers") or {}).items():
+        if inset & set(s.get("dropped_texts") or []):       # 5.29.0 (first pass 7-34): a name the detail inset draws is on the map
+            left = [x for x in s["dropped_texts"] if x not in inset]
+            s = {**s, "dropped_texts": left, "dropped_collision": max(0, s["dropped_collision"] - (len(s["dropped_texts"]) - len(left)))}
         tot = s["placed"] + s["dropped_collision"] + s["dropped_size"] + s["dropped_outside"]
         if tot >= 8 and (s["dropped_collision"] + s["dropped_size"]) / tot > 0.35:
             out.append(finding("MAP-CART-007", "WARN", f"labels for '{lid}': {s['dropped_collision'] + s['dropped_size']} of {tot} could not be placed "
                                "without collisions or below the minimum text size; label fewer features or use a larger template", s))
         elif s.get("dropped_texts") and tot < 8:
             # 4.1.0: a small layer's label that found no room was left out without a word (the Amsterdam hop)
-            names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
+            names = _first(s["dropped_texts"])
             out.append(finding("MAP-CART-007", "WARN" if s.get("dropped_collision") else "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
                                "on the map; shorten the text, " + _leaders_or(s) + " or move what covers it", s))
         elif s.get("dropped_texts"):
             # 5.14.0: a few names lost from a long
             # list are said too, as a note
-            names = ", ".join(f"'{x}'" for x in s["dropped_texts"][:5])
+            names = _first(s["dropped_texts"])
             out.append(finding("MAP-CART-007", "INFO", f"labels for '{lid}': {names} found no room and {'is' if len(s['dropped_texts']) == 1 else 'are'} not "
                                "on the map; " + _leaders_or(s) + " or move what covers it", s))
     return out
@@ -299,12 +308,21 @@ def _data_aspect(plan, report=None) -> float:
     return asp
 
 
+PORTRAIT_UNDER = limits.get("portrait_sheet_shape_max")
+
+
 def _better_template(plan, report=None) -> str | None:
     """2.6.0 (V-04): the sheet whose shape fits the subject, by its width over its height in the display projection. 5.11.0 (J17): the
     data's own shape when the build measured it (the extent is already widened to the frame, so it named no other sheet for Seattle)."""
     try:
         asp = _data_aspect(plan, report)
+        import layout as lo
         import map_plan as mp
+        if (plan.tpl or {}).get("kind") == "print":
+            # 5.29.0 (first pass 4-49, 28-35): a letter sheet was told to become a square post for a phone; the other way up is a sheet's choice
+            way = "portrait" if asp < PORTRAIT_UNDER else "landscape"
+            want = re.sub(r"(portrait|landscape)$", way, str(plan.tpl_name))
+            return None if want == plan.tpl_name or want not in lo.template_names() else f"template {want} suits a subject {asp:.2f} times as wide as it is tall"
         kind = "auto-social" if "social" in str(plan.tpl_name) or str(plan.tpl_name) == "story" else "auto-slide"
         want = next(name for lim, name in mp.SHAPE_AUTO[kind] if asp < lim)
         return None if want == plan.tpl_name else f"template {want} suits a subject {asp:.2f} times as wide as it is tall"
@@ -345,7 +363,7 @@ def check_009(plan, report) -> list[dict]:
     elif ext is not None and ext < 0.6:
         better = _better_template(plan, report)
         out.append(finding("MAP-CART-009", "WARN", f"the data fills only {ext:.0%} of the map frame; zoom the extent or choose a template that fits the shape better"
-                           + (f" ({better}, or template: auto-social / auto-slide to pick by shape)" if better else ""), ext))
+                           + (f" ({better})" if better else ""), ext))
     elif cover is not None and cover < 0.03:
         out.append(finding("MAP-CART-009", "INFO", "the data covers very little of the frame", cover))
     else:
@@ -571,6 +589,14 @@ def _shape_key(l) -> tuple:
     return (str(sym.get("shape") or "circle").lower(), str(sym.get("fill") or "").lower() == "none")
 
 
+_WATER = re.compile(r"\b(water|lakes?|lochs?|loughs?|rivers?|sea|seas|ocean|bays?|reservoirs?|canals?|streams?|ponds?|lagoons?)\b", re.IGNORECASE)
+
+
+def _is_water(l) -> bool:
+    sp = getattr(l, "spec", None) or {}
+    return sp.get("water") is True or bool(_WATER.search(" ".join(str(x or "") for x in (str(l.id).replace("_", " ").replace("-", " "), sp.get("name"), (sp.get("legend") or {}).get("title") if isinstance(sp.get("legend"), dict) else ""))))
+
+
 def check_015(plan) -> list[dict]:
     """A data layer is drawn in a page or text color (label, background, land, frame, no data...), not the brand palette."""
     out = []
@@ -585,6 +611,10 @@ def check_015(plan) -> list[dict]:
             continue
         name = raw[len("@brand."):] if raw and raw.startswith("@brand.") else None
         hit = name if name in UI_TOKENS else ui.get(color.upper()) if not name else None
+        if hit and getattr(l, "emphasis", "primary") == "background":
+            continue                                       # a coastline kept in the background is ground, and the frame's grey is what ground is drawn in
+        if hit == "water" and _is_water(l):
+            continue                                       # 5.29.0 (first pass 64-66): lochs are drawn as the sea is
         if hit:
             out.append(finding("MAP-CART-015", "WARN", f"layer '{l.id}' is drawn in the brand's {hit} color, which is a page or text color, not a data color; "
                                "use the palette: @brand.categorical.N, @brand.status.*, @brand.accent, or leave the color out and the next free palette color is used", hit))
@@ -595,17 +625,23 @@ def brand_alternative(tokens: dict, against: list[str], floor: float = DISTINCT_
     """1.14.0: the brand colour (a categorical or status token) that stays most distinct from every colour in `against` under
     normal vision and the three colour-vision types, as (token, hex), when it clears `floor`; else None. The warnings name it, so the fix is
     one line of the MapSpec, not a search through the palette."""
-    cands = [(f"@brand.categorical.{i}", c) for i, c in enumerate(tokens.get("categorical") or [])]
-    cands += [(f"@brand.status.{k}", c) for k, c in (tokens.get("status") or {}).items()]
     taken = {str(a).upper() for a in against}
-    best = None
-    for tok, c in cands:
-        if str(c).upper() in taken:
-            continue
-        d = min((cl.cvd_min_delta_e(c, a) for a in against), default=99.0)
-        if best is None or d > best[2]:
-            best = (tok, c, d)
-    return (best[0], best[1]) if best and best[2] >= floor else None
+    # 5.29.0 (first pass 48-60): a status colour says good or bad, so it is offered only where no colour of the palette stands apart
+    for cands in ([(f"@brand.categorical.{i}", c) for i, c in enumerate(tokens.get("categorical") or [])],
+                  [(f"@brand.status.{k}", c) for k, c in (tokens.get("status") or {}).items()]):
+        best = None
+        for tok, c in cands:
+            if str(c).upper() in taken:
+                continue
+            d = min((cl.cvd_min_delta_e(c, a) for a in against), default=99.0)
+            if best is None or d > best[2]:
+                best = (tok, c, d)
+        if best and best[2] >= floor:
+            return best[0], best[1]
+    return None
+
+
+SIZE_STEP = limits.get("dot_size_step_min")   # two dots whose diameters differ by this much are told apart by their size
 
 
 def check_016(plan) -> list[dict]:
@@ -617,6 +653,9 @@ def check_016(plan) -> list[dict]:
     seen: list[tuple[str, str]] = []
     shape = {l.id: _shape_key(l) for l in plan.layers}
     point = {l.id: getattr(l, "kind", None) == "point" for l in plan.layers}
+    import look_lint
+    size = {l.id: look_lint._point_d(l) if point[l.id] else 0.0 for l in plan.layers}
+    kind = {l.id: "area" if l.kind == "polygon" and not look_lint._no_fill(l) else "line" if l.kind in ("polygon", "line") else str(l.kind) for l in plan.layers}
     # 1.16.0: the parts of one structure (stands, wall, roof) share a `group` and are meant to read as one; a layer left out
     # of the legend is never told apart from another in it
     grp = {l.id: (l.spec or {}).get("group") for l in plan.layers}
@@ -634,8 +673,12 @@ def check_016(plan) -> list[dict]:
         for other_id, other in seen:
             if (grp.get(l.id) and grp.get(l.id) == grp.get(other_id)) or not keyed.get(l.id, True) or not keyed.get(other_id, True):
                 continue
+            if {kind[l.id], kind[other_id]} in ({"point", "line"}, {"line", "area"}):
+                continue                                  # a dot is no road and a street is no building, in the key as on the map
             if point.get(l.id) and point.get(other_id) and shape[l.id] != shape[other_id]:
                 continue                                  # 3.4.0: a triangle beside a circle, a ring beside a dot, is told apart by its shape
+            if point.get(l.id) and point.get(other_id) and max(size[l.id], size[other_id]) >= SIZE_STEP * min(size[l.id], size[other_id]) > 0:
+                continue                                  # 5.29.0 (first pass 23-25): magnitude 6 at 5 pt and 7 at 8 pt are steps of one measure
             d = cl.cvd_min_delta_e(color, other)
             if d < DISTINCT_DELTA_E:
                 clashes.append((other_id, l.id, d))

@@ -112,6 +112,45 @@ def label(field: str | None) -> str:
     return w.strip() or f.replace("_", " ")
 
 
+FILE_DATE = re.compile(r"(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})(?:[ T](\d\d:\d\d)(?::\d\d(?:\.\d+)?)?)?")
+SMALL_WORDS = {"of", "the", "and", "at", "in", "on", "de", "la", "du", "des", "le"}
+
+
+def plain(values: list) -> list:
+    """A text column as a reader writes it: a file's own dates (05-MAY-01 19:15:00) with the whole year, and names a file keeps in capitals
+    (CORDELL) in ordinary letters. A column is changed as a whole or not at all, and one of codes keeps its capitals."""
+    said = [str(v).strip() for v in values if isinstance(v, str) and v.strip()]
+    if not said:
+        return values
+    if all(FILE_DATE.fullmatch(v) and month_of(FILE_DATE.fullmatch(v).group(2)) for v in said):
+        return [_whole_date(v) if isinstance(v, str) and v.strip() else v for v in values]
+    words = [w for v in said for w in re.findall(r"[^\W\d_]+", v)]
+    letters = [v for v in said if re.search(r"[^\W\d_]", v)]
+    names = letters and all(v == v.upper() for v in letters) and not any(re.search(r"\d", v) for v in said)
+    if names and sum(len(w) > 4 for w in words) >= len(said) / 2:
+        return [_ordinary(v) if isinstance(v, str) else v for v in values]
+    return values
+
+
+def _whole_date(v: str) -> str:
+    import datetime as dt
+    day, mon, year, clock = FILE_DATE.fullmatch(v.strip()).groups()
+    y = int(year)
+    if len(year) == 2:
+        y += 2000 if y <= dt.date.today().year % 100 else 1900
+    n = next(i for i, m in enumerate(MONTHS, 1) if m[:3].lower() == mon.lower())
+    return f"{y:04d}-{n:02d}-{int(day):02d}" + (f" {clock}" if clock and clock != "00:00" else "")
+
+
+def _ordinary(v: str) -> str:
+    def word(m):
+        w = m.group().lower()
+        if m.start() and w in SMALL_WORDS:
+            return w
+        return "Mc" + w[2:].capitalize() if w.startswith("mc") and len(w) > 4 else w.capitalize()
+    return re.sub(r"[^\W\d_]+(?:['’][^\W\d_]+)?", word, v)
+
+
 def date_label(field: str | None) -> str:
     """A date column as words: "on_air" -> "on-air date", "launched" -> "launched date" is avoided ("launch date" stays)."""
     w = label(field)
@@ -144,3 +183,13 @@ def with_unit(text: str, unit: str | None) -> str:
     if not unit or unit.lower() in str(text).lower():
         return text
     return f"{text} ({unit})"
+
+
+def singular(word: str) -> str:
+    """An English plural in the singular: "events" -> "event", "countries" -> "country", "crossings" -> "crossing", "losses" -> "loss"."""
+    low = word.lower()
+    if low.endswith("ies") and len(low) > 4:
+        return word[:-3] + "y"
+    if low.endswith(("sses", "shes", "ches", "xes", "zes")):
+        return word[:-2]
+    return word[:-1] if low.endswith("s") and not low.endswith(("ss", "us", "is")) else word

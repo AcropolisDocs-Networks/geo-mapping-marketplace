@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import licences  # noqa: E402
+import limits  # noqa: E402
 import svg_draw as sd  # noqa: E402
 import textmeasure as tm  # noqa: E402
 
@@ -482,12 +483,15 @@ TOOL_IN_PARENS = re.compile(r"\s*\((?:via\s+)?[a-z]+(?:_[a-z0-9]+)+\)|\s*\((?:ad
 LEAD_SOURCE = re.compile(r"^(?:data\s+)?sources?\s*:\s*", re.I)
 
 
+ENTRY_ID_IN_PARENS = re.compile(r"\s*\((?:ref|svc|cat|user)\.[a-z0-9-]+\.[a-z0-9.\-]+\)", re.I)      # a library's own id tells a reader nothing
+
+
 def plain_source(s) -> str:
     """5.25.12 (run 19): a source as a reader reads it. A chain of derivations is said once ("Derived (area, repair) from StatCan", not
     "Derived (area) from Derived (repair) from StatCan", 55-14); a tool's name in brackets ("(osm_fetch)") is not a source (55-17); a
     provider's own "Data Source:" lead is not printed after "Source:" (57-49)."""
     s = LEAD_SOURCE.sub("", str(s or "").strip())
-    s = re.sub(r"\bthe the\b", "the", TOOL_IN_PARENS.sub("", s))
+    s = ENTRY_ID_IN_PARENS.sub("", re.sub(r"\bthe the\b", "the", TOOL_IN_PARENS.sub("", s)))
     ops: list[str] = []
     while True:
         m = re.match(r"^Derived \(([^)]*)\) from (.+)$", s)
@@ -594,13 +598,14 @@ def certainty_note(l) -> str | None:
         # 5.25.13 (run 20, issue 60-35): realms appended from OHM files carry the entry only in derived_from
         ids = " ".join(str(x) for x in (pv.get("library_entry"), src.get("id") if isinstance(src, dict) else None, pv.get("tool"),
                                         *list(pv.get("derived_from") or [])) if x)
-        if c != "observed" and getattr(l, "role", None) != "context" and (".historical." in ids or "hist_fetch" in ids) and \
+        from display import past
+        if c != "observed" and getattr(l, "role", None) != "context" and past.of_the_past(l) and \
                 getattr(l, "kind", None) == "polygon":
             # 5.25.13 (run 20, issue 60-28): realms of 100 CE drawn as exact lines; HON-4 at 2 in six graded reads. A boundary of the past
             # says it is approximate (certainty: observed leaves the line out)
             src_ = re.sub(r"^Derived \([^)]*\) from ", "", str(pv.get("source") or "the source"))
             src_ = src_.split(":", 1)[0].strip() if ":" in src_ else src_     # 5.25.13 (60-37): the publisher, not the whole derived source line
-            if "ohm-features" in ids:                       # 5.25.17 (run 24, item 70): a street plan's buildings were called borders
+            if "ohm-features" in ids or "openhistoricalmap" in src_.replace(" ", "").lower():                       # 5.25.17: a street plan's buildings were called borders
                 return f"What stood then is approximate and not complete, as recorded in {src_}."
             return f"Borders of the past are approximate, as recorded in {src_}."
         return None
@@ -633,10 +638,29 @@ def method_notes(plan) -> list[str]:
             n = "Counts are what OpenStreetMap contributors have mapped."
             if n not in out:
                 out.append(n)
-    for n in (osm_count_note(plan), acs_estimate_note(plan), intent_method_note(plan, out)):
+    from display import disputed, past, reach
+    for n in (past.shore_note(plan), border_note(plan), disputed.note(plan), reach.note(plan), osm_count_note(plan), acs_estimate_note(plan), intent_method_note(plan, out)):
         if n and n not in out:
             out.append(n)
     return out
+
+
+BORDER_SCALE = limits.get("border_note_scale")
+
+
+def border_note(plan) -> str | None:
+    """5.29.0 (first pass 4-39): borders drawn for 1:10,000,000 lie hundreds of metres off a crest at 1:200,000, so a sheet closer than BORDER_SCALE says
+    they are approximate. Only where a border crosses the frame: two countries of the small-scale table in it."""
+    if getattr(plan, "look", "classic") == "classic":
+        return None
+    import map_plan as mp
+    import shapely
+    rows = [b for b in getattr(plan, "basemap", None) or [] if b.get("kind") == "country" and ".world.country.ne" in str((b.get("entry") or {}).get("id")) and b.get("gdf") is not None]
+    if not rows or mp.scale_denominator(plan) > BORDER_SCALE:
+        return None
+    x0, y0, x1, y1 = plan.extent
+    inside = sum(int(shapely.intersects(b["gdf"].geometry.to_numpy(), shapely.box(x0, y0, x1, y1)).sum()) for b in rows)
+    return "Borders are approximate." if inside > 1 else None
 
 
 def intent_method_note(plan, said: list[str]) -> str | None:

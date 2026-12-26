@@ -1,6 +1,6 @@
 id: ref.gazetteer.world.place.ne10
 type: gazetteer
-rev: 1
+rev: 3
 status: active
 title: World populated places, 10m (Natural Earth)
 summary: 7,342 cities and towns with capital flags, population and a scale rank, the source of the place names drawn on every map.
@@ -28,7 +28,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_places.parquet
-  sha256: cca4d9236c5baf790ee7fde45e7ee12dba312338c1e4d168b62a3086373f33bb
+  sha256: ea097b789d1a5ca70f535a899e1ce0dcd442f381338f688c09ff297888380bf5
   size_mb: 0.28
   format: GeoParquet (zstd)
   features: 7342
@@ -46,3 +46,5 @@ maintenance:
   check: {kind: feature_count_and_hash, features: 7342, against: the source archive's SHA-256 above}
   changelog:
   - {rev: 1, date: 2026-11-04, note: Bundled payload built from Natural Earth 5.1.2 and verified (M10 toponymy and context pack).}
+  - {rev: 2, date: 2026-12-25, note: "Names corrected in the bundled file: Nur-Sultan to Astana; Tirgu Mures to Târgu Mureș; Illichivsk to Chornomorsk; Kirovohrad to Kropyvnytskyi; Odessa to Odesa; Allahabad to Prayagraj; Gurgaon to Gurugram; Port Elizabeth to Gqeberha; Uitenhage to Kariega; Grahamstown to Makhanda; Queenstown to Komani; Pizen to Plzeň; Usti Nad Labem to Ústí nad Labem; Liepaga to Liepāja; Vossavangen to Vossevangen."}
+  - {rev: 3, date: 2026-12-25, note: "Names corrected in the bundled file: Dodoma (adm0cap); Dodoma (featurecla); Dar es Salaam (adm0cap); Dar es Salaam (featurecla); Porto-Novo (adm0cap); Porto-Novo (featurecla); Cotonou (adm0cap); Cotonou (featurecla)."}

@@ -28,6 +28,16 @@ NEAREST_KM = 25.0
 
 
 @functools.lru_cache(maxsize=1)
+def state_names() -> frozenset[str]:
+    """The names of the United States' states, from the bundled outlines."""
+    import pandas as pd
+    try:
+        return frozenset(pd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "us_states_cb.parquet", columns=["NAME"])["NAME"].astype(str))
+    except (OSError, KeyError, ValueError):                # no bundled outlines here: no name is held back for a state's
+        return frozenset()
+
+
+@functools.lru_cache(maxsize=1)
 def table() -> dict:
     return gc.load_yaml(gc.plugin_root() / "data" / "countries.yaml")["countries"]
 
@@ -143,16 +153,22 @@ def plan_country(plan) -> str | None:
     return cache.get("_country")
 
 
+ENGLISH_READERS = ("US", "GB", "IE", "CA", "AU", "NZ", "ZA", "IN", "SG", "HK", "NG", "KE", "GH", "UG", "TZ", "ZM", "ZW", "BW", "NA", "JM", "TT", "BB", "BS", "MT", "PH", "PK",
+                   "GI", "IM", "JE", "GG", "BM", "FJ", "PG", "MU", "SC", "LK", "GY", "BZ")
+
+
 def plan_locale(plan) -> str:
-    """locale: auto (the country under the centre), en-US, en-GB or iso; the brand pack may set a default (`locale:` in its PACK.json).
+    """locale: auto (the country under the centre where English is read there, else en-US), en-US, en-GB or iso; the brand pack may set a default (`locale:` in its PACK.json).
     A plan with no window (a chart) keeps en-US, the form every stamp had before 1.5.0."""
     spec = getattr(plan, "spec", None) or {}
     pack = (getattr(plan, "pack", None) or {}).get("pack") or {}
     asked = str(spec.get("locale") or pack.get("locale") or "auto").strip()
     if asked in LOCALES:
         return asked
+    # 5.29.0 (first pass 26-45): the date is written for the map's reader. A country that reads English has its own form; a map of any other took
+    # that country's, so a map's date changed its form when its frame moved from open sea to Italy
     iso = plan_country(plan)
-    return locale_for(iso) if iso else "en-US"
+    return locale_for(iso) if iso in ENGLISH_READERS else "en-US"
 
 
 def plan_date_text(plan, d: dt.date) -> str:
@@ -165,7 +181,7 @@ def locale_finding(plan, sb_info: dict | None = None) -> list[dict]:
     loc = plan_locale(plan)
     spec = getattr(plan, "spec", None) or {}
     why_loc = (f"locale {loc}: asked" if str(spec.get("locale") or "auto") != "auto"
-               else f"locale {loc}: {'the map is of ' + ((country(iso) or {}).get('name') or iso) if iso else 'no one country'}")
+               else f"locale {loc}: {'the map is of ' + ((country(iso) or {}).get('name') or iso) if iso in ENGLISH_READERS else 'the form of the brand; set locale to choose'}")
     out = [{"id": "MAP-LOC-001", "severity": "INFO", "message": why_loc + (f"; units {sb_info['units']}: {sb_info['units_reason']}"
                                                                            if sb_info and sb_info.get("units_reason") else ""),
             "detail": {"country": iso, "locale": loc, "units": (sb_info or {}).get("units")}}]
@@ -193,6 +209,17 @@ def countries_in(bbox, n: int = 5) -> list[str]:
         if c and c not in out:
             out.append(c)
     return out
+
+
+def land_share(iso: str, bbox) -> float:
+    """How much of the land in a WGS84 window is one country's (0 to 1; 1.0 where the coarse outlines hold no land at all)."""
+    import shapely
+    g, tree = _admin0()
+    box = shapely.box(*(float(v) for v in bbox))
+    at = tree.query(box, predicate="intersects")
+    part = shapely.area(shapely.intersection(g.geometry.values[at], box))
+    own = (g["ISO_A2_EH"].astype(str).str.upper() == str(iso).upper()).to_numpy()[at]
+    return float(part[own].sum() / part.sum()) if part.sum() > 0 else 1.0
 
 
 def national_crs(iso: str | None, purpose: str, lon: float) -> dict | None:

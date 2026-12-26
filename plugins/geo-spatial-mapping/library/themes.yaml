@@ -76,8 +76,8 @@ themes:
     entries: [infrastructure.us.road.tiger-prisec, infrastructure.us.road.tiger-primary, infrastructure.us.road.tiger-all, public-service.world.osm.overpass,
               infrastructure.world.osm.geofabrik, infrastructure.uk.road.os-open-roads, infrastructure.na.road.ne10, infrastructure.world.road.ne10, "public-service.us-*.gis.*",
               infrastructure.us-az.road.adot-functional-system, infrastructure.world.road.overture]
-    note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only. In Arizona, ADOT's functional system (5.23.1) gives the state's own classes, interstate to local."
-    gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active since 5.23.1)."
+    note: "TIGER names primary and secondary roads and puts every other street in one class; OpenStreetMap's highway tag separates arterials from local streets; the Natural Earth roads are for small scales only. In Arizona, ADOT's functional system gives the state's own classes, interstate to local."
+    gap: "State DOT functional classes (arterial, collector) outside Arizona: each state DOT publishes its own layer; only Arizona's is in the library (active)."
   rail-transit:
     says: "Rail lines and public transit"
     on_land: true
@@ -106,14 +106,14 @@ themes:
             shaded relief, slopes, steepness, landform relief, mountains relief, height map]
     entries: [terrain.us.dem.3dep, terrain.us.dem.3dep-1m, terrain.ca.dem.mrdem, terrain.fr.dem.rge-alti, terrain.jp.dem.gsi, terrain.se.dem.lantmateriet-mhm, terrain.uk.dem.os-terrain-50, terrain.be-vlg.dem.dhmv, terrain.au.dem.ga-lidar-5m,
               terrain.world.dem.copernicus-glo30, terrain.world.bathymetry.gebco, terrain.world.dem.nasadem, terrain.world.dem.opentopography, terrain.world.dem.terrarium, terrain.arctic.dem.arcticdem, terrain.antarctica.dem.rema, terrain.world.relief.ne50-shaded, terrain.world.relief.ne50-hypsometric]
-    note: "Each source says whether it is bare earth (buildings and trees are not in it, so a line of sight sees more than is there) or a surface model (they are in it). GEBCO holds land and sea floor in one grid (5.5.0): one choice serves elevation and bathymetry."
+    note: "Each source says whether it is bare earth (buildings and trees are not in it, so a line of sight sees more than is there) or a surface model (they are in it). GEBCO holds land and sea floor in one grid: one choice serves elevation and bathymetry."
   lidar:
     says: "Lidar point clouds and surface models"
     on_land: true
     words: [lidar, point cloud, las, laz, dsm, surface model, canopy,
             laser scan, laser scanning, point clouds, digital surface model, canopy height, first return]
     entries: [terrain.us.lidar.3dep-ept, terrain.be-vlg.lidar.dhmv-openlidar, terrain.au.dem.ga-lidar-5m, terrain.world.dem.opentopography]
-    note: "In the United States, the 3DEP point clouds (public EPT bucket, active since 5.23.1) give bare earth, a surface model or the ground with buildings standing on it (lidar.py usgs)."
+    note: "In the United States, the 3DEP point clouds (public EPT bucket) give bare earth, a surface model or the ground with buildings standing on it (lidar.py usgs)."
   bathymetry:
     says: "Sea floor depth"
     words: [bathymetry, depth, sea floor, seafloor, ocean depth,
@@ -360,14 +360,14 @@ themes:
     - words: [storm, storms, tornado, tornadoes, hail, hurricane, hurricanes, severe weather]
       entries: [statistic.us.storm-events.noaa]
       apart: true
-    note: "5.25.6 (run 13, item 37): the hazard the need names comes first and the other hazards go down the sheet. Flood zones are FEMA's in the United States; elsewhere a national flood map (in England the Environment Agency's Flood Map for Planning) is found with geo-find-data."
+    note: "The hazard the need names comes first and the other hazards go down the sheet. Flood zones are FEMA's in the United States; elsewhere a national flood map (in England the Environment Agency's Flood Map for Planning) is found with geo-find-data."
   weather-climate:
     says: "Weather observations, forecasts and climate records"
     words: [weather, climate, temperature, rain, rainfall, precipitation, wind, forecast, normals, heat, weather stations, weather station,
             meteorological stations, climate stations, rain gauges, temperature anomaly,
             climate change, warming, heat wave, heat waves, heatwave, heatwaves, wind speed, wind speeds, humidity, snowfall, annual rainfall, sunshine,
             average temperature, temperatures, frost, monsoon, weather forecast, weather records]
-    note: "5.25.9 (run 17, item 49): \"weather stations\" once found rail transit (its word \"stations\"). National services: AEMET (Spain) and Meteo-France need the person's own key (map-credentials add aemet / meteo-france); without one, GHCN-Daily through NOAA CDO covers the same stations' daily records."
+    note: "\"Weather stations\" once found rail transit (its word \"stations\"). National services: AEMET (Spain) and Meteo-France need the person's own key (map-credentials add aemet / meteo-france); without one, GHCN-Daily through NOAA CDO covers the same stations' daily records."
     entries: ["public-service.us.weather.*", public-service.world.weather.open-meteo, "public-service.world.weather.*", "public-service.*.weather.*",
               public-service.world.climate.copernicus-cds, "statistic.world.climate.*", statistic.us.climate.noaa-normals]
   satellite-imagery:
@@ -377,7 +377,7 @@ themes:
             aerial photograph, aerial photographs, aerial photos, air photos, orthophotos, satellite photo, satellite photos, satellite picture, satellite pictures,
             view from space, true-colour picture]
     entries: [context.world.imagery.sentinel-2-l2a, context.world.imagery.landsat-c2-l2, context.us.imagery.naip, basemap-provider.nasa-gibs]
-    note: "Satellite pictures need their dates (source.dates). Sentinel-2 is 10 m since 2017; Landsat is 30 m since 1982; NAIP is under a metre, United States only, one flight every two or three years. NASA GIBS (5.24.2) serves daily satellite pictures as tiles for a web page's background: no bulk reads."
+    note: "Satellite pictures need their dates (source.dates). Sentinel-2 is 10 m since 2017; Landsat is 30 m since 1982; NAIP is under a metre, United States only, one flight every two or three years. NASA GIBS serves daily satellite pictures as tiles for a web page's background: no bulk reads."
   night-lights-imagery:
     says: "Night lights, satellite and street-level pictures"
     words: [night lights, nightlights, lights at night, black marble, viirs, earth observation, street view, street-level,
@@ -393,7 +393,7 @@ themes:
     local_first: true
     compare: true
     osm_tags: ["amenity=toilets"]
-    note: "5.25.9 (run 17, item 51): in Australia the National Public Toilet Map lists every public toilet with its hours and accessibility; Overture places held 22 of its 2,158 in Greater Sydney. Elsewhere OpenStreetMap's amenity=toilets is the fullest open list: count each in the window."
+    note: "In Australia the National Public Toilet Map lists every public toilet with its hours and accessibility; Overture places held 22 of its 2,158 in Greater Sydney. Elsewhere OpenStreetMap's amenity=toilets is the fullest open list: count each in the window."
   snow-ice:
     says: "Snow cover, glaciers and sea ice"
     words: [snow, snow cover, snowpack, snow line, snowline, glacier, glaciers, ice cover, sea ice, lake ice, sea ice concentration, sea ice extent, arctic ice, ice edge,
@@ -410,7 +410,7 @@ themes:
       entries: [context.antarctica.ice-shelves.ne10]
     - words: [snow, snow cover, snowpack, snow line, snowline, sea ice, sea ice concentration, sea ice extent, pack ice, arctic ice, ice edge, lake ice, frozen lakes]
       entries: [public-service.world.earth-observation.nasa-earthdata, basemap-provider.nasa-gibs]
-    note: "5.24.5: daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page. 5.25.9 (run 17, item 50): sea ice concentration is NSIDC-0051 (25 km, daily and monthly since 1978, on the NSIDC polar stereographic grid EPSG:3411 in the north and 3412 in the south) through earthdata_search short_name=NSIDC-0051 and earthdata_fetch; draw it in EPSG:3413 or 3411, never in a lon/lat or Mercator frame."
+    note: "Daily snow cover is VIIRS VNP10A1F or MODIS MOD10A1 (NSIDC, 375 or 500 m, cloud-gap-filled in the F products) through earthdata_fetch with the person's Earthdata token; the tiles are on the sinusoidal grid and earthdata.py mosaic writes them as one GeoTIFF for the map's box. NASA GIBS shows the same products as tiles behind a web page. Sea ice concentration is NSIDC-0051 (25 km, daily and monthly since 1978, on the NSIDC polar stereographic grid EPSG:3411 in the north and 3412 in the south) through earthdata_search short_name=NSIDC-0051 and earthdata_fetch; draw it in EPSG:3413 or 3411, never in a lon/lat or Mercator frame."
   energy:
     says: "Power lines, substations, power plants and energy statistics"
     words: [power, energy, transmission, substation, substations, grid, electricity, power lines,
@@ -482,7 +482,7 @@ themes:
       entries: [gazetteer.us.landform.gnis, public-service.world.osm.overpass]
     - words: [island, islands, islet, islets, archipelago]
       entries: [public-service.world.osm.overpass, infrastructure.world.osm.geofabrik, public-service.world.wikidata]
-    note: "Peak and glacier names outside the United States (5.20.0, run day 2, item 4): GNIS is US only, so OpenStreetMap is the world source: osm_fetch tags natural=peak;natural=volcano;natural=glacier with a box (peaks as points with name and ele, glaciers as polygons with name), or extract=auto for a range wider than a city. ODbL: the credit on the map, the share-alike notice when a page carries the data. Wikidata (wikidata_fetch, P625) adds peaks by class (wd:Q8502 mountain) when OSM is thin."
+    note: "Peak and glacier names outside the United States : GNIS is US only, so OpenStreetMap is the world source: osm_fetch tags natural=peak;natural=volcano;natural=glacier with a box (peaks as points with name and ele, glaciers as polygons with name), or extract=auto for a range wider than a city. ODbL: the credit on the map, the share-alike notice when a page carries the data. Wikidata (wikidata_fetch, P625) adds peaks by class (wd:Q8502 mountain) when OSM is thin."
   address-points:
     # 5.22.0 (run day 4, items 10 and 11): "address points" found the geocoding need, with the Census geocoder first; a file of address
     # points is data, a geocoder is a tool that makes it
@@ -509,7 +509,7 @@ themes:
       entries: ["public-service.*.transit.*", public-service.world.transit.transitland]
     - words: [drive, driving, drive time, car, walk, walking, walk time, walkshed, bike, cycling, cycle]
       entries: [public-service.world.router.valhalla-fossgis, public-service.world.router.ors]
-    note: "5.25.6 (run 14, item 38): by public transport the plugin's own transit isochrone (isochrone.py with --mode transit and a GTFS feed) needs only the agency's GTFS feed, taken from this sheet; on foot, by bike or by car a router answers. Your own sources (user.*) are kept on your computer: from the cloud workspace export one with the data server's source_export and bring it in with user_sources.py import FILE, then it is on this sheet."
+    note: "By public transport the plugin's own transit isochrone (isochrone.py with --mode transit and a GTFS feed) needs only the agency's GTFS feed, taken from this sheet; on foot, by bike or by car a router answers. Your own sources (user.*) are kept on your computer: from the cloud workspace export one with the data server's source_export and bring it in with user_sources.py import FILE, then it is on this sheet."
   openstreetmap:
     says: "OpenStreetMap, by query, by extract and over time"
     words: [openstreetmap, osm, overpass, ohsome, mapped over time, osm history, openstreetmap history, mapping history, edit history, edits over time,

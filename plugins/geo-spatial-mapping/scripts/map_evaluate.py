@@ -88,6 +88,7 @@ SKIP_NAME = re.compile(r"(_mute|_draft|_preview|\.provenance|\.terms|_thumb)(\.|
 SKIP_PARTS = {".geo-mapping", "qa-build", "frames", "__MACOSX", EVAL_DIRNAME, "node_modules"}
 SEQ_STEM = re.compile(r"^(.*?)[_-](\d{1,3})$")
 from attention import CONTEXT, FURNITURE  # noqa: E402,F401  5.6.0: one list of the map's groups (kept here for its readers; svg_groups uses it)
+import limits  # noqa: E402
 DATA_TEXT = ("gm-labels",)
 AREA_ROLES = {"choropleth", "hexbin", "grid"}
 POINT_ROLES = {"points", "proportional"}
@@ -1329,17 +1330,28 @@ def text_sizes(svg_text: str) -> dict:
         return {"items": 0}
     sizes.sort()
     return {"items": len(sizes), "min_pt": round(sizes[0], 1), "p10_pt": round(sizes[max(0, len(sizes) // 10 - 1)], 1), "median_pt": round(statistics.median(sizes), 1),
-            "below_6pt": sum(1 for s in sizes if s < 6.0), "below_7pt": sum(1 for s in sizes if s < 7.0)}
+            "below_6pt": sum(1 for s in sizes if round(s, 1) < 6.0), "below_7pt": sum(1 for s in sizes if round(s, 1) < 7.0)}
 
 
-def class_distinctness(colours: list[str]) -> dict:
+LINE_WIDTH_STEP = limits.get("line_width_step_min")   # a line this many times as wide as another is told from it by its width
+
+
+def class_distinctness(colours: list[str], lines: list | tuple = ()) -> dict:
+    """How far apart the key's colours lie. `lines` [(colour, width)] count too (5.29.0, first pass 70-44: streets and streetcars 13 apart in a key
+    whose nearest colours were said to be 72 apart), except where two lines differ by their width."""
     import colorlib as cl
+    lined = [(c, w) for c, w in lines if c not in colours]
+    n = len(colours) + len(lined)
+    if n < 2:
+        return {"swatches": n}
+    out = {"swatches": n}
+    marks = [(c, None) for c in colours] + lined
+    pairs = [(a, b) for i, (a, wa) in enumerate(marks) for b, wb in marks[i + 1:]
+             if not (wa and wb and max(wa, wb) >= LINE_WIDTH_STEP * min(wa, wb)) and a != b]
+    for cvd in (None, "deutan", "protan", "tritan") if pairs else ():
+        out["min_de_" + (cvd or "normal")] = round(min(cl.delta_e(a, b, cvd) for a, b in pairs), 1)
     if len(colours) < 2:
-        return {"swatches": len(colours)}
-    out = {"swatches": len(colours)}
-    for cvd in (None, "deutan", "protan", "tritan"):
-        best = min(cl.delta_e(a, b, cvd) for i, a in enumerate(colours) for b in colours[i + 1:])
-        out["min_de_" + (cvd or "normal")] = round(best, 1)
+        return out
     Ls = sorted(cl.lab(c)[0] for c in colours)
     out["min_dl_grey"] = round(min(b - a for a, b in zip(Ls, Ls[1:], strict=False)), 1)
     return out
@@ -1354,7 +1366,7 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
     fs: list[dict] = []
     facts = svg_facts(svg_text)
     out["M-05"] = text_sizes(svg_text)
-    out["M-07"] = class_distinctness(drawn.key_colours(svg_text))
+    out["M-07"] = class_distinctness(drawn.key_colours(svg_text), drawn.key_lines(svg_text))
     try:
         def lab_of(svg, dpi):
             return _lab(_rgb(Image.open(io.BytesIO(svg_png(svg, dpi)))))
@@ -1386,7 +1398,10 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
             inner = dmask[y0:y1, x0:x1]
             tot = max(1, int(inner.sum()))
             out["M-10"] = {"data_at_frame_edge": {"top": round(float(inner[:band].sum()) / tot, 3), "bottom": round(float(inner[-band:].sum()) / tot, 3),
-                                                  "left": round(float(inner[:, :band].sum()) / tot, 3), "right": round(float(inner[:, -band:].sum()) / tot, 3)}}
+                                                  "left": round(float(inner[:, :band].sum()) / tot, 3), "right": round(float(inner[:, -band:].sum()) / tot, 3)},
+                           # 5.29.0 (first pass 41-15): how much of each edge has data on it; bus lines that run off the top held little of all the ink
+                           "edge_reached": {"top": round(float(inner[:band].any(axis=0).mean()), 4), "bottom": round(float(inner[-band:].any(axis=0).mean()), 4),
+                                            "left": round(float(inner[:, :band].any(axis=1).mean()), 4), "right": round(float(inner[:, -band:].any(axis=1).mean()), 4)}}
     except Exception as ex:  # noqa: BLE001
         fs.append(finding("MAP-EVAL-009", "WARN", f"the layer renders for M-02, M-09 and M-10 failed ({type(ex).__name__}: {str(ex)[:120]})"))
     try:
@@ -1423,6 +1438,8 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
             for x0, y0, x1, y1, px in components(_dilate_h(kmask, max(2, round(TEXT_DPI / 25.4 * 1.2)))):
                 if px < 30 or (y1 - y0) < 0.9 * TEXT_DPI / 25.4:
                     continue
+                if not tmask[y0:y1 + 1, x0:x1 + 1].any():
+                    continue                               # 5.29.0 (first pass 71-64): under a round map's edge, so no reader meets it
                 reg = lum[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]
                 kr.append((float(np.quantile(reg, 0.9)) + 0.05) / (_ink_low(reg, kmask[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1]) + 0.05))
             if kr:

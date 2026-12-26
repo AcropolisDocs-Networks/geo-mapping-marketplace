@@ -226,6 +226,12 @@ def words(text: str) -> list[str]:
     return out
 
 
+def held(text: str) -> str:
+    """The text with a non-breaking space between a number and its unit, for a page, whose browser breaks the lines ("Mont Blanc's 4,000 / m
+    Summits")."""
+    return " ".join(w.replace(" ", "\u00a0") for w in words(text)) if text else text
+
+
 def wrap(text: str, max_mm: float, size_pt: float, weight: int = 400) -> list[str]:
     """Greedy word wrap to a width. A single word wider than the line is left whole (layout flags the overflow). 5.10.0: breaks only at
     ordinary spaces, never inside a number and its unit (textmeasure.words)."""
@@ -241,6 +247,32 @@ def wrap(text: str, max_mm: float, size_pt: float, weight: int = 400) -> list[st
     if cur:
         lines.append(cur)
     return lines or [""]
+
+
+LEANS_ON = frozenset("a an the of in on at to for from by and or with over under near per de la le du des di del der den das die y et und".split())
+
+
+def wrap_even(text: str, max_mm: float, size_pt: float, weight: int = 400) -> list[str]:
+    """A title's lines: as many as `wrap` needs and no more, of like length, and none that ends on a number or on a word that leans on the next
+    ("Over 20 / Minutes", "A Year of / Rain") where another break fits."""
+    greedy, ws = wrap(text, max_mm, size_pt, weight), words(text)
+    n = len(greedy)
+    if n < 2 or len(ws) > 40:
+        return greedy
+    wide = {(i, j): width_mm(" ".join(ws[i:j]), size_pt, weight) for i in range(len(ws)) for j in range(i + 1, len(ws) + 1)}
+    best: dict[tuple[int, int], tuple[float, tuple]] = {(0, 0): (0.0, ())}
+    for k in range(1, n + 1):
+        for j in range(k, len(ws) + 1):
+            for i in range(k - 1, j):
+                if (k - 1, i) not in best or wide[i, j] > max_mm:
+                    continue
+                last = ws[j - 1]
+                bad = 0.0 if j == len(ws) else 1.0 if last.rstrip(".,").replace(",", "").replace(".", "").isdigit() or last.lower() in LEANS_ON else 0.0
+                cost = best[k - 1, i][0] + (1 - wide[i, j] / max_mm) ** 2 + bad
+                if (k, j) not in best or cost < best[k, j][0]:
+                    best[k, j] = (cost, (*best[k - 1, i][1], (i, j)))
+    got = best.get((n, len(ws)))
+    return [" ".join(ws[i:j]) for i, j in got[1]] if got else greedy
 
 
 def fit(text: str, max_mm: float, size_pt: float, weight: int = 400, ellipsis: str = "…") -> str:

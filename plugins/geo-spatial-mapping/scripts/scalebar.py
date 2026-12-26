@@ -19,13 +19,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import geom as gk
+import limits
 
 M_PER_MI = 1609.344
 M_PER_NMI = 1852.0                       # 5.5.0: nautical miles, for a sea chart
 PER_UNIT = {"mi": M_PER_MI, "nmi": M_PER_NMI, "km": 1000.0, "m": 1.0}
 NICE = (1, 2, 2.5, 5)
 HIDE_BELOW_SCALE = 50_000_000            # smaller scales than 1:50M: no scale bar (spec 10)
-WARN_VARIATION = 0.01                    # local scale varies more than 1% across the frame
+OTHER_UNITS = limits.get("other_units_share_min")
+WARN_VARIATION = limits.get("scale_bar_variation_warn")      # local scale varies by more than this across the frame
 BLOCK_VARIATION = 0.25                   # more than 25%: a bar would mislead
 NORTH_UPRIGHT_TOLERANCE = 0.5            # degrees of grid convergence ignored
 
@@ -80,15 +82,16 @@ def true_at_latitude(value, bbox, crs) -> float | None:
     return gk.clamp_lat(value, 85.0)
 
 
-def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: float = 0.0, segments: int | None = None, true_at=None) -> dict:
-    """Everything the layout needs to draw a true scale bar and a correct north arrow. `true_at` (5.5.0): a latitude (or "centre") where the
+def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: float = 0.0, segments: int | None = None, true_at=None, edge=None) -> dict:
+    """Everything the layout needs to draw a true scale bar and a correct north arrow. `edge` (5.29.0): points on the drawn map's edge where that is
+    not the frame's (a round polar map): the scale is compared there, not at corners nothing is drawn in. `true_at` (5.5.0): a latitude (or "centre") where the
     bar is true; the bar is then drawn for that latitude and labelled so, and a projection whose scale varies across the frame (Web
     Mercator on a sea chart) keeps its bar as a WARN instead of a BLOCK."""
     xmin, ymin, xmax, ymax = (float(v) for v in bbox)
     cx, cy = (xmin + xmax) / 2, (ymin + ymax) / 2
     m_per_unit = to_meters_factor(crs)
     width_m = (xmax - xmin) * m_per_unit
-    pts = [(cx, cy), (xmin, ymin), (xmax, ymin), (xmin, ymax), (xmax, ymax)]
+    pts = [(cx, cy), *(edge or [(xmin, ymin), (xmax, ymin), (xmin, ymax), (xmax, ymax)])]
     fac = [local_factors(crs, x, y) for x, y in pts]
     # a bar is read along the frame's horizontal, so the parallel factor is the one that matters
     ks = [f["k"] for f in fac]
@@ -150,7 +153,7 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
     elif variation > WARN_VARIATION:
         sev = "warn"
     vary = "without bound (the frame reaches past the projection's edge)" if unbounded else f"by {variation:.0%}"
-    msg = (f"scale varies {vary} across the extent; the bar is true only near the center" if sev != "ok" else "scale is uniform to within 1%")
+    msg = (f"scale varies {vary} across the extent; the bar is true only near the center" if sev != "ok" else f"scale is uniform to within {max(variation, 0.01):.0%}")
     if sev != "ok" and out["bar"] is None:
         # 5.20.0: no bar is drawn, so no bar misleads: said as a note, never a WARN or a BLOCK
         sev, msg = "info", f"scale varies {vary} across the extent; no scale bar is drawn ({out['bar_hidden']})"
@@ -192,11 +195,10 @@ def units_auto(crs, bbox) -> tuple[str, str, list]:
     iso = gl.country_at(float(lon[0]), float(lat[0]))
     row = gl.country(iso)
     unit = (row or {}).get("units", "km")
-    others = []
-    for lo, la in zip(lon[1:], lat[1:], strict=True):
-        o = gl.country_at(float(lo), float(la))
-        if o and o != iso and (gl.country(o) or {}).get("units", "km") != unit and o not in others:
-            others.append(o)
+    there = [gl.country_at(float(lo), float(la)) for lo, la in zip(lon[1:], lat[1:], strict=True)]
+    there = [o for o in there if o and o != iso and (gl.country(o) or {}).get("units", "km") != unit]
+    # a corner of Canada on a map of the United States is not a map of both
+    others = list(dict.fromkeys(there)) if len(there) >= OTHER_UNITS * (len(lon) - 1) else []
     why = (f"the centre is in {row['name']} ({iso}), which uses {'miles' if unit == 'mi' else 'kilometres'}" if row
            else "the centre is not in a country (at sea); kilometres")
     return unit, why, others

@@ -471,14 +471,18 @@ def video_meta(brand: str | None, title: str) -> dict:
 # ---------------------------------------------------------------------------------------------------------------- the finish
 def video_text_findings(kind: str, spec_path) -> list[dict]:
     """5.24.4 (run 11, item 33.14): a video's title and subtitle are its MapSpec's; words for a web page (a swipe, a click) are named."""
-    if not str(kind).startswith("video.") or not spec_path:
+    if not str(kind).startswith("video."):
         return []
+    import video_text
+    got = video_text.findings()
+    if not spec_path:
+        return got
     try:
         import text_lint
         el = ((gc.load_mapspec(spec_path).get("elements") or {}).get("title") or {})
-        return text_lint.page_words(el.get("text"), el.get("subtitle"))
+        return got + text_lint.page_words(el.get("text"), el.get("subtitle"))
     except Exception:  # noqa: BLE001 - an unreadable MapSpec has its own findings
-        return []
+        return got
 
 
 def finish(kind: str, *, stem: str, out_dir, files, findings, checks: deliver.Checks, spec_path=None, pol: dict | None = None, draft: bool = False,

@@ -10,11 +10,11 @@
 # Readers: scripts/limits.py (`limits.get(name, medium)`, `limits.for_medium(medium)`), and through it the lints (a11y_lint, style_lint,
 # look_lint, story_lint, cartographic_lint, web_layout_check) and the draft's and the build's readings (gmap.py). `limits.py check`
 # validates this file and compares every code constant named under `read_by` (it must equal the file) and `copies` (code that still
-# holds its own number: listed until it reads the file; `check --strict` fails while one differs).
+# holds its own number: listed until it reads the file; `check --strict`, a step of the release gate, fails while one is left).
 #
 #   says        what the limit is, in a sentence a person can read
 #   unit        pt | px | mm (on the sheet) | deg (degrees of longitude or latitude) | km | km2 | ratio (a contrast ratio, n:1; pixels to a unit) |
-#               share (0 to 1) | times | count | people | year | delta_e (CIELAB) | delta_l (CIELAB lightness) | percent
+#               share (0 to 1) | times | seconds | mb | zoom (levels of a page) | angle (degrees) | count | people | year | delta_e (CIELAB) | delta_l (CIELAB lightness) | percent
 #   value       the limit in every medium, or
 #   by_medium   the limit for each medium: print (a sheet at a print template), slide, social, web (a page), video (a frame)
 #   side        min: a measurement under it is flagged; max: one over it
@@ -56,8 +56,7 @@ limits:
     value: 4.5
     rule: MAP-A11Y-002
     notes: The build's rule reads each text's own colour against its ground. The reading of a draft (key_min_contrast) is estimated from the rendered picture, where a small letter's anti-aliased edges never reach its full colour (a 16:1 label reads about 4:1), so the reading is held to the 3:1 line below.
-    read_by: [a11y_lint.MIN_TEXT_CONTRAST, style_lint.LABEL_MIN, web_layout_check.CREDITS_CONTRAST_MIN, web_lint.TEXT_MIN]
-    copies: [brand_pack.LABEL_MIN]
+    read_by: [a11y_lint.MIN_TEXT_CONTRAST, style_lint.LABEL_MIN, web_layout_check.CREDITS_CONTRAST_MIN, web_lint.TEXT_MIN, brand_pack.LABEL_MIN]
 
   graphic_contrast_min:
     says: A symbol, a line or a box that carries meaning against the ground it is drawn on (WCAG 1.4.11).
@@ -66,8 +65,7 @@ limits:
     value: 3.0
     rule: MAP-A11Y-007
     reading: key_min_contrast
-    read_by: [a11y_lint.DATA_ON_LAND_MIN, a11y_lint.LOCATOR_BOX_MIN, style_lint.DATA_ON_GROUND_MIN]
-    copies: [brand_pack.CLASS_MIN]
+    read_by: [a11y_lint.DATA_ON_LAND_MIN, a11y_lint.LOCATOR_BOX_MIN, style_lint.DATA_ON_GROUND_MIN, brand_pack.CLASS_MIN]
 
   dark_land_contrast_min:
     says: Dark theme, land against the page, so the map's shapes read on it.
@@ -76,7 +74,13 @@ limits:
     value: 1.2
     rule: MAP-A11Y-006
     read_by: [a11y_lint.DARK_LAND_MIN]
-    copies: [brand_pack.DARK_LAND_MIN]
+
+  dark_land_contrast_made:
+    says: "The land of a brand pack's own dark ground against the page: made a little over the least a map may have, so a rounded colour still holds."
+    unit: ratio
+    side: min
+    value: 1.25
+    read_by: [brand_pack.DARK_LAND_MIN]
 
   dark_frame_contrast_min:
     says: Dark theme, the map frame and the locator outline against the page.
@@ -85,7 +89,13 @@ limits:
     value: 1.8
     rule: MAP-A11Y-006
     read_by: [a11y_lint.DARK_FRAME_MIN]
-    copies: [brand_pack.DARK_FRAME_MIN]
+
+  dark_frame_contrast_made:
+    says: "The map frame of a brand pack's own dark ground against the page, made a little over the least for the same reason."
+    unit: ratio
+    side: min
+    value: 2.0
+    read_by: [brand_pack.DARK_FRAME_MIN]
 
   # ---------------------------------------------------------------------------------------------------------------- colour distance
   ramp_delta_e_min:
@@ -154,7 +164,13 @@ limits:
     value: 10.0
     rule: MAP-A11Y-006
     read_by: [a11y_lint.DARK_WATER_DE_MIN, map_style.DARK_WATER_DE]
-    copies: [brand_pack.DARK_WATER_DE_MIN]
+
+  dark_water_delta_e_made:
+    says: "The water of a brand pack's own dark ground from its land and its page, made a little over the least for the same reason."
+    unit: delta_e
+    side: min
+    value: 12.0
+    read_by: [brand_pack.DARK_WATER_DE_MIN]
 
   grey_delta_l_min:
     says: The lightness step between neighbouring classes of a sequential ramp, once colour is taken away.
@@ -174,6 +190,27 @@ limits:
     reading: furniture_cover
     reading_scale: 0.01
     read_by: [map_render.FIT_COVER_PCT]
+
+  frame_asked_growth_max:
+    says: How much smaller than full size a map of an asked box may be drawn to keep its elements off the data; past it the box stays and the elements cover more.
+    unit: share
+    side: max
+    value: 0.1
+    rule: MAP-SPEC-010
+    read_by: [display.frame.GROWTH_MAX]
+  place_town_reach_km:
+    says: The least distance round a town's point its map reaches; a larger town reaches further, with the square root of its people.
+    unit: km
+    side: min
+    value: 3
+    read_by: [resolve_places.TOWN_REACH_LEAST_KM]
+  frame_place_holds_min:
+    says: The least share of the map's data the outline of a town or a district must hold to be the frame; under it the frame takes in the data.
+    unit: share
+    side: min
+    value: 0.6
+    rule: MAP-SPEC-013
+    read_by: [display.frame.PLACE_HOLDS]
 
   # ---------------------------------------------------------------------------------------------------------------- a page in a browser
   target_min_px:
@@ -262,6 +299,18 @@ limits:
     unit: share
     side: min
     value: 0.92
+
+  ground_tried_hours:
+    says: How long a failed read of the detailed ground is remembered, so a build does not ask for it again at once.
+    unit: count
+    side: max
+    value: 6
+
+  known_heights:
+    says: The share of a buildings layer whose height or floor count the data gives, from which a page stands the footprints up unasked.
+    unit: share
+    side: min
+    value: 0.5
 
   page_largest_radius_min_px:
     says: The largest symbol of a layer sized by value is at least this in radius on a page.
@@ -747,6 +796,20 @@ limits:
     side: min
     value: 0.45
 
+  casing_on_ground_contrast_min:
+    says: A classed point whose palest colour stands off the land or the sea by less than this takes a rim in the layer's darkest colour.
+    unit: ratio
+    side: min
+    value: 1.6
+    read_by: [display.casing.ON_GROUND]
+
+  casing_on_fill_mm:
+    says: The casing of points that lie on classed areas some of which are about as dark, or as light, as the points.
+    unit: mm
+    side: min
+    value: 0.15
+    read_by: [display.casing.ON_FILL_MM]
+
   casing_line_width_share:
     says: A line this wide against the points on it hides them.
     unit: share
@@ -776,6 +839,18 @@ limits:
     unit: share
     side: min
     value: 0.85
+
+  ground_hidden_min:
+    says: From this strength an area or a picture hides the lakes, the rivers and the borders of the ground under it.
+    unit: share
+    side: min
+    value: 0.5
+
+  over_water_max:
+    says: An area layer with more of its area than this on lakes, rivers or the sea is about the water, so the ground's water stays under it.
+    unit: share
+    side: max
+    value: 0.25
 
   order_places_max:
     says: At how many places along a layer its cover is read.
@@ -1062,6 +1137,236 @@ limits:
     side: min
     value: 3.5
 
+  # ---------------------------------------------------------------------------------------------------------------- names
+  subject_reach_share:
+    says: How far past the outline of the map's subject a place still counts as in it, as a share of the wider side of the view.
+    unit: share
+    side: min
+    value: 0.015
+    read_by: [display.names.SUBJECT_REACH]
+
+  own_country_land_min:
+    says: The country in the middle of a map without a region is the map's own when it holds this much of the land in view; with less, no country is.
+    unit: share
+    side: min
+    value: 0.4
+    read_by: [map_render.OWN_COUNTRY_LAND]
+
+  subject_whole_view:
+    says: A subject that takes this much of the view fills it, so no place on the map is outside the subject.
+    unit: share
+    side: min
+    value: 0.85
+    read_by: [display.names.SUBJECT_WHOLE]
+
+  names_outside_share:
+    says: The most of a view's place names that may name places outside the subject of the map.
+    unit: share
+    side: max
+    value: 0.3
+    rule: MAP-INV-404
+    read_by: [display.names.OUTSIDE_SHARE]
+
+  names_outside_min:
+    says: How many names of places outside the subject a view may carry however few it has inside it.
+    unit: count
+    side: max
+    value: 3
+    rule: MAP-INV-404
+    read_by: [display.names.OUTSIDE_MIN]
+
+  page_ground_wrong_share:
+    says: The share of the points tried on a page's ground that may show another colour than their outline says.
+    unit: share
+    side: max
+    value: 0.03
+    rule: MAP-INV-701
+    read_by: [invariants_text.WRONG]
+
+  locator_turned_max:
+    says: How far the north of a locator that follows the map's own may be turned from it.
+    unit: deg
+    side: max
+    value: 5
+    rule: MAP-INV-006
+    read_by: [invariants_frame.TURNED_DEG]
+
+  locator_same_town_km:
+    says: How far apart the bundled place and the ground file's place may lie and still be one town on the locator.
+    unit: km
+    side: max
+    value: 8
+    read_by: [map_render.SAME_TOWN_KM]
+
+  locator_near_zoom:
+    says: How many times the map across its state or country may be before the locator shows the land around the map instead of the whole of it.
+    unit: ratio
+    side: max
+    value: 12
+    read_by: [map_render.LOCATOR_NEAR_ZOOM]
+
+  locator_around_most:
+    says: The same for an area given to the locator (every page of an atlas on one locator); past it the page's own locator is drawn.
+    unit: ratio
+    side: max
+    value: 30
+    read_by: [map_render.LOCATOR_AROUND_MOST]
+
+  locator_named_share:
+    says: How much of the map's window a county that the title or the message names must hold before the locator of the map names it.
+    unit: share
+    side: min
+    value: 0.25
+    read_by: [display.locator.NAMED_SHARE]
+
+  locator_name_edge_mm:
+    says: How far a country's name on a locator keeps from the locator's edge.
+    unit: mm
+    side: min
+    value: 0.8
+    read_by: [display.locator.NAME_EDGE_MM]
+
+  locator_islands_share:
+    says: How far from a country's main land, as a share of its size, an island still belongs in its locator.
+    unit: share
+    side: max
+    value: 0.25
+    read_by: [map_render.LOCATOR_ISLANDS]
+
+  locator_country_share:
+    says: How much of a locator a country fills before it is named there.
+    unit: share
+    side: min
+    value: 0.08
+    read_by: [map_render.LOCATOR_COUNTRY_SHARE]
+
+  locator_names_km:
+    says: A locator wider than this names no country; the box on the land says where the map is.
+    unit: km
+    side: max
+    value: 6000
+    read_by: [map_render.LOCATOR_NAMES_KM]
+
+  page_relief_cell_px:
+    says: The width on the screen of one cell of a page's relief from which the relief begins to leave the page as the reader zooms in.
+    unit: px
+    side: max
+    value: 7
+    read_by: [webmap.RELIEF_CELL_PX]
+
+  page_towns_width_max:
+    says: A web page at most this wide also names the smaller towns as it is zoomed in.
+    unit: deg
+    side: max
+    value: 8
+    read_by: [webmap.PAGE_TOWNS_MAX_DEG]
+
+  named_water_side_min:
+    says: A lake or a lagoon of the detailed ground is named where it is as large in the frame as a square of this side.
+    unit: mm
+    side: min
+    value: 11
+    read_by: [ground_detail.NAMED_WATER_MM]
+
+  label_far_mm:
+    says: The distance from its dot past which a place name is not set, however crowded the dot is.
+    unit: mm
+    side: max
+    value: 4.5
+    read_by: [display.label_place.FAR_MM]
+
+  past_coast_share_max:
+    says: The largest rim of land, against what a layer of the past holds, that is given to its realms because their coast is coarser than the map's.
+    unit: share
+    side: max
+    value: 0.25
+    read_by: [display.past.COAST_SHARE]
+
+  past_shore_scale:
+    says: A map of the past at this scale or closer says that its shore and water are today's.
+    unit: count
+    side: max
+    value: 500000
+    read_by: [display.past.SHORE_SCALE]
+
+  page_country_min_share:
+    says: The smallest part of a page's opening view a country may take and still be named, on a page that shows several.
+    unit: ratio
+    side: min
+    value: 0.002
+    read_by: [display.country_names.MIN_SHARE]
+
+  border_note_scale:
+    says: A sheet at this scale or closer that draws country borders of the 1:10,000,000 table says that they are approximate.
+    unit: count
+    side: max
+    value: 500000
+    read_by: [provenance.BORDER_SCALE]
+
+  world_edge_share_min:
+    says: A sheet shows the edge of the world when at least this much of it lies past the edge; then the page colour stands there and not the sea.
+    unit: share
+    side: min
+    value: 0.004
+    read_by: [map_render.WORLD_EDGE]
+
+  reach_least_features:
+    says: A layer of fewer features than this does not show the shape of the window its data was read in.
+    unit: count
+    side: min
+    value: 200
+    read_by: [display.reach.LEAST]
+
+  reach_block_fill:
+    says: A part of a layer that fills this much of its own box has straight edges, which are those of the window its source was read in and not a town's.
+    unit: share
+    side: min
+    value: 0.88
+    read_by: [display.reach.FILL]
+
+  past_coast_mm:
+    says: How far, on the sheet, land that no realm holds may lie from a realm of the past and still be the realm's, whose own coast is coarser than the map's.
+    unit: mm
+    side: max
+    value: 1.5
+    read_by: [display.past.COAST_MM]
+
+  singled_names_max:
+    says: At most so many features a step of a story singles out are named on the map.
+    unit: count
+    side: max
+    value: 6
+    read_by: [map_emphasis.NAMED_FEW]
+
+  beside_land_reach:
+    says: How far from its own middle the name of a land the message names is set, where that middle is taken.
+    unit: mm
+    side: max
+    value: 1.5
+    read_by: [label_engine.BESIDE_MM]
+
+  names_coast_mm:
+    says: How far, on the sheet, a town's dot may go to stand on the land that is drawn when its point lies in the sea.
+    unit: mm
+    side: max
+    value: 1.5
+    read_by: [display.names.COAST_MM]
+
+  names_coast_km:
+    says: The same on a page, which has no one scale.
+    unit: km
+    side: max
+    value: 2.0
+    read_by: [display.names.COAST_KM]
+
+  names_must:
+    says: How many of the subject's largest towns a map always names, with its capital, when it names towns at all.
+    unit: count
+    side: min
+    value: 3
+    rule: MAP-INV-402
+    read_by: [display.names.MUST]
+
   # ---------------------------------------------------------------------------------------------------------------- sources and steps
   held_cover_min_pct:
     says: How much of the map's window a kept part of a source (a state's file, an earlier window) covers before it stands for the source here.
@@ -1233,3 +1538,759 @@ limits:
     unit: mb
     side: min
     value: 3
+
+  dot_size_step_min:
+    says: The step between two dots' diameters from which they are told apart by their size.
+    unit: times
+    side: min
+    value: 1.4
+    read_by: [cartographic_lint.SIZE_STEP]
+
+  points_crowd_per_cm2_max:
+    says: The points to a square centimetre past which they lie on one another.
+    unit: count
+    side: max
+    value: 12.0
+    read_by: [look_lint.CROWD_CM2]
+
+  title_past_years_min:
+    says: How far back a year in a title lies when it is the map's subject and not the data's date.
+    unit: year
+    side: min
+    value: 15
+    read_by: [text_lint.PAST_YEARS]
+
+  page_ground_off_max:
+    says: How far a pixel of a page's ground may be from its colour, of 255.
+    unit: count
+    side: max
+    value: 6
+    read_by: [web_layout_check.GROUND_OFF]
+
+  same_outline_off_max:
+    says: The share of a layer's own width two outlines may differ by and still be one outline, written by another tool or moved to another CRS and back.
+    unit: share
+    side: max
+    value: 0.002
+    read_by: [compose_rules.SAME_PLACE]
+
+  country_name_letter_px:
+    says: The width of one spaced capital of a country's name on a page at 12 px.
+    unit: px
+    side: min
+    value: 9.5
+    read_by: [display.country_names.NAME_PX]
+
+  country_name_cross_max:
+    says: How much wider than its country a name may be on a page before it waits for a closer view.
+    unit: times
+    side: max
+    value: 1.1
+    read_by: [display.country_names.CROSS]
+
+  country_name_zooms_max:
+    says: The zoom levels past the opening at which a country's name has done its work.
+    unit: zoom
+    side: max
+    value: 3.5
+    read_by: [display.country_names.DEEPER]
+
+  disputed_ground_seen_min:
+    says: The least share of the map's window disputed ground takes before the map says whose view its borders take.
+    unit: share
+    side: min
+    value: 0.002
+    read_by: [display.disputed.SEEN]
+
+  search_class_values_max:
+    says: The values of a text column, on more than three features each, up to which it is a class and not a name to search by.
+    unit: count
+    side: max
+    value: 12
+    read_by: [display.find.CLASS_VALUES]
+
+  search_value_letters_max:
+    says: The length past which a value is a note and not a word to search by.
+    unit: count
+    side: max
+    value: 80
+    read_by: [display.find.WORDS_MAX]
+
+  frame_edge_spare_max:
+    says: The share of the frame's side a thing may pass its edge by before it counts as cut.
+    unit: share
+    side: max
+    value: 0.005
+    read_by: [display.frame.SPARE]
+
+  own_border_near_max:
+    says: How near an area layer's edge is to a border of the ground when it is that border, on the sheet.
+    unit: mm
+    side: max
+    value: 1.0
+    read_by: [display.ground_over.OWN_BORDER_MM]
+
+  label_dots_under_max:
+    says: The dots of a crowded layer under a name from which its place is as bad as one can be.
+    unit: count
+    side: max
+    value: 4
+    read_by: [display.label_ground.DOTS_FULL]
+
+  label_hides_area_max:
+    says: How many times a name's box an area measures when the name hides it.
+    unit: times
+    side: max
+    value: 4.0
+    read_by: [display.label_ground.SMALL_AREA]
+
+  label_line_cost_max:
+    says: What a line under a name costs its place, against a place full of dots.
+    unit: share
+    side: max
+    value: 0.6
+    read_by: [display.label_ground.LINE_COST]
+
+  label_ground_vertices_max:
+    says: The vertices past which the lines and small areas under a name are not weighed.
+    unit: count
+    side: max
+    value: 400000
+    read_by: [display.label_ground.COORDS_MAX]
+
+  label_on_area_min:
+    says: The share of a name's box on its area from which it stands on it.
+    unit: share
+    side: min
+    value: 0.985
+    read_by: [display.label_place.WHOLE]
+
+  label_mostly_on_area_min:
+    says: The share of a name's box on its area under which it belongs to the neighbour as well.
+    unit: share
+    side: min
+    value: 0.6
+    read_by: [display.label_place.MOSTLY]
+
+  label_second_ring_times:
+    says: The second ring of places round a point, in distances of the first.
+    unit: times
+    side: max
+    value: 2.2
+    read_by: [display.label_place.FAR_STEP]
+
+  label_off_line_max:
+    says: The letter heights between a name and its line past which it is not beside it.
+    unit: times
+    side: max
+    value: 2.4
+    read_by: [display.label_place.CURVE_OFF_MAX]
+
+  label_line_turn_max:
+    says: The degrees a line may turn under a name set along it.
+    unit: angle
+    side: max
+    value: 60.0
+    read_by: [display.label_place.CURVE_TURN_MAX]
+
+  names_told_max:
+    says: The names of a kind a map's record keeps.
+    unit: count
+    side: max
+    value: 12
+    read_by: [display.named.TOLD]
+
+  same_name_near_max:
+    says: How near two names of one place stand on the sheet when they are the same place.
+    unit: mm
+    side: max
+    value: 40.0
+    read_by: [display.named.NEAR_MM]
+
+  name_edge_spare_max:
+    says: How far a name may pass the frame's edge on the sheet before it counts as cut.
+    unit: mm
+    side: max
+    value: 0.4
+    read_by: [display.named.EDGE_MM]
+
+  names_touch_share_max:
+    says: The share of the smaller of two elements that they may have in common and only touch.
+    unit: share
+    side: max
+    value: 0.02
+    read_by: [display.named.MEET_SHARE]
+
+  name_halo_parts_min:
+    says: The halo's width from which it parts a name's letters from what is under them.
+    unit: mm
+    side: min
+    value: 0.2
+    read_by: [display.named.HALO_MM]
+
+  element_rim:
+    says: The rim round an element set on the map (north arrow, scale bar and its numbers), in the halo's colour.
+    unit: mm
+    side: max
+    value: 0.45
+    read_by: [svg_draw.HALO_RIM_MM]
+
+  capitals_named_countries_max:
+    says: The countries of a map up to which the capital of each is always named, before the marks of the data.
+    unit: count
+    side: max
+    value: 6
+    read_by: [display.names.CAPITALS_MAX]
+
+  seats_named_states_max:
+    says: The states or regions of a map up to which it names their seats.
+    unit: count
+    side: max
+    value: 2
+    read_by: [display.names.FEW_SEATS]
+
+  name_letters_min:
+    says: The letters a name has in a script with letters, or it is one of the short names that exist.
+    unit: count
+    side: min
+    value: 3
+    read_by: [display.names._ROOM]
+
+  page_open_towns_max:
+    says: The subject's towns that may show at a page's opening view, where they have room.
+    unit: count
+    side: max
+    value: 8
+    read_by: [display.names.OPEN_TOWNS]
+
+  page_quarters_after_zooms:
+    says: The zoom levels past the opening at which quarters are named where the towns are.
+    unit: zoom
+    side: min
+    value: 1.5
+    read_by: [display.names.HOODS_AFTER]
+
+  scale_bar_variation_warn:
+    says: How much the scale may vary over the frame before the bar is said to be true near its centre only. Under it nobody could measure the difference.
+    unit: share
+    side: max
+    value: 0.03
+    rule: MAP-CRS-003
+    read_by: [scalebar.WARN_VARIATION]
+
+  other_units_share_min:
+    says: The share of the eight places round the frame that lie in countries with other distance units from which the map is said to cover both.
+    unit: share
+    side: min
+    value: 0.25
+    rule: MAP-LOC-002
+    read_by: [scalebar.OTHER_UNITS]
+
+  legend_width_share_max:
+    says: The width of the key as a share of the map's from which the reader decodes before seeing.
+    unit: share
+    side: max
+    value: 0.33
+    rule: MAP-STORY-003
+    read_by: [story_lint.LEGEND_WIDTH_MAX]
+
+  subtitle_repeats_min:
+    says: The words of the title a subtitle has to say again before it is said to repeat the title.
+    unit: count
+    side: min
+    value: 2
+    rule: MAP-TEXT-006
+    read_by: [text_lint.REPEATS]
+
+  subtitle_repeats_share:
+    says: The share of a subtitle's own words that are the title's from which it repeats the title, however few they are.
+    unit: share
+    side: min
+    value: 0.5
+    rule: MAP-TEXT-006
+    read_by: [text_lint.REPEATS_SHARE]
+
+  name_ground_spots:
+    says: The points along a name on the sheet where the ground under it is read.
+    unit: count
+    side: min
+    value: 11
+    read_by: [display.label_ground.SPOTS]
+
+  key_clear_size_min:
+    says: The least share of its size a map keeps when it is moved from under a key that hides a whole piece of the data in every corner.
+    unit: share
+    side: min
+    value: 0.9
+    rule: MAP-INV-501
+    read_by: [display.figure_place.KEY_CLEAR]
+
+  name_halo_wide:
+    says: How much wider the halo of a name is that lies half on dark areas and half on open land.
+    unit: ratio
+    side: min
+    value: 1.6
+    read_by: [display.label_ground.WIDE_HALO]
+
+  name_ground_share_min:
+    says: The share of those points that has to lie on the data's areas before the name takes its ink from them, and off them before it is half on the land.
+    unit: share
+    side: min
+    value: 0.15
+    read_by: [display.label_ground.ON_AREAS]
+
+  name_ground_reach_mm:
+    says: How far round a name's place on a picture its ground is read, on the sheet.
+    unit: mm
+    side: min
+    value: 2.0
+    read_by: [display.label_ground.ABOUT_NAME_MM]
+
+  page_name_letter_px:
+    says: The width a letter of a page's place name takes on average, to tell what the name lies on.
+    unit: px
+    side: min
+    value: 7
+    read_by: [webmap.NAME_LETTER_PX]
+
+  page_name_spots:
+    says: The points along a page's place name where the ground under it is read; what most of them lie on gives the name its ink.
+    unit: count
+    side: min
+    value: 5
+    read_by: [webmap.NAME_SPOTS]
+
+  page_lake_named_px_min:
+    says: The side of the square, in pixels, as large as a lake has to be on a page before it is named.
+    unit: px
+    side: min
+    value: 8
+    read_by: [webmap.LAKE_SEEN_PX]
+
+  page_outside_after_zooms:
+    says: The zoom levels past the opening at which a place outside the subject is named, but for the few allowed.
+    unit: zoom
+    side: min
+    value: 1.5
+    read_by: [display.names.OUTSIDE_ZOOM]
+
+  over_shapes_max:
+    says: The shapes past which a video's overlap with the map's areas is not measured one by one.
+    unit: count
+    side: max
+    value: 20000
+    read_by: [display.over.SHAPES_MAX]
+
+  title_count_words_max:
+    says: A bare whole number under this in a title is a count of things in the sentence and not a measure.
+    unit: count
+    side: max
+    value: 13
+    read_by: [display.text.SMALL]
+
+  title_number_rows_max:
+    says: The rows past which a title's number is not looked for in the data.
+    unit: count
+    side: max
+    value: 200000
+    read_by: [display.text.MOST_ROWS]
+
+  asked_window_cut_max:
+    says: The share of the asked width or height that may lie past the frame's edge and be no cut.
+    unit: share
+    side: max
+    value: 0.02
+    read_by: [invariants_frame.SPARE]
+
+  world_page_degrees_min:
+    says: The width from which a page is a world page, which no phone holds whole.
+    unit: deg
+    side: min
+    value: 300.0
+    read_by: [invariants_frame.WORLD]
+
+  page_same_name_near_max:
+    says: How near two names of one place stand on a page when they are the same place.
+    unit: px
+    side: max
+    value: 220
+    read_by: [invariants_names.NEAR_PX]
+
+  point_mark_half_mm:
+    says: The half width of a point's mark that furniture keeps off.
+    unit: mm
+    side: min
+    value: 1.3
+    read_by: [layout.POINT_MARK_MM]
+
+  line_width_step_min:
+    says: The step between two lines' widths from which one is told from the other by its width.
+    unit: times
+    side: min
+    value: 1.4
+    read_by: [map_evaluate.LINE_WIDTH_STEP]
+
+  data_runs_off_side_min:
+    says: The share of a side's length data reaches when it runs off that side.
+    unit: share
+    side: min
+    value: 0.005
+    read_by: [display.drawn.EDGE_REACHED]
+
+  same_area_shared_min:
+    says: The share of their union two outlines have in common when they are one area.
+    unit: share
+    side: min
+    value: 0.8
+    read_by: [map_focus.SAME_GROUND]
+
+  ice_chroma_max:
+    says: "The chroma of an ice sheet's ramp: a tint of the water's hue and no colour of its own."
+    unit: share
+    side: max
+    value: 0.045
+    read_by: [map_look.ICE_CHROMA]
+
+  relief_shade_shoulder:
+    says: The share of full strength up to which a slope's shade is what it is; past it the rest of the way is shared by all steeper slopes.
+    unit: share
+    side: max
+    value: 0.7
+    read_by: [map_raster.SHOULDER]
+
+  ice_sheet_south_of:
+    says: The latitude south of which all land is the ice sheet's or its islands'.
+    unit: deg
+    side: max
+    value: -60.0
+    read_by: [map_raster.ICE_LAT]
+
+  area_named_for_town_people_min:
+    says: The people of a town from which the area named for it is named before the larger areas.
+    unit: people
+    side: min
+    value: 100000
+    read_by: [display.names.TOWN_PEOPLE]
+
+  locator_pole_min:
+    says: The parallel past which a locator's layers are not cut in longitude, the meridians standing too close.
+    unit: deg
+    side: min
+    value: 80
+    read_by: [map_render.LOCATOR_POLE]
+
+  said_name_letters_min:
+    says: The letters of a feature's name from which its word in a title or a message is read as that feature.
+    unit: count
+    side: min
+    value: 4
+    read_by: [display.names.SAID_NAME_LETTERS]
+
+  said_names_of_a_layer_max:
+    says: The features of one layer that a title or a message names and that are labelled for it; of more the person labels the layer.
+    unit: count
+    side: max
+    value: 6
+    read_by: [display.names.SAID_NAMES_MAX]
+
+  quarters_give_way_names_min:
+    says: The names of the data's own from which a city's quarters are left to the asking.
+    unit: count
+    side: min
+    value: 8
+    read_by: [map_render.HOODS_GIVE_WAY]
+
+  water_edge_line_mm:
+    says: The line that draws a water's edge on the sheet.
+    unit: mm
+    side: min
+    value: 0.1
+    read_by: [map_render.WATER_EDGE_MM]
+
+  twin_areas_gap_max:
+    says: How near two areas of one name lie on the sheet when they are one area cut in two.
+    unit: mm
+    side: max
+    value: 1.5
+    read_by: [map_render.TWIN_GAP_MM]
+
+  detail_cover_cost:
+    says: What a share of covered data costs a detail inset's place, against the same share of its size.
+    unit: times
+    side: max
+    value: 8.0
+    read_by: [display.figure_place.DETAIL_COVER_COST]
+
+  name_symbol_reach_max:
+    says: How far off its place a name may stand to be beside the symbol on it, on the sheet.
+    unit: mm
+    side: max
+    value: 4.0
+    read_by: [map_render.SYMBOL_REACH_MAX]
+
+  bundled_towns_few_max:
+    says: The bundled towns in a close map's area under which it looks in GeoNames for the rest.
+    unit: count
+    side: max
+    value: 8
+    read_by: [map_render.FEW_TOWNS]
+
+  local_towns_window_max:
+    says: The width of a map up to which it looks for local towns.
+    unit: deg
+    side: max
+    value: 4.0
+    read_by: [map_render.LOCAL_TOWNS_DEG]
+
+  local_towns_max:
+    says: The local towns such a map takes at most.
+    unit: count
+    side: max
+    value: 40
+    read_by: [map_render.LOCAL_TOWNS_TOP]
+
+  panel_names_left_out_share_max:
+    says: The most of a panel's names that are left out so the panels of one frame name the same places.
+    unit: share
+    side: max
+    value: 0.35
+    read_by: [display.same_names.LEFT_OUT_MAX]
+
+  video_key_step_min:
+    says: The size, as a share of its own, above which a video's key is not made smaller at all after its first seconds.
+    unit: share
+    side: max
+    value: 0.92
+    read_by: [events_anim.KEY_WHOLE]
+
+  areas_at_sea_share_min:
+    says: The share of the data's areas lying at sea from which a map names the seas under them.
+    unit: share
+    side: min
+    value: 0.5
+    read_by: [map_render.AREAS_AT_SEA_SHARE]
+
+  areas_at_sea_read_max:
+    says: The largest pieces of the data's areas that are asked whether they lie on the sea.
+    unit: count
+    side: max
+    value: 400
+    read_by: [map_render.AREAS_READ_MAX]
+
+  sea_named_share_min:
+    says: The share of sea in a frame from which its seas are named.
+    unit: share
+    side: min
+    value: 0.55
+    read_by: [map_render.MUCH_SEA_SHARE]
+
+  oceans_before_towns_max:
+    says: The largest seas of a wide map that are named before its towns.
+    unit: count
+    side: max
+    value: 3
+    read_by: [map_render.OCEANS_FIRST]
+
+  ocean_first_share_min:
+    says: The share of the frame each of them takes at least.
+    unit: share
+    side: min
+    value: 0.03
+    read_by: [map_render.OCEAN_SHARE]
+
+  locator_countries_max:
+    says: The countries a locator names.
+    unit: count
+    side: max
+    value: 4
+    read_by: [map_render.LOCATOR_COUNTRIES]
+
+  title_one_line_scale_min:
+    says: How much smaller a title just too long for one line may be set to stay on it.
+    unit: share
+    side: min
+    value: 0.88
+    read_by: [map_render.TITLE_ONE_LINE_MIN]
+
+  title_plate_opacity:
+    says: The strength of the plate under a title that stands on the data, as the plate of a video's captions.
+    unit: share
+    side: min
+    value: 0.84
+    read_by: [map_render.TITLE_PLATE_OPACITY]
+
+  page_detail_views_min:
+    says: "The opening views across that a page's finer outlines reach on any screen: room to pan, or for one step out."
+    unit: times
+    side: min
+    value: 2.0
+    read_by: [page_ground.VIEW_ROOM]
+
+  page_cut_reach_max:
+    says: "How far from the cut a corner may stand and be the cut's: the curve of the frame is drawn from 200 points a side."
+    unit: deg
+    side: max
+    value: 0.002
+    read_by: [page_shapes.CUT_REACH_DEG]
+
+  name_two_lines_step:
+    says: The step between the lines of a name on two lines, in letter heights.
+    unit: times
+    side: min
+    value: 1.12
+    read_by: [svg_draw.TWO_LINES]
+
+  timeline_says_length_min:
+    says: A timeline whose last moment comes sooner says nothing of how long the video is.
+    unit: seconds
+    side: min
+    value: 2.0
+    read_by: [timeline.LEAST_S]
+
+  story_line_top_gain_min:
+    says: How much less of the map's subject the story line must lie on at the top to go there.
+    unit: share
+    side: min
+    value: 0.25
+    read_by: [timeline.STORY_TOP_GAIN]
+
+  video_text_whole_px_min:
+    says: The size above which a whole-pixel step of a word in a video is no longer seen.
+    unit: px
+    side: min
+    value: 40
+    read_by: [video_text.SMALL]
+
+  tour_render_zoom_aim:
+    says: How far a tour's render is planned to be enlarged at most, a little under what is allowed.
+    unit: times
+    side: max
+    value: 1.25
+    read_by: [views_anim.MAG_AIM]
+
+  tour_fade_share:
+    says: The part of a move over which the picture passes from one render to the next.
+    unit: share
+    side: max
+    value: 0.3
+    read_by: [views_anim.FADE_OVER]
+
+  caption_on_subject_cost:
+    says: The names a caption that lies wholly on the ground the map is about counts as covering.
+    unit: count
+    side: max
+    value: 12
+    read_by: [views_anim.GROUND_HIT]
+
+  page_regions_countries_max:
+    says: The countries of a page past which it names no region of any of them.
+    unit: count
+    side: max
+    value: 4
+    read_by: [webmap.SEVERAL]
+
+  phone_ramp_steps_min:
+    says: The steps of a scale from which the phone's key draws it as a ramp.
+    unit: count
+    side: min
+    value: 4
+    read_by: [webmap_key.RAMP_STEPS]
+
+  cluster_gap_px:
+    says: The least distance between two numbered circles on a page.
+    unit: px
+    side: min
+    value: 1.5
+    read_by: [webmap_maplibre.CLUSTER_GAP_PX]
+
+  page_label_px:
+    says: A data name's size on a page.
+    unit: px
+    side: min
+    value: 11
+    read_by: [webmap_maplibre.LABEL_PX]
+
+  page_label_dot_gap_em:
+    says: The least distance of a name from the middle of its dot on a page, in its size.
+    unit: times
+    side: min
+    value: 0.7
+    read_by: [webmap_maplibre.LABEL_GAP_EM]
+
+  page_city_gap_em_max:
+    says: The furthest from its middle that a page writes the name of a large town where the dots of the data stand all round it, in the name's size.
+    unit: times
+    side: max
+    value: 2.6
+    read_by: [webmap_maplibre.CITY_GAP_EM]
+
+  page_quarters_by_data_min:
+    says: The number of its own points from which a page ranks the quarters of a city by the points in each.
+    unit: count
+    side: min
+    value: 30
+    read_by: [page_names.QUARTERS_BY_DATA]
+
+  page_quarter_reach_max:
+    says: The furthest a point lies from the middle of a quarter and is still counted in it, as a share of the page's width.
+    unit: share
+    side: max
+    value: 0.04
+    read_by: [page_names.QUARTER_REACH]
+
+  portrait_sheet_shape_max:
+    says: The width over the height of the data under which a sheet that stands upright holds it better than one that lies.
+    unit: ratio
+    side: max
+    value: 0.9
+    read_by: [cartographic_lint.PORTRAIT_UNDER]
+
+  crs_area_holds_min:
+    says: The share of a layer's points inside the area its reference system is made for from which it is taken at its word.
+    unit: share
+    side: min
+    value: 0.995
+
+  raster_covers_sea_min:
+    says: The share of a raster's cells over the sea from which it is drawn over the sea as well.
+    unit: share
+    side: min
+    value: 0.5
+
+  fill_seen_strength_min:
+    says: The strength from which an area's fill is seen under a name.
+    unit: share
+    side: min
+    value: 0.12
+    read_by: [display.label_ground.SEEN_FILL]
+
+  data_cut_at_edge_max:
+    says: The share of a layer's shapes that may meet a side of the frame before the data counts as cut there.
+    unit: share
+    side: max
+    value: 0.05
+    read_by: [display.drawn.EDGE_CUT]
+
+  named_seas_share_min:
+    says: The share of an area layer's shapes that are parts of the sea from which the layer is the seas and not the land.
+    unit: share
+    side: min
+    value: 0.5
+
+  page_past_world_mm_min:
+    says: The width past the world's edge from which that ground is kept free of names, on the sheet.
+    unit: mm
+    side: min
+    value: 0.5
+
+  detail_covers_none_max:
+    says: The share of the data a detail inset may cover and count as covering none.
+    unit: share
+    side: max
+    value: 0.005
+
+  tour_same_scale_max:
+    says: How far the widths of two windows of a tour may differ and be one scale.
+    unit: share
+    side: max
+    value: 0.01

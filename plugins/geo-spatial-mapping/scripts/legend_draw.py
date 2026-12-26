@@ -76,7 +76,10 @@ def bivariate_key(out: list, b: dict, cx: float, cy: float, lpt: float, t: dict)
         for i in range(n):
             cell = b["cells"][j][i]
             x, y = ox + g["grid_left"] + i * c, oy + g["grid_bottom"] - (j + 1) * c
-            out.append(sd.rect(x, y, c, c, cell["fill"], b.get("stroke") or t["background"], 0.3, f'data-cell="{i},{j}"'))
+            op = float(cell.get("opacity") or 1.0)
+            if op < 1:
+                out.append(sd.rect(x, y, c, c, cell.get("ground") or t["land"]))
+            out.append(sd.rect(x, y, c, c, cell["fill"], b.get("stroke") or t["background"], 0.3, f'data-cell="{i},{j}"' + (f' fill-opacity="{sd.num(op)}"' if op < 1 else "")))
             if cell.get("pattern") and cell["pattern"] != "none":
                 out.append(swatch_pattern({"fill": cell["fill"], "pattern": cell["pattern"]}, x, y, c, c, t, b["layer"]))
     out.append(sd.rect(ox + g["grid_left"], oy + g["grid_top"], n * c, n * c, "none", t["legend_frame"], 0.2))
@@ -89,7 +92,7 @@ def bivariate_key(out: list, b: dict, cx: float, cy: float, lpt: float, t: dict)
     out.append(sd.text(ox + g["grid_left"], oy + g["x_title_base"], b["x"]["title"], lpt, col, weight=600, extra=' data-axis="x"'))
     if g["nodata"]:
         y = oy + g["nodata"]["y"]
-        out.append(sd.rect(ox, y, lg.SWATCH_W_MM, lg.SWATCH_H_MM, b["nodata"]["fill"], t["legend_frame"], 0.15))
+        out.append(swatch(b, {"stroke": t["legend_frame"], **b["nodata"]}, ox, y + lg.SWATCH_H_MM / 2, t))
         out.append(sd.text(ox + lg.SWATCH_W_MM + 2.0, y + lg.SWATCH_H_MM / 2 + lpt * PT * 0.35, b["nodata"]["label"], lpt, col))
     bottom = oy + g["h"]
     nl = lg.note_lines(b, lpt)

@@ -7,7 +7,8 @@
     served(part)             903 on one surface: each source the MapSpec names against the one read, and the credit of the one read
     page(part)               the same on a page, from its own state at each size (window.__gmap.state(), lints/web_layout_check.py)
 
-The key and the classes (1xx, 2xx) are measured in invariants_key, on one surface and between the surfaces of a map.
+The frame (0xx) is measured in invariants_frame, the key and the classes (1xx, 2xx) in invariants_key, the names and the layout (4xx, 5xx) in
+invariants_names, on one surface and between the surfaces of a map.
 
 data/invariants.yaml states each one. While its mode is `observe` a finding is a note (INFO): it is read on the panel for one release, and
 becomes a warning or a block only when at most one in twenty was a false alarm.
@@ -73,13 +74,14 @@ def credits(part: dict, where: str = "") -> list[dict]:
         return []
     on, out = where or part["surface"], []
     for r in rows:
-        whole = [w for w in r.get("wording") or [] if " ".join(w.split()).rstrip(".") in text]
+        # a licence's name may stand after the first of its sentences, so each is looked for
+        whole = [w for w in r.get("wording") or [] if all(x.rstrip(".") in text for x in re.split(r"(?<=[a-z)]\.)\s+(?=[A-Z])", " ".join(w.split())))]
         # a name inside another holder's own wording is that licence's words ("© OpenStreetMap contributors, Overture Maps Foundation (ODbL)")
-        within = sum(_times(w, _forms(r)) for o in rows if o is not r for w in o.get("wording") or [] if " ".join(w.split()).rstrip(".") in text)
+        within = sum(_times(w, _forms(r)) for o in rows if o is not r for w in [*(o.get("wording") or []), *(o.get("made_by") or [])] if " ".join(w.split()).rstrip(".") in text)
         n = max(_times(text, _forms(r)) - within, 1 if whole or within else 0)
         if not n:
             out.append(finding("MAP-INV-301", f"{on}: {r['holder']} is not in the source note", {"holder": r["holder"], "layers": r.get("layers")}))
-        elif n > max(1, *(_times(x, _forms(r)) for x in [*(r.get("wording") or []), *(r.get("short") or []), r["holder"]])):
+        elif n > max(1, *(_times(x, _forms(r)) for x in [*(r.get("wording") or []), *(r.get("short") or []), *(r.get("sources") or []), r["holder"]])):
             out.append(finding("MAP-INV-301", f"{on}: {r['holder']} is named {n} times in the source note", {"holder": r["holder"], "times": n}))
         if r.get("required") and r.get("wording") and not whole and not any(" ".join(s.split()).rstrip(".") in text for s in r.get("short") or []):
             out.append(finding("MAP-INV-303", f"{on}: the wording {r['holder']} requires is not printed as written: {r['wording'][0][:160]}", {"holder": r["holder"]}))
@@ -180,13 +182,16 @@ def _beside(res: dict) -> list[dict]:
 
 
 def of_build(res: dict) -> list[dict]:
+    import invariants_frame
     import invariants_key
+    import invariants_names
+    import invariants_text
     out: list[dict] = []
     parts = list((res.get("display") or {}).values())
     for part in parts:
         out += served(part) + (page(part) if part.get("seen") else credits(part) + hidden(part) + shapes(part))
-        out += invariants_key.of_part(part)
-    out += invariants_key.between(parts, _beside(res))
+        out += invariants_frame.of_part(part) + invariants_key.of_part(part) + invariants_names.of_part(part) + invariants_text.of_part(part)
+    out += invariants_frame.between(parts) + invariants_key.between(parts, _beside(res))
     told, kept = set(), []
     for f in out:                                         # the same fault at three sizes of a page, or on twenty pages of an atlas, is one finding
         k = (f["id"], f["message"].split(": ", 1)[-1])

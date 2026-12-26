@@ -25,6 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 from resolve_text import alike, name_key as fold, words  # noqa: E402
 
 DATA = HERE.parent / "data"
@@ -105,6 +106,14 @@ def _shipped_regions() -> list[dict]:
         grouped = [c for m in r.get("members") or [] if isinstance(m, dict) and "m49" in m for c in sub_region(m["m49"])]
         rows.append({**r, "members": [m for m in r.get("members") or [] if not (isinstance(m, dict) and "m49" in m)] + grouped, "grouped": grouped})
     return rows
+
+
+def wider_than(countries) -> set[str]:
+    """The shipped named regions (folded names) that hold all of `countries` and another beside them: a map of one of their parts lies inside
+    each, so none of their names is a name on it."""
+    own = {str(c).upper() for c in countries or []}
+    rows = [(r["name"], {str(m).upper() for m in r["members"] if isinstance(m, str) and "-" not in m}) for r in _shipped_regions()] if own else []
+    return {fold(n) for n, held in rows if own < held}
 
 
 def named_regions(base: Path | None = None) -> list[dict]:
@@ -198,7 +207,6 @@ def gazetteer(base: Path | None = None) -> Gazetteer:
 
 # ---------------------------------------------------------------------------------------------------------------- one name, read
 def _limit(name: str) -> float:
-    import limits
     return limits.get(name)
 
 
@@ -399,9 +407,20 @@ def _label(g: Gazetteer, p: Place) -> str:
     return f"{p.name}, {where}" if where else p.name
 
 
+TOWN_REACH_LEAST_KM = limits.get("place_town_reach_km")
+
+
+def town_reach(people: float | None, most: float) -> float:
+    """How far round a town's point its map reaches, in km: with the square root of its people, as built-up land grows (a town of 33,000 is
+    about 5 km from its middle to its edge); `most` for a city, and where the number is not known."""
+    return round(min(most, max(TOWN_REACH_LEAST_KM, 0.9 * (people / 1000.0) ** 0.5)), 1) if people else most
+
+
 def _said(g: Gazetteer, p: Place, confidence: float, asked: str = "") -> dict:
     k = kinds()[p.kind]
     reach = k.get("reach_km")
+    if p.kind == "city" and reach:
+        reach = town_reach(p.people, float(reach))
     wide = k.get("wide") or {}
     if set(map(fold, wide.get("words") or ())) & set(fold(asked).split()):
         reach = wide["reach_km"]

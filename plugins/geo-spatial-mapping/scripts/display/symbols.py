@@ -71,8 +71,8 @@ def widths(plan, l) -> np.ndarray:
 def sheet_frame(plan):
     """The plan's map frame on the sheet: its scale turns millimetres into ground units."""
     import layout as lo
-    import map_plan as mp
-    return lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, float((plan.spec.get("extent") or {}).get("padding_pct", mp.default_padding())))
+    from display import frame as framing
+    return lo.Frame.fit(lo.rect_of(plan.tpl["map"]), plan.extent, framing.padding(plan.spec))
 
 
 def dash_of(sym: dict | None) -> str:
@@ -446,8 +446,31 @@ def small_points_on(l) -> bool:
     return not spec.get("ops") and len(l.gdf) <= limits.get("small_area_features_max")
 
 
+def _enclosed_by_same(geoms, idx, tiny, assigned):
+    """The tiny parts that touch a larger feature drawn in the same colour are left without a dot: a dissolved
+    layer kept San Marino and the Vatican as their own specks inside Italy's area of the same class, and the key said "Areas too small to
+    show (dot)" for dots that showed nothing new. -> the tiny indices that still get one."""
+    import shapely
+    big = np.setdiff1d(idx, tiny)
+    if not len(big) or not len(tiny):
+        return tiny
+    tree = shapely.STRtree(geoms[big])
+    keep = []
+    for i in tiny.tolist():
+        hits = tree.query(shapely.buffer(geoms[i], 0.05), predicate="intersects")
+        same = [big[h] for h in hits if assigned is None or int(assigned[big[h]]) == int(assigned[i])]
+        if not same:
+            keep.append(i)
+    return np.asarray(keep, dtype=tiny.dtype)
+
+
+def dot_colour(plan, m) -> str:
+    """The colour of the dot that stands for an area too small to see: its fill, or its outline where it has none."""
+    return m.fill or m.stroke or plan.tokens["emphasis"]
+
+
 def small_areas(l, geoms, keep) -> tuple[np.ndarray, bool]:
-    """(the drawn areas under the size a reader can see, whether they are the data's grain: so many that a dot each would inflate them)."""
+    """(the drawn areas under the size a reader can see that get a dot, whether they are the data's grain: so many that a dot each would inflate them)."""
     import shapely
     none = np.array([], dtype=int)
     if l.role not in SMALL_ROLES or not np.any(keep):
@@ -458,7 +481,9 @@ def small_areas(l, geoms, keep) -> tuple[np.ndarray, bool]:
     tiny = idx[np.isfinite(span) & (span < limits.get("small_area_mm"))]
     many = len(tiny) > limits.get("small_area_share_max_pct") / 100 * len(idx) and len(tiny) > limits.get("small_area_grain_min")
     grain = bool(len(tiny)) and (l.symbol or {}).get("small_points") is not True and (many or not small_points_on(l)) and len(idx) > limits.get("small_area_features_max")
-    return (tiny if small_points_on(l) and not grain else none), grain
+    if grain or not small_points_on(l) or not len(tiny):
+        return none, grain
+    return _enclosed_by_same(geoms, idx, tiny, np.asarray(l.cls.assigned) if classed(l) else None), grain
 
 
 def small_area_count(l, frame) -> int:

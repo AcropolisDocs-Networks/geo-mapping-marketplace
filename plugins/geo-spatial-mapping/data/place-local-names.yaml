@@ -43,3 +43,8 @@ names:
   # Romania (ro): two names Natural Earth misspells
   1159114767: {ro: Alba Iulia}
   1159114857: {ro: Râmnicu Vâlcea}
+  1159151263: {ro: București}
+  # Czechia (cs), Denmark (da), Latvia (lv): the capitals Natural Earth holds under their English names (5.29.0)
+  1159151359: {cs: Praha}
+  1159148699: {da: Aarhus}
+  1159150811: {lv: Rīga}

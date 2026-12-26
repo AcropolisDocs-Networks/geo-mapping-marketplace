@@ -242,8 +242,11 @@ def simplify(gdf, tol: float, notes: list):
         method = "per feature (Douglas-Peucker; shared borders between neighbours may open slightly)"
         if why_not:
             notes.append(geo_io.Note("IO", "WARN", f"shared borders could not be kept while simplifying: {why_not}; each feature was simplified on its own", why_not))
+    import geo_ops
+    out, mended = geo_ops.sound(out)                    # 5.29.0 (first pass 55-63)
     v1 = dl.vertex_count(out)
-    notes.append(geo_io.Note("IO", "INFO", f"simplified with a tolerance of {tol} {unit}: {v0} to {v1} vertices; {method}. Disclose this on the map."))
+    mend = f"; {mended} shape{' that crossed itself was' if mended == 1 else 's that crossed themselves were'} repaired" if mended else ""
+    notes.append(geo_io.Note("IO", "INFO", f"simplified with a tolerance of {tol} {unit}: {v0} to {v1} vertices; {method}{mend}. Disclose this on the map."))
     return out
 
 

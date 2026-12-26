@@ -13,7 +13,7 @@
     var cfg = ctx.cfg, data = ctx.data, reduce = ctx.reduce, tk = cfg.tokens || {};
     var map, bounds, layers = {}, casings = {}, glows = {}, defs = {}, factor = {}, measuring = false, clickFns = [], moveFns = [];
     var timeIndex = null, timeMode = "period";
-    var cmp = cfg.compare, cmpX = null;
+    var cmp = cfg.compare, cmpX = null, cmpSoon = 0;
     var E = { name: "leaflet", snapshot: null };
 
     E.start = function (ready) {
@@ -37,62 +37,49 @@
       buildBundled();
       buildPanes();
       cfg.layers.forEach(buildLayer);
+      buildOvers();
       zoomLayers();
       map.on("zoomend", zoomLayers);
+      map.on("zoomend resize", sizeMarks);
       buildLabels();
       buildNames();
       map.on("zoomend moveend", thinLabels);
       map.whenReady(function () { setTimeout(thinLabels, 0); });
       // 5.24.0 (audit PAR-18): the system or systems the print scale bar shows (cfg.metric, cfg.imperial), not always both
       if (cfg.controls.scale) L.control.scale({ position: "bottomleft", metric: cfg.metric !== false, imperial: !!cfg.imperial, maxWidth: 120 }).addTo(map);
-      map.on("click", function (e) { clickFns.forEach(function (fn) { fn(e.latlng.lng, e.latlng.lat); }); });
+      map.on("click", function (e) {
+        clickFns.forEach(function (fn) { fn(e.latlng.lng, e.latlng.lat); });
+        if (measuring || (answered && answered === e.originalEvent)) return;
+        ctx.clicked(hitsAt(e.latlng, null), e.latlng.lng, e.latlng.lat);        // a line or a dot a few pixels off, or an empty place
+      });
       map.on("moveend", function () { moveFns.forEach(function (fn) { fn(); }); });
       map.on("move", clipPanes);
       map.on("resize", clipPanes);
       ready();
     };
 
-    // 5.20.0 (run day 2, items 5 and 6): on a phone (a map under 640 px wide) the first view fits the data closely: the margin is at most 4%
-    // of the map's shorter side, and the fit is taken to a tenth of a zoom (half-zoom steps opened a phone view up to half as wide again)
-    function sheetPeek() {
-      var r = document.querySelector("[data-sheet]");
-      if (!r || r.getAttribute("data-sheet") !== "peek") return 0;
-      return parseFloat(getComputedStyle(r).getPropertyValue("--gm-peek")) || 0;
-    }
+    // the page's opening view (view.js): the box whole in the part of the map that nothing lies over, at its own zoom and not a rounded one
     E.resetView = function () {
-      var sz = map.getSize(), phone = sz.x < 640, snap = map.options.zoomSnap;
-      var pd = phone ? Math.max(4, Math.min(cfg.padding, Math.round(0.04 * Math.min(sz.x, sz.y)))) : cfg.padding;
-      // 5.23.3 (run day 9, items 26 and 27): a desktop view snapped to whole zooms opened a box of the Mediterranean as half of Europe; the
-      // first fit is taken to a quarter zoom
-      map.options.zoomSnap = phone ? 0.1 : 0.25;
-      // 5.25.6 (run 13 item 37): the phone's sheet lies over the foot of the map; the first view keeps the data above its peek row
-      var pk = phone ? sheetPeek() : 0;
-      // 5.25.11 (run 18, issue 54-21): the phone's small key sits in the top-left corner; the first view starts below it
-      var k = phone ? document.querySelector(".gm-minikey") : null, kr = k && k.offsetParent !== null ? k.offsetTop + k.offsetHeight + 4 : 0;
-      // 5.25.12 (run 19, issue 55-25): the credit bar lies over the map's foot on the right; the first view keeps the data above it
-      var cb = phone ? 0 : creditRoom();
-      try {
-        map.fitBounds(bounds, { paddingTopLeft: [pd, pd + kr], paddingBottomRight: [pd, pd + Math.max(pk, cb)], animate: false });
-        // 5.25.12 (run 19, issues 55-25 / 57-40): a box far wider than a phone's map opened as a thin strip across its middle; the phone
-        // zooms in (at most two steps) until the data fills about 60% of the map's height, on the box's centre; the reader pans for the rest
-        if (phone) {
-          var a = map.latLngToContainerPoint(bounds.getNorthWest()), b = map.latLngToContainerPoint(bounds.getSouthEast());
-          var room = sz.y - kr - pk - 2 * pd, dh = Math.abs(b.y - a.y);
-          // 5.25.15 (run 22, item 65): never so far that the data's sides leave the view (both coasts were cut); 5.25.17 (item 72): not at all (Tulsa was)
-          var most = Math.log2(0.98 * sz.x / Math.max(1, Math.abs(b.x - a.x)));
-          if (dh > 0 && room > 0 && dh < 0.45 * room && most > 0) {
-            var c = map.getCenter();
-            map.setView(bounds.getCenter ? bounds.getCenter() : c, map.getZoom() + Math.min(2, most, Math.log2(0.6 * room / dh)), { animate: false });
-          }
-        }
-      } finally { map.options.zoomSnap = snap; }
+      var el = map.getContainer(), r = gmapView.room(el, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds), snap = map.options.zoomSnap;
+      r.right += l.label;
+      var o = gmapView.opening(l.box, r, [cfg.minZoom, cfg.maxZoom]);
+      map.options.zoomSnap = 0;
+      try { map.setView([o.center[1], o.center[0]], o.zoom, { animate: false }); } finally { map.options.zoomSnap = snap; }
+      openZoom = o.zoom;
+      sizeMarks();
     };
-    function creditRoom() {
-      var c = document.getElementById("gm-credits"), m = map.getContainer();
-      if (!c || c.offsetParent === null || !m) return 0;
-      var r = c.getBoundingClientRect(), mr = m.getBoundingClientRect();
-      // only a bar that runs across a good part of the map's foot takes room: a small corner credit does not
-      return r.width > 0.3 * mr.width && r.bottom >= mr.bottom - 2 ? Math.round(r.height) + 4 : 0;
+    // the marks of a small screen (view.js marks): drawn again only when their size changes
+    var openZoom = null, markK = 1;
+    function sizeMarks() {
+      var k = Math.round(20 * gmapView.marks(map.getSize().x, map.getZoom(), openZoom == null ? map.getZoom() : openZoom)) / 20;
+      if (k === markK) return;
+      markK = k;
+      Object.keys(layers).forEach(function (id) {
+        var def = defs[id], g = layers[id];
+        if (!def || def.kind === "polygon" || picture(def) || !g || !g.setStyle) return;
+        g.setStyle(function (f) { return styleFor(def, f); });
+        if (casings[id]) casings[id].setStyle(function (f) { return casingFor(def, f); });
+      });
     }
     E.getView = function () { var c = map.getCenter(); return { z: map.getZoom(), lat: c.lat, lng: c.lng }; };
     E.setView = function (z, lat, lng) { map.setView([lat, lng], z, { animate: false }); };
@@ -113,20 +100,60 @@
       map.createPane("gm-bundled").style.zIndex = 150;
       map.getPane("gm-bundled").style.pointerEvents = "none";
       var bundledRenderer = L.svg({ pane: "gm-bundled" });
-      (cfg.bundled || []).forEach(function (b) {
+      (cfg.bundled || []).filter(function (b) { return !b.over; }).forEach(function (b) {
         var st = {};
         for (var k in b.style) { if (Object.prototype.hasOwnProperty.call(b.style, k)) st[k] = b.style[k]; }
         st.className = "gm-bundled";
         // an area with a cut edge (_pc) is filled only; its own outline follows it as a line (_pe)
         var fillOnly = Object.assign({}, st, { stroke: false }), lineOnly = Object.assign({}, st, { fill: false });
         L.geoJSON(data[b.id], { interactive: false, pane: "gm-bundled", renderer: bundledRenderer,
-          style: function (f) { var p = f.properties || {}; return p._pc ? fillOnly : p._pe ? lineOnly : st; } }).addTo(bundled);
+          style: function (f) { var p = f.properties || {}; return p._pc ? fillOnly : p._pe ? lineOnly : st; } }).addTo(bundled).gmWin = b;
       });
       bundled.addTo(map);
+      // the finer outlines while the whole view lies in their window, the whole coarse world in any other
+      function groundOf() {
+        var c = map.getCenter(), s = map.getSize(), turn = 256 * Math.pow(2, map.getZoom());
+        bundled.eachLayer(function (g) {
+          if (!g.gmWin.within && !g.gmWin.past && !g.gmWin.near) return;
+          var on = gmapView.ground(g.gmWin, c.lng, c.lat, s.x, s.y, turn, openZoom == null ? 0 : openZoom - map.getZoom());
+          g.eachLayer(function (p) { var e = p.getElement && p.getElement(); if (e) e.style.display = on ? "" : "none"; });
+        });
+      }
+      map.on("zoomend moveend resize", groundOf);
+      groundOf();
       // past the zoom where the generalized background holds its shape, it is faded so it is not read as a position reference
       function fadeBundled() { map.getContainer().classList.toggle("gm-faint", map.getZoom() > (cfg.bundledDetailZoom || 8)); }
       map.on("zoomend", fadeBundled);
       fadeBundled();
+    }
+    // lakes, rivers and borders again over a layer that hides them: they go with it, and under a tile basemap the tiles are the ground
+    var overs = {};
+    function buildOvers() {
+      (cfg.bundled || []).forEach(function (b) {
+        if (!b.over || !defs[b.over]) return;
+        var pic = picture(defs[b.over]), pane = pic ? "gm-over-pic" : paneFor(defs[b.over]), o = { interactive: false, pane: pane };
+        if (pic && !map.getPane(pane)) { map.createPane(pane).style.zIndex = 430; map.getPane(pane).style.pointerEvents = "none"; }
+        if (!pic && renderers[pane]) o.renderer = renderers[pane];
+        o.style = function (f) {
+          var p = f.properties || {}, line = b.lines || p._pe;
+          return Object.assign({}, b.style, o.renderer ? { renderer: o.renderer } : {}, { interactive: false, pane: pane, fill: !line, stroke: !p._pc && b.style.weight > 0 });
+        };
+        (overs[b.over] = overs[b.over] || []).push({ b: b, g: L.geoJSON(data[b.data], o) });
+      });
+      map.on("zoomend moveend resize", showOvers);
+      showOvers();
+    }
+    function showOvers() {
+      var c = map.getCenter(), s = map.getSize(), turn = 256 * Math.pow(2, map.getZoom()), moved = false;
+      var tiles = !!(activeBase && tileLayers[activeBase] && map.hasLayer(tileLayers[activeBase]));
+      cfg.layers.forEach(function (d) {
+        (overs[d.id] || []).forEach(function (x) {
+          var on = !tiles && shown(d.id) && map.hasLayer(shown(d.id)) && gmapView.ground(x.b, c.lng, c.lat, s.x, s.y, turn, openZoom == null ? 0 : openZoom - map.getZoom());
+          if (!!on === map.hasLayer(x.g)) return;
+          if (on) { x.g.addTo(map); moved = true; } else map.removeLayer(x.g);
+        });
+      });
+      if (moved && cfg.layers.length) restack(null);
     }
     var tileLayers = {}, errCount = {};
     function makeTiles(b) {
@@ -156,11 +183,19 @@
       else { map.setMaxZoom(Math.min(cfg.maxZoom, cfg.bundledMaxZoom)); }
     };
     // ---- 1.1.0: what the frame's rail and corner need from the engine (Leaflet is flat and north up: no bearing, no pitch)
+    E.zoomEnds = function () { var z = map.getZoom(); return { near: z >= map.getMaxZoom() - 0.01, far: z <= map.getMinZoom() + 0.01 }; };
     E.zoomBy = function (d) { map.setZoom(map.getZoom() + d, { animate: !reduce }); };
     E.getBearingPitch = function () { return { bearing: 0, pitch: 0 }; };
     E.resetNorth = function () {};
     E.onRotate = function () {};
     E.resize = function () { map.invalidateSize({ animate: false }); thinLabels(); };
+    E.namesShown = function () {                                          // as on the other engine
+      if (!namesLayer || !map.hasLayer(namesLayer)) return [];
+      return names.filter(function (n) { return n.marker.getElement() && !n.box.classList.contains("gm-hidden") && map.getBounds().contains(n.ll); }).map(function (n) {
+        var p = map.latLngToContainerPoint(n.ll), q = n.props;
+        return { t: q.name, place: q.kind === "place", must: !!q.must, out: !!q.out, x: Math.round(p.x), y: Math.round(p.y) };
+      });
+    };
     E.getBounds = function () { var b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
 
     // ---- panes: relief and raster pictures over the bundled background and under the data (M12); the two sides of the swipe compare (M14)
@@ -199,6 +234,7 @@
     }
     E.setCompare = function (x, stageLeft) {   // 5.24.1 (run day 11, item 33): x on the stage, moved into the map's own box
       cmpX = x + (stageLeft == null ? 0 : stageLeft - map.getContainer().getBoundingClientRect().left); clipPanes();
+      clearTimeout(cmpSoon); cmpSoon = setTimeout(thinLabels, 200);       // the names under the divider's tags give way where it comes to rest
     };
 
     // ---- data layers
@@ -217,6 +253,7 @@
       if (tierBase == null) tierBase = map.getZoom();
       return t <= map.getZoom() - tierBase + 1;
     }
+    var chNow = "";                                                     // the open story chapter, whose names are shown
     var chHl = null;                                                    // 2.3.0: the open story chapter's highlight {layer, key}
     function hlState(def, p) {
       if (chHl && chHl.layer === def.id) return String(p._hc || "").indexOf(chHl.key) >= 0 ? 1 : 0;
@@ -247,11 +284,11 @@
       if (def.kind === "line") {
         var heavy = def.contour && p._i === 1;                          // index contours heavier and darker
         // 5.20.0 (run day 2, item 6): a graduated line's own width (`_w`), as the print draws each class wider
-        return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : (p._w || s.weight)) * hs, opacity: op,
+        return { color: heavy ? def.contour.index_stroke : (p._c || s.stroke), weight: (heavy ? def.contour.index_weight : (p._w || s.weight)) * hs * markK, opacity: op,
                  dashArray: p._d || s.dash || null, lineCap: "round" };
       }
       // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
-      return { radius: (p._r || s.radius) * hs, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), stroke: s.pointWeight !== 0, opacity: op };
+      return { radius: (p._r || s.radius) * hs * markK, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), stroke: s.pointWeight !== 0, opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone
@@ -261,10 +298,10 @@
         (function (f, op) {
           var o = { interactive: false, filter: def.time ? timeOk : null,
                     style: function (ft) { var p = (ft && ft.properties) || {}, c = p._c || (def.kind === "line" ? s.stroke : s.fill);
-                      return { color: c, weight: (def.kind === "line" ? (p._w || s.weight) : 0) + 2 * g.line_px * f, opacity: op * (factor[def.id] == null ? 1 : factor[def.id]),
+                      return { color: c, weight: ((def.kind === "line" ? (p._w || s.weight) : 0) + 2 * g.line_px * f) * markK, opacity: op * (factor[def.id] == null ? 1 : factor[def.id]),
                                fill: false, lineCap: "round", lineJoin: "round", interactive: false }; },
                     pointToLayer: function (ft, ll) { var p = (ft && ft.properties) || {};
-                      return L.circleMarker(ll, { radius: (p._r || s.radius) + g.px * f, stroke: false, fillColor: p._c || s.fill,
+                      return L.circleMarker(ll, { radius: ((p._r || s.radius) + g.px * f) * markK, stroke: false, fillColor: p._c || s.fill,
                                                   fillOpacity: op * (factor[def.id] == null ? 1 : factor[def.id]), interactive: false, pane: pane, renderer: rend }); } };
           if (pane !== "overlayPane") o.pane = pane;
           if (rend) o.renderer = rend;
@@ -277,7 +314,7 @@
       var c = def.style.casing, k = factor[def.id] == null ? 1 : factor[def.id], p = (f && f.properties) || {};
       var w = p._w ? c.weight + p._w - def.style.weight : c.weight;       // 5.20.0: as much wider than a graduated line as it is than the plain one
       if (def.style.highlight && hlState(def, p) === 0) k = 0;            // what a highlight holds back has no casing
-      return { color: c.color, weight: w, opacity: c.opacity * k, lineCap: "round", lineJoin: "round", interactive: false };
+      return { color: c.color, weight: w * markK, opacity: c.opacity * k, lineCap: "round", lineJoin: "round", interactive: false };
     }
     // 5.20.0 (run day 2, item 4): a point's shape as the print draws it (summits as triangles): squares, triangles, diamonds and crosses are
     // small SVG markers of the dot's size, fill and outline; circles stay canvas dots
@@ -303,7 +340,7 @@
     // ---- 5.20.0 (run day 1, item 3; decided 2026-12-01): a point layer past 300 points is clustered on a Leaflet page as on MapLibre
     // (Leaflet.markercluster 2.0.0): numbered circles in the colour of most of their points' class, so the classes still read before the
     // points stand apart; a click zooms in, and search opens the clustered point
-    var clusterGroups = {};
+    var clusterGroups = {}, answered = null;       // answered: the click a feature has taken
     function textOn(hex) {
       var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(hex || "")), lum = 0.5;
       if (m) {
@@ -396,6 +433,10 @@
         var im = L.imageOverlay(def.url, def.bounds, { opacity: def.opacity == null ? 1 : def.opacity, interactive: false, pane: paneFor(def),
                                                        alt: def.title, className: "gm-img-" + def.role });
         layers[def.id] = im;
+        if (def.fade) {                                 // relief: gone where its cells are wider than what they show
+          var ease = function () { im.setOpacity(def.opacity * Math.max(0, Math.min(1, (def.fade[1] - map.getZoom()) / (def.fade[1] - def.fade[0])))); };
+          map.on("zoomend", ease); im.on("add", ease);
+        }
         if (def.visible) im.addTo(map);
         return;
       }
@@ -443,10 +484,10 @@
       }
       var g = L.geoJSON(data[def.id], opts);
       g.on("click", function (e) {
-        if (!measuring && e.layer && e.layer.feature && ctx.onFeature) ctx.onFeature(def, e.layer.feature.properties || {});
-        if (measuring || !cfg.controls.popups || !def.popup || !e.layer || !e.layer.feature) return;
-        if (ctx.claimFeature && ctx.claimFeature(def, e.layer.feature.properties || {})) return;
-        L.popup({ maxWidth: 280 }).setLatLng(e.latlng).setContent(ctx.popupContent(def, e.layer.feature.properties || {})).openOn(map);
+        if (measuring || !e.layer || !e.layer.feature) return;
+        answered = e.originalEvent;
+        if (ctx.onFeature) ctx.onFeature(def, e.layer.feature.properties || {});
+        ctx.clicked(hitsAt(e.latlng, { def: def, f: e.layer.feature }), e.latlng.lng, e.latlng.lat);
       });
       layers[def.id] = g;
       if (def.style.edge0) {
@@ -473,9 +514,9 @@
       return !r || ((r.min == null || z >= r.min) && (r.max == null || z < r.max));
     }
     function restack(id) {                          // a layer put back on the map was drawn over the layers listed after it
-      var past = false;
+      var past = id == null;
       cfg.layers.forEach(function (d) {
-        if (past) [glows[d.id], casings[d.id], layers[d.id]].forEach(function (g) { if (g && map.hasLayer(g) && g.bringToFront) g.bringToFront(); });
+        if (past) [glows[d.id], casings[d.id], shown(d.id)].concat((overs[d.id] || []).map(function (x) { return x.g; })).forEach(function (g) { if (g && map.hasLayer(g) && g.bringToFront) g.bringToFront(); });
         if (d.id === id) past = true;
       });
     }
@@ -494,6 +535,7 @@
       if (on && !map.hasLayer(g)) g.addTo(map);
       if (!on && map.hasLayer(g)) map.removeLayer(g);
       if (on && !had) restack(id);
+      showOvers();
       thinLabels();
     }
     E.isLayerVisible = function (id) { return !!shown(id) && ((defs[id] || {}).zoomRange && want[id] != null ? want[id] : map.hasLayer(shown(id))); };
@@ -507,7 +549,8 @@
     // 2.3.0: a story chapter's highlight on a Leaflet page, as MapLibre draws it: on the chapter's layer the features whose chapter list (_hc)
     // holds this chapter are drawn at full strength and the rest faded; every other layer gets the map's own highlight (_hl) back.
     E.storyHighlight = function (i, lid, all) {
-      chHl = lid ? { layer: lid, key: "," + i + "," } : null;
+      chHl = lid ? { layer: lid, key: "," + i + "," } : null; chNow = "," + i + ",";
+      map.getContainer().classList.toggle("gm-faded", !!lid && (defs[lid] || {}).kind === "polygon");
       (all || []).forEach(function (id) {
         var g = layers[id], def = defs[id];
         if (!g || !def || picture(def) || !g.setStyle) return;
@@ -515,6 +558,7 @@
         if (id === lid && g.eachLayer) g.eachLayer(function (lyr) {                    // the picked features over the faded rest
           if (lyr.feature && hlState(def, lyr.feature.properties || {}) === 1 && lyr.bringToFront) lyr.bringToFront(); });
       });
+      thinLabels();
     };
     E.setLayerOpacity = function (id, k) {
       var g = layers[id], def = defs[id];
@@ -549,20 +593,21 @@
         g.eachLayer(function (lyr) {
           var v = (lyr.feature && lyr.feature.properties || {})[fl.field];
           if (v == null || v === "" || lyr.feature.properties._pe) return;      // an area's outline is no second area
-          if (lyr.getLatLng) {
-            lyr.bindTooltip(String(v), { permanent: true, direction: "right", offset: [4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
-          } else if (lyr.getBounds) {
-            // 5.25.7 (run 16, issue 47-17): an area layer's label (a district's number) sits at the area's centre, as in print;
-            // 5.25.15 (run 22, item 66): at its inner point (`_lp`) where it has one: a bent area's centre lay in the next district
-            var lp = lyr.feature.properties._lp;
-            if (lp) lyr.getCenter = function () { return L.latLng(lp[1], lp[0]); };
-            lyr.bindTooltip(String(v), { permanent: true, direction: "center", className: "gm-flabel" + (lyr.feature.properties._ink ? " gm-flabel-lt" : ""), interactive: false, opacity: 1 });
-          } else { return; }
+          // before the name is bound: on a layer that is already drawn it opens at once
           if (fl.color || fl.weight) lyr.on("tooltipopen", function (e) {
             var el = e.tooltip.getElement();
             if (el && fl.color) el.style.color = fl.color;
             if (el && fl.weight) el.style.fontWeight = fl.weight;
           });
+          if (lyr.getLatLng) {
+            lyr.bindTooltip(String(v), { permanent: true, direction: fl.alone ? "center" : "right", offset: [fl.alone ? 0 : 4, 0], className: "gm-flabel", interactive: false, opacity: 1 });
+          } else if (lyr.getBounds) {
+            // 5.25.7 (run 16, issue 47-17): an area layer's label (a district's number) sits at the area's centre, as in print;
+            // 5.25.15 (run 22, item 66): at its inner point (`_lp`) where it has one: a bent area's centre lay in the next district
+            var lp = lyr.feature.properties._lp;
+            if (lp) lyr.getCenter = function () { return L.latLng(lp[1], lp[0]); };
+            lyr.bindTooltip(String(v), { permanent: true, direction: fl.along ? "top" : "center", className: "gm-flabel" + (lyr.feature.properties._ink ? " gm-flabel-lt" : ""), interactive: false, opacity: 1 });
+          } else { return; }
           labelled[fl.layer].push(lyr);
         });
         // 5.27.0: the largest first (`_sk`, webmap.name_order), as the MapLibre page and the print place them
@@ -597,7 +642,7 @@
 
     // ---- place, water and admin names: text labels tiered by zoom (Natural Earth's min_zoom), thinned by a greedy screen-space pass
     var namesLayer = L.layerGroup(), names = [];
-    var TIER_RANK = { fit: 6, admin: 5, capital: 4, city: 3, water: 2, town: 1, village: 0 };
+    var TIER_RANK = { chapter: 7, fit: 6, admin: 5, capital: 4, city: 3, country: 2.5, water: 2, town: 1, village: 0 };
     function fitSize(n, z) {                              // 5.23.0 (T10): a fitted name doubles at each zoom level in, as its area does
       var px = n.fit.fs * Math.pow(2, z - n.fit.fz);
       if (n.fitPx !== px) { n.text.style.fontSize = px.toFixed(1) + "px"; n.fitPx = px; if (boxes) boxes.delete(n.text); }
@@ -605,7 +650,7 @@
     }
     function nameIcon(p) {
       var box = document.createElement("div");
-      box.className = "gm-name gm-name-" + p.tier + (p.on ? " gm-name-on" : "") + (p.asis ? " gm-name-asis" : "");
+      box.className = "gm-name gm-name-" + p.tier + (p.on ? " gm-name-on" + (p.on > 1 ? "2" : "") : "") + (p.out ? " gm-name-out" : "") + (p.asis ? " gm-name-asis" : "") + (p.wet ? " gm-name-wet" : "") + (p.beside ? " gm-name-beside" : "");
       box.setAttribute("data-min-zoom", String(p.min_zoom || 0));
       if (p.kind === "place") { var dot = document.createElement("span"); dot.className = "gm-name-dot"; box.appendChild(dot); }
       var txt = document.createElement("span"); txt.className = "gm-name-text"; txt.textContent = String(p.name); box.appendChild(txt);
@@ -623,8 +668,8 @@
         var ic = nameIcon(p);
         var m = L.marker([c[1], c[0]], { icon: ic.icon, interactive: false, keyboard: false });
         m.addTo(namesLayer);
-        names.push({ marker: m, box: ic.box, text: ic.text, ll: L.latLng(c[1], c[0]), minZoom: p.min_zoom || 0, maxZoom: p.max_zoom || 99,
-                     prio: (TIER_RANK[p.tier] || 0) * 1e10 + (p.prio || 0), fit: p.tier === "fit" ? { fs: p.fs, fz: p.fz } : null });
+        names.push({ props: p, marker: m, box: ic.box, text: ic.text, ll: L.latLng(c[1], c[0]), minZoom: p.min_zoom || 0, maxZoom: p.max_zoom || 99,
+                     prio: (p.must ? 1e12 : 0) + (p.wide ? 4.5 : TIER_RANK[p.tier] || 0) * 1e10 * (p.out ? 0.001 : 1) + (p.prio || 0), fit: p.tier === "fit" ? { fs: p.fs, fz: p.fz } : null });
       });
       names.sort(function (a, b) { return b.prio - a.prio; });
       namesLayer.addTo(map);
@@ -649,14 +694,40 @@
       }
       return { left: pt.x + c.dx, top: pt.y + c.dy, right: pt.x + c.dx + c.w, bottom: pt.y + c.dy + c.h };
     }
+    // 5.29.0 (first pass, name-over-data): where the data's own symbols stand, as boxes on the screen: a place name gives way to them, or takes its other side
+    function dots(size) {
+      var out = [];
+      cfg.layers.forEach(function (d) {
+        var g = shown(d.id);
+        if (!g || !g.eachLayer || !map.hasLayer(g) || out.length > 3000) return;
+        if (clusterGroups[d.id]) {
+          var o = map.getContainer().getBoundingClientRect();
+          Array.prototype.forEach.call(map.getPanes().markerPane.querySelectorAll(".gm-cluster"), function (el) {
+            var b = el.getBoundingClientRect(); out.push({ left: b.left - o.left, top: b.top - o.top, right: b.right - o.left, bottom: b.bottom - o.top });
+          });
+        }
+        (clusterGroups[d.id] ? layers[d.id] : g).eachLayer(function (l) {
+          if (!l.getLatLng || !map.hasLayer(l)) return;
+          var q = map.latLngToContainerPoint(l.getLatLng()), ic = l.options.icon && l.options.icon.options.iconSize, k = l.getRadius ? l.getRadius() : ic ? (ic[0] || ic.x || 10) / 2 : 5;
+          if (l.options.opacity === 0 && l.options.fillOpacity === 0 || q.x < -k || q.y < -k || q.x > size.x + k || q.y > size.y + k) return;
+          out.push({ left: q.x - k, top: q.y - k, right: q.x + k, bottom: q.y + k });
+        });
+      });
+      return out;
+    }
+    // where else a name may stand: a town's on the left of its dot, over it or under it, the largest town's further off as well; a country's a line or two up or down
+    function sides(n, b, x, main) {
+      if (n.props.kind === "place") {
+        var left = 2 * x - b.left - b.right, h = b.bottom - b.top, at = [0, 0, left, 0, left / 2, h, left / 2, -h];
+        for (var k = 1.5; n === main && k < 4; k++) at.push(0, k * h, 0, -k * h, left, k * h, left, -k * h, left / 2, (k + 0.5) * h, left / 2, -(k + 0.5) * h);
+        return at;
+      }
+      return n.props.kind === "country" ? [0, 0, 0, 16, 0, -16, 0, 30, 0, -30] : [0, 0];
+    }
     function thinLabels() {
       // data labels first (they belong to the map's own point), then names by tier and size; whatever would overlap an accepted box is hidden
       if (!map) return;
-      var z = map.getZoom(), view = map.getContainer().getBoundingClientRect(), size = map.getSize(), taken = [];
-      [].forEach.call(document.querySelectorAll("#gm-rail, .gm-chipbar, .gm-caption.gm-has, #gm-flegend"), function (el) {
-        var r = el.getBoundingClientRect();
-        if (r.width && r.height && el.offsetParent !== null) taken.push({ left: r.left - view.left - 4, top: r.top - view.top - 4, right: r.right - view.left + 4, bottom: r.bottom - view.top + 4 });
-      });
+      var z = map.getZoom(), view = map.getContainer().getBoundingClientRect(), size = map.getSize(), taken = gmapView.over(map.getContainer());
       // 5.25.15 (run 22, item 64): a summit's name lay over the next summit's triangle; a point's label that would cover another point of its
       // layer goes to the left of its point, above it or below it, where it covers none
       function clearSide(el, ll, b, pts) {
@@ -693,6 +764,7 @@
         for (var i = 0; i < taken.length; i++) { if (overlaps(box, taken[i])) { el.classList.add("gm-hidden"); return; } }
         taken.push(box);
       }
+      function aside(n, x, y) { n.text.style.margin = x || y ? y.toFixed(0) + "px 0 0 " + x.toFixed(0) + "px" : ""; }
       Object.keys(labelled).forEach(function (lid) {
         var all = labelled[lid].filter(function (l) { return l.getLatLng && map.hasLayer(l); });
         var pts = all.length > 1 && all.length <= 400 ? all.map(function (l) { return map.latLngToContainerPoint(l.getLatLng()); }) : null;
@@ -704,15 +776,73 @@
         });
       });
       if (map.hasLayer(namesLayer)) {
+        var marks = dots(size), some = false, crowded = null, own = null, main = names.filter(function (n) { return n.props.must; })[0];
         names.forEach(function (n) {
-          var big = n.fit ? fitSize(n, z) : true;
-          consider(n.marker.getElement() ? n.box : null, n.text, n.ll, big && z >= n.minZoom && z <= n.maxZoom, true);
+          var big = n.fit ? fitSize(n, z) : true, show = big && z >= n.minZoom && z <= n.maxZoom && (!n.props.ch || n.props.ch.indexOf(chNow) >= 0), el = n.marker.getElement() ? n.box : null;
+          if (!el || n.fit) { consider(el, n.text, n.ll, show, true); return; }
+          if (!show) { el.classList.add("gm-hidden"); return; }
+          el.classList.remove("gm-hidden"); own = null;
+          var b = boxOf(n.text, n.ll, view), at = b ? sides(n, b, map.latLngToContainerPoint(n.ll).x, main) : [], done = false;
+          for (var i = 0; i < at.length && !done; i += 2) {
+            var q = { left: b.left + at[i] - 2, top: b.top + at[i + 1] - 2, right: b.right + at[i] + 2, bottom: b.bottom + at[i + 1] + 2 };
+            if (q.left < -2 || q.top < -2 || q.right > size.x + 2 || q.bottom > size.y + 2) continue;
+            var hit = function (t) { return overlaps(q, t); };
+            if (taken.some(hit)) continue;
+            var on = marks.filter(hit).length;
+            if (on) { if (!own || on < own.on) own = { n: n, el: el, x: at[i], y: at[i + 1], q: q, on: on }; continue; }
+            aside(n, at[i], at[i + 1]);
+            taken.push(q); done = some = true;
+          }
+          if (!done && n.props.must && own) {       // the city the page is about, and a capital, is named among its stations, where it covers the fewest
+            aside(n, own.x, own.y);
+            taken.push(own.q); done = some = true;
+          }
+          if (!crowded) crowded = own;
+          if (!done) el.classList.add("gm-hidden");
         });
+        if (!some && crowded) {                             // far out, the data lies on every side of the one town: a map with no name at all says less
+          crowded.el.classList.remove("gm-hidden");
+          aside(crowded.n, crowded.x, crowded.y);
+        }
       }
     }
 
     // ---- popups, search, measure
     E.popup = function (lng, lat, node) { L.popup({ maxWidth: 280 }).setLatLng([lat, lng]).setContent(node).openOn(map); };
+    E.closePopup = function () { map.closePopup(); };
+    // the thing clicked or found: its own outline, light under dark, over the data and under the names
+    var markLayer = null;
+    E.mark = function (whole, cut) {
+      if (markLayer) { map.removeLayer(markLayer); markLayer = null; }
+      if (!whole.length && !cut.length) return;
+      if (!map.getPane("gm-mark")) { var pn = map.createPane("gm-mark"); pn.style.zIndex = 590; pn.style.pointerEvents = "none"; }
+      var ring = function (f, ll) { return L.circleMarker(ll, { pane: "gm-mark", interactive: false, radius: 11, weight: 3, color: tk.emphasis, fill: false }); };
+      var draw = function (o) { return L.geoJSON({ type: "FeatureCollection", features: whole }, { pane: "gm-mark", interactive: false, pointToLayer: ring, style: function (f) { return f.geometry.type === "Point" ? {} : o; } }); };
+      markLayer = L.layerGroup([draw({ fill: false, color: tk.legend_bg, weight: 6, opacity: 0.9, lineJoin: "round" }), draw({ fill: false, color: tk.emphasis, weight: 2.5, opacity: 1, lineJoin: "round" })]).addTo(map);
+    };
+    // what a click means, the first the one meant: what the click hit, a dot or a line a few pixels off, then the areas from the top down, an area
+    // drawn as an outline only last (it lies over everything inside it)
+    var boxes = new WeakMap();
+    function bare(d) { return !!d.style && d.style.fillOpacity === 0; }
+    function hitsAt(ll, top) {
+      var tol = ctx.tolerance(), G = window.gmapFind, at = function (lng, lat) { return map.latLngToContainerPoint([lat, lng]); }, q = map.latLngToContainerPoint(ll);
+      var marks = [], areas = [], rims = [], deg = 360 / (256 * Math.pow(2, map.getZoom())) * (tol + 14);
+      cfg.layers.slice().reverse().forEach(function (d) {
+        if (!d.popup || d.quiet || !layers[d.id] || !E.isLayerVisible(d.id) || clusterGroups[d.id]) return;
+        ((data[d.id] || {}).features || []).forEach(function (f) {
+          if ((f.properties || {})._pe || (top && f === top.f) || (d.time && !timeOk(f)) || !tierOk(d, f)) return;
+          var b = boxes.get(f);
+          if (!b) { b = G.box(f.geometry); boxes.set(f, b); }
+          if (ll.lng < b[0] - deg || ll.lng > b[2] + deg || ll.lat < b[1] - deg || ll.lat > b[3] + deg) return;
+          if (d.kind === "polygon") { if (G.inside(f.geometry, ll.lng, ll.lat)) (bare(d) ? rims : areas).push({ def: d, p: f.properties || {}, f: f }); return; }
+          var o = d.kind === "point" ? styleFor(d, f) : null;
+          if (G.away(f.geometry, q.x, q.y, at) <= tol + (o && o.radius ? o.radius : 0)) marks.push({ def: d, p: f.properties || {}, f: f });
+        });
+      });
+      var first = top ? [{ def: top.def, p: top.f.properties || {}, f: top.f }] : [];
+      if (top && top.def.kind === "polygon") return bare(top.def) ? marks.concat(areas, first, rims) : marks.concat(first, areas, rims);
+      return first.concat(marks, areas, rims);
+    }
     E.goTo = function (t) {
       if (t.bbox) map.fitBounds([[t.bbox[1], t.bbox[0]], [t.bbox[3], t.bbox[2]]], { maxZoom: t.maxZoom || 9, animate: !reduce });
       else map.setView([t.lat, t.lng], Math.min(cfg.maxZoom, t.zoom || 12), { animate: !reduce });
@@ -723,8 +853,13 @@
     E.is3D = function () { return false; };
     E.setPadding = function (p) { pad = Object.assign(pad, p || {}); };
     E.flyTo = function (v, animate) {
-      var anim = !reduce && animate !== false, o = { paddingTopLeft: [pad.left + 20, pad.top + 20], paddingBottomRight: [pad.right + 20, pad.bottom + 20], animate: anim };
-      if (v.bbox) map[anim ? "flyToBounds" : "fitBounds"]([[v.bbox[1], v.bbox[0]], [v.bbox[3], v.bbox[2]]], Object.assign(o, { maxZoom: cfg.maxZoom, duration: 1.6 }));
+      var anim = !reduce && animate !== false;
+      gmapView.asked = null;
+      if (v.bbox) {                                                        // a chapter opens as the page does (view.js)
+        var vo = gmapView.opening(v.bbox, gmapView.room(map.getContainer(), cfg, pad), [cfg.minZoom, cfg.maxZoom]), snap = map.options.zoomSnap;
+        map.options.zoomSnap = 0;
+        try { map[anim ? "flyTo" : "setView"]([vo.center[1], vo.center[0]], vo.zoom, anim ? { duration: 1.6 } : { animate: false }); } finally { map.options.zoomSnap = snap; }
+      }
       else if (anim) map.flyTo([v.center[1], v.center[0]], Math.min(cfg.maxZoom, v.zoom || map.getZoom()), { duration: 1.6 });
       else map.setView([v.center[1], v.center[0]], Math.min(cfg.maxZoom, v.zoom || map.getZoom()), { animate: false });
     };

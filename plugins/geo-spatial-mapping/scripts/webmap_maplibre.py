@@ -45,7 +45,7 @@ GLYPH_STACKS = {"Inter Regular": "inter-regular", "Inter SemiBold": "inter-semib
 BASEMAP_GLYPH_RANGES = ("0-255", "256-511", "512-767", "8192-8447")     # a vector basemap's names are unknown when the page is built
 PMTILES_EMBED_MAX = 40 * 1024 * 1024    # a basemap file larger than this is not embedded: it is served beside the page
 FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the page (MapLibre refuses text of 255 px or more)
-NAME_TIERS = ("hood", "village", "town", "water", "city", "capital", "admin")   # drawn bottom to top; the top one is placed first
+NAME_TIERS = ("hood", "village", "town", "water", "country", "city", "capital", "country-wide", "admin")   # drawn bottom to top; the top one is placed first
 
 
 class StyleError(Exception):
@@ -242,13 +242,49 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
         cx, cy, w = np.asarray(nx), np.asarray(ny), np.asarray(nw, dtype="int64")
         if cnt is not None:
             cnt = np.asarray(nc, dtype="int64").reshape(len(w), len(pal))
-        lo = np.degrees(cx / 6378137.0)
-        la = np.degrees(2 * np.arctan(np.exp(cy / 6378137.0)) - np.pi / 2)
+        ax, ay = set_apart(cx, cy, w, z) if cnt is not None else (cx, cy)          # what is drawn; the next zoom down gathers from the true places
+        lo = np.degrees(ax / 6378137.0)
+        la = np.degrees(2 * np.arctan(np.exp(ay / 6378137.0)) - np.pi / 2)
         cols = {"point_count": w, "point_count_abbreviated": [abbreviate(int(c)) for c in w], "cluster": np.ones(len(w), dtype="int64")}
         if cnt is not None:
             cols["_c"] = [pal[int(k)] for k in np.argmax(cnt, axis=1)]
         out[z] = gpd.GeoDataFrame(cols, geometry=shapely.points(lo, la), crs="EPSG:4326")
     return out
+
+
+CLUSTER_PX = ((10000, 27), (1000, 21), (100, 16), (0, 12))      # a numbered circle's radius by the points it holds, from the most
+
+
+def cluster_radius(n: int) -> int:
+    return next(r for least, r in CLUSTER_PX if n >= least)
+
+
+def set_apart(x, y, w, z: int, rounds: int = 40):
+    """The middles (Web Mercator metres) of the numbered circles of zoom z, moved until no two of them overlap: the circles of two classes gathered at one
+    town lay on one another and neither number could be read (first pass 5-p25-4). Each gives way in proportion to the other's points."""
+    import numpy as np
+    import shapely
+    px = 2 * MERC_HALF / (512 * 2 ** z)
+    r = np.array([cluster_radius(int(n)) + CLUSTER_GAP_PX for n in w], dtype=float)
+    x, y, w = np.array(x, dtype=float) / px, np.array(y, dtype=float) / px, np.asarray(w, dtype=float)
+    for _ in range(rounds if len(x) > 1 else 0):
+        pts = shapely.points(x, y)
+        i, j = shapely.STRtree(pts).query(pts, predicate="dwithin", distance=2 * r.max())
+        i, j = i[i < j], j[i < j]
+        d = np.hypot(x[j] - x[i], y[j] - y[i])
+        near = d < r[i] + r[j] - 1e-6
+        if not near.any():
+            break
+        i, j, d = i[near], j[near], d[near]
+        ux, uy = np.where(d > 1e-9, (x[j] - x[i]) / np.maximum(d, 1e-9), 1.0), np.where(d > 1e-9, (y[j] - y[i]) / np.maximum(d, 1e-9), 0.0)
+        push = (r[i] + r[j] - d) * 0.55
+        for k, sign, share in ((i, -1.0, w[j] / (w[i] + w[j])), (j, 1.0, w[i] / (w[i] + w[j]))):
+            np.add.at(x, k, sign * ux * push * share)
+            np.add.at(y, k, sign * uy * push * share)
+    return x * px, y * px
+
+
+CLUSTER_GAP_PX = limits.get("cluster_gap_px")
 
 
 def abbreviate(n: int) -> str:
@@ -476,6 +512,28 @@ def bake_period_clusters(lon, lat, t, n_periods: int, cumulative: bool, zooms, c
     return {z: gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs="EPSG:4326") for z, parts in out.items()}
 
 
+THIN_CELL_PX = (3, 4, 6, 9)          # of dots this close on the screen only the topmost is seen; the first that lets every tile hold what is left
+
+
+def thinned(g3, zooms, minzoom_of) -> dict:
+    """{zoom: the rows of a point layer that show there}: below the zoom where every point fits a tile, the dots that lie on another of their own
+    colour, shape and period are left out, so the picture is the layer's own and no tile holds more than it can."""
+    import numpy as np
+    import pandas as pd
+    x, y = np.asarray(g3.geometry.x), np.asarray(g3.geometry.y)
+    kinds = {c: g3[c].astype(str).to_numpy() for c in ("_c", "_s", "_t", "_hl") if c in g3.columns}
+    out = {}
+    for z in zooms:
+        for px in THIN_CELL_PX:
+            cell = 2 * np.pi * 6378137.0 / (512 * 2 ** z) * px
+            at = pd.DataFrame({"i": np.floor(x / cell), "j": np.floor(y / cell), **kinds})
+            keep = np.flatnonzero(~at.duplicated(keep="last").to_numpy())
+            if minzoom_of(g3.iloc[keep], z) <= z:
+                out[z] = keep
+                break
+    return out
+
+
 def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster: bool, scratch: Path, attribution: str | None,
                lod_cfg: dict | None = None, periods: dict | None = None) -> dict:
     """Write one large layer as an embedded PMTiles archive. Returns {key, path, bytes, layers: {source layer: {features, minzoom, maxzoom,
@@ -494,17 +552,24 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
     name = to.safe_layer_name(lid)
     layers = {name: gdf}
     zooms = {name: (zmin, zmax)}
-    pz = None
+    pz = lod = None
     if kind == "point":
         lon = np.asarray(gdf.geometry.x)
         lat = np.asarray(gdf.geometry.y)
         g3 = gk.measure(gdf, "EPSG:3857")
         pz = points_zoom(lon, lat, zmin, zmax) if cluster else zmin
         dz, _worst = to.dense_minzoom(g3, "point", pz, zmax)
-        if dz > pz:
+        stand = {} if cluster or dz <= pz else thinned(g3, range(pz, dz), lambda part, z: to.dense_minzoom(part, "point", z, zmax)[0])
+        for z, rows in stand.items():
+            layers[f"{name}_lod{z}"], zooms[f"{name}_lod{z}"] = gdf.iloc[rows], (z, z)
+        if stand:
+            lod = {"top": dz, "zooms": sorted(stand), "kind": "point"}
+            notes.append(f"layer '{lid}': every point from zoom {dz + 1} (page numbering); below it, one dot for those that would lie on it: "
+                         + ", ".join(f"{len(stand[z]):,} dots at {z + 1}" for z in sorted(stand)))
+        elif dz > pz:
             notes.append(f"layer '{lid}': the points start at zoom {dz + 1} (page numbering), not {pz + 1}: below it one tile would hold over "
                          f"{to.TILE_FEATURES_POINTS:,} of them" + ("" if cluster else "; turn clustering on to show them as counts below that zoom"))
-            pz = dz
+        first, pz = min(stand, default=dz), dz
         zooms[name] = (pz, min(zmax, pz + POINTS_EXTRA_ZOOMS))
         if cluster and pz > zmin:
             ccols = gdf["_c"].tolist() if "_c" in gdf.columns else None          # 5.20.0: clusters in their points' class colour
@@ -525,12 +590,12 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
     info = {}
     for k, v in rep["layers"].items():
         info[k] = {"features": int(v["features"]), "minzoom": int(v["minzoom"]), "maxzoom": int(v["maxzoom"]), "kind": v["kind"],
-                   "cluster": k != name, "points": int(layers[k]["point_count"].sum()) if k != name else int(v["features"])}
-        if periods and k != name:                # per period: the counts of one period add up to the points that period shows
+                   **({"cluster": False, "lod": k != name, "points": int(v["features"])} if lod or k == name else {"cluster": True, "points": int(layers[k]["point_count"].sum())})}
+        if periods and info[k]["cluster"]:                # per period: the counts of one period add up to the points that period shows
             info[k]["by_period"] = {int(p): int(c) for p, c in layers[k].groupby("_per")["point_count"].sum().items()}
     notes += [n for n in rep["notes"] if "top zoom" not in n]
-    return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": pz, "source_layer": name,
-            "zmin": min(i["minzoom"] for i in info.values()), "zmax": max(i["maxzoom"] for i in info.values()), "notes": notes}
+    return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": first if lod else pz, "source_layer": name,
+            "zmin": min(i["minzoom"] for i in info.values()), "zmax": max(i["maxzoom"] for i in info.values()), "notes": notes, **({"lod": lod} if lod else {})}
 
 
 def b64_file(path) -> str:
@@ -701,6 +766,14 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             lay["paint"]["line-dasharray"] = dashes(v, s["weight"])
         base += by_value({"id": f"{lid}--line", "type": "line", "source": src, **sl, "layout": {**vis, "line-join": "round", "line-cap": "round"},
                           "metadata": _meta(lid, "data"), "paint": paint}, "_d", s.get("dashes") or [], dashed)
+        if label_field and not (d.get("contour") and d["contour"].get("labels")):
+            # names set along their line and beside it, as in print, not across it
+            syms.append({"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "metadata": _meta(lid, "label"), "minzoom": ml_zoom(label_zoom) if label_zoom else 0,
+                         "layout": {**vis, "symbol-placement": "line", "text-field": ["to-string", ["get", label_field]],
+                                    "text-font": ["Inter SemiBold" if d.get("labelWeight", 400) >= 550 else "Inter Regular"], "text-size": 12, "symbol-spacing": 360,
+                                    "text-max-angle": 30, "text-keep-upright": True, "text-padding": 4, "text-optional": True, "text-anchor": "bottom",
+                                    "text-offset": [0, _num(-0.15 - float(s["weight"]) / 24)], "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]},
+                         "paint": {"text-color": d.get("labelColor") or t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5}})
         if d.get("contour") and d["contour"].get("labels"):
             syms.append({"id": f"{lid}--elev", "type": "symbol", "source": src, **sl, "minzoom": ml_zoom(d["contour"]["label_zoom"]),
                          "filter": ["==", ["get", "_i"], 1], "metadata": _meta(lid, "label"),
@@ -782,12 +855,16 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
         paint = {"icon-opacity": 0}
         if label_field:
             lay.update({"text-field": ["step", ["zoom"], "", ml_zoom(label_zoom), ["to-string", ["get", label_field]]],
-                        "text-font": ["Inter SemiBold" if d.get("labelStrong") else "Inter Regular"], "text-size": 11,
+                        "text-font": ["Inter SemiBold" if d.get("labelStrong") else "Inter Regular"], "text-size": LABEL_PX,
                         # 5.25.11 (run 18, issue 54-20): a name that crossed another on its right was dropped; it may sit on any side
-                        "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.7, "text-justify": "auto",
-                        "text-optional": True, "text-padding": 2,
+                        "text-variable-anchor": ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"], "text-justify": "auto",
+                        "text-radial-offset": ["max", LABEL_GAP_EM, ["/", ["+", radius, _num(rim / 2 + 2.5)], LABEL_PX]], "text-optional": True, "text-padding": 2,
                         # 5.27.0 (first pass): the names of the largest first (`_sk`, webmap.name_order): Britain's third summit had none
                         "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]})
+            if d.get("labelAlone"):
+                for k_ in ("text-variable-anchor", "text-radial-offset", "text-justify"):
+                    lay.pop(k_)
+                lay["text-anchor"] = "center"
             paint.update({"text-color": d.get("labelColor") or t["label"], "text-halo-color": t["land"], "text-halo-width": 1.5})
         sym = {"id": f"{lid}--sym", "type": "symbol", "source": src, **sl, "layout": lay, "paint": paint, "metadata": _meta(lid, "label")}
         if pt_filter:
@@ -796,6 +873,12 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
             sym["minzoom"] = tiled["points_zoom"]
         elif own_clusters:
             sym["minzoom"] = int(cluster["points_zoom"])
+        if label_field and not d.get("labelAlone"):
+            # 5.29.0 (73-14): MapLibre sets a layer's names one by one, each clear only of the marks before it, so a name could lie on the next dot: every
+            # dot takes its room first, in a layer of its own above all names (style_of)
+            box = {k: lay.pop(k) for k in [k for k in lay if k.startswith("icon-")]}
+            paint.pop("icon-opacity")
+            syms.append({**sym, "id": f"{lid}--room", "layout": {**vis, **box}, "paint": {"icon-opacity": 0}, "metadata": _meta(lid, "room")})
         syms.append(sym)
         if cluster:
             ccol = cluster["fill"]
@@ -814,7 +897,7 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                         cstroke, cwidth = minority_ring(cls_, cluster["stroke"])
                 tx = [x for c_ in cls_ for x in (c_["color"], c_["text"])]
                 ctext = ["match", ccol, *tx, cluster["text"]] if isinstance(ccol, list) else cls_[0]["text"]
-            steps = ["step", ["get", "point_count"], 12, 100, 16, 1000, 21, 10000, 27]
+            steps = ["step", ["get", "point_count"], CLUSTER_PX[-1][1], *(v for least, r_ in reversed(CLUSTER_PX[:-1]) for v in (least, r_))]
             cdefs = []
             if tiled:                                # one source layer per zoom, each shown at its own zoom only
                 for z in range(tiled["zmin"], tiled["points_zoom"]):
@@ -898,7 +981,9 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
     page of Oslo never said where Oslo was."""
     vis = "visible" if visible else "none"
     zf = ["all", [">=", ["+", ["zoom"], 1], ["get", "min_zoom"]], ["<=", ["+", ["zoom"], 1], ["coalesce", ["get", "max_zoom"], 99]]]
-    halo = {"text-halo-color": t["land"], "text-halo-width": 2.0, "text-halo-blur": 0.4}     # 5.25.12 (56-17): reads on dark class fills
+    # 5.25.12 (56-17): reads on dark class fills; 5.29.0: light on a dark halo where the fill under the name is darker than the ink can stand
+    halo = {"text-halo-color": ["case", ["==", ["get", "on"], 2], t["label"], t["land"]], "text-halo-width": 2.0, "text-halo-blur": 0.4}
+    seen = lambda own: ["case", ["==", ["get", "on"], 2], t["background"], ["==", ["get", "on"], 1], t["label"], ["==", ["get", "out"], 1], admin_color, own]      # noqa: E731
     tiers = {
         "capital": {"font": "Inter SemiBold", "size": 12, "upper": True, "spacing": 0.06, "icon": "gm-dot-capital", "color": t["label"]},
         "city": {"font": "Inter SemiBold", "size": 12, "icon": "gm-dot", "color": t["label"]},
@@ -907,8 +992,11 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
         # 5.25.14 (run 21, item 61): neighbourhood names, as the print draws them (spaced capitals, no dot)
         "hood": {"font": "Inter Regular", "size": 10, "upper": True, "spacing": 0.1, "color": t["label"]},
         "water": {"font": "Inter Regular", "size": 11, "color": water_color},
-        "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": ["case", ["==", ["get", "on"], 1], t["label"], admin_color]},
+        "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": admin_color},
+        "country": {"font": "Inter SemiBold", "size": 12, "spacing": 0.14, "color": admin_color},
+        "country-wide": {"font": "Inter SemiBold", "size": 12, "spacing": 0.14, "color": admin_color},
     }
+    first = ["any", ["has", "must"], ["has", "seat"]]     # a county's seat too, once the page is zoomed in to its points
     out = []
     for tier in NAME_TIERS:
         c = tiers[tier]
@@ -921,10 +1009,26 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
         if c.get("icon"):
             lay.update({"icon-image": c["icon"], "icon-size": 1, "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.45,
                         "text-justify": "auto"})
+        if tier.startswith("country") or tier in ("admin", "hood"):  # 5.29.0: beside its point where the data stands on it
+            lay.update({"text-variable-anchor": ["center", "top", "bottom", "left", "right"], "text-radial-offset": 1.0, "text-justify": "auto"})
+        if tier == "water":                               # 5.29.0: a river's name stands beside its line, not across it
+            lay.update({"text-anchor": ["case", ["==", ["get", "kind"], "river"], "bottom", "center"],
+                        "text-offset": ["case", ["==", ["get", "kind"], "river"], ["literal", [0, -0.35]], ["literal", [0, 0]]]})
         if over_points and tier in ("capital", "city"):
             lay.update({k: ["step", ["zoom"], False, CITY_VIEW_ZOOM + (tier == "city"), True] for k in ("text-allow-overlap", "icon-allow-overlap")})
-        out.append({"id": f"gm-names-{tier}", "type": "symbol", "source": "gm-names", "filter": ["all", ["==", ["get", "tier"], tier], zf],
-                    "layout": lay, "paint": {"text-color": c["color"], **halo}, "metadata": _meta("gm-names", "names", tier=tier)})
+        out.append({"id": f"gm-names-{tier}", "type": "symbol", "source": "gm-names",
+                    "filter": ["all", ["==", ["get", "tier"], tier.split("-")[0]], ["!", first],
+                               *([["has", "wide"] if tier == "country-wide" else ["!", ["has", "wide"]]] if tier.startswith("country") else []), zf],
+                    "layout": lay, "paint": {"text-color": seen(c["color"]), **halo}, "metadata": _meta("gm-names", "names", tier=tier)})
+    # 5.29.0: the capital and the largest towns of the subject have the first call on the room, before the data's own symbols, so the page of
+    # Arizona's hospitals says where Phoenix is
+    big = ["match", ["get", "tier"], ["capital", "city"]]
+    out.append({"id": "gm-names-must", "type": "symbol", "source": "gm-names", "filter": ["all", first, zf],
+                "layout": {"visibility": vis, "text-field": ["case", ["==", ["get", "tier"], "capital"], ["upcase", ["get", "name"]], ["get", "name"]],
+                           "text-font": ["Inter SemiBold"], "text-size": [*big, 12, 11], "symbol-sort-key": ["-", 0, ["get", "prio"]], "text-padding": 2,
+                           "text-max-width": 8, "icon-image": ["case", ["==", ["get", "tier"], "capital"], "gm-dot-capital", "gm-dot"], "icon-size": 1,
+                           "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.45, "text-justify": "auto"},
+                "paint": {"text-color": seen(t["label"]), **halo}, "metadata": _meta("gm-names", "names", tier="must")})
     # 5.23.0 (map-types spec T10): names that fill their area: each its own size at the opening zoom (`fs` px at page zoom `fz`), doubled at
     # each zoom level in, and turned along its area (`rot`, with the map)
     fs_raw = lambda z: ["*", ["get", "fs"], ["^", 2, ["-", z + 1, ["get", "fz"]]]]         # noqa: E731 - MapLibre's zoom is the page's less one
@@ -934,10 +1038,17 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
                            "text-size": ["interpolate", ["exponential", 2], ["zoom"], 0, fs_at(0), 22, fs_at(22)],
                            "text-rotate": ["get", "rot"], "text-rotation-alignment": "map", "text-max-width": 100, "symbol-sort-key": ["-", 0, ["get", "prio"]],
                            "text-padding": 2},
-                "paint": {"text-color": t["label"], **halo,          # too small to read at a zoom: not drawn (area_names.PAGE_MIN_PX)
+                "paint": {"text-color": ["case", ["==", ["get", "wet"], 1], water_color, t["label"]], **halo,          # too small to read at a zoom: not drawn (area_names.PAGE_MIN_PX)
                           "text-opacity": ["step", ["zoom"], *[x for z in range(23) for x in ((["case", ["<", fs_raw(z), 7], 0, 1],) if z == 0 else
                                                                                           (z, ["case", ["<", fs_raw(z), 7], 0, 1]))]]},
                 "metadata": _meta("gm-names", "names", tier="fit")})
+    # what the open chapter of a story singles out, by name: before every other name (engine: storyHighlight sets the chapter)
+    out.append({"id": "gm-names-chapter", "type": "symbol", "source": "gm-names", "filter": ["==", ["get", "ch"], ""],
+                "layout": {"visibility": vis, "text-field": ["get", "name"], "text-font": ["Inter SemiBold"], "text-size": 13, "text-max-width": 8, "text-padding": 2,
+                           "text-allow-overlap": True, "text-anchor": ["case", ["has", "beside"], "left", "center"],
+                           "text-offset": ["case", ["has", "beside"], ["literal", [0.8, 0]], ["literal", [0, 0]]]},
+                "paint": {"text-color": t["label"], "text-halo-color": t["land"], "text-halo-width": 2.0, "text-halo-blur": 0.4},
+                "metadata": _meta("gm-names", "names", tier="chapter")})
     return out
 
 
@@ -1039,23 +1150,28 @@ def vector_base_layers(t: dict, src: str, visible: bool, group: str, schema: str
     return out
 
 
-def bundled_layers(bdefs: list[dict], detail_zoom: int) -> list[dict]:
+def bundled_layers(bdefs: list[dict], detail_zoom: int, over: str | None = None) -> list[dict]:
     """The bundled background (Natural Earth countries, US states, lakes: the same data the print map draws) as fill and line layers, faded
-    past the zoom where its generalized outlines stop being a position reference."""
+    past the zoom where its generalized outlines stop being a position reference. `over`: the pieces laid again over that layer of the data."""
     out = []
     fade = ["step", ["zoom"], 1, ml_zoom(detail_zoom), 0.45]
     for b in bdefs:
-        st = b["style"]
+        if b.get("over") != over:
+            continue
+        st, src = b["style"], b.get("data") or b["id"]
+        views = {k: b[k] for k in ("within", "past", "near") if b.get(k)}                                      # those it is drawn in (page_ground, view.js)
+        at = {**_meta("bundled", "bundled"), **({"gm:ground": views} if views else {}), **({"gm:over": over} if over else {})}
+        hid = {"layout": {"visibility": "none"}} if b.get("past") else {}
         # 1.14.0: the fills keep their strength past the detail zoom and only the outlines fade. A faded land fill let the
         # page's water colour through, so land read as water. Detailed ground (b["detail"]) never fades.
         # An area with a cut edge (page_ground.features) is filled whole and stroked along its own outline only.
         if not b.get("lines"):
-            out.append({"id": f"{b['id']}--fill", "type": "fill", "source": b["id"], "filter": ["!", ["has", "_pe"]], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
-                        "metadata": _meta("bundled", "bundled")})
+            out.append({"id": f"{b['id']}--fill", "type": "fill", "source": src, "filter": ["!", ["has", "_pe"]], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
+                        "metadata": at, **hid})
         if st.get("weight", 0) > 0:
-            out.append({"id": f"{b['id']}--line", "type": "line", "source": b["id"], "filter": ["!", ["has", "_pc"]],
+            out.append({"id": f"{b['id']}--line", "type": "line", "source": src, "filter": ["!", ["has", "_pc"]],
                         "paint": {"line-color": st["color"], "line-width": st["weight"], "line-opacity": 1 if b.get("detail") else fade},
-                        "metadata": _meta("bundled", "bundled")})
+                        "metadata": at, **hid})
     return out
 
 
@@ -1066,7 +1182,7 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
     a basemap source carries its provider's credit, which MapLibre shows while the basemap is on."""
     sources: dict = {}
     layers: list[dict] = [{"id": "gm-water", "type": "background", "paint": {"background-color": t["water"]}, "metadata": _meta("bundled", "bundled")}]
-    for b in bdefs:
+    for b in (b for b in bdefs if not b.get("over")):
         # 5.25.17 (run 24, item 70): MapLibre's own simplifying crossed a marsh coast with itself, and a wedge of James Island was drawn as water; the
         # ground is generalized for the page already (page_ground.DETAIL_MAX_KB), so it is drawn as it is
         sources[b["id"]] = {"type": "geojson", "data": {"gm": b["id"]}, "attribution": "", "maxzoom": 12, "tolerance": 0}
@@ -1088,7 +1204,13 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
                                           if b["mode"] == "vector" else {"type": "vector", "url": b["url"], "attribution": b.get("attribution") or ""})
             layers += vector_base_layers(t, f"base-{b['id']}", on, f"base:{b['id']}", b.get("schema"))
     syms: list[dict] = []
-    for d in defs:
+    after: str | None = None
+    for d in [*defs, None]:
+        if after:
+            layers += bundled_layers(bdefs, detail_zoom, after)
+        if d is None:
+            break
+        after = d["id"]
         if d["kind"] == "live":                            # 0.15.0: a live service layer, fetched by the viewer's browser from its one host
             sid = f"live-{d['id']}"
             on = "visible" if d["visible"] else "none"
@@ -1113,8 +1235,11 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
             b = d["bounds"]                                    # [[south, west], [north, east]]
             s, w, n, e = b[0][0], b[0][1], b[1][0], b[1][1]
             sources[sid] = {"type": "image", "url": f"gmimg://{d['id']}", "coordinates": [[w, n], [e, n], [e, s], [w, s]]}
+            seen = _num(d.get("opacity", 1))
+            if d.get("fade"):
+                seen = ["interpolate", ["linear"], ["zoom"], ml_zoom(d["fade"][0]), seen, ml_zoom(d["fade"][1]), 0]
             layers.append({"id": f"{d['id']}--img", "type": "raster", "source": sid, "layout": {"visibility": "visible" if d["visible"] else "none"},
-                           "paint": {"raster-opacity": _num(d.get("opacity", 1)), "raster-fade-duration": 0}, "metadata": _meta(d["id"], "image")})
+                           "paint": {"raster-opacity": seen, "raster-fade-duration": 0}, "metadata": _meta(d["id"], "image")})
             continue
         tl = tiles.get(d["id"])
         if tl:
@@ -1145,9 +1270,48 @@ def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict]
         sources["gm-names"] = {"type": "geojson", "data": {"gm": "gm-names"}, "attribution": ""}
         layers += names_layers(t, admin_color, water_color, True,
                                over_points=bool(syms) and not any("text-field" in (x.get("layout") or {}) for x in syms))
-    layers += syms
+    said = [x for x in layers if x["id"] == "gm-names-chapter"]          # over everything: what the open chapter speaks of
+    first = [x for x in layers if x["id"] == "gm-names-must"]             # over the data, so its names are placed before the data's symbols
+    counts = [x for x in syms if (x.get("metadata") or {}).get("gm:role") == "cluster-count"]        # but after the numbers of the circles, which always stand
+    room = [x for x in syms if (x.get("metadata") or {}).get("gm:role") == "room"]                   # the dots of the named layers before any name
+    if counts or room:
+        for x in first:
+            x["layout"].pop("text-variable-anchor"), x["layout"].pop("text-radial-offset")
+            x["layout"].update({"text-variable-anchor-offset": beside_circles() if counts else beside(0.45, CITY_GAP_EM / 2, CITY_GAP_EM), "icon-optional": True})
+    layers = ([x for x in layers if x not in first and x not in said] + _by_rank([x for x in syms if x not in counts and x not in room], defs)
+              + first + room + counts + said)
     return {"version": 8, "name": "gmap", "glyphs": "gmglyph://{fontstack}/{range}.pbf", "sources": sources, "layers": layers,
             "metadata": {"gm:engine": "maplibre", "gm:zoom": "MapLibre zoom = page zoom - 1"}}
+
+
+LABEL_PX = int(limits.get("page_label_px"))   # a data name's size on the page
+LABEL_GAP_EM = limits.get("page_label_dot_gap_em")   # the least distance of a name from the middle of its dot
+
+
+CITY_GAP_EM = limits.get("page_city_gap_em_max")   # how far from its middle a large town's name may stand among named dots, in its size
+
+
+def beside(*gaps) -> list:
+    """The places a name may take round its point: at each side at the first distance, then at the next."""
+    return [v for gap in gaps for side, (dx, dy) in (("left", (1, 0)), ("right", (-1, 0)), ("top", (0, 1)), ("bottom", (0, -1))) for v in (side, [dx * gap, dy * gap])]
+
+
+def beside_circles(px: float = 11) -> list:
+    """Where a large town's name may stand on a page of numbered circles (5.29.0, first pass 5-p25-4): beside its dot, or just clear of the circle that
+    covers the dot. Written across it, neither the name nor the number could be read."""
+    return beside(0.45, *(round((r + 3) / px, 2) for _, r in reversed(CLUSTER_PX)))
+
+
+def _by_rank(syms: list, defs: list) -> list:
+    """5.29.0: the layers that carry names in the order `labels:` lists them, the first on top, whose names MapLibre places first; the layers
+    without names keep their places."""
+    rank = {d["id"]: d["labelRank"] for d in defs if isinstance(d, dict) and d.get("labelRank") is not None}
+    spots = [i for i, x in enumerate(syms) if "text-field" in (x.get("layout") or {}) and (x.get("metadata") or {}).get("gm:layer") in rank]
+    order = sorted(spots, key=lambda i: -rank[syms[i]["metadata"]["gm:layer"]])
+    out = list(syms)
+    for spot, i in zip(spots, order, strict=True):
+        out[spot] = syms[i]
+    return out
 
 
 def style_texts(st: dict, data: dict, tiles_text: dict[str, set[str]]) -> dict[str, set[str]]:

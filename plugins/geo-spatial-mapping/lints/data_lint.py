@@ -518,7 +518,13 @@ def _span_deg(extent) -> float:
 # as the 100 m ballpark of an unknown pair ("about 2.6 mm on this map", a WARN on every Mount Fuji map)
 ITRF_ALIGNED = ("japanese geodetic datum 2000", "japanese geodetic datum 2011", "geocentric datum of australia 2020", "sirgas",
                 "new zealand geodetic datum 2000", "china 2000", "china geodetic coordinate system 2000", "korean geodetic datum 2002",
-                "european terrestrial reference system 1989", "hartebeesthoek94", "mexico itrf", "philippine reference system 1992")
+                "european terrestrial reference system 1989", "reseau geodesique francais 1993", "rgf93", "geocentric datum of australia 1994",
+                "hartebeesthoek94", "mexico itrf", "philippine reference system 1992")
+
+
+def one_datum(name: str) -> str:
+    n = str(name).lower().replace(" ensemble", "").strip()
+    return "wgs 84" if n in ("world geodetic system 1984", "wgs 84", "wgs84") or n.startswith("wgs 84 (") else n
 
 
 def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles: bool = False, user_chosen: bool = False,
@@ -547,7 +553,11 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
             # 5.21.4 (run day 7, item 21): under a tile basemap Web Mercator is the tiles' own, not a choice, and the build measures the bar's
             # variation over the window itself (map_render, MAP-CRS-003 with the percentage); this general line said it a second time
             out.append(finding("MAP-CRS-003", "WARN", "in Web Mercator, scale varies with latitude by a factor of 1/cos(latitude); the scale bar must be computed at the map's centre latitude and say so"))
-    datums = {ce._crs(x).datum.name for x in (layer_crs or []) if x is not None and ce._crs(x).datum} | ({c.datum.name} if c.datum else set())
+    datums = {}                                              # by the frame each stands for: WGS 1984 and its ensemble are one datum
+    for x in [*(layer_crs or []), c]:
+        if x is not None and ce._crs(x).datum:
+            datums.setdefault(one_datum(ce._crs(x).datum.name), ce._crs(x).datum.name)
+    datums = set(datums.values())
     if len(datums) > 1 and not datum_transforms_declared:
         # 1.21.0: the shift is weighed on the page, as the per-layer check does. NAD83 against WGS84 is about two metres,
         # under a quarter of a millimetre on a 1:23,000 sheet: INFO there, WARN only where it can be seen. NAD27 or an unknown pair counts as the ballpark 100 m.
@@ -561,13 +571,13 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
         else:
             shift_m = BALLPARK_ERROR_M if "1927" in names or "nad27" in names or not all(("1983" in d.lower() or "nad83" in d.lower() or "wgs" in d.lower()
                                                                                             or "world geodetic" in d.lower() or "itrf" in d.lower()
-                                                                                            or any(m in d.lower() for m in ITRF_ALIGNED)) for d in datums) else 2.0
+                                                                                            or any(m in d.lower() for m in ITRF_ALIGNED)) for d in datums) else 2.0 if "1983" in names or "nad83" in names else 1.0
         span_m = _span_m(extent) if extent is not None else None
         page_mm = shift_m * float(map_width_mm or MAP_WIDTH_MM) / span_m if span_m else None
-        seen = page_mm is None or page_mm >= VISIBLE_SHIFT_MM
-        msg = ("layers use different datums (" + "; ".join(sorted(datums)) + f") and no transform is declared; positions can shift by about {shift_m:g} m"
-               + (f", about {page_mm:.2g} mm on this map" if page_mm is not None else "") + ("" if seen else "; at this scale the shift cannot be seen"))
-        out.append(finding("MAP-CRS-004", "WARN" if seen else "INFO", msg, sorted(datums)))
+        # 5.29.0 (first pass 6-32, 15-22, 38-23, 55-68, 69-22): a shift nobody can see on the map is no finding
+        if page_mm is None and shift_m > 2.0 or page_mm is not None and page_mm >= VISIBLE_SHIFT_MM:
+            out.append(finding("MAP-CRS-004", "WARN", "the layers and the map's projection stand on different datums (" + "; ".join(sorted(datums))
+                               + f") and no transform is declared; positions can shift by about {shift_m:g} m" + (f", about {page_mm:.2g} mm on this map" if page_mm is not None else ""), sorted(datums)))
     if not rationale:
         out.append(finding("MAP-CRS-005", "WARN", "crs.rationale is empty; the choice of projection is not recorded in the MapSpec"))
     return sorted(out, key=lambda f: (SEV_ORDER[f["severity"]], f["id"]))
@@ -595,8 +605,7 @@ def _span_m(extent) -> float | None:
 def lint_layer_crs(layers, display_crs, *, extent=None, map_width_mm: float = MAP_WIDTH_MM) -> list[dict]:
     """Per layer, before reprojection. `layers` is a list of (layer_id, gdf, assumed).
     MAP-CRS-006: the layer's coordinates fall outside the area its CRS is defined for (a wrong zone, feet as metres, a wrong assumption).
-    MAP-CRS-004: the datum transform to the display CRS is a ballpark offset or coarser than 5 m; the severity follows what the shift
-    would measure on the page (WARN when it can be seen, INFO when it cannot)."""
+    MAP-CRS-004: the datum transform to the display CRS is a ballpark offset or coarser than 5 m, and the shift can be seen on the page."""
     out = []
     span = _span_m(extent)
     for lid, gdf, assumed in layers:
@@ -623,7 +632,8 @@ def lint_layer_crs(layers, display_crs, *, extent=None, map_width_mm: float = MA
         if q:
             err = BALLPARK_ERROR_M if q["ballpark"] or q["accuracy_m"] is None else float(q["accuracy_m"])
             page_mm = err * map_width_mm / span if span else None
-            sev = "WARN" if page_mm is None or page_mm >= VISIBLE_SHIFT_MM else "INFO"
+            if page_mm is not None and page_mm < VISIBLE_SHIFT_MM:
+                continue
             acc_text = "unknown accuracy" if q["accuracy_m"] is None else "about {:g} m accuracy".format(q["accuracy_m"])
             how = "a ballpark offset (no real datum transform)" if q["ballpark"] else "a transform with " + acc_text
             msg = (f"layer '{lid}' goes from {q['from_datum']} to {q['to_datum']} by {how}, so its positions can be off by up to about {err:g} m"
@@ -637,9 +647,7 @@ def lint_layer_crs(layers, display_crs, *, extent=None, map_width_mm: float = MA
                 msg += (f". A better transform needs the grid file {q['better_grids'][0]}, which is not on this machine: install the grids for "
                         f"this region with `doctor.py --fix --grids {where or 'REGION'}` (3.0.0, the size is shown first), or "
                         f"`projsync --file {q['better_grids'][0]}`, or let PROJ fetch grids by setting PROJ_NETWORK=ON")
-            if sev == "INFO":
-                msg += "; at this scale the shift cannot be seen"
-            out.append({**finding("MAP-CRS-004", sev, msg, q), "layer": lid})
+            out.append({**finding("MAP-CRS-004", "WARN", msg, q), "layer": lid})
     return sorted(out, key=lambda f: (SEV_ORDER[f["severity"]], f["id"]))
 
 

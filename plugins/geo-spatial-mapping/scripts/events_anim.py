@@ -46,10 +46,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 import limits  # noqa: E402
+import reader_words  # noqa: E402
 import timeline as tlm  # noqa: E402
+import video_text  # noqa: E402
 import geom as gk  # noqa: E402
 import video_key  # noqa: E402
-from display import symbols  # noqa: E402
+from display import over, symbols  # noqa: E402
 
 POP_S = 0.35                 # seconds an event takes to grow in
 RIPPLE_S = 1.6               # seconds a highlighted event's rings take to spread and fade
@@ -57,6 +59,9 @@ RIPPLE_RINGS = 2
 SS = 2                       # supersampling of the overlay
 DRAFT = {"fps": 12.5, "scale": 0.5}
 EVENT_LOOK = ("color", "mm", "rank", "strength")       # what display.symbols.each_point says of an event
+# what draws over the map's picture: a change in one of these draws the frames again; the map itself is in the key as its pixels
+FRAME_CODE = ("animate", "chart_symbols", "display.over", "display.symbols", "events_anim", "flythrough", "geo_locale", "geom", "glow", "heat_anim", "motion",
+              "reader_words", "reveal", "timeline", "video_key", "video_text")
 RESUME_FILE = "resume.json"  # 5.22.0: beside the frames, what they were drawn from (resume_key)
 ENCODE_S_PER_FRAME = 0.02    # a generous guess of the encode's time per frame, so a budgeted run leaves the encode to the next call
 
@@ -212,11 +217,12 @@ def names_layer(plan, px: tuple[int, int]):
 
 
 def highlight_label(text: str) -> str:
-    """5.21.7 (run day 8): the legend row for --highlight: "mag 6 and above" for mag>=6, "status: closed" for status=closed."""
+    """The legend row for --highlight: "Magnitude 6 and above" for mag>=6, "Status: closed" for status=closed."""
     m = re.match(r"^\s*([^<>=]+?)\s*(>=|<=|=)\s*(.+?)\s*$", str(text or ""))
     if not m:
         return "Highlighted"
-    f, op, v = m.group(1).replace("_", " "), m.group(2), m.group(3)
+    import webmap
+    f, op, v = webmap.field_label(m.group(1).strip()), m.group(2), m.group(3)      # 5.29.0 (first pass 23-44): "Magnitude 7 and above", not the column's "mag"
     return f"{f} {v} and above" if op == ">=" else f"{f} {v} and below" if op == "<=" else f"{f}: {v}"
 
 
@@ -235,11 +241,11 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
     """One frame: the base map, every event that has appeared by frame k (popping, rippling or settled), and the counter. 2.1.0: with
     `flash_n` an event is drawn only for its first flash_n frames, fading out (the settle trail: what stays is the heat under it); `fields`
     are more values for the counter's text ({period}). 5.20.0: `names` (names_layer) are drawn again over the dots, where there are dots."""
-    from PIL import Image, ImageChops, ImageDraw
+    from PIL import Image, ImageChops
     w, h = base.size
     events = sorted(events, key=lambda e: (e["hl"], e.get("rank", 0)))       # the sheet's order; events of one symbol stay in the order of time
     over = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
+    d = video_text.pen(over)
     pop_n, rip_n = max(1, round(POP_S * fps)), max(1, round(RIPPLE_S * fps))
     ppm_ss = ppm * SS if ppm else None                 # 5.23.0: pixels per mm of the supersampled overlay (a chart's size is in mm)
     n = hl = 0
@@ -288,10 +294,10 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
             drawn.paste(part.getchannel("A"), at_)
         top.putalpha(ImageChops.multiply(names.getchannel("A"), drawn.point(lambda v: 255 if v > 8 else 0)))
         im.alpha_composite(top)
-    if counter:
-        text = counter.format(**{"n": f"{n:,}", "hl": f"{hl:,}", "date": date_text(reached) if reached is not None else "", "period": "",
-                                 **(fields or {})})
-        dd = ImageDraw.Draw(im)
+    if counter and not (reached is None and "{date}" in counter):       # 5.29.0 (first pass 23-45): "0 of 0 by" before the first event
+        text = counted(counter, n).format(**{"n": f"{n:,}", "hl": f"{hl:,}", "date": date_text(reached) if reached is not None else "", "period": "",
+                                             **(fields or {})})
+        dd = video_text.pen(im)
         tx, ty = at or (round(w * 0.03), round(h * 0.86))       # 1.14.0: above the logo, never over it
         dd.text((tx, ty), text, font=font, fill=(*colours["ink"], 255), stroke_width=max(2, round(font.size * 0.14)), stroke_fill=(*colours["halo"], 255))
     return im.convert("RGB")
@@ -384,14 +390,14 @@ class Pieces:
         return tlm.feature_state(self.feats, self.targets, self.ids, t)
 
     def draw(self, base, t: float):
-        from PIL import Image, ImageDraw
+        from PIL import Image
         st = self.states(t)
         still = tuple(i for i, fid in enumerate(self.ids) if st[fid] == tlm.BASE)
         im = base.copy().convert("RGBA")
         if still not in self._static:                       # the pieces at rest, drawn once for each set of them
             self._static.clear()
             lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            d = ImageDraw.Draw(lay)
+            d = video_text.pen(lay)
             for i in still:
                 self._paint(d, None, i, tlm.BASE, False)
             self._static[still] = lay
@@ -399,14 +405,14 @@ class Pieces:
         moving = [i for i, fid in enumerate(self.ids) if i not in set(still) and st[self.ids[i]]["opacity"] > 0.005]
         if moving:
             lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            d = ImageDraw.Draw(lay)
+            d = video_text.pen(lay)
             for i in sorted(moving, key=lambda j: st[self.ids[j]]["lift"]):
                 if st[self.ids[i]]["lift"] > 0.01:
                     self._paint(d, None, i, st[self.ids[i]], True)
                 self._paint(d, None, i, st[self.ids[i]], False)
             im.alpha_composite(lay)
         if any(self.labels):
-            d = ImageDraw.Draw(im)
+            d = video_text.pen(im)
             ink, halo = _rgb(self.tokens["label"]), _rgb(self.tokens.get("label_halo") or self.tokens["background"])
             for i, fid in enumerate(self.ids):
                 s = st[fid]
@@ -437,8 +443,8 @@ def base_dpi(dpi: float, scale: float) -> int:
 
 
 def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand: str | None, scale: float = 1.0, also: tuple = (),
-               reveal: dict | None = None, legend_off: bool = False, highlight: str | None = None, by_period: bool = False,
-               keep_clear: list | None = None, heat_note: str | None = None):
+               reveal: dict | None = None, highlight: str | None = None, by_period: bool = False,
+               keep_clear: list | None = None, heat_note: str | None = None, smoothed: float | None = None):
     """The map without the event layer (keyed in the legend only), at the size's template and dpi. `also`: more layers keyed in the legend
     only (1.16.0: a timeline's feature layer, drawn by the overlay). -> (RGB image, report, plan, events frame or None, colour, dpi, {id: plan})."""
     gc.ledger_start_lazy("events_anim.build_base")      # 3.4.0 (F-3): a session's own script that imports this leaves a ledger line
@@ -496,14 +502,15 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
         if by_period and lid == layer:
             lay["legend"]["include"] = False               # 5.25.17 (run 24, item 72): a period video draws no dot, so the key names none
     spec["template"] = cfg["template"]
-    if heat_note:                                        # 5.25.17 (run 24, item 72): a graded read marked down a smoothed surface that never said so
+    if heat_note:
+        import video_key
+        heat_note = heat_note.replace("{smoothed}", video_key.smoothed_words(smoothed, miles=video_key.reads_miles(spec)) if smoothed else "").strip()
+                                                         # 5.25.17: a smoothed surface says that it is one
         dc_ = (spec.setdefault("elements", {}).get("disclaimer") or {})
         if dc_.get("on") is not False and not dc_.get("text"):
             spec["elements"]["disclaimer"] = {**dc_, "on": True, "text": heat_note}
     if keep_clear:                                       # 5.25.17 (run 24, item 72): no name under the counter and the captions
         spec.setdefault("elements", {})["keep_clear"] = {"rects_mm": [[round(float(v), 2) for v in q] for q in keep_clear]}
-    if legend_off:                                       # 5.6.0 (Q-07): the same map without its key, under the key set back
-        spec.setdefault("elements", {})["legend"] = {**((spec.get("elements") or {}).get("legend") or {}), "on": False}
     # 2.1.0: the dpi is a whole number of at least 72. 2.0 passed 108.0 x scale, a decimal the MapSpec refuses, and the
     # draft's 0.5 gave 54 dpi: the draft and every scale but 1.0 stopped. The base is drawn at that dpi and fitted to the frame's pixels.
     dpi = base_dpi(cfg["dpi"], scale)
@@ -512,11 +519,14 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
     work.mkdir(parents=True, exist_ok=True)
     tmp = spec_path.parent / f".{spec_path.stem}.events-base.yaml"          # beside the MapSpec, so its relative data paths still resolve
     tmp.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    from display import label_ground
+    played = label_ground.PLAYED.set(frozenset(str(ly.get("id")) for ly in spec.get("layers") or [] if (ly.get("legend") or {}).get("only")))
     try:
-        res = bm.build(str(tmp), str(work / ("base-nolegend" if legend_off else "base-clear" if keep_clear else "base")), ["png"], brand=brand or spec.get("brand"), keep=True)
+        res = bm.build(str(tmp), str(work / ("base-clear" if keep_clear else "base")), ["png"], brand=brand or spec.get("brand"), keep=True)
     except mp.PlanError as ex:
         raise EventsError(f"the map cannot be built: {str(ex).splitlines()[0]}") from None
     finally:
+        label_ground.PLAYED.reset(played)
         gc.remove_quietly(tmp)                 # 5.21.6 (run day 8, item 23): a folder that does not allow deleting no longer stops the video
     obj = res.pop("_objects")
     try:                                    # 5.25.7 (run 16, item 48.20): the plan named the base file, deleted above, and a later provenance read of it crashed
@@ -557,7 +567,7 @@ def run(spec_path, out_dir, **kw) -> dict:
 
 
 def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
-         duration: float = 30.0, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
+         duration: float | None = None, fps: float = 25.0, intro: float = 2.0, counter: str | None = "{n} events", quality: str = "final",
          brand: str | None = None, frames: int | None = None, timeline=None, poster: str | None = None, trail: str = "stay",
          periods: str | None = None, bandwidth: float | None = None, fade: float = 0.8, date_format: str | None = None,
          budget_s: float | None = None) -> dict:
@@ -591,13 +601,12 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         fps = DRAFT["fps"]
     scale = DRAFT["scale"] if quality == "draft" else 1.0
     try:
+        duration = tlm.length(timeline, duration, 30.0, by_events=bool(layer))
         tl = tlm.load(timeline, duration=duration)
     except (tlm.TimelineError, OSError) as ex:
         raise EventsError(f"timeline: {ex}") from None
     if poster:
         tl["poster"] = poster
-    if timeline is not None and tl["duration"]:
-        duration = tl["duration"]
     feats = tl["features"]
     rv_cfg = tl.get("reveal")
     if not layer and not (feats or rv_cfg or tl["story"] or tl["counters"]):
@@ -607,25 +616,30 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     also = tuple(dict.fromkeys(([feats["layer"]] if feats else []) + ([vcfg["layer"]] if vcfg else []) + ([fcfg["layer"]] if fcfg else [])))
     heat_note = None
     if trail == "settle" or periods:
-        km = f" {video_key.smoothed_words(bandwidth)}." if bandwidth else ""
+        km = " {smoothed}." if bandwidth else ""
         heat_note = f"The shading is a density surface made from the points; it is not a value for each area.{km}"
     base, report, plan, gdf, layer_colour, dpi, extra = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg,
-                                                                   highlight=highlight, by_period=bool(periods), heat_note=heat_note)
+                                                                   highlight=highlight, by_period=bool(periods), heat_note=heat_note, smoothed=bandwidth)
     n = int(frames or max(2, round(duration * fps)))
     intro_f = min(n - 2, round(intro * fps))
     win = report["map_window"]
-    small_base, small_key = None, None
-    if (tl.get("legend") or {}).get("reduce") and ((report.get("overlays") or {}).get("legend") or {}).get("rect_mm"):
-        try:
-            bare, rep_b = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, legend_off=True,
-                                        highlight=highlight, by_period=bool(periods), heat_note=heat_note)[:2]
-        except EventsError:
-            bare, rep_b = None, None
-        if bare is not None and (rep_b or {}).get("map_window", {}).get("rect_mm") == win.get("rect_mm"):
-            small_base, small_key = reduced_legend_base(base, bare, report, dpi / 25.4, tl["legend"]["scale"])
-        if small_base is None:
+
+    def key_back():
+        """The map with its key at the small size it steps back to, and that key's place (None, None when the key stays whole)."""
+        if not ((tl.get("legend") or {}).get("reduce") and ((report.get("overlays") or {}).get("legend") or {}).get("rect_mm")):
+            return None, None
+        k_ = tl["legend"]["scale"] if tl["legend"].get("asked") else key_scale(getattr(plan, "_base_svg", None), tl["legend"]["scale"])
+        if k_ > KEY_WHOLE:
+            return None, None
+        bare = without_key(plan, base.size)
+        got = reduced_legend_base(base, bare, report, dpi / 25.4, k_) if bare is not None else (None, None)
+        if got[0] is None and not any(f["id"] == "MAP-OUT-013" for f in tl["findings"]):
             tl["findings"].append({"id": "MAP-OUT-013", "severity": "INFO", "detail": None,
-                                   "message": "the legend stays whole through the video: the map without it does not line up with the map with it"})
+                                   "message": "the legend stays whole through the video: the map could not be drawn again without it"})
+        if got[0] is not None:
+            tl["legend"]["scale"] = round(k_, 3)
+        return got if got[0] is not None else (None, None)
+    small_base, small_key = key_back()
 
     def base_at(t_):
         """5.6.0 (Q-07): the map under the frame at time t_: whole key first, then the key set back (a short cross-fade between)."""
@@ -714,10 +728,12 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     findings += carried_
     made.take_ledger(checks, built_)
     mo = _motion_setup(tl, plan, extra, win, ppm, base.size, duration, findings, fps, n, report)
-    mo_small = None
-    if mo and mo.get("top") is not None and small_base is not None:
-        # 5.6.0 (Q-07): the furniture drawn over the moving layers carries the whole key; once the key steps back, the sheet without it,
-        # the small key on it
+
+    def top_back():
+        """5.6.0 (Q-07): the furniture drawn over the moving layers carries the whole key; once the key steps back, the sheet without it and
+        the small key on it."""
+        if not mo or mo.get("top") is None or small_base is None:
+            return None
         lg_r = [round(v * ppm) for v in report["overlays"]["legend"]["rect_mm"]]
         top_s = mo["top"].copy()
         # 5.25.16 (run 23, item 69): the key's edge line is drawn on its rect, half outside it: a hairline of the whole key stayed on every
@@ -725,7 +741,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         e_ = max(2, math.ceil(ppm * LEGEND_EDGE_MM))
         top_s.paste((0, 0, 0, 0), (max(0, lg_r[0] - e_), max(0, lg_r[1] - e_), min(base.size[0], lg_r[2] + e_), min(base.size[1], lg_r[3] + e_)))
         top_s.paste(small_base.crop(tuple(small_key)).convert("RGBA"), tuple(small_key[:2]))
-        mo_small = {**mo, "top": top_s}
+        return {**mo, "top": top_s}
+    mo_small = top_back()
     findings += [f for f in tl.get("findings") or [] if f not in findings]
     bottom_px = max(0, base.size[1] - round(win["rect_mm"][3] * ppm)) + round(base.size[1] * 0.02)
     font_tl = str(fl.face_ttf(style_, "title", 600))
@@ -755,7 +772,13 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             if r_["start"] is None:                      # 5.25.17 (run 24, item 72): with the counter, at the middle of the cross-fade
                 r_["start"] = p_["start"] + (heat["fade"] / 2 if i_ else 0.0)
         chart["_key_ends"] = heat_key_ends(heat, plan, win, ppm)
-        chart["_key_title"] = "Shading: reports near each place" if "report" in str(chart.get("title") or "").lower() else "Shading: density on the map"
+        noun = "Reports" if "report" in str(chart.get("title") or "").lower() else "Events"
+        ends_ = chart["_key_ends"]
+        if ends_ and " per " in ends_[1]:                # 5.29.0 (first pass 72-57): the title says what is counted and per what, the ends its numbers
+            most, unit_ = ends_[1].split(" per ", 1)
+            chart["_key_ends"], chart["_key_title"] = (ends_[0], most), f"{noun} per {unit_}"
+        else:
+            chart["_key_title"] = f"Shading: {noun.lower()} near each place"
         chart["_busy"] = ha.busy_heat(heat["grids"], base.size, heat["field"].peak)
     chart_rect = None
     frame_px = [v * ppm for v in win["rect_mm"]]
@@ -772,6 +795,13 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         heat["key"] = {"rect_px": [*heat_key_at, heat_key_at[0] + heat_key.width, heat_key_at[1] + heat_key.height], "rows": key_rows}
         avoid.append(heat["key"]["rect_px"])
         chart_avoid = chart_avoid + [heat["key"]["rect_px"]]
+    if tl["story"]:
+        # 5.29.0 (first pass 5-48, 5-p25-26): the story line lay on the county it told about, with room at the top of the map
+        tl["story_ground"] = over.ground(over.shapes(plan, win["crs"]), [win["extent"]], frame_px, base.size)
+        if counter and (events or heat):                   # ...and over the running count (23-42)
+            avoid.append([at[0] - 4, at[1] - 4, at[0] + counter_width(counter, font, events, heat, date_text) + 4, at[1] + font.size * 1.3])
+    if chart and chart.get("position", "auto") == "auto" and chart.get("_busy") is None:
+        chart["_busy"] = over.ground(over.shapes(plan, win["crs"]), [win["extent"]], frame_px, base.size)
     if tl["story"] and mo and mo.get("flow") is not None:
         tl["story_course"] = mo["flow"].boxes_px(base.size[1] * FLOW_CLEAR)
     if chart and mo and mo.get("flow") is not None:        # 5.25.16 (run 23, item 69): the profile's panel hid the section where it crossed the trench
@@ -780,11 +810,9 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         raise EventsError("a profile chart needs the timeline's flow: (it is drawn along it)")
     if (not tl.get("poster_set")) and not poster and fcfg:
         tl["poster"] = "preview"                     # 5.5.0 (MEDIUM-3): a flow video opens on the route drawn faint, not on its end state
-    if tl.get("poster") == "preview":
-        _preview_poster(base, mo, plan, fdir, tl, font_tl, report, ppm)
     if heat and heat.get("periods"):
         findings += story_period_findings(tl["story"], heat["periods"], heat["fade"])
-    if small_base is None and not mo and (tl["story"] or (counter and (events or heat))):
+    if tl["story"] or tl["counters"] or (counter and (events or heat)):
         # 5.25.17 (run 24, item 72): the counter and the captions half covered place names, whose ends showed as stray letters; the base map is
         # drawn again with no name in those boxes
         boxes = [[at[0] - 4, at[1] - 4, at[0] + counter_width(counter, font, events, heat, date_text) + 4, at[1] + font.size * 1.3]] if counter and (events or heat) else []
@@ -798,14 +826,27 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                                  top_px=round(win["rect_mm"][1] * ppm), avoid=avoid + ([probe_rect] if probe_rect else []), frame_px=frame_px)
             if pl_.get("story_box"):
                 boxes.append(pl_["story_box"])
+        if tl["counters"]:                                 # 5.29.0 (first pass 69-25): a counter's box cut "Pacific Ocean" to "Pacific Oc" all through
+            for q_ in (0.0, 0.5, 1.0):
+                _im, pl_ = tlm.paint(base, q_ * (n - 1) / fps, tl, t, font_path=font_tl, logo=None, bottom_px=bottom_px, top_px=round(win["rect_mm"][1] * ppm),
+                                     avoid=avoid + ([probe_rect] if probe_rect else []), frame_px=frame_px)
+                boxes += list((pl_.get("counter_boxes") or {}).values())
         if probe_rect:
             boxes.append(list(probe_rect))
-        clear = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, highlight=highlight, by_period=bool(periods), heat_note=heat_note,
+        clear = build_base(spec_path, layer, size, work, brand, scale, also=also, reveal=rv_cfg, highlight=highlight, by_period=bool(periods), heat_note=heat_note, smoothed=bandwidth,
                            keep_clear=[[v / ppm for v in q] for q in boxes])
         if (clear[1].get("map_window") or {}).get("extent") == win.get("extent") and clear[1]["map_window"].get("rect_mm") == win.get("rect_mm"):
             base, report = clear[0], clear[1]
             plan._base_svg = clear[2]._base_svg
             names_top = names_layer(plan, base.size) if events else None
+            if mo and mo.get("top") is not None:
+                import motion
+                mo["top"] = motion.top_layer(plan._base_svg, getattr(plan, "_base_dpi", 108), base.size, tl.get("top_layers") or ())
+            if small_base is not None:                     # ...with the key at both its sizes (a story over a map whose key steps back kept its cut names)
+                small_base, small_key = key_back()
+                mo_small = top_back()
+    if tl.get("poster") == "preview":
+        _preview_poster(base, mo, plan, fdir, tl, font_tl, report, ppm)
     # 5.22.0 (run day 8, item 23): 1,065 of 1,125 frames were lost at the shell's limit and the next run began again. The frames drawn from
     # the same map, events and options are kept and only the missing ones are drawn
     key = resume_key(base, small_base, events, {"n": n, "fps": fps, "intro_f": intro_f, "counter": counter, "highlight": highlight, "trail": trail,
@@ -944,7 +985,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
 
 def resume_key(base, small_base, events: list[dict], opts: dict, timeline=None) -> str:
     """5.22.0 (run day 8, item 23): what a run's frames are drawn from, as one hash: the map's picture (its data, style and size), the
-    events (where, when, highlighted, coloured), the options and the timeline's own text, and the plugin's version."""
+    events (where, when, highlighted, coloured), the options and the timeline's own text, and the code that draws a frame (FRAME_CODE)."""
     import hashlib
     h = hashlib.sha256()
     h.update(base.tobytes())
@@ -958,10 +999,7 @@ def resume_key(base, small_base, events: list[dict], opts: dict, timeline=None) 
     elif timeline:
         p = Path(str(timeline))
         h.update(p.read_bytes() if p.is_file() else str(timeline).encode("utf-8"))
-    try:
-        h.update((gc.plugin_root() / "VERSION").read_bytes())
-    except OSError:
-        pass
+    h.update(gc.code_state(*FRAME_CODE).encode("utf-8"))
     return h.hexdigest()[:32]
 
 
@@ -1070,6 +1108,47 @@ FRAME_TOL_PX = 2.0     # 5.7.0: a box may touch the map frame by this much
 def inside_frame(box, frame_px, tol: float = FRAME_TOL_PX) -> bool:
     """Whether a box (x0, y0, x1, y1 in pixels) lies inside the map frame of the video."""
     return (box[0] >= frame_px[0] - tol and box[1] >= frame_px[1] - tol and box[2] <= frame_px[2] + tol and box[3] <= frame_px[3] + tol)
+
+
+def without_key(plan, px: tuple[int, int]):
+    """The base map with its key taken out of the drawing and everything else where it was. 5.29.0 (first pass 23-41): the map was laid out again
+    without a key, so when the key stepped back the north arrow changed corners and the small key landed on the locator."""
+    import io
+
+    from lxml import etree
+    from PIL import Image
+
+    import animate
+    import map_export as mx
+    svg, dpi = getattr(plan, "_base_svg", None), getattr(plan, "_base_dpi", None)
+    if not svg or not dpi:
+        return None
+    root = etree.fromstring(svg.encode("utf-8"), etree.XMLParser(huge_tree=True))
+    keys = [g for g in root.iter("{http://www.w3.org/2000/svg}g") if {"gm-legend", "gm-legend-frame"} & set((g.get("class") or "").split())]
+    if not keys:
+        return None
+    for g in keys:
+        if g.getparent() is not None:
+            g.getparent().remove(g)
+    bare = etree.tostring(root, encoding="unicode")
+    im = Image.open(io.BytesIO(mx.rasterize(mx.to_pdf_bytes(bare, "base"), float(dpi), bare))).convert("RGB")
+    if abs(im.width - px[0]) > 2:
+        im = im.resize((px[0], round(im.height * px[0] / im.width)), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return animate.fit_frame(buf.getvalue(), *px, _rgb(plan.tokens["background"]))
+
+
+KEY_WHOLE = limits.get("video_key_step_min")   # a key that can step back by less than this stays at its full size
+
+
+def key_scale(svg: str | None, want: float) -> float:
+    """How far a video's key steps back: to `want` of its size, but never so far that its smallest words are smaller than text in a video may be
+    (5.29.0: the magnitudes of a year of earthquakes stood at 8 pt from the sixth second on)."""
+    from textmeasure import PT_MM
+    m = re.search(r'<g class="gm-legend[^>]*>.*?(?=<g class="gm-(?!legend)|\Z)', svg or "", re.S)
+    sizes = [float(v) for v in re.findall(r'<text[^>]* font-size="([\d.]+)"', m.group(0))] if m else []
+    return want if not sizes else min(1.0, max(want, limits.get("text_min_pt", "video") * PT_MM / min(sizes)))
 
 
 def reduced_legend_base(base, bare, report: dict, ppm: float, scale: float):
@@ -1228,7 +1307,8 @@ def heat_key_rows(heat: dict, plan, win: dict, ppm: float, layer: str) -> list[d
     """The rows of the key a density surface is drawn with when no chart panel carries it."""
     import legend as lg
     ly = next((x for x in plan.spec.get("layers") or [] if x.get("id") == layer), {"id": layer})
-    return video_key.density_rows(lg._layer_title(ly), heat["field"].key_colours(plan.tokens["land"]), heat_key_ends(heat, plan, win, ppm), heat["bandwidth_m"])
+    return video_key.density_rows(lg._layer_title(ly), heat["field"].key_colours(plan.tokens["land"]), heat_key_ends(heat, plan, win, ppm), heat["bandwidth_m"],
+                                  miles=video_key.reads_miles(plan.spec, plan))
 
 
 def heat_key_ends(heat: dict, plan, win: dict, ppm: float) -> tuple[str, str] | None:
@@ -1254,6 +1334,11 @@ def heat_key_ends(heat: dict, plan, win: dict, ppm: float) -> tuple[str, str] | 
         return "0", f"{v:,.0f} per {f'{per:,} ' if per > 1 else ''}{'km²' if metric else 'sq mi'}"
     except Exception:  # noqa: BLE001 - the words Fewer and More stay
         return None
+
+
+def counted(counter: str, n: int) -> str:
+    """The counter's words for this count: "{n} events" over one event reads "1 event"."""
+    return re.sub(r"(\{n\} )([^\W\d_]+)", lambda m: m[1] + reader_words.singular(m[2]), counter) if n == 1 else counter
 
 
 def counter_width(counter: str, font, events, heat, date_text) -> float:
@@ -1329,7 +1414,7 @@ def main(argv=None) -> int:
     ap.add_argument("--time-field")
     ap.add_argument("--highlight")
     ap.add_argument("--size", default="slide")
-    ap.add_argument("--duration", type=float, default=30.0)
+    ap.add_argument("--duration", type=float, help="seconds before the last frame is held (default: the timeline's own last moment, else 30)")
     ap.add_argument("--fps", type=float, default=25.0)
     ap.add_argument("--intro", type=float, default=2.0)
     ap.add_argument("--counter", default="{n} events")

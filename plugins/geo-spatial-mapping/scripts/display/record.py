@@ -25,6 +25,9 @@ from pathlib import Path
 from display import DISPLAY_VERSION, decisions, visibility
 from display import credits as ledger
 from display import drawn as drawn_
+from display import frame as framing
+from display import named
+from display import text
 
 FILE = "display.json"
 PAGE_KINDS = ("web", "cube", "story.page", "video.flythrough")          # what is drawn from the web page, with its hidden layers in it
@@ -84,6 +87,8 @@ def classes(plan, medium: str, drawn: dict) -> list[dict]:
             row["keyed"] = "the MapSpec asks for no rows"
         elif l.role == "context":
             row["keyed"] = "part of the ground"
+        elif str((l.symbol or {}).get("shape") or "") == "none":
+            row["keyed"] = "drawn as its names alone"
         elif getattr(l, "direct_texts", None) or getattr(l, "direct_block", None) is not None:
             row["keyed"] = "named on the map"
         out.append({k: v for k, v in row.items() if v not in (None, [], "", False)})
@@ -115,7 +120,9 @@ def of_print(plan, rendered, surface: str = "print.sheet", printed: list | None 
     note = printed if printed is not None else (rep.get("footer") or {}).get("text") or got["words"].get("gm-footer") or []
     part = _part(surface, plan, [r["id"] for r in visibility.layers(plan) if r["print"]], ledger.ledger(plan), [str(x) for x in note],
                  key if key is not None else got["words"].get("gm-legend") or [], entries=rep.get("key") or [], classes=classes(plan, "sheet", rep.get("drawn_classes") or {}),
-                 swatches=drawn_.compare(got))
+                 swatches=drawn_.compare(got), frame=framing.of_print(plan, rep), names=named.of_sheet(plan, rep, got.get("names") or []), placed=named.elements(plan, rep),
+                 title={"asked": list(text.titles(plan.spec or {})), "drawn": got["words"].get("gm-title") or []} if got["words"].get("gm-title") else {},
+                 numbers=text.of_plan(plan))
     bad = torn(plan)
     return {**part, "torn": bad} if bad else part
 
@@ -139,7 +146,7 @@ def of_sheet(plans: list, svg: str, rendered: list) -> dict:
             "ground": parts[0].get("ground") or {}, "swatches": drawn_.compare(got)}
 
 
-def of_page(plan, defs: list[dict], rows: list, blocks: list) -> dict:
+def of_page(plan, defs: list[dict], rows: list, blocks: list, box=None, names: list | None = None) -> dict:
     """The page's part. What it prints is read where a reader reads it, in the opened page (lints/web_layout_check.py)."""
     from display import key as mapkey
     from display import symbols
@@ -148,16 +155,25 @@ def of_page(plan, defs: list[dict], rows: list, blocks: list) -> dict:
             for l in plan.layers if str(l.id) in {str(d["id"]) for d in defs} and l.role not in ("context", "contour", "labels")}
     zooms = {str(d["id"]) for d in defs if d.get("zoomRange")}
     entries = [{**r, **({"zoom": "said" if b.get("zoomed") else "not said"} if r["layer"] in zooms else {})} for b in blocks for r in mapkey.rows([b])]
-    return _part("web", plan, on, ledger.fold(rows), [], [], entries=entries, classes=classes(plan, "page", held))
+    return _part("web", plan, on, ledger.fold(rows), [], [], entries=entries, classes=classes(plan, "page", held),
+                 frame=framing.of_page(plan, box) if box else {}, names=named.of_page(plan, names) if names else {},
+                 title={"asked": list(text.titles(plan.spec or {}))}, numbers=text.of_plan(plan))
 
 
 def pictures(kind: str, parts) -> dict:
     """{surface: part} of a deliverable made of pictures of maps: `kind` for one, `kind.1`, `kind.2` ... for several. Two pictures that show the
     same layers, key and credits (the frames of a time-lapse) are one."""
     out: list[dict] = []
+
+    def look(p: dict) -> dict:                             # a stop of a tour is the same map in another window; the pages of a time atlas share one
+        fr = p.get("frame") or {}
+        return {**p, "years": None, "surface": None, "frame": fr.get("drawn") if fr.get("shared") else None, "names": None, "placed": None, "title": None, "numbers": None}
     for p in (p for p in parts if p):
-        if not any({**q, "years": None, "surface": None} == {**p, "years": None, "surface": None} for q in out):
+        same = next((i for i, q in enumerate(out) if look(q) == look(p)), None)
+        if same is None:
             out.append(p)
+        elif p.get("names") or p.get("placed"):
+            out[same] = {**out[same], **{k: named.merge(out[same].get(k), p.get(k)) for k in ("names", "placed") if p.get(k)}}
     names = [kind] if len(out) == 1 else [f"{kind}.{n}" for n in range(1, len(out) + 1)]
     return {s: {**p, "surface": s} for s, p in zip(names, out)}
 

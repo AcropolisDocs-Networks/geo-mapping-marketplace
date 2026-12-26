@@ -232,8 +232,9 @@ class Bounds:
         """The ground that a rectangle x0, y0, x1, y1 on a sheet in `crs` shows: its curved edges, the pole it holds and the 180th meridian it
         crosses are all counted, which the four corners alone miss. None when no part of it shows the Earth."""
         x0, y0, x1, y1 = (float(v) for v in window)
-        if is_degrees(crs):
-            return cls(x0, y0, x1, y1)
+        if is_degrees(crs):                                       # a sheet in degrees may show more than the Earth: a net of the globe's faces does
+            s, n = max(y0, -90.0), min(y1, 90.0)
+            return None if s > n else cls(x0, s, x1, n)
         if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
             raise GeomError(f"the sheet's window has an edge that is not a number ({x0:g}, {y0:g}, {x1:g}, {y1:g})")
         import shapely
@@ -627,13 +628,15 @@ def _disc(lon0: float, lat0: float, reach: float):
     clon, clat, r = (lon0 + 180.0, -lat0, 180.0 - reach) if far else (lon0, lat0, reach)
     if abs(abs(clat) + r - 90.0) < 0.1:                           # a circle that only touches a pole has no telling side of it
         r -= 0.2 if r > 1.0 else 0.2 * r
-    a = np.radians(np.linspace(0.0, 360.0, 361)[:-1])
+    a = np.radians(np.linspace(0.0, 360.0, 361))                  # the last point is the first: round a pole the ring must come full circle
     p1, d = math.radians(clat), math.radians(r)
     lat = np.arcsin(np.clip(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * np.cos(a), -1.0, 1.0))
     lon = clon + np.degrees(np.arctan2(np.sin(a) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * np.sin(lat)))
     ring = np.c_[lon, np.degrees(lat)]
     if abs(clat) + r >= 90.0:                                     # it holds a pole
-        cap = _closed_on_pole(np.c_[np.degrees(np.unwrap(np.radians(lon))), ring[:, 1]], 1 if clat > 0 else -1)
+        round_ = np.degrees(np.unwrap(np.radians(lon)))
+        round_[-1], ring[-1, 1] = round_[0] + math.copysign(360.0, round_[-1] - round_[0]), ring[0, 1]
+        cap = _closed_on_pole(np.c_[round_, ring[:, 1]], 1 if clat > 0 else -1)
     else:
         cap = shapely.Polygon(ring)
     cap = shapely.union_all(_folded([cap], lon0))
@@ -656,6 +659,22 @@ def _domain(p: Projection):
     if p.proj == "lcc":
         return shapely.box(w, -CONE_REACH, e, CONE_REACH)
     return None
+
+
+def world_edge(crs):
+    """The edge of the world as a projection of the whole globe draws it, on its sheet: the two sides of its cut and its poles. None for a projection
+    that has no edge of its own (a cone, a zone, a view from above, Web Mercator)."""
+    import numpy as np
+    import shapely
+    p = projection(crs)
+    if p.kind != "world" or _domain(p) is not None:
+        return None
+    w, e = p.lon0 - 180.0 + EDGE_DEG, p.lon0 + 180.0 - EDGE_DEG
+    lat = np.linspace(-90.0, 90.0, 361)
+    ring = np.r_[np.c_[np.full(361, w), lat], np.c_[np.linspace(w, e, 361), np.full(361, 90.0)], np.c_[np.full(361, e), lat[::-1]], np.c_[np.linspace(e, w, 361), np.full(361, -90.0)]]
+    x, y = transformer("EPSG:4326", crs).transform(wrap_lon(ring[:, 0]), ring[:, 1])
+    ok = np.isfinite(x) & np.isfinite(y)
+    return shapely.make_valid(shapely.Polygon(np.c_[x[ok], y[ok]])) if ok.sum() > 3 else None
 
 
 # --------------------------------------------------------------------------------------------------------------------------------- one ring, one area
@@ -686,7 +705,7 @@ def _unroll(xy, sheet: str | None = None, hole: bool = False):
     edge = jump & (np.abs(np.abs(xy[1:, 0]) - 180.0) < EDGE_DEG) & (np.abs(np.abs(xy[:-1, 0]) - 180.0) < EDGE_DEG)
     lon = xy[0, 0] + np.concatenate([[0.0], np.cumsum(d - np.where(jump, np.round(d / 360.0) * 360.0, 0.0))])
     net = lon[-1] - lon[0]
-    if not sheet and edge[jump].all() and _written_flat(xy, lon, net, np.flatnonzero(jump)):
+    if not sheet and (edge[jump].all() or _cut_on_both_sides(xy)) and _written_flat(xy, lon, net, np.flatnonzero(jump)):
         return xy, 0, False
     if not sheet and len(xy) == 5 and np.array_equal(xy[0], xy[4]) and len(set(xy[:, 0])) == 2 and len(set(xy[:, 1])) == 2 and (d == 0).any():
         return xy, 0, False                                       # and so is a plain rectangle, as Bounds reads it
@@ -699,6 +718,12 @@ def _turn(xy) -> float:
     import numpy as np
     x, y = xy[:, 0] - xy[0, 0], xy[:, 1] - xy[0, 1]
     return float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
+
+
+def _cut_on_both_sides(xy) -> bool:
+    """Whether a ring runs along 180 degrees and along -180: it was cut there, so a step longer than half the world is a long side and crosses nothing."""
+    a, z = xy[:-1], xy[1:]
+    return all(bool(((abs(a[:, 0] - v) < EDGE_DEG) & (abs(z[:, 0] - v) < EDGE_DEG) & (a[:, 1] != z[:, 1])).any()) for v in (-180.0, 180.0))
 
 
 def _written_flat(xy, lon, net: float, jumps) -> bool:
@@ -759,6 +784,13 @@ def land_of(ground, crs=None):
     arr = np.concatenate([np.asarray((project(g, crs) if crs is not None else g).geometry.values, dtype=object) for g in got]) if got else np.array([], dtype=object)
     arr = arr[~(shapely.is_missing(arr) | shapely.is_empty(arr))]
     return shapely.union_all(valid(arr)) if len(arr) else None
+
+
+def widened(shape, by: float):
+    """A shape grown by `by` on every side. Each piece is grown alone, then they are joined: grown as one, the rings round thousands of buildings or islets
+    that cross each other took gigabytes."""
+    import shapely
+    return shapely.union_all(shapely.buffer(shapely.get_parts(shape), by, quad_segs=16))
 
 
 def of_dim(shape, dim: int):
@@ -855,18 +887,23 @@ def _joined_at(pieces: list, seams: list, dim: int) -> list:
 
 
 def _snapped(arr):
-    """Longitudes and latitudes a hair off the edge of the world (180.0000001, 90.0002) put on it. The same array when there is none."""
+    """Longitudes and latitudes a hair off the edge of the world (180.0000001, 90.0002) put on it, and the straight side of a shape cut a few metres short
+    of it (Natural Earth's Southern Ocean ends at 179.999897). The same array when there is none."""
     import numpy as np
     import shapely
     b = shapely.bounds(arr)
     with np.errstate(invalid="ignore"):
-        near = ((np.abs(np.abs(b[:, [0, 2]]) - 180.0) < EDGE_DEG) & (np.abs(b[:, [0, 2]]) != 180.0)).any(axis=1) | (np.abs(b[:, [1, 3]]) > 90.0).any(axis=1)
+        off = np.abs(np.abs(b[:, [0, 2]]) - 180.0)
+        near = ((off < EDGE_DEG) & (off > 0)).any(axis=1) | (np.abs(b[:, [1, 3]]) > 90.0).any(axis=1)
+        near |= (off < SEAM_SLACK_DEG).all(axis=1) & (off > 0).any(axis=1) & (b[:, 2] - b[:, 0] > 180.0)
     if not near.any():
         return arr
 
     def fix(a):
         a = a.copy()
-        side = np.abs(np.abs(a[:, 0]) - 180.0) < EDGE_DEG
+        off = np.abs(np.abs(a[:, 0]) - 180.0)
+        side, cut = off < EDGE_DEG, (off[1:] < SEAM_SLACK_DEG) & (a[1:, 0] == a[:-1, 0]) & (np.abs(np.diff(a[:, 1])) > SEAM_SLACK_DEG)
+        side |= np.isin(a[:, 0], a[1:][cut, 0])
         a[side, 0] = np.copysign(180.0, a[side, 0])
         a[:, 1] = np.clip(a[:, 1], -90.0, 90.0)
         return a
@@ -1189,8 +1226,11 @@ def _met(lines) -> list:
     import numpy as np
     import shapely
     runs = [shapely.get_coordinates(ln).copy() for ln in shapely.get_parts(lines)]
+    if not runs:
+        return []
     ends = np.array([r[k] for r in runs for k in (0, -1)])
-    first = np.argmax(np.hypot(ends[:, None, 0] - ends[None, :, 0], ends[:, None, 1] - ends[None, :, 1]) < MEET, axis=1)
+    spots, first = shapely.points(ends), np.arange(len(ends))                # a table of every end against every other took 3 GB for the coasts of the world
+    np.minimum.at(first, *shapely.STRtree(spots).query(spots, predicate="dwithin", distance=MEET))
     for i, r in enumerate(runs):
         r[0], r[-1] = ends[first[2 * i]], ends[first[2 * i + 1]]
     return [r for r in runs if len(r) > 1 and np.ptp(r, axis=0).max() > 0]
@@ -1444,6 +1484,22 @@ def areas_km2(layer):
     elif not _near(arr, src, "EPSG:6933"):
         arr, src = _to_degrees(arr, src, True), "EPSG:4326"
     return np.nan_to_num(shapely.area(_finite(_moved(arr, src, "EPSG:6933")))) / 1e6
+
+
+def inside_points(layer):
+    """One point inside each shape, in its largest part by ground area: the point that stands for a realm of a mainland and islands is on the mainland.
+    A line or a point is as shapely places it. A GeoSeries with the layer's own index and projection."""
+    import geopandas as gpd
+    import shapely
+    s, arr = _shapes(layer)
+    whole = arr.copy()
+    many = [i for i, g in enumerate(arr) if g is not None and g.geom_type in ("MultiPolygon", "GeometryCollection") and len(g.geoms) > 1]
+    for i in many:
+        parts = [q for q in shapely.get_parts(arr[i]) if q.geom_type == "Polygon" and not q.is_empty]
+        if parts:
+            size = areas_km2(gpd.GeoSeries(parts, crs=s.crs)) if s.crs is not None else shapely.area(parts)
+            whole[i] = parts[int(size.argmax())]
+    return gpd.GeoSeries(shapely.point_on_surface(whole), index=layer.index, crs=s.crs)
 
 
 def clamp_lat(lat, limit: float = MERCATOR_LAT):

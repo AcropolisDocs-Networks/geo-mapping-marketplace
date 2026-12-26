@@ -44,6 +44,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
+from display import frame as framing  # noqa: E402
 
 VECTOR_KINDS = {"point": "point", "points": "point", "multipoint": "point", "line": "line", "lines": "line", "polyline": "line", "linestring": "line",
                 "multilinestring": "line", "polygon": "polygon", "polygons": "polygon", "multipolygon": "polygon"}
@@ -240,7 +241,7 @@ def _window(spec: dict, tpl: dict | None, layer: dict, loaded: dict, base: Path)
     import map_plan as mp
     src = layer.get("source") or {}
     ext = spec.get("extent") or {}
-    pad = float(ext.get("padding_pct", 5))
+    pad = framing.padding(spec)
     if src.get("bbox"):
         b = [float(v) for v in src["bbox"]]
         if len(b) != 4 or not (b[0] < b[2] and b[1] < b[3]):

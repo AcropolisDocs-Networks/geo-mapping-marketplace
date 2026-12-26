@@ -108,27 +108,51 @@ def _cells_frame(h3, table, res: int):
     return gpd.GeoDataFrame(data, geometry=polys, crs=WGS84)
 
 
-def _cell_points(out, pts, cells: list):
-    """Each cell's row at one of its own features: the one nearest their mean position."""
+def _nearest_own(d, by: list[str]):
+    """Of each group's features, the row of the one nearest their mean position."""
+    import numpy as np
+    m = d.groupby(by)[["x", "y"]].transform("mean")
+    k = np.cos(np.radians(d["y"]))
+    far = ((d["x"] - m["x"]) * k) ** 2 + (d["y"] - m["y"]) ** 2
+    return d.loc[far.groupby([d[c] for c in by]).idxmin()]
+
+
+def _cell_points(out, pts, cells: list, res: int):
+    """Each cell's row at one of its own features, where most of them are: the middle of the fullest of the seven cells one step finer. The middle of
+    all of them lies near the hexagon's own middle, so the circles stood in rows and read as a grid laid over the map (5.29.0, first pass 5-p25-36).
+    The fuller cells choose first, and one whose fullest part lies closer to a circle already placed than a cell's edge takes its next (at the rim
+    of the data, where a cell has no other part, the farthest)."""
+    import geopandas as gpd
     import numpy as np
     import pandas as pd
+    h3 = _h3()
     d = pd.DataFrame({"h3": cells, "x": pts.x.to_numpy(), "y": pts.y.to_numpy()})
-    m = d.groupby("h3")[["x", "y"]].transform("mean")
-    k = np.cos(np.radians(d["y"]))
-    d["d"] = ((d["x"] - m["x"]) * k) ** 2 + (d["y"] - m["y"]) ** 2
-    at = d.loc[d.groupby("h3")["d"].idxmin()].set_index("h3")
-    ids = out["h3"] if "h3" in out.columns else out.index
+    middle = _nearest_own(d, ["h3"]).set_index("h3")
+    ids = list(out["h3"] if "h3" in out.columns else out.index)
+    at = {c: (middle.at[c, "x"], middle.at[c, "y"]) for c in ids}
+    if res + 1 < len(EDGE_KM):
+        d["part"] = [h3.latlng_to_cell(float(y), float(x), res + 1) for x, y in zip(d["x"], d["y"], strict=True)]
+        parts = _nearest_own(d, ["h3", "part"]).set_index(["h3", "part"]).assign(n=d.groupby(["h3", "part"]).size())
+        kept = np.empty((0, 2))
+
+        def clear(q) -> float:
+            """km from the nearest circle already placed."""
+            return float(np.min(np.hypot((kept[:, 0] - q[0]) * np.cos(np.radians(q[1])), kept[:, 1] - q[1]), initial=math.inf)) * 111.32
+        for c in sorted(ids, key=d.groupby("h3").size().get, reverse=True):
+            spots = [*parts.loc[c].sort_values("n", ascending=False)[["x", "y"]].to_numpy(), at[c]]
+            at[c] = next((q for q in spots if clear(q) >= EDGE_KM[res]), None)
+            at[c] = max(spots, key=clear) if at[c] is None else at[c]
+            kept = np.vstack([kept, at[c]])
     out = out.copy()
-    import geopandas as gpd
-    out[out.geometry.name] = gpd.points_from_xy(at.loc[ids, "x"], at.loc[ids, "y"], crs=out.crs)
+    out[out.geometry.name] = gpd.points_from_xy([at[c][0] for c in ids], [at[c][1] for c in ids], crs=out.crs)
     return out
 
 
 def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str = "count", min_count: int = 1, shape: str = "cells"):
     """Points (or the representative point of other geometry) into H3 cells. -> (cells, notes, provenance).
 
-    shape: "cells" (hexagons) or "points": one point a cell, for circles sized by the count, standing at the feature nearest the middle of the
-    cell's own features. A hexagon's centre can lie outside the area the features are in (circles in Ohio for locations all in West Virginia)."""
+    shape: "cells" (hexagons) or "points": one point a cell, for circles sized by the count, standing at one of the cell's own features,
+    where most of them are. A hexagon's centre can lie outside the area the features are in (circles in Ohio for locations all in West Virginia)."""
     import pandas as pd
     h3 = _h3()
     agg = (agg or "count").lower()
@@ -162,7 +186,7 @@ def aggregate(gdf, resolution="auto", value_field: str | None = None, agg: str =
     table = table[table["count"] >= int(min_count)]
     out = _cells_frame(h3, table, res)
     if shape == "points":
-        out = _cell_points(out, pts[ok], cells)
+        out = _cell_points(out, pts[ok], cells, res)
     elif shape != "cells":
         raise HexbinError("shape is cells or points")
     edge = EDGE_KM[res]

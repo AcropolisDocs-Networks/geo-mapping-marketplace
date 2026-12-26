@@ -980,6 +980,15 @@ def _points_of(other, name: str, crs):
     return o, None
 
 
+def _uncounted(n: int, outside: int, families: set) -> dict:
+    """The sentence a map of counts carries when some of what was counted has no place in its areas (5.29.0, first pass 72-49: 15 of 2,434 reports
+    were in no county, and only a build finding knew). Not where most lie outside: those areas are a part cut from a larger file."""
+    if not outside or outside * 2 > n:
+        return {}
+    what = {frozenset({"Point"}): "points", frozenset({"LineString"}): "lines", frozenset({"Polygon"}): "areas counted"}.get(frozenset(families), "features")
+    return {"method_note": f"{outside:,} of the {n:,} {what} {'falls' if outside == 1 else 'fall'} in none of the areas and {'is' if outside == 1 else 'are'} not counted"}
+
+
 def op_count_in(gdf, p: dict, ctx: Ctx) -> OpResult:
     """count_in {layer, field, engine}: how many features of another layer fall inside each feature"""
     import numpy as np
@@ -1005,7 +1014,8 @@ def op_count_in(gdf, p: dict, ctx: Ctx) -> OpResult:
     if twice > 0:
         note += f" {twice:,} feature(s) of '{name}' were counted in more than one feature."
     findings = ops_lint.lint_join_unmatched(len(o), outside, "count_in", "within")
-    return OpResult(out, [note], findings, _prov("count_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, engine=dec))
+    return OpResult(out, [note], findings, _prov("count_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, engine=dec,
+                                                 **_uncounted(len(o), outside, _families(other))))
 
 
 def op_sum_in(gdf, p: dict, ctx: Ctx) -> OpResult:
@@ -1030,7 +1040,10 @@ def op_sum_in(gdf, p: dict, ctx: Ctx) -> OpResult:
     out = gdf.copy()
     out[fld] = sums.reindex(range(len(gdf))).fillna(0.0).values
     note = f"`{fld}`: the sum of `{val}` over the features of '{name}' inside each feature" + (f"; {extra}" if extra else "") + "."
-    return OpResult(out, [note], [], _prov("sum_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, value=val, engine=dec))
+    outside = len(o) - len(set(r.tolist()))
+    return OpResult(out, [note], ops_lint.lint_join_unmatched(len(o), outside, "sum_in", "within"),
+                    _prov("sum_in", p, len(gdf), len(out), None, other_layer=name, other_rows=len(other), field=fld, value=val, engine=dec,
+                          **_uncounted(len(o), outside, _families(other))))
 
 
 def _areal_interpolate(gdf, other, val: str, mode: str, crs: str):
@@ -3023,6 +3036,29 @@ def _valid_first(gdf, op: str, what: str):
     return out, [{**f, "message": f"{op}: {what}: {f['message']} first"} for f in fs]
 
 
+def _invalid(gdf):
+    """Which rows hold invalid geometry (a mask; empty for a table)."""
+    import shapely
+    if gdf is None or not len(gdf) or not hasattr(gdf, "geometry"):
+        return np.zeros(0, dtype=bool)
+    gv = np.asarray(gdf.geometry.values, dtype=object)
+    return ~shapely.is_valid(gv) & ~shapely.is_missing(gv)
+
+
+def sound(gdf):
+    """(the layer with its invalid geometry repaired, how many): for a result, which was valid before the step that made it."""
+    bad = _invalid(gdf)
+    if not bad.any():
+        return gdf, 0
+    import shapely
+    fams = _families(gdf)
+    out = gdf.copy()
+    geoms = np.asarray(out.geometry.values, dtype=object)
+    geoms[bad] = shapely.make_valid(geoms[bad])
+    out[_geom_col(out)] = geoms
+    return _reduce_collections(out, next(iter(fams)) if len(fams) == 1 else None)[0], int(bad.sum())
+
+
 def fixed_ids(ops: list) -> set:
     return {FIXES[str(o.get("op")).lower()] for o in (ops or []) if isinstance(o, dict) and str(o.get("op")).lower() in FIXES}
 
@@ -3059,18 +3095,13 @@ def run_op(gdf, spec: dict, ctx: Ctx) -> OpResult:
         g2[_geom_col(g2)] = shapely.make_valid(gdf.geometry.values)
         r = fn(g2, p, ctx)
         pre.append({"id": "MAP-DATA-002", "severity": "INFO", "message": f"{name}: GEOS refused the geometry ({str(ex)[:80]}); the op ran again on repaired geometry"})
-    if name in TOPO_OPS and r.gdf is not None and len(r.gdf) and hasattr(r.gdf, "geometry"):
+    if name in TOPO_OPS or not _invalid(gdf).any():
         # 5.25.7 (run 16, item 48.11): an overlay's result can be invalid (a difference of 394k-vertex isochrones); it is repaired before it is
-        # written, so the next op or the map's projection does not meet it
-        import shapely
-        gv = np.asarray(r.gdf.geometry.values, dtype=object)
-        bad = np.array([g is not None and not g.is_valid for g in gv])
-        if bad.any():
-            fam = next(iter(_families(r.gdf)), None) if len(_families(r.gdf)) == 1 else None
-            r.gdf = r.gdf.copy()
-            r.gdf.loc[bad, _geom_col(r.gdf)] = shapely.make_valid(gv[bad])
-            r.gdf, _n = _reduce_collections(r.gdf, fam)
-            r.notes = list(r.notes) + [f"{int(bad.sum())} result geometr{'y was' if bad.sum() == 1 else 'ies were'} invalid and repaired (make_valid)"]
+        # written, so the next op or the map's projection does not meet it. 5.29.0 (first pass 55-63): of every op, not only the overlays
+        # (simplify made 61 of 293 areas cross themselves and said nothing). An op given invalid geometry hands it back as it came.
+        r.gdf, n = sound(r.gdf)
+        if n:
+            r.notes = list(r.notes) + [f"{n} result geometr{'y was' if n == 1 else 'ies were'} invalid and repaired (make_valid)"]
     if pre:
         r.findings = pre + list(r.findings)
     r.provenance.setdefault("op", name)

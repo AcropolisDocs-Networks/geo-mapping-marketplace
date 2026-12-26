@@ -271,7 +271,8 @@ def join(gdf, table, left: str, right: str, *, columns: list[str] | None = None,
     unmatched_rows = sorted(tkeys - bset)
     no_row = [k for k in lk if k not in tkeys]
     if unmatched_rows:
-        fs.append(finding("MAP-JOIN-003", "WARN", f"{len(unmatched_rows)} row(s) of {table_name} matched no boundary feature (for example {', '.join(unmatched_rows[:SHOW])}); they are not on the map", unmatched_rows[:50]))
+        # every area found its row: the rows left over are of places the map does not show (the whole country's table for one state)
+        fs.append(finding("MAP-JOIN-003", "WARN" if no_row else "INFO", f"{len(unmatched_rows)} row(s) of {table_name} matched no boundary feature (for example {', '.join(unmatched_rows[:SHOW])}); they are not on the map", unmatched_rows[:50]))
     if no_row:
         fs.append(finding("MAP-JOIN-004", "WARN", f"{len(no_row)} of {len(lk)} boundary feature(s) have no row in {table_name}; they are drawn as No data", len(no_row)))
     merged = merged.drop(columns=["__key"])

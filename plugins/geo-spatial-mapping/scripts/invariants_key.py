@@ -61,8 +61,8 @@ def key(part: dict) -> list[dict]:
             out.append(finding("MAP-INV-102", f"{on}: layer '{lid}' is drawn and no entry of the key or name on the map says what it is", {"layer": lid}))
             continue
         said = {e["class"] for e in mine if e.get("class") is not None}
-        if not said or any(e.get("covers") for e in mine):
-            continue                                        # one entry for the whole layer, or one that stands for the rest of its classes
+        if not said or any(e.get("covers") or e.get("kind") == "bivariate" for e in mine):
+            continue                                        # one entry for the whole layer, one that stands for the rest of its classes, or a grid of two measures
         for i in c["drawn"]:
             if i is not None and i not in said:
                 name = "No data" if i == -1 else (c.get("labels") or [])[i] if i < len(c.get("labels") or []) else i
@@ -202,7 +202,7 @@ def page(part: dict) -> list[dict]:
         state = s.get("state") or {}
         small = [k for k in state.get("key") or [] if k["where"] == "small key"]
         shown = {k["layer"] for k in small}
-        due = [lid for lid in _entries(part) if lid in (state.get("layers") or [])]
+        due = [lid for lid in _entries(part) if lid in (state.get("layers") or []) and lid not in (state.get("waiting") or [])]        # one its zooms hold back is not on the map yet
         if small:                                           # it counts the rows it has no room for; a layer it does not name is lost
             out += [finding("MAP-INV-104", f"page, {s.get('size')}: the small key leaves out layer '{lid}' and does not say so", {"layer": lid}) for lid in due if lid not in shown]
     return out

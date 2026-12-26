@@ -162,6 +162,69 @@ def judge(m: dict, *, size: str, state: str, touch: bool) -> list[dict]:
     return fs
 
 
+# 5.29.0 (MAP-INV-701): the ground alone, as the page draws it at one zoom, against the page's own outlines: [[x, y, "land" colour asked for]] on a grid
+# of points that stand clear of every coast. A shape can be drawn inside out at one zoom only; nothing but the drawn picture shows it.
+JS_GROUND = """() => {
+  const m = window.gmapMap; if (!m || !m.getStyle) return null;
+  const st = m.getStyle(), z = m.getZoom(), W = m.getCanvas().clientWidth, H = m.getCanvas().clientHeight, fills = [];
+  let bg = null;
+  for (const l of st.layers) {
+    const keep = (l.metadata || {})['gm:role'] === 'bundled' && (l.type === 'fill' || l.type === 'background');
+    const vis = (l.layout || {}).visibility !== 'none' && z >= (l.minzoom || 0) && z < (l.maxzoom || 25);
+    if (!keep) { m.setLayoutProperty(l.id, 'visibility', 'none'); continue; }
+    if (l.type === 'background') { bg = l.paint['background-color']; continue; }
+    if (!vis) continue;
+    const d = (st.sources[l.source] || {}).data, c = (l.paint || {})['fill-color'], o = (l.paint || {})['fill-opacity'];
+    if (typeof c !== 'string' || !d || !d.features || (o != null && o !== 1)) return null;
+    const polys = [];
+    for (const f of d.features) { const g = f.geometry || {}; for (const p of g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const q of p[0]) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+      polys.push([x0, y0, x1, y1, p]); } }
+    fills.push([c, polys]);
+  }
+  if (!fills.length) return null;
+  const inside = (x, y, rings) => { let odd = false; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const a = r[i], b = r[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd; } return odd; };
+  const at = (px, py) => { const q = m.unproject([px, py]), s = m.project(q); let c = bg;
+    if (Math.abs(s.x - px) + Math.abs(s.y - py) > 2) return null;                      // beside the globe, or over the horizon, there is no ground
+    for (const [col, polys] of fills) for (const p of polys)
+    if (q.lng >= p[0] && q.lng <= p[2] && q.lat >= p[1] && q.lat <= p[3] && inside(q.lng, q.lat, p[4])) { c = col; break; } return c; };
+  const out = [], G = 6;
+  for (let i = 1; i < 16; i++) for (let j = 1; j < 10; j++) { const x = Math.round(W * i / 16), y = Math.round(H * j / 10), c = at(x, y);
+    if (c !== null && [[G, 0], [-G, 0], [0, G], [0, -G]].every(d => at(x + d[0], y + d[1]) === c)) out.push([x, y, c]); }
+  const r = m.getCanvas().getBoundingClientRect();
+  return { zoom: z, at: out, left: r.left, top: r.top };
+}"""
+IDLE = ("(cap) => new Promise(res => { const P = window.gmapPage; if (!P || !P.idle) return res(false); const t = setTimeout(() => res(false), cap);"
+        " try { P.idle(() => { clearTimeout(t); res(true); }); } catch (e) { clearTimeout(t); res(false); } })")
+
+
+def ground_drawn(pg, cap_ms: int = 8000) -> list[dict]:
+    """[{zoom, of, wrong: [[x, y]]}] at the opening view and two closer zooms: where the ground is not the colour its own outlines say. The page is spent
+    after it (its other layers are off)."""
+    import io
+
+    from PIL import Image, ImageColor
+    out = []
+    pg.add_style_tag(content="body *{visibility:hidden!important}canvas.maplibregl-canvas{visibility:visible!important}")      # a picture of the ground, not of a caption over it
+    for step in (0, 2, 2):
+        if step:
+            pg.evaluate(f"window.gmapMap && window.gmapMap.jumpTo && window.gmapMap.jumpTo({{zoom: window.gmapMap.getZoom() + {step}}})")
+            pg.evaluate(IDLE, cap_ms)
+        got = pg.evaluate(JS_GROUND)
+        if not got:
+            break
+        pg.evaluate(IDLE, cap_ms)
+        pic = Image.open(io.BytesIO(pg.locator("canvas.maplibregl-canvas").screenshot())).convert("RGB")
+        wrong = [[x, y] for x, y, c in got["at"] if x < pic.width and y < pic.height and max(abs(a - b) for a, b in zip(pic.getpixel((x, y)), ImageColor.getrgb(c)[:3], strict=True)) > GROUND_OFF]
+        out.append({"zoom": round(got["zoom"] + 1, 1), "of": len(got["at"]), "wrong": wrong})
+    return out
+
+
+GROUND_OFF = int(limits.get("page_ground_off_max"))   # how far a pixel of the ground may be from its colour, of 255
+
+
 def available() -> str | None:
     try:
         import playwright  # noqa: F401
@@ -225,9 +288,7 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                     break
                 pg.wait_for_timeout(800)
                 try:                                     # 5.25.10 (run day 18, issue 54-16): the map drawn whole before it is photographed
-                    pg.evaluate("(cap) => new Promise(res => { const P = window.gmapPage; if (!P || !P.idle) return res(false);"
-                                " const t = setTimeout(() => res(false), cap); try { P.idle(() => { clearTimeout(t); res(true); }); }"
-                                " catch (e) { clearTimeout(t); res(false); } })", min(int(timeout_ms), 15000))
+                    pg.evaluate(IDLE, min(int(timeout_ms), 15000))
                 except Exception:  # noqa: BLE001 - measured as it stands
                     pass
                 try:                                     # 5.27.0: the page's own account of what it shows, at its opening view (invariants.py)
@@ -270,6 +331,11 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
                         pg.keyboard.press("[")
                         pg.wait_for_timeout(600)
                         snap("panel collapsed")
+                    try:                                 # what a click answers, and the ground at closer zooms (MAP-INV-701, 702)
+                        rep["popups"] = pg.evaluate("window.__gmap && window.__gmap.answers ? window.__gmap.answers() : []")
+                        rep["ground"] = ground_drawn(pg)
+                    except Exception:  # noqa: BLE001 - not measured
+                        pass
                 if errs:
                     add([finding("MAP-WEB-051", "WARN", f"the page's script raised an error in a browser: {errs[0]}")])
                 rep["sizes"].append({"size": size, "width": w, "height": h, "states": states})

@@ -144,6 +144,19 @@ def _answers_from(l) -> bool:
     return any(str(o.get("op") or "").split(":")[-1] in ANSWER_OPS for o in ops)
 
 
+OVERLAY_OPS = ("intersect", "intersection", "union", "difference", "symmetric_difference", "overlap")
+TOGETHER = {"both", "either", "neither", "all", "any", "shared", "overlap"}
+
+
+def _made_of(l, hit: set) -> bool:
+    """5.29.0 (first pass 48-43): the layer that holds what the named layers have together (within reach of both services) is one of the things
+    compared, so it is as strong as they are: made from one of them by an overlay, or titled for two of them together."""
+    ops = [o for src in (getattr(l, "provenance", None) or {}, getattr(l, "spec", None) or {}) for o in (src.get("ops") or []) if isinstance(o, dict)]
+    over = any(str(o.get("op") or "").split(":")[-1] in OVERLAY_OPS and {str(o.get("other_layer") or ""), str(o.get("layer") or "")} & hit for o in ops)
+    title = {w.lower() for w in re.findall(r"[A-Za-z]+", str((getattr(l, "spec", None) or {}).get("title") or getattr(l, "title", "") or ""))}
+    return over or (len(hit) >= 2 and bool(title & TOGETHER))
+
+
 def least_strength(plan, l) -> float:
     """The strength from which the lines of a layer, or the edges of one drawn in outline, are told from the land; 0 for one drawn in areas or points."""
     if not (l.kind == "line" or (l.kind == "polygon" and getattr(l, "outline", False))):
@@ -177,7 +190,7 @@ def assign(plan) -> dict:
                 why = "no layer is named in the message"
             else:
                 for l in autos:
-                    tiers[l.id] = "primary" if l.id in hit or _answers_from(l) else "supporting"
+                    tiers[l.id] = "primary" if l.id in hit or _answers_from(l) or _made_of(l, hit) else "supporting"
                 why = "the layers the message names are primary"
     # 5.25.6 (run 14 item 38): two background line layers (Métro, RER) at 30 percent read as one grey in the map and in the key; quiet line
     # layers that must be told apart are drawn at least at the supporting strength
@@ -306,6 +319,14 @@ def subject_attention(svg_text: str, ids) -> float | None:
     return attention.layer_share(svg_text, ids)
 
 
+def _named_lines(plan) -> list:
+    """The line layers whose own names are written on the map (its rivers, its routes): those names are what the map is read for, and the
+    towns beside them are the reference, whether or not the message says the word for the layer."""
+    labels = plan.spec.get("labels")
+    named = {str(b.get("layer")) for b in (labels if isinstance(labels, list) else [labels]) if isinstance(b, dict)}
+    return [l for l in plan.layers if l.kind == "line" and str(l.id) in named and getattr(l, "emphasis", None) not in ("background", "supporting")]
+
+
 def subject_boost(plan) -> list[str]:
     """5.5.0 (Q-01, HIER-1): when the message names a line or point layer (a route, a ship's track, a set of sites), that layer is made the
     strongest mark: a line is widened (BOOST_WIDTH_K, BOOST_MIN_MM to BOOST_MAX_MM) and cased in the page colour, a raster that is not the
@@ -317,6 +338,7 @@ def subject_boost(plan) -> list[str]:
         return []
     subj = [l for l in subject_layers(plan.spec, plan.layers) if l.kind in ("line", "point")]
     if not subj:
+        plan._quiet_reference = bool(_named_lines(plan))
         return []
     t = plan.tokens
     done: list[str] = []
@@ -464,6 +486,24 @@ def _names_other_thing(v: str, msg: str, l) -> bool:
     return True
 
 
+def _own_kind(v: str, l) -> bool:
+    """Whether a value is only the word for what the layer holds: 'River' in a layer of rivers (5.29.0, first pass 6-31: a message about rivers
+    was read as asking for the featurecla River, which would have greyed the same rivers where they run through a lake)."""
+    own = f"{getattr(l, 'id', '')} {getattr(l, 'name', '') or ''} {(getattr(l, 'spec', None) or {}).get('name') or ''}".lower().replace("_", " ").replace("-", " ")
+    stem = v.strip().lower().rstrip("s")
+    return " " not in stem and bool(stem) and stem in {w.rstrip("s") for w in own.split()}
+
+
+def whole_state(v: str, l, uniq: list) -> bool:
+    """Whether a value of an area layer is the name of the state the areas are parts of: Oklahoma County in a map of Oklahoma's counties
+    (5.29.0, first pass 72-45)."""
+    if getattr(l, "kind", None) != "polygon":
+        return False
+    from tnm import _ABBR
+    states = {x.lower() for x in _ABBR}
+    return v.strip().lower() in states and sum(u.strip().lower() in states for u in uniq) <= max(1, 0.2 * len(uniq))
+
+
 def _named_values(message: str, l, region: str | None = None) -> tuple[str, list] | None:
     """(column, values) when the message names some, but not all, of the distinct values of one of the layer's text columns: whole words,
     case ignored, three characters or more (two when one is a digit: n41, I5). The column with the most named values wins."""
@@ -487,7 +527,9 @@ def _named_values(message: str, l, region: str | None = None) -> tuple[str, list
         named = named_in(msg, uniq)
         reg = {w.strip().lower() for w in re.split(r"[,;]", str(region or "")) if w.strip()}
         # 5.21.5: a number ("900" of a street number column) and the map's own region word ("Phoenix") are not values the message singles out
-        hit = [v for v in uniq if v in named and not compound_only(v, msg, longer) and not re.fullmatch(r"[\d.,\s-]+", v.strip())
+        if getattr(l, "value_field", None) == c and getattr(l.cls, "kind", None) == "categorical" and len(named) >= 0.75 * len(uniq):
+            continue                                       # 5.29.0 (first pass 36-42): the classes the message speaks of are the ones the layer is coloured by
+        hit = [v for v in uniq if v in named and not _own_kind(v, l) and not whole_state(v, l, uniq) and not compound_only(v, msg, longer) and not re.fullmatch(r"[\d.,\s-]+", v.strip())
                and v.strip().lower() not in reg and not _names_other_thing(v, msg, l)]
         if hit and len(hit) < len(uniq) and (best is None or len(hit) > len(best[1])):
             best = (str(c), hit)
@@ -585,6 +627,27 @@ def suggest_highlight(message: str, l, region: str | None = None) -> dict | None
     if high and not low:
         return {"highlight": {"column": vf, "min": edges[-2], "rest": "fade"}, "why": f"the message speaks of the {sorted(high)[0]} values"}
     return None
+
+
+NAMED_FEW = int(limits.get("singled_names_max"))
+
+
+def singled_names(l, mask, hl: dict) -> list[dict]:
+    """The features a story's step singles out, each by its name at its own place: [{text, at: [lon, lat]}]. A caption that speaks of Summers
+    and Pocahontas counties showed two dark counties and named neither. None for a crowd, for lines, or for features without a name of their own."""
+    import chart_symbols
+    import geom as gk
+    import numpy as np
+    import shapely
+    g = l.gdf[np.asarray(mask, dtype=bool)] if l.kind in ("polygon", "point") else l.gdf[:0]
+    if not 0 < len(g) <= NAMED_FEW:
+        return []
+    own = lambda c: c in g.columns and g[c].map(lambda v: isinstance(v, str) and any(ch.isalpha() for ch in v)).all() and g[c].is_unique      # noqa: E731
+    col = next((c for c in (hl.get("column"), chart_symbols.name_column(g)) if c and own(c)), None)
+    if col is None:
+        return []
+    at = gk.measure(g.set_geometry(shapely.point_on_surface(g.geometry.to_numpy()), crs=g.crs), "EPSG:4326").geometry
+    return [{"text": str(n), "at": [round(float(p.x), 6), round(float(p.y), 6)]} for n, p in zip(g[col], at, strict=True) if p is not None and not p.is_empty]
 
 
 def highlight_mask(l, hl: dict):

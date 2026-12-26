@@ -659,13 +659,23 @@ def kept_grid(root: Path, folder: str, key: str) -> Path | None:
     return None
 
 
+def held_part(sid: str, b) -> tuple:
+    """The part of a window a source has anything in: past the end of the Antarctic model a kept grid of it lacks nothing."""
+    from shapely.geometry import box
+    shape = coverage_shape(sid)
+    if shape is None or b[0] > b[2] or not shape.intersects(box(*b)):
+        return tuple(b)
+    return shape.intersection(box(*b)).bounds
+
+
 def kept_wider(sources, b, why: str) -> dict | None:
     """A grid of one of the sources kept from an earlier read that covers the window, for when nothing can be fetched. -> dem_for's result, or None."""
     import at_hand
     for s in sources:
-        kept = at_hand.raster(s, b, share_min=at_hand.enough())
+        kept = at_hand.raster(s, held_part(s, b), share_min=at_hand.enough())
         if kept is not None:
-            rec = {**at_hand.record_of(kept.path), "source": s, "path": kept.path, "cached": True, "requests": [], "covers": kept.covers}
+            own = at_hand.record_of(kept.path)
+            rec = {**own, "source": "mosaic" if own.get("source") == "mosaic" else s, "path": kept.path, "cached": True, "requests": [], "covers": kept.covers}
             return {"ok": True, "path": kept.path, "record": rec, "findings": [
                 finding("MAP-TER-002", "INFO", f"{source_info(s).get('title') or s} was not fetched ({why}); a grid kept from an earlier read is drawn: {kept.says}")]}
     return None
@@ -1066,6 +1076,8 @@ def fetch_copernicus_cog(bounds, target_m_per_px: float, out: Path, lists: dict,
         finally:
             for x in srcs:
                 x.close()
+    if srcs:
+        a = close_tile_edges(a, tr, [(la, lo) for la, lo in cop_tiles_for(bounds) if cop_tile_name(la, lo, first) not in sea])
     a[a == NODATA] = 0.0 if sea else NODATA
     w = rio.write_geotiff(out, np.ma.masked_equal(a, NODATA), tr, "EPSG:4326", nodata=NODATA)
     glo_used = sorted({g for _n, g in names}) or [first]
@@ -1076,6 +1088,25 @@ def fetch_copernicus_cog(bounds, target_m_per_px: float, out: Path, lists: dict,
             "nodata": NODATA, "route": "cog-overviews", "estimated_mb": est,
             "attribution": "Elevation: " + "; ".join(COP_NOTICE[g] for g in glo_used) + f". Copernicus DEM accessed {today()} from {COP_REGISTRY}.",
             "license": "attribution", "terms_url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"}
+
+
+def close_tile_edges(a, tr, tiles: list):
+    """Merging tiles read at another cell size leaves single rows and columns empty where two tiles meet (first pass 64-47: thin straight lines at sea
+    level through Carlisle and down 5 W). An empty cell inside a tile that was read takes the heights beside it; the sea's own tiles stay empty."""
+    empty = a == NODATA
+    if not empty.any() or not tiles:
+        return a
+    rows, cols = np.nonzero(empty)
+    lon = np.floor(tr.c + (cols + 0.5) * tr.a).astype(int)
+    lat = np.floor(tr.f + (rows + 0.5) * tr.e).astype(int)
+    held = {(int(la), int(lo)) for la, lo in tiles}
+    gap = np.zeros(a.shape, bool)
+    gap[rows, cols] = [(la, lo) in held for la, lo in zip(lat.tolist(), lon.tolist(), strict=True)]
+    if not gap.any():
+        return a
+    from rasterio.fill import fillnodata
+    filled = fillnodata(a.copy(), mask=(~empty).astype("uint8"), max_search_distance=3.0, smoothing_iterations=0)
+    return np.where(gap, filled, a).astype(a.dtype)
 
 
 def public_record(rec: dict) -> dict:

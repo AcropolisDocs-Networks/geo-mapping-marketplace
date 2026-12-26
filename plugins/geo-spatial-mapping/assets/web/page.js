@@ -66,11 +66,12 @@
   if (!engine) { showFallback("the map engine did not load"); return; }
   var why = engine.unavailable();
   if (why) { showFallback(why); return; }
-  var E, F = null, hooks = {};
+  var E, F = null, Find = null, hooks = {};
   try {
     E = engine.create({ cfg: cfg, data: data, root: root, banner: banner, liveFailed: liveFailed, reduce: reduce, popupContent: popupContent, fail: showFallback,
                         onFeature: function (d, p) { if (hooks.feature) hooks.feature(d, p); },
-                        claimFeature: function (d, p) { return F && F.claimFeature ? F.claimFeature(d, p) : false; },
+                        clicked: function (hits, lng, lat) { if (Find) Find.clicked(hits, lng, lat); },
+                        tolerance: function () { return Find ? Find.tolerance() : 0; },
                         on3D: function (on) { if (hooks.mode) hooks.mode(on); } });
     E.start(function () { try { init(); } catch (e) { showFallback(msg(e)); } });
   } catch (e) {
@@ -80,7 +81,12 @@
   // 5.24.2 (run day 10, item 28): a number in a popup read 135031.99999999 or 6880000; it is grouped in thousands, with at most two
   // decimals (one when it is over 100), in the page's own locale. A year-like or code-like whole number (2024, 04013) is left as it is.
   function fmtValue(v, plain) {
-    if (typeof v !== "number" || !isFinite(v)) return String(v);
+    if (typeof v !== "number" || !isFinite(v)) {
+      // a file's plain date read as a timestamp shows no false midnight, and a tag's own spelling reads as words (first pass 23-32, 48-56)
+      var s = String(v), d = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d(\.\d+)?)?(Z|[+-]00:?00)?$/.exec(s);
+      if (d) return d[2] === "00:00" ? d[1] : d[1] + " " + d[2];
+      return /^[a-z]+(_[a-z]+)+$/.test(s) ? s.replace(/_/g, " ") : s;
+    }
     if (!plain && Number.isInteger(v) && v >= 1000 && v <= 2100) return String(v);
     var dp = Math.abs(v) >= 100 ? (Number.isInteger(v) ? 0 : 1) : 2;
     try { return v.toLocaleString(cfg.locale || undefined, { maximumFractionDigits: dp }); } catch (e) { return String(Math.round(v * 100) / 100); }
@@ -100,7 +106,7 @@
     if (head) {
       var h = document.createElement("strong"); h.textContent = head; box.appendChild(h);
     }
-    var dl = document.createElement("dl");
+    var dl = document.createElement("dl"), said = [head];
     // 5.20.0 (run day 1, items 1 and 3): each field under its label (popup.labels, the library's column labels, or the name read out), and
     // no class row when the field it classes is already listed
     var lab = def.popup.labels || {};
@@ -108,17 +114,20 @@
       if (f === def.popup.title || p[f] == null) return;
       var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
       var dd = document.createElement("dd"); dd.textContent = fmtValue(p[f], (def.popup.numbers || []).indexOf(f) >= 0);   // 5.25.17: 1290 square miles is 1,290
-      dl.appendChild(dt); dl.appendChild(dd);
+      dl.appendChild(dt); dl.appendChild(dd); said.push(dd.textContent);
     });
-    if (p._k && def.popup.classRow !== false) {
-      var dt2 = document.createElement("dt"); dt2.textContent = "Class";
+    if (p._k && def.popup.classRow !== false && said.indexOf(p._k) < 0) {
+      var dt2 = document.createElement("dt"); dt2.textContent = def.popup.classLabel || "In the key";
       var dd2 = document.createElement("dd"); dd2.textContent = p._k;
       dl.appendChild(dt2); dl.appendChild(dd2);
     }
-    if (def.time && cfg.time && p._t != null && p._t >= 0 && cfg.time.labels[p._t] != null) {
+    if (def.time && cfg.time && p._t != null && p._t >= 0 && cfg.time.labels[p._t] != null && said.indexOf(String(cfg.time.labels[p._t])) < 0) {
       var dt3 = document.createElement("dt"); dt3.textContent = "Period";
       var dd3 = document.createElement("dd"); dd3.textContent = cfg.time.labels[p._t];
       dl.appendChild(dt3); dl.appendChild(dd3);
+    }
+    if (!head && !dl.firstChild && def.title) {                        // a glacier or a tram line with no name of its own: what it is
+      var kind = document.createElement("strong"); kind.textContent = def.title; box.appendChild(kind);
     }
     box.appendChild(dl);
     return box;
@@ -208,15 +217,6 @@
     return a < 1e6 ? fmtNum(a / 1e4, 2) + " ha" : fmtNum(a / 1e6, 2) + " km²";
   }
 
-  function bboxOf(g) {
-    var b = [Infinity, Infinity, -Infinity, -Infinity];
-    (function walk(c) {
-      if (typeof c[0] === "number") { b[0] = Math.min(b[0], c[0]); b[1] = Math.min(b[1], c[1]); b[2] = Math.max(b[2], c[0]); b[3] = Math.max(b[3], c[1]); return; }
-      for (var i = 0; i < c.length; i++) walk(c[i]);
-    })(g.coordinates);
-    return b;
-  }
-
   function init() {
     // ---- the frame (1.1.0): panel, tabs, rail, dock, brand chip and credits corner (frame.js); it calls back into the page for time and story
     var st = hashRead();
@@ -275,6 +275,9 @@
       show.forEach(function (sec, i) {
         var share = Math.max(1, most - (show.length - i - 1)), rows = sec.querySelectorAll("li[data-mk]");              // every later layer keeps a row
         var k = n[i] === share + 1 ? n[i] : Math.min(n[i], share), more = sec.querySelector(".gm-mk-more");              // "+1 more" would take that one's row
+        var ramp = sec.querySelector(".gm-mk-ramp:not([data-mk])"), whole = !ramp || k >= n[i];                                          // a scale keeps every step, side by side
+        if (ramp) ramp.hidden = whole;
+        if (!whole) { most -= 2; [].forEach.call(rows, function (li) { li.hidden = true; }); if (more) more.hidden = true; return; }
         most -= k;
         [].forEach.call(rows, function (li, j) { li.hidden = j >= k; });
         if (more) { more.hidden = n[i] <= k; more.firstChild.textContent = "+" + (n[i] - k) + " more in Legend"; }
@@ -292,7 +295,7 @@
     [].forEach.call(document.querySelectorAll("button[data-zoom-layer]"), function (b) {
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-zoom-layer"), def = defById[id], fs = ((data[id] || {}).features || []), bb = [Infinity, Infinity, -Infinity, -Infinity];
-        fs.forEach(function (f) { var q = bboxOf(f.geometry); bb = [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])]; });
+        fs.forEach(function (f) { bb = window.gmapFind.box(f.geometry, bb); });
         if (def && def.bounds) bb = [def.bounds[0][1], def.bounds[0][0], def.bounds[1][1], def.bounds[1][0]];
         if (isFinite(bb[0])) E.goTo({ bbox: bb, maxZoom: cfg.maxZoom });
       });
@@ -372,112 +375,14 @@
     });
     on("gm-export", exportImage);
 
-    // ---- search: the map's own features and the bundled place names, all inside the page
-    var inp = document.getElementById("gm-search");
-    var res = document.getElementById("gm-search-results");
-    if (inp && res) {
-      var index = [];
-      // 1.0.0: a very large tiled layer's index comes packed (gzip): texts joined by U+001F, then int32 longitudes and latitudes at 1e-5 degree
-      var unpack = function (elId, def) {
-        var el = document.getElementById(elId);
-        if (!el || typeof DecompressionStream !== "function" || typeof Response !== "function") return;
-        var s = atob(el.textContent.trim()), bin = new Uint8Array(s.length);
-        for (var i = 0; i < s.length; i++) bin[i] = s.charCodeAt(i);
-        el.textContent = "";
-        new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer().then(function (buf) {
-          var dv = new DataView(buf), n = dv.getUint32(0, true), tl = dv.getUint32(4, true);
-          var txt = new TextDecoder().decode(new Uint8Array(buf, 8, tl)).replace(/\u0000+$/, "").split("\u001f");
-          var xs = new Int32Array(buf, 8 + tl, n), ys = new Int32Array(buf, 8 + tl + 4 * n, n);
-          for (var k = 0; k < n; k++) index.push({ text: txt[k], low: txt[k].toLowerCase(), def: def, lng: xs[k] / 1e5, lat: ys[k] / 1e5 });
-          window.gmapSearchUnpacked = (window.gmapSearchUnpacked || 0) + n;
-        }).catch(function () {});
-      };
-      cfg.layers.forEach(function (def) {
-        if (!def.searchable) return;
-        var pk = cfg.searchPacked && cfg.searchPacked[def.id];
-        if (pk) { unpack(pk, def); return; }
-        var si = cfg.searchIndex && cfg.searchIndex[def.id];
-        if (si) {
-          for (var i = 0; i < si.t.length; i++) index.push({ text: si.t[i], low: si.t[i].toLowerCase(), def: def, lng: si.x[i], lat: si.y[i] });
-          return;
-        }
-        (data[def.id].features || []).forEach(function (f) {
-          var v = (f.properties || {})[cfg.searchField];
-          if (v != null && !f.properties._pe) index.push({ text: String(v), low: String(v).toLowerCase(), def: def, f: f });
-        });
-      });
-      if (cfg.searchNames && cfg.names && cfg.names.on && data[cfg.names.id]) {
-        (data[cfg.names.id].features || []).forEach(function (f) {
-          var p = f.properties || {}, c = f.geometry.coordinates;
-          index.push({ text: String(p.name), low: String(p.name).toLowerCase(), place: p.kind === "admin" ? "state" : (p.kind === "place" ? "place" : "water"),
-                       lng: c[0], lat: c[1], zoom: Math.max(8, Math.min(12, (p.min_zoom || 6) + 3)) });
-        });
-      }
-      var show = function (list) {
-        res.textContent = "";
-        list.forEach(function (it) {
-          var li = document.createElement("li");
-          var b = document.createElement("button");
-          b.type = "button"; b.textContent = it.text;
-          if (it.place) { var k = document.createElement("span"); k.className = "gm-kind"; k.textContent = " · " + it.place; b.appendChild(k); }
-          b.addEventListener("click", function () { go(it); });
-          li.appendChild(b); res.appendChild(li);
-        });
-        res.hidden = !list.length;
-      };
-      // 5.20.0 (run day 1, item 3): the place found is marked, a ring in the emphasis colour that follows the map, until the next search or a
-      // click on the map (at a world page's deepest zoom the point was one dot of many); a clustered point is opened out of its cluster first
-      var foundEl = null, foundLL = null;
-      var placeFound = function () {
-        if (!foundEl || !foundLL || foundEl.hidden) return;
-        var q = E.project(foundLL[0], foundLL[1]);
-        foundEl.style.transform = "translate(" + Math.round(q.x - 15) + "px," + Math.round(q.y - 15) + "px)";
-      };
-      var showFound = function (lng, lat) {
-        var host = document.getElementById("gm-map");
-        if (!host || !E.project) return;
-        if (!foundEl) {
-          foundEl = document.createElement("div");
-          foundEl.id = "gm-found"; foundEl.className = "gm-found"; foundEl.setAttribute("aria-hidden", "true");
-          host.appendChild(foundEl);
-          if (E.onRender) E.onRender(placeFound);
-          if (E.onMove) E.onMove(placeFound);
-          if (E.onMapClick) E.onMapClick(function () { foundEl.hidden = true; });
-        }
-        foundLL = [lng, lat]; foundEl.hidden = false; placeFound();
-      };
-      var go = function (it) {
-        res.hidden = true;
-        if (it.f) {
-          var bb = bboxOf(it.f.geometry), pt = it.f.geometry.type === "Point";
-          var cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
-          var openIt = function () {
-            showFound(cx, cy);
-            if (cfg.controls.popups && it.def.popup && !(F && F.claimFeature(it.def, it.f.properties || {}))) E.popup(cx, cy, popupContent(it.def, it.f.properties || {}));
-          };
-          if (pt && E.reveal && E.reveal(it.def, it.f, openIt)) return;            // Leaflet: zoomed until its cluster opens, then marked
-          var pz = it.def.cluster && it.def.cluster.pointsZoom ? it.def.cluster.pointsZoom : 0;
-          if (pt) E.goTo({ lng: bb[0], lat: bb[1], zoom: Math.max(12, pz) }); else E.goTo({ bbox: bb, maxZoom: 9 });
-          openIt();
-        } else {
-          E.goTo({ lng: it.lng, lat: it.lat, zoom: it.zoom || 12 });
-          showFound(it.lng, it.lat);
-        }
-      };
-      inp.addEventListener("input", function () {
-        var q = inp.value.trim().toLowerCase();
-        if (!q) { show([]); return; }
-        var hits = index.filter(function (x) { return x.low.indexOf(q) >= 0; });
-        hits.sort(function (a, b) { return (a.low.indexOf(q) === 0 ? 0 : 1) - (b.low.indexOf(q) === 0 ? 0 : 1) || (a.place ? 1 : 0) - (b.place ? 1 : 0); });
-        show(hits.slice(0, 8));
-        // 5.21.5 (run day 4 TODO): a search with no match says so rather than nothing
-        if (!hits.length) { var li0 = document.createElement("li"); li0.className = "gm-nomatch"; li0.textContent = "No match for \u201c" + inp.value.trim() + "\u201d"; res.appendChild(li0); res.hidden = false; }
-      });
-      inp.addEventListener("keydown", function (e) {
-        if (e.key === "Enter") { var first = res.querySelector("button"); if (first) first.click(); }
-        if (e.key === "Escape") { show([]); }
-      });
+    function inPeriod(def, f) {
+      var t = (f.properties || {})._t;
+      if (!def.time || tIndex == null) return true;
+      if (t == null || t < 0) return false;
+      return T.mode === "cumulative" ? t <= tIndex : t === tIndex;
     }
+    // ---- search and clicks (find.js): what is found or clicked is outlined on the map and told in one place
+    Find = window.gmapFind.init({ cfg: cfg, data: data, E: E, F: F, popupContent: popupContent, headingOf: headingOf, inPeriod: inPeriod });
 
     // ---- measure: click points on the map; a closed shape gives the area. Geodesic, in the units of the map's scale bar
     var M = { on: false, pts: [], closed: false };
@@ -559,6 +464,7 @@
       if (tlabel) tlabel.textContent = shown;
       E.setTime(tIndex, T.mode);
       keyTime(tIndex);
+      if (Find) Find.period(inPeriod);
       if (S && S.follow_time && !storyFollowing) {
         var k = -1;
         S.chapters.forEach(function (c, j) { if (c.time != null && c.time >= 0 && c.time <= tIndex) k = j; });
@@ -821,14 +727,21 @@
     window.gmapMap = E.map;
     // What the page shows now, as data: the layers on, each key block a reader sees, the credits of the corner and the source line. The checks
     // of a finished page read it (scripts/invariants.py), so they hold the page to its own state and not to its markup.
-    window.__gmap = { state: function () {
+    window.__gmap = { answers: function () {                             // what a click on one thing of each layer says
+      return cfg.layers.filter(function (d) { return d.popup && E.isLayerVisible(d.id) && data[d.id] && (data[d.id].features || []).length; }).map(function (d) {
+        var fs = data[d.id].features, f = fs[Math.floor(fs.length / 2)];
+        return { layer: d.id, words: [].map.call(popupContent(d, f.properties || {}).querySelectorAll("strong, dt, dd"), function (e) { return e.textContent; }) };
+      });
+    }, state: function () {
       var z = E.zoom ? E.zoom() : null, seen = function (el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"; };
       var on = cfg.layers.filter(function (d) { return E.isLayerVisible(d.id); }).map(function (d) { return d.id; });
       var key = [], add = function (el, id, where) { key.push({ layer: id, where: where, off: el.classList.contains("gm-off"), words: (el.innerText || "").replace(/\s+/g, " ").trim() }); };
       [].forEach.call(document.querySelectorAll("[data-legend-for]"), function (el) { if (seen(el) && defById[el.getAttribute("data-legend-for")]) add(el, el.getAttribute("data-legend-for"), "key"); });
       [].forEach.call(document.querySelectorAll(".gm-minikey [data-mk-layer]"), function (el) { if (seen(el) && defById[el.getAttribute("data-mk-layer")]) add(el, el.getAttribute("data-mk-layer"), "small key"); });
       var note = document.getElementById("gm-sources-line");
-      return { zoom: z, layers: on, key: key, note: note ? [note.textContent] : [], corner: F && F.creditsShown ? F.creditsShown() : null };
+      var gb = E.getBounds ? E.getBounds() : null, el = document.getElementById("gm-map");
+      var h1 = document.getElementById("gm-title"), h2 = document.getElementById("gm-subtitle");
+      return { title: h1 ? [h1.textContent, h2 ? h2.textContent : ""] : null, zoom: z, view: gb, box: window.gmapView ? gmapView.asked : null, size: el ? [el.clientWidth, el.clientHeight] : null, layers: on, waiting: on.filter(function (id) { var r = defById[id].zoomRange; return !!(r && z != null && ((r.min != null && z < r.min) || (r.max != null && z >= r.max))); }), key: key, note: note ? [note.textContent] : [], names: E.namesShown ? E.namesShown() : null, corner: F && F.creditsShown ? F.creditsShown() : null };
     } };
     hooks.mode = function () { hashWrite(); };
     window.gmapPage = { engine: E.name, E: E, setTime: function (i) { setTime(i); hashWrite(); }, setCompare: function (f) { setCompare(f); hashWrite(); }, measure: M, geodesic: geodesic, ringArea: ringArea, idle: E.idle,

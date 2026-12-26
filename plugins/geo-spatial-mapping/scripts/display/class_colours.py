@@ -417,7 +417,7 @@ def draw_solid(plan, l, k: float) -> None:
         return drawn(c, land, k) if str(c).startswith("#") else c
     l.colors, l.fill, l.stroke = [pale(c) for c in l.colors or []], pale(l.fill), pale(l.stroke)
     l.nodata_fill = pale(getattr(l, "nodata_fill", None) or plan.tokens["no_data"])
-    l.group_opacity, l.flat_at = min(1.0, float(getattr(l, "group_opacity", 1.0) or 1.0) / k), (*getattr(l, "flat_at", ()), round(k, 4))
+    l.group_opacity, l.flat_at = min(1.0, round(float(getattr(l, "group_opacity", 1.0) or 1.0) / k, 6)), (*getattr(l, "flat_at", ()), round(k, 4))
 
 
 def _strengths(l) -> list[tuple[float, float]]:

@@ -39,6 +39,11 @@ def _bundled(name: str):
     return _CACHE[name]
 
 
+def districts():
+    """The bundled counties as a map names them: `name` ("Upshur County") and the shape."""
+    return _bundled(COUNTIES)[["NAMELSAD", "geometry"]].rename(columns={"NAMELSAD": "name"})
+
+
 def finer_counties():
     """(the counties at 1:500,000, their source), else the bundled ones, with the reason in FALLBACK."""
     try:

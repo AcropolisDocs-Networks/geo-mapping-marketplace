@@ -257,6 +257,17 @@ def hypsometric(sea_anchor: str, land_anchor: str, n_sea: int, n_land: int, grou
     return sea + land
 
 
+ICE_L = {"light": (0.70, 0.985), "dark": (0.46, 0.93)}        # an ice sheet, from its low edge to its highest ground
+ICE_CHROMA = limits.get("ice_chroma_max")   # a tint of the water's hue, no colour of its own
+
+
+def ice(water_anchor: str, n: int, ground: str = "light") -> list[str]:
+    """An ice sheet's height classes, lowest first: blue-grey at its edge to near white at its top, whichever ground it lies on."""
+    lo, hi = ICE_L.get(ground, ICE_L["light"])
+    hue = _oklch(water_anchor)[2]
+    return [_lch_hex(lo + (hi - lo) * k / max(1, n - 1), ICE_CHROMA * (1.0 - 0.8 * k / max(1, n - 1)), hue) for k in range(n)]
+
+
 CATEGORICAL_FLOOR = 25.0        # colour-vision-safe delta E two hand-out colours must keep at symbol size (MAP-CART-015's 15 is for areas)
 
 
@@ -397,6 +408,7 @@ def derived_colors(tokens: dict) -> set[str]:
         for nl in range(0, 10):
             if ns + nl:
                 out |= {c.upper() for c in hypsometric(sa, la, ns, nl, g)}
+    out |= {c.upper() for nl in range(2, 10) for c in ice(sa, nl, g)}
     # 5.25.11 (run 17, issues r, ai, al): a class colour that reads as the water is darkened apart from it (water_apart); its twin is a
     # colour of the brand's tokens too, for every ramp colour and every declared one
     out |= water_twins(base, out | {c.upper() for c in _hexes(base)})

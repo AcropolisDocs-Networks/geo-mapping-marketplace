@@ -22,8 +22,10 @@ import limits
 from display.symbols import PX_PER_MM
 
 LISTS = ("classes", "categories", "polygons", "points", "lines", "proportional")
+IN_LEGEND = "Key in Legend"                          # a key too large for a phone's corner, named there
 PHONE_ROWS, PHONE_ROWS_ALL, PHONE_CLASSES = (int(limits.get(k)) for k in ("phone_key_rows", "phone_key_rows_all", "phone_key_classes"))
 LABEL_CHARS, TITLE_CHARS = int(limits.get("phone_key_label_chars")), int(limits.get("phone_key_title_chars"))
+RAMP_STEPS = int(limits.get("phone_ramp_steps_min"))   # a scale of fewer steps keeps its rows on the phone
 STRIP_CLASSES = int(limits.get("layer_strip_classes"))
 ZOOM_NOTE = "Shown when you zoom in."
 COMPARE_WORDS = re.compile(r"\b(while|whereas|than|compared?|comparison|versus|vs\.?|against|outnumber\w*|twice|half as)\b", re.I)
@@ -54,6 +56,10 @@ def layer_swatch(b: dict | None, t: dict) -> str:
     return ld.strip_svg(b, cells, t, PX_PER_MM, cls="gm-lsw")
 
 
+def cell_strength(cell: dict) -> str:
+    return f";opacity:{float(cell['opacity']):g}" if cell.get("opacity") else ""
+
+
 def bivariate_html(b: dict, t: dict) -> str:
     """The grid of a layer of two values: the vertical value up, the horizontal one to the right, each cell named by its two classes."""
     n = int(b["n"])
@@ -63,7 +69,7 @@ def bivariate_html(b: dict, t: dict) -> str:
         for i in range(n):
             k = j * n + i
             lab = items[k]["label"] if k < len(items) else ""
-            rows.append(f'<span class="gm-bv-c" style="background:{cells[j][i]["fill"]}" title="{esc(lab)}"></span>')
+            rows.append(f'<span class="gm-bv-c" style="background:{cells[j][i]["fill"]}{cell_strength(cells[j][i])}" title="{esc(lab)}"></span>')
     x, y = b.get("x") or {}, b.get("y") or {}
     xt, yt = list(x.get("ticks") or []), list(y.get("ticks") or [])
     out = (f'<div class="gm-bv" role="img" aria-label="Bivariate key: {esc(x.get("title") or "x")} increases to the right, {esc(y.get("title") or "y")} '
@@ -80,6 +86,15 @@ def bivariate_html(b: dict, t: dict) -> str:
 
 
 # ------------------------------------------------------------------------------------------------------------- the Legend tab
+def ramp_bar(b: dict) -> str:
+    """The bar of a scale without steps, in the Legend tab and in a phone's small key."""
+    stops, full = b["stops"], b.get("alpha_full_at")
+    grad = ",".join(f"{c} {100 * i / (len(stops) - 1):.1f}%" for i, c in enumerate(stops))
+    op = float(b.get("opacity", 1.0)) * float(b.get("key_opacity", 1.0) or 1.0)
+    fade = f";-webkit-mask-image:linear-gradient(to right,transparent,black {100 * float(full):.0f}%);mask-image:linear-gradient(to right,transparent,black {100 * float(full):.0f}%)" if full else ""
+    return f'<div class="gm-ramp-bar" style="background:linear-gradient(to right,{grad});opacity:{op:g}{fade}"></div>'
+
+
 def block_html(b: dict, t: dict) -> str:
     title = f'<h3>{esc(b["title"])}</h3>' if b.get("title") else ""
     said = str(b.get("note") or "")
@@ -92,13 +107,9 @@ def block_html(b: dict, t: dict) -> str:
     turns = " gm-turns" if b.get("zoomed") and title else ""        # folded to its title while the page's zoom leaves the layer out
     head = f'<section class="gm-lg{turns}" data-legend-for="{esc(b["layer"])}"{cont}>{title}'
     if b["kind"] == "ramp":
-        stops, full = b["stops"], b.get("alpha_full_at")
-        grad = ",".join(f"{c} {100 * i / (len(stops) - 1):.1f}%" for i, c in enumerate(stops))
         labs = "".join(f'<span class="gm-ramp-lb" style="left:{100 * float(it["pos"]):.1f}%">{esc(it["label"])}</span>' for it in b["items"])
-        op = float(b.get("opacity", 1.0)) * float(b.get("key_opacity", 1.0) or 1.0)
-        fade = f";-webkit-mask-image:linear-gradient(to right,transparent,black {100 * float(full):.0f}%);mask-image:linear-gradient(to right,transparent,black {100 * float(full):.0f}%)" if full else ""
         return (head + f'<div class="gm-ramp" role="img" aria-label="{esc(b.get("title") or "")}: {esc(b["items"][0]["label"])} to {esc(b["items"][-1]["label"])}">'
-                f'<div class="gm-ramp-bar" style="background:linear-gradient(to right,{grad});opacity:{op:g}{fade}"></div><div class="gm-ramp-lbs">{labs}</div></div>{note}</section>')
+                f'{ramp_bar(b)}<div class="gm-ramp-lbs">{labs}</div></div>{note}</section>')
     if b["kind"] == "image":                         # the service's own legend picture
         imgs = "".join(f'<img class="gm-lg-img" alt="Legend from the service" src="{it["href"]}">' for it in b["items"])
         return head + imgs + note + "</section>"
@@ -131,15 +142,29 @@ def cut_label(s: str, most: int = LABEL_CHARS) -> str:
     return (cut[:sp] if sp > most // 2 else cut).rstrip(" ,;:-") + "\u2026"
 
 
+def _large(b: dict) -> str:
+    """The one row of a key that is no list: a scale as its bar, named at its ends; a picture or a key of two measures by where it is."""
+    ends = [str(it["label"]) for it in b.get("items") or [] if isinstance(it, dict) and it.get("label")]
+    if b.get("kind") != "ramp" or not b.get("stops") or not ends:
+        return f'<li data-mk><span>{IN_LEGEND}</span></li>'
+    return (f'<li data-mk class="gm-mk-ramp">{ramp_bar(b)}<span class="gm-mk-ends"><span>{esc(cut_label(ends[0]))}</span>'
+            + (f'<span>{esc(cut_label(ends[-1]))}</span>' if len(ends) > 1 else "") + "</span></li>")
+
+
 def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str:
     """The keys of the data layers, small, in the map's corner on a phone while the sheet is at its peek and the Legend tab hidden under it:
     every layer's block with all its rows, two layers of the same classes and colours as one block under both names. Which blocks and how many
     rows show is the page's to say as the reader and the chapters switch layers (page.js, miniKey): at most PHONE_ROWS rows, the first
-    layer's classes never cut up to PHONE_CLASSES, two short sets whole up to PHONE_ROWS_ALL, a row for each layer, the rest counted. With no
-    script there is no peek and no small key."""
+    layer's classes never cut up to PHONE_CLASSES, two short sets whole up to PHONE_ROWS_ALL, a row for each layer, the rest counted.
+    5.29.0 (issues 28-49, 64-53): a scale that does not fit is a strip of all its steps, so the highest class is never the one left out. With no
+    script there is no peek and no small key. A key that is no list (a scale without steps, a picture, two measures) has one row (_large)."""
     joined: list = []
     for b in blocks or []:
-        if not isinstance(b, dict) or b.get("kind") not in LISTS:
+        if not isinstance(b, dict):
+            continue
+        if b.get("kind") not in LISTS:
+            if b.get("layer") and b.get("title"):
+                joined.append(([b], None, None))
             continue
         items = [it for it in b.get("items") or [] if isinstance(it, dict) and it.get("label")]
         if not items:
@@ -152,6 +177,7 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
             joined.append(([b], items, sig))
     if not joined:
         return ""
+    joined.sort(key=lambda j: j[1] is None and j[0][0].get("kind") != "ramp")      # what only names its place comes after the keys that are read here
     by_id = {str(d.get("id")): d for d in defs or []}
 
     def count(b) -> str:
@@ -161,11 +187,19 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
     parts = []
     for bs, items, _ in joined:
         b = bs[0]
+        if items is None:
+            parts.append(f'<div data-kind="{esc(str(b["kind"]))}"><p class="gm-mk-t" data-mk-layer="{esc(str(b["layer"]))}">{esc(cut_label(str(b["title"]), TITLE_CHARS))}</p><ul>{_large(b)}</ul></div>')
+            continue
         one = len(items) == 1 and (not b.get("title") or str(items[0].get("label")) == str(b.get("title")))
         late = '<span class="gm-mk-z" hidden> (zoom in)</span>' if one and (by_id.get(str(b.get("layer"))) or {}).get("zoomRange") else ""
         rows = "".join(f'<li data-mk>{swatch(b, it, t)}<span>{esc(cut_label(str(it["label"])))}{late}</span>{count(b) if one else ""}</li>' for it in items)
         if len(items) > 1:
             rows += '<li class="gm-mk-more" hidden><span></span></li>'
+        steps = [it for it in items if not it.get("nodata") and not it.get("extra") and not it.get("dot")]
+        if b.get("kind") == "classes" and len(steps) >= RAMP_STEPS:         # a scale with no room for its rows: every step side by side, named at its ends
+            strip = ld.strip_svg(b, steps, t, PX_PER_MM, cls="gm-mk-strip").replace("<svg ", '<svg preserveAspectRatio="none" ', 1)
+            rows += (f'<li class="gm-mk-ramp" hidden>{strip}'
+                     f'<span class="gm-mk-ends"><span>{esc(cut_label(str(steps[0]["label"])))}</span><span>{esc(cut_label(str(steps[-1]["label"])))}</span></span></li>')
         ids = "" if any(x.get("title") for x in bs) and not one else f' data-mk-layer="{esc(str(b.get("layer") or ""))}"'
         heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(cut_label(str(x["title"]), TITLE_CHARS))}{count(x)}</p>' for x in bs if x.get("title")) if not ids else ""
         parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul></div>')
@@ -217,6 +251,9 @@ def totals_html(plan, defs, counts: dict, spec) -> str:
     cells = []
     for d in data:
         nm = d.get("name") or d.get("title") or d["id"]
+        # 5.29.0 (first pass 68-14): 861 over "Departures, 8 in the morning" was read as departures; it is the places they are counted at
+        if d.get("valued"):
+            nm = f"{'lines' if d.get('kind') == 'line' else 'places'}: {nm}"
         cells.append(f'<div class="gm-tot"><span class="gm-tot-n">{int(counts[d["id"]]):,}</span><span class="gm-tot-l">{esc(str(nm))}</span></div>')
     return f'<div class="gm-totals" role="group" aria-label="Totals">{"".join(cells)}</div>'
 

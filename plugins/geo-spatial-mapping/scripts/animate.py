@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import video_text  # noqa: E402
 
 SIZES = {"square": {"template": "square-social", "px": (1080, 1080), "dpi": 108.0},
          "portrait": {"template": "portrait-social", "px": (1080, 1350), "dpi": 135.0},      # 1.2.0: 4:5 for tall subjects
@@ -106,10 +107,9 @@ def progress_bar(im, i: int, n: int, tokens: dict, px: int, fill: bool = True, r
     only (the MP4's fill is drawn by ffmpeg and moves smoothly through each hold, 1.0.0). 5.7.0 (a map is everything inside its border): with
     `rect` (the map frame in pixels, x0 y0 x1 y1) the bar runs along the inside of the frame's bottom edge, never under the credits; without
     it, along the picture's bottom edge (a bare frame)."""
-    from PIL import ImageDraw
     w, h = im.size
     x0, x1, y1 = (0, w, h) if rect is None else (round(rect[0]), round(rect[2]), round(rect[3]))
-    d = ImageDraw.Draw(im)
+    d = video_text.pen(im)
     ramp = tokens["neutral_ramp"]
     d.rectangle([x0, y1 - px, x1, y1], fill=_rgb(ramp[1]))
     if fill:
@@ -761,6 +761,7 @@ def paint_overlay_frames(frames, tl: dict, hold: float, tokens: dict, fr: dict, 
     elements and the chart. 5.24.0 (audit PAR-13): in the style pack's title face, Inter where the pack keeps it."""
     import events_anim as ev
     import flythrough as fl
+    import heat_anim
     import timeline as tlm
     font = str(fl.face_ttf(style, "title", 600))
     rect = fr.get("rect_px")
@@ -770,6 +771,8 @@ def paint_overlay_frames(frames, tl: dict, hold: float, tokens: dict, fr: dict, 
     top_px = round((win.get("rect_mm") or [0, 0])[1] * ppm)
     bottom_px = max(0, frames[0].size[1] - round(rect[3])) if rect else 0
     out, outside = [], {}
+    if tl.get("story"):                                 # 5.29.0: the line keeps off the ground that changes from frame to frame, as the chart does
+        tl["story_ground"] = heat_anim.busy_ground(frames)
     for i, f in enumerate(frames):
         im, pl = tlm.paint(f, i * hold + 1e-3, tl, tokens, font_path=font, logo=None, bottom_px=bottom_px, top_px=top_px, avoid=avoid, frame_px=rect)
         for name_, box_ in [("the story line", pl.get("story_box"))] + [(f"the {p_} counter", b_) for p_, b_ in (pl.get("counter_boxes") or {}).items()]:

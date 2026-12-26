@@ -80,6 +80,18 @@ delivery:
     release: 2026-11-18.0
     cap_mb: 400
     max_span_deg: 25
+    levels:
+      column: subtype
+      also: class = 'land'
+      country: country
+      words:
+        neighborhood: [neighborhood, neighborhoods, neighbourhood, neighbourhoods, quarter, quarters, quartier, quartiers, barrio, barrios]
+        macrohood: [borough, boroughs, city district, city districts, wards, arrondissements]
+        locality: [municipality, municipalities, commune, communes, town, towns, city, cities, gemeente, gemeenten, comuni]
+        county: [county, counties, district, districts, department, departments, prefecture, prefectures]
+        region: [region, regions, state, states, province, provinces]
+        country: [country, countries]
+      by_span_deg: [[12, region], [2.5, county], [0.35, locality], [0, neighborhood]]
   columns: [id, name, subtype, class, country, region, admin_level, division_id, is_land, is_territorial]
   note: 'In a MapSpec: source: {type: ref, id: ref.boundary.world.division.overture, where: "subtype = ''region'' AND country = ''KE''"}; the build reads the
     window (window_read.py). Add class = ''land'': a coastal area is listed a second time as class maritime. subtype is country, dependency, region, county, localadmin, locality, macrohood, neighborhood or microhood; name one, or every

@@ -1,6 +1,6 @@
 id: ref.context.world.rivers.ne10
 type: context
-rev: 1
+rev: 3
 status: active
 title: World rivers and lake centerlines, 10m (Natural Earth)
 summary: 1,473 named rivers with a scale rank, drawn as thin water-colour lines under data and labelled by name.
@@ -26,7 +26,7 @@ crs: EPSG:4326
 delivery:
   mode: bundled
   path: assets/basemaps/ne_10m_rivers.parquet
-  sha256: 300e2116fa73d82dbb7ebfb5face5eb83d1d06bc81235d7a8a6fdffec5944a74
+  sha256: 2e4dce844099f30bafe19b8c65329f67f7bbf5573f014520bd868b2c6994ed65
   size_mb: 1.22
   format: GeoParquet (zstd)
   features: 1473
@@ -44,3 +44,5 @@ maintenance:
   check: {kind: feature_count_and_hash, features: 1473, against: the source archive's SHA-256 above}
   changelog:
   - {rev: 1, date: 2026-11-04, note: Bundled payload built from Natural Earth 5.1.2 and verified (M10 toponymy and context pack).}
+  - {rev: 2, date: 2026-12-25, note: "Names corrected in the bundled file: Bratul Chillia to Brațul Chilia; Bratul Sulina to Brațul Sulina; Bratul Sfântu Gheorghe to Brațul Sfântu Gheorghe."}
+  - {rev: 3, date: 2026-12-25, note: "Names corrected in the bundled file: Vorma to Glomma."}

@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILE = HERE.parent / "data" / "limits.yaml"
-UNITS = ("pt", "px", "mm", "deg", "km", "km2", "ratio", "share", "times", "count", "people", "year", "seconds", "mb", "delta_e", "delta_l", "percent")
+UNITS = ("pt", "px", "mm", "deg", "km", "km2", "ratio", "share", "times", "count", "people", "year", "seconds", "mb", "zoom", "angle", "delta_e", "delta_l", "percent")
 SIDES = ("min", "max")
 DEFAULT_MEDIUM = "print"
 
@@ -130,7 +130,7 @@ def line(name: str, medium: str = DEFAULT_MEDIUM) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- check
-_REF = re.compile(r"^([a-z_0-9]+)\.([A-Za-z_0-9]+)(?:\[([a-z_0-9]+)\])?$")
+_REF = re.compile(r"^((?:[a-z_0-9]+\.)*[a-z_0-9]+)\.([A-Za-z_0-9]+)(?:\[([a-z_0-9]+)\])?$")
 
 
 def _constant(ref: str):
@@ -154,8 +154,8 @@ def _expected(name: str, ref: str) -> float:
 
 def check(strict: bool = False) -> dict:
     """-> {ok, problems: [..], copies: [..]}. A problem: the file is malformed, or a constant under `read_by` does not equal the file.
-    A copy: a constant under `copies` (code that still states the number itself), with whether it agrees; with `strict`, a copy that
-    differs is a problem."""
+    A copy: a constant under `copies` (code that still states the number itself), with whether it agrees; with `strict`, any copy is a
+    problem."""
     doc = load()
     probs: list[str] = []
     copies: list[dict] = []
@@ -198,8 +198,8 @@ def check(strict: bool = False) -> dict:
                 continue
             agrees = abs(got - want) <= 1e-9
             copies.append({"limit": name, "constant": ref, "agrees": agrees, "code": got, "file": want})
-            if strict and not agrees:
-                probs.append(f"{name}: the copy {ref} is {got:g}, the file says {want:g}")
+            if strict:
+                probs.append(f"{name}: {ref} states the number itself ({got:g}; the file says {want:g})")
     return {"ok": not probs, "problems": probs, "copies": copies}
 
 
@@ -210,7 +210,7 @@ def main(argv=None) -> int:
     s.add_argument("--medium", default=DEFAULT_MEDIUM, help="print (the default), slide, social, web or video")
     s.add_argument("--json", action="store_true", help="as JSON: {name: value}")
     c = sub.add_parser("check", help="validate data/limits.yaml and compare the code constants it names")
-    c.add_argument("--strict", action="store_true", help="also fail when code that still holds its own copy of a number differs from the file")
+    c.add_argument("--strict", action="store_true", help="also fail while code still holds its own copy of a number")
     a = ap.parse_args(argv)
     if a.op == "show":
         if a.medium not in media():

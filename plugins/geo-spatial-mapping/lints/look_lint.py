@@ -15,6 +15,7 @@ weight check reads the plan's geometry on the sheet, which is what the renderer 
 from __future__ import annotations
 
 import math
+import re
 
 import limits
 
@@ -57,12 +58,16 @@ HIDDEN_SHARE = 0.95
 def hidden_under_fill(plan, ctx_layer) -> bool:
     """Whether a context line layer lies under the fills and wider lines drawn after it, so the reader never sees its weight."""
     from display import order
-    line = order.drawn(plan.layers)
+    line = order.drawn(plan)
     try:
         by = order.buried(plan, ctx_layer, line[line.index(ctx_layer) + 1:])
     except Exception:                                     # noqa: BLE001 - a check that cannot decide keeps the line in the budget
         return False
     return max(by.values(), default=0.0) >= HIDDEN_SHARE
+
+
+CONTEXT_KEYS = {"roads": "road|street|motorway", "water": "river|stream|canal|water"}      # the setting that draws a context line, by its kind
+CONTEXT_WORDS = {"roads": "roads", "water": "rivers"}
 
 
 def check_029(plan) -> list[dict]:
@@ -72,12 +77,15 @@ def check_029(plan) -> list[dict]:
         return []
     thin = min(min(_line_widths(l)) for l in lines)
     ctx = [l for l in ctx if not hidden_under_fill(plan, l)]           # 1.2.0: a line no one can see has no weight
-    over = [(l.id, float(l.stroke_w_mm)) for l in ctx if float(l.stroke_w_mm or 0) > WEIGHT_RATIO * thin + 1e-9]
-    if not over:
+    heavy = [l for l in ctx if float(l.stroke_w_mm or 0) > WEIGHT_RATIO * thin + 1e-9]
+    if not heavy:
         return []
+    over = [(l.id, float(l.stroke_w_mm)) for l in heavy]
+    drawn_by = sorted({k for l in heavy for k, w in CONTEXT_KEYS.items() if re.search(w, str(getattr(l, "context_kind", None) or l.id))})
+    off = f", or leave the {' and '.join(CONTEXT_WORDS[k] for k in drawn_by)} out on the person's word (" + ", ".join(f'gmap.py set context.{k}=false --asked "WORDS"' for k in drawn_by) + ")" if drawn_by else ""
     names = ", ".join(f"{i} ({w:g} mm)" for i, w in over[:3])
     return [finding("MAP-CART-029", "WARN", f"context lines as heavy as the data: {names} against the thinnest data line at {thin:g} mm (the budget is "
-                    f"{WEIGHT_RATIO:g} x, {WEIGHT_RATIO * thin:.2f} mm); thicken the data lines or set context: {{roads: false}}",
+                    f"{WEIGHT_RATIO:g} x, {WEIGHT_RATIO * thin:.2f} mm); thicken the data lines{off}",
                     {"thinnest_data_mm": thin, "context": dict(over)})]
 
 
@@ -108,6 +116,9 @@ def _point_d(l) -> float:
     return float(sym["_size_mm"]) if sym.get("_size_mm") else float(sym.get("size", 3)) * 0.3528
 
 
+CROWD_CM2 = limits.get("points_crowd_per_cm2_max")   # points a square centimetre past which they overplot (cartographic_lint.check_011)
+
+
 def check_031(plan) -> list[dict]:
     out = []
     for l in _data(plan):
@@ -116,6 +127,9 @@ def check_031(plan) -> list[dict]:
         sp = getattr(l, "spec", None) or {}
         if sp.get("texture") is True or str(sp.get("emphasis") or "") in ("supporting", "background"):
             continue                                                                    # 3.4.0: texture on purpose
+        m_ = plan.tpl.get("map") or {}
+        if l.gdf is not None and len(l.gdf) > CROWD_CM2 * float(m_.get("w") or 0) * float(m_.get("h") or 0) / 100.0:
+            continue                                       # 5.29.0 (first pass 5-22): MAP-CART-011 asks for a smaller symbol where so many points stand
         if l.kind == "point" and l.role != "proportional" and not dots and not labels_only and _point_d(l) < POINT_MIN_MM - 1e-9:     # 1.17.0: dots are small on purpose
             out.append(finding("MAP-CART-031", "WARN", f"layer '{l.id}': point symbols {_point_d(l):.2f} mm across, under the {POINT_MIN_MM:g} mm a reader "
                                "can find and tell apart; drop symbol.size (the look sizes points by count) or raise it (symbol.size is a diameter in points: 4 is about 1.4 mm)", {"diameter_mm": round(_point_d(l), 3)}, l.id))
@@ -133,6 +147,12 @@ def check_032(plan) -> list[dict]:
     return out
 
 
+def ramp_asked(l) -> bool:
+    """Whether the layer's ramp is the MapSpec's own (a palette by name, a list or an anchor), not the one the look makes."""
+    pal = ((getattr(l, "spec", None) or {}).get("classification") or {}).get("palette")
+    return pal not in (None, "", "auto") and not (isinstance(pal, dict) and not {"name", "colors", "ramp"} & set(pal))
+
+
 def check_033(plan) -> list[dict]:
     import colorlib as cl
     out = []
@@ -142,7 +162,11 @@ def check_033(plan) -> list[dict]:
             continue
         ls = [cl.lab(c)[0] for c in cols]
         span = max(ls) - min(ls)
-        if span < SEQ_SPAN_MIN:
+        # 5.29.0 (first pass 23-37, 28-34, 38-24, 50-37): the ramp the look made was faulted, with the advice to leave it to the look; the span
+        # is judged by its steps (three classes 22 L* apart are apart), on a ramp the MapSpec names
+        if not ramp_asked(l):
+            continue
+        if span < SEQ_SPAN_MIN * min(1.0, (len(cols) - 1) / 4):
             out.append(finding("MAP-CART-033", "WARN", f"layer '{l.id}': the classes span {span:.0f} L* from lightest to darkest (at least {SEQ_SPAN_MIN:g} keeps "
                                "neighbouring classes apart); leave the palette to the look, which generates a full ramp from the brand colour, or pick a ramp "
                                "with a lighter low end", {"span": round(span, 1)}, l.id))
@@ -255,8 +279,8 @@ def check_035(plan) -> list[dict]:
         return []
     if wc > wd:
         return [finding("MAP-CART-035", "INFO", f"the context carries more of the map's visual weight than the data ({wc:,.0f} against {wd:,.0f}, ink in mm² "
-                        "weighted by contrast with the land): the eye goes to the roads and water first; thin the context (context: {preset: water}) or "
-                        "strengthen the data", {"context": round(wc, 1), "data": round(wd, 1)})]
+                        "weighted by contrast with the land): the eye goes to the roads and water first; strengthen the data, quieten the context (context: {opacity: 0.6}), or draw "
+                        "less of it on the person's word (gmap.py set context.preset=water --asked \"WORDS\")", {"context": round(wc, 1), "data": round(wd, 1)})]
     return []
 
 

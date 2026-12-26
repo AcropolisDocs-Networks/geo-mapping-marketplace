@@ -79,6 +79,16 @@ def keep_off(line=None):
     return shapely.union_all([ln.buffer(LINE_CLEAR_MM), shapely.Point(c[0]).buffer(END_CLEAR_MM), shapely.Point(c[-1]).buffer(END_CLEAR_MM)])
 
 
+def along_boxes() -> list:
+    """The cut on the sheet as small boxes in a row, for the names to keep off."""
+    ln = LAST_SHEET.get("line")
+    if ln is None or ln.is_empty:
+        return []
+    import layout as lo
+    pts = [ln.interpolate(i * LINE_CLEAR_MM) for i in range(int(ln.length // LINE_CLEAR_MM) + 1)]
+    return [lo.Rect(p.x - LINE_CLEAR_MM / 2, p.y - LINE_CLEAR_MM / 2, p.x + LINE_CLEAR_MM / 2, p.y + LINE_CLEAR_MM / 2) for p in pts]
+
+
 def bearing(a, b) -> float:
     from pyproj import Geod
     fwd, _back, _d = Geod(ellps="WGS84").inv(a[0], a[1], b[0], b[1])
@@ -606,6 +616,12 @@ def for_map(plan, cfg: dict, map_w_mm: float | None = None) -> dict:
     else:
         item["_keep_off"] = True                         # 5.22.0 (run day 8, item 24): placed where it covers neither the cut nor its ends
     return {"figure": item, "line": verts, "ends": ends, "notes": prof["notes"] + notes, "profile": prof}
+
+
+def at_width(plan, cfg: dict, sc: dict, k: float) -> dict:
+    """The section's figure drawn again `k` times as wide, its words at their own size."""
+    inner, box, _notes = svg(sc["profile"], cfg, plan.tokens, k * float(sc["figure"]["w_mm"]))
+    return {**sc["figure"], "_svg": inner, "_box": box, "w_mm": box[2], "h_mm": box[3]}
 
 
 def map_line(plan, frame, verts, ends, t: dict, label_pt: float, to_sheet) -> str:

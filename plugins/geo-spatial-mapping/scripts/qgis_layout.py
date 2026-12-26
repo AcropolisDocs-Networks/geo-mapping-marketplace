@@ -37,6 +37,7 @@ import numpy as np  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
 import limits  # noqa: E402
+from display import frame as framing  # noqa: E402
 
 PT = 25.4 / 72
 BUILD_SCRIPT = HERE / "qgis_build_layout.py"
@@ -335,7 +336,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
         return (els.get(name) or {}).get("on", default)
 
     map_rect = lo.rect_of(tpl["map"])
-    pad_pct = float((spec.get("extent") or {}).get("padding_pct", 5))
+    pad_pct = framing.padding(spec)
     # 5.24.0 (spec one-contract W6; audit PAR-01, PAR-15): the layout tested for client-confidential and wrote the banner's text itself;
     # which classes carry a banner, its text and its colour are confidentiality.py's, as on the print map and the page
     import confidentiality as cfd
@@ -628,7 +629,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
                    "map_background": t["water"] if plan.basemap else t["background"]},
         "neatline": bool(on("neatline")),
         # bottom to top: the ground, then the layers in the SVG path's drawing order (pictures, context, contours, data)
-        "draw_order": [g["id"] for g in ground] + [l.id for l in order.drawn(plan.layers) if l.id in {L["id"] for L in layers_json} | {p_["id"] for p_ in pictures}],
+        "draw_order": [g["id"] for g in ground] + [l.id for l in order.drawn(plan) if l.id in {L["id"] for L in layers_json} | {p_["id"] for p_ in pictures}],
         "layers": layers_json, "ground": ground, "pictures": pictures, "placed_labels": placed_labels,
         "title": ttl, "footer": footer, "overlays": overlays, "notes": notes,
     }

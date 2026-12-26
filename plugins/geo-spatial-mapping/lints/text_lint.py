@@ -9,6 +9,10 @@ MapSpec gives none is tidied (`tidy_title`). The older rule for a title over 90 
 from __future__ import annotations
 
 import re
+from datetime import date
+import limits  # noqa: E402
+
+REPEATS, REPEATS_SHARE = limits.get("subtitle_repeats_min"), limits.get("subtitle_repeats_share")
 
 FILLER = ("a map showing", "a map of", "map showing", "map of", "overview of", "an overview of", "analysis of", "an analysis of", "sample", "draft")
 METHOD_WORDS = ("buffer", "buffered", "isochrone", "isochrones", "kernel", "voronoi", "hexbin", "kriging", "idw", "interpolated", "interpolation",
@@ -396,8 +400,11 @@ def page_words(title: str | None, subtitle: str | None) -> list[dict]:
     return out
 
 
+PAST_YEARS = int(limits.get("title_past_years_min"))   # a year this far back in a title is the map's subject
+
+
 def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None, legend_titles: list[str] | None = None,
-         table_title: str | None = None, source: str | None = None, message: str | None = None) -> list[dict]:
+         table_title: str | None = None, message: str | None = None) -> list[dict]:
     """MAP-TEXT findings for the map's text. Never BLOCK (D3)."""
     out: list[dict] = []
     t = (title or "").strip()
@@ -420,7 +427,8 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             out.append(_f("MAP-TEXT-003", "WARN", "the title starts with filler (map of, overview of, sample, draft)", t,
                           f"\"{ap_title_case(strip_filler(t)[:1].upper() + strip_filler(t)[1:])}\"", "title"))
         low = t.lower()
-        found = date_mentions(t) + [w for w in METHOD_WORDS if re.search(rf"\b{re.escape(w)}\b", low)] \
+        # 5.29.0 (first pass 70-43): "Charleston in 1900": a year well past is what the map is about, not the day it was made
+        found = [d for d in date_mentions(t) if not (re.fullmatch(r"\d{3,4}", d.strip()) and int(d) <= date.today().year - PAST_YEARS)] + [w for w in METHOD_WORDS if re.search(rf"\b{re.escape(w)}\b", low)] \
             + [w for w in SOURCE_WORDS if re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", low)]
         span = CHANGE_RX.search(t)
         if found and span and not [w for w in found if not DATE_RX.fullmatch(w)] and all(w.lower() in span.group(0).lower() for w in found):
@@ -454,6 +462,8 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
                 out.append(_f("MAP-TEXT-006", "WARN", f"the {el_} says {dup.group(1)!r} twice in a row", txt,
                               f"say it once: \"{DOUBLED.sub(lambda m: m.group(1), txt, count=1)}\"", el_))
         shared = repeated_words(t, s)
+        if len(shared) < REPEATS and len(shared) < REPEATS_SHARE * len({w for w, _m, _o in _content_seq(s)}):
+            shared = []                                    # one word said again ("22 hospitals" under "An Hour From a Rural Hospital") is how a subtitle is written
         if shared:
             out.append(_f("MAP-TEXT-006", "WARN", f"the subtitle repeats {', '.join(repr(w) for w in shared[:3])} from the title", s,
                           f"drop {shared[0]!r} from the subtitle, or say the next thing instead", "subtitle"))
@@ -482,17 +492,15 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             out.append(_f("MAP-TEXT-011", "WARN", f"the {el} carries {hit[0]!r} (a series name, hashtag or production date)", txt,
                           "series names go in the tagline (\"#MapSeries · 07 · Ten-Minute Walk\"), the production date in the footer", el))
     # MAP-TEXT-009: one fact, two elements
-    owners = [("legend title", x) for x in (legend_titles or []) if x] + [("data table", table_title or ""), ("tagline", tagline or ""),
-                                                                          ("source line", source or "")]
+    owners = [("legend title", x) for x in (legend_titles or []) if x] + [("data table", table_title or ""), ("tagline", tagline or "")]
     for el, txt in (("title", t), ("subtitle", s)):
         for f_ in sorted(facts(txt)):
             for oname, otext in owners:
-                theirs = facts(otext) if oname != "source line" else {x for x in facts(otext) if not DATE_RX.fullmatch(x)}  # a product's year is not the scope
-                if f_ in theirs:
+                if f_ in facts(otext):
                     out.append(_f("MAP-TEXT-009", "WARN", f"{f_!r} appears in the {el} and the {oname}", txt,
                                   f"say it once: drop it from the {oname}", el))
                     break
-        for oname, otext in owners[:-1]:
+        for oname, otext in owners:
             if txt and otext and txt.strip().lower() == otext.strip().lower():
                 out.append(_f("MAP-TEXT-009", "WARN", f"the {oname} repeats the {el} word for word", txt, f"the {oname} names the measure and its unit", el))
     # MAP-TEXT-012: the same unit or date written two ways

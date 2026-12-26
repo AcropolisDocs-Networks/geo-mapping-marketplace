@@ -1,7 +1,8 @@
 """display.order: which layer lies on which, the same on every surface.
 
     settle(plan)         a layer the key names, and that another would bury, is raised over the one that buries it
-    drawn(layers)        the layers in drawing order: pictures, the context pack, contours, the data as the MapSpec lists it, then its points
+    drawn(plan)          the layers in drawing order: pictures, the context pack, contours, the data as the MapSpec lists it, then its points; the context
+                         pack's roads, rivers and lakes lie over the last area layer that would hide them
     buried(plan, l, by)  the share of a line, an outline or a point layer that lies under the fills and the wider lines of other layers
 
 A map is composed layer by layer in the order its data arrived, so a border, a route or a tram can land under the areas or the streets it was asked
@@ -17,15 +18,27 @@ import limits
 from display import symbols
 
 
-def drawn(layers) -> list:
+OVER_AREAS = ("roads", "rivers", "lakes")        # what of the context pack is read through a filled area
+
+
+def drawn(plan) -> list:
     """A point layer lies over the other data unless it asks for its listed place (`keep_order: true`); a raised layer over what buried it."""
+    from display import ground_over
     def tier(l) -> int:
         if l.kind == "raster":
             return 0
         if l.role in ("context", "contour"):
             return 1 if l.role == "context" else 2
         return 4 if l.kind == "point" and not (l.spec or {}).get("keep_order") else 3
-    out = sorted(layers, key=tier)
+    out = sorted(plan.layers, key=tier)
+    context = [l for l in out if l.role == "context" and getattr(l, "context_kind", None) in OVER_AREAS]
+    solid = [l for l in out if l.kind == "polygon" and ground_over.solid(plan, l)] if context else []
+    if solid:
+        wet = any(ground_over.about_water(plan, l) for l in solid)
+        up = [l for l in context if l.context_kind == "roads" or not wet]
+        out = [l for l in out if not any(l is x for x in up)]
+        at = next(i for i, l in enumerate(out) if l is solid[-1]) + 1
+        out[at:at] = up
     for l in [x for x in out if getattr(x, "raised_over", None)]:
         under = [i for i, x in enumerate(out) if x.id in l.raised_over]
         if under and out.index(l) < max(under):
@@ -82,7 +95,7 @@ def buried(plan, l, by: list) -> dict:
 
 def settle(plan) -> None:
     from display import key
-    line = drawn(plan.layers)
+    line = drawn(plan)
     for i, l in enumerate(line):
         edge = l.kind == "polygon" and (getattr(l, "outline", False) or str(l.fill or "none").lower() == "none")
         if l.role in ("context", "contour", "labels") or not (l.kind in ("line", "point") or edge) or (l.spec or {}).get("keep_order") or l.gdf is None or not len(l.gdf):

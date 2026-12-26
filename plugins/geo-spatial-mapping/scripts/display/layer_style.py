@@ -96,7 +96,9 @@ def asked(plan, l) -> None:
     sym = l.symbol = dict(ly.get("symbol") or {})
     if isinstance(ly.get("popup"), dict):
         pop = ly["popup"] = mp.plain_popup(ly["popup"])
-        miss = [str(f) for f in pop.get("fields") or [] if l.gdf is not None and f not in l.gdf.columns]
+        made = f"{l.value_field}_per_" if (ly.get("classification") or {}).get("denominator") and getattr(l, "value_field", None) else None
+        # 5.29.0 (first pass 72-46): the rate a denominator makes is a column of the finished layer
+        miss = [str(f) for f in pop.get("fields") or [] if l.gdf is not None and f not in l.gdf.columns and not (made and str(f).startswith(made))]
         if miss:
             plan.findings.append({"id": "MAP-SPEC-016", "severity": "WARN", "layer": l.id,
                                   "message": f"layer '{l.id}': popup.fields names {len(miss)} column(s) the data does not have: "
@@ -182,10 +184,14 @@ def areas(plan, l) -> None:
     ground = t["water"] if l.role == "context" and mp.water_polygons(l) else t["land"]
     l.fill = None if outline else (sym.get("_fill") or (ground if l.role in ("polygons", "context") else None))
     steps = l.role in mp.AREA_ROLES or bool((ly.get("classification") or {}).get("ordered"))         # ordered classes meet at a light seam, plain areas at a grey line
-    l.stroke = sym.get("_stroke") or (t["emphasis"] if outline else t["background"] if steps else t["frame"])
+    ground_like = outline and not classic and ly.get("emphasis") == "background"          # the outlines of all countries under a map of cables are its ground
+    l.stroke = sym.get("_stroke") or (t["emphasis"] if outline and not ground_like else t["background"] if steps else t["frame"])
     l.stroke_w_mm = (float(sym["stroke_width"]) * PT_MM if "stroke_width" in sym else limits.get("outline_edge_mm") if outline
                      else limits.get("area_edge_mm") if steps or l.role == "context" else limits.get("polygon_edge_mm"))
     l.fill_opacity = float(sym.get("opacity", 1.0))
+    if l.role == "context" and not classic and not given.get("stroke") and mp.named_seas(l):
+        l.stroke, l.stroke_w_mm, outline = "none", 0.0, True               # seas given for their names: a line from cape to cape is no shore
+        l.fill = sym.get("_fill")
     l.outline = outline
     if "stroke_opacity" in sym:
         l.stroke_opacity = float(sym["stroke_opacity"])
@@ -239,7 +245,8 @@ def _says_unfilled(plan, l, outline: bool) -> None:
     """MAP-CART-043: areas that show only their edges, and what would shade them."""
     ly, t = l.spec, plan.tokens
     plain = "_fill" not in l.symbol and not l.wedge_info and l.fill in (None, t["land"])
-    if (plain or outline) and ly.get("emphasis") == "primary" and not l.symbol.get("_fill"):
+    asked = str((ly.get("symbol") or {}).get("fill", "")).lower() == "none"       # 5.29.0 (first pass 67-36): outlines were asked for
+    if (plain or outline) and not asked and ly.get("emphasis") == "primary" and not l.symbol.get("_fill"):
         plan.findings.append({"id": "MAP-CART-043", "severity": "WARN", "layer": l.id,
                               "message": f"layer '{l.id}' is the primary layer but has no fill, so it is drawn as an outline (or in the "
                                          "land's colour) and only its edge shows; give it symbol.fill (a @brand colour) so the area reads"})

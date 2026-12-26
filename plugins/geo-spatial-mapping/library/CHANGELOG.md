@@ -11,14 +11,32 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 - `ref.basemap-provider.os-maps` rev 6: What the source can give, as fields the source sheet and the build read (capability): Great Britain.
 - `ref.basemap-provider.usgs-topo` rev 6: What the source can give, as fields the source sheet and the build read (capability): the United States and its territories.
+- `ref.boundary.world.country.geoboundaries` rev 5: Notes about the plugin's own versions are out of the text a person reads.
 - `ref.boundary.world.division.overture` rev 4: Serves a city map too, by the levels inside a city (macrohood, neighborhood), whose outlines are detailed; says that the county level is simplified, as an earlier map of London found.
+- `ref.boundary.world.state.ne10-locator` rev 2: Names corrected in the bundled file: Nur-Sultan to Astana; Centre Macedonia to Central Macedonia; Odessa to Odesa.
 - `ref.context.us.imagery.naip` rev 3: What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.
 - `ref.context.us.landcover.nlcd` rev 2: What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.
+- `ref.context.world.building.microsoft` rev 3: Notes about the plugin's own versions are out of the text a person reads.
 - `ref.context.world.forest.global-forest-change` rev 2: What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 80 N.
+- `ref.context.world.ground.overture` rev 3: A call may read 1,000 MB instead of 300. A window of a large sound or coast needs 400 to 800 MB, and the 300 MB cap ended the read twice before the ground was whole; the call's time budget (140 seconds) is what holds a read now, and what was read is kept either way.
 - `ref.context.world.imagery.landsat-c2-l2` rev 4: What the source can give, as fields the source sheet and the build read (capability): the satellites' orbit ends at 82.7 degrees.
+- `ref.context.world.imagery.landsat-c2-l2` rev 5: Notes about the plugin's own versions are out of the text a person reads.
 - `ref.context.world.imagery.sentinel-2-l2a` rev 4: What the source can give, as fields the source sheet and the build read (capability): land from 56 S to 84 N (the mission's acquisition plan).
 - `ref.context.world.landcover.esa-worldcover` rev 2: What the source can give, as fields the source sheet and the build read (capability): land from 60 S to 82.75 N.
+- `ref.context.world.rivers.ne10` rev 2: Names corrected in the bundled file: Bratul Chillia to Brațul Chilia; Bratul Sulina to Brațul Sulina; Bratul Sfântu Gheorghe to Brațul Sfântu Gheorghe.
+- `ref.context.world.rivers.ne10` rev 3: Names corrected in the bundled file: Vorma to Glomma.
+- `ref.context.world.rivers.ne50` rev 2: Names corrected in the bundled file: Bratul Chillia to Brațul Chilia; Bratul Sulina to Brațul Sulina; Bratul Sfântu Gheorghe to Brațul Sfântu Gheorghe.
+- `ref.context.world.rivers.ne50` rev 3: Names corrected in the bundled file: Vorma to Glomma.
 - `ref.context.world.urban.grump-extents` rev 3: What the source can give, as fields the source sheet and the build read (capability): the grid runs from 56 S to 84 N.
+- `ref.gazetteer.world.place.ne10` rev 2: Names corrected in the bundled file: Nur-Sultan to Astana; Tirgu Mures to Târgu Mureș; Illichivsk to Chornomorsk; Kirovohrad to Kropyvnytskyi; Odessa to Odesa; Allahabad to Prayagraj; Gurgaon to Gurugram; Port Elizabeth to Gqeberha; Uitenhage to Kariega; Grahamstown to Makhanda; Queenstown to Komani; Pizen to Plzeň; Usti Nad Labem to Ústí nad Labem; Liepaga to Liepāja; Vossavangen to Vossevangen.
+- `ref.gazetteer.world.place.ne10` rev 3: Names corrected in the bundled file: Dodoma (adm0cap); Dodoma (featurecla); Dar es Salaam (adm0cap); Dar es Salaam (featurecla); Porto-Novo (adm0cap); Porto-Novo (featurecla); Cotonou (adm0cap); Cotonou (featurecla).
+- `ref.gazetteer.world.place.ne110` rev 2: Names corrected in the bundled file: Nur-Sultan to Astana.
+- `ref.gazetteer.world.place.ne110` rev 3: Names corrected in the bundled file: Dodoma (adm0cap); Dar es Salaam (adm0cap); Porto-Novo (adm0cap); Cotonou (adm0cap).
+- `ref.infrastructure.ca.license.ised-spectrum` rev 5: Notes about the plugin's own versions are out of the text a person reads.
+- `ref.infrastructure.world.road.overture` rev 2: Notes about the plugin's own versions are out of the text a person reads.
+- `ref.public-service.world.earthquake.usgs` rev 3: Notes about the plugin's own versions are out of the text a person reads.
+- `ref.public-service.world.osm.ohsome` rev 3: Notes about the plugin's own versions are out of the text a person reads.
+- `ref.public-service.world.wikidata` rev 3: Notes about the plugin's own versions are out of the text a person reads.
 - `ref.statistic.us.acs5.broadband` rev 3: A second measure, households with no internet access (B28002_013E over B28002_001E), taken when the ask's own words name it.
 - `ref.statistic.us.acs5.broadband` rev 4: The measures an ask can name moved to data/census-measures.yaml, which serves every table of the survey.
 - `ref.statistic.us.broadband.bead-ntia` rev 2: What each code of served_lvl means and the words that ask for it (`categories:`).
@@ -37,6 +55,7 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 - `ref.terrain.us.dem.3dep` rev 2: What the source can give, as fields the source sheet and the build read (capability): the lower 48, Alaska, Hawaii, Puerto Rico and the Virgin Islands, reaching a little over the borders.
 - `ref.terrain.us.dem.3dep-1m` rev 2: What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.
 - `ref.terrain.us.lidar.3dep-ept` rev 3: What the source can give, as fields the source sheet and the build read (capability): lidar project areas in the United States.
+- `ref.terrain.us.lidar.3dep-ept` rev 4: Notes about the plugin's own versions are out of the text a person reads.
 - `ref.terrain.world.bathymetry.gebco` rev 2: What the source can give, as fields the source sheet and the build read (capability): the whole world.
 - `ref.terrain.world.dem.copernicus-glo30` rev 3: What the source can give, as fields the source sheet and the build read (capability): all land, pole to pole.
 - `ref.terrain.world.dem.nasadem` rev 2: What the source can give, as fields the source sheet and the build read (capability): the shuttle radar's band, 56 S to 60 N.

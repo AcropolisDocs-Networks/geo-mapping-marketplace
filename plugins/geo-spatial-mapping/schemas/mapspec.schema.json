@@ -1258,9 +1258,9 @@
           ],
           "description": "row order of a tile folder (source: dir:FOLDER). xyz counts rows from the top, tms from the bottom; found by trying both when unset."
         },
-        "outline_over_raster": {
+        "over_data": {
           "type": "boolean",
-          "description": "5.25.11: the coast and the country and state borders are stroked again over an opaque raster layer (default true); false leaves the picture on top"
+          "description": "lakes, wide rivers, borders and context roads are drawn over an area or a picture that would hide them, unless the data is about water (default true); false leaves the data on top"
         }
       }
     },
@@ -3726,6 +3726,10 @@
                 "type": "boolean",
                 "description": "ramp hypsometric: false says the grid is a land elevation model: ground under sea level is drawn as the lowest land class, never as sea (default: false for a library elevation entry that holds no sea floor, else true)"
               },
+              "ice": {
+                "type": "boolean",
+                "description": "ramp hypsometric: the land is an ice sheet, drawn from blue-grey on its low edge to near white on its highest ground, not in the brand's land colour, which reads as vegetation (default: true for a map south of 60 S, else false)"
+              },
               "from_land": {
                 "type": "boolean",
                 "description": "ramp sequential: the continuous ramp starts at the land colour so low values fade into the ground (default true)"
@@ -5098,12 +5102,13 @@
               ]
             },
             "halo": {
-              "description": "the ground under the title: glow (a soft cloud of the page colour), crisp, thin or none",
+              "description": "the ground under the title: glow (a soft cloud of the page colour), crisp, thin, none, or plate (a panel of its own, the default in a tour)",
               "enum": [
                 "glow",
                 "crisp",
                 "thin",
-                "none"
+                "none",
+                "plate"
               ]
             },
             "frame_label": {
@@ -5377,7 +5382,8 @@
               "type": [
                 "string",
                 "array"
-              ]
+              ],
+              "description": "auto, us_states, admin1 or world; or [west, south, east, north], the area the locator shows (an atlas gives every page the whole atlas)"
             },
             "highlight": {
               "type": [
@@ -5621,6 +5627,10 @@
           "additionalProperties": false,
           "description": "5.25.17: boxes on the sheet, in millimetres [left, top, right, bottom], where the base map places no name (a video writes the boxes of its counter and captions here)",
           "properties": {
+            "elements": {
+              "type": "boolean",
+              "description": "5.29.0: the map's own elements keep out of the boxes too, not only its names (a detail map keeps its scale bar off its title)"
+            },
             "rects_mm": {
               "type": "array",
               "items": {

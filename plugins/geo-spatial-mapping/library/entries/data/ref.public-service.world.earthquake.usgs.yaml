@@ -1,6 +1,6 @@
 id: ref.public-service.world.earthquake.usgs
 type: public-service
-rev: 2
+rev: 3
 status: active
 title: USGS earthquake catalog and ShakeMap services
 summary: Earthquake events worldwide from the USGS FDSN event web service (GeoJSON with magnitude, depth and time) and the ShakeMap map service, for seismic-hazard
@@ -58,7 +58,7 @@ delivery:
     events_world: https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time-asc&starttime={start}&endtime={end}&minmagnitude={minmag}
   note: 'No key. library_request entry_id=ref.public-service.world.earthquake.usgs request=events params=start=2025-01-01,end=2026-01-01,minmag=4.5
     bbox=W,S,E,N (events_world for the whole globe). At most 20,000 events per query: page by time for more. time is epoch milliseconds (UTC);
-    the depth is the point''s third coordinate, in km. 5.21.6 (run day 8, item 23): the entry was user-supplied and had no request the plugin
+    the depth is the point''s third coordinate, in km. The entry was user-supplied and had no request the plugin
     could send, so the catalog could not be fetched through the plugin. ShakeMap: https://earthquake.usgs.gov/arcgis/rest/services/eq/sm_ShakeMap/MapServer.'
   columns:
   - id
@@ -98,3 +98,6 @@ maintenance:
   - rev: 2
     date: '2026-12-08'
     note: A service entry with the events and events_world requests (library_request), so the catalog is fetched through the plugin (run day 8, item 23); the query answered for 2025 on 2026-12-08.
+  - rev: 3
+    date: '2026-12-25'
+    note: Notes about the plugin's own versions are out of the text a person reads.
