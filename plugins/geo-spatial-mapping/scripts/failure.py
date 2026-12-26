@@ -141,9 +141,28 @@ def write_trace(exc: BaseException, where: str) -> Path | None:
     return None
 
 
+def _own(module: str) -> bool:
+    """Whether a module that did not import is one of the plugin's own files: a fault of the plugin, not a package to install."""
+    here = Path(__file__).resolve().parent.parent
+    top = module.split(".")[0]
+    return any((here / d / f"{top}.py").is_file() or (here / d / top).is_dir() for d in ("scripts", "lints", "mcp"))
+
+
 def crash(exc: BaseException, where: str) -> dict:
     """An exception nobody expected, as a finding a person can read: {finding, trace, kind, sentence}. The sentence says that nothing they gave is
     at fault, what broke and where, and where the whole trace is."""
+    if isinstance(exc, ModuleNotFoundError) and exc.name and not _own(exc.name):
+        msg = (f"{where} needs the Python package {exc.name.split('.')[0]}, which this Python ({sys.executable}) does not have; nothing you gave it was "
+               "refused. Install the plugin's packages with map-doctor (doctor.py --fix), or run the step with the Python map-doctor names")
+        return {"finding": {"id": "MAP-RUN-007", "severity": "BLOCK", "message": msg, "detail": None}, "trace": None, "kind": of_exception(exc),
+                "sentence": f"{where}: {RULE} BLOCK {msg}"}
+    lib = re.match(r"cannot load library '?([\w.+-]+)", str(exc)) if isinstance(exc, OSError) else None
+    if lib:
+        import pdf_stack
+        msg = (f"{where} draws PDF and PNG with system libraries this computer does not have ({lib.group(1)}); nothing you gave it was refused. "
+               + (pdf_stack.weasyprint_status()["fix"] or "Run map-doctor") + ". An SVG and a web map need none of them")
+        return {"finding": {"id": "MAP-RUN-007", "severity": "BLOCK", "message": msg, "detail": None}, "trace": None, "kind": of_exception(exc),
+                "sentence": f"{where}: {RULE} BLOCK {msg}"}
     f = write_trace(exc, where)
     said, at = _said(exc), site(exc)
     what = type(exc).__name__ + (f": {said}" if said else "") + (f", at {at}" if at else "")

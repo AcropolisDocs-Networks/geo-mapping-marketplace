@@ -41,6 +41,7 @@ from display import frame as framing  # noqa: E402
 
 PT = 25.4 / 72
 BUILD_SCRIPT = HERE / "qgis_build_layout.py"
+LABEL_COL = "_lbl"            # the names of the rows labels[].where keeps, as on the page (webmap.LABEL_COL)
 FORBIDDEN_IN_BUILD = ("socket", "urllib", "requests", "http.client", "subprocess", "os.system", "os.popen", "eval(", "exec(", "__import__", "ftplib", "smtplib")
 PY_CANDIDATES = ("python3.12", "python3.11", "python3.13", "python3.10", "python3", "python")
 
@@ -370,7 +371,7 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
             cols[vf] = gdf[vf].to_numpy()
         lb = label_cfg.get(l.id)
         if lb and lb.get("field") in gdf.columns:
-            cols[lb["field"]] = gdf[lb["field"]].astype(str).to_numpy()
+            cols[LABEL_COL] = gdf[lb["field"]].astype(str).where(mp.label_rows(lb, gdf, l.id), None).to_numpy()      # only the rows labels[].where keeps
         slim = gpd.GeoDataFrame(cols, geometry=gdf.geometry.values, crs=gdf.crs if gdf.crs is not None else crs_obj)
         keep = (~slim.geometry.is_empty) & slim.geometry.notna()
         slim = slim[keep.to_numpy()]
@@ -393,8 +394,8 @@ def build_kit(spec_path, out_dir, *, brand: str | None = None, template: str | N
             if len(vals):
                 dmax = float(l.symbol.get("max_size", 14)) * mp.PT_MM
                 L["size_expr"] = f'max({limits.get("sized_symbol_min_mm")}, {dmax:.4f} * sqrt("{vf}" / {float(vals.max()):.6g}))'
-        if lb and lb.get("field") in cols:
-            L["label"] = {"field": lb["field"], "size_pt": float(lb.get("size", fonts["label"]))}
+        if LABEL_COL in cols:
+            L["label"] = {"field": LABEL_COL, "size_pt": float(lb.get("size", fonts["label"]))}
         layers_json.append(L)
 
     # ---- the ground (1.11.0): the land, water, border lines, relief and prepared tiles the SVG path draws under the data, in its order

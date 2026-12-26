@@ -118,10 +118,13 @@ def check_003(plan) -> list[dict]:
         blk = l.legend_block or {}
         items = [i for i in blk.get("items", []) if i.get("fill") and cl.norm_hex(i["fill"]) in status]
         if len(items) >= 2:
-            shapes = [i.get("shape") for i in items]
+            area = getattr(l, "kind", "") == "polygon"
+            # an area has no shape of its own: its status is told by a pattern of its own, drawn on the map and in the key
+            shapes = [i.get("pattern") or ("plain" if area and any(j.get("pattern") for j in items) else i.get("shape")) for i in items]
             if None in shapes or len(set(shapes)) < len(shapes):
                 out.append(finding("MAP-A11Y-003", "BLOCK",
-                                   f"layer '{l.id}': status colors are the only difference between legend entries; give each status its own shape or label", shapes))
+                                   f"layer '{l.id}': status colors are the only difference between legend entries; give each status its own "
+                                   + ("pattern (classification.patterns: true)" if area else "shape or label"), shapes))
     return out
 
 

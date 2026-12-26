@@ -756,6 +756,17 @@ def place_shape(text: str, base: Path | None = None, *, around: str = "", fetch_
     return shape_of(ans, base, fetch_admin2=fetch_admin2, point=point), named(ans)
 
 
+def _several(text: str, base, around: str) -> list[str]:
+    """The codes of the states or countries of a list ("Washington and Oregon", "Kenya, Uganda and Tanzania"); [] for one place, whose own name
+    may hold an "and" (Bosnia and Herzegovina), and for a list with a name that is not one."""
+    import resolve
+    parts = [p.strip() for p in re.split(r",\s*(?:and\s+)?|\s+and\s+|\s*&\s*", text) if p.strip()]
+    if len(parts) < 2 or not re.search(r"\band\b|&", text) or resolve.place(text, around, base=base)["sure"]:
+        return []
+    got = [resolve.place(p, text, base=base) for p in parts]
+    return [str(g["code"]) for g in got] if all(g["sure"] and g.get("kind") in ("admin1", "country", "state") and g.get("code") for g in got) else []
+
+
 def resolve(block, base: Path | None = None, *, fetch_admin2=None, around: str = "") -> Region:
     """One region block (or a string: a place name or a code) -> Region. `around` is the ask the name stands in: the other places it names
     decide between two of one name."""
@@ -766,6 +777,10 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None, around: str =
     from shapely.ops import unary_union
     fell_back = _fallbacks(clear=True)
     geoms, sources, notes, members, name, definition, who = [], [], [], [], None, None, None
+    if "place" in block:
+        many = _several(str(block["place"]), base, around)
+        if many:
+            block = {**{k: v for k, v in block.items() if k != "place"}, "admin": many}
     if "place" in block:
         sh, who = place_shape(str(block["place"]), base, around=around, fetch_admin2=fetch_admin2, point=bool(block.get("buffer_km")))
         if sh.grow_km and not block.get("buffer_km"):

@@ -31,7 +31,7 @@ import map_look  # noqa: E402
 import mapspec_lint as ml  # noqa: E402
 import policy as _policy  # noqa: E402
 import geom as gk
-from display import casing, class_colours, edges, layer_style, order, roads as street_groups  # noqa: E402
+from display import apart, casing, class_colours, edges, layer_style, order, roads as street_groups  # noqa: E402
 from display import frame as framing, names  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import shared as shared_classes  # noqa: E402
@@ -1986,10 +1986,9 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         carto = next((o for o in layer["ops"] if isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"), None)
         if carto is not None and not (layer.get("legend") or {}).get("note"):
             # 5.21.0 (map-types spec T1): the key says what an area's size shows, since it is no longer ground
-            what = str((layer.get("legend") or {}).get("title") or layer.get("name") or str(carto.get("value")).replace("_", " "))
-            what = what[:1].lower() + what[1:] if what[:2] != what[:2].upper() else what
-            kind = {"dorling": ("Square area" if str(carto.get("shape")) == "square" else "Circle area")}.get(str(carto.get("method") or "").lower(), "Area")
-            layer.setdefault("legend", {})["note"] = f"{kind} shows {what}"
+            import cartogram as cg
+            what = cg.size_words(layer, carto)
+            layer.setdefault("legend", {})["note"] = cg.size_note(carto, what)
         import map_types
         map_types.after_ops(layer, prov)                 # 5.23.0 (map-types spec T3 to T7): what the new ops' results need to read
         if len(gdf) == 0 and layer.get("draw", True) is not False:
@@ -2866,6 +2865,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             b_["gdf"] = past.lakes(plan, b_.get("gdf"))
     past.to_coast(plan)
     add_context(plan)
+    apart.settle(plan)                        # areas and the points on them, each to be seen
     edges.settle(plan)                        # an edge never covers the areas it goes round
     order.settle(plan)                        # a layer another would bury is drawn over it
     mapkey.settle_plan(plan)                  # each key's swatches from the marks as they are now drawn, over what they are drawn on
@@ -2986,6 +2986,17 @@ def _context_layer(plan: Plan, lid: str, kind: str, gdf, entry: dict, *, geom_ki
     l.transformations.append(f"cut to the map window and reprojected to {crs_label(plan.crs)}; drawn as context, never in the legend or the extent")
     l.provenance = layer_provenance(l)
     return l
+
+
+def quiet_context(plan, l) -> None:
+    """Reference areas in their hundreds (the counties of three states) drawn as firmly as a few made a dark net over the whole window, past the
+    region the map is about."""
+    if l.role != "context" or l.gdf is None or len(l.gdf) < limits.get("context_net_min") or water_polygons(l):
+        return
+    _drop_outside_region(plan, l)
+    given = l.spec.get("symbol") or {}
+    if not any(k in given for k in ("stroke", "stroke_width", "stroke_opacity")):
+        l.stroke_opacity = limits.get("context_net_opacity")
 
 
 def add_context(plan: Plan) -> None:

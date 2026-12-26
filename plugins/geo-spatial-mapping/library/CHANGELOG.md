@@ -6,6 +6,9 @@ GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
 - `ref.context.us.watershed.wbd` rev 2: Read for windows up to 14 degrees wide, every state of the lower 48: WBDHU8 over Texas (13.1 degrees) was refused as too wide, so rivers were offered for watersheds.
 - `ref.infrastructure.us.structure.nsd` rev 2: Read for windows up to 14 degrees wide, every state of the lower 48: a map of Texas (13.1 degrees) was refused as too wide, though the file is the one of that state.
+- `ref.infrastructure.us.tower.fcc-asr` rev 4: A fetch route (route fcc-uls, as the microwave towers have): the weekly file is fetched and its constructed structures read for the window. A map of storm warnings over towers was told that this was a file to bring.
+- `ref.infrastructure.us.tower.land-mobile` rev 3: A fetch route (route fcc-uls, as the microwave towers have), so the weekly file is fetched rather than asked of the person.
+- `ref.statistic.world.population.gpw-v4-count` rev 2: Active. From the person's computer, earthdata_fetch with the registered Earthdata token downloaded the 2000 and 2020 counts at 2.5 arc-minutes from data.earthdata.nasa.gov; summed by country they sized a cartogram of Africa (1.35 billion people in 2020). Offered beside the density grid, which cannot size a cartogram.
 
 ## 2026-12-25
 

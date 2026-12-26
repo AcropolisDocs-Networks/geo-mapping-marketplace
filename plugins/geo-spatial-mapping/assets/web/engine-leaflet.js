@@ -26,12 +26,26 @@
         c.beginPath(); c.arc(dot._point.x, dot._point.y, Math.max(dot._radius, 0.3), 0, 2 * Math.PI, false);
         this._fillStroke(c, dot);
       };
+      // ...and an area's corners at whole pixels, which gave a small circle a ragged edge
+      var area = L.Polygon && L.Polygon.prototype;
+      if (area && area._projectLatlngs) area._projectLatlngs = function (ll, out, box) {
+        if (!ll.length || !("lat" in ll[0])) { for (var j = 0; j < ll.length; j++) this._projectLatlngs(ll[j], out, box); return; }
+        var from = this._map.getPixelOrigin(), m = this._map;
+        out.push(ll.map(function (x) { var p = m.project(x).subtract(from); box.extend(p); return p; }));
+      };
       map = L.map("gm-map", {
         minZoom: cfg.minZoom, maxZoom: cfg.maxZoom, zoomControl: false, attributionControl: false,
         maxBounds: cfg.maxBounds, maxBoundsViscosity: 0.8, preferCanvas: true,
         zoomAnimation: !reduce, fadeAnimation: !reduce, markerZoomAnimation: !reduce, zoomSnap: 0.5
       });
       E.map = map;
+      // the pan back into the page's bounds rounds the zoom, and the opening view was cut at an edge: it pans, and the zoom stays
+      var pan = map.panInsideBounds;
+      map.panInsideBounds = function (b, o) {
+        var snap = map.options.zoomSnap;
+        map.options.zoomSnap = 0;
+        try { return pan.call(map, b, o); } finally { map.options.zoomSnap = snap; }
+      };
       bounds = L.latLngBounds([cfg.bounds[1], cfg.bounds[0]], [cfg.bounds[3], cfg.bounds[2]]);
       E.resetView();
       buildBundled();
@@ -61,7 +75,7 @@
     // the page's opening view (view.js): the box whole in the part of the map that nothing lies over, at its own zoom and not a rounded one
     E.resetView = function () {
       var el = map.getContainer(), r = gmapView.room(el, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds), snap = map.options.zoomSnap;
-      r.right += l.label;
+      gmapView.clear(r, cfg, data, l.box, l.label);
       var o = gmapView.opening(l.box, r, [cfg.minZoom, cfg.maxZoom]);
       map.options.zoomSnap = 0;
       try { map.setView([o.center[1], o.center[0]], o.zoom, { animate: false }); } finally { map.options.zoomSnap = snap; }
@@ -288,7 +302,7 @@
                  dashArray: p._d || s.dash || null, lineCap: "round" };
       }
       // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
-      return { radius: (p._r || s.radius) * hs * markK, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)), stroke: s.pointWeight !== 0, opacity: op };
+      return { radius: (p._r || s.radius) * hs * markK, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)) * markK, stroke: s.pointWeight !== 0, opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone
@@ -482,6 +496,7 @@
         glows[def.id] = glowLayer(def, pane, rend);
         if (def.visible) glows[def.id].addTo(map);
       }
+      if (def.kind === "polygon") opts.smoothFactor = 0.2;      // Leaflet's own step of a pixel cut a circle to a figure of fourteen sides
       var g = L.geoJSON(data[def.id], opts);
       g.on("click", function (e) {
         if (measuring || !e.layer || !e.layer.feature) return;
@@ -716,9 +731,10 @@
       return out;
     }
     // where else a name may stand: a town's on the left of its dot, over it or under it, the largest town's further off as well; a country's a line or two up or down
+    var NAME_SLACK = 0.05;                // zooms: a phone that opened at 5.997 left out every town that has its name from 6
     function sides(n, b, x, main) {
       if (n.props.kind === "place") {
-        var left = 2 * x - b.left - b.right, h = b.bottom - b.top, at = [0, 0, left, 0, left / 2, h, left / 2, -h];
+        var left = n.left = 2 * x - b.left - b.right, h = b.bottom - b.top, at = [0, 0, left, 0, left / 2, h, left / 2, -h];
         for (var k = 1.5; n === main && k < 4; k++) at.push(0, k * h, 0, -k * h, left, k * h, left, -k * h, left / 2, (k + 0.5) * h, left / 2, -(k + 0.5) * h);
         return at;
       }
@@ -764,13 +780,22 @@
         for (var i = 0; i < taken.length; i++) { if (overlaps(box, taken[i])) { el.classList.add("gm-hidden"); return; } }
         taken.push(box);
       }
-      function aside(n, x, y) { n.text.style.margin = x || y ? y.toFixed(0) + "px 0 0 " + x.toFixed(0) + "px" : ""; }
+      function aside(n, x, y) {
+        n.text.style.margin = x || y ? y.toFixed(0) + "px 0 0 " + x.toFixed(0) + "px" : "";
+        if (n.props.onr == null) return;                    // the ground is dark on one side of its dot only: the ink of the side the name stands on
+        var ink = x === 0 ? n.props.onr : x === n.left ? n.props.onl : 0;
+        n.box.classList.toggle("gm-name-on", ink === 1); n.box.classList.toggle("gm-name-on2", ink === 2);
+      }
       Object.keys(labelled).forEach(function (lid) {
         var all = labelled[lid].filter(function (l) { return l.getLatLng && map.hasLayer(l); });
         var pts = all.length > 1 && all.length <= 400 ? all.map(function (l) { return map.latLngToContainerPoint(l.getLatLng()); }) : null;
         labelled[lid].forEach(function (lyr) {
           var tt = lyr.getTooltip && lyr.getTooltip();
           var el = tt && tt.getElement && tt.getElement();
+          if (el && !lyr.getLatLng && lyr.feature.properties._ink) {      // a name much wider than its area stands on the ground, where the light ink is lost
+            var e = lyr.getBounds(), across = map.latLngToContainerPoint(e.getSouthEast()).x - map.latLngToContainerPoint(e.getNorthWest()).x;
+            el.classList.toggle("gm-flabel-lt", 0.7 * el.offsetWidth < across);
+          }
           consider(el, null, lyr.getLatLng ? lyr.getLatLng() : lyr.getBounds().getCenter(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null);
           // 5.25.15 (run 22, item 64): 'Loch' of Lochnagar at a phone's edge: a feature's name is shown whole or not at all, as a place's is
         });
@@ -778,7 +803,7 @@
       if (map.hasLayer(namesLayer)) {
         var marks = dots(size), some = false, crowded = null, own = null, main = names.filter(function (n) { return n.props.must; })[0];
         names.forEach(function (n) {
-          var big = n.fit ? fitSize(n, z) : true, show = big && z >= n.minZoom && z <= n.maxZoom && (!n.props.ch || n.props.ch.indexOf(chNow) >= 0), el = n.marker.getElement() ? n.box : null;
+          var big = n.fit ? fitSize(n, z) : true, show = big && z >= n.minZoom - NAME_SLACK && z <= n.maxZoom && (!n.props.ch || n.props.ch.indexOf(chNow) >= 0), el = n.marker.getElement() ? n.box : null;
           if (!el || n.fit) { consider(el, n.text, n.ll, show, true); return; }
           if (!show) { el.classList.add("gm-hidden"); return; }
           el.classList.remove("gm-hidden"); own = null;

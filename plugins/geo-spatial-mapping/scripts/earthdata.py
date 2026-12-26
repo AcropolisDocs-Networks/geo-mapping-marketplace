@@ -335,8 +335,9 @@ def plan(*, urls=None, max_files: int = MAX_FILES, http=None, **kw) -> dict:
     folder = cache_root(short)
     have = [f for f in files if saved_as(folder, f["url"]).is_file()]
     total = round(sum(f["size_mb"] or 0 for f in files), 1)
+    unknown = sum(f["size_mb"] is None for f in files)          # an address alone says no size: "0 MB" read as nothing to fetch
     hosts = sorted({urllib.parse.urlsplit(f["url"]).hostname for f in files})
-    return {"ok": True, "short_name": short, "files": files, "count": len(files), "cached": len(have), "total_mb": total, "hosts": hosts,
+    return {"ok": True, "short_name": short, "files": files, "count": len(files), "cached": len(have), "total_mb": total if unknown < len(files) else None, "size_unknown": unknown, "hosts": hosts,
             "folder": str(folder), "credential": f"cred:{CRED}", "cap": {"files": max_files, "mb": MAX_MB},
             "note": "Downloads send your Earthdata token to these hosts only; a signed S3 hand-off address gets no token."}
 

@@ -34,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
+import cartogram  # noqa: E402
 import confidentiality as cfd  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
@@ -428,7 +429,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     `extra` is {property: one value per row} (3D heights `_h`, `_b`); `extra_fields` are more columns to keep (the KPI panel's, M15)."""
     import numpy as np
     from shapely.geometry import mapping
-    gdf = to_wgs84(l.gdf)
+    gdf = to_wgs84(cartogram.page_circles(l.gdf, l.spec))
     # 5.25.11 (run 17, item 50 issue an): an area round a pole is filled from its plane polygon (to_wgs84); its outline is its own rings, so
     # the page draws no line along 180 degrees or up to the pole. Each such feature carries `_pc`; its rings follow as a line feature `_pe`
     pole_edges = None
@@ -555,7 +556,7 @@ def _data_label_places(plan) -> list:
         fld = lb.get("field")
         if l is None or not fld or fld not in l.gdf.columns or not len(l.gdf):
             continue
-        g = to_wgs84(l.gdf[mp.label_rows(lb, l.gdf, l.id)])
+        g = to_wgs84(cartogram.page_circles(l.gdf, l.spec)[mp.label_rows(lb, l.gdf, l.id)])
         pts = g.geometry.representative_point()
         for v, p, shp in zip(g[fld].tolist(), pts, g.geometry):
             if v is not None and v == v and p is not None and not p.is_empty:
@@ -768,7 +769,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             web_names, _alt, _left = mp.choose_place_names(sel, cfg) if len(sel) else ([], [], set())
         except Exception:  # noqa: BLE001 - the plain names
             web_names = list(sel["name"].astype(str))
-        said_at = _data_label_places(plan)
+        said_at, abroad = _data_label_places(plan), dn.across_the_border(sel, None if getattr(plan, "look", "classic") == "classic" else dn.home(plan))
         for i in range(len(sel)):
             g = sel.geometry.iloc[i]
             tr = str(sel["_tier"].iloc[i])
@@ -791,7 +792,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             feats.append(feat(g.x, g.y, nm, tr, mz, sel["_prio"].iloc[i], "place"))
             if mr.name_key(sel["name"].iloc[i]) != mr.name_key(nm):
                 feats[-1]["properties"]["en"] = str(sel["name"].iloc[i])       # the search finds Belgrade where the map reads Београд
-            feats[-1]["properties"].update(pop=mr.pd_num(sel["pop_max"].iloc[i]), cap=mr._is_seat(sel, i))
+            feats[-1]["properties"].update(pop=mr.pd_num(sel["pop_max"].iloc[i]), cap=mr._is_seat(sel, i), **({"abroad": 1} if abroad[i] else {}))
             stats["places"] += 1
     if cfg["places"] != "none" and (bbox[2] - bbox[0]) <= PAGE_TOWNS_MAX_DEG:
         # 5.20.0 (run day 2, item 4): a local page names its towns as it is zoomed (Chamonix and Courmayeur under the Mont Blanc massif; Natural
@@ -913,6 +914,11 @@ PAGE_TOWNS_MAX_DEG = limits.get("page_towns_width_max")   # ...and one this wide
 LOCAL_TOWNS_MAX = 250           # at most this many on a local page, the most populous first, and up to three times as many on a wider one
 
 
+def _ground_tokens(spec: dict, t: dict) -> dict:
+    """No sea round areas that no longer lie on ground: the palest circles were lost in its blue."""
+    return {**t, "water": t["background"]} if _is_cartogram(spec) else t
+
+
 def _is_cartogram(spec: dict) -> bool:
     """5.21.0: a layer of this spec runs the cartogram op. 5.23.0 (map-types spec T8): or the schematize op: neither lies on true ground,
     so neither has a ground background or a scale on the page."""
@@ -927,7 +933,8 @@ def names_give_way(blocks: list[dict], labelled: set) -> list[dict]:
     at = [i for i, b in enumerate(blocks) if b.get("layer") in labelled]
     if not at or any(LABEL_GIVE_WAY in str(blocks[i].get("note") or "") for i in at):
         return blocks
-    note = " ".join(x for x in (blocks[at[-1]].get("note"), LABEL_GIVE_WAY) if x)
+    had = str(blocks[at[-1]].get("note") or "").strip()
+    note = f"{had}{'' if not had or had[-1] in '.!?' else '.'} {LABEL_GIVE_WAY}".strip()
     return [{**b, "note": note} if i == at[-1] else b for i, b in enumerate(blocks)]
 
 
@@ -1175,7 +1182,7 @@ def data_source_line(plan, rows: list) -> str:
         told.append(s if len(s) <= DATA_SOURCE_MAX // 2 else credits.one(r).rstrip("."))
     if not told:
         return ""
-    line, left = f"Data: {told[0]}", told[1:]
+    line, left = f"Data: {re.sub(r'^Data (?:from|by|courtesy of) ', '', told[0])}", told[1:]
     while left and len(line) + len(left[0]) + 2 <= DATA_SOURCE_MAX:
         line += "; " + left.pop(0)
     return line + ("; more in About" if left else "") + "." + (" Survey estimates with margins of error." if pv.acs_estimate_note(plan) else "")
@@ -2747,20 +2754,25 @@ def names_on_fills(names: dict, cols: list, muted: str, t: dict, *, water: str |
     if not feats or not under:
         return names
     tree = STRtree([g for g, _c in under])
-    for f in feats:
-        own = {"admin": muted, "country": muted, "water": water or t["label"]}.get(f["properties"].get("tier"), t["label"])
-        x, y = f["geometry"]["coordinates"][:2]
-        w = 0.0 if fit is None else len(str(f["properties"].get("name") or "")) * NAME_LETTER_PX * 360.0 / (256.0 * 2.0 ** float(fit))
-        x0 = x if f["properties"].get("kind") == "place" else x - w / 2          # a town's name begins at its dot, another stands round its point
+
+    def along(x0: float, y: float, w: float, own: str) -> str:
         inks = []
         for k in range(NAME_SPOTS if w else 1):
             hit = tree.query(Point(x0 + w * k / (NAME_SPOTS - 1), y), predicate="intersects")
             inks.append(dn.ink(under[int(max(hit))][1], own, t)[0] if len(hit) else own)
         got = max(dict.fromkeys(inks), key=inks.count)
-        if got == own and inks[0] != own and got != t["label"]:
-            got = inks[0]                                  # a quiet grey is lost sooner than the label ink
-        if got != own:
-            f["properties"]["on"] = 1 if got == t["label"] else 2
+        return inks[0] if got == own and got != t["label"] else got                                 # a quiet grey is lost sooner than the label ink
+    for f in feats:
+        own = {"admin": muted, "country": muted, "water": water or t["label"]}.get(f["properties"].get("tier"), t["label"])
+        x, y = f["geometry"]["coordinates"][:2]
+        w = 0.0 if fit is None else len(str(f["properties"].get("name") or "")) * NAME_LETTER_PX * 360.0 / (256.0 * 2.0 ** float(fit))
+        # a town's name begins at its dot, to the right or, where that is taken, to the left; another stands round its point
+        got = [along(x0, y, w, own) for x0 in ((x, x - w) if f["properties"].get("kind") == "place" else (x - w / 2,))]
+        on = [None if g == own else 1 if g == t["label"] else 2 for g in got]
+        if len(set(on)) == 1:
+            f["properties"].update({"on": on[0]} if on[0] else {})
+        else:                                                  # 5.30.0: "Parkersburg" stood on pale land on a dark plate; a page that knows the side takes its ink
+            f["properties"].update(onr=on[0] or 0, onl=on[1] or 0)
     return names
 
 
@@ -3189,6 +3201,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     plan.notes += _stc.page_camera(plan, spec_in)     # 5.23.0 (cold read of the golden cube): opens on the densest slice, from its side
     spec = plan.spec
     t = plan.tokens
+    t = _ground_tokens(plan.spec, t)
     findings: list[dict] = list(plan.findings) + pack_web_findings(plan)
     # 2.0.0: a MapSpec with a story: block and no chapters of its own gets its chapters from the beats (story.py); a chapter's highlight
     # (a beat's, or one written by hand) is worked out here, before the features are made, so each feature knows the chapters it stands out in

@@ -193,6 +193,8 @@ def areas(plan, l) -> None:
         l.stroke, l.stroke_w_mm, outline = "none", 0.0, True               # seas given for their names: a line from cape to cape is no shore
         l.fill = sym.get("_fill")
     l.outline = outline
+    if not classic:
+        mp.quiet_context(plan, l)
     if "stroke_opacity" in sym:
         l.stroke_opacity = float(sym["stroke_opacity"])
     l.stroke_named = "_stroke" in sym and "stroke" in (ly.get("symbol") or {})

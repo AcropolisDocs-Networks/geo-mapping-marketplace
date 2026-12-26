@@ -378,6 +378,78 @@ limits:
     side: min
     value: 0.03
 
+  overlap_probe_cells:
+    says: How many places across and down the map are asked whether two area layers lie over one another.
+    unit: count
+    side: max
+    value: 120
+
+  side_by_side_strength:
+    says: The least strength of area layers in one colour each that lie beside one another and cover nothing.
+    unit: share
+    side: min
+    value: 0.7
+
+  side_by_side_overlap_max:
+    says: The share of the smaller layer that may lie over another before the two are drawn see-through.
+    unit: share
+    side: max
+    value: 0.05
+
+  point_on_small_area_share:
+    says: The widest point on an area hardly larger than it is, as a share of the area's width.
+    unit: share
+    side: max
+    value: 0.2
+
+  point_on_small_area_least:
+    says: The least share of its own size such a point keeps.
+    unit: share
+    side: min
+    value: 0.6
+
+  page_radius_on_small_area_min_px:
+    says: The smallest radius on a page of a point on an area hardly larger than it is.
+    unit: px
+    side: min
+    value: 3.0
+
+  page_rim_share_max:
+    says: The widest edge of a dot on a page, as a share of its radius; a wider one leaves a small dot no colour of its own.
+    unit: share
+    side: max
+    value: 0.3
+
+  area_country_samples:
+    says: How many areas of a layer are asked which country they lie in.
+    unit: count
+    side: max
+    value: 60
+
+  points_few_touch_max:
+    says: Where at most this share of a layer's points touch another, they are drawn one after the other, each with its own edge; where more do, the edges are drawn under them all.
+    unit: share
+    side: max
+    value: 0.25
+
+  ragged_edge_mm:
+    says: The widest edge of ragged areas (a coast of islands, the reach of a drive along its roads), whose outline is long for what it holds.
+    unit: mm
+    side: max
+    value: 0.18
+
+  size_key_square_mm:
+    says: How wide the square is that shows a round value in the key of a cartogram, at most; its largest circle holds as much.
+    unit: mm
+    side: max
+    value: 8.0
+
+  video_poster_from_s:
+    says: An event video at least this long opens on its last picture, which a feed shows as its thumbnail.
+    unit: seconds
+    side: min
+    value: 10.0
+
   ragged_area_max:
     says: Small areas less compact than this (a square is 1, the reach of a drive along its roads under 0.3) take their edge in their own colour.
     unit: ratio
@@ -1846,6 +1918,66 @@ limits:
     value: 2.0
     read_by: [display.label_ground.ABOUT_NAME_MM]
 
+  morph_hold_s:
+    says: How long a frame of a cartogram's change of shape stands, when neither the length nor the hold is given.
+    unit: seconds
+    side: min
+    value: 0.1
+
+  morph_title_room_share:
+    says: The room kept over the areas for the title and the step's name while a cartogram changes its shape, in their height.
+    unit: share
+    side: min
+    value: 0.16
+
+  morph_hold_min_s:
+    says: The shortest a frame of a cartogram's change of shape may stand (25 frames a second).
+    unit: seconds
+    side: min
+    value: 0.04
+
+  counter_line_height:
+    says: From one line of a video's running count to the next, in its type size.
+    unit: share
+    side: min
+    value: 1.2
+
+  count_again_s:
+    says: How long to wait before a service that counts no features at all is asked once more.
+    unit: seconds
+    side: min
+    value: 2
+
+  capture_resume_min:
+    says: How many minutes the pages of a capture that stopped part way may be taken up again; later the service may hold other data.
+    unit: count
+    side: max
+    value: 30
+
+  context_net_min:
+    says: From this many reference areas on they are a net over the map, drawn fainter and within the map's own region.
+    unit: count
+    side: min
+    value: 200
+
+  context_net_opacity:
+    says: How strongly the edges of hundreds of reference areas are drawn (the counties under a map of towers).
+    unit: share
+    side: max
+    value: 0.45
+
+  morph_speck_share_max:
+    says: An island under this share of the whole does not widen the window of a cartogram's change of shape.
+    unit: share
+    side: max
+    value: 0.0005
+
+  morph_name_share_min:
+    says: The share of the whole a moving area must keep, at both ends of a cartogram's change of shape, to be named while it moves.
+    unit: share
+    side: min
+    value: 0.012
+
   page_name_letter_px:
     says: The width a letter of a page's place name takes on average, to tell what the name lies on.
     unit: px
@@ -2294,3 +2426,21 @@ limits:
     unit: share
     side: max
     value: 0.01
+
+  video_rings_touch_few:
+    says: The number of new events of a video whose rings may touch however few come together.
+    unit: count
+    side: max
+    value: 3
+
+  video_ring_radii:
+    says: The radius of the ring round a new event of a video, in radii of its dot.
+    unit: ratio
+    side: max
+    value: 2.2
+
+  cluster_ground_room:
+    says: The ground of the data holds its numbered circles from this many radii of the largest across.
+    unit: ratio
+    side: min
+    value: 6

@@ -55,7 +55,7 @@ READ_REQUESTS = {"getcapabilities", "describefeaturetype", "getfeature", "getmap
 WRITE_REQUESTS = {"transaction", "lockfeature", "getfeaturewithlock", "createstoredquery", "dropstoredquery"}
 ARCGIS_WRITE = {"addfeatures", "updatefeatures", "deletefeatures", "applyedits", "append", "createservice", "deleteservice", "addattachment", "updateattachment", "deleteattachments", "uploads", "addtopipeline", "truncate", "calculate", "updatedefinition", "adddefinition", "deletefromdefinition", "refresh", "rebuildcache"}
 SECRET_PARAM = re.compile(r"^(key|token|apikey|api_key|api-key|access_token|auth|authorization|password|passwd|pwd|secret|sig|signature|x-api-key|client_secret|sas|code"
-                          r"|x-amz-signature|x-amz-credential|x-amz-security-token|policy|key-pair-id)$", re.I)   # 3.2.0: a signed S3 or CloudFront hand-off address
+                          r"|a-userid|x-amz-signature|x-amz-credential|x-amz-security-token|policy|key-pair-id)$", re.I)   # 3.2.0: a signed S3 or CloudFront hand-off address
 PATH_SLOT_SHOWN = re.compile(r"(?i)\{key\}|%7Bkey%7D")       # 1.0.2: the path slot a credential fills at send time
 
 
@@ -68,6 +68,20 @@ class ServiceError(Exception):
         super().__init__(message)
         self.rule, self.auth, self.status, self.rejected = rule, auth, status, rejected
         self.body = body          # 1.3.1: the start of the answer (masked, untrusted), for a caller that reads why a request was refused
+
+
+class TooLarge(ServiceError):
+    """An answer past the size limit: a page of features is asked for again in smaller pages (`smaller_page`)."""
+
+
+def smaller_page(res, want: int) -> int:
+    """The next page size after a page of `want` features was over the size limit, noted on the fetch's result. A warning polygon can carry
+    tens of thousands of points, so a page the service allows can still be too large."""
+    size = max(1, want // 2)
+    note = "a page of features was over the size limit, so the pages were made smaller"
+    if note not in res.notes:
+        res.notes.append(note)
+    return size
 
 
 class Refusal(ServiceError):
@@ -545,7 +559,7 @@ class SafeHTTP:
                             for chunk in r.iter_bytes():
                                 buf += chunk
                                 if len(buf) > cap:
-                                    raise ServiceError(f"the response is larger than the {cap // 1_000_000} MB limit (counted after decompression)", "MAP-SVC-013")
+                                    raise TooLarge(f"the response is larger than the {cap // 1_000_000} MB limit (counted after decompression)", "MAP-SVC-013")
             except httpx.TimeoutException:
                 raise ServiceError(f"the service did not answer within {self.limits['timeout_s']:.0f} seconds", "MAP-SVC-010")
             except httpx.HTTPError as ex:

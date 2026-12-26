@@ -200,8 +200,8 @@ def cased(plan, l, size_mm: float) -> tuple[bool, bool]:
 
 
 def edge_under(plan, l, size_mm: float, edge_mm: float) -> bool:
-    """Whether the edges of a layer's points are drawn first and the fills over them all: where points touch, an edge drawn with its own fill
-    covers its neighbour's, and a town of many sites turns solid in the edge's colour."""
+    """Whether the edges of a layer's points lie behind their fills: where points touch, an edge drawn over the fills covers a neighbour's, and a
+    town of many sites turns solid in the edge's colour. Every fill keeps its whole size then, on the sheet and in the key."""
     stroked, behind = cased(plan, l, size_mm)
     if not stroked or behind or l.kind != "point" or getattr(plan, "extent", None) is None or getattr(l, "gdf", None) is None:
         return behind
@@ -211,20 +211,32 @@ def edge_under(plan, l, size_mm: float, edge_mm: float) -> bool:
         xy = shapely.get_coordinates(np.asarray(l.gdf.geometry.values, dtype=object)) if len(l.gdf) else np.empty((0, 2))
         x0, y0, x1, y1 = plan.extent
         xy = xy[(xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1)]
-        l._edge_under = (seen, len(xy) <= limits.get("compact_layer_features") and touching(xy * sheet_frame(plan).scale, size_mm + edge_mm))
+        l._edge_under = (seen, len(xy) <= limits.get("compact_layer_features") and bool(touching(xy * sheet_frame(plan).scale, size_mm + edge_mm).any()))
     return l._edge_under[1]
 
 
-def touching(xy_mm: np.ndarray, d_mm: float) -> bool:
-    """Whether any two symbols of this size lie over one another."""
+def one_by_one(x, y, seen, d_mm: float) -> np.ndarray:
+    """Which points of a layer are drawn each with its own edge, one after the other: those that touch, where only a few do. Their edges tell
+    them apart: the four hospitals of a city ran into one block. In a crowd the edges stay behind all the fills."""
+    out = np.zeros(len(seen), bool)
+    laps = touching(np.column_stack([x, y])[seen], d_mm)
+    if laps.any() and laps.mean() <= limits.get("points_few_touch_max"):
+        out[np.flatnonzero(seen)[laps]] = True
+    return out
+
+
+def touching(xy_mm: np.ndarray, d_mm: float) -> np.ndarray:
+    """Which symbols of this size lie over another."""
+    out = np.zeros(len(xy_mm), bool)
     if len(xy_mm) < 2 or d_mm <= 0:
-        return False
+        return out
     try:
         from scipy.spatial import cKDTree
-        return bool(len(cKDTree(xy_mm).query_pairs(float(d_mm), output_type="ndarray")))
+        out[np.unique(cKDTree(xy_mm).query_pairs(float(d_mm), output_type="ndarray"))] = True
     except ImportError:                                          # a grid of one symbol width: two centres in one cell overlap
-        cells = np.floor(xy_mm / float(d_mm)).astype("int64")
-        return len(np.unique(cells, axis=0)) < len(cells)
+        _u, at, n = np.unique(np.floor(xy_mm / float(d_mm)).astype("int64"), axis=0, return_inverse=True, return_counts=True)
+        out = n[at.ravel()] > 1
+    return out
 
 
 def _point(plan, l, ci) -> Mark:
@@ -658,7 +670,7 @@ def raised(plan, l) -> bool:
 def page_radius(plan, l, mm: float) -> float:
     """A point's radius in CSS pixels: its size on the sheet, never so small that a finger cannot find it unless the MapSpec asks for it."""
     data = l.role not in NEVER_CASED
-    least = 0.0 if not data else limits.get("page_radius_min_px_asked") if size_asked(l) else limits.get("page_radius_min_px")
+    least = 0.0 if not data else limits.get("page_radius_min_px_asked") if size_asked(l) else limits.get("page_radius_on_small_area_min_px") if getattr(l, "on_small", False) else limits.get("page_radius_min_px")
     return round(max(least, mm * PX_PER_MM / 2), 1)
 
 
@@ -751,8 +763,11 @@ def page_style(plan, l) -> tuple[dict, dict]:
         look = getattr(plan, "look", "classic") != "classic" and bool(sym.get("_size_mm"))
         s["radius"] = page_radius(plan, l, point_mm(plan, l) if look else max(6.0, float(sym.get("size", 3)) * PX_PER_PT * 1.8) / PX_PER_MM)
         stroke_mm = float(sym.get("_stroke_mm", 0.3) or 0)
-        least = 1.0 if look and "stroke_width" not in _spec_symbol(l) else limits.get("page_line_min_px")
-        s["pointWeight"] = 0 if none or stroke_mm <= 0 else round(max(least, stroke_mm * PX_PER_MM), 2)
+        asked_w, thin = "stroke_width" in _spec_symbol(l), limits.get("page_line_min_px")
+        edge = max(1.0 if look and not asked_w else thin, stroke_mm * PX_PER_MM)
+        if not asked_w:                                                     # a width the MapSpec asks for is drawn as it asks
+            edge = min(edge, max(thin, limits.get("page_rim_share_max") * s["radius"]))
+        s["pointWeight"] = 0 if none or stroke_mm <= 0 else round(edge, 2)
         rimmed, outside = page_casing(plan, l)
         if not rimmed:
             s["pointWeight"] = 0

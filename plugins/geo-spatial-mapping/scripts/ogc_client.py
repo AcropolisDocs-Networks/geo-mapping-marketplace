@@ -862,12 +862,24 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
             res.resumed_pages += 1
         else:
             if plan.protocol == "wfs":
-                r = oh.read_query(http, ep, wfs_params(plan, start=start, count=want, fmt=fmt), protocol="wfs", expect="json" if kind == "json" else "any")
+                try:
+                    r = oh.read_query(http, ep, wfs_params(plan, start=start, count=want, fmt=fmt), protocol="wfs", expect="json" if kind == "json" else "any")
+                except oh.TooLarge:
+                    if want == 1:
+                        raise
+                    page, n = oh.smaller_page(res, want), n - 1
+                    continue
                 if kind != "json":
                     r = type(r)(r.url, r.status, r.headers, page_to_geojson(r.content, kind), r.elapsed_ms, r.sha256, "application/geo+json")
             else:
                 items = next_url or f"{base}/collections/{urllib.parse.quote(plan.layer, safe='')}/items"
-                r = http.get(items, None, expect="json") if next_url else ogcapi_get(http, items, plan, limit=want, offset=start)
+                try:
+                    r = http.get(items, None, expect="json") if next_url else ogcapi_get(http, items, plan, limit=want, offset=start)
+                except oh.TooLarge:
+                    if want == 1 or next_url:              # the service's own next address holds its page size
+                        raise
+                    page, n = oh.smaller_page(res, want), n - 1
+                    continue
             content, url = r.content, oh.redact_url(r.url)
             ppath.write_bytes(content)
         feats, doc = _features_of(content)

@@ -62,6 +62,7 @@ import resolve  # noqa: E402
 import spec_gate  # noqa: E402
 import us_statistics  # noqa: E402
 from gmap_common import JobError, slug  # noqa: E402
+from display import text as map_text  # noqa: E402
 
 STEPS_FILE = ROOT / "data" / "steps.yaml"
 EXIT_PERSON = gc.EXIT_REFUSED
@@ -454,6 +455,7 @@ def brief_update(a) -> int:
     log(job, "brief", "the brief's " + ", ".join(changed) + " changed (--update)")
     save(job)
     L = [f"Job {job['id']}: the brief's {', '.join(changed)} changed; its choices, data and MapSpec are kept", f"  message: {b['message']}"]
+    L += [f"  words: {x}" for x in map_text.unclear(b.get("subtitle"))]
     # 5.24.3 (run day 12, i034.8): the next draft kept the old subtitle without a word (the words reached the MapSpec only on another
     # compose); a MapSpec that exists is written now, its design choices untouched
     sp = Path(job["spec"]) if job.get("spec") else None
@@ -523,6 +525,9 @@ def file_extent(files: list) -> dict:
                        + (" ..." if len(fields) > 8 else "")}
 
 
+OUTCOMES = ("explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke")
+
+
 def cmd_brief(a) -> int:
     if getattr(a, "update", False):
         return brief_update(a)
@@ -531,11 +536,12 @@ def cmd_brief(a) -> int:
     if getattr(a, "map_type", None):
         import map_types                                   # 5.23.0 (map-types spec section 5): the map type is planned from its library entry
         if not map_types.known(a.map_type):
-            raise JobError(f"--map-type is one of: {', '.join(map_types.TYPES)}")
+            raise JobError(f"--map-type is one of: {', '.join(map_types.TYPES)}{map_types.other_way(a.map_type)}")
         a.intent = a.intent or map_types.intent_of(a.map_type)
     idoc = policy.intent_doc(a.intent)
     if not idoc:
-        raise JobError(f"--intent is one of: {', '.join(d.get('intent') for d in policy.intents())} (gmap.py intents)")
+        said = (f"{a.intent} is an outcome: --intent site-map (or the map it plays over) --outcome {a.intent}. " if a.intent in OUTCOMES else "")
+        raise JobError(f"{said}--intent is one of: {', '.join(d.get('intent') for d in policy.intents())} (gmap.py intents)")
     regions_ = [r for r in (a.region if isinstance(a.region, list) else [a.region] if a.region else []) if str(r).strip()]
     a.region = regions_[0] if regions_ else None
     from_file = None
@@ -692,6 +698,7 @@ def cmd_brief(a) -> int:
         L.append("  chosen in the brief: " + ", ".join(f"{k}={v}" for k, v in chosen.items()))
     if brief.get("region_note"):
         L.append("  region: " + brief["region_note"])
+    L += [f"  words: {x}" for x in map_text.unclear(brief.get("subtitle"))]
     if kept.get("data"):
         L.append(f"  kept from the job it replaces: {len(kept['data'])} data item(s) ("
                  + ", ".join(sorted({d['door'] for d in kept['data']})) + "); a need's source is chosen again on the sheet")
@@ -1112,7 +1119,8 @@ def cmd_choose(a) -> int:
     mine = compose_ask.handed_file(job, c["id"])
     if mine:
         L += [f"  the person handed this source over: gmap.py data add {n['theme']} --file {mine}"]
-    if not mine and at_hand.needed(n, _entry(c["id"]), brief_place.window_of(job), job["where"]):
+    have = any(d.get("need") == n["theme"] for d in job.get("data") or [])          # a step or a file has brought it already
+    if not mine and not have and at_hand.needed(n, _entry(c["id"]), brief_place.window_of(job), job["where"]):
         gc.ledger_note(failed_kind="route")
         L += ["  STOP: this source is fetched on the person's computer and none is linked. Ask the person to link it (or to choose another source).",
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
@@ -1138,19 +1146,19 @@ def cmd_need(a) -> int:
         answered = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")} | {n["theme"] for n in job["needs"]}
         idoc = policy.intent_doc(job["brief"]["intent"]) or {}
         themes_ = list(dict.fromkeys([e["theme"] for e in job.get("enrich") or [] if not e.get("answer")]
-                                     + [t for t in [t for t in idoc.get("enrich") or [] if t not in {n["theme"] for n in job["needs"]}][:5]
+                                     + [t for t in [t for t in idoc.get("enrich") or [] if t not in {n["theme"] for n in job["needs"] if not n.get("added")}][offers.FURTHER]
                                         if t not in answered]))   # before sources, the intent's offers (the five `sources` shows)
         if not themes_:
             out(["no 'also available here' line is waiting for an answer"])
             return gc.EXIT_OK
     if a.op == "decline" and not a.why:
         raise JobError('declining needs one phrase: --why "the map is about the towers only"')
-    offers = list(a.theme) == ["offers"] if isinstance(a.theme, list) else a.theme == "offers"
+    all_offers = list(a.theme) == ["offers"] if isinstance(a.theme, list) else a.theme == "offers"
     for t in themes_:
         rc = _need_one(a, t)
         if rc != gc.EXIT_OK:
             return rc
-    if offers:
+    if all_offers:
         # 5.24.3 (run day 12, i034.26): `need decline offers` answered the first line and left water and places-names waiting in one job: an
         # offer whose theme the lookup read as another name was answered under that name. Every line the call named is answered here
         job = load(a.job)
@@ -2646,6 +2654,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
     no_value_choropleth(job, layers)
+    boundaries_under_data(job, layers)
     isochrone_layers(job, layers, spec_dir)
     compose_ask.kinds_apart(job, layers, spec_dir)
     holder_categories(job, layers, spec_dir)
@@ -3137,6 +3146,17 @@ def no_value_choropleth(job: dict, layers: list[dict]) -> None:
         log(job, "compose", f"layer {ly['id']}: no value to classify, drawn as {ly['role']} (not a choropleth)")
 
 
+def boundaries_under_data(job: dict, layers: list[dict]) -> None:
+    """A library's boundaries taken beside the map's own data (the counties a step summed its values by) are its reference lines, not areas of its
+    own: as polygons they were filled over, or under, the data and stood in the key."""
+    boundary = [ly for ly in layers if ly.get("role") == "polygons" and ".boundary." in str((ly.get("source") or {}).get("id") or "")
+                and not any(ly.get(k) for k in ("value_field", "join", "classification", "symbol"))]
+    made = [ly for ly in layers if (ly.get("source") or {}).get("type") == "file" and ly.get("role") != "context"]
+    for ly in boundary if made else []:
+        ly["role"] = "context"
+        log(job, "compose", f"layer {ly['id']}: boundaries beside the map's own data, drawn as context lines")
+
+
 def _replaced_by_step(job: dict, n: dict) -> bool:
     """5.20.0 (run day 1, items 1 and 2): whether a registered step or an op made this need's layer from the library entry: one declared
     with --serves NEED, or one that read the entry's own cached file (or a file named after the entry). The raw library layer was drawn
@@ -3339,12 +3359,18 @@ def write_spec(path: Path, spec: dict) -> None:
     path.write_text(yaml.safe_dump(gc.denormalize_roles(spec), sort_keys=False, allow_unicode=True, width=160), encoding="utf-8")
 
 
+def _file_may_serve(job: dict, open_: list) -> str:
+    """5.30.0 (first pass 48): the person's drive-time files were in the job, and compose asked for a source of drive times as if none were."""
+    free = [d["name"] for d in in_hand(job) if d.get("door") == "the person's file" and not d.get("need")]
+    return (f". If a file already in this job is that data ({', '.join(free[:4])}): gmap.py data file NAME --path F --serves {open_[0]}" if free else "")
+
+
 def cmd_compose(a) -> int:
     job = load(a.job)
     _one_choice_serves(job)
     open_ = open_needs(job)
     if open_:
-        raise JobError(f"no source is taken for: {', '.join(open_)} (gmap.py sources, then gmap.py choose)", EXIT_PERSON)
+        raise JobError(f"no source is taken for: {', '.join(open_)} (gmap.py sources, then gmap.py choose){_file_may_serve(job, open_)}", EXIT_PERSON)
     waiting = [e["theme"] for e in job.get("enrich") or [] if not e.get("answer")]
     if waiting:
         raise JobError(f"answer each 'also available here' line first: {', '.join(waiting)} (gmap.py need add <theme> | gmap.py need decline <theme> [<theme> ...] --why ... | gmap.py need decline offers --why ...)")
@@ -3431,7 +3457,7 @@ def cmd_compose(a) -> int:
          *([] if (spec.get("elements") or {}).get("title", {}).get("text") else
            ['  no title was given: the message would be drawn as the title, and cut if it is long. Write one (map-text): gmap.py set elements.title.text="..."']),
          "  not written, so the builder decides: theme, look, positions, names, context, ground, locator, scale bar, north arrow",
-         *[f"  {x}" for x in served], *[f"  decided: {x}" for x in decided], *_asks_open(spec)]
+         *[f"  {x}" for x in served], *[f"  decided: {x}" for x in decided], *_asks_open(spec, job)]
     for ly in spec["layers"]:                             # 5.3.0: satellite imagery is a picture of one time; the person says which
         src = ly.get("source") or {}
         st = ((_entry(str(src.get("id"))) or {}).get("delivery") or {}).get("stac") if src.get("type") == "ref" else None
@@ -3450,11 +3476,15 @@ def cmd_compose(a) -> int:
     return gc.EXIT_OK
 
 
-def _asks_open(spec: dict) -> list[str]:
+WHOLE_ASK = ("subject", "request", "message")      # note=subject: the words are the request itself, which the whole map answers
+
+
+def _asks_open(spec: dict, job: dict | None = None) -> list[str]:
     """5.27.0 (first pass 47-27): the person's words no setting carries yet (`--ask "note=... | with a detail of Tucson"`): said at compose, with
-    what to do, because they were kept as words and nothing said that the map does not do them."""
+    what to do, because they were kept as words and nothing said that the map does not do them. 5.30.0 (first pass 48): not the request itself."""
+    whole = {x.get("words") for x in (job or {}).get("asks") or [] if x.get("set") == "note" and str(x.get("value")).lower() in WHOLE_ASK}
     return [f"  not done yet: \"{x['words']}\" is kept as words and no setting carries it. Find the setting (gmap.py settings WORD ...) and write it with "
-            "gmap.py set KEY=VALUE --asked \"<their words>\"" for x in spec.get("asks") or [] if isinstance(x, dict) and not _schema_has(str(x.get("set")))]
+            "gmap.py set KEY=VALUE --asked \"<their words>\"" for x in spec.get("asks") or [] if isinstance(x, dict) and x.get("words") not in whole and not _schema_has(str(x.get("set")))]
 
 
 COVERAGE_RECIPE = "carrier-choice-h3"
@@ -6333,6 +6363,11 @@ def cmd_make(a) -> int:
         # 5.25.6 (run 13 item 39): three snow rasters made a time-lapse through raster_series outside the job (the trace's unmanaged build);
         # a series.yaml beside the MapSpec (frames, labels, layer) makes it on the road
         cmd = "raster_series.py {spec} --series " + str(series_) + " --out {out} --digest"
+    elif kind == "video.timelapse" and (not rest or rest[0].startswith("--")) and "--frames" not in rest:
+        import cartogram                                   # a cartogram's time-lapse is its own change from true shapes: gmap.py make video.timelapse -- --seconds 30
+        if cartogram.cartogram_layer(gc.load_mapspec(spec), rest[rest.index("--layer") + 1] if "--layer" in rest[:-1] else None):
+            cmd = "cartogram.py morph --spec {spec} --out {out} {args}"
+            rest = rest or ["--seconds", "30"]
     if "{args}" in cmd and not rest and kind == "video.timelapse":
         raise JobError(f"gmap.py make {kind} -- <its input>: {cmd.split()[0]} needs " + ("the folder of an atlas built by time (or a series.yaml beside the MapSpec: frames, labels, layer)" if kind == "video.timelapse"
                                                                                        else "the timeline file (--timeline FILE)") + " after --")
@@ -6524,7 +6559,7 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--place")
     b.add_argument("--message")
     b.add_argument("--intent")
-    b.add_argument("--outcome", choices=["explain", "compare", "locate", "inventory", "monitor", "explore", "sequence", "evoke"])
+    b.add_argument("--outcome", choices=list(OUTCOMES))
     b.add_argument("--audience", choices=["any", "internal", "external", "regulatory"], default="external")
     b.add_argument("--template", help="the sheet (a4-portrait, 16x9-slide), or portrait or landscape; default: landscape, on the paper of the map's countries")
     b.add_argument("--kind", choices=["map", "web", "sheet", "atlas"], help="5.20.0: what the job builds (a print map by default; a web page, a sheet or an atlas)")

@@ -2,6 +2,7 @@
 
     of_the_past(l)      whether a layer says what stood at an earlier time (historical-basemaps, OpenHistoricalMap, the Ancient World Mapping Center)
     is_past(plan)       whether such a layer is what the map is about
+    realms(plan, l)     whether a layer's areas are named as the countries of its time
     lakes(plan, gdf)    the lakes without today's reservoirs
     shore_note(plan)    the sentence that says the shore under an old street plan is today's
     to_coast(...)       realms drawn on a coarser coast reach the coast the map draws
@@ -32,6 +33,15 @@ def of_the_past(l) -> bool:
 
 def is_past(plan) -> bool:
     return any(l.role != "context" and of_the_past(l) for l in getattr(plan, "layers", None) or [])
+
+
+def realms(plan, l) -> bool:
+    """Whether a layer holds the realms of a map that shows several: with today's countries left out, they are the countries it names."""
+    import map_plan as mp
+    import map_render as mr
+    if not of_the_past(l) or l.kind != "polygon" or l.role == "context" or "on" in (names := (plan.spec or {}).get("names") or {}) and not names["on"]:
+        return False
+    return mp.scale_tier(mp_scale(plan))["tier"] in mr.COUNTRY_NAME_TIERS
 
 
 def lakes(plan, gdf):

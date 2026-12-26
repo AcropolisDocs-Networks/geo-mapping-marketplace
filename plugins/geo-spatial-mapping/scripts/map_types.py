@@ -45,6 +45,19 @@ def known(name: str) -> bool:
     return entry_id(name).rsplit(".", 1)[-1] in TYPES
 
 
+def other_way(name: str) -> str:
+    """What to say of a map type the library holds that is not planned from its entry: how it is asked for ("" for a name it does not hold)."""
+    e = _entry(entry_id(name))
+    if not e or e.get("status") != "active":
+        return ""
+    rec = e.get("recommended") or {}
+    if rec.get("palette_kind") == "status":
+        return (f". {e.get('title')} is drawn from the data's own status: leave --map-type out, take --intent choropleth (areas) or site-map (points), and give the "
+                "layer classification: {method: status, field: <the status column>}; areas also take patterns: true in it")
+    how = f"--intent {rec['intent']}" if rec.get("intent") else "the intent that fits its data (gmap.py intents)"
+    return f". {e.get('title') or name} is asked for without --map-type: {how}"
+
+
 def intent_of(name: str) -> str | None:
     """The intent the map type's entry recommends (the brief's default when --intent is not given)."""
     e = _entry(entry_id(name)) or {}

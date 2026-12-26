@@ -54,7 +54,8 @@ import video_key  # noqa: E402
 from display import over, symbols  # noqa: E402
 
 POP_S = 0.35                 # seconds an event takes to grow in
-RIPPLE_S = 1.6               # seconds a highlighted event's rings take to spread and fade
+RING = limits.get("video_ring_radii")      # that ring's radius, in radii of the event's dot
+RIPPLE_S = 1.6               # seconds a highlighted event's rings take to spread and fade, and any new event keeps the one that sets it apart
 RIPPLE_RINGS = 2
 SS = 2                       # supersampling of the overlay
 DRAFT = {"fps": 12.5, "scale": 0.5}
@@ -155,6 +156,16 @@ def _rgb(h: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+def own_size(spec_path) -> str:
+    """The video's shape when none is asked for: that of the map's own template, a slide for any other sheet."""
+    import animate
+    own = str(gc.load_mapspec(spec_path).get("template") or "")
+    return next((k for k, v in animate.SIZES.items() if v["template"] == own), "slide")
+
+
+COUNTER_LINE = limits.get("counter_line_height")           # from one line of the running count to the next, in its size
+
+
 def counter_xy(report: dict, ppm: float, size, font_px: int) -> tuple[int, int]:
     """Where the counter's text starts: just above the logo (lower left, the default corner), in the map; else 3 percent in from the lower left."""
     ov = (report or {}).get("overlays") or {}
@@ -163,6 +174,32 @@ def counter_xy(report: dict, ppm: float, size, font_px: int) -> tuple[int, int]:
         return round(logo[0] * ppm), max(0, round(logo[1] * ppm - font_px * 1.6))
     w, h = size
     return round(w * 0.03), round(h * 0.86)
+
+
+def counter_set(counter: str, face: str, size: int, at: tuple, report: dict, ppm: float, frame, width) -> tuple:
+    """The running count as it fits: on one line up to the first element beside it (the legend, the north arrow, the locator) or the frame's edge,
+    else on two, in smaller type where even those are too long. `width(words, font)`: the widest the words get. -> (words, font, where they start)."""
+    from PIL import ImageFont
+    font = ImageFont.truetype(face, size)
+    words = str(counter).split(" ")
+
+    def room(lines):
+        top, foot = at[1] - (lines - 1) * COUNTER_LINE * font.size, at[1] + font.size * 1.3
+        beside = [o["rect_mm"][0] * ppm for k, o in ((report or {}).get("overlays") or {}).items() if k != "logo" and o and o.get("rect_mm")
+                  and o["rect_mm"][1] * ppm < foot and o["rect_mm"][3] * ppm > top and o["rect_mm"][0] * ppm > at[0] + font.size]
+        return min([*beside, frame[2]]) - font.size * 0.4 - at[0]
+    if width(counter, font) <= room(1) or len(words) < 3:
+        return counter, font, at
+    i = min(range(1, len(words)), key=lambda c: max(width(" ".join(words[:c]), font), width(" ".join(words[c:]), font)))
+    two = " ".join(words[:i]) + "\n" + " ".join(words[i:])
+    while width(two, font) > room(2) and font.size > 0.6 * size:
+        font = ImageFont.truetype(face, font.size - 1)
+    return two, font, (at[0], round(at[1] - COUNTER_LINE * font.size))
+
+
+def counter_box(counter: str, font, at: tuple, wide: float) -> list:
+    """The room the running count takes, in pixels."""
+    return [at[0] - 4, at[1] - 4, at[0] + wide + 4, at[1] + font.size * (1.3 + COUNTER_LINE * counter.count("\n"))]
 
 
 def date_formatter(kind: str, times: list[float], date_format: str | None = None, plan=None):
@@ -235,6 +272,26 @@ def in_frame(px, win: dict, px_per_mm: float) -> bool:
     return x0 - 0.5 <= px[0] <= x1 + 0.5 and y0 - 0.5 <= px[1] <= y1 + 0.5
 
 
+def lone_rings(events: list[dict], r_px: float, span: int) -> None:
+    """The ring round a new event tells it from those already there. Where a good part of those that come together (within `span` frames) would have rings
+    that touch, they are a net over the dots and none is drawn: hundreds of aftershocks lost their sizes and shades under it."""
+    import shapely
+    steps: dict[int, list[dict]] = {}
+    for e in events:
+        if e.get("fresh") and e["frame"] >= 0:
+            steps.setdefault(e["frame"] // span, []).append(e)
+    for new in steps.values():
+        if len(new) <= limits.get("video_rings_touch_few"):
+            continue
+        at = shapely.points([e["px"] for e in new])
+        r = [RING * max(e.get("r", r_px), r_px) for e in new]
+        (one, other), far = shapely.STRtree(at).query_nearest(at, exclusive=True, return_distance=True, all_matches=False)
+        touch = sum(d < r[i] + r[k] for i, k, d in zip(one, other, far, strict=True))
+        if touch > max(limits.get("video_rings_touch_few"), limits.get("points_few_touch_max") * len(new)):
+            for e in new:
+                e["fresh"] = False
+
+
 def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, colours: dict, counter: str | None, font, date_text,
                at: tuple[int, int] | None = None, flash_n: int | None = None, fields: dict | None = None, names=None, ppm: float | None = None,
                glow: dict | None = None) -> "object":
@@ -270,6 +327,9 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
                     rr = max(e.get("r", r_px), r_px) * SS * (1.5 + 5.0 * f)
                     alpha = int(220 * (1 - f) * fade)
                     d.ellipse([x - rr, y - rr, x + rr, y + rr], outline=(*col, alpha), width=max(1, round(SS * 1.6)))
+        elif e.get("fresh") and age < rip_n and not e.get("chart"):
+            rr = max(e.get("r", r_px), r_px) * SS * RING
+            d.ellipse([x - rr, y - rr, x + rr, y + rr], outline=(*col, int(200 * (1 - age / rip_n) * fade)), width=max(1, round(SS * 1.2)))
         scale = _ease_pop(age / pop_n) if age < pop_n else 1.0
         if e.get("chart") and ppm_ss:
             import chart_symbols                   # 5.23.0 (map-types spec T2): the chart grows from nothing over its pop, as its total
@@ -299,7 +359,8 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
                                              **(fields or {})})
         dd = video_text.pen(im)
         tx, ty = at or (round(w * 0.03), round(h * 0.86))       # 1.14.0: above the logo, never over it
-        dd.text((tx, ty), text, font=font, fill=(*colours["ink"], 255), stroke_width=max(2, round(font.size * 0.14)), stroke_fill=(*colours["halo"], 255))
+        for i, line in enumerate(text.split("\n")):
+            dd.text((tx, ty + i * COUNTER_LINE * font.size), line, font=font, fill=(*colours["ink"], 255), stroke_width=max(2, round(font.size * 0.14)), stroke_fill=(*colours["halo"], 255))
     return im.convert("RGB")
 
 
@@ -563,7 +624,7 @@ def run(spec_path, out_dir, **kw) -> dict:
     one-contract W2, W4, W5): built with the job's rules when the MapSpec belongs to a job, its record written by deliver.finish."""
     import made
     with made.job_rules(spec_path):
-        return _run(spec_path, out_dir, **kw)
+        return _run(spec_path, out_dir, **{**kw, "size": kw.get("size") or own_size(spec_path)})
 
 
 def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None = None, highlight: str | None = None, size: str = "slide",
@@ -605,8 +666,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         tl = tlm.load(timeline, duration=duration)
     except (tlm.TimelineError, OSError) as ex:
         raise EventsError(f"timeline: {ex}") from None
-    if poster:
-        tl["poster"] = poster
+    tl["poster"] = tlm.opening(tl, poster, bool(layer) and not frames, duration)
     feats = tl["features"]
     rv_cfg = tl.get("reveal")
     if not layer and not (feats or rv_cfg or tl["story"] or tl["counters"]):
@@ -687,7 +747,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                 continue
             events.append({"px": px_, "row": i, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
                            "period": pv[i], "colour": _rgb(ec[i]) if str(ec[i] or "").startswith("#") else None, "rank": rank_[i], "strength": strength_[i],
-                           "r": max(limits.get("video_dot_radius_min_px"), mm_[i] * ppm / 2), **({"chart": charts_[i]} if charts_ else {})})
+                           "fresh": app[i] + round(RIPPLE_S * fps) < n, "r": max(limits.get("video_dot_radius_min_px"), mm_[i] * ppm / 2), **({"chart": charts_[i]} if charts_ else {})})
     else:
         tf, counter = None, None
     events.sort(key=lambda e: (e["frame"], e["hl"]))                    # highlighted events are drawn over the others of their frame
@@ -702,6 +762,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     face_b = str(fl.face_ttf(style_, "body", 600))
     font = ImageFont.truetype(face_b, max(12, round(base.size[1] * 0.032)))
     r_px = max(2.0, base.size[1] * 0.0042)
+    lone_rings(events, r_px, max(1, round(RIPPLE_S * fps)))
     import glow as glow_mod
     glow_v = glow_mod.video_glow(plan, r_px, ppm)                    # 5.23.0 (map-types spec T4): the map's glow round each event, or None
     at = counter_xy(report, ppm, base.size, font.size)
@@ -795,11 +856,13 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         heat["key"] = {"rect_px": [*heat_key_at, heat_key_at[0] + heat_key.width, heat_key_at[1] + heat_key.height], "rows": key_rows}
         avoid.append(heat["key"]["rect_px"])
         chart_avoid = chart_avoid + [heat["key"]["rect_px"]]
+    if counter and (events or heat):
+        counter, font, at = counter_set(counter, face_b, font.size, at, report, ppm, frame_px, lambda w, f: counter_width(w, f, events, heat, date_text))
     if tl["story"]:
         # 5.29.0 (first pass 5-48, 5-p25-26): the story line lay on the county it told about, with room at the top of the map
         tl["story_ground"] = over.ground(over.shapes(plan, win["crs"]), [win["extent"]], frame_px, base.size)
         if counter and (events or heat):                   # ...and over the running count (23-42)
-            avoid.append([at[0] - 4, at[1] - 4, at[0] + counter_width(counter, font, events, heat, date_text) + 4, at[1] + font.size * 1.3])
+            avoid.append(counter_box(counter, font, at, counter_width(counter, font, events, heat, date_text)))
     if chart and chart.get("position", "auto") == "auto" and chart.get("_busy") is None:
         chart["_busy"] = over.ground(over.shapes(plan, win["crs"]), [win["extent"]], frame_px, base.size)
     if tl["story"] and mo and mo.get("flow") is not None:
@@ -815,7 +878,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     if tl["story"] or tl["counters"] or (counter and (events or heat)):
         # 5.25.17 (run 24, item 72): the counter and the captions half covered place names, whose ends showed as stray letters; the base map is
         # drawn again with no name in those boxes
-        boxes = [[at[0] - 4, at[1] - 4, at[0] + counter_width(counter, font, events, heat, date_text) + 4, at[1] + font.size * 1.3]] if counter and (events or heat) else []
+        boxes = [counter_box(counter, font, at, counter_width(counter, font, events, heat, date_text))] if counter and (events or heat) else []
         probe_rect = None
         if chart:
             _im, probe_rect = ha.paint_chart(base, 0.0, chart, t, font_path=font_tl, avoid=chart_avoid, ramp=None, frame=frame_px)
@@ -1354,7 +1417,7 @@ def counter_width(counter: str, font, events, heat, date_text) -> float:
             words = str(counter)
             for k_, v_ in (("{period}", p), ("{n}", n), ("{date}", d)):
                 words = words.replace(k_, v_)
-            out = max(out, font.getlength(words))
+            out = max([out, *(font.getlength(w) for w in words.split("\n"))])
     return out
 
 
@@ -1413,7 +1476,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--time-field")
     ap.add_argument("--highlight")
-    ap.add_argument("--size", default="slide")
+    ap.add_argument("--size", help="slide, square or portrait (default: the shape of the map's own template)")
     ap.add_argument("--duration", type=float, help="seconds before the last frame is held (default: the timeline's own last moment, else 30)")
     ap.add_argument("--fps", type=float, default=25.0)
     ap.add_argument("--intro", type=float, default=2.0)

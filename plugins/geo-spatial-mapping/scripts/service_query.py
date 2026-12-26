@@ -21,12 +21,14 @@ import hashlib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 import geo_io  # noqa: E402
 import ogc_http as oh  # noqa: E402
 import ogc_client as oc  # noqa: E402
@@ -213,13 +215,14 @@ def make_plan(http, profile: dict, req: dict) -> dict:
         # 1.15.0 (live check, USGS NHD): the object-id field was always sent as orderByFields, but the record said "no ordering field"
         plan.sort_by = schema["oid_field"]
         plan.extra["auto_sort"] = True
-    # the count
-    if proto == "wfs":
-        n = oc.wfs_hits(http, profile, plan)
-    elif proto == "ogcapi":
-        n = oc.ogcapi_hits(http, profile, plan)
-    else:
-        n = ac.hits(http, profile, plan)
+    # the count: a live service can answer 0 while it loads its next edition, so a zero is asked for again before it is believed
+    count = {"wfs": oc.wfs_hits, "ogcapi": oc.ogcapi_hits}.get(proto, ac.hits)
+    n = count(http, profile, plan)
+    if n == 0:
+        time.sleep(limits.get("count_again_s"))
+        n = count(http, profile, plan)
+        if n == 0 and not (plan.cql_filter or plan.conditions or plan.bbox):
+            fs.append(finding("MAP-SVC-005", "WARN", "the whole layer holds 0 features at this moment, asked twice: a map drawn from it would show none; ask again later"))
     cap = int(profile["limits"].get("max_total_features") or 200_000)
     if plan.max_features:
         cap_user = int(plan.max_features)
@@ -457,6 +460,16 @@ def mend_generalized(g):
     return out, len(bad)
 
 
+def _unfinished(outdir: Path) -> bool:
+    """Whether the pages in a capture's folder are of a run that stopped part way a short while ago. The same request always has the same folder,
+    so a second capture of a live layer took the first one's pages for its own: two moments in one file, stamped with the later."""
+    state, record = outdir / "state.json", outdir / "capture.json"
+    if not state.is_file():
+        return False
+    at = state.stat().st_mtime
+    return time.time() - at < 60 * limits.get("capture_resume_min") and not (record.is_file() and record.stat().st_mtime >= at)
+
+
 def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt: str = "gpkg", resume: bool = True, route: str = "mcp", confidential: bool | None = None) -> dict:
     """Run a request end to end. Returns {ok, record_path, result_path, record, findings}. Writes under <workdir>/captures/<id>/."""
     import service_lint as sl
@@ -469,6 +482,8 @@ def capture(http, profile: dict, req: dict, *, outroot: Path | None = None, fmt:
     cid = capture_id(profile, req, plan.layer)
     outdir = (Path(outroot) if outroot else gc.outputs_dir(True) / "captures") / cid
     outdir.mkdir(parents=True, exist_ok=True)
+    if resume and not _unfinished(outdir):
+        resume = False
     if plan.protocol == "arcgis":
         res = ac.fetch_pages(http, profile, plan, outdir, hits=hits, layer=mp["schema"], resume=resume)
     else:
@@ -571,6 +586,7 @@ def main(argv=None, http=None) -> int:
     ap.add_argument("--max-features", type=int)
     ap.add_argument("--accept-over-cap", action="store_true")
     ap.add_argument("--format", choices=["gpkg", "geojson"], default="gpkg")
+    ap.add_argument("--out", help="fetch: a copy of the layer file at this address too (.gpkg or .geojson, as --format)")
     ap.add_argument("--lon", type=float)
     ap.add_argument("--lat", type=float)
     ap.add_argument("--url", help="tile template or address (tile, cors)")
@@ -593,6 +609,10 @@ def main(argv=None, http=None) -> int:
     elif a.op == "fetch":
         out = st.fetch_features(a.profile, a.layer, proto if proto in PROTOCOLS else "wfs", a.cql or "", a.bbox or "", a.properties or "", a.page_size or 0, a.sort_by or "", a.max_features or 0, a.accept_over_cap,
                                 a.format, a.version or "2.0.0", http=http, generalize_m=a.generalize_m or 0, conditions=a.where or "")
+        if a.out and out.get("result"):
+            import shutil
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            out["out"] = str(shutil.copyfile(out["result"], a.out))
     elif a.op == "legend":
         out = st.get_legend(a.profile, a.layer, "arcgis" if proto == "arcgis" else "wms", http=http)
     elif a.op == "preview":

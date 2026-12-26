@@ -118,6 +118,21 @@ def find_key(old, new, key: str | None):
     return None
 
 
+def renumbered(old, new, cols, k: str, by_col: dict, both: int, geom_changed: int) -> dict | None:
+    """The rows matched by what they hold, where the service gave its row numbers out anew: matching by the number then says nearly every row
+    changed. A column with no value in common (the file's own date) is left out. None where the number still means the same row."""
+    from collections import Counter
+    every = [c for c in cols if c != k and by_col.get(c, 0) >= both and not {_cell(v) for v in old[c]} & {_cell(v) for v in new[c]}]
+    use = [c for c in cols if c != k and c not in every]
+    differ = max([geom_changed, *(by_col.get(c, 0) for c in use)], default=0)      # rows that are not the row they were, a date apart
+    if not use or not differ:
+        return None
+    a, b = Counter(_row_hashes(old, use)), Counter(_row_hashes(new, use))
+    same = sum((a & b).values())
+    out = {"same": same, "added": len(new) - same, "removed": len(old) - same, "every": every}
+    return out if out["added"] + out["removed"] < differ / 2 else None
+
+
 def drift(old_rec: dict, new_rec: dict, old, new, *, key: str | None = None, threshold_pct: float = THRESHOLD_PCT) -> dict:
     """What changed between two captures of the same layer. `old` and `new` are GeoDataFrames (or None for an empty capture)."""
     import numpy as np
@@ -177,8 +192,17 @@ def drift(old_rec: dict, new_rec: dict, old, new, *, key: str | None = None, thr
             rows = {"key": k, "added": len(add_ids), "removed": len(rem_ids), "attributes_changed": len(changed_ids), "geometry_changed": geom_changed, "by_column": dict(sorted(by_col.items(), key=lambda kv: -kv[1])[:10]),
                     "examples": {"added": [str(i) for i in add_ids[:5]], "removed": [str(i) for i in rem_ids[:5]]}}
             moved = len(add_ids) + len(rem_ids) + len(changed_ids | set()) + geom_changed
+            anew = renumbered(old, new, common, k, by_col, len(both), geom_changed) if moved and not key else None
+            if anew:
+                rows = {"key": None, "renumbered": k, "added": anew["added"], "removed": anew["removed"], "attributes_changed": 0, "geometry_changed": 0,
+                        "by_column": {}, "examples": {"added": [], "removed": []}, "same": anew["same"], "changed_on_every_row": anew["every"]}
+                moved = anew["added"] + anew["removed"]
             share = moved / max(n0, 1) * 100
-            if moved and share >= threshold_pct:
+            if anew:
+                fs.append(finding("MAP-SVC-011", "WARN" if share >= threshold_pct else "INFO", f"{anew['same']:,} rows are the same, {anew['added']:,} are new or changed and {anew['removed']:,} "
+                                  f"are gone or changed (matched by what they hold: the service gives '{k}' out anew at each update)"
+                                  + (f"; {', '.join(anew['every'][:4])} changed on every row" if anew["every"] else ""), rows))
+            elif moved and share >= threshold_pct:
                 fs.append(finding("MAP-SVC-011", "WARN", f"{len(add_ids):,} features added, {len(rem_ids):,} removed, {len(changed_ids):,} with changed attributes and {geom_changed:,} with changed shapes (by '{k}')", rows))
             elif moved:
                 fs.append(finding("MAP-SVC-011", "INFO", f"{len(add_ids):,} added, {len(rem_ids):,} removed, {len(changed_ids):,} attribute changes, {geom_changed:,} shape changes (by '{k}')", rows))
@@ -251,11 +275,11 @@ def list_captures(*, older_than_days: int | None = None, captures_root: Path | N
 def refresh(http, ref: str, *, apply: bool = False, key: str | None = None, threshold_pct: float = THRESHOLD_PCT, accept_over_cap: bool = False,
             captures_root: Path | None = None, profile: dict | None = None) -> dict:
     import service_query as sq
-    root = root_of(captures_root)
     try:
         old, og, cp = load(ref, captures_root)
     except (FileNotFoundError, ValueError) as ex:
         return {"ok": False, "findings": [finding("MAP-SVC-003", "BLOCK", str(ex))]}
+    root, folder = cp.parent.parent, cp.parent.name          # where the capture is, which a MapSpec may give by its path
     if old.get("route") == "device-run":
         return {"ok": False, "findings": [finding("MAP-SVC-028", "BLOCK", "this capture came from an approved run on your computer, which the bundled server cannot reach. Plan the same run again "
                                                   "(approved_run.py plan-curl or plan-kit; a standing approval covers the same query shape), run it, finish it under a new name, then compare: service_refresh.py compare OLD NEW")]}
@@ -293,7 +317,7 @@ def refresh(http, ref: str, *, apply: bool = False, key: str | None = None, thre
     (staged / "drift.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     out = {"ok": res["ok"], "report": report, "staged": str(staged), "findings": fs, "new_capture": new["id"]}
     if res["ok"] and apply:
-        p = promote(old["id"], captures_root=captures_root, drift_report=report)
+        p = promote(old["id"], captures_root=root, drift_report=report, folder=folder)
         out["findings"] += p["findings"]
         out["applied"] = p["ok"]
         report["applied"] = p["ok"]
@@ -305,10 +329,10 @@ def refresh(http, ref: str, *, apply: bool = False, key: str | None = None, thre
     return out
 
 
-def promote(cid: str, *, captures_root: Path | None = None, drift_report: dict | None = None) -> dict:
-    """Move the earlier capture to _history/<id>/<date> and put the staged one in its place."""
+def promote(cid: str, *, captures_root: Path | None = None, drift_report: dict | None = None, folder: str | None = None) -> dict:
+    """Move the earlier capture to _history/<id>/<date> and put the staged one in its place (`folder`: its folder's name, where that is not its id)."""
     root = root_of(captures_root)
-    staged, live = root / "_refresh" / cid, root / cid
+    staged, live = root / "_refresh" / cid, root / (folder or cid)
     if not (staged / "capture.json").is_file():
         return {"ok": False, "findings": [finding("MAP-SVC-003", "BLOCK", f"there is no staged refresh for '{cid}'; run refresh first")]}
     new = json.loads((staged / "capture.json").read_text(encoding="utf-8"))

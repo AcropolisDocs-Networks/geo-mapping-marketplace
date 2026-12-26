@@ -68,6 +68,11 @@ def key(name) -> str:
     return " / ".join(p for p in parts if p)
 
 
+def bare(name) -> str:
+    """A name without what tells it from its namesakes: "Wick (Highland)" is Wick."""
+    return re.sub(r"(?<=\S)\s*\([^()]*\)\s*$", "", str(name))
+
+
 def words(name) -> list[str]:
     """The words of a name that say which place it is: no kind words, no joining words, an ordinal as its number ("13e" is "13")."""
     ws = [WRITTEN_OUT.get(w) or re.sub(r"^(\d+)(?:st|nd|rd|th|e|er|eme|ere|o|a|º|ª)$", r"\1", w) for w in key(name).split()]
@@ -135,6 +140,7 @@ def same_place(a, b) -> bool:
     """Whether two names say one place, for two points close together: the same words whatever the kind words round them, an initial for a
     given name, or a numbered district written with and without its own name. "North Vancouver" is not "Vancouver", and "South Tucson"
     is not "Tucson". A place written in two languages ("Pejë / Peć") is the place of either name."""
+    a, b = bare(a), bare(b)
     if "/" in f"{a}{b}":
         pa, pb = ([x for x in str(n).split("/") if x.strip()] for n in (a, b))
         return any(same_place(x, y) for x in pa for y in pb)
@@ -243,6 +249,7 @@ def label_what_is_said(plan) -> None:
     """A river, a road or an area of the map's own layers that the title or the message says by its name is labelled, where its layer is not
     (the Dender, in the message and the subtitle, had no name on the map)."""
     from chart_symbols import name_column
+    from display import past
     spec = plan.spec or {}
     block = (spec.get("elements") or {}).get("title")
     told = " ".join([str(spec.get("message") or ""), *(str(v) for v in (block.values() if isinstance(block, dict) else [block or ""]))])
@@ -255,6 +262,10 @@ def label_what_is_said(plan) -> None:
         if l.kind == "line" and _outlines(l.gdf):
             continue                                       # areas drawn by their edges: "Boston" along its own border; the map names the town itself
         col = name_column(l.gdf)
+        if col and past.realms(plan, l):                   # the message named the Ottomans, and no other realm had a name
+            spec.setdefault("labels", []).append({"layer": l.id, "field": col})
+            plan.notes.append(f"layer '{l.id}': its realms are named where they have room, for today's countries are left out (labels: on this layer replaces it)")
+            continue
         said = [n for n in dict.fromkeys(l.gdf[col].dropna().astype(str)) if n[:1].isupper() and len(n) >= SAID_NAME_LETTERS and re.search(rf"\b{re.escape(n)}\b", told)] if col else []
         if l.kind == "polygon":
             said = _areas_meant(l.gdf, col, said, told)
@@ -295,9 +306,13 @@ def junk(name) -> bool:
 _NUMBERED = re.compile(r"^(\S.*?)[ -]\d{1,3}(?:er|e|\.)?\b")
 
 
-def part_of(name, towns: set) -> bool:
-    """Whether a place is a numbered part of a town that is named itself ("Paris 16 Passy" beside Paris). `towns`: the keys of the names on offer."""
-    m = _NUMBERED.match(str(name))
+_MIDDLE = re.compile(r"^(\S.*) (?:Center|Centre|Downtown)$")
+
+
+def part_of(name, towns: set, pop: float | None = None) -> bool:
+    """Whether a place is a part of a town that is named itself: a numbered one ("Paris 16 Passy" beside Paris) or, where its people are given and
+    few, its middle ("Framingham Center" beside Framingham). Its sides are left alone: South Tucson is a town of its own. `towns`: the keys of the names on offer."""
+    m = _NUMBERED.match(str(name)) or pop is not None and town_tier(pop) == "village" and _MIDDLE.match(str(name))
     return bool(m) and key(m.group(1)) in towns
 
 
@@ -336,6 +351,7 @@ class Subject:
     def __init__(self, shape, view):
         self.shape = shape
         self.view = view
+        self.home: tuple | None = None                     # (the region's countries, the name of its only state), where the region is made of them
         shapely.prepare(shape)
 
     def holds(self, lon: float, lat: float) -> bool:
@@ -361,7 +377,35 @@ def subject(plan, view) -> Subject | None:
     part = shape.intersection(box)
     if part.is_empty or part.area >= SUBJECT_WHOLE * box.area:
         return None
-    return Subject(shape, tuple(view))
+    about = Subject(shape, tuple(view))
+    about.home = home(plan)
+    return about
+
+
+def home(plan) -> tuple[set, str | None]:
+    """(the countries a map is about, the name of its only state): the region's, else those its own areas lie in."""
+    reg = getattr(plan, "region", None)
+    if reg is None or not getattr(reg, "countries", None):
+        return _countries_of_areas(plan), None
+    one = len(list(getattr(reg, "admin1", None) or [])) == 1 and len(getattr(reg, "members", None) or []) == 1
+    return {str(c).upper() for c in reg.countries}, str(reg.name) if one else None
+
+
+def _countries_of_areas(plan) -> set:
+    """The countries the areas of a map lie in, where the request names no region: the counties of the south of California are American, and Tijuana, a
+    mile past them, was named as one of their towns. Empty where the map shows points or lines as well: those go where they go, and the lakes of the
+    Amazon's rivers, or two disputed areas of the Balkans, are not what such a map is about."""
+    import geo_locale
+    if (kept := getattr(plan, "_area_countries", None)) is None:
+        kept = set()
+        data = [l for l in getattr(plan, "layers", None) or [] if l.role not in ("context", "contour", "hillshade", "labels") and getattr(l, "emphasis", "primary") != "background"
+                and getattr(l, "gdf", None) is not None and len(l.gdf) and l.gdf.crs is not None]
+        for l in data if all(l.kind == "polygon" for l in data) else []:
+            g = l.gdf.iloc[::max(1, len(l.gdf) // limits.get("area_country_samples"))]
+            at = gk.measure(g[~(g.geometry.isna() | g.geometry.is_empty)].representative_point().to_frame("geometry"), "EPSG:4326").geometry
+            kept |= {geo_locale.country_at(p.x, p.y) for p in at} - {None}
+        plan._area_countries = kept
+    return kept
 
 
 def _is_box(plan) -> bool:
@@ -413,6 +457,32 @@ def beside_the_subject(about: Subject | None, at) -> bool:
     return about is not None and at is not None and not about.holds(*at)
 
 
+def home_of(about: Subject | None, at) -> bool | None:
+    """Whether a name belongs to the map's subject by the ground it names, wherever its letters fell: an island group's stands on the sea.
+    None where the map has no subject of its own or the name no ground."""
+    return None if about is None or at is None else bool(about.holds(*at))
+
+
+def across_the_border(sel, home):
+    """Which places lie in another country than the map's region, or in another state than its only one, by the gazetteer's own word: a drawn border is a
+    simplified one, and Agua Prieta in Mexico stood inside Arizona's. `home`: (the region's countries, the name of its only state or None)."""
+    out = np.zeros(len(sel), dtype=bool)
+    if not home or not home[0] or "iso_a2" not in sel.columns:
+        return out
+    iso = sel["iso_a2"].fillna("").astype(str).str.strip().str.upper()
+    known = ~iso.isin(["", "NAN", "NONE", "-99"])
+    out |= (known & ~iso.isin(home[0])).to_numpy()
+    if not known.all():                                    # a town of GeoNames or one looked up comes without its country: by where it stands
+        import geo_locale
+        at = gk.measure(sel[~known.to_numpy()], "EPSG:4326").geometry
+        out[~known.to_numpy()] = [geo_locale.country_at(p.x, p.y) not in home[0] | {None} for p in at]
+    if home[1] and "adm1name" in sel.columns:
+        state = sel["adm1name"].fillna("").astype(str).map(key)
+        if (state == key(home[1])).any():               # the gazetteer writes the state's name as the region does
+            out |= (known & (state != "") & (state != key(home[1]))).to_numpy()
+    return out
+
+
 def outside_cap(inside: int) -> int:
     """How many names of places outside the subject a view may carry beside `inside` names of places in it."""
     return max(OUTSIDE_MIN, int(round(inside * OUTSIDE_SHARE / (1.0 - OUTSIDE_SHARE))))
@@ -448,6 +518,12 @@ def ink(ground: str | None, own: str, t: dict, *, base: str | None = None) -> tu
     if colorlib.contrast(t["label"], ground) >= seen:
         return t["label"], t["background"], 1.6
     return t["background"], t["label"], 1.2
+
+
+def one_quiet_ink(grounds, own: str, t: dict) -> str:
+    """One ink for the quiet names of the map's subject: their own, or the label ink for all of them where the fill under one takes it. Those with
+    letters over the sea stayed grey beside black ones on the fill, as if they lay in another land."""
+    return t["label"] if any(ink(g, own, t)[0] != own for g in grounds if g) else own
 
 
 def one_ink(grounds, t: dict) -> str | None:
@@ -516,7 +592,7 @@ def local_towns(window, *, top: int, taken: set | None = None, first=None, seats
         for nm, p, geom, kind in zip(g["name"].astype(str), g["_pop"], g.geometry, kinds, strict=True):
             nm = re.sub(r"\s*\([^()]*\)\s*$", "", nm) or nm      # "Puerto Escondido (Tepeolulco Puerto Escondido)": the second says it again
             k = key(nm)
-            if k in seen or geom is None or geom.is_empty or junk(nm) or kind in ("PPLX", "PPLQ", "PPLH", "PPLW") or part_of(nm, whole):
+            if k in seen or geom is None or geom.is_empty or junk(nm) or kind in ("PPLX", "PPLQ", "PPLH", "PPLW") or part_of(nm, whole, float(p)):
                 continue                                 # a section of a town, an abandoned one: not a town
             seen.add(k)
             out.append((float(geom.x), float(geom.y), nm, int(p), kind in ("PPLC", "PPLA")))
@@ -586,7 +662,7 @@ def page_names(plan, feats: list, view, fit: float, about, said: list, areas: li
     feats = [f for f in feats if f["properties"]["kind"] not in order or id(f) in ids]
     places = [f for f in feats if f["properties"]["kind"] == "place" and view[0] <= at(f)[0] <= view[2] and view[1] <= at(f)[1] <= view[3]]
     stats["ashore"] = _page_ashore(plan, places)
-    inside = (lambda f: True) if about is None else (lambda f: about.holds(*at(f)))
+    inside = (lambda f: True) if about is None else (lambda f: "abroad" not in f["properties"] and about.holds(*at(f)))
     for i in must(places, inside, pop=lambda f: f["properties"].get("pop") or 0, capital=lambda f: f["properties"]["tier"] == "capital",
                   seat=lambda f: bool(f["properties"].get("cap"))):
         places[i]["properties"].update(must=1, min_zoom=min(places[i]["properties"]["min_zoom"], max(0.0, float(fit) - 2.0)))
@@ -627,8 +703,8 @@ def page_names(plan, feats: list, view, fit: float, about, said: list, areas: li
                 p.pop("must", None)
                 stats["in_named_areas"] = stats.get("in_named_areas", 0) + 1
     for f in feats:
-        f["properties"].pop("pop", None)
-        f["properties"].pop("cap", None)
+        for own in ("pop", "cap", "abroad"):
+            f["properties"].pop(own, None)
     return feats, {a: b for a, b in stats.items() if b}
 
 

@@ -286,8 +286,9 @@
       var v = E.getView();
       return href.replace("{lng}", v.lng.toFixed(5)).replace("{lat}", v.lat.toFixed(5)).replace("{zoom}", (v.z - 1).toFixed(2));
     }
+    var paper = false;                                     // a printed page has no button to open: it names every source, the public-domain ones too
     function shown() {
-      var act = items.filter(function (it) { return it.required && applies(it); });
+      var act = items.filter(function (it) { return (it.required || paper) && applies(it); });
       return act.filter(function (it) {                    // a holder another credit's words already name is printed once
         return !act.some(function (o) { return o !== it && (o.covers || []).indexOf(it.key) >= 0; });
       });
@@ -298,11 +299,11 @@
     function renderCredits() {
       if (!list) return;
       var act = shown();
-      var now = [collapsed, stage ? stage.clientWidth + "x" + stage.clientHeight : 0, mqPhone.matches].concat(act.map(function (it) { return it.key + (it.dynamic ? dynText(it) : ""); })).join("|");
+      var now = [collapsed, paper, stage ? stage.clientWidth + "x" + stage.clientHeight : 0, mqPhone.matches].concat(act.map(function (it) { return it.key + (it.dynamic ? dynText(it) : ""); })).join("|");
       if (now === drawn && !act.some(function (it) { return it.links.some(function (l) { return l.href.indexOf("{lng}") >= 0; }); })) return;
       drawn = now;
       var may = (fr.attribution || {}).collapse !== "never", brief = {};
-      if (collapsed && may && mqPhone.matches) act.forEach(function (it) { if (it.collapse !== "never") brief[it.key] = 1; });
+      if (collapsed && !paper && may && mqPhone.matches) act.forEach(function (it) { if (it.collapse !== "never") brief[it.key] = 1; });
       drawCredits(act, brief);
       if (!may) return;
       var room = Math.min(parseFloat(getComputedStyle(list).lineHeight) * ROWS + 6, stage ? stage.clientHeight - 8 : 1e4);
@@ -388,6 +389,7 @@
       stage.addEventListener(ev, function (e) { if (!(credits && credits.contains(e.target)) && !(pop && pop.contains(e.target))) interacted(); }, { passive: true, capture: true });
     });
     F.credits = renderCredits;
+    [["beforeprint", true], ["afterprint", false]].forEach(function (v) { window.addEventListener(v[0], function () { paper = v[1]; renderCredits(); }); });
     F.setBase = function (id) { activeBase = id; renderCredits(); };
     // what a video of the page credits: every holder drawn under this background, the public-domain ones too, each with its layers (flythrough.py)
     F.creditItems = function () {

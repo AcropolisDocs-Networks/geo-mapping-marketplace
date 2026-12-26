@@ -61,7 +61,7 @@ def of(l) -> dict:
     as a halftone; any other layer of small areas at most a share of an area's width, unless the MapSpec asks for a width. Areas as thin and
     branching as a drive along roads take the edge in their own colour: a light or a grey one would be all a reader sees of them. An outline is
     all there is of its layer, so it keeps a line that shows."""
-    sw, across = float(l.stroke_w_mm or 0.0), float(getattr(l, "across_mm", 0.0) or 0.0)
+    sw, across = full_mm(l) if not _cells(l) else float(l.stroke_w_mm or 0.0), float(getattr(l, "across_mm", 0.0) or 0.0)
     out = {"mm": sw, "own": False, "empty": 0.3}
     if across <= 0:
         return out
@@ -79,8 +79,10 @@ def of(l) -> dict:
 
 
 def full_mm(l) -> float:
-    """The edge of the layer's areas where they are drawn large."""
+    """The edge of the layer's areas where they are drawn large: thin where they are ragged, or a coast of islands is all edge."""
     sw = float(l.stroke_w_mm or 0.0)
+    if not _cells(l) and not _asked(l) and not getattr(l, "outline", False) and getattr(l, "ragged", 1.0) < limits.get("ragged_area_max"):
+        sw = min(sw, limits.get("ragged_edge_mm"))
     return min(sw, limits.get("cell_edge_max_mm")) if getattr(l, "cells_layer", False) else sw
 
 

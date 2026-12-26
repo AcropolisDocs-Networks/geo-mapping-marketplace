@@ -786,7 +786,7 @@ FRAME_CSS = """
   .gm-dot{width:44px;height:44px}.gm-dot::before{left:18px;top:18px}
   .gm-sheet-handle span{width:40px;height:4px;border-radius:2px;background:@@line@@}
   .gm-ph{padding:2px 12px 6px;border:0;align-items:center}
-  .gm-ph .gm-logo,.gm-ph .gm-tagline,#gm-collapse{display:none}
+  .gm-ph .gm-logo,.gm-ph .gm-tagline,#gm-collapse,#gm-share{display:none}  /* the link is in the More menu too: its room is the title's */
   .gm-ph #gm-subtitle{font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}  /* 5.25.2 (run 15, item 44.18): the subtitle on a phone; 5.25.11 (run 17, 51 bn): up to three lines, the peek grows to hold them */
   #gm-banners{top:auto;bottom:40px;left:12px;transform:none;width:calc(100% - 76px)}  /* 5.25.2 (item 44.18): off the legend chip and the zoom rail */
   .gm-ph h1{font-size:15px;-webkit-line-clamp:4}
@@ -816,7 +816,7 @@ FRAME_CSS = """
 .gm-totals{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid @@line@@}
 .gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .gm-tot-l{font-size:12px;opacity:.85}
-.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey>div+div:not([hidden]){margin-top:5px}.gm-minikey>div[hidden]:first-child+div{margin-top:0}.gm-minikey .gm-mk-more{opacity:.75}
+.gm-minikey .gm-mk-t{margin:0 0 3px;font-weight:600}.gm-minikey .gm-mk-s{margin:3px 0 0}.gm-minikey .gm-mk-n{font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}.gm-minikey>div+div:not([hidden]){margin-top:5px}.gm-minikey>div[hidden]:first-child+div{margin-top:0}.gm-minikey .gm-mk-more{opacity:.75}
 .gm-minikey li.gm-mk-ramp{display:block}.gm-minikey li.gm-mk-ramp[hidden]{display:none}.gm-mk-strip{display:block;width:100%;height:9px}
 .gm-mk-ends{display:flex;justify-content:space-between;gap:12px;margin-top:2px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}

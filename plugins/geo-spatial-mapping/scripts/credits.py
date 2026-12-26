@@ -64,6 +64,9 @@ def _with(head: str, inner: list[str], *, inline: bool = False) -> str:
     return f"{head}, {', '.join(inner)}" if head.endswith(")") else f"{head} ({', '.join(inner)})"
 
 
+_PLAIN_START = re.compile(r"(?:Drive|Driving|Walk|Walking|Cycling|Bike|Travel|Transit|Routes?|Isochrones?|Distances?|Times?|Counts?|Areas?)\b[^A-Z]")
+
+
 def _makers(r, head: str, brief: bool = False) -> list[str]:
     """Who worked a holder's data up, each named once: where the wording or an earlier line names the maker, only its product follows (nothing on the
     one-line credit)."""
@@ -72,6 +75,8 @@ def _makers(r, head: str, brief: bool = False) -> list[str]:
         at = next((m for m in P.mentions(v) if m[0] == 0 and m[2] is not r.pub), None)
         if at and any(p is at[2] for x in [head, *out] for p in P.named(x)):
             v = "" if brief else v[at[1]:].strip(" ,;:")
+        if out == [] and _PLAIN_START.match(v):                   # "drive times by openrouteservice" follows on in the brackets; Valhalla is a name
+            v = v[0].lower() + v[1:]
         if v and not _said(v, head) and not any(_said(v, y) for y in out):
             out.append(v)
     return out
@@ -104,6 +109,8 @@ def full(r, uses: list | None = None, sheet: bool = False) -> str:
                     wordings=[w for w in r.wordings if any(_said(s, w) for s in said)])
     told, ids = [], {}
     for u in r.uses:
+        if u.get("shared") and r.wordings:                 # words that name another credited holder too: each stands by its own wording
+            continue
         # what a library entry calls its product is a catalogue's words ("10 m, the whole world"): beside a wording it stands by its short name
         own = sheet and str(u.get("layer") or "").startswith(OWN_GROUND)
         s = (u.get("product") if u.get("entry") and (own or r.wordings or not u.get("source")) else u.get("source")) or ""
@@ -199,6 +206,11 @@ def contours(plan) -> list[str]:
     return [f"contours every {c:g} m" for c in every]
 
 
+def _for_land(said: str) -> str:
+    """The credit stays word for word, as its licence asks for it: "(ODbL 1.0, land)" was not the wording required, and the map was refused."""
+    return f"{said}, also for the land"
+
+
 def detailed(plan) -> list[str]:
     """The source note as a line a part of the map, then the notices."""
     import provenance as pv
@@ -209,6 +221,8 @@ def detailed(plan) -> list[str]:
         mine = [r for r in left if any(k in kinds for k in r.kinds)]
         left = [r for r in left if r not in mine]
         said = [pv.short_credit(full(r, sheet=True)).rstrip(".") for r in mine]
+        if label != "Basemap":                             # the land drawn from a source that is credited here for its data: said there, and not twice
+            said = [_for_land(s) if any(str(u.get("layer") or "") == "basemap:land" for u in r.uses) else s for s, r in zip(said, mine, strict=True)]
         if label == "Relief":
             if not said and not lines_of_height:
                 continue

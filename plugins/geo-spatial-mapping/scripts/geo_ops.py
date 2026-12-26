@@ -1916,10 +1916,14 @@ def op_cartogram(gdf, p: dict, ctx: Ctx) -> OpResult:
             idf = p.get("id_field")
             names = [str(m.loc[i, idf]) if idf in m.columns else str(i) for i in rep["moved_far_ids"]][:8]
             findings.append({"id": "MAP-OPS-033", "severity": "WARN", "message": f"cartogram: {rep['moved_far']} {shape}(s) moved further than their "
-                             f"own width from their area ({', '.join(names)}); a reader may not find them where they expect: label them", "detail": rep["moved_far"]})
+                             f"own width from their area ({', '.join(names)}); a reader may not find them where they expect: a page names each one in its popup; on a sheet, name them where there is room or say in the note where they went", "detail": rep["moved_far"]})
     if method != "dorling" and err > max_error:
         findings.append({"id": "MAP-OPS-031", "severity": "WARN", "message": f"cartogram: the area error is {err:.1%} of the map, above max_error {max_error:.0%} "
                          f"after {rep.get('passes', 0)} pass(es); that share of the map is drawn in the wrong area", "detail": round(err, 4)})
+    if method != "dorling":
+        geoms, far = cg.less_far_specks(geoms)
+        if far:
+            what += f"; {far} far islet(s) too small to see left out"
     out = gpd.GeoDataFrame(m.drop(columns=[m.geometry.name]), geometry=list(geoms), crs=crs)
     for k, arr in extra.items():
         out[k] = arr

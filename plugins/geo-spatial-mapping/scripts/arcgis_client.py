@@ -231,8 +231,14 @@ def fetch_pages(http, profile: dict, plan: FetchPlan, outdir: Path, *, hits: int
             content, purl = ppath.read_bytes(), rec["url"]
             res.resumed_pages += 1
         else:
-            r = oh.read_query(http, url, query_params(plan, offset=0 if after is not None else start, size=want, fmt=fmt, oid_field=oid,
-                                                      after=(oid, after) if after is not None else None), protocol="arcgis", expect="json")
+            try:
+                r = oh.read_query(http, url, query_params(plan, offset=0 if after is not None else start, size=want, fmt=fmt, oid_field=oid,
+                                                          after=(oid, after) if after is not None else None), protocol="arcgis", expect="json")
+            except oh.TooLarge:
+                if want == 1:
+                    raise
+                page, n = oh.smaller_page(res, want), n - 1
+                continue
             doc = _json(r)
             if fmt == "json":
                 page_dates = list(dict.fromkeys(dates + date_fields(doc)))

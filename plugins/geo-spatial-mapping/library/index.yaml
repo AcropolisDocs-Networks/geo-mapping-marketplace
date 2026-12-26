@@ -998,16 +998,16 @@ entries:
   file: entries/data/ref.infrastructure.us.tower.fcc-asr.yaml
   type: infrastructure
   status: active
-  rev: 3
+  rev: 4
   tags_digest: e03118fa8f01
-  entry_digest: f428ab985afa
+  entry_digest: 309d664295f6
 - id: ref.infrastructure.us.tower.land-mobile
   file: entries/data/ref.infrastructure.us.tower.land-mobile.yaml
   type: infrastructure
   status: active
-  rev: 2
+  rev: 3
   tags_digest: e2b707830cc4
-  entry_digest: cd6ec791b5fc
+  entry_digest: d80a79944d0b
 - id: ref.infrastructure.us.tower.microwave
   file: entries/data/ref.infrastructure.us.tower.microwave.yaml
   type: infrastructure
@@ -1851,10 +1851,10 @@ entries:
 - id: ref.statistic.world.population.gpw-v4-count
   file: entries/data/ref.statistic.world.population.gpw-v4-count.yaml
   type: statistic
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: ff0c04e9764f
-  entry_digest: e862210c9663
+  entry_digest: 6b5b7c76c5f5
 - id: ref.statistic.world.population.gpw-v4-density
   file: entries/data/ref.statistic.world.population.gpw-v4-density.yaml
   type: statistic

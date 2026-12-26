@@ -1,10 +1,10 @@
 id: ref.infrastructure.us.tower.fcc-asr
 type: infrastructure
-rev: 3
+rev: 4
 status: active
 title: FCC Antenna Structure Registration (towers)
-summary: Registered antenna structures (towers and masts) with height and location, for tower context maps. The file is downloaded from the FCC by the person;
-  the plugin reads it once supplied.
+summary: Registered antenna structures (towers and masts) with height and location, for tower context maps. The FCC's weekly file is
+  fetched and read for the map's window.
 tags:
   geography:
   - us
@@ -42,9 +42,12 @@ avoid_when:
 - Positions must be exact for engineering; registered coordinates are as filed.
 crs: EPSG:4326
 delivery:
-  mode: user-supplied
+  mode: fetch
+  route: fcc-uls
+  uls_file: r_tower
+  status: [C]
   format: zip of pipe-delimited tables (RA, CO, EN; no header row)
-  note: 'data.fcc.gov answers automated requests again (checked 2026-11-14): fcc_uls.py fetch r_tower downloads the weekly file through the guarded client, and fcc_uls.py towers r_tower.zip OUT.gpkg [--state AZ] [--status C] turns it into points (CO joined to RA by the unique system identifier; DMS to degrees; NAD83). A zip downloaded in a browser is read the same way.'
+  note: 'ref_fetch.py fetch ref.infrastructure.us.tower.fcc-asr --bbox=W,S,E,N (and the data server''s ref_fetch) downloads r_tower.zip and reads the constructed structures in the box. data.fcc.gov answers automated requests again (checked 2026-11-14): fcc_uls.py fetch r_tower downloads the weekly file through the guarded client, and fcc_uls.py towers r_tower.zip OUT.gpkg [--state AZ] [--status C] turns it into points (CO joined to RA by the unique system identifier; DMS to degrees; NAD83). A zip downloaded in a browser is read the same way.'
   size_mb: about 38 (the 2026-11-08 file)
 source:
   publisher: FCC
@@ -76,3 +79,6 @@ maintenance:
   - rev: 3
     date: '2026-11-14'
     note: 'Active (1.15.0): data.fcc.gov answered r_tower.zip (37.9 MB, file of 2026-11-08) from the build session; the CO and RA layouts read from the file itself (18 and 49 fields; T coordinates; height of structure, ground elevation, overall height above ground and above sea level at RA positions 28 to 31, structure type at 32); fcc_uls.py reads it (1,792 constructed structures in Arizona).'
+  - rev: 4
+    date: '2026-12-26'
+    note: 'A fetch route (route fcc-uls, as the microwave towers have): the weekly file is fetched and its constructed structures read for the window. A map of storm warnings over towers was told that this was a file to bring.'

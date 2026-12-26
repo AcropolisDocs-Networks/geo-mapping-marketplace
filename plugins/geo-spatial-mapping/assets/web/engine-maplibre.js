@@ -275,6 +275,9 @@
         });
       });
       m.on("error", function (e) {
+        // 5.30.0: MapLibre draws no frame after a tile that fails, so a map whose last tiles all failed never said it was at rest: its names
+        // waited for that, and so did whatever takes its picture. The next frame says it.
+        m.triggerRepaint();
         var sid = e && e.sourceId;
         if (sid && /^base-/.test(sid)) ctx.banner("tiles-" + sid, "Basemap tiles are not loading. The bundled background is shown; data layers are not affected.");
         else if (sid && /^live-/.test(sid)) {
@@ -293,7 +296,7 @@
     var PHONE_PITCH = 40, TALL = 1.2;
     function flat(cv) {
       var r = gmapView.room(cv, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds);
-      r.right += l.label;
+      gmapView.clear(r, cfg, data, l.box, l.label);
       var o = gmapView.opening(l.box, r, [Math.max(1, cfg.minZoom), cfg.maxZoom]);
       return { center: o.center, zoom: o.zoom - 1 };
     }

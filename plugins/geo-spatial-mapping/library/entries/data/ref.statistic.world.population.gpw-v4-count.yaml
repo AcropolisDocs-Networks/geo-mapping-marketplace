@@ -1,7 +1,7 @@
 id: ref.statistic.world.population.gpw-v4-count
 type: statistic
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'Gridded Population of the World v4.11: population count, 2000 to 2020 (SEDAC, frozen)'
 summary: 'People in each cell for 2000, 2005, 2010, 2015 and 2020, spread evenly inside each census unit with no modelling: GeoTIFF grids from 30 arc-seconds (about 1 km) to 1 degree.'
 tags:
@@ -36,7 +36,7 @@ delivery:
   files: 'gpw-v4-population-count-rev11_{year}_{grain}_tif.zip (grain: 30_sec 405 MB, 2pt5_min 25 MB, 15_min, 30_min, 1_deg)'
   note: 'Fetched with the Earthdata tools and the person''s one token: earthdata_search (short_name=CIESIN_SEDAC_GPWv4_POPCOUNT_R11, kind=granules) lists the files, earthdata_fetch (urls=<one file>)
     shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GPWv4_POPCOUNT_R11/. The GeoTIFF inside the zip is then a file layer (role: raster) with
-    this entry named in its provenance. Draft until one download has been made with a real token (see the changelog).'
+    this entry named in its provenance (provenance.library_entry), so its credit is printed. A step unzips it (the zip is not read as a raster).'
 source:
   publisher: 'NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University'
   product: CIESIN_SEDAC_GPWv4_POPCOUNT_R11
@@ -66,3 +66,8 @@ maintenance:
       from the person''s computer the fetch plan for one file named data.earthdata.nasa.gov as the only host the token goes to. No file was downloaded: a
       download needs the person''s agreement to the plan, and an Earthdata forum thread reports access-denied answers for GPW files, so the entry is not
       offered until one download has succeeded. The copy on Harvard Dataverse asks for a guestbook form before each download, so it is not a route.'
+  - rev: 2
+    date: '2026-12-26'
+    note: 'Active. From the person''s computer, earthdata_fetch with the registered Earthdata token downloaded the 2000 and 2020 counts at 2.5 arc-minutes
+      from data.earthdata.nasa.gov; summed by country they sized a cartogram of Africa (1.35 billion people in 2020). Offered beside the density grid,
+      which cannot size a cartogram.'

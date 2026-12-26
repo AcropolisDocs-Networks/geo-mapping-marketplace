@@ -34,6 +34,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -441,6 +443,20 @@ def kept_frames(specs: list[Path], size: str, fdir: Path, *, brand: str | None =
     return frames, infos, counts
 
 
+class Barred(Sequence):
+    """The frames with their progress bar, each drawn on its copy when it is read. 291 frames of 1920 x 1080 were held three
+    times over (as drawn, with the bar, with its track), 7.7 GB for a change of shape of 32 seconds."""
+
+    def __init__(self, frames, draw, at=None):
+        self.frames, self.draw, self.at = frames, draw, range(len(frames)) if at is None else at
+
+    def __len__(self) -> int:
+        return len(self.at)
+
+    def __getitem__(self, k):
+        return Barred(self.frames, self.draw, self.at[k]) if isinstance(k, slice) else self.draw(self.frames[self.at[k]].copy(), self.at[k])
+
+
 GIF_FADE_STEP_S = 0.1          # 5.10.0: a cross-fade in a GIF is a few blended frames, a tenth of a second each
 
 
@@ -449,7 +465,7 @@ def gif_sequence(frames, hold: float, last_hold: float, fade: float = 0.0) -> tu
     seconds in steps of GIF_FADE_STEP_S, so every period still takes `hold` and the run its length."""
     from PIL import Image
     if fade <= 0 or len(frames) < 2:
-        return list(frames), [round(hold * 1000)] * (len(frames) - 1) + [round(last_hold * 1000)]
+        return frames, [round(hold * 1000)] * (len(frames) - 1) + [round(last_hold * 1000)]
     steps = max(1, round(fade / GIF_FADE_STEP_S))
     pics, durs = [], []
     for k, f in enumerate(frames[:-1]):
@@ -847,7 +863,7 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
             # 5.25.13 (run 20, issue 60-40): six periods at the 4-second cap ran 24 s, under the 30 s a video takes; few periods hold longer
             hold = min(10.0, TIMELAPSE_TARGET_S / len(specs))
             last_hold = max(last_hold, hold)
-    if not (0.2 <= hold <= 10) or not (hold <= last_hold <= 20):
+    if not ((0.04 if meta.get("kind") == "cartogram-morph" else 0.2) <= hold <= 10) or not (hold <= last_hold <= 20):
         raise AnimateError("hold is 0.2 to 10 seconds and last_hold at least hold and at most 20")
     import raster_series as rs_                         # 5.22.0 (run day 3, item 9): --sizes auto, and a frame that leaves the map a strip said
     spec0 = gc.load_mapspec(specs[0])
@@ -910,22 +926,20 @@ def _animate(atlas_dir, out_dir, *, sizes=("square", "slide"), formats=("gif", "
             frames, ofs = paint_overlay_frames(frames, tl_over, hold, tokens, fr_, extra_avoid=[b_ for b_ in cboxes[:1] if b_], style=style_)
             rep["findings"] += [{**f_, "message": f"[{size}] {f_['message']}"} for f_ in ofs]
             seq_n += len(ofs)
-        raw = [f.copy() for f in frames]
-        frames = [progress_bar(f, i, len(frames), tokens, BAR_PX[size], rect=bar_rect) for i, f in enumerate(frames)]
         slug_ = brand or gc.load_mapspec(specs[0]).get("brand")
         props = map_brand.props_for(slug_, gc.build_manifest(), "png")["tEXt"] if slug_ else {}
         comment = "; ".join(f"{k}: {v}" for k, v in props.items() if k in ("Author", "Accreditation", "BrandPack", "Software"))
         w, h = SIZES[size]["px"]
         if "gif" in formats:
             p = out_dir / f"{stem}_{size}_{w}x{h}.gif"
-            g = write_gif(frames, p, hold, last_hold, comment, fade=fade)
+            g = write_gif(Barred(frames, partial(progress_bar, n=len(frames), tokens=tokens, px=BAR_PX[size], rect=bar_rect)), p, hold, last_hold, comment, fade=fade)
             rep["files"].append(g)
             rep["findings"] += made.file_checks(p, checks=checks, own=lambda p=p, g=g, w=w, h=h: output_lint.check_gif(
                 str(p), (w, h), g["frames"], hold, last_hold, durations_ms=g["durations_ms"]))
         if "mp4" in formats:
             p = out_dir / f"{stem}_{size}_{w}x{h}.mp4"
             try:
-                tracks = [progress_bar(f.copy(), i, len(raw), tokens, BAR_PX[size], fill=False, rect=bar_rect) for i, f in enumerate(raw)]
+                tracks = Barred(frames, partial(progress_bar, n=len(frames), tokens=tokens, px=BAR_PX[size], fill=False, rect=bar_rect))
                 m = write_mp4(tracks, p, hold, last_hold, {"title": str(meta.get("title") or stem), "comment": comment,
                                                             "copyright": props.get("Author", ""), "artist": props.get("Author", "")},
                               bar={"px": BAR_PX[size], "ink": tokens["neutral_ramp"][-1], "rect": bar_rect}, fade=fade)

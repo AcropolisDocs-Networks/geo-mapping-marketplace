@@ -1,4 +1,4 @@
-# geo-spatial-mapping 5.29.0
+# geo-spatial-mapping 5.30.0
 
 Cartographic maps from a request or your own geodata: print maps (SVG, PDF, PNG), interactive web maps (one self-contained HTML page), data
 conversion and analysis, public data services, travel-time areas and terrain, each checked before it is handed over and each with its sources.
@@ -102,8 +102,8 @@ again from nothing, `setup.cmd all` (with Claude closed) for the full map-buildi
 with the same words. `map-doctor --setup` reads the logs on the computer it runs on; in Cowork ask the data server's `setup_status` tool.
 
 **PDF.** The data server never makes PDFs. A map and its PDF are made where the map is built: in Cowork that is the session's Linux shell,
-where PDF output works. On Windows, building maps in Windows' own Python needs WeasyPrint's GTK runtime for PDF, which pip cannot install;
-SVG, PNG and web maps do not need it.
+where PDF output works. On Windows, building maps in Windows' own Python needs WeasyPrint's GTK runtime for PDF and PNG (a PNG is drawn
+from the map's PDF), which pip cannot install; SVG and web maps do not need it.
 
 ## Your brand
 

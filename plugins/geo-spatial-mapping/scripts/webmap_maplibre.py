@@ -195,6 +195,7 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
     except ImportError:
         cKDTree = None
     cx, cy = _merc(lon, lat)
+    whole = (cx.min(), cx.max(), cy.min(), cy.max()) if len(cx) else None
     w = np.ones(len(cx), dtype="int64")
     # 5.20.0 (run day 2, item 5): with `colors` (one class colour per point) each cluster counts its points of each colour and carries the
     # colour most of them have as `_c`; 5.24.3: a cluster holds one class only, so that colour is all of them
@@ -242,7 +243,7 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
         cx, cy, w = np.asarray(nx), np.asarray(ny), np.asarray(nw, dtype="int64")
         if cnt is not None:
             cnt = np.asarray(nc, dtype="int64").reshape(len(w), len(pal))
-        ax, ay = set_apart(cx, cy, w, z) if cnt is not None else (cx, cy)          # what is drawn; the next zoom down gathers from the true places
+        ax, ay = set_apart(cx, cy, w, z, within=whole) if cnt is not None else (cx, cy)          # what is drawn; the next zoom down gathers from the true places
         lo = np.degrees(ax / 6378137.0)
         la = np.degrees(2 * np.arctan(np.exp(ay / 6378137.0)) - np.pi / 2)
         cols = {"point_count": w, "point_count_abbreviated": [abbreviate(int(c)) for c in w], "cluster": np.ones(len(w), dtype="int64")}
@@ -259,14 +260,16 @@ def cluster_radius(n: int) -> int:
     return next(r for least, r in CLUSTER_PX if n >= least)
 
 
-def set_apart(x, y, w, z: int, rounds: int = 40):
+def set_apart(x, y, w, z: int, rounds: int = 40, within: tuple | None = None):
     """The middles (Web Mercator metres) of the numbered circles of zoom z, moved until no two of them overlap: the circles of two classes gathered at one
-    town lay on one another and neither number could be read (first pass 5-p25-4). Each gives way in proportion to the other's points."""
+    town lay on one another and neither number could be read (first pass 5-p25-4). Each gives way in proportion to the other's points,
+    and none leaves the ground of the data (`within`: least and most x, then y) where that has room for them: one stood past the edge of the opening view."""
     import numpy as np
     import shapely
     px = 2 * MERC_HALF / (512 * 2 ** z)
     r = np.array([cluster_radius(int(n)) + CLUSTER_GAP_PX for n in w], dtype=float)
     x, y, w = np.array(x, dtype=float) / px, np.array(y, dtype=float) / px, np.asarray(w, dtype=float)
+    ground = [(v, lo / px, hi / px) for v, lo, hi in ((x, *within[:2]), (y, *within[2:])) if hi - lo >= CLUSTER_ROOM * r.max() * px] if within and len(x) else []
     for _ in range(rounds if len(x) > 1 else 0):
         pts = shapely.points(x, y)
         i, j = shapely.STRtree(pts).query(pts, predicate="dwithin", distance=2 * r.max())
@@ -281,10 +284,13 @@ def set_apart(x, y, w, z: int, rounds: int = 40):
         for k, sign, share in ((i, -1.0, w[j] / (w[i] + w[j])), (j, 1.0, w[i] / (w[i] + w[j]))):
             np.add.at(x, k, sign * ux * push * share)
             np.add.at(y, k, sign * uy * push * share)
+        for v, lo, hi in ground:
+            np.clip(v, lo, hi, out=v)
     return x * px, y * px
 
 
 CLUSTER_GAP_PX = limits.get("cluster_gap_px")
+CLUSTER_ROOM = limits.get("cluster_ground_room")      # the ground of the data has room for its circles from this many radii of the largest
 
 
 def abbreviate(n: int) -> str:
@@ -1011,6 +1017,10 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
                         "text-justify": "auto"})
         if tier.startswith("country") or tier in ("admin", "hood"):  # 5.29.0: beside its point where the data stands on it
             lay.update({"text-variable-anchor": ["center", "top", "bottom", "left", "right"], "text-radial-offset": 1.0, "text-justify": "auto"})
+        if tier == "admin":                               # a whole name to one side of its point stands on the state next door
+            lay.pop("text-variable-anchor"), lay.pop("text-radial-offset")
+            lay["text-variable-anchor-offset"] = [v for at, x, y in (("center", 0, 0), ("top", 0, 1), ("bottom", 0, -1), ("top", 0, 2.2), ("bottom", 0, -2.2), ("center", 2, 0),
+                                                                     ("center", -2, 0), ("top", 2, 1), ("top", -2, 1), ("bottom", 2, -1), ("bottom", -2, -1)) for v in (at, [x, y])]
         if tier == "water":                               # 5.29.0: a river's name stands beside its line, not across it
             lay.update({"text-anchor": ["case", ["==", ["get", "kind"], "river"], "bottom", "center"],
                         "text-offset": ["case", ["==", ["get", "kind"], "river"], ["literal", [0, -0.35]], ["literal", [0, 0]]]})

@@ -342,7 +342,8 @@ def labeling(style: dict):
     halo = sd.qgis_color(lb.get("halo") or sd.FALLBACK_RGB["legend_bg"])
     el = E.Element("labeling", type="simple")
     s = E.SubElement(el, "settings", calloutType="simple")
-    ts = E.SubElement(s, "text-style", fieldName=str(lb["field"]), isExpression="0", fontFamily="Inter", fontSize=_num(lb.get("size_pt", 7)),
+    said = 'if(' + lb["only"] + ', "' + str(lb["field"]).replace('"', '""') + '", NULL)' if lb.get("only") else str(lb["field"])
+    ts = E.SubElement(s, "text-style", fieldName=said, isExpression="1" if lb.get("only") else "0", fontFamily="Inter", fontSize=_num(lb.get("size_pt", 7)),
                       fontSizeUnit="Point", textColor=color, textOpacity="1", fontWeight="50", fontItalic="0", namedStyle="Regular")
     E.SubElement(ts, "text-buffer", bufferDraw="1", bufferSize="0.8", bufferSizeUnits="MM", bufferColor=halo, bufferOpacity="1", bufferJoinStyle="128")
     E.SubElement(s, "placement", placement={"point": "0", "line": "2", "polygon": "0"}[style["geometry"]], dist="1", distUnits="MM")

@@ -1,6 +1,6 @@
 id: ref.infrastructure.us.tower.land-mobile
 type: infrastructure
-rev: 2
+rev: 3
 status: active
 title: Land mobile commercial transmission towers (FCC ULS)
 summary: 'Licensed land mobile commercial locations from the FCC''s weekly ULS complete file (l_LMcomm.zip): one point per licensed location with its call
@@ -44,10 +44,13 @@ pairs_with:
 - ref.infrastructure.us.license.fcc-uls
 crs: EPSG:4269
 delivery:
-  mode: user-supplied
+  mode: fetch
+  route: fcc-uls
+  uls_file: l_LMcomm
+  active: true
   format: zip of pipe-delimited ULS tables (LO locations, HD licence header)
   size_mb: 78 MB
-  note: 'fcc_uls.py fetch l_LMcomm downloads the weekly file through the guarded client; fcc_uls.py locations l_LMcomm.zip OUT.gpkg [--state AZ] [--active]
+  note: 'ref_fetch.py fetch ref.infrastructure.us.tower.land-mobile --bbox=W,S,E,N (and the data server''s ref_fetch) downloads l_LMcomm.zip and reads the active locations in the box; fcc_uls.py fetch l_LMcomm downloads the weekly file through the guarded client; fcc_uls.py locations l_LMcomm.zip OUT.gpkg [--state AZ] [--active]
     makes the points (NAD83). A zip downloaded in a browser is read the same way. Table layout: ref.infrastructure.us.license.fcc-uls.'
 source:
   publisher: FCC Universal Licensing System
@@ -78,6 +81,9 @@ maintenance:
     date: '2026-11-15'
     note: 'Active (1.17.0): data.fcc.gov answers (l_LMcomm.zip, 78 MB); its LO and HD tables, 6.4 MB read by byte ranges and through fcc_uls.locations:
       415 active land mobile commercial locations in Arizona. The HIFLD route is dropped.'
+  - rev: 3
+    date: '2026-12-26'
+    note: 'A fetch route (route fcc-uls, as the microwave towers have), so the weekly file is fetched rather than asked of the person.'
   check:
     kind: http_head
     url: https://data.fcc.gov/download/pub/uls/complete/l_LMcomm.zip

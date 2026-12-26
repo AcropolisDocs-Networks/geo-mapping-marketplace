@@ -958,7 +958,7 @@ def stage_dr_read(c: Ctx) -> dict:
             try:
                 cp = mp.find_capture(str(s.get("capture")), spec_path.parent)
                 rec = json.loads(cp.read_text(encoding="utf-8"))
-                row.update(capture=rec["id"], route=rec.get("route"), captured=str(rec.get("finished_at"))[:10], refreshable=rec.get("route") == "mcp")
+                row.update(capture=rec["id"], at=str(cp.resolve()), route=rec.get("route"), captured=str(rec.get("finished_at"))[:10], refreshable=rec.get("route") == "mcp")
             except mp.PlanError as ex:
                 row.update(problem=str(ex)[:200])
                 fs.append(finding("MAP-RUN-003", "WARN", f"layer '{l['id']}': {str(ex)[:160]}"))
@@ -1017,9 +1017,9 @@ def stage_dr_fetch(c: Ctx) -> dict:
             http = c.http
             if http is None:
                 import service_query as sq
-                rec = json.loads(srf.locate(row["capture"]).read_text(encoding="utf-8"))
+                rec = json.loads(Path(row["at"]).read_text(encoding="utf-8"))
                 http = sq.make_http(sq.need_mcp_profile(rec["profile"]))
-            r = srf.refresh(http, row["capture"], apply=bool(c.params.get("apply")))
+            r = srf.refresh(http, row["at"], apply=bool(c.params.get("apply")))
         except Exception as ex:  # noqa: BLE001
             row["refresh"] = {"ok": False, "problem": str(ex)[:200]}
             fs.append(finding("MAP-RUN-003", "WARN", f"layer '{row['layer']}': the refresh failed ({str(ex)[:140]})"))
@@ -1040,16 +1040,23 @@ def stage_dr_rebuild(c: Ctx) -> dict:
         c.results["dr_rebuilt"] = False
         return {"ok": True, "summary": "no applied change; the map was not rebuilt", "findings": [], "skipped": True}
     bdir = Path(c.outdir) if c.outdir else c.run_dir / "rebuild"
-    res, _ = safe_build(c.inputs["spec"], bdir, c.options.get("formats") or ["pdf", "png", "svg"], strict=False)
+    try:
+        res, _ = safe_build(c.inputs["spec"], bdir, c.options.get("formats") or ["pdf", "png", "svg"], strict=False)
+    except Exception:
+        dr_summary_file(c)                                 # the new captures are in place: what changed in them is told all the same
+        raise
     for f in res["files"]:
         c.add_file(Path(f), "map")
     c.add_file(Path(res["provenance"]), "provenance")
-    c.results["dr_rebuilt"] = True
+    c.results["dr_rebuilt"] = bool(res["files"])
+    if res["blocked"]:
+        dr_summary_file(c)
     c.results["dr_build"] = res
     return {"ok": not res["blocked"], "summary": f"{len(res['files'])} file(s) rebuilt", "findings": res["findings"]}
 
 
-def stage_dr_summary(c: Ctx) -> dict:
+def dr_summary_file(c: Ctx) -> None:
+    """change_summary.md: what each layer's source says now, and whether the map was drawn again."""
     rows = c.results["dr_layers"]
     L = ["# Data refresh: change summary", ""]
     for r in rows:
@@ -1068,10 +1075,19 @@ def stage_dr_summary(c: Ctx) -> dict:
         else:
             bit += f"library layer {r.get('ref')}"
         L.append(bit)
-    L += ["", "Rebuilt." if c.results.get("dr_rebuilt") else "The map was not rebuilt."]
+    applied = any((r.get("refresh") or {}).get("applied") for r in rows)
+    L += ["", "Rebuilt." if c.results.get("dr_rebuilt") else "The map was not rebuilt" + (", though the new data are in place: build it again." if applied else ".")]
     p = c.run_dir / "change_summary.md"
     p.write_text("\n".join(L) + "\n", encoding="utf-8")
     c.add_file(p, "report")
+
+
+def stage_dr_summary(c: Ctx) -> dict:
+    dr_summary_file(c)
+    asked = [r for r in c.results["dr_layers"] if r["type"] == "service" and (r.get("refreshable") or r.get("problem"))]
+    if asked and not any((r.get("refresh") or {}).get("ok") for r in asked):       # nothing was refreshed: that is not a run that worked
+        return {"ok": False, "summary": "summary written; no service layer could be refreshed",
+                "findings": [finding("MAP-RUN-003", "BLOCK", f"none of the {len(asked)} service layer(s) could be asked again, so the map still shows the earlier data: change_summary.md says why")]}
     return {"ok": True, "summary": "summary written", "findings": []}
 
 
@@ -2264,6 +2280,14 @@ def plan(pipeline: str, inputs: dict, options: dict | None = None) -> dict:
             hashes["library"] = {"entries": rm.canon_sha([rm.clean(e) for e in es]), "files": rl.library_digest(lib)}
         except Exception as ex:  # noqa: BLE001
             fs.append(finding("MAP-RUN-002", "BLOCK", f"the library cannot be read: {str(ex)[:200]}"))
+    drawn = opt.get("formats") or ["pdf", "png", "svg"]
+    if pipeline in ("map-build", "map-atlas-run") or (pipeline == "data-refresh" and opt.get("rebuild", True)):
+        # before new data are put in place and not after: a refresh on Windows' own Python applied its captures and then could draw nothing
+        import pdf_stack
+        st = pdf_stack.weasyprint_status() if {"pdf", "png"} & set(drawn) else {"ok": True}
+        if not st["ok"]:
+            fs.append(finding("MAP-RUN-002", "BLOCK", f"this computer cannot draw the {' and '.join(f.upper() for f in drawn if f in ('pdf', 'png'))} asked for: {st['fix']}. "
+                              "Ask for formats=svg, or run it where the map can be drawn (Cowork's Linux shell)"))
     if blocked(fs):
         return {"ok": False, "findings": fs}
     try:

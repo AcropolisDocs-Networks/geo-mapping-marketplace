@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 295 entries (290 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 295 entries (291 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -139,8 +139,8 @@ Library: 295 entries (290 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.infrastructure.us.road.tiger-primary` | US primary roads (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.us.road.tiger-prisec` | US primary and secondary roads by state (Census TIGER/Line) | US Census Bureau, 2025 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.us.structure.nsd` | USGS National Structures Dataset: schools, hospitals, fire and police stations (staged by state) | US Geological Survey, National Geospatial Program, state files published February 2026 (each file names its date) | downloaded on first use | public-domain |  |
-| `ref.infrastructure.us.tower.fcc-asr` | FCC Antenna Structure Registration (towers) | FCC, weekly complete file | you supply the file | public-domain |  |
-| `ref.infrastructure.us.tower.land-mobile` | Land mobile commercial transmission towers (FCC ULS) | FCC Universal Licensing System, weekly ULS complete file | you supply the file | public-domain |  |
+| `ref.infrastructure.us.tower.fcc-asr` | FCC Antenna Structure Registration (towers) | FCC, weekly complete file | downloaded on first use | public-domain |  |
+| `ref.infrastructure.us.tower.land-mobile` | Land mobile commercial transmission towers (FCC ULS) | FCC Universal Licensing System, weekly ULS complete file | downloaded on first use | public-domain |  |
 | `ref.infrastructure.us.tower.microwave` | Microwave service towers (FCC ULS microwave licences) | FCC Universal Licensing System, weekly ULS complete file | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.airport.ne10` | World airports (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.infrastructure.world.cell.opencellid` | OpenCelliD cell tower database (crowd-sourced) | Unwired Labs (OpenCelliD project), daily export (per-MCC files refreshed daily) | downloaded on first use | share-alike | mcc,mnc,lac,cell (string) |
@@ -225,6 +225,7 @@ Library: 295 entries (290 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.statistic.world.climate.era5-monthly-single-levels` | ERA5 monthly averaged data on single levels (CDS) | ECMWF for the Copernicus Climate Change Service (C3S), monthly, updated about five days after each month | web service | attribution | none (raster) |
 | `ref.statistic.world.night-lights.black-marble` | NASA Black Marble annual night lights (VNP46A4, 15 arc seconds), with an Earthdata token | NASA Goddard Space Flight Center (Black Marble team), distributed by LAADS DAAC, annual composites from 2012 | downloaded on first use | public-domain | none (raster) |
 | `ref.statistic.world.population.ghsl` | GHSL population grid 2020, 100 m (GHS-POP R2023A) | European Commission, Joint Research Centre (JRC), R2023A, epoch 2020 | downloaded on first use | attribution | none (raster) |
+| `ref.statistic.world.population.gpw-v4-count` | Gridded Population of the World v4.11: population count, 2000 to 2020 (SEDAC, frozen) | NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University, frozen (no new versions since SEDAC closed in 2025) | downloaded on first use | attribution | none (raster) |
 | `ref.statistic.world.population.gpw-v4-density` | Gridded Population of the World v4.11: population density, 2000 to 2020 (SEDAC, frozen) | NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University, frozen (no new versions since SEDAC closed in 2025) | downloaded on first use | attribution | none (raster) |
 | `ref.statistic.world.population.hrsl` | Meta High Resolution Settlement Layer (HRSL), about 30 m | Meta (Data for Good) and CIESIN, Columbia University, hrsl_general latest | downloaded on first use | attribution | none (raster) |
 | `ref.statistic.world.population.kontur` | Kontur Population: people per H3 cell (resolution 8), by country | Kontur Inc., 2023-11-01 | downloaded on first use | attribution | h3 (string) |
@@ -259,7 +260,6 @@ These are in the library so that a request can be answered honestly, but a map c
 |---|---|---|---|
 | `ref.context.world.hazard.ndh-hotspots` | Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTIHZ_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTIHZ_HFD/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.public-service.uk.mapping.os-ngd-features` | OS NGD API - Features: the National Geographic Database of Great Britain by collection (Ordnance Survey) | draft | The collections list (https://api.os.uk/features/ngd/ofa/v1/collections) answers with no key; items need the key, and the key works only if the NGD API - Features is added to its project in the OS Data Hub. Draft until an items request has been made with a real key (see the changelog). |
-| `ref.statistic.world.population.gpw-v4-count` | Gridded Population of the World v4.11: population count, 2000 to 2020 (SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_SEDAC_GPWv4_POPCOUNT_R11, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_SEDAC_GPWv4_POPCOUNT_R11/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 
 ## Sources by country (3.0.0)
 

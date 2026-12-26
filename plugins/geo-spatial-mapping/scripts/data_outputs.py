@@ -89,6 +89,23 @@ def raster_window(plan, l, path) -> dict:
     return {"path": str(path), "style": st, "shape": [int(a.shape[0]), int(a.shape[1])], "crs": plan.crs}
 
 
+def named_rows(lb: dict, gdf, lid: str) -> str | None:
+    """The QGIS condition for the rows `labels[].where` keeps, None where every row is named: a project named the whole layer where the sheet
+    and the page name a few of its rows (5.30.0). The conditions as they are written, else the names of the rows they keep."""
+    import map_plan as mp
+    keep = mp.label_rows(lb, gdf, lid)
+    if keep.all():
+        return None
+    wh = lb["where"]
+    if not isinstance(wh, dict) or not set(wh) <= set(gdf.columns):
+        wh = {lb["field"]: sorted(gdf[lb["field"]][keep].dropna().astype(str).unique())}
+
+    def quoted(v) -> str:
+        return "'" + str(v).replace("'", "''") + "'"
+    return " AND ".join('to_string("' + str(k).replace('"', '""') + '") IN (' + ", ".join(quoted(x) for x in (v if isinstance(v, list) else [v])) + ")"
+                        for k, v in wh.items())
+
+
 def write_package(plan, layers: list[tuple], ddir, formats: list[str], *, options: dict | None = None, rasters: list | None = None) -> dict:
     """Write the styled outputs for `layers` ([(LayerPlan, GeoDataFrame in EPSG:4326)], draw order) into `ddir`. Returns {'files': [(path,
     role)], 'findings', 'notes'}. A writer that refuses gives a BLOCK finding (MAP-OUT-009 for tiles, MAP-OUT-010 otherwise), not an exception.
@@ -114,6 +131,7 @@ def write_package(plan, layers: list[tuple], ddir, formats: list[str], *, option
         st = sd.style_from_layerplan(l, plan.tokens, label=lb)
         if st.get("label"):
             st["label"].update(color=plan.tokens.get("label"), halo=plan.tokens.get("label_halo") or plan.tokens.get("background"))
+            st["label"]["only"] = named_rows(lb or {}, g, l.id)
         try:
             st = sd.resolve(st, g, plan.tokens)
         except sd.StyleError as ex:

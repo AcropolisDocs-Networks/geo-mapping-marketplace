@@ -578,7 +578,30 @@ def fold(rows: list[Row], covered: bool = True) -> list[Row]:
         o.uses += [{**u, "through": r.name} for u in r.uses]
         o.vias += [v for v in r.vias if v not in o.vias]
         o.required = o.required or r.required
+    # a source's words that name another credited holder are not this one's product: Geoapify's drive times stood in the brackets of OpenStreetMap
+    for r in out:
+        others = [x.name for x in out if x is not r and x.party.startswith("p:")]
+        if r.wordings:
+            cut = [{k: _without(u.get(k), others) for k in ("source", "product") if u.get(k)} for u in r.uses]
+            r.uses = [{**u, **c, **({"shared": True} if "" in c.values() else {})} for u, c in zip(r.uses, cut, strict=True)]
+            r.vias = [w for v in r.vias if (w := _without(v, others))]
     return out
+
+
+def _without(text, others: list[str]) -> str:
+    """A source's words less the parts that name a holder credited by its own row: "drive times by openrouteservice, HeiGIT and Geoapify" beside
+    "Powered by Geoapify" is "drive times by openrouteservice and HeiGIT". "" where nothing else is said. Words that open with such a holder and go on
+    to one that has no row of its own stay whole: no holder is lost."""
+    text = str(text)
+    if not any(said_in(n, text) for n in others):
+        return text
+    parts = [p for p in re.split(r",\s+(?:and\s+)?|\s+and\s+", text) if p.strip()]
+    kept = [p for p in parts if not any(said_in(n, p) for n in others)]
+    if not kept:
+        return ""
+    if kept[0] != parts[0]:
+        return text if P.named(" ".join(kept)) else ""
+    return kept[0] if len(kept) == 1 else ", ".join(kept[:-1]) + " and " + kept[-1]
 
 
 def ledger(plan) -> list[Row]:

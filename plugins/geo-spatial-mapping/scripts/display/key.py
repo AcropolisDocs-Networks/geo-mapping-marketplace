@@ -20,6 +20,7 @@ from dataclasses import replace
 
 import numpy as np
 
+import cartogram
 import legend as lg
 import limits
 from display import symbols
@@ -489,6 +490,11 @@ def _of_layer(plan, l, medium: str) -> list[dict]:
     out = [_same_look(settle(plan, l, medium))]
     if not ((getattr(l, "spec", None) or {}).get("classification") or {}).get("labels"):       # labels written by hand stay as written
         out[0] = unit_once(out[0])
+    if getattr(l, "cls", None) is not None and (low := below_zero(l)):
+        out[0] = _noted(out[0], low)
+    if medium != "page" and (sized := cartogram.size_key(plan, l)):        # on a page the areas grow as a reader zooms in
+        out[0] = {k: v for k, v in out[0].items() if k != "note" or not cartogram.is_size_note(v)}
+        out.append(sized)
     if l.kind == "line" and medium != "page" and symbols.nodes_on(plan, l):
         out[0] = _noted(out[0], NODE_NOTE)
     spread = next((r["bandwidth_m"] for r in getattr(l, "ops_provenance", None) or [] if r.get("bandwidth_m")), None)
@@ -547,6 +553,21 @@ def of(l) -> dict:
     return getattr(l, "legend_block", None) or {}
 
 
+def below_zero(l) -> str | None:
+    """What a class that runs over zero holds: growth of -13 to 49 put shrinking countries with growing ones, and nothing said so."""
+    c = (getattr(l, "spec", None) or {}).get("classification") or {}
+    e, at = getattr(l.cls, "edges", None) or [], getattr(l.cls, "assigned", None)
+    if l.cls.kind != "numeric" or at is None or c.get("denominator") or c.get("normalize") or l.gdf is None or l.value_field not in l.gdf.columns or len(at) != len(l.gdf):
+        return None
+    v = l.gdf[l.value_field].to_numpy(dtype="float64", na_value=np.nan)
+    for i in range(len(e) - 1):
+        held = v[np.asarray(at) == i]
+        n = int((held < 0).sum())
+        if e[i] < 0 < e[i + 1] and 0 < n < len(held):
+            return f"{l.cls.labels[i]}: {n} of {len(held)} below zero"
+    return None
+
+
 def add_note(l, words: str) -> None:
     """A note under the layer's rows; one it has already stays."""
     if of(l) and not of(l).get("note") and words:
@@ -585,7 +606,7 @@ def undrawn(found: list[dict], plan, drawn: dict) -> tuple[list[dict], list[str]
         l = by_id.get(b.get("layer"))
         got = drawn.get(b.get("layer"))
         c = ((l.spec or {}).get("classification") or {}) if l is not None else {}
-        if got is None or b.get("own") or b.get("kind") not in LISTS or c.get("keep_absent") or legend_of(l).get("keep_empty") is True or getattr(l.cls, "fixed", False):
+        if got is None or b.get("own") or b.get("sizes") or b.get("kind") not in LISTS or c.get("keep_absent") or legend_of(l).get("keep_empty") is True or getattr(l.cls, "fixed", False):
             out.append(b)
             continue
         if not got:
@@ -615,7 +636,7 @@ def held(plan, found: list[dict], rep: dict) -> list[dict]:
     """The key once the layers are drawn: each look as the drawing measured it, without the rows of marks that are not there. For a surface
     that sets its key beside a picture of the map (a slide, an atlas page, a video) as for the sheet itself."""
     by_id = {l.id: l for l in plan.layers}
-    out = [settle(plan, by_id[b["layer"]], block=b) if b.get("layer") in by_id and b.get("kind") in LISTS else b for b in found]
+    out = [settle(plan, by_id[b["layer"]], block=b) if b.get("layer") in by_id and b.get("kind") in LISTS and not b.get("sizes") else b for b in found]
     out, notes = undrawn(out, plan, together([rep.get("drawn_classes"), getattr(plan, "drawn_beside", None)]))
     rep.setdefault("notes", []).extend(notes)
     rep["key"] = rows(out)

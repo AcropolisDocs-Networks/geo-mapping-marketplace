@@ -133,8 +133,11 @@ def _own_slots(plan, l, res, colors: list[str]) -> list[str]:
     taken = plan.__dict__.setdefault("_cat_taken", [])
     whole = list(t.get("categorical") or [])
     first = not taken
-    if taken and res.k < len(whole):
-        used = {u.upper() for u in taken}
+    # the colours another layer names for its classes are that layer's: olive was a flood warning's area and a site under a watch on one page
+    others = [x for x in getattr(plan, "layers", None) or [] if x is not l and x.kind and (x.spec.get("classification") or {}).get("colors")]
+    named = _colors_taken(plan, others) if others and not (l.spec.get("classification") or {}).get("colors") else set()
+    if (taken or named) and res.k < len(whole):
+        used = {u.upper() for u in taken} | named
         free = [x for x in cf.palette(t, "categorical", len(whole), False)["colors"] if x.upper() not in used]
         if len(free) >= res.k and any(x.upper() in used for x in colors):
             colors = free[:res.k]

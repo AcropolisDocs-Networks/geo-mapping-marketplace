@@ -17,6 +17,7 @@ Opacity only: the colours stay the brand's own (MAP-BRAND-001), they just let th
 """
 from __future__ import annotations
 
+import functools
 import re
 
 import numpy as np
@@ -426,12 +427,29 @@ def _quoted_or_capitalised(v: str, msg: str) -> bool:
 
 
 
+@functools.lru_cache(maxsize=1)
+def _full_names() -> dict:
+    """{a country's full name: every short form of it} for the countries whose full name holds another name in it: "the Democratic Republic of the
+    Congo" is Dem. Rep. Congo, and not the Congo beside it."""
+    import geopandas as gpd
+    import gmap_common as gc
+    from display import names as dn
+    g = gpd.read_parquet(gc.plugin_root() / "assets" / "basemaps" / "ne_50m_countries.parquet", columns=["NAME", "ADMIN", "geometry"])
+    return {str(a): frozenset({dn.key(n), dn.key(a)}) for n, a in zip(g["NAME"], g["ADMIN"], strict=True) if " " in str(a)}
+
+
 def named_in(message, texts) -> set[str]:
     """The texts the message names: whole words, case ignored, three characters or more (two when one is a digit: n41, I5)."""
+    from display import names as dn
     msg = str(message or "")
     out: set[str] = set()
     if not msg.strip():
         return out
+    for full, forms in _full_names().items():
+        said = re.compile(rf"(?<!\w){re.escape(full)}(?!\w)", re.I)
+        if said.search(msg) and (its := {str(t) for t in texts if dn.key(t) in forms}):
+            out |= its
+            msg = said.sub(" ", msg)                       # what is said in full is not said again by a word of it
     for v in {str(t) for t in texts}:
         v_ = v.strip()
         if len(v_) < 3 and not (len(v_) == 2 and any(ch.isdigit() for ch in v_)):
@@ -504,6 +522,16 @@ def whole_state(v: str, l, uniq: list) -> bool:
     return v.strip().lower() in states and sum(u.strip().lower() in states for u in uniq) <= max(1, 0.2 * len(uniq))
 
 
+PLACE_COLUMN = re.compile(r"(^|_)(name\w*|county|state|city|town|place|municipality|district)$", re.I)
+
+
+def _common_word(col: str, v: str, msg: str) -> bool:
+    """Whether a place's name stands in the message only as the ordinary word, in small letters: "land mobile sites" is not Mobile County."""
+    v = v.strip()
+    return bool(PLACE_COLUMN.search(col)) and v[:1].isupper() and " " not in v and msg != msg.lower() \
+        and re.search(rf"\b{re.escape(v)}\b", msg) is None and re.search(rf"\b{re.escape(v.lower())}\b", msg) is not None
+
+
 def _named_values(message: str, l, region: str | None = None) -> tuple[str, list] | None:
     """(column, values) when the message names some, but not all, of the distinct values of one of the layer's text columns: whole words,
     case ignored, three characters or more (two when one is a digit: n41, I5). The column with the most named values wins."""
@@ -529,7 +557,7 @@ def _named_values(message: str, l, region: str | None = None) -> tuple[str, list
         # 5.21.5: a number ("900" of a street number column) and the map's own region word ("Phoenix") are not values the message singles out
         if getattr(l, "value_field", None) == c and getattr(l.cls, "kind", None) == "categorical" and len(named) >= 0.75 * len(uniq):
             continue                                       # 5.29.0 (first pass 36-42): the classes the message speaks of are the ones the layer is coloured by
-        hit = [v for v in uniq if v in named and not _own_kind(v, l) and not whole_state(v, l, uniq) and not compound_only(v, msg, longer) and not re.fullmatch(r"[\d.,\s-]+", v.strip())
+        hit = [v for v in uniq if v in named and not _common_word(c, v, msg) and not _own_kind(v, l) and not whole_state(v, l, uniq) and not compound_only(v, msg, longer) and not re.fullmatch(r"[\d.,\s-]+", v.strip())
                and v.strip().lower() not in reg and not _names_other_thing(v, msg, l)]
         if hit and len(hit) < len(uniq) and (best is None or len(hit) > len(best[1])):
             best = (str(c), hit)

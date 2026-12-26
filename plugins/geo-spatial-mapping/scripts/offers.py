@@ -102,10 +102,11 @@ def further(job: dict, names) -> dict[str, dict]:
     left out, so an answer brings no new question up; a theme with no source that can serve the map, or that suits another kind of place, is nothing
     to decide on."""
     have = {n.get("theme") for n in job.get("needs") or []}
+    asked = {n.get("theme") for n in job.get("needs") or [] if not n.get("added")}      # an offer that was taken keeps its place in the cut too
     answered = {e["theme"] for e in job.get("enrich") or [] if e.get("answer")}
     where, out = brief_needs.where_of(job.get("brief") or {}), {}
-    for t in [x for x in names or [] if x not in have][FURTHER]:
-        s = sheet(job, {"theme": t}) if t not in answered and brief_needs.suits(t, where) else None
+    for t in [x for x in names or [] if x not in asked][FURTHER]:
+        s = sheet(job, {"theme": t}) if t not in answered | have and brief_needs.suits(t, where) else None
         if s and s["candidates"] and not all(c.get("cannot") for c in s["candidates"]):
             out[t] = s
     return out

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cartogram: areas resized by a value (5.21.0, the map-types spec of 2026-12-03, T1; GIS Geography types 6, 16 and 17).
 
-    cartogram.py morph --spec map.yaml --layer ID --out DIR [--frames 24] [--sizes slide] [--hold 0.12]   a morph video, true shape to cartogram
+    cartogram.py morph --spec map.yaml --layer ID --out DIR [--seconds 30] [--sizes slide]   a morph video, true shape to cartogram
 
 Three methods, all run by the `cartogram` op (geo_ops.op_cartogram) in an equal-area CRS:
 
@@ -24,11 +24,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 import numpy as np
 import geom as gk
+import limits
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -44,10 +46,70 @@ BLUR = 0.5                    # cells: rho0 smoothed this much before each pass
 FLOOR_SHARE = 0.01            # an area with no value or zero is drawn at 1% of the mean density (said: MAP-OPS-032)
 DORLING_FILL = 0.40           # the circles together cover this share of the areas' total area
 DORLING_STEPS = 400
+MORPH_HOLD_S = limits.get("morph_hold_s")             # a picture of a morph --seconds long
+MORPH_HOLD_MIN_S = limits.get("morph_hold_min_s")        # one frame of the video
 
 
 class CartogramError(ValueError):
     pass
+
+
+def size_note(op: dict, what: str) -> str:
+    """The key's line on what the size of a shape shows."""
+    dorling = str(op.get("method") or "").lower() == "dorling"
+    kind = ("Square area" if str(op.get("shape")) == "square" else "Circle area") if dorling else "Area"
+    return f"{kind} shows {what}"
+
+
+def is_size_note(text) -> bool:
+    """True for a line size_note wrote: the phone's small key says it too, since half of such a map is its sizes."""
+    return bool(re.match(r"(Square area|Circle area|Area) shows ", str(text or "")))
+
+
+def _round_words(v: float) -> str:
+    return f"{v / 1e9:g} billion" if v >= 1e9 else f"{v / 1e6:g} million" if v >= 1e6 else f"{v:,.0f}" if v >= 10 else f"{v:g}"
+
+
+def size_key(plan, l) -> dict | None:
+    """The key's rows for what the size shows: circles of round values as large as the map draws them, or the square a round value fills. None for a
+    frame on the way from one shape to the other, whose areas do not show the value yet."""
+    import legend as lg
+    from display import symbols
+    op = next((o for o in (l.spec or {}).get("ops") or [] if isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"), None)
+    value = str((op or {}).get("value") or "")
+    if op is None or l.kind != "polygon" or l.gdf is None or value not in l.gdf.columns or getattr(plan, "look", "classic") == "classic":
+        return None
+    v, a = l.gdf[value].to_numpy(dtype="float64", na_value=np.nan), l.gdf.geometry.area.to_numpy(float)
+    ok = np.isfinite(v) & (v > 0) & (a > 0)
+    if not ok.any() or str(op.get("method") or "").lower() == "noncontiguous":
+        return None
+    v, a = v[ok], a[ok]
+    unit = float(a.sum() / v.sum()) * symbols.sheet_frame(plan).scale ** 2             # mm2 for one of the value
+    t, round_ = plan.tokens, str(op.get("method") or "").lower() == "dorling" and str(op.get("shape") or "circle") == "circle"
+    fill = t.get("no_data") or t["frame"]
+    title = size_note(op, size_words(l.spec, op))
+    most = limits.get("size_key_square_mm") ** 2 / unit                # as much as the largest sample may hold
+    top = max(m * 10.0 ** k for k in (math.floor(math.log10(most)) - 1, math.floor(math.log10(most))) for m in (1, 2, 5) if m * 10.0 ** k <= most * (1 + 1e-9))
+    if round_:
+        held = [x for x in v if x <= top] if v.max() > top else list(v)
+        blk = lg.proportional_block({"id": l.id, "title": title, "legend": {}}, t, [*held, min(top, float(v.max()))], lambda x: math.sqrt(unit * x / math.pi), _round_words, fill)
+        return {**blk, "sizes": True, "items": [{**it, "several": True} for it in blk["items"]]}
+    return {"layer": l.id, "title": title, "kind": "points", "note": None, "sizes": True,
+            "items": [{"label": _round_words(top), "shape": "square", "size_mm": round(math.sqrt(unit * top), 3), "fill": fill, "stroke": t["background"], "several": True}]}
+
+
+def size_words(layer: dict, op: dict) -> str:
+    """What the size of an area shows, in words: the value the areas are sized by, and never the measure that colours them (a map sized by people
+    and coloured by density said "Area shows people per km²"). "population in 2020" of a column pop_2020."""
+    import webmap
+    value = str(op.get("value"))
+    legend, popup = layer.get("legend") or {}, layer.get("popup") if isinstance(layer.get("popup"), dict) else {}
+    given = (popup.get("labels") or {}).get(value) if isinstance(popup.get("labels"), dict) else None
+    if not given and str(layer.get("value_field") or value) == value:
+        given = legend.get("title") or layer.get("name")
+    what = str(given or webmap.field_label(value))
+    what = re.sub(r"(?<=[a-z)])(?<! in)[ ,]+((?:19|20)\d\d)$", r" in \1", what)
+    return what[:1].lower() + what[1:] if what[:2] != what[:2].upper() else what
 
 
 # ---------------------------------------------------------------------------------------------------------------- contiguous (diffusion)
@@ -353,17 +415,114 @@ def morph_frames(true_geoms, carto_geoms, k: int):
     return frames
 
 
-def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "slide", hold: float = 0.2, last_hold: float = 3.0) -> dict:
-    """Write an atlas-by-time folder (one MapSpec per frame: the layer's true shapes moved part way to the cartogram) and animate it."""
+def of_layer(layer: dict | None) -> bool:
+    """Whether a layer's areas are drawn by a value and lie on no ground: by its own step, or already moved (a picture of a morph)."""
+    made = (layer or {}).get("provenance")
+    return bool(isinstance(made, dict) and made.get("cartogram")) or any(isinstance(o, dict) and str(o.get("op")).lower() == "cartogram" for o in (layer or {}).get("ops") or [])
+
+
+def page_circles(gdf, layer: dict | None):
+    """The circles of a Dorling layer round in a page's own projection. They are laid out round on an equal-area plane, which a page draws taller
+    the farther they lie from the equator. One factor for all of them keeps their areas in proportion, as large as leaves them side by side."""
+    ops = [o for o in (layer or {}).get("ops") or [] if isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"]
+    if gdf is None or not len(gdf) or gdf.crs is None or not any(str(o.get("method")).lower() == "dorling" and str(o.get("shape", "circle")).lower() == "circle" for o in ops):
+        return gdf
+    import geom as gk
+    import shapely
+    out = gk.measure(gdf, "EPSG:3857")
+    r = np.sqrt(np.asarray(gk.areas_km2(gdf), dtype=float) * 1e6 / math.pi)
+    b = shapely.bounds(out.geometry.values)
+    x, y = (b[:, 0] + b[:, 2]) / 2, (b[:, 1] + b[:, 3]) / 2
+    a, c = np.triu_indices(len(r), 1)
+    room = np.hypot(x[a] - x[c], y[a] - y[c]) / np.maximum(r[a] + r[c], 1e-9)
+    k = float(room.min()) if len(room) else 1.0
+    k = min(k, float(np.median((b[:, 2] - b[:, 0]) / np.maximum(2 * r, 1e-9))))       # a few circles far apart keep the size they had
+    return gk.measure(out.set_geometry([shapely.Point(p, q).buffer(k * s, quad_segs=24) for p, q, s in zip(x, y, r)], crs=out.crs), gdf.crs)
+
+
+def cartogram_layer(spec: dict, layer_id: str | None = None) -> str | None:
+    """The layer a morph moves: the one named, else the only one whose cartogram keeps its vertices."""
+    ids = [str(x.get("id")) for x in spec.get("layers") or [] if any(isinstance(o, dict) and str(o.get("op")).lower() == "cartogram"
+                                                                    and str(o.get("method", "contiguous")).lower() != "dorling" for o in x.get("ops") or [])]
+    return layer_id if layer_id in ids else ids[0] if layer_id is None and len(ids) == 1 else None
+
+
+def less_far_specks(geoms) -> tuple[list, int]:
+    """The areas without the far specks of a larger one: an island group of South Africa 1,900 km south was a smudge of shadow on the empty foot of
+    the sheet, and the map was drawn a third smaller to hold it. An area that is nothing but a speck stays. -> (areas, parts left out)."""
+    import shapely
+    geoms = np.asarray(geoms, dtype=object)
+    parts, of = shapely.get_parts(geoms, return_index=True)
+    area = shapely.area(parts)
+    speck = area < limits.get("morph_speck_share_max") * area.sum()
+    whole = np.array([area[of == i].max(initial=0.0) for i in range(len(geoms))])[of] <= area      # its area's largest part
+    b = shapely.bounds(parts)
+    main = b[~speck | whole]
+    (x0, y0), (x1, y1) = main[:, :2].min(axis=0), main[:, 2:].max(axis=0)
+    drop = speck & ~whole & ((b[:, 2] < x0) | (b[:, 0] > x1) | (b[:, 3] < y0) | (b[:, 1] > y1))
+    if not drop.any():
+        return list(geoms), 0
+    return [g if not drop[of == i].any() else shapely.union_all(parts[(of == i) & ~drop]) for i, g in enumerate(geoms)], int(drop.sum())
+
+
+def _window(sets, crs) -> list:
+    """One window for every frame, in degrees: the ground all of them reach. Each frame fitted to its own shapes made the continent shrink and
+    slide while it changed. A speck far out at sea (the Prince Edward Islands, of South Africa) does not widen it."""
+    import geom as gk
+    import shapely
+    parts = np.concatenate([shapely.get_parts(np.asarray(g, dtype=object)) for g in sets])
+    area = shapely.area(parts)
+    b = shapely.bounds(parts[area >= limits.get("morph_speck_share_max") * area.sum() / len(sets)])
+    (x0, y0), (x1, y1) = b[:, :2].min(axis=0), b[:, 2:].max(axis=0)
+    ring = shapely.segmentize(shapely.box(x0, y0, x1, y1), max(x1 - x0, y1 - y0) / 40)
+    return [round(float(v), 4) for v in gk.on_sheet(ring, "EPSG:4326", src=crs).bounds]
+
+
+def _steady_names(spec: dict, lid: str, carto, true_geoms, carto_geoms) -> None:
+    """While the shapes move, only the areas with room for a name at both ends are named: names came and went from frame to frame."""
+    import shapely
+    small = np.minimum(shapely.area(np.asarray(true_geoms, dtype=object)), shapely.area(np.asarray(carto_geoms, dtype=object)))
+    roomy = small >= limits.get("morph_name_share_min") * small.sum()
+    for lb in spec.get("labels") or []:
+        f = lb.get("field") if isinstance(lb, dict) else None
+        if lb.get("layer") == lid and f in carto.columns and not lb.get("where"):
+            lb["where"] = {f: sorted(str(v) for v in carto[f][roomy])}
+
+
+def no_locator(spec: dict) -> None:
+    """A change of shape opens on the true shapes, so it needs no locator; the box of its wide window ran from Brazil to China."""
+    els = spec.setdefault("elements", {})
+    els["inset_map"] = {**(els.get("inset_map") or {}), "on": False}
+    spec["repairs"] = [r for r in spec.get("repairs") or [] if isinstance(r, dict) and r.get("set") != "elements.inset_map.on"] + [
+        {"set": "elements.inset_map.on", "criterion": "ORIENT-2"}]            # said, so the standing rules of a build on the road do not put it back
+
+
+def morph_timing(seconds, first_hold: float, last_hold: float, hold=None, frames=None) -> tuple[float, int]:
+    """(seconds a picture, pictures) of a morph: as long as asked for or a picture more, never less."""
+    if seconds is not None:
+        hold = hold or MORPH_HOLD_S
+        frames = frames or max(2, int(np.ceil((float(seconds) - first_hold - last_hold) / hold)) + 2)
+    return hold or 0.2, frames or 24
+
+
+def morph(spec_path, layer_id: str | None, out_dir, *, frames: int | None = None, sizes: str = "slide", hold: float | None = None, last_hold: float = 3.0,
+          seconds: float | None = None) -> dict:
+    """Write an atlas-by-time folder (one MapSpec per frame: the layer's true shapes moved part way to the cartogram) and animate it. `seconds` is
+    the length of the whole run; without it, `frames` pictures of `hold` seconds each."""
+    first_hold = 1.5
+    hold, frames = morph_timing(seconds, first_hold, last_hold, hold, frames)
+    if not MORPH_HOLD_MIN_S <= hold <= 10 or not hold <= last_hold <= 20:                # said before the frames are written, not after
+        raise CartogramError(f"--hold is {MORPH_HOLD_MIN_S:g} to 10 seconds a frame, and --last-hold at least that and at most 20")
     import copy
     import geopandas as gpd
     import gmap_common as gc
     import map_plan as mp
     spec_path = Path(spec_path).resolve()
     spec = gc.load_mapspec(spec_path)
+    layer_id = layer_id or cartogram_layer(spec)
     ly = next((x for x in spec.get("layers") or [] if x.get("id") == layer_id), None)
     if ly is None:
-        raise CartogramError(f"no layer '{layer_id}' in the MapSpec")
+        raise CartogramError(f"no layer '{layer_id}' in the MapSpec" if layer_id else "name the layer to move (--layer ID): the MapSpec has no single contiguous or noncontiguous cartogram")
     ops = [o for o in ly.get("ops") or [] if str(o.get("op")).lower() == "cartogram"]
     if not ops:
         raise CartogramError(f"layer '{layer_id}' has no cartogram op")
@@ -403,10 +562,12 @@ def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "
     truth = truth.set_geometry(dense)
     carto = truth.set_geometry(list(carto_g))
     fr = morph_frames(truth.geometry.values, carto.geometry.values, frames)
-    first = max(1, round(1.5 / hold))                            # the true shapes stand about 1.5 s before they move
+    first = max(1, round(first_hold / hold))                     # the true shapes stand a moment before they move
+    window = _window((fr[0], fr[len(fr) // 2], fr[-1]), truth.crs)
+    top = limits.get("morph_title_room_share") if ((spec.get("elements") or {}).get("title") or {}).get("on", True) is not False else 0
+    window[3] = round(float(gk.clamp_lat(window[3] + top * (window[3] - window[1]), 85.0)), 4)      # the title's room: each frame moved or shrank its map to clear it
     fr = [fr[0]] * (first - 1) + fr
-    what = str((ly.get("legend") or {}).get("title") or ly.get("name") or str(ops[0].get("value")).replace("_", " "))
-    what = what[:1].lower() + what[1:] if what[:2] != what[:2].upper() else what
+    what = size_words(ly, ops[0])
     end_label = f"Area shows {what}"
     out = Path(out_dir)
     (out / "atlas" / "specs").mkdir(parents=True, exist_ok=True)
@@ -427,9 +588,13 @@ def morph(spec_path, layer_id: str, out_dir, *, frames: int = 24, sizes: str = "
                 x["source"] = {"type": "file", "path": str(f.resolve())}
                 x["provenance"] = prov
                 x["ops"] = []
-        label = "True shape" if i < first else (end_label if i == len(fr) - 1 else "")
+        label = "True shape" if i < first else end_label if i == len(fr) - 1 else f"Resizing by {what}"
+        s["extent"] = {"mode": "bbox", "bbox": window, "padding_pct": (spec.get("extent") or {}).get("padding_pct", 4), "fit": "fixed"}
+        if first <= i < len(fr) - 1:
+            _steady_names(s, layer_id, carto, truth.geometry.values, carto.geometry.values)
         s.setdefault("elements", {}).setdefault("title", {})["frame_label"] = label
-        s["elements"]["title"]["frame_label_reserve"] = end_label
+        no_locator(s)
+        s["elements"]["title"]["frame_label_reserve"] = max(end_label, f"Resizing by {what}", key=len)
         (out / "atlas" / "specs" / f"{i:03d}.yaml").write_text(json.dumps(s), encoding="utf-8")
         periods.append({"label": label or f"{i}"})
     (out / "atlas" / "atlas.json").write_text(json.dumps({"by": "time", "base_id": f"{spec.get('id', 'map')}-morph", "title":
@@ -445,14 +610,16 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("morph")
     m.add_argument("--spec", required=True)
-    m.add_argument("--layer", required=True)
+    m.add_argument("--layer", help="the cartogram layer (default: the map's only one)")
     m.add_argument("--out", required=True)
-    m.add_argument("--frames", type=int, default=24)
+    m.add_argument("--seconds", type=float, help="the length of the video, moved smoothly (ten pictures a second)")
+    m.add_argument("--frames", type=int, help="how many steps (default 24, or what --seconds needs)")
     m.add_argument("--sizes", default="slide")
-    m.add_argument("--hold", type=float, default=0.2)
+    m.add_argument("--hold", type=float, help="seconds a step is held (default 0.2)")
+    m.add_argument("--last-hold", type=float, default=3.0, help="seconds the finished cartogram stands")
     a = ap.parse_args(argv)
     try:
-        print(json.dumps(morph(a.spec, a.layer, a.out, frames=a.frames, sizes=a.sizes, hold=a.hold), indent=1, default=str))
+        print(json.dumps(morph(a.spec, a.layer, a.out, frames=a.frames, sizes=a.sizes, hold=a.hold, last_hold=a.last_hold, seconds=a.seconds), indent=1, default=str))
     except CartogramError as ex:
         print(f"cartogram: {ex}", file=sys.stderr)
         return 2

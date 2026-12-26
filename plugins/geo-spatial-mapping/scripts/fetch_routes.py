@@ -482,7 +482,9 @@ def download(entry: dict, *, variant: str | None = None, bbox=None, http=None, t
         res = {"id": eid, "done": True, "path": str(have), "file": have.name, "size": have.stat().st_size,
                "read_it": f"ref_fetch.py read {eid} --bbox=W,S,E,N"}
         if bbox:
-            gdf, notes = fcc_uls.locations(have, active=bool(d.get("active", True)), bbox=tuple(float(v) for v in bbox))
+            window = tuple(float(v) for v in bbox)
+            gdf, notes = (fcc_uls.towers(have, status=d.get("status"), bbox=window) if name == "r_tower"
+                          else fcc_uls.locations(have, active=bool(d.get("active", True)), bbox=window))
             out = gc.outputs_dir() / "cache" / "library" / f"{eid}__{bbox_key(bbox)}.gpkg"
             out.parent.mkdir(parents=True, exist_ok=True)
             gdf.to_file(out, driver="GPKG")

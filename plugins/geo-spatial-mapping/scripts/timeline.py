@@ -738,6 +738,14 @@ def sequence(n: int, fps: float, tl: dict) -> list[tuple[int, int | None, float]
     return seq
 
 
+def opening(tl: dict, asked: str | None, events: bool, duration: float) -> str:
+    """The poster a video opens on: the one asked for, else for a video of events its last picture, as a pen video does. Its first frame, which a
+    feed shows as the thumbnail, was a map with nothing on it."""
+    if asked or tl.get("poster_set") or not events or duration < limits.get("video_poster_from_s"):
+        return asked or tl.get("poster") or "none"
+    return "last"
+
+
 def lead_in_s(tl: dict, fps: float) -> float:
     """2.0.0: the seconds a poster frame adds before the first drawn frame, so a caption file's times stay on their pictures."""
     p = tl.get("poster") or "none"
@@ -814,14 +822,13 @@ def story_room(d, text, font_path, size, min_size, y, avoid, pad, W, H, lo, hi, 
         return out
 
     yy = y
-    first = True
     for _ in range(8):
         y0, y1 = yy - 8 * k, yy + size * 1.3 + 6 * k
         room = max(gaps(y0, y1), key=lambda g: g[1] - g[0], default=(lo, lo))
-        if first and avoid:
+        if avoid:
             # 3.4.0 (Antakya #5): a line too long for the room on its row wraps to two lines there before it moves (lines jumped between two
-            # heights as they changed); the two lines grow upward from the row, over the same gap
-            first = False
+            # heights as they changed); the two lines grow upward from the row, over the same gap. On every row it tries: over a counter, with
+            # room beside the locator, a line went on up to the middle of the map and hid the towns it told about
             f1 = ImageFont.truetype(font_path, max(min_size, size))
             fits_one = d.textlength(text, font=ImageFont.truetype(font_path, min_size)) + 28 * k <= room[1] - room[0]
             two = None if fits_one or d.textlength(text, font=f1) + 28 * k <= room[1] - room[0] else \
@@ -845,7 +852,8 @@ def story_room(d, text, font_path, size, min_size, y, avoid, pad, W, H, lo, hi, 
                 mid = W / 2 if centre is None else centre     # nothing in the way: centred on the frame, as before (5.7.0: the map frame's)
             return max(room[0] + 14 * k, mid - tw / 2), yy, s, f, tw, [text]
         above = [a[1] for a in avoid if a[1] < y1 and a[3] > y0]
-        yy = min(above) - 6 * k - size * 1.3 - 8 * k if above else yy
+        # just over the lowest of what is in its way, then the next: over them all at once went past the room beside a tall locator
+        yy = max(above) - 6 * k - size * 1.3 - 8 * k if above else yy
         if yy < pad:
             break
     f = ImageFont.truetype(font_path, size)

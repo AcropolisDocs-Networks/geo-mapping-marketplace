@@ -16,6 +16,7 @@ import html
 import json
 import re
 
+import cartogram as cg
 import legend as lg
 import legend_draw as ld
 import limits
@@ -202,7 +203,8 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
                      f'<span class="gm-mk-ends"><span>{esc(cut_label(str(steps[0]["label"])))}</span><span>{esc(cut_label(str(steps[-1]["label"])))}</span></span></li>')
         ids = "" if any(x.get("title") for x in bs) and not one else f' data-mk-layer="{esc(str(b.get("layer") or ""))}"'
         heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(cut_label(str(x["title"]), TITLE_CHARS))}{count(x)}</p>' for x in bs if x.get("title")) if not ids else ""
-        parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul></div>')
+        size = "".join(f'<p class="gm-mk-s">{esc(str(x["note"]))}</p>' for x in bs if cg.is_size_note(x.get("note")))
+        parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul>{size}</div>')
     return (f'<div class="gm-minikey" aria-hidden="true" data-rows="{PHONE_ROWS}" data-classes="{PHONE_CLASSES}" data-all="{PHONE_ROWS_ALL}">'
             + "".join(parts) + "</div>\n")
 

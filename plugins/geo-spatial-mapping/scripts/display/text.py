@@ -28,6 +28,21 @@ def titles(spec: dict) -> tuple[str, str]:
     return str(el.get("text") or ""), str(el.get("subtitle") or "")
 
 
+SHARE_OF = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|per ?cent) of (?:the |its |all )?[\w'’-]+(?: [\w'’-]+)?$", re.I)
+ONE_OF = re.compile(r"\b(?:one alone|only one|one of them|the other one|the other|neither)\b", re.I)
+
+
+def unclear(subtitle) -> list[str]:
+    """What a reader of the subtitle alone cannot tell: a share of something with no word on what holds for it ("80% of the land, by two routing
+    services"), and one of several that is not named ("Both reach 12% of Scotland's land, one alone 8%")."""
+    parts, out = [p.strip() for p in re.split(r"[,;:.]\s", str(subtitle or "").strip().rstrip("."))], []
+    if parts and SHARE_OF.fullmatch(parts[0]):
+        out.append(f"the subtitle gives a share, '{parts[0]}', and not what holds for it: say what those {parts[0].split(' of ', 1)[1]} are (more than 20 minutes away)")
+    if (m := ONE_OF.search(str(subtitle or ""))):
+        out.append(f"the subtitle says '{m.group(0)}' and not which: name it")
+    return out
+
+
 def folded(text) -> str:
     return re.sub(r"[\s\u00a0\u202f\u2011-]+", " ", str(text or "").replace("’", "'").replace("“", '"').replace("”", '"')).strip().casefold()
 
