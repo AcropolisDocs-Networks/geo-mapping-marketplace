@@ -556,6 +556,7 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
 
     `prefer` is a corner name. `locked` means the corner was named (by the spec or the default layout): it is kept unless it overlaps another element.
     An element whose corner is taken stacks next to what is there (above it in a lower corner, below it in an upper one) before another corner is tried.
+    `clear`: it leaves its corner for one that hides less, however little it hides there (the scale bar of a detail inset).
     `blocked`: boxes no unlocked element takes (elements.keep_clear: the title of a detail inset). `beside` names an element already placed; this one goes on its `side` ('left' or 'right'), aligned with the anchor's top (bottom in a lower corner), when it fits there.
     """
     placed: dict[str, dict] = {}
@@ -599,7 +600,7 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
                     pref_issue = "is taken by another element"
                 continue
             cv = cover(frame, occ, r) if occ is not None else 0.0
-            if is_pref and (cv <= DATA_COVER_LIMIT or it.get("locked")):
+            if is_pref and (cv <= (0.0 if it.get("clear") else DATA_COVER_LIMIT) or it.get("locked")):
                 best = (corner, r, cv)
                 break
             if is_pref and pref_issue is None:

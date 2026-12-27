@@ -158,7 +158,7 @@ def parts(text) -> list[str]:
             own = here and (here[0] not in last or _own_maker(x)) and (last or _PROPER.match(joined[-1] if joined else ""))
             own = own or (_own_maker(x) and re.match(r"(?:drive|walk|bike|transit) ", x) and last)      # "... and drive times by openrouteservice"
             again = here and joined and _led_by(x, here[0]) and _led_by(joined[-1], here[0])
-            if joined and not (own or again):
+            if joined and (not (own or again) or _one_name(joined[-1], x)):
                 joined[-1] += " and " + x
             else:
                 joined.append(x)
@@ -171,6 +171,16 @@ def parts(text) -> list[str]:
         else:
             out.append(x)
     return out
+
+
+def _one_name(a: str, b: str) -> bool:
+    """Whether "a and b" is one holder's name, told by the initials in brackets behind it: "Canadian Radio-television and Telecommunications
+    Commission (CRTC)" is not a "Canadian Radio-television" and a commission."""
+    m = re.match(r"\s*([^()]*?)\s*\(([A-Z]{3,8})\)", b)
+    if not m:
+        return False
+    heads = lambda t: "".join(w[0] for w in re.findall(r"[^\W\d_][\w'\u2019]*", t) if w[0].isupper())      # noqa: E731
+    return heads(m[1]) != m[2] and (heads(a) + heads(m[1])).endswith(m[2])
 
 
 def _led_by(x: str, pub: dict) -> bool:
@@ -226,7 +236,7 @@ def _own_maker(x: str) -> bool:
     return any(p.get("maker") for p in named(x))
 
 
-SENTENCE = r"\.\s+(?=(?i:(?:adapted|based|derived|contains|includes|with|powered\s+by)\b)|[A-Z][\w ,\-]{1,48}:\s)"        # "... (ODbL). Heights: Copernicus DEM"
+SENTENCE = r"\.\s+(?=(?i:(?:adapted|based|derived|contains|includes|with|powered\s+by)\b)|[A-Z][\w ,\-]{1,48}:\s)|(?<=\b(?:19|20)\d\d)\.\s+(?=[A-Z])"        # "... (ODbL). Heights: Copernicus DEM"
 WHAT = r"[A-Z][\w ,\-]{1,48}:\s+(\S.*)"        # what a holder gave, in front of it, where a wording lists several
 
 

@@ -835,12 +835,34 @@ OPEN_CLASSES = licences.OPEN_CLASSES
 TAKE_MAX_BYTES = 150_000_000
 
 
+def _found_at(n: dict, page: str, confirm_host: str | None) -> str:
+    """The dataset of a portal's page, put among the need's finds: a city's portal does not have to be registered, nor its dataset to come up in a
+    search, for the page the person names to be read. The host is typed back before it is asked."""
+    import catalogs
+    host = catalogs._origin(page)[1]
+    if (confirm_host or "").strip().lower() != host:
+        raise JobError(f"ask the person to type the host back before it is asked anything: --confirm-host {host}", EXIT_PERSON)
+    import catalog_search as cs
+    try:
+        r = catalogs.dataset_at(page, cs.make_http())
+    except catalogs.CatalogError as ex:
+        raise JobError(str(ex), ex.code) from None
+    found = n.setdefault("found", [])
+    k = next((x["n"] for x in found if x.get("access_url") == r["access_url"]), None)
+    if k is None:
+        k = f"c{max([int(str(x['n'])[1:]) for x in found if str(x['n'])[1:].isdigit()] or [0]) + 1}"
+        found.append(brief_needs._found(int(k[1:]), r))
+    return k
+
+
 def cmd_take(a) -> int:
     """5.1.0: a catalog find through the plugin's door: a service layer read for the map's window, or a file downloaded once, with a record
     (who publishes it, its terms as stated, where it came from, the bytes' hash). The host is typed back by the person; a find whose terms are
     not open, or not stated, comes in only on the person's word."""
     job = load(a.job)
     n = _need(job, a.need)
+    if "/" in str(a.pick):
+        a.pick = _found_at(n, str(a.pick), a.confirm_host)
     r = next((x for x in n.get("found") or [] if x["n"] == a.pick), None)
     if r is None:
         raise JobError(f"no candidate {a.pick} for {n['theme']}: gmap.py sources --search lists them (c1, c2 ...)")
@@ -864,7 +886,7 @@ def cmd_take(a) -> int:
     if (a.confirm_host or "").strip().lower() != host:
         raise JobError(f"ask the person to type the host back before it is asked anything: --confirm-host {host}", EXIT_PERSON)
     bbox = brief_place.window_of(job)
-    name = slug(n["theme"], 32)
+    name = slug(a.as_name or n["theme"], 32)
     dest = job_dir(job["id"]) / "data"
     dest.mkdir(parents=True, exist_ok=True)
     if m:
@@ -1017,6 +1039,12 @@ def derived_source(label: str, sources) -> str:
     return f"Derived ({label}) from " + " and ".join(firsts) if firsts else f"Derived ({label})"
 
 
+def _source_entry(source) -> str | None:
+    """The library entry a --source names by its id, or None."""
+    s = str(source or "").strip()
+    return s if re.fullmatch(r"ref\.[a-z0-9_.-]+", s) and _entry(s) else None
+
+
 def _entry_credit(eid: str) -> tuple[str, str]:
     """5.22.0: (source, licence) for a library entry, as `data add` records a file fetched from it. 5.24.0 (audit R-07): an entry with
     no licence block says "unknown", which every check reads as no licence stated ("see the source" passed them as a licence)."""
@@ -1116,6 +1144,7 @@ def cmd_choose(a) -> int:
     log(job, "sources", f"{n['theme']}: took {c['id']}", why=a.why.strip(), seen=len(cands))
     save(job)
     L = [f"{n['theme']}: {c['id']} taken ({a.why.strip()}); {len(cands) - 1} other source(s) seen and not taken"]
+    L += [f"  not for: {x}" for x in (_entry(c["id"]) or {}).get("avoid_when") or []]
     mine = compose_ask.handed_file(job, c["id"])
     if mine:
         L += [f"  the person handed this source over: gmap.py data add {n['theme']} --file {mine}"]
@@ -2000,11 +2029,19 @@ def cmd_data(a) -> int:
         if not (rec and rec.get("source") and rec.get("license")):
             rec = record_from_job(job, p) or rec          # 5.24.2 (run 11, item 31.10)
         src_, lic_ = a.source or (rec or {}).get("source"), a.license or (rec or {}).get("license")
+        from_entry = _source_entry(a.source)               # the library entry the file came from, named by its id: its own words and licence
+        if from_entry:
+            src_, entry_lic = _entry_credit(from_entry)
+            lic_ = a.license or entry_lic
+            a.credit = a.credit or ((_entry(from_entry) or {}).get("license") or {}).get("attribution_text")
         if not (src_ and lic_):
             raise JobError("the person's file needs --source and --license, as they gave them (ask; never invent them)", EXIT_PERSON)
         given = p
         p = _raster_out_of_zip(p)                          # 5.21.4 (run day 7, item 20): GPW's GeoTIFF arrives zipped
-        prov, _ref, said = add_provenance(None, given, None, rec, src_, lic_, None, typed=bool(a.source and a.license), credit=a.credit, retrieved=a.retrieved)
+        prov, _ref, said = add_provenance(None, given, None, rec, src_, lic_, None, typed=bool(a.source and a.license) and not from_entry, credit=a.credit,
+                                          retrieved=a.retrieved)
+        if from_entry:
+            prov.setdefault("derived_from", [from_entry])
         item = {"name": name, "door": "the person's file", "path": str(p.resolve()), **({"given_path": str(given.resolve())} if given != p else {}), "layer": a.layer, "sha256": sha256(p), "bytes": p.stat().st_size,
                 "kind": _kind_of_file(p, a.layer), "provenance": prov, "at": now()}
         if said:
@@ -2065,7 +2102,7 @@ def cmd_data(a) -> int:
         # model the visible ground was worked out on (OpenTopography's Copernicus DEM); the DEM's own record joins the parents
         dem_in = [str(params.get("dem"))] if params.get("dem") and str(params.get("dem")) != "auto" and Path(str(params.get("dem"))).expanduser().is_file() else []
         # 5.25.7 (run 16, item 48.9): append's files are inputs too
-        app_in = []
+        app_in = [str(params["within"])] if a.do in ("population_covered", "coverage_share") and Path(str(params.get("within") or "-")).expanduser().is_file() else []
         if a.do == "append":
             import glob as _glob
             for x in (params.get("files") if isinstance(params.get("files"), list) else str(params.get("files") or "").split(",")):
@@ -2177,9 +2214,11 @@ def cmd_data(a) -> int:
             raise JobError(f"the step did not write {', '.join(missing)}; nothing was registered")
         parents, ents_ = compose_rules.parents_of(job, ins, entry_of_cached=_entry_of_cached(job))     # 5.22.0: through lineage too
         # 5.25.17 (run 24, item 70): --source ref.x.y names a library entry; it was printed as the source, id and all, under "as its sources"
-        if re.fullmatch(r"ref\.[a-z0-9_.-]+", str(a.source or "").strip()) and _entry(a.source.strip()):
-            ents_ = [*ents_, *([a.source.strip()] if a.source.strip() not in ents_ else [])]
-            a.source = None
+        # The entry named is what the step's result is made of; what else it read (an outline to cut by) is an input, not the source
+        named = _source_entry(a.source)
+        earlier = [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])]
+        if named:
+            parents, ents_, a.source = [], [named], None
         lic = a.license or merged_licence([d["provenance"]["license"] for d in parents] + [_entry_credit(x)[1] for x in ents_]) or "as its sources"
         when = parents_vintage(parents, ents_)
         if ents_ and not parents:
@@ -2219,7 +2258,7 @@ def cmd_data(a) -> int:
             nm = name if len(outs) == 1 else f"{name}-{st_}"
             prov = {"source": (o_src[k] if k < len(o_src) and o_src[k] else src), "license": (o_lic[k] if k < len(o_lic) and o_lic[k] else lic),
                     "retrieved_at": data_day(a.retrieved, parents),
-                    "ops": [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])] + [dict(step_op)],
+                    "ops": [o for i, o in enumerate(earlier) if o not in earlier[:i]] + [dict(step_op)],
                     **({"derived_from": from_} if from_ else {})}
             if when and not a.source and not (k < len(o_src) and o_src[k]):
                 prov["vintage"] = when
@@ -2663,6 +2702,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     compose_ask.asked_category(job, layers, spec_dir)
     compose_ask.state_only(job, layers)
     compose_ask.one_level(job, layers)
+    compose_ask.counted_points(job, layers, spec_dir)
     compose_ask.crowded_points(job, layers, spec_dir)
     compose_ask.only_layer_leads(job, layers)
     for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
@@ -3557,8 +3597,13 @@ def compose_sheet(job: dict, spec: dict, path: Path) -> str | None:
             pf.write_text(yaml.safe_dump(ps, sort_keys=False, allow_unicode=True), encoding="utf-8")
             panels.append({"spec": pf.name, "caption": str(r)})
         else:
-            panels.append({"base": path.name, "override": {"region": recipe.region_block(str(r))}, "caption": str(r)})
-    return _write_sheet(job, spec, path, panels, {"extent": "each", "scale": "each", "legend": "shared" if cells else "each", "locator": "none",
+            over = {"region": recipe.region_block(str(r))}
+            away = compose_ask.layers_elsewhere(spec, path.parent, over["region"], str(r))
+            if away:                                          # each city's own trees in each city's panel, not all three in every one
+                over["layers"] = [{"id": i, "draw": False} for i in away]
+                log(job, "compose", f"the panel of {r} leaves out {', '.join(away)}: nothing of it lies there")
+            panels.append({"base": path.name, "override": over, "caption": str(r)})
+    return _write_sheet(job, spec, path, panels, {"extent": "each", "scale": "each", "legend": "shared" if cells else "each",
                                                   "north_arrow": "one", "scale_bar": "each", "sources": "one"})
 
 
@@ -5184,8 +5229,16 @@ def cmd_draft(a) -> int:
     log(job, "draft", "a draft was built", blocked=rec["blocked"])
     history_line(job, "draft", {**rec, "kind": kind})
     save(job)
-    out(L + next_lines(_next_step(kind, "draft"), kind=kind))
+    out(L + _after_draft(kind, rec["blocked"]))
     return code
+
+
+def _after_draft(kind: str, blocked: bool) -> list:
+    """What comes after a draft: the build, or the draft again when a rule is broken (the finished files cannot come of a blocked one)."""
+    if not blocked:
+        return next_lines(_next_step(kind, "draft"), kind=kind)
+    return ["", "Next", f"Fix the {'SheetSpec' if kind == 'sheet' else 'MapSpec'} for the finding above (a BLOCK is a rule the map breaks), then: "
+            "gmap.py draft" + ("" if kind == "map" else f" --as {kind}")]
 
 
 def _cold_said(a) -> tuple[str | None, str | None]:
@@ -6588,7 +6641,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--all", action="store_true", help="5.20.0: list the worldwide sources of a theme that the place has its own sources for, too")
     tk = job_arg(sub.add_parser("take"))
     tk.add_argument("need")
-    tk.add_argument("pick", help="a candidate from gmap.py sources --search: c1, c2 ...")
+    tk.add_argument("pick", help="a candidate from gmap.py sources --search (c1, c2 ...), or the address of a dataset's page on an Opendatasoft, Socrata or CKAN portal")
+    tk.add_argument("--as", dest="as_name", help="the layer's name (default: the need's), where one need takes several datasets")
     tk.add_argument("--confirm-host", default="")
     tk.add_argument("--layer", type=int)
     tk.add_argument("--asked")

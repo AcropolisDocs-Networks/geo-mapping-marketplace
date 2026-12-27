@@ -452,9 +452,9 @@ entries:
   file: entries/data/ref.boundary.world.division.overture.yaml
   type: boundary
   status: active
-  rev: 4
+  rev: 5
   tags_digest: 1a7d93fba30e
-  entry_digest: ec9aecec3b10
+  entry_digest: d2c42bfbbee2
 - id: ref.boundary.world.historical.awmc
   file: entries/data/ref.boundary.world.historical.awmc.yaml
   type: boundary
@@ -1453,9 +1453,9 @@ entries:
   file: entries/data/ref.public-service.uk.transit.tfl.yaml
   type: public-service
   status: active
-  rev: 2
+  rev: 3
   tags_digest: f29e165fd03c
-  entry_digest: 718b1a80c750
+  entry_digest: 4ef46e2a46e8
 - id: ref.public-service.uk.weather.metoffice-datahub
   file: entries/data/ref.public-service.uk.weather.metoffice-datahub.yaml
   type: public-service
@@ -1642,9 +1642,9 @@ entries:
   file: entries/data/ref.public-service.world.street-imagery.mapillary.yaml
   type: public-service
   status: active
-  rev: 6
+  rev: 7
   tags_digest: f677c51841c4
-  entry_digest: 5e17caabdf25
+  entry_digest: d66a9ced0f70
 - id: ref.public-service.world.transit.navitia
   file: entries/data/ref.public-service.world.transit.navitia.yaml
   type: public-service

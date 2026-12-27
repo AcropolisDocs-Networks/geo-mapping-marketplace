@@ -1,9 +1,10 @@
 id: ref.public-service.uk.transit.tfl
 type: public-service
-rev: 2
+rev: 3
 status: active
 title: Transport for London Unified API
-summary: London Underground, bus, rail and bike data from TfL's Unified API (lines, stops and stations, status, arrivals), keyless at low volume; an app_key
+summary: London Underground, bus, rail and bike data from TfL's Unified API (lines, stops and stations, status, arrivals) and its rail
+  timetable as a GTFS file the plugin puts together, keyless at low volume; an app_key
   raises the limit.
 tags:
   geography:
@@ -39,6 +40,7 @@ tags:
 use_when:
 - Stations and stops of a London line or mode, or line status, on a London site or venue map.
 - A London transit layer when no GTFS feed is supplied.
+- 'Travel times by Tube, Elizabeth line, Overground, DLR and tram: request gtfs, then isochrone with mode transit and that file (no buses, no National Rail).'
 avoid_when:
 - 'Outside London: TfL covers London only.'
 - 'A busy or repeated pull without a key: register the optional key (map-credentials add tfl).'
@@ -54,7 +56,14 @@ delivery:
     line-status: https://api.tfl.gov.uk/Line/Mode/{mode}/Status
     stops: https://api.tfl.gov.uk/StopPoint/Mode/{mode}
     route: https://api.tfl.gov.uk/Line/{line}/Route/Sequence/outbound
-  note: 'Line status for the tube answered without a key on 2026-11-07 and 2026-11-22. With a key (optional): register on api-portal.tfl.gov.uk, subscribe
+    gtfs: https://api.tfl.gov.uk/Line/Mode/tube,elizabeth-line,overground,dlr,tram
+  read:
+    requests:
+      gtfs:
+        made_by: tfl_feed
+  note: 'gtfs: TfL publishes no GTFS file. The plugin reads each line''s stations and timetable and builds one, about 460 requests in 12 minutes, in steps
+    that go on where the last stopped; the Elizabeth line and the Overground have no timetable in the API, so their trains are taken from the journey
+    planner''s answers as so many an hour. Line status for the tube answered without a key on 2026-11-07 and 2026-11-22. With a key (optional): register on api-portal.tfl.gov.uk, subscribe
     to the data plan, and the plugin sends it as app_key (app_id is no longer needed). A made-up app_key answered 429 "Invalid app_key is provided." on
     2026-11-22, which is why 429 counts as a rejection only with that text.'
   requires_credential:
@@ -80,7 +89,7 @@ source:
   publisher: Transport for London
   product: TfL Unified API
   url: https://api-portal.tfl.gov.uk/
-url_verified_on: '2026-11-22'
+url_verified_on: '2026-12-27'
 vintage:
   current: live
   cadence: live
@@ -94,7 +103,7 @@ license:
     usual one, to be confirmed against those terms.
 maintenance:
   owner: acropolisdocs
-  reviewed_on: '2026-11-22'
+  reviewed_on: '2026-12-27'
   verify_by: '2027-02-22'
   check:
     kind: http_get
@@ -109,3 +118,6 @@ maintenance:
     date: '2026-11-22'
     note: '3.5.0: the optional app_key as cred:tfl (query app_key), used when registered and left out when not; a made-up key answered 429 "Invalid app_key
       is provided." on 2026-11-22.'
+  - rev: 3
+    date: '2026-12-27'
+    note: 'Request gtfs: the rail timetable as a GTFS file (tfl_feed.py), read in full from a computer on 2026-12-27 (20 lines, 509 stations).'

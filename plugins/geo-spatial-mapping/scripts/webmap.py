@@ -302,13 +302,13 @@ def popup_fields(l, label_field: str | None) -> dict:
     if given_ is False or l.spec.get("popup_fields") == [] or (isinstance(given_, dict) and given_.get("fields") == [] and not given_.get("title")):
         return {"fields": [], "title": None, "labels": {}, "classRow": False}       # the author said none; the click goes to what is under it
     pop = dict(given_) if isinstance(given_, dict) else {}
+    pop["fields"] = pop.get("fields") or l.spec.get("popup_fields") or []        # the flat spelling is read as popup.fields is, labels too
     listed = [c for c in pop.get("fields") or [] if isinstance(c, dict) and c.get("field")]
     if listed:                                       # the schema's {field, label} form, read as a field and its label
         pop["labels"] = {**{c["field"]: c["label"] for c in listed if c.get("label")}, **(pop.get("labels") if isinstance(pop.get("labels"), dict) else {})}
         pop["fields"] = [c["field"] if isinstance(c, dict) else c for c in pop["fields"] if not isinstance(c, dict) or c.get("field")]
     cols = [c for c in cols_ if c != l.gdf.geometry.name]
-    # 5.25.11 (run 17, issue q): the layer's popup_fields (the schema's flat spelling) was read nowhere; popup.fields wins when both are given
-    fields = [c for c in (pop.get("fields") or l.spec.get("popup_fields") or []) if c in cols]
+    fields = [c for c in pop["fields"] if c in cols]
     if not fields:
         pref = [label_field, _name_col(cols), l.value_field] + [c for c in ("NAME", "name", "NAMELSAD", "STUSPS", "GEOID") if c in cols]
         fields = []
@@ -855,7 +855,8 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                 z_ = rivers["min_zoom"].iloc[i] if said_ is None else max(float(rivers["min_zoom"].iloc[i]), _water_zoom(rivers["scalerank"].iloc[i], tier_first, fit))
                 feats.append(feat(p.x, p.y, nm, "water", z_, 5e5 - float(rivers["scalerank"].iloc[i]) * 1e4, "river"))
                 stats["water"] += 1
-    if cfg["admin"] and tier_first["tier"] != "world":
+    one = bool(own_map and len(own[0]) == 1)              # a page of one large country opens as far out as the world and is read by its provinces
+    if cfg["admin"] and (tier_first["tier"] != "world" or one):
         in_us = -180 <= bbox[0] and bbox[2] <= -60 and 15 <= bbox[1] and bbox[3] <= 72 and (not own or set(own[0]) <= {"US"})
         adm = load("states" if in_us else "admin1")
         if adm is not None and not in_us and getattr(plan, "look", "classic") != "classic":
@@ -880,7 +881,11 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                 g = g if not g.is_empty else adm.geometry.iloc[i]
                 g = mr.main_part(g)                       # 5.25.12 (57-29, 55-33): on the main body, not an outlying island
                 p = shapely.point_on_surface(g)
-                feats.append(feat(p.x, p.y, str(adm[name_col].iloc[i]).upper(), "admin", ADMIN_NAME_ZOOM[0], 2e6 + g.area, "admin", ADMIN_NAME_ZOOM[1]))
+                z_ = ADMIN_NAME_ZOOM[0]
+                if one and iso_ in own[0]:                # from the zoom at which its name fits its own ground
+                    across = max(g.bounds[2] - g.bounds[0], 1e-6)
+                    z_ = min(z_, max(0.0, round(math.log2(len(str(adm[name_col].iloc[i])) * limits.get("page_admin_letter_px") * 360 / (256 * across)), 1)))
+                feats.append(feat(p.x, p.y, str(adm[name_col].iloc[i]).upper(), "admin", z_, 2e6 + g.area, "admin", ADMIN_NAME_ZOOM[1]))
                 stats["admin"] += 1
     feats.sort(key=lambda f: -f["properties"]["prio"])
     if len(feats) > NAMES_MAX_FEATURES:
@@ -2479,7 +2484,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         zmin_ml, zmax_ml = int(wml.ml_zoom(min_zoom)), max(int(wml.ml_zoom(min_zoom)), int(math.ceil(wml.ml_zoom(max_zoom))))
         fit_ml = max(int(wml.ml_zoom(min_zoom)), int(wml.ml_zoom(fit)))          # 5.14.0: the zoom the page opens at
         tiles_text: dict[str, set[str]] = {}
-        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml)
+        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml, fit)
         try:
             for d in vector_defs:
                 col = collections[d["id"]]
@@ -2689,7 +2694,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         glyphs, gmissing = wml.glyph_payload(ranges, pstack)
         ml = {"style": st, "glyphs": glyphs, "glyph_missing": gmissing, "texts": texts}
     else:
-        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml)       # gathered by the vendored Leaflet.markercluster, in the brand's colours
+        gather = _gathered(plan, vector_defs, collections, ctl, cfg, wml, fit)       # gathered by the vendored Leaflet.markercluster, in the brand's colours
         for d in vector_defs:
             col = collections[d["id"]]
             if str(d["id"]) not in gather or d.get("time"):
@@ -2785,10 +2790,21 @@ def zoom_note(blocks: list, defs: list, fit: float) -> list:
     return [{**b, "note": wk.ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
 
 
-def _gathered(plan, defs, collections, ctl, cfg, wml) -> dict:
+def _gathered(plan, defs, collections, ctl, cfg, wml, fit) -> dict:
     from display import clusters
     asked = bool((cfg.get("asked_controls") or {}).get("cluster"))
-    return clusters.gathered(plan, defs, collections, on=bool(ctl["cluster"]), asked=asked, too_many=wml.needs_tiles, cumulative=str((cfg["time"] or {}).get("mode") or "period") == "cumulative")
+    cumulative = str((cfg["time"] or {}).get("mode") or "period") == "cumulative"
+    out = clusters.gathered(plan, defs, collections, on=bool(ctl["cluster"]), asked=asked, too_many=wml.needs_tiles, cumulative=cumulative)
+    layers = {str(x.id): x for x in plan.layers}
+    for d in defs:
+        l = layers.get(str(d["id"]))
+        if str(d["id"]) in out or d.get("context") or l is None or l.role == "proportional" or symbols.size_asked(l):
+            continue
+        feats = collections[d["id"]]["features"]
+        small = clusters.small_dots(clusters.at_once(feats, d, cumulative), d) if not clusters.symbol_is_the_picture(l, d, feats) else None
+        if small:
+            d["style"]["dense"] = {"k": small["k"], "zoom": fit}
+    return out
 
 
 def cluster_classes(col: dict, t: dict) -> list[dict]:
@@ -2961,6 +2977,10 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
         legend_inner = tot + legend_inner
         notes.append("the Legend tab opens with each data layer's total, side by side (webmap.totals: false leaves them out)")
     src_line = data_source_line(plan, credit_rows) if blocks else ""
+    if ctl["popups"] and any(d.get("popup") for d in defs):          # nothing in the opening view said that an area answers a click
+        kinds = [w for k, w in (("polygon", "an area"), ("line", "a line"), ("point", "a point")) if any(d["kind"] == k and d.get("popup") and not d.get("context") for d in defs)]
+        if kinds:
+            legend_inner += f'<p class="gm-note">Click {" or ".join([", ".join(kinds[:-1]), kinds[-1]] if kinds[:-1] else kinds)} for its details.</p>'
     if src_line:
         legend_inner += f'<p class="gm-note gm-lg-src">{esc(src_line)}</p>'
     legend_title = str((els.get("legend") or {}).get("title") or "").strip()   # 5.24.0 (PS-02, PAR-08): the legend's own title heads the tab, as on print

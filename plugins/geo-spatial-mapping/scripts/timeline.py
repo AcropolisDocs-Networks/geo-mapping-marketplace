@@ -342,7 +342,7 @@ def _reveal(r) -> dict:
     return {"layer": str(r["layer"]), "time_field": str(r["time_field"]), "end_field": r.get("end_field"), "class_field": r.get("class_field"),
             "colours": dict(r.get("colours") or {}), "flash_s": max(0.0, float(r.get("flash_s", 0.6))), "flash_colour": r.get("flash_colour"),
             "flash_label": str(r.get("flash_label") or "Just added"), "glow": r.get("glow", True) is not False,
-            "supersample": int(min(4, max(1, int(r.get("supersample", 3))))), "opacity": float(r.get("opacity", 1.0)),
+            "supersample": int(min(4, max(1, int(r.get("supersample", 3))))), "opacity": None if r.get("opacity") is None else float(r["opacity"]),
             "before": r.get("before")}
 
 
@@ -361,6 +361,8 @@ def reading_s(line: str) -> float:
 def _story(items, dur, clock=None) -> list[dict]:
     rows = []
     for i, s in enumerate(items):
+        if isinstance(s, dict) and "line" not in s and s.get("text"):
+            s = {**s, "line": s["text"]}                      # `text`, as every other caption is called
         if isinstance(s, dict) and "start" not in s and "at" not in s and (s.get("at_km") is not None or s.get("at_fraction") is not None):
             # 5.5.0: a beat tied to a distance along the flow; its time is set once the flow is measured (resolve_beats)
             rows.append({"start": 0.0, "end": None if s.get("end") is None else float(s["end"]), "line": str(s.get("line") or ""),

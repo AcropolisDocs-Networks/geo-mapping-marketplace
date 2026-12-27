@@ -17,7 +17,9 @@ import re
 import sys
 from pathlib import Path
 
+import classify
 import compose_rules
+import geom as gk
 
 UNIT_ENDS = {"m": "m", "km": "km", "ft": "ft", "mi": "mi", "km2": "km²", "ha": "ha", "pct": "%", "percent": "%", "mbps": "Mbps", "min": "min", "c": "°C", "mm": "mm"}
 FILE_WORDS = frozenset({"data", "file", "table", "layer", "public", "world", "national", "state", "states", "county", "counties", "city", "year", "statistic",
@@ -53,13 +55,23 @@ def _drawn_by(job: dict, ly: dict, col: str, why: str) -> None:
     road().log(job, "compose", f"layer {ly['id']}: drawn by {col}, {why}")
 
 
+def _full(ly: dict, spec_dir: Path) -> str:
+    p = Path((ly.get("source") or {})["path"])
+    return str((p if p.is_absolute() else spec_dir / p).resolve())
+
+
+def _said_choropleth(job: dict) -> set[str]:
+    """The files a step handed over as `:choropleth`: its maker asked for areas coloured by a number."""
+    return {str(Path(d["path"]).resolve()) for d in job.get("data") or [] if d.get("role") == "choropleth" and d.get("path")}
+
+
 def named_number(job: dict, layers: list[dict], spec_dir: Path) -> None:
     """The map's one polygon layer is drawn by the number the title or the message is about: a file of buildings with height_m on a map called
     Building Heights came out in one plain colour. On a map asked for as areas coloured by a number, the file's only number is that number, and where
     it has several the choice is said with their names: the areas came out in one colour, and the road had nothing to say of it."""
     data_ = [x for x in layers if x.get("role") not in ("context", "hillshade", "contour", "raster") and x.get("draw") is not False]
     br = job.get("brief") or {}
-    asked = str(br.get("intent") or "") == "choropleth"
+    asked = str(br.get("intent") or "") == "choropleth" or bool(_said_choropleth(job) & {str((x.get("source") or {}).get("path") and _full(x, spec_dir)) for x in data_})
     if any(x.get("value_field") or x.get("join") for x in data_):
         return
     plain = [x for x in data_ if x.get("role") == "polygons" and not x.get("classification")]
@@ -87,6 +99,8 @@ def named_number(job: dict, layers: list[dict], spec_dir: Path) -> None:
         _drawn_by(job, ly, hits[0], "the number the title or the message is about")
     elif asked and len(numbers) == 1:
         _drawn_by(job, ly, numbers[0], "the only number its file has, on a map of areas coloured by a number")
+    elif asked and len(rates := [c for c in numbers if classify.RATE_HINT.search(str(c))]) == 1:
+        _drawn_by(job, ly, rates[0], "the one rate among its file's numbers, on areas coloured by a number")
     elif asked:
         road().log(job, "compose", f"layer {ly['id']} is drawn in one colour: this map is asked for as areas coloured by a number, and "
                    + (f"its file has {len(numbers)} ({', '.join(numbers[:8])}). Name one: gmap.py set value_field={numbers[0]} role=choropleth --layer {ly['id']}"
@@ -280,6 +294,65 @@ def crowded_points(job: dict, layers: list[dict], spec_dir: Path) -> None:
         ly.update(role="proportional", value_field="count", ops=[{"op": "hexbin", "as": "points"}],
                   why=f"compose: {n:,} points hide the shading under them, so a circle stands for the ones near it")
         road().log(job, "compose", f"layer {ly['id']}: {n:,} points drawn as circles sized by how many stand there (hexbin, as: points)")
+
+
+HOW_MANY = re.compile(r"\b(how many|number of|most|fewest|largest|biggest|busiest|population|people|million|thousand)\b|\d,\d{3}")
+
+
+def counted_points(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """A few places with one count each, on a map whose message is about how many: circles sized by the count. They came out as dots of one size,
+    and the numbers the message speaks of were in the popup only. Several counts are said, so the person's choice is one command."""
+    br = job.get("brief") or {}
+    data_ = [x for x in layers if x.get("role") not in ("context", "hillshade", "contour", "raster") and x.get("draw") is not False]
+    points = [x for x in data_ if x.get("role") == "points" and not x.get("classification") and not x.get("ops")]
+    said = _said([br.get(k) for k in ("title", "subtitle", "message")])
+    if len(points) != 1 or any(x.get("value_field") for x in data_) or not HOW_MANY.search(str(br.get("message") or "").lower()):
+        return
+    ly = points[0]
+    src = ly.get("source") or {}
+    if src.get("type") != "file" or not src.get("path"):
+        return
+    p = Path(src["path"])
+    try:
+        import geo_io
+        g = geo_io.read(p if p.is_absolute() else spec_dir / p, layer=src.get("layer")).gdf
+    except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+        return
+    if len(g) > CROWDED:
+        return
+    counts = [c for c in _numbers(g) if (g[c].dropna() >= 0).all() and (g[c].dropna() % 1 == 0).all()]
+    named = [c for c in counts if any(f" {w} " in said or f" {w}s " in said for w in str(c).lower().split("_") if len(w) > 3)]
+    pick = named if len(named) == 1 else counts if len(counts) == 1 else []
+    if pick:
+        ly.update(role="proportional", value_field=pick[0], why=f"compose: the message is about how many, and {pick[0]} is the count each place has")
+        road().log(job, "compose", f"layer {ly['id']}: circles sized by {pick[0]}: the message is about how many (dots of one size: gmap.py set role=points --layer {ly['id']})")
+    elif counts:
+        road().log(job, "compose", f"layer {ly['id']} is drawn as dots of one size, and the message is about how many: its file has {len(counts)} counts ({', '.join(counts[:8])}). "
+                   f"For circles sized by one: gmap.py set role=proportional value_field={(named or counts)[0]} --layer {ly['id']}")
+
+
+def layers_elsewhere(spec: dict, spec_dir: Path, block: dict, text: str) -> list[str]:
+    """The file layers with nothing in a panel's own place, on a sheet of several places; none where a place or a file cannot be read, and
+    never all of them."""
+    import brief_place
+    try:
+        w, s, e, n = brief_place.record(block, text)["bounds"]
+        import geo_io
+        away, here = [], 0
+        for ly in spec.get("layers") or []:
+            src = ly.get("source") or {}
+            if src.get("type") != "file" or not src.get("path") or ly.get("draw") is False:
+                continue
+            p = Path(src["path"])
+            g = gk.lonlat(geo_io.read(p if p.is_absolute() else spec_dir / p, layer=src.get("layer")).gdf)
+            x0, y0, x1, y1 = gk.box_of(g)
+            if x1 < w or x0 > e or y1 < s or y0 > n:
+                away.append(str(ly["id"]))
+            else:
+                here += 1
+    except Exception:  # noqa: BLE001 - what cannot be looked at is drawn as before
+        return []
+    return away if here else []
 
 
 def state_only(job: dict, layers: list[dict]) -> None:

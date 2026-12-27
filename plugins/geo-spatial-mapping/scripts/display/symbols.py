@@ -334,7 +334,8 @@ def stack_groups(l, assigned, vis, rep: dict | None = None) -> list[tuple[int, "
 
     `symbol.stack`: a list of class labels bottom to top (classes it leaves out go under them, in key order); `shuffle` (a seeded random
     interleave of every class, in a few slices each, so a build is repeatable); `key` (the key's order, last on top: the default for steps
-    of a number, so the strongest is never buried); `auto` (the default for categorical points): the class with most points at the bottom, the fewest on top. A class named in
+    of a number, so the strongest is never buried); `auto` (the default for categorical points): the class with most points at the bottom, the
+    fewest on top, and shuffled where nearly every point touches another. A class named in
     `classification.background` (or symbol.background) is always drawn first, and the points with no class under everything. The legend
     keeps the key's order."""
     k = l.cls.k
@@ -342,6 +343,8 @@ def stack_groups(l, assigned, vis, rep: dict | None = None) -> list[tuple[int, "
     labels = list(l.cls.labels or [])
     sym = l.symbol or {}
     mode = sym.get("stack", "auto" if l.cls.kind == "categorical" else "key")
+    if mode == "auto" and "stack" not in sym and float(sym.get("_overlap") or 0) > limits.get("stack_shuffle_overlap_min"):
+        mode = "shuffle"                     # nearly every point touches another: the class on top would hide the commonest one
     bg_names = list((l.spec.get("classification") or {}).get("background") or sym.get("background") or [])
     bg = [labels.index(str(x)) for x in bg_names if str(x) in labels]
     if isinstance(mode, list):

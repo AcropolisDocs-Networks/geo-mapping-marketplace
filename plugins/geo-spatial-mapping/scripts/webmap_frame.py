@@ -773,7 +773,7 @@ FRAME_CSS = """
   #gm-stage{position:absolute;left:0;right:0;top:0;bottom:var(--gm-peek,120px);height:auto}
   .gm-nopanel #gm-stage{bottom:0}
   #gm-panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:var(--gm-peek,120px);border:0;border-top:1px solid @@line@@;border-radius:12px 12px 0 0;
-    box-shadow:0 -2px 10px @@frame@@;transition:height var(--gm-ease)}
+    box-shadow:0 -2px 10px @@frame@@}
   .gm-collapsed #gm-panel{width:auto;height:var(--gm-peek,120px);border-top:1px solid @@line@@}
   .gm-collapsed #gm-panel>*{visibility:visible}
   #gm-root[data-sheet=half] #gm-panel{height:55%}
@@ -821,6 +821,8 @@ FRAME_CSS = """
 .gm-mk-ends{display:flex;justify-content:space-between;gap:12px;margin-top:2px}
 @media (pointer:coarse){.gm-cr-info{width:44px;height:44px;margin:-12px -6px -6px 0}.gm-speed select{height:44px}.gm-more{min-height:44px}.gm-rb,.gm-ib,.gm-db{width:44px;height:44px}.gm-play{width:44px;height:44px}.gm-tb{height:44px}.gm-lrow{min-height:44px}.gm-zoom{display:none!important}}
 @media (prefers-reduced-motion:reduce){#gm-panel{transition:none}}
+/* the sheet slides once the page is open: the opening view was fitted to a sheet still on its way */
+@media (max-width:639px) and (prefers-reduced-motion:no-preference){#gm-root.gm-ready #gm-panel{transition:height var(--gm-ease)}}
 @media print{
   /* page 1: the view with the title, the legend of the visible layers, the brand chip and the credits in full; no tools (spec 13.1) */
   #gm-root.gm-frame{display:block}

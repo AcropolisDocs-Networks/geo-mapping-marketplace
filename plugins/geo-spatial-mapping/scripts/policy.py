@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -175,7 +176,7 @@ def layer_deviations(spec: dict, pol: dict, asks: dict) -> list[dict]:
             key = f"layers.{ly.get('id')}.{d['key']}"
             words = next((asks[k] for k in (key, d["key"], d["id"]) if k in asks and asks[k].strip()), None)
             rep = repair_of(key, spec)                      # 5.24.0 (audit RUB-03): or of a block above it (layers.<id>.legend)
-            why = _why_of(ly, d["key"])
+            why = _why_of(ly, d["key"]) or (_nearest_first(ly) if d["key"] == "palette" else None)
             box, why = (("asked", words) if words is not None else ("repair", f"repair of {rep}") if rep else ("reason", why) if why
                         else ("set", "set by hand with gmap.py set") if set_by(spec, key) else ("unexplained", None))
             out.append({"id": d["id"], "key": key, "value": v, "default": d.get("value"), "box": box, "words": why, "says": d.get("says"), "layer": ly.get("id")})
@@ -190,6 +191,20 @@ def set_by(spec: dict, key: str) -> str | None:
         return None
     parts = key.split(".")
     return next((str(rec[k]) for k in (".".join(parts[:n]) for n in range(len(parts), 0, -1)) if rec.get(k)), None)
+
+
+TIME_TO = re.compile(r"(?i)(?:^|_)(?:minutes?|mins?|(?:travel|drive|walk|transit|ride)_?time|time_to|minutes_to)(?:_|$)")
+
+
+def _nearest_first(ly: dict) -> str | None:
+    """The reason a time to somewhere brings with it: less is nearer, so its one ramp turned round has the nearest class strongest, as
+    compose draws travel-time bands."""
+    pal = ly.get("palette")
+    if not (isinstance(pal, dict) and pal.get("reverse") is True and set(pal) <= {"name", "reverse"}):
+        return None
+    if str(pal.get("name") or "auto") not in ("auto", "brand_sequential") or not TIME_TO.search(str(ly.get("value_field") or "")):
+        return None
+    return "a travel time: the nearest class is the strongest"
 
 
 def _why_of(ly: dict, key: str) -> str | None:

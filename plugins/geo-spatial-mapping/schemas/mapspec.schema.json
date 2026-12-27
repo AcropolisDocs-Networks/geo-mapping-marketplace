@@ -5253,6 +5253,10 @@
           "type": "object",
           "description": "5.24.0: the scale bar.",
           "properties": {
+            "clear": {
+              "type": "boolean",
+              "description": "with position auto: the bar leaves its corner for one with no data under it, however little it hides there"
+            },
             "on": {
               "oneOf": [
                 {

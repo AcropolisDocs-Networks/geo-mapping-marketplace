@@ -282,6 +282,60 @@ limits:
     side: min
     value: 0.75
 
+  lake_name_on_data_max:
+    says: The share of a lake's name that may lie on the data's areas beside the lake; past it the lake is not named.
+    unit: share
+    side: max
+    value: 0.35
+
+  sized_few_max:
+    says: A layer of no more sized symbols than this draws them large, by the frame.
+    unit: count
+    side: max
+    value: 60
+
+  sized_few_share_max:
+    says: The largest of a few sized symbols, as a share of the frame's shorter side.
+    unit: share
+    side: max
+    value: 0.045
+
+  size_key_top_share_min:
+    says: The largest circle of a size key is at least this share of the largest value on the map.
+    unit: share
+    side: min
+    value: 0.6
+
+  detail_enlarges_min:
+    says: A detail inset that shows its place less than this many times larger than the map is said to add little.
+    unit: ratio
+    side: min
+    value: 1.6
+
+  dot_off_outline_min_mm:
+    says: How far a town's dot stays off the outline of a detail inset's window, or the town is not named.
+    unit: mm
+    side: min
+    value: 0.9
+
+  page_radius_dense_min_px:
+    says: The smallest radius a crowd of dots opens at on a page; it grows with the zoom.
+    unit: px
+    side: min
+    value: 1.25
+
+  page_dense_ink_share_max:
+    says: Points of several kinds stay dots while their smallest size covers no more of the opening view than this; past it they are gathered.
+    unit: share
+    side: max
+    value: 0.6
+
+  stack_shuffle_overlap_min:
+    says: Above this share of points that touch another, a layer's kinds are drawn mixed, not one over the next.
+    unit: share
+    side: min
+    value: 0.85
+
   page_pointer_min_px:
     says: The narrowest body of a symbol that points a direction on a page, so its nose reads.
     unit: px
@@ -954,6 +1008,40 @@ limits:
     side: max
     value: 1.6
 
+  page_admin_letter_px:
+    says: A letter of a province's name on a page, with its spacing; it tells from which zoom the name fits its ground.
+    unit: px
+    side: min
+    value: 9
+
+  find_stale_years_max:
+    says: A dataset last renewed longer ago than this ranks after the fresher finds of its kind.
+    unit: year
+    side: max
+    value: 4
+
+  zeros_noted_share_min:
+    says: The key says how many areas of a class that starts at zero are zero when they are at least this share of it.
+    unit: share
+    side: min
+    value: 0.25
+  sheet_band_cell_row_min_mm:
+    says: A lower empty place takes them side by side when it is at least this wide.
+    unit: mm
+    side: min
+    value: 90
+  sheet_band_cell_min_mm:
+    says: The empty place of a panel grid takes the shared key and locator when it is at least this high.
+    unit: mm
+    side: min
+    value: 85
+
+  wide_roads_scale_min:
+    says: On a map closer than one to this, the highways of the wide-scale file are too coarse to draw.
+    unit: count
+    side: min
+    value: 120000
+
   road_main_mm:
     says: Primary and secondary roads.
     unit: mm
@@ -1136,6 +1224,24 @@ limits:
     unit: people
     side: min
     value: 100000
+
+  sized_leaders_max:
+    says: How many names a layer of sized circles may have for those without room beside their circle to be set farther out on a leader line.
+    unit: count
+    side: max
+    value: 60
+
+  city_own_area_max:
+    says: How large a first-level area of a city's own name may be for its border to be the city's limits (Paris, Berlin and Vienna; not Lagos State).
+    unit: km2
+    side: max
+    value: 1600
+
+  outline_off_max:
+    says: How far past a region's generalized outline an area of the data may lie while all of the data still counts as the region's.
+    unit: km
+    side: max
+    value: 4
 
   place_metro_people:
     says: The people round a city for its whole built-up area to be its shape; a smaller city is framed round its point.
@@ -2152,6 +2258,13 @@ limits:
     side: max
     value: 8.0
     read_by: [display.figure_place.DETAIL_COVER_COST]
+
+  unit_kind_said_reach_max:
+    says: How far outside a state or province the town of the same name may stand for the unit's kind to be said with its name, on the sheet.
+    unit: mm
+    side: max
+    value: 10.0
+    read_by: [map_render.KIND_SAID_MM]
 
   name_symbol_reach_max:
     says: How far off its place a name may stand to be beside the symbol on it, on the sheet.

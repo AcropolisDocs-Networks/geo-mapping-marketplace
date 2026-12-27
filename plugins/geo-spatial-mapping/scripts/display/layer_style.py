@@ -379,8 +379,8 @@ def points(plan, l) -> None:
         if not l.value_field:
             raise mp.PlanError(f"layer '{l.id}': proportional symbols need value_field", gc.EXIT_USAGE)
         if "max_size" not in (l.spec.get("symbol") or {}):
-            import prop_scale                      # the largest symbol is scaled to the frame on a world or continental map
-            most = prop_scale.default_max_size(plan)
+            import prop_scale                      # the largest symbol is scaled to the frame on a wide map and on one of a few symbols
+            most = prop_scale.default_max_size(plan, len(l.gdf) if l.gdf is not None else None)
             if most is not None:
                 sym["max_size"] = most
                 l.notes.append(f"layer '{l.id}': the largest symbol is {most:g} pt across, scaled to the frame (symbol.max_size sets it)")
@@ -470,6 +470,8 @@ def highlight(plan, l):
     rest = l.highlight_rest
     if not rest.get("neutral") and l.cls is not None and getattr(l.cls, "kind", None) == "numeric" and hl.get("rest_opacity") is None:
         rest["opacity"] = max(rest["opacity"], map_look.HIGHLIGHT_REST_CLASSED_OPACITY)      # the class steps stay apart
+    elif not rest.get("neutral") and l.cls is not None and l.cls.k > 2 and hl.get("rest_opacity") is None and hl.get("rest") is None:
+        rest.update(dim=False, opacity=max(rest["opacity"], map_look.HIGHLIGHT_REST_CLASSED_OPACITY))      # two or more kinds in the rest: each keeps a colour the key can show
     plan.notes.append(f"layer '{l.id}': {said}; the rest " + ("in the brand's greys" if rest.get("neutral") else "desaturated" if rest["dim"] else "faded")
                       + f" at {rest['opacity']:.0%}")
     return m

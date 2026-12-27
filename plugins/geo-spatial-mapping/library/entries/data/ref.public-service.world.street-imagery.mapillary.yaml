@@ -1,6 +1,6 @@
 id: ref.public-service.world.street-imagery.mapillary
 type: public-service
-rev: 6
+rev: 7
 status: active
 title: Mapillary street-level imagery (Graph API)
 summary: Crowd-sourced street-level photos worldwide with their capture points and directions, from the Mapillary Graph API with a free client token, for
@@ -71,6 +71,9 @@ delivery:
     limits: Entity APIs 60,000 a minute per app, search APIs 10,000 a minute per app, tiles 50,000 a day (API documentation, read 2026-11-07)
     note: A client token from a registered application, sent as the Authorization header with the OAuth prefix (0.14.0), so it never sits in an address;
       never a user token (those need OAuth sign-in)
+  read:
+    times_ms:
+    - captured_at
   request: https://graph.mapillary.com/images?bbox={west},{south},{east},{north}&fields=id,captured_at,compass_angle,computed_geometry&limit=2000
   note: 'API documentation (read 2026-11-07): metadata at graph.mapillary.com, vector tiles at tiles.mapillary.com; a token by query parameter (access_token)
     or a header with the OAuth prefix, which works for the Entity API calls. The plugin sends the header form. Vector tiles take the query form only and
@@ -85,6 +88,7 @@ vintage:
   cadence: irregular
 license:
   class: share-alike
+  spdx: CC-BY-SA-4.0
   redistribute_ok: true
   commercial_ok: true
   bulk_ok: false
@@ -118,3 +122,6 @@ maintenance:
   - rev: 6
     date: '2026-11-21'
     note: '3.2.1: a 0.5 km box in downtown Phoenix answered 1,677 images with your key on 2026-11-21; a 2 km box answered HTTP 500; the sample is the small box and avoid_when says so.'
+  - rev: 7
+    date: '2026-12-27'
+    note: 'captured_at (milliseconds since 1970 in the answer) is kept as a date and time, so a filter by year or month reads it. The licence is written by its name, CC-BY-SA-4.0 (terms read 2026-11-08).'

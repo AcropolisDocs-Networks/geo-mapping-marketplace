@@ -541,6 +541,12 @@ def _drop_outside_region(plan, l) -> None:
         rg = reg.geometry.buffer(0.002)
         inside = _gpd.GeoSeries(g4.geometry.representative_point(), crs="EPSG:4326").within(rg).to_numpy()
         inside = inside | _mostly_in_region(g4, reg.geometry, ~inside)
+        if not inside.all() and "Natural Earth" in str(getattr(reg, "sources", "")):
+            # A generalized outline is off by a few kilometres. Data that stays that near it all round is the region's own, drawn more finely
+            import region as _region
+            at = _gpd.GeoSeries(g4.geometry[~inside].representative_point(), crs="EPSG:4326")
+            if at.within(_region._buffer(reg.geometry, limits.get("outline_off_max"))).all():
+                return
     except Exception:  # noqa: BLE001 - drawn as given
         return
     n_out = int((~inside).sum())
@@ -3034,6 +3040,10 @@ def add_context(plan: Plan) -> None:
     if "roads" in kinds and den >= ROADS_MAX_DENOMINATOR:
         kinds = [k for k in kinds if k != "roads"]
         plan.notes.append(f"context pack: roads left out at 1:{den:,.0f} (drawn only on maps larger than 1:{ROADS_MAX_DENOMINATOR:,})")
+    if "roads" in kinds and plan.look != "classic" and den < limits.get("wide_roads_scale_min") and cfg.get("roads") is None:
+        kinds = [k for k in kinds if k != "roads"]           # a highway of three straight pieces across a city whose every street corner is drawn
+        plan.notes.append(f"context pack: the highways of the wide-scale file are left out at 1:{den:,.0f}, too coarse for it (context: {{roads: true}} draws them; "
+                          "a tile basemap or a layer of streets has them as they are)")
     window = context_window(plan)
     from shapely.geometry import box
     vis = box(*plan_visible_pad(plan))

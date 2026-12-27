@@ -574,6 +574,27 @@ def out_paths(entry: dict, name: str, url: str) -> tuple[Path, str]:
     return gc.data_dir("library-requests") / short, f"{short}-{name}-{h}"
 
 
+FEED_BUDGET_S = 140.0        # one call of a feed built from many answers stops here and goes on in the next, under a shell's 180 s
+
+
+def _tfl_feed(e: dict, name: str, refresh: bool, http) -> dict:
+    """London's rail timetable as a GTFS file: {ok: False, left, next} until the last answer is in, then the file with its record."""
+    import shutil
+
+    import tfl_feed
+    out = out_paths(e, name, "tfl-feed")[0] / "tfl-rail.zip"
+    answers = out.parent / f"{out.stem}-answers"
+    if refresh and answers.is_dir():
+        shutil.rmtree(answers)
+    elif out.is_file() and out.with_suffix(".json").is_file():
+        return {"ok": True, "cached": True, "entry": e["id"], "request": name, "path": str(out), "record": str(out.with_suffix(".json"))}
+    try:
+        got = tfl_feed.make(out, raw_dir=answers, budget_s=FEED_BUDGET_S, http=http, auth=None if http else tfl_feed._auth())
+    except tfl_feed.FeedError as ex:
+        raise RequestError(str(ex), ex.code, "MAP-SVC-013") from None
+    return {**got, "entry": e["id"], "request": name}
+
+
 def run(entry_id: str, request: str | None = None, params: dict | None = None, bbox=None, file: str | None = None, refresh: bool = False,
         body: dict | None = None, http=None, store=None, entry: dict | None = None) -> dict:
     """entry= (3.7.0): the entry itself, used by map-sources test for a draft of the person's own source, which is otherwise not sent."""
@@ -600,6 +621,8 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
     if extra:
         raise RequestError(f"{e['id']} ({r['name']}) has no place for {', '.join(extra)}, so the answer would not follow it; it takes "
                            + (", ".join(s_ for s_ in slots(r["template"]) if s_ != "key") or "no parameters"), gc.EXIT_USAGE, "MAP-SVC-001")
+    if read.get("made_by") == "tfl_feed":                  # no file to fetch: a feed the plugin puts together from the API's own answers
+        return _tfl_feed(e, r["name"], refresh, http)
     folder, stem = out_paths(e, r["name"] + ("-" + re.sub(r"[^A-Za-z0-9]+", "_", file)[:40] if file else ""), r["url"])
     rec_path = folder / f"{stem}.json"
     if rec_path.is_file() and not refresh:
@@ -725,6 +748,10 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
             df, geo, n = read_gml(raw, folder)
         else:
             raise RequestError(f"the answer is {k}, which is not read here", gc.EXIT_SERVICE)
+        for c in read.get("times_ms") or ():                  # an answer in milliseconds since 1970 was a thirteen-digit number to every filter
+            if c in df.columns:
+                from arcgis_client import epoch_ms_to_iso
+                df[c] = [epoch_ms_to_iso(v) for v in df[c]]
         rows, cols = int(len(df)), [str(c) for c in df.columns]
         if geo and hasattr(df, "geometry"):
             path = folder / f"{stem}.parquet"

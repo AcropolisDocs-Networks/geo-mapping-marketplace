@@ -83,11 +83,16 @@
       sizeMarks();
     };
     // the marks of a small screen (view.js marks): drawn again only when their size changes
-    var openZoom = null, markK = 1;
+    var openZoom = null, markK = 1, crowdZoom = null;
+    function crowd(s) {                                                // a crowd of dots opens small and doubles with each zoom step
+      return s.dense ? Math.min(1, s.dense.k * Math.pow(2, map.getZoom() - s.dense.zoom)) : 1;
+    }
     function sizeMarks() {
       var k = Math.round(20 * gmapView.marks(map.getSize().x, map.getZoom(), openZoom == null ? map.getZoom() : openZoom)) / 20;
-      if (k === markK) return;
+      var crowds = crowdZoom !== map.getZoom() && Object.keys(defs).some(function (id) { return (defs[id].style || {}).dense; });
+      if (k === markK && !crowds) return;
       markK = k;
+      crowdZoom = map.getZoom();
       Object.keys(layers).forEach(function (id) {
         var def = defs[id], g = layers[id];
         if (!def || def.kind === "polygon" || picture(def) || !g || !g.setStyle) return;
@@ -162,7 +167,8 @@
       var tiles = !!(activeBase && tileLayers[activeBase] && map.hasLayer(tileLayers[activeBase]));
       cfg.layers.forEach(function (d) {
         (overs[d.id] || []).forEach(function (x) {
-          var on = !tiles && shown(d.id) && map.hasLayer(shown(d.id)) && gmapView.ground(x.b, c.lng, c.lat, s.x, s.y, turn, openZoom == null ? 0 : openZoom - map.getZoom());
+          var rough = !x.b.lines && !x.b.detail && map.getZoom() > (cfg.bundledDetailZoom || 8);      // a generalized lake would hide the data's shore
+          var on = !tiles && !rough && shown(d.id) && map.hasLayer(shown(d.id)) && gmapView.ground(x.b, c.lng, c.lat, s.x, s.y, turn, openZoom == null ? 0 : openZoom - map.getZoom());
           if (!!on === map.hasLayer(x.g)) return;
           if (on) { x.g.addTo(map); moved = true; } else map.removeLayer(x.g);
         });
@@ -302,7 +308,8 @@
                  dashArray: p._d || s.dash || null, lineCap: "round" };
       }
       // 5.24.0 (audit PAR-05): a point's outline at the layer's own strength too (a supporting layer is quiet all through)
-      return { radius: (p._r || s.radius) * hs * markK, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)) * markK, stroke: s.pointWeight !== 0, opacity: op };
+      var dk = crowd(s);
+      return { radius: (p._r || s.radius) * hs * markK * dk, fillColor: ink || s.fill, fillOpacity: s.fillOpacity * k, color: edge, weight: (s.pointWeight === 0 ? 0 : (s.pointWeight || 1)) * markK * dk, stroke: s.pointWeight !== 0, opacity: op };
     }
     // 5.23.0 (map-types spec T4): the print's glow as stacked see-through paths under the layer (no filter): each pass wider and fainter,
     // in the feature's own colour, so the glow never carries a value alone
@@ -802,6 +809,10 @@
       });
       if (map.hasLayer(namesLayer)) {
         var marks = dots(size), some = false, crowded = null, own = null, main = names.filter(function (n) { return n.props.must; })[0];
+        // the dots of the capital and the largest towns: none of their names is set over another's dot (Ottawa's stood on Montr\u00e9al, which then had none)
+        var mains = names.filter(function (n) { return n.props.must && z >= n.minZoom - NAME_SLACK && z <= n.maxZoom; }).map(function (n) {
+          var q = map.latLngToContainerPoint(n.ll); return { n: n, left: q.x - 4, right: q.x + 4, top: q.y - 4, bottom: q.y + 4 };
+        });
         names.forEach(function (n) {
           var big = n.fit ? fitSize(n, z) : true, show = big && z >= n.minZoom - NAME_SLACK && z <= n.maxZoom && (!n.props.ch || n.props.ch.indexOf(chNow) >= 0), el = n.marker.getElement() ? n.box : null;
           if (!el || n.fit) { consider(el, n.text, n.ll, show, true); return; }
@@ -813,7 +824,7 @@
             if (q.left < -2 || q.top < -2 || q.right > size.x + 2 || q.bottom > size.y + 2) continue;
             var hit = function (t) { return overlaps(q, t); };
             if (taken.some(hit)) continue;
-            var on = marks.filter(hit).length;
+            var on = marks.concat(mains.filter(function (m) { return m.n !== n; })).filter(hit).length;
             if (on) { if (!own || on < own.on) own = { n: n, el: el, x: at[i], y: at[i + 1], q: q, on: on }; continue; }
             aside(n, at[i], at[i + 1]);
             taken.push(q); done = some = true;

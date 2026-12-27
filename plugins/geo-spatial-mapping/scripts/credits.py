@@ -135,7 +135,7 @@ def full(r, uses: list | None = None, sheet: bool = False) -> str:
     for x in told if len(head) <= LONG_WORDING else []:
         w = "" if FILE_NAME.fullmatch(x) else P.beside(P.unwrapped(P.after_name(x, r.pub), head), r.pub) if r.pub else x      # a file's name tells a reader nothing
         for said in r.wordings:
-            w = ledger_.past_wording(w, said) or ""
+            w = ledger_.past_product(ledger_.past_wording(w, said) or "", said)
         if not w or r.wordings and pv.restated_in(P.label_of(w)[1], head) or _said(w, head) or any(_said(w, y) for y in [*rest, *vias]) or any(_said(v, x) for v in vias):
             continue
         rest = [y for y in rest if not _said(y, w)] + [w]

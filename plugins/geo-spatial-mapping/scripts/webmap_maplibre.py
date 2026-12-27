@@ -619,6 +619,8 @@ def _meta(layer: str, role: str, **kw) -> dict:
 
 
 def _scaled(v, k: float):
+    if isinstance(v, list) and v and str(v[0]).startswith("interpolate"):          # the zoom stays the outermost expression, as the style needs it
+        return [_scaled(x, k) if i >= 4 and i % 2 == 0 else x for i, x in enumerate(v)]
     return v * k if isinstance(v, (int, float)) else ["*", v, k]
 
 
@@ -800,6 +802,11 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                           "circle-stroke-opacity": op}}
         if pt_filter:
             circ["filter"] = pt_filter
+        if (dense := s.get("dense")) and not cluster:   # a crowd of dots opens small and doubles with each zoom step, as the space between them does
+            z0, k = ml_zoom(dense["zoom"]), float(dense["k"])
+            for prop, full in (("circle-radius", inner), ("circle-stroke-width", _num(rim))):
+                circ["paint"][prop] = ["interpolate", ["exponential", 2], ["zoom"], _num(z0), full * k if isinstance(full, (int, float)) else ["*", _num(k), full],
+                                       _num(z0 + math.log2(1 / k)), full]
         own_clusters = bool(cluster and cluster.get("geojson"))     # 1.12.0: per-period clusters of a GeoJSON layer, in their own source
         if own_clusters:
             circ.pop("filter", None)
@@ -1174,10 +1181,11 @@ def bundled_layers(bdefs: list[dict], detail_zoom: int, over: str | None = None)
         hid = {"layout": {"visibility": "none"}} if b.get("past") else {}
         # 1.14.0: the fills keep their strength past the detail zoom and only the outlines fade. A faded land fill let the
         # page's water colour through, so land read as water. Detailed ground (b["detail"]) never fades.
+        # Over the data it goes there: a generalized lake would hide what the data says of the shore.
         # An area with a cut edge (page_ground.features) is filled whole and stroked along its own outline only.
         if not b.get("lines"):
             out.append({"id": f"{b['id']}--fill", "type": "fill", "source": src, "filter": ["!", ["has", "_pe"]], "paint": {"fill-color": st["fillColor"], "fill-opacity": 1},
-                        "metadata": at, **hid})
+                        **({"maxzoom": ml_zoom(detail_zoom)} if over and not b.get("detail") else {}), "metadata": at, **hid})
         if st.get("weight", 0) > 0:
             out.append({"id": f"{b['id']}--line", "type": "line", "source": src, "filter": ["!", ["has", "_pc"]],
                         "paint": {"line-color": st["color"], "line-width": st["weight"], "line-opacity": 1 if b.get("detail") else fade},

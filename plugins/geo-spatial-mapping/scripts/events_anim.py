@@ -126,12 +126,23 @@ def clock_frames(times: list[float], clock, fps: float, n_frames: int) -> tuple[
     """The frame each event appears at under a timeline's clock (real time to video time), and how many come after the last frame."""
     import timeline as tlm
     app = [-1 if t != t else max(0, round(tlm.to_video(clock, t) * fps)) for t in times]
+    app = [n_frames - 1 if f == n_frames else f for f in app]      # the clock's own last moment is the last frame, not the one after it
     timed = [f for f in app if f >= 0]
     late = sum(1 for f in timed if f >= n_frames)
     if timed and late == len(timed) or len({f for f in timed}) == 1 and len({t for t in times if t == t}) > 1:
         raise EventsError("no event moves under the timeline's clock: its real times and the layer's time field are not the same kind of time "
                           "(dates against numbers), or do not overlap")
     return app, late
+
+
+def as_keyed(plan, l, class_field) -> dict:
+    """{colours, opacity} a layer's features come in with when the timeline names none: what its key shows, class by class."""
+    if not class_field or not symbols.classed(l) or str(class_field) != str(l.value_field) or len(l.cls.assigned) != len(l.gdf):
+        return {}
+    marks = symbols.marks(plan, l)
+    of = dict(zip(l.gdf[class_field].astype(str), l.cls.assigned, strict=True))
+    look = {name: marks[int(ci)] for name, ci in of.items() if int(ci) in marks and str(marks[int(ci)].fill or "").startswith("#")}
+    return {"colours": {name: m.fill for name, m in look.items()}, "opacity": min((m.opacity * m.strength for m in look.values()), default=1.0)} if look else {}
 
 
 def to_px(x, y, win: dict, px_per_mm: float):
@@ -253,6 +264,19 @@ def names_layer(plan, px: tuple[int, int]):
     return out
 
 
+def named_over(im, before, names):
+    """The frame `im` with the map's names (`names`, names_layer) over what has been drawn since `before`: a reveal's cells hid Islington and Romford."""
+    from PIL import ImageChops
+    if names is None:
+        return im
+    im = im.convert("RGBA")
+    changed = ImageChops.difference(im.convert("RGB"), before.convert("RGB")).convert("L").point(lambda v: 255 if v > 2 else 0)
+    top = names.copy()
+    top.putalpha(ImageChops.multiply(names.getchannel("A"), changed))
+    im.alpha_composite(top)
+    return im.convert("RGB")
+
+
 def highlight_label(text: str) -> str:
     """The legend row for --highlight: "Magnitude 6 and above" for mag>=6, "Status: closed" for status=closed."""
     m = re.match(r"^\s*([^<>=]+?)\s*(>=|<=|=)\s*(.+?)\s*$", str(text or ""))
@@ -335,6 +359,8 @@ def draw_frame(base, events: list[dict], k: int, fps: float, *, r_px: float, col
             import chart_symbols                   # 5.23.0 (map-types spec T2): the chart grows from nothing over its pop, as its total
             chart_symbols.draw_pil(d, e["chart"], x, y, ppm_ss, min(1.0, max(0.0, scale)), alpha=int(235 * fade))
             continue
+        if e.get("new") and age < rip_n and not e["hl"]:       # what has just come is dark and takes its colour: a wave is seen, not only told
+            col = tuple(round(b + (a_ - b) * (1 - age / rip_n)) for a_, b in zip(colours["ink"], col, strict=False))
         rr = e.get("r", r_px) * SS * (1.4 if e["hl"] else 1.0) * scale
         if rr > 0 and glow:                              # 5.23.0 (map-types spec T4): the map's glow, as soft rings under the dot
             import glow as glow_mod
@@ -554,6 +580,9 @@ def build_base(spec_path: Path, layer: str | None, size: str, work: Path, brand:
                 lg_ = lay.setdefault("legend", {})
                 lg_["extra"] = list(lg_.get("extra") or []) + [{"label": highlight_label(highlight),
                                                                "fill": (tk_.get("status") or {}).get("danger") or tk_["emphasis"]}]
+            if not heat_note and lp.role != "charts":     # an event is dark for its first moments (draw_frame), and the key says so
+                lg_ = lay.setdefault("legend", {})
+                lg_["extra"] = list(lg_.get("extra") or []) + [{"label": "Just added", "fill": "@brand.label"}]
         else:
             # 4.1.0: a line or point layer may be keyed in the legend only too (the flow's canals, the masts over moving cells)
             if lp is None or lp.kind not in ("polygon", "line", "point"):
@@ -747,7 +776,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
                 continue
             events.append({"px": px_, "row": i, "frame": app[i], "t": times[i], "hl": bool(hl and hl[1](gdf[hl[0]].iloc[i])),
                            "period": pv[i], "colour": _rgb(ec[i]) if str(ec[i] or "").startswith("#") else None, "rank": rank_[i], "strength": strength_[i],
-                           "fresh": app[i] + round(RIPPLE_S * fps) < n, "r": max(limits.get("video_dot_radius_min_px"), mm_[i] * ppm / 2), **({"chart": charts_[i]} if charts_ else {})})
+                           **dict.fromkeys(("new", "fresh"), app[i] + round(RIPPLE_S * fps) < n), "r": max(limits.get("video_dot_radius_min_px"), mm_[i] * ppm / 2), **({"chart": charts_[i]} if charts_ else {})})
     else:
         tf, counter = None, None
     events.sort(key=lambda e: (e["frame"], e["hl"]))                    # highlighted events are drawn over the others of their frame
@@ -755,7 +784,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     colours = {"event": _rgb(layer_colour or t["emphasis"]), "hl": _rgb((t.get("status") or {}).get("danger") or t["emphasis"]), "edge": _rgb(t["background"]),
                "ink": _rgb(t["label"]), "halo": _rgb(t.get("label_halo") or t["background"])}
     date_text = date_formatter(kind, [e["t"] for e in events], date_format, plan)       # 5.20.0: a yearly series counts in years
-    names_top = names_layer(plan, base.size) if events else None                         # 5.20.0: the names stay over the dots
+    names_top = names_layer(plan, base.size) if events or rv_cfg else None                         # 5.20.0: the names stay over the dots
     # 5.24.0 (audit PAR-13): the overlay's words are set in the style pack's faces (the counter, the pieces and the moving layers' words
     # in the body face, the story line in the title's), Inter where the pack keeps it; they were Inter whatever the pack
     style_ = getattr(plan, "style", None)
@@ -773,6 +802,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     rv = None
     if rv_cfg:                                        # 3.4.0 (Antakya #3): the layer appears feature by feature, from an id raster
         import reveal as rvm
+        rv_cfg = {**as_keyed(plan, extra[rv_cfg["layer"]], rv_cfg.get("class_field")), **{k: v for k, v in rv_cfg.items() if v is not None and v != {}}}
         try:
             rv = rvm.Reveal(extra[rv_cfg["layer"]].gdf, rv_cfg, tl.get("clock"), lambda x_, y_: to_px(x_, y_, win, ppm), base.size, plan.tokens,
                             lambda ref: _token(plan.tokens, ref), dots=symbols.each_point(plan, extra[rv_cfg["layer"]]), ppm=ppm)
@@ -901,7 +931,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         if (clear[1].get("map_window") or {}).get("extent") == win.get("extent") and clear[1]["map_window"].get("rect_mm") == win.get("rect_mm"):
             base, report = clear[0], clear[1]
             plan._base_svg = clear[2]._base_svg
-            names_top = names_layer(plan, base.size) if events else None
+            names_top = names_layer(plan, base.size) if events or rv_cfg else None
             if mo and mo.get("top") is not None:
                 import motion
                 mo["top"] = motion.top_layer(plan._base_svg, getattr(plan, "_base_dpi", 108), base.size, tl.get("top_layers") or ())
@@ -931,7 +961,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         b0 = base_at(tk)
         b = pieces.draw(b0, tk) if pieces else b0
         if rv is not None:
-            b = rv.draw(b, tk)
+            b = named_over(rv.draw(b, tk), b, names_top)
         if mo:
             b = _motion_frame(mo_small if (mo_small is not None and tlm.legend_mix(tl, tk) >= 0.5) else mo, b, tk, plan.tokens, face_b)
         fields = None

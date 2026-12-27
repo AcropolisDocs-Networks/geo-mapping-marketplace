@@ -100,6 +100,10 @@ def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
             return None
     if reg is not None and is_bare_box(plan) and cfg["mask"] == "auto":
         reg = None                                    # 5.5.0: a region given as a bare bbox is a frame, not a study area: no lift, no box
+    if reg is not None and getattr(reg, "round", False) and cfg["mask"] == "auto":
+        reg = None                                    # a reach round a city is where the frame stands: three cities each lay in a raised disc
+        if not cfg["area"] and not any(l.role in FOCUS_ROLES for l in _subject_layers(plan, cfg)):
+            return None
     if reg is not None and str(getattr(reg, "name", "") or "") == "World":
         reg = None                                    # 5.22.0 (run day 4, item 12): the world is the whole frame, not a study area to lift
     if reg is not None and not cfg["area"] and cfg["mask"] in ("auto", True) and _subject_layers(plan, cfg):

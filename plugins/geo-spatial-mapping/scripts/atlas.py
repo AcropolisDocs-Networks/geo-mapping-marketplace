@@ -735,6 +735,9 @@ def _abs_paths(spec: dict, base: Path) -> None:
             j["table"] = str((base / j["table"]).resolve())
         elif isinstance(j.get("table"), dict) and j["table"].get("path") and not Path(j["table"]["path"]).is_absolute():
             j["table"] = dict(j["table"], path=str((base / j["table"]["path"]).resolve()))      # 5.25.12: {path, derive}
+    reg = spec.get("region")
+    if isinstance(reg, dict) and reg.get("file") and not Path(str(reg["file"])).is_absolute():
+        reg["file"] = str((base / str(reg["file"])).resolve())
     for k in ("logo", "image"):
         el = (spec.get("elements") or {}).get(k)
         if isinstance(el, dict) and el.get("path") and not Path(el["path"]).is_absolute():

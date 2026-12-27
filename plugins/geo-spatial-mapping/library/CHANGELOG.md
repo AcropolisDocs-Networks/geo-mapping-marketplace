@@ -2,6 +2,12 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-27
+
+- `ref.boundary.world.division.overture` rev 5: Says that London's macrohoods leave out the City of London.
+- `ref.public-service.uk.transit.tfl` rev 3: Request gtfs: the rail timetable as a GTFS file (tfl_feed.py), read in full from a computer on 2026-12-27 (20 lines, 509 stations).
+- `ref.public-service.world.street-imagery.mapillary` rev 7: captured_at (milliseconds since 1970 in the answer) is kept as a date and time, so a filter by year or month reads it. The licence is written by its name, CC-BY-SA-4.0 (terms read 2026-11-08).
+
 ## 2026-12-26
 
 - `ref.context.us.watershed.wbd` rev 2: Read for windows up to 14 degrees wide, every state of the lower 48: WBDHU8 over Texas (13.1 degrees) was refused as too wide, so rivers were offered for watersheds.

@@ -396,6 +396,18 @@ def search_aws(http, root: dict, query: str, bbox=None, limit: int = 10, **_) ->
 
 
 # ---------------------------------------------------------------------------------------------------------------- OpenDataSoft, one Socrata domain
+def _ods_find(d: dict, root: dict, q: list[str]) -> dict:
+    cs = _cs()
+    base, did = root["url"].rstrip("/"), d.get("dataset_id")
+    meta = ((d.get("metas") or {}).get("default") or {})
+    geo = "geo" in (d.get("features") or [])
+    return cs.result(source=root.get("name") or "opendatasoft", id=did, title=meta.get("title"), publisher=meta.get("publisher"), formats=["GeoJSON", "Shapefile", "CSV"] if geo else ["CSV"],
+                     access_url=f"{base}/explore/dataset/{did}/", service_url=None, license=meta.get("license"), updated=_day(meta.get("modified")), bbox=None,
+                     score=cs._score_words(q, meta.get("title"), meta.get("description"), " ".join(meta.get("keyword") or [])),
+                     description=_html(meta.get("description")), geodata=geo, platform="opendatasoft",
+                     downloads=[{"format": "GeoJSON", "url": f"{base}/api/explore/v2.1/catalog/datasets/{did}/exports/geojson", "name": "the whole dataset"}] if geo else [])
+
+
 def search_opendatasoft(http, root: dict, query: str, bbox=None, limit: int = 10, **_) -> list[dict]:
     cs = _cs()
     base = root["url"].rstrip("/")
@@ -404,16 +416,7 @@ def search_opendatasoft(http, root: dict, query: str, bbox=None, limit: int = 10
         params["where"] = 'search("' + query.replace('"', " ") + '")'
     doc = _get_json(http, base + "/api/explore/v2.1/catalog/datasets", params)
     q = cs.words(query if query != "*" else "")
-    out = []
-    for d in doc.get("results") or []:
-        meta = ((d.get("metas") or {}).get("default") or {})
-        did = d.get("dataset_id")
-        geo = "geo" in (d.get("features") or [])
-        out.append(cs.result(source=root.get("name") or "opendatasoft", id=did, title=meta.get("title"), publisher=meta.get("publisher"), formats=["GeoJSON", "Shapefile", "CSV"] if geo else ["CSV"],
-                             access_url=f"{base}/explore/dataset/{did}/", service_url=None, license=meta.get("license"), updated=_day(meta.get("modified")), bbox=None,
-                             score=cs._score_words(q, meta.get("title"), meta.get("description"), " ".join(meta.get("keyword") or [])),
-                             description=_html(meta.get("description")), geodata=geo, platform="opendatasoft",
-                             downloads=[{"format": "GeoJSON", "url": f"{base}/api/explore/v2.1/catalog/datasets/{did}/exports/geojson", "name": "the whole dataset"}] if geo else []))
+    out = [_ods_find(d, root, q) for d in doc.get("results") or []]
     out.sort(key=lambda r: (-r["score"], not r.get("geodata", True)))      # as relevant, a dataset with a map format comes first
     return out[:limit]
 
@@ -429,6 +432,47 @@ def search_socrata_domain(http, root: dict, query: str, bbox=None, limit: int = 
     for r in rows:
         r["source"] = root.get("name") or "socrata"
     return rows
+
+
+DATASET_PAGES = (("opendatasoft", re.compile(r"/(?:explore|map|catalog)/(?:dataset|datasets)/([\w@.-]+)")),
+                 ("opendatasoft", re.compile(r"/api/explore/v2\.\d/catalog/datasets/([\w@.-]+)")),
+                 ("socrata", re.compile(r"/(?:d|resource|api/views|[^/]+/[^/]+)/([a-z0-9]{4}-[a-z0-9]{4})(?:[/.?#]|$)")),
+                 ("ckan", re.compile(r"/dataset/([\w.-]+)")))
+
+
+def dataset_at(url: str, http) -> dict:
+    """The dataset a page of a portal shows, as the find record a search gives: an Opendatasoft, Socrata or CKAN page address says its platform
+    and its dataset, and one request to that host reads its title, publisher, terms and files. No portal has to be added first."""
+    cs = _cs()
+    full = url.strip() if "://" in url else "https://" + url.strip()
+    origin, host = _origin(full)
+    path = urllib.parse.urlsplit(full).path
+    hit = next(((p, m.group(1), path[:m.start()]) for p, rx in DATASET_PAGES for m in [rx.search(path)] if m), None)
+    if hit is None:
+        raise CatalogError(f"{full[:120]} is not a dataset's page on an Opendatasoft (/explore/dataset/NAME), Socrata (/d/xxxx-xxxx) or CKAN (/dataset/NAME) portal")
+    platform, did, before = hit
+    root = {"name": host, "url": origin, "site": origin + before, "title": host}
+    try:
+        if platform == "opendatasoft":
+            row = _ods_find(_get_json(http, f"{origin}/api/explore/v2.1/catalog/datasets/{did}"), root, [])
+        elif platform == "ckan":
+            doc = _get_json(http, f"{origin}{before}/api/3/action/package_show", {"id": did})
+            row = next(iter(normalise_ckan({"result": {"results": [doc.get("result") or {}]}}, root, "", 1)), None)
+        else:
+            v = _get_json(http, f"{origin}/api/views/{did}.json")
+            geo = any(str(c.get("dataTypeName")) in ("point", "multipoint", "line", "multiline", "polygon", "multipolygon", "location") for c in v.get("columns") or [])
+            row = cs.result(source="socrata", id=f"{host}/{did}", title=v.get("name"), publisher=v.get("attribution"), formats=["GeoJSON", "CSV"] if geo else ["CSV"],
+                            access_url=f"{origin}/d/{did}", service_url=None, license=(v.get("license") or {}).get("name"),
+                            updated=dt.date.fromtimestamp(v["rowsUpdatedAt"]).isoformat() if v.get("rowsUpdatedAt") else None, bbox=None, score=1.0,
+                            description=_html(v.get("description")), geodata=geo, platform="socrata-domain",
+                            downloads=[{"format": "GeoJSON", "url": f"{origin}/resource/{did}.geojson", "name": "the whole dataset"}] if geo else [])
+    except CatalogError:
+        raise
+    except Exception as ex:  # noqa: BLE001 - whatever stopped the one request is what the person needs to know
+        raise CatalogError(f"{host} did not answer for the dataset {did}: {str(ex)[:200]}") from None
+    if not row or not row.get("title"):
+        raise CatalogError(f"{host} has no dataset {did}")
+    return {**row, "catalog": host, "scope": "page"}
 
 
 SEARCHERS = {"ckan": search_ckan, "europa": search_europa, "hub-search": search_hub_site, "arcgis-online": search_agol, "aws-registry": search_aws,

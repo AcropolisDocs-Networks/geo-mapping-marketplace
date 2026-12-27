@@ -155,6 +155,7 @@ class Region:
     members: list = field(default_factory=list)
     findings: list = field(default_factory=list)            # MAP-REG-004 when a region fell back to a coarser outline
     place: dict | None = None                               # what the resolver named: its kind, country, first-level area and the name to write
+    round: bool = False                                     # a reach round a point, not a place's own outline: it frames, and nothing draws it
     _framed: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -272,7 +273,7 @@ def admin_shape(code: str, base: Path | None = None):
     if len(hit):
         c = _basemap(COUNTRIES)
         nm = c[c["ISO_A2_EH"] == code]
-        return hit.geometry.union_all(), "Natural Earth 1:10m admin-1, as one country (bundled)", (str(nm["NAME"].iloc[0]) if len(nm) else code)
+        return _without_gaps(hit.geometry.union_all(), hit["iso_3166_2"].tolist()), "Natural Earth 1:10m admin-1, as one country (bundled)", (str(nm["NAME"].iloc[0]) if len(nm) else code)
     far = far_land(code)
     if len(far):
         import country_profile
@@ -516,6 +517,11 @@ def _area_at(pt, cc: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the shape of a place of each kind
+def _km2(g) -> float:
+    import geopandas as gpd
+    return float(gk.measure(gpd.GeoSeries([g], crs="EPSG:4326"), "EPSG:6933").area.iloc[0]) / 1e6
+
+
 def city_outline(lon: float, lat: float, named_area: bool) -> tuple | None:
     """(the Natural Earth urban area round a city, whether it is a metropolitan area), cut to a reach that grows with the city: an urban area can
     run along a whole coast. None for a city with none, or under a million people unless an area is named after it (then the city is what is
@@ -632,6 +638,7 @@ class Shaped:
     definition: str
     members: list = field(default_factory=list)
     grow_km: float | None = None
+    cut_round: bool = False                                 # its edge is partly a circle round the city, not its limits
 
 
 def _members_of(r: dict, base: Path | None, fetch_admin2=None) -> tuple:
@@ -651,7 +658,22 @@ def _members_of(r: dict, base: Path | None, fetch_admin2=None) -> tuple:
             members.append(str(m))
         geoms.append(g)
         sources.append(s_)
-    return unary_union(geoms), sources, members
+    return _without_gaps(unary_union(geoms), r["members"]), sources, members
+
+
+def _without_gaps(geom, members: list):
+    """Areas put together without the gaps between their own outlines: a hole that no other first-level area fills is one. The boroughs of London,
+    generalized one by one, leave holes as large as Islington between them, and what lies there was not in London."""
+    import shapely
+    parts = [p for p in shapely.get_parts(geom) if p.geom_type == "Polygon"]
+    holes = [shapely.Polygon(h) for p in parts for h in p.interiors]
+    if not holes:
+        return geom
+    a1 = _basemap(ADMIN1)
+    others = a1[~a1["iso_3166_2"].isin([str(m) for m in members])]
+    near = others.geometry.to_numpy()
+    gaps = [h for h in holes if shapely.area(shapely.intersection(near[shapely.intersects(near, h)], h)).sum() < h.area / 2]
+    return shapely.union_all([geom, *gaps]) if gaps else geom
 
 
 def shape_of(ans: dict, base: Path | None = None, *, fetch_admin2=None, point: bool = False) -> Shaped:
@@ -699,13 +721,21 @@ def shape_of(ans: dict, base: Path | None = None, *, fetch_admin2=None, point: b
     if g is not None:
         return Shaped(g, "US Census Bureau, cartographic boundary places (1:500,000)", name, f"the town of {name} ({ans['a1']}, US Census place outline)", [name])
     area = next((x for x in ans.get("also") or [] if x["kind"] == "admin1" and x["cc"] == ans["cc"]), None)
+    if area is not None and not point and kind == "city":
+        try:
+            g, asrc, _nm = admin_shape(area["code"], base)
+        except RegionError:                                     # its boundary file cannot be read here (Nairobi with no network): the city as it was
+            g = None
+        if g is not None and _km2(g) <= limits.get("city_own_area_max") and g.buffer(0.05).contains(at):
+            # Paris, Berlin, Vienna and Prague are their own first-level areas: the city's limits are that area's
+            return Shaped(g, asrc, name, f"the city of {name}, which is its own first-level area ({area['code']})", [area["code"]])
     urban = None if point or own is not None or kind != "city" else city_outline(ans["lon"], ans["lat"], area is not None)
     if urban is not None and urban[1]:
         return Shaped(urban[0], "Natural Earth populated places and urban areas", f"Greater {name}",
-                      f"Greater {name} ({ans['cc']}, the Natural Earth urban area round the city; buffer_km frames the city's point instead)", [f"Greater {name}"])
+                      f"Greater {name} ({ans['cc']}, the Natural Earth urban area round the city; buffer_km frames the city's point instead)", [f"Greater {name}"], cut_round=True)
     if urban is not None:
         return Shaped(urban[0], "Natural Earth populated places and urban areas", name,
-                      f"the city of {name} ({ans['cc']}, Natural Earth urban area); the area of that name is admin: {area['code']}", [name])
+                      f"the city of {name} ({ans['cc']}, Natural Earth urban area); the area of that name is admin: {area['code']}", [name], cut_round=True)
     return Shaped(at, src, name, f"the {'district' if kind == 'district' else 'town'} of {ans['label']}", [name], float(ans["reach_km"]))
 
 
@@ -781,10 +811,12 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None, around: str =
         many = _several(str(block["place"]), base, around)
         if many:
             block = {**{k: v for k, v in block.items() if k != "place"}, "admin": many}
+    rough = False
     if "place" in block:
         sh, who = place_shape(str(block["place"]), base, around=around, fetch_admin2=fetch_admin2, point=bool(block.get("buffer_km")))
         if sh.grow_km and not block.get("buffer_km"):
             block = {**block, "buffer_km": sh.grow_km}
+        rough = sh.cut_round or bool(sh.grow_km) or (sh.geometry.geom_type == "Point")
         geoms, sources, members, name, definition = [sh.geometry], [sh.source], list(sh.members), sh.name, sh.definition
         notes.append(f"region '{name}': {definition}" + (f", framed {float(block['buffer_km']):g} km around it" if sh.grow_km else ""))
     if "admin" in block:
@@ -842,7 +874,7 @@ def resolve(block, base: Path | None = None, *, fetch_admin2=None, around: str =
     if not geom.is_valid:
         geom = geom.buffer(0)
     reg = Region(geometry=geom, name=str(block.get("name") or name), definition=str(definition), sources=list(dict.fromkeys(sources)),
-                 notes=notes, members=members, place=who)
+                 notes=notes, members=members, place=who, round=rough and len(geoms) == 1)
     _partitions(reg)
     for sev, why in dict.fromkeys(fell_back()):                 # never a silent coarse outline
         reg.findings.append({"id": "MAP-REG-004", "severity": "WARN" if sev == "WARN" else "INFO", "message": f"region {reg.name}: {why}, so its outline comes from the bundled "

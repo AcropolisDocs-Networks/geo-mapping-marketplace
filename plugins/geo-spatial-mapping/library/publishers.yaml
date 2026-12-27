@@ -164,6 +164,9 @@ publishers:
     short: ISED Canada
     match: ["Innovation, Science and Economic Development Canada", "Innovation, Science and Economic Development", "ISED"]
     products: none
+  - name: Canadian Radio-television and Telecommunications Commission
+    short: CRTC
+    match: ["Canadian Radio-television and Telecommunications Commission", "CRTC"]
   - name: Natural Resources Canada
     match: ["Natural Resources Canada", "NRCan", "MRDEM"]
     products: none

@@ -65,7 +65,7 @@ SAID: contextvars.ContextVar[str] = contextvars.ContextVar("said", default="")  
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id
-    return str(lg.get("title") or layer.get("title") or layer.get("name") or short_ref_title(layer) or _id_words(layer["id"]))
+    return str(lg.get("title") or (layer.get("role") == "proportional" and lg.get("label")) or layer.get("title") or layer.get("name") or short_ref_title(layer) or _id_words(layer["id"]))
 
 
 def short_ref_title(layer: dict) -> str | None:
@@ -173,14 +173,14 @@ def _ladder(e_lo: int, e_hi: int, mult=(1.0, 2.0, 5.0)) -> list[float]:
 def nice_key_values(lo: float, hi: float, n: int = 3) -> list[float]:
     """Round values for a proportional-symbol key, on the 1-2-5 ladder: the largest round number at or below the data's maximum (2.5 or 7.5
     only when that is the only way to stay within half of it), then round values near a half and a tenth of it that sit within the data's
-    range. The key reads 10 / 50 / 100 rather than 5 / 25 / 126."""
+    range. The key reads 10 / 50 / 100 rather than 5 / 25 / 126, and 1.5 million, not 1 million, under a largest of 1.86 million."""
     if not (hi > 0) or lo >= hi:                           # one value (or none): the key is that value, not a round number below it
         return [hi]
     e = math.floor(math.log10(hi))
     base = _ladder(e - 4, e + 1)
     top = max(c for c in base if c <= hi * (1 + 1e-9))
-    if top < 0.5 * hi:
-        top = max(c for c in _ladder(e - 4, e + 1, (1.0, 2.0, 2.5, 5.0, 7.5)) if c <= hi * (1 + 1e-9))
+    if top < _limits.get("size_key_top_share_min") * hi:
+        top = max(c for c in _ladder(e - 4, e + 1, (1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.5)) if c <= hi * (1 + 1e-9))
     out = [top]
     for ratio in (0.5, 0.1, 0.25):
         v = min(base, key=lambda c: abs(math.log(c / (top * ratio))))

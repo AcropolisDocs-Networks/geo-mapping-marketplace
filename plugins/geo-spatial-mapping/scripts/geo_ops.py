@@ -364,17 +364,22 @@ def op_centroid(gdf, p: dict, ctx: Ctx) -> OpResult:
     return OpResult(out, [note], [], _prov("representative_point" if inside else "centroid", p, len(gdf), len(out), crs))
 
 
+def _union_of(other, crs, name, op: str):
+    """The polygons of another layer as one shape in this CRS."""
+    import shapely
+    fam = _families(other)
+    if fam - {"Polygon"}:
+        raise OpsError(f"{op} needs a polygon layer; '{name}' holds {', '.join(sorted(fam))}")
+    return shapely.union_all(gk.measure(other, crs).geometry.values)
+
+
 def op_clip(gdf, p: dict, ctx: Ctx) -> OpResult:
     """clip {layer}: cut the layer to the polygons of another layer"""
     import geopandas as gpd
     import shapely
     _require_crs(gdf, "clip")
     other = ctx.other(p.get("layer"), "clip")
-    fam = _families(other)
-    if fam - {"Polygon"}:
-        raise OpsError(f"clip needs a polygon layer; '{p.get('layer')}' holds {', '.join(sorted(fam))}")
-    o = gk.measure(other, gdf.crs)
-    mask = shapely.union_all(o.geometry.values)
+    mask = _union_of(other, gdf.crs, p.get("layer"), "clip")
     n = len(gdf)
     out = gpd.clip(gdf, mask, keep_geom_type=True)
     out = out[~out.geometry.is_empty & ~out.geometry.isna()]
@@ -1075,7 +1080,7 @@ def _areal_interpolate(gdf, other, val: str, mode: str, crs: str):
 
 
 def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """population_covered {layer, value, mode: area_weighted|centroid, field}: areal interpolation of a zone layer's value into each feature"""
+    """population_covered {layer, value, mode: area_weighted|centroid, field, within}: areal interpolation of a zone layer's value into each feature"""
     _require_crs(gdf, "population_covered")
     name = p.get("layer")
     other = ctx.other(name, "population_covered")
@@ -1090,7 +1095,12 @@ def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
     fld = p.get("field") or f"{val}_covered"
     findings = ops_lint.lint_value_is_rate(val, other[val].values)
     crs, why = measure_crs(gdf, "area", [other], ctx=ctx)
-    mask_what = None
+    whole, mask_what = gdf, None
+    if p.get("within"):
+        # the Londoners within 30 minutes of a station: its reach ends in Kent and the count at the city's edge; three steps by hand did it
+        area = _union_of(ctx.other(p["within"], "population_covered"), gdf.crs, p["within"], "population_covered")
+        gdf = gdf.copy()
+        gdf[gdf.geometry.name] = gdf.geometry.intersection(area).values
     if mode == "dasymetric":
         # 5.23.0 (map-types spec T7): people inside a footprint counted where they live, not spread evenly over each zone
         import dasymetric as dm
@@ -1099,7 +1109,7 @@ def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
         series, mask_what = dm.covered(gdf, other, val, p, ctx, sys.modules[__name__], crs)
     else:
         series = _areal_interpolate(gdf, other, val, mode, crs)
-    out = gdf.copy()
+    out = whole.copy()
     out[fld] = series.values
     import pandas as pd
     total = float(pd.to_numeric(other[val], errors="coerce").fillna(0).sum())
@@ -1112,6 +1122,8 @@ def op_population_covered(gdf, p: dict, ctx: Ctx) -> OpResult:
                 f"each feature by the share of those inhabited parts inside it (computed in {crs}, {why}).")
     else:
         note = f"`{fld}`: `{val}` of each zone of '{name}' counted wholly in the feature that holds the zone's centre (centroid method, computed in {crs})."
+    if p.get("within"):
+        note += f" Only the part of each feature inside '{p['within']}' is counted; its shape is kept whole."
     note += f" The features together hold {_fmt(covered)} of the {_fmt(total)} in the zone layer."
     return OpResult(out, [note], findings, _prov("population_covered", p, len(gdf), len(out), crs, other_layer=name, other_rows=len(other), field=fld, value=val,
                                                  mode=mode, source_total=total, covered_total=covered, **({"mask": mask_what} if mask_what else {})))

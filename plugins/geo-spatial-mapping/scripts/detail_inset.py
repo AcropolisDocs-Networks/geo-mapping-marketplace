@@ -23,6 +23,8 @@ import re
 
 import geom as gk
 import layout as lo
+import limits
+import schematic
 import textmeasure as tm
 
 WIDTH_MM = 70.0
@@ -36,6 +38,12 @@ TILE_DROP = ("gm-title", "gm-legend", "gm-inset", "gm-logo", "gm-north", "gm-foo
 
 class DetailError(ValueError):
     pass
+
+
+def adds_little(closer: float, spec: dict) -> bool:
+    """Whether a detail that shows its place `closer` times as large as the map does is hardly a closer look. The true geography beside a
+    schematic is another picture of the same place, not a larger one."""
+    return closer < limits.get("detail_enlarges_min") and not schematic.is_schematic(spec)
 
 
 def window(plan, cfg: dict) -> tuple:
@@ -137,7 +145,7 @@ def sub_spec(plan, cfg: dict, legend_w: float | None = None):
             els.pop(k, None)
         els.update(marks_here((base.get("elements") or {}).get("marks"), wgs))
         # 5.29.0 (first pass 55-58, 23-22): in the corner of the inset with the least data under it, unless the map says where
-        els["scale_bar"] = {"position": "auto", **(els.get("scale_bar") or {}), "on": True}
+        els["scale_bar"] = {"position": "auto", "clear": True, **(els.get("scale_bar") or {}), "on": True}
         sp.pop("story", None)
         ttl = str(cfg.get("title") or "").strip()
         if ttl:                                             # ...and the names keep off the inset's title

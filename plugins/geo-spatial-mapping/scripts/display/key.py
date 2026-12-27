@@ -554,7 +554,7 @@ def of(l) -> dict:
 
 
 def below_zero(l) -> str | None:
-    """What a class that runs over zero holds: growth of -13 to 49 put shrinking countries with growing ones, and nothing said so."""
+    """What a class that runs over zero, or starts at it, holds: growth of -13 to 49 put shrinking countries with growing ones, and nothing said so."""
     c = (getattr(l, "spec", None) or {}).get("classification") or {}
     e, at = getattr(l.cls, "edges", None) or [], getattr(l.cls, "assigned", None)
     if l.cls.kind != "numeric" or at is None or c.get("denominator") or c.get("normalize") or l.gdf is None or l.value_field not in l.gdf.columns or len(at) != len(l.gdf):
@@ -565,6 +565,9 @@ def below_zero(l) -> str | None:
         n = int((held < 0).sum())
         if e[i] < 0 < e[i + 1] and 0 < n < len(held):
             return f"{l.cls.labels[i]}: {n} of {len(held)} below zero"
+        none = int((held == 0).sum())                       # "0 to 1" over most of a country did not say whether a division has none at all
+        if e[i] == 0 and l.kind == "polygon" and limits.get("zeros_noted_share_min") <= none / max(len(held), 1) < 1:
+            return f"{l.cls.labels[i]}: {none} of {len(held)} are zero"
     return None
 
 

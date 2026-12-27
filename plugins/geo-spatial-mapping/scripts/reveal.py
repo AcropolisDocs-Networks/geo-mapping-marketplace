@@ -94,7 +94,7 @@ class Reveal:
                                   dtype=np.float32)
         self.flash_s = float(cfg.get("flash_s", 0.6))
         self.glow = bool(cfg.get("glow", True)) and self.flash_s > 0
-        self.opacity = float(cfg.get("opacity", 1.0))
+        self.opacity = 1.0 if cfg.get("opacity") is None else float(cfg["opacity"])
         self.ss = int(cfg.get("supersample", 3))
         W, H = size
         self.size = (W, H)
@@ -176,6 +176,10 @@ class Reveal:
         if self.points is not None:
             return self._dots(base, t)
         lut = self.table(t)
+        flashing = self.glow and bool(((self.born <= t) & (t - self.born < self.flash_s) & (t < self.died)).any())
+        last = getattr(self, "_last", None)
+        if last is not None and last[0] is base and not flashing and np.array_equal(last[1], lut):
+            return last[2].copy()                                 # nothing came or went since the last frame
         px = lut[self.ids]                                        # (H*ss, W*ss, 4)
         H, W = self.size[1], self.size[0]
         ss = self.ss
@@ -197,4 +201,6 @@ class Reveal:
                 layer.putalpha(glow)
                 im.alpha_composite(layer)
         im.alpha_composite(Image.fromarray(over, "RGBA"))
-        return im.convert("RGB")
+        out = im.convert("RGB")
+        self._last = None if flashing else (base, lut, out)
+        return out.copy()

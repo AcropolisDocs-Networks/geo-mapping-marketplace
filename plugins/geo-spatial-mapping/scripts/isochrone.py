@@ -871,7 +871,7 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
     report["provenance"] = layer_provenance(provider, own, mode, report["retrieved_at"][:10],
                                             {**(extra or {}), **({"feed_publisher_name": feed_pub} if feed_pub else {})})
     # 5.11.0 (B3, eval HON-4): how the bands were made, said once in the small print below the map
-    report["provenance"]["ops"] = [{"op": "isochrone", "method_note": method_note(provider, mode, minutes)}]
+    report["provenance"]["ops"] = [{"op": "isochrone", "method_note": method_note(provider, mode, minutes, feed_pub if provider == "gtfs" else None)}]
     if provider == "gtfs" and gtfs_path:
         # 5.25.13 (run 20, issue 58-23): a feed fetched through a library entry (opentransportdata) left its bands under "see the feed", so
         # adding them to the job warned MAP-SRC-015 fourteen times; the entry the feed came from goes with the bands, its licence with it
@@ -882,6 +882,11 @@ def run(origins: list[dict], mode: str, minutes, provider: str = "valhalla", *, 
             report["provenance"]["derived_from"] = ent["entry"]
             if ent.get("attribution"):
                 report["provenance"]["feed_attribution"] = ent["attribution"]
+            import licences
+            import ref_library as rl
+            states = licences.entry_terms(next((e for e in rl.all_entries("all") if e.get("id") == ent["entry"]), None)).get("license")
+            if states and states != "unknown":
+                report["provenance"]["license"] = states
     return gdf, report
 
 
@@ -1030,11 +1035,12 @@ def run_batched(origins: list[dict], mode: str, minutes, provider: str, out: Pat
     return gdf, report
 
 
-def method_note(provider: str, mode: str, minutes) -> str:
+def method_note(provider: str, mode: str, minutes, operator: str | None = None) -> str:
     what = MODE_WORDS.get(str(mode).lower(), "travel times").capitalize()
     mins = ", ".join(str(m) for m in minutes)
     if provider == "gtfs":
-        return (f"{what} modelled from the published timetable, with walking at {WALK_MPS * 3.6:.1f} km/h as straight lines x {DETOUR}; "
+        only = f"; only the services in the timetable of {operator}" if operator else ""      # a district another company serves looks far
+        return (f"{what} modelled from the published timetable{only}, with walking at {WALK_MPS * 3.6:.1f} km/h as straight lines x {DETOUR}; "
                 f"bands at {mins} min; modelled, not timed")
     return f"{what} modelled along OpenStreetMap streets by the routing service; bands at {mins} min; modelled, not timed"
 

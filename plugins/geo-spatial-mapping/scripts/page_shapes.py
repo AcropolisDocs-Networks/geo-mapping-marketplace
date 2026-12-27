@@ -5,7 +5,7 @@
     largest_first(g)               an area of several parts with its largest part first
 
 A page is zoomed far past the view it opens on, so a layer is lightened only as far as its share of the page asks: the step starts at a small part
-of a pixel of the opening view and doubles until the layer fits, at most to one pixel.
+of a pixel of the opening view and doubles until the layer fits, at most to one pixel. The islets too small for the step go first.
 """
 from __future__ import annotations
 
@@ -48,6 +48,25 @@ def sound(geoms: np.ndarray, kind: str) -> np.ndarray:
         geoms = geoms.copy()
         geoms[bad] = of_kind(shapely.make_valid(geoms[bad]), kind)
     return geoms
+
+
+def without_specks(geoms: np.ndarray, step: float) -> np.ndarray:
+    """Areas without the islets a step of this size would leave as triangles; each keeps its largest part. A coast of ten thousand skerries spent
+    the page's room on four corners each, and the mainland was thinned to a six-sided shape to pay for them."""
+    parts, row = shapely.get_parts(geoms, return_index=True)
+    if len(parts) == len(geoms):
+        return geoms
+    size = shapely.area(parts)
+    largest = np.zeros(len(geoms))
+    np.maximum.at(largest, row, size)
+    keep = (size >= (2 * step) ** 2) | (size >= largest[row])
+    out = geoms.copy()
+    starts = np.searchsorted(row, np.arange(len(geoms) + 1))           # get_parts answers in the order of the shapes
+    for i in np.unique(row[~keep]):
+        a, b = starts[i], starts[i + 1]
+        left = parts[a:b][keep[a:b]]
+        out[i] = left[0] if len(left) == 1 else shapely.multipolygons(left)
+    return out
 
 
 def lighter(geoms: np.ndarray, kind: str, step: float) -> np.ndarray:
@@ -115,7 +134,7 @@ def carried(l, geoms: list, view: tuple) -> tuple[list, dict]:
     flat = sound(of_kind(flat, l.kind), l.kind)
     step, out = coarsest / limits.get("page_step_finer"), flat
     while vertices(flat) and step <= coarsest:
-        out, did["step"] = lighter(flat, l.kind, step), step
+        out, did["step"] = lighter(without_specks(flat, step) if l.kind == "polygon" else flat, l.kind, step), step
         if vertices(out) <= most:
             break
         step *= 2

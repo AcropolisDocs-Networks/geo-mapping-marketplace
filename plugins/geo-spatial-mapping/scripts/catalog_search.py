@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lints"))
 import gmap_common as gc  # noqa: E402
+import limits  # noqa: E402
 
 
 class _Door:
@@ -566,6 +567,16 @@ def names_elsewhere(r: dict, land: tuple[str, str]) -> bool:
     return bool(own) and not any(c == cc and (not a1 or not a or a == a1) for c, a in own)
 
 
+_TOWN_OF = re.compile(r"\b(?:City|Town|Village|Borough|County|Municipality)(?: and County)? of ([A-Z][\w'.-]+(?: [A-Z][\w'.-]+){0,2})|\b([A-Z][\w'.-]+(?: [A-Z][\w'.-]+)?) (?:County|Township|City Council)\b")
+
+
+def another_towns(r: dict, names: list[str]) -> bool:
+    """Whether a find is published by a town or county that is not the map's: "City of La Mesa GIS", for a map of Paris.
+    Such a find comes last and is not left out: a town's own county publishes for it too."""
+    said = [a or b for a, b in _TOWN_OF.findall(f"{r.get('publisher') or ''} . {r.get('license') or ''}")]
+    return bool(names and said) and not any(n in s.lower() for s in said for n in names)
+
+
 def once(results: list[dict]) -> list[dict]:
     """Each service or page once, whichever catalogs list it: the first keeps its place and says who else has it."""
     out: dict = {}
@@ -602,16 +613,17 @@ def by_place(results: list[dict], bb, names: list[str], order: list[str], land: 
     keep, gone = [], {}
     for i, r in enumerate(results):
         if r.get("source") == "library":
-            keep.append((-1, 0, 0, i, r))
+            keep.append((-1, False, False, 0, 0, i, r))
             continue
         w = where_of(r, bb, names, land)
         if w == "elsewhere":
             gone[r.get("source")] = gone.get(r.get("source"), 0) + 1
             continue
         r = {**r, "where": w}
-        keep.append((WHERE_RANK[w], pos.get(r.get("source"), len(pos)), -float(r.get("score") or 0), i, r))
-    keep.sort(key=lambda t: t[:4])
-    return [t[4] for t in keep], gone
+        old = limits.get("find_stale_years_max") < dt.date.today().year - int(_year(r.get("updated")) or dt.date.today().year)      # a copy nobody has renewed for years comes after the kept ones
+        keep.append((WHERE_RANK[w], another_towns(r, names) if w == "unknown" else False, old, pos.get(r.get("source"), len(pos)), -float(r.get("score") or 0), i, r))
+    keep.sort(key=lambda t: t[:6])
+    return [t[6] for t in keep], gone
 
 
 def to_find_record(r: dict) -> dict:

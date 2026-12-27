@@ -656,8 +656,9 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
                 break
         if not offers:
             continue
-        _d, r, x0, cy, ex, ey, dist = min(offers, key=lambda o: o[0])
-        out.append('<g class="gm-leader-label">' + _leader(c.x + (ex - c.x) * (c.radius / max(dist, 1e-6)), c.y + (ey - c.y) * (c.radius / max(dist, 1e-6)),
+        _d, r, x0, cy, ex, ey, _dist = min(offers, key=lambda o: o[0])
+        near = min(1.0, c.radius / max(math.hypot(ex - c.x, ey - c.y), 1e-6))      # the leader starts on the symbol's own edge
+        out.append('<g class="gm-leader-label">' + _leader(c.x + (ex - c.x) * near, c.y + (ey - c.y) * near,
                                                            ex, ey, t["label"], t["label_halo"], 0.18)
                    + sd.text(x0, cy + h * 0.35, c.text, size_pt, color or t["label"], weight=weight, halo=t["label_halo"], halo_w=max(0.3, h * 0.22)) + "</g>")
         rects.append(r)
@@ -728,9 +729,9 @@ def _cross(a, b) -> bool:
     return (o(p1, p2, p3) * o(p1, p2, p4) < 0) and (o(p3, p4, p1) * o(p3, p4, p2) < 0)
 
 
-def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: int = 400):
+def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: int = 400, names: list[Rect] = ()):
     """The first column off the cluster that fits: right of it, then left, at STACK_OFFSETS_MM; its rows in the points' top-to-bottom order,
-    and swapped until no two leaders cross. -> [(candidate, label rect, text x, baseline, anchor, leader end)] or None."""
+    and swapped until no two leaders cross. A column whose leaders would run through a name already set (`names`) is no fit. -> [(candidate, label rect, text x, baseline, anchor, leader end)] or None."""
     h = size_pt * PT
     row = h * STACK_ROW
     pts = sorted(group, key=lambda c: c.y)
@@ -761,23 +762,35 @@ def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: i
                 if not _free(r, area, taken + [q[1] for q in rows], 0.3):
                     ok = False
                     break
+                if any(_through(((c.x, c.y), (xc, y)), q) for q in names):
+                    ok = False
+                    break
                 rows.append((c, r, x0, y + h * 0.35, "start", (xc, y)))
             if ok:
                 return rows
     return None
 
 
-def stack_labels(plan, cands, frame, taken: list[Rect], size_pt: float, min_size: int = STACK_MIN, weight: int = 400) -> tuple[str, list[Rect], list]:
+def stack_labels(plan, cands, frame, taken: list[Rect], size_pt: float, min_size: int = STACK_MIN, weight: int = 400, names: list[Rect] = (),
+                 single: bool = True) -> tuple[str, list[Rect], list]:
     """5.6.0 (Q-06): the labels a point layer could not place beside their symbols, where they crowd (Southampton, Dartmouth and Plymouth
     at ocean scale), set as a column off the cluster with a thin leader from each point to its name; leaders never cross. A cluster whose
-    column does not fit anywhere is left to the single leaders. -> (svg, the rects taken, the candidates placed)."""
+    column does not fit anywhere is tried again in two halves (a row of stations along a line has no side for one long column), then left to the
+    single leaders, or without those (`single`) set across a name rather than left out. -> (svg, the rects taken, the candidates placed)."""
     t = plan.tokens
     out, rects, done = [], [], []
-    for g in _clusters([c for c in cands if c.kind == "point"], STACK_CLUSTER_MM):
+    groups = _clusters([c for c in cands if c.kind == "point"], STACK_CLUSTER_MM)
+    while groups:
+        g = groups.pop(0)
         if len(g) < min_size:
             continue
-        rows = stack_column(g, size_pt, frame.rect, taken + rects, weight)
+        rows = stack_column(g, size_pt, frame.rect, taken + rects, weight, [*names, *rects])
+        if not rows and not single and len(g) // 2 < min_size:
+            rows = stack_column(g, size_pt, frame.rect, taken + rects, weight)
         if not rows:
+            wide = max(c.x for c in g) - min(c.x for c in g) >= max(c.y for c in g) - min(c.y for c in g)
+            g = sorted(g, key=lambda c: c.x if wide else c.y)
+            groups[:0] = [g[:len(g) // 2], g[len(g) // 2:]] if len(g) // 2 >= min_size else []
             continue
         parts = []
         for c, r, x0, base, _a, (ex, ey) in rows:

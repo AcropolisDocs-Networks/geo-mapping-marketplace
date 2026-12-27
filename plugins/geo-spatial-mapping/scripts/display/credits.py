@@ -37,6 +37,7 @@ from . import parties as P
 
 KINDS = ("data", "table", "basemap", "detail", "relief", "context", "names", "live")
 _ORDER = {k: i for i, k in enumerate(KINDS)}
+_ENTRY_ID = re.compile(r"\bref(?:\.[a-z0-9_-]+){2,}")
 _SCALE = re.compile(r",?\s*\b1?\d{1,3}\s?m\b.*$|,?\s*\b1:[\d,]+.*$", re.I)       # "Roads, 10m" and "1:500,000" are not products
 _FILE_NAME = re.compile(r"\.(pmtiles|mbtiles|gpkg|geojson|parquet|shp|zip|tiff?|csv|json|fgb)\b", re.I)
 _DERIVED = re.compile(r"^Derived (?:\([^)]*\) )?from ")
@@ -165,6 +166,7 @@ def plain(source) -> str:
     import provenance as pv
     s = pv.plain_source(pv.withheld(source) if source else "")
     s = _DERIVED.sub("", s)
+    s = _ENTRY_ID.sub(lambda m: str((_entry(m[0]).get("source") or {}).get("publisher") or m[0]), s)       # a library id is not a reader's word
     return re.sub(r"\s+", " ", s).strip().rstrip(".")
 
 
@@ -344,6 +346,7 @@ def record_claims(prov: dict, entry: dict | None, *, kind: str, layer: str = "",
                 next(x for x in out if x.name == P.by_key("osm")["name"]).via = piece
                 continue
             c = claim(ph, ph["name"], source="")
+            c.licence = None                               # the record's one licence is its own source's: this holder is known from the credit alone
         if not needs:
             c.courtesy = c.courtesy or piece
             continue
@@ -552,6 +555,16 @@ def past_wording(name: str, wording: str) -> str | None:
         return name
     rest = name[len(head):].strip(" .;,:-()")
     return None if _ONLY_A_KIND.fullmatch(rest) else rest
+
+
+_PRODUCT = re.compile(r"^((?:[A-Z][\w'\u2019-]*\s+){2,}?)((?:[a-z][\w-]*\s*)*)(?:\((\d[^()]*)\))?$")
+
+
+def past_product(text: str, wording: str) -> str:
+    """What a source's words add to a wording that names the same product: "Spectrum Management System site data extract (2026-12-01)" beside
+    "..., Spectrum Management System data" is "2026-12-01"."""
+    m = _PRODUCT.match(text)
+    return (m[3] or "") if m and m[1].strip().lower() in wording.lower() else text
 
 
 def _own_product(c: Claim, r: Row) -> str | None:

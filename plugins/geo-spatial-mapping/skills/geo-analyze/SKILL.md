@@ -65,7 +65,7 @@ MapSpec layer, so a map can carry its own analysis.
 | Where a packet could have gone between two traceroute hops | `light_budget --param 'a=[-74.0, 40.7]' --param 'b=[-0.1, 51.5]' --param rtt_a_ms=2 --param rtt_b_ms=90` → one ellipse in the two-point equidistant CRS of the hops (set `crs.display` to it); light in fibre at c/1.468, an outer bound (4.1.0) |
 | Size of each polygon, length of each line | `area --field area_km2 --units km2|mi2|m2|acres|ha`; `length --field len_mi --units mi` |
 | How many points in each polygon; their total | `count_in --other sites.gpkg [--field sites]`; `sum_in --other sites.gpkg --value tenants` |
-| Population or households inside each footprint | `population_covered --other tracts.gpkg --value households [--mode centroid] [--field hh]` |
+| Population or households inside each footprint | `population_covered --other tracts.gpkg --value households [--mode centroid] [--field hh]`; `--param within=city.gpkg` counts only the people of one area ("how many Londoners") and keeps the footprints whole |
 | Share of a market's population in each footprint | `coverage_share --other tracts.gpkg --value population` (0 to 1) |
 | Where footprints or sectors pile up | `overlap` (within the layer) or `overlap --other other_footprints.gpkg` → `overlap_count`, `overlap_area_km2` |
 | Density on a grid | `grid --size 500 --units m [--agg mean --value rsrp]`; hexagons with `grid --shape hex --size 500 --units m` |

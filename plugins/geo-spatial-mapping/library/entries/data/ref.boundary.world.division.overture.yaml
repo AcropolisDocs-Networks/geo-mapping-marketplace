@@ -1,6 +1,6 @@
 id: ref.boundary.world.division.overture
 type: boundary
-rev: 4
+rev: 5
 status: active
 title: Overture Maps divisions (administrative areas)
 summary: Countries, regions (states, provinces), counties, localities and the neighbourhoods inside a city, with names and hierarchy from the Overture divisions
@@ -51,7 +51,7 @@ use_when:
 avoid_when:
 - 'The map is of the United States, Canada or Mexico for a client: the national statistical agencies'' files carry the official codes.'
 - 'Legal boundaries are implied: divisions come from OpenStreetMap and other open sources.'
-- 'The county level of a city map: it is simplified (London''s boroughs have 7 to 29 points there and leave the river). Take the macrohood or neighborhood level.'
+- 'The county level of a city map: it is simplified (London''s boroughs have 7 to 29 points there and leave the river). Take the macrohood or neighborhood level; London''s macrohoods are the 32 boroughs without the City of London, which is a hole in their union.'
 distinct_from:
 - id: ref.boundary.world.country.geoboundaries
   why: geoBoundaries cites an official source per country
@@ -133,6 +133,9 @@ maintenance:
   - rev: 4
     date: '2026-12-25'
     note: Serves a city map too, by the levels inside a city (macrohood, neighborhood), whose outlines are detailed; says that the county level is simplified, as an earlier map of London found.
+  - rev: 5
+    date: '2026-12-27'
+    note: Says that London's macrohoods leave out the City of London.
 attribution:
   corner: © Overture Maps Foundation
   links:

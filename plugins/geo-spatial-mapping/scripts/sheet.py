@@ -45,6 +45,7 @@ import credits  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geo_locale as gl  # noqa: E402
 import layout as lo  # noqa: E402
+import limits  # noqa: E402
 import legend_draw as ld  # noqa: E402
 from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
@@ -252,6 +253,12 @@ def panel_grid(area, cols: int, rows: int, n: int, *, gap: float, caption: bool,
         if best is None or pw * ph > best[3] * best[4]:
             best = (side, inner, band, pw, ph)
     side, inner, band, pw, ph = best
+    if side and n == cols * rows - 1:                      # three panels in a grid of four: the band takes the empty place, not a strip beside it
+        _i, _b, w_, h_ = cut(area, None)
+        tall, wide = h_ + cap >= limits.get("sheet_band_cell_min_mm"), w_ >= limits.get("sheet_band_cell_row_min_mm") and h_ + cap >= band_h
+        if w_ >= band_w and (tall or wide):                 # its parts under each other where the place is high, else side by side
+            side, inner, pw, ph = "right" if tall else "bottom", area, w_, h_
+            band = lo.Rect(area.x1 - w_, area.y1 - h_ - cap, area.x1, area.y1)
     rects, caps = [], []
     for k in range(n):
         c, r = k % cols, k // cols
@@ -352,12 +359,30 @@ def band_chart(bc: dict, width: float, t: dict, fonts: dict) -> tuple[str, float
     return "".join(out), base + lh + 1.0
 
 
+def _one_unit(plans, local, pad, reserve) -> None:
+    """The scale bars of panels side by side read in one unit: Paris in kilometres beside Boston in miles cannot be compared."""
+    bars = [_bar(p, lo.Frame.fit(local, p.extent, pad, reserve)) for p in plans]
+    metric = {str(b["unit"]) in ("km", "m") for b in bars if b}
+    if len(metric) > 1:
+        unit = "km"
+        for p in plans:
+            sb = p.spec.setdefault("elements", {}).setdefault("scale_bar", {})
+            if isinstance(sb, dict) and sb.get("units", "auto") == "auto":
+                sb["units"] = unit
+
+
 def has_bar(plan, frame) -> bool:
     """Whether a panel drawn in this frame gets a scale bar: a hemisphere in a small tile gets none, and a strip kept free for it left half the tile blank
     with the round map pushed to the top."""
+    cfg = (plan.spec.get("elements") or {}).get("scale_bar") or {}
+    return cfg.get("on", True) is not False and _bar(plan, frame) is not None
+
+
+def _bar(plan, frame) -> dict | None:
+    """The scale bar a panel gets in this frame, or None when the scale varies too much across it."""
     import scalebar
     cfg = (plan.spec.get("elements") or {}).get("scale_bar") or {}
-    return cfg.get("on", True) is not False and scalebar.scale_info(plan.crs, frame.visible, frame.rect.w, units=cfg.get("units", "auto"), true_at=cfg.get("true_at"))["bar"] is not None
+    return scalebar.scale_info(plan.crs, frame.visible, frame.rect.w, units=cfg.get("units", "auto"), true_at=cfg.get("true_at"))["bar"]
 
 
 def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False, panel_findings: bool = True) -> dict:
@@ -428,7 +453,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
             reserve = (0.0, 0.0, max(widths) + 2 * lo.CORNER_INSET_MM, 0.0)      # the largest panel legend's room, the same in every panel
     if (sh.get("scale_bar") == "each" or contact) and any(has_bar(plan, lo.Frame.fit(local, plan.extent, pad, reserve)) for plan in plans):
         # a scale bar on every panel: its strip kept free of data, the same in every panel
-        reserve = (reserve[0], reserve[1], reserve[2], reserve[3] + 2.6 * float(fonts.get("scale", 8)) * 0.3528 + 2 * lo.CORNER_INSET_MM)
+        reserve = (reserve[0], reserve[1], reserve[2], reserve[3] + scale_strip(fonts))
+        _one_unit(plans, local, pad, reserve)
     exts = [[float(v) for v in plan.extent] for plan in plans]
     union = [min(e[0] for e in exts), min(e[1] for e in exts), max(e[2] for e in exts), max(e[3] for e in exts)]
     frames = []
@@ -459,7 +485,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         if im_.get("on", "auto") == "auto":
             p0.spec["elements"] = {**els_, "inset_map": {**im_, "on": True}}
     # the panel that carries the sheet's one key is drawn last, so the key holds the classes of every panel and none that no panel draws
-    by_panel, said = {}, {}
+    by_panel, said, band_from = {}, {}, None
     one_key = sh.get("legend") in ("one", "shared") and grid.band is not None
     for k in ([*range(1, n), 0] if one_key else range(n)):
         plan, fr = plans[k], frames[k]
@@ -480,9 +506,13 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
             # panel) BLOCKed the whole sheet with MAP-SPEC-005; the scale bar is left off that panel, and the sheet says so
             if "scale" not in str(ex) or "scale_bar" in keep_on:
                 raise
-            r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on + ["scale_bar"])
+            keep_on = [*keep_on, "scale_bar"]
+            r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=keep_on)
             said[k] = [finding("MAP-PNL-008", "WARN", f"panel {k + 1} has no room for its scale bar, so it is left off that panel ({str(ex)[:120]}); "
                                                       "shared.scale_bar: one draws one bar for the sheet")]
+        if k == 0 and keep_on != off and grid.band is not None:
+            band_from = r                    # the key and the locator go to the band: the tile itself has no names or scale bar pushed aside for them
+            r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=sorted({*off, *keep_on}))
         by_panel[k] = r
         if panel_findings:                   # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line (carry)
             said.setdefault(k, []).extend(g_ for g_ in (carry(f_, k, sh, bool((sheet.get("title") or {}).get("text"))) for f_ in r.findings) if g_ is not None)
@@ -525,7 +555,8 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                           "scale": fr.get("scale"), "cx": fr.get("cx"), "cy": fr.get("cy")})
     # ---- the shared band: legend, locator, north arrow and scale bar from the first panel, once
     if grid.band is not None:
-        ov = rend[0].report.get("overlays") or {}
+        band_from = band_from or rend[0]
+        ov = band_from.report.get("overlays") or {}
         bx, by = grid.band.x0, grid.band.y0
         placed_band = []
         for k in band_items:
@@ -551,7 +582,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
             fit_ = min(1.0, (grid.band.w if grid.band_side == "right" else grid.band.h) / ((w if grid.band_side == "right" else h) + 2)) if k == "locator" else 1.0
             vb = f"{sd.num(R[0] - 1)} {sd.num(R[1] - 1)} {sd.num(w + 2)} {sd.num(h + 2)}"
             out.append(f'<svg x="{sd.num(bx)}" y="{sd.num(by)}" width="{sd.num((w + 2) * fit_)}" height="{sd.num((h + 2) * fit_)}" viewBox="{vb}" class="gm-sheet-{k.replace("_", "-")}">'
-                       f'{_tile(rend[0].svg, R, f"b{k}-", keep_only=GROUP_OF[k])}</svg>')
+                       f'{_tile(band_from.svg, R, f"b{k}-", keep_only=GROUP_OF[k])}</svg>')
             placed_band.append(k)
             if grid.band_side == "right":
                 by += (h + 2) * fit_ + BAND_GAP_MM
@@ -740,9 +771,28 @@ def one_place(sheet: dict, plans: list) -> None:
         sh["locator"] = "none"
 
 
-def shared_frame(sheet: dict, first: list, tpl: dict) -> tuple[list, list, str]:
+def drawn_windows(sheet: dict, plans: list, tpl: dict, grid) -> list:
+    """The window each panel shows (in its own CRS) when every panel has its own place and all share one scale, else None for each. A small city
+    beside a large one shows far more than its own frame: its ponds and roads stopped at a box inside the panel."""
+    sh = sheet["shared"]
+    if sh.get("extent") != "each" or sh.get("scale", "same") != "same":
+        return [None] * len(plans)
+    keep = scale_strip(tpl["fonts"]) if sh.get("scale_bar") == "each" else 0.0
+    local = lo.Rect(0.0, 0.0, grid.pw, grid.ph)
+    frames = [lo.Frame.fit(local, [float(v) for v in p.extent], framing.padding(plans[0].spec), (0.0, 0.0, 0.0, keep)) for p in plans]
+    s = min(f_.scale for f_ in frames)
+    return [lo.Frame(f_.rect, s, f_.cx, f_.cy, f_.inner).visible for f_ in frames]
+
+
+def scale_strip(fonts: dict) -> float:
+    """The strip under a panel's data that its scale bar stands in, in millimetres."""
+    return 2.6 * float(fonts.get("scale", 8)) * 0.3528 + 2 * lo.CORNER_INSET_MM
+
+
+def shared_frame(sheet: dict, first: list, tpl: dict) -> tuple[list, list, str, list]:
     """What the second planning pass needs: the extent the panels share (display CRS), the same as a lon/lat box, and a template of the panels'
-    own shape. Writes the grid chosen from the panels' shapes to sheet["_grid"]. `first`: the panels planned as written."""
+    own shape, and the window each panel shows where it is wider than its own frame. Writes the grid chosen from the panels' shapes to
+    sheet["_grid"]. `first`: the panels planned as written."""
     one_place(sheet, first)
     sh, crs0, n = sheet["shared"], first[0].crs, len(first)
     tx = gk.transformer(crs0, "EPSG:4326")
@@ -772,7 +822,7 @@ def shared_frame(sheet: dict, first: list, tpl: dict) -> tuple[list, list, str]:
     g_ = panel_grid(area, cols, rows, n, gap=float(arr.get("gap_mm", 6)), caption=arr.get("caption", "below") != "none", band_w=bw_, band_h=bh_)
     aspect = g_.pw / max(1.0, g_.ph)
     ptpl = template_for_aspect(max(0.3, min(3.0, aspect)))
-    return ext, bbox, ptpl
+    return ext, bbox, ptpl, drawn_windows(sheet, first, tpl, g_)
 
 
 def ground_windows(sheet_path: str) -> list[tuple]:
@@ -789,7 +839,7 @@ def ground_windows(sheet_path: str) -> list[tuple]:
     with tempfile.TemporaryDirectory() as td:
         ps = panel_specs(sheet, sheet_path, Path(td))
         first = [mp.prepare(p["spec"], template=tname, rules=False) for p in ps]
-        ext, bbox, ptpl = shared_frame(sheet, first, tpl)
+        ext, bbox, ptpl, wins = shared_frame(sheet, first, tpl)
         one = (sheet.get("shared") or {}).get("extent") in ("union", "first")
         out = []
         for k, p in enumerate(ps[:1] if one else ps):
@@ -798,7 +848,7 @@ def ground_windows(sheet_path: str) -> list[tuple]:
                 d.setdefault("crs", {})["display"] = first[0].crs
                 d["extent"] = {**{a: b for a, b in (d.get("extent") or {}).items() if a not in ("place", "preset")}, "mode": "bbox", "bbox": bbox}
             Path(p["spec"]).write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
-            plan = mp.prepare(p["spec"], template=ptpl, rules=False)
+            plan = mp.prepare(p["spec"], template=ptpl, rules=False, window=wins[k])
             out.append((mp.detail_window(plan), mp.scale_denominator(first[k])))
     return out
 
@@ -819,6 +869,13 @@ def snug_footer(tpl: dict) -> dict:
 
 
 FOOTER_LINES = 4               # 5.25.16: the lines of small print a sheet's footer always has room for
+
+
+def _same_kind(layers: list, l):
+    """The first panel's layer that shows what this one does under another id: the same column of another city's file, drawn in the same way."""
+    if l.cls is None:
+        return None
+    return next((x for x in layers if x.cls is not None and x.value_field == l.value_field and x.role == l.role), None)
 
 
 def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, brand: str | None = None, template: str | None = None,
@@ -975,7 +1032,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if sh.get("legend") == "shared":
         for plan in first[1:]:
             for l in plan.layers:
-                a = next((x for x in first[0].layers if x.id == l.id), None)
+                a = next((x for x in first[0].layers if x.id == l.id), None) or _same_kind(first[0].layers, l)
                 if l.cls is not None and (a is None or a.cls is None or (getattr(l.cls, "kind", "") == "numeric" and (l.id, l.value_field) not in classes
                                                                      and list(getattr(l.cls, "edges", []) or []) != list(getattr(a.cls, "edges", []) or []))):
                     fs.append(finding("MAP-PNL-005", "BLOCK", f"shared.legend is shared, but layer '{l.id}' is classed differently in another panel; use legend: each"))
@@ -983,7 +1040,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
     if any(x["severity"] == "BLOCK" for x in fs):
         return done(True)
     # pass 2: the first panel's CRS, the shared classes and, for union or first, an extent every panel's plan covers
-    ext, bbox, ptpl = shared_frame(sheet, first, tpl)
+    ext, bbox, ptpl, wins = shared_frame(sheet, first, tpl)
     plans = []
     for ps in pspecs:
         d = copy.deepcopy(ps["data"])
@@ -997,7 +1054,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
                 shared_classes.give(ly, x)
         Path(ps["spec"]).write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
         try:
-            plans.append(mp.prepare(ps["spec"], brand=brand, template=ptpl, rules=False))
+            plans.append(mp.prepare(ps["spec"], brand=brand, template=ptpl, rules=False, window=wins[len(plans)]))
         except mp.PlanError as ex:
             fs.append(finding("MAP-PNL-001", "BLOCK", f"panel {ps['index'] + 1} does not plan with the sheet's CRS and extent: {str(ex).splitlines()[0][:300]}"))
             return done(True)

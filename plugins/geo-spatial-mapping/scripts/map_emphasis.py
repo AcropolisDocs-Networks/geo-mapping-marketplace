@@ -294,7 +294,8 @@ def stations_on_lines(plan, subj) -> list[str]:
     for l in subj:
         sp_ = getattr(l, "spec", None) or {}
         sym_spec = sp_.get("symbol") if isinstance(sp_.get("symbol"), dict) else {}
-        if l.kind != "point" or getattr(l, "gdf", None) is None or not len(l.gdf) or getattr(l, "symbol", None) is None or "size" in sym_spec or "color" in sym_spec \
+        if l.kind != "point" or getattr(l, "gdf", None) is None or not len(l.gdf) or getattr(l, "symbol", None) is None or "size" in sym_spec or "color" in sym_spec or "fill" in sym_spec \
+                or getattr(l, "role", "") == "proportional" \
                 or getattr(l, "cls", None) is not None:
             continue
         try:

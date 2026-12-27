@@ -68,6 +68,34 @@ def said_ways(name: str, pt: float, track: float) -> list[tuple[str, float]]:
     return [(x, tm.width_mm(x, pt, 500) + track * max(len(x) - 1, 0)) for x in ways]
 
 
+def state_spot(name: str, sizes: list, w: float, h: float, taken: list, *, own, land, crossed, outlined) -> tuple | None:
+    """Where a town's locator names its state. `sizes`: (points, tracking) tried in turn. `own(rects)` says which lie in the state, `land(rect)` whether
+    one touches land, `crossed(rect)` a boundary line, `outlined(rect)` the outline of the mapped counties. On the state's own ground first, never across
+    that outline; then on open water; then in a corner no line crosses, then any corner, the line broken under it. A corner alone put MASSACHUSETTS
+    on New Hampshire. `own` None: the ground of the name is not known (a country that fills the locator), so a corner it is. -> (words, points, tracking, x, baseline, rect, no line crossed) or None."""
+    last = None
+    for pt, track in sizes:
+        ways = said_ways(name, pt, track)
+        txt, wide = next((x for x in ways if x[1] <= w - 2.4), ways[0])
+        up, down = pt * PT * 0.8, pt * PT * 0.2
+        ends, rows = (1.2, w - 1.2 - wide), (1.2 + up, h - 1.4)
+        if ends[1] < ends[0]:
+            continue
+        along, deep = ([a + (b - a) * k / 8 for k in range(1, 8)] for a, b in (ends, rows))
+        at = [(x, y) for y in rows for x in ends] + [(x, y) for y in rows for x in along] + [(x, y) for y in deep for x in (*ends, *along)]
+        spots = [(x, y, Rect(x, y - up, x + wide, y + down)) for x, y in at]
+        free = [(n, *s_) for n, s_ in enumerate(spots) if not any(s_[2].hits(q) for q in taken)]
+        inside = [] if own is None else [f_ for f_, i in zip(free, own([f_[3] for f_ in free]), strict=True) if i and not outlined(f_[3])]
+        for some in (inside, [f_ for f_ in free if own is not None and not land(f_[3])]):
+            if some:
+                n, x, y, r = min(some, key=lambda f_: (crossed(f_[3]), f_[0]))
+                return txt, pt, track, x, y, r, not crossed(r)
+        if last is None and (corner := [f_ for f_ in free if f_[0] < 4]):
+            n, x, y, r = min(corner, key=lambda f_: (crossed(f_[3]), f_[0]))
+            last = (txt, pt, track, x, y, r, not crossed(r))
+    return last
+
+
 def country_spot(c: dict, pt: float, w: float, h: float, taken: list) -> tuple | None:
     """A country's name on a locator: at the middle of its land, else where its land is widest and clear of the box; the country the map lies in goes by its
     shorter name where the whole one finds no place. -> (words, tracking, rect) or None."""

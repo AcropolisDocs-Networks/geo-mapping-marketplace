@@ -98,22 +98,58 @@ def _found(i: int, r: dict) -> dict:
     """One find as the job keeps it, for gmap.py take."""
     import catalog_search as cs
     url = r.get("service_url") or next((d.get("url") for d in r.get("downloads") or []), "") or r.get("access_url") or ""
-    return {"n": f"c{i}", **{k: r.get(k) for k in ("source", "id", "title", "publisher", "license", "formats", "service_url", "access_url", "updated", "marking", "scope")},
+    return {"n": f"c{i}", **{k: r.get(k) for k in ("source", "id", "title", "publisher", "license", "formats", "service_url", "access_url", "updated", "marking", "scope", "asked_for")},
             "catalog": r.get("catalog") or r.get("source"), "license_class": cs.license_class_of(r["license"])[0] if r.get("license") else None,
             "downloads": r.get("downloads") or [], "host": urllib.parse.urlsplit(str(url)).hostname, "use": use_of(r)}
+
+
+def _places(job: dict) -> list[tuple]:
+    """[(name, window, library geography)] the catalogs are asked for: the map's place, or each place of a comparison sheet."""
+    b = job["brief"]
+    text = str((b.get("region") or {}).get("place") or b.get("place_name") or "")
+    first = (text, brief_place.window_of(job), job.get("geography"))
+    regs = [str(r) for r in b.get("regions") or []]
+    if len(regs) < 2:
+        return [first]
+    import catalogs
+    import region
+    out = []
+    for r in regs:
+        try:
+            box = list(region.resolve({"place": r}).bounds)
+            out.append((r, box, catalogs.geography_of(bbox=box)))
+        except region.RegionError:
+            continue
+    return out or [first]
+
+
+def _ask_catalogs(said: str, places: list[tuple]) -> dict:
+    """The catalogs' answers for every place, each find once; a find of a comparison sheet says which place it was asked for."""
+    import catalog_search as cs
+    got: dict = {}
+    for text, box, geography in places:
+        res = cs.search(said, "auto", box, 5, geography=geography, region=text or None, place=text.split(",")[0].strip() or None)
+        if not got:
+            got = {**res, "results": []}
+        for k, v in (res.get("per_source") or {}).items():
+            mine = got["per_source"].setdefault(k, v)
+            if mine is not v:
+                mine["left_out_elsewhere"] = (mine.get("left_out_elsewhere") or 0) + (v.get("left_out_elsewhere") or 0)
+        got["results"] += [{**r, **({"asked_for": text} if len(places) > 1 else {})} for r in res.get("results") or []]
+    got["results"] = cs.once(got["results"])
+    return got
 
 
 def catalog_lines(job: dict, n: dict, listed: int = 12) -> list[str]:
     """What the open data catalogs hold for this need in the map's place, beside the library's sheet: the person's own portals, the state's, the
     country's and the world's. Candidates to assess, never tested sources: each line says who publishes it, its terms as the catalog states them and
     how it would come in. Nothing is fetched here; the finds are kept in the need (`found`)."""
-    import catalog_search as cs
     said = str(n.get("asked_as") or n["theme"]).replace("-", " ")
-    b = job["brief"]
-    text = str((b.get("region") or {}).get("place") or b.get("place_name") or "")
     n["found"] = []
     try:
-        res = cs.search(said, "auto", brief_place.window_of(job), 5, geography=job.get("geography"), region=text or None, place=text.split(",")[0].strip() or None)
+        places = _places(job)
+        listed = listed if len(places) == 1 else max(listed, 5 * len(places))
+        res = _ask_catalogs(said, places)
     except ModuleNotFoundError as ex:
         return [f"  the catalogs were not searched: the package {ex.name or str(ex)} is not installed here. Run map-doctor (doctor.py --fix --quick) once, then sources --search again"]
     except Exception as ex:  # noqa: BLE001 - the library's sheet stands on its own
@@ -129,7 +165,7 @@ def catalog_lines(job: dict, n: dict, listed: int = 12) -> list[str]:
     n["found"] = [_found(i, r) for i, r in enumerate(rows[:listed], 1)]
     for r in n["found"]:
         terms = f"{r['license_class']}: {str(r['license'])[:70]}" if r["license"] else "terms not stated"
-        L.append(f"    {r['n']}. [{r['source']}] {r['title']}  ({r['publisher'] or 'publisher not stated'}; {', '.join((r['formats'] or [])[:3]) or 'format not stated'}; "
+        L.append(f"    {r['n']}. [{r['source']}] " + (f"for {r['asked_for'].split(',')[0]}: " if r.get("asked_for") else "") + f"{r['title']}  ({r['publisher'] or 'publisher not stated'}; {', '.join((r['formats'] or [])[:3]) or 'format not stated'}; "
                  f"updated {r['updated'] or '?'})")
         L.append(f"        terms: {terms}   use: {r['use']}" + (f"   host: {r['host']}" if r["host"] else ""))
     failed = [(k, re.sub(r".*No module named '([^']+)'.*", r"\1 not installed: run map-doctor", str(v["error"]))) for k, v in per.items() if v.get("error")]
@@ -137,4 +173,5 @@ def catalog_lines(job: dict, n: dict, listed: int = 12) -> list[str]:
         L.append("    not searched: " + "; ".join(f"{k} ({why[:60]})" for k, why in failed))
     if rows:
         L.append(f"    take one: gmap.py take {n['theme']} c<N> --confirm-host <its host, typed back by the person> [--layer N] [--asked \"<their words>\" when its terms are not open]")
+    L.append(f"    a dataset on a city's or agency's own portal that is not listed: gmap.py take {n['theme']} <its page's address> --confirm-host <host> [--as NAME]")
     return L

@@ -14,7 +14,7 @@ import map_plan as mp
 import page_shapes
 
 MAX_ZOOM = 8                # the zoom past which 1:110m outlines are no position reference any more
-FIT_50M = 3                 # from this fit zoom (a window of about 80 degrees or less) the ground is Natural Earth 1:50m
+FIT_50M = 2                 # from this fit zoom (one large country: Canada, Russia) the ground is Natural Earth 1:50m
 FIT_10M = 7                 # and from this one (about 5 degrees or less) 1:10m, when its file is here (it is fetched on demand)
 DETAIL_ZOOM = {"110m": MAX_ZOOM, "50m": 9, "10m": 11}    # the zoom past which each is faded as approximate
 WIDE, TALL = 2.4, 2.2       # the widest and the tallest screen a map is fitted to, as the shape of the view it opens on

@@ -10,6 +10,7 @@ Every choice is a brand token or a step of a ramp made from one.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import re
 
@@ -142,7 +143,16 @@ def _own_slots(plan, l, res, colors: list[str]) -> list[str]:
         if len(free) >= res.k and any(x.upper() in used for x in colors):
             colors = free[:res.k]
     if first and l.kind == "point" and 3 <= res.k < len(whole):
-        colors = apart_for_points(cf.palette(t, "categorical", len(whole), False)["colors"], res.k) or colors
+        n = sum(str(c) != "Other" for c in res.categories[:res.k]) or res.k       # 'Other' takes a grey of its own afterwards
+        pal = cf.palette(t, "categorical", len(whole), False)["colors"]
+        worn = _colors_taken(plan, [x for x in getattr(plan, "layers", None) or [] if x is not l and x.kind and x.spec.get("role") != "context" and _explicit_colors(x.spec)])
+        own = [x for x in pal if x.upper() not in worn]    # a colour another layer names is that layer's: street photos in red beside red maples
+        apart = apart_for_points(own if len(own) >= n else pal, n) or (own[:n] if len(own) >= n and any(x.upper() in worn for x in pal[:n]) else None)
+        if apart:
+            left = iter([*apart, *(x for x in whole if x not in apart)])
+            seats = sorted(range(res.k), key=lambda i: str(res.categories[i]) == "Other" if i < len(res.categories) else False)
+            given = dict(zip(seats, left, strict=False))
+            colors = [given[i] for i in range(res.k)]
     taken += list(colors)
     return list(colors)
 
@@ -241,20 +251,16 @@ def rest_greys(plan, l, n: int) -> list[str]:
 
 
 def apart_for_points(pal: list[str], k: int) -> list[str] | None:
-    """The categorical colours a point layer of k classes takes: the palette's first k when they stand apart
-    as small dots, for normal and deuteranope vision, else the palette's first colour and then, each time, the one farthest from those
-    taken. -> the colours, or None to keep them."""
-    def gap(a, b):
-        return min(cl.delta_e(a, b), cl.delta_e(a, b, "deutan"))
-    first = pal[:k]
-    if min(gap(a, b) for i, a in enumerate(first) for b in first[i + 1:]) >= POINT_DE:
+    """The categorical colours a point layer of k classes takes: the palette's first k when they stand apart as small dots, for normal vision
+    and every colour-vision type, else the palette's first colour with the k - 1 others that keep the closest pair farthest apart (a search one
+    colour at a time gave blue and violet to two of five kinds of tree). -> the colours, or None to keep them."""
+    def closest(cols) -> float:
+        return min((cl.cvd_min_delta_e(a, b) for a, b in itertools.combinations(cols, 2)), default=99.0)
+    now = closest(pal[:k])
+    if now >= POINT_DE or k > len(pal):
         return None
-    out = [pal[0]]
-    while len(out) < k:
-        out.append(max((x for x in pal if x not in out), key=lambda x: min(gap(x, y) for y in out)))
-    if min(gap(a, b) for i, a in enumerate(out) for b in out[i + 1:]) <= min(gap(a, b) for i, a in enumerate(first) for b in first[i + 1:]):
-        return None
-    return out
+    best = max(((pal[0], *rest) for rest in itertools.combinations(pal[1:], k - 1)), key=closest)
+    return list(best) if closest(best) > now else None
 
 
 def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list) -> tuple[list, str] | None:
