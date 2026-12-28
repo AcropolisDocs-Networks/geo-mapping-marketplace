@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import geom as gk
 
+import limits
 import timeline as tlm
 import video_text
 from display import over
@@ -184,14 +185,35 @@ def region_mask(plan, win: dict, ppm: float, size, xy=None) -> np.ndarray | None
         return None
     im = Image.new("L", (int(size[0]), int(size[1])), 0)
     d = video_text.pen(im)
+    pts = np.asarray(xy, dtype=float) if xy is not None and len(xy) else np.zeros((0, 2))
     for p in shapely.get_parts(g):
-        for j, r in enumerate([p.exterior, *p.interiors] if p.geom_type == "Polygon" else []):
+        # a territory inside the region that is no part of it by name but holds events is no hole in the heat (the capital's, within New South Wales)
+        inner = [r for r in p.interiors if not shapely.contains_xy(shapely.Polygon(r), pts).any()] if p.geom_type == "Polygon" else []
+        for j, r in enumerate([p.exterior, *inner] if p.geom_type == "Polygon" else []):
             c = np.asarray(r.coords)
             xs, ys = ea.to_px(c[:, 0], c[:, 1], win, ppm)
             if len(c) >= 3:
                 d.polygon(list(zip(np.asarray(xs).tolist(), np.asarray(ys).tolist(), strict=True)), fill=255 if j == 0 else 0)
     m = np.asarray(im, dtype=float) / 255.0
     return m if m.any() else None
+
+
+def with_strays(own: np.ndarray, px, sigma: float) -> np.ndarray:
+    """The region's mask opened round the events that lie outside it: the counter counts them, so the heat shows them, and does not stop at a straight
+    border with events on both sides."""
+    from PIL import Image, ImageDraw, ImageFilter
+    p = np.asarray(px, dtype=float).reshape(-1, 2)
+    h, w = own.shape
+    p = p[(p[:, 0] >= 0) & (p[:, 0] < w) & (p[:, 1] >= 0) & (p[:, 1] < h)]
+    out = p[own[p[:, 1].astype(int), p[:, 0].astype(int)] < 0.5]
+    if not len(out):
+        return own
+    im = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(im)
+    r = max(2.0, 2.5 * sigma)
+    for x, y in np.unique(np.round(out / 2) * 2, axis=0):
+        d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+    return np.maximum(own, np.asarray(im.filter(ImageFilter.GaussianBlur(max(1.0, sigma / 2))), dtype=float) / 255.0)
 
 
 def sigma_px(bandwidth_m: float, win: dict, ppm: float, crs_is_geographic: bool) -> float:
@@ -217,6 +239,32 @@ def calendar_rank(v) -> int | None:
     if w in MONTHS or w in MONTH_WORDS:
         return MONTHS.index(w[:3]) + 1
     return DAYS.index(w[:3]) + 1 if w in DAYS or w in DAY_WORDS else None
+
+
+def period_words(values) -> list[str]:
+    """The periods as a reader says them: a file's 2019-12-09 is 9 Dec 2019, one of a run of weeks is the week of that day, 2019-12 is Dec 2019. Anything
+    else as it is written."""
+    import datetime as dt
+    texts = [str(v)[:10] if re.fullmatch(r"\d{4}-\d\d-\d\d[T ]00:00(:00(\.0+)?)?(Z|[+-]00:?00)?", str(v)) else str(v) for v in values]
+    months = [t[:3].title() for t in MONTHS]
+    try:
+        if texts and all(re.fullmatch(r"\d{4}-\d\d", t) for t in texts):
+            return [f"{months[int(t[5:]) - 1]} {t[:4]}" for t in texts]
+        if not texts or not all(re.fullmatch(r"\d{4}-\d\d-\d\d", t) for t in texts):
+            return texts
+        days = [dt.date.fromisoformat(t) for t in texts]
+    except (ValueError, IndexError):
+        return texts
+    order = sorted(set(days))
+    weeks = len(order) > 2 and all((b - a).days % 7 == 0 for a, b in zip(order, order[1:]))
+    return [f"{'Week of ' if weeks else ''}{d.day} {months[d.month - 1]} {d.year}" for d in days]
+
+
+def axis_words(words: list[str]) -> list[str]:
+    """period_words as an axis takes them: no "Week of", and no year where the run is shorter than one (the counter says it)."""
+    out = [w.removeprefix("Week of ") for w in words]
+    bare = [re.sub(r"^(\d{1,2} [A-Z][a-z]{2}|[A-Z][a-z]{2}) \d{4}$", r"\1", w) for w in out]
+    return bare if len(set(bare)) == len(bare) else out
 
 
 def period_plan(values, *, hold_s: float, fade_s: float, intro_s: float = 0.0) -> list[dict]:
@@ -397,8 +445,8 @@ def load_chart(c, base=None) -> dict | None:
             "line_label": str(c.get("line_label") or ""), "position": pos,
             "bar_format": str(c.get("bar_format") or ("{:+,.0f}" if bl is not None else "{:,.0f}")),
             "line_format": str(c.get("line_format") or "{:,.0f}"), "key": c.get("key", True) is not False,
-            "w": _size(c.get("w"), CHART_W), "h": _size(c.get("h"), CHART_H), "value_label": str(c.get("value_label") or c.get("y_label") or ""),
-            "y_axis": bool(c.get("y_axis", kind == "profile")), "invert": bool(c.get("invert")), "min_text_px": float(c.get("min_text_px") or MIN_TEXT_1080),
+            "w": _size(c.get("w"), CHART_W), "w_auto": c.get("w") is None, "h": _size(c.get("h"), CHART_H), "value_label": str(c.get("value_label") or c.get("y_label") or ""),
+            "y_axis": bool(c.get("y_axis", kind == "profile" or (bl is None and (from_layer or len(rows) > 6)))), "invert": bool(c.get("invert")), "min_text_px": float(c.get("min_text_px") or MIN_TEXT_1080),
             "raster": c.get("raster"), "column": c.get("column"), "y_label": str(c.get("y_label") or ""), "x_label": str(c.get("x_label") or ""),
             "x_map": xm, "samples": int(c.get("samples") or 240), "value_format": str(c.get("value_format") or "{:,.0f}")}
 
@@ -447,7 +495,37 @@ def busy_heat(grids, size, peak: float):
     return m.cumsum(axis=0).cumsum(axis=1)
 
 
-def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None, busy=None) -> tuple[int, int]:
+def counted_cells(mask: np.ndarray) -> np.ndarray:
+    """A frame's mask (land, 1) as busy_ground gives its cells, for place_panel."""
+    m = np.asarray(mask)[::BUSY_CELL, ::BUSY_CELL] > 0.5
+    return np.pad(m.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+
+
+def cells_under(table, x: int, y: int, w: int, h: int) -> int:
+    """The counted cells (busy_ground, counted_cells) a panel at x, y covers."""
+    if table is None:
+        return 0
+    cx0, cy0, cx1, cy1 = (min(int(v) // BUSY_CELL, n - 1) for v, n in zip((x, y, x + w, y + h), table.shape[::-1] * 2))
+    return int(table[cy1, cx1] - table[cy0, cx1] - table[cy1, cx0] + table[cy0, cx0])
+
+
+def fitted_panel(size, w: int, h: int, avoid, want: str, pad: int, frame, busy, land, narrower: bool) -> tuple[int, int, int]:
+    """A panel's place and width. Where every place for its full width covers land, a panel whose width nobody asked for is made narrower while that
+    puts it on open water, clear of everything. -> (x, y, w)."""
+    spot = place_panel(size, w, h, avoid, want, pad=pad, frame=frame, busy=busy, land=land)
+    if want != "auto" or not narrower or land is None:
+        return (*spot, w)
+    least = limits.get("chart_panel_width_min")
+    for share in (1.0, (1.0 + least) / 2, least):
+        w_ = int(w * share)
+        x, y = spot if w_ == w else place_panel(size, w_, h, avoid, want, pad=pad, frame=frame, busy=busy, land=land)
+        meets = any(x < a[2] and a[0] < x + w_ and y < a[3] and a[1] < y + h for a in avoid or [])
+        if not meets and not cells_under(busy, x, y, w_, h) and not cells_under(land, x, y, w_, h):
+            return x, y, w_
+    return (*spot, w)
+
+
+def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None, busy=None, land=None) -> tuple[int, int]:
     """Where a w x h panel goes: the asked corner, else the free place (corners, then the middle of each side) with the least overlap with
     the overlays in `avoid` (pixel rectangles). 5.5.0: `frame` ([x0, y0, x1, y1] pixels, the map frame) keeps the panel inside the
     map, so the credits band under it is never covered, whatever corner is asked."""
@@ -464,19 +542,19 @@ def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, 
         return sum(max(0, min(x + w, a[2]) - max(x, a[0])) * max(0, min(y + h, a[3]) - max(y, a[1])) for a in avoid or [])
 
     def moving(x, y):                                     # 5.25.16 (run 23, item 68): the changing cells the panel would cover (busy_ground)
-        if busy is None:
-            return 0
-        cx0, cy0, cx1, cy1 = (min(int(v) // BUSY_CELL, n - 1) for v, n in zip((x, y, x + w, y + h), busy.shape[::-1] * 2))
-        return int(busy[cy1, cx1] - busy[cy0, cx1] - busy[cy1, cx0] + busy[cy0, cx0])
+        return cells_under(busy, x, y, w, h)
+
+    def ground(x, y):                                     # with open sea in the frame, no coast is covered
+        return cells_under(land, x, y, w, h)
     order = ["bottom-left", "top-left", "bottom-right", "top-right", "left", "right"]
-    best = min(order, key=lambda k: (overlap(*spots[k]), moving(*spots[k]), order.index(k)))
-    if overlap(*spots[best]) <= 0 and moving(*spots[best]) <= 0:
+    best = min(order, key=lambda k: (overlap(*spots[k]), moving(*spots[k]), ground(*spots[k]), order.index(k)))
+    if overlap(*spots[best]) <= 0 and moving(*spots[best]) <= 0 and ground(*spots[best]) <= 0:
         return spots[best]
     # 5.25.16 (run 23, item 69): no named place is free: the panel slides along the map's edges, bottom first, and takes the first free place
     x_lo, x_hi, y_lo, y_hi = fx0 + pad, max(fx0 + pad, fx1 - w - pad), fy0 + pad, max(fy0 + pad, fy1 - h - pad)
     step = max(2, pad // 4)
     slid = [(x, y) for y in (y_hi, y_lo) for x in range(x_lo, x_hi + 1, step)] + [(x, y) for x in (x_lo, x_hi) for y in range(y_lo, y_hi + 1, step)]
-    return min([spots[best]] + slid, key=lambda p: (overlap(*p), moving(*p)))
+    return min([spots[best]] + slid, key=lambda p: (overlap(*p), moving(*p), ground(*p)))
 
 
 def _fonts(font_path: str, H: int, ch: dict):
@@ -530,6 +608,15 @@ def tick_labels_kept(boxes: list[tuple[float, float]], cur: int, gap: float) -> 
     return sorted(keep)
 
 
+def said_once(labels: list[str]) -> list[str]:
+    """The labels of a long axis whose periods share a name up to a comma ("Sun 20, 6 am", "Sun 20, noon"): the shared name at its first period, nothing at
+    the others."""
+    heads = [lb.split(",")[0].strip() for lb in labels]
+    if not all("," in lb for lb in labels) or len(set(heads)) < 2 or len(set(heads)) == len(heads):
+        return labels
+    return [h if i == 0 or heads[i - 1] != h else "" for i, h in enumerate(heads)]
+
+
 def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=None, ramp=None, frame=None, current: int | None = None):
     """The chart panel on a frame: bars (the current row in the emphasis colour, the others lighter), the line on its own axis with a dot on
     the current row, the row labels, the two series' names, and the heat key (Fewer, More) when `ramp` is given (the colours as seen, Field.key_colours); or (5.5.0) a profile along
@@ -541,8 +628,8 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     pw, ph = panel_size(ch, W, H)
     key = (W, H, pw, ph, tuple(frame) if frame else None, tuple(tuple(a) for a in avoid or []))
     if ch.get("_placed", (None,))[0] != key:              # one place for the whole video, found once
-        ch["_placed"] = (key, place_panel((W, H), pw, ph, avoid, ch["position"], pad=int(16 * k), frame=frame, busy=ch.get("_busy")))
-    x0, y0 = ch["_placed"][1]
+        ch["_placed"] = (key, fitted_panel((W, H), pw, ph, avoid, ch["position"], int(16 * k), frame, ch.get("_busy"), ch.get("_land"), bool(ch.get("w_auto"))))
+    x0, y0, pw = ch["_placed"][1]
     if frame:
         pw, ph = min(pw, int(frame[2] - frame[0] - 32 * k)), min(ph, int(frame[3] - frame[1] - 32 * k))
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -617,7 +704,11 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
             lab = ch["bar_format"].format(v)
             d.text((left - 4 * k - d.textlength(lab, font=f_s), yv - f_s.size * 0.6), lab, font=f_s, fill=(*ink, 170))
             d.line([(left - 2 * k, yv), (x0 + pw - pad, yv)], fill=(*ink, 40), width=1)
-    labs = [r["label"][:3] if n > 6 and not r["label"].strip().replace(".", "").isdigit() else r["label"] for r in rows]   # 5.8.0: a year stays whole
+    labs = [r["label"] for r in rows]
+    if n > 6 and all(calendar_rank(lb) is not None or not re.search(r"\d", lb) for lb in labs):       # January is Jan; "9 Dec" was "9 D", a day "20" and an hour alike
+        labs = [lb[:3] for lb in labs]
+    if n > 6:
+        labs = said_once(labs)
     if all(re.fullmatch(r"\d{1,2}:00", r["label"].strip()) for r in rows) and n > 6:
         labs = [r["label"].strip()[:-3] for r in rows]       # 5.25.16 (run 23, item 68): hours of the day read "00:", "02:"
     wid = [d.textlength(lb, font=f_s) for lb in labs]

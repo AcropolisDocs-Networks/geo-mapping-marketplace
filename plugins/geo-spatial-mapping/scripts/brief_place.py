@@ -112,6 +112,24 @@ def geography_again(brief: dict) -> tuple[str | None, str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the region
+def compared(a) -> bool:
+    """Whether several --region are places to set beside each other (a panel each on a sheet), not the parts of one map."""
+    return "comparison" in (a.intent, getattr(a, "map_type", None)) and a.kind != "web" or a.kind == "sheet" or a.outcome == "compare"
+
+
+def listed(places: list) -> str:
+    """Several places as one region's words: "Denmark, Sweden and Finland"; their codes stay a list of codes."""
+    import region
+    parts = [str(p).strip() for p in places]
+    if all(region.CODE.match(p.upper()) and p.isupper() for p in parts):
+        return ",".join(parts)
+    held = {p.rpartition(",")[2].strip() for p in parts}
+    if len(held) == 1 and all("," in p for p in parts):           # "Utah, USA" and "Nevada, USA": the country is said once
+        parts = [p.rpartition(",")[0].strip() for p in parts]
+        return f"{', '.join(parts[:-1])} and {parts[-1]}, {held.pop()}"
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
 def record(block: dict, around: str = "") -> dict:
     """What a region block resolves to, as a job keeps it: name, definition, countries, areas, boxes, and the place the resolver named."""
     import region as region_mod

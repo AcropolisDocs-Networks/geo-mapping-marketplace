@@ -176,7 +176,9 @@ def credential_findings(e: dict, eid: str) -> list[dict]:
             out.append(f("MAP-LIB-001", "BLOCK", eid, "a key in the address path ({path: true}) is kind apikey"))
         if "browser" in (b.get("class_allowed") or [b.get("class", "secret")]):
             out.append(f("MAP-CRED-011", "BLOCK", eid, "a key in the address path is always secret class"))
-        for u in [str(r) for r in requests if r] + ([str(b["probe"])] if b.get("probe") else []):
+        free = {n for n, rr in ((d.get("read") or {}).get("requests") or {}).items() if isinstance(rr, dict) and rr.get("keyless") is True}
+        sent = [d.get("request")] + [v for n, v in (d.get("requests") or {}).items() if n not in free or "{key}" in str(v)]
+        for u in [str(r) for r in sent if r] + ([str(b["probe"])] if b.get("probe") else []):
             path, _, query = u.partition("?")
             if "{key}" in query:
                 out.append(f("MAP-LIB-001", "BLOCK", eid, "the {key} slot belongs in the address path, not the query", u[:120]))

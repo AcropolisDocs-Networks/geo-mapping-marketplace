@@ -794,6 +794,9 @@ def _several(text: str, base, around: str) -> list[str]:
     if len(parts) < 2 or not re.search(r"\band\b|&", text) or resolve.place(text, around, base=base)["sure"]:
         return []
     got = [resolve.place(p, text, base=base) for p in parts]
+    if len(got) > 2 and re.search(r",\s*(?!and\b)[^,&]+$", text) and got[-1]["sure"] and got[-1].get("kind") == "country" and not re.search(r"(\band\b|&)[^,]*$", text) \
+            and all(g["sure"] and g.get("kind") != "country" and g.get("cc") == got[-1].get("cc") for g in got[:-1]):
+        got = got[:-1]                                             # "New South Wales and Victoria, Australia": the country only says where they are
     return [str(g["code"]) for g in got] if all(g["sure"] and g.get("kind") in ("admin1", "country", "state") and g.get("code") for g in got) else []
 
 

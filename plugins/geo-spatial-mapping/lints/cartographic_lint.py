@@ -138,6 +138,10 @@ def check_019(plan, rendered_svg: str | None) -> list[dict]:
     return out
 
 
+WIDE_CLASS_SHARE = limits.get("wide_class_share_max")    # a class set by hand over more of the range than this...
+WIDE_CLASS_MIN = limits.get("wide_class_areas_min")        # ...with at least this many areas in it
+
+
 def check_002(plan) -> list[dict]:
     out = []
     for l in plan.layers:
@@ -161,6 +165,9 @@ def check_002(plan) -> list[dict]:
         empty = [lab for lab, n in zip(c.labels, c.counts, strict=True) if n == 0]
         if empty and not getattr(c, "fixed", False):          # an atlas page may hold nothing in a class the other pages need
             out.append(finding("MAP-CART-002", "WARN", f"layer '{l.id}': empty class(es) {', '.join(empty)}; use fewer classes or another method", empty))
+        if spec_c.get("method") == "manual" and c.k > 2 and e[-1] > e[0] and (e[-1] - e[-2]) / (e[-1] - e[0]) > WIDE_CLASS_SHARE and int((np.asarray(c.assigned) == c.k - 1).sum()) >= WIDE_CLASS_MIN:
+            out.append(finding("MAP-CART-002", "INFO", f"layer '{l.id}': the top class, {c.labels[-1]}, holds {(e[-1] - e[-2]) / (e[-1] - e[0]):.0%} of the whole range of the values, so its "
+                               "highest places look like the others in it; add a break inside it (classification.breaks)", round((e[-1] - e[-2]) / (e[-1] - e[0]), 3)))
     return out
 
 
@@ -360,6 +367,8 @@ def check_009(plan, report) -> list[dict]:
     if ext is not None and ext < 0.6 and land_fill is not None and land_fill >= 0.6:
         # 2.1.0: the rest of the frame is mostly water: the frame is as tight as the land allows
         out.append(finding("MAP-CART-009", "INFO", f"the data fills {ext:.0%} of the map frame, but {land_fill:.0%} of the land in it: the rest is water", ext))
+    elif ext is not None and ext < 0.6 and (((getattr(plan, "spec", None) or {}).get("extent") or {}).get("subject") == "highlight"):
+        out.append(finding("MAP-CART-009", "INFO", f"the page's own area fills {ext:.0%} of the map frame; the rest is its neighbours, faded", ext))
     elif ext is not None and ext < 0.6:
         better = _better_template(plan, report)
         out.append(finding("MAP-CART-009", "WARN", f"the data fills only {ext:.0%} of the map frame; zoom the extent or choose a template that fits the shape better"

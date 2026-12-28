@@ -504,6 +504,12 @@ limits:
     side: min
     value: 10.0
 
+  chart_panel_width_min:
+    says: How narrow a video's chart panel gets, as a share of its usual width, to stand on open water instead of on land.
+    unit: share
+    side: min
+    value: 0.7
+
   ragged_area_max:
     says: Small areas less compact than this (a square is 1, the reach of a drive along its roads under 0.3) take their edge in their own colour.
     unit: ratio
@@ -1095,7 +1101,7 @@ limits:
     says: The longest title of a phone key's block, which wraps in two lines.
     unit: count
     side: max
-    value: 56
+    value: 84
 
   layer_strip_classes:
     says: The most classes in a layer's strip in the Layers tab.
@@ -1110,6 +1116,12 @@ limits:
     value: 5
 
   # ---------------------------------------------------------------------------------------------------------------- the shapes a page carries
+  page_zooms_after_layer:
+    says: How many zoom steps a page goes on past the zoom at which its last layer comes in.
+    unit: zoom
+    side: min
+    value: 3
+
   page_layer_vertices:
     says: A layer of more vertices than this is cut to the page's window and lightened until it fits.
     unit: count
@@ -1751,6 +1763,204 @@ limits:
     side: max
     value: 0.002
     read_by: [compose_rules.SAME_PLACE]
+
+  raster_class_cells_max:
+    says: So many cells of a raster are read to cut its classes by a method.
+    unit: count
+    side: max
+    value: 200000
+    read_by: [map_raster.CUT_CELLS]
+
+  raster_steps_look_px:
+    says: The side of the picture a raster is looked at in, to see whether it holds a few whole numbers only.
+    unit: px
+    side: max
+    value: 256
+    read_by: [map_raster.STEP_LOOK]
+
+  raster_steps_values_max:
+    says: A raster of at most so many whole numbers is one of ranks or codes, and its cells are not smoothed.
+    unit: count
+    side: max
+    value: 12
+    read_by: [map_raster.STEP_VALUES]
+
+  raster_blank_look_px:
+    says: The side of the picture the land without a value is counted in.
+    unit: px
+    side: max
+    value: 400
+    read_by: [map_raster.BLANK_LOOK]
+
+  raster_blank_land_share:
+    says: From this share of the land without a value on, the key of a raster says what blank land is.
+    unit: share
+    side: min
+    value: 0.05
+    read_by: [map_raster.BLANK_SHARE]
+
+  fire_water_hue_deg:
+    says: Fire takes the brand's warm colour where the ramp it would have is this near the water's hue.
+    unit: angle
+    side: max
+    value: 60
+    read_by: [display.class_colours.WATER_HUE]
+
+  atlas_other_sheet_gain:
+    says: An atlas page of a tall or wide area turns its sheet when that draws the area at least this many times larger.
+    unit: times
+    side: min
+    value: 1.2
+
+  said_areas_features_max:
+    says: The areas a caption names are looked for in a layer of at most this many.
+    unit: count
+    side: max
+    value: 20000
+
+  said_areas_max:
+    says: At most this many areas a caption names are marked at a stop.
+    unit: count
+    side: max
+    value: 6
+
+  namesake_town_people:
+    says: A town called as a state is, with fewer people than this, is not named on a map of the United States.
+    unit: people
+    side: max
+    value: 100000
+
+  scattered_areas_min:
+    says: A map of areas with at least this many of them may be one of scattered areas.
+    unit: count
+    side: min
+    value: 12
+
+  scattered_share_max:
+    says: Areas that cover less than this share of the map's region leave blank land the key explains.
+    unit: share
+    side: max
+    value: 0.8
+
+  national_states_min:
+    says: A region of the United States with this many states is the whole country.
+    unit: count
+    side: min
+    value: 48
+
+  national_view_deg:
+    says: A view of the United States at least this wide is a national map.
+    unit: deg
+    side: min
+    value: 45
+
+  side_name_mm:
+    says: A side of a town (South Peabody) this near the town's own name on the sheet is not named as well.
+    unit: mm
+    side: max
+    value: 15
+
+  subject_line_mm:
+    says: The line round the area an atlas page is about.
+    unit: mm
+    side: max
+    value: 0.55
+
+  subject_line_gap_mm:
+    says: An inlet narrower than twice this is bridged by an outline drawn over a map of areas.
+    unit: mm
+    side: max
+    value: 0.8
+
+  outline_heavy_mm:
+    says: An outline with no fill this wide over a map of areas is drawn round its areas, not into their harbours.
+    unit: mm
+    side: min
+    value: 0.35
+
+  boundary_edge_tidy_share:
+    says: An inlet narrower than twice this share of the region's size is bridged where a boundary line follows the region's own edge.
+    unit: share
+    side: max
+    value: 0.004
+    read_by: [map_plan.EDGE_TIDY_SHARE]
+
+  atlas_value_beside_share:
+    says: A feature of an atlas page's name this near what is on it, as a share of its size, belongs to the same area.
+    unit: share
+    side: max
+    value: 0.25
+    read_by: [atlas.BESIDE]
+
+  register_mark_names_min:
+    says: So many names of a layer end in the same single letter before it is taken for a mark of their register and left out.
+    unit: count
+    side: min
+    value: 10
+    read_by: [display.names.REGISTER_MIN]
+
+  register_mark_share_min:
+    says: At least this share of a layer's names ends in that letter.
+    unit: share
+    side: min
+    value: 0.08
+    read_by: [display.names.REGISTER_SHARE]
+
+  land_name_tracking:
+    says: The space between the letters of a stretch of land's name on the sheet, as a share of its size.
+    unit: share
+    side: min
+    value: 0.14
+    read_by: [map_render.LAND_TRACKING]
+
+  empty_land_frame_share:
+    says: A country of the group a title names takes this much of the frame before its missing data is said in the key.
+    unit: share
+    side: min
+    value: 0.01
+    read_by: [display.empty_lands.SEEN]
+
+  empty_land_border_deg:
+    says: A feature this near a border may belong to the country on its other side.
+    unit: deg
+    side: max
+    value: 0.06
+    read_by: [display.empty_lands.EDGE]
+
+  empty_land_samples:
+    says: So many features of a layer are asked which country they lie in.
+    unit: count
+    side: max
+    value: 4000
+    read_by: [display.empty_lands.SAMPLES]
+
+  empty_land_members_max:
+    says: A named group of more countries than this is too wide for each to be asked for.
+    unit: count
+    side: max
+    value: 15
+    read_by: [display.empty_lands.GROUPS]
+
+  country_name_spots:
+    says: So many places across and down a country are tried for its name on a page of points.
+    unit: count
+    side: max
+    value: 15
+    read_by: [display.country_names.SPOTS]
+
+  country_name_off_land_cost:
+    says: A country's name wholly off its own land weighs as so many of the data's points under it.
+    unit: count
+    side: max
+    value: 30
+    read_by: [display.country_names.OFF_LAND]
+
+  country_own_points_min:
+    says: A country that holds so many of the data's points is named on a page over them.
+    unit: count
+    side: min
+    value: 3
+    read_by: [display.country_names.OWN_POINTS]
 
   country_name_letter_px:
     says: The width of one spaced capital of a country's name on a page at 12 px.
@@ -2557,3 +2767,75 @@ limits:
     unit: ratio
     side: min
     value: 6
+
+  wide_class_share_max:
+    says: A class set by hand is wide, and said so, when it covers more of the range of the data than this.
+    unit: share
+    side: max
+    value: 0.6
+
+  wide_class_areas_min:
+    says: A wide class is said only when it holds this many areas.
+    unit: count
+    side: min
+    value: 5
+
+  blank_land_name_max:
+    says: A layer's name this long or shorter is read out in the line about blank land.
+    unit: count
+    side: max
+    value: 30
+
+  said_area_edge_px:
+    says: The outline of an area that a tour's caption names, at 1,920 px across.
+    unit: px
+    side: min
+    value: 3.0
+
+  said_area_text_px:
+    says: The name of an area that a tour's caption names, at 1,920 px across.
+    unit: px
+    side: min
+    value: 21
+
+  tidy_part_gaps:
+    says: A part of an outlined area under this many squares of the gap is no more than its own line.
+    unit: ratio
+    side: min
+    value: 60
+
+  outlined_areas_max:
+    says: A layer drawn as heavy outlines over a map of areas is one of outlined areas up to this many.
+    unit: count
+    side: max
+    value: 60
+
+  video_bar_text_min_px:
+    says: The figures of a video's scale bar, also at a draft's half size.
+    unit: px
+    side: min
+    value: 12
+
+  tour_burst_s:
+    says: A tour's bit rate is held over this many seconds, since a move needs several times what a hold does.
+    unit: seconds
+    side: min
+    value: 8
+
+  atlas_readings_max:
+    says: The moments of one reading each that an atlas gives a page each.
+    unit: count
+    side: max
+    value: 60
+
+  part_at_hand_min:
+    says: The share of the frame that a file already fetched must cover to be offered.
+    unit: share
+    side: min
+    value: 0.05
+
+  hue_saturation_min:
+    says: A colour paler than this has no hue to compare.
+    unit: ratio
+    side: min
+    value: 0.05

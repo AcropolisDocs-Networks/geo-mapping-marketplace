@@ -98,6 +98,8 @@ def carry(f: dict, k: int, sh: dict, titled: bool = True) -> dict | None:
         #                                      title, subtitle and tagline are linted as the sheet's (lint_run.text_checks)
     if fid == "MAP-CART-005" and sh.get("legend") in ("one", "shared"):
         return None
+    if fid == "MAP-SPEC-007" and "has draw: false" in msg:
+        return None                          # a story's panel leaves out the layers of the other beats
     if fid == "MAP-SPEC-005" and "footer notes need" in msg:
         return None                          # 2.0.0: a panel has no footer of its own: the sources and the disclaimer are in the sheet's footer
     return {**f, "message": f"[panel {k + 1}] {msg}", "panel": k + 1}
@@ -394,6 +396,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     import map_render as mr
     import svg_draw as sd
     import textmeasure as tm
+    from display import edges
     sh = sheet["shared"]
     fs: list[dict] = []
     plans = [p["plan"] for p in panels]
@@ -464,7 +467,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         if sh.get("scale", "same") == "same":
             s = min(f_.scale for f_ in frames)
             frames = [lo.Frame(f_.rect, s, f_.cx, f_.cy, f_.inner) for f_ in frames]
-        elif not contact:
+        elif not contact and max(f_.scale for f_ in frames) > 1.02 * min(f_.scale for f_ in frames):
             fs.append(finding("MAP-PNL-004", "WARN", "the panels are at different scales (shared.scale: each): a reader cannot compare their sizes; the scale bars are drawn on each panel"))
     else:
         one = lo.Frame.fit(local, exts[0] if mode == "first" else union, pad, reserve)
@@ -485,7 +488,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         if im_.get("on", "auto") == "auto":
             p0.spec["elements"] = {**els_, "inset_map": {**im_, "on": True}}
     # the panel that carries the sheet's one key is drawn last, so the key holds the classes of every panel and none that no panel draws
-    by_panel, said, band_from = {}, {}, None
+    by_panel, said, band_from, locator_from = {}, {}, None, None
     one_key = sh.get("legend") in ("one", "shared") and grid.band is not None
     for k in ([*range(1, n), 0] if one_key else range(n)):
         plan, fr = plans[k], frames[k]
@@ -494,6 +497,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
         shared_legend = k == 0 and sh.get("legend") in ("one", "shared") and grid.band is not None
         plan.tpl = bare_template(tpl, grid.pw, grid.ph, legend_w=(grid.band.w - 2 if grid.band_side == "right" else grid.band.w * 0.5) if shared_legend else None)
         plan.tpl_name = tpl.get("name", plan.tpl_name)
+        edges.settle(plan)                               # planned on a wide page, drawn on a panel: an edge that fits there ate the cells here
         if contact:                                      # names at the page's size lay across a small tile's whole map
             small = (grid.pw / area.w) ** 0.5
             plan.tpl["fonts"] = {name: min(pt, max(lo.MIN_FONT_PT.get(tpl.get("kind"), 6.0), pt * small)) for name, pt in plan.tpl["fonts"].items()}
@@ -512,6 +516,13 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                                                       "shared.scale_bar: one draws one bar for the sheet")]
         if k == 0 and keep_on != off and grid.band is not None:
             band_from = r                    # the key and the locator go to the band: the tile itself has no names or scale bar pushed aside for them
+            if "locator" in band_items and "inset" not in (band_from.report.get("overlays") or {}):
+                # a small tile has no room for the key and the locator together, and then keeps neither: the locator is drawn alone for the band
+                kept_ = copy.deepcopy(plan.spec.get("elements"))      # a render writes what it left off into the plan
+                here = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=["title", "logo", "legend", "north_arrow", "scale_bar"])
+                if "inset" in (here.report.get("overlays") or {}):
+                    locator_from = here
+                plan.spec["elements"] = kept_
             r = mr.render(plan, frame=lo.Frame(local, fr.scale, fr.cx, fr.cy, fr.inner), elements_off=sorted({*off, *keep_on}))
         by_panel[k] = r
         if panel_findings:                   # the legend, scale bar and north arrow are the sheet's; the sources are the sheet's line (carry)
@@ -556,11 +567,12 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
     # ---- the shared band: legend, locator, north arrow and scale bar from the first panel, once
     if grid.band is not None:
         band_from = band_from or rend[0]
-        ov = band_from.report.get("overlays") or {}
         bx, by = grid.band.x0, grid.band.y0
         placed_band = []
         for k in band_items:
             name = {"legend": "legend", "locator": "inset", "north_arrow": "north", "scale_bar": "scale"}[k]
+            src = locator_from if k == "locator" and locator_from is not None else band_from
+            ov = src.report.get("overlays") or {}
             if name not in ov:
                 keys = mapkey.blocks(plans[0]) if k == "legend" else []
                 if keys:
@@ -569,7 +581,12 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
                     if not fit.get("fits"):
                         fs.append(finding("MAP-PNL-006", "WARN", "the shared legend does not fit in the sheet's band and is left out"))
                         continue
-                    out.append(f'<g class="gm-sheet-legend">{ld.draw_legend(keys, fit, bx + 1, by + 1, t)}</g>')
+                    # a pen style's fills are hatched on the panels: the swatches take the same hatches, from the first panel that draws each
+                    pen: dict = {}
+                    for i_, p_ in enumerate(plans):
+                        for colour, pid in (p_.__dict__.get("_hatch") or {}).items():
+                            pen.setdefault(colour, f"url(#p{i_ + 1}-{pid})")
+                    out.append(f'<g class="gm-sheet-legend">{ld.draw_legend(keys, fit, bx + 1, by + 1, t, hatch=pen)}</g>')
                     placed_band.append(k)
                     by, bx = (by + float(fit["size"]["height"]) + BAND_GAP_MM, bx) if grid.band_side == "right" else (by, bx + float(fit["size"]["width"]) + BAND_GAP_MM)
                 continue
@@ -582,7 +599,7 @@ def compose(sheet: dict, panels: list[dict], tpl: dict, *, contact: bool = False
             fit_ = min(1.0, (grid.band.w if grid.band_side == "right" else grid.band.h) / ((w if grid.band_side == "right" else h) + 2)) if k == "locator" else 1.0
             vb = f"{sd.num(R[0] - 1)} {sd.num(R[1] - 1)} {sd.num(w + 2)} {sd.num(h + 2)}"
             out.append(f'<svg x="{sd.num(bx)}" y="{sd.num(by)}" width="{sd.num((w + 2) * fit_)}" height="{sd.num((h + 2) * fit_)}" viewBox="{vb}" class="gm-sheet-{k.replace("_", "-")}">'
-                       f'{_tile(band_from.svg, R, f"b{k}-", keep_only=GROUP_OF[k])}</svg>')
+                       f'{_tile(src.svg, R, f"b{k}-", keep_only=GROUP_OF[k])}</svg>')
             placed_band.append(k)
             if grid.band_side == "right":
                 by += (h + 2) * fit_ + BAND_GAP_MM
@@ -1034,7 +1051,7 @@ def build(sheet_path: str, out_dir: str, formats: list[str] | None = None, *, br
             for l in plan.layers:
                 a = next((x for x in first[0].layers if x.id == l.id), None) or _same_kind(first[0].layers, l)
                 if l.cls is not None and (a is None or a.cls is None or (getattr(l.cls, "kind", "") == "numeric" and (l.id, l.value_field) not in classes
-                                                                     and list(getattr(l.cls, "edges", []) or []) != list(getattr(a.cls, "edges", []) or []))):
+                                                                     and list(getattr(l.cls, "edges", []) or [])[1:-1] != list(getattr(a.cls, "edges", []) or [])[1:-1])):
                     fs.append(finding("MAP-PNL-005", "BLOCK", f"shared.legend is shared, but layer '{l.id}' is classed differently in another panel; use legend: each"))
                     break
     if any(x["severity"] == "BLOCK" for x in fs):

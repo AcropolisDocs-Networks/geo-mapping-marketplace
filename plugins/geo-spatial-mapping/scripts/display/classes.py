@@ -267,21 +267,37 @@ def of_numbers(plan, l, c: dict, field: str, method: str) -> tuple:
             plan.notes.append(f"layer '{l.id}': the divided values have {tb[1]}")
     if c.get("edges"):                           # an atlas hands every map the same edges (MAP-CART-014)
         try:
-            res = cf.classify_fixed(vals, c["edges"], int(c.get("decimals", 0)), fmt, bool(c.get("integer_data")), method=f"{method.replace('_', ' ')}, edges shared across the atlas")
+            res = cf.classify_fixed(vals, c["edges"], int(c.get("decimals", 0)), fmt, bool(c.get("integer_data")), str(c.get("label_style") or "auto"), method=f"{method.replace('_', ' ')}, edges shared across the atlas")
         except cf.ClassifyError as ex:
             raise mp.PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE) from None
     else:
-        res = cf.classify(vals, method, int(c.get("classes", default_classes())), c.get("breaks"), fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
+        res = cf.classify(vals, method, int(c.get("classes", default_classes())), c.get("breaks"), fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING), label_style=str(c.get("label_style") or "auto"))
     midpoint = c.get("midpoint")
+    if midpoint is None:
+        midpoint = temperature_zero(plan, l, c, field, vals)
     kind = cf.choose_kind(method, midpoint, vals if midpoint is not None else None)
     if kind == "diverging":
         res = centre_on_midpoint(plan, l, res, vals, cf.diverging_midpoint(vals, midpoint), fmt, c)
     return res, kind
 
 
+def temperature_zero(plan, l, c: dict, field: str, vals) -> float | None:
+    """0 for a layer of temperatures that run below and above zero and has no palette of its own: cold and warm are two sides, and in one ramp the
+    coldest places came out palest. None for everything else."""
+    named = l.spec.get("palette") or c.get("colors") or c.get("reverse") is not None
+    if plan.look == "classic" or named or not cf.is_temperature(field, l.id, l.title, l.spec.get("name"), (l.spec.get("legend") or {}).get("title"), c.get("format")):
+        return None
+    x = np.asarray(vals, dtype="float64")
+    x = x[np.isfinite(x)]
+    if not len(x) or not x.min() < 0 < x.max():
+        return None
+    l.notes.append(f"layer '{l.id}': temperatures below and above zero are drawn from cold to warm about 0 (classification.midpoint sets another, palette: one ramp)")
+    return 0.0
+
+
 def number_words(plan, l, res, c: dict) -> None:
     """The words of numeric classes: the look's form of a range, or the labels the MapSpec gives, one a class."""
-    whole = bool(getattr(res, "integer_data", False)) and int(getattr(res, "decimals", 0) or 0) == 0 and c.get("label_style") != "continuous"
+    whole = getattr(res, "stepped", False) or c.get("label_style") == "integer" or bool(getattr(res, "integer_data", False)) and int(getattr(res, "decimals", 0) or 0) == 0 and c.get("label_style") != "continuous"
     if plan.look == "classic":
         res.labels = cf.classic_labels(res.labels, whole)
     elif not whole and res.k > 1 and cf.HALF_OPEN_NOTE not in l.notes:
@@ -485,7 +501,7 @@ def centre_on_midpoint(plan, l, res, vals, mid, fmt, c: dict):
     midpoint outside the data are left as they are (noted)."""
     if mid is None:
         return res
-    mid = float(mid)
+    mid = res.midpoint = float(mid)
     x = np.asarray(vals, dtype="float64")
     x = x[np.isfinite(x)]
     how = f"{mid:g}"
@@ -506,10 +522,10 @@ def centre_on_midpoint(plan, l, res, vals, mid, fmt, c: dict):
         interior[i] = mid
         new_edges = cf._dedupe(sorted([edges[0]] + interior + [edges[-1]]))
         try:
-            res2 = cf.classify_fixed(vals, new_edges, int(res.decimals), fmt, bool(res.integer_data), method=res.method)
+            res2 = cf.classify_fixed(vals, new_edges, int(res.decimals), fmt, bool(res.integer_data), "integer" if res.stepped else str(c.get("label_style") or "auto"), method=res.method)
         except cf.ClassifyError:
             return res
-        res2.fixed = False
+        res2.fixed, res2.midpoint = False, mid
         res2.notes = list(res.notes) + [f"the class break at {moved:g} was moved to the midpoint {mid:g}"]
         res = res2
         note += f" (the break at {moved:g} was moved to it)"

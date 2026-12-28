@@ -30,6 +30,7 @@
       if (rail && rail.offsetParent !== null) out.rail = Math.max(0, el.getBoundingClientRect().right - rail.getBoundingClientRect().left + 4 - pad);
       out.lies = over(el, "#gm-rail, #gm-credits");
     } else {
+      out.lies = over(el, ".gm-dock-map");                 // the time control stands on the map's foot
       var c = document.getElementById("gm-credits");
       if (c && c.offsetParent !== null) {
         var r = c.getBoundingClientRect(), m = el.getBoundingClientRect();
@@ -97,10 +98,23 @@
     return aside(r, cfg, box, data);
   }
 
-  // On a phone the buttons and the credits lie over the ground. Where a mark of the opening view would stand under one of them, the map gives up that strip.
+  // Every corner of a line or an area, or an even choice of them where there are very many.
+  function corners(data, areas, see) {
+    var step = 1, n = 0;
+    function walk(c, f) { if (typeof c[0] === "number") f(c); else for (var i = 0; i < c.length; i++) walk(c[i], f); }
+    var geoms = [];
+    Object.keys(areas).forEach(function (id) { ((data[id] || {}).features || []).forEach(function (f) { if (f.geometry && f.geometry.coordinates) geoms.push(f.geometry.coordinates); }); });
+    geoms.forEach(function (c) { walk(c, function () { n++; }); });
+    step = Math.max(1, Math.ceil(n / 20000)); n = 0;
+    geoms.forEach(function (c) { walk(c, function (p) { if (n++ % step === 0) see(p); }); });
+  }
+
+  // On a phone the buttons and the credits lie over the ground, on a wide page the time control. Where a mark of the opening view would stand under one of
+  // them, or an area under one that lies along the map's foot, the map gives up that strip.
   function aside(r, cfg, box, data) {
     if ((cfg.featureLabels || []).some(function (fl) { return ((data[fl.layer] || {}).features || []).length; })) r.rail = 0;      // its names may run to the left edge: it moves only for a mark
-    var plain = {};                                        // a layer of one size says no radius on its points
+    var plain = {}, areas = {};                            // a layer of one size says no radius on its points
+    (cfg.layers || []).forEach(function (d) { if ((d.kind === "polygon" || d.kind === "line") && !d.context) areas[d.id] = 1; });
     (cfg.layers || []).forEach(function (d) { if (d.kind === "point" && !d.context) plain[d.id] = MARK; });
     (r.lies || []).forEach(function (t) {
       var v = opening(box, r, [0, 22]), px = 256 * Math.pow(2, v.zoom), x0 = r.w / 2 - (v.center[0] + 180) / 360 * px, y0 = r.h / 2 - mercY(v.center[1]) * px;
@@ -111,6 +125,10 @@
           var c = g.coordinates, x = x0 + (c[0] + 180) / 360 * px, y = y0 + mercY(c[1]) * px;
           return c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3] && x + m > t.left && x - m < t.right && y + m > t.top && y - m < t.bottom;
         });
+      });
+      if (!under && t.right - t.left > t.bottom - t.top) corners(data || {}, areas, function (c) {
+        var x = x0 + (c[0] + 180) / 360 * px, y = y0 + mercY(c[1]) * px;
+        if (c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3] && x > t.left && x < t.right && y > t.top && y < t.bottom) under = true;
       });
       if (!under) return;
       if (t.bottom - t.top > t.right - t.left) { r.right += Math.max(0, r.w - t.left + MARK - r.right); r.rail = 0; } else r.bottom += Math.max(0, r.h - t.top + MARK - r.bottom);

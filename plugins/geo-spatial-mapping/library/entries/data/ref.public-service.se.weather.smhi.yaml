@@ -1,6 +1,6 @@
 id: ref.public-service.se.weather.smhi
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: SMHI Open Data (Sweden weather observations)
 summary: 'Weather observations from Swedish Meteorological and Hydrological Institute (SMHI), keyless open data: JSON: every station''s latest value for
@@ -45,7 +45,16 @@ delivery:
   protocol: rest-json
   request: https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/{parameter}/station-set/all/period/latest-hour/data.json
   format: 'JSON: every station''s latest value for one parameter (1 air temperature, 7 precipitation), with latitude and longitude'
-  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps).
+  requests:
+    latest: https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/{parameter}/station-set/all/period/latest-hour/data.json
+    stations: https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/{parameter}.json
+    station: https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/{parameter}/station/{station}/period/{period}/data.json
+  read:
+    requests:
+      stations: {records: station}
+      station: {records: value, times_ms: [date]}
+  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps). A past week is asked station by station - the request station with
+    period latest-day or latest-months (about four months), for the ids of the active stations in the request stations. Not every station reports each hour.
 source:
   publisher: Swedish Meteorological and Hydrological Institute (SMHI)
   product: SMHI Open Data Meteorological Observations
@@ -74,3 +83,7 @@ maintenance:
     date: '2026-11-20'
     note: 'Added (3.1.0, library P3): the endpoint answered 200 without a key from the person''s computer on 2026-11-20; SMHI''s open data are CC BY 4.0
       (since 2021, SMHI''s open data terms).'
+  - rev: 2
+    date: '2026-12-28'
+    note: 'The station list and one station''s own period are requests of their own, so a past week can be asked for (5.32.0); both addresses answered
+      from the person''s computer for 228 stations on 2026-12-28.'

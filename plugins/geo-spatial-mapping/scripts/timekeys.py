@@ -21,6 +21,9 @@ import math
 import re
 from dataclasses import dataclass, field
 
+import limits
+
+MOST_READINGS = limits.get("atlas_readings_max")          # an atlas has at most this many pages (max_maps)
 UNITS = ("auto", "year", "quarter", "month", "day", "hour", "minute", "instant")      # 1.14.0: hour, minute, instant
 _MONTH = re.compile(r"^\s*(\d{4})[-/](\d{1,2})\s*$")
 _QUARTER = re.compile(r"^\s*(\d{4})\s*[-/ ]?\s*Q([1-4])\s*$|^\s*Q([1-4])\s*[-/ ]?\s*(\d{4})\s*$", re.I)
@@ -142,6 +145,25 @@ def _clock_minutes(t: str) -> int:
     return h * 60 + mi
 
 
+def _hourly_series(ts) -> bool:
+    """A few days of readings taken at the same hours each day (every six hours, say): each reading is its own period, never several on one page.
+    Events at any time of day are not one."""
+    moments = sorted(set(ts))
+    days = {t.normalize() for t in moments}
+    if not 1.5 * len(days) <= len(moments) <= MOST_READINGS or any(t.minute or t.second for t in moments):
+        return False
+    gaps = {b - a for a, b in zip(moments, moments[1:], strict=False)}
+    return len(gaps) == 1
+
+
+def _order_is_finer(order, texts: list[str], keys: list) -> bool:
+    """True when the order written for the periods lists nearly all values as they are written, and reading them as dates would fold several into one
+    (`keys`: the names they would then have)."""
+    raw = set(texts)
+    listed = raw & {str(x).strip() for x in order}
+    return len(listed) >= 0.9 * len(raw) and len({k for k in keys if k is not None}) < len(listed)
+
+
 def periods(values, unit: str = "auto", order=None) -> Periods:
     if unit not in UNITS:
         raise TimeError(f"time unit is one of {', '.join(UNITS)}, not '{unit}'")
@@ -195,6 +217,8 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
                     u = "year"                                       # 5.25.12 (run 19, 55-34): years stored as Jan 1 dates
                 if u == "day" and good.dt.normalize().nunique() == 1 and (good != good.dt.normalize()).any():
                     u = "instant"                                    # 1.14.0: one day of timestamps or times of day
+                elif _hourly_series(good):
+                    u = "hour"
             kind = u
             keys = [_from_date(t, u) if isinstance(t, pd.Timestamp) and not pd.isna(t) else None for t in ts]
         else:
@@ -202,6 +226,10 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
                 raise TimeError(f"the time field holds values that are not dates ({', '.join(sorted(set(texts))[:4])}); use unit auto for named periods")
             kind = "period"
             keys = [None if _isnull(v) else str(v).strip() for v in vals]
+    if order and kind != "period" and _order_is_finer(order, texts, [None if k is None else _label(k, kind) for k in keys]):
+        # an order that names more periods than the dates in them keep apart ("20 Dec, 12:00" and "20 Dec, 18:00" are one day): the names are the periods
+        kind, clock, tod = "period", False, False
+        keys = [None if _isnull(v) else str(v).strip() for v in vals]
     if order and kind != "period":
         # 5.25.13 (run 20, issue 58-19): a service day from 05:00 to 00:30 the next night sorted 00:30 first; a time_order the layer gives
         # is kept for times as it is for named periods, and the pages are named by their times
@@ -238,4 +266,6 @@ def periods(values, unit: str = "auto", order=None) -> Periods:
         distinct = [rank[k] for k in distinct]
     else:
         labels = {k: _label(k, kind) for k in distinct}
+        if kind in ("hour", "minute", "instant") and len({k[:10] for k in distinct}) > 1:        # past midnight a clock time alone names several moments
+            labels = {k: f"{int(k[8:10])} {calendar.month_abbr[int(k[5:7])]}, {labels[k]}" for k in distinct}
     return Periods(keys=keys, unit=kind, order=distinct, labels=labels, unreadable=sum(1 for k in keys if k is None) - (len(vals) - len(present)))

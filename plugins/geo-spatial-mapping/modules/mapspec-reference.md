@@ -53,7 +53,7 @@ Each note says what a key does. The version that added it is in the plugin's cha
 <!-- for: all -->
 ### Every map
 
-- a layer's highlight: {column: band, in: [n41]} draws those features full colour and a fifth larger, the rest of the layer greyed at 30%; {column: MW, min: 1000} | {max: 5} | {top: 8}, rest: fade (keep the colours), rest_opacity: 0.4 4.0.0: rest: neutral draws the rest in the brand's greys, solid, so the highlighted features are the only colour on the layer
+- a layer's highlight: {column: band, in: [n41]} draws those features full colour and a fifth larger, the rest of the layer greyed at 30%; {column: MW, min: 1000} | {max: 5} | {top: 8}, rest: fade (keep the colours), rest_opacity: 0.4 4.0.0: rest: neutral draws the rest in the brand's greys, solid, so the highlighted features are the only colour on the layer `outline: true` draws one line round the highlighted areas together, and `rest_label` writes the key's line on the faded rest.
 - a layer's emphasis: primary | supporting (55%) | background (30%) | auto (default: the layers the message names are primary, the rest supporting)
 - a library service layer's filter goes in its source: {type: ref, id: ..., where: "VOLT_CLASS IN ('345','500')"}; a file layer uses filter: {column, in} (or not_in: every other value; 5.25.17)
 - source: {type: ref, id: ref.boundary.us.protected.pad-us, preset: parks}: a filter the entry names (here: open-access parks and green space, 0.25 acre or more, joined by name); export.px_scale: 2 (or build_map.py --px 2x) draws the PNG at twice the template's size
@@ -615,6 +615,6 @@ scale bar, callouts, figures and the confidentiality banner are drawn inside the
 (the sources, the date of production, the projection, a disclaimer or trademark line, "Data as of", and a logo a data licence requires beside
 its credit). An element outside the border is MAP-CART-046 (BLOCK); `elements.title.placement: outside` is the one opt-out (said as INFO).
 
-Elements (each `{on: true|false, position: upper-left|upper-right|lower-left|lower-right|auto}`): title, legend, north_arrow, scale_bar, graticule,
+Elements (each `{on: true|false, position: upper-left|upper-right|lower-left|lower-right|auto}`): title, legend, north_arrow, scale_bar, graticule, `north_arrow: {plate: true}` sets the arrow on a light plate, for dark ground; the key of a raster in classes says what blank land is by itself, one of heights or a continuous ramp when asked (`legend: {blank: "Not rated"}` on the layer words it, `blank: false` leaves it out).
 inset_map, logo, source_note, date_stamp, confidentiality_banner, methods_page (off by default), terrain (the same switch as `terrain.on`). The brand is written into the spec the first time a map is built, so a later
 default change never restyles it.

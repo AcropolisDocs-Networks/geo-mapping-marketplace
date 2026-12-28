@@ -396,7 +396,8 @@ def fits(entry: dict | None, frame: dict):
     """capability.Fit of a source and what the map shows, before a word is compared: its place by its tags, then the window by what it declares."""
     if entry is None:
         return capability.Fit(True, 1.0)
-    if frame.get("geography") and not covers(tagged(entry), frame["geography"]):
+    lands = [str(c).lower() for c in frame.get("named_lands") or ()]
+    if frame.get("geography") and not covers(tagged(entry), frame["geography"]) and not (len(lands) > 1 and any(covers(tagged(entry), c) for c in lands)):
         return capability.Fit(False, 0.0, f"does not cover {frame['geography']}")
     return capability.fits(entry, frame.get("bbox"), frame.get("countries") or ())
 
@@ -479,6 +480,10 @@ def rank(cands: list[dict], entries: dict, frame: dict | None = None, *, theme: 
     fit = [fits(entries.get(str(c["id"])), frame) for c in cands]
     # the kind's own order, of the sources that are here: another country's take no place in it
     want = [x for x in want if any(f.ok and matches(str(c["id"]), [x]) for c, f in zip(cands, fit))]
+    named = [str(x) for x in frame.get("named_lands") or ()]
+    alone = [[cc for cc in named if covers(cap, cc.lower())] if "world" not in cap["geography"] and f.ok else [] for cap, f in zip(held, fit)]
+    shared = [cc for cc in named if [cc] in alone]                    # the countries with a service of their own, when most of the map's have one
+    shared = shared if len(shared) > 1 and 2 * len(shared) > len(named) else []
     out = []
     for i, c in enumerate(cands):
         eid, cap, f = str(c["id"]), held[i], fit[i]
@@ -532,7 +537,10 @@ def rank(cands: list[dict], entries: dict, frame: dict | None = None, *, theme: 
             sc -= 6; why.append("a table, no areas")
         if len(countries) > 1 and geos and "world" not in geos:
             have = [cc for cc in countries if covers(cap, cc.lower())]
-            if len(have) < len(countries):
+            if len(have) == 1 and have[0] in shared:
+                sc += 3; why.append(f"{have[0]}'s own service; {', '.join(x for x in shared if x != have[0])} have theirs here too")
+                c = {**c, "one_country": have[0]}
+            elif len(have) < len(countries):
                 sc -= 4; why.append(f"covers {', '.join(have) or 'none'} of the window's {', '.join(countries)}")
         out.append((-sc, at_ or 0, i, {**c, "score": round(sc, 1), "why": "; ".join(why), **({} if f.ok else {"cannot": f.why})}))
     return [c for *_key, c in sorted(out, key=lambda t: t[:3])]

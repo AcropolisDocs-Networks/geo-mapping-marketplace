@@ -62,7 +62,7 @@ def user_palette(name) -> dict | None:
 
 
 def _reversed(l, c: dict) -> bool:
-    return bool(palette_of(l.spec).get("reverse") or c.get("reverse"))
+    return bool(palette_of(l.spec).get("reverse") or c.get("reverse") or getattr(l, "auto_reversed", False))
 
 
 def _anchor(l, t: dict) -> str | None:
@@ -112,8 +112,37 @@ def choose(plan, l, res, kind: str, c: dict) -> tuple[list[str], str]:
     return list(colors), pk
 
 
+FIRE = re.compile(r"\b(?:wild|bush|forest |grass)?fires?\b(?! (?:station|brigade|department|district|hydrant|code|house|insurance|protection|service|rescue|risk to))|\b(?:burnt|burned|burn) (?:area|scar|severity)|\bactive fire", re.I)
+WATER_HUE = limits.get("fire_water_hue_deg")
+
+
+def _hue_apart(a: str, b: str | None) -> float:
+    """The angle between two colours' hues, 180 where one has none."""
+    import colorsys
+    if not b:
+        return 180.0
+    (ha, _la, sa), (hb, _lb, sb) = (colorsys.rgb_to_hls(*cl.hex_to_rgb(c)) for c in (a, b))
+    return 180.0 if min(sa, sb) < limits.get("hue_saturation_min") else abs((ha - hb + 0.5) % 1.0 - 0.5) * 360.0
+
+
 def _from_palette(plan, l, res, c: dict, pk: str) -> list[str]:
     t, rev, anchor = plan.tokens, _reversed(l, c), _anchor(l, plan.tokens)
+    if pk in ("sequential", "diverging") and res.kind != "categorical" and not palette_of(l.spec) and not c.get("colors"):
+        said = (l.value_field, l.id, l.title, l.spec.get("name"), (l.spec.get("legend") or {}).get("title"), c.get("format"))
+        if pk == "diverging" and cf.is_temperature(*said):
+            t = map_look.temperature_tokens(t) or t
+        warm = (t.get("status") or {}).get("danger") if pk == "sequential" and map_look.ground_kind(t) == "light" and t.get("_look", "classic") != "classic" else None
+        if warm and FIRE.search(" ".join(str(w or "").replace("_", " ") for w in said)) and _hue_apart(t["emphasis"], t.get("water")) < WATER_HUE:
+            anchor = warm                                  # fire in the blue-violet of the lakes beside it read as water
+            l.notes.append(f"layer '{l.id}': fire is drawn on the brand's warm colour, since the emphasis colour is in the water's hue (palette: brand_sequential keeps it)")
+        low = [float(e) for e in getattr(res, "edges", None) or []]
+        if pk == "sequential" and low and low[-1] <= 0 and low[0] < 0 and c.get("reverse") is None:
+            rev = l.auto_reversed = True                   # depths and frosts: the farther below zero, the darker
+            l.notes.append(f"layer '{l.id}': every value is at or below zero, so the ramp is darkest at the lowest (palette: {{reverse: false}} turns it)")
+    if pk == "diverging" and getattr(res, "midpoint", None) is not None and not c.get("colors"):
+        own = cf.diverging_palette(t, [float(e) for e in res.edges], float(res.midpoint), rev, anchor)
+        if own:
+            return own
     held = len(t.get("categorical") or [])
     given = c.get("colors")
     if pk == "categorical" and isinstance(given, list) and len(given) == res.k and res.k > held:

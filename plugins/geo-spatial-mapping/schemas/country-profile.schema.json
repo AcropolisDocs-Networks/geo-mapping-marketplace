@@ -10,7 +10,9 @@
     "iso3": {"type": "string", "pattern": "^([A-Z]{3}|any)$"},
     "note": {"type": "string"},
     "frame": {"type": "object", "additionalProperties": false, "required": ["box", "says"], "description": "the part of the country a map of all of it is framed on",
-      "properties": {"box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "says": {"type": "string"}}},
+      "properties": {"box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "says": {"type": "string"},
+        "outside": {"type": "object", "description": "the parts of the country outside that box, by name, with the middle of each (longitude, latitude): a map of the box says that they are not shown",
+          "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}}},
     "levels": {
       "type": "array", "minItems": 1,
       "items": {

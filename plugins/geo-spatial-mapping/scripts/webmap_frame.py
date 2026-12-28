@@ -21,6 +21,7 @@ so a brand pack or a co-brand gets its own frame without code.
 """
 from __future__ import annotations
 
+import calendar
 import copy
 import html as htmllib
 import re
@@ -452,13 +453,24 @@ def layer_names(defs: list[dict], blocks: list[dict], spec_layers: list[dict]) -
     return fs
 
 
+def _day_words(text: str) -> str:
+    """The slider's own words for a day as people write it: "Week of 2019-12-30" is "Week of 30 Dec 2019". Anything else stays."""
+    m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", str(text))
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return text
+    return f"{text[:m.start()]}{int(m.group(3))} {calendar.month_abbr[int(m.group(2))]} {m.group(1)}{text[m.end():]}"
+
+
 def period_display(time_cfg: dict, label: str | None, decimals: int | None = None, fmt: str | None = None) -> list[str]:
     """The dock's label for each period (spec 6.3). Tokens {start}, {end}, {value}; numbers keep `decimals` (default: as the
     step needs), dates use `fmt` (strftime) or the slider's own label. Without a label: the slider's own, with ' to ' ranges for numbers."""
     labels = list(time_cfg.get("labels") or [])
     num = time_cfg.get("num")
+    starts = time_cfg.get("starts") or []
+    if not label and fmt and starts:
+        label = "{start}"
     if not label:
-        return labels
+        return [_day_words(x) for x in labels] if starts else labels
     out = []
     for k, lab in enumerate(labels):
         if num:
@@ -468,13 +480,12 @@ def period_display(time_cfg: dict, label: str | None, decimals: int | None = Non
             f = lambda x: f"{x:,.{d}f}"                             # noqa: E731
             vals = {"start": f(s), "end": f(e), "value": f(s)}
         else:
-            starts = time_cfg.get("starts") or []
             if fmt and k < len(starts) and starts[k]:
                 import pandas as pd
                 ts = pd.Timestamp(starts[k])
                 v = ts.strftime(fmt)
             else:
-                v = lab
+                v = _day_words(lab) if starts else lab
             vals = {"start": v, "end": v, "value": v}
         try:
             out.append(label.format(**vals))
@@ -694,7 +705,7 @@ FRAME_CSS = """
 .gm-chipbar{display:none;align-items:center;gap:6px;height:36px;max-width:100%;padding:0 12px 0 4px;border-radius:999px}
 .gm-collapsed .gm-chipbar,.gm-nopanel .gm-chipbar{display:inline-flex}
 .gm-chipbar .gm-ct{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}  /* 5.25.11 (run 18, 53-8): a flex box shows no ellipsis */
-.gm-chipbar .gm-logo{flex:none}
+.gm-chipbar .gm-logo{flex:none}.gm-chipbar .gm-cs{display:none}
 .gm-caption{display:none;width:min(360px,100%);padding:10px 12px}
 .gm-collapsed .gm-caption.gm-has{display:block}
 .gm-caption h3{margin:0 0 4px;font-size:13px;font-weight:600}.gm-caption p{margin:0;font-size:13px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -827,13 +838,14 @@ FRAME_CSS = """
   /* page 1: the view with the title, the legend of the visible layers, the brand chip and the credits in full; no tools (spec 13.1) */
   #gm-root.gm-frame{display:block}
   #gm-panel,.gm-rail,#gm-time,.gm-caption,.gm-cr-info,#gm-cr-pop,.gm-menu,#gm-help,.gm-chipbar button,#gm-measure{display:none!important}
-  .gm-chipbar{display:inline-flex!important;box-shadow:none}
+  .gm-chipbar{display:block!important;box-shadow:none;height:auto;padding:6px 12px;border-radius:6px;text-align:left}
+  .gm-chipbar .gm-ct{white-space:normal}.gm-chipbar .gm-cs{display:block;flex-basis:100%;font-size:12px}
   .gm-tl{display:flex!important}#gm-brand{display:inline-flex!important}.gm-brand-sheet{display:none!important}
   #gm-flegend{display:block!important;box-shadow:none;max-height:none}
   #gm-flegend .gm-lg.gm-off{display:none}
   #gm-stage{position:relative;height:185mm}
   #gm-root.gm-frame:has(.gm-sheet){background:none}
-  #gm-stage.gm-sheet{width:var(--gm-pw);height:var(--gm-ph);transform:scale(var(--gm-pk));transform-origin:0 0;margin-bottom:var(--gm-pm);bottom:auto}
+  #gm-stage.gm-sheet{width:var(--gm-pw);height:var(--gm-ph);transform:scale(var(--gm-pk));transform-origin:0 0;margin-left:var(--gm-pl,0);margin-bottom:var(--gm-pm);bottom:auto}
   .gm-shot~canvas{display:none}.gm-shot{display:block!important}
   #gm-credits{max-width:70%;background:@@panel@@}
   .gm-cr{display:inline!important}.gm-cr-list{display:block;-webkit-line-clamp:none}
@@ -1040,7 +1052,8 @@ def markup(*, fc: dict, tabs: list[str], panes: dict, default_tab: str, title: s
     if chip_ok:
         exp = (f'<button type="button" class="gm-ib" id="gm-expand" aria-controls="gm-panel" aria-expanded="false" aria-label="Open the panel ([)" title="Open the panel ([)">'
                f'{icon("expand" if fc["panel"]["side"] == "left" else "collapse")}</button>') if show_panel else ""
-        chip = (f'<div class="gm-chipbar gm-float" title="{esc(title)}">{exp}{small_logo}<span class="gm-ct">{esc(tm.held(title))}</span>{leg_btn}{more_btn if not show_panel else ""}</div>')
+        under = f'<span class="gm-cs">{esc(tm.held(subtitle))}</span>' if subtitle else ""          # printed with the title, not shown on the screen
+        chip = (f'<div class="gm-chipbar gm-float" title="{esc(title)}">{exp}{small_logo}<span class="gm-ct">{esc(tm.held(title))}</span>{under}{leg_btn}{more_btn if not show_panel else ""}</div>')
     caption = ""
     if story and show_panel:
         caption = ('<div class="gm-caption gm-float" id="gm-caption" aria-live="polite"><h3 id="gm-cap-title"></h3><p id="gm-cap-text"></p><div class="gm-cap-nav">'

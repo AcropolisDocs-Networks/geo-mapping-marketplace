@@ -45,7 +45,7 @@ GLYPH_STACKS = {"Inter Regular": "inter-regular", "Inter SemiBold": "inter-semib
 BASEMAP_GLYPH_RANGES = ("0-255", "256-511", "512-767", "8192-8447")     # a vector basemap's names are unknown when the page is built
 PMTILES_EMBED_MAX = 40 * 1024 * 1024    # a basemap file larger than this is not embedded: it is served beside the page
 FIT_TEXT_MAX_PX = 200        # 5.23.0 (T10): a fitted name's largest size on the page (MapLibre refuses text of 255 px or more)
-NAME_TIERS = ("hood", "village", "town", "water", "country", "city", "capital", "country-wide", "admin")   # drawn bottom to top; the top one is placed first
+NAME_TIERS = ("hood", "village", "town", "water", "country", "city", "capital", "country-wide", "admin", "country-own")   # drawn bottom to top; the top one is placed first
 
 
 class StyleError(Exception):
@@ -1007,6 +1007,7 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
         "water": {"font": "Inter Regular", "size": 11, "color": water_color},
         "admin": {"font": "Inter Regular", "size": 11, "upper": True, "spacing": 0.16, "color": admin_color},
         "country": {"font": "Inter SemiBold", "size": 12, "spacing": 0.14, "color": admin_color},
+        "country-own": {"font": "Inter SemiBold", "size": 12, "spacing": 0.14, "color": admin_color},      # drawn over the data's points, on its halo
         "country-wide": {"font": "Inter SemiBold", "size": 12, "spacing": 0.14, "color": admin_color},
     }
     first = ["any", ["has", "must"], ["has", "seat"]]     # a county's seat too, once the page is zoomed in to its points
@@ -1024,6 +1025,8 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
                         "text-justify": "auto"})
         if tier.startswith("country") or tier in ("admin", "hood"):  # 5.29.0: beside its point where the data stands on it
             lay.update({"text-variable-anchor": ["center", "top", "bottom", "left", "right"], "text-radial-offset": 1.0, "text-justify": "auto"})
+        if tier == "country-own":
+            lay = {k: v for k, v in lay.items() if k not in ("text-variable-anchor", "text-radial-offset")} | {"text-allow-overlap": True}
         if tier == "admin":                               # a whole name to one side of its point stands on the state next door
             lay.pop("text-variable-anchor"), lay.pop("text-radial-offset")
             lay["text-variable-anchor-offset"] = [v for at, x, y in (("center", 0, 0), ("top", 0, 1), ("bottom", 0, -1), ("top", 0, 2.2), ("bottom", 0, -2.2), ("center", 2, 0),
@@ -1035,8 +1038,9 @@ def names_layers(t: dict, admin_color: str, water_color: str, visible: bool, ove
             lay.update({k: ["step", ["zoom"], False, CITY_VIEW_ZOOM + (tier == "city"), True] for k in ("text-allow-overlap", "icon-allow-overlap")})
         out.append({"id": f"gm-names-{tier}", "type": "symbol", "source": "gm-names",
                     "filter": ["all", ["==", ["get", "tier"], tier.split("-")[0]], ["!", first],
-                               *([["has", "wide"] if tier == "country-wide" else ["!", ["has", "wide"]]] if tier.startswith("country") else []), zf],
-                    "layout": lay, "paint": {"text-color": seen(c["color"]), **halo}, "metadata": _meta("gm-names", "names", tier=tier)})
+                               *([["has", tier.split("-")[1]]] if "-" in tier else [["!", ["any", ["has", "wide"], ["has", "own"]]]] if tier == "country" else []), zf],
+                    "layout": lay, "paint": {"text-color": seen(c["color"]), **halo, **({"text-opacity": ["case", ["==", ["get", "out"], 1], 0.7, 1]} if tier == "admin" else {})},
+                    "metadata": _meta("gm-names", "names", tier=tier)})
     # 5.29.0: the capital and the largest towns of the subject have the first call on the room, before the data's own symbols, so the page of
     # Arizona's hospitals says where Phoenix is
     big = ["match", ["get", "tier"], ["capital", "city"]]

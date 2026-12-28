@@ -80,11 +80,17 @@
 
   // 5.24.2 (run day 10, item 28): a number in a popup read 135031.99999999 or 6880000; it is grouped in thousands, with at most two
   // decimals (one when it is over 100), in the page's own locale. A year-like or code-like whole number (2024, 04013) is left as it is.
+  var MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  function dayWords(y, m, d) {
+    var lang = String(cfg.locale || "en");
+    try { if (lang.slice(0, 2) !== "en") return new Date(Date.UTC(+y, m - 1, +d)).toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); } catch (e) { /* the English form below */ }
+    return +d + " " + MONTHS[m - 1] + " " + y;
+  }
   function fmtValue(v, plain) {
     if (typeof v !== "number" || !isFinite(v)) {
       // a file's plain date read as a timestamp shows no false midnight, and a tag's own spelling reads as words (first pass 23-32, 48-56)
-      var s = String(v), d = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d(\.\d+)?)?(Z|[+-]00:?00)?$/.exec(s);
-      if (d) return d[2] === "00:00" ? d[1] : d[1] + " " + d[2];
+      var s = String(v), d = /^(\d{4})-(0[1-9]|1[0-2])-(\d\d)(?:[T ](\d\d:\d\d)(?::\d\d(?:\.\d+)?)?(?:Z|[+-]00:?00)?)?$/.exec(s);
+      if (d) return dayWords(d[1], +d[2], d[3]) + (d[4] && d[4] !== "00:00" ? ", " + d[4] : "");
       return /^[a-z]+(_[a-z]+)+$/.test(s) ? s.replace(/_/g, " ") : s;
     }
     if (!plain && Number.isInteger(v) && v >= 1000 && v <= 2100) return String(v);
@@ -111,9 +117,9 @@
     // no class row when the field it classes is already listed
     var lab = def.popup.labels || {};
     (def.popup.fields || []).forEach(function (f) {
-      if (f === def.popup.title || p[f] == null) return;
+      if (f === def.popup.title || (p[f] == null && f !== def.popup.value)) return;
       var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
-      var dd = document.createElement("dd"); dd.textContent = fmtValue(p[f], (def.popup.numbers || []).indexOf(f) >= 0);   // 5.25.17: 1290 square miles is 1,290
+      var dd = document.createElement("dd"); dd.textContent = p[f] == null ? "No data" : fmtValue(p[f], (def.popup.numbers || []).indexOf(f) >= 0);   // 5.25.17: 1290 square miles is 1,290
       dl.appendChild(dt); dl.appendChild(dd); said.push(dd.textContent);
     });
     if (p._k && def.popup.classRow !== false && said.indexOf(p._k) < 0) {
@@ -121,7 +127,7 @@
       var dd2 = document.createElement("dd"); dd2.textContent = p._k;
       dl.appendChild(dt2); dl.appendChild(dd2);
     }
-    if (def.time && cfg.time && p._t != null && p._t >= 0 && cfg.time.labels[p._t] != null && said.indexOf(String(cfg.time.labels[p._t])) < 0) {
+    if (def.time && !def.popup.when && cfg.time && p._t != null && p._t >= 0 && cfg.time.labels[p._t] != null && said.indexOf(String(cfg.time.labels[p._t])) < 0) {
       var dt3 = document.createElement("dt"); dt3.textContent = "Period";
       var dd3 = document.createElement("dd"); dd3.textContent = cfg.time.labels[p._t];
       dl.appendChild(dt3); dl.appendChild(dd3);
@@ -714,7 +720,8 @@
         [].forEach.call(document.querySelectorAll('[data-legend-for="' + d.id + '"]'), function (sec) {
           sec.classList.toggle("gm-offzoom", off);
           var n = sec.querySelector(".gm-zoomnote");
-          if (n) n.textContent = below ? "Shown when you zoom in." : "Shown when you zoom out.";
+          var far = Math.ceil(below ? r.min - z - 0.01 : z - r.max + 0.01), more = far > 1 ? " " + far + " steps" : "";
+          if (n) n.textContent = (below ? "Shown when you zoom in" : "Shown when you zoom out") + more + (off ? ", with its key." : ".");
         });
       });
       miniKey();

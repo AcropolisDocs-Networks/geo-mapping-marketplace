@@ -92,9 +92,10 @@ WORLD_LON_SPAN = 300.0             # 5.25.7: a page box this wide in longitude i
 WORLD_OPEN_LAT = (-58.0, 76.0)     # 5.25.7: the latitudes a world page opens on (no Antarctica, no Arctic swell)
 
 
-def time_start(v, labels) -> int:
+def time_start(v, labels, starts=None) -> int | None:
     """5.25.1 (run 14 item 40): where the time slider opens. `last` (the whole network, what a growth story ends on), `first` (default), a
-    period's label or value (2013), or an index. A value outside the periods opens on the nearest end."""
+    period's label or value (2013), the date a period starts on or holds, or an index. A value outside the periods opens on the nearest end;
+    None when the words name no period."""
     n = len(labels or [])
     if n == 0 or v is None or v == "" or v == "first":
         return 0
@@ -107,15 +108,25 @@ def time_start(v, labels) -> int:
     try:
         x = float(v)
     except (TypeError, ValueError):
-        return 0
+        return _period_holding(sv, starts or [])
     if x.is_integer() and 0 <= x < n:
         return int(x)
     import re as _re
-    starts = [float(m.group()) if (m := _re.match(r"-?\d+(\.\d+)?", str(lab).strip())) else None for lab in labels]
-    for i, st in enumerate(starts):
+    nums = [float(m.group()) if (m := _re.match(r"-?\d+(\.\d+)?", str(lab).strip())) else None for lab in labels]
+    for i, st in enumerate(nums):
         if st is not None and st >= x:
             return i
-    return n - 1 if any(st is not None for st in starts) else 0
+    return n - 1 if any(st is not None for st in nums) else 0
+
+
+def _period_holding(text: str, starts: list[str]) -> int | None:
+    """The period a date falls in: the last one that starts on it or before it (the first for an earlier date); None for words that are no date."""
+    t = _as_time(text)
+    if t is None or not starts:
+        return None
+    import pandas as pd
+    when = pd.Timestamp(t).tz_localize(None)
+    return max(0, sum(pd.Timestamp(s) <= when for s in starts) - 1)
 
 
 def finding(fid: str, sev: str, message: str, detail=None, layer: str | None = None) -> dict:
@@ -342,6 +353,10 @@ def popup_fields(l, label_field: str | None) -> dict:
            "classLabel": str(given.get(cf) or lib.get(cf) or field_label(cf)) if cf and cf in cols else ""}      # 5.29.0 (first pass 26-53, 47-34): never "Class"
     if heading:
         out.update({"heading": heading, "title": None, "parts": inside})
+    if cf in fields and cf != out["title"]:
+        out["value"] = cf                                         # the value that colours it is said even when there is none
+    if l.spec.get("time_field") in fields:
+        out["when"] = True                                        # its own time is listed: no second row for the period
     big = [c for c in fields if _counts(l.gdf[c])]
     return {**out, "numbers": big} if big else out
 
@@ -472,7 +487,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     # 2.0.0: the story chapters this feature stands out in, as ",0,2," (a text the page's filters can search, in a GeoJSON layer and a tiled one)
     chl = {int(k): np.asarray(m, dtype=bool) for k, m in (getattr(l, "chapter_hl", None) or {}).items() if len(m) == len(gdf)}
     geoms = list(gdf.geometry)
-    shapes, did = page_shapes.carried(l, geoms, mp.ground_window(plan))        # a layer far bigger than the map would bloat the page
+    shapes, did = page_shapes.carried(l, geoms, mp.ground_window(plan), ((plan.spec or {}).get("webmap") or {}).get("simplify_px"))        # a layer far bigger than the map would bloat the page
     shape_of = dict(shapes)
     if l.kind == "polygon" and (own := page_shapes.own_edges(l, shapes, did)):
         pole_edges = [own.get(i, e) for i, e in enumerate(pole_edges or [None] * len(geoms))]
@@ -742,7 +757,7 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
                 stats["admin"] = max(0, stats["admin"] - (n0 - len(col["features"])))
             for c in nations:
                 f = feat(c["x"], c["y"], c["name"], "country", c["min_zoom"], 1e3 * c["share"] / (1 if c["seen"] else 1e3), "country", c["max_zoom"])
-                f["properties"].update({"wide": 1} if wide else {})
+                f["properties"].update({"own": 1} if c["own"] else {"wide": 1} if wide else {})
                 col["features"].append(f)
                 stats["countries"] = stats.get("countries", 0) + 1
             col["features"], left = dn.page_names(plan, col["features"], bbox, fit, about, data_label_points(plan), [g for _k, _p, g in _data_label_places(plan) if g is not None])
@@ -885,6 +900,11 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                 if one and iso_ in own[0]:                # from the zoom at which its name fits its own ground
                     across = max(g.bounds[2] - g.bounds[0], 1e-6)
                     z_ = min(z_, max(0.0, round(math.log2(len(str(adm[name_col].iloc[i])) * limits.get("page_admin_letter_px") * 360 / (256 * across)), 1)))
+                if getattr(plan, "look", "classic") != "classic":
+                    # JERVIS BAY TERRITORY, 10 km across, and the capital's territory lay over the densest fires of the page: a unit far
+                    # smaller than its own name waits until the page is closer
+                    wide = max(len(w_) for w_ in str(adm[name_col].iloc[i]).split()) * limits.get("page_admin_letter_px")
+                    z_ = max(z_, round(math.log2(wide / limits.get("country_name_cross_max") * 360 / (256 * max(g.bounds[2] - g.bounds[0], 1e-6))), 1))
                 feats.append(feat(p.x, p.y, str(adm[name_col].iloc[i]).upper(), "admin", z_, 2e6 + g.area, "admin", ADMIN_NAME_ZOOM[1]))
                 stats["admin"] += 1
     feats.sort(key=lambda f: -f["properties"]["prio"])
@@ -930,7 +950,7 @@ def _is_cartogram(spec: dict) -> bool:
     return any(isinstance(o, dict) and str(o.get("op")).lower() in ("cartogram", "schematize") for ly in (spec or {}).get("layers") or [] for o in (ly.get("ops") or []))
 
 
-LABEL_GIVE_WAY = "A name that would cross another is left out until you zoom in."
+LABEL_GIVE_WAY = "Names on the map: one that would cross another is left out until you zoom in."
 
 
 def names_give_way(blocks: list[dict], labelled: set) -> list[dict]:
@@ -1208,6 +1228,16 @@ def raster_overlay(im: dict, colors: int | None = None, fade_border: float = 0.0
 RELIEF_CELL_PX = limits.get("page_relief_cell_px")
 
 
+def data_box(plan) -> list | None:
+    """The lon/lat box of the map's own data, for a page asked to open on its layers; None when there is none, or it goes round the world."""
+    boxes = [mp.bbox_wgs84(l.gdf) for l in plan.layers if l.gdf is not None and len(l.gdf) and l.role != "context" and not getattr(l, "context", False)]
+    boxes = [b for b in boxes if b is not None]
+    if not boxes:
+        return None
+    x0, y0, x1, y1 = min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+    return [x0, y0, x1, y1] if x1 - x0 < 180 else None
+
+
 def picture_zoom(plan, bbox, fit: int, most: int) -> int:
     """How far a page zooms in when what it shows is a picture (heights, land cover): to where a cell is as wide as RELIEF_CELL_PX, for past it there is
     nothing more to see, only blurred blocks (first pass 64-59). Two zooms past the opening view stay in any case."""
@@ -1333,7 +1363,7 @@ def time_periods(tcfg: dict, cols: dict[str, dict]) -> dict:
             out["auto_step"] = step
         if step in ("instant", "second", "minute", "hour"):
             return _sub_day_periods(out, cols, ts, step)
-        freq = {"day": "D", "week": "W-MON", "month": "M", "quarter": "Q", "year": "Y"}[step]
+        freq = {"day": "D", "week": _week_of(ts), "month": "M", "quarter": "Q", "year": "Y"}[step]
         per = lambda t: pd.Timestamp(t).tz_localize(None).to_period(freq)     # noqa: E731
         ps = sorted({per(t) for t in ts})
         rng = pd.period_range(ps[0], ps[-1], freq=freq)
@@ -1359,6 +1389,14 @@ def time_periods(tcfg: dict, cols: dict[str, dict]) -> dict:
     return _assign(out, cols, key)
 
 
+def _week_of(ts: list) -> str:
+    """The pandas name of the weeks of these dates: weeks start on the weekday all the dates fall on (a table with one date a week), else on Monday.
+    pandas names a week by its last day."""
+    days = {t.weekday() for t in ts}
+    first = days.pop() if len(days) == 1 else 0
+    return "W-" + ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")[(first - 1) % 7]
+
+
 SUB_DAY = {"second": "s", "minute": "min", "hour": "h"}
 
 
@@ -1370,7 +1408,9 @@ def _auto_time_step(ts: list) -> str:
     import pandas as pd
     lo, hi = min(ts), max(ts)
     if (hi.year * 12 + hi.month) != (lo.year * 12 + lo.month):
-        return "month"
+        days = sorted({t.normalize() for t in ts})
+        weekly = len(days) > 3 and all((b - a).days % 7 == 0 for a, b in zip(days, days[1:], strict=False)) and (days[1] - days[0]).days == 7
+        return "week" if weekly else "month"
     if hi.normalize() != lo.normalize():
         return "day"
     if len({t for t in ts}) <= 400:
@@ -1400,7 +1440,7 @@ def _sub_day_periods(out: dict, cols: dict, ts: list, step: str) -> dict:
     one_day = rng[0].normalize() == rng[-1].normalize()
     secs = any(t.second for t in rng) or step == "second"
     clock = "%H:%M:%S" if secs else "%H:%M"
-    fmt = clock if one_day else "%Y-%m-%d " + clock
+    fmt = clock if one_day else "%Y-%m-%d" if all(t == t.normalize() for t in rng) else "%Y-%m-%d " + clock
     out.update({"labels": [t.strftime(fmt) for t in rng], "starts": [t.strftime("%Y-%m-%dT%H:%M:%S") for t in rng], "step": step})
 
     def key(v):
@@ -1790,6 +1830,7 @@ body{overflow:hidden}
 .gm-name-beside .gm-name-text{transform:translate(8px,-50%)}
 .gm-name-on .gm-name-text{color:@@label@@}
 .gm-name-out .gm-name-text{color:@@admin_label@@;font-weight:400}
+.gm-name-admin.gm-name-out .gm-name-text{opacity:.7}
 .gm-name-on2 .gm-name-text{color:@@background@@;text-shadow:0 0 2px @@label@@,0 0 2px @@label@@,0 0 3px @@label@@,0 0 3px @@label@@}
 .gm-faded .gm-name-on2 .gm-name-text{color:@@label@@;text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@}
 .gm-hidden{visibility:hidden!important}
@@ -2296,7 +2337,7 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         _rb = [min(_rb[0], min(_xs)), min(_rb[1], min(_ys)), max(_rb[2], max(_xs)), max(_rb[3], max(_ys))]
     bbox = (list(iv["bbox"]) if iv.get("mode") == "bbox" and iv.get("bbox") else
             [float(v) for v in _sb] if _sb and iv.get("mode") != "fit_layers" else
-            _rb if _rb else [float(v) for v in wgs])
+            _rb if _rb else data_box(plan) or [float(v) for v in wgs] if iv.get("mode") == "fit_layers" else [float(v) for v in wgs])
     if _sb and not (iv.get("mode") == "bbox" and iv.get("bbox")):
         # 5.29.0: a box somebody asked for is what the page opens on; one the brief worked out grows to the data it cuts
         bbox, _grew = (bbox, None) if framing.exact(spec) else grow_to_data(bbox, plan)
@@ -2336,6 +2377,9 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
         v_ = (c_ or {}).get("view") or {} if isinstance(c_, dict) else {}
         z_ = float(v_["zoom"]) if v_.get("zoom") is not None else fit_zoom(v_["bbox"]) if v_.get("bbox") else 0
         bundled_max = max(bundled_max, min(DEFAULT_MAX_ZOOM, int(-(-z_ // 1)) + 1)) if z_ else bundled_max
+    starts = [float((d.get("zoomRange") or {}).get("min") or 0) for d in vector_defs]
+    if any(starts) and not asked_max:                                # a layer that comes in far down is there to be looked at closely
+        bundled_max = max(bundled_max, min(DEFAULT_MAX_ZOOM, math.ceil(max(starts)) + int(limits.get("page_zooms_after_layer"))))
     if engine == "maplibre" and s3 and (s3["extruded"] or s3["masts"]) and not asked_max:
         bundled_max = max(bundled_max, w3.MAX_ZOOM_3D)              # buildings and masts are seen from street level (M15)
         if fit >= w3.SITE_FIT_ZOOM:                                  # 1.16.0: a site (a stadium, a campus) is walked round
@@ -3276,7 +3320,11 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
         if tp["labels"]:
             mode_t = tcfg.get("mode") or "period"
             time_cfg = {"labels": tp["labels"], "layers": sorted(time_layers), "mode": mode_t, "play": bool(tcfg.get("play", True)),
-                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": time_start(tcfg.get("start"), tp["labels"])}
+                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": time_start(tcfg.get("start"), tp["labels"], tp.get("starts"))}
+            if time_cfg["start"] is None:
+                time_cfg["start"] = 0
+                findings.append(finding("MAP-WEB-022", "WARN", f"webmap.time.start '{tcfg.get('start')}' is none of the {len(tp['labels'])} periods, so the page opens on the first; "
+                                        f"write first, last, a date or a period as the slider says it ('{tp['labels'][-1]}')"))
             if tp.get("num"):
                 time_cfg["num"] = {"lo": tp["num"]["lo"], "step": tp["num"]["step"]}
             if tp.get("starts"):

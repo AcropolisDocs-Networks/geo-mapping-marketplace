@@ -208,7 +208,7 @@ def _area_offers(c: Candidate, size_pt: float, wt: int, frame: Rect) -> list[tup
         for x, y, share in lp.in_area(c.shape, w, hh, frame=frame):
             offers.append((0 if share >= lp.WHOLE else 1, order if share >= lp.WHOLE else 1 - share, txt, x, y - hh / 2 + h * 0.78, Rect(x - w / 2, y - hh / 2, x + w / 2, y + hh / 2)))
     offers.sort(key=lambda o: (o[0], o[1]))
-    return [o[2:] for o in offers]
+    return [(*o[2:], o[0] == 0) for o in offers]
 
 
 def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: float, weight: int = 400, min_pt: float = 6.0,
@@ -246,10 +246,13 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
         done = False
         line_blocked = False
         best = None
-        boxed = [(txt, x, y, "middle", r) for txt, x, y, r in offers]
+        boxed = [(txt, x, y, "middle", r) for txt, x, y, r, _on in offers]
+        n_on = sum(o[-1] for o in offers)                   # the places whole on the area come first: none that crosses its edge is better for lying on less data
         ring = len(tries) // 2 if c.kind != "area" and c.far else 0
         for k, (txt, tx, ty, anchor, r) in enumerate(boxed + [(c.text, tx_, ty_, an_, None) for tx_, ty_, an_ in tries]):
             if ring and k == ring and best is not None:     # a free place at the dot is better than an emptier one farther off
+                break
+            if n_on and k == n_on and best is not None:
                 break
             if r is None:
                 r, _x0, _base = _text_rect(txt, size_pt, wt, tx, ty, anchor, c.tracking)

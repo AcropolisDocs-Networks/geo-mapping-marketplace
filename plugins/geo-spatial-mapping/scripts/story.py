@@ -616,6 +616,14 @@ def sheet_specs(spec_path: Path, spec: dict, resolved: list[dict]) -> list[dict]
     caption the beat's number and line."""
     el_title = (spec.get("elements") or {}).get("title") or {}
     sheets = []
+    # the map's style pack is the sheet's too, with the words that asked for it: a sheet without them is blocked as not what was asked
+    style = spec.get("style") if isinstance(spec.get("style"), dict) else {}
+    asks = [a for a in spec.get("asks") or [] if isinstance(a, dict) and str(a.get("set") or "") == "style.pack"]
+    pack = {**({"style": {"pack": style["pack"]}} if style.get("pack") else {}), **({"asks": asks} if asks and style.get("pack") else {})}
+    # beats on one frame share a locator, in the band beside the key; beats that move have none, their captions say where
+    inset = (spec.get("elements") or {}).get("inset_map")
+    still = len({tuple(round(float(v), 4) for v in r["bbox"]) for r in resolved}) == 1
+    where = "one" if still and not (inset is False or (isinstance(inset, dict) and inset.get("on") is False)) else "none"
     groups = [resolved[i:i + SHEET_PANELS] for i in range(0, len(resolved), SHEET_PANELS)]
     for gi, grp in enumerate(groups):
         panels = []
@@ -642,19 +650,39 @@ def sheet_specs(spec_path: Path, spec: dict, resolved: list[dict]) -> list[dict]
             over["elements"] = {"callouts": {"_replace": True, "on": False}}
             if r["show"].get("marks"):                    # 2.0.1: the beat's own marks on its panel too, as on its carousel picture and its slide
                 over["elements"]["marks"] = {"_replace": True, "on": True, "items": copy.deepcopy(r["show"]["marks"])}
-            cap = f"{r['n']}  {r['say'] or r['heading']}"
+            cap = f"{r['n']}. {panel_line(r)}"
             panels.append({"base": str(spec_path), "override": over, "caption": cap})
         n = len(grp)
         cols = n if n <= 3 else (2 if n == 4 else 3)
         sid = f"{spec.get('id') or 'map'}-story" + (f"-{gi + 1}" if len(groups) > 1 else "")
         claim = (block(spec) or {}).get("claim")
-        sheets.append({"sheet_version": 1, "id": sid, "template": _sheet_template(spec, n), **({"brand": spec["brand"]} if spec.get("brand") else {}),
+        sheets.append({"sheet_version": 1, "id": sid, "template": _sheet_template(spec, n), **({"brand": spec["brand"]} if spec.get("brand") else {}), **pack,
                        "title": {"text": str(el_title.get("text") or spec.get("message") or "Story"),
-                                 **({"subtitle": str(claim)} if claim and len(str(claim)) <= 110 else ({"subtitle": el_title["subtitle"]} if el_title.get("subtitle") else {}))},
+                                 **sheet_subtitle(claim, el_title, bool(el_title.get("supplied")))},
                        "arrangement": {"columns": cols, "rows": math.ceil(n / cols), "gap_mm": 5, "caption": "below"},
-                       "shared": {"extent": "each", "scale": "each", "legend": "shared", "locator": "none", "north_arrow": "one", "scale_bar": "none", "sources": "one"},
+                       "shared": {"extent": "each", "scale": "each", "legend": "shared", "locator": where, "north_arrow": "one", "scale_bar": "none", "sources": "one"},
                        "panels": panels})
     return sheets
+
+
+def panel_line(beat: dict) -> str:
+    """A panel's caption: the beat's own title (October 2019), then its line with its figure. Neither the title nor the figure is said twice."""
+    say, fig, title = beat["say"], beat.get("figure"), beat.get("title") or ""
+    line = figure_first(fig, say) if fig and say and str(fig) not in say else say or fig or ""
+    if not line:
+        return title or beat["heading"]
+    return line if not title or title.lower() in line.lower() else f"{title.rstrip('.:')}. {line}"
+
+
+def sheet_subtitle(claim: str | None, el_title: dict, supplied: bool) -> dict:
+    """The sheet's subtitle: the map's own where a person gave it or it says a year that the claim leaves out, else the claim."""
+    own = str(el_title.get("subtitle") or "")
+    years = set(re.findall(r"\b(?:1[5-9]|20|21)\d\d\b", own))
+    if own and (supplied or years - set(re.findall(r"\b\d{4}\b", str(claim or "")))):
+        return {"subtitle": own}
+    if claim and len(str(claim)) <= 110:
+        return {"subtitle": str(claim)}
+    return {"subtitle": own} if own else {}
 
 
 def slides(spec_path: Path, spec: dict, resolved: list[dict], out_dir: Path, *, brand: str | None = None) -> tuple[str | None, list[dict]]:

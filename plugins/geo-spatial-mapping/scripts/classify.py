@@ -133,6 +133,7 @@ class Classification:
     assigned: np.ndarray | None = None                     # per input value: class index, or -1 for no data
     decimals: int = 0
     integer_data: bool = False
+    stepped: bool = False         # every value is written at the breaks' own decimals, so a class ends one step below the next
     nodata: int = 0
     notes: list[str] = field(default_factory=list)
     fixed: bool = False                                    # edges were given (shared across an atlas), not derived from these values
@@ -468,7 +469,9 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
     empty = [i + 1 for i, c in enumerate(res.counts) if c == 0]
     if empty:
         res.notes.append(f"class {', '.join(map(str, empty))} holds no features")
-    res.labels = range_labels(edges, d, fmt, res.integer_data, label_style)
+    if label_style == "auto" and method not in ("manual", "discrete") and fmt.decimals is None and 0 < d <= 2 and not isinstance(rounding, (int, float)):
+        res.stepped = bool(np.allclose(x * 10**d, np.round(x * 10**d), rtol=0, atol=1e-6)) and all(b - a > 1.5 * 10.0 ** -d for a, b in zip(edges, edges[1:]))
+    res.labels = range_labels(edges, d, fmt, res.integer_data, "integer" if res.stepped else label_style)
     if method == "discrete":                                  # 2.4.0 (V-01): the values themselves, in order
         res.labels = [fmt.fmt(v, d) for v in edges[:-1]]
     return res
@@ -535,6 +538,14 @@ def dash(a: str, b: str) -> str:
     return f"{a}–{b}" if tight else f"{a} – {b}"
 
 
+def one_style(pairs: list[tuple[str, str]]) -> list[str]:
+    """The ranges of one key in one form: where any of them needs the word ('−15 to −10'), all take it, and where any needs a spaced dash all are spaced."""
+    alone = [dash(a, b) for a, b in pairs]
+    if any(" to " in x for x in alone):
+        return [f"{a} to {b}" for a, b in pairs]
+    return [f"{a} – {b}" for a, b in pairs] if any(" – " in x for x in alone) else alone
+
+
 def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bool, style: str = "auto") -> list[str]:
     """Labels that never overlap. Integer data: 'a–b' with b = next edge - 1. Continuous data: 'Under b', 'a–b', ..., 'a–b' (1.2.0, the classes are still half-open, which the methods note says once). 1.13.0: every range is
     written the one way the map-text rule asks, an en dash ('5–8'), where 1.12 mixed '5 to 8' with '11 – 17' in one legend. An end class is
@@ -542,6 +553,11 @@ def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bo
     k = len(edges) - 1
     if k == 1 and edges[0] == edges[1]:
         return [fmt.fmt(edges[0], d)]
+    pairs: list[tuple[str, str]] = []
+
+    def dash(a: str, b: str) -> str:
+        pairs.append((_true_minus(a), _true_minus(b)))
+        return f"\0{len(pairs) - 1}"
     low, high = (k > 1 and edges[i] != edges[j] and ragged_end(edges[i], edges[1:-1], d) for i, j in ((0, 1), (-1, -2)))
     style = ("integer" if integer_data and d == 0 else "continuous") if style == "auto" else style
     out = []
@@ -553,8 +569,8 @@ def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bo
         elif last and high:
             out.append(f"{_true_minus(fmt.fmt(lo, d))} and over")
         elif style == "integer":
-            top = hi if last else hi - 1
-            out.append(fmt.fmt(lo, 0) if lo == top else dash(fmt.fmt(lo, 0), fmt.fmt(top, 0)))
+            top = hi if last else round(hi - 10.0 ** -d, d)       # values written to one decimal stop a tenth below the next class (44.0–47.4)
+            out.append(fmt.fmt(lo, d) if lo >= top else dash(fmt.fmt(lo, d), fmt.fmt(top, d)))
         else:
             if fmt.fmt(lo, d) == fmt.fmt(hi, d):
                 # 5.25.11 (run 17, issue q): two ends that print alike ('1–1' at whole numbers) are one value
@@ -567,7 +583,8 @@ def range_labels(edges: list[float], d: int, fmt: NumberFormat, integer_data: bo
                 # 5.25.11 (run 17, issue k): the lowest class is closed at the data's minimum as the highest is at its maximum ('-6 to -4',
                 # ..., '4–7'); 'Under -4' left the low end open while the high end was closed, and read as if colder values were missing
                 out.append(dash(fmt.fmt(lo, d), fmt.fmt(hi, d)))
-    return out
+    joined = one_style(pairs)
+    return [joined[int(x[1:])] if x.startswith("\0") else x for x in out]
 
 
 # ---------------------------------------------------------------------------------------------------------------- categorical
@@ -921,6 +938,31 @@ def palette(tokens: dict, kind: str, n: int, reverse: bool = False, anchor: str 
     else:
         raise ClassifyError(f"unknown palette kind '{kind}'")
     return {"kind": kind, "colors": cols, "no_data": tokens.get("no_data"), "reverse": reverse}
+
+
+TEMPERATURE = re.compile(r"\b(temperatures?|temp|t2m|tmin|tmax|tmean|tavg|lows?|highs?)\b.*(°\s?c\b|\bcelsius\b|\bdeg ?c\b)|(°\s?c\b|\bcelsius\b|\bdeg ?c\b).*\b(temp\w*|lows?|highs?)\b|"
+                         r"\b(air|surface|land|sea|water|soil|night|day|mean|minimum|maximum|lowest|highest|average)[ _-](surface[ _-])?temp(erature)?s?\b|\btemperature\b", re.I)
+
+
+def is_temperature(*words) -> bool:
+    """Whether a layer's own words (its field, id, title, key's title and unit) say that its values are temperatures: not a difference from a normal, a
+    count of hot days or a share."""
+    said = " ".join(str(w or "").replace("_", " ") for w in words)
+    return bool(TEMPERATURE.search(said)) and not re.search(r"\b(anomal\w*|change|difference|days?|share|percent\w*|number of|count)\b|%", said, re.I)
+
+
+def diverging_palette(tokens: dict, edges: list[float], mid: float, reverse: bool = False, anchor: str | None = None) -> list[str] | None:
+    """The colours of a diverging scale whose classes do not lie evenly about its midpoint: the classes under it from one side of the ramp, those over it
+    from the other, in equal steps away from it, and the neutral for a class that holds it. None where they lie evenly (or all on one class)."""
+    k = len(edges) - 1
+    low = sum(1 for i in range(k) if edges[i + 1] <= mid)
+    high = sum(1 for i in range(k) if edges[i] >= mid and not edges[i + 1] <= mid)
+    across = k - low - high
+    if low == high or across > 1 or k < 2:
+        return None
+    side = max(low, high)
+    cols = palette(tokens, "diverging", 2 * side + across, reverse, anchor=anchor)["colors"]
+    return cols[side - low:side + across + high]
 
 
 def diverging_midpoint(values, midpoint=None) -> float | None:

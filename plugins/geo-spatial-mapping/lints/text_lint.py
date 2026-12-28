@@ -400,6 +400,7 @@ def page_words(title: str | None, subtitle: str | None) -> list[dict]:
     return out
 
 
+EVENT = r"\b(?:week|weekend|season|night|storm|hurricane|summer|winter|spring|autumn|fall|flood|floods|fires|quake|earthquake|election|elections|games|cup|festival|outage)\s+(?:of\s+|in\s+)?"   # an event a year tells from the others of its name
 PAST_YEARS = int(limits.get("title_past_years_min"))   # a year this far back in a title is the map's subject
 
 
@@ -435,6 +436,10 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
             # 5.10.0: "Since 1984", "1984 to 2025": the years are the change the map shows, the title's subject, not its date
             out.append(_f("MAP-TEXT-004", "INFO", f"the title's {span.group(0)!r} is the span of the change it shows (kept)", t,
                           "fine for a change or time-lapse map; a single date still goes to the subtitle", "title"))
+        elif found and all(re.search(rf"\b{re.escape(d)}\b", " ".join([message or "", s]), re.I) and re.search(EVENT + re.escape(d) + "$", t, re.I) for d in found):
+            # "Christmas Week 2026", with the week in the subtitle: which week it was is the subject, not the map's date
+            out.append(_f("MAP-TEXT-004", "INFO", f"the title's {found[0]!r} says which event it shows (kept)", t,
+                          "fine where the map is of that event alone", "title"))
         elif found:
             out.append(_f("MAP-TEXT-004", "WARN", f"the title holds {', '.join(repr(x) for x in found[:3])} (a date, source or method word)", t,
                           "dates go to the subtitle's scope or the footer, sources to the source line, method words to the source line's method phrase",

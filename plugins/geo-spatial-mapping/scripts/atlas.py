@@ -3,7 +3,7 @@
 
     atlas.py plan  MAP.yaml --layer ID --field COL [--mode filter|focus] [--values a,b,c] [--max-maps 60]
     atlas.py build MAP.yaml --layer ID --field COL --out DIR [--formats pdf,png,svg] [--no-shared-classes] [--no-index] [--contact-sheet] [--strict]
-    atlas.py plan|build MAP.yaml --layer ID --by time [--field DATECOL] [--unit auto|year|quarter|month|day] [--cumulative] [--animate gif,mp4]
+    atlas.py plan|build MAP.yaml --layer ID --by time [--field DATECOL] [--unit auto|year|quarter|month|day|hour] [--cumulative] [--animate gif,mp4]
 
 by time (M15): one map per period of the layer's `time_field` (or --field), in time order, every page on the whole data's frame with the period as
 the large frame label under the title; `--cumulative` draws everything up to the period with the period's own features larger, in the next palette
@@ -43,6 +43,7 @@ import copy
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +52,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import budget  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import geom as gk  # noqa: E402
+import limits  # noqa: E402
 import text_lint  # noqa: E402
 from display import frame as framing  # noqa: E402
 from display import record as display_record  # noqa: E402
@@ -282,12 +284,70 @@ def _discover(spec_path, opt: dict) -> dict:
     of = g[o["field"]].astype(str).str.strip()
     counts = {v: int((of == v).sum()) for v in values}
     shared = _shared(o, plan, lay, fs, of.isin(values) if o["mode"] == "filter" else None)
+    g, wider = _whole_values(spec_path, plan, lay, o["field"], values)
+    if wider:
+        of = g[o["field"]].astype(str).str.strip()
+        counts = {v: int((of == v).sum()) for v in values}
+        fs.append(finding("MAP-ATL-003", "INFO", f"{', '.join(wider[:6])}: the area runs past the region the MapSpec names, so its page is framed on the whole of it", wider))
     tiles = (plan.spec.get("basemap") or {}).get("provider") not in (None, "none", "bundled")
     if tiles and not o.get("tiles"):
         fs.append(finding("MAP-ATL-004", "INFO", "a tile basemap is prepared for one extent, so an atlas draws the bundled basemap instead; "
                           "tiles=true keeps it (one composite per page extent, inside the provider's tile caps)"))
     return {"options": o, "layer": lay.id, "role": lay.role, "field": o["field"], "values": values, "counts": counts, "shared": shared, "findings": fs, "tiles": tiles,
-            "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g}
+            "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g, "wider": wider}
+
+
+def _whole_values(spec_path, plan, lay, field: str, values: list) -> tuple:
+    """(the layer's features, the values whose area runs past the MapSpec's region). A map of a state draws the state's features only, so the page of
+    a metropolitan area that crosses its line was framed on the part inside: 35 of Providence's 116 ZIP codes, the city itself off the page. A value
+    takes the features of its name beside those inside, not its namesakes across the country."""
+    import map_plan as mp
+    import pandas as pd
+    import shapely
+    g = lay.gdf
+    if not plan.spec.get("region") or lay.kind not in ("polygon", "point", "line"):
+        return g, []
+    spec = copy.deepcopy(plan.spec if isinstance(plan.spec, dict) else {})
+    try:
+        spec = gc.load_mapspec(Path(spec_path))
+        _abs_paths(spec, Path(spec_path).parent)
+        spec.pop("region", None)
+        spec["extent"] = {"mode": "fit_layers"}
+        spec["layers"] = [ly for ly in spec["layers"] if ly.get("id") == lay.id]
+        spec["labels"] = []
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "whole.yaml"
+            import yaml
+            p.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+            full = next(l for l in mp.prepare(p).layers if l.id == lay.id).gdf
+    except Exception:  # noqa: BLE001 - the pages stay on the region's features
+        return g, []
+    if field not in full.columns or len(full) <= len(g):
+        return g, []
+    full = gk.project(full, g.crs) if full.crs != g.crs else full
+    rows, wider = [], []
+    named = full[field].astype(str).str.strip()
+    inner = g[field].astype(str).str.strip()
+    for v in values:
+        all_, mine = full[named == v], g[inner == v]
+        if len(all_) <= len(mine):
+            continue
+        shapes, held = all_.geometry.to_numpy(), all_.geometry.intersects(shapely.box(*gk.box_of(mine))).to_numpy().copy()
+        while True:                                        # what lies beside it, and beside that
+            b = gk.box_of(all_[held])
+            near = shapely.intersects(shapes, shapely.box(*b).buffer(BESIDE * max(b[2] - b[0], b[3] - b[1])))
+            if (near == held).all():
+                break
+            held = held | near
+        if held.sum() > len(mine):
+            rows.append(all_[held])
+            wider.append(v)
+    if not wider:
+        return g, []
+    return pd.concat([g[~inner.isin(wider)], *rows], ignore_index=True), wider
+
+
+BESIDE = limits.get("atlas_value_beside_share")
 
 
 def _atlas_region(plan, lay, o: dict):
@@ -389,19 +449,30 @@ def _shared(o: dict, plan, lay, fs: list, shown=None):
     return got
 
 
+def _words_of(block) -> set[str]:
+    """Every word a MapSpec block holds, at any depth: a column of the layer among them is one the map draws."""
+    if isinstance(block, dict):
+        return set().union(*(_words_of(v) for v in block.values())) if block else set()
+    if isinstance(block, list):
+        return set().union(*(_words_of(v) for v in block)) if block else set()
+    return {block} if isinstance(block, str) else set()
+
+
 def _unchanged_periods(disc: dict) -> dict:
-    """{period: the period before it} for each period whose features are the same shapes as the one before (a coverage map that did not change
-    between two years)."""
+    """{period: the period before it} for each period whose features are the same shapes and say the same as in the one before (a coverage map
+    that did not change between two years). Stations stand still while their readings change, so the columns the map draws count too."""
     import hashlib
     g, fld, tm_ = disc.get("gdf"), disc.get("field"), disc["time"]
     if g is None or fld not in getattr(g, "columns", []):
         return {}
     raw = g[fld].astype(str)
+    said = [c for c in g.columns if c in disc.get("drawn_by", ()) and c not in (fld, g.geometry.name)]
     out, prev_v, prev_h = {}, None, None
     for v in disc["values"]:
         try:
             sub = g[raw.isin(tm_["at"][v])]
-            h = hashlib.sha256(b"".join(sorted(x.wkb for x in sub.geometry if x is not None))).hexdigest() if len(sub) else None
+            h = hashlib.sha256(b"".join(sorted(x.wkb + repr(r).encode() for x, r in zip(sub.geometry, sub[said].itertuples(index=False, name=None), strict=True)
+                                               if x is not None))).hexdigest() if len(sub) else None
         except Exception:  # noqa: BLE001
             h = None
         if h is not None and h == prev_h:
@@ -475,7 +546,7 @@ def _discover_time(plan, lay, o: dict) -> dict:
                       for g in gk.measure(l.gdf, "EPSG:4326").geometry])
     bbox = list(bbox) if bbox else None
     return {"options": o, "layer": lay.id, "role": lay.role, "kind": lay.kind, "field": fld, "values": values, "counts": counts, "shared": shared, "findings": fs,
-            "tiles": tiles, "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g,
+            "tiles": tiles, "base_title": text_lint.title_text(plan.spec), "base_id": str(plan.spec["id"]), "gdf": g, "drawn_by": _words_of(lay.spec),
             "time": {"unit": per.unit, "word": per.word, "labels": {v: per.label(v) for v in values}, "at": at, "upto": upto, "bbox": bbox,
                      "crs": _plan_crs_text(plan), "frame": [float(v) for v in plan.extent],
                      "cumulative_counts": {v: sum(1 for k in per.keys if k is not None and k <= v) for v in values}}}
@@ -749,6 +820,26 @@ def _abs_paths(spec: dict, base: Path) -> None:
             it["svg"] = str((base / it["svg"]).resolve())
 
 
+def _own_sheet(s: dict, disc: dict, box: list) -> None:
+    """A tall area takes the upright sheet of the same paper and a wide one the wide sheet, when that draws it a good deal larger and the
+    person named no template: Boston's metropolitan area was a strip in the middle of a wide page."""
+    import math
+    import policy
+    import layout as lo
+    name = str(s.get("template") or "")
+    twin = name.replace("-landscape", "-portrait") if name.endswith("-landscape") else name.replace("-portrait", "-landscape") if name.endswith("-portrait") else ""
+    if disc["options"].get("one_sheet") or not twin or twin == name or policy.asks_of(s).get("template"):
+        return
+    try:
+        here, there = (lo.load_template(n)["map"] for n in (name, twin))
+    except (KeyError, lo.LayoutError):
+        return
+    w, h = max(1e-9, (box[2] - box[0]) * math.cos(math.radians((box[1] + box[3]) / 2))), max(1e-9, box[3] - box[1])
+    size = [min(float(m["w"]) / w, float(m["h"]) / h) for m in (here, there)]
+    if size[1] >= size[0] * limits.get("atlas_other_sheet_gain"):
+        s["template"] = twin
+
+
 def _one_locator(s: dict, disc: dict) -> None:
     """Every page of an atlas by place has the same locator, the whole atlas with the page's box on it; a page chose its own from its own frame,
     so one showed a state with its name and the next a coast with none. A locator the person set stays."""
@@ -802,10 +893,18 @@ def make_specs(spec_path, disc: dict, out_dir: Path) -> list[dict]:
                 minx, maxx = minx - 0.01, maxx + 0.01
             if maxy - miny < 1e-6:
                 miny, maxy = miny - 0.01, maxy + 0.01
+            if v in (disc.get("wider") or []):             # its other half lies outside the region, which would leave it off the page
+                s.pop("region", None)
             # 5.29.0 (issue 67-18): the page's own area is its frame, and on a page that keeps the neighbours it is the one at full strength
             s["extent"] = {"mode": "bbox", "bbox": [minx, miny, maxx, maxy], "padding_pct": framing.padding(base_spec, 8) or 8, "fit_data": False}
             if o["mode"] == "focus" and not ly.get("highlight"):
-                ly["highlight"] = {"column": o["field"], "in": [v], "rest": "fade"}
+                area = disc["role"] in ("choropleth", "polygons")
+                ly["highlight"] = {"column": o["field"], "in": [v], "rest": "fade", **({"outline": True} if area else {}), "rest_label": f"Faded: outside {v}"}
+                s["extent"]["subject"] = "highlight"
+                for lb in s.get("labels") or []:                # the neighbours keep their places in the picture and give up their names
+                    if isinstance(lb, dict) and lb.get("layer") == ly["id"] and not lb.get("where"):
+                        lb["where"] = {o["field"]: [v]}
+            _own_sheet(s, disc, [minx, miny, maxx, maxy])
         shared_classes.give(ly, disc["shared"])
         title = dict((s.get("elements") or {}).get("title") or {})
         title["on"] = True
@@ -996,11 +1095,8 @@ def _time_specs(base_spec: dict, spec_path: Path, disc: dict, out_dir: Path) -> 
         s.setdefault("elements", {})["title"] = title
         if v in same:
             # 5.25.12 (run 19, issue 55-37): 2019's map was 2018's to the pixel and the time-lapse read as stalled; the subtitle says so
-            sub = dict(s["elements"].get("subtitle") or {})
-            prev = tm_["labels"][same[v]]
-            sub["text"] = (str(sub.get("text") or "").rstrip(" .") + (". " if sub.get("text") else "") + f"No change from {prev}").strip()
-            sub["on"] = True
-            s["elements"]["subtitle"] = sub
+            was = str(title.get("subtitle") or "").rstrip(" .")
+            title["subtitle"] = f"{was}{'. ' if was else ''}No change from {tm_['labels'][same[v]]}"
         if _keep_job_tiles(s, disc):                     # 5.20.0 (run day 1, item 1): the job's own prepared composite
             pass
         elif disc["tiles"] and not o.get("tiles"):
@@ -1538,7 +1634,7 @@ def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list
         try:
             res = bm.build(m["spec"], str(d), fmts, brand=brand, template=template, strict=False, keep=True)
         except mp.PlanError as ex:
-            results.append({**m, "ok": False, "files": [], "findings": [finding("MAP-ATL-005", "BLOCK", f"[{m['value']}] cannot be built: {str(ex).splitlines()[0][:300]}")], "objects": None})
+            results.append({**m, "ok": False, "files": [], "findings": [finding("MAP-ATL-005", "BLOCK", f"[{m['value']}] cannot be built: {' '.join(x.strip() for x in str(ex).splitlines() if x.strip())[:300]}")], "objects": None})
             continue
         obj = res.pop("_objects", None)
         fs = []
@@ -1593,7 +1689,8 @@ def share_fit(results: list[dict], work: Path, fmts: list[str], *, brand=None, t
     import map_plan as mp
     import yaml
     fits = [r for r in results if r.get("fit") and r.get("ok")]
-    if len(fits) < 2:
+    own = [tuple((gc.load_mapspec(Path(r["spec"])).get("extent") or {}).get("bbox") or ()) for r in fits]
+    if len(fits) < 2 or len(set(own)) > 1:                 # pages of different places have frames of their own: one move would suit one of them
         return results
     pans = {tuple(r["fit"]["pan_mm"]) for r in fits}
     if len(pans) == 1:
@@ -1985,7 +2082,7 @@ def main(argv=None) -> int:
                     help="time: one map per period of the layer's time_field (M15); admin1, admin2, regions, h3: one map per area (3.1.0)")
     ap.add_argument("--region", help="by admin1|admin2|h3: the region to divide (a place or admin codes); default the MapSpec's region: block")
     ap.add_argument("--resolution", type=int, default=4, help="by h3: the cell resolution of the pages")
-    ap.add_argument("--unit", default="auto", help="by time: auto, year, quarter, month or day")
+    ap.add_argument("--unit", default="auto", help="by time: auto, year, quarter, month, day or hour")
     ap.add_argument("--cumulative", action="store_true", help="by time: each map shows everything up to its period, the period's own features larger")
     ap.add_argument("--no-planned", action="store_true", help="by time, cumulative: leave out the features still planned")
     ap.add_argument("--later-label", help="5.20.0, by time, cumulative: the legend name of the features still to come (default Later for a past "

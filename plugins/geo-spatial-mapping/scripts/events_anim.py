@@ -695,7 +695,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         tl = tlm.load(timeline, duration=duration)
     except (tlm.TimelineError, OSError) as ex:
         raise EventsError(f"timeline: {ex}") from None
-    tl["poster"] = tlm.opening(tl, poster, bool(layer) and not frames, duration)
+    tl["poster"] = tlm.opening(tl, poster, bool(layer) and not frames and not periods, duration)      # a period video's first frame shows its first period
     feats = tl["features"]
     rv_cfg = tl.get("reveal")
     if not layer and not (feats or rv_cfg or tl["story"] or tl["counters"]):
@@ -841,8 +841,14 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
              if isinstance(o, dict) and (o or {}).get("rect_mm")]
     heat = _heat_setup(ha, plan, gdf, events, win, ppm, base.size, t, trail=trail, periods=periods, bandwidth=bandwidth, n=n, fps=fps,
                        intro_f=intro_f, fade=fade) if (trail == "settle" or periods) else None
-    if heat and periods and counter == "{n} events":
-        counter = "{period}: {n} events"
+    if heat and periods:
+        heat["words"] = ha.period_words([p["value"] for p in heat["periods"]])
+        if counter == "{n} events":
+            counter = "{period}: {n} " + counted_noun(plan, layer)
+    try:
+        tlm.resolve_periods(tl, heat and heat.get("periods"), fade)
+    except tlm.TimelineError as ex:
+        raise EventsError(f"timeline: {ex}") from None
     chart = tl.get("chart")
     if chart and chart.get("from_layer"):                 # 5.27.0 (first pass 72-59): the bars counted (or summed) from the layer, period by period
         if not (heat and heat.get("periods")):
@@ -855,15 +861,21 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             nums = [_num(v) or 0.0 for v in gdf[chart["bar"]].tolist()]
             bars = [sum(nums[e["row"]] for e in events if e["period"] == p["value"]) for p in heat["periods"]]
         try:
-            ha.chart_from_layer(chart, [p["value"] for p in heat["periods"]], bars)
+            ha.chart_from_layer(chart, ha.axis_words(heat["words"]), bars)
         except ha.HeatError as ex:
             raise EventsError(f"chart: {ex}") from None
     if chart and heat and heat.get("periods"):          # rows with no start become the periods' own, in order
+        off = [(w, r_["bar"], c_) for w, r_, c_ in zip(heat["words"], chart["rows"], heat["counts"]) if r_["bar"] != c_]
+        if off and len(chart["rows"]) == len(heat["counts"]) and all(abs(b_ - c_) <= max(2.0, 0.02 * c_) for _w, b_, c_ in off):
+            findings.append({"id": "MAP-OUT-013", "severity": "WARN", "detail": {"rows": [list(o) for o in off]},
+                                   "message": f"the chart and the counter say two numbers for {off[0][0]}: {off[0][1]:,g} in the chart's rows, {off[0][2]:,} events on the map"
+                                              + (f" ({clipped:,} event(s) lie outside the map)" if clipped else "") + "; chart: {source: layer} counts what the map shows"})
         for i_, (r_, p_) in enumerate(zip(chart["rows"], heat["periods"])):
             if r_["start"] is None:                      # 5.25.17 (run 24, item 72): with the counter, at the middle of the cross-fade
                 r_["start"] = p_["start"] + (heat["fade"] / 2 if i_ else 0.0)
         chart["_key_ends"] = heat_key_ends(heat, plan, win, ppm)
-        noun = "Reports" if "report" in str(chart.get("title") or "").lower() else "Events"
+        noun = "Reports" if "report" in str(chart.get("title") or "").lower() else counted_noun(plan, layer)
+        noun = noun[0].upper() + noun[1:]
         ends_ = chart["_key_ends"]
         if ends_ and " per " in ends_[1]:                # 5.29.0 (first pass 72-57): the title says what is counted and per what, the ends its numbers
             most, unit_ = ends_[1].split(" per ", 1)
@@ -871,6 +883,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         else:
             chart["_key_title"] = f"Shading: {noun.lower()} near each place"
         chart["_busy"] = ha.busy_heat(heat["grids"], base.size, heat["field"].peak)
+        ground_ = ha.land_mask(plan, win, ppm, base.size)
+        chart["_land"] = None if ground_ is None else ha.counted_cells(ground_)
     chart_rect = None
     frame_px = [v * ppm for v in win["rect_mm"]]
     chart_avoid = frame_avoid(report, ppm, base.size, tl)
@@ -1374,6 +1388,7 @@ def _heat_setup(ha, plan, gdf, events, win, ppm, size, tokens, *, trail, periods
         mask = ha.land_mask(plan, win, ppm, size)
         own = ha.region_mask(plan, win, ppm, size, np.column_stack([gdf.geometry.x, gdf.geometry.y]) if len(gdf) and (gdf.geom_type == "Point").all() else None)
         if own is not None:
+            own = ha.with_strays(own, [e["px"] for e in events], sig)
             mask = own if mask is None else mask * own
         f = ha.Field([e["px"] for e in events], size, sig, tokens, mask=mask)
         out = {"field": f, "sigma_px": round(sig, 2), "masked": mask is not None, "bandwidth_m": round(bw, 1)}
@@ -1429,6 +1444,15 @@ def heat_key_ends(heat: dict, plan, win: dict, ppm: float) -> tuple[str, str] | 
         return None
 
 
+def counted_noun(plan, layer: str) -> str:
+    """What the counter counts, by the layer's own name when it is a plain name of things ("fire detections"), else "events"."""
+    ly = next((x for x in plan.spec.get("layers") or [] if x.get("id") == layer), {})
+    name = str(ly.get("name") or "").strip()
+    if not re.fullmatch(r"[^\W\d_]+( [^\W\d_]+){0,3}", name) or not name.endswith("s") or name.lower() == str(layer).lower():
+        return "events"
+    return name if name.split()[0].isupper() else name[0].lower() + name[1:]
+
+
 def counted(counter: str, n: int) -> str:
     """The counter's words for this count: "{n} events" over one event reads "1 event"."""
     return re.sub(r"(\{n\} )([^\W\d_]+)", lambda m: m[1] + reader_words.singular(m[2]), counter) if n == 1 else counter
@@ -1437,7 +1461,7 @@ def counted(counter: str, n: int) -> str:
 def counter_width(counter: str, font, events, heat, date_text) -> float:
     """The widest the running counter gets, in pixels."""
     if heat and heat.get("periods"):
-        texts = [(str(p["value"]), f"{n:,}") for p, n in zip(heat["periods"], heat["counts"])]
+        texts = [(w, f"{n:,}") for w, n in zip(heat.get("words") or [str(p["value"]) for p in heat["periods"]], heat["counts"])]
     else:
         texts = [("", f"{len(events):,}")]
     dates = {str(date_text(e["t"])) for e in (events[:1] + events[-1:]) if e.get("t") is not None} or {""}
@@ -1481,8 +1505,8 @@ def _heat_frame(ha, heat, base, k, fps, events, names=None):
         if names is not None:                              # 5.25.17 (run 24, item 72): the place names stay over the heat, with their halo
             im.alpha_composite(names)
         cur = j if b >= 0.5 else i
-        p = heat["periods"][cur]
-        return im.convert("RGB"), [], {"period": str(p["value"]), "n": f"{heat['counts'][cur]:,}"}
+        said = heat["words"][cur] if heat.get("words") else str(heat["periods"][cur]["value"])
+        return im.convert("RGB"), [], {"period": said, "n": f"{heat['counts'][cur]:,}"}
     shown = sum(1 for a in heat["frames"] if 0 <= a <= k)
     ck, cimg = heat["cache"]
     if ck != shown:                                         # the surface changes only when an event arrives

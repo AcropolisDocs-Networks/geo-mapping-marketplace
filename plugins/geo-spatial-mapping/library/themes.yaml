@@ -349,11 +349,17 @@ themes:
     entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa,
               context.world.hazard.ndh-hotspots]
     prefer:
-    - words: [flood, floods, flooding, floodplain, floodplains, flood zone, flood zones, flood risk, inundation]
+    - words: [flood zone, flood zones, floodplain, floodplains, flood hazard zones]
+      entries: [context.us.hazard.fema-nfhl]
+      apart: true
+    - words: [flood, floods, flooding, flood risk, inundation]
       entries: [context.us.hazard.fema-nfhl, context.world.hazard.ndh-hotspots]
       apart: true
     - words: [fire, fires, wildfire, wildfires, burn, burned area, hotspot, hotspots]
       entries: [public-service.world.hazard.nasa-firms]
+      apart: true
+    - words: [drought, droughts, drought hazard, natural disaster hotspots, disaster hotspots, natural hazards, natural hazard, multi-hazard, multihazard, disaster risk]
+      entries: [context.world.hazard.ndh-hotspots]
       apart: true
     - words: [earthquake, earthquakes, quake, quakes, seismic, seismicity]
       entries: [public-service.world.earthquake.usgs]

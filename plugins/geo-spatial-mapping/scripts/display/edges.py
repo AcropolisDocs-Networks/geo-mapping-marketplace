@@ -125,6 +125,9 @@ def settle(plan) -> None:
         ax, bx = (to.transform(x + s * e, y) for s in (-1, 1))
         stretch = float(np.hypot(bx[0] - ax[0], bx[1] - ax[1])) / (2 * e)              # metres of the page's projection to one unit of the sheet's, mid-map
         l.across_px = _page_px(here * stretch) if np.isfinite(stretch) else 0.0
-        said = _say(l)
+        said, before = _say(l), getattr(l, "edge_note", None)
+        if before in l.notes:
+            l.notes.remove(before)                         # measured again: a sheet's panel is smaller than the page it was planned on
         if said:
-            l.notes.append(f"layer '{l.id}': {said}")
+            l.edge_note = f"layer '{l.id}': {said}"
+            l.notes.append(l.edge_note)

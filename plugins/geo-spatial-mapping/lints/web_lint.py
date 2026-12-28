@@ -255,7 +255,7 @@ def lint_page(text: str, report: dict, plan, providers: list[dict] | None = None
         pass
     elif report.get("data_bytes", 0) > MAX_PAYLOAD_BYTES or report.get("features", 0) > MAX_FEATURES:
         out.append(finding("MAP-WEB-007", "WARN", f"the embedded data is {report.get('data_bytes', 0) / 1048576:.1f} MB and {report.get('features', 0):,} features; larger data belongs in vector tiles or PMTiles, "
-                           "or should be simplified or clustered", {"bytes": report.get("data_bytes"), "features": report.get("features")}))
+                           "or should be clustered, or simplified (gmap.py set webmap.simplify_px=0.5: how far an outline may move, in pixels of the opening view)", {"bytes": report.get("data_bytes"), "features": report.get("features")}))
     elif report.get("data_bytes", 0) > SIZE_NOTE_BYTES:
         out.append(finding("MAP-WEB-007", "INFO", f"the embedded data is {report['data_bytes'] / 1048576:.1f} MB; the page loads in a second or two on a normal connection"))
 

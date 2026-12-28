@@ -106,15 +106,21 @@ def own_edges(l, shapes: list, did: dict) -> dict:
 CUT_REACH_DEG = limits.get("page_cut_reach_max")   # how far from the cut a corner may stand and be the cut's: the curve of the frame is drawn from 200 points a side
 
 
-def carried(l, geoms: list, view: tuple) -> tuple[list, dict]:
+def carried(l, geoms: list, view: tuple, px: float | None = None) -> tuple[list, dict]:
     """The shapes are all carried as they are while the layer is small; past that only those near the view, and lines and areas cut to it and
-    lightened. -> ([(row, shape)], {cut, left_out, step})."""
+    lightened. `px` (webmap.simplify_px) asks for it: lines and areas that may move that part of a pixel of the opening view.
+    -> ([(row, shape)], {cut, left_out, step})."""
     most = int(limits.get("page_layer_vertices"))
     whole = [(i, g) for i, g in enumerate(geoms) if g is not None and not g.is_empty]
     flat = np.array([g for _i, g in whole], dtype=object)
     if l.kind in DIMENSION and len(flat):                  # an area cut at the frame may keep a stray edge or corner beside it
         flat = of_kind(flat, l.kind)
         whole = [(i, g) for (i, _g), g in zip(whole, flat, strict=True) if not g.is_empty]
+        flat = np.array([g for _i, g in whole], dtype=object)
+    if px and l.kind in ("line", "polygon") and len(flat):
+        step = float(px) * gk.Bounds.parse(view).span / limits.get("page_view_w_px")
+        flat = lighter(without_specks(sound(flat, l.kind), step) if l.kind == "polygon" else flat, l.kind, step)
+        whole = [(i, g) for (i, _g), g in zip(whole, flat, strict=True) if g is not None and not g.is_empty]
         flat = np.array([g for _i, g in whole], dtype=object)
     if len(geoms) <= limits.get("page_layer_features") and (l.kind == "point" or vertices(flat) <= most):
         return whole, {}

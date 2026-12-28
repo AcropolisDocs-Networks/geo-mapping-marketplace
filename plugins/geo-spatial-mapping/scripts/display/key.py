@@ -23,7 +23,7 @@ import numpy as np
 import cartogram
 import legend as lg
 import limits
-from display import symbols
+from display import empty_lands, symbols
 
 EMPHASES = ("primary", "supporting", "background")    # the order of the key's blocks
 LOOK = ("fill", "opacity", "stroke", "width_mm", "edge_under", "stroke_opacity", "dash", "shape", "size_mm", "hollow", "ring_mm", "outline", "pattern", "casing", "ink", "ground", "ground_over")
@@ -162,6 +162,13 @@ def _two_strengths(l, mask) -> None:
             rows = [x for x in rows if not x.get("rest") or x.get("nodata")]
             rows.insert(next((i for i, x in enumerate(rows) if x.get("nodata")), len(rows)), other)
     l.legend_block = {**blk, "items": rows}
+    if not how.get("neutral") and (~mask & (of >= 0)).any():
+        said = hl.get("rest_label") or REST_NOTE.get(l.kind)
+        l.legend_block = _noted(l.legend_block, str(said)) if said else l.legend_block
+
+
+# a faded dot stands apart by itself, and its line in the key made a map of the world smaller
+REST_NOTE = {"polygon": "Faded areas are the others, in the same classes", "line": "Faded lines are the others, in the same classes"}
 
 
 def _one_entry(plan, l) -> dict:
@@ -519,6 +526,8 @@ def blocks(plan, medium: str = "sheet", *, frame=None) -> list[dict]:
                     continue
                 pictures.add(_look_of(b))
             out.append(b)
+    if out and (bare := empty_lands.note(plan)):
+        out[-1] = _noted(out[-1], bare)
     _join_titles(out)
     els = plan.spec.get("elements") or {}
     if medium != "page":

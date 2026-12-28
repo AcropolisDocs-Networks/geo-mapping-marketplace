@@ -1,6 +1,6 @@
 id: ref.public-service.dk.weather.dmi
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: DMI Open Data (Denmark weather observations)
 summary: 'Weather observations from Danish Meteorological Institute (DMI), keyless open data: OGC API Features, GeoJSON points (parameterId, value, observed,
@@ -44,9 +44,15 @@ delivery:
     bbox: 12.0,55.5,12.8,56.0
   mode: service
   protocol: rest-json
-  request: https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?bbox={bbox}&datetime={datetime}&parameterId={parameter}
+  request: https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?bbox={bbox}&datetime={datetime}&parameterId={parameter}&limit={limit}
   format: OGC API Features, GeoJSON points (parameterId, value, observed, stationId)
-  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps).
+  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps). An answer in several pages is followed to its
+    end. parameter is DMI's own name - temp_dry (now), temp_min_past1h, temp_max_past1h, precip_past1h, wind_speed; the station names and heights
+    are in the request stations.
+  defaults: {limit: '10000'}
+  requests:
+    observations: https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?bbox={bbox}&datetime={datetime}&parameterId={parameter}&limit={limit}
+    stations: https://opendataapi.dmi.dk/v2/metObs/collections/station/items?bbox={bbox}&limit={limit}
 source:
   publisher: Danish Meteorological Institute (DMI)
   product: DMI Open Data API, metObs
@@ -75,3 +81,7 @@ maintenance:
     date: '2026-11-20'
     note: 'Added (3.1.0, library P3): the endpoint answered 200 without a key from the person''s computer on 2026-11-20; DMI''s open data are CC BY 4.0
       with DMI named as the source.'
+  - rev: 2
+    date: '2026-12-28'
+    note: 'The page size is asked for (10,000) and the pages after it are followed; the station list is a request of its own (5.32.0). A week of
+      hourly lows is 11,534 readings; the request without a page size brought 1,000 of them (run 28).'

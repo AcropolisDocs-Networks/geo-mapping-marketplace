@@ -1,8 +1,8 @@
 id: ref.public-service.world.hazard.nasa-firms
 type: public-service
-rev: 4
+rev: 5
 status: active
-title: NASA FIRMS active fire detections (VIIRS, MODIS)
+title: NASA FIRMS active fire detections (VIIRS, MODIS), recent days and past seasons
 summary: Near-real-time satellite fire detections worldwide from NASA FIRMS, as CSV by area and day range, with a free MAP_KEY; for wildfire context near
   sites.
 tags:
@@ -39,6 +39,8 @@ tags:
 use_when:
 - Active fire detections from the last 1 to 10 days around a market or route, for a wildfire-readiness map, with the person's own MAP_KEY (map-credentials
   add nasa-firms).
+- 'A past fire season: the request country-year brings a whole year of one country with no key (country Australia, United_States), viirs-snpp-past and modis-past
+  a box for up to 5 days from a date.'
 avoid_when:
 - 'Fire perimeters: FIRMS detections are 375 m (VIIRS) or 1 km (MODIS) pixels, not mapped perimeters.'
 - 'A large area over many days: one request can count as several transactions against the 5,000 per 10 minutes of a MAP_KEY.'
@@ -74,6 +76,12 @@ delivery:
     viirs-snpp: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_NRT/{west},{south},{east},{north}/{days}
     viirs-noaa20: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_NOAA20_NRT/{west},{south},{east},{north}/{days}
     modis: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/MODIS_NRT/{west},{south},{east},{north}/{days}
+    viirs-snpp-past: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_SP/{west},{south},{east},{north}/{days}/{date}
+    modis-past: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/MODIS_SP/{west},{south},{east},{north}/{days}/{date}
+    country-year: https://firms.modaps.eosdis.nasa.gov/data/country/viirs-snpp/{year}/viirs-snpp_{year}_{country}.csv
+  read:
+    requests:
+      country-year: {format: file, suffix: .csv, keyless: true, max_mb: 400}
   ogc:
     profiles:
     - nasa-firms-wms
@@ -107,7 +115,7 @@ delivery:
       region; the Landsat layers only in Canada, Alaska and USA_contiguous_and_Hawaii. The global WMS is the fires service (fires_viirs_*, fires_modis_*,
       fires_landsat_*, the time-since-detection and WMS-Time layers); the WMS page names no regional WMS addresses (a region is a BBOX). The
       plugin ships the profiles nasa-firms-wms (global) and nasa-firms-wfs-us (USA_contiguous_and_Hawaii), both with cred:nasa-firms.'
-  note: Area API /api/area/csv/[MAP_KEY]/[SOURCE]/[west,south,east,north]/[DAY_RANGE] (optionally /[DATE]). A wrong key answers HTTP 400 "Invalid MAP_KEY."
+  note: Area API /api/area/csv/[MAP_KEY]/[SOURCE]/[west,south,east,north]/[DAY_RANGE] (optionally /[DATE], the first day; a past date is served by the standard products, VIIRS_SNPP_SP and MODIS_SP). A wrong key answers HTTP 400 "Invalid MAP_KEY."
     (checked 2026-11-07), and so does a malformed request (a wrong WFS path, layer or box), so a 400 counts as a rejection only when the answer says
     Invalid MAP_KEY (1.0.2; the text could not be re-read from the build session on 2026-11-09, which gets no body from an error page). RT and URT detections are removed when the NRT ones are processed or after 6 hours.
 source:
@@ -147,3 +155,8 @@ maintenance:
   - rev: 4
     date: '2026-11-21'
     note: '3.2.1: with your key on 2026-11-21, VIIRS NOAA-20 answered 2,048 detections over the lower 48 for two days while VIIRS S-NPP answered none; the sample uses NOAA-20.'
+  - rev: 5
+    date: '2026-12-28'
+    note: 'Past seasons (5.32.0): the standard products take a date, and the yearly country files need no key. The files for Australia, 2019 and 2020
+      (1.6 and 0.8 million detections), were read from the person''s computer on 2026-12-28; the dated area requests follow NASA''s area API page and
+      have not been sent with a key yet. Keep type 0 of a yearly file for vegetation fires.'

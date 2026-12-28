@@ -668,10 +668,10 @@ entries:
 - id: ref.context.world.hazard.ndh-hotspots
   file: entries/data/ref.context.world.hazard.ndh-hotspots.yaml
   type: context
-  status: draft
-  rev: 1
+  status: active
+  rev: 2
   tags_digest: d4f0a17f5c83
-  entry_digest: 4cce59b3390c
+  entry_digest: 16e2b94d63b5
 - id: ref.context.world.historical.ohm-features
   file: entries/data/ref.context.world.historical.ohm-features.yaml
   type: context
@@ -1362,9 +1362,9 @@ entries:
   file: entries/data/ref.public-service.dk.weather.dmi.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 250339f70f86
-  entry_digest: 90d4bec3974d
+  entry_digest: 1f8e66781c26
 - id: ref.public-service.es.weather.aemet
   file: entries/data/ref.public-service.es.weather.aemet.yaml
   type: public-service
@@ -1390,9 +1390,9 @@ entries:
   file: entries/data/ref.public-service.fi.weather.fmi.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 2f31c4c35a92
-  entry_digest: 3a3fbb4d7b0e
+  entry_digest: 6cbb010226a6
 - id: ref.public-service.fr.weather.meteo-france
   file: entries/data/ref.public-service.fr.weather.meteo-france.yaml
   type: public-service
@@ -1432,9 +1432,9 @@ entries:
   file: entries/data/ref.public-service.se.weather.smhi.yaml
   type: public-service
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 5142451a21f5
-  entry_digest: 13b42a5b0a2f
+  entry_digest: 1a6920d3d0da
 - id: ref.public-service.uk.coverage.ofcom-api
   file: entries/data/ref.public-service.uk.coverage.ofcom-api.yaml
   type: public-service
@@ -1600,9 +1600,9 @@ entries:
   file: entries/data/ref.public-service.world.hazard.nasa-firms.yaml
   type: public-service
   status: active
-  rev: 4
+  rev: 5
   tags_digest: 21f99a1237d7
-  entry_digest: 30b604ab56a1
+  entry_digest: 3de96db64ef7
 - id: ref.public-service.world.osm.ohsome
   file: entries/data/ref.public-service.world.osm.ohsome.yaml
   type: public-service

@@ -176,7 +176,11 @@
     S.tolerance = function () { return S.touch ? NEAR_TOUCH : NEAR; };
     // hits: [{def, p, f or g}], the first the one on top; none: an empty place, which answers for nothing any more
     S.clicked = function (hits, lng, lat) {
-      hits = hits.filter(function (h) { return h.def && h.def.popup; }).slice(0, OVER);
+      var z = E.zoom ? E.zoom() : null;
+      hits = hits.filter(function (h) {                     // a layer the zoom leaves out is not on the map, so it answers no click
+        var r = h.def && h.def.zoomRange;
+        return h.def && h.def.popup && !(r && z != null && ((r.min != null && z < r.min) || (r.max != null && z >= r.max)));
+      }).slice(0, OVER);
       if (!hits.length) { clear(); return; }
       if (E.closePopup) E.closePopup();
       answer(hits, lng, lat, null);

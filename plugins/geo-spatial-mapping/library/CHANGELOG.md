@@ -2,6 +2,14 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-28
+
+- `ref.context.world.hazard.ndh-hotspots` rev 2: Active (5.32.0): the drought and the multi-hazard zips were downloaded with a real token on 2026-12-28. Corrected: the multi-hazard collection is CIESIN_CHRR_NDH_MULTI_HFD (the name given before does not exist and its concept id was the flood grid), the files are ASCII grids, and the multi-hazard grid holds keys into a table.
+- `ref.public-service.dk.weather.dmi` rev 2: The page size is asked for (10,000) and the pages after it are followed; the station list is a request of its own (5.32.0). A week of hourly lows is 11,534 readings; the request without a page size brought 1,000 of them (run 28).
+- `ref.public-service.fi.weather.fmi` rev 2: The parameter and the period are asked for (requests hourly and period; 5.32.0): the hourly query answered from the person's computer for 187 stations over eight days on 2026-12-28.
+- `ref.public-service.se.weather.smhi` rev 2: The station list and one station's own period are requests of their own, so a past week can be asked for (5.32.0); both addresses answered from the person's computer for 228 stations on 2026-12-28.
+- `ref.public-service.world.hazard.nasa-firms` rev 5: Past seasons (5.32.0): the standard products take a date, and the yearly country files need no key. The files for Australia, 2019 and 2020 (1.6 and 0.8 million detections), were read from the person's computer on 2026-12-28; the dated area requests follow NASA's area API page and have not been sent with a key yet. Keep type 0 of a yearly file for vegetation fires.
+
 ## 2026-12-27
 
 - `ref.boundary.world.division.overture` rev 5: Says that London's macrohoods leave out the City of London.

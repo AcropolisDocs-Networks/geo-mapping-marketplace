@@ -209,7 +209,7 @@ def candidate(e: dict, audience: str | None = None, frame=None) -> dict:
 
 
 def show(name: str, geography: str | None = None, audience: str | None = None, doc: dict | None = None, entries: list[dict] | None = None,
-         all_places: bool = False, asked: str | None = None, frame=None) -> dict:
+         all_places: bool = False, asked: str | None = None, frame=None, countries=()) -> dict:
     import resolve_needs as rn
     doc = doc or load()
     th = (doc.get("themes") or {}).get(name)
@@ -217,7 +217,8 @@ def show(name: str, geography: str | None = None, audience: str | None = None, d
         raise KeyError(name)
     ents = entries if entries is not None else _entries()
     mem = [e for e in members(th, ents) if e.get("status") == "active"]
-    cov = [e for e in mem if rn.covers(rn.tagged(e), geography)]
+    lands = list(countries) if len(countries) > 1 else []            # a map across borders: a country's own service is a source of it too
+    cov = [e for e in mem if rn.covers(rn.tagged(e), geography) or any(rn.covers(rn.tagged(e), str(c).lower()) for c in lands)]
     folded = []
     # 5.20.0 (run day 2, item 5): a theme marked local_first lists its worldwide sources only for a place none of its own sources covers. A
     # West Virginia map's boundary need listed geoBoundaries, GADM and the disputed lines beside the Census counties.

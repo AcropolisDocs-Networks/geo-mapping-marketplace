@@ -485,6 +485,25 @@ def clip_units_to_land(plan) -> None:
 INNER_EDGE_DEG = 0.012        # 5.25.16: how far inside the region a boundary line stops, so the coast and the region's own border are not drawn twice
 
 
+def _outer_edges(g, region, inner) -> list:
+    """Each boundary line inside the region, and where its area reaches the region's own edge (the state line, the coast) that edge, tidied of its
+    inlets and islets: with the shared borders alone an area was open on that side and Boston had no outline."""
+    import shapely
+    out = []
+    for line in g.geometry.values:
+        cut = shapely.intersection(line, inner)
+        area = [p for p in shapely.get_parts(shapely.polygonize([line])) if p.area > 0] if shapely.get_dimensions(line) == 1 else []
+        if area and not cut.is_empty:
+            held = shapely.intersection(shapely.union_all(area), region)
+            edge = shapely.boundary(gk.tidy_area([held], shapely.length(shapely.box(*region.bounds)) / 4 * EDGE_TIDY_SHARE))
+            cut = shapely.union_all([cut, shapely.difference(edge, inner)])
+        out.append(cut)
+    return out
+
+
+EDGE_TIDY_SHARE = limits.get("boundary_edge_tidy_share")
+
+
 def _boundaries_in_region(plan, l) -> None:
     """5.25.16 (run 23, item 67): metro areas outlined on a map of one state were drawn over its neighbours and along every shore, heavier than
     the data. Boundary outlines beside a choropleth are kept inside the map's region (`keep_outside: true` on the layer keeps them all)."""
@@ -495,7 +514,9 @@ def _boundaries_in_region(plan, l) -> None:
     if inner.is_empty:
         return
     g = l.gdf.copy()
-    g[g.geometry.name] = g.geometry.intersection(inner)
+    l.names_keep_off = g.geometry.intersection(inner)       # not the edge along the state line and the coast: Framingham, Quincy and Lynn had no free place left
+    own = _outer_edges(g, gk.on_sheet(reg, l.gdf.crs), inner)
+    g[g.geometry.name] = own
     g = g[~g.geometry.is_empty & g.geometry.notna()]
     if len(g):
         l.gdf = g.reset_index(drop=True)
@@ -1906,6 +1927,24 @@ def columns_not_there(spec: dict, layers: list) -> list[dict]:
     return out
 
 
+def names_nowhere(spec: dict, tables: dict) -> list[dict]:
+    """A `labels[].where` that keeps no feature of its layer names nothing, and says so: MAP-SPEC-016 WARN each. One that cannot be read raises the
+    PlanError the drawing would. `tables`: {layer id: its rows}."""
+    out = []
+    for lb in spec.get("labels") or []:
+        gdf = tables.get(lb.get("layer")) if isinstance(lb, dict) and lb.get("where") else None
+        if gdf is not None and len(gdf) and not label_rows(lb, gdf, lb["layer"]).any():
+            out.append({"id": "MAP-SPEC-016", "severity": "WARN", "layer": lb["layer"],
+                        "message": f"labels of layer '{lb['layer']}': where ({_short(lb['where'])}) keeps none of its {len(gdf):,} features, so no name is drawn"})
+    return out
+
+
+def _short(wh) -> str:
+    import json
+    s = wh if isinstance(wh, str) else json.dumps(wh, ensure_ascii=False)
+    return s if len(s) <= 90 else s[:89] + "\u2026"
+
+
 def _filter_rows(gdf, flts: list, layer: dict, lid: str, out: dict):
     """The layer's `filter:` list, every one applied (an atlas adds its own). 5.23.0: split from postload, so the filters on a column an op
     makes run after the ops."""
@@ -2851,6 +2890,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plan.notes += street_groups.settle(plan, layers)
     shared_classes.of_compare(plan)
     plan.findings += columns_not_there(spec, plan.layers)
+    plan.findings += names_nowhere(spec, {l.id: l.gdf for l in plan.layers if l.gdf is not None})
     layer_style.settle_layers(plan, layers)
     import map_emphasis
     map_emphasis.assign(plan)                 # 1.13.0: the layers the message names at full strength, the others quieter

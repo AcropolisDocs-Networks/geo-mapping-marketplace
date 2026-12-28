@@ -365,9 +365,41 @@ def state_only(job: dict, layers: list[dict]) -> None:
     import census_query as cq
     for ly in layers:
         src = ly.get("source") or {}
-        lv = us._boundary_level(ly) if src.get("type") == "ref" else None
+        lv = us.boundary_level(ly) if src.get("type") == "ref" else None
         if lv in ("county", "tract", "block group", "county subdivision", "place", "puma") and not src.get("where"):
             src["where"] = f"{'STATEFP20' if lv == 'puma' else 'STATEFP'} = '{cq.fips(st)}'"
+
+
+PLAIN_WORDS = {"map", "show", "shows", "shown", "with", "the", "a", "an", "of", "in", "by", "from", "for", "and", "on", "at", "to", "as", "per", "each", "every", "its", "their", "data",
+               "area", "areas", "layer", "bureau", "interactive", "page", "please", "draw", "drawn", "i", "want", "all"}
+OUTLINE_WORDS = {"outline", "outlined", "outlines", "border", "borders", "bordered", "boundary", "boundaries", "lines"}
+
+
+def answered(said: str | None, spec: dict, job: dict, entry) -> bool:
+    """Whether the layers compose wrote already do what these words ask: every word of them is a layer's name, its source's or its need's, or the
+    place's. A word that is none of those (a size, a colour, a time) asks for more."""
+    from resolve_text import words
+    left = [w for w in words(said or "") if w not in PLAIN_WORDS]
+    if not left:
+        return False
+    have, lines = [], False
+    by_id = {str(n.get("chosen")): n for n in job.get("needs") or []}
+    for ly in spec.get("layers") or []:
+        eid = str((ly.get("source") or {}).get("id") or (ly.get("provenance") or {}).get("library_entry") or "")
+        table = str((((ly.get("join") or {}).get("table") or {}) if isinstance((ly.get("join") or {}).get("table"), dict) else {}).get("library") or "")
+        lines = lines or ly.get("role") in ("lines", "boundary")
+        for i in (eid, table):
+            e = (entry(i) or {}) if i else {}
+            have += [e.get("title"), (e.get("source") or {}).get("publisher"), (by_id.get(i) or {}).get("asked_as"), *((by_id.get(i) or {}).get("also_asked_as") or [])]
+        have += [ly.get("name"), (ly.get("legend") or {}).get("title"), (ly.get("legend") or {}).get("label"), ly.get("value_field")]
+    br = job.get("brief") or {}
+    place = br.get("region_resolved") or {}
+    have += [place.get("name"), br.get("place_name"), (br.get("region") or {}).get("place") if isinstance(br.get("region"), dict) else None]
+
+    def root(w):
+        return w[:-1] if len(w) > 3 and w.endswith("s") else w
+    held = {root(w) for x in have if x for w in words(str(x))}
+    return all(root(w) in held or lines and w in OUTLINE_WORDS for w in left)
 
 
 def labels_hint(layer: str, val) -> str:

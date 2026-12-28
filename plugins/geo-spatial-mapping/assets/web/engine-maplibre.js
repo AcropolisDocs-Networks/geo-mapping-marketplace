@@ -1068,7 +1068,7 @@
     E.isLayerVisible = function (id) { return !!vis[id]; };
     // a name cut by the map's edge, or half under the key, the sheet or a button, is not shown: a reader takes 'eham' for a name
     // A town whose name would be cut on the right of its dot takes it on the left, and the other way round; a district's stays on its middle there.
-    var cutNow = "", WIDE = { hood: 4.3, admin: 4.8, capital: 4.8, country: 4.6 };
+    var cutNow = "", WIDE = { hood: 4.3, admin: 4.8, capital: 4.8, country: 5.2 };
     function wholeNames() {
       if (!map || !style || !cfg.names) return;
       var ids = style.layers.filter(function (l) { return (l.metadata || {})["gm:role"] === "names" && l.type === "symbol" && map.getLayer(l.id); });

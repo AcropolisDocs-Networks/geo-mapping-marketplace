@@ -30,6 +30,7 @@ webmap:
   compare: {left: [sites_2020], right: [sites_2026], left_label: "2020", right_label: "Now"}   # a draggable divider; other layers on both sides
   basemap_file: embed                  # a PMTiles basemap inside the page (default; over 40 MB it goes beside the page) | beside
   initial_view: {mode: fit_layers, max_zoom: 12}
+  simplify_px: 0.5          # lighter outlines: how far one may move, in pixels of the opening view (0.5 to 1 for a page over 5 MB)
   delivery: [file]                     # add artifact only for a page that is safe to publish
   confirm_publish: false               # set true only after the person agreed to publish a confidential layer
 ```

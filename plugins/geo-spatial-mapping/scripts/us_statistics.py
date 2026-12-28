@@ -10,6 +10,7 @@ Its levels, codes and tables are the Census Bureau's; another country's statisti
 """
 from __future__ import annotations
 
+import functools
 import re
 import sys
 from pathlib import Path
@@ -62,11 +63,47 @@ def _table_columns(path) -> list[str]:
         return []
 
 
-def _boundary_level(x: dict) -> str | None:
+def boundary_level(x: dict) -> str | None:
     """A layer's boundary level: a library boundary by its id, a file brought for one by its provenance's library entry."""
     src = x.get("source") or {}
     eid = str(src.get("id")) if src.get("type") == "ref" else str((x.get("provenance") or {}).get("library_entry") or "")
-    return _level_of(eid) if eid.startswith("ref.boundary.") else None
+    if eid.startswith("ref.boundary."):
+        return _level_of(eid)
+    if src.get("type") != "file" or x.get("role") not in ("polygons", "choropleth"):
+        return None
+    have = {c.upper() for c in _file_columns(str(src.get("path") or ""), src.get("layer"))}
+    return next((lv for lv, col in CODE_COLUMNS if any(c in have for c in col) and have & {"GEOID", "GEOID20", "GEOID10"}), None)
+
+
+# the column of its own code that a Census boundary file of each level has, finest first (a block group's file has its tract's too)
+CODE_COLUMNS = (("block group", ("BLKGRPCE", "BLKGRPCE20")), ("tract", ("TRACTCE", "TRACTCE20")), ("zcta", ("ZCTA5CE20", "ZCTA5CE10", "ZCTA5CE")), ("county subdivision", ("COUSUBFP",)),
+                ("puma", ("PUMACE20", "PUMACE10", "PUMACE")), ("place", ("PLACEFP",)), ("county", ("COUNTYFP",)), ("cbsa", ("CBSAFP",)), ("state", ("STATENS",)))
+
+
+@functools.lru_cache(maxsize=64)
+def _file_columns(path: str, layer=None) -> tuple:
+    try:
+        import pyogrio
+        return tuple(str(c) for c in pyogrio.read_info(path, **({"layer": layer} if layer else {}))["fields"])
+    except Exception:  # noqa: BLE001 - a Parquet file, or one that is not here
+        try:
+            import pyarrow.parquet as pq
+            return tuple(pq.read_schema(path).names)
+        except Exception:  # noqa: BLE001
+            return ()
+
+
+def _file_states(path: str, layer=None) -> list[str]:
+    """The two-figure codes of the states a file of areas holds, when they are few."""
+    col = next((c for c in ("STATEFP", "STATEFP20") if c in _file_columns(path, layer)), None)
+    if col is None:
+        return []
+    try:
+        import geopandas as gpd
+        got = sorted({str(v) for v in (gpd.read_parquet(path, columns=[col, "geometry"]) if path.endswith("parquet") else gpd.read_file(path, columns=[col], ignore_geometry=True))[col]})
+        return got if len(got) <= 6 else []
+    except Exception:  # noqa: BLE001 - the join then asks for the country's table
+        return []
 
 
 def _level_of(eid: str) -> str | None:
@@ -129,6 +166,50 @@ def _state(job: dict) -> str | None:
     return g.split("-", 1)[1].upper() if g.startswith("us-") and len(g) == 5 else None
 
 
+def _finer(job: dict) -> bool:
+    import compose_rules
+    return bool(compose_rules.finer_wish(compose_rules.brief_words(job)))
+
+
+def _code_column(bnd: dict, level: str) -> str:
+    """The column of the areas' codes: what a file in hand has, else the one the level's boundary files name it by."""
+    src = bnd.get("source") or {}
+    usual = "GEOID20" if level in GEOID20_LEVELS else "GEOID"
+    have = _file_columns(str(src.get("path") or ""), src.get("layer")) if src.get("type") == "file" else ()
+    return next((c for c in (usual, "GEOID", "GEOID20") if c in have), usual)
+
+
+def _join(job: dict, ly: dict, bnd: dict, level: str, e: dict, m: dict, tool: str) -> None:
+    """One boundary layer drawn by the statistic: its table at the areas' level, its measure, classes and legend title."""
+    st = _state(job)
+    src = bnd["source"]
+    held = _file_states(str(src.get("path")), src.get("layer")) if src.get("type") == "file" else []
+    within = [cq.fips(st)] if st else held
+    if tool == "census_query":
+        params = {"level": level, **({"in": f"state:{','.join(within)}"} if within and level not in cq.NATIONAL_LEVELS else {}),
+                  **({"variables": list(m["variables"])} if m.get("variables") else {})}
+    else:
+        params = {"geography": level, **({"state": st} if st else {})}
+    table = ly["_table_file"] if ly.get("_table_file") else {"library": e["id"], "params": params}
+    if m.get("derive") and isinstance(table, dict):
+        table["derive"] = dict(m["derive"])
+    elif m.get("derive") and m["field"] not in _table_columns(table):
+        # the table in hand lacks the measure: the join derives it from the table's own columns (table_join.apply_spec)
+        table = {"path": table, "derive": dict(m["derive"])}
+    if st and "where" not in bnd["source"] and bnd["source"].get("type") == "ref":
+        if level == "puma":
+            bnd["source"]["where"] = f"STATEFP20 = '{cq.fips(st)}'"
+        elif level not in cq.NATIONAL_LEVELS:
+            bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"            # the state's own areas, not the country's
+    unit = str(m.get("unit") or "")
+    bnd.update({"name": m["label"], "role": "choropleth", "value_field": m["field"],
+                "join": {"table": table, "left": _code_column(bnd, level), "right": str(m.get("key") or "GEOID"), "columns": [m["field"]]},
+                "classification": {"method": "auto"},
+                "legend": {"title": m["label"] + (f" ({unit})" if unit and unit not in ("share",) else "")}})
+    if ly.get("_table_file") and ly.get("provenance"):
+        bnd["join"]["provenance"] = ly["provenance"]     # the table in hand is credited as it came in
+
+
 def plan_joins(job: dict, layers: list[dict], entry, say) -> list[dict]:
     """The layers with each statistic joined to its boundary: the one the job chose, at that boundary's level (areas_for when it has none). The
     measure is the value drawn, its classes are chosen from the data, the legend's title is its name, and a state map keeps that state's areas
@@ -153,13 +234,13 @@ def plan_joins(job: dict, layers: list[dict], entry, say) -> list[dict]:
         pairs = [str(x) for x in e.get("pairs_with") or []]
         # a table in hand is joined at its own level (tract codes to the tracts), not to the first boundary there is, where nothing would match
         want = _table_level(ly["_table_file"]) if ly.get("_table_file") else None
-        cands = [x for x in out if x is not ly and _boundary_level(x)
+        cands = [x for x in out if x is not ly and boundary_level(x)
                  and ((x.get("source") or {}).get("type") != "ref" or str(x["source"]["id"]) in pairs or str(x["source"]["id"]).startswith("ref.boundary.us."))]
-        bnd = next((x for x in cands if want and _boundary_level(x) == want), None)
+        bnd = next((x for x in cands if want and boundary_level(x) == want), None)
         if bnd is None:
             # with towns and metro areas both chosen, the finer areas are the picture
-            refs = [x for x in cands if (x.get("source") or {}).get("type") == "ref"]
-            bnd = min(refs, key=lambda x: LEVEL_ORDER.index(_boundary_level(x)) if _boundary_level(x) in LEVEL_ORDER else len(LEVEL_ORDER), default=None)
+            refs = [x for x in cands if (x.get("source") or {}).get("type") == "ref" or not x.get("value_field")]
+            bnd = min(refs, key=lambda x: LEVEL_ORDER.index(boundary_level(x)) if boundary_level(x) in LEVEL_ORDER else len(LEVEL_ORDER), default=None)
         if bnd is None:
             pid, whose = areas_for(job, e)
             if not pid:
@@ -167,38 +248,19 @@ def plan_joins(job: dict, layers: list[dict], entry, say) -> list[dict]:
             say(f"{e['id']}: its areas are {pid}, {whose}")
             bnd = {"id": "areas", "source": {"type": "ref", "id": pid}}
             out.insert(out.index(ly), bnd)
-        level = _boundary_level(bnd) or "county"
-        st = _state(job)
-        if tool == "census_query":
-            params = {"level": level, **({"in": f"state:{cq.fips(st)}"} if st and level not in cq.NATIONAL_LEVELS else {}),
-                      **({"variables": list(m["variables"])} if m.get("variables") else {})}
-        else:
-            params = {"geography": level, **({"state": st} if st else {})}
-        table = ly["_table_file"] if ly.get("_table_file") else {"library": e["id"], "params": params}
-        if m.get("derive") and isinstance(table, dict):
-            table["derive"] = dict(m["derive"])
-        elif m.get("derive") and m["field"] not in _table_columns(table):
-            # the table in hand lacks the measure: the join derives it from the table's own columns (table_join.apply_spec)
-            table = {"path": table, "derive": dict(m["derive"])}
-        if st and "where" not in bnd["source"] and bnd["source"].get("type") == "ref":
-            if level == "puma":
-                bnd["source"]["where"] = f"STATEFP20 = '{cq.fips(st)}'"
-            elif level not in cq.NATIONAL_LEVELS:
-                bnd["source"]["where"] = f"STATEFP = '{cq.fips(st)}'"            # the state's own areas, not the country's
-        unit = str(m.get("unit") or "")
-        bnd.update({"name": m["label"], "role": "choropleth", "value_field": m["field"],
-                    "join": {"table": table, "left": "GEOID20" if level in GEOID20_LEVELS else "GEOID", "right": str(m.get("key") or "GEOID"), "columns": [m["field"]]},
-                    "classification": {"method": "auto"},
-                    "legend": {"title": m["label"] + (f" ({unit})" if unit and unit not in ("share",) else "")}})
-        if ly.get("_table_file") and ly.get("provenance"):
-            bnd["join"]["provenance"] = ly["provenance"]     # the table in hand is credited as it came in
+        level = boundary_level(bnd) or "county"
+        _join(job, ly, bnd, level, e, m, tool)
+        also = [x for x in cands if x is not bnd and not x.get("value_field") and boundary_level(x) in LEVEL_ORDER and boundary_level(x) not in (level, "cbsa")] if _finer(job) else []
+        for x in also:                                        # "finer areas as I zoom in": the same measure by every kind of area taken
+            _join(job, ly, x, boundary_level(x), e, m, tool)
+            say(f"{e['id']} joined to {x['source'].get('id') or x['id']} at {boundary_level(x)} level too, for the zoom the brief asks for")
         out.remove(ly)
         at = LEVEL_ORDER.index(level) if level in LEVEL_ORDER else -1
-        for x in [y for y in out if y is not bnd and not y.get("value_field") and not y.get("join") and _boundary_level(y) in LEVEL_ORDER[at + 1:]]:
+        for x in [y for y in out if y is not bnd and not y.get("value_field") and not y.get("join") and boundary_level(y) in LEVEL_ORDER[at + 1:]]:
             # coarser areas beside the finer ones are drawn as lines over their fills, where they show
             out.remove(x)
             out.insert(out.index(bnd) + 1, x)
-            words = {"cbsa": "Metro or Micro Area", "county": "County", "state": "State", "puma": "PUMA", "place": "Place"}.get(str(_boundary_level(x)), "Boundary")
+            words = {"cbsa": "Metro or Micro Area", "county": "County", "state": "State", "puma": "PUMA", "place": "Place"}.get(str(boundary_level(x)), "Boundary")
             x.update({"role": "lines", "name": words, "symbol": {"color": "@brand.categorical.5", "width": 0.7}, "legend": {"title": "Boundaries", "label": words}})
         say(f"{e['id']} joined to {bnd['source'].get('id') or bnd['id']} at {level} level: {m['field']} drawn as a choropleth, classes auto")
     return out

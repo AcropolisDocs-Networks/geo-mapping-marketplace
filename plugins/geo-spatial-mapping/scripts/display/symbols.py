@@ -484,7 +484,13 @@ def dot_colour(plan, m) -> str:
     return m.fill or m.stroke or plan.tokens["emphasis"]
 
 
-def small_areas(l, geoms, keep) -> tuple[np.ndarray, bool]:
+def _whole_spans(l, scale: float) -> np.ndarray:
+    """How long each area is on the sheet, uncut: one the frame's edge cuts to a sliver is not small, and a dot for it lay outside the picture."""
+    b = l.gdf.geometry.bounds.to_numpy(dtype="float64")
+    return np.maximum(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]) * scale
+
+
+def small_areas(l, geoms, keep, scale: float | None = None) -> tuple[np.ndarray, bool]:
     """(the drawn areas under the size a reader can see that get a dot, whether they are the data's grain: so many that a dot each would inflate them)."""
     import shapely
     none = np.array([], dtype=int)
@@ -493,6 +499,8 @@ def small_areas(l, geoms, keep) -> tuple[np.ndarray, bool]:
     idx = np.flatnonzero(keep)
     b = shapely.bounds(geoms[idx])
     span = np.maximum(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1])
+    if scale and len(l.gdf) == len(geoms):
+        span = np.maximum(span, _whole_spans(l, scale)[idx])
     tiny = idx[np.isfinite(span) & (span < limits.get("small_area_mm"))]
     many = len(tiny) > limits.get("small_area_share_max_pct") / 100 * len(idx) and len(tiny) > limits.get("small_area_grain_min")
     grain = bool(len(tiny)) and (l.symbol or {}).get("small_points") is not True and (many or not small_points_on(l)) and len(idx) > limits.get("small_area_features_max")
@@ -509,7 +517,7 @@ def small_area_count(l, frame) -> int:
     x0, y0, x1, y1 = frame.visible
     geoms = shapely.clip_by_rect(np.asarray(l.gdf.geometry.values, dtype=object), x0, y0, x1, y1)
     keep = ~shapely.is_empty(geoms)
-    return len(small_areas(l, shapely.transform(geoms, lambda c: c * frame.scale), keep)[0])
+    return len(small_areas(l, shapely.transform(geoms, lambda c: c * frame.scale), keep, frame.scale)[0])
 
 
 # ------------------------------------------------------------------------------------------------------------- what a see-through area lies on

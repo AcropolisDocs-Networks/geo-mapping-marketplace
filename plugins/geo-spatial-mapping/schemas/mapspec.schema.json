@@ -905,6 +905,7 @@
           "maximum": 50,
           "description": "1.3.0: how much of the map's focus area (the focus.area layer, else the data) the map elements together may overlap before the map is shrunk (default 5)"
         },
+        "subject": {"const": "highlight", "description": "5.32.0: what a layer's highlight: names is what the frame and the map's elements keep clear of, not the faded rest round it. Written by an atlas, never by hand"},
         "fit_pan_mm": {
           "type": "array",
           "items": {
@@ -2768,6 +2769,13 @@
                   "boolean"
                 ]
               },
+              "blank": {
+                "description": "raster: the words for land the grid holds no value on (by itself on a grid in classes that are not heights); false leaves its row out",
+                "type": [
+                  "string",
+                  "boolean"
+                ]
+              },
               "note": {
                 "description": "a line under the key",
                 "type": [
@@ -3133,9 +3141,10 @@
                     "type": "string",
                     "description": "5.22.0: the key's row for the highlighted features of a one-symbol layer (default: the layer's own label)"
                   },
+                  "outline": {"type": "boolean", "description": "5.32.0: one line round the highlighted areas together (print)"},
                   "rest_label": {
                     "type": "string",
-                    "description": "5.22.0: the key's row for the rest of a one-symbol layer, drawn at the rest's strength (default: Other <label>)"
+                    "description": "5.22.0: the key's row for the rest of a one-symbol layer, drawn at the rest's strength (default: Other <label>); on a classed layer, the key's note on the faded rest"
                   }
                 }
               }
@@ -5242,6 +5251,10 @@
             "points": {
               "type": "integer"
             },
+            "plate": {
+              "description": "5.32.0: true sets the arrow on a light plate, for dark ground; a tour's arrow has one",
+              "type": "boolean"
+            },
             "rotation": {
               "description": "degrees added to true north, for a frame turned on the sheet",
               "type": "number"
@@ -6519,6 +6532,11 @@
         },
         "basemap_switcher": {
           "type": "boolean"
+        },
+        "simplify_px": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 4
         },
         "initial_view": {
           "type": "object",

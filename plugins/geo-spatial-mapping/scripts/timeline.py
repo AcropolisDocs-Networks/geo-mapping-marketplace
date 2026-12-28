@@ -372,12 +372,19 @@ def _story(items, dur, clock=None) -> list[dict]:
             if not rows[-1]["line"]:
                 raise TimelineError(f"story line {i + 1} needs line (text)")
             continue
+        if isinstance(s, dict) and s.get("period") is not None and "start" not in s:
+            # a caption tied to the periods of a period video (`period: 2019-12-30, to: 2020-01-06`): its times are set once the periods are (resolve_periods)
+            rows.append({"start": 0.0, "end": None, "line": str(s.get("line") or ""), "period": str(s["period"]), "to": str(s.get("to") or s["period"]), "pending": True,
+                         "for_s": None, "end_given": False})
+            if not rows[-1]["line"]:
+                raise TimelineError(f"story line {i + 1} needs line (text)")
+            continue
         if isinstance(s, dict) and "at" in s and "start" not in s:
             s = {**s, "start": _vt(s["at"], clock)}           # 3.4.0: a line placed at a real time, by the clock
             if s.get("until") is not None:
                 s["end"] = _vt(s["until"], clock)
         if not isinstance(s, dict) or "line" not in s or "start" not in s:
-            raise TimelineError(f"story line {i + 1} needs start (seconds) or at (a real time, with a clock) and line (text)")
+            raise TimelineError(f"story line {i + 1} needs start (seconds), at (a real time, with a clock) or period (a period of --periods) and line (text)")
         rows.append({"start": _vt(s["start"], clock), "end": None if s.get("end") is None else _vt(s["end"], clock), "line": str(s["line"]),
                      "for_s": None if s.get("for_s") is None else float(s["for_s"]), "end_given": s.get("end") is not None or s.get("until") is not None})
     return _story_ends(rows, dur)
@@ -399,11 +406,31 @@ def _story_ends(rows: list[dict], dur) -> list[dict]:
     return rows
 
 
+def resolve_periods(tl: dict, periods: list[dict] | None, fade_s: float = 0.0) -> list[str]:
+    """Story lines given `period:` (and `to:`) are on screen while those periods are: from the middle of the cross-fade into the first to the middle of the
+    one out of the last. `periods`: heat_anim.period_plan's rows. -> notes."""
+    rows = tl.get("story") or []
+    pend = [r for r in rows if r.get("pending") and r.get("period") is not None]
+    if not pend:
+        return []
+    if not periods:
+        raise TimelineError("a story line with period: needs a period video (--periods COLUMN)")
+    at = {str(p["value"]): i for i, p in enumerate(periods)}
+    for r in pend:
+        gone = [v for v in (r["period"], r["to"]) if v not in at]
+        if gone:
+            raise TimelineError(f"story line '{r['line'][:40]}': no period '{gone[0]}' (they are {', '.join(list(at)[:6])}{', ...' if len(at) > 6 else ''})")
+        a, b = sorted((at[r["period"]], at[r["to"]]))
+        r.update(start=periods[a]["start"] + (fade_s / 2 if a else 0.0), end=periods[b]["end"] + (fade_s / 2 if b < len(periods) - 1 else 0.0), end_given=True, pending=False)
+    _story_ends(rows, tl.get("duration"))
+    return [f"{len(pend)} story line(s) timed by the periods they name"]
+
+
 def resolve_beats(tl: dict, flow) -> list[str]:
     """5.5.0: story lines given at_km or at_fraction start when the flow's front reaches that distance; their ends are filled in
     again. `flow` has time_at_m(m) and max_m. -> notes."""
     rows = tl.get("story") or []
-    pend = [r for r in rows if r.get("pending")]
+    pend = [r for r in rows if r.get("pending") and r.get("period") is None]
     if not pend:
         return []
     if flow is None:

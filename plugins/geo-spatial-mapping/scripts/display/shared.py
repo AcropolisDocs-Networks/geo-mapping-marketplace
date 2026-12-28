@@ -38,7 +38,8 @@ def _parts(edges) -> bool:
 
 def _edges(l, res) -> dict:
     asked = l.spec.get("value_field")                       # a field that is divided on the way is classed under another name than the MapSpec's
-    return {"layer": l.id, "field": l.value_field, **({"of": asked} if asked else {}), "edges": [float(e) for e in res.edges], "decimals": int(res.decimals), "integer_data": bool(res.integer_data), "method": res.method}
+    return {"layer": l.id, "field": l.value_field, **({"of": asked} if asked else {}), "edges": [float(e) for e in res.edges], "decimals": int(res.decimals), "integer_data": bool(res.integer_data), "method": res.method,
+            **({"label_style": "integer"} if getattr(res, "stepped", False) else {})}
 
 
 def _compare_measure(l) -> tuple | None:
@@ -151,7 +152,7 @@ def give(ly: dict, shared: dict | None) -> None:
     if shared.get("categorical"):
         c.update(order=list(shared["categorical"]["order"]), keep_absent=True)
     else:
-        c.update({k: shared[k] for k in ("edges", "decimals", "integer_data")})
+        c.update({k: shared[k] for k in ("edges", "decimals", "integer_data", "label_style") if k in shared})
         c.pop("breaks", None)
     if shared.get("apart_from_water") is not None:
         c["apart_from_water"] = shared["apart_from_water"]

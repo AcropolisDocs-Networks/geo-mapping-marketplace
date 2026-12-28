@@ -1,7 +1,7 @@
 id: ref.context.world.hazard.ndh-hotspots
 type: context
-rev: 1
-status: draft
+rev: 2
+status: active
 title: 'Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen)'
 summary: 'World grids at 2.5 arc-minutes of how often each cell was hit by floods, cyclones, earthquakes, droughts, landslides and volcanoes over about two decades to 2000, in deciles, with a multi-hazard grid.'
 tags:
@@ -26,17 +26,22 @@ avoid_when:
 delivery:
   mode: fetch
   tool: earthdata
-  short_name: CIESIN_CHRR_NDH_MULTIHZ_HFD
-  concept_id: C3550186069-ESDIS
-  format: GeoTIFF in a zip, EPSG:4326
-  files: 'one zip a hazard: flood (CIESIN_CHRR_NDH_FLOOD_HFD), cyclone (..._CYCLONE_HFD), earthquake (..._EQUAKE_HFD), drought, landslide, volcano, and the multi-hazard grid'
-  note: 'Fetched with the Earthdata tools and the person''s one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTIHZ_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>)
-    shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTIHZ_HFD/. The GeoTIFF inside the zip is then a file layer (role: raster) with
-    this entry named in its provenance. Draft until one download has been made with a real token (see the changelog).'
+  short_name: CIESIN_CHRR_NDH_MULTI_HFD
+  concept_id: C3550190541-ESDIS
+  format: Esri ASCII grid (.asc) with a .prj in a zip, EPSG:4326, no data -9999
+  files: 'one zip a hazard: flood (CIESIN_CHRR_NDH_FLOOD_HFD), cyclone (..._CYCLONE_HFD), earthquake (..._EQUAKE_HFD), drought (CIESIN_CHRR_NDH_DROUGHT_HFD, C3550185878-ESDIS), landslide, volcano, and the multi-hazard grid'
+  products:
+    drought: {short_name: CIESIN_CHRR_NDH_DROUGHT_HFD, concept_id: C3550185878-ESDIS}
+    flood: {short_name: CIESIN_CHRR_NDH_FLOOD_HFD, concept_id: C3550186069-ESDIS}
+    multi-hazard: {short_name: CIESIN_CHRR_NDH_MULTI_HFD, concept_id: C3550190541-ESDIS}
+  note: 'Fetched with the Earthdata tools and the person''s one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTI_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>)
+    shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTI_HFD/. The grid inside the zip is then a file layer (role: raster) with
+    this entry named in its provenance. One hazard''s grid holds its decile, 1 to 10. The multi-hazard grid holds keys: join VALUE to gdmhz.dbf in the zip and
+    use INDEXMHZ (8 to 48) or a hazard''s own decile (D3DRG, D3FLD, D3CYC, D3LND, D3PGA, D3VOL). Land with no value was not rated, which is not the same as no hazard.'
 source:
   publisher: 'NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University'
-  product: CIESIN_CHRR_NDH_MULTIHZ_HFD
-  url: https://cmr.earthdata.nasa.gov/search/concepts/C3550186069-ESDIS.html
+  product: CIESIN_CHRR_NDH_MULTI_HFD
+  url: https://cmr.earthdata.nasa.gov/search/concepts/C3550190541-ESDIS.html
 url_verified_on: '2026-11-25'
 vintage:
   current: frozen (no new versions since SEDAC closed in 2025)
@@ -53,7 +58,7 @@ maintenance:
   verify_by: '2027-11-25'
   check:
     kind: http_get
-    url: https://cmr.earthdata.nasa.gov/search/collections.json?concept_id=C3550186069-ESDIS
+    url: https://cmr.earthdata.nasa.gov/search/collections.json?concept_id=C3550190541-ESDIS
     expect: 200
   changelog:
   - rev: 1
@@ -62,3 +67,8 @@ maintenance:
       from the person''s computer the fetch plan for one file named data.earthdata.nasa.gov as the only host the token goes to. No file was downloaded: a
       download needs the person''s agreement to the plan, and an Earthdata forum thread reports access-denied answers for GPW files, so the entry is not
       offered until one download has succeeded. The copy on Harvard Dataverse asks for a guestbook form before each download, so it is not a route.'
+  - rev: 2
+    date: '2026-12-28'
+    note: 'Active (5.32.0): the drought and the multi-hazard zips were downloaded with a real token on 2026-12-28. Corrected: the multi-hazard collection is
+      CIESIN_CHRR_NDH_MULTI_HFD (the name given before does not exist and its concept id was the flood grid), the files are ASCII grids, and the multi-hazard
+      grid holds keys into a table.'

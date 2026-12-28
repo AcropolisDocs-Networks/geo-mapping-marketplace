@@ -1,6 +1,6 @@
 id: ref.public-service.fi.weather.fmi
 type: public-service
-rev: 1
+rev: 2
 status: active
 title: FMI Open Data (Finland weather observations)
 summary: 'Weather observations from Finnish Meteorological Institute (FMI), keyless open data: WFS 2.0 stored queries, simple feature XML (one row a station,
@@ -43,9 +43,16 @@ delivery:
     bbox: 24.5,60.0,25.5,60.5
   mode: service
   protocol: files
-  request: https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::observations::weather::simple&bbox={bbox}&parameters=t2m
+  request: https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::observations::weather::simple&bbox={bbox}&parameters={parameters}
   format: WFS 2.0 stored queries, simple feature XML (one row a station, time and parameter)
-  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps).
+  defaults: {parameters: t2m}
+  requests:
+    latest: https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::observations::weather::simple&bbox={bbox}&parameters={parameters}
+    hourly: https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::observations::weather::hourly::simple&bbox={bbox}&parameters={parameters}&starttime={starttime}&endtime={endtime}
+    period: https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::observations::weather::simple&bbox={bbox}&parameters={parameters}&starttime={starttime}&endtime={endtime}
+  note: Keyless; every request goes through the plugin's HTTP client (public host, GET, size and time caps). The request hourly takes one
+    day at a time for the whole country, with the hourly names (TA_PT1H_MIN lowest and TA_PT1H_AVG mean air temperature); add fmisid,elevation to the
+    parameters for the station's number and height.
 source:
   publisher: Finnish Meteorological Institute (FMI)
   product: FMI open data WFS
@@ -73,3 +80,7 @@ maintenance:
   - rev: 1
     date: '2026-11-20'
     note: 'Added (3.1.0, library P3): the endpoint answered 200 without a key from the person''s computer on 2026-11-20; FMI''s open data are CC BY 4.0.'
+  - rev: 2
+    date: '2026-12-28'
+    note: 'The parameter and the period are asked for (requests hourly and period; 5.32.0): the hourly query answered from the person''s computer for 187
+      stations over eight days on 2026-12-28.'

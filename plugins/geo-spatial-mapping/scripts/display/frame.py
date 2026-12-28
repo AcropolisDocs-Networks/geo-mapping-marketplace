@@ -62,7 +62,14 @@ def follows_data(spec: dict) -> bool:
     return not given(spec) and (bool(isinstance(reg, dict) and reg.get("place")) or map_types.fits_its_data(spec))
 
 
+def on_highlight(spec: dict) -> bool:
+    """The frame is about what a layer's highlight names; the faded rest is its surroundings (a page of an atlas by place)."""
+    return _ext(spec).get("subject") == "highlight"
+
+
 def exact(spec: dict) -> bool:
+    if on_highlight(spec) and not given(spec):
+        return False                                        # the atlas chose the box, so its map may make room for the key
     return box_of(spec) is not None and not follows_data(spec) and not classic(spec)
 
 

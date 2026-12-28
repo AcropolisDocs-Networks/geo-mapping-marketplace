@@ -260,6 +260,9 @@ def lift_markup(sheet_area, rect, color: str, opacity: float = LIFT_OPACITY) -> 
     clip = shapely.box(rect.x0, rect.y0, rect.x1, rect.y1)
     try:                                          # 5.20.0: the shadow only outside the study area (inside it the data draws)
         clip = clip.difference(shapely.make_valid(sheet_area))
+        # and not in its lakes, harbours and inlets, which the shadow filled with a grey that read as an area without data
+        shut = gk.tidy_area(shapely.get_parts(sheet_area), LIFT_REACH_MM)
+        clip = clip.difference(shapely.union_all([shapely.Polygon(p.exterior) for p in shapely.get_parts(shut)]))
     except shapely.errors.GEOSException:
         pass
     a = 1.0 - (1.0 - opacity) ** (1.0 / LIFT_STEPS)

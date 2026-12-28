@@ -148,8 +148,106 @@ def mute_picture(px, background: str):
     return np.clip(out * (1 - MUTE_LIFT) + bg * MUTE_LIFT, 0, 255)
 
 
+def _asked_classes(ly: dict, r: dict) -> dict:
+    """The layer's `classification` in the raster's own words, where its `raster:` block says nothing of them: a drought grid of ten deciles with
+    breaks of its own was drawn as a smooth ramp, and nothing said that the classes were not read."""
+    c = ly.get("classification") if isinstance(ly.get("classification"), dict) else {}
+    method = str(c.get("method") or "").lower()
+    if not c or r.get("classes") or r.get("ramp") in ("categorical", "hypsometric") or r.get("rgb"):
+        return {}
+    got = {"reverse": True} if c.get("reverse") and "reverse" not in r else {}
+    if method in ("categorical", "discrete", "unique", "categories"):
+        return got | {"ramp": "categorical"}
+    if c.get("breaks"):
+        got |= {"classes": [float(b) for b in c["breaks"]]}
+    elif c.get("classes") and method not in ("", "auto", "manual"):
+        got |= {"cut": (method, int(c["classes"]))}
+    if got.get("classes") and c.get("labels") and not r.get("labels"):
+        got["labels"] = c["labels"]
+    return got
+
+
+def cut_as_asked(asked: tuple[str, int] | None, a) -> list[float] | None:
+    """The breaks of a method and a number of classes over the values the map shows."""
+    if not asked:
+        return None
+    import classify as cf
+    data = np.ma.masked_invalid(np.ma.asarray(a, dtype=float)).compressed()
+    edges = cf.classify(data[::max(1, len(data) // CUT_CELLS)], method=asked[0], classes=asked[1]).edges
+    return [float(e) for e in edges[1:-1]] or None
+
+
+def whole_steps(rio, path, part, crs, cfg: dict) -> bool:
+    """Whether a raster holds a few whole numbers only (ranks, deciles, codes): a value between two of them stands for nothing, so its cells are read
+    as they are and not smoothed into each other."""
+    try:
+        g = rio.read_window(path, part, crs, out_shape=(STEP_LOOK, STEP_LOOK), band=cfg["band"], resampling="nearest", nodata=cfg["nodata"])
+    except Exception:  # noqa: BLE001 - the read that draws it says what is wrong
+        return False
+    v = np.unique(np.ma.masked_invalid(np.ma.asarray(g.array, dtype=float)).compressed())
+    return 1 < len(v) <= STEP_VALUES and bool((v == np.round(v)).all())
+
+
+def blank_land(plan, a, transform) -> float:
+    """The share of the land in the picture on which a raster holds no value: land with no colour says "none" and "not known" alike."""
+    import map_plan as mp
+    from rasterio import features
+    mask = np.ma.getmaskarray(a)
+    if not mask.any() or mask.ndim != 2 or mask.all():
+        return 0.0
+    k = max(1, int(max(mask.shape) // BLANK_LOOK))
+    few = mask[::k, ::k]
+    at = transform * type(transform).scale(k)
+    h, w = few.shape
+    land = gk.land_of(getattr(plan, "basemap", None), plan.crs)
+    if land is None:
+        x0, y1 = at * (0, 0)
+        x1, y0 = at * (w, h)
+        land = mp.land_shape(plan, (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), plan.crs)
+    if land is None or land.is_empty:
+        return 0.0
+    on = features.geometry_mask([land], out_shape=(h, w), transform=at, invert=True)
+    rows, cols = np.nonzero(~few)
+    if len(rows) < 3:
+        return 0.0
+    import shapely
+    ground = shapely.convex_hull(shapely.multipoints(np.column_stack(at * (cols + 0.5, rows + 0.5))))
+    if shapely.get_dimensions(ground) != 2:
+        return 0.0
+    on &= features.geometry_mask([ground], out_shape=(h, w), transform=at, invert=True)      # beyond the grid's own ground there is no value to miss
+    return float((few & on).sum()) / max(int(on.sum()), 1)
+
+
+def say_blank(plan, l, a, transform) -> None:
+    """A row of the key for the land a raster holds no value on, in the land's own colour (a line under a ramp)."""
+    b = l.legend_block
+    if not b or getattr(plan, "look", "classic") == "classic" or (l.spec.get("_over") or "") == "sea":
+        return
+    asked = (l.spec.get("legend") or {}).get("blank")
+    if asked is None and (b.get("kind") not in ("classes", "categories") or str((l.spec.get("raster") or {}).get("ramp") or "").lower() == "hypsometric"):
+        return                                             # Ireland beside Britain's heights is plainly another country, and nobody lives where a ramp of people ends
+    share = blank_land(plan, a, transform)
+    words = str(asked or BLANK_WORDS)
+    if share < BLANK_SHARE or asked is False or "blank" in str(b.get("note") or "").lower():
+        return
+    if b.get("kind") in ("classes", "categories"):
+        b["items"] = [*b["items"], {"label": words, "fill": plan.tokens["land"], "stroke": plan.tokens["legend_frame"], "opacity": 1.0, "nodata": True}]
+    else:
+        b["note"] = (f"{str(b['note']).rstrip('.')}. " if b.get("note") else "") + f"Blank land: {words[:1].lower()}{words[1:]}"
+    l.raster["blank_land"] = round(share, 3)
+
+
+CUT_CELLS = int(limits.get("raster_class_cells_max"))
+STEP_LOOK = int(limits.get("raster_steps_look_px"))
+STEP_VALUES = int(limits.get("raster_steps_values_max"))
+BLANK_LOOK = int(limits.get("raster_blank_look_px"))
+BLANK_SHARE = limits.get("raster_blank_land_share")
+BLANK_WORDS = "No value in the data"
+
+
 def raster_cfg(ly: dict) -> dict:
     r = dict(ly.get("raster") or {})
+    r |= _asked_classes(ly, r)
     ramp = str(r.get("ramp") or "sequential").lower()
     if ramp not in RAMPS:
         raise RasterLayerError(f"layer '{ly['id']}': raster.ramp is sequential, diverging, hypsometric or categorical (the brand's ramps), not '{ramp}'")
@@ -161,7 +259,7 @@ def raster_cfg(ly: dict) -> dict:
             "sea": r.get("sea", True) is not False, "ice": r.get("ice"),
             "from_land": r.get("from_land", True) is not False, "opacity_auto": op_raw in (None, "auto"),
             "classes_fixed": bool(r.get("classes_fixed")), "groups": r.get("groups"), "stretch": str(r.get("stretch") or "auto").lower(),
-            "ramp_asked": "ramp" in r, "edge": _edge_of(ly, r)}
+            "ramp_asked": "ramp" in r, "cut": r.get("cut"), "edge": _edge_of(ly, r)}
 
 
 EDGES = ("auto", "fade", "hard")
@@ -1264,6 +1362,10 @@ def is_colour_picture(info: dict | None) -> bool:
     return int((info or {}).get("bands") or 0) >= 3 and ci[:3] == ["red", "green", "blue"]
 
 
+def rgb_asked(given: dict, edef: dict) -> bool:
+    return bool(given.get("rgb", edef.get("rgb")))
+
+
 def raster_layer(plan, l, win, shape) -> None:
     """`role: raster`: the window read at the export's pixel size, coloured on the brand's ramp, placed by its box; legend from the entries."""
     if (l.raster or {}).get("src") == "service":
@@ -1306,7 +1408,10 @@ def raster_layer(plan, l, win, shape) -> None:
     info = rio.open_info(path)
     # 5.25.11 (run 18, issue 54-10): classes of a continuous surface (slope from a 30 m DEM) read at twice the source's cells stood in stair
     # steps at print size; its values are read finer (bilinear), so the class edges follow the surface smoothly
-    smooth_ = bool(given.get("classes")) and cfg["ramp"] != "categorical" and cfg["resampling"] == "bilinear"
+    if not given.get("resampling") and cfg["resampling"] == "bilinear" and not rgb_asked(given, edef) and whole_steps(rio, path, win, plan.crs, cfg):
+        cfg["resampling"] = "nearest"
+        plan.notes.append(f"layer '{l.id}': it holds a few whole numbers only, so each cell is drawn at its own value (raster.resampling: bilinear smooths them)")
+    smooth_ = bool(given.get("classes") or cfg["cut"] or cfg["classes"] and not edef.get("classes")) and cfg["ramp"] != "categorical" and cfg["resampling"] == "bilinear"
     part, shape = file_window(plan, info, win, shape)
     shp = native_limited(shape, part, info, plan.crs, factor=CLASS_EDGE_FACTOR if smooth_ else 2.0)
     # 5.3.0: a colour picture (satellite or aerial imagery, a tinted relief) is drawn as it is: three bands as red, green and blue, no ramp and
@@ -1368,6 +1473,8 @@ def raster_layer(plan, l, win, shape) -> None:
         a = np.ma.masked_where(np.ma.filled(a, np.nan) == float(cfg["nodata"]), a)
     if a.count() == 0:
         raise RasterLayerError(f"layer '{l.id}': the raster holds no value inside the map window (it lies elsewhere, or it is all nodata)")
+    if cfg["cut"] and pic is None:
+        cfg["classes"] = cut_as_asked(cfg["cut"], a)
     alpha = 255
     etitle = ((est.get("titles") or {}).get(variant) if variant else None) or est.get("title")
     title = lg._layer_title(l.spec if (l.spec.get("title") or (l.spec.get("legend") or {}).get("title") or not etitle) else {**l.spec, "title": str(etitle)})
@@ -1454,7 +1561,9 @@ def raster_layer(plan, l, win, shape) -> None:
                 rev_ = cfg["reverse"] or warm_high_reversed(plan, l, cfg, t)
                 colors = centred_diverging(t, breaks, _midpoint_of(cfg, a), rev_)
         else:
-            colors = cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
+            import raster_groups as rgp
+            other = rgp.other_hue_ramp(t) if not cfg.get("ramp_asked") and rgp.shares_ramp_with_choropleth(plan, l) else None      # as for a ramp: apart from the areas over it
+            colors = cf.ramp_pick(other, len(breaks) + 1, cfg["reverse"], even_lightness=True) if other else cf.palette(t, pk, len(breaks) + 1, cfg["reverse"])["colors"]
         # 5.25.11 (suite): only where water lies beside the grid (map_plan.water_near_box), as for area classes
         import map_plan as _mpw
         import map_look as _ml
@@ -1567,6 +1676,7 @@ def raster_layer(plan, l, win, shape) -> None:
             + (", on a logarithmic stretch" if stretch == "log" else "")
     if (l.spec.get("legend") or {}).get("include") is False:
         l.legend_block = None
+    say_blank(plan, l, a, g.transform)
     rgba = png_rgba(png)
     lim_ = drop_empty_sides(file_limits(path, plan.crs, win), ~np.ma.getmaskarray(a), g.transform) if (l.raster or {}).get("src") == "file" else None
     soft = soften_edge(plan, l, cfg, rgba, ~np.ma.getmaskarray(a), g.transform, lim_)

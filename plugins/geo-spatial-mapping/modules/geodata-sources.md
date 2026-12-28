@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 295 entries (291 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 295 entries (292 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -93,6 +93,7 @@ Library: 295 entries (291 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.context.world.geographic-lines.ne50` | Equator, tropics, polar circles and the date line (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.glaciers.ne50` | World glaciers and ice caps, 50m (Natural Earth) | Natural Earth 5.1.1 | downloaded on first use | public-domain |  |
 | `ref.context.world.ground.overture` | Overture Maps land and water (base theme), for detailed ground anywhere | Overture Maps Foundation, 2026-11-18.0 | downloaded on first use | share-alike |  |
+| `ref.context.world.hazard.ndh-hotspots` | Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen) | NASA Socioeconomic Data and Applications Center (SEDAC), CIESIN, Columbia University, frozen (no new versions since SEDAC closed in 2025) | downloaded on first use | attribution |  |
 | `ref.context.world.historical.ohm-features` | OpenHistoricalMap streets, buildings, shores and piers as of a date | OpenHistoricalMap, live, edited daily | web service | public-domain | ohm_id (integer) |
 | `ref.context.world.imagery.landsat-c2-l2` | Landsat imagery (Collection 2 Level-2 surface reflectance), 30 m, the whole world since 1982 | US Geological Survey and NASA, through Microsoft Planetary Computer, 1982 to now | downloaded on first use | public-domain |  |
 | `ref.context.world.imagery.sentinel-2-l2a` | Sentinel-2 imagery (Level-2A surface reflectance), 10 m, the whole world since 2017 | European Space Agency and the European Commission (Copernicus), through Element 84 Earth Search and Microsoft Planetary Computer, 2017 to now, a new scene every five days | downloaded on first use | attribution |  |
@@ -191,7 +192,7 @@ Library: 295 entries (291 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.public-service.world.earthquake.usgs` | USGS earthquake catalog and ShakeMap services | US Geological Survey, Earthquake Hazards Program, live | web service | public-domain |  |
 | `ref.public-service.world.geocoder.geoapify` | Geoapify geocoding, routing and isochrones | Geoapify GmbH, live | web service, your own key needed (/geo-spatial-mapping:map-credentials) | attribution |  |
 | `ref.public-service.world.geocoder.nominatim` | Nominatim (OpenStreetMap geocoder) | OpenStreetMap Foundation, live | web service | share-alike |  |
-| `ref.public-service.world.hazard.nasa-firms` | NASA FIRMS active fire detections (VIIRS, MODIS) | NASA, Earth Science Data Systems (FIRMS), live | web service, your own key needed (/geo-spatial-mapping:map-credentials) | public-domain |  |
+| `ref.public-service.world.hazard.nasa-firms` | NASA FIRMS active fire detections (VIIRS, MODIS), recent days and past seasons | NASA, Earth Science Data Systems (FIRMS), live | web service, your own key needed (/geo-spatial-mapping:map-credentials) | public-domain |  |
 | `ref.public-service.world.osm.ohsome` | ohsome API (OpenStreetMap full history, HeiGIT) | HeiGIT (Heidelberg Institute for Geoinformation Technology), OpenStreetMap full history to the date in the API's metadata | web service, your own key needed (/geo-spatial-mapping:map-credentials) | share-alike |  |
 | `ref.public-service.world.osm.overpass` | Overpass API (OpenStreetMap queries) | OpenStreetMap community (Overpass API, overpass-api.de), live (minutely diffs) | web service | share-alike |  |
 | `ref.public-service.world.platform.carto` | CARTO platform API (US East region) | CARTO, live | web service, your own key needed (/geo-spatial-mapping:map-credentials) | restricted |  |
@@ -258,7 +259,6 @@ These are in the library so that a request can be answered honestly, but a map c
 
 | Entry | What it is | Status | Why |
 |---|---|---|---|
-| `ref.context.world.hazard.ndh-hotspots` | Natural Disaster Hotspots: hazard frequency and distribution grids (CHRR and CIESIN, 2005; SEDAC, frozen) | draft | Fetched with the Earthdata tools and the person's one token: earthdata_search (short_name=CIESIN_CHRR_NDH_MULTIHZ_HFD, kind=granules) lists the files, earthdata_fetch (urls=<one file>) shows the plan and downloads after the person agrees, into data/earthdata/CIESIN_CHRR_NDH_MULTIHZ_HFD/. The GeoTIFF inside the zip is then a file layer (role: raster) with this entry named in its provenance. Draft until one download has been made with a real token (see the changelog). |
 | `ref.public-service.uk.mapping.os-ngd-features` | OS NGD API - Features: the National Geographic Database of Great Britain by collection (Ordnance Survey) | draft | The collections list (https://api.os.uk/features/ngd/ofa/v1/collections) answers with no key; items need the key, and the key works only if the NGD API - Features is added to its project in the OS Data Hub. Draft until an items request has been made with a real key (see the changelog). |
 
 ## Sources by country (3.0.0)

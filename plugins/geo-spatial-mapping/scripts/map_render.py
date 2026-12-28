@@ -44,7 +44,7 @@ from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import label_ground  # noqa: E402
 from display import names as dn  # noqa: E402
-from display import figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
+from display import empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
 from label_engine import Rect  # noqa: E402
 
 SIMPLIFY_MM = 0.04
@@ -579,7 +579,8 @@ def data_line_hit(plan, frame: lo.Frame):
             continue
         if str((getattr(l, "spec", None) or {}).get("emphasis") or getattr(l, "emphasis", "") or "") == "background":
             continue                                      # 5.25.6 (run 14 item 38): background lines are ground; Paris was kept off them
-        g = l.gdf.geometry.to_numpy()
+        g = getattr(l, "names_keep_off", None)
+        g = (l.gdf.geometry if g is None else gk.project(g, l.gdf.crs)).to_numpy()
         n += int(shapely.get_num_coordinates(g).sum())
         if n > NAME_LINE_VERTICES_MAX:
             return None
@@ -869,7 +870,7 @@ def draw_layers(plan: mp.Plan, frame: lo.Frame, rep: dict) -> tuple[list[str], l
         import glow                                      # 5.23.0 (map-types spec T4)
         drawn_as = symbols.parts(plan, l)                          # one part, or what a highlight holds back and then what it lifts
         groups = [layer_group(plan, part, frame, rep, obstacles) for part, _rest in drawn_as]
-        parts += [glow.wrap(plan, l, frame, groups[0], rep), *groups[1:]]
+        parts += [glow.wrap(plan, l, frame, groups[0], rep), *groups[1:], subject_line(plan, l, frame)]
         if l.id in over:
             again = ground_over_layer(plan, frame, l, over[l.id])
             if again:
@@ -887,6 +888,34 @@ def draw_layers(plan: mp.Plan, frame: lo.Frame, rep: dict) -> tuple[list[str], l
     plan._point_obstacles = obstacles
     plan._obstacles_by_layer = by_layer
     return parts, obstacles
+
+
+def outline_over(plan, l) -> bool:
+    """A few areas drawn as a heavy outline and no fill over a map of areas (metropolitan areas over towns)."""
+    return (not l.fill and l.cls is None and l.role == "polygons" and float(l.stroke_w_mm or 0.0) >= limits.get("outline_heavy_mm") and len(l.gdf) <= OUTLINED_MAX
+            and any(x is not l and x.role == "choropleth" for x in plan.layers))
+
+
+OUTLINED_MAX = limits.get("outlined_areas_max")
+
+
+def subject_line(plan, l, frame) -> str:
+    """`highlight: {outline: true}`: one line round the highlighted areas together, so the page's own area reads as one place among its neighbours."""
+    ask = (l.spec or {}).get("highlight")
+    if l.kind != "polygon" or not isinstance(ask, dict) or ask.get("outline") is not True or getattr(l, "highlight", None) is None:
+        return ""
+    import shapely
+    geoms = np.asarray(l.gdf.geometry.values, dtype=object)[np.asarray(l.highlight, dtype=bool)]
+    whole = shapely.boundary(gk.tidy_area(geoms, limits.get("subject_line_gap_mm") / frame.scale))
+    x0, y0, x1, y1 = frame.visible
+    pad = 2.0 / frame.scale
+    seen = shapely.clip_by_rect(whole, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+    if seen.is_empty:
+        return ""
+    d = sd.line_path(shapely.transform(shapely.line_merge(seen) if seen.geom_type == "MultiLineString" else seen, lambda c: np.column_stack(frame.to_mm(c[:, 0], c[:, 1]))))
+    ink, w = plan.tokens["label"], limits.get("subject_line_mm")
+    return (f'<g data-subject-line="{sd.esc(l.id)}" fill="none" stroke-linejoin="round"><path d="{d}" stroke="{plan.tokens["background"]}" stroke-width="{sd.num(w * 2)}" stroke-opacity="0.7"/>'
+            f'<path d="{d}" stroke="{ink}" stroke-width="{sd.num(w)}"/></g>')
 
 
 def sketch_fill(plan, l, fill: str, g: list) -> str:
@@ -985,6 +1014,9 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
             import shapely
             idx = np.flatnonzero(keep)
             geoms[idx] = shapely.orient_polygons(geoms[idx])
+        if outline_over(plan, l):
+            for i in np.flatnonzero(keep):
+                geoms[i] = gk.tidy_area(geoms[i], limits.get("subject_line_gap_mm"))
         ds = sd.polygon_paths(geoms)
         if page:
             _record_page_simplify(l, page, rep)
@@ -1028,7 +1060,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
         rep.setdefault("drawn", {})[l.id] = n
         if merge:
             rep.setdefault("compact", {})[l.id] = "one path per class"
-        g.append(small_feature_points(plan, l, geoms, keep, rep))    # 3.7.0 (C6): too small to see -> a point in its own colour
+        g.append(small_feature_points(plan, l, geoms, keep, rep, frame.scale))    # 3.7.0 (C6): too small to see -> a point in its own colour
     elif l.kind == "line":
         page = _page_simplify(plan, l, frame)
         src_gdf = _parallel_lines(plan, l, frame, rep) if l.symbol.get("parallel") else l.gdf
@@ -1242,12 +1274,12 @@ def other_title_corner(corner: str) -> str | None:
     return {"upper-left": "upper-right", "upper-right": "upper-left"}.get(str(corner))
 
 
-def small_feature_points(plan, l, geoms, keep, rep: dict) -> str:
+def small_feature_points(plan, l, geoms, keep, rep: dict, scale: float | None = None) -> str:
     """A data polygon (an island state at world scale) too small to see on the sheet is also drawn as a
     dot in its class colour, at a point inside it, so it is seen (the 1:110m world misses Cabo Verde and Curacao; the 50m adds them, and they
     are specks). Reported with the names (MAP-CART-042, INFO). `symbol.small_points: false` turns it off."""
     import shapely
-    tiny, grain = symbols.small_areas(l, geoms, keep)
+    tiny, grain = symbols.small_areas(l, geoms, keep, scale)
     if grain:
         rep.setdefault("notes", []).append(
             f"layer '{l.id}': many of its areas are under {limits.get('small_area_mm'):g} mm across and are drawn at their true size (not enlarged); "
@@ -2903,6 +2935,8 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
                              min_pt=lo.MIN_FONT_PT.get(tpl.get("kind"), 5.0)))
     if "north" in placed:
         r = placed["north"]["rect"]
+        if na_cfg0.get("plate"):
+            ov.append(sd.rect(r.x0, r.y0, r.w, r.h, t["legend_bg"], "none", extra='rx="0.8" class="gm-north-plate" fill-opacity="0.82"'))
         if na_style == "compass-rose":                 # 1.4.0 (R2-ORN): 8 or 16 points, in the pack's ink
             import ornaments
             ov.append(ornaments.compass_rose(r.x0 + na_size / 2, r.y0 + (na_size + 1.0) / 2, na_size, info["north"]["rotation"], t.get("ornament") or t["label"],
@@ -3026,7 +3060,8 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     picture_led = raster_led(plan)
     if picture_led:
         rep["picture_led"] = picture_led
-    data_parts = [np.asarray(l.gdf.geometry.values, dtype=object) for l in plan.layers
+    lit_ = framing.on_highlight(spec)
+    data_parts = [np.asarray(l.gdf.geometry.values, dtype=object)[np.asarray(l.highlight, dtype=bool) if lit_ and getattr(l, "highlight", None) is not None else slice(None)] for l in plan.layers
                   if l.role not in ("context", "labels", "contour") and l.kind != "raster"     # a raster fills the frame: overlays may sit on it (M12)
                   and (l.spec.get("fit") is True or (l.spec.get("fit") is not False and not picture_led))]
     data_geoms = np.concatenate(data_parts) if data_parts else np.array([], dtype=object)
@@ -3317,6 +3352,9 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                                (np.asarray(_src)[idx] if _src is not None else idx), vals)
             pick = top(prio)
             idx, vals, prio, wts = idx[pick], vals[pick], prio[pick], wts[pick]
+            mark_ = "" if classic_ else dn.register_mark(gp[lb["field"]]) if lb.get("field") in gp.columns else ""
+            if mark_:                                      # "Nattavaara A": the register's letter, no part of the place's name
+                vals = np.array([v[:-len(mark_)] if isinstance(v, str) and v.endswith(mark_) else v for v in vals], dtype=object)
             alone_ = not classic_ and str((l.symbol or {}).get("shape") or "").lower() == "none"      # 5.29.0: a name with no mark stands on its place
             for j, i in enumerate(idx.tolist()):
                 r_ = float(sizes[i]) / 2 if sizes is not None and sizes[i] > 0 else d
@@ -3429,6 +3467,8 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             out.append(sd.text(p.x, p.y, p.text, size, fg, anchor=p.anchor, halo=halo,
                                halo_w=max(0.3, size * PT * 0.22), weight=p.weight or 400, slant=WATER_SLANT_DEG if waters_ else 0.0))
             taken.append(p.rect.grown(le.PAD_MM))
+            if l.kind == "polygon":
+                plan.__dict__.setdefault("_area_label_rects", []).append(p.rect)
             said.append((name_key(dn.bare(p.text)), (p.rect.x0 + p.rect.x1) / 2, (p.rect.y0 + p.rect.y1) / 2))
     said.extend((getattr(plan, "_in_detail", None) or {}).get("said") or [])
     plan._data_label_texts = said                         # 1.14.0: the place names leave out a name a data label already says
@@ -4579,7 +4619,7 @@ def _much_sea(plan, frame, window, tier: dict) -> bool:
     return 1.0 - dry / box.area >= MUCH_SEA_SHARE
 
 
-def geography_label_candidates(plan, frame, window, tier, only_named: str | None = None, said_only: bool = False) -> list:
+def geography_label_candidates(plan, frame, window, tier, only_named: str | None = None, said_only: bool = False, wsize: float = 0.0) -> list:
     """5.5.0 (Q-02): name candidates for the seas and the land shapes in the window, ranked below lakes and rivers and by Natural Earth's
     scalerank; only those whose point lies in the frame, at the tier's water rank and one finer."""
     import geopandas as gpd
@@ -4650,7 +4690,9 @@ def geography_label_candidates(plan, frame, window, tier, only_named: str | None
         if bool(g["_said"].iloc[i]):
             pr = 9e5                                     # the message's own place first, above every other name
         out.append(le.Candidate(str(g["name"].iloc[i]), "area", float(mx[i]), float(my[i]), pr, avail_w=None,
+                                tracking=LAND_TRACKING * PT * max(0.0, wsize) if kind != "marine" and "island" not in str(g["featurecla"].iloc[i]).lower() else 0.0,
                                 style={"tier": "water", "kind": "marine" if kind == "marine" else "region", "cla": str(g["featurecla"].iloc[i]), "at": at_[i], "said": bool(g["_said"].iloc[i])}))
+        out[-1].style["tracking"] = out[-1].tracking
     return out
 
 
@@ -4713,6 +4755,8 @@ def data_footprint(plan, frame):
                 rasters.append(im)
         elif (getattr(l, "spec", {}) or {}).get("emphasis") != "background":
             others += 1
+    if not rasters and others == 1:
+        return data_areas(plan, frame)
     if not rasters or others:
         return None
     vx0, vy0, vx1, vy1 = (float(v) for v in frame.visible)
@@ -4735,6 +4779,19 @@ def data_footprint(plan, frame):
     if best is None or best.is_empty or best.area >= 0.97 * vis.area:
         return None
     return best
+
+
+def data_areas(plan, frame):
+    """The ground a map of scattered areas (metropolitan areas over a country) says something about, when they leave most of it blank: a town outside
+    every one of them names bare land, and its name lay over the small areas that are the map."""
+    import shapely
+    if getattr(plan, "look", "classic") == "classic" or not empty_lands.scattered(plan):
+        return None
+    l = next(l for l in plan.layers if l.role == "choropleth")
+    arr = np.asarray(l.gdf.geometry.values, dtype=object)
+    arr = arr[~(shapely.is_missing(arr) | shapely.is_empty(arr))]
+    seen = shapely.clip_by_rect(arr, *frame.visible)
+    return shapely.union_all(shapely.make_valid(seen[~shapely.is_empty(seen)])) if (~shapely.is_empty(seen)).any() else None
 
 
 FOOTPRINT_STRIDE = 8          # the drawn picture's cells are read every this many pixels for its footprint
@@ -5244,8 +5301,8 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
 
     foot = data_footprint(plan, frame) if cfg.get("within", "auto") == "auto" else None
     if foot is not None:
-        stats["within"] = "the grid's data area"
-        plan.notes.append("names: only places inside the grid's data area are named (names.within: frame names the whole frame)")
+        stats["within"] = "the data's area"
+        plan.notes.append("names: only places inside the data's area are named (names.within: frame names the whole frame)")
 
     def load(key):
         try:
@@ -5292,6 +5349,14 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     if left_:
                         res2 = le.place(left_, map_rect, taken + [p.rect.grown(le.PAD_MM) for p in res.placed], floor, 600, floor, cost=data_cost)
                         steps.append((res2, floor, 0.0))
+                        # ...and a country whose own symbols leave no free place is named over them, on its halo: Denmark, Sweden and Finland went
+                        # unnamed under their weather stations in a time-lapse that named Norway and Latvia
+                        got_ |= {id(p.style) for p in res2.placed}
+                        dots_ = {id(r_) for r_ in point_obstacles}
+                        still_ = [c for c in left_ if id(c.style) not in got_]
+                        if still_ and dots_:
+                            free_ = [r_ for r_ in taken if id(r_) not in dots_] + [p.rect.grown(le.PAD_MM) for r_, _z, _k in steps for p in r_.placed]
+                            steps.append((le.place(still_, map_rect, free_, floor, 600, floor, cost=data_cost), floor, 0.0))
                 placed_ = [(p, z_, k_) for r_, z_, k_ in steps for p in r_.placed]
                 if modern:
                     away_ = [q for q in placed_ if not (q[0].style or {}).get("mine")]
@@ -5401,6 +5466,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
         sparse_ids = {id(r) for r in getattr(plan, "_sparse_point_obstacles", point_obstacles)}
         dense_ids = {id(r) for r in point_obstacles if id(r) not in sparse_ids}
         said = getattr(plan, "_data_label_texts", None) or []
+        ll_ = shapely.get_coordinates(gk.measure(sel, "EPSG:4326").geometry.values).tolist() if modern and len(sel) else []
         ours = _in_subject(sel, about_) if modern else None
         abroad_ = dn.across_the_border(sel, dn.home(plan) if modern and cfg.get("within") != "frame" else None)
         must_ = dn.must(list(range(len(sel))), lambda i: bool(vis[i]) and ours[i], pop=lambda i: pd_num(sel["pop_max"].iloc[i]),
@@ -5432,6 +5498,9 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             if modern and any(r_.x0 <= x <= r_.x1 and r_.y0 <= y <= r_.y1 for r_ in getattr(plan, "given_rects", None) or []):
                 pstats["under_given_name"] = pstats.get("under_given_name", 0) + 1      # "Iceland", given by the map, lay on Reykjavik's dot, whose name then stood in the sea
                 continue
+            if modern and not big and i not in must_ and any(r_.x0 <= x <= r_.x1 and r_.y0 <= y <= r_.y1 for r_ in getattr(plan, "_area_label_rects", None) or []):
+                pstats["under_a_label"] = pstats.get("under_a_label", 0) + 1            # the town's dot lay under the middle figure of a ZIP code
+                continue
             covered_ = None
             if (sparse_index if big else symbols_index).hits(near):
                 pstats["under_symbol"] += 1
@@ -5450,6 +5519,9 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 continue
             if modern and (dn.junk(text) or dn.part_of(text, names_here)):
                 pstats["not_a_name"] = pstats.get("not_a_name", 0) + 1
+                continue
+            if modern and i not in must_ and dn.state_namesake(text, pd_num(sel["pop_max"].iloc[i]), *ll_[i]):
+                pstats["a_state_s_name"] = pstats.get("a_state_s_name", 0) + 1
                 continue
             if cfg["exclude"] and mp.name_excluded(text, cfg["exclude"]):
                 # 2.1.0: `names.exclude` also matches the name as drawn. The gazetteer keys New York City as "New York", so
@@ -5512,6 +5584,10 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 keep_ = {id(c) for c in one_}
                 groups = {k: [c for c in cs if id(c) in keep_] for k, cs in groups.items()}
                 pstats["said_twice"] = twice_n
+            sides_ = {id(c) for c in dn.beside_itself([c for cs in groups.values() for c in cs], limits.get("side_name_mm"))}
+            if sides_:
+                groups = {k: [c for c in cs if id(c) not in sides_] for k, cs in groups.items()}
+                pstats["a_side_of_one_named"] = len(sides_)
         for cands in groups.values():                           # every place's dot is kept clear of other names, named or not
             for c in cands:
                 taken.append(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))
@@ -5780,7 +5856,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             wide_ = open_sea_candidates(plan, frame, window, set()) if modern else []
             wide_ = [c for c in wide_ if c.text not in early_seas]
             seen_ = {c.text for c in wide_} | early_seas
-            near_ = [c for c in geography_label_candidates(plan, frame, window, tier) if c.text not in seen_]
+            near_ = [c for c in geography_label_candidates(plan, frame, window, tier, wsize=wsize if modern else 0.0) if c.text not in seen_]
             if wide_first and near_:
                 # 5.29.0: the islands and coasts of the map's own subject, not the Sabrina Coast on a map of the Pacific's cables
                 away = lambda c: about_ is not None and not about_.holds(*c.style["at"])                      # noqa: E731
@@ -5792,7 +5868,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             cands += [] if modern else open_sea_candidates(plan, frame, window, {c.text for c in cands})
         elif mar is not False:                           # the sea a legend or the message names is named on the map at any scale
             cands += geography_label_candidates(plan, frame, window, {"water": None}, only_named=mp.spec_texts(plan.spec))
-            cands += geography_label_candidates(plan, frame, window, {"water": None}, said_only=True)     # 5.25.11 (bd): an island the message names
+            cands += geography_label_candidates(plan, frame, window, {"water": None}, said_only=True, wsize=wsize if modern else 0.0)     # 5.25.11 (bd): an island the message names
         if cands and vgr and not vgr.get("partial"):
             # 1.12.0: on a vector-tile ground a bundled water name is kept only where the file itself draws that water (the bundled lake or
             # river may be generalised away from it at this scale, and its name would sit on land)
@@ -5856,11 +5932,11 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             for p in res.placed:
                 if (p.style or {}).get("kind") == "region":   # 5.5.0: an island or a peninsula: upright, in the reference ink
                     home_ = dn.home_of(about_, p.style.get("at"))
-                    tc_, hc_ = paint(admin_ink if modern and getattr(plan, "_quiet_reference", False) else t["label"], p.x, p.y, rect=p.rect, home=home_)
+                    tc_, hc_ = paint(admin_ink if modern and (getattr(plan, "_quiet_reference", False) or p.style.get("tracking")) else t["label"], p.x, p.y, rect=p.rect, home=home_)
                     if home_ and home_ink and tc_ == admin_ink:
                         tc_ = home_ink
                     out.append(sd.text(p.x, p.y, p.text, wsize, tc_, anchor=p.anchor, halo=hc_, halo_w=0.3 * _halo_k[0],
-                                       extra=' data-name="region" data-tier="region"'))
+                                       tracking=p.style.get("tracking") or 0.0, extra=' data-name="region" data-tier="region"'))
                     taken.append(p.rect.grown(le.PAD_MM))
                     continue
                 # 5.25.12 (run 19, issue 57-21): a water name over a raster picture (a temperature field drawn over the sea) was set in the
@@ -6504,6 +6580,13 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
             # 1.5.0: larger than one unit but inside one country: the country locator (the country with its neighbours, the country outlined)
             import geo_locale as gl
             iso = gl.plan_country(plan)
+            wide = _country_span(srcs[0], iso, crs, cx, cy)
+            if wide == () and not cfg.get("_far"):
+                return build_inset(plan, {**cfg, "_far": True}, tpl, force)
+            if wide:                                       # Australia ended on a line down its west in the locator of its south-east
+                gdfs = [_locator_layer(g_, crs, cx, cy, span=wide) for g_ in srcs]
+                if water_src is not None:
+                    water_gdf = _locator_layer(water_src, crs, cx, cy, span=wide)
             a1 = gdfs[0]
             mine = a1[a1["iso_a2"] == iso] if iso and "iso_a2" in a1.columns else a1.iloc[0:0]
             if len(mine):
@@ -6731,6 +6814,7 @@ def near_names(plan, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: 
             out["state_name"] = rows[0]["name"]              # alone it is set by the edge, and on its own ground: FRANCE stood on England
             own_ = to_sheet([seen[big[0]]], fr, True)[0][0]
             out["state_in"] = [sd.polygon_path(own_)] if own_ is not None and not own_.is_empty else []
+            out["on_own_land"] = True                        # RUSSIA, with no room on its corner of the locator, was set on the Norwegian Sea
         out["countries"] = rows if len(rows) > 1 else []
     except Exception:  # noqa: BLE001 - the locator is drawn without its names
         pass
@@ -6895,7 +6979,11 @@ def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr,
         if "pop_max" in near.columns and len(inside):
             top_in = inside.sort_values("pop_max", ascending=False).iloc[0]
             near = near[near["pop_max"] > float(top_in["pop_max"])]
-            out["mapped_city"] = _as_the_ground_names_it(plan, top_in, crs)
+            # the largest town of the frame is not always one the map is about: the locator of the Nordic stations was marked "St. Petersburg"
+            about = dn.subject(plan, mp._wgs84_extent(plan)) if plan is not None and getattr(plan, "look", "classic") != "classic" else None
+            at = gk.degrees(inside.loc[inside.index == top_in.name]).geometry.iloc[0]
+            if about is None or about.holds(float(at.x), float(at.y)):
+                out["mapped_city"] = _as_the_ground_names_it(plan, top_in, crs)
         if "pop_max" in near.columns and len(near):
             near = near.sort_values("pop_max", ascending=False).head(LOCATOR_CITIES)
             geoms, keep = to_sheet(near, fr, True)
@@ -6965,6 +7053,24 @@ LOCATOR_SPAN = (30.0, 25.0)            # degrees of longitude and latitude eithe
 LOCATOR_SPAN_REGIONAL = (50.0, 32.0)   # 0.23.0: wider, for a regional map's North America locator
 LOCATOR_FAR = (80.0, 60.0)             # and on a projection centred on the map, which shows a whole continent
 LOCATOR_POLE = limits.get("locator_pole_min")      # past this parallel the meridians are too close for a cut in longitude
+
+
+def _country_span(src, iso: str | None, crs, cx: float, cy: float) -> tuple | None:
+    """The span that holds the whole of the country a locator outlines (its parts that reach the usual span; not a territory overseas), None where the usual
+    span does, () where this projection cannot go so far."""
+    import shapely
+    if not iso or "iso_a2" not in src.columns or gk.is_degrees(crs) or str(crs).startswith("+proj=laea"):
+        return None
+    parts = shapely.get_parts(np.asarray(src[src["iso_a2"] == iso].geometry.values, dtype=object))
+    parts = parts[shapely.intersects(parts, shapely.box(cx - LOCATOR_SPAN[0], cy - LOCATOR_SPAN[1], cx + LOCATOR_SPAN[0], cy + LOCATOR_SPAN[1]))]
+    if not len(parts):
+        return None
+    x0, y0, x1, y1 = gk.box_of(parts)
+    need = (max(cx - x0, x1 - cx) + 2.0, max(cy - y0, y1 - cy) + 2.0)
+    if need[0] <= LOCATOR_SPAN[0] + 2.0 and need[1] <= LOCATOR_SPAN[1] + 2.0 or need[0] > 75:
+        return None
+    span = (max(need[0], LOCATOR_SPAN[0]), max(need[1], LOCATOR_SPAN[1]))
+    return span if _locator_ok(crs, cx, cy, span) else ()
 
 
 def _locator_reach(crs, win: tuple, cx: float, cy: float) -> tuple | None:
@@ -7117,6 +7223,7 @@ INSET_HIGHLIGHTS = ("box", "fill", "corners", "none")  # 0.15.0: elements.inset_
 INSET_LABEL_CLEAR_MM = 0.35
 INSET_EDGE_MM = 1.4
 INSET_HALO_MM = 0.7
+LAND_TRACKING = limits.get("land_name_tracking")   # a stretch of land (Lapland) is set apart from the towns by its spaced letters
 INSET_COLORS = ("emphasis", "danger", "warning", "label")
 LOCATOR_PEN = 0.28               # mm: the outline of the place the map lies in, on the locator
 LOCATOR_MANY_PARTS = 40          # 5.24.3: a focus outline of more parts (an archipelago) is drawn in the frame tone
@@ -7270,7 +7377,7 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
             sizes = [(p_, p_ * PT * k_) for p_, k_ in ((max(5.0, min_pt, label_pt - 1.5), 0.12), (max(5.0, min_pt), 0.0))]
             spot = locator.state_spot(sn, sizes, w, h, taken_i, own=functools.partial(_inside_outline, inset.get("state_in")) if inset.get("state_in") else None, land=functools.partial(_on_land, inset["paths"]),
                                       crossed=lambda r_: _on_edges(inset.get("_edges"), r_.grown(INSET_LABEL_CLEAR_MM)),
-                                      outlined=functools.partial(_on_edges, _outline(inset.get("focus"))))
+                                      outlined=functools.partial(_on_edges, _outline(inset.get("focus"))), only=bool(inset.get("on_own_land")))
             if spot:
                 txt, sp, tr_, x0, ybase, r, clear_ = spot
                 if not clear_:

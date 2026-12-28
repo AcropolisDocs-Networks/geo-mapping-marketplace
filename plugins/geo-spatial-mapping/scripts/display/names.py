@@ -274,11 +274,27 @@ def label_what_is_said(plan) -> None:
             plan.notes.append(f"layer '{l.id}': {', '.join(said)} named on the map, as the title or the message names it (labels: on this layer replaces it)")
 
 
+def register_mark(values) -> str:
+    """The letter a register puts after its names for its own use, with its space (" A" for SMHI's automatic stations: "Nattavaara A"), or "": the same
+    single capital at the end of many of them, and most often with no other name that differs by it alone."""
+    held = [str(v).strip() for v in values if isinstance(v, str)]
+    ends = [m.group(1) for v in held if (m := _REGISTER.search(v))]
+    if not ends:
+        return ""
+    top = max(set(ends), key=ends.count)
+    if ends.count(top) < REGISTER_MIN or ends.count(top) < REGISTER_SHARE * len(held) or ends.count(top) < 0.8 * len(ends):
+        return ""
+    return f" {top}"
+
+
 def own_word(name) -> str:
     """A stretch of land by its own word alone: "Kamchatka" of the Kamchatka Peninsula."""
     return " ".join(w for w in str(name).split() if key(w) not in LAND_WORDS and key(w) not in SMALL_WORDS)
 
 
+_REGISTER = re.compile(r"\w{3,}.* ([A-Z])$")
+REGISTER_MIN = int(limits.get("register_mark_names_min"))
+REGISTER_SHARE = limits.get("register_mark_share_min")
 DIRECTIONS = frozenset("north south east west northern southern eastern western central upper lower great new old".split())   # no name by themselves
 
 
@@ -306,14 +322,36 @@ def junk(name) -> bool:
 _NUMBERED = re.compile(r"^(\S.*?)[ -]\d{1,3}(?:er|e|\.)?\b")
 
 
-_MIDDLE = re.compile(r"^(\S.*) (?:Center|Centre|Downtown)$")
+_MIDDLE = re.compile(r"^(\S.*) (?:Center|Centre|Downtown|Town)$")
+_SIDE = re.compile(r"^(?:North|South|East|West|Upper|Lower|New) (\S.*)$")
 
 
 def part_of(name, towns: set, pop: float | None = None) -> bool:
     """Whether a place is a part of a town that is named itself: a numbered one ("Paris 16 Passy" beside Paris) or, where its people are given and
     few, its middle ("Framingham Center" beside Framingham). Its sides are left alone: South Tucson is a town of its own. `towns`: the keys of the names on offer."""
-    m = _NUMBERED.match(str(name)) or pop is not None and town_tier(pop) == "village" and _MIDDLE.match(str(name))
+    m = _NUMBERED.match(str(name)) or (pop is None or town_tier(pop) == "village") and _MIDDLE.match(str(name))
     return bool(m) and key(m.group(1)) in towns
+
+
+def state_namesake(name, pop, lon: float, lat: float) -> bool:
+    """A small town called as another state is (Florida, New York; Wyoming, Delaware) on a map of the United States: beside a story told by states
+    its name reads as the state. A city of its own weight keeps its name (Kansas City is no namesake; New York is one with eight million)."""
+    from tnm import _ABBR as STATES
+    return key(name) in {key(s) for s in STATES} and -170.0 < float(lon) < -65.0 and 24.0 < float(lat) < 72.0 and float(pop or 0) < limits.get("namesake_town_people")
+
+
+def beside_itself(items: list, near: float) -> list:
+    """The names of `items` ({text, x, y, priority}) that only say a side of a town named within `near` and wanted more: South Peabody beside Peabody.
+    Apart on a map drawn large enough, both are places to name."""
+    at = {}
+    for c in items:
+        at.setdefault(key(c.text), []).append(c)
+    out = []
+    for c in items:
+        m = _SIDE.match(str(c.text))
+        if m and any(o.priority >= c.priority and math.hypot(o.x - c.x, o.y - c.y) <= near for o in at.get(key(m.group(1)), ())):
+            out.append(c)
+    return out
 
 
 def variants(row) -> set[str]:

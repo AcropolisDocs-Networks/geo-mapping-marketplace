@@ -226,7 +226,8 @@
       if (!(k > 0 && isFinite(k))) return;
       legendFill();
       if (E.printPicture) E.printPicture(true);
-      [["--gm-pw", w + "px"], ["--gm-ph", h + "px"], ["--gm-pk", k], ["--gm-pm", Math.round(h * (k - 1)) + "px"]].forEach(function (v) { stage.style.setProperty(v[0], v[1]); });
+      [["--gm-pw", w + "px"], ["--gm-ph", h + "px"], ["--gm-pk", k], ["--gm-pm", Math.round(h * (k - 1)) + "px"],
+       ["--gm-pl", Math.max(0, Math.round((PAPER_PX[0] - w * k) / 2)) + "px"]].forEach(function (v) { stage.style.setProperty(v[0], v[1]); });
       stage.classList.add("gm-sheet");
     });
     window.addEventListener("afterprint", function () {
@@ -250,9 +251,11 @@
         scW = r.width + 8; hL = Math.max(hL, r.height + lift);
       }
       if (dock && dock.classList.contains("gm-dock-map")) {
+        dock.style.minWidth = "0"; dock.style.width = "0px";                                              // what its buttons and words need, in this page's own font
+        var needs = Math.max(320, dock.scrollWidth + 10); dock.style.minWidth = "";
         var side = Math.max(left + scW, cw) + 12, room = W - 2 * side;
-        if (room >= 320) { dock.style.bottom = "8px"; dock.style.width = Math.min(520, room) + "px"; }     // 5.25.6 (run 14 item 40): quieter
-        else { dock.style.bottom = (Math.max(hL, hR) + 12) + "px"; dock.style.width = Math.max(Math.min(320, W - 32), Math.min(520, W - 32)) + "px"; }
+        if (room >= needs) { dock.style.bottom = "8px"; dock.style.width = Math.min(520, room) + "px"; }     // 5.25.6 (run 14 item 40): quieter
+        else { dock.style.bottom = (Math.max(hL, hR) + 12) + "px"; dock.style.width = Math.min(Math.max(needs, 520), W - 32) + "px"; }
       }
     }
     F.layoutBottom = layoutBottom;

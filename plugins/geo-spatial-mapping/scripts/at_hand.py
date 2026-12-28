@@ -136,6 +136,42 @@ def _library(e: dict, frame) -> Held | None:
     return best
 
 
+def parts(entry: dict | None, frame) -> list[dict]:
+    """The parts of a source that are kept here and hold some of the frame, when together or alone they do not stand for it: [{name, path, share}].
+    A map of two states finds one state's file here, and can be drawn for that state."""
+    if not entry or not frame:
+        return []
+    eid, out = str(entry.get("id")), []
+    for root in gc.cache_roots():
+        for p in sorted((root / "cache" / "library").glob(f"{eid}__*.parquet")):
+            variant = p.stem[len(eid) + 2:]
+            box = _extent(p)
+            got = share(box, frame) if box is not None else 0.0
+            if got > limits.get("part_at_hand_min") and variant not in {x["variant"] for x in out}:
+                out.append({"variant": variant, "name": _part_name(variant), "path": str(p), "share": got})
+    return sorted(out, key=lambda x: -x["share"])
+
+
+def _part_name(variant: str) -> str:
+    """A part's name for a reader: the state of its two-figure code, else the variant itself."""
+    st = re.search(r"(?:^|-)(\d{2})$", variant)
+    try:
+        import census_query as cq
+        import tnm
+        return next(n for n, a in tnm._ABBR.items() if st and cq.fips(a) == st.group(1))
+    except Exception:  # noqa: BLE001 - no table of states here, or a variant that is none
+        return variant
+
+
+def parts_say(need: dict, entry: dict | None, frame) -> str:
+    """What to tell of a source that has to be fetched when a part of it is here."""
+    got = parts(entry, frame)
+    if not got:
+        return ""
+    return (f"; a part of it is here, {', '.join(x['name'] for x in got)}, about {round(100 * min(1.0, got[0]['share']))}% of the map's window: "
+            f"gmap.py data add {need.get('theme')} --file \"{got[0]['path']}\" draws the map with that part, and the subtitle then says so")
+
+
 def _part_covers(p: Path, variant: str, frame) -> float | None:
     """How much of the frame a part of a source holds. A table has no extent: the state its variant names is looked up; with neither, or with no
     frame to measure against, it counts."""

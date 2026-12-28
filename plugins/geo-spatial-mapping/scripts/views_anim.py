@@ -54,7 +54,7 @@ import video_text  # noqa: E402
 import geom as gk
 import limits  # noqa: E402
 import textmeasure as _tm  # noqa: E402
-from display import over, symbols  # noqa: E402
+from display import over, said_areas, symbols  # noqa: E402
 
 SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
 OVERSIZE = 1.6               # a stop is rendered this much wider than its view, so the camera can pull back from it
@@ -647,6 +647,9 @@ def _edit(view_ll, *, furniture: bool, template: str, crs: str | None = None, ke
             # the camera moves, so the cut drifted off the line it measures, and the box sat over the data on the video's sheet
             for k in ("scale_bar", "callouts", "detail", "marks", "figures", "section"):
                 els[k] = {**(els.get(k) or {}), "on": False}
+            if els.get("north_arrow") is not False:
+                na = els.get("north_arrow")
+                els["north_arrow"] = {"plate": True, **(na if isinstance(na, dict) else {})}      # a dark area may come under it at any stop
             els["title"] = {"halo": "plate", **(els.get("title") or {})}           # 5.29.0 (28-59): the stops bring every colour of the map under it
             # 5.29.0 (74-20): one key stands over every stop, and an area too small to see at the first is large at the next: no note on a dot
             for ly in spec.get("layers") or []:
@@ -1277,6 +1280,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     overlay = furniture_overlay(first, (W, H)) if first.get("svg") else overlay_of(
         Image.open(first["png"]).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS), sheet_b)
     import numpy as np
+    import shapely
     k0 = W / Image.open(first["png"]).size[0]
     r0 = [int(v * k0) for v in first["rect_px"]]
     cover = float((np.asarray(overlay.getchannel("A"))[r0[1]:r0[3], r0[0]:r0[2]] > 0).mean())
@@ -1472,6 +1476,16 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     # one value in two colours, a class the key does not have; it is veiled only where the view asks for it (focus: true)
     coloured = any(l.role in ("raster", "contour") or (l.kind == "polygon" and symbols.classed(l)) for l in plan0.layers)
     veil_off = [coloured and o is None for o in openings]
+    # the data's own areas a caption names are marked at its stop, and named where the map does not name them (display.said_areas)
+    marked: dict = {}
+    for i, v in enumerate(doc["views"]):
+        for c in caps:
+            if c.get("view") == v["id"] and i in stop_rec:
+                here = [a for a in said_areas.find(plan0, crs, c["line"]) if a.shape.intersects(shapely.box(*views_disp[i]))]
+                if here:
+                    marked.setdefault(i, []).extend(here)
+                    have_ = {str(lb["text"]).casefold() for lb in sprites[stop_rec[i]]}
+                    sprites[stop_rec[i]] += said_areas.names([a for a in here if a.said.casefold() not in have_], font, tokens, W, views_disp[i], sprites[stop_rec[i]], mw)
     all_texts = {lb["text"] for sp in sprites for lb in sp}
     stay = None
     for c in caps:
@@ -1503,7 +1517,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
         cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-framerate", f"{fps:g}", "-i", "-",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                # 5.24.3 (run day 12, i035.78): a ceiling on the bit rate, so a dense mesh (France's H3 cells) does not make a 49 s tour 25.6 MB
-               "-maxrate", f"{tour_kbps(W, H)}k", "-bufsize", f"{2 * tour_kbps(W, H)}k"]
+               "-maxrate", f"{tour_kbps(W, H)}k", "-bufsize", f"{TOUR_BURST_S * tour_kbps(W, H)}k"]
         for k_, v_ in meta.items():
             if v_:
                 cmd += ["-metadata", f"{k_}={v_}"]
@@ -1536,7 +1550,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
                 veil_ok[vk] = veil_needed(f_shapes, openings[seg["a"]], win, told=bool(doc["views"][seg["a"]].get("about")))
             veil = veil if veil_ok[vk] else 0.0
         key = (tuple(round(v, 6) for v in win), tuple((i, round(w_, 4)) for i, w_ in src), current_row(lit) if chart else -1,
-               tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2))
+               tuple(round(v, 1) for v in cap_box) if cap_box else None, round(veil, 2), seg["a"] if seg["kind"] == "hold" and seg["a"] in marked else -1)
         whole = (key, cap["line"] if cap else None, round(fade, 3), round(pin_alpha(seg, t), 3) if pins else 0.0)
         if whole == last_whole and f > 0:              # a held frame with its caption and pins as they were: the same picture again
             if enc is not None:
@@ -1559,6 +1573,8 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
             if veil > 0.005:
                 veil_seen: dict = {}
                 pic = _focus_veil(pic, views_own[seg["a"]], win, tokens, veil, grey=veil_grey, opening=openings[seg["a"]], sample=veil_seen)
+            if seg["kind"] == "hold" and seg["a"] in marked:
+                pic = said_areas.outline(pic, marked[seg["a"]], win, tokens, W)
             avoid_c = [(cap_box[0] - mx0, cap_box[1] - my0, cap_box[2] - mx0, cap_box[3] - my0)] if cap_box else []
             if veil > 0.005:                           # 5.25.14 (run 21, item 63): a name kept off the paler-ground note ("South Hill" ran into it)
                 vb_ = veil_key_box(mrect, W, font_r, furn_boxes, veil_words(veil_grey))
@@ -2066,12 +2082,13 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
         for i, sg in enumerate(bar["segments"]):
             d.rectangle([x0 + sg["start_mm"] * k, y1 - hh, x0 + sg["end_mm"] * k, y1], fill=ink if i % 2 == 0 else paper, outline=ink,
                         width=max(1, int(1.5 * s)))
-    f = font(int(17 * s))
+    f = font(max(BAR_TEXT_MIN_PX, int(17 * s)))
     for tk in sb.thin_ticks(bar["ticks"], lambda lab: d.textlength(str(lab), font=f) / k, halo_mm=sb.LABEL_HALO_MM):
         d.text((x0 + tk["at_mm"] * k, y1 - hh - 4 * s), str(tk["label"]), font=f, fill=ink, anchor="ms", stroke_width=max(1, int(round(2 * s))),
                stroke_fill=halo)
 
 
+BAR_TEXT_MIN_PX = limits.get("video_bar_text_min_px")         # the scale bar's figures at the draft's half size
 CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right")
 FOCUS_VEIL = 0.38            # 5.23.3 (run day 9, item 27): how far the land outside a stop's own box recedes while the camera rests on it
 
@@ -2507,6 +2524,7 @@ def hold_source(recs: list[dict], stop_rec: dict, seg: dict, win: tuple) -> list
     return sources_for(recs, win)
 
 
+TOUR_BURST_S = limits.get("tour_burst_s")             # ...held over this many seconds: a move between two stops needs several times what a hold does, and with a short budget it smeared the last picture into the next
 TOUR_KBPS_1080 = 2800        # 5.24.3: the tour's bit rate ceiling at 1920x1080 (about 21 MB a minute), scaled by the frame's pixels
 
 

@@ -34,7 +34,7 @@ def _entries(ids) -> dict:
 def frame_of(job: dict) -> dict:
     box = brief_place.window_of(job)
     return {"geography": job.get("geography"), "tier": resolve_needs.tier_of_span(capability.metres_across(box) / 1000.0) if box else None, "bbox": box,
-            "countries": brief_place.countries_of(job) if box else []}
+            "countries": brief_place.countries_of(job) if box else [], "named_lands": _named_lands(job)}
 
 
 def coverage(entry_id: str, box, countries=()) -> float | None:
@@ -76,10 +76,22 @@ def rank(job: dict, need: dict | None, cands: list[dict]) -> tuple[list[dict], l
     return (keep, [{"id": c["id"], "title": c.get("title"), "why": c["cannot"]} for c in got if c.get("cannot")]) if keep else (got, [])
 
 
+def _named_lands(job: dict) -> list[str]:
+    """The countries a map of several is about, when its region names them; a box that merely touches a neighbour is not about it."""
+    b = job.get("brief") or {}
+    got = (b.get("region_resolved") or {}).get("countries") or []
+    return list(got) if len(got) > 1 and not b.get("bbox") else []
+
+
 def sheet(job: dict, need: dict, *, all_places: bool = False) -> dict:
-    s = themes.show(need.get("of") or need["theme"], job.get("geography"), (job.get("brief") or {}).get("audience"),
+    lands = _named_lands(job)
+    s = themes.show(need.get("of") or need["theme"], job.get("geography"), (job.get("brief") or {}).get("audience"), countries=lands,
                     all_places=all_places or len(brief_place.countries_of(job)) > 1, asked=need.get("asked_as"), frame=brief_place.window_of(job))
     s["candidates"], s["left_out"] = rank(job, need, s["candidates"])
+    own = [c for c in s["candidates"] if c.get("one_country")]
+    if own:
+        s["note"] = " ".join(x for x in (s.get("note"), f"{len(own)} services of one country each ({', '.join(c['one_country'] for c in own)}): take one, bring every country's "
+                                         "file with gmap.py data file, and join them into one layer with a registered step (gmap.py data step --serves this need).") if x)
     return s
 
 

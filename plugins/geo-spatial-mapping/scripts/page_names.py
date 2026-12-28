@@ -76,7 +76,7 @@ def data_about(plan, places: list, win) -> list:
     return out
 
 
-def district_names(plan, bbox, max_zoom) -> list[dict]:
+def district_names(plan, bbox, max_zoom, fit=None) -> list[dict]:
     """The counties, or what stands for them, by name from the zoom at which the states' names go: a page of a state zoomed in to its points
     said nowhere which county they were in. From the bundled counties, or the country's own file when it is on this computer; nothing is fetched."""
     import importlib
@@ -88,6 +88,7 @@ def district_names(plan, bbox, max_zoom) -> list[dict]:
     import map_render as mr
     import shapely
     import webmap as wm
+    from display import names as dn
     from display import past
     if bbox[2] - bbox[0] > wm.PAGE_TOWNS_MAX_DEG or max_zoom <= wm.ADMIN_NAME_ZOOM[1] or not mp.names_config(plan.spec)["admin"] or past.is_past(plan):
         return []
@@ -100,9 +101,15 @@ def district_names(plan, bbox, max_zoom) -> list[dict]:
             return []
         g = gpd.read_parquet(path, columns=["shapeName", "geometry"]).rename(columns={"shapeName": "name"})
     g = gk.lonlat(g).cx[bbox[0]:bbox[2], bbox[1]:bbox[3]]
-    return [{"type": "Feature", "properties": {"name": str(n).upper(), "tier": "admin", "min_zoom": wm.ADMIN_NAME_ZOOM[1] + 0.01, "prio": 1.0, "kind": "admin"},
+    at = shapely.point_on_surface(g.geometry.values)
+    rows = [{"type": "Feature", "properties": {"name": str(n).upper(), "tier": "admin", "min_zoom": wm.ADMIN_NAME_ZOOM[1] + 0.01, "prio": 1.0, "kind": "admin"},
              "geometry": {"type": "Point", "coordinates": [round(float(p.x), wm.COORD_DECIMALS), round(float(p.y), wm.COORD_DECIMALS)]}}
-            for n, p in zip(g["name"], shapely.point_on_surface(g.geometry.values), strict=True)]
+            for n, p in zip(g["name"], at, strict=True)]
+    about = dn.subject(plan, bbox) if getattr(plan, "look", "classic") != "classic" and mp.names_config(plan.spec).get("within") != "frame" else None
+    for f, p in zip(rows, at, strict=True):                # a page about Greater Boston opened with Kent and Providence as strong as its own counties
+        if about is not None and not about.holds(float(p.x), float(p.y)):
+            f["properties"].update(out=1, prio=1e-3, min_zoom=round(max(f["properties"]["min_zoom"], float(fit or 0) + dn.OUTSIDE_ZOOM), 2))
+    return rows
 
 
 def join(plan, cfg, names_col: dict, names_stats: dict, label_by_layer: dict, fit, findings: list, bbox, max_zoom) -> None:
@@ -127,7 +134,7 @@ def join(plan, cfg, names_col: dict, names_stats: dict, label_by_layer: dict, fi
         names_stats["on"] = True
     areas = {l.id for l in plan.layers if l.kind == "polygon"}
     if names_stats.get("on") and not any(k in areas for k, field in label_by_layer.items() if field and field != wm.LABEL_COL):      # areas that carry their own names need no others
-        names_col["features"].extend(district_names(plan, bbox, max_zoom))
+        names_col["features"].extend(district_names(plan, bbox, max_zoom, fit))
     lake_n = add_water_labels(plan, names_col, label_by_layer, fit) + waters.on_page(plan, names_col, fit, wm.COORD_DECIMALS)   # and a lakes layer's labels
     if lake_n:
         names_stats["on"] = True

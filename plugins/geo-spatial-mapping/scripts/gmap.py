@@ -33,6 +33,7 @@ the build's plan step. Exit 0 done; 2 a request it cannot carry out as given; 3 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -569,6 +570,16 @@ def cmd_brief(a) -> int:
             raise JobError("--bbox is W,S,E,N in degrees") from None
         if a.place:
             brief["place_name"] = a.place
+    if len(regions_) > 1 and not brief_place.compared(a):
+        a.region = brief_place.listed(regions_)          # one map or page of all the places named
+        regions_ = [a.region]
+        import recipe
+        try:
+            brief_place.resolved(recipe.region_block(a.region), a.region, a.message)
+        except JobError as ex:
+            raise JobError(f"the places of one map are read together as \"{a.region}\", and that did not work ({str(ex)[:200]}). Name states or countries, "
+                           "or frame the map with --bbox W,S,E,N; for one panel a place give --intent comparison") from None
+        brief["region_note"] = f"one map of all the places named ({a.region}); for one panel a place, brief it with --intent comparison"
     if len(regions_) > 1:
         # 5.24.3 (run day 12, i035.46): a comparison of places (France, Germany, Australia) is one panel a place on a sheet; one --region could
         # name only one of them. The first frames the job's MapSpec; compose writes a SheetSpec with a panel for each
@@ -1153,6 +1164,8 @@ def cmd_choose(a) -> int:
         gc.ledger_note(failed_kind="route")
         L += ["  STOP: this source is fetched on the person's computer and none is linked. Ask the person to link it (or to choose another source).",
               "  Do not swap it for another yourself: gmap.py choose again only on their word."]
+        part_ = at_hand.parts_say(n, _entry(c["id"]), brief_place.window_of(job))
+        L += ["  " + part_.removeprefix("; ")] if part_ else []
         out(L)
         return EXIT_PERSON
     open_ = open_needs(job)
@@ -1631,7 +1644,8 @@ def data_plan(job: dict) -> list[dict]:
                 tags_ = f", tags={';'.join(tg)}" if tg else ""
             plan.append({"need": n["theme"], "how": "computer", "tool": tool, "blocked": away, **({"tags": tags_[7:]} if tags_ else {}),
                          "says": (f"fetch on the person's computer with the data tool {tool} (work_folder = the connected folder{tags_}), then: gmap.py data add {n['theme']} --file <the file it wrote>"
-                                  if not away else f"needs the person's computer (data tool {tool}) and none is linked: ask the person to link it")})
+                                  if not away else f"needs the person's computer (data tool {tool}) and none is linked: ask the person to link it"
+                                  + at_hand.parts_say(n, e, brief_place.window_of(job)))})
         elif mode == "user-supplied":
             plan.append({"need": n["theme"], "how": "bring", "says": f"a file the person brings ({(e.get('delivery') or {}).get('format') or 'see the entry'}), then: gmap.py data add {n['theme']} --file <file>"})
         elif (e.get("delivery") or {}).get("stac"):           # 5.3.0: imagery, read for the window by the build; the plan is the cost line
@@ -1889,6 +1903,21 @@ def _record_fits(rec: dict, e: dict) -> bool:
     return licences.same_terms(licences.classify(rec.get("license")), licences.for_entry(e.get("license")))
 
 
+def _named_inputs(job: dict, a) -> None:
+    """--in and --other take a file, or the name of data the job holds; a word that is neither is refused with the names there are."""
+    held = {d["name"]: d["path"] for d in job.get("data") or [] if d.get("path")}
+
+    def one(x):
+        if x is None or Path(str(x)).expanduser().exists():
+            return x
+        if str(x) in held or slug(str(x), 32) in held:
+            return held.get(str(x)) or held[slug(str(x), 32)]
+        raise JobError(f"'{x}' is not a file here, nor the name of data in hand ({', '.join(held) or 'none yet'})")
+    a.src_many = [one(x) for x in a.src_many or []] or a.src_many
+    a.src = (a.src_many or [None])[0]
+    a.other = one(a.other)
+
+
 def cmd_data(a) -> int:
     job = load(a.job)
     if a.op == "plan":
@@ -1906,6 +1935,8 @@ def cmd_data(a) -> int:
         out(L + next_lines("compose"))
         return gc.EXIT_OK
     name = slug(a.name, 32)
+    if a.op in ("derive", "step"):
+        _named_inputs(job, a)
     if a.op == "keep":
         # 5.24.3 (run day 12, i034.7): an input a later op or step read is drawn beside what was made from it
         it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
@@ -2292,7 +2323,7 @@ def cmd_data(a) -> int:
         new_paths = {i["path"] for i in items}
         job["data"] = [d for d in job["data"] if d["name"] not in {i["name"] for i in items}
                        and not (d.get("door") == "registered step" and (d.get("step_name") or d.get("step")) == name and d.get("path") in new_paths)] + items
-        said += refresh_derived(job)
+        said += refresh_derived(job) + spec_records(job)
         log(job, "data", f"registered step {name}", libraries=libs, outputs=len(outs), sidecars=sum(1 for i in items if i.get("sidecar")))
         save(job)
         drawn = [i for i in items if not i.get("sidecar")]
@@ -2317,7 +2348,7 @@ def cmd_data(a) -> int:
         print(f"  {renamed}")
     for it in items:
         log(job, "data", f"{it['door']}: {it['name']}")
-    again = refresh_derived(job)
+    again = refresh_derived(job) + spec_records(job)
     save(job)
     out([f"in hand: {it['name']} ({it['door']}), {it.get('kind') or 'kind not read'}"
          + (f", layer {it['layer']}, {it['features']:,} feature(s)" if it.get("features") is not None else f", {it.get('bytes', 0):,} bytes")
@@ -2384,6 +2415,29 @@ def refresh_derived(job: dict) -> list[str]:
             pv.setdefault("vintage", parents_vintage(parents, ents_))
         d.pop("auto_provenance", None)
         said.append(f"  {d['name']}: source and licence from its inputs now ({lic})")
+    return said
+
+
+def spec_records(job: dict) -> list[str]:
+    """The provenance of the MapSpec's own layers brought up to the files they draw. A grid made again with cells of another size left map.yaml, and the
+    map's Data and Methods with it, on the old size and the old count. Only what an op or a step wrote is renewed: words a person set stay."""
+    import yaml
+    path = Path(job["spec"]) if job.get("spec") else None
+    if path is None or not path.is_file():
+        return []
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    held = {str(Path(d["path"]).resolve()): d for d in job["data"] if d.get("path") and (d.get("provenance") or {}).get("ops")}
+    said = []
+    for ly in doc.get("layers") or []:
+        src = ly.get("source") if isinstance(ly, dict) else None
+        d = held.get(str((path.parent / str(src["path"])).resolve())) if isinstance(src, dict) and src.get("path") else None
+        pv = ly.get("provenance") if d else None
+        if not isinstance(pv, dict) or not pv.get("ops") or pv["ops"] == d["provenance"]["ops"]:
+            continue
+        pv.update({k: json.loads(json.dumps(d["provenance"][k])) for k in ("ops", "retrieved_at", "derived_from", "vintage") if d["provenance"].get(k)})
+        said.append(f"  layer {ly.get('id')}: its record in {path.name} is the new file's now")
+    if said:
+        path.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return said
 
 
@@ -2569,6 +2623,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
                 log(job, "compose", "bathymetry: the depth grid is drawn as a layer (role raster, hypsometric) over the sea floor's relief")
             continue
         if d is None and n.get("needs_computer") and not at_hand.find(_entry(n["chosen"]), brief_place.window_of(job)):
+            log(job, "compose", f"{n['theme']}: {n['chosen']} is not here yet, so no layer is written for it" + at_hand.parts_say(n, _entry(n["chosen"]), brief_place.window_of(job)))
             continue
         if d is None and str(((_entry(n["chosen"]) or {}).get("delivery") or {}).get("mode")) == "user-supplied":
             # 5.25.12 (run 19, issue 55-11): a source the person brings, with no file brought, was written as a points layer the build could
@@ -2688,7 +2743,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     import map_types
     for x in map_types.compose(job, layers, spec_dir):     # 5.23.0 (map-types spec section 5): the brief's map type, from its entry
         log(job, "compose", x)
-    layers = us_statistics.plan_joins(job, layers, _entry, lambda x: log(job, "compose", x))
+    with contextlib.chdir(spec_dir):                       # the layers' files are written relative to the MapSpec
+        layers = us_statistics.plan_joins(job, layers, _entry, lambda x: log(job, "compose", x))
     for ly in [x for x in layers if x.get("_table_file")]:     # a table with no boundary to join to is not a layer
         layers.remove(ly)
         log(job, "compose", f"{ly['id']}: a table with no boundary to join it to; not drawn")
@@ -2811,6 +2867,9 @@ def finer_on_zoom(job: dict, spec: dict, spec_dir: Path) -> None:
     if not wish or not areas or any(ly.get("zoom_range") for ly in areas):
         return
     sized = sorted(((len(df), k) for k, ly in enumerate(areas) if (df := _columns_of(ly, spec_dir)) is not None))
+    levels = [us_statistics.boundary_level(ly) for ly in areas]
+    if len(sized) < len(areas) and len({x for x in levels if x}) == len(areas) > 1:      # library boundaries: coarse and fine by what they are
+        sized = sorted((-us_statistics.LEVEL_ORDER.index(x), k) for k, x in enumerate(levels))
     win = brief_place.window_of(job)
     if len(sized) < 2 or not win or len({n for n, _k in sized}) < len(sized):
         log(job, "compose", f"\"{wish}\" needs two or more area layers, coarse and fine, and the map has {len(sized)} it can tell apart: bring the other one in "
@@ -2819,7 +2878,7 @@ def finer_on_zoom(job: dict, spec: dict, spec_dir: Path) -> None:
     at = compose_rules.handover_zooms(float(win[2]) - float(win[0]), len(sized))
     for i, (_n, k) in enumerate(sized):
         areas[k]["zoom_range"] = {**({"min": at[i - 1]} if i else {}), **({"max": at[i]} if i < len(at) else {})}
-    log(job, "compose", f"\"{wish}\": " + ", then ".join(f"{areas[k]['id']} ({n:,} areas)" for n, k in sized) + f", handing over at page zoom {', '.join(f'{z:g}' for z in at)} "
+    log(job, "compose", f"\"{wish}\": " + ", then ".join(areas[k]['id'] + (f" ({n:,} areas)" if n > 0 else "") for n, k in sized) + f", handing over at page zoom {', '.join(f'{z:g}' for z in at)} "
                         "(zoom_range works on a page; a print map of this MapSpec draws them all)")
 
 
@@ -3523,6 +3582,7 @@ def _asks_open(spec: dict, job: dict | None = None) -> list[str]:
     """5.27.0 (first pass 47-27): the person's words no setting carries yet (`--ask "note=... | with a detail of Tucson"`): said at compose, with
     what to do, because they were kept as words and nothing said that the map does not do them. 5.30.0 (first pass 48): not the request itself."""
     whole = {x.get("words") for x in (job or {}).get("asks") or [] if x.get("set") == "note" and str(x.get("value")).lower() in WHOLE_ASK}
+    whole |= {x.get("words") for x in spec.get("asks") or [] if isinstance(x, dict) and compose_ask.answered(x.get("words"), spec, job or {}, _entry)}
     return [f"  not done yet: \"{x['words']}\" is kept as words and no setting carries it. Find the setting (gmap.py settings WORD ...) and write it with "
             "gmap.py set KEY=VALUE --asked \"<their words>\"" for x in spec.get("asks") or [] if isinstance(x, dict) and x.get("words") not in whole and not _schema_has(str(x.get("set")))]
 
@@ -4557,6 +4617,14 @@ def check_findings(spec_path: Path) -> list[dict]:
                 for f in provenance.spec_licence_findings(spec)]
     except Exception:  # noqa: BLE001 - the build says it (provenance.validate)
         pass
+    import map_plan
+    try:                                                    # a labels[].where the draft cannot read, or that names nothing
+        tables = {ly["id"]: df for ly in spec.get("layers") or [] if isinstance(ly, dict) and ly.get("id") and not ly.get("join") and not ly.get("ops")
+                  and any(isinstance(lb, dict) and lb.get("layer") == ly["id"] and lb.get("where") for lb in spec.get("labels") or [])
+                  and (df := _columns_of(ly, base)) is not None}
+        out += [dict(f, fix="give a value the column holds (geo_inspect lists them)") for f in map_plan.names_nowhere(spec, tables)]
+    except map_plan.PlanError as ex:
+        out.append({"id": "MAP-SPEC-016", "severity": "BLOCK", "message": gc.cut(ex, 240), "fix": "where is {column: value}, {column: [values]}, {column: C, in: [values]} or an SQL condition"})
     for ln in policy.deviations(policy._norm_keys(spec))["unexplained_lines"]:
         out.append({"id": "MAP-POL-001", "severity": "WARN", "message": ln, "fix": "drawn at its default; if the person asked for it: gmap.py set KEY=VALUE --asked \"their words\""})
     return out

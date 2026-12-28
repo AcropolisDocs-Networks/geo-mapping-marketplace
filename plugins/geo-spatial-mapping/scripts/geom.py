@@ -783,7 +783,15 @@ def land_of(ground, crs=None):
     got = [b["gdf"] for b in ground or [] if b.get("kind") in ("land", "country", "state") and b.get("gdf") is not None and len(b["gdf"])]
     arr = np.concatenate([np.asarray((project(g, crs) if crs is not None else g).geometry.values, dtype=object) for g in got]) if got else np.array([], dtype=object)
     arr = arr[~(shapely.is_missing(arr) | shapely.is_empty(arr))]
-    return shapely.union_all(valid(arr)) if len(arr) else None
+    if not len(arr):
+        return None
+    if _LAND and len(_LAND[0]) == len(arr) and all(a is b for a, b in zip(_LAND[0], arr)):       # one map asks for its land several times, 15 s each on a fine coast
+        return _LAND[1]
+    _LAND[:] = [arr, shapely.union_all(valid(arr))]
+    return _LAND[1]
+
+
+_LAND: list = []
 
 
 def widened(shape, by: float):
@@ -1658,6 +1666,27 @@ def outlines(layer) -> list | None:
         at = (np.abs(b[:, [0, 2]]).max(axis=1, initial=0.0) >= 180.0 - EDGE_DEG) | (np.abs(b[:, [1, 3]]).max(axis=1, initial=0.0) >= 85.0 - LAT_SLACK_DEG)
     out = [outline(g) if a else None for g, a in zip(arr, at, strict=True)]
     return out if any(o is not None for o in out) else None
+
+
+def tidy_area(shapes, gap: float):
+    """One area of the shapes together for an outline drawn over a map: inlets narrower than twice `gap` are bridged, and islets and ponds that a line
+    of that size would only fill in are left out (the largest part always stays), so a harbour is not a tangle of lines. Units are the shapes' own."""
+    import numpy as np
+    import shapely
+    arr = np.asarray([g for g in np.atleast_1d(np.asarray(shapes, dtype=object)) if g is not None and not g.is_empty], dtype=object)
+    if not len(arr):
+        return shapely.Polygon()
+    shut = shapely.make_valid(shapely.buffer(shapely.buffer(shapely.union_all(shapely.make_valid(arr)), gap, join_style="mitre", mitre_limit=2.0), -gap, join_style="mitre", mitre_limit=2.0))
+    parts = [p for p in shapely.get_parts(shapely.get_parts(shut)) if p.geom_type == "Polygon" and not p.is_empty]
+    if not parts:
+        return shapely.union_all(arr)
+    least = TIDY_PART_GAPS * gap * gap
+    size = max(p.area for p in parts)
+    kept = [shapely.Polygon(p.exterior, [r for r in p.interiors if shapely.Polygon(r).area >= least]) for p in parts if p.area >= min(least, size)]
+    return kept[0] if len(kept) == 1 else shapely.MultiPolygon(kept)
+
+
+TIDY_PART_GAPS = _limit("tidy_part_gaps")             # a part of an outlined area under this many squares of the gap is no more than its own line
 
 
 def outline(shape):

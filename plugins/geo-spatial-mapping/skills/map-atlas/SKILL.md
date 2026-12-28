@@ -30,7 +30,7 @@ python3 "$GMAP_ROOT/scripts/gmap.py" review
 
 1. Find or make the MapSpec first (`map-create`). An atlas repeats a design that already works. A MapSpec that has no job is adopted
    first: `gmap.py brief --kind atlas` (its place and message), then `gmap.py adopt MAP.yaml`.
-2. Ask only what the series needs: which layer, which column makes the pages (`field`), and whether each page should **filter** to the value (one vendor's sites) or **focus** on it (all markets drawn, the extent fitted to one). Default to filter for points and sites, focus for areas.
+2. Ask only what the series needs: which layer, which column makes the pages (`field`), and whether each page should **filter** to the value (one vendor's sites) or **focus** on it (all markets drawn, the extent fitted to one). Default to filter for points and sites, focus for areas. A focus page outlines its own area, says in the key what is faded, frames the whole area where it crosses the region's line, and turns the sheet where that draws it a good deal larger (a template the person asked for stays).
 3. Preview the count and the values with `atlas.py plan` (no files are written). Show the person how many maps there will be.
 4. Draft, look at the first pages, build, grade. A sheet (several panels on one page) is `gmap.py adopt sheet.yaml`, then `draft`, `build`,
    `grade`, every panel's defaults enforced.

@@ -46,8 +46,9 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   is); a move of more than about 1.6 times its height gets renders between its stops, so no frame shows marks more than 1.3 times their
   print size (`report.between`, `report.max_mark_scale`). Names, outlined names in other scripts too, are drawn once at the print size; a
   caption sits where it covers the fewest names (bottom, top, a corner; never over the middle of the map, 5.23.3) and a name under it
-  waits until it goes; a stop whose box had to grow to the video's shape has the rest of the frame veiled while the camera rests on it
-  (a view's `focus` set to false keeps it as drawn, set to true veils any stop); the footer credits
+  waits until it goes; the areas a caption names (up to a handful, by the data's own names) are outlined and named while the camera rests
+  on them; `focus` set true on a view, or `about:`, veils the rest of the frame there (nothing is veiled unasked: a box that had to grow to the
+  video's shape shows its surroundings as drawn); the footer credits
   the data and names every stop drew. The cost: one render per stop and per render between, plus three (the wide picture, the overlay and
   its bare twin), about a minute and a half each for a city street network.
   Beside the MP4: `<video>.holds.json` (each view's time on screen, which the grader reads), a `.vtt` of the captions and a poster PNG.
@@ -148,7 +149,8 @@ run, a render of your own) is put on the job with `gmap.py record FILE --kind vi
   profile), `invert` (bars hang from the top), `min_text_px` (20 on 1080p by default); tick labels never overprint the current one. The panel
   is kept inside the map frame, clear of the credits band, legend, locator, logo and the counters' corners, whatever `position` says.
   A story line with no `end` stays its reading time (60 ms a character, at least 2.5 s; `for_s` sets it), never until the next line; a line
-  may start `at_km: 1200` or `at_fraction: 0.4` along the flow instead of at a second; MAP-STORY-028 says when a line states a measure the chart
+  may start `at_km: 1200` or `at_fraction: 0.4` along the flow instead of at a second; a line of a period video (`--periods`) may
+  name its period instead (`{period: 2019-12-30, to: 2020-01-06, line: ...}`) and is on while those periods are; MAP-STORY-028 says when a line states a measure the chart
   no longer shows. Counters sit on a panel in the page colour, so a base-map name under them leaves no ghost glyphs. `poster: preview` (the
   default for a flow video) opens on the whole route drawn faint with the title, not on the end; `poster: 12` opens on that second.
   A `values:` layer outlines only the features that have a value at that moment (`outline: false` for none); a legend-only layer never

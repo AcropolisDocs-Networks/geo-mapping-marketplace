@@ -100,6 +100,12 @@ def area_of(country: str, code: str) -> str | None:
     return next((a for a, c in (profile(country)["split"].get("codes") or {}).items() if c == str(code)), None)
 
 
+def outside(country: str | None) -> dict[str, list]:
+    """The parts of a country outside the frame its national maps have, by name, with the middle of each."""
+    block = (profile(country) or {}).get("frame") or {}
+    return dict(block.get("outside") or {})
+
+
 def territories(country: str) -> dict[str, str]:
     """{country: code}: the countries of the ISO list whose data this one's files hold beside its own areas."""
     return dict(profile(country)["split"].get("territories") or {})

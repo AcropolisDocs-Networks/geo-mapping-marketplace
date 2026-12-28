@@ -595,6 +595,72 @@ def _tfl_feed(e: dict, name: str, refresh: bool, http) -> dict:
     return {**got, "entry": e["id"], "request": name}
 
 
+PAGE_SIZES = (100, 200, 250, 500, 1000, 2000, 5000, 10000, 50000)      # the page sizes services stop at without a word
+
+
+def _next_page(obj, url: str) -> str | None:
+    """The address of the answer's next page (an OGC API's rel=next link), when it is on the host that answered."""
+    links = obj.get("links") if isinstance(obj, dict) else None
+    here = urllib.parse.urlsplit(url)
+    for x in links if isinstance(links, list) else []:
+        if isinstance(x, dict) and x.get("rel") == "next" and x.get("href"):
+            to = urllib.parse.urljoin(url, str(x["href"]))
+            u = urllib.parse.urlsplit(to)
+            return to if u.scheme == "https" and u.hostname == here.hostname and to != url else None
+    return None
+
+
+def left_out(raw: bytes, k: str, url: str, rows: int) -> int | None:
+    """How many rows the answer leaves out: a number the service gives, 0 when it stops at a full page and says no more, None when it is whole."""
+    size = next((int(v[0]) for q, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
+                 if q.lower() in ("limit", "count", "maxfeatures", "$limit", "resultrecordcount", "rows", "per_page") and v[0].isdigit()), None)
+    if k == "json":
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            whole = next((obj[x] for x in ("numberMatched", "totalFeatures", "total_count") if isinstance(obj.get(x), int)), None)
+            if whole is not None:
+                return whole - rows if whole > rows else None
+            if _next_page(obj, url) or obj.get("exceededTransferLimit") is True:
+                return 0
+    return 0 if rows and (rows == size or size is None and rows in PAGE_SIZES and k != "zip") else None
+
+
+def _pages_after(http, raw: bytes, url: str, read: dict, df):
+    """An answer given in pages, read to its end: (the rows of every page, how many are still left out)."""
+    import pandas as pd
+    parts, at = [df], url
+    held = len(df)
+    seen, been = {raw}, {url}
+    while held < MAX_ROWS:
+        to = _next_page(json.loads(raw), at)
+        if not to or to in been or not len(parts[-1]):
+            break
+        more = http.get(to, expect="any", headers=(read.get("headers") or None))
+        if more.content in seen:      # a service that passes over the page asked for sends its first page again: those rows are not new
+            break
+        raw, at = more.content, to
+        seen.add(raw)
+        been.add(to)
+        page, _geo, _n = read_json(raw, read)
+        parts.append(page)
+        held += len(page)
+    if len(parts) == 1:
+        return df, left_out(raw, "json", url, held)
+    out = pd.concat([p for p in parts if len(p)], ignore_index=True)
+    return (type(df)(out, crs=getattr(df, "crs", None)) if hasattr(df, "geometry") else out), (left_out(raw, "json", at, held) if held >= MAX_ROWS else None)
+
+
+def cut_words(rows: int, left: int | None) -> str | None:
+    """What to say of an answer that is not whole."""
+    if left is None:
+        return None
+    return (f"the service holds {left:,} more rows than the {rows:,} it sent" if left else f"the answer stops at exactly {rows:,} rows, a page's length: there may be more") \
+        + "; ask for a smaller box or period, or a larger limit where the request takes one, and count again before drawing it"
+
+
 def run(entry_id: str, request: str | None = None, params: dict | None = None, bbox=None, file: str | None = None, refresh: bool = False,
         body: dict | None = None, http=None, store=None, entry: dict | None = None) -> dict:
     """entry= (3.7.0): the entry itself, used by map-sources test for a draft of the person's own source, which is otherwise not sent."""
@@ -628,7 +694,7 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
     if rec_path.is_file() and not refresh:
         rec = json.loads(rec_path.read_text(encoding="utf-8"))
         if Path(rec.get("path", "")).is_file():
-            return {**{k: rec[k] for k in ("entry", "request", "path", "rows", "columns", "geometry", "send") if k in rec}, "ok": True, "cached": True,
+            return {**{k: rec[k] for k in ("entry", "request", "path", "rows", "cut", "columns", "geometry", "send") if k in rec}, "ok": True, "cached": True,
                     "record": str(rec_path)}
     try:
         b0 = cr.entry_block(e)
@@ -707,7 +773,7 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
             why = j.get("reason") or j.get("message") or (j["error"] if isinstance(j.get("error"), str) else json.dumps(j.get("error"))[:200])
             raise RequestError(f"the service answered with an error: {oh.untrusted(str(why), 240)}", gc.EXIT_SERVICE, "MAP-SVC-013")
     folder.mkdir(parents=True, exist_ok=True)
-    geo, rows, cols, path = None, None, None, None
+    geo, rows, cols, path, cut = None, None, None, None, None
     if k == "geotiff":
         path = folder / f"{stem}.tif"
         path.write_bytes(raw)
@@ -752,6 +818,11 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
             if c in df.columns:
                 from arcgis_client import epoch_ms_to_iso
                 df[c] = [epoch_ms_to_iso(v) for v in df[c]]
+        if k == "json" and r["method"] == "GET" and auth is None:
+            df, left = _pages_after(http, raw, r["url"], read, df)
+        else:
+            left = left_out(raw, k, r["url"], n)
+        cut = cut_words(len(df), left)
         rows, cols = int(len(df)), [str(c) for c in df.columns]
         if geo and hasattr(df, "geometry"):
             path = folder / f"{stem}.parquet"
@@ -764,12 +835,12 @@ def run(entry_id: str, request: str | None = None, params: dict | None = None, b
     b = cr.entry_block(e)
     rec = {"request_version": 1, "entry": e["id"], "rev": e.get("rev"), "request": r["name"], "send": shown(e, r["url"], keyed=auth is not None), "method": r["method"],
            "retrieved_at": os.environ.get("GMAP_FIXED_DATE") or dt.date.today().isoformat(), "credential": f"cred:{b['name']}" if b else None,
-           "answer": k, "path": str(path), "rows": rows, "columns": cols, "geometry": geo,
+           "answer": k, "path": str(path), "rows": rows, **({"cut": cut} if cut else {}), "columns": cols, "geometry": geo,
            "sha256": resp.sha256 if k == "file" else hashlib.sha256(raw).hexdigest(), **({"bytes": int(resp.streamed_bytes)} if k == "file" else {}),
            "attribution": (e.get("license") or {}).get("attribution_text"), "calls": http.audit.calls}
     rec, _ = redact.scrub_obj(rec)
     rec_path.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
-    out = {"ok": True, "entry": e["id"], "request": r["name"], "send": rec["send"], "answer": k, "path": str(path), "rows": rows,
+    out = {"ok": True, "entry": e["id"], "request": r["name"], "send": rec["send"], "answer": k, "path": str(path), "rows": rows, **({"cut": cut} if cut else {}),
            # 5.24.2 (run day 10, item 29): twenty OpenWeatherMap calls came to about 30,000 tokens of answers; the columns are cut to 24 with
            # their count, and the whole list stays in the record
            "columns": (cols or [])[:24], **({"columns_total": len(cols)} if cols and len(cols) > 24 else {}), "geometry": geo, "record": str(rec_path), "cached": False, "attribution": rec["attribution"],

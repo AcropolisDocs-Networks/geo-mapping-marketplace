@@ -14,6 +14,9 @@ import limits
 MIN_SHARE = limits.get("page_country_min_share")
 NAME_PX = limits.get("country_name_letter_px")   # a spaced capital at 12 px
 CROSS = limits.get("country_name_cross_max")   # a name may be this much wider than its country before it waits for a closer view
+SPOTS = int(limits.get("country_name_spots"))
+OFF_LAND = limits.get("country_name_off_land_cost")   # a name wholly off its country weighs as so many points under it
+OWN_POINTS = int(limits.get("country_own_points_min"))   # a country with so many of the data's points is one the page is about
 DEEPER = limits.get("country_name_zooms_max")   # zoom levels past the opening at which a country's name has done its work
 
 
@@ -40,6 +43,31 @@ def _data_areas(plan):
     return shapely.union_all(got) if got else None
 
 
+def _data_points(plan):
+    """The points the page draws, in degrees, for a country's name to keep off."""
+    import geom as gk
+    import numpy as np
+    got = [gk.degrees(l.gdf).geometry.to_numpy() for l in getattr(plan, "layers", None) or []
+           if getattr(l, "kind", None) == "point" and l.role not in ("context", "labels") and getattr(l, "gdf", None) is not None and 0 < len(l.gdf) <= 20000 and l.gdf.crs is not None]
+    got = [g for a in got for g in a if g is not None and not g.is_empty and g.geom_type == "Point"]
+    return np.array([(g.x, g.y) for g in got]) if got else None
+
+
+def _clear_spot(shape, pts, half: float, high: float):
+    """Where in its country a name lies over the fewest points: the middle of the free-est of a grid of places it fits on, nearer the middle first."""
+    import numpy as np
+    import shapely
+    mid, _w = _middle(shape)
+    x0, y0, x1, y1 = shape.bounds
+    xs, ys = np.meshgrid(np.linspace(x0, x1, SPOTS), np.linspace(y0, y1, SPOTS))
+    at = np.vstack([[mid.x, mid.y], np.column_stack([xs.ravel(), ys.ravel()])])
+    at = at[np.r_[True, shapely.intersects_xy(shape, at[1:, 0], at[1:, 1])]]
+    held = shapely.area(shapely.intersection(shapely.box(at[:, 0] - half, at[:, 1] - high, at[:, 0] + half, at[:, 1] + high), shape)) / (4 * half * high)
+    under = np.array([int(((np.abs(pts[:, 0] - x) < half * 1.1) & (np.abs(pts[:, 1] - y) < high * 1.4)).sum()) for x, y in at])
+    far = np.hypot((at[:, 0] - mid.x) / max(x1 - x0, 1e-9), (at[:, 1] - mid.y) / max(y1 - y0, 1e-9))
+    return shapely.Point(at[int(np.argmin(under + OFF_LAND * (1 - held) + far))])
+
+
 def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
     import geom as gk
     import map_plan as mp
@@ -58,6 +86,7 @@ def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
     here = shapely.box(*view)
     areas = _data_areas(plan)
     keys = {k for k, _x, _y in said}
+    pts = _data_points(plan)
     out = []
     for i, whole in enumerate(gk.valid(g.geometry.to_numpy())):
         part = shapely.intersection(whole, here)
@@ -77,7 +106,11 @@ def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
         if cfg.get("exclude") and mp.name_excluded(name, cfg["exclude"]) or mr.name_key(name) in keys:
             continue
         p, wide = _middle(shape)
+        own = pts is not None and int(shapely.intersects_xy(whole, pts[:, 0], pts[:, 1]).sum()) >= OWN_POINTS
+        if own:                                             # Denmark, Sweden and Finland gave way to their own stations, and Norway, which has none, was named
+            px = 360.0 / (256.0 * 2.0 ** max(float(fit), 0.0))
+            p = _clear_spot(shape, pts, NAME_PX * len(name) / 2 * px, 8 * px * math.cos(math.radians(lat)))
         needs = math.log2(NAME_PX * len(name) / CROSS * 360.0 / (256.0 * max(wide, 1e-6)))
-        out.append({"name": mp.upper_name(name), "x": float(p.x), "y": float(p.y), "share": float(shape.area / here.area), "seen": seen,
-                    "min_zoom": round(max(needs, 0.0), 1), "max_zoom": round(max(float(fit) + DEEPER, needs + 2.0), 1)})
+        out.append({"name": mp.upper_name(name), "x": float(p.x), "y": float(p.y), "share": float(shape.area / here.area), "seen": seen, "own": own,
+                    "min_zoom": round(max(min(needs, float(fit) - 1.0) if own else needs, 0.0), 1), "max_zoom": round(max(float(fit) + DEEPER, needs + 2.0), 1)})
     return out if sum(c["seen"] for c in out) >= 2 else []
