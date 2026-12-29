@@ -185,6 +185,11 @@ def sequential(anchor: str, n: int, ground: str = "light", ramp: str = "std") ->
     return _arm(anchor, n, hi, lo, cmax)
 
 
+def for_small_cells(anchor: str, n: int) -> list[str]:
+    """n class colours, low to high, for cells read as dots: from a tint that stands off the land and the sea to the deepest shade, in even steps."""
+    return _arm(anchor, n, limits.get("small_cell_light_from"), limits.get("small_cell_light_to"), CHROMA_MAX_BOLD)
+
+
 def diverging(low_anchor: str, high_anchor: str, middle: str, n: int, ground: str = "light") -> list[str]:
     """n class colours from the low anchor's hue through the neutral middle (odd n) to the high anchor's hue."""
     near, far = DIV_ARM_L[ground]
@@ -397,6 +402,8 @@ def derived_colors(tokens: dict) -> set[str]:
         for r in ramps:
             for n in list(CLASS_COUNTS) + [RAMP_STEPS] + list(SMOOTH_COUNTS):
                 out |= {c.upper() for c in sequential(a, n, g, r)}
+        if g == "light":
+            out |= {c.upper() for n in CLASS_COUNTS for c in for_small_cells(a, n)}
     lo, hi, mid = diverging_parts(base)
     for h in [hi] + anchors(base):
         for n in list(CLASS_COUNTS) + [RAMP_STEPS] + list(SMOOTH_COUNTS):

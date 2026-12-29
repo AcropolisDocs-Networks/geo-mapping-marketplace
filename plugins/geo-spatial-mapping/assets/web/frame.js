@@ -219,7 +219,7 @@
 
     // ---- print: the sheet holds the view as the screen shows it, scaled to the paper, never a map laid out again at the paper's size
     //      (Leaflet's lost its south and east there), with the key filled in and a WebGL map's own picture (its canvas prints empty)
-    var PAPER_PX = [940, 660];                             // what a landscape Letter or A4 sheet holds inside its margins, in CSS pixels
+    var PAPER_PX = [970, 700];                             // what a landscape Letter or A4 sheet holds inside its margins, in CSS pixels
     window.addEventListener("beforeprint", function () {
       if (!stage || root.classList.contains("gm-story-page")) return;
       var w = stage.clientWidth, h = stage.clientHeight, k = Math.min(PAPER_PX[0] / w, PAPER_PX[1] / h);
@@ -227,7 +227,7 @@
       legendFill();
       if (E.printPicture) E.printPicture(true);
       [["--gm-pw", w + "px"], ["--gm-ph", h + "px"], ["--gm-pk", k], ["--gm-pm", Math.round(h * (k - 1)) + "px"],
-       ["--gm-pl", Math.max(0, Math.round((PAPER_PX[0] - w * k) / 2)) + "px"]].forEach(function (v) { stage.style.setProperty(v[0], v[1]); });
+       ["--gm-pl", "max(0px, calc((100% - " + Math.round(w * k) + "px) / 2))"]].forEach(function (v) { stage.style.setProperty(v[0], v[1]); });
       stage.classList.add("gm-sheet");
     });
     window.addEventListener("afterprint", function () {

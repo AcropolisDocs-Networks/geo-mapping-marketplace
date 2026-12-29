@@ -995,9 +995,9 @@ def place_names(pic, sources: list[tuple[list[dict], float]], win: tuple, table=
             _folds.setdefault(str(lb["text"]).casefold(), set()).add(lb["text"])
     if any(len(v) > 1 for v in _folds.values()):
         pf2 = {str(x).casefold() for x in prefer or ()}
-        sources = [(sorted(labs, key=lambda lb: (bool(pf2) and str(lb["text"]).casefold() not in pf2,
-                                                  not (len(_folds[str(lb["text"]).casefold()]) > 1 and str(lb["text"]).isupper()))), w_)
-                   for labs, w_ in sources]
+        def turn(lb, f) -> tuple:                      # a town the caption says is its own dot's name, not its province's: Bolzano stood there unnamed
+            return bool(pf2) and f not in pf2, not (len(_folds[f]) > 1 and str(lb["text"]).isupper() == (f not in pf2))
+        sources = [(sorted(labs, key=lambda lb: turn(lb, str(lb["text"]).casefold())), w_) for labs, w_ in sources]
     drawn, boxes = [], []
     placed: dict = {}                          # text -> the centres where it is drawn
     placed_exact: set = set()                  # the names drawn, in their own case

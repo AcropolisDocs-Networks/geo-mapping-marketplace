@@ -158,6 +158,14 @@ def wcs_describe(http, profile: dict, coverage: str) -> dict:
     return {"coverage": coverage, "crs": f"EPSG:{m.group(1)}" if m else srs, "axis_labels": labels, "lower": lo_, "upper": hi_, "grid": grid}
 
 
+def _coverage_answer(http, url: str):
+    """The answer to a GetCoverage that is a GeoTIFF; else a ServiceError with the service's own words."""
+    r = http.get(url, None, expect="any")
+    if not r.content.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
+        raise ServiceError("the service did not return a GeoTIFF: " + oh.exception_words(r.content), "MAP-SVC-013")
+    return r
+
+
 def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, *, fmt: str = "image/tiff", max_side: int = WCS_MAX_SIDE,
                      time: str | None = None) -> dict:
     """GetCoverage (WCS 2.0.1) for a lon/lat box: the box moved into the coverage's own CRS and sent as one SUBSET per axis label, the size held
@@ -173,18 +181,25 @@ def wcs_get_coverage(http, profile: dict, coverage: str, bbox: list, out: Path, 
     lab = d["axis_labels"]
     lat_first = lab[0].lower() in ("lat", "latitude", "y", "n", "northing") or (crs == "EPSG:4326" and lab[0].lower() not in ("long", "lon", "x", "e"))
     ax_x, ax_y = (lab[1], lab[0]) if lat_first else (lab[0], lab[1])
+    wide = max(bx[2] - bx[0], bx[3] - bx[1]) or 1.0           # the longer side takes the cells, the other in proportion: square cells, whatever the window's shape
+    nx, ny = (max(1, round(int(max_side) * v / wide)) for v in (bx[2] - bx[0], bx[3] - bx[1]))
     params = [("service", "WCS"), ("version", "2.0.1"), ("request", "GetCoverage"), ("coverageId", coverage), ("format", fmt),
               ("subset", f"{ax_x}({bx[0]:.10g},{bx[2]:.10g})"), ("subset", f"{ax_y}({bx[1]:.10g},{bx[3]:.10g})"),
-              ("scalesize", f"{ax_x}({int(max_side)}),{ax_y}({int(max_side)})")]
+              ("scalesize", f"{ax_x}({nx}),{ax_y}({ny})")]
     # 5.25.12 (run 19, 57-6): a forecast or radar grid has a time axis; time= asks for one instant (SUBSET=time("...")); without it the server
     # answers its own default time, which the record then says it does not know
     tm = check_time(time)
     if tm and tm != "current":
         params.append(("subset", f'time("{tm}")'))
     url = endpoint(profile, "wcs") + "?" + urllib.parse.urlencode(params)
-    r = http.get(url, None, expect="any")
-    if not r.content.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
-        raise ServiceError("the service did not return a GeoTIFF: " + untrusted(r.content[:200].decode("utf-8", "replace"), 160), "MAP-SVC-013")
+    try:
+        r = _coverage_answer(http, url)
+    except ServiceError as ex:
+        if "scale" not in str(ex).lower():
+            raise
+        # some servers name the axes of the grid (i, j) in SCALESIZE, not those of the ground
+        url = endpoint(profile, "wcs") + "?" + urllib.parse.urlencode([(k, f"i({nx}),j({ny})" if k == "scalesize" else v) for k, v in params])
+        r = _coverage_answer(http, url)
     Path(out).write_bytes(r.content)
     import rasterio
     with rasterio.open(out) as ds:
@@ -965,7 +980,9 @@ def wms_legend(http, profile: dict, layer: str, out: Path, *, fmt: str = "image/
         j = http.get(endpoint(profile, "wms"), {"service": "WMS", "version": ver, "request": "GetLegendGraphic", "layer": layer, "format": "application/json"}, expect="json")
         for lg in json.loads(j.content).get("Legend", []):
             for rule in lg.get("rules", []):
-                entries.append({"label": untrusted(rule.get("title") or rule.get("name"), 80)})
+                label = untrusted(rule.get("title") or rule.get("name") or "", 80).strip()
+                if label:                                     # a colour map's one nameless rule is no class name
+                    entries.append({"label": label})
     except (ServiceError, ValueError):
         pass
     out_d = {"path": str(out), "bytes": len(r.content), "sha256": r.sha256, "entries": entries[:50]}

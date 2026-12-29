@@ -17,7 +17,7 @@ KEY_CLEAR = limits.get("key_clear_size_min")
 KEY_STRIPS = (0.25, 0.5, 0.75, 1.0)
 DETAIL_SIZES = (1.0, 0.85, 0.7, 0.6)
 SECTION_CORNERS = ("lower-left", "upper-left", "lower-right", "upper-right")
-DETAIL_COVER_COST = limits.get("detail_cover_cost")   # a detail inset is made a tenth smaller rather than cover an eightieth of the data more
+DETAIL_COVER_COST = limits.get("detail_cover_cost")   # a detail inset is made a tenth smaller rather than cover a four-hundredth of the data more
 
 
 def detail_box(plan, els: dict, legend_fit) -> dict | None:

@@ -608,7 +608,9 @@ def nested_categories(l) -> int | None:
         if g is None or not len(g) or len(g) > limits.get("nested_features_max") or len(asg) != len(g):
             return None
         geoms = np.asarray(g.geometry.values, dtype=object)
-        parts = {}
+        least, parts = limits.get("nested_share_min"), {}
+        if not _may_nest(geoms, asg, least):
+            return None
         for k in sorted(set(int(a) for a in asg if a >= 0)):
             sel = [x for x in geoms[asg == k] if x is not None and not x.is_empty]
             if sel:
@@ -616,11 +618,23 @@ def nested_categories(l) -> int | None:
         ks = list(parts)
         for i in ks:
             for j in ks:
-                if i != j and parts[i].area > 0 and parts[i].intersection(parts[j]).area >= limits.get("nested_share_min") * parts[i].area:
+                if i != j and parts[i].area > 0 and parts[i].intersection(parts[j]).area >= least * parts[i].area:
                     return i
     except Exception:  # noqa: BLE001 - drawn as before
         return None
     return None
+
+
+def _may_nest(geoms, asg, least: float) -> bool:
+    """Whether points in one category's areas lie in another's as often as nesting takes, give or take what a sample misses. Areas side by side are told by
+    this alone; the overlay of tens of thousands of patches took minutes to say the same."""
+    import geom as gk
+    areas = {k: geoms[asg == k] for k in sorted(set(int(a) for a in asg if a >= 0))}
+    for k, own in areas.items():
+        pts, weight = gk.spots(own[[x is not None and not x.is_empty for x in own]])
+        if any(float(weight[gk.held_by(pts, other)].sum()) >= least * limits.get("sampled_share_slack") * float(weight.sum()) for j, other in areas.items() if j != k):
+            return True
+    return False
 
 
 def cells(plan, l, res) -> None:
@@ -649,5 +663,5 @@ def cells(plan, l, res) -> None:
     if info.get("resolution") is not None:
         km2 = info.get("cell_km2")
         size = f"{km2:.1f}" if km2 and km2 >= 1 else f"{km2:.2f}"
-        block["note"] = (block.get("note") + "; " if block.get("note") else "") + f"H3 resolution {info['resolution']}, {size} km² per cell"
+        block["note"] = (block.get("note") + "; " if block.get("note") else "") + f"Each cell covers about {size} km²"
         l.legend_block = block

@@ -36,6 +36,7 @@ import sys
 import time
 import urllib.parse
 from dataclasses import dataclass, field
+from html import unescape
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -124,6 +125,13 @@ def untrusted(text, limit: int = 400) -> str:
     s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", str(text))
     s = re.sub(r"\s+", " ", s).strip()
     return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+def exception_words(body) -> str:
+    """What a service's exception report says, without the XML round it (a cut answer showed the header and not the cause)."""
+    text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body or "")
+    said = re.findall(r"<(?:\w+:)?(?:ExceptionText|ServiceException)\b[^>]*>(.*?)</", text, re.S)
+    return untrusted(" ".join(unescape(x).strip() for x in said) if said else text[:200], 200)
 
 
 def check_read_only(url: str) -> None:
@@ -499,7 +507,7 @@ class SafeHTTP:
                 attempt += 1
                 continue
             if status >= 400:
-                raise ServiceError(f"the service answered {status}: {untrusted(body[:300].decode('utf-8', 'replace'), 160)}", "MAP-SVC-013", status=status)
+                raise ServiceError(f"the service answered {status}: {exception_words(body)}", "MAP-SVC-013", status=status)
             if cred is not None and callable(getattr(cred, "content_rejects", None)) and cred.content_rejects(resp["content"]):
                 cred.rejected("placeholder answer", url=redact_url(full))
                 raise ServiceError(f"the service answered HTTP {status} with its placeholder for a wrong or missing key, not the data: it rejected the "

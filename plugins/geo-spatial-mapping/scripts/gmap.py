@@ -53,6 +53,7 @@ import brief_needs  # noqa: E402
 import brief_place  # noqa: E402
 import gmap_common as gc  # noqa: E402
 import compose_ask  # noqa: E402
+from compose_ask import sheet_for_box  # noqa: E402
 import at_hand  # noqa: E402
 import budget  # noqa: E402
 import offers  # noqa: E402
@@ -2221,7 +2222,7 @@ def cmd_data(a) -> int:
                     q.unlink()
                 except OSError:
                     pass
-        rc = budget.run([sys.executable, str(sp), *(a.rest or [])], "op", capture_output=True, text=True, env=env)
+        rc = budget.run([sys.executable, str(sp), *(a.rest or [])], "op", live=True, capture_output=True, text=True, env=env)
         tail = (rc.stdout or "")[-STEP_SAID_CHARS:] + (("\n" + rc.stderr[-1200:]) if rc.returncode else "")
         if rc.returncode != 0:
             for p in outs + sidecars:
@@ -2502,28 +2503,6 @@ BUILDING_WORDS = re.compile(r"\bbuilding(s)?\b|footprints?\b|\.building\b", re.I
 STEP_ROLES = {"points", "lines", "polygons", "raster", "choropleth", "proportional", "context", "hillshade", "heat"}
 
 
-PORTRAIT_BELOW = 0.95     # 5.25.6: a box narrower than this (width over height, on the ground) goes on the portrait form of the sheet
-
-
-def sheet_for_box(template: str, bbox, chosen) -> str | None:
-    """5.25.6 (run 13 item 37): a square or tall box on the default landscape sheet left wide empty margins either side of the data. When
-    the person named no sheet, the portrait form of the same paper is used. -> the template, or None to keep the one given."""
-    import math
-    if chosen or not str(template or "").endswith("-landscape"):
-        return None
-    try:
-        w, s_, e, n = (float(v) for v in bbox[:4])
-    except (TypeError, ValueError, IndexError):
-        return None
-    if n <= s_ or e <= w:
-        return None
-    aspect = (e - w) * math.cos(math.radians((n + s_) / 2)) / (n - s_)
-    if aspect >= PORTRAIT_BELOW:
-        return None
-    turned = str(template)[: -len("-landscape")] + "-portrait"
-    return turned if (gc.plugin_root() / "templates" / f"{turned}.yaml").is_file() else None
-
-
 def spec_id(job: dict) -> str:
     """5.25.7 (run 16, issue 47-19): the MapSpec's id, which names the map's files and page. When the title changed after the brief (brief
     --update) the job keeps its folder, and the map is named for the title it carries (5.25.6 named them "...-under-nine" for a map of seven
@@ -2544,12 +2523,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         spec["region"] = b["region"]
     if b.get("bbox"):
         spec["extent"] = {"mode": "bbox", "bbox": b["bbox"]}
-        turned = sheet_for_box(spec["template"], b["bbox"], (b.get("chosen") or {}).get("template"))
-        if turned:
-            spec["template"] = turned
-        if b.get("place_name"):
-            spec["extent"]["place"] = b["place_name"]
-            spec["extent"].pop("place")                    # the name is for the title; the box frames the map
+        spec["template"] = sheet_for_box(spec["template"], b["bbox"], (b.get("chosen") or {}).get("template")) or spec["template"]
+    else:
+        compose_ask.tall_sheet(job, spec, brief_place.window_of)
     if b.get("style_pack"):
         spec["style"] = {"pack": b["style_pack"]}
     title: dict = {"on": True}
@@ -2752,7 +2728,9 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     boundaries_under_data(job, layers)
     isochrone_layers(job, layers, spec_dir)
     compose_ask.kinds_apart(job, layers, spec_dir)
+    compose_ask.drawn_once(job, layers, spec_dir)
     holder_categories(job, layers, spec_dir)
+    compose_ask.named_areas(job, layers, spec_dir)
     text_categories(job, layers, spec_dir)
     compose_ask.named_number(job, layers, spec_dir)
     compose_ask.asked_category(job, layers, spec_dir)
@@ -2787,6 +2765,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
                        "why": "compose: a map of the ground alone draws its elevation model as the subject, over the relief"})
         log(job, "compose", ("points beside" if notes_only else "the message is about height:" if len(layers) > 1 else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
+    compose_ask.needs_without_a_layer(job, spec)
     slider_field(job, spec, spec_dir)
     widths_asked(job, spec, spec_dir)
     detail_inset(job, spec)
@@ -3239,7 +3218,7 @@ def no_value_choropleth(job: dict, layers: list[dict]) -> None:
     for ly in layers:
         if ly.get("role") != "choropleth" or ly.get("value_field") or ly.get("join"):
             continue
-        sid = str((ly.get("source") or {}).get("id") or "")
+        sid = compose_rules.entry_of(ly)
         boundary = ".boundary." in sid or sid.startswith("ref.boundary") or str(ly.get("id", "")).startswith("boundar")
         ly["role"] = "context" if boundary else "polygons"
         log(job, "compose", f"layer {ly['id']}: no value to classify, drawn as {ly['role']} (not a choropleth)")
@@ -3248,9 +3227,9 @@ def no_value_choropleth(job: dict, layers: list[dict]) -> None:
 def boundaries_under_data(job: dict, layers: list[dict]) -> None:
     """A library's boundaries taken beside the map's own data (the counties a step summed its values by) are its reference lines, not areas of its
     own: as polygons they were filled over, or under, the data and stood in the key."""
-    boundary = [ly for ly in layers if ly.get("role") == "polygons" and ".boundary." in str((ly.get("source") or {}).get("id") or "")
-                and not any(ly.get(k) for k in ("value_field", "join", "classification", "symbol"))]
-    made = [ly for ly in layers if (ly.get("source") or {}).get("type") == "file" and ly.get("role") != "context"]
+    boundary = [ly for ly in layers if ly.get("role") in ("polygons", "lines") and ".boundary." in compose_rules.entry_of(ly)
+                and not any(ly.get(k) for k in ("value_field", "join", "classification", "symbol")) and not compose_rules.said_as_subject(job, ly)]
+    made = [ly for ly in layers if (ly.get("source") or {}).get("type") == "file" and ly.get("role") != "context" and ly not in boundary]
     for ly in boundary if made else []:
         ly["role"] = "context"
         log(job, "compose", f"layer {ly['id']}: boundaries beside the map's own data, drawn as context lines")
@@ -4097,6 +4076,8 @@ def _set_in(job: dict, a, path: Path) -> list[str]:
             # 5.25.6 (run 14, item 38): `set filter="mode = 'RER'"` failed the schema (MAP-SPEC-001); a simple SQL-like condition is
             # written as the filter list the build reads
             val = sql_filter(val)
+        if a.layer and key == "palette" and isinstance(val, str):
+            key = "palette.name"                           # the short form is read as {name: ...}; written as it is read
         val = spec_gate.settle(key, val, layer=bool(a.layer))
         d = None if a.layer else policy.deviates(key, val, spec)     # 5.24.0 (spec one-contract W4; audits PS-02, PS-07): a page's spellings and the switches too
         # 5.27.0 (IN-2, IN-3): one gate says what a MapSpec takes, in the words every other door uses
@@ -4148,14 +4129,7 @@ def _set_in(job: dict, a, path: Path) -> list[str]:
             L.append(f"{a.layer}.{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}  (asked: \"{a.asked.strip()}\")")
         else:
             L.append(f"{(a.layer + '.') if a.layer else ''}{key} = {policy._show(val) if not isinstance(val, (dict, list)) else json.dumps(val)}")
-        if a.layer and key == "value_field" and str(target.get("why") or "").startswith("compose: the one text column") \
-                and val != target.get("value_field") \
-                and "classification" not in ((job.get("layer_sets") or {}).get(a.layer) or {}) \
-                and (target.get("classification") or {}).get("field") in (None, target.get("value_field")):
-            # 5.25.13 (run 20, issue 60-32): a classification set by hand on another field was dropped with compose's, and the atlas pages
-            # drew the realms as bare outlines; only compose's own classes of the old column go
-            target.pop("classification", None)            # 5.25.6: compose's text classes go with the text column they were read from
-            target.pop("why", None)
+        if a.layer and key == "value_field" and compose_rules.classes_of_the_old_field(target, val, (job.get("layer_sets") or {}).get(a.layer) or {}):
             L.append(f"  {a.layer}: the categories compose read from {target.get('value_field')} were taken out with it")
         if a.layer and key == "role" and target.get("_role_asked") == "buildings" and val != "buildings":
             # 5.27.0 (first pass 19-17): the buildings role was written back over the role set here, and set said it was done
@@ -4277,7 +4251,7 @@ def prepare_data(job: dict, ground: bool = True) -> tuple[list[str], bool]:
           "with a time limit, run that on its own first: it keeps what it reads)", file=sys.stderr, flush=True)
     # 5.22.0 (run day 7, item 21): the prepare reads for at most DRAFT_PREPARE_S, keeps what it read, and the draft builds on what is there
     env_ = {**os.environ, "GEO_MAPPING_CALL_BUDGET_S": os.environ.get("GEO_MAPPING_CALL_BUDGET_S") or str(DRAFT_PREPARE_S)}
-    rc = budget.run(cmd, "ground", spec=spec, capture_output=True, text=True, cwd=str(spec.parent), env=env_)
+    rc = budget.run(cmd, "ground", spec=spec, live=True, capture_output=True, text=True, cwd=str(spec.parent), env=env_)
     try:
         res = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}
     except ValueError:
@@ -4557,7 +4531,7 @@ def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[
     if kind == "atlas":
         fmt = extra[extra.index("--formats") + 1] if "--formats" in extra else KIND_FORMATS["atlas"]
         return _run_atlas(spec, out_dir, env, fmt, list(atlas_args or []))
-    rc = budget.run([sys.executable, str(HERE / "build_map.py"), "--spec", str(spec), "--out", str(out_dir), "--digest", *extra], "draft" if "--draft" in extra else "build",
+    rc = budget.run([sys.executable, str(HERE / "build_map.py"), "--spec", str(spec), "--out", str(out_dir), "--digest", *extra], "draft" if "--draft" in extra else "build", live=True,
                     spec=spec, capture_output=True, text=True, env=env,
                         cwd=str(spec.parent))
     digest = rc.stdout.strip()
@@ -6501,7 +6475,7 @@ def cmd_make(a) -> int:
     if tok.stdout.strip():
         env["GMAP_BUILD_TOKEN"] = tok.stdout.strip().splitlines()[-1]
     t0 = time.time()
-    rc = budget.run(argv, "story", spec=spec, capture_output=True, text=True, env=env, cwd=str(spec.parent))
+    rc = budget.run(argv, "story", spec=spec, live=True, capture_output=True, text=True, env=env, cwd=str(spec.parent))
     try:
         doc = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else None
     except ValueError:

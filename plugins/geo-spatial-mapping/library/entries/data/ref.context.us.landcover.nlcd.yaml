@@ -1,6 +1,6 @@
 id: ref.context.us.landcover.nlcd
 type: context
-rev: 2
+rev: 3
 status: active
 title: NLCD land cover (MRLC web map service)
 summary: National Land Cover Database classes (developed, forest, cropland, water and so on) for the conterminous United States, served as a WMS image by
@@ -40,8 +40,8 @@ use_when:
 - A developed-versus-undeveloped backdrop under a rural coverage or tower map, as a WMS image layer (M12 raster path).
 - Explaining propagation context (forest, open range) on a market map without modelling it.
 avoid_when:
-- 'The map needs the raster values for analysis: the 30 m GeoTIFFs on the MRLC S3 bucket answered HTTP 403 from the build environment; download them from
-  mrlc.gov/data in a browser.'
+- 'The map needs the class codes themselves: read them from the same server as a coverage (service_query.py coverage --profile mrlc-wms, up to 4,096 cells a side),
+  or download the 30 m GeoTIFFs from mrlc.gov/data in a browser.'
 - 'A local or site map: 30 m pixels look blocky; use footprints or imagery.'
 capability:
   coverage: country:US
@@ -51,12 +51,12 @@ delivery:
   mode: service
   profile: mrlc-wms
   protocol: wms
-  layer: NLCD_2021_Land_Cover_L48
+  layer: mrlc_display:NLCD_2021_Land_Cover_L48
   max_record_count: 1
   geometry: raster
   columns:
   - class value (raster)
-  request: ogc_preview_map / WMS GetMap on profile mrlc-wms, layer NLCD_2021_Land_Cover_L48
+  request: ogc_preview_map / WMS GetMap on profile mrlc-wms, layer mrlc_display:NLCD_2021_Land_Cover_L48
   note: GetCapabilities verified 2026-11-04 at mrlc.gov/geoserver/mrlc_display/NLCD_2021_Land_Cover_L48/wms. Use GetMap for a print image; the Annual NLCD
     collection (2024 Land Cover) is the current product and its layers are listed in the same GeoServer capabilities.
 source:
@@ -89,3 +89,6 @@ maintenance:
   - rev: 2
     date: '2026-12-25'
     note: 'What the source can give, as fields the source sheet and the build read (capability): the conterminous United States.'
+  - rev: 3
+    date: '2026-12-29'
+    note: 'The layer that is clear outside the United States, and the coverage service for the class codes.'

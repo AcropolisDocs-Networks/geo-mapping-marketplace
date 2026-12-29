@@ -510,7 +510,14 @@ def fetch_3dep_tiled(bounds, target_m_per_px: float, out: Path, *, http=None, ma
     first = recs[0]
     return {**first, "res_m": res_m, "res_deg": [float(abs(tr.a)), float(abs(tr.e))], "pixels": [int(a.shape[1]), int(a.shape[0])],
             "requests": [c for r_ in recs for c in r_.get("requests", [])], "bytes": w["bytes"], "sha256": w["sha256"], "path": str(out),
-            "bbox_wgs84": list(bounds), "parts": n * n, "missing_share": float(marr.mask.mean()) if np.ndim(marr.mask) else 0.0}
+            **_ground_read(tr, a.shape, bounds), "parts": n * n, "missing_share": float(marr.mask.mean()) if np.ndim(marr.mask) else 0.0}
+
+
+def _ground_read(t, shape, asked) -> dict:
+    """The window a file covers by its own georeferencing, and the one that was asked where the service widened it."""
+    got = [round(float(v), 6) for v in (t.c, t.f + t.e * shape[0], t.c + t.a * shape[1], t.f)]
+    near = all(abs(g - float(w)) <= 2 * max(abs(t.a), abs(t.e)) for g, w in zip(got, asked, strict=True))
+    return {"bbox_wgs84": list(asked)} if near else {"bbox_wgs84": got, "asked_wgs84": list(asked)}
 
 
 def fetch_3dep(bounds, target_m_per_px: float, out: Path, *, http=None, max_px: int = THREEDEP_MAX_PX, url: str = THREEDEP_URL) -> dict:
@@ -518,7 +525,8 @@ def fetch_3dep(bounds, target_m_per_px: float, out: Path, *, http=None, max_px: 
     W, H, res_m, capped = threedep_size(bounds, target_m_per_px, max_px)
     h = http or safe_http(timeout_s=120, max_bytes=200_000_000)
     params = {"bbox": f"{x0!r},{y0!r},{x1!r},{y1!r}", "bboxSR": "4326", "imageSR": "4326", "size": f"{W},{H}", "format": "tiff", "pixelType": "F32",
-              "noDataInterpretation": "esriNoDataMatchAny", "interpolation": "RS_BilinearInterpolation", "f": "image"}
+              "noDataInterpretation": "esriNoDataMatchAny", "interpolation": "RS_BilinearInterpolation", "f": "image",
+              "adjustAspectRatio": "false"}                 # the window as asked: its cells are as many metres each way, not as many degrees
     r = h.get(url.rstrip("/") + "/exportImage", params, expect="any")
     if r.content[:4] not in (b"II*\x00", b"MM\x00*"):
         raise oh.ServiceError(f"the elevation service did not return a TIFF (HTTP {getattr(r, 'status', '?')}): {oh.untrusted(r.content[:300].decode('utf-8', 'replace'), 160)}",
@@ -535,7 +543,7 @@ def fetch_3dep(bounds, target_m_per_px: float, out: Path, *, http=None, max_px: 
     w = rio.write_geotiff(out, marr, t, crs or "EPSG:4326", nodata=NODATA)
     return {"source": "3dep", "entry": THREEDEP_ENTRY, "crs": rio.crs_string(crs or "EPSG:4326"), "res_m": res_m, "res_deg": [float(abs(t.a)), float(abs(t.e))],
             "pixels": [W, H], "capped_to": max_px if capped else None, "requests": list(h.audit.calls), "bytes": w["bytes"], "sha256": w["sha256"], "path": str(out),
-            "nodata": NODATA, "nodata_rule": "cells the service marked nodata, or outside -1000 to 9000 m, are nodata", "bbox_wgs84": list(bounds),
+            "nodata": NODATA, "nodata_rule": "cells the service marked nodata, or outside -1000 to 9000 m, are nodata", **_ground_read(t, a.shape, bounds),
             "missing_share": float(bad.mean())}
 
 
@@ -755,9 +763,11 @@ def _single(src: str, b, res: float, root: Path, fs: list, *, http=None, fetcher
         except (oh.ServiceError, OSError) as ex:
             return hand_on(ex)
         if len(steps) > 1:
-            fs.append(finding("MAP-TER-003", "WARN", f"the 3DEP elevation service failed at {steps[0][0]:g} m ({steps[0][1]}); the DEM was read at {steps[-1][0]:g} m "
-                              f"after {len(steps) - 1} coarser attempt(s). A smaller window, or terrain.resolution_m, asks for less"))
-        rec["coarser"] = [{"res_m": r_, "error": e_} for r_, e_ in steps[:-1]]
+            quarters = "quarters" in steps[-1][1]
+            how = (f"in four parts at the same {steps[-1][0]:g} m, so nothing is lost" if quarters else
+                   f"at {steps[-1][0]:g} m after {sum(r_ < steps[-1][0] for r_ in {r for r, _e in steps})} finer attempt(s). A smaller window, or terrain.resolution_m, asks for less")
+            fs.append(finding("MAP-TER-003", "INFO" if quarters else "WARN", f"the 3DEP elevation service failed at {steps[0][0]:g} m ({steps[0][1]}); the DEM was read {how}"))
+        rec["coarser"] = [{"res_m": r_, "error": e_} for r_, e_ in steps[:-1]] if steps[-1][0] > steps[0][0] else []
         rec["attribution"] = THREEDEP_ATTRIBUTION
         rec["license"] = "public-domain"
         if rec["capped_to"]:

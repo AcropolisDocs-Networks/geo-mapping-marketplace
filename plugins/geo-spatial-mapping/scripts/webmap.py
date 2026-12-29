@@ -407,6 +407,8 @@ def field_label(col: str) -> str:
     c = str(col)
     if c.lower() in COLUMN_LABELS:                     # 5.21.5: whole column names publishers use for a name or a code
         return COLUMN_LABELS[c.lower()]
+    if (cut := reader_words.square_unit(c))[1]:
+        return f"{field_label(cut[0])} ({cut[1]})"
     # 5.29.0 (first pass 64-64, 69-9): the unit a column's name ends in goes in brackets ("Height m 1345", "Depth m")
     tail = re.search(r"(?<=[a-z0-9])[_\s]([a-zA-Z][a-zA-Z0-9]{0,5})$", c)
     unit = UNIT_WORDS.get(tail.group(1).lower()) if tail else None
@@ -817,6 +819,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
         towns, tentry, why = dn.local_towns(win, top=round(LOCAL_TOWNS_MAX * min(3.0, max(1.0, (bbox[2] - bbox[0]) / LOCAL_TOWNS_MAX_DEG))), taken=have,
                                             first=about and about.holds, seats=seats)
         said_at = _data_label_places(plan)                # 5.25.15 (run 22, item 66): GeoNames' towns too leave out a name the data says
+        towns = dn.of_the_kinds(towns, cfg["places"])
         n_t = len(towns)
         towns = [w_ for w_ in towns if not _said_by_data(said_at, w_[2], w_[0], w_[1])]
         if n_t > len(towns):
@@ -831,7 +834,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
             stats["towns_entry"] = tentry
         elif why:
             stats["towns_note"] = why
-    if cfg["places"] != "none" and (bbox[2] - bbox[0]) <= LOCAL_TOWNS_MAX_DEG:
+    if cfg["places"] not in ("none", "major", "capitals") and (bbox[2] - bbox[0]) <= LOCAL_TOWNS_MAX_DEG:
         stats.update(_hood_names(plan, win, fit, max_zoom, feats, feat))
     if cfg["water"]:
         said_ = mr.label_keys(plan) if getattr(plan, "look", "classic") != "classic" else None      # a river the data names is named by the data
@@ -2676,9 +2679,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                                                           else " A circle takes the colour of most of its points, with a ring in the colour of its smallest class.")
                     for i, b in enumerate(blocks):
                         if b.get("layer") == d["id"]:
-                            nb = dict(b)
-                            nb["note"] = ((b.get("note") or "") + " " if b.get("note") else "") + "A circle with a number is a group of nearby points; zoom in or click it to see them." + mix
-                            blocks[i] = nb
+                            blocks[i] = {**b, "note": wk.clustered_note(b, mix)}
         finally:
             import shutil
             shutil.rmtree(scratch, ignore_errors=True)
@@ -2751,8 +2752,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
             mix = " Its ring shows the share of each class it holds." if has_classes and len(cluster_classes(col, t)) > 1 else ""
             for i, b in enumerate(blocks):
                 if b.get("layer") == d["id"]:
-                    blocks[i] = {**b, "note": ((b.get("note") or "") + " " if b.get("note") else "")
-                                 + "A circle with a number is a group of nearby points; zoom in or click it to see them." + mix}
+                    blocks[i] = {**b, "note": wk.clustered_note(b, mix)}
             notes.append(f"layer '{d['id']}': its {len(col['features']):,} points are clustered on the page (Leaflet.markercluster)")
     return clusters, feature_labels, findings, flat_profiles, label_zoom, ml, names_on, names_stats, notes, p3, search_idx, search_packed, tiles
 

@@ -17,6 +17,8 @@ import difflib
 import functools
 import json
 import re
+import sys
+from pathlib import Path
 
 import gmap_common as gc
 
@@ -121,13 +123,14 @@ def _layer_nodes() -> list[dict]:
     return _alternatives(schema()["properties"]["layers"]["items"])
 
 
-def nodes_at(path: str) -> tuple[list[dict], bool]:
-    """(the schema nodes at a dotted path, whether the path runs through a block that takes any key)."""
-    return _walk(_alternatives(schema()), own_key(path).split("."))
+def nodes_at(path: str, layer: bool = False) -> tuple[list[dict], bool]:
+    """(the schema nodes at a dotted path, whether the path runs through a block that takes any key). `layer`: the path is of a layer already
+    picked, so its first part is a key of the layer and never the name of one (palette.role is no key: it read as the role of a layer called palette)."""
+    return _walk(_alternatives(schema()), (path if layer else own_key(path)).split("."))
 
 
-def known(path: str) -> bool:
-    nodes, is_open = nodes_at(path)
+def known(path: str, layer: bool = False) -> bool:
+    nodes, is_open = nodes_at(path, layer)
     return bool(nodes) or is_open
 
 
@@ -153,11 +156,11 @@ def near(key: str, names) -> str | None:
     return m[0] if m else None
 
 
-def _bad_part(path: str) -> tuple[str, str]:
+def _bad_part(path: str, layer: bool = False) -> tuple[str, str]:
     """(the path up to the block that does not know the key, that key)."""
     parts = path.split(".")
     for n in range(1, len(parts) + 1):
-        if not known(".".join(parts[:n])):
+        if not known(".".join(parts[:n]), layer):
             return ".".join(parts[:n - 1]), parts[n - 1]
     return "", ""
 
@@ -188,11 +191,11 @@ def note_for(path: str, layer: bool = False) -> str | None:
 
 def unknown_key(path: str, layer: bool = False) -> str | None:
     """Why the build does not read a key at this path, in words; None when it does."""
-    full = own_key(f"layers.{path}" if layer else path)
-    if known(full):
+    full = f"layers.{path}" if layer else own_key(path)
+    if known(full, layer):
         return None
     layer = layer or full != path
-    block, key = _bad_part(full)
+    block, key = _bad_part(full, layer)
     shown = block[len("layers"):].lstrip(".") if layer else block
     if not shown:
         shown = "a layer" if layer else "the MapSpec"
@@ -269,7 +272,7 @@ def names_of(path: str) -> list[str] | None:
 def words(path: str, layer: bool = False) -> list[str]:
     """The words a key takes: its listed choices, the names of the plugin's own files, and the words a free text key reads as something else
     (`x-words` in the schema: symbol.fill takes a colour, or none)."""
-    nodes = nodes_at(f"layers.{path}" if layer else path)[0]
+    nodes = nodes_at(f"layers.{path}" if layer else path, layer)[0]
     own = [w for n in nodes for w in n.get("x-words") or []]
     return [c for c in _choices(nodes) or [] if isinstance(c, str)] + own + ((names_of(path) or []) if not layer else [])
 
@@ -280,6 +283,38 @@ def _not_a_name(path: str, value) -> str | None:
         return None
     hit = near(value, names)
     return f"{path}={value} is not one this plugin has" + (f"; did you mean {hit}?" if hit else "") + f" They are {', '.join(names)}"
+
+
+@functools.lru_cache(maxsize=1)
+def _brand_tokens() -> dict:
+    """The colours a map of the brand in use can name, as a plan makes them."""
+    import brandlib as bl
+    import map_look
+    import map_style
+    pack = bl.load_pack(bl.resolve(gc.build_manifest(), None, None)["brand"])
+    spec: dict = {"layers": []}
+    style, base, _notes = map_style.resolve_for_plan(spec, pack, "print")
+    return map_style.after_look(style, map_look.apply_tokens(base, map_look.resolve(spec)[0]))
+
+
+def _not_a_colour(path: str, value) -> str | None:
+    """A brand colour named that no brand has, in the build's own words: it was written, and the draft then stopped on it."""
+    if not isinstance(value, str) or not value.startswith("@brand."):
+        return None
+    try:
+        import map_plan as mp
+        tokens = _brand_tokens()
+    except Exception:  # noqa: BLE001 - no brand can be read here: the build says it
+        return None
+    try:
+        mp.resolve_color(value, tokens, path)
+    except mp.PlanError as ex:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lints"))
+        import mapspec_lint
+        return next((f["message"] for f in mapspec_lint.unknown_tokens([(path, value)], tokens) if "; write @brand." in f["message"]), str(ex))      # the name it was meant to be, where one is near
+    except Exception:  # noqa: BLE001 - a token the build derives later (a sequential step): not judged here
+        return None
+    return None
 
 
 def settle(path: str, value, layer: bool = False):
@@ -296,13 +331,13 @@ def refusal(path: str, value, layer: bool = False) -> str | None:
     if bad:
         return bad
     full = f"layers.{path}" if layer else path
-    nodes, _ = nodes_at(full)
+    nodes, _ = nodes_at(full, layer)
     if not nodes:
         return None                                           # inside a block that takes any key
     top = nodes[0]
     errs = sorted(_validator(top).iter_errors(value), key=lambda e: (len(list(e.absolute_path)), str(e.message)))
     if not errs:
-        return None if layer else _not_a_name(path, value)
+        return _not_a_colour(path, value) or (None if layer else _not_a_name(path, value))
     if isinstance(value, dict) and _keys(nodes):
         for k, v in value.items():                            # a block: name the key inside it that is wrong
             inner = refusal(f"{path}.{k}", v, layer)

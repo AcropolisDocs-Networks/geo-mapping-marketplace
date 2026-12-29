@@ -7,11 +7,15 @@
 """
 from __future__ import annotations
 
+import math
+
 import geom as gk
 import limits
 import map_plan as mp
 
 QUARTERS_BY_DATA = int(limits.get("page_quarters_by_data_min"))      # with so many points of its own a map says which quarters matter to it
+SAME_PLACE_DEG = limits.get("page_given_same_place_deg")             # a name the person gave and the gazetteer's place of that name this near are one
+SAME_PLACE_SHARE = limits.get("page_given_same_place_share")         # ... and as a share of a wide page's width
 QUARTER_REACH = limits.get("page_quarter_reach_max")                 # how far from a quarter's middle a point still counts as in it, as a share of the page
 
 
@@ -28,9 +32,19 @@ def given_name_features(plan) -> list[dict]:
         # a town or a city stands with its dot, in the type of the map's own; an area's name is written as given
         tier, sort = {"water": ("water", "river"), "area": ("hood", "hood"), "place": ("hood", "hood")}.get(kind) or (kind, "place")
         out.append({"type": "Feature", "properties": {"name": str(g["text"]).strip(), "tier": tier, "min_zoom": 0.0, "prio": 1e7 - i, "kind": sort,
-                                                      **({"asis": 1} if sort == "hood" else {})},
+                                                      **({"asis": 1} if sort == "hood" else {"must": 1, "given": 1} if sort == "place" else {})},
                     "geometry": {"type": "Point", "coordinates": [round(float(v), wm.COORD_DECIMALS) for v in g["at"]]}})
     return out
+
+
+def not_twice(written: list[dict], given: list[dict], bbox) -> list[dict]:
+    """The gazetteer's names without the places the person gave: a city added by name was written twice, with two dots, wherever the gazetteer knows it."""
+    from display import names as dn
+    k = math.cos(math.radians((bbox[1] + bbox[3]) / 2))
+    near = max(SAME_PLACE_DEG, SAME_PLACE_SHARE * (bbox[2] - bbox[0]) * k)
+    at = [(f["properties"]["name"], *f["geometry"]["coordinates"][:2]) for f in given if f["properties"]["kind"] == "place"]
+    return [f for f in written if f["properties"]["kind"] not in ("place", "hood") or not any(
+        dn.same_place(t, f["properties"]["name"]) and math.hypot((x - f["geometry"]["coordinates"][0]) * k, y - f["geometry"]["coordinates"][1]) <= near for t, x, y in at)]
 
 
 def add_water_labels(plan, names_col: dict, label_by_layer: dict, fit) -> int:
@@ -125,7 +139,7 @@ def join(plan, cfg, names_col: dict, names_stats: dict, label_by_layer: dict, fi
         findings.append(wm.finding("MAP-CART-007", "WARN", f"names.add: {', '.join(past)} {'lies' if len(past) == 1 else 'lie'} past {gk.MERCATOR_LAT:.0f} degrees, where a web page "
                                 "has no ground to stand a name on, and is not on the page; the print map draws it", {"not_placed": past}))
     if given:
-        names_col.setdefault("features", []).extend(given)
+        names_col["features"] = not_twice(names_col.get("features") or [], given, bbox) + given
         names_stats["on"] = True
         names_stats["given"] = len(given)
     singled = webmap_story.chapter_name_features(cfg["story"])

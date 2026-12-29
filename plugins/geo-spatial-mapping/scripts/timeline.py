@@ -937,6 +937,22 @@ def _clear(box, avoid, down: bool):
     return x0, y0, x1, y1
 
 
+def _counter_room(box, avoid, pos: str, frame) -> tuple[float, float]:
+    """Where a corner's counters stand clear of the map's elements: past them on their own side, else beside them on their row, and never over the credits
+    under the map or the edge above it. Under a tall key and a locator the count went down over the footer's date."""
+    bw, bh, down = box[2] - box[0], box[3] - box[1], pos.startswith("top")
+    x0, y0, _x1, y1 = _clear(box, avoid, down)
+    if frame[1] <= y0 and y1 <= frame[3]:
+        return x0, y0
+    left = not pos.endswith("left")                             # a right corner's counters go left along the row, a left one's right
+    x0, y0 = box[0], box[1]
+    while hit := [a for a in avoid or [] if _meets((x0, y0, x0 + bw, y0 + bh), [a])]:
+        x0 = min(a[0] for a in hit) - 12 - bw if left else max(a[2] for a in hit) + 12
+    if frame[0] <= x0 and x0 + bw <= frame[2]:
+        return x0, y0
+    return (box[0], min(max(_clear(box, avoid, down)[1], frame[1]), frame[3] - bh))
+
+
 STORY_TOP_GAIN = limits.get("story_line_top_gain_min")   # 5.29.0: the story line goes to the top of the map when it lies on so much less of the map's subject there
 
 
@@ -1063,7 +1079,7 @@ def paint(img, t: float, tl: dict, tokens: dict, *, font_path: str, logo=None, b
             y0 = top_px + pad
         else:
             y0 = H - bottom_px - pad - bh - (int(44 * k) + pad if pos == "bottom-left" and placed["logo"] else 0)
-        x0, y0, _x1, _y1 = _clear((x0, y0, x0 + bw, y0 + bh), avoid, pos.startswith("top"))
+        x0, y0 = _counter_room((x0, y0, x0 + bw, y0 + bh), avoid, pos, (left_edge, top_px, right_edge, H - bottom_px))
         if tl.get("counter_panel", True) is not False:
             # 5.5.0: a panel in the page colour under the counter column, so a place name of the base map under it leaves no
             # ghost glyphs between the words

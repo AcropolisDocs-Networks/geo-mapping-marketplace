@@ -3,7 +3,7 @@
 P4.1 and P4.3).
 
     window_read.py read ENTRY --bbox=W,S,E,N [--where "country = 'KE'"] [--out F.parquet] [--refresh]
-    window_read.py plan ENTRY --bbox=W,S,E,N            the files and row groups the window touches, and the bytes they hold; nothing is read
+    window_read.py plan ENTRY --bbox=W,S,E,N            what the window would download, and whether its cap holds it; no row is read
 
 A library entry says how in a `delivery.window` block, so a new source of this kind is data, never code:
 
@@ -14,7 +14,7 @@ A library entry says how in a `delivery.window` block, so a new source of this k
         theme: places
         type: place
         release: 2026-11-18.0
-        cap_mb: 400                         the most the window may cost; over it the read stops and nothing is kept
+        cap_mb: 400                         the most the window may cost; a window that needs more is refused before a row is read
         max_span_deg: 12                    a window wider than this is refused: the source is read for a region, not a continent
 
         reader: geoparquet                  any GeoParquet in a public bucket (AWS, Source Cooperative)
@@ -45,6 +45,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
+import lineage  # noqa: E402
 
 DEFAULT_CAP_MB, MAX_SPAN_DEG = 300.0, 12.0
 PRIVATE_COLUMNS = ("tel", "phone", "phones", "email", "emails", "socials", "facebook_id", "instagram", "twitter")     # never read, whatever an entry lists
@@ -144,13 +145,13 @@ def _groups(md, bbox, cols) -> tuple[list[int], list | None]:
     return out, ([float(v) for v in box] if whole and md.num_row_groups else None)
 
 
-def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Path | None = None, plan_only: bool = False):
+def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Path | None = None, plan_only: bool = False, keep=None):
     """The rows of a remote GeoParquet whose box meets the window. -> (GeoDataFrame EPSG:4326 or None for a plan, cost)."""
     import geopandas as gpd
+    import pandas as pd
     import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
-    import shapely
     import overture_io as ov
     h = _http(http)
     files = [{"url": str(u), "size": None} for u in (w.get("files") or [])] or list_objects(str(w["list"]), h)
@@ -171,7 +172,11 @@ def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Pat
     except ValueError:
         index = {}
     known = len(index)
-    tables, n_files, n_rg, n_rows_in, opened, est = [], 0, 0, 0, 0, 0
+    n_files = n_rg = n_rows_in = opened = est = 0
+    parts: list = []
+    whole = {"rows": 0, "bytes": 0, "files": 0, "row_groups": 0}
+    gcols = [geom] if isinstance(geom, str) else [geom["lon"], geom["lat"]]
+    named = list(dict.fromkeys(want + list(first_of.values()) + gcols + [bcol])) if want else []
 
     def name_of(f) -> str:
         return Path(urllib.parse.urlsplit(f["url"]).path).name
@@ -223,12 +228,18 @@ def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Pat
                     metas[url] = got
     except ov.CapExceeded as ex:
         raise WindowError(str(ex), gc.EXIT_REFUSED, "MAP-GND-003") from None
+    try:                                                           # what the window needs, said before a row is read
+        for f in todo:
+            got = metas[f["url"]] = metas.get(f["url"]) or footer(f, h)
+            fc = ov.forecast(got[0], _groups(got[0], (W, S, E, N), _stat_cols(got[0], bcol))[0], named)
+            whole = {k: whole[k] + fc[k] for k in whole}
+        if not plan_only:
+            ov.over_cap(whole, budget.cap)
+    except ov.CapExceeded as ex:
+        raise WindowError(f"MAP-GND-003: {ex} (source.cap_mb, or --cap-mb)", gc.EXIT_REFUSED, "MAP-GND-003") from None
     for f in todo:
         name = name_of(f)
-        try:
-            md, fresh = metas.get(f["url"]) or footer(f, h)
-        except ov.CapExceeded as ex:
-            raise WindowError(str(ex), gc.EXIT_REFUSED, "MAP-GND-003") from None
+        md, fresh = metas[f["url"]]
         opened += int(fresh)
         src = ov.RangeFile(h, f["url"], f["size"] if f["size"] is not None else 0, budget, prefix_of(f), host=host) if not plan_only else None
         rgs, fbox = _groups(md, (W, S, E, N), _stat_cols(md, bcol))
@@ -247,50 +258,66 @@ def read_geoparquet(w: dict, bbox, *, http=None, cap_bytes: int, footer_dir: Pat
             src = ov.RangeFile(h, f["url"], f["size"], budget, prefix_of(f), host=host)
         pf = pq.ParquetFile(pa.PythonFile(src, mode="r"), metadata=md)
         names = pf.schema_arrow.names
-        gcols = [geom] if isinstance(geom, str) else [geom["lon"], geom["lat"]]
         cols = [c for c in dict.fromkeys((want or [n for n in names if n not in PRIVATE_COLUMNS]) + list(first_of.values()) + gcols + [bcol]) if c in names]
-        try:
-            t = pf.read_row_groups(rgs, columns=cols)
-        except ov.CapExceeded as ex:
-            raise WindowError(str(ex) + "; draw a smaller window, or raise the entry's cap for this read", gc.EXIT_REFUSED, "MAP-GND-003") from None
-        n_rows_in += t.num_rows
-        if bcol in t.column_names:
-            bb = t.column(bcol)
-            t = t.filter(pc.and_(pc.and_(pc.less_equal(pc.struct_field(bb, "xmin"), E), pc.greater_equal(pc.struct_field(bb, "xmax"), W)),
-                                 pc.and_(pc.less_equal(pc.struct_field(bb, "ymin"), N), pc.greater_equal(pc.struct_field(bb, "ymax"), S))))
-        elif not isinstance(geom, str):
-            lo, la = t.column(geom["lon"]), t.column(geom["lat"])
-            t = t.filter(pc.and_(pc.and_(pc.greater_equal(lo, W), pc.less_equal(lo, E)), pc.and_(pc.greater_equal(la, S), pc.less_equal(la, N))))
-        if t.num_rows:
-            tables.append(t)
+        for i in rgs:                                              # one row group at a time: only the rows kept stay in memory
+            try:
+                t = pf.read_row_groups([i], columns=cols)
+            except ov.CapExceeded as ex:
+                raise WindowError(str(ex) + "; draw a smaller window, or raise the entry's cap for this read", gc.EXIT_REFUSED, "MAP-GND-003") from None
+            n_rows_in += t.num_rows
+            if bcol in t.column_names:
+                bb = t.column(bcol)
+                t = t.filter(pc.and_(pc.and_(pc.less_equal(pc.struct_field(bb, "xmin"), E), pc.greater_equal(pc.struct_field(bb, "xmax"), W)),
+                                     pc.and_(pc.less_equal(pc.struct_field(bb, "ymin"), N), pc.greater_equal(pc.struct_field(bb, "ymax"), S))))
+            elif not isinstance(geom, str):
+                lo, la = t.column(geom["lon"]), t.column(geom["lat"])
+                t = t.filter(pc.and_(pc.and_(pc.greater_equal(lo, W), pc.less_equal(lo, E)), pc.and_(pc.greater_equal(la, S), pc.less_equal(la, N))))
+            if t.num_rows:
+                g = _frame(t, geom, bcol, first_of)
+                g = keep(g) if keep is not None else g
+                if len(g):
+                    parts.append(g)
     if index_p is not None and len(index) != known:
         index_p.parent.mkdir(parents=True, exist_ok=True)
         index_p.write_text(json.dumps(index), encoding="utf-8")
     cost = {"files": n_files, "row_groups": n_rg, "bytes": budget.used, "requests": budget.requests, "files_of_source": len(files), "footers_read": opened,
-            "rows_read": n_rows_in, "row_group_bytes": int(est)}
+            "rows_read": n_rows_in, "row_group_bytes": int(est), **({"rows": whole["rows"], "download_bytes": whole["bytes"]} if plan_only else {})}
     if plan_only:
         return None, cost
-    if not tables:
+    if not parts:
         return gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326"), cost
-    t = pa.concat_tables(tables, promote_options="default")
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs="EPSG:4326"), cost
+
+
+def _frame(t, geom, bcol: str, first_of: dict):
+    """A table's rows as a GeoDataFrame: its plain columns, and the first value of the lists `first_of` names."""
+    import geopandas as gpd
+    import pyarrow as pa
+    import shapely
     if isinstance(geom, str):
-        g = list(shapely.from_wkb(t.column(geom).to_numpy(zero_copy_only=False)))
+        g = shapely.from_wkb(t.column(geom).to_numpy(zero_copy_only=False))
     else:
-        g = list(shapely.points(t.column(geom["lon"]).to_numpy(zero_copy_only=False), t.column(geom["lat"]).to_numpy(zero_copy_only=False)))
+        g = shapely.points(t.column(geom["lon"]).to_numpy(zero_copy_only=False), t.column(geom["lat"]).to_numpy(zero_copy_only=False))
     data: dict = {}
     for c in t.column_names:
-        if c == bcol or c == geom or c in first_of.values():
-            continue
-        if pa.types.is_nested(t.schema.field(c).type):
+        if c == bcol or c == geom or c in first_of.values() or pa.types.is_nested(t.schema.field(c).type):
             continue
         data[c] = t.column(c).to_pylist()
     for out_name, col in first_of.items():
         if col in t.column_names:
             data[out_name] = [(x[0] if x else None) for x in t.column(col).to_pylist()]
-    return gpd.GeoDataFrame(data, geometry=g, crs="EPSG:4326"), cost
+    return gpd.GeoDataFrame(data, geometry=g, crs="EPSG:4326")
 
 
 # ------------------------------------------------------------------------------------------------ the one call
+def held_to(g, where: str):
+    """The rows a condition holds for (it means what it means to ogr2ogr)."""
+    import geo_io
+    if g is None or not len(g):
+        return g
+    return geo_io._post_filter(g, where, None, None, [])
+
+
 def elsewhere(entry: dict, bbox, root: Path) -> str:
     """5.25.11 (run 17, item 51 issue ba): what to do when the source's host cannot be reached from here. In a cloud workspace (whose network
     allows only some hosts: data.source.coop is not among them) the read is made on the linked computer through the plugin's ref_fetch tool,
@@ -309,8 +336,9 @@ def elsewhere(entry: dict, bbox, root: Path) -> str:
             f"(ref_fetch id={entry['id']} bbox={box}) and copy the .parquet and its .json into {root}")
 
 
-def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool = False, plan_only: bool = False, focus=None) -> tuple:
-    """(GeoDataFrame, record) of the entry's features in the lon/lat window. Kept; a later window inside a kept one reads nothing."""
+def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool = False, plan_only: bool = False, focus=None, where: str | None = None) -> tuple:
+    """(GeoDataFrame, record) of the entry's features in the lon/lat window. Kept; a later window inside a kept one reads nothing.
+    `where` is applied to each part as it is read, so what it leaves out is never held; the result is kept under its own name."""
     import geopandas as gpd
     w = block(entry)
     if w is None:
@@ -324,15 +352,17 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
     lim = float((src or {}).get("max_span_deg") or w.get("max_span_deg") or MAX_SPAN_DEG)
     # 5.23.4 (run day 10, item 28): USGS staged products come whole by state or watershed, so their cost is held by the file plan's cap,
     # not by the span: a state map's frame (Arizona's, 13.2 degrees with the page's margins) was refused though one 583 MB file holds it.
-    if span > lim and w.get("reader") != "tnm":
-        raise WindowError(f"the window is {span:.1f} degrees wide; {entry['id']} is read for a region of at most {lim:g} degrees. Draw a smaller window "
-                          "(for a country of that size, read it in parts and join them with a registered step)", gc.EXIT_REFUSED)
+    # a plan reads no row, and a cap named for this read is the person's own bound: neither needs the width as a guard
+    if span > lim and w.get("reader") != "tnm" and not plan_only and not (src or {}).get("cap_mb"):
+        raise WindowError(f"the window is {span:.1f} degrees wide; {entry['id']} is read for a region of at most {lim:g} degrees unless the read's cap is named. "
+                          "See what the window needs first (window_read.py plan, the same --bbox), then say the cap (--cap-mb, or source.cap_mb), or draw a smaller window", gc.EXIT_REFUSED)
     cap_mb = float((src or {}).get("cap_mb") or w.get("cap_mb") or DEFAULT_CAP_MB)
     layer = (src or {}).get("layer") or w.get("layer")
     if w["reader"] == "tnm" and w.get("layers") and layer not in w["layers"]:
         raise WindowError(f"{entry['id']} has no layer '{layer}'; it has: {', '.join(w['layers'])} (say source.layer)", gc.EXIT_USAGE)
     ident = hashlib.sha256(json.dumps({**{k: w.get(k) for k in ("reader", "theme", "type", "release", "list", "files", "columns", "dataset", "format")},
-                                       "layer": layer if w["reader"] == "tnm" else None}, sort_keys=True, default=str).encode()).hexdigest()[:10]
+                                       "layer": layer if w["reader"] == "tnm" else None, **({"where": where} if where else {})}, sort_keys=True, default=str).encode()).hexdigest()[:10]
+    keep = (lambda g: held_to(g, where)) if where else None
     root = cache_root(entry["id"])
     if not refresh and not plan_only:
         hit = _kept(root, bbox, ident)
@@ -347,9 +377,7 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
         if w["reader"] == "overture":
             rel, theme, typ = str(w.get("release") or ""), str(w.get("theme") or ""), str(w.get("type") or "")
             foot = ov.footers_dir(rel) / theme   # 5.21.5: footers kept by an earlier job are read
-            if plan_only:
-                raise WindowError("a plan is given for a geoparquet source; an Overture read says its cost when it is made", gc.EXIT_USAGE)
-            g, cost = ov.read_window(rel, typ, bbox, theme=theme, http=http, cap_bytes=int(cap_mb * 1e6), footer_dir=foot)
+            g, cost = ov.read_window(rel, typ, bbox, theme=theme, http=http, cap_bytes=int(cap_mb * 1e6), footer_dir=foot, keep=keep, plan_only=plan_only)
             what = f"Overture {theme}/{typ}, release {rel}"
         elif w["reader"] == "tnm":                          # USGS staged products: the file(s) over the window, kept, each layer read by box
             import tnm
@@ -361,16 +389,17 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
                     return None, {"entry": entry["id"], "what": pl["dataset"], "window_wgs84": list(bbox), "cost": pl["cost"],
                                   "files": [{"title": i["title"], "bytes": i["bytes"], "published": i["published"]} for i in pl["take"]]}
                 g, trec = tnm.read_vector(w, bbox, layer=layer, http=http, cap_mb=cap_mb, refresh=refresh, focus=focus)
+                g = keep(g) if keep is not None else g
             except tnm.TNMError as ex:
                 raise WindowError(str(ex), ex.code) from None
             cost = {"files": len(trec["files"]), "row_groups": 0, "bytes": trec["bytes"], "requests": trec["requests"], "products": trec["files"],
                     "layer": trec["layer"], "published": trec["published"]}
             what = f"{trec['dataset']} ({trec['layer']}), published {trec['published']}"
         else:
-            g, cost = read_geoparquet(w, bbox, http=http, cap_bytes=int(cap_mb * 1e6), footer_dir=root / "_footers", plan_only=plan_only)
+            g, cost = read_geoparquet(w, bbox, http=http, cap_bytes=int(cap_mb * 1e6), footer_dir=root / "_footers", plan_only=plan_only, keep=keep)
             what = str(w.get("title") or "GeoParquet in a public bucket")
     except ov.CapExceeded as ex:
-        raise WindowError(f"MAP-GND-003: {ex}; draw a smaller window, or say source.cap_mb for this read (the entry allows {cap_mb:g} MB)", gc.EXIT_REFUSED, "MAP-GND-003") from None
+        raise WindowError(f"MAP-GND-003: {ex}; or draw a smaller window. Say the cap as source.cap_mb, or --cap-mb by hand", gc.EXIT_REFUSED, "MAP-GND-003") from None
     except ov.Refused as ex:
         raise WindowError(str(ex), gc.EXIT_REFUSED) from None
     except OSError as ex:
@@ -387,8 +416,10 @@ def read(entry: dict, bbox, src: dict | None = None, *, http=None, refresh: bool
         raise
     secs = round(time.time() - t0, 1)
     if plan_only:
-        return None, {"entry": entry["id"], "what": what, "window_wgs84": list(bbox), **cost, "seconds": secs,
-                      "cost": f"{cost['files']} file(s), {cost['row_groups']} row group(s) holding about {cost['row_group_bytes'] / 1e6:,.0f} MB uncompressed"}
+        mb = float(cost.get("download_bytes", cost.get("bytes") or 0)) / 1e6
+        return None, {"entry": entry["id"], "what": what, "window_wgs84": list(bbox), **cost, "seconds": secs, "cap_mb": cap_mb, "fits_the_cap": mb <= cap_mb,
+                      "cost": f"about {mb:,.0f} MB to download: {cost.get('rows', 0):,} rows in {cost['row_groups']} row group(s) of {cost['files']} file(s)"
+                              + ("" if mb <= cap_mb else f"; over the {cap_mb:g} MB a read may take: say --cap-mb {int(mb * 1.05) + 1} (source.cap_mb in a map)")}
     key = hashlib.sha256(json.dumps([[round(v, 4) for v in bbox], ident]).encode()).hexdigest()[:12]
     out = root / f"{key}.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -417,16 +448,14 @@ def main(argv=None) -> int:
         e = next((x for x in rl.all_entries("all") if x.get("id") == a.entry), None)
         if e is None:
             raise WindowError(f"the reference library has no entry '{a.entry}'", gc.EXIT_USAGE)
-        g, rec = read(e, [float(v) for v in a.bbox.split(",")], {k: v for k, v in (("cap_mb", a.cap_mb), ("layer", a.layer)) if v} or None, refresh=a.refresh, plan_only=a.cmd == "plan")
+        g, rec = read(e, [float(v) for v in a.bbox.split(",")], {k: v for k, v in (("cap_mb", a.cap_mb), ("layer", a.layer)) if v} or None, refresh=a.refresh, plan_only=a.cmd == "plan", where=a.where)
         if g is not None and a.where:
-            import geo_io
-            notes: list = []
-            g = geo_io._post_filter(g, a.where, None, None, notes)
             rec["kept_where"] = int(len(g))
         if g is not None and a.out:
             import geo_io
             geo_io.write(g, Path(a.out), None)
             rec["out"] = a.out
+            lineage.note(a.out, [f"ref:{str(rec.get('entry') or '').removeprefix('ref:')}"] if rec.get("entry") else [], "window_read")      # what is made from it is credited to the source, not to a file's name
         print(json.dumps(rec, indent=2, default=str))
         return gc.EXIT_OK
     except WindowError as ex:

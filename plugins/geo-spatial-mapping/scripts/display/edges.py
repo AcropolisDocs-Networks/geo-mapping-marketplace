@@ -1,8 +1,11 @@
 """display.edges: how wide the edge of a layer's areas is, from how wide the areas themselves are drawn.
 
     settle(plan)        measures each area layer in the plan's window (`across_mm` on the sheet, `across_px` on a page at zoom 0)
+    outer_over_inner(plan)  the areas that hold another layer's smaller ones have the stronger edge
     of(l)               {mm, own, empty}: the edge on the sheet, whether it takes the fill's colour, how strongly an empty cell shows
     full_mm(l)          the edge where its areas are large
+    cells_small(plan, l)  whether a grid's cells are read as dots are
+    patches(geoms, extent) how wide a layer's parts are, and how much of the frame they fill
     page_px(l)          the widest edge on a page at zoom 0: it doubles with each zoom level up to the layer's own width
 
 An edge has the same width whatever it goes round, so on small areas, thin corridors and a phone's small map it covers the fill it should set off.
@@ -104,9 +107,54 @@ def _say(l) -> str | None:
     return f"features about {l.across_mm:.2f} mm across on the sheet; edges thinned to {seen['mm']:.3f} mm" + (", in the fill's own colour" if seen["own"] else "")
 
 
+def cells_small(plan, l) -> bool:
+    """Whether a layer is a grid of cells so small on the sheet that a cell's colour is read as a dot's is, not as an area's."""
+    if l.kind != "polygon" or not _cells(l) or l.gdf is None or not len(l.gdf) or plan.extent is None:
+        return False
+    from display import symbols
+    return 0 < width_across(l.gdf.geometry.values) * symbols.sheet_frame(plan).scale < limits.get("small_cell_mm")
+
+
+def patches(geoms, extent) -> tuple[float, float]:
+    """(the width of a layer's middling part, half its area over half its edge; the share of the frame its parts fill)."""
+    import shapely
+    parts = shapely.get_parts(np.asarray(geoms, dtype=object))
+    a, edge = shapely.area(parts), shapely.length(parts)
+    ok = (a > 0) & (edge > 0)
+    if not ok.any():
+        return float("inf"), 0.0
+    a, w = a[ok], 2 * a[ok] / edge[ok]
+    turn = np.argsort(w)
+    x0, y0, x1, y1 = extent
+    return float(w[turn][np.searchsorted(np.cumsum(a[turn]), a.sum() / 2)]), float(a.sum() / max((x1 - x0) * (y1 - y0), 1e-9))
+
+
+def outer_over_inner(plan) -> None:
+    """The edge of areas that hold the smaller areas of another layer, drawn as bounds alone, is the stronger of the two: districts and their
+    precincts had one thin line each, and no reader saw where a district ended."""
+    import shapely
+    if plan.look == "classic":
+        return
+    areas = [l for l in plan.layers if l.kind == "polygon" and l.gdf is not None and len(l.gdf) and l.role != "context" and l.fill and l.cls is not None
+             and l.cls.kind == "categorical" and not getattr(l, "outline", False)]
+    bounds = [l for l in plan.layers if l.gdf is not None and len(l.gdf) and (l.kind == "polygon" and getattr(l, "outline", False) or getattr(l, "of_areas", False))]
+    for a in areas:
+        if getattr(a, "stroke_named", False) or "stroke_width" in (a.symbol or {}):
+            continue
+        box = shapely.box(*gk.box_of(a.gdf))
+        for b in bounds:
+            if len(b.gdf) < limits.get("inner_areas_times") * len(a.gdf) or shapely.intersection(box, shapely.box(*gk.box_of(b.gdf))).area < 0.5 * box.area:
+                continue
+            a.stroke, a.edge_in_fill, a.stroke_opacity = plan.tokens["label"], False, 1.0
+            a.stroke_w_mm = max(limits.get("outer_edge_mm"), limits.get("outer_edge_times") * float(b.stroke_w_mm or 0.0))
+            a.notes.append(f"layer '{a.id}': its edges are drawn stronger than those of '{b.id}', the smaller areas inside it")
+            break
+
+
 def settle(plan) -> None:
     import shapely
     from display import symbols
+    outer_over_inner(plan)
     scale = None
     for l in plan.layers:
         if l.kind != "polygon" or l.gdf is None or not len(l.gdf) or float(l.stroke_w_mm or 0.0) <= 0:

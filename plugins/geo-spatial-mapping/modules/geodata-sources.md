@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 295 entries (292 active); basemap-provider 18, boundary 53, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 296 entries (293 active); basemap-provider 18, boundary 54, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -48,6 +48,7 @@ Library: 295 entries (292 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.boundary.us.state-legislative-lower.cb500k` | US state legislative districts, lower chamber, 1:500,000, by state (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string) |
 | `ref.boundary.us.state-legislative-upper.cb500k` | US state legislative districts, upper chamber, 1:500,000, by state (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string) |
 | `ref.boundary.us.state.cb20m` | US states, generalized (Census cartographic boundary) | US Census Bureau, 2025 | bundled (0.1 MB) | public-domain | GEOID (string, 2 chars) |
+| `ref.boundary.us.state.cb500k` | US states, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 2 chars) |
 | `ref.boundary.us.state.cb5m` | US states, moderately generalized (Census cartographic boundary, 1:5,000,000) | US Census Bureau, 2025 | bundled (0.49 MB) | public-domain | GEOID (string, 2 chars) |
 | `ref.boundary.us.surface-management.blm` | BLM National Surface Management Agency (federal and state land ownership) | Bureau of Land Management, current BLM service | web service | public-domain | ADMIN_AGENCY_CODE (string) |
 | `ref.boundary.us.tract.cb500k` | US census tracts, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 11 chars) |
@@ -242,7 +243,7 @@ Library: 295 entries (292 active); basemap-provider 18, boundary 53, boundary-de
 | `ref.terrain.jp.dem.gsi` | GSI Japan elevation tiles (dem_png, about 10 m) | Geospatial Information Authority of Japan, dem_png (DEM10B) | downloaded on first use | attribution |  |
 | `ref.terrain.se.dem.lantmateriet-mhm` | Lantmäteriet Markhöjdmodell, 1 m (Sweden, bare earth) | Lantmäteriet, Markhöjdmodell (updated continuously) | downloaded on first use | attribution |  |
 | `ref.terrain.uk.dem.os-terrain-50` | OS Terrain 50: a 50 m elevation model of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-07 | downloaded on first use | attribution |  |
-| `ref.terrain.us.dem.3dep` | USGS 3DEP bare-earth elevation (ImageServer) | US Geological Survey, National Geospatial Program, all 3DEP DEM data published as of October 26, 2026 (the service description states its date) | web service | public-domain |  |
+| `ref.terrain.us.dem.3dep` | USGS 3DEP bare-earth elevation (ImageServer) | US Geological Survey, National Geospatial Program, all 3DEP DEM data published as of December 21, 2026 (the service description states its date) | web service | public-domain |  |
 | `ref.terrain.us.dem.3dep-1m` | USGS 3DEP 1 m elevation tiles (staged products of The National Map) | US Geological Survey, National Geospatial Program, by lidar project; each tile names its project and publication date | downloaded on first use | public-domain |  |
 | `ref.terrain.us.lidar.3dep-ept` | USGS 3DEP lidar point clouds (Entwine Point Tiles, usgs-lidar-public) | U.S. Geological Survey, 3D Elevation Program (hosted by AWS Open Data), per resource (the survey's year is in its name) | downloaded on first use | public-domain |  |
 | `ref.terrain.world.bathymetry.gebco` | GEBCO 2026 grid (sea floor and land, 15 arc seconds) | GEBCO Compilation Group (IHO and IOC of UNESCO), GEBCO_2026 | downloaded on first use | public-domain |  |

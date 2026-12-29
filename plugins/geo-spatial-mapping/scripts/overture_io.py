@@ -290,13 +290,18 @@ def row_groups_in(md, bbox) -> list[int]:
 
 
 def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None, cap_bytes: int = DEFAULT_CAP, footer_dir: Path | None = None,
-                columns=None, files: list[dict] | None = None, deadline: float | None = None, checkpoint: Path | None = None):
+                columns=None, files: list[dict] | None = None, deadline: float | None = None, checkpoint: Path | None = None, keep=None,
+                plan_only: bool = False):
     """The features of one type whose bbox meets the window, as a GeoDataFrame (EPSG:4326), and what the read cost.
     -> (gdf, {files, row_groups, bytes, requests}).
     5.22.0 (run day 7, item 21; run day 8, items 22, 24): `checkpoint` is a folder where each file's rows for this window are kept as they
     arrive (<file>.parquet), so a read cut off by the call's time limit or the cap continues at the next file; `deadline` (time.monotonic())
-    stops the read with TimeUp before a file is started after it."""
+    stops the read with TimeUp before a file is started after it.
+    Without a checkpoint the footers say what the window needs before any row is read: over the cap it is refused with that number, and
+    `plan_only` returns it. The rows are then read one row group at a time, and `keep` (GeoDataFrame -> GeoDataFrame, the read's own
+    condition) is applied to each, so a country of millions of rows holds only what is kept in memory."""
     import geopandas as gpd
+    import pandas as pd
     import pyarrow as pa
     import pyarrow.parquet as pq
     import shapely
@@ -311,7 +316,7 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
         if not files:
             raise _no_files(release, theme, typ, h)
     W, S, E, N = (float(v) for v in bbox)
-    tables, n_rg, n_files = [], 0, 0
+    n_rg = n_files = 0
     # 4.2.0 (most of it opening every file of the type one after another to read its footer).
     # 1. A file whose box, kept from an earlier read (`<type>.bbox.json` beside the footers), misses the window is not opened at all.
     # 2. The footers still to read are fetched by FOOTER_THREADS threads, each with its own connection, and kept, so they are read once.
@@ -363,6 +368,27 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             raise TimeUp(f"the call's time ran out while reading the {typ} files' footers ({len(metas)} of {len(need)} read and kept)",
                          len(metas), len(need), budget.used, index_budget.used)
     ck_done = 0
+    whole = {"rows": 0, "bytes": 0, "files": 0, "row_groups": 0}
+    if checkpoint is None and deadline is None:
+        for f in todo:
+            md = metas[f["key"]] = metas.get(f["key"]) or footer(f, h)
+            fc = forecast(md, row_groups_in(md, (W, S, E, N)), columns or (COLUMNS + TYPE_COLUMNS.get(typ, [])))
+            whole = {k: whole[k] + fc[k] for k in whole}
+        if plan_only:
+            _index_write(footer_dir, typ, {**index, **{Path(k).name: b for k, m in metas.items() if (b := file_bbox(m))}})
+            return None, {**whole, "row_group_bytes": whole["bytes"], "requests": index_budget.requests, "index_bytes": index_budget.used, "cap_bytes": budget.cap}
+        over_cap(whole, budget.cap)
+    parts: list = []
+
+    def add(t) -> None:
+        """A table's rows, flattened and held to the read's own condition."""
+        if not t.num_rows:
+            return
+        g = gpd.GeoDataFrame(flat_columns(t), geometry=shapely.from_wkb(t.column("geometry").to_numpy(zero_copy_only=False)), crs="EPSG:4326")
+        g = keep(g) if keep is not None else g
+        if len(g):
+            parts.append(g)
+
     for f in todo:
         url = BASE_URL + f["key"]
         name = Path(f["key"]).name
@@ -371,11 +397,11 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
             try:
                 t = pq.read_table(ck)
                 ck_done += 1
-                if t.num_rows:
-                    tables.append(t)
-                continue
             except Exception:  # noqa: BLE001 - a damaged copy is read again
                 pass
+            else:
+                add(t)
+                continue
         if deadline is not None and time.monotonic() > deadline:
             if len(index) != known:
                 _index_write(footer_dir, typ, index)
@@ -397,27 +423,48 @@ def read_window(release: str, typ: str, bbox, *, theme: str = "base", http=None,
         n_rg += len(rgs)
         names = pf.schema_arrow.names
         cols = [c for c in (columns or (COLUMNS + TYPE_COLUMNS.get(typ, []))) if c in names]
-        t = pf.read_row_groups(rgs, columns=cols)
-        if "bbox" in t.column_names:
-            import pyarrow.compute as pc
-            bb = t.column("bbox")
-            m = pc.and_(pc.and_(pc.less_equal(pc.struct_field(bb, "xmin"), E), pc.greater_equal(pc.struct_field(bb, "xmax"), W)),
-                        pc.and_(pc.less_equal(pc.struct_field(bb, "ymin"), N), pc.greater_equal(pc.struct_field(bb, "ymax"), S)))
-            t = t.filter(m)
-        if ck is not None:
-            _keep(ck, t)
-        if t.num_rows:
-            tables.append(t)
+        for some in ([rgs] if ck is not None else [[i] for i in rgs]):      # a kept file is kept whole
+            t = in_box(pf.read_row_groups(some, columns=cols), (W, S, E, N))
+            if ck is not None:
+                _keep(ck, t)
+            add(t)
     if len(index) != known:
         _index_write(footer_dir, typ, index)
     cost = {"files": n_files, "row_groups": n_rg, "bytes": budget.used, "requests": budget.requests + index_budget.requests,
             "index_bytes": index_budget.used, "files_of_type": len(files), "files_skipped_by_index": skipped_by_index, "footers_read": len(need)}
-    if not tables:
+    if not parts:
         return gpd.GeoDataFrame({"geometry": []}, geometry="geometry", crs="EPSG:4326"), cost
-    t = pa.concat_tables(tables, promote_options="default")
-    geom = shapely.from_wkb(t.column("geometry").to_numpy(zero_copy_only=False))
-    data = flat_columns(t)
-    return gpd.GeoDataFrame(data, geometry=list(geom), crs="EPSG:4326"), cost
+    return (parts[0] if len(parts) == 1 else gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs="EPSG:4326")).reset_index(drop=True), cost
+
+
+def forecast(md, rgs: list[int], columns) -> dict:
+    """{rows, bytes, files, row_groups} the named row groups hold: their rows, and what their wanted columns weigh as they are sent."""
+    want = {str(c) for c in columns}
+    rows = size = 0
+    for i in rgs:
+        rg = md.row_group(i)
+        rows += rg.num_rows
+        size += sum(rg.column(j).total_compressed_size for j in range(rg.num_columns) if not want or rg.column(j).path_in_schema.split(".")[0] in want)
+    return {"rows": int(rows), "bytes": int(size), "files": int(bool(rgs)), "row_groups": len(rgs)}
+
+
+def over_cap(whole: dict, cap: int) -> None:
+    """The refusal of a read over its cap, before anything is read, with the cap that would do."""
+    if whole["bytes"] > cap:
+        need = whole["bytes"] * 1.05 / 1e6
+        raise CapExceeded(f"the window needs about {whole['bytes'] / 1e6:,.0f} MB of this source's data ({whole['rows']:,} rows in {whole['files']} file(s)), more than the "
+                          f"{cap / 1e6:,.0f} MB it may read; nothing was read. A cap of {int(need) + 1} MB reads it all")
+
+
+def in_box(t, bbox):
+    """The rows of a table whose `bbox` meets the window."""
+    import pyarrow.compute as pc
+    if "bbox" not in t.column_names:
+        return t
+    W, S, E, N = bbox
+    bb = t.column("bbox")
+    return t.filter(pc.and_(pc.and_(pc.less_equal(pc.struct_field(bb, "xmin"), E), pc.greater_equal(pc.struct_field(bb, "xmax"), W)),
+                            pc.and_(pc.less_equal(pc.struct_field(bb, "ymin"), N), pc.greater_equal(pc.struct_field(bb, "ymax"), S))))
 
 
 def _keep(path: Path, table) -> None:

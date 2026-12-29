@@ -20,6 +20,7 @@ from pathlib import Path
 import classify
 import compose_rules
 import geom as gk
+import limits
 
 UNIT_ENDS = {"m": "m", "km": "km", "ft": "ft", "mi": "mi", "km2": "km²", "ha": "ha", "pct": "%", "percent": "%", "mbps": "Mbps", "min": "min", "c": "°C", "mm": "mm"}
 FILE_WORDS = frozenset({"data", "file", "table", "layer", "public", "world", "national", "state", "states", "county", "counties", "city", "year", "statistic",
@@ -280,16 +281,115 @@ def kinds_apart(job: dict, layers: list[dict], spec_dir: Path) -> None:
                    + ", ".join(f"{x['name']} ({len(own)})" for x, (_k, own) in zip(new, got, strict=True)))
 
 
+PORTRAIT_BELOW = limits.get("portrait_sheet_below")     # a box narrower than this (width over height, on the ground) goes on the portrait form of the sheet
+
+
+def sheet_for_box(template: str, bbox, chosen) -> str | None:
+    """A square or tall box on the default landscape sheet left wide empty margins either side of the data. When
+    the person named no sheet, the portrait form of the same paper is used. -> the template, or None to keep the one given."""
+    import math
+
+    import gmap_common as gc
+    if chosen or not str(template or "").endswith("-landscape"):
+        return None
+    try:
+        w, s_, e, n = (float(v) for v in bbox[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if n <= s_ or e <= w:
+        return None
+    aspect = (e - w) * math.cos(math.radians((n + s_) / 2)) / (n - s_)
+    if aspect >= PORTRAIT_BELOW:
+        return None
+    turned = str(template)[: -len("-landscape")] + "-portrait"
+    return turned if (gc.plugin_root() / "templates" / f"{turned}.yaml").is_file() else None
+
+
+def tall_sheet(job: dict, spec: dict, window_of) -> None:
+    """A tall country or state on the default landscape sheet stood between two wide empty strips; a box asked for was turned already."""
+    b = job["brief"]
+    if str(b.get("kind") or "print") not in ("print", "map"):
+        return
+    turned = sheet_for_box(spec["template"], window_of(job), (b.get("chosen") or {}).get("template"))
+    if turned:
+        spec["template"] = turned
+        road().log(job, "compose", f"the sheet is {turned}: the place is taller than it is wide (gmap.py set template=... picks another)")
+
+
+def drawn_once(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """One file taken for two needs, or brought and then written over by an op, is one layer: the power lines of a solar map were drawn twice."""
+    seen: dict = {}
+    for ly in list(layers):
+        src = ly.get("source") or {}
+        if src.get("type") != "file" or not src.get("path") or any(ly.get(k) for k in ("filter", "value_field", "ops", "join")) or src.get("where"):
+            continue
+        key = (_full(ly, spec_dir), str(src.get("layer") or ""), str(ly.get("role")))
+        first = seen.setdefault(key, ly)
+        if first is not ly:
+            layers.remove(ly)
+            road().log(job, "compose", f"layer {ly['id']}: the same file as {first['id']}; drawn once")
+
+
+def named_areas(job: dict, layers: list[dict], spec_dir: Path) -> None:
+    """A map of who holds which ground, whose areas are a library's few districts or regions named in the title ("nine congressional districts"): one
+    colour an area, by its name. They were written as one plain layer, though the intent's own brief says one colour per holder."""
+    import geo_io
+    from display.classes import catkey
+    if str((job.get("brief") or {}).get("intent") or "") != "reference":
+        return
+    for ly in layers:
+        src = ly.get("source") or {}
+        eid = compose_rules.entry_of(ly)
+        if ly.get("role") != "polygons" or ".boundary." not in eid or any(ly.get(k) for k in ("value_field", "classification", "join", "symbol")) or not src.get("path"):
+            continue
+        said = _said([(job.get("brief") or {}).get(k) for k in ("title", "message")])
+        about = [w for w in re.findall(r"[a-z]{5,}", f"{ly.get('id')} {(road()._entry(eid) or {}).get('title')}".lower()) if w not in FILE_WORDS]
+        if not any(f" {w} " in said or f" {w}s " in said for w in about):
+            continue
+        try:
+            g = geo_io.read(Path(_full(ly, spec_dir)), layer=src.get("layer")).gdf
+        except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+            continue
+        col = next((c for want in ("name", "namelsad", "name_long", "name_en", "label") for c in g.columns if str(c).lower() == want), None)
+        if col is None or not 2 <= g[col].nunique() <= road().TEXT_CLASSES_MAX or g[col].nunique() < len(g) * 0.5:
+            continue
+        order = sorted({str(v) for v in g[col].dropna()}, key=lambda v: (len(re.sub(r"\D", "", v)), re.sub(r"\D", "", v), catkey(v)))
+        ly.update(value_field=col, classification={"method": "categorical", "order": order}, why=f"compose: one colour an area, by {col}: the title is about them")
+        road().log(job, "compose", f"layer {ly['id']}: one colour an area, by {col} ({len(order)} areas)")
+
+
+def needs_without_a_layer(job: dict, spec: dict) -> None:
+    """A source chosen for a need and not on the map is said, with the line that draws it: a counties need was dropped without a word."""
+    told = " ".join(str(x.get("what") or x.get("text") or x) for x in job.get("log") or [])[-20000:]
+    drawn = {compose_rules.entry_of(ly) for ly in spec.get("layers") or []} | {str(e) for ly in spec.get("layers") or [] for e in (ly.get("provenance") or {}).get("derived_from") or []}
+    served = " ".join(spec.get("_served_by_map") or [])
+    for n in job.get("needs") or []:
+        eid = str(n.get("chosen") or "")
+        if n.get("status") != "chosen" or not eid or eid in drawn or eid in served or n["theme"] in served or f"{n['theme']}:" in told or eid.endswith(("overpass", "geofabrik")):
+            continue
+        if any(d.get("need") == n["theme"] for d in job.get("data") or []) or n["theme"] in ("elevation", "bathymetry"):
+            continue
+        road().log(job, "compose", f"{n['theme']}: {eid} was chosen and no layer draws it (a step or another layer holds its data). To draw it: gmap.py data plan {n['theme']}")
+
+
 def crowded_points(job: dict, layers: list[dict], spec_dir: Path) -> None:
     """More points than a sheet can show, over a shaded map, are circles sized by how many stand there: 68,390 dots hid the counties' shading
     and compose said nothing. A layer drawn by a field keeps it, a web page keeps its points (it groups them itself), and
-    points on their own stay as asked."""
-    if (job.get("brief") or {}).get("kind") == "web" or not any(x.get("role") == "choropleth" for x in layers):
-        return
+    a few thousand points on their own stay as asked. Past `points_drawn_max` no medium can show them apart, and they are counted in hexagons."""
     many = {compose_rules.norm(d["path"]): _rows(d) for d in job.get("data") or [] if d.get("path") and d.get("kind") == "point"}
+    page = (job.get("brief") or {}).get("kind") == "web"
+    over = any(x.get("role") == "choropleth" for x in layers)
     for ly in layers:
         n = many.get(compose_rules.norm(spec_dir / str((ly.get("source") or {}).get("path") or "")), 0)
         if ly.get("role") != "points" or ly.get("value_field") or ly.get("ops") or n <= CROWDED:
+            continue
+        if n > limits.get("points_drawn_max", "web" if page else "print"):
+            # millions of places were written as one dot each: a sheet of solid ink, and a page no browser opens
+            ly.update(role="hexbin", hexbin={"resolution": "auto"}, why=f"compose: {n:,} points are more than can be told apart, so the map counts them in hexagons")
+            road().log(job, "compose", f"layer {ly['id']}: {n:,} points are counted in hexagons (role hexbin): one dot each would be a solid patch. "
+                       f"Finer or coarser: gmap.py set hexbin.resolution=N --layer {ly['id']}; a part of them: gmap.py data derive ... --op filter")
+            continue
+        if page or not over:
             continue
         ly.update(role="proportional", value_field="count", ops=[{"op": "hexbin", "as": "points"}],
                   why=f"compose: {n:,} points hide the shading under them, so a circle stands for the ones near it")

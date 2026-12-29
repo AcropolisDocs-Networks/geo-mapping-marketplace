@@ -89,7 +89,7 @@ def _credit(prov: dict, entry: dict) -> tuple[str | None, str | None]:
     claims = ledger.record_claims(prov, entry or None, kind="data") if prov or entry else []
     names = list(dict.fromkeys(c.name for c in claims if c.name))
     lic = next((c.licence for c in claims if c.licence), None) or prov.get("license") or (entry.get("license") or {}).get("name") or (entry.get("license") or {}).get("class")
-    return "; ".join(names) or None, lic.get("name") if isinstance(lic, dict) else lic
+    return "; ".join(names) or None, (lic.get("name") or lic.get("class") or lic.get("profile_default")) if isinstance(lic, dict) else lic
 
 
 def _why_failed(answer: dict) -> str:

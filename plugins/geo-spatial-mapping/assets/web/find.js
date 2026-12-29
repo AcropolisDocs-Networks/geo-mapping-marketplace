@@ -85,6 +85,19 @@
     return least;
   }
 
+  // the order a click means things in: the map's own dots and lines, an outlined area smaller than the filled one it lies in, the filled areas,
+  // the wider outlines (they lie over everything inside them), and the ground's own rivers and roads last, where the data has an area there.
+  // Each hit: {def, p, g}, `g` its shape.
+  function meant(marks, areas, rims) {
+    var ground = function (h) { return !!h.def.context; }, data = function (h) { return !ground(h); };
+    var least = areas.reduce(function (m, h) { return Math.min(m, size(box(h.g))); }, Infinity);
+    var small = rims.filter(function (h) { return areas.length && size(box(h.g)) < least; });
+    small.sort(function (a, b) { return size(box(a.g)) - size(box(b.g)); });
+    var wide = rims.filter(function (h) { return small.indexOf(h) < 0; }), all = small.concat(areas, wide);
+    var far = all.some(data) ? marks.filter(ground) : [];
+    return marks.filter(function (h) { return far.indexOf(h) < 0; }).concat(all, far);
+  }
+
   function init(x) {
     var cfg = x.cfg, data = x.data, E = x.E, F = x.F || {}, S = {};
     var defs = {}, cur = null;                      // cur: the thing the page answers for now {def, p, row}
@@ -375,5 +388,5 @@
     return S;
   }
 
-  window.gmapFind = { init: init, box: box, middle: middle, inside: inside, away: away, parts: parts };
+  window.gmapFind = { init: init, box: box, middle: middle, inside: inside, away: away, parts: parts, meant: meant };
 })();

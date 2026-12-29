@@ -25,6 +25,7 @@ license:
 host_visibility: shown
 host_confirmed_on: '2026-11-04'
 verified_on: '2026-11-04'
-notes: 'MRLC Consortium GeoServer (NLCD land cover WMS). WMS only: mrlc_display/NLCD_2021_Land_Cover_L48/wms answered GetCapabilities (text/xml)
-  on 2026-11-04; the Annual NLCD layers are listed in the same capabilities. Use GetMap for a print image (M12 raster path); there is no feature
-  layer to query. Shipped with the plugin (M13), read-only: a profile of the same name saved in the working folder overrides it.'
+notes: 'MRLC Consortium GeoServer (NLCD land cover). A picture: WMS GetMap on mrlc_display:NLCD_2021_Land_Cover_L48 (clear outside the
+  United States). The class codes: WCS GetCoverage answers too (service_query.py coverage; its grid axes are i and j), and the Annual NLCD years are
+  listed among the coverages. There is no feature layer to query. Shipped with the plugin, read-only: a profile of the same name saved in the working
+  folder overrides it.'

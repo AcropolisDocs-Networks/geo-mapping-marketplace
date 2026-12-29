@@ -410,11 +410,92 @@ def hold_layers(plan) -> None:
         if l.kind not in ("polygon", "line", "point") or l.role in ("context", "labels") or getattr(l, "smooth", None):
             continue
         if l.cls is not None:
+            small_cells(plan, l)
+            small_patches(plan, l)
             hold_apart(plan, l)
+            seat_neighbours(plan, l)
             report(plan, l)
         elif l.kind == "polygon" and l.fill and not l.wedge_info and not getattr(l, "footprint", False):
             _hold_fill(plan, l)
         quiet_points(plan, l)
+
+
+def small_cells(plan, l) -> None:
+    """A grid of small cells takes the whole of the ramp, solid: the palest class off the land and the water, the darkest as dark as the brand's
+    hue goes. In cells of a millimetre the three darkest classes read as one, and the faded low ones as the sea."""
+    from display import edges
+    c = l.spec.get("classification") or {}
+    if (l.palette_kind != "sequential" or not l.colors or c.get("colors") or user_palette(palette_of(l.spec).get("name")) or len(l.colors) < 3
+            or map_look.ground_kind(plan.tokens) != "light" or plan.tokens.get("_chroma_cap") is not None or not edges.cells_small(plan, l)):
+        return
+    anchor, dark = _anchor(l, plan.tokens) or plan.tokens["emphasis"], cl.lab(l.colors[0])[0] < cl.lab(l.colors[-1])[0]
+    ramp = map_look.for_small_cells(anchor, len(l.colors))
+    l.colors, l.class_opacity = ramp[::-1] if dark else ramp, None
+    l.notes.append(f"layer '{l.id}': its cells are small on the sheet, so its classes take the whole of the ramp and none is faded")
+
+
+def small_patches(plan, l) -> None:
+    """Categories drawn as small patches here and there are solid: a see-through fill is for areas that lie edge to edge, and in patches of a millimetre
+    on open land it read as a stain of the ground."""
+    from display import edges, symbols
+    asked = {"opacity", "fill_opacity"} & set(l.spec.get("symbol") or {})
+    if (l.kind != "polygon" or l.role != "polygons" or l.cls.kind != "categorical" or l.palette_kind != "categorical" or asked or l.gdf is None or not len(l.gdf)
+            or plan.extent is None or not str((l.colors or [""])[0]).startswith("#")):
+        return
+    width, share = edges.patches(l.gdf.geometry.values, plan.extent)
+    if width * symbols.sheet_frame(plan).scale < limits.get("small_patch_mm") and share < limits.get("small_patch_share_max"):
+        l.fill_opacity = l.symbol["opacity"] = 1.0
+        l.notes.append(f"layer '{l.id}': its areas are small patches on open land, so they are drawn solid")
+
+
+def seat_neighbours(plan, l) -> None:
+    """The categories of an area layer seated so that no two areas side by side wear the closest of its colours. The colours stay the ones chosen; which
+    category has which changes only where neighbours are hard to tell apart: a brown district lay inside an olive one, two apart in the key and one on the map."""
+    c = l.spec.get("classification") or {}
+    if (l.kind != "polygon" or l.cls.kind != "categorical" or l.palette_kind != "categorical" or c.get("colors") or c.get("keep_absent") or c.get("ordered")
+            or getattr(l, "_hinted", False) or l.spec.get("bivariate") or len(l.colors or []) != l.cls.k or not 3 <= l.cls.k <= limits.get("seated_classes_max")
+            or not all(str(x).startswith("#") for x in l.colors) or user_palette(palette_of(l.spec).get("name"))):
+        return
+    fixed = backgrounds(l) | {i for i, x in enumerate(getattr(l.cls, "categories", None) or []) if str(x) == "Other"}
+    pairs = _side_by_side(l)
+    free = [i for i in range(l.cls.k) if i not in fixed]
+    if not pairs or len(free) < 3:
+        return
+    land = plan.tokens.get("land") or plan.tokens["background"]
+    k = float(getattr(l, "group_opacity", 1.0) or 1.0) * float(l.fill_opacity if l.fill_opacity is not None else 1.0)
+    seen = {x: drawn(x, land, k) for x in l.colors}
+    gap = {(a, b): cl.cvd_min_delta_e(seen[a], seen[b]) for a in seen for b in seen}
+    need = limits.get("neighbour_delta_e_min")
+
+    def score(cols) -> tuple:
+        got = sorted(gap[cols[i], cols[j]] for i, j in pairs)
+        return tuple(min(g, need) for g in got[:6])
+    best, now = score(l.colors), list(l.colors)
+    if best[0] >= need:
+        return
+    better = True
+    while better:
+        better = False
+        for i, j in itertools.combinations(free, 2):
+            trial = list(now)
+            trial[i], trial[j] = trial[j], trial[i]
+            if (s := score(trial)) > best:
+                now, best, better = trial, s, True
+    if now != list(l.colors):
+        l.colors = now
+        l.notes.append(f"layer '{l.id}': its colours are handed out so that areas side by side stand apart (closest pair {best[0]:.0f})")
+
+
+def _side_by_side(l) -> set[tuple[int, int]]:
+    """The pairs of classes with an area of one against an area of the other."""
+    import shapely
+    if l.value_field not in l.gdf.columns or len(l.gdf) > limits.get("seated_areas_max"):
+        return set()
+    at = {str(x): i for i, x in enumerate(l.cls.categories or [])}
+    of = [at.get(str(v), -1) for v in l.gdf[l.value_field]]
+    g = l.gdf.geometry.values
+    a, b = shapely.STRtree(g).query(g, predicate="intersects")
+    return {(min(of[i], of[j]), max(of[i], of[j])) for i, j in zip(a, b, strict=True) if i < j and of[i] != of[j] and of[i] >= 0 and of[j] >= 0}
 
 
 def quiet_points(plan, l) -> None:

@@ -169,6 +169,22 @@ def _first_idea(s: str) -> str:
     return re.split(r"\s[-–—]\s|:\s|\s\(", s, maxsplit=1)[0].strip()
 
 
+def shorter(t: str) -> str:
+    """How to shorten a title that is too long: the shorter title where one can be made, else what to do. A suggestion that repeats the title helps nobody."""
+    for cand in (tidy_title(t), ap_title_case(re.split(r"\s+and\s+", _first_idea(t), maxsplit=1, flags=re.I)[0])):
+        if cand.lower() != t.lower().rstrip(".") and len(cand) <= TITLE_WARN and len(_words(cand)) >= 2:
+            return f"shorten to the subject: \"{cand}\""
+    return "name the subject alone and move the rest to the subtitle"
+
+
+def one_idea(t: str) -> str:
+    """The advice for a title of two ideas: the first of them, or, where cutting leaves the title as it is, what to do."""
+    first = _first_idea(t)
+    if first.lower() == t.lower():
+        first = re.split(r"\s+and\s+", t, maxsplit=1, flags=re.I)[0].strip()
+    return f"keep one: \"{ap_title_case(first)}\"; the rest goes to the subtitle" if first.lower() != t.lower() else "keep one of the two; the other goes to the subtitle"
+
+
 def strip_filler(s: str) -> str:
     t = s.strip()
     changed = True
@@ -339,6 +355,8 @@ def two_ideas(title: str) -> str | None:
     if re.search(r"\b\d[\d,.]*\s+and\s+(above|over|up|older|more|higher|greater|below|under|less|younger|lower|after|before)\b", title, re.I):
         return None
     parts = re.split(r"\s+and\s+", title, flags=re.I)
+    if len(parts) == 2 and re.match(r"(its|their|his|her|our|the)\b", parts[1], re.I) and not re.search(r"\b\w+s\s+(the|in|to|from|over|than)\b", parts[1][4:], re.I):
+        return None                                        # "Nine Districts and Their Voting Precincts": a thing and its parts, one subject
     if len(parts) == 2 and all(len(_words(p)) >= 3 for p in parts):
         return "'and' between two clauses"
     return None
@@ -416,14 +434,14 @@ def lint(title: str, subtitle: str | None = None, *, tagline: str | None = None,
     if t:
         if len(t) > TITLE_WARN:
             out.append(_f("MAP-TEXT-001", "WARN", f"the title is {len(t)} characters (limit {TITLE_WARN}, target {TITLE_INFO})", t,
-                          f"shorten to the subject: \"{tidy_title(t)}\"", "title"))
+                          shorter(t), "title"))
         elif len(t) > TITLE_INFO:
             out.append(_f("MAP-TEXT-001", "INFO", f"the title is {len(t)} characters (target {TITLE_INFO} or fewer)", t,
                           "cut a word or two; 3 to 7 words reads at a glance", "title"))
         why = two_ideas(t)
         if why:
             out.append(_f("MAP-TEXT-002", "WARN", f"the title joins two ideas with {why}", t,
-                          f"keep one: \"{ap_title_case(_first_idea(t))}\"; the rest goes to the subtitle", "title"))
+                          one_idea(t), "title"))
         if strip_filler(t) != t:
             out.append(_f("MAP-TEXT-003", "WARN", "the title starts with filler (map of, overview of, sample, draft)", t,
                           f"\"{ap_title_case(strip_filler(t)[:1].upper() + strip_filler(t)[1:])}\"", "title"))

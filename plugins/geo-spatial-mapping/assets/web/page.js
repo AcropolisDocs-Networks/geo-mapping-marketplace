@@ -274,7 +274,7 @@
       mk.classList.toggle("gm-empty", !show.length);
       var n = show.map(function (s) { return s.querySelectorAll("li[data-mk]").length; }), sum = n.reduce(function (a, b) { return a + b; }, 0);
       var most = Math.max(+mk.getAttribute("data-rows"), show.length), first = show[0];
-      if (first && first.getAttribute("data-kind") === "classes" && n[0] <= +mk.getAttribute("data-classes")) {       // the first layer's classes are never cut
+      if (first && n[0] <= +mk.getAttribute("data-classes")) {       // the first layer's classes or kinds are never cut
         most = Math.max(most, n[0] + show.length - 1);
         if (sum <= +mk.getAttribute("data-all")) most = sum;
       }

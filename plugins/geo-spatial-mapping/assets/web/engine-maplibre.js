@@ -886,8 +886,7 @@
       return ll ? ll.screen(key, share) : null;
     };
 
-    // what a click means, the first the one meant: a dot or a line right under the pointer, then one a few pixels off, then the areas from the top
-    // down, an area drawn as an outline only last (it lies over everything inside it)
+    // what a click means, the first the one meant (find.js meant): a dot or a line right under the pointer before one a few pixels off, the areas from the top down
     function hitsAt(m, pt) {
       var ids = interactive(m), tol = ctx.tolerance(), seen = {}, marks = [], areas = [], rims = [];
       if (!ids.length) return [];
@@ -900,7 +899,7 @@
       };
       m.queryRenderedFeatures(pt, { layers: ids }).forEach(function (f) { take(f, false); });
       m.queryRenderedFeatures([[pt.x - tol, pt.y - tol], [pt.x + tol, pt.y + tol]], { layers: ids }).forEach(function (f) { take(f, true); });
-      return marks.concat(areas, rims);
+      return window.gmapFind.meant(marks, areas, rims);
     }
     function wireClicks(m) {
       m.on("click", function (e) {

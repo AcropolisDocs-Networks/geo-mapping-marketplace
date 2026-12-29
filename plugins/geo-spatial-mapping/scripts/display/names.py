@@ -198,12 +198,12 @@ def _larger_places(said: list):
     import map_plan as mp
     import map_render as mr
     lands = {key(n) for n in set(mr.country_names()) | set(geo_locale.state_names())}
-    units: dict = {}
+    units, held = {}, set(said)
     try:
         g = mp.load_ref_layer(mp.NAMES_REFS["admin1_world"])[0]
         for c in ("name", "name_en"):
             if c in g.columns:
-                units |= {key(n): shape for n, shape in zip(g[c], g.geometry, strict=True) if isinstance(n, str) and n in said and shape is not None}
+                units |= {key(n): shape for n, shape in zip(g[c], g.geometry, strict=True) if isinstance(n, str) and n in held and shape is not None}
     except Exception:  # noqa: BLE001 - no outlines here: the countries and the American states serve
         pass
     return {n for n in said if key(n) in lands}, units
@@ -501,6 +501,19 @@ def home_of(about: Subject | None, at) -> bool | None:
     return None if about is None or at is None else bool(about.holds(*at))
 
 
+def of_the_kinds(towns: list, places: str) -> list:
+    """A page's towns [(x, y, name, people, capital ...)] under `places: major` or `capitals`: the sheet's meaning of the two words, no small town
+    however near the page is."""
+    if places not in ("major", "capitals"):
+        return towns
+    return [w for w in towns if w[4] or places == "major" and town_tier(float(w[3] or 0)) == "city"]
+
+
+def _mp_country(code: str) -> str:
+    import map_plan as mp
+    return mp.country_name(code, {"language": "en"})
+
+
 def across_the_border(sel, home):
     """Which places lie in another country than the map's region, or in another state than its only one, by the gazetteer's own word: a drawn border is a
     simplified one, and Agua Prieta in Mexico stood inside Arizona's. `home`: (the region's countries, the name of its only state or None)."""
@@ -513,7 +526,10 @@ def across_the_border(sel, home):
     if not known.all():                                    # a town of GeoNames or one looked up comes without its country: by where it stands
         import geo_locale
         at = gk.measure(sel[~known.to_numpy()], "EPSG:4326").geometry
-        out[~known.to_numpy()] = [geo_locale.country_at(p.x, p.y) not in home[0] | {None} for p in at]
+        # ...or by the country's name where it has no code of its own in the table: Kosovo's capital was written as one of Italy's
+        own = {key(_mp_country(c)) for c in home[0]}
+        said = sel["adm0name"].fillna("").astype(str)[~known.to_numpy()] if "adm0name" in sel.columns else [""] * len(at)
+        out[~known.to_numpy()] = [bool(n) and key(n) not in own if n else geo_locale.country_at(p.x, p.y) not in home[0] | {None} for n, p in zip(said, at, strict=True)]
     if home[1] and "adm1name" in sel.columns:
         state = sel["adm1name"].fillna("").astype(str).map(key)
         if (state == key(home[1])).any():               # the gazetteer writes the state's name as the region does
@@ -734,8 +750,11 @@ def page_names(plan, feats: list, view, fit: float, about, said: list, areas: li
     if areas and len(areas) >= limits.get("quarters_give_way_names_min"):
         import shapely                                     # where the data's own areas carry their names, the towns and units inside them wait for a closer view
         held = shapely.STRtree(areas)
+        wide = w * k >= KEEP_TOWNS_DEG                # a page wider than a city keeps its largest towns: without them the reader knows no part of it
         for f in feats:
             p = f["properties"]
+            if wide and "must" in p:
+                continue
             if p["kind"] in ("place", "admin") and p["tier"] != "capital" and p["min_zoom"] <= fit + HOODS_AFTER and len(held.query(shapely.Point(at(f)), predicate="intersects")):
                 p["min_zoom"] = round(float(fit) + HOODS_AFTER, 1)
                 p.pop("must", None)
@@ -750,5 +769,6 @@ SAID_NAMES_MAX = int(limits.get("said_names_of_a_layer_max"))   # a layer of whi
 SAID_NAME_LETTERS = int(limits.get("said_name_letters_min"))   # a shorter name in a sentence may be a word of it
 TOWN_PEOPLE = limits.get("area_named_for_town_people_min")   # a town of so many people puts the area named for it before the larger ones
 OPEN_TOWNS = int(limits.get("page_open_towns_max"))   # so many of the subject's towns may show at the opening view, where they have room
+KEEP_TOWNS_DEG = limits.get("page_areas_keep_towns_deg")   # a page this wide shows more than one city: its largest towns stay named among named areas
 HOODS_AFTER = limits.get("page_quarters_after_zooms")   # where so many towns are named, their quarters wait this many zoom levels past the opening
 OUTSIDE_ZOOM = limits.get("page_outside_after_zooms")   # a place outside the subject waits this many zoom levels past the opening, but for the few allowed

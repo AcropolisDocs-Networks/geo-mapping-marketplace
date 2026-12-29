@@ -104,6 +104,33 @@ def same_file_as_step(job: dict, d: dict) -> dict | None:
                  and norm(x.get("path") or "") == rp), None)
 
 
+def entry_of(ly: dict) -> str:
+    """The library entry a layer's features come from: its own source, or the entry its file was fetched from (not one it was worked out from)."""
+    src, pv = ly.get("source") or {}, ly.get("provenance") or {}
+    return str(src.get("id") or ("" if pv.get("ops") or pv.get("derived_from") else pv.get("library_entry") or pv.get("library_ref")) or "")
+
+
+def classes_of_the_old_field(target: dict, val, set_by_hand: dict) -> bool:
+    """A layer's value field changed by hand: the classes compose read from the old column go with it, and those set by hand stay. -> whether any went."""
+    old = target.get("value_field")
+    if not str(target.get("why") or "").startswith("compose:") or val == old or "classification" in set_by_hand or (target.get("classification") or {}).get("field") not in (None, old):
+        return False
+    target.pop("classification", None)
+    kept = {k.split(".", 1)[1]: v for k, v in set_by_hand.items() if k.startswith("classification.")}
+    if kept:
+        target["classification"] = kept                       # a method or breaks set by hand stay; compose's order of the old column does not
+    target.pop("why", None)
+    return True
+
+
+def said_as_subject(job: dict, ly: dict) -> bool:
+    """Whether the title or the message is about a boundary layer by its own name or kind ("Italy's twenty regions"): then it is the map's subject."""
+    b = job.get("brief") or {}
+    said = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(str(b.get(k) or "") for k in ("title", "message")).lower())) + " "
+    own = [w for w in re.findall(r"[a-z]+", str(ly.get("name") or ly.get("id") or "").lower()) if len(w) > 4]
+    return any(f" {w} " in said or f" {w}s " in said or (w.endswith("s") and f" {w[:-1]} " in said) for w in own)
+
+
 SAME_PLACE = limits.get("same_outline_off_max")   # of the layer's own width: the same outline written by another tool, or moved to another CRS and back
 
 

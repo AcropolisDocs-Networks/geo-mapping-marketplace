@@ -210,9 +210,12 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
                     cnt[i, ix[c]] = 1
         else:
             pal = None
+    # the classes of one town stand side by side, so a town gathers from farther the more classes there are: four of each fifty pixels pushed one another into
+    # the sea, a hundred and twenty circles on one country
+    reach = CLUSTER_RADIUS_PX * math.sqrt(min(len(pal), CLUSTER_CLASSES_MAX) if pal else 1)
     out = {}
     for z in sorted(zooms, reverse=True):
-        r = 2 * MERC_HALF / (512 * 2 ** z) * CLUSTER_RADIUS_PX
+        r = 2 * MERC_HALF / (512 * 2 ** z) * reach
         if cKDTree is not None:
             kd = cKDTree(np.c_[cx, cy])
             near = lambda i, kd=kd, r=r: np.asarray(kd.query_ball_point((cx[i], cy[i]), r), dtype="int64")
@@ -253,7 +256,7 @@ def bake_clusters(lon, lat, zooms, colors=None) -> dict:
     return out
 
 
-CLUSTER_PX = ((10000, 27), (1000, 21), (100, 16), (0, 12))      # a numbered circle's radius by the points it holds, from the most
+CLUSTER_PX = ((30000, 34), (10000, 29), (3000, 25), (1000, 21), (100, 16), (0, 12))      # a numbered circle's radius by the points it holds, from the most
 
 
 def cluster_radius(n: int) -> int:

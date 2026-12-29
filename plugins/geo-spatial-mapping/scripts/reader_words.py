@@ -30,6 +30,7 @@ UNIT_HINTS: tuple[tuple[str, str], ...] = (
     (r"(^|_)mph(_|$)", "mph"),
     (r"(^|_)(m_?s|mps)(_|$)", "m/s"),
     (r"(^|_)(km2|sqkm|sq_km)(_|$)", "km²"),
+    (r"(^|_)(mi2|sqmi|sq_mi|square_miles)(_|$)", "sq mi"),
     (r"(^|_)mm(_|$)", "mm"),
     (r"(^|_)cm(_|$)", "cm"),
     (r"(^|_)km(_|$)", "km"),
@@ -60,7 +61,16 @@ def month_of(field: str) -> str | None:
 NUMBER_UNIT = re.compile(r"^(?:(mhz|ghz|mbps|mm|km|m|pct)_?(\d+(?:[._]\d+)?)|(\d+(?:[._]\d+)?)_?(mhz|ghz|mbps|mm|km|m|pct))$", re.I)
 UNIT_WORDS = {"mhz": "MHz", "ghz": "GHz", "mbps": "Mbps", "mm": "mm", "km": "km", "m": "m", "pct": "%"}
 # a unit suffix dropped from a label when the unit is said elsewhere (the key's title, the note)
-UNIT_SUFFIX = re.compile(r"[_ ](c|f|degc|degf|mm|cm|km|m|pct|dbm|db|mhz|ghz|kmh|kph|mph|ms|hpa|ppm)$", re.I)
+UNIT_SUFFIX = re.compile(r"[_ ](sq_?mi|sq_?km|mi2|km2|c|f|degc|degf|mm|cm|km|m|pct|dbm|db|mhz|ghz|kmh|kph|mph|ms|hpa|ppm)$", re.I)
+SQUARE_UNITS = {"mi": "sq mi", "miles": "sq mi", "km": "km²", "m": "m²", "ft": "sq ft", "feet": "sq ft"}
+
+
+def square_unit(column: str) -> tuple[str, str | None]:
+    """(a column's name without the square unit it ends in, that unit): a unit of two words is one unit ("area_sq_mi")."""
+    m = re.search(r"(?i)(?<=[a-z0-9])[_\s](sq|square)[_\s](mi|miles|km|m|ft|feet)$", column)
+    return (column[:m.start()], SQUARE_UNITS[m.group(2).lower()]) if m else (column, None)
+
+
 # short names written out, and measures that are acronyms
 WORDS = {"temp": "temperature", "pop": "population", "elev": "elevation", "alt": "altitude", "precip": "precipitation", "hh": "households",
          "rsrp": "RSRP", "rsrq": "RSRQ", "sinr": "SINR", "snr": "SNR", "rssi": "RSSI", "rscp": "RSCP", "pm25": "PM2.5", "pm10": "PM10",

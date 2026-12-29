@@ -145,7 +145,7 @@ def _known(w: str, weight: dict) -> str:
     if w in weight or not w.isascii() or w in LIGHT or any(w in m for m in _modifiers().values()):
         return w
     for end, plain in ENDINGS:
-        if w.endswith(end) and len(w) - len(end) > 2 and w[: -len(end)] + plain in weight:
+        if w.endswith(end) and len(w) - len(end) > 2 and w[: -len(end)] + plain in weight and w[: -len(end)] + plain not in _modifiers().get("light", ()):     # a rating is no rate
             return w[: -len(end)] + plain
     if len(w) >= 6:
         best = max(((alike(w, k), k) for k in weight if k[:1] == w[:1] and abs(len(k) - len(w)) <= 2), default=(0.0, w))

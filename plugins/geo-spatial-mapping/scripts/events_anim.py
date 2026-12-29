@@ -51,7 +51,7 @@ import timeline as tlm  # noqa: E402
 import video_text  # noqa: E402
 import geom as gk  # noqa: E402
 import video_key  # noqa: E402
-from display import over, symbols  # noqa: E402
+from display import edges, over, symbols  # noqa: E402
 
 POP_S = 0.35                 # seconds an event takes to grow in
 RING = limits.get("video_ring_radii")      # that ring's radius, in radii of the event's dot
@@ -408,11 +408,24 @@ def _token(tokens: dict, ref):
     return cur
 
 
+def stands(feats) -> bool:
+    """Whether a timeline's pieces come, go and change where they stand: then the map's names lie over them, as on the sheet. Pieces that travel pass over the names."""
+    return bool(feats) and not feats.get("label_field") and not {e["action"] for e in feats["events"]} & {"lift", "drift", "settle"}
+
+
+def piece_looks(plan, l) -> dict:
+    """{row: the mark its class wears}: a video of a classed layer drew every piece in the layer's one placeholder colour, the land's own, under a key of nine."""
+    if not symbols.classed(l) or len(l.cls.assigned) != len(l.gdf):
+        return {}
+    marks = symbols.marks(plan, l)
+    return {i: marks[int(ci)] for i, ci in enumerate(l.cls.assigned) if int(ci) in marks and str(marks[int(ci)].fill or "").startswith("#")}
+
+
 class Pieces:
     """1.16.0: a polygon layer drawn frame by frame from the timeline's feature events (timeline.feature_state): each piece moved (mm), turned
     and scaled about its centre, faded, recoloured, a lifted piece over a soft shadow; its label upright, one size, haloed, on top."""
 
-    def __init__(self, lp, feats: dict, win: dict, ppm: float, size, tokens: dict, *, font_path: str):
+    def __init__(self, lp, feats: dict, win: dict, ppm: float, size, tokens: dict, *, font_path: str, looks: dict | None = None):
         from PIL import ImageFont
         g = lp.gdf.reset_index(drop=True)
         idf = feats.get("id_field")
@@ -425,10 +438,14 @@ class Pieces:
             if not tg:
                 raise EventsError(f"the feature event at {e['t']:g} s ({e['action']}) matches no feature of '{feats['layer']}'")
         self.feats, self.ppm, self.size, self.tokens = feats, ppm, size, tokens
-        self.fill = lp.fill or tokens.get("emphasis")
         self.edge = (lp.stroke if lp.stroke and lp.stroke != "none" else tokens.get("background"))
-        self.edge_w = max(1.0, (lp.stroke_w_mm or 0.15) * ppm)
-        self.opacity = float(getattr(lp, "fill_opacity", 1.0) or 1.0)
+        # as the sheet draws it: no edge where none was asked for, and one finer than a pixel as faint as it is fine
+        asked_none = (getattr(lp, "symbol", None) or {}).get("stroke_width") == 0
+        w = 0.0 if asked_none else (edges.of(lp)["mm"] if getattr(lp, "across_mm", None) else float(lp.stroke_w_mm or 0.15)) * ppm
+        self.edge_w, self.edge_a = max(1, round(w)), min(1.0, w)
+        looks = looks or {}                                    # {row: mark}: a classed layer's pieces in their classes' colours, as its key shows them
+        self.fills = [looks[i].fill if i in looks else lp.fill or tokens.get("emphasis") for i in range(len(rows))]
+        self.strengths = [looks[i].opacity * looks[i].strength if i in looks else float(getattr(lp, "fill_opacity", 1.0) or 1.0) for i in range(len(rows))]
         lf = feats.get("label_field")
         self.labels = [str(r.get(lf) or "") for r in rows] if lf else [""] * len(rows)
         self.rings, self.centres = [], []
@@ -451,27 +468,48 @@ class Pieces:
             out.append((c[0] + u * ca - v * sa + dx, c[1] + u * sa + v * ca + dy))
         return out
 
-    def _colour(self, s):
-        col = _rgb(_token(self.tokens, s["colour"]) if s.get("colour") else self.fill)
+    def _colour(self, s, i):
+        col = _rgb(_token(self.tokens, s["colour"]) if s.get("colour") else self.fills[i])
         if s.get("_mix"):
             to, u = s["_mix"]
             c2 = _rgb(_token(self.tokens, to))
             col = tuple(round(a + (b - a) * u) for a, b in zip(col, c2))
         return col
 
-    def _paint(self, d, mask_d, i, s, shadow: bool):
-        from PIL import ImageDraw  # noqa: F401
-        c = self.centres[i]
-        for poly in self.rings[i]:
-            ext = self._xf(poly[0], c, s)
-            if shadow:
-                off = s["lift"] * tlm.LIFT_MM * 0.6 * self.ppm
-                d.polygon([(x + off, y + off * 1.4) for x, y in ext], fill=(0, 0, 0, round(70 * s["lift"] * s["opacity"])))
-                continue
-            a = round(255 * self.opacity * s["opacity"])
-            d.polygon(ext, fill=(*self._colour(s), a), outline=(*_rgb(self.edge), round(255 * s["opacity"])), width=round(self.edge_w))
-            for hole in poly[1:]:
-                d.polygon(self._xf(hole, c, s), fill=(0, 0, 0, 0))
+    def _paint(self, lay, i, s, shadow: bool):
+        """A piece on the sheet `lay`. Its shape is made on a mask of its own and laid on whole: a hole cut in the sheet took with it what other pieces, or
+        the piece's own islands, had drawn inside it."""
+        from PIL import Image
+        c, off = self.centres[i], s["lift"] * tlm.LIFT_MM * 0.6 * self.ppm if shadow else 0.0
+        polys = [[[(x + off, y + off * 1.4) for x, y in self._xf(r, c, s)] for r in poly] for poly in self.rings[i]]
+        xs, ys = [x for p in polys for x, _y in p[0]], [y for p in polys for _x, y in p[0]]
+        x0, y0 = max(0, math.floor(min(xs)) - self.edge_w), max(0, math.floor(min(ys)) - self.edge_w)
+        x1, y1 = min(lay.width, math.ceil(max(xs)) + self.edge_w + 1), min(lay.height, math.ceil(max(ys)) + self.edge_w + 1)
+        if x1 <= x0 or y1 <= y0:
+            return
+        box = (x1 - x0, y1 - y0)
+        polys = [[[(x - x0, y - y0) for x, y in r] for r in p] for p in polys]
+        polys.sort(key=lambda p: -abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p[0], p[0][1:] + p[0][:1]))))      # an island in a lake after the land round it
+
+        def put(mask, colour, k):
+            sheet = Image.new("RGBA", box, (*colour, 0))
+            sheet.putalpha(mask.point(lambda v: round(v * k)))
+            lay.alpha_composite(sheet, (x0, y0))
+        mask = Image.new("L", box, 0)
+        d = video_text.pen(mask)
+        for p in polys:
+            d.polygon(p[0], fill=255)
+            for hole in p[1:]:
+                d.polygon(hole, fill=0)
+        if shadow:
+            return put(mask, (0, 0, 0), 70 / 255 * s["lift"] * s["opacity"])
+        put(mask, self._colour(s, i), self.strengths[i] * s["opacity"])
+        if self.edge_a > 0:
+            mask = Image.new("L", box, 0)
+            d = video_text.pen(mask)
+            for p in polys:
+                d.line([*p[0], p[0][0]], fill=255, width=self.edge_w)
+            put(mask, _rgb(self.edge), self.edge_a * s["opacity"])
 
     def states(self, t: float) -> dict:
         return tlm.feature_state(self.feats, self.targets, self.ids, t)
@@ -484,19 +522,17 @@ class Pieces:
         if still not in self._static:                       # the pieces at rest, drawn once for each set of them
             self._static.clear()
             lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            d = video_text.pen(lay)
             for i in still:
-                self._paint(d, None, i, tlm.BASE, False)
+                self._paint(lay, i, tlm.BASE, False)
             self._static[still] = lay
         im.alpha_composite(self._static[still])
         moving = [i for i, fid in enumerate(self.ids) if i not in set(still) and st[self.ids[i]]["opacity"] > 0.005]
         if moving:
             lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            d = video_text.pen(lay)
             for i in sorted(moving, key=lambda j: st[self.ids[j]]["lift"]):
                 if st[self.ids[i]]["lift"] > 0.01:
-                    self._paint(d, None, i, st[self.ids[i]], True)
-                self._paint(d, None, i, st[self.ids[i]], False)
+                    self._paint(lay, i, st[self.ids[i]], True)
+                self._paint(lay, i, st[self.ids[i]], False)
             im.alpha_composite(lay)
         if any(self.labels):
             d = video_text.pen(im)
@@ -784,7 +820,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     colours = {"event": _rgb(layer_colour or t["emphasis"]), "hl": _rgb((t.get("status") or {}).get("danger") or t["emphasis"]), "edge": _rgb(t["background"]),
                "ink": _rgb(t["label"]), "halo": _rgb(t.get("label_halo") or t["background"])}
     date_text = date_formatter(kind, [e["t"] for e in events], date_format, plan)       # 5.20.0: a yearly series counts in years
-    names_top = names_layer(plan, base.size) if events or rv_cfg else None                         # 5.20.0: the names stay over the dots
+    names_top = names_layer(plan, base.size) if events or rv_cfg or stands(feats) else None                         # 5.20.0: the names stay over the dots
     # 5.24.0 (audit PAR-13): the overlay's words are set in the style pack's faces (the counter, the pieces and the moving layers' words
     # in the body face, the story line in the title's), Inter where the pack keeps it; they were Inter whatever the pack
     style_ = getattr(plan, "style", None)
@@ -798,7 +834,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     stem = f"{spec_path.stem}_{'events' if layer else 'story'}{'_draft' if quality == 'draft' else ''}"
     fdir = out / f"{stem}_frames"
     fdir.mkdir(parents=True, exist_ok=True)
-    pieces = Pieces(extra[feats["layer"]], feats, win, ppm, base.size, plan.tokens, font_path=face_b) if feats else None
+    pieces = Pieces(extra[feats["layer"]], feats, win, ppm, base.size, plan.tokens, font_path=face_b, looks=piece_looks(plan, extra[feats["layer"]])) if feats else None
     rv = None
     if rv_cfg:                                        # 3.4.0 (Antakya #3): the layer appears feature by feature, from an id raster
         import reveal as rvm
@@ -945,7 +981,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         if (clear[1].get("map_window") or {}).get("extent") == win.get("extent") and clear[1]["map_window"].get("rect_mm") == win.get("rect_mm"):
             base, report = clear[0], clear[1]
             plan._base_svg = clear[2]._base_svg
-            names_top = names_layer(plan, base.size) if events or rv_cfg else None
+            names_top = names_layer(plan, base.size) if events or rv_cfg or stands(feats) else None
             if mo and mo.get("top") is not None:
                 import motion
                 mo["top"] = motion.top_layer(plan._base_svg, getattr(plan, "_base_dpi", 108), base.size, tl.get("top_layers") or ())
@@ -973,7 +1009,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             stopped_at = k
             break
         b0 = base_at(tk)
-        b = pieces.draw(b0, tk) if pieces else b0
+        b = named_over(pieces.draw(b0, tk), b0, names_top if stands(feats) else None) if pieces else b0
         if rv is not None:
             b = named_over(rv.draw(b, tk), b, names_top)
         if mo:

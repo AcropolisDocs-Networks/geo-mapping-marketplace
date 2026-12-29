@@ -154,9 +154,14 @@ def breach(step: str, cpu0: float, t0: float) -> str | None:
 
 def _watch(step: str, spec) -> None:
     cpu0, t0 = time.process_time(), time.monotonic()
+    told = t0
     while not _ARMED.get("off"):
         time.sleep(limits.get("step_poll_seconds_max"))
-        what = breach(step, cpu0, t0)
+        what, now = breach(step, cpu0, t0), time.monotonic()
+        if now - told >= limits.get("progress_every_seconds"):
+            told = now
+            busy = doing()
+            progress(f"{_minutes(now - t0)} so far" + (f", {busy}" if busy else ""))
         if what:
             _ARMED["said"] = sentence(step, what, spec, during=doing())
             _stop(limits.get("step_grace_seconds_max"))
@@ -224,16 +229,29 @@ def _live(cmd: list, *, timeout: float | None, capture_output: bool, **kw) -> su
     """subprocess.run with both streams kept, whose progress lines are passed on as they come."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
     kept: dict = {"out": [], "err": []}
+    t0 = time.monotonic()
+    last = [t0]
 
     def read(stream, into: list, relay: bool) -> None:
         for ln in stream:
             if relay and ln.startswith(PROGRESS):
                 print(ln.rstrip("\n"), file=sys.stderr, flush=True)
+                last[0] = time.monotonic()
             else:
                 into.append(ln)
     ts = [threading.Thread(target=read, args=a, daemon=True) for a in ((p.stdout, kept["out"], False), (p.stderr, kept["err"], True))]
     for t in ts:
         t.start()
+    every = limits.get("progress_every_seconds")
+
+    def silent() -> None:                                # a script with no watcher of its own is spoken for
+        while p.poll() is None:
+            time.sleep(limits.get("step_poll_seconds_max"))
+            now = time.monotonic()
+            if now - last[0] >= every * 1.5 and p.poll() is None:
+                last[0] = now
+                progress(f"{_minutes(now - t0)} so far, working")
+    threading.Thread(target=silent, daemon=True).start()
     try:
         p.wait(timeout)
     except subprocess.TimeoutExpired:

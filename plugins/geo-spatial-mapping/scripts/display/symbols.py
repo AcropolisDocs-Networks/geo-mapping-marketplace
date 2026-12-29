@@ -521,11 +521,6 @@ def small_area_count(l, frame) -> int:
 
 
 # ------------------------------------------------------------------------------------------------------------- what a see-through area lies on
-def _union(l):
-    import shapely
-    return shapely.union_all(l.gdf.geometry.values)
-
-
 def _filled(l) -> bool:
     return l.kind == "polygon" and l.role != "context" and not getattr(l, "outline", False) and str(l.fill or "").startswith("#") and l.gdf is not None and len(l.gdf) <= limits.get("areas_overlaid_max")
 
@@ -546,16 +541,16 @@ def _ground(plan, l) -> dict:
     t = plan.tokens
     if l.gdf is None or not 0 < len(l.gdf) <= limits.get("areas_overlaid_max"):
         return {"ground": t["land"]}
-    mine = _union(l)
-    area = float(mine.area)
+    pts, weight = gk.spots(l.gdf.geometry.values)
+    area = float(weight.sum())
     half = limits.get("swatch_ground_share_min")
     place = next((i for i, x in enumerate(plan.layers) if x.id == l.id), 0)
     for u in reversed([x for x in plan.layers[:place] if _filled(x)]):
-        if area and float(mine.intersection(_union(u)).area) / area >= half:
+        if area and float(weight[gk.held_by(pts, u.gdf.geometry.values)].sum()) / area >= half:
             op = float(u.fill_opacity if u.fill_opacity is not None else 1.0)
             return {"ground": t["land"], "ground_over": {"fill": u.fill, "opacity": op}} if op < 1 else {"ground": u.fill}
     land = gk.land_of(plan.basemap)
-    if land is not None and area and float(mine.intersection(land).area) / area < half:
+    if land is not None and area and float(weight[gk.held_by(pts, [land])].sum()) / area < half:
         return {"ground": t["water"]}
     return {"ground": t["land"]}
 

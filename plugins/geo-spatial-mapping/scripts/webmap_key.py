@@ -152,6 +152,14 @@ def _large(b: dict) -> str:
             + (f'<span>{esc(cut_label(ends[-1]))}</span>' if len(ends) > 1 else "") + "</span></li>")
 
 
+CLUSTERED = "A circle with a number is a group of nearby points"
+
+
+def clustered_note(b: dict, mix: str) -> str:
+    """A key block's note with what a numbered circle is."""
+    return (f"{b['note']} " if b.get("note") else "") + CLUSTERED + "; zoom in or click it to see them." + mix
+
+
 def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str:
     """The keys of the data layers, small, in the map's corner on a phone while the sheet is at its peek and the Legend tab hidden under it:
     every layer's block with all its rows, two layers of the same classes and colours as one block under both names. Which blocks and how many
@@ -204,6 +212,8 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
         ids = "" if any(x.get("title") for x in bs) and not one else f' data-mk-layer="{esc(str(b.get("layer") or ""))}"'
         heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(cut_label(str(x["title"]), TITLE_CHARS))}{count(x)}</p>' for x in bs if x.get("title")) if not ids else ""
         size = "".join(f'<p class="gm-mk-s">{esc(str(x["note"]))}</p>' for x in bs if cg.is_size_note(x.get("note")))
+        if any(CLUSTERED in str(x.get("note") or "") for x in bs):
+            size += '<p class="gm-mk-s">A number counts nearby points</p>'
         parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul>{size}</div>')
     return (f'<div class="gm-minikey" aria-hidden="true" data-rows="{PHONE_ROWS}" data-classes="{PHONE_CLASSES}" data-all="{PHONE_ROWS_ALL}">'
             + "".join(parts) + "</div>\n")

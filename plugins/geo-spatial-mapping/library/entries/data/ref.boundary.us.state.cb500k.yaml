@@ -1,0 +1,106 @@
+id: ref.boundary.us.state.cb500k
+type: boundary
+rev: 1
+status: active
+title: US states, 1:500,000 (Census cartographic boundary)
+summary: 'State and territory polygons simplified to 1:500,000: the outline that lies on the 1:500,000 counties, for a one-state map or a data step that keeps what is inside a state.'
+tags:
+  geography:
+  - us
+  level:
+  - state
+  domain:
+  - general
+  - demographics
+  - telecom
+  use_for:
+  - choropleth
+  - market-rollup
+  - join-key
+  - context-basemap
+  avoid_for:
+  - parcel-level
+  - engineering-grade
+  - legal-boundary
+  - site-precision
+  scale:
+  - state
+  - metro
+  - regional
+  detail:
+  - simplified
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T1
+  - T2
+  license_class:
+  - public-domain
+  quality:
+  - authoritative
+use_when:
+- One state drawn at sheet size, where the 1:5,000,000 coast or river border is coarse.
+- A data step that cuts layers to a state whose counties come from the 1:500,000 file, so both edges agree.
+avoid_when:
+- The map is national or regional; the bundled 1:20,000,000 and 1:5,000,000 states need no download.
+- The map needs exact legal boundaries or site-level precision; these outlines are simplified and clipped to the coast.
+pairs_with:
+- ref.boundary.us.county.cb500k
+distinct_from:
+- id: ref.boundary.us.state.cb5m
+  why: the same states at 1:5,000,000, bundled
+- id: ref.boundary.us.state.cb20m
+  why: the same states at 1:20,000,000, bundled, for national maps
+join:
+  key: GEOID
+  type: string
+  width: 2
+  note: Keep leading zeros. STUSPS holds the postal code. Holds the 50 states, DC and five territories (60, 66, 69, 72, 78).
+  pattern: ^\d{2}$
+crs: EPSG:4269
+delivery:
+  mode: fetch
+  format: Shapefile (zip)
+  size_mb: 3.1
+  features: 56
+  columns:
+  - STATEFP
+  - STATENS
+  - GEOIDFQ
+  - GEOID
+  - STUSPS
+  - NAME
+  - LSAD
+  - ALAND
+  - AWATER
+source:
+  publisher: US Census Bureau
+  product: 2025 Cartographic Boundary File, States, 1:500,000
+  url: https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_state_500k.zip
+  file_sha256: 9cbfe171dad1555e11770c981d8f4db9e687a65c86f5bdae684eeb487e2e9b80
+url_verified_on: '2026-12-29'
+vintage:
+  current: '2025'
+  cadence: annual
+license:
+  class: public-domain
+  redistribute_ok: true
+  commercial_ok: true
+  bulk_ok: true
+  attribution_text: 'Source: U.S. Census Bureau, Cartographic Boundary Files.'
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2026-12-29'
+  verify_by: '2027-12-29'
+  check:
+    kind: feature_count_and_hash
+    features: 56
+    against: the source archive's SHA-256 above
+  changelog:
+  - rev: 1
+    date: '2026-12-29'
+    note: Verified 2025 archive (56 features, SHA-256 recorded). Fetched on demand; not bundled.

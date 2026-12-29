@@ -116,7 +116,17 @@ def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
                 return drawn if drawn is not None and same_ground(drawn, g) else g
         except Exception:  # noqa: BLE001 - the data layers stand in
             pass
+    if reg is not None and not cfg["area"] and cfg["mask"] == "auto" and _patches_of_a_state(plan):
+        return gk.on_sheet(reg.geometry, plan.crs)
     return _drawn_area(plan, cfg, unit_per_mm)
+
+
+def _patches_of_a_state(plan) -> bool:
+    """Whether the map shows classed areas that lie here and there in one state or province: nothing drawn has the state's shape, so its own outline
+    has to say which of the units in the frame the map is about."""
+    from display import country_names
+    return country_names.of_states(getattr(plan, "region", None)) and any(
+        l.role == "polygons" and l.kind == "polygon" and l.cls is not None and not getattr(l, "legend_only", False) for l in plan.layers)
 
 
 def same_ground(a, b) -> bool:

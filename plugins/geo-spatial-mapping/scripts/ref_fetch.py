@@ -248,6 +248,18 @@ def unmojibake(v):
     return v
 
 
+def coarse_note(url: str) -> list[str]:
+    """What the entry's own address asks the server to leave out of its outlines (maxAllowableOffset, in degrees), said with the file."""
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(str(url)).query))
+    try:
+        deg = float(q.get("maxAllowableOffset") or 0)
+    except ValueError:
+        return []
+    if not deg or str(q.get("outSR", "")) not in ("4326", "4269"):
+        return []
+    return [f"the server simplified these outlines by up to {gk.KM_PER_DEG_LON * deg:.1g} km: a backdrop, not for areas, overlays or a close map"]
+
+
 def fix_mojibake(df) -> list[str]:
     """Repair mis-decoded text in every text column of a table, in place; the names of the columns changed."""
     changed = []
@@ -1425,7 +1437,7 @@ def fetch(entry: dict, variant: str | None = None, refresh: bool = False, opener
             notes.append("the CSV has no coordinate columns; cached as a table without geometry (for joins), not as a layer")
         except geo_io.GeoIOError as ex:
             raise FetchError(f"{entry['id']}: the download could not be read as {suffix[1:]}: {ex}", gc.EXIT_LINT)
-        notes += derive_columns(gdf, d.get("derive"))
+        notes += derive_columns(gdf, d.get("derive")) + coarse_note(url)
         fixed = fix_mojibake(gdf)
         if fixed:
             notes.append(f"text read twice as Latin-1 (mojibake such as 'MÃ©xico') repaired to UTF-8 in {', '.join(fixed)}")

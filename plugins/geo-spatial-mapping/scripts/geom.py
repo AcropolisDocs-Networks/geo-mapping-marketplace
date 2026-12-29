@@ -1615,6 +1615,42 @@ def cut_ends(layer):
     return ends[far]
 
 
+def spots(areas) -> tuple:
+    """(points in a layer's areas, what each stands for): points spread evenly over the layer, in no row or column, or a point in each part, by its area, where the parts are too thin or
+    too few for them. What most of a layer lies on is a question for a few thousand points, not for the overlay of every edge."""
+    import numpy as np
+    import shapely
+    geoms = np.asarray(areas, dtype=object)
+    x0, y0, x1, y1 = shapely.total_bounds(geoms)
+    n = int(_limit("overlay_spots_across"))
+    k = np.arange(1, n * n + 1)
+    pts = shapely.points(x0 + (x1 - x0) * (k * 0.7548776662466927 % 1), y0 + (y1 - y0) * (k * 0.5698402909980532 % 1))      # the plane's golden ratio: a grid fell in step with a survey's square lots
+    pts = pts[held_by(pts, geoms)]
+    if len(pts) >= n:
+        return pts, np.ones(len(pts))
+    parts = shapely.get_parts(geoms)
+    return shapely.point_on_surface(parts), shapely.area(parts)
+
+
+def held_by(pts, areas):
+    """Which of the points lie in any of the areas."""
+    import numpy as np
+    import shapely
+    out = np.zeros(len(pts), dtype=bool)
+    out[np.unique(shapely.STRtree(shapely.get_parts(np.asarray(areas, dtype=object))).query(pts, predicate="intersects")[0])] = True
+    return out
+
+
+def _crossing(areas) -> int:
+    """How many of an array's areas cross themselves. One in very many parts is looked at part by part: two parts that touch are drawn right, and
+    the test of every part against every other took minutes."""
+    import numpy as np
+    import shapely
+    many = shapely.get_num_geometries(areas) > _limit("overlay_parts_max")
+    parts, at = shapely.get_parts(areas[many], return_index=True)
+    return int((~shapely.is_valid(areas[~many])).sum()) + len(np.unique(at[~shapely.is_valid(parts)]))
+
+
 def faults(layer, width: float) -> dict:
     """What a projected layer must not hold when it is drawn on a sheet `width` across, each with how many of its features do: `nan`, a vertex that is no
     number; `invalid`, an area that crosses itself; `long`, an edge over half the sheet long that goes the wrong way round the world: its middle is far off
@@ -1624,7 +1660,7 @@ def faults(layer, width: float) -> dict:
     s, arr = _shapes(layer)
     arr = arr[~shapely.is_missing(arr)]
     xy, at = shapely.get_coordinates(arr, return_index=True)
-    out = {"nan": len(np.unique(at[~np.isfinite(xy).all(axis=1)])), "invalid": int((~shapely.is_valid(arr[shapely.get_dimensions(arr) == 2])).sum())}
+    out = {"nan": len(np.unique(at[~np.isfinite(xy).all(axis=1)])), "invalid": _crossing(arr[shapely.get_dimensions(arr) == 2])}
     if s.crs is None or is_degrees(s.crs):
         return {k: v for k, v in out.items() if v}
     arr = np.delete(arr, np.unique(at[~np.isfinite(xy).all(axis=1)]))
@@ -1774,8 +1810,9 @@ def thin(shapes, tol: float, speck: float) -> tuple:
     keep = (size >= speck) | (shapely.get_dimensions(parts) == 0)
     order = np.lexsort((-size, at))
     keep[order[np.concatenate([[True], np.diff(at[order]) > 0])]] = True          # the largest part of each feature stays
-    got = shapely.simplify(parts[keep], tol, preserve_topology=True)
-    got = np.where(shapely.is_empty(got), parts[keep], got)
+    whole = _without_pinholes(parts[keep], speck)
+    got = shapely.simplify(whole, tol, preserve_topology=True)
+    got = np.where(shapely.is_empty(got), whole, got)
     new = arr.copy()
     at = at[keep]
     for i, group in zip(np.unique(at), np.split(got, np.flatnonzero(np.diff(at)) + 1), strict=True):
@@ -1783,6 +1820,19 @@ def thin(shapes, tol: float, speck: float) -> tuple:
     for i in np.flatnonzero(~shapely.is_valid(new)):               # two neighbours that now touch or overlap are one
         new[i] = of_dim(shapely.union_all(valid(shapely.get_parts(new[i]))), int(shapely.get_dimensions(new[i])))
     return new, int((~keep).sum())
+
+
+def _without_pinholes(parts, speck: float):
+    """Areas without the holes too small to be seen: a cleared county with 36,000 holes of one cell each is 36,000 edges to keep apart for nothing."""
+    import numpy as np
+    import shapely
+    out = parts.copy()
+    for i in np.flatnonzero(shapely.get_num_interior_rings(parts) > 0):
+        holes = shapely.get_rings(parts[i])[1:]
+        seen = np.sqrt(shapely.area(shapely.polygons(holes))) >= speck
+        if not seen.all():
+            out[i] = shapely.polygons(shapely.get_exterior_ring(parts[i]), holes[seen])
+    return out
 
 
 def for_pen(shape, pen: float):

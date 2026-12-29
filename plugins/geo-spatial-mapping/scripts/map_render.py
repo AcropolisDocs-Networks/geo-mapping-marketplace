@@ -44,7 +44,7 @@ from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import label_ground  # noqa: E402
 from display import names as dn  # noqa: E402
-from display import empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
+from display import country_names as countries_named, empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
 from label_engine import Rect  # noqa: E402
 
 SIMPLIFY_MM = 0.04
@@ -2780,14 +2780,13 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
     if dv_cfg.get("on"):
         import detail_inset as dvi
         try:
-            dv = dvi.for_map(plan, dv_cfg, legend_w=(rep.get("legend_size_mm") or [None])[0])
+            dv = dv_drawn = dvi.for_map(plan, {**dv_cfg, **({"_placed_w_mm": placed["detail"]["rect"].w} if "detail" in placed else {})}, legend_w=(rep.get("legend_size_mm") or [None])[0])
             fg_cfg["items"] = list(fg_cfg.get("items") or []) + [dv["figure"]]
-            dv_drawn = dv                                    # 5.5.0: its window is outlined once the inset has a place
             if "detail" in placed:                           # 5.29.0: it has its place among the elements, off the data
                 r_ = placed["detail"]["rect"]
                 dv["figure"]["rect_mm"] = [r_.x0 - map_rect.x0, r_.y0 - map_rect.y0, r_.w, r_.h]
-                if r_.w < 0.995 * dv["figure"]["w_mm"]:
-                    rep.setdefault("notes", []).append(f"detail inset set at {r_.w / dv['figure']['w_mm']:.0%} of its size, where it keeps off the data")
+                if r_.w < 0.995 * dvi.size(dv_cfg, dv["window"], (rep.get("legend_size_mm") or [None])[0])[0]:
+                    rep.setdefault("notes", []).append(f"detail inset drawn {r_.w:.0f} mm wide, where it keeps off the data")
             xs_, ys_ = frame.to_mm(np.array([dv["window"][0], dv["window"][2]]), np.array([dv["window"][1], dv["window"][3]]))
             closer = float(dv["figure"].get("rect_mm", [0, 0, dv["figure"]["w_mm"]])[2]) / max(abs(float(xs_[1] - xs_[0])), 1e-6)
             if dvi.adds_little(closer, plan.spec) and plan.look != "classic":
@@ -4926,12 +4925,13 @@ def country_label_candidates(plan, frame, window, cfg: dict, foot=None, about=No
     own_ = [str(c).upper() for c in (getattr(getattr(plan, "region", None), "countries", None) or [])]
     own_one = set(own_) if len(own_) == 1 else set()
     about_sheet = gk.on_sheet(about.shape, plan.crs) if about is not None else None
+    around = own_one if getattr(plan, "look", "") != "classic" and countries_named.of_states(getattr(plan, "region", None)) else set()      # one state is named, not its country
 
     def iso_of(k: int) -> str:
         return str(g[cols["ISO_A2_EH"]].iloc[k]).upper() if "ISO_A2_EH" in cols else ""
     for i in np.where(keep)[0]:
         gi = geoms[i]
-        if gi is None or gi.is_empty:
+        if gi is None or gi.is_empty or iso_of(i) in around:
             continue
         inside = _valid_op(lambda a, b: a.intersection(b), gi, fb)
         if inside is None or inside.is_empty:
@@ -4967,7 +4967,7 @@ def country_label_candidates(plan, frame, window, cfg: dict, foot=None, about=No
         b = inside.bounds
         out.append(le.Candidate(mp.upper_name(name), "area", float(pt.x), float(pt.y), 6e5 + share * 1e5 + (2e5 if mine else 0.0), avail_w=b[2] - b[0],
                                 weight=600, style={"tier": "country", "mine": mine}, **({"shape": main_part(inside), "on_shape": True} if modern_ else {})))
-    return out if len(out) >= 2 else []
+    return out if len(out) >= 2 or out and around else []
 
 
 def _mostly_in(shape, area) -> bool:
@@ -6106,8 +6106,8 @@ def data_polygons_on_sheet(plan: mp.Plan, frame: lo.Frame):
         parts += [geoms[i] for i in np.where(keep)[0] if geoms[i] is not None]
     if not parts:
         return None
-    if len(parts) > LARGE_LAYER:
-        return footprint_grid(np.asarray(parts, dtype=object), frame)
+    if len(parts) > LARGE_LAYER or shapely.get_num_geometries(np.asarray(parts, dtype=object)).sum() > LARGE_LAYER:
+        return footprint_grid(shapely.get_parts(np.asarray(parts, dtype=object)), frame)
     try:
         u = shapely.unary_union(parts)
         return u if not u.is_empty else None
@@ -6809,7 +6809,7 @@ def near_names(plan, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: 
             nm = mp.country_name(str(near.iloc[i][iso_col]), cfg_n)
             spots = [(round(float(g.x), 2), round(float(g.y), 2)) for g in to_sheet([shapely.point_on_surface(part), *locator.wide_places(part)], fr, True)[0] if g is not None]
             if spots and nm:
-                rows.append({"name": nm, "x": spots[0][0], "y": spots[0][1], "spots": spots[1:], "home": bool(shapely.intersects_xy(seen[i], *mid))})
+                rows.append({"name": nm, "x": spots[0][0], "y": spots[0][1], "spots": spots[1:], "home": bool(shapely.intersects_xy(seen[i], *mid)), "whole": locator.is_mapped_whole(seen[i], mbox, mid)})
         if len(rows) == 1:
             out["state_name"] = rows[0]["name"]              # alone it is set by the edge, and on its own ground: FRANCE stood on England
             own_ = to_sheet([seen[big[0]]], fr, True)[0][0]
@@ -6822,7 +6822,7 @@ def near_names(plan, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: 
     out["cities"] = got["cities"]
     if got.get("mapped_city"):
         out["mapped_city"] = got["mapped_city"]
-    return out
+    return locator.with_the_country(out)
 
 
 LOCATOR_RELIEF = {"shaded": "ref.terrain.world.relief.ne50-shaded", "hypsometric": "ref.terrain.world.relief.ne50-hypsometric"}
@@ -6982,7 +6982,7 @@ def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr,
             # the largest town of the frame is not always one the map is about: the locator of the Nordic stations was marked "St. Petersburg"
             about = dn.subject(plan, mp._wgs84_extent(plan)) if plan is not None and getattr(plan, "look", "classic") != "classic" else None
             at = gk.degrees(inside.loc[inside.index == top_in.name]).geometry.iloc[0]
-            if about is None or about.holds(float(at.x), float(at.y)):
+            if not locator.wider_than_a_city(mbox, crs) and (about is None or about.holds(float(at.x), float(at.y))):
                 out["mapped_city"] = _as_the_ground_names_it(plan, top_in, crs)
         if "pop_max" in near.columns and len(near):
             near = near.sort_values("pop_max", ascending=False).head(LOCATOR_CITIES)
@@ -7699,7 +7699,7 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
         while True:
             wrapped_ = []
             for ln in lines_:
-                wrapped_ += tm.wrap(ln, left_w, npt_, 400)
+                wrapped_ += tm.wrap_no_orphan(ln, left_w, npt_, 400)
             need_ = len(wrapped_) * tm.line_height_mm(npt_)
             if need_ <= r.h + 0.2 or npt_ <= min_pt:
                 return wrapped_, need_, npt_

@@ -9,6 +9,7 @@ applied, so a small safety margin is added. Without fontTools the measure falls 
 from __future__ import annotations
 
 import functools
+import re
 import sys
 from pathlib import Path
 
@@ -249,6 +250,17 @@ def wrap(text: str, max_mm: float, size_pt: float, weight: int = 400) -> list[st
     return lines or [""]
 
 
+def wrap_no_orphan(text: str, max_mm: float, size_pt: float, weight: int = 400) -> list[str]:
+    """`wrap`, with a last line of a word or two given company from the line above it, while both fit ("also for the / land." read as a leftover)."""
+    lines = wrap(text, max_mm, size_pt, weight)
+    if len(lines) < 2:
+        return lines
+    above, last = words(lines[-2]), words(lines[-1])
+    while len(last) < 3 and len(above) > 4 and width_mm(" ".join([above[-1], *last]), size_pt, weight) <= max_mm:
+        last.insert(0, above.pop())
+    return [*lines[:-2], " ".join(above), " ".join(last)]
+
+
 LEANS_ON = frozenset("a an the of in on at to for from by and or with over under near per de la le du des di del der den das die y et und".split())
 
 
@@ -287,3 +299,36 @@ def fit(text: str, max_mm: float, size_pt: float, weight: int = 400, ellipsis: s
         else:
             hi = mid - 1
     return text[:lo].rstrip() + ellipsis
+
+
+def _drawn_at(attrs: str) -> float:
+    """The scale of a drawing set inside another: its width there against the width of its own view box."""
+    w, vb = re.search(r'\bwidth="([\d.]+)', attrs), re.search(r'viewBox="[-\d.]+[ ,]+[-\d.]+[ ,]+([\d.]+)', attrs)
+    return float(w.group(1)) / float(vb.group(1)) if w and vb and float(vb.group(1)) else 1.0
+
+
+def sizes_in(svg_text: str, unit: float) -> dict:
+    """Every <text> size of a drawing in points at its printed size (halo copies skipped); `unit`: millimetres in one of its units."""
+    import statistics
+    sizes, inner = [], []                                      # inner: how much each drawing inside the drawing (a figure, a detail) is made smaller
+    for m in re.finditer(r"<text\b([^>]*)>|<svg\b([^>]*)>|</svg>", svg_text):
+        if m.group(1) is None:
+            if m.group(2) is None:
+                inner[-1:] = []
+            else:
+                inner.append((inner[-1] if inner else 1.0) * (_drawn_at(m.group(2)) if inner else 1.0))
+            continue
+        attrs = m.group(1)
+        if re.search(r'\bstroke="(?!none)', attrs) and "data-name" not in attrs and 'class="gm-t"' in attrs and "fill=" in attrs:
+            st = re.search(r'stroke="([^"]+)"', attrs)
+            fl = re.search(r'fill="([^"]+)"', attrs)
+            if st and fl and st.group(1) == fl.group(1):          # the halo copy drawn under the text
+                continue
+        fsz = re.search(r'font-size[=:]\s*"?([\d.]+)', attrs)
+        if fsz:
+            sizes.append(float(fsz.group(1)) * unit * 72 / 25.4 * (inner[-1] if inner else 1.0))
+    if not sizes:
+        return {"items": 0}
+    sizes.sort()
+    return {"items": len(sizes), "min_pt": round(sizes[0], 1), "p10_pt": round(sizes[max(0, len(sizes) // 10 - 1)], 1), "median_pt": round(statistics.median(sizes), 1),
+            "below_6pt": sum(1 for s in sizes if round(s, 1) < 6.0), "below_7pt": sum(1 for s in sizes if round(s, 1) < 7.0)}

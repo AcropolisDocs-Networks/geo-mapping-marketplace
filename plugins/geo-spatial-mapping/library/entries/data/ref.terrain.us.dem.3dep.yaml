@@ -1,6 +1,6 @@
 id: ref.terrain.us.dem.3dep
 type: terrain
-rev: 2
+rev: 3
 status: active
 title: USGS 3DEP bare-earth elevation (ImageServer)
 summary: 'The US national elevation model as a dynamic image service: 10 m (1/3 arc-second) over most of the lower 48, 1 m where lidar exists, 5 m in Alaska; public domain. One exportImage request gives a float32 GeoTIFF in metres for any window up to 4096 pixels a side.'
@@ -45,7 +45,7 @@ source:
   url: https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer
 url_verified_on: '2026-11-04'
 vintage:
-  current: 'all 3DEP DEM data published as of October 26, 2026 (the service description states its date)'
+  current: 'all 3DEP DEM data published as of December 21, 2026 (the service description states its date)'
   cadence: irregular
 license:
   class: public-domain
@@ -69,3 +69,6 @@ maintenance:
   - rev: 2
     date: '2026-12-25'
     note: 'What the source can give, as fields the source sheet and the build read (capability): the lower 48, Alaska, Hawaii, Puerto Rico and the Virgin Islands, reaching a little over the borders.'
+  - rev: 3
+    date: '2026-12-29'
+    note: 'The date in the service description moved on to December 21, 2026.'

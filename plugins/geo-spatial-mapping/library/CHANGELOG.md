@@ -2,6 +2,13 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-29
+
+- `ref.boundary.us.protected.usfs-forests` rev 2: Ten times finer outlines (0.001 degree, 5.0 MB, 112 forests, read on 2026-12-29), and the columns as the service names them.
+- `ref.boundary.us.state.cb500k` rev 1: Verified 2025 archive (56 features, SHA-256 recorded). Fetched on demand; not bundled.
+- `ref.context.us.landcover.nlcd` rev 3: The layer that is clear outside the United States, and the coverage service for the class codes.
+- `ref.terrain.us.dem.3dep` rev 3: The date in the service description moved on to December 21, 2026.
+
 ## 2026-12-28
 
 - `ref.context.world.hazard.ndh-hotspots` rev 2: Active (5.32.0): the drought and the multi-hazard zips were downloaded with a real token on 2026-12-28. Corrected: the multi-hazard collection is CIESIN_CHRR_NDH_MULTI_HFD (the name given before does not exist and its concept id was the flood grid), the files are ASCII grids, and the multi-hazard grid holds keys into a table.

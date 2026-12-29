@@ -242,7 +242,7 @@ def admin_unit_name(row, cfg: dict, col: str = "name") -> str:
 _COUNTRY_LOCAL: dict | None = None
 
 
-COMMON_COUNTRIES = {"GB": "United Kingdom", "KR": "South Korea", "KP": "North Korea", "CD": "DR Congo", "RU": "Russia", "SY": "Syria", "LA": "Laos", "VN": "Vietnam", "BN": "Brunei"}
+COMMON_COUNTRIES = {"GB": "United Kingdom", "KR": "South Korea", "KP": "North Korea", "CD": "DR Congo", "RU": "Russia", "SY": "Syria", "LA": "Laos", "VN": "Vietnam", "BN": "Brunei", "XK": "Kosovo"}
 
 
 def common_country(iso, name: str) -> str:
@@ -2212,7 +2212,7 @@ def aggregate_layer(layer: dict, gdf, measure_crs: str | None) -> tuple[object, 
         res = int(prov.get("resolution", 0))
         edge_km = hb.EDGE_KM[res]
         title = f"{what} per hex (about {_fmt_km(2 * edge_km)} across)"
-        note = f"H3 resolution {res}; hex edge about {_fmt_km(edge_km)}"
+        note = lg.blank_cell(spec, agg)
         info = {"shape": "hexagon", "resolution": res, "edge_km": edge_km, "cells": int(len(cells)), "value_field": vf, "agg": agg, "value": val,
                 "title": title, "note": note, "equivalent": geo_ops.equivalent("hexbin", spec, prov)["geopandas"]}
         step = f"{len(gdf)} feature(s) counted into {len(cells)} H3 hexagon(s) at resolution {res} (edge about {_fmt_km(edge_km)}); the map classes `{vf}` per cell"
@@ -2220,23 +2220,23 @@ def aggregate_layer(layer: dict, gdf, measure_crs: str | None) -> tuple[object, 
         size_m = float(prov.get("size_m") or 0)
         side = _fmt_km(size_m / 1000.0)
         title = f"{what} per {side} cell"
-        note = None
-        info = {"shape": "square", "size_m": size_m, "cells": int(len(cells)), "value_field": vf, "agg": agg, "value": val, "title": title, "note": None,
+        note = lg.blank_cell(spec, agg)
+        info = {"shape": "square", "size_m": size_m, "cells": int(len(cells)), "value_field": vf, "agg": agg, "value": val, "title": title, "note": note,
                 "equivalent": geo_ops.equivalent("grid", spec, prov)["geopandas"]}
         step = f"{len(gdf)} feature(s) counted into {len(cells)} square cell(s) of {side} laid in {prov.get('measure_crs')}; the map classes `{vf}` per cell"
     info.update({"op": spec, "provenance": prov, "notes": list(notes), "findings": list(findings), "step": step})
     return cells, info
 
 
-def _agg_spec(ly: dict, info: dict) -> dict:
+def _agg_spec(ly: dict, info: dict, cells=None, look: str | None = None) -> dict:
     """The layer spec as the planner, the legend and the lints read an aggregated layer: the cells' value field, a sequential classification of
     round-number classes unless the spec says otherwise, and a legend title that names the cell size (the spec's own title wins)."""
-    cls = {"method": "pretty", "classes": 5, **(ly.get("classification") or {})}
-    legend = dict(ly.get("legend") or {})
-    legend.setdefault("title", info["title"])
-    if info.get("note") and not legend.get("note"):
-        legend["note"] = info["note"]
-    return {**ly, "value_field": info["value_field"], "classification": cls, "legend": legend}
+    import classify
+    if look == "classic":                                      # the classic look keeps its own even classes and note
+        cells, info["note"] = None, f"H3 resolution {info['resolution']}; hex edge about {_fmt_km(info['edge_km'])}" if info.get("resolution") is not None else None
+    own = ly.get("legend") or {}
+    legend = {"title": info["title"], **own, **({"note": own.get("note") or info["note"]} if info.get("note") else {})}
+    return {**ly, "value_field": info["value_field"], "classification": classify.of_an_aggregate(ly.get("classification") or {}, info, cells), "legend": legend}
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
@@ -2504,7 +2504,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             if role == "heat":
                 pre_notes.append(f"layer '{lid}': heat maps are drawn as hex density (H3 cells at automatic resolution, one count per cell), not as a kernel density surface; role hexbin with a `hexbin:` block sets the resolution")
             role = "grid" if role == "grid" else "hexbin"
-            layer_spec = _agg_spec(ly, agg_info)
+            layer_spec = _agg_spec(ly, agg_info, gdf, look)
             pre_notes += [f"layer '{lid}': {n}" for n in agg_info["notes"]]
             post["findings"] += agg_info["findings"]
         gdf, unpacked = unpack_collections(gdf)

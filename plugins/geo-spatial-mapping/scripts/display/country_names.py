@@ -20,6 +20,12 @@ OWN_POINTS = int(limits.get("country_own_points_min"))   # a country with so man
 DEEPER = limits.get("country_name_zooms_max")   # zoom levels past the opening at which a country's name has done its work
 
 
+def of_states(region) -> bool:
+    """Whether a region is one or more states or provinces, and no whole country."""
+    units = list(getattr(region, "admin1", None) or [])
+    return bool(units) and list(getattr(region, "members", None) or []) == units
+
+
 def _middle(shape) -> tuple:
     """(the point of the shape's largest part with the most room round it, that part's width in degrees)."""
     import shapely
@@ -86,6 +92,9 @@ def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
     here = shapely.box(*view)
     areas = _data_areas(plan)
     keys = {k for k, _x, _y in said}
+    # a map of one state or province is named by that unit: its country's name lay across the state's border, larger than the state's own
+    unit = getattr(plan, "region", None)
+    ours = {str(c).upper() for c in getattr(unit, "countries", None) or []} if of_states(unit) else set()
     pts = _data_points(plan)
     out = []
     for i, whole in enumerate(gk.valid(g.geometry.to_numpy())):
@@ -95,6 +104,8 @@ def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
         if shape.is_empty or shape.area < MIN_SHARE * here.area:
             continue
         code = iso.iloc[i] if iso is not None else ""
+        if code and code in ours:
+            continue
         if areas is not None:
             free = shapely.difference(shape, areas)
             if free.area < shape.area * (1 - mr.SUBJECT_FILLED_SHARE) and (shapely.intersection(whole, areas).area < mr.SUBJECT_FILLED_SHARE * whole.area
@@ -113,4 +124,4 @@ def for_page(plan, view, fit: float, cfg: dict, said: list, load) -> list[dict]:
         needs = math.log2(NAME_PX * len(name) / CROSS * 360.0 / (256.0 * max(wide, 1e-6)))
         out.append({"name": mp.upper_name(name), "x": float(p.x), "y": float(p.y), "share": float(shape.area / here.area), "seen": seen, "own": own,
                     "min_zoom": round(max(min(needs, float(fit) - 1.0) if own else needs, 0.0), 1), "max_zoom": round(max(float(fit) + DEEPER, needs + 2.0), 1)})
-    return out if sum(c["seen"] for c in out) >= 2 else []
+    return out if sum(c["seen"] for c in out) >= (1 if ours else 2) else []

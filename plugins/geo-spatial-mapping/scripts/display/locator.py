@@ -108,3 +108,25 @@ def country_spot(c: dict, pt: float, w: float, h: float, taken: list) -> tuple |
             if wide <= w - 2 * NAME_EDGE_MM and r.y0 >= NAME_EDGE_MM and r.y1 <= h - NAME_EDGE_MM and not any(r.hits(q) for q in taken):
                 return words, track, r
     return None
+
+
+def is_mapped_whole(shape, box, mid) -> bool:
+    """Whether the map in `box` (its middle `mid`) shows the whole of a country or state."""
+    import shapely
+    held = shapely.area(shapely.intersection(shape, shapely.box(*box)))
+    return bool(shapely.intersects_xy(shape, *mid)) and bool(held >= limits.get("locator_whole_share_min") * shapely.area(shape))
+
+
+def with_the_country(out: dict) -> dict:
+    """What a locator says, for a map of a whole country: the country's name beside the box that stands for it, and no town."""
+    import map_plan as mp
+    home = next((c for c in out["countries"] if c.get("whole")), None)
+    if home:
+        out.update(mapped_city=mp.upper_name(home["name"]), cities=[], countries=[c for c in out["countries"] if c is not home])
+    return out
+
+
+def wider_than_a_city(box, crs) -> bool:
+    """A map wider than a city and its surroundings is not a map of its largest town: "Phoenix", with no dot, stood beside the box of Arizona."""
+    import geom as gk
+    return not gk.is_degrees(crs) and max(box[2] - box[0], box[3] - box[1]) > limits.get("locator_city_map_km") * 1000.0

@@ -469,6 +469,15 @@ themes:
             listed buildings]
     entries: [public-service.world.wikidata, public-service.world.osm.overpass, gazetteer.world.place.geonames, gazetteer.world.place.overture]
     note: "Wikidata lists the UNESCO World Heritage properties (P1435 = Q9259) with their coordinates and inscription year; OpenStreetMap tags some of them (heritage=1). Count what each holds before choosing."
+  shops-services:
+    # "places" (the millions of rows of a places file) was read as heritage landmarks, and hotels, shops and cafes as nothing
+    says: "Shops, services, hotels, restaurants and other places people go"
+    on_land: true
+    words: [places, places of interest, points of interest, poi, pois, businesses, business listings, shops, shop, grocery stores, convenience stores, supermarkets, retail,
+            restaurants, restaurant, cafes, cafe, bars, bar, pubs, coffee shops, bakeries, hotels, hotel, guest houses, lodging, attractions, amenities]
+    entries: [gazetteer.world.place.overture, gazetteer.world.place.foursquare-os, public-service.world.osm.overpass, infrastructure.world.osm.geofabrik]
+    osm_tags: ["shop=supermarket", "amenity=restaurant", "amenity=cafe", "amenity=bar", "amenity=pub", "tourism=hotel", "tourism=guest_house"]
+    note: "Overture places holds over 70 million rows: ask what the window needs before it is read (window_read.py plan), and keep the kinds the map is about (--where \"category = 'hotel'\"). Millions of points are counted in hexagons, never drawn one by one."
   huts-shelters:
     # 5.21.5 (run day 7 TODO, item 21): "mountain huts" found the place names (the word "mountain") and the data plan offered peak tags
     says: "Mountain huts, alpine huts and shelters"

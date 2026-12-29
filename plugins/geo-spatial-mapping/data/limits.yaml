@@ -29,6 +29,16 @@ limits_version: 1
 media: [print, slide, social, web, video]
 
 limits:
+  one_class_share_max:
+    says: The most of a count's cells one class may hold before the classes grow by a ratio instead of equal steps.
+    unit: share
+    side: max
+    value: 0.6
+  points_drawn_max:
+    says: The most points a map draws one by one; more are counted in hexagons.
+    unit: count
+    side: max
+    by_medium: {print: 100000, slide: 100000, social: 100000, web: 500000, video: 100000}
   # ---------------------------------------------------------------------------------------------------------------- text size
   text_min_pt:
     says: The smallest text on the sheet, at the size it is printed or shown.
@@ -1701,6 +1711,12 @@ limits:
     side: min
     value: 0.6
 
+  progress_every_seconds:
+    says: How often a step that is still at work says how long it has taken and what it is doing.
+    unit: seconds
+    side: max
+    value: 60
+
   slow_after_cpu_max:
     says: The processor time after which a step that ended says that it was slow and what made it heavy.
     unit: seconds
@@ -2448,6 +2464,135 @@ limits:
     value: 8
     read_by: [map_render.HOODS_GIVE_WAY]
 
+  page_areas_keep_towns_deg:
+    says: The width of a page's opening view from which its largest towns keep their names among areas that carry their own.
+    unit: deg
+    side: min
+    value: 2
+    read_by: [display.names.KEEP_TOWNS_DEG]
+
+  page_given_same_place_deg:
+    says: How near a name the person gave lies to the gazetteer's place of that name when the two are one place.
+    unit: deg
+    side: max
+    value: 0.15
+    read_by: [page_names.SAME_PLACE_DEG]
+
+  page_given_same_place_share:
+    says: The same on a wide page, as a share of the width of its opening view.
+    unit: share
+    side: max
+    value: 0.03
+    read_by: [page_names.SAME_PLACE_SHARE]
+
+  small_cell_mm:
+    says: The width of a grid's cell on the sheet under which its colour is read as a dot's is.
+    unit: mm
+    side: max
+    value: 2.5
+
+  overlay_parts_max:
+    says: The most parts of one area that are tested against each other; one in more parts is looked at part by part.
+    unit: count
+    side: max
+    value: 2000
+
+  overlay_spots_across:
+    says: How many points across a layer are looked at to say what most of it lies on.
+    unit: count
+    side: min
+    value: 80
+
+  sampled_share_slack:
+    says: The part of a share's limit that a sample of points has to reach before the share is measured exactly.
+    unit: share
+    side: min
+    value: 0.7
+
+  line_beside_areas_share:
+    says: The part of its usual width a line layer without values has on a map whose areas carry the values.
+    unit: share
+    side: max
+    value: 0.6
+
+  small_patch_mm:
+    says: The width on the sheet of the middling part of an area layer (its area over half its edge) under which its parts are small patches.
+    unit: mm
+    side: max
+    value: 1.0
+
+  small_patch_share_max:
+    says: The most of the frame that patches may fill and still lie on open land.
+    unit: share
+    side: max
+    value: 0.5
+
+  small_cell_light_from:
+    says: The lightness of the lowest class of small cells.
+    unit: share
+    side: max
+    value: 0.86
+
+  small_cell_light_to:
+    says: The lightness of the highest class of small cells.
+    unit: share
+    side: min
+    value: 0.3
+
+  neighbour_delta_e_min:
+    says: Two areas side by side, of two categories, under the worst colour-vision type.
+    unit: delta_e
+    side: min
+    value: 25
+
+  seated_classes_max:
+    says: The categories of a layer whose colours are handed out by which areas meet.
+    unit: count
+    side: max
+    value: 16
+
+  seated_areas_max:
+    says: The areas of such a layer; of more, which meet is not looked at.
+    unit: count
+    side: max
+    value: 20000
+
+  inner_areas_times:
+    says: How many times as many areas a layer of bounds has when it divides those of another layer.
+    unit: times
+    side: min
+    value: 3
+
+  outer_edge_mm:
+    says: The edge of areas that another layer divides.
+    unit: mm
+    side: min
+    value: 0.4
+
+  outer_edge_times:
+    says: That edge against the bounds inside it.
+    unit: times
+    side: min
+    value: 3
+
+  portrait_sheet_below:
+    says: A place narrower than this (its width over its height, on the ground) goes on the portrait form of the sheet.
+    unit: ratio
+    side: max
+    value: 0.95
+
+  locator_whole_share_min:
+    says: The part of a country's shape inside the map from which a locator takes the map as one of the whole country.
+    unit: share
+    side: min
+    value: 0.9
+
+  locator_city_map_km:
+    says: The widest map whose locator names the largest town of its box as the place it is of.
+    unit: km
+    side: max
+    value: 300
+
   water_edge_line_mm:
     says: The line that draws a water's edge on the sheet.
     unit: mm
@@ -2466,7 +2611,7 @@ limits:
     says: What a share of covered data costs a detail inset's place, against the same share of its size.
     unit: times
     side: max
-    value: 8.0
+    value: 40.0
     read_by: [display.figure_place.DETAIL_COVER_COST]
 
   unit_kind_said_reach_max:

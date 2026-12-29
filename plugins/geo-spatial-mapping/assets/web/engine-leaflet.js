@@ -378,7 +378,7 @@
           counts[col] = (counts[col] || 0) + 1;
           if (counts[col] > bn) { bn = counts[col]; best = col; }
         });
-        var size = n < 100 ? 26 : n < 1000 ? 32 : n < 10000 ? 42 : 54;
+        var size = n < 100 ? 26 : n < 1000 ? 32 : n < 3000 ? 42 : n < 10000 ? 50 : n < 30000 ? 58 : 68;
         var txt = n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
         var box = document.createElement("div");
         box.className = "gm-mc";
@@ -769,24 +769,46 @@
         el.style.margin = "";
         return b;
       }
-      function consider(el, measureEl, ll, show, whole, pts) {
+      // an area's name that would lie on another name goes up, down or aside within its own area before it is left out: the small districts of a
+      // city had none, and could be told only by matching colours
+      function within(el, ll, b, shape) {
+        var free = function (q) { return q.left >= 0 && q.top >= 0 && q.right <= size.x && q.bottom <= size.y && !taken.some(function (t) { return overlaps(q, t); }); };
+        var w = b.right - b.left, h = b.bottom - b.top, m0 = el._gmM || [0, 0];
+        el.style.margin = "";
+        for (var r = 0; r < 4; r++) {
+          for (var k = 0; k < (r ? 8 : 1); k++) {
+            var dx = r * 0.4 * w * Math.round(Math.cos(k * Math.PI / 4)), dy = r * 1.2 * h * Math.round(Math.sin(k * Math.PI / 4));
+            var q = { left: b.left + dx, top: b.top + dy, right: b.right + dx, bottom: b.bottom + dy };
+            if (!free({ left: q.left - 2, top: q.top - 2, right: q.right + 2, bottom: q.bottom + 2 })) continue;
+            var on = map.containerPointToLatLng([(q.left + q.right) / 2, (q.top + q.bottom) / 2]);
+            if (r && !window.gmapFind.inside(shape, on.lng, on.lat)) continue;
+            if (r) el.style.margin = (m0[1] + dy).toFixed(0) + "px 0 0 " + (m0[0] + dx).toFixed(0) + "px";
+            return q;
+          }
+        }
+        return b;
+      }
+      function consider(el, measureEl, ll, show, whole, pts, shape) {
         if (!el) return;
         if (!show) { el.classList.add("gm-hidden"); return; }
         el.classList.remove("gm-hidden");
-        if (pts && !(boxes && boxes.get(el))) {
+        if ((pts || shape) && !(boxes && boxes.get(el))) {
           el.style.margin = "";
           var cs = getComputedStyle(el); el._gmM = [parseFloat(cs.marginLeft) || 0, parseFloat(cs.marginTop) || 0];     // Leaflet's own margin of a side label
         }
         var b = boxOf(measureEl || el, ll, view);
         if (b && pts) b = clearSide(el, ll, b, pts);
+        else if (b && shape) b = within(el, ll, b, shape);
         if (!b || b.right < 0 || b.left > size.x || b.bottom < 0 || b.top > size.y) return;
         // 5.25.12 (run 19, issue 56-14): a place name cut by the map's edge read as a stray fragment ('end' of Gila Bend on a phone); a
         // name is shown whole or not at all
         if (whole && (b.left < 0 || b.top < 0 || b.right > size.x || b.bottom > size.y)) { el.classList.add("gm-hidden"); return; }
         var pad = 2, box = { left: b.left - pad, top: b.top - pad, right: b.right + pad, bottom: b.bottom + pad };
         for (var i = 0; i < taken.length; i++) { if (overlaps(box, taken[i])) { el.classList.add("gm-hidden"); return; } }
+        box.el = el;
         taken.push(box);
       }
+      function hitOf(q) { return function (t) { return overlaps(q, t); }; }
       function aside(n, x, y) {
         n.text.style.margin = x || y ? y.toFixed(0) + "px 0 0 " + x.toFixed(0) + "px" : "";
         if (n.props.onr == null) return;                    // the ground is dark on one side of its dot only: the ink of the side the name stands on
@@ -803,7 +825,11 @@
             var e = lyr.getBounds(), across = map.latLngToContainerPoint(e.getSouthEast()).x - map.latLngToContainerPoint(e.getNorthWest()).x;
             el.classList.toggle("gm-flabel-lt", 0.7 * el.offsetWidth < across);
           }
-          consider(el, null, lyr.getLatLng ? lyr.getLatLng() : lyr.getBounds().getCenter(), z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null);
+          // measured from where the name itself stands: the middle of an area's box lies off it, farther with every zoom, and a name kept clear of
+          // that place was written over a town
+          var stands = lyr.getLatLng ? lyr.getLatLng() : (tt && tt.getLatLng && tt.getLatLng()) || lyr.getBounds().getCenter();
+          var g = lyr.feature && lyr.feature.geometry, area = g && g.type.indexOf("Polygon") >= 0 ? g : null;
+          consider(el, null, stands, z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null, area);
           // 5.25.15 (run 22, item 64): 'Loch' of Lochnagar at a phone's edge: a feature's name is shown whole or not at all, as a place's is
         });
       });
@@ -828,6 +854,20 @@
             if (on) { if (!own || on < own.on) own = { n: n, el: el, x: at[i], y: at[i + 1], q: q, on: on }; continue; }
             aside(n, at[i], at[i + 1]);
             taken.push(q); done = some = true;
+          }
+          if (!done && n.props.given && b) {          // a name the person asked for: where it covers the fewest of the data's own names, which wait for a closer view
+            var least = null;
+            for (i = 0; i < Math.min(at.length, 8); i += 2) {
+              q = { left: b.left + at[i] - 2, top: b.top + at[i + 1] - 2, right: b.right + at[i] + 2, bottom: b.bottom + at[i + 1] + 2 };
+              if (q.left < -2 || q.top < -2 || q.right > size.x + 2 || q.bottom > size.y + 2) continue;
+              var under = taken.filter(hitOf(q));
+              if (under.every(function (t) { return t.el; }) && (!least || under.length < least.under.length)) least = { x: at[i], y: at[i + 1], q: q, under: under };
+            }
+            if (least) {
+              least.under.forEach(function (t) { t.el.classList.add("gm-hidden"); taken.splice(taken.indexOf(t), 1); });
+              aside(n, least.x, least.y);
+              taken.push(least.q); done = some = true;
+            }
           }
           if (!done && n.props.must && own) {       // the city the page is about, and a capital, is named among its stations, where it covers the fewest
             aside(n, own.x, own.y);
@@ -870,14 +910,15 @@
           var b = boxes.get(f);
           if (!b) { b = G.box(f.geometry); boxes.set(f, b); }
           if (ll.lng < b[0] - deg || ll.lng > b[2] + deg || ll.lat < b[1] - deg || ll.lat > b[3] + deg) return;
-          if (d.kind === "polygon") { if (G.inside(f.geometry, ll.lng, ll.lat)) (bare(d) ? rims : areas).push({ def: d, p: f.properties || {}, f: f }); return; }
+          if (d.kind === "polygon") { if (G.inside(f.geometry, ll.lng, ll.lat)) (bare(d) ? rims : areas).push({ def: d, p: f.properties || {}, f: f, g: f.geometry }); return; }
           var o = d.kind === "point" ? styleFor(d, f) : null;
-          if (G.away(f.geometry, q.x, q.y, at) <= tol + (o && o.radius ? o.radius : 0)) marks.push({ def: d, p: f.properties || {}, f: f });
+          if (G.away(f.geometry, q.x, q.y, at) <= tol + (o && o.radius ? o.radius : 0)) marks.push({ def: d, p: f.properties || {}, f: f, g: f.geometry });
         });
       });
-      var first = top ? [{ def: top.def, p: top.f.properties || {}, f: top.f }] : [];
-      if (top && top.def.kind === "polygon") return bare(top.def) ? marks.concat(areas, first, rims) : marks.concat(first, areas, rims);
-      return first.concat(marks, areas, rims);
+      if (!top) return G.meant(marks, areas, rims);
+      var first = { def: top.def, p: top.f.properties || {}, f: top.f, g: top.f.geometry };       // the one on top under the pointer, before the others of its kind
+      (top.def.kind !== "polygon" ? marks : bare(top.def) ? rims : areas).unshift(first);
+      return G.meant(marks, areas, rims);
     }
     E.goTo = function (t) {
       if (t.bbox) map.fitBounds([[t.bbox[1], t.bbox[0]], [t.bbox[3], t.bbox[2]]], { maxZoom: t.maxZoom || 9, animate: !reduce });

@@ -298,9 +298,9 @@ entries:
   file: entries/data/ref.boundary.us.protected.usfs-forests.yaml
   type: boundary
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 694e88852ac4
-  entry_digest: bdb489f13ad9
+  entry_digest: 7bf8eae0227d
 - id: ref.boundary.us.puma.tiger2025
   file: entries/data/ref.boundary.us.puma.tiger2025.yaml
   type: boundary
@@ -350,6 +350,13 @@ entries:
   rev: 2
   tags_digest: 638a633ac8da
   entry_digest: 474f9baf0406
+- id: ref.boundary.us.state.cb500k
+  file: entries/data/ref.boundary.us.state.cb500k.yaml
+  type: boundary
+  status: active
+  rev: 1
+  tags_digest: 4cbda39f3ca7
+  entry_digest: 92208b6eb995
 - id: ref.boundary.us.state.cb5m
   file: entries/data/ref.boundary.us.state.cb5m.yaml
   type: boundary
@@ -578,9 +585,9 @@ entries:
   file: entries/data/ref.context.us.landcover.nlcd.yaml
   type: context
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 2841e87a69ab
-  entry_digest: e30e183609b7
+  entry_digest: bbd8da40077e
 - id: ref.context.us.water-area.tiger
   file: entries/data/ref.context.us.water-area.tiger.yaml
   type: context
@@ -2013,9 +2020,9 @@ entries:
   file: entries/data/ref.terrain.us.dem.3dep.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: e5c1c8f771f4
-  entry_digest: a7b80af93c81
+  entry_digest: f218463709a7
 - id: ref.terrain.us.dem.3dep-1m
   file: entries/data/ref.terrain.us.dem.3dep-1m.yaml
   type: terrain

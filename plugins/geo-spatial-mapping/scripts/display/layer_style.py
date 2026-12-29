@@ -90,7 +90,7 @@ def asked(plan, l) -> None:
         # role lines on a polygon layer (precinct boundaries) asks for the areas' edges, drawn and keyed as lines
         g = l.gdf.copy()
         g[g.geometry.name] = g.geometry.boundary
-        l.gdf, l.kind = g[~g.geometry.is_empty], "line"
+        l.gdf, l.kind, l.of_areas = g[~g.geometry.is_empty], "line", True
         l.notes.append(f"layer '{l.id}': role lines on polygons draws their boundaries as lines")
         mp._boundaries_in_region(plan, l)
     sym = l.symbol = dict(ly.get("symbol") or {})
@@ -273,7 +273,7 @@ def lines(plan, l) -> None:
     elif "width" in sym:
         l.stroke_w_mm = float(sym["width"]) * PT_MM
     else:
-        l.stroke_w_mm = limits.get("context_line_mm") if quiet else look["line_width_mm"] * float(plan.tpl.get("_line_scale", 1.0))
+        l.stroke_w_mm = limits.get("context_line_mm") if quiet else look["line_width_mm"] * float(plan.tpl.get("_line_scale", 1.0)) * _beside_areas(plan, l)
     sym["_width_mm"] = l.stroke_w_mm
     # opacity draws the layer as one see-through group (a crossing of two lines of one class does not darken); stroke_opacity is each stroke's
     if "opacity" in sym:
@@ -284,6 +284,15 @@ def lines(plan, l) -> None:
         l.casing = {"color": t[look["casing_color"]], "extra_mm": look["casing_extra_mm"], "opacity": look["casing_opacity"]}
     if l.legend_block is None and l.role != "context":
         mapkey.of_symbol(plan, l)
+
+
+def _beside_areas(plan, l) -> float:
+    """The part of its width a line layer keeps that says where something runs, on a map whose areas carry the values: power lines at full width lay
+    heavier than the slopes the page was about. Lines with values of their own, and lines the MapSpec makes the subject, keep all of it."""
+    if plan.look == "classic" or l.value_field or l.spec.get("highlight") or l.spec.get("emphasis") == "primary":
+        return 1.0
+    valued = any(x is not l and x.kind == "polygon" and x.role in mp.AREA_ROLES and x.value_field for x in plan.layers)
+    return limits.get("line_beside_areas_share") if valued else 1.0
 
 
 def auto_line_width(plan, l) -> tuple[float, str]:

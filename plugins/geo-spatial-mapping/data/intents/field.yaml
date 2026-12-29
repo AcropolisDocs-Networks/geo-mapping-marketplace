@@ -9,6 +9,7 @@ sets: {}
 needs: []
 needs_if:
   weather-climate: [temperature, precipitation, rainfall, snowfall, snow depth, wind, pressure, humidity, forecast, model, reanalysis, era5, rdps, gdps, hrrr, gfs, radar, air temperature]
+  elevation: [slope, slopes, elevation, terrain, suitability, suitable, aspect]
 needs_default: [weather-climate]
 enrich:
 - boundaries-admin

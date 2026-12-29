@@ -1313,24 +1313,8 @@ def _variant(svg_text: str, drop: set[str], drop_text: bool = False) -> str:
 
 def text_sizes(svg_text: str) -> dict:
     """M-05 from the SVG: every <text> size in points at the sheet's printed size (halo copies skipped)."""
-    f = svg_facts(svg_text)
-    unit = f.get("unit_mm") or 1.0
-    sizes = []
-    for m in re.finditer(r"<text\b([^>]*)>", svg_text):
-        attrs = m.group(1)
-        if re.search(r'\bstroke="(?!none)', attrs) and "data-name" not in attrs and 'class="gm-t"' in attrs and "fill=" in attrs:
-            st = re.search(r'stroke="([^"]+)"', attrs)
-            fl = re.search(r'fill="([^"]+)"', attrs)
-            if st and fl and st.group(1) == fl.group(1):          # the halo copy drawn under the text
-                continue
-        fsz = re.search(r'font-size[=:]\s*"?([\d.]+)', attrs)
-        if fsz:
-            sizes.append(float(fsz.group(1)) * unit * 72 / 25.4)
-    if not sizes:
-        return {"items": 0}
-    sizes.sort()
-    return {"items": len(sizes), "min_pt": round(sizes[0], 1), "p10_pt": round(sizes[max(0, len(sizes) // 10 - 1)], 1), "median_pt": round(statistics.median(sizes), 1),
-            "below_6pt": sum(1 for s in sizes if round(s, 1) < 6.0), "below_7pt": sum(1 for s in sizes if round(s, 1) < 7.0)}
+    import textmeasure
+    return textmeasure.sizes_in(svg_text, svg_facts(svg_text).get("unit_mm") or 1.0)
 
 
 LINE_WIDTH_STEP = limits.get("line_width_step_min")   # a line this many times as wide as another is told from it by its width

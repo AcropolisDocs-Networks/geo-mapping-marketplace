@@ -62,6 +62,12 @@ class LegendError(ValueError):
 SAID: contextvars.ContextVar[str] = contextvars.ContextVar("said", default="")       # the words of the map being planned: its message, title and subtitle
 
 
+def blank_cell(op: dict, agg: str) -> str:
+    """What a grid's blank cell means; the grid's own number and edge are for the record, not for a reader."""
+    least = int(op.get("min_count") or 1)
+    return f"Blank: fewer than {least} counted" if least > 1 else "Blank: none counted" if agg == "count" else "Blank: no data"
+
+
 def _layer_title(layer: dict) -> str:
     lg = layer.get("legend") or {}
     # 5.18.0: a layer's name (the web page's Layers tab) titles its key when no legend title is given, before its id

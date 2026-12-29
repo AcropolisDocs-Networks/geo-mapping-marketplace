@@ -279,6 +279,40 @@ def _geometric_edges(x: np.ndarray, k: int) -> list[float]:
     return [float(v) + lo - s0 for v in np.geomspace(s0, hi - lo + s0, k + 1)]
 
 
+def growing_breaks(x: np.ndarray, most: int = 6) -> list[float]:
+    """Breaks that grow by about three each time (10, 30, 100, 300, 1,000 ...), over the part of the range that holds the values: the reader's own
+    round numbers for a long-tailed count. At most `most` classes, the lowest starting where a tenth of the values lie below."""
+    lo, hi = max(float(np.quantile(x, 0.1)), 1.0), float(x.max())
+    top = float(np.quantile(x, 0.995))
+    for each in ((1, 3), (1,)):                                # a range too long for steps of three goes by tens
+        inside = [b for b in (m * 10.0 ** e for e in range(-1, 13) for m in each) if lo < b < hi]
+        while len(inside) > most - 1:                          # the end that holds the fewest values gives way first
+            inside = inside[:-1] if inside[-1] > top else inside[1:]
+        if inside and np.histogram(x, [-np.inf, *inside, np.inf])[0].max() <= limits.get("one_class_share_max") * len(x):
+            return inside
+    return inside or [float(np.median(x))]
+
+
+def of_counts(values) -> dict:
+    """Round-number classes for the cells of a count, unless most cells would fall in one of them: counts are long-tailed (one city holds 49,000
+    places and half the cells under 100), and equal steps left a map of one colour. Then the steps grow by a ratio."""
+    v = np.asarray(values, dtype="float64")
+    v = v[np.isfinite(v)]
+    even = {"method": "pretty", "classes": 5}
+    try:
+        c = classify_numeric(v, "pretty", 5)
+    except ClassifyError:
+        return even
+    tailed = max(c.counts) / len(v) > limits.get("one_class_share_max") and v.min() > 0
+    return {"method": "manual", "breaks": growing_breaks(v)} if tailed else even
+
+
+def of_an_aggregate(own: dict, info: dict, cells=None) -> dict:
+    """The classification of a grid's cells: the MapSpec's own keys over round-number classes, over the classes of a count where its values are one."""
+    counted = cells is not None and info.get("agg") == "count" and not set(own) & {"method", "breaks", "edges", "classes"}
+    return {**(of_counts(cells[info["value_field"]]) if counted else {"method": "pretty", "classes": 5}), **own}
+
+
 def _log_edges(x: np.ndarray, k: int) -> list[float]:
     """Classes of equal width on a log scale (each class spans the same ratio), for positive data that runs over several orders of magnitude.
     The interior breaks snap to a round number of their decade (1, 1.5, 2, 2.5, 3, 4, 5, 7.5 x 10^n) when that moves them less than

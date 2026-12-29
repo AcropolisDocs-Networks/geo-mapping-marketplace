@@ -103,7 +103,9 @@ def for_map(plan, cfg: dict, legend_w: float | None = None) -> dict:
 
 def size(cfg: dict, box: tuple, legend_w: float | None = None) -> tuple[float, float]:
     """The inset's width and height (mm) for the window `box` (display coordinates)."""
-    if str(cfg.get("width") or "") == "legend" and legend_w:
+    if cfg.get("_placed_w_mm"):                              # the room the layout found for it: drawn at that width, so its type and lines are the sheet's own
+        w_mm = float(cfg["_placed_w_mm"])
+    elif str(cfg.get("width") or "") == "legend" and legend_w:
         w_mm = min(max(float(legend_w), 30.0), 140.0)
     else:
         w_mm = min(max(float(cfg.get("w_mm") or WIDTH_MM), 40.0), 140.0)
@@ -154,12 +156,6 @@ def sub_spec(plan, cfg: dict, legend_w: float | None = None):
             kc = els.setdefault("keep_clear", {})
             kc["elements"] = True
             kc["rects_mm"] = list(kc.get("rects_mm") or []) + [[0.0, 0.0, 3.0 + max(tm.width_mm(x, pt, weight=600) for x in lines), 2.4 + len(lines) * pt * 0.3528 * 1.2]]
-        if ttl and ttl != "Detail":
-            # 5.25.7 (run 16, issue 47-14): the inset's title names its place (Tucson); the inset's own place names left it out, or Tucson was
-            # written on the map, on the window, over the inset and in the inset (four times in the pen video)
-            nm = sp.setdefault("names", {}) if isinstance(sp.get("names"), dict) or sp.get("names") is None else None
-            if nm is not None:
-                nm["exclude"] = list(dict.fromkeys(list(nm.get("exclude") or []) + [ttl]))
         if cfg.get("layers"):
             ids = [x for x in cfg["layers"] if isinstance(x, str)]
             own = [copy.deepcopy(x) for x in cfg["layers"] if isinstance(x, dict) and x.get("id")]
@@ -244,6 +240,10 @@ def _draw(plan, cfg: dict, sub, w_mm: float, h_mm: float, mr, atlas, sheet) -> d
         lpt = float((plan.tpl.get("fonts") or {}).get("label") or 7.0)
         lines, size, cut = title_lines(title, w_mm - 4.0, lpt)
         y = 1.6 + size * 0.3528
+        # on a plate of its own, as a heading: over the ground it read as the name of the place it happened to stand on, while the town itself had none
+        wide = 3.6 + max(tm.width_mm(x, size, weight=600) for x in lines)
+        inner += (f'<rect class="gm-detail-title" x="0.3" y="0.3" width="{min(wide, w_mm - 0.6):.2f}" height="{1.9 + len(lines) * size * 0.3528 * 1.2:.2f}" '
+                  f'fill="{t["legend_bg"]}" stroke="{t["legend_frame"]}" stroke-width="0.15"/>')
         for ln in lines:                                    # 5.5.0: wrapped or set smaller to fit; never clipped at the inset's edge
             inner += sd.text(2.0, y, ln, size, t["label"], weight=600, halo=t["label_halo"], halo_w=max(0.3, size * 0.3528 * 0.22))
             y += size * 0.3528 * 1.2
